@@ -307,8 +307,31 @@ manifest or invent a matching hash. Later updates use
 `docs/work-pc/WORK-PC-PROMPT.md` and the hash-based `plan` when the old
 pack chain and this baseline differ.
 
+## Confirm deployment on the installed Work PC
+
+After installation, perform the checks below on the adapted build. Record the source revision, deployed build, Windows and browser versions, time, role, expected result, observed result and evidence location in the adaptations log. Use an approved test issuer and test accounts. Keep private files and identity or connection details on the PC.
+
+| Capability | Acceptance check on this deployment |
+|---|---|
+| Installation and persistence | Verify the downloaded archive and the extracted runtime against their corresponding manifests. Run the native browser checks above. Restart the application with its normal launch account and reopen the same retained issuer from the configured root. Verify the account store is on the approved local disk and its Windows permissions restrict access as intended. |
+| Office access and Entra | When the release includes network HTTPS and IT has configured the tenant, hostname, firewall and trusted certificate, open the deployed address from a colleague’s PC. Confirm trusted HTTPS, sign-in, role display, sign-out and refusal of a protected report or download after sign-out. Check that a Reader can read but cannot submit and that an Analyst can prepare and review a summary. Verify Admin-only account and Signal controls with the designated test accounts. If only the loopback launcher is available, record office deployment as blocked. |
+| Intake and delivery | Use the installed file picker and directory upload with approved PDF, Word and Excel inputs. Check extracted text or the named OCR gap. Open Overview, Changes, Modules, Forecast and Evidence for a retained run. Match a value, period, unit and limitation to the handoff, follow its trace, and open the corresponding source from the colleague’s PC. Check a chart, model and calculation JSON where supplied. For Changes, use two runs of the same issuer and pathway, or record the missing comparison. Verify the files still open after restart. |
+| Shared views and output | Check Coverage against a known retained issuer, including its filter and one explicit gap. Open Calendar, History, Deliverables and the supported print view from that issuer. Check the deployed browser’s print preview and any required physical output. Verify Run Activity and progress show the selected run’s actual state. |
+| External services | With the owner and the relevant activation approvals, witness Signal’s first approved fetch, a filing with the configured SEC contact, and the approved market feed where licensed. Verify source time and status in the UI and locate the corresponding log. Check the first paid AI pass against its configured monthly cap separately. For enabled Teams, use the owner-only procedure above and confirm the colleague can open the intended run link. |
+| Bloomberg | Use the maintained input book with the licensed Excel add-in. Once the refresh integration ships, demonstrate two consecutive run preparations each request a refresh, retain their own values snapshot and record refresh and observation dates separately. In a controlled failed-refresh case, confirm dependent data are marked unavailable and cached quotes cannot pass as fresh. |
+| Paid issuer workflow | Perform seat preflight under the actual launch account. A live proof requires a separate analyst-approved summary and Submit within the pathway cap. For an authorized run, match the retained response to its consumed handoff, the recorded spend to the run, and the published issuer pages to their handoffs. Use existing records for interrupted and refused cases where available. |
+
+Report each capability as **passed**, **failed**, **blocked** (name the missing release, permission or service), or **outside the agreed deployment scope**. State separately whether local installation works, colleagues can use the authenticated office service, and each enabled integration works. Claim successful deployment only for the agreed capabilities that passed on the installed build. Send reproducible application defects back to the repository plan with the failing example.
+
 ## Report
 
 Return the installed and approved-tool inventory, complete gap table,
 every approved adaptation and lock change, exact gate outcomes, the
 browser proof records and any remaining unverified or blocked items.
+
+## Sector RV on the Work PC
+
+During setup, remind the analyst to replace the development replay with the maintained Sector
+RV workbook. For each live run that uses the book, reset and refresh the Bloomberg formulas
+in an authenticated Excel session and retain the verified results for that run. Track the
+application integration and native proof in item 26 of `docs/TODO.md`.

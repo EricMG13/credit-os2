@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 
@@ -48,5 +48,30 @@ describe("connected account controls", () => {
     expect(screen.getByText("Reader profile")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("743811");
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe("signed-in workspace", () => {
+  it.each([true, false])("links to available destinations with hosted Signal %s", (signal) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ account: null })));
+    render(<ConnectedApp path="/workspace" mode="live" signIn signal={signal} />);
+    const destinations = within(screen.getByRole("navigation", { name: "Workspace destinations" }));
+    expect(screen.getByRole("heading", { name: "Workspace" })).toBeVisible();
+    expect(destinations.getByRole("link", { name: "Library" })).toHaveAttribute("href", "/");
+    const start = destinations.getByRole("link", { name: "Start a run" });
+    expect(start).toHaveAttribute("href", "/start");
+    expect(start).toHaveAccessibleDescription(/Analysts and Admins can prepare and submit/);
+    if (signal)
+      expect(destinations.getByRole("link", { name: "Signal" })).toHaveAttribute("href", "/signal");
+    else expect(destinations.queryByRole("link", { name: "Signal" })).toBeNull();
+  });
+
+  it.each([
+    { mode: "synthetic" as const, signIn: true },
+    { mode: "live" as const, signIn: false },
+    { mode: "live" as const, signIn: true, readOnly: true },
+  ])("requires a live sign-in runtime %j", (props) => {
+    render(<ConnectedApp path="/workspace" {...props} />);
+    expect(screen.getByRole("heading", { name: "Page not found" })).toBeVisible();
   });
 });

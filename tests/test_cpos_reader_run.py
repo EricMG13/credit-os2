@@ -230,3 +230,136 @@ def test_a_document_larger_than_the_part_limit_is_read_in_parts_and_the_notes_jo
     assert second == "Document: agreement.jsonl (part 2 of 2)\n\n[page 2]\nMaturity 2029."
     written = (tmp_path / "notes/CP-4/agreement.jsonl.notes.md").read_text()
     assert written.endswith("\n\np.1 | Covenant | 7.25x\n\np.1 | Covenant | 7.25x\n")
+
+
+def test_overrun_on_ok_reply_logs_releases_and_stops_before_next_document(tmp_path):
+    # copilot-luna-xhigh hold for agreement.jsonl is USD 0.3585.
+    adapter = StandIn(billed=Decimal("0.3685"))
+    with pytest.raises(ReadingStopped, match="overran hold"):
+        read_documents(
+            adapter,
+            "CP-4",
+            {"a.jsonl": RAW, "b.jsonl": RAW},
+            ["a.jsonl", "b.jsonl"],
+            tmp_path / "notes",
+            cap=Decimal(5),
+            redactor=Redactor(),
+        )
+    assert len(adapter.requests) == 1
+    assert len(adapter.released) == 1
+    assert not list((tmp_path / "notes/CP-4").glob("*.notes.md"))
+    (line,) = (tmp_path / "notes/reader-calls.jsonl").read_text().splitlines()
+    logged = json.loads(line)
+    assert Decimal(logged["reserved_usd"]) == Decimal("0.3585")
+    assert logged["settled_usd"] == "0.3685"
+    assert logged["overrun"] is True
+
+
+def test_overrun_on_sent_usage_second_model_request_is_logged_as_overrun(tmp_path):
+    class SentUsageOverrun(StandIn):
+        def complete(self, request, *, invocation_digest, call_index, reservation_id):
+            self.requests.append(request)
+            usage = Usage(100, 0, 0, output_tokens=20, reasoning_tokens=0)
+            return AdapterReply(
+                "sent_usage",
+                None,
+                None,
+                200,
+                "SecondModelRequest",
+                "two usage events",
+                0.0,
+                0.0,
+                usage,
+                Decimal("0.50"),
+            )
+
+    adapter = SentUsageOverrun()
+    with pytest.raises(ReadingStopped, match="overran hold"):
+        read(tmp_path, adapter)
+    assert len(adapter.released) == 1
+    (line,) = (tmp_path / "notes/reader-calls.jsonl").read_text().splitlines()
+    logged = json.loads(line)
+    assert logged["kind"] == "sent_usage"
+    assert logged["error"] == "SecondModelRequest"
+    assert logged["settled_usd"] == "0.50"
+    assert logged["overrun"] is True
+
+
+def test_compaction_charge_overrun_and_invalid_charges_fail_closed(tmp_path):
+    # Compaction charge pushes total above hold (0.3585): 0.35 + 0.02 = 0.37 > 0.3585.
+    compacted_overrun = StandIn(
+        billed=Decimal("0.35"),
+        compactions=(Compaction(kind="complete", usd=Decimal("0.02")),),
+    )
+    with pytest.raises(ReadingStopped, match="overran hold"):
+        read(tmp_path / "comp", compacted_overrun)
+    (line,) = (tmp_path / "comp/notes/reader-calls.jsonl").read_text().splitlines()
+    logged = json.loads(line)
+    assert logged["settled_usd"] == "0.37"
+    assert logged["overrun"] is True
+
+    # Negative or NaN billed_usd fails closed (settled_usd=None, overrun=False, ReadingStopped).
+    class BadBilledStandIn(StandIn):
+        def complete(self, request, *, invocation_digest, call_index, reservation_id):
+            self.requests.append(request)
+            usage = Usage(100, 0, 0, output_tokens=20, reasoning_tokens=0)
+            tool_call = ToolCall("1", "write_notes", {"markdown": self.notes})
+            turn = Turn("", (tool_call,), usage, self.stop_reason, "gpt-6-luna", "r", 200, None)
+            return AdapterReply("ok", turn, None, 200, None, None, 0.0, 0.0, usage, self.billed)
+
+    for idx, bad_usd in enumerate((Decimal("-0.01"), Decimal("NaN"))):
+        bad = BadBilledStandIn(billed=bad_usd)
+        sub = tmp_path / f"bad-{idx}"
+        with pytest.raises(ReadingStopped, match="charge None"):
+            read(sub, bad)
+        (bad_line,) = (sub / "notes/reader-calls.jsonl").read_text().splitlines()
+        bad_logged = json.loads(bad_line)
+        assert bad_logged["settled_usd"] is None
+        assert bad_logged["overrun"] is False
+
+    # Unreadable completed compaction or non-complete compaction carrying usd fails closed.
+    for idx, bad_comp in enumerate(
+        (
+            Compaction(kind="complete", success=False, usd=None, usage_reported=True),
+            Compaction(kind="start", usd=Decimal("0.01")),
+        )
+    ):
+        bad = StandIn(billed=Decimal("0.02"), compactions=(bad_comp,))
+        sub = tmp_path / f"bad-comp-{idx}"
+        with pytest.raises(ReadingStopped, match="charge None"):
+            read(sub, bad)
+        (bad_line,) = (sub / "notes/reader-calls.jsonl").read_text().splitlines()
+        bad_logged = json.loads(bad_line)
+        assert bad_logged["settled_usd"] is None
+        assert bad_logged["overrun"] is False
+
+
+def test_reader_cap_boundary_and_post_call_cap_guard(tmp_path, monkeypatch):
+    # Exact hold == cap succeeds; next call stopped by pre-send cap check.
+    adapter = StandIn(billed=Decimal("0.3585"))
+    spent = read_documents(
+        adapter,
+        "CP-4",
+        {"a.jsonl": RAW},
+        ["a.jsonl"],
+        tmp_path / "exact/notes",
+        cap=Decimal("0.3585"),
+        redactor=Redactor(),
+    )
+    assert spent == Decimal("0.3585")
+
+    # Post-call cap guard stops even when total_usd <= hold if spent + total_usd > cap.
+    from deploy_workflow.owners import cpos_reader_run
+
+    real_exact_sum = cpos_reader_run.exact_sum
+
+    def inflated_after_charge(values):
+        items = tuple(values)
+        # Only inflate the outer `spent + total_usd` check (2-item tuple with first == Decimal(0))
+        if len(items) == 2 and items[0] == Decimal(0) and items[1] == Decimal("0.02"):
+            return Decimal("5.01")
+        return real_exact_sum(items)
+
+    monkeypatch.setattr(cpos_reader_run, "exact_sum", inflated_after_charge)
+    with pytest.raises(ReadingStopped, match="total spend USD 5.01 passed the cap 5"):
+        read(tmp_path / "postcap", StandIn(billed=Decimal("0.02")))

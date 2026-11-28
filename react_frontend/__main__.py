@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from deploy_workflow.accounts.entra import HTTPS_REQUIRED, EntraIds
+from deploy_workflow.accounts.entra import HTTPS_REQUIRED, EntraIds, configured_https_origin
 from deploy_workflow.inbox.startup import STANDING_RULING
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
 from deploy_workflow.model.turn import ModelSpec
@@ -43,7 +43,9 @@ def main() -> None:
     args = parser.parse_args()
     try:
         environment = dict(os.environ)
-        if EntraIds.from_environment(environment) is not None:
+        ids = EntraIds.from_environment(environment)
+        https_origin = configured_https_origin(environment, ids)
+        if ids is not None and https_origin is None:
             raise ValueError(HTTPS_REQUIRED)
         models = _seat_models() if args.copilot_preflight else {}
         serve(

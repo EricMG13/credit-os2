@@ -530,9 +530,9 @@ def _default_price_problem(
     return _price_over_rates(prices, "default-tier", batch, top)
 
 
-def _guard_context(request: TurnRequest, state: _State) -> None:
+def _guard_context(request: TurnRequest, state: _State, model: str | None = None) -> None:
     state.max_output_tokens = request.max_output_tokens  # read by ``prompt_admits``
-    estimate = prompt_tokens_estimate(len(dump_json(dataclasses.asdict(request)).encode()))
+    estimate = prompt_tokens_estimate(len(dump_json(dataclasses.asdict(request)).encode()), model)
     if state.max_prompt_tokens is not None and estimate > state.max_prompt_tokens:
         raise _Refuse(
             "ContextTooLong",
@@ -1054,7 +1054,7 @@ class CopilotAdapter:
                 tier = self._long_tier(state, models)
                 if not tier:
                     self._warn_default_prices(models)
-                _guard_context(call.request, state)
+                _guard_context(call.request, state, self._model.model)
                 tools = [self._tool_def(spec, state) for spec in call.request.tools]
                 state.tool_names = frozenset(t.name for t in tools)
                 # Each provider exchange needs a separate budget hold.
@@ -1147,7 +1147,7 @@ class CopilotAdapter:
         state.max_prompt_tokens, state.context_window_tokens = default
         state.tier_note = note
         try:
-            _guard_context(call.request, state)
+            _guard_context(call.request, state, self._model.model)
         except _Refuse as refusal:
             raise _Refuse(refusal.error_class, f"{refusal.message}; {note}") from None
 
@@ -1174,7 +1174,7 @@ class CopilotAdapter:
                     raise _Refuse("SessionMissing", "no session for this exchange; never resent")
                 state = found
                 answers, nudge = _plan_next(call.request, state)
-                _guard_context(call.request, state)
+                _guard_context(call.request, state, self._model.model)
             sent = True
             state.calls.clear()
             await self._deliver(state, answers, nudge, call.deadline)

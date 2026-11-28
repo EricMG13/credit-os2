@@ -17,6 +17,7 @@ from deploy_vii.registry import dependencies, edge_rule
 from deploy_vii.report_view import _spec_of
 from deploy_workflow.context import RunContext
 from deploy_workflow.portfolio_workbook import NOT_COLLECTED, PortfolioCheck, count, finding_text
+from deploy_workflow.sector_rv_refresh import NOT_APPLICABLE, RefreshReceipt, SectorRvCheck
 
 KINDS = (
     "financial_report",
@@ -802,7 +803,107 @@ def _inherit(
     return _item(module, f"from:{names[0]}", worst, words, names)
 
 
-def expectations(  # noqa: PLR0913 - one keyword per forecast input; the portfolio's is new
+_SECTOR_RV_BASIS = "owner-path: src/deploy_workflow/sector_rv_refresh.py"
+
+
+def _sector_rv_pending_item(pending: Sequence[RefreshReceipt], configured: bool) -> Item:
+    names = ", ".join(r.source_name for r in pending)
+    if configured:
+        return _item(
+            RUN,
+            "sector-rv-pending-refresh",
+            "information",
+            Words(
+                f"Sector RV workbook {names} holds Bloomberg formulas and is pending live "
+                "Bloomberg reset/refresh when the run starts (Work PC adapter configured).",
+                "",
+                _SECTOR_RV_BASIS,
+                "observed offline",
+            ),
+        )
+    return _item(
+        RUN,
+        "sector-rv-pending-refresh",
+        "check",
+        Words(
+            f"Sector RV workbook {names} holds Bloomberg formulas and is pending live "
+            "Bloomberg reset/refresh when the run starts (Work PC adapter not configured).",
+            "Configure the Work PC Bloomberg refresh adapter before starting a live run, or "
+            "supply a refreshed values-only workbook.",
+            _SECTOR_RV_BASIS,
+            "observed offline",
+        ),
+    )
+
+
+def _sector_rv_items(sector_rv: SectorRvCheck) -> list[Item]:
+    if not sector_rv.workbooks:
+        return []
+    by_status: dict[str, list[RefreshReceipt]] = {}
+    for receipt in sector_rv.workbooks:
+        by_status.setdefault(receipt.status, []).append(receipt)
+    items: list[Item] = []
+    if refreshed := by_status.get("refreshed"):
+        names = ", ".join(r.source_name for r in refreshed)
+        timestamps = ", ".join(r.refreshed_at for r in refreshed if r.refreshed_at)
+        obs = sorted({d for r in refreshed for d in r.observation_dates})
+        obs_note = f"; observation dates: {', '.join(obs)}" if obs else ""
+        gap_count = sum(len(r.unresolved_cells) for r in refreshed)
+        gap_note = f"; vendor gaps remaining: {gap_count}" if gap_count else ""
+        items.append(
+            _item(
+                RUN,
+                "sector-rv-refreshed",
+                "information",
+                Words(
+                    f"Sector RV workbook {names} refreshed via the Work PC Bloomberg adapter "
+                    f"(at {timestamps or 'unknown time'}{obs_note}{gap_note}).",
+                    "",
+                    _SECTOR_RV_BASIS,
+                    "observed live",
+                ),
+            )
+        )
+    if failed := by_status.get("failed"):
+        names = ", ".join(r.source_name for r in failed)
+        reasons = "; ".join(f"{r.source_name}: {r.reason or 'refresh failed'}" for r in failed)
+        items.append(
+            _item(
+                RUN,
+                "sector-rv-failed",
+                "gap",
+                Words(
+                    f"Sector RV Bloomberg refresh failed for {names}; stale cached values were "
+                    f"withheld from this run ({reasons}).",
+                    "Check the Work PC Bloomberg refresh adapter and run again, or supply a "
+                    "refreshed Sector RV workbook.",
+                    _SECTOR_RV_BASIS,
+                    "observed offline",
+                ),
+            )
+        )
+    if (replay := by_status.get("replay_fixture")) and sector_rv.case_kind != "synthetic":
+        names = ", ".join(r.source_name for r in replay)
+        items.append(
+            _item(
+                RUN,
+                "sector-rv-replay-fixture",
+                "information",
+                Words(
+                    f"Sector RV workbook {names} is a static development replay without Bloomberg "
+                    "formulas; no live Bloomberg refresh ran.",
+                    "",
+                    _SECTOR_RV_BASIS,
+                    "observed offline",
+                ),
+            )
+        )
+    if pending := by_status.get("not_applicable"):
+        items.append(_sector_rv_pending_item(pending, sector_rv.refresh_configured))
+    return items
+
+
+def expectations(  # noqa: PLR0913 - one keyword per forecast input; sector_rv is new
     ordered: Sequence[str],
     guesses: Sequence[Guess],
     context: RunContext,
@@ -810,6 +911,7 @@ def expectations(  # noqa: PLR0913 - one keyword per forecast input; the portfol
     *,
     omitted: Sequence[str] = (),
     portfolio: PortfolioCheck = NOT_COLLECTED,
+    sector_rv: SectorRvCheck = NOT_APPLICABLE,
 ) -> list[Item]:
     """Expected outcome rows: run first, then each module in order, inherited row last.
 
@@ -820,6 +922,7 @@ def expectations(  # noqa: PLR0913 - one keyword per forecast input; the portfol
         r for r in RULES if (r.scope == RUN or r.scope in facts.ordered) and r.condition(facts)
     ]
     items = [_from_rule(r, facts) for r in fired if r.scope == RUN]
+    items += _sector_rv_items(sector_rv)
     items += [
         _item(
             RUN,

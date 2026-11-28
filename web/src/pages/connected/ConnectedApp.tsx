@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { Workspace } from "./Workspace";
 import { AccountControl } from "./AccountControl";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageHeader } from "../../shell/PageHeader";
@@ -112,6 +113,7 @@ function reportFolder(path: string) {
 const RUN = /^\/run\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,79})\/?$/;
 
 type Route =
+  | { kind: "workspace"; signal: boolean }
   | { kind: "library" }
   | { kind: "coverage" }
   | { kind: "run-list" }
@@ -122,7 +124,9 @@ type Route =
   | { kind: "missing" };
 
 /** `signal`: the server hosts Signal and this is not a read-only preview; without it /signal is no page. */
-function routeOf(path: string, signal: boolean): Route {
+function routeOf(path: string, signal: boolean, signedIn = false): Route {
+  if (signedIn && (path === "/workspace" || path === "/workspace/"))
+    return { kind: "workspace", signal };
   if (path === "/" || path === "/index.html") return { kind: "library" };
   if (path === "/coverage" || path === "/coverage/") return { kind: "coverage" };
   if (path === "/runs" || path === "/runs/") return { kind: "run-list" };
@@ -156,7 +160,8 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
   return Promise.resolve();
 }
 
-function areaOf(route: Route): Area {
+function areaOf(route: Route): Area | null {
+  if (route.kind === "workspace") return null;
   if (route.kind === "signal") return "signal";
   if (route.kind === "coverage") return "coverage";
   return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
@@ -165,6 +170,7 @@ function areaOf(route: Route): Area {
 }
 
 function routeTitle(route: Route) {
+  if (route.kind === "workspace") return "Workspace";
   if (route.kind === "start") return "Start a run";
   if (route.kind === "run-list") return "Run activity";
   if (route.kind === "run") return "Run progress";
@@ -191,6 +197,7 @@ function CurrentPage({
   signalProfileRevision: number;
   signIn: boolean;
 }) {
+  if (route.kind === "workspace") return <Workspace signal={route.signal} />;
   if (route.kind === "library") return <ReportLibrary readOnly={readOnly} />;
   if (route.kind === "coverage") return <Coverage readOnly={readOnly} />;
   if (readOnly && route.kind === "run-list") return <RunReadOnly title="Run activity" />;
@@ -252,7 +259,8 @@ export function ConnectedApp({
   signIn?: boolean;
   navigate?: (path: string) => void;
 }) {
-  const route = routeOf(path, signal && !readOnly);
+  const signedIn = signIn && mode === "live" && !readOnly;
+  const route = routeOf(path, signal && !readOnly, signedIn);
   const prior = new URLSearchParams(search).get("from");
   const title = routeTitle(route);
   // A page showing a retained test preview says so; the bar's action follows the pages' condition.
@@ -270,7 +278,7 @@ export function ConnectedApp({
       sections={sectionsFor(readOnly, signal)}
       symbol="/symbol.svg"
       account={
-        signIn && mode === "live" && !readOnly ? (
+        signedIn ? (
           <AccountControl
             onProfileUpdated={() => {
               setSignalProfileRevision((value) => value + 1);
@@ -279,7 +287,11 @@ export function ConnectedApp({
         ) : undefined
       }
       // Screen map, "On every screen": Start run is the bar's primary action, except on itself.
-      action={route.kind === "start" || !canStartRun(readOnly, preview) ? undefined : START_ACTION}
+      action={
+        route.kind === "start" || route.kind === "workspace" || !canStartRun(readOnly, preview)
+          ? undefined
+          : START_ACTION
+      }
     >
       <PreviewReport value={setPreview}>
         <Suspense fallback={<LoadingPage bleed={bleed} />}>

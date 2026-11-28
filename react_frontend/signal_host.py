@@ -42,6 +42,7 @@ import threading
 import urllib.parse
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Protocol, cast
@@ -49,6 +50,7 @@ from typing import Any, Protocol, cast
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.http_base import Reply, refuse
+from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.signal import ai_run, service, store
 from deploy_workflow.signal.routing import Incoming
 
@@ -211,6 +213,42 @@ def reply_headers(host: SignalHost | None, request_line: bytes) -> Mapping[str, 
 
 
 @contextmanager
+def _loop_log(root: Path, worker: threading.Thread) -> Iterator[Path]:
+    """Capture diagnostics from this hosted loop and its startup thread."""
+    path = Layout(root).logs / "signal.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    owner = threading.get_ident()
+    handler = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    handler.addFilter(lambda record: record.thread in (owner, worker.ident))
+    loggers = (logging.getLogger("deploy_workflow.signal"), log)
+    levels = tuple(logger.level for logger in loggers)
+    for logger in loggers:
+        logger.addHandler(handler)
+        if logger.getEffectiveLevel() > logging.INFO:
+            logger.setLevel(logging.INFO)
+    handler.handle(
+        log.makeRecord(
+            log.name,
+            logging.INFO,
+            __file__,
+            0,
+            "Signal log is available at %s",
+            (path,),
+            None,
+        )
+    )
+    try:
+        yield path
+    finally:
+        for logger, level in zip(loggers, levels, strict=True):
+            logger.removeHandler(handler)
+            logger.setLevel(level)
+        handler.close()
+
+
+@contextmanager
 def running(host: SignalHost | None, tick: float = TICK) -> Iterator[None]:
     """Run the hosted loop for the length of the block: recovery, then a pass every `tick`
     seconds on one thread, stopped and joined on the way out; a pass still running after
@@ -218,18 +256,20 @@ def running(host: SignalHost | None, tick: float = TICK) -> Iterator[None]:
     if host is None:
         yield
         return
-    host.recover()
     stop = threading.Event()
     worker = threading.Thread(
         target=host.loop.run_until, args=(stop, tick), name="signal-loop", daemon=True
     )
-    worker.start()
-    try:
-        yield
-    finally:
-        stop.set()
-        worker.join(timeout=STOP_SECONDS)
-        if worker.is_alive():
-            log.warning(
-                "a Signal pass was still running at shutdown; it was left to end with the process"
-            )
+    with _loop_log(host.loop.root, worker):
+        host.recover()
+        worker.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            worker.join(timeout=STOP_SECONDS)
+            if worker.is_alive():
+                log.warning(
+                    "a Signal pass was still running at shutdown; "
+                    "it was left to end with the process"
+                )

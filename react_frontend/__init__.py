@@ -25,6 +25,8 @@ from deploy_workflow.accounts.entra import (
     EntraIds,
     EntraProviderFactory,
     EntraRuntimeConfig,
+    configured_https_origin,
+    microsoft_provider,
 )
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
@@ -285,23 +287,28 @@ def _asset_path(dist: Path, path: str) -> tuple[Path, str, bool] | None:
     return None
 
 
-def _static_cache(path: str, relative: str) -> str | None:
+def _static_cache(path: str, relative: str, *, sign_in: bool = False) -> str | None:
     """The Cache-Control of a static file: a hash-named build file never changes; a font or the
-    symbol keeps its name across releases, so it is fresh for a day only; any other gets none."""
+    symbol keeps its name across releases, so it is fresh for a day only; any other gets none
+    (or no-store when sign-in is enabled)."""
     if path.startswith(("/assets/", "/connected-assets/")) and re.search(
         r"-[A-Za-z0-9_-]{8,}\.", relative
     ):
-        return "public, max-age=31536000, immutable"
-    if path == "/symbol.svg" or (path.startswith("/fonts/") and relative.endswith(".woff2")):
+        scope = "private" if sign_in else "public"
+        return f"{scope}, max-age=31536000, immutable"
+    if path in auth_gate.SIGN_IN_ASSETS:
         return STABLE_NAME_CACHE
-    return None
+    if path.startswith("/fonts/") and relative.endswith(".woff2"):
+        return "private, max-age=86400" if sign_in else STABLE_NAME_CACHE
+    return "no-store" if sign_in else None
 
 
-def _app_page(path: str, *, signal: bool = False) -> bool:
+def _app_page(path: str, *, signal: bool = False, sign_in: bool = False) -> bool:
     """Whether ``path`` is a page of the app; ``/signal`` only where Signal is hosted."""
     return bool(
         path in {"/", "/index.html", "/start", "/runs", "/coverage"}
         or path in {"/start/", "/runs/", "/coverage/"}
+        or (sign_in and path in {"/workspace", "/workspace/"})
         or (signal and path in signal_host.PAGE_PATHS)
         or RUN_PAGE.fullmatch(path)
         or _report_page(path)
@@ -413,7 +420,9 @@ class _SignalReplies(service.Handler):
             self.account = auth_gate.check(
                 self,
                 self.accounts,
-                lambda path: _app_page(path, signal=self.hosted is not None),
+                lambda path: _app_page(
+                    path, signal=self.hosted is not None, sign_in=self.accounts is not None
+                ),
                 configured=self.auth_config is not None,
             )
             if (
@@ -509,7 +518,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     handler._auth_get(url)
     if path in auth_gate.LIBRARY_PATHS:
         raise http_base.Reply(308, b"", {"Location": "/"})
-    if _app_page(path, signal=routes.signal is not None):
+    if _app_page(path, signal=routes.signal is not None, sign_in=handler.accounts is not None):
         raise http_base.Reply(
             200,
             routes.page,
@@ -528,10 +537,8 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         raise reply
     if asset := _asset_path(routes.dist, path):
         base, relative, direct = asset
-        response = handler._file(base, relative, direct=direct)
-        if cache := _static_cache(path, relative):
-            response.headers["Cache-Control"] = cache
-        raise response
+        cache = _static_cache(path, relative, sign_in=handler.accounts is not None)
+        raise handler._file(base, relative, direct=direct, cache_control=cache)
     _require_run_preparer(handler, "GET", path)
     service.Handler._get(handler, url)
 
@@ -673,6 +680,34 @@ def _offline_resolve(host: str) -> Iterator[str]:
     raise signal_fetch.FetchRefused("a synthetic run fetches nothing")
 
 
+def _entra_runtime_config(
+    entra_ids: EntraIds | None,
+    provider_factory: EntraProviderFactory | None,
+    accounts: Path | None,
+    https_origin: str | None,
+) -> EntraRuntimeConfig | None:
+    if entra_ids is None or provider_factory is None or accounts is None:
+        return None
+    tenant_id = entra_ids.tenant_id.lower() if https_origin is not None else entra_ids.tenant_id
+    client_id = entra_ids.client_id.lower() if https_origin is not None else entra_ids.client_id
+    return EntraRuntimeConfig(
+        tenant_id=tenant_id,
+        client_id=client_id,
+        accounts_dir=accounts,
+        provider_factory=provider_factory,
+        https_origin=https_origin,
+    )
+
+
+def _apply_https_origin(server: Server, https_origin: str | None) -> None:
+    if https_origin is None:
+        return
+    host = urlsplit(https_origin).netloc
+    server.allowed_hosts = frozenset((host, f"{host}:443"))
+    server.advertised_port = 443
+    server.origin_scheme = "https"
+
+
 @contextmanager
 def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     root: Path,
@@ -703,6 +738,9 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     if preview and provider_factory is not None:
         raise ValueError("sign-in is for the live application only")
     entra_ids = None if preview else EntraIds.from_environment(environment)
+    https_origin = None if preview else configured_https_origin(environment, entra_ids)
+    if https_origin is not None and provider_factory is None:
+        provider_factory = microsoft_provider
     if provider_factory is not None and entra_ids is None:
         raise ValueError(PAIR_REQUIRED)
     if entra_ids is not None and provider_factory is None:
@@ -719,16 +757,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         accounts_dir=selected_accounts_dir,
         preview=preview,
     )
-    auth_config = (
-        EntraRuntimeConfig(
-            tenant_id=entra_ids.tenant_id,
-            client_id=entra_ids.client_id,
-            accounts_dir=accounts,
-            provider_factory=provider_factory,
-        )
-        if entra_ids is not None and provider_factory is not None and accounts is not None
-        else None
-    )
+    auth_config = _entra_runtime_config(entra_ids, provider_factory, accounts, https_origin)
     dist = (web or PROJECT / "web" / "dist").resolve()
     # A proof run and the read-only preview open no feed store and run no background loop.
     hosted = None
@@ -761,6 +790,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     )
     try:
         with Server(("127.0.0.1", port), handler) as server:
+            _apply_https_origin(server, https_origin)
             server.scheduler, server.signal, server.auth_config = scheduler, hosted, auth_config
             server.standing = standing_portfolios.Desk(
                 reference_fetch.Wiring(resolve=_offline_resolve) if synthetic else None
@@ -788,7 +818,7 @@ def serve(  # noqa: PLR0913 - match the server options
     environment = os.environ if environ is None else environ
     if not synthetic:
         entra_ids = EntraIds.from_environment(environment)
-        if entra_ids is not None:
+        if entra_ids is not None and configured_https_origin(environment, entra_ids) is None:
             raise ValueError(HTTPS_REQUIRED)
     with (
         make_server(
@@ -804,7 +834,7 @@ def serve(  # noqa: PLR0913 - match the server options
         ) as server,
         signal_host.running(server.signal),
     ):
-        if not synthetic and not sign_in:
+        if not synthetic and not sign_in and server.auth_config is None:
             print("sign-in is off", file=sys.stderr, flush=True)
         worker = threading.Thread(target=server.serve_forever)
         worker.start()

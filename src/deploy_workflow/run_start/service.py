@@ -167,6 +167,7 @@ wildcard address (``0.0.0.0``, ``::``, or any spelling that resolves to one) can
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import logging
 import re
 import sys
@@ -231,6 +232,7 @@ _RUN_FIELDS = (
     "stalled",
 )
 _DOWNLOADS = "/library/downloads/"
+_OFFICE_REFUSAL = "Use the authenticated application for office access. Run Start is local only."
 SHOWN_CAP_HEADER = "X-Shown-Cap"  # the cap the page displays, sent with summary and submit
 
 
@@ -550,15 +552,32 @@ class Handler(http_base.Handler):
         """The connected report route for this finished run."""
         return f"/report/{urllib.parse.quote(run_id, safe='')}"
 
-    def _file(self, base: Path, relative: str, *, direct: bool) -> Reply:
+    def _file(
+        self,
+        base: Path,
+        relative: str,
+        *,
+        direct: bool,
+        cache_control: str | None = "no-store",
+    ) -> Reply:
         """A library file's reply: its page may not call this API and is framed only by itself."""
         headers = {"Content-Security-Policy": _LIBRARY_POLICY, "X-Frame-Options": "SAMEORIGIN"}
+        if cache_control is not None:
+            headers["Cache-Control"] = cache_control
         return http_base.contained_file(base, relative, direct=direct, headers=headers, logger=log)
 
 
 def make_server(scheduler: Scheduler, host: str, port: int) -> ThreadingHTTPServer:
     """A server bound to ``host:port`` (port 0 picks one); not yet serving."""
+    if http_base.wildcard(host):
+        raise ValueError(http_base.WILDCARD_MESSAGE)
+    if host not in ("127.0.0.1", "localhost"):
+        raise ValueError(_OFFICE_REFUSAL)
     server = _Server((host, port), Handler)
+    bound = ipaddress.ip_address(str(server.server_address[0]).partition("%")[0])
+    if not bound.is_loopback:
+        server.server_close()
+        raise ValueError(_OFFICE_REFUSAL)
     server.scheduler = scheduler
     server.standing = standing_portfolios.Desk()
     return server
@@ -588,6 +607,8 @@ def _refusal(args: argparse.Namespace) -> str | None:
         return "--max-running and --max-per-day must be at least 1"
     if http_base.wildcard(args.host):
         return http_base.WILDCARD_MESSAGE
+    if args.host not in ("127.0.0.1", "localhost"):
+        return _OFFICE_REFUSAL
     return None
 
 
@@ -609,7 +630,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(error, file=sys.stderr)
         return 2
     try:
-        server = make_server(scheduler, args.host, args.port)
+        server = make_server(scheduler, "127.0.0.1", args.port)
     except (OSError, OverflowError) as error:  # the address is taken or is not one
         scheduler.close()
         print(f"cannot listen on {args.host}:{args.port}: {error}", file=sys.stderr)

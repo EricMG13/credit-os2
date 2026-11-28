@@ -19,16 +19,19 @@ from deploy_workflow.accounts import sessions, store
 
 __all__ = [
     "COOKIE",
+    "HOST_COOKIE",
     "LIBRARY_PATHS",
     "OPEN_GETS",
     "OPEN_PAIRS",
     "SIGN_IN_ASSETS",
     "check",
     "session_account",
+    "session_cookie_name",
     "session_token",
 ]
 
 COOKIE = "credit_os_session"
+HOST_COOKIE = "__Host-credit_os_session"
 # Slice 3 names the sign-in page's files here, and /auth/start and /auth/callback.
 SIGN_IN_ASSETS: frozenset[str] = frozenset(
     {"/symbol.svg", "/fonts/Geist-Regular.woff2", "/fonts/Geist-SemiBold.woff2"}
@@ -54,7 +57,12 @@ def loopback_ip_host(host: str, port: int) -> bool:
     return host == f"127.0.0.1:{port}" or (port == 80 and host == "127.0.0.1")
 
 
-def session_token(headers: list[str]) -> str | None:
+def session_cookie_name(handler: http_base.Handler) -> str:
+    """Use the ``__Host-`` session cookie whenever requests arrive over HTTPS."""
+    return HOST_COOKIE if getattr(handler.server, "origin_scheme", "http") == "https" else COOKIE
+
+
+def session_token(headers: list[str], *, name: str = COOKIE) -> str | None:
     """The one well-formed session value among the ``Cookie`` headers, else None.
 
     A header that does not parse, or has no such cookie, counts as absent; the name twice (in one
@@ -63,27 +71,29 @@ def session_token(headers: list[str]) -> str | None:
     # alone, and keeps only the last of a repeated name). More than one is no session, and the
     # parser is not consulted. By design this fails closed: a cookie whose name or value merely
     # contains the text also blocks sign-in.
-    if sum(header.count(COOKIE) for header in headers) != 1:
+    if sum(header.count(name) for header in headers) != 1:
         return None
     # The count rule leaves exactly one occurrence, so one header holds the name: parse it alone.
-    header = next(h for h in headers if COOKIE in h)
+    header = next(h for h in headers if name in h)
     jar: SimpleCookie = SimpleCookie()
     try:
         jar.load(header)
     except CookieError:
         return None  # an unparseable header holds no session cookie
-    if COOKIE not in jar:
+    if name not in jar:
         return None
-    morsel = jar[COOKIE]
+    morsel = jar[name]
     # A quoted or backslash-escaped spelling decodes to a different ``value``: it is no session.
     if morsel.coded_value != morsel.value or not sessions.TOKEN.fullmatch(morsel.value):
         return None
     return morsel.value
 
 
-def session_account(headers: list[str], folder: Path) -> store.Account | None:
+def session_account(
+    headers: list[str], folder: Path, *, name: str = COOKIE
+) -> store.Account | None:
     """The account the request's cookie names. A store error propagates (it is not 'no session')."""
-    token = session_token(headers)
+    token = session_token(headers, name=name)
     if token is None:
         return None
     db = store.open_db(folder, create=False)
@@ -103,7 +113,8 @@ def check(
     """Let the request through (returning its account, or None where none is needed) or raise the
     reply that refuses it: 303 to ``/sign-in`` for a page, 401 for anything else."""
     path = urllib.parse.urlsplit(handler.path).path
-    account = session_account(handler.headers.get_all("Cookie") or [], folder)
+    cookie_name = session_cookie_name(handler)
+    account = session_account(handler.headers.get_all("Cookie") or [], folder, name=cookie_name)
     open_pairs = CONFIGURED_OPEN_PAIRS if configured else OPEN_PAIRS
     if account is not None or (handler.command, path) in open_pairs:
         return account

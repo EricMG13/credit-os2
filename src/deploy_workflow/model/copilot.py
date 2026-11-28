@@ -56,6 +56,10 @@ TOKEN_LIMITS: Mapping[str, int] = MappingProxyType({"gpt-6.1-sol": 272_000})
 # ``input_tokens``): 3.73 to 4.50 over 15 modules, 3.85 to 3.93 for the four largest (CP-3, CP-5,
 # CP-6, CP-8). The lower figure is used so that the estimate does not understate a large prompt.
 BYTES_PER_TOKEN_ESTIMATE = Decimal("3.85")
+# Copilot Opus / Claude Opus prompt byte-to-token estimate: cases/pilot-fixes/limits.json pilot
+# measurement 2.394-2.545 bytes/token and owner ruling D-08 (2026-11-28). Used for context guards,
+# read caps, and prompt sizing estimates only; money holds remain conservative at 1 byte/token.
+OPUS_BYTES_PER_TOKEN_ESTIMATE = Decimal("2.39")
 
 # Both vocabularies: OpenAI's words and Anthropic's, whichever the runtime passes through.
 _FINISH: Mapping[str, StopReason] = {
@@ -225,15 +229,26 @@ def parse_events(
     return Turn("".join(contents), calls, usage, stop, model, rid, 200, billed)
 
 
-def prompt_tokens_estimate(prompt_bytes: int) -> int:
-    """An estimate of the tokens in ``prompt_bytes`` of request (``BYTES_PER_TOKEN_ESTIMATE``)."""
-    return math.ceil(Decimal(prompt_bytes) / BYTES_PER_TOKEN_ESTIMATE)
+def bytes_per_token_estimate(model_or_config: str | None = None) -> Decimal:
+    """Estimated request bytes per token: ``OPUS_BYTES_PER_TOKEN_ESTIMATE`` (2.39) for Copilot
+    Opus configs (``copilot-opus-*``) and Claude Opus model names (``claude-opus-*``), else
+    ``BYTES_PER_TOKEN_ESTIMATE`` (3.85). Direct Anthropic ``opus-*`` configs stay at default."""
+    if model_or_config is not None:
+        normalized = model_or_config.strip().lower()
+        if normalized.startswith(("copilot-opus-", "claude-opus-")):
+            return OPUS_BYTES_PER_TOKEN_ESTIMATE
+    return BYTES_PER_TOKEN_ESTIMATE
 
 
-def prompt_bytes_within(tokens: int) -> int:
-    """The largest request bytes whose estimate is at most ``tokens``: floor(tokens x 3.85),
+def prompt_tokens_estimate(prompt_bytes: int, model_or_config: str | None = None) -> int:
+    """An estimate of the tokens in ``prompt_bytes`` of request for ``model_or_config``."""
+    return math.ceil(Decimal(prompt_bytes) / bytes_per_token_estimate(model_or_config))
+
+
+def prompt_bytes_within(tokens: int, model_or_config: str | None = None) -> int:
+    """The largest request bytes whose estimate is at most ``tokens``: floor(tokens x ratio),
     the inverse of ``prompt_tokens_estimate`` (what the adapter's guard admits)."""
-    return math.floor(Decimal(tokens) * BYTES_PER_TOKEN_ESTIMATE)
+    return math.floor(Decimal(tokens) * bytes_per_token_estimate(model_or_config))
 
 
 def _opt_int(data: Mapping[str, Any], key: str) -> int | None:

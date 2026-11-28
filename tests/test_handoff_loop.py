@@ -1734,3 +1734,46 @@ def test_a_failing_release_does_not_fail_the_module(tmp_path: Path) -> None:
 
     adapter.release = broken  # type: ignore[method-assign]
     assert loop(task()) == GOOD
+
+
+def test_second_model_request_sent_usage_overrun_records_full_charge_and_stops(
+    tmp_path: Path,
+) -> None:
+    from deploy_workflow.model.reply_classes import SECOND_MODEL_REQUEST
+
+    summed_charge = Decimal("10.12")
+    usage = Usage(input_tokens=120, output_tokens=30)
+    second_req = AdapterReply(
+        "sent_usage",
+        None,
+        None,
+        200,
+        SECOND_MODEL_REQUEST,
+        "two model requests",
+        0.0,
+        0.0,
+        usage,
+        summed_charge,
+    )
+
+    class CopilotSolAdapter(Adapter):
+        config_id = "copilot-sol-medium"
+        ruling = Path("synthetic")
+
+    adapter = CopilotSolAdapter(second_req, turn(write_call()))
+    folder = tmp_path / "run"
+    loop = HandoffExecutor(
+        folder / "live",
+        adapter=adapter,
+        cap_usd=Decimal(10),
+        check=check,
+        events=folder,
+    )
+    with pytest.raises(RuntimeError, match=r"cpos_live_stopped:.*overrun=True"):
+        loop(task())
+    assert loop.budget.stop_kind == "overrun"
+    assert loop.budget.spent == summed_charge
+    row = row_of(folder)
+    assert Decimal(row["settled_usd"]) == summed_charge
+    assert row["error_class"] == SECOND_MODEL_REQUEST
+    assert len(adapter.requests) == 1

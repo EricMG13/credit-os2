@@ -7,7 +7,8 @@
     "src/connected-main.tsx",
     "vite.config.ts",
     "vite.connected.config.ts",
-    "scripts/dev-dashboard-proof.mjs"
+    "scripts/dev-dashboard-proof.mjs",
+    "scripts/reporting-currency-pages.mjs"
   ],
   "ignoreDependencies": ["react-is", "fast-check"],
   "ignoreUnresolvedImports": ["?/data.js"]
