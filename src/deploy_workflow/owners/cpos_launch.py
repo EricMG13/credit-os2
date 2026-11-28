@@ -44,6 +44,7 @@ from deploy_workflow import (
     method_scripts_completeness,
     platform_io,
 )
+from deploy_workflow.calc_checks import calc_issues
 from deploy_workflow.changes import (
     DELIVERED_WHOLE,
     PACK_NAME,
@@ -1957,6 +1958,7 @@ def checker(layout: MarkdownLayout) -> Check:
             issues.append("List each issuer source relied on with its exact name and sha256.")
         issues += prose_issues(text, {m: v.decode("utf-8") for m, v in task.accepted.items()})
         issues += figure_issues(text)
+        issues += calc_issues(text)
         issues += _front_matter_score_issues(text)
         if task.module_id == "CP-L10":
             issues += _key_figure_issues(task, text)
