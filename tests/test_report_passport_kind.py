@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from test_library_page_browser import visit
+from browser_helper import visit
 
 from deploy_vii.contracts import (
     Citation,
