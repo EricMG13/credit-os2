@@ -215,7 +215,7 @@ export function classifyMeasures(
       delta: shown && sign !== null ? delta : null,
       sign: shown ? sign : null,
       tone: toned === "none" || unresolved ? null : toned,
-      reason: stated(reason.replace(/ · Same-period analysis change$/, ""), pathway),
+      reason: statedReason(reason.replace(/ · Same-period analysis change$/, ""), pathway),
       cause,
       effect: effectOf(entry, issuer, effect, pathway),
       href: !entry
@@ -249,7 +249,7 @@ function effectOf(
   return text ? { kind: "written", text } : null;
 }
 
-export function stated(reason: string, pathway?: string | null) {
+export function statedReason(reason: string, pathway?: string | null) {
   return containsReference(reason) ? "See comparison evidence." : words(reason, pathway);
 }
 

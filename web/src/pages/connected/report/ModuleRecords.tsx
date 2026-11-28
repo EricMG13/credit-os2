@@ -27,7 +27,7 @@ import {
   RECORD_KINDS,
   readableTitle,
   scaleNote,
-  statedGap,
+  statedGapLabel,
   tableWithCellWords,
   unitColumn,
   type AmountColumn,
@@ -107,7 +107,7 @@ function barLegend({ amount, negative }: { amount: boolean; negative: boolean })
 
 /** A stated gap of the compact view: its leading words, the full text for every reader. */
 function gapChip(cell: string, pathway?: string | null) {
-  const words = statedGap(cell);
+  const words = statedGapLabel(cell);
   if (words === null) return undefined;
   const text = readerText(cell, pathway);
   return (

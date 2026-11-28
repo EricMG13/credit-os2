@@ -112,7 +112,8 @@ npm --prefix web test
   because each snapshot they build is read by the real React reader; under `CI=true` a missing
   reader fails the test instead of skipping it. A `web` job runs the connected
   application's gates from `web/package.json`: lint, format, types, unused code, duplication,
-  the component tests, the build and the script tests. `npm audit` and the browser file check
+  the component tests, the build and the script tests, plus Fallow (`npx --yes fallow@3.8.1
+  dead-code --root web`, `docs/rulings/2026-11-28-fallow-in-ci.md`). `npm audit` and the browser file check
   stay local (`npm --prefix web run gates`).
 - Recommended local skips: once the `web` job has passed on your latest commit, do not repeat its
   steps locally. Run only `npm --prefix web run gates:local` (audit, then the browser file

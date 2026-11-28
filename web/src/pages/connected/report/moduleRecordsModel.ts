@@ -675,7 +675,7 @@ const STATED_GAP =
   /^(not (?:supplied|stated|calculable|modell?ed|applicable|established|available|disclosed|extracted|provided|reported)|withheld)(?=$|[\s:;,.])/i;
 
 /** The leading words of a stated gap ("Not supplied: …" → "Not supplied"), or null. */
-export function statedGap(cell: string) {
+export function statedGapLabel(cell: string) {
   return STATED_GAP.exec(cell.trim())?.[1] ?? null;
 }
 

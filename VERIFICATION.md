@@ -4,6 +4,19 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-28 — Fallow duplicate exports after PR #150, and a correction to the entry below
+
+- PR #150 added two exports whose names other files also export, so `fallow dead-code --root web`
+  reported two duplicate pairs on main `549fa926`. Renamed `changes/model.ts` `stated` to
+  `statedReason` and `moduleRecordsModel.ts` `statedGap` to `statedGapLabel`, with their callers
+  and tests; behaviour and the `pathway` argument are unchanged. Fallow reports 0 issues.
+- Correction to the PR #184 entry below: its figures were measured on `06e1c997`, before main
+  (PR #150) was merged in. On the merged code, `test:file:gates` was killed at its 300 s limit on
+  macOS after `/signal/main/settings/digests` (it is not in PR CI); Vitest under full parallel
+  load passed 688 of 690 files, the two timeouts being in files the PR did not change. The
+  post-merge review found the passport test importing the deleted browser module (fixed in
+  `fa3301cb`) and this record's early claims.
+
 ## 2026-11-28 — Gemini settings, static frontend retirement, and React Fallow cleanup
 
 - Base `origin/main` (`06e1c997`), branch `gemini_model_settings`.
