@@ -1,0 +1,1047 @@
+"""Per-run Sector RV Bloomberg refresh adapter (Slice 3 / D-07).
+
+Engine-layer module (`.importlinter`): imports only stdlib and `deploy_vii.*`. Never imports
+`openpyxl` or writes `.xlsx` files; only inspects OOXML bytes and orchestrates an external
+Work PC command or injected test double.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import logging
+import os
+import re
+import subprocess
+import tempfile
+import zlib
+from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Literal, Protocol
+from urllib.parse import unquote
+from xml.etree import ElementTree as ET
+from zipfile import BadZipFile, ZipFile
+
+from deploy_vii.contracts import Span
+from deploy_vii.inputs import portfolio_export as pe
+from deploy_vii.platform_io import flags, regular_open
+from deploy_vii.preparation import MAX_BYTES, Extraction, xlsx_content
+
+_LOG = logging.getLogger(__name__)
+
+REFRESH_CMD_ENV = "CREDIT_OS_SECTOR_RV_REFRESH_CMD"
+RECEIPT_FILENAME = "sector-rv-refresh.json"
+SCHEMA_VERSION = "sector-rv-refresh/1"
+MAX_ZIP_MEMBERS = 2_000
+DEFAULT_TIMEOUT_S = 180.0
+CLOCK_SKEW_SECONDS = 60
+MAX_NOTE_CHARS = 240
+MAX_LISTED_UNRESOLVED = 20
+TOLD = ("CP-0", "CP-3", "CP-6")
+
+MARKET_COLUMNS = (
+    "Company",
+    "Borrower Name",
+    "Bloomberg ID",
+    "FIGI",
+    "Loan Type",
+    "Ranking",
+    "Size ($Mn)",
+    "Margin",
+    "Maturity",
+)
+DATE_COLUMN_NAMES = frozenset(
+    {"as of", "as of date", "date", "observation date", "market date", "pricing date"}
+)
+META_SHEET_NAMES = frozenset({"scope", "metadata"})
+
+_QUOTED_STR_RX = re.compile(r'"(?:""|[^"])*"')
+BLOOMBERG_FORMULA_RX = re.compile(
+    r"(?:^|[^A-Za-z0-9_])(?:_xlfn\.)?(?:BDP|BDH|BDS|BQL)\s*\(",
+    re.IGNORECASE,
+)
+
+_FATAL_EXACT = frozenset(
+    {
+        "#getting_data",
+        "#name?",
+        "#value!",
+        "#ref!",
+        "#calc!",
+        "#spill!",
+        "#error!",
+        "#div/0!",
+        "#num!",
+        "#null!",
+        "#connect!",
+        "#field!",
+        "#busy!",
+        "#blocked!",
+    }
+)
+_FATAL_PREFIXES = (
+    "#n/a requesting data",
+    "#n/a connection",
+    "#n/a authorization",
+    "#n/a real time",
+    "#n/a limit",
+    "#n/a daily capacity",
+)
+_BENIGN_GAPS = frozenset(
+    {
+        "#n/a n/a",
+        "#n/a field not applicable",
+        "#n/a invalid security",
+        "#n/a review",
+        "#n/a unknown",
+    }
+)
+
+_UNC_PATH_RX = re.compile(r"\\\\[^\s,;:'\"()\[\]{}]+(?:\\[^\s,;:'\"()\[\]{}]+)*")
+_WIN_PATH_RX = re.compile(r"[A-Za-z]:[\\/][^\s,;:'\"()\[\]{}]*")
+_PATH_LEAD = r"(?:^|(?<=[\s'\"(=:,\[{]))"
+_POSIX_ROOT_RX = re.compile(
+    rf"{_PATH_LEAD}/(?:Users|home|private|tmp|var|opt|etc|mnt|Volumes|root|usr)\b[^\s,;:'\"()\[\]{{}}]*"
+)
+_POSIX_MULTI_RX = re.compile(rf"{_PATH_LEAD}/[A-Za-z0-9._-]+(?:/[^\s,;:'\"()\[\]{{}}]+)+")
+_HOME_PATH_RX = re.compile(rf"{_PATH_LEAD}~/[^\s,;:'\"()\[\]{{}}]*")
+_SHA_RX = re.compile(r"^[0-9a-f]{64}$")
+_VALID_STATUS = frozenset({"refreshed", "failed", "replay_fixture", "not_applicable"})
+
+
+def _sha256(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _fold(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _format_utc(dt: datetime) -> str:
+    aware = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+    return aware.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_utc_iso(value: str | None) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
+        return None
+    return parsed
+
+
+def sanitize_text(text: str, *, limit: int = MAX_NOTE_CHARS) -> str:
+    """Strip local Windows/POSIX paths and control characters, and cap length."""
+    cleaned = "".join(" " if ord(ch) < 32 or 127 <= ord(ch) <= 159 else ch for ch in text)
+    for rx in (_UNC_PATH_RX, _WIN_PATH_RX, _POSIX_ROOT_RX, _POSIX_MULTI_RX, _HOME_PATH_RX):
+        cleaned = rx.sub("[path]", cleaned)
+    collapsed = " ".join(cleaned.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    return collapsed[: limit - 3].rstrip() + "..."
+
+
+# --- Data contracts -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RefreshRequest:
+    run_id: str
+    source_name: str
+    source_path: Path
+    source_sha256: str
+    as_of: str
+    requested_at: str
+
+
+@dataclass(frozen=True)
+class RefresherReply:
+    ok: bool
+    reset_confirmed: bool
+    refreshed_at: str | None = None
+    reason: str = ""
+    adapter_name: str = ""
+
+
+@dataclass(frozen=True)
+class RefreshReceipt:
+    status: Literal["refreshed", "failed", "replay_fixture", "not_applicable"]
+    source_name: str
+    original_sha256: str
+    snapshot_sha256: str | None = None
+    refreshed_at: str | None = None
+    observation_dates: tuple[str, ...] = ()
+    unresolved_cells: tuple[tuple[str, str], ...] = ()
+    reason: str = ""
+    adapter_name: str = ""
+
+
+@dataclass(frozen=True)
+class SectorRvCheck:
+    workbooks: tuple[RefreshReceipt, ...] = ()
+    snapshots: Mapping[str, bytes] = field(default_factory=lambda: MappingProxyType({}))
+    case_kind: str = ""
+    refresh_configured: bool = False
+
+
+NOT_APPLICABLE = SectorRvCheck(
+    workbooks=(),
+    snapshots=MappingProxyType({}),
+    case_kind="",
+    refresh_configured=False,
+)
+
+
+@dataclass(frozen=True)
+class InspectedWorkbook:
+    source_name: str
+    original_sha256: str
+    rv_sheets: tuple[str, ...]
+    has_bloomberg_formulas: bool
+    formula_cells: tuple[str, ...]
+    observation_dates: tuple[str, ...]
+    classification: Literal["formula_bearing", "replay_fixture"]
+
+
+@dataclass(frozen=True)
+class SectorRvInspection:
+    workbooks: tuple[InspectedWorkbook, ...]
+    case_kind: str
+    refresh_configured: bool
+
+    def as_check(self) -> SectorRvCheck:
+        if not self.workbooks:
+            return NOT_APPLICABLE
+        receipts = tuple(
+            RefreshReceipt(
+                status="replay_fixture" if not book.has_bloomberg_formulas else "not_applicable",
+                source_name=book.source_name,
+                original_sha256=book.original_sha256,
+                observation_dates=book.observation_dates,
+                reason=(
+                    "static development replay workbook without Bloomberg formulas"
+                    if not book.has_bloomberg_formulas
+                    else "formula-bearing Sector RV workbook pending live Bloomberg refresh"
+                ),
+            )
+            for book in self.workbooks
+        )
+        return SectorRvCheck(
+            workbooks=receipts,
+            snapshots=MappingProxyType({}),
+            case_kind=self.case_kind,
+            refresh_configured=self.refresh_configured,
+        )
+
+
+# --- Refresher protocol and Work PC subprocess adapter --------------------------------------------
+
+
+class SectorRvRefresher(Protocol):
+    def refresh(self, request: RefreshRequest, output_path: Path) -> RefresherReply: ...
+
+
+@dataclass(frozen=True)
+class _UnconfiguredRefresher:
+    reason: str
+    adapter_name: str = "work-pc-unconfigured"
+
+    def refresh(self, request: RefreshRequest, output_path: Path) -> RefresherReply:
+        return RefresherReply(
+            ok=False,
+            reset_confirmed=False,
+            refreshed_at=None,
+            reason=sanitize_text(self.reason),
+            adapter_name=self.adapter_name,
+        )
+
+
+class WorkPcCommandRefresher:
+    """Execute the Work PC Bloomberg refresh command (`shell=False`, bounded timeout)."""
+
+    def __init__(
+        self,
+        argv: Sequence[str],
+        *,
+        timeout_s: float = DEFAULT_TIMEOUT_S,
+        adapter_name: str = "work-pc-cmd",
+    ) -> None:
+        if not argv or any(
+            not isinstance(part, str) or not part or "\x00" in part for part in argv
+        ):
+            raise ValueError("Work PC command argv must be non-empty strings without NUL bytes")
+        self.argv = tuple(argv)
+        self.timeout_s = timeout_s
+        self.adapter_name = adapter_name
+
+    def refresh(self, request: RefreshRequest, output_path: Path) -> RefresherReply:
+        cmd = [
+            *self.argv,
+            "--input",
+            str(request.source_path),
+            "--output",
+            str(output_path),
+            "--run-id",
+            request.run_id,
+            "--as-of",
+            request.as_of,
+        ]
+        try:
+            done = subprocess.run(
+                cmd,
+                shell=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=self.timeout_s,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return RefresherReply(
+                ok=False,
+                reset_confirmed=False,
+                reason=f"Work PC Bloomberg refresh timed out after {self.timeout_s:g}s",
+                adapter_name=self.adapter_name,
+            )
+        except (OSError, UnicodeDecodeError) as error:
+            return RefresherReply(
+                ok=False,
+                reset_confirmed=False,
+                reason=sanitize_text(f"Work PC Bloomberg refresh failed to start: {error}"),
+                adapter_name=self.adapter_name,
+            )
+        return _parse_command_output(done, self.adapter_name)
+
+
+def _parse_command_output(
+    done: subprocess.CompletedProcess[str], adapter_name: str
+) -> RefresherReply:
+    payload: dict[str, Any] | None = None
+    if done.stdout.strip():
+        try:
+            loaded = json.loads(done.stdout)
+            if isinstance(loaded, dict):
+                payload = loaded
+        except ValueError:
+            payload = None
+    if done.returncode != 0:
+        detail = ""
+        if payload is not None:
+            raw_msg = payload.get("reason") or payload.get("note") or ""
+            detail = str(raw_msg) if isinstance(raw_msg, str) else ""
+        if not detail:
+            detail = done.stderr.strip() or done.stdout.strip() or f"exit code {done.returncode}"
+        return RefresherReply(
+            ok=False,
+            reset_confirmed=False,
+            reason=sanitize_text(detail),
+            adapter_name=adapter_name,
+        )
+    if payload is None:
+        return RefresherReply(
+            ok=False,
+            reset_confirmed=False,
+            reason="Work PC Bloomberg refresh returned malformed JSON",
+            adapter_name=adapter_name,
+        )
+    ok = payload.get("ok") is True
+    reset_confirmed = payload.get("reset_confirmed") is True
+    raw_ts = payload.get("refreshed_at")
+    refreshed_at = raw_ts if isinstance(raw_ts, str) else None
+    raw_reason = payload.get("reason") if payload.get("reason") is not None else payload.get("note")
+    reason = sanitize_text(raw_reason) if isinstance(raw_reason, str) else ""
+    return RefresherReply(
+        ok=ok,
+        reset_confirmed=reset_confirmed,
+        refreshed_at=refreshed_at,
+        reason=reason,
+        adapter_name=adapter_name,
+    )
+
+
+def _parse_cmd_env(environ: Mapping[str, str]) -> tuple[tuple[str, ...] | None, str]:
+    raw = environ.get(REFRESH_CMD_ENV, "").strip()
+    if not raw:
+        return (
+            None,
+            (
+                f"Work PC Bloomberg refresh adapter is not configured (set {REFRESH_CMD_ENV} "
+                "on the Work PC)"
+            ),
+        )
+    if "\x00" in raw:
+        return None, f"{REFRESH_CMD_ENV} contains NUL bytes"
+    if raw.startswith("["):
+        try:
+            parsed = json.loads(raw)
+        except ValueError as error:
+            return None, sanitize_text(f"{REFRESH_CMD_ENV} is malformed JSON: {error}")
+        if (
+            not isinstance(parsed, list)
+            or not parsed
+            or not all(
+                isinstance(item, str) and item.strip() and "\x00" not in item for item in parsed
+            )
+        ):
+            return None, f"{REFRESH_CMD_ENV} must be a non-empty JSON array of strings"
+        return tuple(parsed), ""
+    return (raw,), ""
+
+
+def is_refresh_configured(environ: Mapping[str, str]) -> bool:
+    argv, _ = _parse_cmd_env(environ)
+    return argv is not None
+
+
+def is_unconfigured(refresher: SectorRvRefresher | None) -> bool:
+    return isinstance(refresher, _UnconfiguredRefresher)
+
+
+def default_refresher(environ: Mapping[str, str]) -> SectorRvRefresher:
+    argv, problem = _parse_cmd_env(environ)
+    if argv is None:
+        return _UnconfiguredRefresher(reason=problem)
+    return WorkPcCommandRefresher(argv)
+
+
+# --- Bounded OOXML inspection ---------------------------------------------------------------------
+
+
+def _validate_xlsx_bounds(raw: bytes) -> None:
+    if len(raw) > MAX_BYTES:
+        raise ValueError(f"workbook exceeds {MAX_BYTES // (1024 * 1024)} MB limit")
+    if not raw.startswith(b"PK\x03\x04"):
+        raise ValueError("not an OOXML workbook archive")
+    try:
+        with ZipFile(io.BytesIO(raw)) as archive:
+            infos = archive.infolist()
+    except (BadZipFile, OSError, ValueError) as error:
+        raise ValueError(f"invalid OOXML ZIP archive: {error}") from error
+    if len(infos) > MAX_ZIP_MEMBERS:
+        raise ValueError(f"workbook exceeds {MAX_ZIP_MEMBERS:,} ZIP members")
+
+
+def _market_index(head: Sequence[pe.Cell]) -> dict[str, int] | None:
+    heads = [_fold(cell.text) for cell in head]
+    index: dict[str, int] = {}
+    for column in MARKET_COLUMNS:
+        hits = [i for i, name in enumerate(heads) if name == _fold(column)]
+        if len(hits) > 1:
+            return None
+        if hits:
+            index[column] = hits[0]
+    if (
+        not {"FIGI", "Bloomberg ID"} <= index.keys()
+        or not {"Company", "Borrower Name"} & index.keys()
+    ):
+        return None
+    return index
+
+
+def _rv_header_rows(raw: bytes) -> dict[str, int]:
+    """Map RV sheet title -> 1-based header row number."""
+    found: dict[str, int] = {}
+    with pe.reading(cached_formulas=True):
+        for name in pe.workbook_sheets(raw):
+            rows = pe.sheet_rows(raw, name, exact=True)
+            if not rows:
+                continue
+            first = next(
+                ((num, cells) for num, cells in rows if any(c.text.strip() for c in cells)),
+                None,
+            )
+            if first is not None and _market_index(first[1]) is not None:
+                found[name] = first[0]
+    return found
+
+
+def _matches_bloomberg_formula(expr: str) -> bool:
+    stripped = _QUOTED_STR_RX.sub('""', expr)
+    return bool(BLOOMBERG_FORMULA_RX.search(stripped))
+
+
+def _parse_formula_tag(text: str) -> tuple[str, str, str | None] | None:
+    try:
+        node = ET.fromstring(text)
+    except ET.ParseError:
+        return None
+    return (node.text or "").strip(), node.attrib.get("t", ""), node.attrib.get("si")
+
+
+def _collect_shared_bloomberg(spans: Sequence[Span]) -> set[str]:
+    shared_bbg: set[str] = set()
+    for span in spans:
+        if span.data_type == "metadata" or span.formula is None:
+            continue
+        text = span.formula.strip()
+        if not text.startswith("<"):
+            continue
+        parsed = _parse_formula_tag(text)
+        if parsed is None:
+            continue
+        expr, kind, si = parsed
+        if kind == "shared" and si is not None and expr and _matches_bloomberg_formula(expr):
+            sheet_part, _, _ = span.locator.partition("!")
+            shared_bbg.add(f"{sheet_part}:{si}")
+    return shared_bbg
+
+
+def _formula_is_bloomberg(span: Span, sheet_part: str, shared_bbg: AbstractSet[str]) -> bool:
+    if span.formula is None:
+        return False
+    text = span.formula.strip()
+    if text.startswith("<"):
+        parsed = _parse_formula_tag(text)
+        if parsed is None:
+            return False
+        expr, kind, si = parsed
+        if expr:
+            return _matches_bloomberg_formula(expr)
+        return kind == "shared" and si is not None and f"{sheet_part}:{si}" in shared_bbg
+    return _matches_bloomberg_formula(text)
+
+
+def _span_locator(span: Span) -> tuple[str, str, int]:
+    sheet_part, _, address = span.locator.partition("!")
+    sheet_name = unquote(sheet_part.removeprefix("sheet:"))
+    digits = address.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+    row_num = int(digits) if digits.isdigit() else 0
+    return sheet_name, address, row_num
+
+
+def _is_fatal_token(value: str) -> bool:
+    folded = _fold(value)
+    return folded in _FATAL_EXACT or any(folded.startswith(prefix) for prefix in _FATAL_PREFIXES)
+
+
+def _is_benign_gap(value: str) -> bool:
+    return _fold(value) in _BENIGN_GAPS
+
+
+def _extract_observation_dates(raw: bytes, rv_headers: Mapping[str, int]) -> tuple[str, ...]:
+    dates: set[str] = set()
+    with pe.reading(cached_formulas=True):
+        for name in pe.workbook_sheets(raw):
+            rows = pe.sheet_rows(raw, name, exact=True)
+            if not rows:
+                continue
+            if name in rv_headers:
+                _collect_rv_dates(rows, rv_headers[name], dates)
+            elif _fold(name) in META_SHEET_NAMES:
+                _collect_meta_dates(rows, dates)
+    return tuple(sorted(dates))
+
+
+def _collect_rv_dates(
+    rows: Sequence[tuple[int, Sequence[pe.Cell]]], header_row: int, dates: set[str]
+) -> None:
+    head = next((cells for num, cells in rows if num == header_row), None)
+    if head is None:
+        return
+    date_cols = [i for i, cell in enumerate(head) if _fold(cell.text) in DATE_COLUMN_NAMES]
+    for num, cells in rows:
+        if num <= header_row:
+            continue
+        for idx in date_cols:
+            if idx < len(cells) and (parsed := pe.read_date(cells[idx])) is not None:
+                dates.add(parsed.isoformat())
+
+
+def _collect_meta_dates(rows: Sequence[tuple[int, Sequence[pe.Cell]]], dates: set[str]) -> None:
+    for _, cells in rows:
+        for cell in cells:
+            if (parsed := pe.read_date(cell)) is not None:
+                dates.add(parsed.isoformat())
+
+
+def _bloomberg_formula_cells(extraction: Extraction) -> tuple[str, ...]:
+    shared_bbg = _collect_shared_bloomberg(extraction.spans)
+    cells: list[str] = []
+    for span in extraction.spans:
+        sheet_part, _, _ = span.locator.partition("!")
+        if _formula_is_bloomberg(span, sheet_part, shared_bbg):
+            sheet_name, address, _ = _span_locator(span)
+            cells.append(f"{sheet_name}!{address}")
+    return tuple(cells)
+
+
+def inspect_sources(
+    files: Mapping[str, bytes], *, case_kind: str, refresh_configured: bool
+) -> SectorRvInspection:
+    """Pure offline inspection of `.xlsx` sources (bounded; zero disk writes or subprocesses)."""
+    books: list[InspectedWorkbook] = []
+    for name in sorted(files):
+        if not name.lower().endswith(".xlsx"):
+            continue
+        raw = files[name]
+        _validate_xlsx_bounds(raw)
+        extraction = xlsx_content(raw)
+        rv_headers = _rv_header_rows(raw)
+        if not rv_headers:
+            continue
+        formula_cells = _bloomberg_formula_cells(extraction)
+        has_bbg = bool(formula_cells)
+        obs_dates = _extract_observation_dates(raw, rv_headers)
+        books.append(
+            InspectedWorkbook(
+                source_name=name,
+                original_sha256=_sha256(raw),
+                rv_sheets=tuple(rv_headers),
+                has_bloomberg_formulas=has_bbg,
+                formula_cells=formula_cells,
+                observation_dates=obs_dates,
+                classification="formula_bearing" if has_bbg else "replay_fixture",
+            )
+        )
+    return SectorRvInspection(
+        workbooks=tuple(books),
+        case_kind=case_kind,
+        refresh_configured=refresh_configured,
+    )
+
+
+# --- Post-refresh verification & refresh execution ------------------------------------------------
+
+
+def _read_regular_output(output_path: Path) -> tuple[bytes | None, str]:
+    try:
+        if output_path.is_symlink():
+            return None, "refresher output must not be a symlink"
+        if not output_path.exists():
+            return None, "refresher did not write output workbook"
+        fd = regular_open(output_path, os.O_RDONLY | flags("O_NOFOLLOW"))
+        with os.fdopen(fd, "rb") as stream:
+            if os.fstat(stream.fileno()).st_size > MAX_BYTES:
+                return None, f"refreshed workbook exceeds {MAX_BYTES // (1024 * 1024)} MB limit"
+            raw = stream.read(MAX_BYTES + 1)
+    except OSError as error:
+        return None, sanitize_text(f"refreshed workbook could not be read safely: {error}")
+    if len(raw) > MAX_BYTES:
+        return None, f"refreshed workbook exceeds {MAX_BYTES // (1024 * 1024)} MB limit"
+    return raw, ""
+
+
+def _scan_refreshed_spans(
+    extraction: Extraction, rv_headers: Mapping[str, int]
+) -> tuple[str | None, tuple[tuple[str, str], ...], int]:
+    """Return `(fatal_error, unresolved_cells, resolved_non_gap_count)`."""
+    shared_bbg = _collect_shared_bloomberg(extraction.spans)
+    unresolved: list[tuple[str, str]] = []
+    resolved = 0
+    for span in extraction.spans:
+        if span.data_type == "metadata":
+            continue
+        sheet_part, _, _ = span.locator.partition("!")
+        sheet_name, address, row_num = _span_locator(span)
+        loc = f"{sheet_name}!{address}"
+        is_bbg = _formula_is_bloomberg(span, sheet_part, shared_bbg)
+        if is_bbg and span.cached_value is None:
+            return f"Bloomberg formula at {loc} has no cached value", (), 0
+        if sheet_name in rv_headers and span.formula is not None and span.cached_value is None:
+            return f"Sector RV formula at {loc} has no cached value", (), 0
+        raw_val = (span.cached_value if span.formula is not None else span.text) or ""
+        val = raw_val.strip()
+        is_typed_err = span.data_type == "e" and not _is_benign_gap(val)
+        if is_bbg and (_is_fatal_token(val) or is_typed_err):
+            return f"Bloomberg formula at {loc} returned fatal token {val}", (), 0
+        if sheet_name not in rv_headers:
+            continue
+        if _is_fatal_token(val) or is_typed_err:
+            return f"Sector RV cell {loc} holds fatal token {val}", (), 0
+        if row_num > rv_headers[sheet_name] and val:
+            if _is_benign_gap(val):
+                unresolved.append((sanitize_text(loc), sanitize_text(val)))
+            else:
+                resolved += 1
+    return None, tuple(unresolved), resolved
+
+
+def _failed_receipt(
+    source_name: str, original_sha256: str, reason: str, adapter_name: str
+) -> tuple[RefreshReceipt, None]:
+    return (
+        RefreshReceipt(
+            status="failed",
+            source_name=source_name,
+            original_sha256=original_sha256,
+            reason=sanitize_text(reason),
+            adapter_name=sanitize_text(adapter_name, limit=80),
+        ),
+        None,
+    )
+
+
+def _check_reply_metadata(reply: RefresherReply, requested_at: str) -> tuple[str | None, str]:
+    reply_reason = sanitize_text(reply.reason)
+    if not reply.ok:
+        return None, reply_reason or "Work PC Bloomberg refresh failed"
+    if not reply.reset_confirmed:
+        return None, reply_reason or "refresher did not confirm Bloomberg reset/refresh"
+    ref_dt = _parse_utc_iso(reply.refreshed_at)
+    req_dt = _parse_utc_iso(requested_at)
+    if ref_dt is None or req_dt is None or ref_dt < req_dt - timedelta(seconds=CLOCK_SKEW_SECONDS):
+        return None, "refresher returned invalid or stale refreshed_at UTC timestamp"
+    return _format_utc(ref_dt), ""
+
+
+def _verify_output_content(
+    output_bytes: bytes,
+    original_sha256: str,
+) -> tuple[str | None, str | None, tuple[str, ...], tuple[tuple[str, str], ...]]:
+    """Return `(snapshot_sha256, error, observation_dates, unresolved_cells)`."""
+    snapshot_sha256 = _sha256(output_bytes)
+    if snapshot_sha256 == original_sha256:
+        return None, "refresher returned the unrefreshed input workbook unchanged", (), ()
+    try:
+        _validate_xlsx_bounds(output_bytes)
+        extraction = xlsx_content(output_bytes)
+        rv_headers = _rv_header_rows(output_bytes)
+    except (
+        ValueError,
+        BadZipFile,
+        ET.ParseError,
+        KeyError,
+        UnicodeDecodeError,
+        zlib.error,
+        EOFError,
+        RuntimeError,
+    ) as error:
+        return None, f"refreshed workbook failed OOXML inspection: {error}", (), ()
+    if not rv_headers:
+        return None, "refreshed workbook has no Sector RV sheet", (), ()
+    fatal, unresolved, resolved = _scan_refreshed_spans(extraction, rv_headers)
+    if fatal is not None:
+        return None, fatal, (), ()
+    if resolved == 0:
+        return None, "no market data values resolved on refreshed Sector RV sheet", (), ()
+    return snapshot_sha256, None, _extract_observation_dates(output_bytes, rv_headers), unresolved
+
+
+def verify_refreshed_workbook(
+    source_name: str,
+    original_sha256: str,
+    requested_at: str,
+    output_path: Path,
+    reply: RefresherReply,
+) -> tuple[RefreshReceipt, bytes | None]:
+    """Validate refresher reply, file safety, OOXML bounds, caches, and error tokens."""
+    adapter = sanitize_text(reply.adapter_name, limit=80)
+    refreshed_at, meta_err = _check_reply_metadata(reply, requested_at)
+    if refreshed_at is None:
+        return _failed_receipt(source_name, original_sha256, meta_err, adapter)
+    output_bytes, io_err = _read_regular_output(output_path)
+    if output_bytes is None:
+        return _failed_receipt(source_name, original_sha256, io_err, adapter)
+    snapshot_sha256, content_err, obs_dates, unresolved = _verify_output_content(
+        output_bytes, original_sha256
+    )
+    if snapshot_sha256 is None or content_err is not None:
+        return _failed_receipt(
+            source_name,
+            original_sha256,
+            content_err or "refreshed workbook failed verification",
+            adapter,
+        )
+    return (
+        RefreshReceipt(
+            status="refreshed",
+            source_name=source_name,
+            original_sha256=original_sha256,
+            snapshot_sha256=snapshot_sha256,
+            refreshed_at=refreshed_at,
+            observation_dates=obs_dates,
+            unresolved_cells=unresolved,
+            reason=sanitize_text(reply.reason),
+            adapter_name=adapter,
+        ),
+        output_bytes,
+    )
+
+
+def refresh_workbook(  # noqa: PLR0913 - explicit workbook metadata and test clock injection
+    source_name: str,
+    raw: bytes,
+    *,
+    run_id: str,
+    as_of: str,
+    refresher: SectorRvRefresher,
+    clock: Callable[[], datetime] | None = None,
+) -> tuple[RefreshReceipt, bytes | None]:
+    """Stage a read-only copy of `raw`, invoke `refresher`, and strictly verify output."""
+    original_sha256 = _sha256(raw)
+    requested_at = _format_utc((clock or _utc_now)())
+    with tempfile.TemporaryDirectory(prefix="sector-rv-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        staged_in = tmp / "staged_in.xlsx"
+        staged_out = tmp / "staged_out.xlsx"
+        staged_in.write_bytes(raw)
+        os.chmod(staged_in, 0o444)
+        try:
+            request = RefreshRequest(
+                run_id=run_id,
+                source_name=source_name,
+                source_path=staged_in,
+                source_sha256=original_sha256,
+                as_of=as_of,
+                requested_at=requested_at,
+            )
+            reply = refresher.refresh(request, staged_out)
+            return verify_refreshed_workbook(
+                source_name, original_sha256, requested_at, staged_out, reply
+            )
+        finally:
+            if staged_in.exists():
+                os.chmod(staged_in, 0o600)
+
+
+def prepare_sources(  # noqa: PLR0913 - explicit run metadata and test clock injection
+    files: Mapping[str, bytes],
+    *,
+    run_id: str,
+    as_of: str,
+    case_kind: str,
+    refresher: SectorRvRefresher | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> SectorRvCheck:
+    """Inspect `.xlsx` sources and execute per-run refresh for formula-bearing RV books."""
+    active_refresher = default_refresher(os.environ) if refresher is None else refresher
+    configured = not is_unconfigured(active_refresher)
+    inspection = inspect_sources(files, case_kind=case_kind, refresh_configured=configured)
+    if not inspection.workbooks:
+        return NOT_APPLICABLE
+    receipts: list[RefreshReceipt] = []
+    snapshots: dict[str, bytes] = {}
+    for book in inspection.workbooks:
+        if not book.has_bloomberg_formulas:
+            receipts.append(
+                RefreshReceipt(
+                    status="replay_fixture",
+                    source_name=book.source_name,
+                    original_sha256=book.original_sha256,
+                    observation_dates=book.observation_dates,
+                    reason="static development replay workbook without Bloomberg formulas",
+                )
+            )
+            continue
+        receipt, refreshed_bytes = refresh_workbook(
+            book.source_name,
+            files[book.source_name],
+            run_id=run_id,
+            as_of=as_of,
+            refresher=active_refresher,
+            clock=clock,
+        )
+        receipts.append(receipt)
+        if receipt.status == "refreshed" and refreshed_bytes is not None:
+            snapshots[book.source_name] = refreshed_bytes
+    return SectorRvCheck(
+        workbooks=tuple(receipts),
+        snapshots=MappingProxyType(snapshots),
+        case_kind=case_kind,
+        refresh_configured=configured,
+    )
+
+
+# --- Instructions, readiness, and receipt JSON persistence ----------------------------------------
+
+
+def _refreshed_instruction(item: RefreshReceipt) -> str:
+    dates = (
+        ", ".join(item.observation_dates) if item.observation_dates else "not stated in workbook"
+    )
+    lines = [
+        (
+            f"Sector RV workbook `{item.source_name}` was refreshed via the Work PC Bloomberg "
+            f"adapter (refreshed_at: {item.refreshed_at}; pinned snapshot sha256: "
+            f"`{item.snapshot_sha256}`; observation dates in workbook: {dates}). Keep "
+            "`refreshed_at` separate from market observation dates."
+        )
+    ]
+    if item.unresolved_cells:
+        listed = [
+            f"`{sanitize_text(loc)}` ({sanitize_text(tok)})"
+            for loc, tok in item.unresolved_cells[:MAX_LISTED_UNRESOLVED]
+        ]
+        extra = len(item.unresolved_cells) - MAX_LISTED_UNRESOLVED
+        suffix = f"; plus {extra} more in `{RECEIPT_FILENAME}`" if extra > 0 else ""
+        lines.append(
+            "Per-security vendor gaps remain in the refreshed workbook and must be recorded as "
+            f"explicit gaps under `## Gaps` (never interpolated): {', '.join(listed)}{suffix}."
+        )
+    return "\n".join(lines) + "\n\n"
+
+
+def _failed_instruction(item: RefreshReceipt) -> str:
+    detail = item.reason or "Work PC Bloomberg refresh failed"
+    return (
+        f"Sector RV workbook `{item.source_name}` failed Bloomberg refresh ({detail}) and was "
+        "withheld from this run's pinned sources so stale cached values are not treated as fresh. "
+        "Record dependent market and relative-value items under `## Gaps` and proceed with "
+        "independent analysis.\n\n"
+    )
+
+
+def _replay_instruction(item: RefreshReceipt) -> str:
+    dates = ", ".join(item.observation_dates) if item.observation_dates else "not stated"
+    return (
+        f"Sector RV workbook `{item.source_name}` is a static development replay without Bloomberg "
+        f"formulas (observation dates: {dates}; no live Bloomberg refresh ran). Note this scope "
+        "limitation under `## Sources` / `## Gaps`.\n\n"
+    )
+
+
+def instructions(check: SectorRvCheck, module: str) -> str:
+    """Module instructions for `CP-0`, `CP-3`, and `CP-6`; `""` when no RV workbook exists."""
+    if not check.workbooks or module not in TOLD:
+        return ""
+    parts: list[str] = []
+    for item in check.workbooks:
+        if item.status == "refreshed":
+            parts.append(_refreshed_instruction(item))
+        elif item.status == "failed":
+            parts.append(_failed_instruction(item))
+        elif item.status == "replay_fixture" and check.case_kind != "synthetic":
+            parts.append(_replay_instruction(item))
+    return "".join(parts)
+
+
+def readiness_lines(check: SectorRvCheck) -> tuple[str, ...]:
+    if not check.workbooks:
+        return ()
+    lines: list[str] = []
+    for item in check.workbooks:
+        if item.status == "refreshed":
+            obs = ", ".join(item.observation_dates) if item.observation_dates else "none stated"
+            gaps = len(item.unresolved_cells)
+            lines.append(
+                f"SectorRV: {item.source_name}: refreshed at {item.refreshed_at} "
+                f"(obs: {obs}; snapshot: {item.snapshot_sha256}; vendor gaps: {gaps})"
+            )
+        elif item.status == "failed":
+            lines.append(
+                f"SectorRV: {item.source_name}: FAILED ({item.reason}); stale workbook withheld"
+            )
+        elif item.status == "replay_fixture":
+            lines.append(f"SectorRV: {item.source_name}: static replay fixture (no formulas)")
+        else:
+            state = "configured" if check.refresh_configured else "not configured"
+            lines.append(
+                f"SectorRV: {item.source_name}: formula-bearing, pending live refresh "
+                f"(adapter {state})"
+            )
+    return tuple(lines)
+
+
+def receipt_payload(check: SectorRvCheck) -> dict[str, Any]:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "case_kind": check.case_kind,
+        "refresh_configured": check.refresh_configured,
+        "workbooks": [
+            {
+                "status": item.status,
+                "source_name": item.source_name,
+                "original_sha256": item.original_sha256,
+                "snapshot_sha256": item.snapshot_sha256,
+                "refreshed_at": item.refreshed_at,
+                "observation_dates": list(item.observation_dates),
+                "unresolved_cells": [[loc, tok] for loc, tok in item.unresolved_cells],
+                "reason": item.reason,
+                "adapter_name": item.adapter_name,
+            }
+            for item in check.workbooks
+        ],
+    }
+
+
+def receipt_json_bytes(check: SectorRvCheck) -> bytes:
+    return (json.dumps(receipt_payload(check), indent=2) + "\n").encode("utf-8")
+
+
+def _parse_receipt_entry(entry: object) -> RefreshReceipt:
+    if not isinstance(entry, dict):
+        raise TypeError("receipt entry must be a JSON object")
+    status = entry.get("status")
+    source_name = entry.get("source_name")
+    original_sha = entry.get("original_sha256")
+    snapshot_sha = entry.get("snapshot_sha256")
+    refreshed_at = entry.get("refreshed_at")
+    obs_raw = entry.get("observation_dates", [])
+    unresolved_raw = entry.get("unresolved_cells", [])
+    reason = entry.get("reason", "")
+    adapter_name = entry.get("adapter_name", "")
+    if status not in _VALID_STATUS:
+        raise ValueError(f"invalid receipt status: {status!r}")
+    if not isinstance(source_name, str) or not source_name:
+        raise ValueError("receipt source_name must be a non-empty string")
+    if not isinstance(original_sha, str) or not _SHA_RX.fullmatch(original_sha):
+        raise ValueError("receipt original_sha256 must be a 64-hex sha256")
+    if snapshot_sha is not None and (
+        not isinstance(snapshot_sha, str) or not _SHA_RX.fullmatch(snapshot_sha)
+    ):
+        raise ValueError("receipt snapshot_sha256 must be None or 64-hex sha256")
+    if refreshed_at is not None and _parse_utc_iso(refreshed_at) is None:
+        raise ValueError("receipt refreshed_at must be None or UTC ISO-8601")
+    if not isinstance(obs_raw, list) or not all(isinstance(d, str) for d in obs_raw):
+        raise ValueError("receipt observation_dates must be a list of strings")
+    if not isinstance(unresolved_raw, list) or not all(
+        isinstance(pair, list) and len(pair) == 2 and all(isinstance(part, str) for part in pair)
+        for pair in unresolved_raw
+    ):
+        raise ValueError("receipt unresolved_cells must be a list of [locator, token] pairs")
+    if not isinstance(reason, str) or not isinstance(adapter_name, str):
+        raise TypeError("receipt reason and adapter_name must be strings")
+    return RefreshReceipt(
+        status=status,
+        source_name=source_name,
+        original_sha256=original_sha,
+        snapshot_sha256=snapshot_sha,
+        refreshed_at=refreshed_at,
+        observation_dates=tuple(obs_raw),
+        unresolved_cells=tuple(
+            (sanitize_text(pair[0]), sanitize_text(pair[1])) for pair in unresolved_raw
+        ),
+        reason=sanitize_text(reason),
+        adapter_name=sanitize_text(adapter_name, limit=80),
+    )
+
+
+def load_receipt_document(path: Path) -> tuple[str, bool, tuple[RefreshReceipt, ...]]:
+    """Load `(case_kind, refresh_configured, receipts)` from `<run_dir>/sector-rv-refresh.json`."""
+    if path.is_symlink():
+        raise ValueError("sector-rv-refresh.json must not be a symlink")
+    try:
+        payload = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"cannot read {RECEIPT_FILENAME}: {error}") from error
+    if not isinstance(payload, dict) or payload.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError(f"invalid {RECEIPT_FILENAME} schema_version")
+    case_kind = payload.get("case_kind", "")
+    refresh_configured = payload.get("refresh_configured", False)
+    raw_books = payload.get("workbooks")
+    if (
+        not isinstance(case_kind, str)
+        or not isinstance(refresh_configured, bool)
+        or not isinstance(raw_books, list)
+    ):
+        raise TypeError(f"malformed {RECEIPT_FILENAME} header fields")
+    return case_kind, refresh_configured, tuple(_parse_receipt_entry(item) for item in raw_books)
+
+
+def load_receipt(path: Path) -> tuple[RefreshReceipt, ...]:
+    """Load `RefreshReceipt` entries from `<run_dir>/sector-rv-refresh.json`."""
+    return load_receipt_document(path)[2]

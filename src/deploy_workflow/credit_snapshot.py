@@ -56,6 +56,7 @@ from deploy_workflow import handoff_delivery as hd
 from deploy_workflow import library_index as li
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
+from deploy_workflow import sector_rv_refresh as srv
 from deploy_workflow.cp2_scorecard import (
     ASSESSMENTS,
     FACTORS,
@@ -2623,6 +2624,25 @@ def _stored(store: rp.Store | None, key: str) -> rp.Portfolio | StoreGap | None:
 # --- The run's RV worksheet -----------------------------------------------------------------------
 
 
+def _failed_rv_gap(folder: Path) -> MarketGap | None:
+    receipt_path = folder / srv.RECEIPT_FILENAME
+    if not (receipt_path.exists() or receipt_path.is_symlink()):
+        return None
+    try:
+        receipts = srv.load_receipt(receipt_path)
+    except (OSError, ValueError, TypeError) as error:
+        reason = f"Sector RV Bloomberg refresh receipt unreadable: {error}"
+        _LOG.warning("credit snapshot: %s", reason)
+        return MarketGap(reason)
+    failed = [item for item in receipts if item.status == "failed"]
+    if not failed:
+        return None
+    details = "; ".join(f"{item.source_name}: {item.reason or 'refresh failed'}" for item in failed)
+    reason = f"Sector RV Bloomberg refresh failed: {details}"
+    _LOG.warning("credit snapshot: %s", reason)
+    return MarketGap(reason)
+
+
 def _market_sheets(
     folder: Path, sources: Mapping[str, object] | str
 ) -> tuple[MarketSheet, ...] | MarketGap:
@@ -2639,6 +2659,8 @@ def _market_sheets(
         sheet = None if name == "context" else _market_source(folder, name, pin)
         if sheet is not None:
             found.append(sheet)
+    if not found and (gap := _failed_rv_gap(folder)) is not None:
+        return gap
     return tuple(found)
 
 

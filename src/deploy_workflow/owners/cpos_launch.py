@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from deploy_vii.contracts import (
@@ -233,6 +234,7 @@ from deploy_workflow.run_expectations import (
     guess_kind,
     no_legal_documents,
 )
+from deploy_workflow import sector_rv_refresh as srv
 from deploy_workflow.workflow import _put
 
 log = logging.getLogger(__name__)
@@ -423,6 +425,7 @@ class Prepared:
     changes: str = ""  # The one line the run records about that comparison.
     portfolio: PortfolioCheck = NOT_COLLECTED  # The portfolio workbook found and its checks.
     estimate: cpos_custom.Estimate | None = None  # A custom run's estimate and cap; else None.
+    sector_rv: srv.SectorRvCheck = srv.NOT_APPLICABLE  # Sector RV Bloomberg check/refresh.
 
     @property
     def omitted_titles(self) -> tuple[str, ...]:
@@ -544,6 +547,188 @@ def _portfolio_files(pinned: Mapping[str, HandoffInput], folder: Path) -> dict[s
                 raise LaunchRefused(f"--sources: {name} changed while it was read; try again")
             found[name] = raw
     return found
+
+
+def _verify_resume_snapshot(directory: Path, receipt: srv.RefreshReceipt) -> bytes:
+    if receipt.snapshot_sha256 is None:
+        raise LaunchRefused(
+            f"--out {directory}: {srv.RECEIPT_FILENAME} has refreshed status without "
+            f"snapshot_sha256 for {receipt.source_name}"
+        )
+    snap_path = directory / "inputs" / receipt.snapshot_sha256
+    if snap_path.is_symlink() or not snap_path.is_file():
+        raise LaunchRefused(
+            f"--out {directory}: pinned Sector RV snapshot for {receipt.source_name} is missing"
+        )
+    snap_bytes = snap_path.read_bytes()
+    if _sha(snap_bytes) != receipt.snapshot_sha256:
+        raise LaunchRefused(
+            f"--out {directory}: pinned Sector RV snapshot for {receipt.source_name} was "
+            "tampered with (sha256 mismatch)"
+        )
+    return snap_bytes
+
+
+def _verify_resume_receipt(
+    directory: Path,
+    receipt: srv.RefreshReceipt,
+    book: srv.InspectedWorkbook,
+    *,
+    refresh_rv: bool,
+) -> bytes | None:
+    if receipt.original_sha256 != book.original_sha256:
+        raise LaunchRefused(
+            f"--out {directory}: Sector RV source {book.source_name} changed since this run started"
+        )
+    if receipt.status == "refreshed":
+        return _verify_resume_snapshot(directory, receipt)
+    if receipt.status == "not_applicable" and book.has_bloomberg_formulas and refresh_rv:
+        raise LaunchRefused(
+            f"--out {directory}: run folder was prepared offline without refreshing "
+            f"formula-bearing Sector RV workbook {receipt.source_name}; choose a new --out"
+        )
+    if receipt.status == "replay_fixture" and book.has_bloomberg_formulas:
+        raise LaunchRefused(
+            f"--out {directory}: {srv.RECEIPT_FILENAME} marks formula-bearing "
+            f"{receipt.source_name} as replay_fixture"
+        )
+    return None
+
+
+def _resume_sector_rv(
+    directory: Path, inspection: srv.SectorRvInspection, *, refresh_rv: bool
+) -> srv.SectorRvCheck:
+    receipt_path = directory / srv.RECEIPT_FILENAME
+    if not (receipt_path.exists() or receipt_path.is_symlink()):
+        if not inspection.workbooks:
+            return srv.NOT_APPLICABLE
+        if refresh_rv and any(book.has_bloomberg_formulas for book in inspection.workbooks):
+            raise LaunchRefused(
+                f"--out {directory}: run folder was prepared offline without a "
+                f"{srv.RECEIPT_FILENAME} receipt for formula-bearing Sector RV workbook; "
+                "choose a new --out"
+            )
+        return inspection.as_check()
+    try:
+        case_kind, configured, receipts = srv.load_receipt_document(receipt_path)
+    except (ValueError, TypeError) as error:
+        raise LaunchRefused(f"--out {directory}: invalid {srv.RECEIPT_FILENAME}: {error}") from None
+    by_name = {book.source_name: book for book in inspection.workbooks}
+    snapshots: dict[str, bytes] = {}
+    seen: set[str] = set()
+    for receipt in receipts:
+        if receipt.source_name in seen:
+            raise LaunchRefused(
+                f"--out {directory}: duplicate entry for {receipt.source_name} in "
+                f"{srv.RECEIPT_FILENAME}"
+            )
+        seen.add(receipt.source_name)
+        book = by_name.get(receipt.source_name)
+        if book is None:
+            raise LaunchRefused(
+                f"--out {directory}: {srv.RECEIPT_FILENAME} names {receipt.source_name}, which is "
+                "not a Sector RV workbook in the source folder"
+            )
+        if (
+            snap_bytes := _verify_resume_receipt(directory, receipt, book, refresh_rv=refresh_rv)
+        ) is not None:
+            snapshots[receipt.source_name] = snap_bytes
+    if seen != set(by_name):
+        raise LaunchRefused(
+            f"--out {directory}: {srv.RECEIPT_FILENAME} is missing Sector RV workbooks from the "
+            "source folder"
+        )
+    if not receipts:
+        return srv.NOT_APPLICABLE
+    return srv.SectorRvCheck(
+        workbooks=receipts,
+        snapshots=MappingProxyType(snapshots),
+        case_kind=case_kind,
+        refresh_configured=configured,
+    )
+
+
+def _sector_rv_check(  # noqa: PLR0913 - explicit run and refresher inputs
+    directory: Path,
+    held: HandoffPlan | None,
+    table_sources: Mapping[str, bytes],
+    run: Run,
+    *,
+    refresh_rv: bool,
+    rv_refresher: srv.SectorRvRefresher | None,
+    rv_cache: list[srv.SectorRvCheck] | None = None,
+) -> srv.SectorRvCheck:
+    if rv_cache:
+        return rv_cache[0]
+    xlsx_sources = {
+        name: raw for name, raw in table_sources.items() if name.lower().endswith(".xlsx")
+    }
+    should_refresh = refresh_rv and (run.case_kind != "synthetic" or rv_refresher is not None)
+    try:
+        if held is not None:
+            configured = srv.is_refresh_configured(os.environ)
+            inspection = srv.inspect_sources(
+                xlsx_sources, case_kind=run.case_kind, refresh_configured=configured
+            )
+            result = _resume_sector_rv(directory, inspection, refresh_rv=should_refresh)
+        elif should_refresh:
+            result = srv.prepare_sources(
+                xlsx_sources,
+                run_id=run.run_id,
+                as_of=run.as_of.isoformat(),
+                case_kind=run.case_kind,
+                refresher=rv_refresher,
+            )
+        else:
+            configured = (
+                srv.is_refresh_configured(os.environ)
+                if rv_refresher is None
+                else not srv.is_unconfigured(rv_refresher)
+            )
+            result = srv.inspect_sources(
+                xlsx_sources, case_kind=run.case_kind, refresh_configured=configured
+            ).as_check()
+    except ValueError as error:
+        if isinstance(error, LaunchRefused):
+            raise
+        raise LaunchRefused(f"--sources: invalid Sector RV workbook: {error}") from None
+    if rv_cache is not None:
+        rv_cache.append(result)
+    return result
+
+
+def _apply_sector_rv(
+    pinned: dict[str, HandoffInput],
+    covers: dict[str, Cover],
+    sector_rv: srv.SectorRvCheck,
+) -> dict[str, bytes]:
+    staged: dict[str, bytes] = {}
+    for receipt in sector_rv.workbooks:
+        if receipt.status == "refreshed" and receipt.snapshot_sha256 is not None:
+            snap_bytes = sector_rv.snapshots[receipt.source_name]
+            rel_path = f"inputs/{receipt.snapshot_sha256}"
+            pinned[receipt.source_name] = HandoffInput(
+                path=rel_path, sha256=receipt.snapshot_sha256
+            )
+            staged[rel_path] = snap_bytes
+            covers[receipt.source_name] = (
+                receipt.source_name,
+                tuple(_pages(receipt.source_name, snap_bytes)[:FIRST_PAGES]),
+            )
+        elif receipt.status == "failed":
+            pinned.pop(receipt.source_name, None)
+            covers.pop(receipt.source_name, None)
+    if not pinned:
+        failed_reasons = "; ".join(
+            f"{r.source_name}: {r.reason or 'refresh failed'}"
+            for r in sector_rv.workbooks
+            if r.status == "failed"
+        )
+        raise LaunchRefused(
+            f"Sector RV Bloomberg refresh failed ({failed_reasons}) and no other issuer source "
+            "remains"
+        )
+    return staged
 
 
 def read_documents(folder: Path) -> Reading:
@@ -1253,6 +1438,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     test_adaptations: Sequence[str] = (),
     reading_notes: Path | None = None,
     high_modules: Sequence[str] = (),
+    refresh_rv: bool = False,
+    rv_refresher: srv.SectorRvRefresher | None = None,
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -1282,6 +1469,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     if prior is not None and prior != NO_PRIOR and not _RUN_NAME.fullmatch(prior):
         raise LaunchRefused(f"--prior: {prior!r} is neither `none` nor the name of a run folder")
 
+    rv_cache: list[srv.SectorRvCheck] = []
+
     def attempt(left_out: str | None) -> Prepared:
         return _prepare(
             context,
@@ -1297,6 +1486,9 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             test_adaptations=tuple(test_adaptations),
             reading_notes=reading_notes,
             high_modules=tuple(high_modules),
+            refresh_rv=refresh_rv,
+            rv_refresher=rv_refresher,
+            _rv_cache=rv_cache,
         )
 
     try:
@@ -1335,6 +1527,27 @@ def _add_reading_notes(
         raise LaunchRefused(f"--reading-notes: {folder} holds no notes for any module of this run")
 
 
+def _write_prepared_files(  # noqa: PLR0913 - explicit staged file groups
+    directory: Path,
+    manifest: Path,
+    raw: bytes,
+    *,
+    converted: Mapping[str, bytes],
+    earlier: Mapping[str, bytes],
+    staged_rv: Mapping[str, bytes],
+    texts: Mapping[str, bytes],
+    held: HandoffPlan | None,
+    sector_rv: srv.SectorRvCheck,
+) -> None:
+    for relative, content in (*converted.items(), *earlier.items(), *staged_rv.items()):
+        _put(directory / relative, content)
+    for module, text in texts.items():
+        _put(directory / "instructions" / f"{module}.md", text)
+    if held is None and sector_rv.workbooks:
+        _put(directory / srv.RECEIPT_FILENAME, srv.receipt_json_bytes(sector_rv))
+    _put(manifest, raw)
+
+
 def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per setting
     context: Path,
     sources: Path,
@@ -1350,6 +1563,9 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     test_adaptations: tuple[str, ...],
     reading_notes: Path | None = None,
     high_modules: tuple[str, ...] = (),
+    refresh_rv: bool = False,
+    rv_refresher: srv.SectorRvRefresher | None = None,
+    _rv_cache: list[srv.SectorRvCheck] | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
     fit the cap."""
@@ -1424,12 +1640,23 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         raise LaunchRefused(
             f"--sources: {', '.join(clash)} would be taken for an earlier run's handoff; rename it"
         )
+    table_sources = _portfolio_files(pinned, folder)
     portfolio = portfolio_check(
-        _portfolio_files(pinned, folder),
+        table_sources,
         pathway=settings.run.pathway,
         declared=settings.attachments.portfolio_workbook,
         run_date=run.as_of,
     )
+    sector_rv = _sector_rv_check(
+        directory,
+        held,
+        table_sources,
+        run,
+        refresh_rv=refresh_rv,
+        rv_refresher=rv_refresher,
+        rv_cache=_rv_cache,
+    )
+    staged_rv = _apply_sector_rv(pinned, covers, sector_rv)
     forecast = "CP-1" in ordered and (model_wanted or "CP-2G" in ordered)
     layout, omitted = _layout(run, ordered, config, forecast=forecast, context=settings)
     assumed = TEST_DISTRESS_GRANT in test_adaptations
@@ -1470,6 +1697,11 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             for told in ("CP-0", "CP-3", "CP-6")
             if told != "CP-3" or cpos_launch_methods.phase_active("CP-3B", phase_selection)
             for text in (portfolio_instructions(portfolio, told, run.as_of),)
+        ),
+        *(
+            (told, text, bool(text))
+            for told in srv.TOLD
+            for text in (srv.instructions(sector_rv, told),)
         ),
         (
             "CP-8",
@@ -1524,6 +1756,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         edges_for(ordered),
         omitted=omitted,
         portfolio=portfolio,
+        sector_rv=sector_rv,
     )
     request = HandoffPlan(
         run=run,
@@ -1580,11 +1813,17 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         raise LaunchRefused(
             f"--out {directory}: holds a different request{cap_advice}; choose a new --out"
         )
-    for relative, content in (*converted.items(), *earlier.items()):
-        _put(directory / relative, content)
-    for module, text in texts.items():
-        _put(directory / "instructions" / f"{module}.md", text)
-    _put(manifest, raw)
+    _write_prepared_files(
+        directory,
+        manifest,
+        raw,
+        converted=converted,
+        earlier=earlier,
+        staged_rv=staged_rv,
+        texts=texts,
+        held=held,
+        sector_rv=sector_rv,
+    )
     return Prepared(
         directory,
         manifest,
@@ -1600,6 +1839,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         note or "",
         portfolio,
         estimate,
+        sector_rv,
     )
 
 
@@ -2269,6 +2509,7 @@ def _readiness(
             f"Sources:  {', '.join(names)}",
             f"Ignored:  {', '.join(prepared.ignored) or 'none'}",
             *portfolio_lines(prepared.portfolio),
+            *srv.readiness_lines(prepared.sector_rv),
             f"Report:   {', '.join(prepared.layout.blocks)}",
             f"Omitted:  {', '.join(prepared.omitted) or 'none'}",
             f"Changes:  {prepared.changes.removeprefix('changes: ') or 'not recorded'}",
@@ -2558,6 +2799,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             test_adaptations=adaptations,
             reading_notes=args.reading_notes,
             high_modules=BALANCED_HIGH_MODULES if args.balanced else tuple(args.high_modules),
+            refresh_rv=bool(args.live),
         )
         efforts = (
             _high_efforts(
