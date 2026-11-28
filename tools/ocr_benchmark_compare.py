@@ -54,6 +54,8 @@ _STATEMENT_KEYWORDS = (
 )
 _METHOD_STATUSES = ("agreed", "disagreed", "contradicted", "missing", "noted", "not checked")
 _ATTEMPT_STEM_RE = re.compile(r"^(\d+)$")
+_ORIG_PAGE_TAG_RE = re.compile(r"\[Original PDF page (\d+)\b")
+_NEG_PREFIX_RE = re.compile(r"(?:[-−(]\s*(?:[$€£]\s*)?|[$€£]\s*[-−(]\s*)$")
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,7 @@ class _HandoffSelection:
     raw_bytes: bytes
     text: str
     path: str | None
+    unreviewed: bool = False
 
 
 @dataclass(frozen=True)
@@ -71,7 +74,14 @@ class _EventSummary:
     started: dict[str, list[datetime]]
     accepted_times: dict[str, list[datetime]]
     accepted_modules: set[str]
+    rejected_by_module: dict[str, int]
     stop_reason: str | None
+
+
+@dataclass(frozen=True)
+class _ParsedNumber:
+    value: Decimal
+    is_percent: bool
 
 
 def normalize_source_name(name: str) -> str:
@@ -112,13 +122,16 @@ def _read_event_summary(run_dir: Path) -> _EventSummary:
     events_path = run_dir / EVENTS
     started: dict[str, list[datetime]] = {}
     accepted_times: dict[str, list[datetime]] = {}
+    rejected_by_module: dict[str, int] = {}
     if not events_path.is_file():
-        return _EventSummary(started, accepted_times, set(), None)
+        return _EventSummary(started, accepted_times, set(), rejected_by_module, None)
     events = read_events(events_path)
     prog = progress(events)
     for event in events:
         kind = event.get("event")
         mod = event.get("module")
+        if kind == "draft_rejected" and isinstance(mod, str):
+            rejected_by_module[mod] = rejected_by_module.get(mod, 0) + 1
         stamp = _parse_iso_dt(event.get("at"))
         if isinstance(mod, str) and stamp is not None:
             if kind == "module_started":
@@ -126,7 +139,7 @@ def _read_event_summary(run_dir: Path) -> _EventSummary:
             elif kind == "module_accepted":
                 accepted_times.setdefault(mod, []).append(stamp)
     accepted_mods = {mod for mod, state in prog.modules.items() if state == "done"}
-    return _EventSummary(started, accepted_times, accepted_mods, prog.stop)
+    return _EventSummary(started, accepted_times, accepted_mods, rejected_by_module, prog.stop)
 
 
 def _attempt_sort_key(path: Path) -> tuple[int, float, str]:
@@ -155,10 +168,18 @@ def _select_module_handoff(
                 accepted_paths.append(resp_path)
         elif isinstance(issues, list) and len(issues) > 0:
             rejected += 1
-    chosen = accepted_paths[-1] if accepted_paths else (responses[-1] if responses else None)
-    accepted = bool(accepted_paths) or (module_id in accepted_events)
+    if accepted_paths:
+        chosen: Path | None = accepted_paths[-1]
+        accepted = True
+        unreviewed = False
+    elif reviews:
+        return _HandoffSelection(module_id, False, rejected, b"", "", None, unreviewed=False)
+    else:
+        chosen = responses[-1] if responses else None
+        accepted = module_id in accepted_events
+        unreviewed = chosen is not None
     if chosen is None:
-        return _HandoffSelection(module_id, accepted, rejected, b"", "", None)
+        return _HandoffSelection(module_id, accepted, rejected, b"", "", None, unreviewed=False)
     raw = chosen.read_bytes()
     return _HandoffSelection(
         module_id=module_id,
@@ -167,6 +188,7 @@ def _select_module_handoff(
         raw_bytes=raw,
         text=raw.decode("utf-8", errors="replace"),
         path=chosen.relative_to(run_dir).as_posix(),
+        unreviewed=unreviewed,
     )
 
 
@@ -287,6 +309,25 @@ def _module_wall_times(
     return call_wall, span_wall
 
 
+def _count_live_module_rejections(run_dir: Path, calls: Sequence[Mapping[str, Any]]) -> int:
+    digests = {
+        digest
+        for call in calls
+        if isinstance((digest := call.get("invocation_digest")), str) and digest
+    }
+    rejected = 0
+    for digest in sorted(digests):
+        mod_live_dir = run_dir / "live" / "modules" / digest
+        if not mod_live_dir.is_dir():
+            continue
+        for rev_path in sorted(mod_live_dir.glob("*.review.json")):
+            rev_data = _load_json_dict(rev_path)
+            issues = rev_data.get("issues")
+            if isinstance(issues, list) and len(issues) > 0:
+                rejected += 1
+    return rejected
+
+
 def _module_telemetry(
     run_dir: Path,
     module_id: str,
@@ -304,11 +345,14 @@ def _module_telemetry(
             settled += amount
     call_wall, span_wall = _module_wall_times(calls, module_id, events)
     tool_stats = _collect_call_tools(run_dir, calls)
+    events_rejected = events.rejected_by_module.get(module_id, 0)
+    live_rejected = _count_live_module_rejections(run_dir, calls)
+    total_rejected = max(events_rejected, live_rejected) + handoff_sel.rejected_drafts
     return {
         "module_id": module_id,
         "accepted": handoff_sel.accepted,
         "calls": len(calls),
-        "rejected_drafts": handoff_sel.rejected_drafts,
+        "rejected_drafts": total_rejected,
         "settled_usd": str(settled),
         "unknown_cost_calls": unknown_calls,
         "call_wall_seconds": call_wall,
@@ -501,27 +545,43 @@ def can_overlap_matrix(
     return rows
 
 
-def _parse_numeric_value(raw: object) -> Decimal | None:
+def _unwrap_parens_and_percent(raw_text: str) -> tuple[str, bool, bool]:
+    text = raw_text.strip().replace("\u2212", "-")
+    is_percent = False
+    if text.endswith("%"):
+        is_percent = True
+        text = text[:-1].strip()
+    neg = False
+    stripped_cur = text.lstrip("$€£").strip()
+    if stripped_cur.startswith("(") and stripped_cur.endswith(")"):
+        neg = True
+        text = stripped_cur[1:-1].strip()
+        if text.endswith("%"):
+            is_percent = True
+            text = text[:-1].strip()
+    return text, neg, is_percent
+
+
+def _parse_numeric_value(raw: object) -> _ParsedNumber | None:
     if isinstance(raw, bool) or raw is None:
         return None
     if isinstance(raw, Decimal):
-        return raw if raw.is_finite() else None
+        return _ParsedNumber(raw, False) if raw.is_finite() else None
     if isinstance(raw, int | float):
-        return _parse_decimal(raw)
-    text = str(raw).strip()
-    if not text:
+        val = _parse_decimal(raw)
+        return _ParsedNumber(val, False) if val is not None else None
+    raw_str = str(raw).strip()
+    if not raw_str:
         return None
-    neg = False
-    if text.startswith("(") and text.endswith(")"):
-        neg = True
-        text = text[1:-1].strip()
-    cleaned = text.replace(",", "").lstrip("$€£").rstrip("%").strip()
-    if cleaned.startswith(("$", "€", "£")):
-        cleaned = cleaned[1:].strip()
-    val = _parse_decimal(cleaned)
+    text, neg, is_percent = _unwrap_parens_and_percent(raw_str)
+    compact = re.sub(r"[\s,]+", "", text)
+    compact = re.sub(r"^([-+]?)[$€£]+", r"\1", compact)
+    compact = re.sub(r"^[$€£]+([-+]?)", r"\1", compact)
+    val = _parse_decimal(compact)
     if val is None:
         return None
-    return -val if neg and val > 0 else val
+    signed = -val if neg and val > 0 else val
+    return _ParsedNumber(signed, is_percent)
 
 
 def _abs_number_regex(abs_val: Decimal) -> str:
@@ -544,26 +604,64 @@ def _abs_number_regex(abs_val: Decimal) -> str:
     return rf"{grouped}(?:\.0+)?"
 
 
-def _value_matches_text(value: object, haystack: str) -> bool:
-    num = _parse_numeric_value(value)
-    if num is None:
-        needle = " ".join(str(value).lower().split())
-        if not needle:
-            return False
-        return needle in " ".join(haystack.lower().split())
-    abs_pat = _abs_number_regex(abs(num))
+def _match_non_numeric(value: object, norm_text: str) -> bool:
+    needle = " ".join(str(value).lower().replace("\u2212", "-").split())
+    if not needle:
+        return False
+    hay_norm = " ".join(norm_text.lower().split())
+    left_b = r"(?<![A-Za-z0-9])" if needle[0].isalnum() else ""
+    right_b = r"(?![A-Za-z0-9])" if needle[-1].isalnum() else ""
+    return re.search(f"{left_b}{re.escape(needle)}{right_b}", hay_norm) is not None
+
+
+def _match_percent_value(num: Decimal, abs_pat: str, norm_text: str) -> bool:
+    if num < 0:
+        minus_pct = rf"(?<![A-Za-z0-9.,])-\s*(?:[$€£]\s*)?{abs_pat}\s*%(?![\d.])"
+        paren_pct = (
+            rf"(?<![A-Za-z0-9.,])(?:[$€£]\s*)?\(\s*(?:[$€£]\s*)?"
+            rf"(?:-\s*)?{abs_pat}\s*(?:%\s*\)|\)\s*%)"
+        )
+        return re.search(f"(?:{minus_pct}|{paren_pct})", norm_text) is not None
+    for match in re.finditer(rf"(?<![\d.,]){abs_pat}\s*%(?![\d.])", norm_text):
+        before = norm_text[max(0, match.start() - 16) : match.start()]
+        if _NEG_PREFIX_RE.search(before):
+            continue
+        if re.match(r"\s*\)", norm_text[match.end() : match.end() + 8]):
+            continue
+        return True
+    return False
+
+
+def _match_plain_number(num: Decimal, abs_pat: str, norm_text: str) -> bool:
     if num < 0:
         minus_pat = (
-            rf"(?:(?<![\d.,])[-−]\s*(?:[$€£]\s*)?|[$€£]\s*[-−]\s*)"
+            rf"(?<![A-Za-z0-9.,])"
+            rf"(?:-\s*(?:[$€£]\s*)?|[$€£]\s*-\s*)"
             rf"{abs_pat}(?!\d)(?!\.\d)(?!,\d)"
         )
-        paren_pat = rf"(?:[$€£]\s*)?\(\s*(?:[$€£]\s*)?{abs_pat}\s*%?\s*\)"
-        return re.search(f"(?:{minus_pat}|{paren_pat})", haystack) is not None
-    pos_pat = (
-        rf"(?:(?<![\d.,\-−($€£])|(?<![\d.,\-−(])[$€£]\s*)"
-        rf"{abs_pat}(?!\s*\))(?!\d)(?!\.\d)(?!,\d)"
-    )
-    return re.search(pos_pat, haystack) is not None
+        paren_pat = (
+            rf"(?<![A-Za-z0-9.,])"
+            rf"(?:[$€£]\s*)?\(\s*(?:[$€£]\s*)?{abs_pat}\s*%?\s*\)"
+        )
+        return re.search(f"(?:{minus_pat}|{paren_pat})", norm_text) is not None
+    pos_pat = rf"(?<![\d.,]){abs_pat}(?!\s*\))(?!\d)(?!\.\d)(?!,\d)"
+    for match in re.finditer(pos_pat, norm_text):
+        before = norm_text[max(0, match.start() - 16) : match.start()]
+        if _NEG_PREFIX_RE.search(before):
+            continue
+        return True
+    return False
+
+
+def _value_matches_text(value: object, haystack: str) -> bool:
+    norm_text = haystack.replace("\u2212", "-")
+    parsed = _parse_numeric_value(value)
+    if parsed is None:
+        return _match_non_numeric(value, norm_text)
+    abs_pat = _abs_number_regex(abs(parsed.value))
+    if parsed.is_percent:
+        return _match_percent_value(parsed.value, abs_pat, norm_text)
+    return _match_plain_number(parsed.value, abs_pat, norm_text)
 
 
 def _is_post_cutoff_fact(fact: Mapping[str, Any], cutoff_date: str) -> bool:
@@ -598,9 +696,10 @@ def score_run_against_module_golden(
     raw_facts = golden.get("facts")
     facts: list[Any] = raw_facts if isinstance(raw_facts, list) else []
     events = _read_event_summary(run_dir)
-    handoff_texts = {
-        mod: _select_module_handoff(run_dir, mod, events.accepted_modules).text for mod in modules
-    }
+    handoff_texts: dict[str, str] = {}
+    for mod in modules:
+        sel = _select_module_handoff(run_dir, mod, events.accepted_modules)
+        handoff_texts[mod] = sel.text if (sel.accepted or (sel.unreviewed and sel.text)) else ""
     per_mod: dict[str, dict[str, Any]] = {
         mod: {
             "in_scope_total": 0,
@@ -617,19 +716,23 @@ def score_run_against_module_golden(
     for fact in facts:
         if not isinstance(fact, Mapping):
             continue
-        mod = fact.get("module")
-        if mod not in per_mod or fact.get("status") != "known":
+        fact_mod = fact.get("module")
+        if (
+            not isinstance(fact_mod, str)
+            or fact_mod not in per_mod
+            or fact.get("status") != "known"
+        ):
             continue
         if cutoff_date and _is_post_cutoff_fact(fact, cutoff_date):
             excluded_total += 1
-            per_mod[mod]["excluded_post_cutoff"] += 1
+            per_mod[fact_mod]["excluded_post_cutoff"] += 1
             continue
         fid = str(fact.get("fact_id", ""))
-        per_mod[mod]["in_scope_total"] += 1
-        if _value_matches_text(fact.get("value"), handoff_texts[mod]):
-            per_mod[mod]["in_scope_matched"] += 1
+        per_mod[fact_mod]["in_scope_total"] += 1
+        if _value_matches_text(fact.get("value"), handoff_texts[fact_mod]):
+            per_mod[fact_mod]["in_scope_matched"] += 1
         else:
-            per_mod[mod]["missed_fact_ids"].append(fid)
+            per_mod[fact_mod]["missed_fact_ids"].append(fid)
             missed_all.append(fid)
 
     for mod_stats in per_mod.values():
@@ -679,8 +782,8 @@ def score_extraction_against_tdg_financial_gold(
     for fact in direct_facts:
         fid = str(fact.get("fact_id", ""))
         val = fact.get("value")
-        num = _parse_numeric_value(val)
-        is_neg = num is not None and num < 0
+        parsed = _parse_numeric_value(val)
+        is_neg = parsed is not None and parsed.value < 0
         if is_neg:
             neg_total += 1
         in_stmt = _value_matches_text(val, stmt_text)
@@ -733,8 +836,8 @@ def _line_matches_page(row: Mapping[str, Any], page_text: str) -> tuple[bool, in
     neg_ok = 0
     all_vals_ok = True
     for val in vals:
-        num = _parse_numeric_value(val)
-        is_neg = num is not None and num < 0
+        parsed = _parse_numeric_value(val)
+        is_neg = parsed is not None and parsed.value < 0
         matched = _value_matches_text(val, page_text)
         if is_neg:
             neg_tot += 1
@@ -758,12 +861,61 @@ def _score_table_on_page(rows: Sequence[Mapping[str, Any]], page_text: str) -> t
     return matched, neg_tot, neg_ok
 
 
+def _caesars_page_index(pages: Sequence[str]) -> tuple[bool, dict[int, str]]:
+    by_orig: dict[int, str] = {}
+    has_tags = False
+    for idx, text in enumerate(pages, 1):
+        match = _ORIG_PAGE_TAG_RE.search(text)
+        if match is not None:
+            has_tags = True
+            by_orig[int(match.group(1))] = text
+        elif idx <= 3 and not text.startswith("[Relevant Page Map"):
+            by_orig[idx] = text
+    return has_tags, by_orig
+
+
+def _score_caesars_entry(
+    entry: Mapping[str, Any],
+    pages: Sequence[str],
+    has_tags: bool,
+    by_orig: Mapping[int, str],
+) -> tuple[str, int, int, int, int, int, int | None]:
+    locator = str(entry.get("locator", ""))
+    loc_match = _PAGE_LOCATOR_RE.search(locator)
+    page_no = int(loc_match.group(1)) if loc_match is not None else 0
+    rows = [
+        row for row in (entry.get("rows") or entry.get("lines") or ()) if isinstance(row, Mapping)
+    ]
+
+    def get_page(pno: int) -> str:
+        if has_tags:
+            return by_orig.get(pno, "")
+        return pages[pno - 1] if 1 <= pno <= len(pages) else ""
+
+    ex_ok, ex_neg_t, ex_neg_ok = _score_table_on_page(rows, get_page(page_no))
+    best_page = page_no if ex_ok > 0 else None
+    best_score = (ex_ok, ex_neg_t, ex_neg_ok)
+    if ex_ok < len(rows) and pages and page_no >= 1:
+        max_page = max(by_orig, default=len(pages)) if has_tags else len(pages)
+        start = max(1, page_no - 2)
+        end = min(max_page, page_no + 4)
+        for cand in range(start, end + 1):
+            cand_score = _score_table_on_page(rows, get_page(cand))
+            if cand_score[0] > best_score[0]:
+                best_score = cand_score
+                best_page = cand
+    key = locator or f"page:{page_no}"
+    mapped = best_page if best_score[0] > 0 else None
+    return key, len(rows), ex_ok, best_score[0], best_score[1], best_score[2], mapped
+
+
 def score_extraction_against_caesars_golden(
     pages: Sequence[str], golden_path: Path
 ) -> dict[str, Any]:
     """Score extracted Caesars 10-K pages strictly against czr-fy2025-10k entries."""
     all_entries = _caesars_entries(golden_path)
     entries = [e for e in all_entries if e.get("source_id") == "czr-fy2025-10k"]
+    has_tags, by_orig = _caesars_page_index(pages)
     lines_total = 0
     exact_matched = 0
     window_matched = 0
@@ -772,32 +924,15 @@ def score_extraction_against_caesars_golden(
     page_map: dict[str, int | None] = {}
 
     for entry in entries:
-        locator = str(entry.get("locator", ""))
-        loc_match = _PAGE_LOCATOR_RE.search(locator)
-        page_no = int(loc_match.group(1)) if loc_match is not None else 0
-        rows = [
-            row
-            for row in (entry.get("rows") or entry.get("lines") or ())
-            if isinstance(row, Mapping)
-        ]
-        lines_total += len(rows)
-        exact_text = pages[page_no - 1] if 1 <= page_no <= len(pages) else ""
-        ex_ok, ex_neg_t, ex_neg_ok = _score_table_on_page(rows, exact_text)
+        key, n_rows, ex_ok, win_ok, n_tot, n_ok, mapped = _score_caesars_entry(
+            entry, pages, has_tags, by_orig
+        )
+        lines_total += n_rows
         exact_matched += ex_ok
-        best_page = page_no if ex_ok == len(rows) and rows else None
-        best_score = (ex_ok, ex_neg_t, ex_neg_ok)
-        if best_page is None and pages and page_no >= 1:
-            start = max(1, page_no - 2)
-            end = min(len(pages), page_no + 4)
-            for cand in range(start, end + 1):
-                cand_score = _score_table_on_page(rows, pages[cand - 1])
-                if cand_score[0] > best_score[0]:
-                    best_score = cand_score
-                    best_page = cand
-        window_matched += best_score[0]
-        neg_total += best_score[1]
-        neg_preserved += best_score[2]
-        page_map[locator or f"page:{page_no}"] = best_page if best_score[0] > 0 else None
+        window_matched += win_ok
+        neg_total += n_tot
+        neg_preserved += n_ok
+        page_map[key] = mapped
 
     return {
         "entries_total": len(entries),
@@ -821,7 +956,7 @@ def run_repo_checks_on_handoffs(
     accepted_bytes: dict[str, bytes] = {}
     for mod in modules:
         sel = _select_module_handoff(run_dir, mod, events.accepted_modules)
-        if sel.raw_bytes:
+        if sel.raw_bytes and (sel.accepted or sel.unreviewed):
             accepted_bytes[mod] = sel.raw_bytes
 
     cp1_raw = accepted_bytes.get("CP-1")

@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import sys
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -29,13 +31,16 @@ from deploy_workflow.owners.cpos_launch import LaunchRefused
 from tools import ocr_benchmark, ocr_benchmark_compare, ocr_benchmark_converters
 from tools.ocr_benchmark import (
     LiveOptions,
+    OfflineConfig,
     run_live_benchmark,
+    run_offline_benchmark,
     stage_option1_sources,
     verify_priority1_pdf,
     verify_priority2_parallel,
 )
 from tools.ocr_benchmark_compare import (
     BENCHMARK_MODULES,
+    _value_matches_text,
     can_overlap_matrix,
     compare_runs,
     normalize_source_name,
@@ -48,9 +53,11 @@ from tools.ocr_benchmark_compare import (
     write_comparison_report,
 )
 from tools.ocr_benchmark_converters import (
+    CONVERTER_ARMS,
     ConversionResult,
     benchmark_non_pdf_formats,
     convert_pdf,
+    filter_relevant_pages,
     pages_to_jsonl,
 )
 
@@ -515,6 +522,7 @@ def test_run_repo_checks_on_handoffs_passes_bytes_upstream(
         (req_dir / "1.review.json").write_text(json.dumps({"issues": []}), encoding="utf-8")
 
     seen: list[tuple[str, type[bytes], dict[str, type[bytes]]]] = []
+    real_record = ocr_benchmark_compare.method_scripts.record
 
     def spy_record(
         module: str, raw: bytes, upstream: dict[str, bytes] | None = None
@@ -522,15 +530,15 @@ def test_run_repo_checks_on_handoffs_passes_bytes_upstream(
         assert isinstance(raw, bytes)
         assert upstream is not None and all(isinstance(v, bytes) for v in upstream.values())
         seen.append((module, type(raw), {k: type(v) for k, v in upstream.items()}))
-        return {"checks": [{"status": "agreed"}]}
+        return real_record(module, raw, upstream)
 
     monkeypatch.setattr(ocr_benchmark_compare.method_scripts, "record", spy_record)
-    monkeypatch.setattr(ocr_benchmark_compare, "cp1_issues", lambda _text: ())
 
     res = run_repo_checks_on_handoffs(run_dir, ("CP-0", "CP-1", "CP-1B"))
-    assert res["cp1_issue_count"] == 0
+    assert isinstance(res["cp1_issue_count"], int)
     assert any(mod == "CP-1B" and "CP-1" in ups for mod, _, ups in seen)
-    assert res["method_script_summary"]["CP-1B"]["agreed"] == 1
+    assert "CP-1B" in res["method_script_summary"]
+    assert sum(res["method_script_summary"]["CP-1B"].values()) >= 1
 
 
 def test_priority1_and_option1_staging_and_priority2_offline(tmp_path: Path) -> None:
@@ -878,3 +886,403 @@ def test_rasterize_pdf_pages_and_non_pdf_and_cli_entry(
         ]
     )
     assert rc_live == 2
+
+
+def test_converter_error_propagation_env_scrubbing_and_resolved_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf_path = tmp_path / "-r"
+    pdf_path.write_bytes(_make_pdf_bytes([""]))
+    seen_cmds: list[list[str]] = []
+    seen_envs: list[dict[str, str] | None] = []
+
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "ghp_secret_tok")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret-key")
+    monkeypatch.setattr(ocr_benchmark_converters.shutil, "which", lambda n: f"/usr/bin/{n}")
+
+    # 1. tesseract-ocr timeout returns error and empty pages
+    def tess_timeout(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        seen_cmds.append(cmd)
+        seen_envs.append(kw.get("env"))
+        if Path(cmd[0]).name == "pdftoppm":
+            prefix = Path(cmd[-1])
+            prefix.with_name(f"{prefix.name}-1.png").write_bytes(b"PNG")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
+
+    monkeypatch.setattr(ocr_benchmark_converters.subprocess, "run", tess_timeout)
+    r_tess = convert_pdf(pdf_path, "tesseract-ocr")
+    assert r_tess.error is not None and r_tess.pages == ()
+    assert Path(seen_cmds[0][-2]).is_absolute()
+    assert seen_envs and seen_envs[0] is not None
+    assert "COPILOT_GITHUB_TOKEN" not in seen_envs[0]
+    assert "OPENAI_API_KEY" not in seen_envs[0]
+
+    # 2. pdfplumber-hybrid pdftoppm timeout & TypeError on invalid pages JSON
+    def ppm_timeout(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+        if Path(cmd[0]).name == "uv":
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps({"pages": [""], "blank_pages": [1]}), stderr=""
+            )
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
+
+    monkeypatch.setattr(ocr_benchmark_converters.subprocess, "run", ppm_timeout)
+    r_ppm = convert_pdf(pdf_path, "pdfplumber-hybrid")
+    assert r_ppm.error is not None and r_ppm.pages == ()
+
+    monkeypatch.setattr(
+        ocr_benchmark_converters.subprocess,
+        "run",
+        lambda cmd, **_: subprocess.CompletedProcess(
+            cmd, 0, stdout='{"pages": "not-a-list"}', stderr=""
+        ),
+    )
+    for arm in ("pdfplumber-hybrid", "docling-hybrid", "pypdfium2-md"):
+        r_bad = convert_pdf(pdf_path, arm)
+        assert r_bad.error is not None and r_bad.pages == ()
+
+
+def test_pdfplumber_prose_blocks_sorts_words_before_cur_top() -> None:
+    runner = (
+        "import json, sys, types\n"
+        "class FakeFiltered:\n"
+        "    def extract_words(self):\n"
+        "        return [\n"
+        "            {'text': 'bottom', 'top': 200.0, 'bottom': 210.0, 'x0': 10.0, 'x1': 50.0},\n"
+        "            {'text': 'top-left', 'top': 10.0, 'bottom': 20.0, 'x0': 10.0, 'x1': 50.0},\n"
+        "            {'text': 'top-right', 'top': 10.5, 'bottom': 20.5, 'x0': 60.0, 'x1': 100.0},\n"
+        "        ]\n"
+        "class FakeTbl:\n"
+        "    bbox = (0.0, 300.0, 100.0, 350.0)\n"
+        "    def extract(self):\n"
+        "        return [['H1', 'H2'], ['a', 'b']]\n"
+        "class FakePage:\n"
+        "    def find_tables(self, *_a): return [FakeTbl()]\n"
+        "    def filter(self, _p): return FakeFiltered()\n"
+        "    def extract_text(self): return ''\n"
+        "class FakePDF:\n"
+        "    pages = [FakePage()]\n"
+        "    def __enter__(self): return self\n"
+        "    def __exit__(self, *_a): return False\n"
+        "sys.modules['pdfplumber'] = types.SimpleNamespace(open=lambda _p: FakePDF())\n"
+        + ocr_benchmark_converters._PDFPLUMBER_SCRIPT
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", runner, "dummy.pdf"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    pages = json.loads(proc.stdout)["pages"]
+    assert pages[0].splitlines()[:2] == ["top-left top-right", "bottom"]
+
+
+def test_rejected_draft_not_scored_and_live_rejections_counted(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run_rej"
+    _write_synthetic_run(run_dir)
+    # Replace CP-1 accepted review with a rejected review containing the golden value
+    cp1_rev = run_dir / "requests" / "CP-1" / "fp1" / "1.review.json"
+    cp1_resp = run_dir / "requests" / "CP-1" / "fp1" / "1.response.md"
+    cp1_resp.write_text("# CP-1\n\nRevenue was 7,940.\n", encoding="utf-8")
+    cp1_rev.write_text(json.dumps({"issues": ["missing basis"]}), encoding="utf-8")
+
+    # Add 1 live draft_rejected event + matching live/modules/dig1/1.review.json for CP-0
+    (run_dir / "live" / "modules" / "dig0" / "1.review.json").write_text(
+        json.dumps({"issues": ["format"]}), encoding="utf-8"
+    )
+    events = [
+        {"at": "2026-11-28T00:00:00Z", "event": "module_started", "module": "CP-0"},
+        {"at": "2026-11-28T00:00:05Z", "event": "draft_rejected", "module": "CP-0"},
+        {"at": "2026-11-28T00:00:10Z", "event": "module_accepted", "module": "CP-0"},
+    ]
+    (run_dir / "events.jsonl").write_text(
+        "\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8"
+    )
+
+    tel = parse_run_telemetry(run_dir)
+    assert tel["modules"]["CP-0"]["rejected_drafts"] == 1
+    assert tel["modules"]["CP-1"]["accepted"] is False
+    assert tel["modules"]["CP-1"]["handoff_words"] == 0
+    assert tel["modules"]["CP-1"]["handoff_bytes"] == 0
+
+    mod_gold = tmp_path / "mg.json"
+    mod_gold.write_text(
+        json.dumps(
+            {"facts": [{"fact_id": "r1", "module": "CP-1", "status": "known", "value": 7940}]}
+        ),
+        encoding="utf-8",
+    )
+    score = score_run_against_module_golden(run_dir, mod_gold)
+    assert score["in_scope_matched"] == 0
+    checks = run_repo_checks_on_handoffs(run_dir, ("CP-0", "CP-1"))
+    assert "CP-1" not in checks["method_script_summary"]
+
+
+def test_numeric_matcher_boundaries_and_caesars_partial_map(tmp_path: Path) -> None:
+    assert not _value_matches_text(500, "Net income was - 500.")
+    assert not _value_matches_text(500, "Loss was -$ 500.")
+    assert not _value_matches_text(500, "Loss was ($ 500).")
+    assert not _value_matches_text(-19, "Impact of COVID-19 on operations.")
+    assert not _value_matches_text(-842, "Adopted ASC-842 leases.")
+    assert not _value_matches_text("10%", "See Note 10 for details.")
+    assert not _value_matches_text("-$5", "Costs were -$500.")
+    assert _value_matches_text("$(450)", "Loss was ($450).")
+    assert _value_matches_text("-$ 6,290", "Loss was - $6,290.")
+    assert _value_matches_text("(5)%", "Margin fell (5)%.")
+    assert _value_matches_text("−5", "Decline of -5.")
+    assert _value_matches_text("10%", "Growth was 10.0% YoY.")
+
+    czr_gold = tmp_path / "czr.json"
+    czr_gold.write_text(
+        json.dumps(
+            [
+                {
+                    "source_id": "czr-fy2025-10k",
+                    "locator": "page:5",
+                    "rows": [
+                        {"label": "Net revenues", "raw_values": ["11,200"]},
+                        {"label": "Adjusted EBITDA", "raw_values": ["3,900"]},
+                    ],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    partial_pages = ["p1", "p2", "p3", "p4", "Net revenues 11,200", "p6"]
+    partial = score_extraction_against_caesars_golden(partial_pages, czr_gold)
+    assert partial["matched_page_map"] == {"page:5": 5}
+
+    tagged_pages = [
+        "Cover 1",
+        "Cover 2",
+        "Cover 3",
+        "[Relevant Page Map for czr.pdf]",
+        "[Original PDF page 5 of 10]\nNet revenues 11,200\nAdjusted EBITDA 3,900",
+    ]
+    tagged = score_extraction_against_caesars_golden(tagged_pages, czr_gold)
+    assert tagged["exact_page_matched_lines"] == 2
+    assert tagged["matched_page_map"] == {"page:5": 5}
+
+
+def test_trial_cap_events_readonly_and_live_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx_path, sources, ruling = _setup_live_gate_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        ocr_benchmark,
+        "convert_pdf",
+        lambda pdf, arm, **_k: ConversionResult(
+            arm, str(pdf), ("FORM 10-K\nSeptember 30, 2024",), 0.01, 1, 1, (), 30, 40
+        ),
+    )
+
+    # Read-only snapshot check must NOT create owner-run-audit directory
+    def run_no_audit(manifest: Path, directory: Path, **_kw: Any) -> Path:
+        live_dir = directory / "live"
+        live_dir.mkdir(parents=True, exist_ok=True)
+        (live_dir / "calls.jsonl").write_text(
+            json.dumps({"settled_usd": "1.00", "cost_status": "billed"}) + "\n", encoding="utf-8"
+        )
+        return manifest
+
+    seen_cutoffs: list[date | None] = []
+
+    def capture_cutoff(manifest: Path, directory: Path, **kw: Any) -> Path:
+        seen_cutoffs.append(kw.get("lookup_cutoff"))
+        return run_no_audit(manifest, directory)
+
+    with patch.object(cpos, "run_live_handoffs", side_effect=capture_cutoff):
+        res = run_live_benchmark(
+            LiveOptions(
+                ctx_path,
+                sources,
+                "copilot-luna-xhigh",
+                ruling,
+                tmp_path / "out_ro",
+                arms=("pypdf-baseline", "pypdfium2-md"),
+                cap=Decimal(5),
+                trial_cap=Decimal(5),
+            )
+        )
+    assert not (Path(res["arms"][0]["run_dir"]) / "live" / "owner-run-audit").exists()
+    assert seen_cutoffs and all(isinstance(c, date) for c in seen_cutoffs)
+
+    # Unmatched context_compaction_started fails closed
+    def run_unmatched_compact(manifest: Path, directory: Path, **_kw: Any) -> Path:
+        run_no_audit(manifest, directory)
+        (directory / "events.jsonl").write_text(
+            json.dumps({"event": "context_compaction_started", "module": "CP-0"}) + "\n",
+            encoding="utf-8",
+        )
+        return manifest
+
+    with (
+        patch.object(cpos, "run_live_handoffs", side_effect=run_unmatched_compact),
+        pytest.raises(LaunchRefused, match="uncharged compaction"),
+    ):
+        run_live_benchmark(
+            LiveOptions(
+                ctx_path,
+                sources,
+                "copilot-luna-xhigh",
+                ruling,
+                tmp_path / "out_unmatched",
+                arms=("pypdf-baseline", "pypdfium2-md"),
+                trial_cap=Decimal(5),
+            )
+        )
+
+    # Corrupt events.jsonl fails closed
+    def run_bad_events(manifest: Path, directory: Path, **_kw: Any) -> Path:
+        run_no_audit(manifest, directory)
+        (directory / "events.jsonl").write_text("{corrupt\n", encoding="utf-8")
+        return manifest
+
+    with (
+        patch.object(cpos, "run_live_handoffs", side_effect=run_bad_events),
+        pytest.raises(LaunchRefused, match="invalid JSON"),
+    ):
+        run_live_benchmark(
+            LiveOptions(
+                ctx_path,
+                sources,
+                "copilot-luna-xhigh",
+                ruling,
+                tmp_path / "out_bad_ev",
+                arms=("pypdf-baseline", "pypdfium2-md"),
+                trial_cap=Decimal(5),
+            )
+        )
+
+    # Dangling symlink, unknown arm, duplicate arms, and non-decimal CLI --cap
+    dangling = tmp_path / "dangling_out"
+    dangling.symlink_to(tmp_path / "nonexistent_target")
+    with pytest.raises(LaunchRefused, match="symlink"):
+        run_live_benchmark(LiveOptions(ctx_path, sources, "copilot-luna-xhigh", ruling, dangling))
+    with pytest.raises(LaunchRefused, match="unknown --arms"):
+        run_live_benchmark(
+            LiveOptions(
+                ctx_path, sources, "copilot-luna-xhigh", ruling, tmp_path / "bad_arm", arms=("x",)
+            )
+        )
+    with pytest.raises(LaunchRefused, match="unique"):
+        run_live_benchmark(
+            LiveOptions(
+                ctx_path,
+                sources,
+                "copilot-luna-xhigh",
+                ruling,
+                tmp_path / "dup_arm",
+                arms=("pypdf-baseline", "pypdf-baseline"),
+            )
+        )
+    with pytest.raises(SystemExit) as exc_info:
+        ocr_benchmark.main(
+            [
+                "live",
+                "--context",
+                str(ctx_path),
+                "--sources",
+                str(sources),
+                "--config",
+                "copilot-luna-xhigh",
+                "--ruling",
+                str(ruling),
+                "--out",
+                str(tmp_path / "bad_cli_cap"),
+                "--cap",
+                "not-a-number",
+            ]
+        )
+    assert exc_info.value.code == 2
+
+
+def test_ocr_relevant_text_arm_filtering_golden_and_option1_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert "ocr-relevant-text" in CONVERTER_ARMS
+    raw_pages = [
+        "FORM 10-K\nFor the fiscal year ended September 30, 2024",
+        "Table of Contents\nItem 1 Business",
+        "Forward-Looking Statements",
+        "CONSOLIDATED STATEMENTS OF OPERATIONS\nNet sales 7,940\nInterest expense (1,200)",
+        "Note 8. Long-Term Debt and Credit Agreement\nTerm Loan B maturity 2028\nLeverage ratio",
+        "POWER OF ATTORNEY\nPursuant to the requirements of Section 13 of the Exchange Act",
+        "EXHIBIT INDEX\nItem 15 Exhibits and Financial Statement Schedules",
+        "Stock-Based Compensation\nRestricted stock units granted under equity plan",
+        "",
+    ]
+    filtered, kept, reduction = filter_relevant_pages(raw_pages, source_name="tdg.pdf")
+    assert kept == (1, 2, 3, 4, 5)
+    assert reduction > 0.0
+    assert filtered[:3] == tuple(raw_pages[:3])
+    assert "[Relevant Page Map for tdg.pdf]" in filtered[3]
+    assert filtered[4].startswith("[Original PDF page 4 of 9]\n")
+    assert filtered[5].startswith("[Original PDF page 5 of 9]\n")
+
+    pdf_path = tmp_path / "TDG_10-K.pdf"
+    pdf_path.write_bytes(_make_pdf_bytes(raw_pages))
+    monkeypatch.setattr(ocr_benchmark_converters.shutil, "which", lambda n: f"/usr/bin/{n}")
+    monkeypatch.setattr(
+        ocr_benchmark_converters.subprocess,
+        "run",
+        lambda cmd, **_: subprocess.CompletedProcess(
+            cmd, 0, stdout=json.dumps({"pages": raw_pages, "blank_pages": []}), stderr=""
+        ),
+    )
+    res = convert_pdf(pdf_path, "ocr-relevant-text")
+    assert res.error is None
+    assert res.source_page_count == 9
+    assert res.kept_pages == (1, 2, 3, 4, 5)
+    assert res.char_reduction_pct > 0.0
+
+    # Option-1 read_documents vs prepare parity
+    pack = tmp_path / "pack"
+    pack.mkdir()
+    (pack / "notes.txt").write_text("Background", encoding="utf-8")
+    staged = stage_option1_sources(
+        pack, pdf_path, tmp_path / "staged" / "ocr-relevant-text", "ocr-relevant-text", res.pages
+    )
+    ctx_data = json.loads((ROOT / "cases" / "cpdr-context-cutoff" / "context.json").read_text())
+    ctx_path = tmp_path / "ctx.json"
+    ctx_path.write_text(json.dumps(ctx_data), encoding="utf-8")
+    reading = cpos_launch.read_documents(staged)
+    prepared = cpos_launch.prepare(
+        ctx_path,
+        staged,
+        tmp_path / "prep",
+        config="copilot-luna-xhigh",
+        cap="25",
+        modules=BENCHMARK_MODULES,
+        prior="none",
+    )
+    assert reading.documents == prepared.documents
+    assert any(d["kind"] == "financial_report" for d in prepared.documents)
+
+    # Offline benchmark summary records pairing + relevant_text_summary
+    fin_gold = tmp_path / "fin_gold.json"
+    fin_gold.write_text(
+        json.dumps(
+            {
+                "facts": [
+                    {"fact_id": "sales", "period_id": "FY2024", "status": "known", "value": 7940},
+                    {"fact_id": "int", "period_id": "FY2024", "status": "known", "value": -1200},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    off = run_offline_benchmark(
+        OfflineConfig(
+            out=tmp_path / "off_rel",
+            tdg_pdf=pdf_path,
+            tdg_financial_gold=fin_gold,
+            arms=("ocr-relevant-text",),
+            skip_ocr_stress=True,
+        )
+    )
+    assert off["phase2"]["tdg"][0]["financial_gold"]["full_doc_matched"] == 2
+    assert off["relevant_text_summary"]["arm"] == "ocr-relevant-text"
+    assert off["priority2"]["fast_text_llm_pairing"]["config"] == "copilot-luna-xhigh"
+    assert (tmp_path / "off_rel" / "offline_benchmark.md").is_file()

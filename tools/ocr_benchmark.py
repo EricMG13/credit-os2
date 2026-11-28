@@ -12,7 +12,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +27,7 @@ from deploy_vii.preparation import (
 )
 from deploy_workflow.context import load_context
 from deploy_workflow.model.adapter import AdapterReply, LivePauseInForce
-from deploy_workflow.model.budget import Budget, BudgetError
+from deploy_workflow.model.budget import BudgetError, exact_sum, read_reservation_snapshot
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.model.handoff import (
     _PAGE_TEXT,
@@ -41,10 +41,14 @@ from deploy_workflow.model.turn import ToolCall, Turn, TurnRequest, Usage
 from deploy_workflow.owners import cpos, cpos_launch
 from deploy_workflow.owners.cpos import MAX_MODULE_WIDTH, MODULE_WIDTH
 from deploy_workflow.owners.cpos_launch import LaunchRefused, refuse_deactivated
+from deploy_workflow.owners.cpos_launch_review import _attempt as _event_attempt
+from deploy_workflow.owners.cpos_launch_review import _uncharged_summaries
+from deploy_workflow.research.intake import effective_cutoff
 from deploy_workflow.run_events import EVENTS, progress, read_events
 from proof import launcher
 from tools.ocr_benchmark_compare import (
     BENCHMARK_MODULES,
+    can_overlap_matrix,
     compare_runs,
     score_extraction_against_caesars_golden,
     score_extraction_against_tdg_financial_gold,
@@ -194,11 +198,18 @@ def _collect_priority1_pdfs(cfg: OfflineConfig) -> tuple[list[Path], list[str]]:
 
 
 def _result_summary(result: ConversionResult) -> dict[str, Any]:
+    src_pages = (
+        result.source_page_count if result.source_page_count is not None else result.page_count
+    )
+    kept_count = len(result.kept_pages) if result.kept_pages else result.page_count
     return {
         "arm": result.arm,
         "source_path": result.source_path,
         "elapsed_seconds": result.elapsed_seconds,
         "page_count": result.page_count,
+        "source_page_count": src_pages,
+        "kept_page_count": kept_count,
+        "char_reduction_pct": result.char_reduction_pct,
         "non_empty_pages": result.non_empty_pages,
         "ocr_pages": list(result.ocr_pages),
         "total_chars": result.total_chars,
@@ -564,6 +575,20 @@ def verify_priority2_parallel(out_dir: Path) -> dict[str, Any]:
         raise AssertionError("width=2 did not overlap CP-1A with CP-1")
 
     states = progress(luna2_raw_events)
+    luna_row = next(
+        (row for row in can_overlap_matrix() if row["config"] == "copilot-luna-xhigh"), None
+    )
+    pairing_note = (
+        {
+            "config": "copilot-luna-xhigh",
+            "single_call_hold_usd": luna_row["single_call_hold_usd"],
+            "two_module_hold_usd": luna_row["two_module_hold_usd"],
+            "allows_overlap_by_cap": luna_row["allows_overlap_by_cap"],
+            "recommended_input_arm": "ocr-relevant-text",
+        }
+        if luna_row is not None
+        else None
+    )
     return {
         "sol_medium_can_overlap": sol_overlap,
         "sol_medium_serial_verified": True,
@@ -577,7 +602,26 @@ def verify_priority2_parallel(out_dir: Path) -> dict[str, Any]:
         "compact_handoff_status": (
             f"n/a for CP-0..CP-1D (COMPACT_HANDOFF_MODULES = {sorted(COMPACT_HANDOFF_MODULES)})"
         ),
+        "fast_text_llm_pairing": pairing_note,
     }
+
+
+def _relevant_text_summary(phase2: Mapping[str, Any]) -> dict[str, Any] | None:
+    entries: list[dict[str, Any]] = []
+    for label in ("tdg", "caesars"):
+        for rec in phase2.get(label, ()):
+            if rec.get("arm") == "ocr-relevant-text" and rec.get("error") is None:
+                entries.append(
+                    {
+                        "source": label,
+                        "source_page_count": rec.get("source_page_count"),
+                        "kept_page_count": rec.get("kept_page_count"),
+                        "char_reduction_pct": rec.get("char_reduction_pct", 0.0),
+                    }
+                )
+    if not entries:
+        return None
+    return {"arm": "ocr-relevant-text", "sources": entries}
 
 
 def _format_offline_markdown(report: Mapping[str, Any]) -> str:
@@ -593,42 +637,69 @@ def _format_offline_markdown(report: Mapping[str, Any]) -> str:
             f"| {item['legacy_two_pass_seconds']:.3f} | {item['byte_mismatches']} |"
         )
     lines.extend(["", "## Phase 2 TDG Converter Arms", ""])
-    lines.append("| Arm | Time (s) | Pages | Chars | JSONL Bytes | Error |")
-    lines.append("| --- | --- | --- | --- | --- | --- |")
+    lines.append(
+        "| Arm | Time (s) | Pages | Src Pages | Kept Pages | Char Red. % "
+        "| Chars | JSONL Bytes | Error |"
+    )
+    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for item in report.get("phase2", {}).get("tdg", ()):
+        src_p = item.get("source_page_count", item["page_count"])
+        kept_p = item.get("kept_page_count", item["page_count"])
+        red_pct = float(item.get("char_reduction_pct", 0.0))
         lines.append(
             f"| {item['arm']} | {item['elapsed_seconds']:.2f} | {item['page_count']} "
+            f"| {src_p} | {kept_p} | {red_pct:.1f}% "
             f"| {item['total_chars']} | {item['jsonl_bytes']} | {item.get('error') or 'none'} |"
         )
     p4 = report.get("priority2", {})
     lines.extend(["", "## Priority 2 Parallel Check", ""])
     lines.append(f"- Status: {p4}")
+    pairing = p4.get("fast_text_llm_pairing") if isinstance(p4, Mapping) else None
+    if isinstance(pairing, Mapping):
+        lines.append(
+            f"- Fast Text LLM (`{pairing['config']}`): single hold "
+            f"${pairing['single_call_hold_usd']}/call, "
+            f"width=2 allowed={pairing['allows_overlap_by_cap']}"
+        )
+    rel_sum = report.get("relevant_text_summary")
+    if isinstance(rel_sum, Mapping):
+        lines.append(f"- Relevant-Text Reduction: {rel_sum['sources']}")
     return "\n".join(lines) + "\n"
 
 
 def run_offline_benchmark(cfg: OfflineConfig) -> dict[str, Any]:
     """Execute all 4 zero-spend offline verification phases and write JSON/MD reports."""
-    cfg.out.mkdir(parents=True, exist_ok=True)
+    raw_out = cfg.out.expanduser()
+    if raw_out.is_symlink():
+        raise LaunchRefused(f"--out {cfg.out}: must not be a symlink")
+    out = raw_out.resolve()
+    if cfg.tdg_pack is not None:
+        pack_res = cfg.tdg_pack.expanduser().resolve()
+        if out.is_relative_to(pack_res) or pack_res.is_relative_to(out):
+            raise LaunchRefused("--out and --tdg-pack must not overlap")
+    out.mkdir(parents=True, exist_ok=True)
     p1_pdfs, skipped = _collect_priority1_pdfs(cfg)
     priority1 = [verify_priority1_pdf(pdf) for pdf in p1_pdfs]
     phase2, tdg_results = _run_phase2_converters(cfg)
     phase3 = _run_phase3_staging(cfg, tdg_results)
     priority2: dict[str, Any] = (
-        {"skipped": True} if cfg.skip_parallel_check else verify_priority2_parallel(cfg.out)
+        {"skipped": True} if cfg.skip_parallel_check else verify_priority2_parallel(out)
     )
+    rel_summary = _relevant_text_summary(phase2)
+    if rel_summary is not None and isinstance(priority2.get("fast_text_llm_pairing"), dict):
+        priority2["fast_text_llm_pairing"]["relevant_text_sources"] = rel_summary["sources"]
     report: dict[str, Any] = {
         "skipped_inputs": skipped,
         "priority1": priority1,
         "phase2": phase2,
         "phase3_staging": phase3,
         "priority2": priority2,
+        "relevant_text_summary": rel_summary,
     }
-    (cfg.out / "offline_benchmark.json").write_text(
+    (out / "offline_benchmark.json").write_text(
         json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8"
     )
-    (cfg.out / "offline_benchmark.md").write_text(
-        _format_offline_markdown(report), encoding="utf-8"
-    )
+    (out / "offline_benchmark.md").write_text(_format_offline_markdown(report), encoding="utf-8")
     return report
 
 
@@ -640,6 +711,18 @@ def _validate_positive_decimal(label: str, value: Decimal | None) -> Decimal | N
     return value
 
 
+def _parse_nonneg_usd(raw_usd: object, label: str) -> Decimal:
+    if raw_usd is None or isinstance(raw_usd, bool):
+        raise LaunchRefused(f"trial-cap halted: {label}")
+    try:
+        amount = Decimal(str(raw_usd))
+    except (InvalidOperation, ValueError) as exc:
+        raise LaunchRefused(f"trial-cap halted: {label}") from exc
+    if not amount.is_finite() or amount < 0:
+        raise LaunchRefused(f"trial-cap halted: {label}")
+    return amount
+
+
 def _parse_prior_call_usd(line: str) -> Decimal:
     try:
         row = json.loads(line)
@@ -647,69 +730,147 @@ def _parse_prior_call_usd(line: str) -> Decimal:
         raise LaunchRefused("trial-cap halted: invalid call record in prior arm") from exc
     if not isinstance(row, dict):
         raise LaunchRefused("trial-cap halted: invalid call record in prior arm")
-    raw_usd = row.get("settled_usd")
-    if raw_usd is None or row.get("cost_status") == "unknown":
+    if row.get("cost_status") == "unknown":
         raise LaunchRefused("trial-cap halted: unknown charge in prior arm")
+    return _parse_nonneg_usd(row.get("settled_usd"), "unknown charge in prior arm")
+
+
+def _snapshot_spend(live_dir: Path) -> Decimal:
+    if not live_dir.is_dir():
+        return Decimal(0)
     try:
-        amount = Decimal(str(raw_usd))
-    except (InvalidOperation, ValueError) as exc:
-        raise LaunchRefused("trial-cap halted: unknown charge in prior arm") from exc
-    if not amount.is_finite() or amount < 0:
-        raise LaunchRefused("trial-cap halted: unknown charge in prior arm")
-    return amount
-
-
-def _inspect_prior_arm_spend(arm_run_dir: Path, arm_cap: Decimal) -> Decimal:
-    live_dir = arm_run_dir / "live"
-    calls_path = live_dir / "calls.jsonl"
-    spent = Decimal(0)
-    if calls_path.is_file():
-        for line in calls_path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                spent += _parse_prior_call_usd(line)
-    if live_dir.is_dir():
-        try:
-            budget = Budget(arm_cap, live_dir)
-        except BudgetError as exc:
-            raise LaunchRefused(
-                f"trial-cap halted: unsettled reservation hold in prior arm: {exc}"
-            ) from exc
-        if budget.reserved > 0 or budget.unsettled:
+        snapshots = read_reservation_snapshot(live_dir)
+    except (BudgetError, OSError, DecimalException) as exc:
+        raise LaunchRefused(
+            f"trial-cap halted: unreadable reservation state in prior arm: {exc}"
+        ) from exc
+    for snap in snapshots:
+        if snap.status is None:
             raise LaunchRefused("trial-cap halted: unsettled reservation hold in prior arm")
-        spent = max(spent, budget.spent)
-    return spent
+        if snap.status == "unknown":
+            raise LaunchRefused("trial-cap halted: unknown charge in prior arm")
+    try:
+        return exact_sum(m.settled_usd for m in snapshots if m.settled_usd is not None)
+    except (BudgetError, DecimalException) as exc:
+        raise LaunchRefused(f"trial-cap halted: invalid snapshot spend: {exc}") from exc
 
 
-def _stage_live_sources(sources_dir: Path, staged_dir: Path, arm: str) -> Path:
+def _calls_spend(calls_path: Path) -> Decimal:
+    if not calls_path.is_file():
+        return Decimal(0)
+    try:
+        raw_text = calls_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise LaunchRefused(f"trial-cap halted: unreadable calls.jsonl: {exc}") from exc
+    amounts = [_parse_prior_call_usd(ln) for ln in raw_text.splitlines() if ln.strip()]
+    try:
+        return exact_sum(amounts)
+    except (BudgetError, DecimalException) as exc:
+        raise LaunchRefused(f"trial-cap halted: invalid calls spend: {exc}") from exc
+
+
+def _read_strict_events(events_path: Path) -> list[dict[str, Any]]:
+    try:
+        raw_text = events_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise LaunchRefused(f"trial-cap halted: unreadable events.jsonl: {exc}") from exc
+    events: list[dict[str, Any]] = []
+    for idx, line in enumerate(raw_text.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise LaunchRefused(
+                f"trial-cap halted: invalid JSON at events.jsonl line {idx}"
+            ) from exc
+        if not isinstance(row, dict):
+            raise LaunchRefused(f"trial-cap halted: non-object row at events.jsonl line {idx}")
+        events.append(row)
+    return events
+
+
+def _events_compaction_spend(events_path: Path) -> Decimal:
+    if not events_path.is_file():
+        return Decimal(0)
+    events = _read_strict_events(events_path)
+    if _uncharged_summaries(events):
+        raise LaunchRefused("trial-cap halted: uncharged compaction summary in prior arm")
+    late = {
+        (e.get("module"), _event_attempt(e) or idx, e.get("call_index")): e.get("usd")
+        for idx, e in enumerate(events)
+        if e.get("event") == "compaction_charge_late"
+    }
+    amounts = [
+        _parse_nonneg_usd(usd, "unreadable late compaction charge in prior arm")
+        for usd in late.values()
+    ]
+    try:
+        return exact_sum(amounts)
+    except (BudgetError, DecimalException) as exc:
+        raise LaunchRefused(f"trial-cap halted: invalid late compaction spend: {exc}") from exc
+
+
+def _inspect_prior_arm_spend(arm_run_dir: Path) -> Decimal:
+    live_dir = arm_run_dir / "live"
+    snapshot_spent = _snapshot_spend(live_dir)
+    calls_spent = _calls_spend(live_dir / "calls.jsonl")
+    late_compaction_spent = _events_compaction_spend(arm_run_dir / EVENTS)
+    try:
+        return exact_sum((max(calls_spent, snapshot_spent), late_compaction_spent))
+    except (BudgetError, DecimalException) as exc:
+        raise LaunchRefused(f"trial-cap halted: invalid prior arm spend: {exc}") from exc
+
+
+def _stage_live_sources(
+    sources_dir: Path,
+    staged_dir: Path,
+    arm: str,
+    *,
+    context_path: Path | None = None,
+) -> Path:
+    sources_res = sources_dir.expanduser().resolve()
+    ctx_res = context_path.expanduser().resolve() if context_path is not None else None
     staged_dir.mkdir(parents=True, exist_ok=True)
-    for src in sorted(sources_dir.rglob("*")):
+    staged_dests: dict[Path, Path] = {}
+    for src in sorted(sources_res.rglob("*")):
         if not src.is_file():
             continue
-        rel = src.relative_to(sources_dir)
+        rel = src.relative_to(sources_res)
         if any(part.startswith(".") for part in rel.parts):
             continue
-        if arm != "pypdf-baseline" and src.suffix.lower() == ".pdf":
+        if ctx_res is not None and src.resolve() == ctx_res:
+            continue
+        is_converted = arm != "pypdf-baseline" and src.suffix.lower() == ".pdf"
+        dest = staged_dir / f"{rel.as_posix()}.jsonl" if is_converted else staged_dir / rel
+        if dest in staged_dests:
+            prev = staged_dests[dest]
+            raise LaunchRefused(
+                f"--sources collision: {prev.name} and {src.name} both map to {dest.name}"
+            )
+        staged_dests[dest] = src
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if is_converted:
             result = convert_pdf(src, arm)
             if result.error is not None:
                 raise LaunchRefused(f"converter {arm} failed on {src.name}: {result.error}")
-            dest = staged_dir / f"{rel.as_posix()}.jsonl"
-            dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(pages_to_jsonl(result.pages))
         else:
-            dest = staged_dir / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dest)
     return staged_dir
 
 
 def _next_arm_cap(
-    completed_arms: Sequence[tuple[Path, Decimal]],
+    completed_arms: Sequence[Path],
     effective_cap: Decimal,
     trial_cap: Decimal | None,
 ) -> Decimal | None:
     if trial_cap is None or not completed_arms:
         return min(effective_cap, trial_cap) if trial_cap is not None else effective_cap
-    spent = sum((_inspect_prior_arm_spend(d, c) for d, c in completed_arms), Decimal(0))
+    try:
+        spent = exact_sum(_inspect_prior_arm_spend(arm_dir) for arm_dir in completed_arms)
+    except (BudgetError, DecimalException) as exc:
+        raise LaunchRefused(f"trial-cap halted: invalid cumulative spend: {exc}") from exc
     if spent >= trial_cap:
         return None
     remaining = trial_cap - spent
@@ -717,10 +878,33 @@ def _next_arm_cap(
     return arm_cap if arm_cap > 0 else None
 
 
+def _validate_live_paths_and_arms(opts: LiveOptions) -> tuple[Path, Path, Path]:
+    raw_out = opts.out.expanduser()
+    if raw_out.is_symlink() or raw_out.exists():
+        raise LaunchRefused(
+            f"--out {opts.out}: already exists or is a symlink; choose a fresh directory"
+        )
+    out = raw_out.resolve()
+    if out.exists():
+        raise LaunchRefused(f"--out {opts.out}: already exists; choose a fresh directory")
+    sources = opts.sources.expanduser().resolve()
+    context_path = opts.context.expanduser().resolve()
+    if out.is_relative_to(sources) or sources.is_relative_to(out):
+        raise LaunchRefused("--out and --sources must not overlap")
+    cos_live_root = (Path.home() / "cos-live").resolve()
+    if out.is_relative_to(cos_live_root):
+        raise LaunchRefused(f"--out must not sit inside {cos_live_root}")
+    if not opts.arms or len(set(opts.arms)) != len(opts.arms):
+        raise LaunchRefused(f"--arms must be non-empty and unique: {opts.arms!r}")
+    bad_arms = [arm for arm in opts.arms if arm not in CONVERTER_ARMS]
+    if bad_arms:
+        raise LaunchRefused(f"unknown --arms: {bad_arms!r}")
+    return out, sources, context_path
+
+
 def run_live_benchmark(opts: LiveOptions) -> dict[str, Any]:
     """Run fail-closed gated live benchmark arms under cap and cumulative trial-cap limits."""
-    if opts.out.exists():
-        raise LaunchRefused(f"--out {opts.out}: already exists; choose a fresh directory")
+    out, sources, context_path = _validate_live_paths_and_arms(opts)
     if opts.max_turns < 1 or opts.max_turns > 64:
         raise ValueError("--max-turns must be between 1 and 64")
     if not 1 <= opts.parallel_modules <= MAX_MODULE_WIDTH:
@@ -729,13 +913,13 @@ def run_live_benchmark(opts: LiveOptions) -> dict[str, Any]:
         raise LaunchRefused(f"unknown --config: {opts.config}")
 
     cpos_launch._check_cli_route(opts.config, live=True, ruling=opts.ruling)
-    settings = load_context(opts.context.expanduser().read_bytes())
+    settings = load_context(context_path.read_bytes())
     refuse_deactivated(settings.run.pathway)
     asked_cap = _validate_positive_decimal("--cap", opts.cap)
     effective_cap = cpos_launch.run_cap(settings.run.pathway, asked_cap)
     trial_cap = _validate_positive_decimal("--trial-cap", opts.trial_cap)
 
-    completed_arms: list[tuple[Path, Decimal]] = []
+    completed_arms: list[Path] = []
     arm_reports: list[dict[str, Any]] = []
     halted_reason: str | None = None
 
@@ -744,11 +928,11 @@ def run_live_benchmark(opts: LiveOptions) -> dict[str, Any]:
         if arm_cap is None:
             halted_reason = "trial_cap_reached"
             break
-        staged = _stage_live_sources(opts.sources, opts.out / arm / "sources", arm)
+        staged = _stage_live_sources(sources, out / arm / "sources", arm, context_path=context_path)
         prepared = cpos_launch.prepare(
-            opts.context,
+            context_path,
             staged,
-            opts.out / arm / "run",
+            out / arm / "run",
             config=opts.config,
             cap=str(arm_cap),
             modules=opts.modules,
@@ -763,9 +947,10 @@ def run_live_benchmark(opts: LiveOptions) -> dict[str, Any]:
             max_output_tokens=cpos_launch.output_limit(opts.config),
             config=opts.config,
             web_lookup=opts.web_lookup,
+            lookup_cutoff=effective_cutoff(prepared.plan.run.as_of, settings.run.cutoff),
             module_width=opts.parallel_modules,
         )
-        completed_arms.append((prepared.directory, arm_cap))
+        completed_arms.append(prepared.directory)
         arm_reports.append(
             {
                 "arm": arm,
@@ -781,10 +966,8 @@ def run_live_benchmark(opts: LiveOptions) -> dict[str, Any]:
         "halted_reason": halted_reason,
         "arms": arm_reports,
     }
-    opts.out.mkdir(parents=True, exist_ok=True)
-    (opts.out / "live_benchmark.json").write_text(
-        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
-    )
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "live_benchmark.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary
 
 
@@ -817,6 +1000,13 @@ def _add_compare_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     p.add_argument("--module-golden", type=Path, default=None)
 
 
+def _decimal_arg(text: str) -> Decimal:
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a valid decimal amount") from None
+
+
 def _add_live_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = sub.add_parser("live", help="Run gated multi-arm live Copilot benchmarks.")
     p.add_argument("--context", type=Path, required=True)
@@ -825,8 +1015,8 @@ def _add_live_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     p.add_argument("--ruling", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--arms", nargs="+", choices=CONVERTER_ARMS, default=["pypdf-baseline"])
-    p.add_argument("--cap", type=Decimal, default=None)
-    p.add_argument("--trial-cap", type=Decimal, default=None)
+    p.add_argument("--cap", type=_decimal_arg, default=None)
+    p.add_argument("--trial-cap", type=_decimal_arg, default=None)
     p.add_argument("--modules", nargs="+", default=list(BENCHMARK_MODULES))
     p.add_argument("--max-turns", type=int, default=32)
     p.add_argument(
