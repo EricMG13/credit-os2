@@ -10,10 +10,11 @@ import shutil
 import subprocess
 import tempfile
 import zlib
+from collections.abc import Mapping
 from contextlib import closing
 from importlib.metadata import version
 from pathlib import Path
-from typing import Literal, Self
+from typing import Any, Literal, Self
 from urllib.parse import quote
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
@@ -207,9 +208,45 @@ def _alnum(text: str) -> int:
     return sum(char.isalnum() for char in text)
 
 
+def _deref(obj: Any) -> Any:
+    return obj.get_object() if hasattr(obj, "get_object") else obj
+
+
+def _has_form_xobject(page: PageObject) -> bool:
+    """True when page resources declare a /Form XObject (or inspection fails safe)."""
+    try:
+        get_inherited = getattr(page, "get_inherited", None)
+        resources = _deref(
+            get_inherited("/Resources") if callable(get_inherited) else page.get("/Resources")
+        )
+        if resources is None:
+            return False
+        xobjects = _deref(resources.get("/XObject")) if isinstance(resources, Mapping) else False
+        if xobjects is None:
+            return False
+        if not isinstance(xobjects, Mapping):
+            return True
+        return any(
+            not isinstance(entry, Mapping) or _deref(entry.get("/Subtype")) == "/Form"
+            for entry in (_deref(value) for value in xobjects.values())
+        )
+    except (
+        AttributeError,
+        KeyError,
+        TypeError,
+        ValueError,
+        RecursionError,
+        PyPdfError,
+    ) as error:
+        LOGGER.debug("Form XObject inspection failed; assuming present: %s", error)
+        return True
+
+
 def pdf_page_text(page: PageObject) -> tuple[str, str | None]:
     """Layout text, plus reading-order text where layout mode dropped text (Form XObjects)."""
     layout = page.extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
+    if layout.strip() and not _has_form_xobject(page):
+        return layout, None
     plain = page.extract_text()
     if not layout.strip():
         # Only readable text replaces the page; anything else leaves it to OCR or "empty".

@@ -524,6 +524,34 @@ def _read_pages(name: str, raw: bytes) -> list[str]:
     return [text[i : i + 12000] for i in range(0, len(text), 12000)] or [""]
 
 
+def pdf_cover_pages(raw: bytes, limit: int = 3) -> list[str]:
+    """Read leading pages of a PDF up to ``limit`` (continuing until non-blank text is found)."""
+    if limit < 1:
+        raise ValueError("limit must be at least 1")
+    key = (hashlib.sha256(raw).hexdigest(), False)
+    with _PAGE_TEXT_LOCK:
+        kept = _PAGE_TEXT.get(key)
+        if kept is not None:
+            _PAGE_TEXT.move_to_end(key)
+            if any(page.strip() for page in kept[:limit]):
+                return list(kept[:limit])
+            for idx in range(limit, len(kept)):
+                if kept[idx].strip():
+                    return list(kept[: idx + 1])
+            return list(kept)
+    from pypdf import PdfReader
+
+    pages: list[str] = []
+    has_text = False
+    for page in PdfReader(io.BytesIO(raw)).pages:
+        text = pdf_page_text(page)[0]
+        pages.append(text)
+        has_text = has_text or bool(text.strip())
+        if len(pages) >= limit and has_text:
+            break
+    return pages
+
+
 # A hosted-search answer carries provider citation markers: U+E200 "cite" U+E202 "turn<N>view<M>"
 # (U+E202 again per further source) U+E201. The sources they point at are already in the handoff's
 # Sources table and Basis lines, so the markers add nothing and reach the reader as run-together

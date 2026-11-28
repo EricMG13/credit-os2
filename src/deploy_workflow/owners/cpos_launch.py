@@ -91,6 +91,7 @@ from deploy_workflow.model.handoff import (
     WEB_SEARCH_MODULE,
     Check,
     _pages,
+    pdf_cover_pages,
     recorded_web_lookup,
     settled_web_lookup,
     web_lookup_offered,
@@ -396,8 +397,14 @@ def _html_page_rows(name: str, raw: bytes) -> bytes:
     return "\n".join(rows).encode() + b"\n"
 
 
+def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool) -> list[str]:
+    if cover_only and not is_html and readable.startswith(b"%PDF"):
+        return pdf_cover_pages(readable, limit=FIRST_PAGES)
+    return _pages(key, readable)
+
+
 def _issuer_files(
-    folder: Path, context: Path, directory: Path
+    folder: Path, context: Path, directory: Path, *, cover_only: bool = False
 ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
     """Every readable file in ``folder``, the converted texts to write, the files left out and each
     pinned source's name and first pages (for the offline document guess). A
@@ -432,7 +439,7 @@ def _issuer_files(
         origins[key] = name
         try:
             readable = _html_page_rows(name, raw) if is_html else raw
-            pages = _pages(key, readable)
+            pages = _source_pages(key, readable, is_html=is_html, cover_only=cover_only)
         except Exception as error:  # Any parser failure refuses, naming the file.
             raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
         if not any(page.strip() for page in pages):
@@ -487,10 +494,16 @@ def _portfolio_files(pinned: Mapping[str, HandoffInput], folder: Path) -> dict[s
 
 
 def read_documents(folder: Path) -> Reading:
-    """What the launcher makes of each file in ``folder``, before any context exists. Writes
-    nothing; refuses a folder or file the launcher would refuse, with the launcher's own text."""
+    """What the launcher makes of each file in ``folder``, before any context exists.
+
+    Writes nothing; refuses a folder or file the launcher would refuse, with the launcher's own
+    text. For PDFs it checks the PDF structure and reads the cover pages (continuing to the first
+    non-empty page if leading pages are blank); full page-by-page validation runs at ``prepare()``.
+    """
     source = Path(folder).expanduser().resolve()
-    _, _, ignored, covers = _issuer_files(source, source.parent / ".no-context", source.parent)
+    _, _, ignored, covers = _issuer_files(
+        source, source.parent / ".no-context", source.parent, cover_only=True
+    )
     return Reading(_documents(covers)[1], ignored)
 
 
