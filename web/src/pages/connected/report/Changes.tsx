@@ -27,7 +27,7 @@ import {
   leftovers,
   passageItems,
   problemSentence,
-  stated,
+  statedReason,
   verdictOf,
   words,
   type PassageItem,
@@ -54,7 +54,7 @@ function readerCell(cell: string, column: number) {
   if (column < FIGURE_COLUMNS) return withoutReference(cell.replace(/(∅)\s*\[?G\d+\]?/gu, "$1"));
   const revision = cell.endsWith(SAME_PERIOD);
   const reason = revision ? cell.slice(0, -SAME_PERIOD.length) : cell;
-  return (withoutReferences(reason) || stated(reason)) + (revision ? SAME_PERIOD : "");
+  return (withoutReferences(reason) || statedReason(reason)) + (revision ? SAME_PERIOD : "");
 }
 
 export function ComparisonTable({

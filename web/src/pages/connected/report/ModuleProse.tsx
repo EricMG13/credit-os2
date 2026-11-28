@@ -8,7 +8,7 @@ import { richParts } from "../richText";
 import { typedModuleTable } from "./ModuleTable";
 import { Anchor, ANCHOR, HeldTrace } from "./ModuleFrame";
 import type { DrawingGap, ProseSection } from "./moduleFrameModel";
-import { proseWithoutMachinery, statedGap } from "./moduleRecordsModel";
+import { proseWithoutMachinery, statedGapLabel } from "./moduleRecordsModel";
 import { GapNote, Tile } from "./overview/Tile";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 
@@ -188,7 +188,7 @@ export function DrawingGapTile({
         return (
           <div key={block.line} className={`${TRACE_HOST} flex items-start gap-2`}>
             <div className="min-w-0 flex-1">
-              {text && statedGap(text) ? (
+              {text && statedGapLabel(text) ? (
                 <GapNote>{words}</GapNote>
               ) : (
                 <p className="reading-copy text-body text-text-secondary">{words}</p>

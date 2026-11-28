@@ -12,7 +12,7 @@ import {
   proseWithoutMachinery,
   scaleNote,
   readableTitle,
-  statedGap,
+  statedGapLabel,
   unitColumn,
 } from "./moduleRecordsModel";
 
@@ -807,7 +807,7 @@ describe("compactColumns", () => {
   });
 });
 
-describe("statedGap", () => {
+describe("statedGapLabel", () => {
   it.each([
     ["Not supplied: tranche allocation unavailable", "Not supplied"],
     ["Not stated", "Not stated"],
@@ -817,13 +817,13 @@ describe("statedGap", () => {
     ["Not modelled", "Not modelled"],
     ["Not applicable: notes", "Not applicable"],
   ])("draws %s as %s", (cell, words) => {
-    expect(statedGap(cell)).toBe(words);
+    expect(statedGapLabel(cell)).toBe(words);
   });
 
   it.each(["1871", "Nothing to note", "Not Ready", "Senior subordinated", ""])(
     "reads %s as no stated gap",
     (cell) => {
-      expect(statedGap(cell)).toBeNull();
+      expect(statedGapLabel(cell)).toBeNull();
     },
   );
 });
