@@ -1,6 +1,6 @@
 import { parsePeriod } from "@/utils/periodOrder";
 import { SCREEN_TITLES, type OutputEntry } from "../../publishedReport";
-import { changeBetween, changePeriod, yearApart, type Period } from "./kit/changes";
+import { changeBetween, changePeriod, yearApart, type ChangePeriod } from "./kit/changes";
 import { group, readCell } from "./kit/numbers";
 import { citesSource, IN_EVIDENCE, reasonText, safeText } from "./kit/reader";
 import { allTables, tableWith } from "./kit/tables";
@@ -55,7 +55,7 @@ const TONE_KEYS: Record<string, string> = {
   "undrawn committed facilities": "undrawn",
 };
 
-type ComparisonPeriod = Period & {
+type ComparisonPeriod = ChangePeriod & {
   closing: readonly [year: number, month: number, day: number] | null;
   basis: string;
 };

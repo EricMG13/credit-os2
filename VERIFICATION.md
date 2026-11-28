@@ -4,6 +4,17 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-28 — Gemini settings, static frontend retirement, and React Fallow cleanup
+
+- Base `origin/main` (`06e1c997`), branch `gemini_model_settings`.
+- Added Gemini/Antigravity project settings (`GEMINI.md`, `.agents/agents/mx-*.md` synced with `~/.gemini/config/agents/`, `.agents/hooks.json` + `.agents/hooks/lint_edited.py` with fail-closed validation and external-symlink rejection, `client="gemini"` in `tools/dev_ledger.py`, updated `AGENTS.md` and `docs/superpowers/specs/2026-11-27-dev-coordinator.md`), verified by `tests/test_gemini_hooks.py` (22 passed, added to PR CI `fast-tests`), `tests/test_dev_ledger.py`, `tests/test_repo_rules.py`, and `diff -rq -x 'cavecrew-*' ~/.gemini/config/agents .agents/agents`.
+- Retired the outdated static issuer-library frontend (`apps/issuer-library/credit_os/web/`, 27 orphaned `tests/browser_cdp_*` / `tests/browser_probe_*` scripts, and static-only Node/browser tests and CI entries), extracted shared headless Chrome helpers (`tests/browser_helper.py`), and preserved all active Python publication/packaging/React runtime paths (`test_model_shell_browser.py` 10 passed in Chrome, `test_issuer_library_packaging.py`, `test_package_react_windows.py`, 1,717+ targeted Python tests + `test_cpos_launch.py` 1,123 passed).
+- Resolved all 16 `fallow dead-code --root web` findings (plus `MONITOR_GROUPS` for `knip`) with zero inline suppressions: `fallow dead-code --root web` reports 0 issues, `knip` 0 issues, ESLint/Prettier/tsc/duplication/build passed, Vitest `594/594` files (`9,877/9,877` tests), `test:scripts` `82/82`, `test:file:gates` passed.
+- Clean-tree live browser proof (`CREDIT_OS_REQUIRE_CLEAN_SOURCE=1 npm --prefix web run proof:connected` and `CREDIT_OS2_DASHBOARD_PROOF=proof-artifacts/dev-dashboard node web/scripts/dev-dashboard-proof.mjs`) runs against the clean committed candidate `HEAD` in Google Chrome `158.0.8127.88` and Microsoft Edge `158.0.4370.45`, binding `source_commit`/`gitCommit` to the exact tested commit SHA in gitignored `proof-artifacts/`.
+- Quality gate (`tools/quality_gate.py --base origin/main`): 0 findings across all changed Python files; `gitleaks` passed (`no leaks found`); independent `mx-precise` review + re-review passed (0 open High/Medium/Low).
+- Not verified: `tests/test_reporting_currency_proof.py` fails on a pre-existing `origin/main` CP-1 fixture check (`T4.18 Asset type must appear in exactly one column.`); live Antigravity runtime hook firing; Windows packaging execution on Windows; full weekly pytest suite.
+
+
 ## 2026-11-27 — Signal reservation and paid write follow-up
 
 - Independent review of `016302d3` found a stale worker could reserve after its claim had been
@@ -937,44 +948,4 @@ then 5; the narrow layout and the controls listed below.
   regex in the file now writes its quote as `\u0022`: the class check's string reader lost its
   place there and misread every class after it.
 
-## 2026-11-25 — Redesign merged with main (issuer front page, PDF exports, complexity splits)
-
-- Scope: `origin/main` at `59e476b` (PRs #73, #77, #78) merged into
-  `claude/exciting-albattani-v1zoug`; 13 conflicts. Owner's rulings (2026-11-25): the redesigned
-  Overview stays on screen and main's front page composes the Credit Snapshot PDF only; main's
-  decision rule applies to the redesigned pages.
-- Kept from main as written: Export PDF and the `#export/<format>` preview, the print layout, the
-  publication contract (one admitted run per folder, verified scope, the published lead), the
-  Python side. Ported into the redesigned pages: ticker and financial-period facts, scope labels
-  on History and the Library, the Library's choice of the run a row stands for under each pathway
-  filter, its verified credit view and lazy specialist finding (now sharing the row's one
-  request), related reports. Kept from the redesign: RunActivity, RunProgress and Coverage (main's
-  changes there were splits with no change a reader sees; its two tests of the old Coverage
-  controls and four of the old Key charts section were dropped with those controls).
-- Decision rule on the redesign (content change): the call is the run's published credit view,
-  matched by output, hash and line for a verified publication only, never a committee or relative
-  value passage; a relative value or portfolio run leads with its purpose findings. No stance
-  chip and no was → now move. Each decision says why it is not shown, or its recorded hold with
-  the hold's source. Security selection, market-implied risk, evidence validation and the
-  committee write no bottom line on the Overview; an unheld module's limitations stay listed, a
-  held one's are noted as elsewhere only when something is missing, as main computes it. History
-  shows Not shown, Withheld or Unavailable per decision; the Library cell reads "Not shown".
-- Tests: full `npm run gates` passes on `4d5e937` (461 files, 7,898 tests with coverage, audit,
-  knip, duplication, build, 78 script tests, file gates). Python: 1,883 passed, 2 skipped (need
-  retained data or a screenshot path), including every test that reads the built pages and the
-  currency proof; main's targeted publication tests (246) pass.
-- Fidelity (presentation change): `check-render.cjs` on the merged build over the synthetic run,
-  25 pages at 1440, 1024, 480, 479 and 390: 83 of 125 passed; all 42 failures were the Export PDF
-  button at 36 px on a phone, fixed and rechecked on five pages at three widths with no failures.
-  The merged Overview was looked at at 1440.
-- Final review before merge (Fable, independent): do not merge until one item was fixed; all
-  seven findings repaired in `4d5e937`. Blocking: the Overview drew the changes module's bottom
-  line, which can restate the stance and which main kept off the Overview; the tile now points
-  to Changes. Also: the lead's pointer to the gaps ledger, passage names in the call, a Library
-  decision note false for runs with no committee module, run counts and same-date runs, and
-  main's two Coverage tests restored against the redesigned controls (not dropped, as first
-  recorded above).
-- Judged changes: the PDF's masthead and rules take the redesigned theme's brand tones (teal,
-  where main's spec named navy and ultramarine; spec updated). The Export PDF control and preview
-  keep main's markup, not yet restyled. Follow-on items 20 to 22 record what the merge left open.
-- Trimmed the oldest entries to keep this record under 1,000 lines.
+- Trimmed oldest entries (2026-11-25 and earlier) to keep this record under 1,000 lines.

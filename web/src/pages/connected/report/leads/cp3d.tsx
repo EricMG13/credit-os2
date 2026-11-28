@@ -1,6 +1,6 @@
 import { cx } from "@/utils/cx";
 import { ticks, type SourceTable } from "../../visuals/visualData";
-import { basisNotes, blockedReason, readCell } from "../overview/figureData";
+import { basisNotes, blockedReason, readFigureCell } from "../overview/figureData";
 import { Key } from "../overview/figureParts";
 import { Bento, Tile } from "../overview/Tile";
 import { withDraws } from "./draws";
@@ -9,7 +9,7 @@ import { CompactGap, GapCell, KeyValues, LeadFigure, LeadGap, statedGap, Trace }
 import {
   chartOf,
   columnOf,
-  IN_EVIDENCE,
+  CELL_IN_EVIDENCE,
   leadHref,
   readerCell,
   readerCellOf,
@@ -66,8 +66,8 @@ function quoteDetail(text: string) {
   const kept = clauses(plain)
     .filter((clause) => !FILING_LABEL.test(clause))
     .map((clause) => readerCell(clause.replace(FILING_SUFFIX, "")))
-    .filter((clause) => clause && clause !== IN_EVIDENCE);
-  return kept.join(" ").replace(/[;,]$/, "") || (text.trim() ? IN_EVIDENCE : "");
+    .filter((clause) => clause && clause !== CELL_IN_EVIDENCE);
+  return kept.join(" ").replace(/[;,]$/, "") || (text.trim() ? CELL_IN_EVIDENCE : "");
 }
 
 function quoteTable(table: SourceTable): SourceTable {
@@ -88,7 +88,7 @@ function quotes(table: SourceTable, sharedBasis: string) {
   const scope = table.rows.map((row) => row[yieldAt] ?? "");
   return table.rows.map((row, index) => {
     const unit = row.at(-2) ?? "";
-    const cell = readerCellOf(readCell(row[yieldAt] ?? "", scope, unit));
+    const cell = readerCellOf(readFigureCell(row[yieldAt] ?? "", scope, unit));
     const sourceClass = row[source] ?? "";
     const qualification = row[basis] ?? "";
     const details = [
@@ -96,7 +96,7 @@ function quotes(table: SourceTable, sharedBasis: string) {
         /^last trade$/i.test(sourceClass) ? "" : sourceClass,
         qualification === sharedBasis ? "" : qualification,
       ]),
-    ].filter((text) => text && text !== IN_EVIDENCE);
+    ].filter((text) => text && text !== CELL_IN_EVIDENCE);
     return {
       name: readerCell(row[name] ?? "") || "Instrument not stated",
       maturity: readerCell(row[maturity] ?? ""),
@@ -259,7 +259,7 @@ function sharedBasis(table: SourceTable) {
   const basis = columnOf(table, BASIS);
   const notes = new Set(table.rows.map((row) => row[basis] ?? ""));
   const [note] = notes;
-  return notes.size === 1 && note !== IN_EVIDENCE ? (note ?? "") : "";
+  return notes.size === 1 && note !== CELL_IN_EVIDENCE ? (note ?? "") : "";
 }
 
 function YieldFigure({ entry, href }: { entry: LeadProps["entry"]; href: Href }) {

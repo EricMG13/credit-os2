@@ -34,7 +34,7 @@ export const drawsNothing = (entry: OutputEntry) =>
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** What a cell that names a source shows; the cell itself is in the trace. */
-export const IN_EVIDENCE = "In Evidence";
+export const CELL_IN_EVIDENCE = "In Evidence";
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -128,7 +128,7 @@ export function readerCell(text: string) {
     if (words) kept.push(kept.length ? `${parts[at - 1] ?? ""} ${words}` : words);
   }
   const joined = kept.join("").replace(DANGLING, "");
-  return (joined && readerReason(joined)) || IN_EVIDENCE;
+  return (joined && readerReason(joined)) || CELL_IN_EVIDENCE;
 }
 
 const BARE_NUMBER = /^[-−]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
@@ -313,7 +313,7 @@ function nameScreenedNodes(edges: Edge[]): Edge[] {
   keys.delete(undefined);
   if (keys.size < 2) return edges;
   const names = new Map(
-    [...keys].map((key, index) => [key, `${IN_EVIDENCE} (${String(index + 1)})`]),
+    [...keys].map((key, index) => [key, `${CELL_IN_EVIDENCE} (${String(index + 1)})`]),
   );
   return edges.map((edge) => ({
     ...edge,
@@ -352,8 +352,8 @@ export function mapOf(entry: OutputEntry, name: string): MapRead {
       const fromName = readerCell(from);
       const toName = readerCell(to);
       edges.push({
-        key: fromName === IN_EVIDENCE ? mapNodeKey(from) : undefined,
-        toKey: toName === IN_EVIDENCE ? mapNodeKey(to) : undefined,
+        key: fromName === CELL_IN_EVIDENCE ? mapNodeKey(from) : undefined,
+        toKey: toName === CELL_IN_EVIDENCE ? mapNodeKey(to) : undefined,
         from: fromName,
         relationship: readerCell(relationship),
         type: readerCell(type),
