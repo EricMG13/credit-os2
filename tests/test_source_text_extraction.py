@@ -210,3 +210,21 @@ def test_deeply_nested_wrappers_in_a_cell_do_not_overflow_the_stack() -> None:
     )
     body = f"<w:tbl><w:tr><w:tc>{wrapped}</w:tc></w:tr></w:tbl>"
     assert docx_text(docx(body)) == "deep"
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [
+        'name="x" contextRef="c" unitRef="u" scale',
+        'name="x" contextRef="c" unitRef="u" format',
+        'name contextRef="c" unitRef="u"',
+        'name="x" contextRef unitRef="u"',
+        'name="x" contextRef="c" unitRef',
+        'name="x" contextRef="c" unitRef="u" xsi:nil',
+    ],
+    ids=["scale", "format", "name", "contextRef", "unitRef", "xsi:nil"],
+)
+def test_inline_xbrl_rejects_valueless_html5_attributes_with_value_error(attrs: str) -> None:
+    raw = f"<ix:nonFraction {attrs}>10</ix:nonFraction>".encode()
+    with pytest.raises(ValueError):
+        inline_xbrl.parse(raw)

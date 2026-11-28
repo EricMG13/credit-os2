@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-28 — Section-review remediation Slice 1B-1 (`H-03`, `H-05`, `M-11`, `M-12`, `M-13`)
+
+- Base `origin/main` (`959b3232c`), branch `fix/phase-1b1-doc-extraction`; synthetic/unit offline proof (`USD 0.00` paid calls; `799 <= 800` changed lines, `0` added suppressions, `-1` removed `# noqa: BLE001`).
+- Fixed `pdf_headers` per-column durations (`3M`/`12M`/`Year`) and BS flow-duration residue; `statement_compose` contract validation before `_checks`/OCR gate, `_validate_options` runtime `TypeError` checks, and zero-declared-column `_checks`; `docx_text` `ZIP_STORED`/`ZIP_DEFLATED`-only pre-open check and bounded 64 KiB chunk reads; `inline_xbrl` valueless HTML5 attribute `ValueError` handling; `portfolio_workbook` explicit corrupt `.xlsx` reporting across `_XLSX_ERRORS` (incl. `ZIP_BZIP2`/`ZIP_LZMA`) without touching `deploy_vii`.
+- Gates & reviews: `tools/quality_gate.py --base origin/main` (`0` findings), `lint-imports` (`4 kept, 0 broken`), `probe_1b1_round1.py` exit `0`, `1,313+` targeted extraction/compose/workbook/launch + `274` workflow/cp1_check + `19` repo-rules tests passed, `confidence-review` & post-edit `rewrite-tournament` (Incumbent held), `mx-precise` + `mx-adversary` PASS (`H=0, M=0` after 1 fix round), and fresh whole-branch `mx-architect` adversarial review PASS (`H=0, M=0, L=0, I=3`).
+- Not verified: full weekly `pytest` suite, `CPOS_RETAINED_DIRECT_RUN` skipped test (`test_cpos_launch.py:4229`), `LargeZipFile` >4 GiB live archive, GitNexus index refresh, and live/browser runs.
+
 ## 2026-11-28 — Section-review remediation Slice 1A (`H-01`, `M-01`, `M-02`, `M-03`)
 
 - Base `origin/main` (`959b3232c`), branch `fix/phase-1a-engine-fidelity`; synthetic/unit offline proof (`USD 0.00` paid calls; `792 <= 800` changed lines, `0` added suppressions).

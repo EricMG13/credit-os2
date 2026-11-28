@@ -5,6 +5,7 @@ import zipfile
 
 import pytest
 
+from deploy_workflow import docx_text as docx_text_mod
 from deploy_workflow.docx_text import docx_text
 
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
@@ -120,3 +121,47 @@ def test_text_under_custom_xml_and_content_controls_around_blocks_rows_and_cells
         "Plain paragraph\nInside custom XML\nCell A | Cell B\n"
         "Control cell | Cell C\nRow in control | Cell D"
     )
+
+
+def test_spoofed_zipinfo_file_size_is_blocked_by_bounded_stream_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = docx(para(f"<w:t>{'A' * 500}</w:t>"))
+    monkeypatch.setattr(docx_text_mod, "MAX_EXPANDED_BYTES", 100)
+    read_sizes: list[int | None] = []
+    real_zip_file = zipfile.ZipFile
+
+    class _SpoofedSizeZipFile(real_zip_file):
+        def infolist(self) -> list[zipfile.ZipInfo]:
+            infos = super().infolist()
+            spoofed = []
+            for info in infos:
+                clone = zipfile.ZipInfo(info.filename, info.date_time)
+                clone.file_size = 1
+                spoofed.append(clone)
+            return spoofed
+
+        def open(self, name, mode="r", pwd=None, *, force_zip64=False):
+            stream = super().open(name, mode=mode, pwd=pwd, force_zip64=force_zip64)
+            real_read = stream.read
+
+            def _tracked_read(size: int | None = -1) -> bytes:
+                read_sizes.append(size)
+                return real_read(size)
+
+            monkeypatch.setattr(stream, "read", _tracked_read)
+            return stream
+
+    monkeypatch.setattr(docx_text_mod, "ZipFile", _SpoofedSizeZipFile)
+    with pytest.raises(ValueError, match="extraction limit"):
+        docx_text(raw)
+    assert read_sizes and all(size is not None and 0 < size <= 101 for size in read_sizes)
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_LZMA, zipfile.ZIP_BZIP2])
+def test_unsupported_zip_compression_rejected(compression: int) -> None:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=compression) as archive:
+        archive.writestr("word/document.xml", f"<w:document {W}><w:body/></w:document>")
+    with pytest.raises(ValueError, match="compression"):
+        docx_text(out.getvalue())

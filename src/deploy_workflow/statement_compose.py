@@ -50,7 +50,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from itertools import pairwise
 from types import MappingProxyType
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, NotRequired, TypedDict, Unpack
 
 from pydantic import ValidationError
 
@@ -705,6 +705,15 @@ def _checks(
     columns: Sequence[str | None],
 ) -> tuple[list[CheckIssue], list[str], list[tuple[str, str]]]:
     """The failed checks, the checks applied and the checks not applied (with why)."""
+    if not any(columns):
+        applicable = (
+            (BS_LIABILITIES_PLUS_EQUITY, BS_PRINTED_TOTAL)
+            if kind == "BS"
+            else (CFS_NET_CHANGE,)
+            if kind == "CFS"
+            else ()
+        )
+        return [], [], [(check, "no column maps a declared period") for check in applicable]
     issues: list[CheckIssue] = []
     applied: list[str] = []
     skipped: list[tuple[str, str]] = []
@@ -791,29 +800,198 @@ def _vacuous(
     return False
 
 
-def compose_unit(
-    table: ExtractedTable,
-    *,
-    source_id: str,
-    source_sha256: str,
-    unit_locator: str,
-    kind: Kind,
-    column_periods: Sequence[str | None],
-    row_map: Mapping[int, RowJudgment | tuple[str, str, str, str]],
-    declared_periods: Collection[str],
-    priority_offset: int = 0,
-    other_rows: Mapping[int, str] = MappingProxyType({}),
-    ocr: bool = False,
-    note_page: bool = False,
-    note_rows: Collection[int] = (),
-    ocr_verified: bool = True,
-    row_label_selections: Mapping[int, Sequence[int]] = MappingProxyType({}),
-    row_dimensions: Mapping[int, StatementQuantity] = MappingProxyType({}),
-    typed_profile: bool = False,
-    book_currency: str = "",
-    book_unit: str = "",
-    context_tables: Sequence[ExtractedTable] | None = None,
-) -> Composition:
+class _ComposeOptions(TypedDict):
+    source_id: str
+    source_sha256: str
+    unit_locator: str
+    kind: Kind
+    column_periods: Sequence[str | None]
+    row_map: Mapping[int, RowJudgment | tuple[str, str, str, str]]
+    declared_periods: Collection[str]
+    priority_offset: NotRequired[int]
+    other_rows: NotRequired[Mapping[int, str]]
+    ocr: NotRequired[bool]
+    note_page: NotRequired[bool]
+    note_rows: NotRequired[Collection[int]]
+    ocr_verified: NotRequired[bool]
+    row_label_selections: NotRequired[Mapping[int, Sequence[int]]]
+    row_dimensions: NotRequired[Mapping[int, StatementQuantity]]
+    typed_profile: NotRequired[bool]
+    book_currency: NotRequired[str]
+    book_unit: NotRequired[str]
+    context_tables: NotRequired[Sequence[ExtractedTable] | None]
+
+
+_REQUIRED_OPTIONS = _ComposeOptions.__required_keys__
+_ALLOWED_OPTIONS = _REQUIRED_OPTIONS | _ComposeOptions.__optional_keys__
+
+
+def _validate_options(options: Mapping[str, object]) -> None:
+    unexpected = [key for key in options if key not in _ALLOWED_OPTIONS]
+    if unexpected:
+        raise TypeError(f"compose_unit() got an unexpected keyword argument {unexpected[0]!r}")
+    missing = sorted(_REQUIRED_OPTIONS - set(options))
+    if missing:
+        raise TypeError(f"compose_unit() missing required keyword-only argument: {missing[0]!r}")
+
+
+def _repeated_period_issue(
+    column_periods: Sequence[str | None], unit_locator: str
+) -> CheckIssue | None:
+    mapped = [p for p in column_periods if p is not None]
+    if len(set(mapped)) == len(mapped):
+        return None
+    repeated = sorted({p for p in mapped if mapped.count(p) > 1})
+    return CheckIssue(
+        COLUMN_MAP_DISTINCT,
+        column_periods.index(repeated[0]),
+        repeated[0],
+        None,
+        None,
+        f"unit {unit_locator}: the column map repeats {', '.join(repeated)}; nothing composed",
+    )
+
+
+def _skip_reason(
+    row: ExtractedLine, counts: Mapping[int, int], options: _ComposeOptions
+) -> LeftToModel | None:
+    kind = options["kind"]
+    column_periods = options["column_periods"]
+    other_rows = options.get("other_rows", MappingProxyType({}))
+    note_page = options.get("note_page", False)
+    note_rows = options.get("note_rows", ())
+    reason: tuple[str, str] | None = None
+    if counts[row.line_no] > 1:
+        reason = (REPEATED_ROW, f"row number {row.line_no} is not unique")
+    elif set(row.flags) - {FOOTNOTE_MARKER}:
+        reason = (FLAGGED, ", ".join(row.flags))
+    elif len(row.values) != len(column_periods):
+        detail = f"{len(row.values)} values, the unit has {len(column_periods)} columns"
+        reason = (VALUE_COUNT, detail)
+    elif row.line_no in other_rows:
+        detail = (
+            f"its caption names {other_rows[row.line_no]}, not this unit's {kind}; "
+            "Python writes no line for it and coverage does not require it"
+        )
+        reason = (OTHER_STATEMENT, detail)
+    elif note_page and row.raw_values and _NOTE_LOOKING.fullmatch(row.raw_values[0]):
+        reason = (NOTE_SUSPECT, NOTE_SUSPECT_DETAIL)
+    elif row.line_no in note_rows:
+        reason = (NOTE_SUSPECT, NOTE_BELOW_HEADER_DETAIL)
+    return None if reason is None else _left(row, reason[0], reason[1])
+
+
+def _resolve_typed(
+    table: ExtractedTable, row: ExtractedLine, options: _ComposeOptions
+) -> ResolvedTypedRow | LeftToModel:
+    selections = options.get("row_label_selections", MappingProxyType({}))
+    if resolve_label_parts(table, row, selections.get(row.line_no, ())) is None:
+        return _left(
+            row,
+            SOURCE_LABEL_REFUSED,
+            "the typed-source profile requires a source-bounded contiguous label selection",
+        )
+    resolution = _typed_row_resolution(
+        table,
+        row=row,
+        source_id=options["source_id"],
+        source_sha256=options["source_sha256"],
+        row_label_selections=selections,
+        row_dimensions=options.get("row_dimensions", MappingProxyType({})),
+        book_currency=options.get("book_currency", ""),
+        book_unit=options.get("book_unit", ""),
+        context_tables=options.get("context_tables"),
+    )
+    if resolution is None:
+        return _left(
+            row,
+            SOURCE_QUANTITY_REFUSED,
+            "the typed-source profile requires current source unit evidence "
+            "that agrees with the row label and book",
+        )
+    return resolution
+
+
+def _collect_ready_rows(
+    table: ExtractedTable, options: _ComposeOptions
+) -> tuple[
+    list[LeftToModel],
+    list[tuple[int, RowJudgment, ExtractedLine]],
+    dict[int, ResolvedTypedRow],
+]:
+    row_map = options["row_map"]
+    unit_locator = options["unit_locator"]
+    typed_profile = options.get("typed_profile", False)
+    counts = {row.line_no: 0 for row in table.lines}
+    for row in table.lines:
+        counts[row.line_no] += 1
+    left: list[LeftToModel] = []
+    ready: list[tuple[int, RowJudgment, ExtractedLine]] = []
+    typed_resolutions: dict[int, ResolvedTypedRow] = {}
+    for position, row in enumerate(table.lines, 1):
+        skipped = _skip_reason(row, counts, options)
+        if skipped is not None:
+            left.append(skipped)
+        elif row.line_no not in row_map:
+            left.append(_left(row, NOT_IN_ROW_MAP, "no row-map entry"))
+        elif isinstance(judgment := _judgment(row_map[row.line_no]), str):
+            left.append(_left(row, BAD_ENTRY, judgment))
+        elif typed_profile:
+            resolved = _resolve_typed(table, row, options)
+            if isinstance(resolved, LeftToModel):
+                left.append(resolved)
+            else:
+                typed_resolutions[row.line_no] = resolved
+                ready.append((position, judgment, row))
+        else:
+            ready.append((position, judgment, row))
+    left += [
+        LeftToModel(number, "", "", NO_SUCH_ROW, f"unit {unit_locator} has no row {number}")
+        for number in sorted(set(row_map) - set(counts))
+    ]
+    return left, ready, typed_resolutions
+
+
+def _validate_ready_rows(
+    ready: Sequence[tuple[int, RowJudgment, ExtractedLine]],
+    columns: Sequence[str | None],
+    typed_resolutions: Mapping[int, ResolvedTypedRow],
+    options: _ComposeOptions,
+) -> tuple[
+    list[tuple[RowJudgment, ExtractedLine]],
+    list[StatementLine],
+    list[ExtractedLine],
+    list[LeftToModel],
+]:
+    priority_offset = options.get("priority_offset", 0)
+    typed_profile = options.get("typed_profile", False)
+    accepted: list[tuple[RowJudgment, ExtractedLine]] = []
+    lines: list[StatementLine] = []
+    written: list[ExtractedLine] = []
+    refused: list[LeftToModel] = []
+    for position, judgment, row in ready:
+        made = _row_lines(
+            judgment,
+            row,
+            columns,
+            kind=options["kind"],
+            priority=priority_offset + position,
+            source_id=options["source_id"],
+            source_sha256=options["source_sha256"],
+            resolved=typed_resolutions[row.line_no].label if typed_profile else None,
+            quantity=typed_resolutions[row.line_no].quantity if typed_profile else None,
+        )
+        if isinstance(made, str):
+            refused.append(_left(row, REFUSED, made))
+        else:
+            accepted.append((judgment, row))
+            lines += made
+            if made:
+                written.append(row)
+    return accepted, lines, written, refused
+
+
+def compose_unit(table: ExtractedTable, **options: Unpack[_ComposeOptions]) -> Composition:
     """Compose the statement lines of one extracted unit.
 
     `table` is the unit's extraction (`extract_statements` / `line_table`); `unit_locator` names
@@ -833,131 +1011,37 @@ def compose_unit(
     docstring). It raises nothing for a model's mistake; a mistake is returned as an issue, a
     left-to-model row or an `undeclared` column.
     """
-    declared = frozenset(declared_periods)
-    mapped = [p for p in column_periods if p is not None]
-    if len(set(mapped)) != len(mapped):
-        repeated = sorted({p for p in mapped if mapped.count(p) > 1})
-        issue = CheckIssue(
-            COLUMN_MAP_DISTINCT,
-            column_periods.index(repeated[0]),
-            repeated[0],
-            None,
-            None,
-            f"unit {unit_locator}: the column map repeats {', '.join(repeated)}; nothing composed",
-        )
-        left_all = _all_left(table, UNIT_CHECK_FAILED, issue.message)
-        return Composition((), left_all, (issue,), (), (), ())
+    _validate_options(options)
+    column_periods = options["column_periods"]
+    repeat_issue = _repeated_period_issue(column_periods, options["unit_locator"])
+    if repeat_issue is not None:
+        left_all = _all_left(table, UNIT_CHECK_FAILED, repeat_issue.message)
+        return Composition((), left_all, (repeat_issue,), (), (), ())
+    declared = frozenset(options["declared_periods"])
     undeclared = tuple(
         (column, p)
         for column, p in enumerate(column_periods)
         if p is not None and p not in declared
     )
     columns = [p if p in declared else None for p in column_periods]
-    left: list[LeftToModel] = []
-    ready: list[tuple[int, RowJudgment, ExtractedLine]] = []
-    counts = {row.line_no: 0 for row in table.lines}
-    for row in table.lines:
-        counts[row.line_no] += 1
-    typed_resolutions: dict[int, ResolvedTypedRow] = {}
-    for position, row in enumerate(table.lines, 1):
-        if counts[row.line_no] > 1:
-            left.append(_left(row, REPEATED_ROW, f"row number {row.line_no} is not unique"))
-        elif set(row.flags) - {FOOTNOTE_MARKER}:
-            left.append(_left(row, FLAGGED, ", ".join(row.flags)))
-        elif len(row.values) != len(column_periods):
-            left.append(
-                _left(
-                    row,
-                    VALUE_COUNT,
-                    f"{len(row.values)} values, the unit has {len(column_periods)} columns",
-                )
-            )
-        elif row.line_no in other_rows:
-            left.append(
-                _left(
-                    row,
-                    OTHER_STATEMENT,
-                    f"its caption names {other_rows[row.line_no]}, not this unit's {kind}; "
-                    "Python writes no line for it and coverage does not require it",
-                )
-            )
-        elif note_page and row.raw_values and _NOTE_LOOKING.fullmatch(row.raw_values[0]):
-            left.append(_left(row, NOTE_SUSPECT, NOTE_SUSPECT_DETAIL))
-        elif row.line_no in note_rows:
-            left.append(_left(row, NOTE_SUSPECT, NOTE_BELOW_HEADER_DETAIL))
-        elif row.line_no not in row_map:
-            left.append(_left(row, NOT_IN_ROW_MAP, "no row-map entry"))
-        elif isinstance(judgment := _judgment(row_map[row.line_no]), str):
-            left.append(_left(row, BAD_ENTRY, judgment))
-        elif typed_profile:
-            if resolve_label_parts(table, row, row_label_selections.get(row.line_no, ())) is None:
-                left.append(
-                    _left(
-                        row,
-                        SOURCE_LABEL_REFUSED,
-                        "the typed-source profile requires a source-bounded contiguous label selection",
-                    )
-                )
-                continue
-            resolution = _typed_row_resolution(
-                table,
-                row=row,
-                source_id=source_id,
-                source_sha256=source_sha256,
-                row_label_selections=row_label_selections,
-                row_dimensions=row_dimensions,
-                book_currency=book_currency,
-                book_unit=book_unit,
-                context_tables=context_tables,
-            )
-            if resolution is None:
-                left.append(
-                    _left(
-                        row,
-                        SOURCE_QUANTITY_REFUSED,
-                        "the typed-source profile requires current source unit evidence that agrees with the row label and book",
-                    )
-                )
-                continue
-            typed_resolutions[row.line_no] = resolution
-            ready.append((position, judgment, row))
-        else:
-            ready.append((position, judgment, row))
-    left += [
-        LeftToModel(number, "", "", NO_SUCH_ROW, f"unit {unit_locator} has no row {number}")
-        for number in sorted(set(row_map) - set(counts))
-    ]
-    issues, applied, skipped = _checks(kind, [(j, r) for _, j, r in ready], columns)
+    left, ready, typed_resolutions = _collect_ready_rows(table, options)
+    # Contract validation must precede arithmetic checks and the OCR gate so contract-refused
+    # rows (e.g., invalid line_id) cannot certify an OCR unit.
+    accepted, lines, written, refused = _validate_ready_rows(
+        ready, columns, typed_resolutions, options
+    )
+    left += refused
+    issues, applied, skipped = _checks(options["kind"], accepted, columns)
     if issues:
-        left += [_left(row, UNIT_CHECK_FAILED, issues[0].message) for _, _, row in ready]
+        left += [_left(row, UNIT_CHECK_FAILED, issues[0].message) for _, row in accepted]
         return Composition(
             (), tuple(left), tuple(issues), tuple(applied), tuple(skipped), undeclared
         )
-    lines: list[StatementLine] = []
-    written: list[ExtractedLine] = []
-    for position, judgment, row in ready:
-        made = _row_lines(
-            judgment,
-            row,
-            columns,
-            kind=kind,
-            priority=priority_offset + position,
-            source_id=source_id,
-            source_sha256=source_sha256,
-            resolved=typed_resolutions[row.line_no].label if typed_profile else None,
-            quantity=typed_resolutions[row.line_no].quantity if typed_profile else None,
-        )
-        if isinstance(made, str):
-            left.append(_left(row, REFUSED, made))
-        else:
-            lines += made
-            if made:
-                written.append(row)
-    if ocr and (
-        not ocr_verified
+    if options.get("ocr", False) and (
+        not options.get("ocr_verified", True)
         or not applied
         or skipped
-        or _vacuous(applied, [(j, r) for _, j, r in ready], columns)
+        or _vacuous(applied, accepted, columns)
     ):
         left += [_left(row, OCR_UNCHECKED, OCR_UNCHECKED_DETAIL) for row in written]
         lines = []

@@ -588,3 +588,38 @@ def test_many_findings_are_listed_up_to_the_limit(tmp_path):
     total = len(found.workbooks[0].report.issues)
     assert len(listed) == pw.LISTED_AT_MOST + 1
     assert listed[-1] == f"- and {total - pw.LISTED_AT_MOST} more findings, not listed here."
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_corrupt_xlsx_is_surfaced_as_failing(declared: bool) -> None:
+    import io
+    import zipfile
+
+    def _bad_zip(comp: int, fn) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", compression=comp) as archive:
+            archive.writestr("xl/workbook.xml", "<workbook/>")
+        buf = bytearray(out.getvalue())
+        fn(buf)
+        return bytes(buf)
+
+    bz = _bad_zip(
+        zipfile.ZIP_BZIP2, lambda b: b.__setitem__(b.find(b"BZh") + 5, b[b.find(b"BZh") + 5] ^ 0xFF)
+    )
+    lz = _bad_zip(zipfile.ZIP_LZMA, lambda b: b.__setitem__(38, b[38] ^ 0xFF))
+    for name, raw in (("portfolio.xlsx", b"corrupt"), ("bad_bz.xlsx", bz), ("bad_lz.xlsx", lz)):
+        found = pw.check(
+            {name: raw}, pathway="credit_snapshot", declared=declared, run_date=RUN_DATE
+        )
+        assert len(found.workbooks) == 1 and len(found.failing) == 1
+        assert found.failing[0].source == name and not found.failing[0].report.ok
+        text = pw.instructions(found, "CP-0", RUN_DATE)
+        assert name in text and "cannot read" in text
+
+
+def test_valid_non_portfolio_xlsx_is_still_ignored() -> None:
+    raw = synth.workbook_bytes(synth.Spec({"Other": [["a"]]}))
+    found = pw.check(
+        {"other.xlsx": raw}, pathway="credit_snapshot", declared=False, run_date=RUN_DATE
+    )
+    assert found.workbooks == ()

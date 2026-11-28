@@ -4,18 +4,20 @@ Body paragraphs in document order, each table row as its cells joined by `` | ``
 breaks kept. A text box is read once (its ``mc:Choice``, else its fallback); a
 non-breaking hyphen is ``-``.
 Text a tracked change deleted (``w:del``, ``w:moveFrom``) is left out; headers, footers, footnotes
-and comments are not read. Standard library only, through the workbook reader's guarded XML parse
-(no DTD or entity declaration) and its expanded-size limit. Nothing in the file is run or followed.
+and comments are not read. Standard library only, using a guarded bounded XML parse (supported
+ZIP compression, no DTD or entity declaration) and the workbook reader's expanded-size limit.
+Nothing in the file is run or followed.
 """
 
 from __future__ import annotations
 
 import io
 from collections.abc import Iterator
+from xml.etree import ElementTree as ET
 from xml.etree.ElementTree import Element
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-from deploy_vii.preparation import MAX_EXPANDED_BYTES, xml_part
+from deploy_vii.preparation import MAX_EXPANDED_BYTES
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
@@ -24,6 +26,29 @@ _BREAKS = frozenset({f"{W}br", f"{W}cr"})
 # Paragraph and run properties hold formatting, including <w:tab> tab stops, never text.
 _DELETED = frozenset({f"{W}del", f"{W}moveFrom"})  # tracked-change deletions, read as absent
 _PROPERTIES = frozenset({f"{W}pPr", f"{W}rPr"})
+
+
+def _read_bounded_xml(archive: ZipFile, path: str, limit: int) -> Element:
+    if archive.getinfo(path).compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+        raise ValueError("unsupported ZIP compression method in document")
+    chunks: list[bytes] = []
+    total = 0
+    with archive.open(path) as stream:
+        while total <= limit:
+            chunk = stream.read(min(65_536, limit + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+    if total > limit:
+        raise ValueError("expanded document exceeds the extraction limit")
+    raw = b"".join(chunks)
+    # Reject alternate encodings before the declaration check: UTF-16 NUL bytes
+    # must not hide an entity declaration from this boundary.
+    text = raw.decode("utf-8-sig", errors="strict")
+    if "\x00" in text or "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
+        raise ValueError("DTD/entity declarations are not supported")
+    return ET.fromstring(text)
 
 
 def docx_text(raw: bytes) -> str:
@@ -36,7 +61,7 @@ def docx_text(raw: bytes) -> str:
             raise ValueError("expanded document exceeds the extraction limit")
         if "word/document.xml" not in archive.namelist():
             raise ValueError("the file has no word/document.xml part")
-        body = xml_part(archive, "word/document.xml").find(f"{W}body")
+        body = _read_bounded_xml(archive, "word/document.xml", MAX_EXPANDED_BYTES).find(f"{W}body")
     if body is None:
         raise ValueError("the document has no body")
     return "\n".join(_lines(body))
