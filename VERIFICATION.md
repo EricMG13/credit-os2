@@ -4,6 +4,20 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-28 — Outstanding slices integration (D-06, D-07, D-08, D-09, D-09a, D-150-CI)
+
+- PR #150 (`2fd2b9a3`) and PR #184 (`fa3301cb2`, Gemini settings, static frontend retirement, React
+  Fallow cleanup) passed 4/4 GitHub CI checks and merged into `main`.
+- Office HTTPS proxy (`e0df02b1` / D-06), hosted Signal logging (`7e79650c`), reporting-currency
+  Chrome proof (`0a540159`, adapted after static frontend retirement), Copilot Opus `2.39`
+  bytes/token + reader overrun recording (`c596d2f2` / D-08 & D-09a Option 1 keeping `1x` holds),
+  per-run Sector RV Bloomberg refresh adapter (`08e23c23` / D-07), and docs reconciliation
+  (`fdb7f382`) integrated cleanly on `main` (`f42427ae`, after #186).
+- Combined verification (zero paid calls): `tools/quality_gate.py` 0 findings, `gitleaks_tracked.sh`
+  0 leaks, 2,471+ targeted pytest passed (incl. 5/5 Chrome GBP/CHF proofs, 19/19 repo rules, 36/36
+  Sector RV refresh), `web` lint/format/typecheck/unused/duplication/build and 84/84 script tests
+  passed, and live Run Start browser verification confirmed non-blocking `run:sector-rv-pending-refresh`.
+
 ## 2026-11-28 — Fallow duplicate exports after PR #150, and a correction to the entry below
 
 - PR #150 added two exports whose names other files also export, so `fallow dead-code --root web`
@@ -63,6 +77,25 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   advances the story mark only through the planned scope. The 113 ownership, recovery, concurrent
   SQLite and digest scope tests passed. The browser web changes passed TypeScript and 487 focused
   tests covering Foundation and Signal forms. This evidence uses fixtures. It records no paid run.
+
+## 2026-11-27 — Outstanding-work baseline
+
+- On main `06e1c997`, all 190 CP-2 scorecard tests and the reported Signal run-once regression
+  passed. The former is covered by the heading-plus-tag test merged in #122. Signal used pinned web
+  dependencies and the signed-in loopback test app.
+- The five synthetic GBP/CHF reporting-currency cases stopped during CP-1 acceptance because T4.18
+  lacked the required Asset type column. Browser assertions remain pending. All three inherited
+  nightly failures reproduced. Two pin missing rulings and one pins the former three-key contract.
+- Draft #150 at `686d9837` had four green checks. The merge trial against `06e1c997` found twelve
+  conflicts. These results establish baseline scope only.
+
+## 2026-11-26 — CP-3C currency and earnings-delta fidelity (PR #114)
+
+- H3 synthetic CP-3C proof. A EUR due amount against a USD funding table withholds the maturity total
+  check and explains the required conversion. The control for a foreign instrument beyond the horizon passes.
+- H6 synthetic earnings-delta DOM proof. The lead displayed `+50 bps`, `+100 basis points` and
+  `+0.5 percentage points` for the three handoff examples. PR #114 retained the fail-first probes and
+  used jsdom for the render. Scope was fixture-only with no browser, provider or retained issuer run.
 
 ## 2026-11-27 — Coordinator activity timeline
 
@@ -946,19 +979,4 @@ then 5; the narrow layout and the controls listed below.
   Chrome, Edge and a built `web/dist`); `test_reporting_currency_proof` (same); the Coverage page at
   17 columns in a browser; the slow Python tests.
 
-## 2026-11-25 — Export PDF control and preview restyled to the redesign
-
-- Scope: presentation only, `ReportExportPreview.tsx` and the screen rules of `reportExport.css`.
-  Export PDF is a quiet header utility beside Run progress with the redesign's menu; the preview
-  has one toolbar tile (format and issuer, state, Close preview, Print / Save PDF, the headers
-  note) above the paper. No wording, option, route or print rule changed; follow-on item 21 done.
-- Fidelity: looked at in the browser at 1440 and 390 on the synthetic run's Credit Snapshot.
-  Under print media the toolbar is not displayed and the paper has no border or radius, as
-  before. `check-render.cjs` passes the Overview at four widths; on the preview it reports only
-  findings inside the paper's own content, unchanged by this work: axis labels of the small
-  Debt maturities chart overlap, and one table scroll box in the paper is not named.
-- Tests: export tests (79), reader tests, lint, format, types, knip and the file gates pass. A
-  regex in the file now writes its quote as `\u0022`: the class check's string reader lost its
-  place there and misread every class after it.
-
-- Trimmed oldest entries (2026-11-25 and earlier) to keep this record under 1,000 lines.
+- Trimmed oldest entries to keep this record under 1,000 lines.
