@@ -86,6 +86,7 @@ class AccountRow:
     calculation_status: str
     source: SourceRef | None
     calculation: Cell | None = None
+    not_applicable: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +99,7 @@ class AddbackRow:
     period_id: str
     value: Decimal | None
     source: SourceRef | None
+    not_applicable: bool = False
 
 
 @dataclass(frozen=True, slots=True)

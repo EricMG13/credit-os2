@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-28 — Section-review remediation Slice 1A (`H-01`, `M-01`, `M-02`, `M-03`)
+
+- Base `origin/main` (`959b3232c`), branch `fix/phase-1a-engine-fidelity`; synthetic/unit offline proof (`USD 0.00` paid calls; `792 <= 800` changed lines, `0` added suppressions).
+- Fixed sparse financing/add-back `not_applicable` vs `absent` (`NOT_SOURCED`) vs `missing`/`conflicting` (`NOT_STATED`) across `deploy_vii` adapter, kernel `registers`/`history`/`statements`, `canonical_kpis`, reconciliations, and `model_readiness`, preserving Deploy VI's `PARTLY_STATED` LTM rule for absent interims; fixed corrupt `.xlsx` fail-closed parity in `portfolio_export._WORKBOOK_ERRORS`, `_same_cell` operator/strictness, `_price_consistent` exact `half_unit` corner bounds, and explicit-zero NAV/price validation in `summary_findings`.
+- Gates & reviews: `tools/quality_gate.py --base origin/main` (`0` findings), `lint-imports` (`4 kept, 0 broken`), causal probes (`probe_m01_bad_comment.py`, `probe_h01_ltm_not_applicable.py` exit `0`), `1,147+` targeted engine/export/model tests + `test_repo_rules.py` passed, `confidence-review` & post-edit `rewrite-tournament` (Incumbent held on `_resolved`, `_price_consistent`), `mx-precise` + `mx-invariants` PASS (`H=0, M=0` after 1 fix round), and fresh whole-branch `mx-architect` adversarial review PASS (`H=0, M=0, L=1, I=3`).
+- Not verified: full weekly `pytest` suite, slow `genuine_*` cases in `tests/test_financial_workflow.py` (no `work/qualified-cp1-v4` archive in worktree), GitNexus incremental re-index (`Invalid UTF-8` Kuzu FTS error), mutation testing, and live/browser runs.
+
 ## 2026-11-29 — Weaker Modules PR 1 (PR 1a + PR 1b): CP-DR host search, 2-pass loop, leak blocker, open fetch, subprocess PDF & Start Run disclosure
 
 - Base `71e13372e`, branch `feat/weaker-modules-upgrade`, ledger run `weaker-modules-pr1a-2026-11-29-r2` (`task-1a-1`, `task-1a-2`, `task-1b-1`, `task-1b-2` all settled & accepted; offline only — USD 0 provider spend; `pyproject.toml`, `uv.lock`, `web/package.json`, `web/package-lock.json`, `docs/reuse/selected-methods/`, `web_allowlist.json`, and `tests/test_update_library.py` untouched).

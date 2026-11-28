@@ -31,7 +31,7 @@ from deploy_vii.financial_contracts import (
 from deploy_vii.financial_validation import validate_financial_review
 from deploy_vii.model._cells import CONTEXT, half_unit
 from deploy_vii.model.dates import fiscal_year_number
-from deploy_vii.model.history import FLOW_METRICS
+from deploy_vii.model.history import FLOW_METRICS, SPARSE_ACCOUNTS
 from deploy_vii.preparation import PreparedPack
 from deploy_vii.statement_validation import account_outflow, metric_accounts
 
@@ -294,7 +294,11 @@ def _income(book: FinancialBook, period: FinancialPeriod) -> tuple[Reconciliatio
     )
     rows = {r.addback_id: r for r in book.addbacks if r.period_id == pid}
     ids = tuple(dict.fromkeys(r.addback_id for r in book.addbacks))
-    adjustments = tuple(_term(aid, rows[aid].value if aid in rows else None) for aid in ids)
+    adjustments = tuple(
+        _term(aid, rows[aid].value)
+        for aid in ids
+        if aid in rows and rows[aid].value.status != "not_applicable"
+    )
     disclosure = book.addback_disclosure
     adjusted = _check(
         period,
@@ -741,6 +745,26 @@ def _balance_movements(book: FinancialBook, period: FinancialPeriod) -> tuple[Re
     return tuple(reconciliations)
 
 
+def _year_quarter_terms(
+    book: FinancialBook, quarters: list[FinancialPeriod], metric: str, fy_term: ReconciliationTerm
+) -> tuple[ReconciliationTerm, ...]:
+    if metric not in SPARSE_ACCOUNTS or fy_term.amount is None:
+        return tuple(_account(book, q.period_id, metric) for q in quarters)
+    by_period = {r.period_id: r.value for r in metric_accounts(book, metric)}
+    return tuple(
+        ReconciliationTerm(
+            label=metric,
+            observation_id=obs.observation_id if obs else None,
+            original_amount=None,
+            amount=Decimal(0),
+            citations=obs.citations if obs else (),
+        )
+        if (obs := by_period.get(q.period_id)) is None or obs.status == "not_applicable"
+        else _account(book, q.period_id, metric)
+        for q in quarters
+    )
+
+
 def _year(book: FinancialBook, period: FinancialPeriod) -> tuple[Reconciliation, ...]:
     quarters = sorted(
         (
@@ -763,12 +787,13 @@ def _year(book: FinancialBook, period: FinancialPeriod) -> tuple[Reconciliation,
     )
     checks: list[Reconciliation] = []
     for metric in sorted(FLOW_METRICS):
+        fy_term = _account(book, period.period_id, metric)
         check = _check(
             period,
             "FY_QUARTERS",
             metric,
-            _account(book, period.period_id, metric),
-            tuple(_account(book, q.period_id, metric) for q in quarters),
+            fy_term,
+            _year_quarter_terms(book, quarters, metric, fy_term),
             "sum(four discrete quarters); reported FY remains independent",
             blocker=None
             if complete

@@ -1,14 +1,16 @@
 """Scoped historical CP-MODEL readiness; calculation success alone is insufficient."""
 
+from collections.abc import Callable
 from datetime import date
 from typing import Literal
 
 from deploy_vii.contracts import Contract, Hash, Identifier, Text
 from deploy_vii.financial_contracts import FinancialBook, FinancialReview, Observation
+from deploy_vii.financial_periods import HistoricalValue, PeriodConstruction
 from deploy_vii.financial_reconciliation import ReconciliationReport, reconcile_financials
 from deploy_vii.financial_validation import records, validate_financial_review
 from deploy_vii.model.dates import fiscal_year_number
-from deploy_vii.model.history import BALANCE_METRICS
+from deploy_vii.model.history import BALANCE_METRICS, SPARSE_ACCOUNTS
 from deploy_vii.model.periods import LTM_DAYS
 from deploy_vii.period_reconciliation import (
     PeriodReconciliationReport,
@@ -17,8 +19,8 @@ from deploy_vii.period_reconciliation import (
 )
 from deploy_vii.preparation import PreparedPack
 
-# r14's Model interface flow coverage, with the two financing cash classifications
-# needed by the reviewed kernel's adjusted CFO. Unknown is never an inferred zero.
+# r14's Model interface flow coverage; sparse financing cash classifications
+# (`SPARSE_ACCOUNTS`) are optional per quarter when absent or not_applicable.
 REQUIRED_FLOWS = frozenset(
     {
         "revenue",
@@ -39,8 +41,6 @@ REQUIRED_FLOWS = frozenset(
         "dividends_paid",
         "other_investing_financing",
         "net_cash_change",
-        "lease_payments_in_financing",
-        "interest_paid_in_financing",
     }
 )
 _MANDATORY_CHECKS = frozenset(
@@ -92,6 +92,149 @@ class ModelReadinessReport(Contract):
     limitations: tuple[Text, ...]
 
 
+def _check_quarter_sequence(
+    quarters: list[PeriodConstruction], issue: Callable[..., None]
+) -> list[int | None]:
+    if len(quarters) < 4:
+        issue("quarter_count", "At least four discrete complete quarters are required")
+    quarter_years: list[int | None] = []
+    for index, quarter in enumerate(quarters):
+        previous = quarters[index - 1] if index else None
+        if (
+            quarter.start_date is None
+            or quarter.end_date is None
+            or quarter.days is None
+            or quarter.limitation
+        ):
+            issue(
+                "quarter_span",
+                "Quarter span is unavailable or not comparable",
+                quarter.construction_id,
+            )
+        if previous is not None and (
+            previous.end_date is None
+            or quarter.start_date is None
+            or previous.end_date.toordinal() + 1 != quarter.start_date.toordinal()
+        ):
+            issue(
+                "quarter_continuity",
+                "Selected quarters must be contiguous and non-overlapping",
+                quarter.construction_id,
+            )
+        year = fiscal_year_number(quarter.fiscal_year)
+        prev_year = quarter_years[index - 1] if index else None
+        quarter_years.append(year)
+        if (
+            year is None
+            or quarter.fiscal_quarter is None
+            or (
+                previous is not None
+                and (
+                    prev_year is None
+                    or previous.fiscal_quarter is None
+                    or 4 * year + quarter.fiscal_quarter
+                    != 4 * prev_year + previous.fiscal_quarter + 1
+                )
+            )
+        ):
+            issue(
+                "fiscal_sequence",
+                "Selected fiscal quarter slots are not consecutive",
+                quarter.construction_id,
+            )
+        if index >= 3:
+            start, end = quarters[index - 3].start_date, quarter.end_date
+            if (
+                start is None
+                or end is None
+                or not LTM_DAYS[0] <= (end - start).days + 1 <= LTM_DAYS[1]
+            ):
+                issue(
+                    "annual_span",
+                    "Each four-quarter window must span 364-371 days",
+                    quarter.construction_id,
+                )
+    return quarter_years
+
+
+def _check_rows(
+    rows: dict[tuple[str, str], HistoricalValue],
+    cid: str,
+    keys: tuple[str, ...],
+    missing: set[str],
+    issue: Callable[..., None],
+) -> None:
+    for key in keys:
+        row = rows.get((cid, key))
+        if row is None or row.value.amount is None:
+            missing.add(key)
+            issue("missing_input", "Required historical input is unknown", cid, (key,))
+        elif not row.value.citations:
+            issue(
+                "source_locator", "Required historical input has no located evidence", cid, (key,)
+            )
+
+
+def _check_quarter_inputs(
+    book: FinancialBook,
+    periods: PeriodReconciliationReport,
+    dated_quarters: list[tuple[PeriodConstruction, int | None]],
+    missing: set[str],
+    issue: Callable[..., None],
+) -> tuple[set[str], dict[int | None, set[str]]]:
+    historical = periods.historical
+    rows = {(v.construction_id, v.series_key): v for v in historical.values}
+    by_period = {p.period_id: p for p in book.periods}
+    used_periods: set[str] = set()
+    required_by_year: dict[int | None, set[str]] = {}
+    facilities = tuple(dict.fromkeys(r.facility_id for r in book.facilities))
+    segments = tuple(dict.fromkeys(r.segment_id for r in book.segments))
+    addbacks = tuple(dict.fromkeys(r.addback_id for r in book.addbacks))
+    if not facilities:
+        issue("facility_schedule", "A complete carrying-value facility schedule is required")
+    schedule_keys = (*("fac:" + fid for fid in facilities), *("bu:" + sid for sid in segments))
+    sparse_keys = (
+        *("acct:" + m for m in sorted(SPARSE_ACCOUNTS)),
+        *("addback:" + aid for aid in addbacks),
+    )
+    input_keys: dict[bool, tuple[str, ...]] = {}
+    for quarter, year in dated_quarters:
+        cid = quarter.construction_id
+        leaves = _source_periods(historical, quarter)
+        used_periods.update(pid for pid, _ in leaves if pid is not None)
+        nature = bool(leaves) and all(
+            pid is not None and by_period[pid].expense_presentation == "by_nature"
+            for pid, _ in leaves
+        )
+        flow_metrics = REQUIRED_FLOWS - ({"cogs"} if nature else set())
+        required_by_year.setdefault(year, set()).update(flow_metrics)
+        if nature not in input_keys:
+            input_keys[nature] = (
+                *("acct:" + metric for metric in sorted(flow_metrics | BALANCE_METRICS)),
+                *schedule_keys,
+            )
+        _check_rows(rows, cid, input_keys[nature], missing, issue)
+        present_sparse = tuple(
+            k
+            for k in sparse_keys
+            if (r := rows.get((cid, k))) is not None
+            and r.value.reason not in {"NOT_SOURCED", "NOT_APPLICABLE"}
+        )
+        _check_rows(rows, cid, present_sparse, missing, issue)
+        tax = rows.get((cid, "acct:effective_tax_rate"))
+        comps = [rows.get((cid, "acct:" + k)) for k in ("pretax_income", "income_tax_expense")]
+        if (tax is None or tax.value.amount is None) and any(
+            v is None or v.value.amount is None for v in comps
+        ):
+            missing.add("effective_tax_rate_or_pretax_and_tax")
+            issue(
+                "tax_inputs",
+                "Tax rate requires a source rate or both pretax income and tax expense",
+                cid,
+            )
+    return used_periods, required_by_year
+
+
 def _evaluate(
     book: FinancialBook,
     periods: PeriodReconciliationReport,
@@ -130,123 +273,10 @@ def _evaluate(
         (available[key] for key in dict.fromkeys(selected) if key in available),
         key=lambda n: (n.end_date or date.min, n.construction_id),
     )
-    if len(quarters) < 4:
-        issue("quarter_count", "At least four discrete complete quarters are required")
-    quarter_years: list[int | None] = []
-    for index, quarter in enumerate(quarters):
-        previous_end = quarters[index - 1].end_date if index else None
-        if (
-            quarter.start_date is None
-            or quarter.end_date is None
-            or quarter.days is None
-            or quarter.limitation
-        ):
-            issue(
-                "quarter_span",
-                "Quarter span is unavailable or not comparable",
-                quarter.construction_id,
-            )
-        if index and (
-            previous_end is None
-            or quarter.start_date is None
-            or previous_end.toordinal() + 1 != quarter.start_date.toordinal()
-        ):
-            issue(
-                "quarter_continuity",
-                "Selected quarters must be contiguous and non-overlapping",
-                quarter.construction_id,
-            )
-        year = fiscal_year_number(quarter.fiscal_year)
-        previous = quarters[index - 1] if index else None
-        previous_year = quarter_years[index - 1] if index else None
-        quarter_years.append(year)
-        if (
-            year is None
-            or quarter.fiscal_quarter is None
-            or (
-                previous is not None
-                and (
-                    previous_year is None
-                    or previous.fiscal_quarter is None
-                    or 4 * year + quarter.fiscal_quarter
-                    != 4 * previous_year + previous.fiscal_quarter + 1
-                )
-            )
-        ):
-            issue(
-                "fiscal_sequence",
-                "Selected fiscal quarter slots are not consecutive",
-                quarter.construction_id,
-            )
-        if index >= 3:
-            start = quarters[index - 3].start_date
-            end = quarter.end_date
-            if (
-                start is None
-                or end is None
-                or not LTM_DAYS[0] <= (end - start).days + 1 <= LTM_DAYS[1]
-            ):
-                issue(
-                    "annual_span",
-                    "Each four-quarter window must span 364-371 days",
-                    quarter.construction_id,
-                )
-    rows = {(v.construction_id, v.series_key): v for v in historical.values}
-    by_period = {p.period_id: p for p in book.periods}
-    used_periods: set[str] = set()
-    required_by_year: dict[int | None, set[str]] = {}
-    facilities = tuple(dict.fromkeys(r.facility_id for r in book.facilities))
-    segments = tuple(dict.fromkeys(r.segment_id for r in book.segments))
-    addbacks = tuple(dict.fromkeys(r.addback_id for r in book.addbacks))
-    if not facilities:
-        issue("facility_schedule", "A complete carrying-value facility schedule is required")
-    input_keys: dict[bool, tuple[str, ...]] = {}
-    schedule_keys = (
-        *("fac:" + fid for fid in facilities),
-        *("bu:" + sid for sid in segments),
-        *("addback:" + aid for aid in addbacks),
+    quarter_years = _check_quarter_sequence(quarters, issue)
+    used_periods, required_by_year = _check_quarter_inputs(
+        book, periods, list(zip(quarters, quarter_years, strict=True)), missing, issue
     )
-    for quarter, year in zip(quarters, quarter_years, strict=True):
-        cid = quarter.construction_id
-        leaves = _source_periods(historical, quarter)
-        used_periods.update(pid for pid, _ in leaves if pid is not None)
-        nature = bool(leaves) and all(
-            pid is not None and by_period[pid].expense_presentation == "by_nature"
-            for pid, _ in leaves
-        )
-        flow_metrics = REQUIRED_FLOWS - ({"cogs"} if nature else set())
-        required_by_year.setdefault(year, set()).update(flow_metrics)
-        if nature not in input_keys:
-            input_keys[nature] = (
-                *("acct:" + metric for metric in sorted(flow_metrics | BALANCE_METRICS)),
-                *schedule_keys,
-            )
-        keys = input_keys[nature]
-        for key in keys:
-            row = rows.get((cid, key))
-            if row is None or row.value.amount is None:
-                missing.add(key)
-                issue("missing_input", "Required historical input is unknown", cid, (key,))
-            elif not row.value.citations:
-                issue(
-                    "source_locator",
-                    "Required historical input has no located evidence",
-                    cid,
-                    (key,),
-                )
-        tax = rows.get((cid, "acct:effective_tax_rate"))
-        components = [
-            rows.get((cid, "acct:" + key)) for key in ("pretax_income", "income_tax_expense")
-        ]
-        if (tax is None or tax.value.amount is None) and any(
-            v is None or v.value.amount is None for v in components
-        ):
-            missing.add("effective_tax_rate_or_pretax_and_tax")
-            issue(
-                "tax_inputs",
-                "Tax rate requires a source rate or both pretax income and tax expense",
-                cid,
-            )
     # Every selected quarter must carry all mandatory comparisons, including
     # a WARN/null segment comparison for genuine non-disclosure.
     mandatory = []

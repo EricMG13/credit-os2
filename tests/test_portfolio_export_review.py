@@ -359,3 +359,90 @@ def test_one_cell_rows_naming_a_section_open_it_as_they_did_at_the_base():
 )
 def test_a_status_naming_a_breach_is_a_breach_as_at_the_base(status, expected):
     assert pe.is_breach_status(status) is expected
+
+
+# --- Slice 1A (M-01, M-02, M-03) -----------------------------------------------------------------
+
+
+def test_corrupt_xlsx_upload_fails_closed_with_named_issue():
+    r1 = validate_export({"bad.xlsx": b"not-a-zip"}, run_date=date(2026, 11, 16))
+    assert not r1.ok and any(i.file == "bad.xlsx" for i in r1.issues)
+    r2 = validate_export({"bad.xlsx": b"x", "holdings.xlsx": b"y"}, run_date=date(2026, 11, 16))
+    assert not r2.ok and {i.file for i in r2.issues} >= {"bad.xlsx", "holdings.xlsx"}
+
+
+def test_corrupt_xlsx_out_of_range_comment_author_fails_closed():
+    import io
+    import zipfile
+
+    s = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    p = "http://schemas.openxmlformats.org/package/2006/relationships"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(
+            "xl/workbook.xml",
+            f'<workbook xmlns="{s}" xmlns:r="{r}"><sheets>'
+            '<sheet name="Holdings" sheetId="1" r:id="r1"/></sheets></workbook>',
+        )
+        z.writestr(
+            "xl/_rels/workbook.xml.rels",
+            f'<Relationships xmlns="{p}">'
+            '<Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>',
+        )
+        z.writestr(
+            "xl/worksheets/sheet1.xml",
+            f'<worksheet xmlns="{s}"><sheetData><row r="1">'
+            '<c r="A1" t="inlineStr"><is><t>x</t></is></c></row></sheetData></worksheet>',
+        )
+        z.writestr(
+            "xl/comments1.xml",
+            f'<comments xmlns="{s}"><authors><author>A</author></authors><commentList>'
+            '<comment ref="A1" authorId="9"><text><t>x</t></text></comment>'
+            "</commentList></comments>",
+        )
+    report = validate_export({"bad_comment.xlsx": buf.getvalue()}, run_date=date(2026, 11, 16))
+    assert not report.ok and any(i.file == "bad_comment.xlsx" for i in report.issues)
+
+
+def test_same_cell_requires_matching_operator_and_strictness():
+    assert not pe._same_cell("<= 5.0%", ">= 5.0%") and not pe._same_cell("< 5.0%", "> 5.0%")
+    assert pe._same_cell("<= 5.0%", "<= 5.0%") and pe._same_cell("≤ 5.0%", "<= 5.00%")
+
+
+def test_internal_findings_uses_exact_nav_and_par_half_unit_bounds():
+    for p, n, par, err in (
+        ("102.18", "$280m", "$275m", 0),
+        ("105.00", "$280m", "$275m", 1),
+        ("4.00", "$0m", "$10m", 0),
+    ):
+        claims = {
+            k: pe.Claim("A. Summary", f"r{i}", t, q)
+            for i, (k, t) in enumerate((("price", p), ("nav", n), ("par", par)), 2)
+            if (q := pe.quantity(t)) is not None
+        }
+        findings = pe.Findings()
+        pe._internal_findings("exposure.csv", claims, findings)
+        assert len(findings.issues) == err
+
+
+def test_summary_findings_validates_explicit_zero_market_value():
+    from decimal import Decimal
+
+    nav = pe.quantity("10")
+    assert nav is not None
+    exp = pe.Export(files={"exposure": "exposure.csv"})
+    claims = {"nav": pe.Claim("A. Summary", "row 2", "10", nav)}
+    f1, f2 = pe.Findings(), pe.Findings()
+    r0 = pe.Recomputed(positions=1, par=Decimal(100), priced_par=Decimal(100), value=Decimal(0))
+    pe.summary_findings(exp, claims, r0, pe.Profile(), f1)
+    assert len(f1.issues) == 1 and "NAV is stated as 10" in f1.issues[0][1].problem
+    u0 = pe.Recomputed(
+        positions=1,
+        par=Decimal(100),
+        priced_par=Decimal(0),
+        value=Decimal(0),
+        unpriced=[pe.Holding(2, "Holdings", {}, {})],
+    )
+    pe.summary_findings(exp, claims, u0, pe.Profile(), f2)
+    assert f2.issues == []

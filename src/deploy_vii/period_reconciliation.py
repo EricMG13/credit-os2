@@ -39,7 +39,7 @@ from deploy_vii.financial_reconciliation import (
 )
 from deploy_vii.model._cells import CONTEXT, half_unit
 from deploy_vii.model.dates import fiscal_year_number
-from deploy_vii.model.history import FLOW_METRICS
+from deploy_vii.model.history import FLOW_METRICS, SPARSE_ACCOUNTS
 from deploy_vii.preparation import PreparedPack
 
 
@@ -390,7 +390,12 @@ def _bridges(
     if presentations != {"by_nature"}:
         income = (income[0], account("cogs"), *income[1:])
     segments = tuple(dict.fromkeys(r.segment_id for r in book.segments))
-    addbacks = tuple(dict.fromkeys(r.addback_id for r in book.addbacks))
+    addbacks = tuple(
+        aid
+        for aid in dict.fromkeys(r.addback_id for r in book.addbacks)
+        if (row := rows.get((node.construction_id, "addback:" + aid))) is not None
+        and row.value.reason not in {"NOT_SOURCED", "NOT_APPLICABLE"}
+    )
     facilities = {r.facility_id: r for r in book.facilities}
     other_scenarios = _pro_forma_only(book, node)
     debt = tuple(
@@ -469,6 +474,32 @@ def _bridges(
     )
 
 
+def _year_quarter_cells(
+    quarters: list[PeriodConstruction],
+    rows: dict[tuple[str, str], HistoricalValue],
+    metric: str,
+    fy_term: PeriodTerm,
+) -> tuple[PeriodTerm, ...]:
+    def cell_for(q: PeriodConstruction) -> PeriodTerm:
+        row = rows.get((q.construction_id, "acct:" + metric))
+        if (
+            metric in SPARSE_ACCOUNTS
+            and fy_term.amount is not None
+            and (row is None or row.value.reason in {"NOT_SOURCED", "NOT_APPLICABLE"})
+        ):
+            return PeriodTerm(
+                label=q.column_key,
+                value_id=None,
+                amount=Decimal(0),
+                observation_ids=row.value.observation_ids if row else (),
+                citations=row.value.citations if row else (),
+                reason=None,
+            )
+        return _cell(row, q.column_key)
+
+    return tuple(cell_for(q) for q in quarters)
+
+
 def _years(
     book: FinancialBook, report: HistoricalReport, rows: dict[tuple[str, str], HistoricalValue]
 ) -> tuple[PeriodCheck, ...]:
@@ -500,15 +531,13 @@ def _years(
             for a, b in pairwise(quarters)
         )
         for metric in sorted(FLOW_METRICS):
+            fy_term = _source(_account(book, node.own_period_id, metric))
             check = _compare(
                 node,
                 "FY_QUARTERS",
                 metric,
-                _source(_account(book, node.own_period_id, metric)),
-                tuple(
-                    _cell(rows.get((q.construction_id, "acct:" + metric)), q.column_key)
-                    for q in quarters
-                ),
+                fy_term,
+                _year_quarter_cells(quarters, rows, metric, fy_term),
                 "reported FY compared with four discrete constructed quarters",
                 blocker=None if complete else "Four dated quarters do not span the reported FY",
             )

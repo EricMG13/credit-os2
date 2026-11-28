@@ -26,7 +26,7 @@ from deploy_vii.financial_contracts import (
 from deploy_vii.financial_validation import records, validate_financial_review
 from deploy_vii.model._cells import CONVERTED
 from deploy_vii.model.frame import SourceRef
-from deploy_vii.model.history import BALANCE_METRICS, OUTFLOW_METRICS
+from deploy_vii.model.history import BALANCE_METRICS, OUTFLOW_METRICS, SPARSE_ACCOUNTS
 from deploy_vii.model.registers import (
     AccountRow,
     AddbackRow,
@@ -73,14 +73,21 @@ def _accounts(book: FinancialBook) -> tuple[AccountRow, ...]:
     for period in book.periods:
         for metric in sorted(ACCOUNT_IDS):
             observation = supplied.get((metric, period.period_id))
-            if (
-                observation is None
-                and period.component_period_ids
-                and metric in {"lease_payments_in_financing", "interest_paid_in_financing"}
-            ):
-                # Explicit components may compute an unreported aggregate. Leaf
-                # omissions still become null, so partial components cannot sum.
-                continue
+            if metric in SPARSE_ACCOUNTS:
+                if observation is None:
+                    continue
+                if observation.status == "not_applicable":
+                    result.append(
+                        AccountRow(
+                            metric,
+                            period.period_id,
+                            None,
+                            "NOT AVAILABLE",
+                            _ref(observation),
+                            not_applicable=True,
+                        )
+                    )
+                    continue
             value = observation.amount if observation else None
             if (
                 value is not None
@@ -240,16 +247,17 @@ def _addbacks(book: FinancialBook) -> tuple[AddbackRow, ...]:
             template.addback_id,
             template.addback_label,
             template.classification,
-            row.realization_status if row else "NOT_STATED",
+            row.realization_status,
             template.display_priority,
             period.period_id,
-            row.value.amount if row else None,
-            _ref(row.value) if row else None,
+            None if row.value.status == "not_applicable" else row.value.amount,
+            _ref(row.value),
+            not_applicable=row.value.status == "not_applicable",
         )
         for period in book.periods
         for addback_id, template in templates.items()
         for row in (supplied.get((addback_id, period.period_id)),)
-        if row is not None or not period.component_period_ids
+        if row is not None
     )
 
 

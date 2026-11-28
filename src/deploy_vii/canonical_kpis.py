@@ -207,7 +207,8 @@ def _canonical_frame(
             adjustments = tuple(
                 (value, 1)
                 for key, value in source.items()
-                if key.startswith("addback:") and value.reason != "NOT_SOURCED"
+                if key.startswith("addback:")
+                and value.reason not in {"NOT_SOURCED", "NOT_APPLICABLE"}
             )
             cells["adjusted_ebitda"] = _preferred(
                 source.get("acct:adjusted_ebitda", ABSENT),
