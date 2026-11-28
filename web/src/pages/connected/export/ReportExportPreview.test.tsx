@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ReportReader } from "../ReportLibrary";
 import type { PublishedRun, Snapshot } from "../publishedReport";
+import { reportExports } from "./reportExport";
 
 const folder = "exact-fold-43";
 const address = `/report/${folder}`;
@@ -487,4 +488,22 @@ it.each([
     "This PDF cannot be printed because its text contains a link, a reference or a run identifier.",
   );
   expect(button).toBeDisabled();
+});
+
+it("includes host-session provenance in reportExports qualifiers only for host-session runs", () => {
+  const hostSnapshot = fixture();
+  hostSnapshot.workspace.runs[folder].executionMode = "host-session";
+  const hostResult = reportExports(hostSnapshot, folder, "live").resolve("earnings-update");
+  expect(hostResult.state).toBe("ready");
+  if (hostResult.state !== "ready") throw new Error("Expected ready export");
+  expect(hostResult.qualifiers).toContain("Host session · no independent QA");
+
+  for (const executionMode of ["live-provider", undefined] as const) {
+    const otherSnapshot = fixture();
+    otherSnapshot.workspace.runs[folder].executionMode = executionMode;
+    const otherResult = reportExports(otherSnapshot, folder, "live").resolve("earnings-update");
+    expect(otherResult.state).toBe("ready");
+    if (otherResult.state !== "ready") throw new Error("Expected ready export");
+    expect(otherResult.qualifiers).not.toContain("Host session · no independent QA");
+  }
 });

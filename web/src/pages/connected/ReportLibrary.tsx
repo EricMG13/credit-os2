@@ -462,6 +462,10 @@ const CHIP =
   "flex min-h-6 max-w-full flex-wrap items-center gap-x-1 rounded-ds-full border px-2.5 py-0.5 text-caption wrap-anywhere";
 const QUIET = "border-border-hairline bg-surface-card text-text-secondary";
 const TEST = "border-action-subtle-hover bg-surface-selected font-medium text-text-link";
+const HOST = "border-warning-edge bg-warning-fill font-medium text-warning-text";
+const HOST_LABEL = "Host session · no independent QA";
+const HOST_TITLE =
+  "Produced in a host session: deterministic prose and arithmetic checks ran, without independent model-provider QA.";
 const CRUMB =
   "inline-flex min-h-8 items-center rounded-ds-xs outline-focus-ring hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11";
 
@@ -557,6 +561,7 @@ function FactChips({
   facts: { mode: Mode; preview: boolean; labels: string[] };
   deliverables?: boolean;
 }) {
+  const hostSession = run.executionMode === "host-session";
   if (deliverables) {
     const route =
       run.pathway && Object.hasOwn(PATHWAYS, run.pathway) ? PATHWAYS[run.pathway]?.label : "";
@@ -568,20 +573,15 @@ function FactChips({
         ? "Synthetic test"
         : "";
     const partial = run.publicationVerified === true && run.assessmentScope === "partial";
-    const status = [test, partial ? "Partial assessment" : ""].filter(Boolean);
     return (
       <ul aria-label="Run facts" className="flex flex-wrap items-center gap-2">
-        {status.map((label) => (
-          <li
-            key={label}
-            className={cx(
-              CHIP,
-              label === "Test preview" || label === "Synthetic test" ? TEST : QUIET,
-            )}
-          >
-            {label}
+        {test && <li className={cx(CHIP, TEST)}>{test}</li>}
+        {hostSession && (
+          <li className={cx(CHIP, HOST)} title={HOST_TITLE}>
+            {HOST_LABEL}
           </li>
-        ))}
+        )}
+        {partial && <li className={cx(CHIP, QUIET)}>Partial assessment</li>}
         {[route, date].filter(Boolean).map((fact) => (
           <li key={fact} className={cx(CHIP, QUIET)}>
             {fact}
@@ -612,6 +612,11 @@ function FactChips({
     <ul aria-label="Run facts" className="flex flex-wrap items-center gap-2">
       {/* A test run says so first, on the same line as the facts it qualifies. */}
       {test && <li className={cx(CHIP, TEST)}>{test}</li>}
+      {hostSession && (
+        <li className={cx(CHIP, HOST)} title={HOST_TITLE}>
+          {HOST_LABEL}
+        </li>
+      )}
       {[...plain.slice(0, 1), partial, ...plain.slice(1)].filter(Boolean).map((fact, index) => (
         <li key={`fact-${String(index)}`} className={cx(CHIP, QUIET)}>
           {fact}

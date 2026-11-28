@@ -405,3 +405,12 @@ as "drop undrawn" (no Undrawn facilities headline card).
 Also accepted: the company band's ratings are the analyst's run-start entries, labelled
 "Entered at run start". Parked for the owner: where the Ratings & triggers module ran, show its
 register's rating with a trace and keep the entry as the fallback.
+
+## Amendment, 2026-11-28
+
+See [`2026-11-28-institutional-voice-and-prose-checks.md`](2026-11-28-institutional-voice-and-prose-checks.md)
+for owner-approved amendments to H6 Check 8 (eighth-point bond coupons, `mm` currency scale, and
+operational/capacity units), the Fidelity check (scale-equivalent shorthand and coarser display
+rounding in reader passages only, with strict exact copy preserved in `CP-L10` Key figures), and
+the addition of Check 11 (banning legacy textbook headings under `## Findings`).
+

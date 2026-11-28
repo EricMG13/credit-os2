@@ -1799,20 +1799,32 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # five-screen method, 104,782 characters, and the 20-register rules), total 327,346; ceiling
 # 346,500, the measured total rounded up to the next 10,000 plus 5% (as for deep_credit_assessment
 # above). The other ceilings are unchanged.
+# 2026-11-28 (owner-approved tone & prose rules, Slice 2): PROSE_PASSAGES (+1,486), _VOICE_HEAD
+# (+994), CP0_BLOCK (+269), CP2_PROSE_SCOPE_BLOCK (+745), CP3_DESK_VIEW_BLOCK (+546), and
+# CP6A_BLOCK (+356) sit before METHOD_MARK. Measured on this file's input before (base 959b3232c)
+# and after: covenant_refinancing 1,102,132 to 1,129,934 (+27,802); credit_screening 323,379 to
+# 330,596 (+7,217); credit_snapshot 1,585,970 to 1,625,588 (+39,618); custom 140,880 to 143,137
+# (+2,257); deep_credit_assessment 1,740,824 to 1,787,882 (+47,058); distressed_restructuring
+# 1,133,927 to 1,162,723 (+28,796); earnings_update 636,364 to 653,501 (+17,137);
+# lite_credit_assessment 668,531 to 687,407 (+18,876); portfolio_decision 909,402 to 930,666
+# (+21,264); relative_value 1,037,507 to 1,064,369 (+26,862); short_snapshot 157,928 to 162,665
+# (+4,737). Only earnings_update (+551), lite_credit_assessment (+5,014), and short_snapshot
+# (+3,962) exceed their prior ceilings, so only those three ceilings rise to their measured totals;
+# the other eight ceilings hold unchanged.
 INSTRUCTION_BUDGET = {
     "credit_screening": 346_500,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 682_393,
+    "lite_credit_assessment": 687_407,
     "credit_snapshot": 1_667_319,
     "covenant_refinancing": 1_157_279,
     "distressed_restructuring": 1_188_321,
-    "earnings_update": 652_950,  # owner, 2026-11-16: CP-1A joins; then reporting currency
+    "earnings_update": 653_501,  # owner, 2026-11-16: CP-1A joins; 2026-11-28 voice rules
     "portfolio_decision": 956_947,
     "relative_value": 1_073_045,
-    "short_snapshot": 158_703,
+    "short_snapshot": 162_665,
 }
 
 
@@ -2288,9 +2300,11 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # without its repeats, and the value was recomputed again. 2026-11-26 (CP-1 instruction PR): the
 # every-module sentence gained "Treat its interest cover the same way, ..." (owner's item 3), so
 # every module's instructions changed on purpose; the value pinned then (d3c2d13b...) was
-# recomputed (edc64bfc...). The constant keeps its name.
+# recomputed (edc64bfc...). 2026-11-28 (institutional voice & prose rules PR, Slice 2):
+# PROSE_PASSAGES and _VOICE_HEAD changed before METHOD_MARK, so the value was recomputed again
+# (897c4e0b...). The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "edc64bfc9891947aaf66ee5acaa86dc84f8ce77fac2497e7431cea9c0baeee80"
+    "897c4e0b38667da35fc810bef4304d10dcc7b02fc79853dc54a607b0a2ea32cf"
 )
 
 
@@ -2357,15 +2371,29 @@ PERSONA = (
 )
 PROSE_BLOCK_START = (
     "Reader passages. The reader is a portfolio manager or credit committee member who has not "
-    "read the source documents. After the analysis is finished, open `## Findings` with these "
+    "read the source documents. Write in active first-person plural credit-desk voice "
+    "(`We view...`, `We expect...`, `We prefer first-lien secured debt over subordinated notes`), "
+    "never faceless "
+    "third-person or passive litigator prose. Target at most 25 words per sentence, avoid chains "
+    "over 35 words, and split comma-spliced clauses into direct sentences. Never use an internal "
+    "module name as a grammatical subject (write `Liquidity covers near-term maturities...`, "
+    "never `Liquidity found...`). Never append tautological disclaimers (`X, not proof of Y`, "
+    "`not an assurance`, `does not guarantee`) in `### Bottom line` or `### Key findings`: state "
+    "material caveats once in `### Limitations`.\n"
+    "After the analysis is finished, open `## Findings` with these "
     "four sections, each exactly once, in this order, before any other `## Findings` content:\n"
-    "- `### Bottom line`: one or two paragraphs. The first sentence states this module's view "
-    "and its consequence for creditors, in at most 45 words. Start it with a word, not a figure "
-    "or a symbol. The whole Bottom line is at most 180 words.\n"
-    "- `### Key findings`: one paragraph or one list item per finding, each starting with the "
-    "judgement; give figures only where they move the view.\n"
+    "- `### Bottom line`: one or two paragraphs. Open directly with a bold declarative first "
+    "sentence (`**We view ...**`) stating this module's view and its consequence for creditors, "
+    "in at most 45 words — never insert a separate standalone headline paragraph above that first "
+    "sentence. Start it with a word, not a figure or a symbol. The whole Bottom line is at most "
+    "180 words.\n"
+    "- `### Key findings`: one bullet or paragraph per finding, each opening with a bold 5–10 "
+    "word thesis lead-in followed by 1–2 concise sentences (`- **Aftermarket pricing sustains "
+    "53% margins.** ...`); give figures only where they move the view.\n"
     "- `### Contrary evidence and what would change the view`: prose giving the strongest "
-    "evidence against the view and what would change it.\n"
+    "evidence against the view alongside explicit **Upgrade triggers** and **Downgrade triggers**. "
+    "Any numeric trigger must be grounded in the sources or `## Calculations`; where sources give "
+    "no numeric threshold, state a concrete qualitative trigger rather than inventing a number.\n"
     "- `### Limitations`: a bulleted list, one limitation per item, each saying which "
     "conclusion it changes and how."
 )
@@ -6985,13 +7013,21 @@ def test_instruction_states_the_reader_voice_rulings(tmp_path):
     prose = next(t for m, t in texts.items() if m not in DATA_MODULE_IDS)
     head = prose.partition(cpos_launch.METHOD_MARK)[0]
     for phrase in (
-        "A coupon with more than two decimals (6.375%) is named by the note's maturity and rank",
+        (
+            "eighth-point 3-decimal bond coupons such as `6.375%`, `6.000%`, `5.875%`, `7.125%` "
+            "are permitted"
+        ),
         (
             "Every figure in a reader passage must also appear in the handoff's tables or "
             "`## Calculations` with the same sign, unit and scale."
         ),
         "the `[Insufficient Information]` tag belongs in tables only",
-        "Never round an exact value",
+        (
+            "Reader passages may use institutional scale-equivalent shorthand (`$29.5bn`, "
+            "`USD 29.5bn`, or `€29.5bn` when tables hold `USD 29,544 million` or "
+            "`EUR 29,544 million`) and coarser 1-decimal display rounding"
+        ),
+        "while full exact figures stay in tables and `## Calculations`",
         "basis points, percentage points, pp, times, notch(es), day(s), week(s)",
         "does not belong in a reader sentence",
         "- No limitation changes the conclusions of <plain module name>.",
@@ -11102,3 +11138,67 @@ def test_the_cp1_bridge_rule_names_no_subtotal_and_keeps_ids_in_the_column(tmp_p
     text = (tmp_path / "out" / prepared.plan.instructions["CP-1"].path).read_text()
     line = next(x for x in text.splitlines() if "Add-Back ID numbers" in x)
     assert "subtotal" not in line and "in this column only" in line, line
+
+
+def test_every_prose_module_carries_the_2026_11_28_institutional_voice_rules(tmp_path):
+    _, texts = all_instructions(tmp_path, "deep_credit_assessment")
+    for module, text in texts.items():
+        if module in DATA_MODULE_IDS or module == "CP-8":
+            continue
+        head = text.partition(cpos_launch.METHOD_MARK)[0]
+        for phrase in (
+            "active first-person plural credit-desk voice (`We view...`",
+            "bold declarative first sentence (`**We view ...**`)",
+            "bold 5–10 word thesis lead-in",
+            "Never append tautological disclaimers",
+            "**Upgrade triggers**",
+            "**Downgrade triggers**",
+            "Style exemplar (format only, not issuer evidence):",
+            "6.375%",
+            "MW, GW, tonnes",
+            "$250mm",
+            "`## Calculations`, write one clean numeric expression per row",
+            "Single cutoff disclosure:",
+        ):
+            assert phrase in head, (module, phrase)
+    cp0_head = texts["CP-0"].partition(cpos_launch.METHOD_MARK)[0]
+    assert "Single cutoff disclosure: `CP-0` (`Intake & scope`) owns" in cp0_head
+
+
+def test_cp2_prose_scope_block_bans_textbook_headings_and_folds_5a_5b(tmp_path):
+    _, texts = all_instructions(tmp_path, "deep_credit_assessment")
+    cp2_head, _, cp2_method = texts["CP-2"].partition(cpos_launch.METHOD_MARK)
+    assert cpos_launch.CP2_PROSE_SCOPE_BLOCK in cp2_head
+    assert cpos_launch.CP2_PROSE_SCOPE_BLOCK not in cp2_method
+    for phrase in (
+        "Porter's Five Forces",
+        "PESTEL",
+        "SWOT",
+        "Overall credit view",
+        "CP-2 Completed.",
+        "### Key findings",
+        "### Business and operating leverage",
+        "T2.10",
+    ):
+        assert phrase in cp2_head, phrase
+    for module, text in texts.items():
+        if module != "CP-2":
+            assert cpos_launch.CP2_PROSE_SCOPE_BLOCK not in text, module
+
+
+def test_cp3_and_cp6_desk_view_instructions(tmp_path):
+    _, texts = all_instructions(tmp_path, "deep_credit_assessment")
+    cp3_head, _, cp3_method = texts["CP-3"].partition(cpos_launch.METHOD_MARK)
+    assert cpos_launch.CP3_DESK_VIEW_BLOCK in cp3_head
+    assert cpos_launch.CP3_DESK_VIEW_BLOCK not in cp3_method
+    assert "Neither wins overall" in cp3_head
+    assert "**Conditional Desk View**" in cp3_head
+    cp6_head, _, cp6_method = texts["CP-6"].partition(cpos_launch.METHOD_MARK)
+    assert "Final Sizing Posture:" in cp6_head
+    assert "**Conditional Desk View**" in cp6_head
+    assert "**Conditional Desk View**" not in cp6_method
+    for module, text in texts.items():
+        if module != "CP-3":
+            assert cpos_launch.CP3_DESK_VIEW_BLOCK not in text, module
+        if module not in {"CP-3", "CP-6"}:
+            assert "Conditional Desk View" not in text.partition(cpos_launch.METHOD_MARK)[0], module

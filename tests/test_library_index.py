@@ -616,3 +616,45 @@ def test_a_scoped_custom_run_on_todays_method_is_not_marked_changed(tmp_path, mo
     library = build_library(tmp_path, tmp_path / "library")
     assert library.excluded == []
     assert library.runs[0]["method_changes"] == []
+
+
+@pytest.mark.parametrize(
+    ("completion", "expected"),
+    [
+        (
+            {"execution": "host-session", "module_execution": {"CP-0": "host-session"}},
+            "host-session",
+        ),
+        (
+            {
+                "execution": "live-provider",
+                "module_execution": {"CP-0": "live-provider", "CP-1": "host-session"},
+            },
+            "host-session",
+        ),
+        (
+            {"execution": "live-provider", "module_execution": {"CP-0": "live-provider"}},
+            "live-provider",
+        ),
+        ({"execution": "retained-response-replay"}, "retained-response-replay"),
+        ({"execution": "synthetic"}, "synthetic"),
+        ({"execution": "unknown"}, None),
+        ({"execution": 123, "module_execution": ["host-session"]}, None),
+        ({}, None),
+    ],
+)
+def test_run_execution_mode_is_fail_closed_for_host_sessions(completion, expected):
+    assert library_index.run_execution_mode(completion) == expected
+
+
+def test_admit_run_records_execution_mode_for_host_and_live_runs(tmp_path):
+    make_run(tmp_path, "live-run", execution="live-provider")
+    host = make_run(tmp_path, "host-run", execution="host-session")
+    rewrite_completion(host, lambda r: r.update(execution="host-session"))
+    mixed = make_run(tmp_path, "mixed-run", modules=("CP-0", "CP-1"), execution="live-provider")
+    rewrite_completion(mixed, lambda r: r["module_execution"].update({"CP-1": "host-session"}))
+
+    runs = {r["id"]: r for r in listed(tmp_path).runs}
+    assert runs["live-run"]["executionMode"] == "live-provider"
+    assert runs["host-run"]["executionMode"] == "host-session"
+    assert runs["mixed-run"]["executionMode"] == "host-session"

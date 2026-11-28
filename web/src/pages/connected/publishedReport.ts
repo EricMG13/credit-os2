@@ -222,6 +222,8 @@ export type PublishedRun = {
   lead?: PublishedLead | null;
   assessmentScope?: AssessmentScope;
   publishedAt?: string | null;
+  executionMode?:
+    "host-session" | "retained-response-replay" | "synthetic" | "live-provider" | null;
   forecastReplay?: ForecastReplay;
   actionTreatment?: Partial<Record<"CP-6" | "CP-3", ActionTreatment>>;
   folder: string;

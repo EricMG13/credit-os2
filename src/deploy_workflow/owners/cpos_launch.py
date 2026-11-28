@@ -44,6 +44,7 @@ from deploy_workflow import (
     method_scripts_completeness,
     platform_io,
 )
+from deploy_workflow.calc_checks import calc_issues
 from deploy_workflow.changes import (
     DELIVERED_WHOLE,
     PACK_NAME,
@@ -151,6 +152,8 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CONFIDENCE_RULE,
     CP0_BLOCK,
     CP1_CHECK_BLOCK,
+    CP2_PROSE_SCOPE_BLOCK,
+    CP3_DESK_VIEW_BLOCK,
     CP3_MODE_BLOCK,
     CP3_MODE_LABELS,
     CP6A_BLOCK,
@@ -248,6 +251,8 @@ __all__ = [
     "CONFIDENCE_RULE",
     "CP0_BLOCK",
     "CP1_CHECK_BLOCK",
+    "CP2_PROSE_SCOPE_BLOCK",
+    "CP3_DESK_VIEW_BLOCK",
     "CP3_MODE_BLOCK",
     "CP3_MODE_LABELS",
     "CP6A_BLOCK",
@@ -1685,6 +1690,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             else "",
             bool(options.cp3_mode),
         ),
+        ("CP-3", CP3_DESK_VIEW_BLOCK, True),
+        ("CP-2", CP2_PROSE_SCOPE_BLOCK, True),
         ("CP-2", cp2_scorecard_block() if "CP-2" in texts else "", "CP-2" in texts),
         ("CP-6", CP6A_BLOCK, True),
         ("CP-6", DEEP_DEBATE_BLOCK, options.cp6_deep_debate),
@@ -1951,6 +1958,7 @@ def checker(layout: MarkdownLayout) -> Check:
             issues.append("List each issuer source relied on with its exact name and sha256.")
         issues += prose_issues(text, {m: v.decode("utf-8") for m, v in task.accepted.items()})
         issues += figure_issues(text)
+        issues += calc_issues(text)
         issues += _front_matter_score_issues(text)
         if task.module_id == "CP-L10":
             issues += _key_figure_issues(task, text)

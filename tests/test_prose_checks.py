@@ -2,15 +2,21 @@
 
 import re
 import time
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
+    _figures,
+    _stated_cell,
     figure_issues,
     key_figures_issues,
     limitation_items,
+    lost_values,
     prose_issues,
     reader_passages,
 )
@@ -390,10 +396,12 @@ def test_check_6_a_calculations_first_cell_is_not_an_id_unless_its_column_is() -
 
 
 def test_check_8_a_figure_with_no_unit_is_told_to_reword_or_use_a_table() -> None:
-    (issue,) = prose_issues(bottom("The issuer operates 1,200 stores."))
+    (issue,) = prose_issues(bottom("The issuer operates 1,200 widgets."))
     assert "reword it in words or move it to a table" in issue
+    assert prose_issues(bottom("The issuer operates 1,200 stores.")) == ()
     (decimals,) = prose_issues(bottom("The ratio is 3.456%."))
     assert "round to at most two decimals" in decimals
+    assert "eighth-point bond coupons" in decimals
 
 
 def fidelity(passage: str, detail: str, heading: str = "Key findings") -> tuple[str, ...]:
@@ -869,7 +877,7 @@ def test_a_thousands_separator_does_not_change_a_figure(passage: str, detail: st
     [
         ("Debt was USD 4,173 million.", "| Debt | 4173 thousand |", "4,173 million"),
         ("Debt was -4,173.", "| Debt | 4173 |", "-4,173"),
-        ("Debt was 5.89x.", "| Debt | 5.8905x |", "5.89x"),
+        ("Debt was 5.88x.", "| Debt | 5.8905x |", "5.88x"),
         ("Debt was USD 4,173 million.", "| Debt | 4,174 |", "4,173 million"),
         ("Debt was 4,173.", "| Debt | 73 |", "4,173"),
     ],
@@ -879,6 +887,12 @@ def test_a_figure_with_a_separator_is_still_refused_when_it_differs(
 ) -> None:
     (issue,) = fidelity(passage, detail)
     assert f'"{quoted}"' in issue
+
+
+def test_coarser_rounding_of_a_multiple_is_accepted_while_other_decimals_fail() -> None:
+    assert fidelity("Debt was 5.89x.", "| Debt | 5.8905x |") == ()
+    assert fidelity("Debt was 5.9x.", "| Debt | 5.8905x |") == ()
+    assert len(fidelity("Debt was 5.88x.", "| Debt | 5.8905x |")) == 1
 
 
 def test_a_comma_that_is_not_a_thousands_separator_still_splits_the_number() -> None:
@@ -1111,3 +1125,360 @@ def test_a_long_line_of_notes_is_checked_in_linear_time() -> None:
     started = time.monotonic()
     figure_issues(f"## Findings\n\n### Bottom line\n\n{line}\n")
     assert time.monotonic() - started < 2
+
+
+# ---- 2026-11-28 amendment: Check 8, Fidelity rounding/shorthand, Check 11 --------------------
+
+
+@pytest.mark.parametrize(
+    "figure",
+    [
+        "6.375%",
+        "6.000%",
+        "5.875%",
+        "7.125%",
+        "6.250%",
+        "$250mm",
+        "$250MM",
+        "USD 29.5bn",
+        "1,200 stores",
+        "625 MW",
+        "350 aircraft",
+        "540 theatres",
+        "120 hotels",
+        "450 customers",
+        "180 countries",
+    ],
+)
+def test_check_8_2026_11_28_passing_figures(figure: str) -> None:
+    assert prose_issues(bottom(f"The figure stands at {figure}, which matters.")) == ()
+
+
+@pytest.mark.parametrize(
+    ("figure", "reason_phrase"),
+    [
+        ("3.456%", "round to at most two decimals"),
+        ("6.3750%", "round to at most two decimals"),
+        ("3.456x", "round to at most two decimals"),
+        ("USD 1.234 million", "round to at most two decimals"),
+        ("250mm", "currency"),
+        ("250MM", "currency"),
+        ("12 million shares", "currency"),
+        ("1,200 widgets", "reword it in words"),
+    ],
+)
+def test_check_8_2026_11_28_failing_figures(figure: str, reason_phrase: str) -> None:
+    (issue,) = prose_issues(bottom(f"The figure stands at {figure}, which matters."))
+    assert issue.startswith("Prose check 8 (")
+    assert reason_phrase in issue
+
+
+@pytest.mark.parametrize(
+    ("passage", "detail"),
+    [
+        # Scale-equivalent currency shorthand against prose, Unit-column table, and header ($m).
+        ("Revenue was $29.5bn.", "Revenue was USD 29,544 million."),
+        ("Revenue was USD 29.5bn.", "Revenue was USD 29,544 million."),
+        ("Revenue was USD 29.54bn.", "Revenue was USD 29,544 million."),
+        ("Revenue was $30bn.", "Revenue was USD 29,544 million."),
+        (
+            "Revenue was $29.5bn.",
+            "| Metric | Value | Unit |\n| --- | --- | --- |\n| Revenue | 29,544 | USD millions |",
+        ),
+        (
+            "Revenue was USD 29.54bn.",
+            "| Metric | Revenue ($m) |\n| --- | --- |\n| Total | 29,544 |",
+        ),
+        # Sign preservation for bracketed negative in scaled table.
+        (
+            "FCF was -$29.5bn.",
+            "| Metric | Value | Unit |\n| --- | --- | --- |\n| FCF | (29,544) | USD millions |",
+        ),
+        (
+            "FCF was ($29.5bn).",
+            "| Metric | Value | Unit |\n| --- | --- | --- |\n| FCF | (29,544) | USD millions |",
+        ),
+        # Coarser display rounding for %, x, and decimal durations.
+        ("Margin was 16.3%.", "| Margin | 16.29% |"),
+        ("Leverage was 6.0x.", "| Leverage | 6.02x |"),
+        ("Debt was 5.89x and 5.9x.", "| Debt | 5.8905x |"),
+        ("WAM was 3.8 years.", "| WAM | 3.75 years |"),
+        (
+            "WAM was 3.8 years.",
+            "| Metric | Value | Unit |\n| --- | --- | --- |\n| WAM | 3.75 | years |",
+        ),
+        # Non-unit / integer duration prose remains untouched.
+        ("Cover fell over 9 months.", "4,088 (9 months)"),
+        ("Maturity falls in 5 years.", "| Tenor | 5 years |"),
+        # Blank row Unit cell falls back to column header scale.
+        (
+            "Revenue was $29.5bn.",
+            "| Metric ($m) | Unit |\n| --- | --- |\n| 29,544 |  |",
+        ),
+    ],
+)
+def test_fidelity_2026_11_28_passes(passage: str, detail: str) -> None:
+    assert fidelity(passage, detail) == ()
+
+
+@pytest.mark.parametrize(
+    ("passage", "detail"),
+    [
+        ("Revenue was $29.6bn.", "Revenue was USD 29,544 million."),
+        (
+            "Revenue was $29.5bn.",
+            "| Metric | Value | Unit |\n| --- | --- | --- |\n| Revenue | 29,544 | USD thousands |",
+        ),
+        (
+            "Revenue was $29.5bn.",
+            "| Metric | Value |\n| --- | --- |\n| Revenue | 29,544 |",
+        ),
+        ("Revenue was USD 29,544 million.", "Revenue was USD 29.5 billion."),
+        (
+            "FCF was $29.5bn.",
+            "| Metric | Value | Unit |\n| --- | --- | --- |\n| FCF | (29,544) | USD millions |",
+        ),
+        ("Growth was 0.0%.", "| Growth | 0.04% |"),
+        (
+            "Leverage was 3.8x.",
+            "| Metric | Value | Unit |\n| --- | --- | --- |\n| Revenue | 3.75 | USD millions |",
+        ),
+        (
+            "Margin was 3.8%.",
+            "| Metric | Value | Unit |\n| --- | --- | --- |\n| Revenue | 3.75 | USD millions |",
+        ),
+        (
+            "WAM was 3.8 years.",
+            "| Metric | Value | Unit |\n| --- | --- | --- |\n| Revenue | 3.75 | USD millions |",
+        ),
+        (
+            "WAM was 3.8 years.",
+            "| Metric | Value | Unit |\n| --- | --- | --- |\n| WAM | 3.75 | months |",
+        ),
+        ("WAM was 3.8 years.", "| WAM | 3.75 months |"),
+        (
+            "Margin was 16.3%.",
+            "| Metric | Value | Unit |\n| --- | --- | --- |\n| Leverage | 16.29 | x |",
+        ),
+        (
+            "Debt was $0.0bn.",
+            "| Metric ($m) | Unit |\n| --- | --- |\n| 16.29 | % |",
+        ),
+        (
+            "Debt was $16.3m.",
+            "| Metric ($m) | Unit |\n| --- | --- | --- |\n| 16.29 | % |",
+        ),
+        ("Leverage was 4.1x.", "| Leverage | 4.15x |"),
+        ("Debt was 5.88x.", "| Debt | 5.8905x |"),
+        (
+            "Debt was 11.5.",
+            "| Measure | Value |\n| --- | --- |\n| Debt | -11.5147826087 (-11.51) |",
+        ),
+    ],
+)
+def test_fidelity_2026_11_28_fails(passage: str, detail: str) -> None:
+    assert len(fidelity(passage, detail)) >= 1
+
+
+def test_fidelity_2026_11_28_thousands_scale_passes_millions_and_row_unit_allows_pct() -> None:
+    thousands = (
+        "| Metric | Value | Unit |\n| --- | --- | --- |\n| Revenue | 29,544 | USD thousands |"
+    )
+    assert fidelity("Revenue was $29.5m.", thousands) == ()
+    row_pct = "| Metric ($m) | Unit |\n| --- | --- |\n| 16.29 | % |"
+    assert fidelity("Margin was 16.3%.", row_pct) == ()
+
+
+def test_key_figures_issues_remains_strict_without_rounding() -> None:
+    table = (
+        "| Measure | Value | Period | Source |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Margin | 16.3% | 2024 | CP-1 |\n"
+    )
+    doc = f"## Findings\n\n### Key figures\n\n{table}"
+    issues = key_figures_issues(doc, "| Margin | 16.29% |")
+    assert len(issues) == 1
+    assert "copy it exactly from CP-1" in issues[0]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "### Porter's Five Forces",
+        "### 5A. PESTEL Analysis",
+        "### PEST analysis",
+        "### PEST",
+        "### **SWOT**",
+        "#### 5C. SWOT Synthesis",
+        "### Overall credit view",
+        "### 13 — Overall credit view",
+        "### Step 13: Overall credit view",
+    ],
+)
+def test_check_11_refuses_legacy_textbook_headings(heading: str) -> None:
+    text = bottom("The credit profile is stable.") + f"\n{heading}\n\nProse body.\n"
+    issues = prose_issues(text)
+    assert [c for c, _, _ in named(issues)] == [11]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "### Pest control demand\n\nDemand is steady.\n",
+        "### Business and operating leverage\n\nMargins held.\n",
+        "### Strengths and weaknesses\n\nBalanced profile.\n",
+        "### Credit view\n\nStable outlook.\n",
+        "```\n### SWOT\n```\n",
+        "## Gaps\n\n### SWOT\n\nNote.\n",
+        "<!--\n### SWOT\n-->\n",
+    ],
+)
+def test_check_11_allows_ordinary_and_non_findings_headings(body: str) -> None:
+    text = bottom("The credit profile is stable.") + f"\n{body}"
+    assert prose_issues(text) == ()
+
+
+@settings(max_examples=100, derandomize=True)
+@given(millions=st.integers(min_value=100, max_value=999_999))
+def test_prop_scale_rounding_from_millions_to_billions(millions: int) -> None:
+    held = f"| Item | Value | Unit |\n| --- | --- | --- |\n| Debt | {millions:,} | USD millions |"
+    exact_bn = Decimal(millions).scaleb(-3)
+    rounded = exact_bn.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    assert fidelity(f"Debt was ${rounded}bn.", held) == ()
+    wrong = rounded + Decimal("0.1")
+    assert len(fidelity(f"Debt was ${wrong}bn.", held)) == 1
+
+
+@settings(max_examples=100, derandomize=True)
+@given(bp=st.integers(min_value=1, max_value=49))
+def test_prop_nonzero_never_rounds_to_zero(bp: int) -> None:
+    pct = f"0.{bp:03d}%"
+    assert len(fidelity("Growth was 0.0%.", f"| Growth | {pct} |")) == 1
+
+
+@settings(max_examples=100, derandomize=True)
+@given(millions=st.integers(min_value=100, max_value=99_999))
+def test_prop_bracketed_negative_preserves_sign_across_scale_rounding(millions: int) -> None:
+    held = f"| Item | Value | Unit |\n| --- | --- | --- |\n| FCF | ({millions:,}) | USD millions |"
+    rounded = Decimal(millions).scaleb(-3).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    assert fidelity(f"FCF was -${rounded}bn.", held) == ()
+    assert fidelity(f"FCF was (${rounded}bn).", held) == ()
+    assert len(fidelity(f"FCF was ${rounded}bn.", held)) == 1
+
+
+@settings(max_examples=100, derandomize=True)
+@given(
+    base=st.integers(min_value=1, max_value=99),
+    extra=st.integers(min_value=1, max_value=99),
+)
+def test_prop_precision_fabrication_rejected(base: int, extra: int) -> None:
+    # Held is a 1-decimal billion value (step 100m); passage adds non-zero millions precision.
+    held = f"Debt was USD {base}.5 billion."
+    fabricated = base * 1000 + 500 + extra
+    assert len(fidelity(f"Debt was USD {fabricated:,} million.", held)) == 1
+
+
+@settings(max_examples=100, derandomize=True)
+@given(val=st.integers(min_value=101, max_value=999).filter(lambda v: v % 10 != 0))
+def test_prop_cross_unit_and_key_figures_strictness(val: int) -> None:
+    raw = f"{val / 100:.2f}"
+    rounded = str(Decimal(raw).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    money_table = (
+        f"| Metric | Value | Unit |\n| --- | --- | --- |\n| Revenue | {raw} | USD millions |"
+    )
+    assert len(fidelity(f"Leverage was {rounded}x.", money_table)) == 1
+    assert len(fidelity(f"Margin was {rounded}%.", money_table)) == 1
+    assert len(fidelity(f"Tenor was {rounded} years.", money_table)) == 1
+    x_table = f"| Metric | Value | Unit |\n| --- | --- | --- |\n| Leverage | {raw} | x |"
+    assert len(fidelity(f"Margin was {rounded}%.", x_table)) == 1
+    kf_doc = (
+        "## Findings\n\n### Key figures\n\n"
+        "| Measure | Value | Period | Source |\n"
+        "| --- | --- | --- | --- |\n"
+        f"| Margin | {rounded}% | 2024 | CP-1 |\n"
+    )
+    assert len(key_figures_issues(kf_doc, f"| Margin | {raw}% |")) == 1
+
+
+def test_unary_minus_before_currency_recognized_for_annotations_notes_and_lost_values() -> None:
+    held_ann = "| M | V | Unit |\n| --- | --- | --- |\n| FCF | -29,544 (51.6%) | USD millions |"
+    assert fidelity("FCF was -$29.5bn (51.6%).", held_ann) == ()
+    assert fidelity("FCF was \u2212$29.5bn (51.6%).", held_ann) == ()
+
+    held_note = (
+        "| M | V | Unit |\n| --- | --- | --- |\n| FCF | -$29,544 (about 9.99x) | USD millions |"
+    )
+    assert len(fidelity("Leverage was 9.99x.", held_note)) == 1
+    assert "9.99x" not in _stated_cell("-$29,544 (about 9.99x)")
+
+    assert lost_values("FCF was -$500m.", "FCF was zero.") != []
+    assert lost_values("FCF was -USD 500m.", "FCF was zero.") != []
+
+    assert [
+        (f.shown, f.negative) for f in _figures("USD 10m-USD 20m and 50-USD 100m", passage=True)
+    ] == [
+        ("10m", False),
+        ("20m", False),
+        ("100m", False),
+    ]
+    assert _figures("(-$29.5bn)", amounts_only=True) == []
+
+
+@pytest.mark.parametrize(
+    ("passage", "expected_shown"),
+    [
+        ("FCF was (-$29.5bn).", "(-$29.5bn)"),
+        ("FCF was (-USD 500m).", "(-USD 500m)"),
+    ],
+)
+def test_parenthesised_minus_before_currency_keeps_opening_paren_in_shown(
+    passage: str, expected_shown: str
+) -> None:
+    (fig,) = _figures(passage, passage=True)
+    assert fig.shown == expected_shown
+    assert fig.bracketed is False
+    assert fig.negative is True
+
+
+def test_table_inferred_scale_skips_years_dates_refs_and_non_value_columns() -> None:
+    year_in_measure = (
+        "| Measure | Value | Unit |\n| --- | --- | --- |\n| 2024 revenue | 29,544 | USD millions |"
+    )
+    assert len(fidelity("Debt was $2.02bn.", year_in_measure)) == 1
+
+    notes_and_period = (
+        "| Notes | Period | Value | Unit |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Notes due 2029 | 2025-09-30 | 500 | USD millions |"
+    )
+    assert len(fidelity("Debt was $2.03bn.", notes_and_period)) == 1
+
+    sole_numeric_year_value = (
+        "| Measure | Value | Unit |\n| --- | --- | --- |\n| Revenue | 2024 | USD millions |"
+    )
+    assert fidelity("Debt was $2.02bn.", sole_numeric_year_value) == ()
+
+    mixed_value_cell = (
+        "| Measure | Value | Unit |\n"
+        "| --- | --- | --- |\n"
+        "| Row | FY 2024: 500 (Note 5); 2025-09-30; 2029 revenue | USD millions |"
+    )
+    assert fidelity("Debt was $0.5bn.", mixed_value_cell) == ()
+    assert len(fidelity("Debt was $2.02bn.", mixed_value_cell)) == 1
+    assert len(fidelity("Debt was $2.03bn.", mixed_value_cell)) == 1
+    assert len(fidelity("Debt was $0.01bn.", mixed_value_cell)) == 1
+    assert len(fidelity("Debt was $5,000k.", mixed_value_cell)) == 1
+
+
+def test_unary_minus_before_currency_rejects_unsigned_rounding_annotation() -> None:
+    figs = _figures("-$29,544.52 (29,544.5)")
+    assert len(figs) == 2
+    assert figs[1].negative is True
+    assert figs[1].bracketed is True
+
+    held = "| Item | Value |\n| --- | --- |\n| FCF | -$29,544.52 (29,544.5) |"
+    assert len(fidelity("Debt was 29,544.5.", held)) == 1
+    assert fidelity("Debt was (29,544.5).", held) == ()
+
+    held_ratio = "| M | V | Unit |\n| --- | --- | --- |\n| FCF | -$29,544 (51.6%) | USD millions |"
+    assert fidelity("FCF was -$29.5bn (51.6%).", held_ratio) == ()

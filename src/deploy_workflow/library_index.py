@@ -576,6 +576,22 @@ def publication_time(completion: Mapping[str, Any]) -> str | None:
         return None
 
 
+_EXECUTION_MODES = frozenset(
+    {"host-session", "retained-response-replay", "synthetic", "live-provider"}
+)
+
+
+def run_execution_mode(completion: Mapping[str, Any]) -> str | None:
+    """Execution provenance recorded on a completion record, fail-closed for mixed runs."""
+    module_execution = completion.get("module_execution")
+    if isinstance(module_execution, Mapping) and any(
+        value == "host-session" for value in module_execution.values()
+    ):
+        return "host-session"
+    execution = completion.get("execution")
+    return execution if isinstance(execution, str) and execution in _EXECUTION_MODES else None
+
+
 def admit_run(
     folder: Path,
     page_dir: Path,
@@ -627,6 +643,7 @@ def admit_run(
         if workflow_pin == sha256(workflow_raw)
         else "unverified",
         "publishedAt": publication_time(completion) if delivered["delivery_sha256"] else None,
+        "executionMode": run_execution_mode(completion),
         "execution": execution_record(folder),
         "method_changes": method_changes,
         "changes": changes_record(delivered, completion),

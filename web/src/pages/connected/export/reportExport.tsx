@@ -171,6 +171,7 @@ export function reportExports(
     ...runLabels(view.entries, run),
     ...(snapshot.preview ? ["Test preview"] : []),
     ...(mode === "synthetic" ? ["Synthetic test"] : []),
+    ...(run.executionMode === "host-session" ? ["Host session · no independent QA"] : []),
   ];
   const available = options.filter(({ id }) => documents.get(id));
   return {

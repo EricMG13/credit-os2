@@ -235,6 +235,10 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
         run.update(
             assessmentScope=record.get("assessmentScope"), publishedAt=record.get("publishedAt")
         )
+        if record.get("executionMode") == "host-session":
+            run["executionMode"] = "host-session"
+        else:
+            run.pop("executionMode", None)
         delivered = library.deliveries.get(folder)
         if delivered is not None and (
             holds := action_treatment(workspace / "runs" / folder, store, key, delivered)
