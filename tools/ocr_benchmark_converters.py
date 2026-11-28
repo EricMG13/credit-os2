@@ -1,0 +1,701 @@
+"""Isolated multi-arm PDF converter and non-PDF baseline benchmark helpers."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from pypdf import PdfReader
+from pypdf.errors import PyPdfError
+
+from deploy_vii.preparation import pdf_page_text
+from deploy_workflow.docx_text import docx_text
+from deploy_workflow.model import handoff
+from deploy_workflow.owners.cpos_launch import SOURCE_SUFFIXES
+
+LOGGER = logging.getLogger(__name__)
+
+CONVERTER_ARMS: tuple[str, ...] = (
+    "pypdf-baseline",
+    "pypdfium2-md",
+    "pdfplumber-hybrid",
+    "docling-hybrid",
+)
+OCR_STRESS_ARMS: tuple[str, ...] = ("tesseract-ocr", "docling-ocr")
+ALL_ARMS: tuple[str, ...] = CONVERTER_ARMS + OCR_STRESS_ARMS
+MAX_BENCHMARK_WORKERS = 4
+BLANK_PAGE_CHAR_THRESHOLD = 20
+
+_FINANCIAL_ROW_RE = re.compile(
+    r"^(.+?)\s+([($€£]?-?[\d,]+(?:\.\d+)?%?\)?(?:\s+[($€£]?-?[\d,]+(?:\.\d+)?%?\)?)+)$"
+)
+_NUMERIC_TOKEN_RE = re.compile(r"^[($€£]?-?[\d,]+(?:\.\d+)?%?\)?$")
+_PAGE_SUFFIX_RE = re.compile(r"-(\d+)\.png$")
+
+_PYPDFIUM2_SCRIPT = """
+import json, pathlib, sys
+import pypdfium2 as pdfium
+
+pdf_path, png_dir = sys.argv[1], pathlib.Path(sys.argv[2])
+png_dir.mkdir(parents=True, exist_ok=True)
+pages, blank_pages = [], []
+pdf = pdfium.PdfDocument(pdf_path)
+try:
+    for idx in range(len(pdf)):
+        page = pdf[idx]
+        textpage = None
+        try:
+            textpage = page.get_textpage()
+            raw = textpage.get_text_bounded() or ""
+            pages.append(raw)
+            if len(raw.strip()) < 20:
+                blank_pages.append(idx + 1)
+                bitmap = page.render(scale=300 / 72)
+                pil_img = bitmap.to_pil()
+                try:
+                    pil_img.save(png_dir / f"page_{idx + 1:04d}.png")
+                finally:
+                    pil_img.close()
+                    if hasattr(bitmap, "close"):
+                        bitmap.close()
+        finally:
+            if textpage is not None:
+                textpage.close()
+            page.close()
+finally:
+    pdf.close()
+print(json.dumps({"pages": pages, "blank_pages": blank_pages}))
+""".strip()
+
+_PDFPLUMBER_SCRIPT = """
+import json, sys
+import pdfplumber
+
+def _in_boxes(obj, boxes):
+    x0 = float(obj.get("x0", 0.0))
+    x1 = float(obj.get("x1", x0))
+    top = float(obj.get("top", 0.0))
+    bot = float(obj.get("bottom", top))
+    cx, cy = (x0 + x1) / 2.0, (top + bot) / 2.0
+    return any(b[0] - 1 <= cx <= b[2] + 1 and b[1] - 1 <= cy <= b[3] + 1 for b in boxes)
+
+def _rows_to_md(rows):
+    width = max(len(r) for r in rows)
+    clean = []
+    for row in rows:
+        cells = [(c or "").replace("|", "\\\\|").replace("\\n", " ").strip() for c in row]
+        cells.extend([""] * (width - len(cells)))
+        clean.append("| " + " | ".join(cells) + " |")
+    sep = "| " + " | ".join(["---"] * width) + " |"
+    return "\\n".join([clean[0], sep, *clean[1:]])
+
+def _prose_blocks(page, boxes):
+    if not boxes:
+        text = page.extract_text() or ""
+        return [(0.0, text)] if text else []
+    filtered = page.filter(lambda obj: not _in_boxes(obj, boxes))
+    words = filtered.extract_words()
+    if not words:
+        return []
+    lines = []
+    cur_top = float(words[0]["top"])
+    cur = []
+    for word in sorted(words, key=lambda w: (float(w["top"]), float(w["x0"]))):
+        wtop = float(word["top"])
+        if abs(wtop - cur_top) > 3.0 and cur:
+            lines.append((cur_top, " ".join(cur)))
+            cur_top = wtop
+            cur = []
+        cur.append(word["text"])
+    if cur:
+        lines.append((cur_top, " ".join(cur)))
+    return lines
+
+pages, blank_pages = [], []
+with pdfplumber.open(sys.argv[1]) as pdf:
+    for pno, page in enumerate(pdf.pages, 1):
+        tables = page.find_tables()
+        if not tables:
+            raw = page.extract_text() or ""
+            num_lines = sum(1 for ln in raw.splitlines() if any(ch.isdigit() for ch in ln))
+            if num_lines >= 4:
+                tables = page.find_tables({
+                    "vertical_strategy": "text",
+                    "horizontal_strategy": "lines",
+                    "snap_tolerance": 3,
+                })
+        blocks, boxes = [], []
+        for tbl in tables:
+            rows = tbl.extract() or []
+            max_cols = max((len(r) for r in rows), default=0)
+            if len(rows) >= 2 and max_cols >= 2:
+                blocks.append((float(tbl.bbox[1]), _rows_to_md(rows)))
+                boxes.append(tuple(float(v) for v in tbl.bbox))
+        prose = _prose_blocks(page, boxes)
+        if not prose and not blocks:
+            fallback = page.extract_text() or ""
+            combined = fallback
+        else:
+            merged = sorted([*prose, *blocks], key=lambda item: item[0])
+            combined = "\\n".join(text for _, text in merged if text)
+        pages.append(combined)
+        if len(combined.strip()) < 20:
+            blank_pages.append(pno)
+print(json.dumps({"pages": pages, "blank_pages": blank_pages}))
+""".strip()
+
+_DOCLING_SCRIPT = """
+import json, sys
+from docling.datamodel.base_models import InputFormat
+from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
+from docling.document_converter import DocumentConverter, PdfFormatOption
+
+pdf_path, force_ocr, expected_pages = sys.argv[1], sys.argv[2], int(sys.argv[3])
+pipeline_options = PdfPipelineOptions(do_ocr=True, do_table_structure=True)
+pipeline_options.table_structure_options.mode = TableFormerMode.ACCURATE
+ocr_opts = getattr(pipeline_options, "ocr_options", None)
+if ocr_opts is not None and hasattr(ocr_opts, "force_full_page_ocr"):
+    ocr_opts.force_full_page_ocr = (force_ocr == "1")
+converter = DocumentConverter(
+    format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options)}
+)
+result = converter.convert(pdf_path)
+doc_pages = len(getattr(result.document, "pages", {}))
+total = max(doc_pages, expected_pages)
+pages = []
+for pno in range(1, total + 1):
+    try:
+        pages.append(result.document.export_to_markdown(page_no=pno) or "")
+    except (KeyError, IndexError, ValueError):
+        pages.append("")
+ocr_pages = list(range(1, total + 1)) if force_ocr == "1" else []
+print(json.dumps({"pages": pages, "ocr_pages": ocr_pages}))
+""".strip()
+
+_PILLOW_PDF_SCRIPT = """
+import sys
+from PIL import Image
+
+out_pdf, img_paths = sys.argv[1], sys.argv[2:]
+images = [Image.open(path).convert("RGB") for path in img_paths]
+try:
+    images[0].save(out_pdf, save_all=True, append_images=images[1:])
+finally:
+    for img in images:
+        img.close()
+""".strip()
+
+
+@dataclass(frozen=True)
+class ConversionResult:
+    """Result of running one converter arm on a PDF file."""
+
+    arm: str
+    source_path: str
+    pages: tuple[str, ...]
+    elapsed_seconds: float
+    page_count: int
+    non_empty_pages: int
+    ocr_pages: tuple[int, ...]
+    total_chars: int
+    jsonl_bytes: int
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class _ConvertOptions:
+    timeout_seconds: int
+    max_workers: int
+
+
+def pages_to_jsonl(pages: Sequence[str]) -> bytes:
+    """Serialize 1-based pages in the exact JSONL format read by handoff._read_pages."""
+    if not pages:
+        return b""
+    lines = [json.dumps({"page": i, "text": body}) for i, body in enumerate(pages, 1)]
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def _build_result(
+    arm: str,
+    pdf_path: Path,
+    pages: Sequence[str],
+    elapsed_seconds: float,
+    ocr_pages: Sequence[int] = (),
+) -> ConversionResult:
+    page_tuple = tuple(pages)
+    jsonl_raw = pages_to_jsonl(page_tuple)
+    return ConversionResult(
+        arm=arm,
+        source_path=str(pdf_path),
+        pages=page_tuple,
+        elapsed_seconds=elapsed_seconds,
+        page_count=len(page_tuple),
+        non_empty_pages=sum(1 for page in page_tuple if page.strip()),
+        ocr_pages=tuple(ocr_pages),
+        total_chars=sum(len(page) for page in page_tuple),
+        jsonl_bytes=len(jsonl_raw),
+        error=None,
+    )
+
+
+def _error_result(
+    arm: str, pdf_path: Path, elapsed_seconds: float, message: str
+) -> ConversionResult:
+    LOGGER.warning("Converter %s failed on %s: %s", arm, pdf_path, message)
+    return ConversionResult(
+        arm=arm,
+        source_path=str(pdf_path),
+        pages=(),
+        elapsed_seconds=elapsed_seconds,
+        page_count=0,
+        non_empty_pages=0,
+        ocr_pages=(),
+        total_chars=0,
+        jsonl_bytes=0,
+        error=message,
+    )
+
+
+def _split_table_cells(line: str) -> list[str] | None:
+    stripped = line.strip()
+    if not stripped:
+        return None
+    parts = [part.strip() for part in re.split(r" {2,}|\t+", stripped) if part.strip()]
+    if len(parts) >= 2:
+        return parts
+    match = _FINANCIAL_ROW_RE.match(stripped)
+    if match is None:
+        return None
+    tail = [tok for tok in match.group(2).split() if _NUMERIC_TOKEN_RE.match(tok)]
+    if not tail:
+        return None
+    return [match.group(1).strip(), *tail]
+
+
+def _format_markdown_table(rows: Sequence[Sequence[str]]) -> list[str]:
+    width = max(len(row) for row in rows)
+    formatted: list[str] = []
+    for row in rows:
+        cells = [cell.replace("|", "\\|") for cell in row]
+        cells.extend([""] * (width - len(cells)))
+        formatted.append("| " + " | ".join(cells) + " |")
+    sep = "| " + " | ".join(["---"] * width) + " |"
+    return [formatted[0], sep, *formatted[1:]]
+
+
+def _lines_to_markdown(raw: str) -> str:
+    """Reconstruct Markdown pipe tables from multi-column lines while keeping prose."""
+    out: list[str] = []
+    table_buf: list[list[str]] = []
+
+    def flush_table() -> None:
+        if len(table_buf) >= 2:
+            out.extend(_format_markdown_table(table_buf))
+        elif len(table_buf) == 1:
+            out.append("  ".join(table_buf[0]))
+        table_buf.clear()
+
+    for line in raw.replace("\r\n", "\n").replace("\r", "\n").splitlines():
+        cells = _split_table_cells(line)
+        if cells is not None:
+            table_buf.append(cells)
+        else:
+            flush_table()
+            out.append(line.rstrip())
+    flush_table()
+    return "\n".join(out)
+
+
+def _run_subprocess(cmd: list[str], timeout_seconds: int) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout_seconds,
+        check=False,
+    )
+
+
+def _run_tesseract_png(
+    tesseract_bin: str, png_path: Path, timeout_seconds: int
+) -> tuple[str, str | None]:
+    try:
+        proc = _run_subprocess(
+            [tesseract_bin, str(png_path), "stdout", "--psm", "4"],
+            timeout_seconds,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return "", f"tesseract failed on {png_path.name}: {exc}"
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or f"exit {proc.returncode}"
+        return "", f"tesseract failed on {png_path.name}: {detail}"
+    return proc.stdout, None
+
+
+def _ocr_png_map(
+    png_by_page: dict[int, Path], options: _ConvertOptions
+) -> tuple[dict[int, str], tuple[int, ...]]:
+    if not png_by_page:
+        return {}, ()
+    tesseract_bin = shutil.which("tesseract")
+    if tesseract_bin is None:
+        LOGGER.warning("tesseract binary not found; skipping OCR for %d page(s)", len(png_by_page))
+        return {}, ()
+    ordered = sorted(png_by_page.items())
+    results: dict[int, str] = {}
+    ran: list[int] = []
+    with ThreadPoolExecutor(max_workers=options.max_workers) as pool:
+        futures = {
+            page_no: pool.submit(
+                _run_tesseract_png, tesseract_bin, png_path, options.timeout_seconds
+            )
+            for page_no, png_path in ordered
+        }
+        for page_no, future in futures.items():
+            text, err = future.result()
+            if err is not None:
+                LOGGER.warning("%s", err)
+                continue
+            ran.append(page_no)
+            if text.strip():
+                results[page_no] = text
+    return results, tuple(ran)
+
+
+def _parse_json_stdout(proc: subprocess.CompletedProcess[str], label: str) -> dict[str, Any]:
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+        raise RuntimeError(f"{label} exited {proc.returncode}: {detail}")
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{label} returned invalid JSON: {exc}") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("pages"), list):
+        raise TypeError(f"{label} JSON missing 'pages' list")
+    return payload
+
+
+def _run_pypdf_baseline(pdf_path: Path, started: float) -> ConversionResult:
+    try:
+        reader = PdfReader(str(pdf_path))
+        pages = [pdf_page_text(page)[0] for page in reader.pages]
+    except (OSError, PyPdfError, ValueError, AttributeError) as exc:
+        return _error_result("pypdf-baseline", pdf_path, time.perf_counter() - started, str(exc))
+    return _build_result("pypdf-baseline", pdf_path, pages, time.perf_counter() - started)
+
+
+def _run_pypdfium2_md(pdf_path: Path, started: float, options: _ConvertOptions) -> ConversionResult:
+    uv_bin = shutil.which("uv")
+    if uv_bin is None:
+        return _error_result(
+            "pypdfium2-md", pdf_path, time.perf_counter() - started, "uv not found"
+        )
+    with tempfile.TemporaryDirectory(prefix="pypdfium2-ocr-") as tmp_dir:
+        png_dir = Path(tmp_dir)
+        cmd = [
+            uv_bin,
+            "run",
+            "--no-project",
+            "--with",
+            "pypdfium2",
+            "--with",
+            "pillow",
+            "python",
+            "-c",
+            _PYPDFIUM2_SCRIPT,
+            str(pdf_path),
+            str(png_dir),
+        ]
+        try:
+            proc = _run_subprocess(cmd, options.timeout_seconds)
+            payload = _parse_json_stdout(proc, "pypdfium2-md")
+        except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError, TypeError) as exc:
+            return _error_result("pypdfium2-md", pdf_path, time.perf_counter() - started, str(exc))
+        pages = [_lines_to_markdown(str(page)) for page in payload["pages"]]
+        blank_pages = [int(p) for p in payload.get("blank_pages", [])]
+        png_map = {
+            p: png_dir / f"page_{p:04d}.png"
+            for p in blank_pages
+            if (png_dir / f"page_{p:04d}.png").is_file()
+        }
+        ocr_texts, ocr_pages = _ocr_png_map(png_map, options)
+        for pno, text in ocr_texts.items():
+            if 1 <= pno <= len(pages):
+                pages[pno - 1] = text
+    return _build_result("pypdfium2-md", pdf_path, pages, time.perf_counter() - started, ocr_pages)
+
+
+def _render_selected_pages_to_dir(
+    pdf_path: Path, page_numbers: Sequence[int], png_dir: Path, timeout_seconds: int
+) -> dict[int, Path]:
+    pdftoppm_bin = shutil.which("pdftoppm")
+    if pdftoppm_bin is None:
+        LOGGER.warning("pdftoppm not found; skipping page rendering for OCR")
+        return {}
+    rendered: dict[int, Path] = {}
+    for pno in page_numbers:
+        prefix = png_dir / f"p_{pno:04d}"
+        proc = _run_subprocess(
+            [
+                pdftoppm_bin,
+                "-r",
+                "300",
+                "-f",
+                str(pno),
+                "-l",
+                str(pno),
+                "-png",
+                str(pdf_path),
+                str(prefix),
+            ],
+            timeout_seconds,
+        )
+        if proc.returncode != 0:
+            LOGGER.warning("pdftoppm failed on page %d: %s", pno, proc.stderr.strip())
+            continue
+        matches = sorted(png_dir.glob(f"p_{pno:04d}-*.png"))
+        if matches:
+            rendered[pno] = matches[0]
+    return rendered
+
+
+def _run_pdfplumber_hybrid(
+    pdf_path: Path, started: float, options: _ConvertOptions
+) -> ConversionResult:
+    uv_bin = shutil.which("uv")
+    if uv_bin is None:
+        return _error_result(
+            "pdfplumber-hybrid", pdf_path, time.perf_counter() - started, "uv not found"
+        )
+    cmd = [
+        uv_bin,
+        "run",
+        "--no-project",
+        "--with",
+        "pdfplumber",
+        "python",
+        "-c",
+        _PDFPLUMBER_SCRIPT,
+        str(pdf_path),
+    ]
+    try:
+        proc = _run_subprocess(cmd, options.timeout_seconds)
+        payload = _parse_json_stdout(proc, "pdfplumber-hybrid")
+    except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError) as exc:
+        return _error_result("pdfplumber-hybrid", pdf_path, time.perf_counter() - started, str(exc))
+    pages = [str(page) for page in payload["pages"]]
+    blank_pages = [int(p) for p in payload.get("blank_pages", [])]
+    ocr_pages: tuple[int, ...] = ()
+    if blank_pages:
+        with tempfile.TemporaryDirectory(prefix="pdfplumber-ocr-") as tmp_dir:
+            png_map = _render_selected_pages_to_dir(
+                pdf_path, blank_pages, Path(tmp_dir), options.timeout_seconds
+            )
+            ocr_texts, ocr_pages = _ocr_png_map(png_map, options)
+            for pno, text in ocr_texts.items():
+                if 1 <= pno <= len(pages):
+                    pages[pno - 1] = text
+    return _build_result(
+        "pdfplumber-hybrid", pdf_path, pages, time.perf_counter() - started, ocr_pages
+    )
+
+
+def _run_docling_arm(
+    pdf_path: Path, arm: str, started: float, options: _ConvertOptions
+) -> ConversionResult:
+    uv_bin = shutil.which("uv")
+    if uv_bin is None:
+        return _error_result(arm, pdf_path, time.perf_counter() - started, "uv not found")
+    try:
+        expected_pages = len(PdfReader(str(pdf_path)).pages)
+    except (OSError, PyPdfError, ValueError, AttributeError) as exc:
+        return _error_result(arm, pdf_path, time.perf_counter() - started, str(exc))
+    force_ocr = "1" if arm == "docling-ocr" else "0"
+    cmd = [
+        uv_bin,
+        "run",
+        "--no-project",
+        "--with",
+        "docling",
+        "python",
+        "-c",
+        _DOCLING_SCRIPT,
+        str(pdf_path),
+        force_ocr,
+        str(expected_pages),
+    ]
+    try:
+        proc = _run_subprocess(cmd, options.timeout_seconds)
+        payload = _parse_json_stdout(proc, arm)
+    except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError) as exc:
+        return _error_result(arm, pdf_path, time.perf_counter() - started, str(exc))
+    pages = [str(page) for page in payload["pages"]]
+    ocr_pages = [int(p) for p in payload.get("ocr_pages", [])]
+    return _build_result(arm, pdf_path, pages, time.perf_counter() - started, ocr_pages)
+
+
+def _png_page_number(path: Path) -> int:
+    match = _PAGE_SUFFIX_RE.search(path.name)
+    return int(match.group(1)) if match is not None else 0
+
+
+def _run_tesseract_ocr(
+    pdf_path: Path, started: float, options: _ConvertOptions
+) -> ConversionResult:
+    pdftoppm_bin = shutil.which("pdftoppm")
+    tesseract_bin = shutil.which("tesseract")
+    if pdftoppm_bin is None or tesseract_bin is None:
+        return _error_result(
+            "tesseract-ocr",
+            pdf_path,
+            time.perf_counter() - started,
+            "pdftoppm or tesseract not found",
+        )
+    try:
+        expected_pages = len(PdfReader(str(pdf_path)).pages)
+    except (OSError, PyPdfError, ValueError, AttributeError) as exc:
+        return _error_result("tesseract-ocr", pdf_path, time.perf_counter() - started, str(exc))
+    with tempfile.TemporaryDirectory(prefix="tesseract-ocr-") as tmp_dir:
+        prefix = Path(tmp_dir) / "page"
+        try:
+            proc = _run_subprocess(
+                [pdftoppm_bin, "-r", "300", "-png", str(pdf_path), str(prefix)],
+                options.timeout_seconds,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return _error_result("tesseract-ocr", pdf_path, time.perf_counter() - started, str(exc))
+        if proc.returncode != 0:
+            detail = proc.stderr.strip() or f"exit {proc.returncode}"
+            return _error_result("tesseract-ocr", pdf_path, time.perf_counter() - started, detail)
+        pngs = sorted(Path(tmp_dir).glob("page-*.png"), key=_png_page_number)
+        png_map = {_png_page_number(png) or idx: png for idx, png in enumerate(pngs, 1)}
+        ocr_texts, _ = _ocr_png_map(png_map, options)
+        total = max(expected_pages, len(png_map))
+        pages = [ocr_texts.get(pno, "") for pno in range(1, total + 1)]
+        ocr_pages = tuple(range(1, total + 1))
+    return _build_result("tesseract-ocr", pdf_path, pages, time.perf_counter() - started, ocr_pages)
+
+
+def convert_pdf(
+    pdf_path: Path, arm: str, *, timeout_seconds: int = 900, max_workers: int = 4
+) -> ConversionResult:
+    """Convert ``pdf_path`` using one isolated converter or OCR arm."""
+    if not 1 <= max_workers <= MAX_BENCHMARK_WORKERS:
+        raise ValueError(f"max_workers must be between 1 and {MAX_BENCHMARK_WORKERS}")
+    if arm not in ALL_ARMS:
+        raise ValueError(f"unknown converter arm: {arm}")
+    started = time.perf_counter()
+    options = _ConvertOptions(timeout_seconds=timeout_seconds, max_workers=max_workers)
+    if arm == "pypdf-baseline":
+        return _run_pypdf_baseline(pdf_path, started)
+    if arm == "pypdfium2-md":
+        return _run_pypdfium2_md(pdf_path, started, options)
+    if arm == "pdfplumber-hybrid":
+        return _run_pdfplumber_hybrid(pdf_path, started, options)
+    if arm in ("docling-hybrid", "docling-ocr"):
+        return _run_docling_arm(pdf_path, arm, started, options)
+    return _run_tesseract_ocr(pdf_path, started, options)
+
+
+def rasterize_pdf_pages(
+    pdf_path: Path, page_numbers: Sequence[int], out_pdf: Path, *, dpi: int = 300
+) -> Path:
+    """Render selected 1-based PDF pages via pdftoppm and assemble an image-only PDF."""
+    if not page_numbers:
+        raise ValueError("page_numbers must not be empty")
+    pdftoppm_bin = shutil.which("pdftoppm")
+    uv_bin = shutil.which("uv")
+    if pdftoppm_bin is None or uv_bin is None:
+        raise RuntimeError("pdftoppm and uv are required for rasterize_pdf_pages")
+    out_pdf.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="rasterize-pages-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        pngs: list[Path] = []
+        for idx, pno in enumerate(page_numbers, 1):
+            prefix = tmp / f"sel_{idx:04d}"
+            proc = _run_subprocess(
+                [
+                    pdftoppm_bin,
+                    "-r",
+                    str(dpi),
+                    "-f",
+                    str(pno),
+                    "-l",
+                    str(pno),
+                    "-png",
+                    str(pdf_path),
+                    str(prefix),
+                ],
+                timeout_seconds=300,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError(f"pdftoppm failed on page {pno}: {proc.stderr.strip()}")
+            matches = sorted(tmp.glob(f"sel_{idx:04d}-*.png"))
+            if not matches:
+                raise RuntimeError(f"pdftoppm produced no PNG for page {pno}")
+            pngs.append(matches[0])
+        proc = _run_subprocess(
+            [
+                uv_bin,
+                "run",
+                "--no-project",
+                "--with",
+                "pillow",
+                "python",
+                "-c",
+                _PILLOW_PDF_SCRIPT,
+                str(out_pdf),
+                *(str(png) for png in pngs),
+            ],
+            timeout_seconds=300,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"pillow PDF assembly failed: {proc.stderr.strip()}")
+    return out_pdf
+
+
+def benchmark_non_pdf_formats(*, docx_path: Path | None, xlsx_path: Path | None) -> dict[str, Any]:
+    """Benchmark non-PDF document extractors and record .pptx exclusion status."""
+    docx_info: dict[str, Any] = {"status": "skipped", "path": str(docx_path) if docx_path else None}
+    if docx_path is not None and docx_path.is_file():
+        started = time.perf_counter()
+        text = docx_text(docx_path.read_bytes())
+        docx_info = {
+            "status": "ok",
+            "path": str(docx_path),
+            "elapsed_seconds": time.perf_counter() - started,
+            "chars": len(text),
+            "lines": len(text.splitlines()),
+        }
+
+    xlsx_info: dict[str, Any] = {"status": "skipped", "path": str(xlsx_path) if xlsx_path else None}
+    if xlsx_path is not None and xlsx_path.is_file():
+        started = time.perf_counter()
+        pages = handoff._read_pages(xlsx_path.name, xlsx_path.read_bytes())
+        xlsx_info = {
+            "status": "ok",
+            "path": str(xlsx_path),
+            "elapsed_seconds": time.perf_counter() - started,
+            "page_count": len(pages),
+            "chars": sum(len(page) for page in pages),
+        }
+
+    return {
+        "docx": docx_info,
+        "xlsx": xlsx_info,
+        "pptx": {
+            "pptx_supported": ".pptx" in SOURCE_SUFFIXES,
+            "note": ".pptx is currently excluded from cpos_launch.SOURCE_SUFFIXES",
+        },
+    }

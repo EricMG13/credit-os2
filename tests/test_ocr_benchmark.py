@@ -1,0 +1,880 @@
+"""Fast offline tests for OCR/PDF converters, comparison telemetry, and gated live runner."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from pypdf import PdfWriter
+from pypdf.generic import (
+    ArrayObject,
+    DecodedStreamObject,
+    DictionaryObject,
+    FloatObject,
+    NameObject,
+)
+
+from deploy_workflow.model import adapter as adapter_mod
+from deploy_workflow.model import handoff
+from deploy_workflow.model.adapter import LivePauseInForce
+from deploy_workflow.model.budget import Budget
+from deploy_workflow.owners import cpos, cpos_launch
+from deploy_workflow.owners.cpos_launch import LaunchRefused
+from tools import ocr_benchmark, ocr_benchmark_compare, ocr_benchmark_converters
+from tools.ocr_benchmark import (
+    LiveOptions,
+    run_live_benchmark,
+    stage_option1_sources,
+    verify_priority1_pdf,
+    verify_priority2_parallel,
+)
+from tools.ocr_benchmark_compare import (
+    BENCHMARK_MODULES,
+    can_overlap_matrix,
+    compare_runs,
+    normalize_source_name,
+    parse_run_telemetry,
+    project_parallel_schedule,
+    run_repo_checks_on_handoffs,
+    score_extraction_against_caesars_golden,
+    score_extraction_against_tdg_financial_gold,
+    score_run_against_module_golden,
+    write_comparison_report,
+)
+from tools.ocr_benchmark_converters import (
+    ConversionResult,
+    benchmark_non_pdf_formats,
+    convert_pdf,
+    pages_to_jsonl,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _make_pdf_bytes(page_texts: list[str], *, include_form_page: bool = False) -> bytes:
+    writer = PdfWriter()
+    font = writer._add_object(
+        DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+    )
+    fonts = DictionaryObject({NameObject("/F1"): font})
+    for idx, text in enumerate(page_texts):
+        page = writer.add_blank_page(612, 792)
+        resources = DictionaryObject({NameObject("/Font"): fonts})
+        if include_form_page and idx == 0:
+            form = DecodedStreamObject()
+            form.set_data(b"BT /F1 12 Tf 72 600 Td (Form XObject 4,275.5) Tj ET")
+            form.update(
+                {
+                    NameObject("/Type"): NameObject("/XObject"),
+                    NameObject("/Subtype"): NameObject("/Form"),
+                    NameObject("/BBox"): ArrayObject([FloatObject(v) for v in (0, 0, 612, 792)]),
+                    NameObject("/Resources"): DictionaryObject({NameObject("/Font"): fonts}),
+                }
+            )
+            resources[NameObject("/XObject")] = DictionaryObject(
+                {NameObject("/Fm0"): writer._add_object(form)}
+            )
+            stream_bytes = f"BT /F1 12 Tf 72 700 Td ({text}) Tj ET q /Fm0 Do Q".encode()
+        elif text:
+            stream_bytes = f"BT /F1 12 Tf 72 700 Td ({text}) Tj ET".encode()
+        else:
+            stream_bytes = b""
+        if stream_bytes:
+            content = DecodedStreamObject()
+            content.set_data(stream_bytes)
+            page[NameObject("/Contents")] = writer._add_object(content)
+        page[NameObject("/Resources")] = resources
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_pages_to_jsonl_roundtrip_preserves_blank_pages() -> None:
+    pages = ["FORM 10-K\nRevenue 1,234", "", "Balance Sheet\nCash (500)"]
+    raw = pages_to_jsonl(pages)
+    assert raw.endswith(b"\n")
+    loaded = handoff._pages("doc.pdf.jsonl", raw)
+    assert loaded == pages
+    assert pages_to_jsonl(()) == b""
+
+
+def test_convert_pdf_pypdf_baseline_and_worker_bounds(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "sample.pdf"
+    pdf_path.write_bytes(_make_pdf_bytes(["FORM 10-K", "", "Revenue 100"], include_form_page=True))
+    res = convert_pdf(pdf_path, "pypdf-baseline")
+    assert res.error is None
+    assert res.page_count == 3
+    assert res.non_empty_pages == 2
+    assert "FORM 10-K" in res.pages[0]
+    assert res.pages[1] == ""
+    assert "Revenue 100" in res.pages[2]
+    assert res.jsonl_bytes == len(pages_to_jsonl(res.pages))
+
+    with pytest.raises(ValueError, match="max_workers"):
+        convert_pdf(pdf_path, "pypdf-baseline", max_workers=0)
+    with pytest.raises(ValueError, match="max_workers"):
+        convert_pdf(pdf_path, "pypdf-baseline", max_workers=5)
+
+
+def test_convert_pdf_mocked_pypdfium2_and_pdfplumber(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf_path = tmp_path / "doc.pdf"
+    pdf_path.write_bytes(_make_pdf_bytes(["Header", ""]))
+
+    def fake_which(name: str) -> str | None:
+        return f"/usr/bin/{name}"
+
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        exe = Path(cmd[0]).name
+        if exe == "uv" and "pypdfium2" in cmd:
+            png_dir = Path(cmd[-1])
+            (png_dir / "page_0002.png").write_bytes(b"PNG")
+            out = {
+                "pages": [
+                    "CONSOLIDATED INCOME STATEMENT\nRevenue    100    200\nEBITDA    30    60",
+                    "",
+                ],
+                "blank_pages": [2],
+            }
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(out), stderr="")
+        if exe == "uv" and "pdfplumber" in cmd:
+            out = {
+                "pages": ["| Metric | FY24 |\n| --- | --- |\n| Rev | 100 |", ""],
+                "blank_pages": [2],
+            }
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(out), stderr="")
+        if exe == "pdftoppm":
+            prefix = Path(cmd[-1])
+            prefix.with_name(f"{prefix.name}-2.png").write_bytes(b"PNG")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if exe == "tesseract":
+            return subprocess.CompletedProcess(cmd, 0, stdout="OCR page 2 text", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(ocr_benchmark_converters.shutil, "which", fake_which)
+    monkeypatch.setattr(ocr_benchmark_converters.subprocess, "run", fake_run)
+
+    r1 = convert_pdf(pdf_path, "pypdfium2-md", max_workers=2)
+    assert r1.error is None
+    assert "| Revenue | 100 | 200 |" in r1.pages[0]
+    assert r1.pages[1] == "OCR page 2 text"
+    assert r1.ocr_pages == (2,)
+
+    r2 = convert_pdf(pdf_path, "pdfplumber-hybrid", max_workers=2)
+    assert r2.error is None
+    assert "| Metric | FY24 |" in r2.pages[0]
+    assert r2.pages[1] == "OCR page 2 text"
+    assert r2.ocr_pages == (2,)
+
+
+def test_convert_pdf_mocked_docling_tesseract_and_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf_path = tmp_path / "scan.pdf"
+    pdf_path.write_bytes(_make_pdf_bytes(["P1", "P2"]))
+
+    monkeypatch.setattr(ocr_benchmark_converters.shutil, "which", lambda n: f"/usr/bin/{n}")
+
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        exe = Path(cmd[0]).name
+        if exe == "uv" and "docling" in cmd:
+            force_ocr = cmd[-2]
+            ocr = [1, 2] if force_ocr == "1" else []
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps({"pages": ["Doc1", "Doc2"], "ocr_pages": ocr}), stderr=""
+            )
+        if exe == "pdftoppm":
+            prefix = Path(cmd[-1])
+            prefix.with_name("page-1.png").write_bytes(b"PNG")
+            prefix.with_name("page-2.png").write_bytes(b"PNG")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if exe == "tesseract":
+            pno = 1 if "page-1" in cmd[1] else 2
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"Tess {pno}", stderr="")
+        raise AssertionError(f"unexpected cmd: {cmd}")
+
+    monkeypatch.setattr(ocr_benchmark_converters.subprocess, "run", fake_run)
+    dh = convert_pdf(pdf_path, "docling-hybrid")
+    assert dh.pages == ("Doc1", "Doc2") and dh.ocr_pages == ()
+    do = convert_pdf(pdf_path, "docling-ocr")
+    assert do.pages == ("Doc1", "Doc2") and do.ocr_pages == (1, 2)
+    te = convert_pdf(pdf_path, "tesseract-ocr", max_workers=2)
+    assert te.pages == ("Tess 1", "Tess 2") and te.ocr_pages == (1, 2)
+
+    # Error cases: non-zero exit, timeout, invalid JSON, missing uv
+    monkeypatch.setattr(
+        ocr_benchmark_converters.subprocess,
+        "run",
+        lambda cmd, **_: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="boom"),
+    )
+    err1 = convert_pdf(pdf_path, "docling-hybrid")
+    assert err1.pages == () and err1.error is not None and "exited 1" in err1.error
+
+    def raise_timeout(*_a: Any, **_k: Any) -> Any:
+        raise subprocess.TimeoutExpired(cmd="uv", timeout=1)
+
+    monkeypatch.setattr(ocr_benchmark_converters.subprocess, "run", raise_timeout)
+    err2 = convert_pdf(pdf_path, "pypdfium2-md")
+    assert err2.pages == () and err2.error is not None
+
+    monkeypatch.setattr(
+        ocr_benchmark_converters.subprocess,
+        "run",
+        lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, stdout="not-json", stderr=""),
+    )
+    err3 = convert_pdf(pdf_path, "pdfplumber-hybrid")
+    assert err3.pages == () and err3.error is not None and "invalid JSON" in err3.error
+
+    monkeypatch.setattr(ocr_benchmark_converters.shutil, "which", lambda _n: None)
+    err4 = convert_pdf(pdf_path, "pypdfium2-md")
+    assert err4.pages == () and err4.error == "uv not found"
+
+
+def test_benchmark_non_pdf_formats_records_pptx_unsupported() -> None:
+    res = benchmark_non_pdf_formats(docx_path=None, xlsx_path=None)
+    assert res["docx"]["status"] == "skipped"
+    assert res["xlsx"]["status"] == "skipped"
+    assert res["pptx"]["pptx_supported"] is False
+
+
+def test_normalize_source_name() -> None:
+    assert normalize_source_name("tdg_10k.pdf.jsonl") == "tdg_10k.pdf"
+    assert normalize_source_name("tdg_10k.htm.jsonl") == "tdg_10k.htm"
+    assert normalize_source_name("filing.HTML.jsonl") == "filing.HTML"
+    assert normalize_source_name("memo.docx.jsonl") == "memo.docx"
+    assert normalize_source_name("notes.md") == "notes.md"
+    assert normalize_source_name("plain.jsonl") == "plain.jsonl"
+
+
+def _write_synthetic_run(run_dir: Path) -> None:
+    (run_dir / "live" / "modules" / "dig0").mkdir(parents=True)
+    (run_dir / "live" / "modules" / "dig1").mkdir(parents=True)
+    workflow = {
+        "run": {"run_id": "run-1", "as_of": "2024-09-30", "pathway": "credit_snapshot"},
+        "sources": {"TDG_10-K.pdf.jsonl": {"sha256": "abc"}, "notes.md": {"sha256": "def"}},
+        "instructions": {m: {} for m in (*BENCHMARK_MODULES, "CP-2E")},
+    }
+    (run_dir / "workflow.json").write_text(json.dumps(workflow), encoding="utf-8")
+    (run_dir / "live" / "loop.json").write_text(
+        json.dumps({"config": "copilot-sol-medium"}), encoding="utf-8"
+    )
+    calls = [
+        {
+            "module_id": "CP-0",
+            "config_id": "copilot-sol-medium",
+            "invocation_digest": "dig0",
+            "call_index": 0,
+            "started_at": "2026-11-28T00:00:00+00:00",
+            "finished_at": "2026-11-28T00:00:10+00:00",
+            "settled_usd": "0.125",
+            "cost_status": "billed",
+            "input_tokens": 100,
+            "cached_read_tokens": 20,
+            "cache_write_tokens": 10,
+            "output_tokens": 40,
+            "reasoning_tokens": 5,
+        },
+        {
+            "module_id": "CP-1",
+            "config_id": "copilot-sol-medium",
+            "invocation_digest": "dig1",
+            "call_index": 0,
+            "started_at": "2026-11-28T00:00:10+00:00",
+            "finished_at": "2026-11-28T00:00:35+00:00",
+            "settled_usd": None,
+            "cost_status": "unknown",
+            "input_tokens": 200,
+            "output_tokens": 80,
+        },
+    ]
+    (run_dir / "live" / "calls.jsonl").write_text(
+        "\n".join(json.dumps(c) for c in calls) + "\n", encoding="utf-8"
+    )
+    resp0 = {
+        "turn": {
+            "tool_calls": [
+                {
+                    "name": "read_pages",
+                    "arguments": json.dumps({"source_id": "TDG_10-K.pdf.jsonl"}),
+                },
+                {
+                    "name": "search_source",
+                    "arguments": json.dumps({"source_id": "TDG_10-K.htm.jsonl"}),
+                },
+            ]
+        }
+    }
+    (run_dir / "live" / "modules" / "dig0" / "0.response.json").write_text(
+        json.dumps(resp0), encoding="utf-8"
+    )
+    events = [
+        {"at": "2026-11-28T00:00:00Z", "event": "module_started", "module": "CP-0"},
+        {"at": "2026-11-28T00:00:10Z", "event": "module_accepted", "module": "CP-0"},
+        {"at": "2026-11-28T00:00:10Z", "event": "module_started", "module": "CP-1"},
+        {"at": "2026-11-28T00:00:35Z", "event": "module_accepted", "module": "CP-1"},
+        {"at": "2026-11-28T00:00:40Z", "event": "module_started", "module": "CP-2E"},
+        {"at": "2026-11-28T00:00:50Z", "event": "stopped", "reason": "budget"},
+    ]
+    (run_dir / "events.jsonl").write_text(
+        "\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8"
+    )
+    for mod, body in (("CP-0", "Net income was -6,290."), ("CP-1", "Revenue was 7,940.")):
+        req_dir = run_dir / "requests" / mod / "fp1"
+        req_dir.mkdir(parents=True)
+        (req_dir / "1.response.md").write_text(body, encoding="utf-8")
+        (req_dir / "1.review.json").write_text(json.dumps({"issues": []}), encoding="utf-8")
+    cp2e_dir = run_dir / "requests" / "CP-2E" / "fp1"
+    cp2e_dir.mkdir(parents=True)
+    (cp2e_dir / "1.response.md").write_text("Draft", encoding="utf-8")
+    (cp2e_dir / "1.review.json").write_text(json.dumps({"issues": ["bad"]}), encoding="utf-8")
+
+
+def test_parse_run_telemetry_and_compare_report(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run1"
+    _write_synthetic_run(run_dir)
+    tel = parse_run_telemetry(run_dir)
+    assert tel["run_id"] == "run-1"
+    assert tel["totals"]["settled_usd"] == "0.125"
+    assert tel["totals"]["unknown_cost_calls"] == 1
+    assert tel["totals"]["ten_k_pdf_reads"] == 1
+    assert tel["totals"]["ten_k_htm_searches"] == 1
+    assert tel["modules"]["CP-0"]["tool_calls"]["reads_by_source_normalized"] == {"TDG_10-K.pdf": 1}
+    assert tel["incomplete_tail_modules"] == ["CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2E"]
+    assert tel["stop_reason"] == "budget"
+
+    report = compare_runs([run_dir])
+    json_path, md_path = write_comparison_report(report, tmp_path / "cmp")
+    assert json_path.is_file() and md_path.is_file()
+
+
+def test_project_parallel_schedule_and_can_overlap_matrix() -> None:
+    durations = {
+        "CP-0": 10.0,
+        "CP-1": 20.0,
+        "CP-1A": 18.0,
+        "CP-1B": 15.0,
+        "CP-DR": 25.0,
+        "CP-1C": 12.0,
+        "CP-1D": 10.0,
+    }
+    proj = project_parallel_schedule(durations, BENCHMARK_MODULES, width=2)
+    assert proj["serial_seconds"] == 110.0
+    assert proj["projected_seconds"] < 110.0
+    sched = {item["module"]: item for item in proj["schedule"]}
+    # CP-1 and CP-1A both start right after CP-0 finishes at t=10.0
+    assert sched["CP-1"]["start"] == 10.0
+    assert sched["CP-1A"]["start"] == 10.0
+
+    matrix = {row["config"]: row for row in can_overlap_matrix()}
+    assert matrix["copilot-sol-medium"]["allows_overlap_by_cap"] == {"25": False, "40": False}
+    assert matrix["copilot-luna-xhigh"]["allows_overlap_by_cap"] == {"25": True, "40": True}
+    assert matrix["copilot-opus-medium"]["allows_overlap_by_cap"] == {"25": False, "40": False}
+    assert matrix["copilot-opus-medium"]["reservation_context_tokens"] is None
+
+
+def test_golden_scorers_cutoff_sign_awareness_and_source_filtering(tmp_path: Path) -> None:
+    # 1. module_golden.json with cutoff filtering & sign awareness
+    run_dir = tmp_path / "run_gold"
+    _write_synthetic_run(run_dir)
+    # CP-0 has "Net income was -6,290."; CP-1 has "Revenue was 7,940."
+    # Add a third CP-1 fact whose positive 5,000 must NOT match -5,000, and 3 post-cutoff facts
+    (run_dir / "requests" / "CP-1" / "fp1" / "1.response.md").write_text(
+        "Revenue was 7,940 and loss was 5,000.", encoding="utf-8"
+    )
+    mod_gold = tmp_path / "module_golden.json"
+    mod_gold.write_text(
+        json.dumps(
+            {
+                "facts": [
+                    {"fact_id": "f_neg_ok", "module": "CP-0", "status": "known", "value": -6290},
+                    {"fact_id": "f_pos_ok", "module": "CP-1", "status": "known", "value": 7940},
+                    {"fact_id": "f_neg_miss", "module": "CP-1", "status": "known", "value": -5000},
+                    {
+                        "fact_id": "f_post_period",
+                        "module": "CP-1",
+                        "status": "known",
+                        "period_end": "2024-12-28",
+                        "value": 999,
+                    },
+                    {
+                        "fact_id": "f_post_q1",
+                        "module": "CP-1",
+                        "status": "known",
+                        "subject": "Q1FY25 revenue",
+                        "value": 999,
+                    },
+                    {
+                        "fact_id": "f_post_ev",
+                        "module": "CP-1",
+                        "status": "known",
+                        "period_end": "2024-09-30",
+                        "evidence": [{"source_id": "Q1FY25"}],
+                        "value": 999,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    mscore = score_run_against_module_golden(run_dir, mod_gold)
+    assert mscore["excluded_post_cutoff"] == 3
+    assert mscore["in_scope_total"] == 3
+    assert mscore["in_scope_matched"] == 2
+    assert mscore["missed_fact_ids"] == ["f_neg_miss"]
+
+    # 2. financial_gold.json: exclude derived & non-FY2024; enforce negative sign
+    fin_gold = tmp_path / "financial_gold.json"
+    fin_gold.write_text(
+        json.dumps(
+            {
+                "facts": [
+                    {"fact_id": "rev", "period_id": "FY2024", "status": "known", "value": 7940},
+                    {"fact_id": "ebitda", "period_id": "FY2024", "status": "known", "value": -6290},
+                    {"fact_id": "loss", "period_id": "FY2024", "status": "known", "value": -150},
+                    {
+                        "fact_id": "derived_skip",
+                        "period_id": "FY2024",
+                        "status": "known",
+                        "derivation": "a+b",
+                        "value": 9999,
+                    },
+                    {"fact_id": "q1_skip", "period_id": "Q1FY25", "status": "known", "value": 888},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    pages = [
+        "Cover page",
+        "CONSOLIDATED STATEMENTS OF OPERATIONS\nRevenue 7,940\nLoss (6,290)\nOther 150",
+    ]
+    fscore = score_extraction_against_tdg_financial_gold(pages, fin_gold)
+    assert fscore["facts_total"] == 3
+    assert fscore["statement_pages"] == [2]
+    assert fscore["full_doc_matched"] == 2
+    assert fscore["negative_facts_total"] == 2
+    assert fscore["negative_facts_sign_preserved"] == 1
+    assert fscore["missed_negative_fact_ids"] == ["loss"]
+
+    # 3. czr_extract_golden.json: strict source_id == czr-fy2025-10k
+    czr_gold = tmp_path / "czr_extract_golden.json"
+    czr_gold.write_text(
+        json.dumps(
+            [
+                {
+                    "source_id": "czr-fy2025-10k",
+                    "locator": "page:2",
+                    "rows": [
+                        {"label": "Net revenues", "raw_values": ["11,200", "-450"]},
+                    ],
+                },
+                {
+                    "source_id": "czr-q2-2026-10q",
+                    "locator": "page:1",
+                    "rows": [{"label": "Ignored", "raw_values": ["999"]}],
+                },
+                {
+                    "source_id": "czr-q2-2026-release",
+                    "locator": "page:1",
+                    "rows": [{"label": "Ignored2", "raw_values": ["888"]}],
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    czr_pages = ["Cover", "Net revenues    11,200    (450)"]
+    cscore = score_extraction_against_caesars_golden(czr_pages, czr_gold)
+    assert cscore["entries_total"] == 1
+    assert cscore["ignored_entries_count"] == 2
+    assert cscore["exact_page_matched_lines"] == 1
+    assert cscore["negative_values_sign_preserved"] == 1
+
+
+def test_run_repo_checks_on_handoffs_passes_bytes_upstream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "run_checks"
+    _write_synthetic_run(run_dir)
+    for mod in ("CP-1", "CP-1B"):
+        req_dir = run_dir / "requests" / mod / "fp1"
+        req_dir.mkdir(parents=True, exist_ok=True)
+        (req_dir / "1.response.md").write_text(f"# {mod}\n\n## Findings\nOK\n", encoding="utf-8")
+        (req_dir / "1.review.json").write_text(json.dumps({"issues": []}), encoding="utf-8")
+
+    seen: list[tuple[str, type[bytes], dict[str, type[bytes]]]] = []
+
+    def spy_record(
+        module: str, raw: bytes, upstream: dict[str, bytes] | None = None
+    ) -> dict[str, Any] | None:
+        assert isinstance(raw, bytes)
+        assert upstream is not None and all(isinstance(v, bytes) for v in upstream.values())
+        seen.append((module, type(raw), {k: type(v) for k, v in upstream.items()}))
+        return {"checks": [{"status": "agreed"}]}
+
+    monkeypatch.setattr(ocr_benchmark_compare.method_scripts, "record", spy_record)
+    monkeypatch.setattr(ocr_benchmark_compare, "cp1_issues", lambda _text: ())
+
+    res = run_repo_checks_on_handoffs(run_dir, ("CP-0", "CP-1", "CP-1B"))
+    assert res["cp1_issue_count"] == 0
+    assert any(mod == "CP-1B" and "CP-1" in ups for mod, _, ups in seen)
+    assert res["method_script_summary"]["CP-1B"]["agreed"] == 1
+
+
+def test_priority1_and_option1_staging_and_priority2_offline(tmp_path: Path) -> None:
+    # 1. Priority 1 verification
+    pdf_path = tmp_path / "p1.pdf"
+    pdf_path.write_bytes(
+        _make_pdf_bytes(
+            ["FORM 10-K\nFor the fiscal year ended September 30, 2024", "", "Body text"],
+            include_form_page=True,
+        )
+    )
+    p1 = verify_priority1_pdf(pdf_path)
+    assert p1["byte_mismatches"] == 0
+    assert p1["form_xobject_pages"] == 1
+
+    # 2. Option-1 staging + read_documents vs prepare
+    pack = tmp_path / "tdg_pack"
+    pack.mkdir()
+    htm_name = "TDG_2024-09-30_10-K_0001260221-24-000083_tdg-20240930.htm"
+    (pack / htm_name).write_text("<html>10-K</html>", encoding="utf-8")
+    (pack / f"{htm_name}.jsonl").write_text('{"page": 1, "text": "x"}\n', encoding="utf-8")
+    (pack / "extra.txt").write_text("Notes", encoding="utf-8")
+    tdg_pdf = tmp_path / "TDG_10-K.pdf"
+    tdg_pdf.write_bytes(
+        _make_pdf_bytes(["FORM 10-K\nFor the fiscal year ended September 30, 2024", "Page 2"])
+    )
+    (pack / tdg_pdf.name).write_bytes(tdg_pdf.read_bytes())
+
+    ctx_data = json.loads((ROOT / "cases" / "cpdr-context-cutoff" / "context.json").read_text())
+    ctx_path = tmp_path / "ctx.json"
+    ctx_path.write_text(json.dumps(ctx_data), encoding="utf-8")
+
+    staged_base = stage_option1_sources(
+        pack, tdg_pdf, tmp_path / "staged" / "pypdf-baseline", "pypdf-baseline"
+    )
+    assert not (staged_base / htm_name).exists()
+    assert not (staged_base / f"{htm_name}.jsonl").exists()
+    assert (staged_base / tdg_pdf.name).is_file()
+
+    staged_md = stage_option1_sources(
+        pack,
+        tdg_pdf,
+        tmp_path / "staged" / "pypdfium2-md",
+        "pypdfium2-md",
+        pages=["# FORM 10-K\nFor the fiscal year ended September 30, 2024", "Page 2"],
+    )
+    assert not (staged_md / tdg_pdf.name).exists()
+    assert (staged_md / f"{tdg_pdf.name}.jsonl").is_file()
+
+    reading = cpos_launch.read_documents(staged_md)
+    prepared = cpos_launch.prepare(
+        ctx_path,
+        staged_md,
+        tmp_path / "prep",
+        config="copilot-sol-medium",
+        cap="25",
+        modules=BENCHMARK_MODULES,
+        prior="none",
+    )
+    assert reading.documents == prepared.documents
+    assert any(d["kind"] == "financial_report" for d in prepared.documents)
+
+    # 3. Priority 2 offline verification
+    p2 = verify_priority2_parallel(tmp_path / "p2_out")
+    assert p2["sol_medium_can_overlap"] is False
+    assert p2["sol_medium_serial_verified"] is True
+    assert p2["luna_xhigh_can_overlap"] is True
+    assert p2["luna_xhigh_modules_at_once"] == 2
+    assert p2["luna_xhigh_overlap_verified"] is True
+    assert p2["width1_vs_width2_byte_identical"] is True
+
+
+def _setup_live_gate_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, Path]:
+    ctx_path = ROOT / "cases" / "cpdr-context-cutoff" / "context.json"
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (sources / "doc.pdf").write_bytes(_make_pdf_bytes(["FORM 10-K\nSeptember 30, 2024"]))
+    ruling = tmp_path / "ruling.md"
+    ruling.write_text(
+        "lifts: live-provider-pause\nby: user\ndate: 2026-11-28\nconfigs: copilot-luna-xhigh\n",
+        encoding="utf-8",
+    )
+    cli_bin = tmp_path / "copilot"
+    cli_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    monkeypatch.setattr(adapter_mod, "LIVE_RULINGS_ROOT", tmp_path)
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "test-token-value")
+    monkeypatch.setenv("COPILOT_CLI_PATH", str(cli_bin))
+    return ctx_path, sources, ruling
+
+
+def test_live_security_and_cap_validation_refusals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx_path, sources, ruling = _setup_live_gate_env(tmp_path, monkeypatch)
+
+    existing_out = tmp_path / "already_exists"
+    existing_out.mkdir()
+    with pytest.raises(LaunchRefused, match="already exists"):
+        run_live_benchmark(
+            LiveOptions(ctx_path, sources, "copilot-luna-xhigh", ruling, existing_out)
+        )
+
+    with pytest.raises(LivePauseInForce):
+        run_live_benchmark(
+            LiveOptions(
+                ctx_path, sources, "copilot-luna-xhigh", tmp_path / "missing.md", tmp_path / "o1"
+            )
+        )
+
+    with pytest.raises((LaunchRefused, ValueError)):
+        run_live_benchmark(LiveOptions(ctx_path, sources, "sol-medium", ruling, tmp_path / "o2"))
+
+    for bad_cap in (Decimal(0), Decimal(-1), Decimal("NaN"), Decimal("Infinity"), Decimal(999)):
+        with pytest.raises(LaunchRefused):
+            run_live_benchmark(
+                LiveOptions(
+                    ctx_path, sources, "copilot-luna-xhigh", ruling, tmp_path / "o3", cap=bad_cap
+                )
+            )
+
+    for bad_tcap in (Decimal(0), Decimal(-2), Decimal("NaN"), Decimal("Infinity")):
+        with pytest.raises(LaunchRefused):
+            run_live_benchmark(
+                LiveOptions(
+                    ctx_path,
+                    sources,
+                    "copilot-luna-xhigh",
+                    ruling,
+                    tmp_path / "o4",
+                    trial_cap=bad_tcap,
+                )
+            )
+
+
+def test_live_trial_cap_unknown_charge_and_open_hold_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx_path, sources, ruling = _setup_live_gate_env(tmp_path, monkeypatch)
+
+    def write_unknown_charge(manifest: Path, directory: Path, **_kwargs: Any) -> Path:
+        live_dir = directory / "live"
+        live_dir.mkdir(parents=True, exist_ok=True)
+        (live_dir / "calls.jsonl").write_text(
+            json.dumps({"settled_usd": None, "cost_status": "unknown"}) + "\n", encoding="utf-8"
+        )
+        return manifest
+
+    with (
+        patch.object(cpos, "run_live_handoffs", side_effect=write_unknown_charge),
+        pytest.raises(LaunchRefused, match="unknown charge"),
+    ):
+        run_live_benchmark(
+            LiveOptions(
+                ctx_path,
+                sources,
+                "copilot-luna-xhigh",
+                ruling,
+                tmp_path / "out_unknown",
+                arms=("pypdf-baseline", "pypdfium2-md"),
+                trial_cap=Decimal(5),
+            )
+        )
+
+    def write_open_hold(manifest: Path, directory: Path, **_kwargs: Any) -> Path:
+        live_dir = directory / "live"
+        live_dir.mkdir(parents=True, exist_ok=True)
+        (live_dir / "calls.jsonl").write_text(
+            json.dumps({"settled_usd": "1.00", "cost_status": "billed"}) + "\n", encoding="utf-8"
+        )
+        budget = Budget(Decimal(5), live_dir)
+        budget.reserve("call-open", Decimal("0.50"), config_id="copilot-luna-xhigh")
+        return manifest
+
+    with (
+        patch.object(cpos, "run_live_handoffs", side_effect=write_open_hold),
+        pytest.raises(LaunchRefused, match="unsettled reservation hold"),
+    ):
+        run_live_benchmark(
+            LiveOptions(
+                ctx_path,
+                sources,
+                "copilot-luna-xhigh",
+                ruling,
+                tmp_path / "out_hold",
+                arms=("pypdf-baseline", "pypdfium2-md"),
+                trial_cap=Decimal(5),
+            )
+        )
+
+
+def test_live_trial_cap_stops_cleanly_or_passes_exact_remaining_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx_path, sources, ruling = _setup_live_gate_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        ocr_benchmark,
+        "convert_pdf",
+        lambda pdf, arm, **_k: ConversionResult(
+            arm, str(pdf), ("FORM 10-K\nSeptember 30, 2024",), 0.01, 1, 1, (), 30, 40
+        ),
+    )
+
+    launched_caps: list[tuple[str, str]] = []
+
+    def fake_live_spend(spend: str):
+        def _run(manifest: Path, directory: Path, **_kwargs: Any) -> Path:
+            plan = json.loads(manifest.read_text(encoding="utf-8"))
+            launched_caps.append((directory.parent.name, str(plan["provider_cap_usd"])))
+            live_dir = directory / "live"
+            live_dir.mkdir(parents=True, exist_ok=True)
+            (live_dir / "calls.jsonl").write_text(
+                json.dumps({"settled_usd": spend, "cost_status": "billed"}) + "\n",
+                encoding="utf-8",
+            )
+            return manifest
+
+        return _run
+
+    # Case A: Arm 1 spends >= trial_cap -> Arm 2 must NOT launch
+    with patch.object(cpos, "run_live_handoffs", side_effect=fake_live_spend("5.00")):
+        res_stop = run_live_benchmark(
+            LiveOptions(
+                ctx_path,
+                sources,
+                "copilot-luna-xhigh",
+                ruling,
+                tmp_path / "out_stop",
+                arms=("pypdf-baseline", "pypdfium2-md"),
+                cap=Decimal(5),
+                trial_cap=Decimal(5),
+            )
+        )
+    assert res_stop["halted_reason"] == "trial_cap_reached"
+    assert len(res_stop["arms"]) == 1
+    assert launched_caps == [("pypdf-baseline", "5")]
+
+    # Case B: Arm 1 spends 1.75 under trial_cap 5.00 -> Arm 2 gets exact remaining 3.25
+    launched_caps.clear()
+    with patch.object(cpos, "run_live_handoffs", side_effect=fake_live_spend("1.75")):
+        res_cont = run_live_benchmark(
+            LiveOptions(
+                ctx_path,
+                sources,
+                "copilot-luna-xhigh",
+                ruling,
+                tmp_path / "out_cont",
+                arms=("pypdf-baseline", "pypdfium2-md"),
+                cap=Decimal(5),
+                trial_cap=Decimal(5),
+            )
+        )
+    assert res_cont["halted_reason"] is None
+    assert len(res_cont["arms"]) == 2
+    assert launched_caps == [("pypdf-baseline", "5"), ("pypdfium2-md", "3.25")]
+
+
+def test_rasterize_pdf_pages_and_non_pdf_and_cli_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf_path = tmp_path / "src.pdf"
+    pdf_path.write_bytes(_make_pdf_bytes(["FORM 10-K\nSeptember 30, 2024", "Balance Sheet"]))
+    monkeypatch.setattr(ocr_benchmark_converters.shutil, "which", lambda n: f"/usr/bin/{n}")
+
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        exe = Path(cmd[0]).name
+        if exe == "pdftoppm":
+            prefix = Path(cmd[-1])
+            prefix.with_name(f"{prefix.name}-1.png").write_bytes(b"PNG")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if exe == "uv":
+            Path(cmd[cmd.index("-c") + 2]).write_bytes(b"%PDF-1.4\n")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected cmd: {cmd}")
+
+    monkeypatch.setattr(ocr_benchmark_converters.subprocess, "run", fake_run)
+    out_pdf = ocr_benchmark_converters.rasterize_pdf_pages(
+        pdf_path, [1, 2], tmp_path / "rast" / "out.pdf"
+    )
+    assert out_pdf.is_file()
+
+    # Non-PDF formats with real proof workbook and synthetic docx
+    import zipfile
+
+    docx_path = tmp_path / "memo.docx"
+    with zipfile.ZipFile(docx_path, "w") as zf:
+        zf.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Credit Memo</w:t></w:r></w:p></w:body></w:document>",
+        )
+    xlsx_path = ROOT / "proof" / "northbridge-portfolio.xlsx"
+    non_pdf = benchmark_non_pdf_formats(docx_path=docx_path, xlsx_path=xlsx_path)
+    assert non_pdf["docx"]["status"] == "ok" and non_pdf["docx"]["chars"] > 0
+    assert non_pdf["xlsx"]["status"] == "ok" and non_pdf["xlsx"]["page_count"] >= 1
+    assert non_pdf["pptx"]["pptx_supported"] is False
+
+    # CLI offline & compare entry points
+    off_out = tmp_path / "cli_off"
+    rc_off = ocr_benchmark.main(
+        [
+            "offline",
+            "--out",
+            str(off_out),
+            "--tdg-pdf",
+            str(pdf_path),
+            "--arms",
+            "pypdf-baseline",
+            "--skip-ocr-stress",
+            "--skip-parallel-check",
+        ]
+    )
+    assert rc_off == 0
+    assert (off_out / "offline_benchmark.json").is_file()
+    assert (off_out / "offline_benchmark.md").is_file()
+
+    run_dir = tmp_path / "cli_run"
+    _write_synthetic_run(run_dir)
+    cmp_out = tmp_path / "cli_cmp"
+    rc_cmp = ocr_benchmark.main(["compare", "--runs", str(run_dir), "--out", str(cmp_out)])
+    assert rc_cmp == 0
+    assert (cmp_out / "comparison.json").is_file()
+    assert (cmp_out / "comparison.md").is_file()
+
+    # CLI live refusal returns exit code 2
+    live_cli = tmp_path / "live_cli"
+    live_cli.mkdir()
+    ctx_path, sources, ruling = _setup_live_gate_env(live_cli, monkeypatch)
+    rc_live = ocr_benchmark.main(
+        [
+            "live",
+            "--context",
+            str(ctx_path),
+            "--sources",
+            str(sources),
+            "--config",
+            "copilot-luna-xhigh",
+            "--ruling",
+            str(ruling),
+            "--out",
+            str(tmp_path / "bad_live"),
+            "--cap",
+            "NaN",
+        ]
+    )
+    assert rc_live == 2
