@@ -836,8 +836,8 @@ TABLE_SEPARATOR = re.compile(r"\|[ :|\-]+\|")
 def _literal_tables(
     key: str, raw: bytes, digest: str
 ) -> tuple[Source, list[Fact], list[ReportTable], list[Binding]]:
-    lines = physical_lines(raw.decode("utf-8"))
-    if tuple(line[3:] for line in lines if line.startswith("## ")) != HEADINGS:
+    raw_lines = physical_lines(raw.decode("utf-8"))
+    if tuple(line[3:] for line in raw_lines if line.startswith("## ")) != HEADINGS:
         raise ValueError(f"model_handoff: six ordered headings required in {key}")
     source = Source(
         source_id=key,
@@ -846,14 +846,16 @@ def _literal_tables(
         sha256=digest,
         media_type="text/markdown",
         spans=tuple(
-            Span(locator=f"line {i}", text=line) for i, line in enumerate(lines, 1) if line.strip()
+            Span(locator=f"line {i}", text=line)
+            for i, line in enumerate(raw_lines, 1)
+            if line.strip()
         ),
         extractor="literal-markdown-lines",
         extraction_status="complete",
         limitation="Actual analytical handoff; underlying source qualifications and scope remain.",
     )
     # The source keeps every line; tables come from shown ones, outside comments and fences.
-    lines = hide_fenced(hide_comments(lines, key))
+    lines = hide_fenced(hide_comments(raw_lines, key))
     facts: list[Fact] = []
     tables: list[ReportTable] = []
     bindings: list[Binding] = []
@@ -873,7 +875,7 @@ def _literal_tables(
         headers, rows = table([(j + 1, lines[j]) for j in range(i, len(lines))])
         tid = f"raw-{key}-{len(tables)}"
         layouts = []
-        for ri, (number, quote, values) in enumerate(rows):
+        for ri, (number, _, values) in enumerate(rows):
             ids = []
             for ci, text in enumerate(values[1:]):
                 fid = f"{tid}.r{ri}.c{ci}"
@@ -896,7 +898,7 @@ def _literal_tables(
                                 source_id=key,
                                 source_sha256=digest,
                                 locator=f"line {number}",
-                                quote=quote,
+                                quote=raw_lines[number - 1],
                             ),
                         ),
                     )

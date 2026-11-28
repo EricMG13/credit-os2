@@ -4,7 +4,7 @@ docs/methodology/portfolio-recommendation.md (sections 2, 4 and 6). Expected val
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 from fractions import Fraction
 
 import pytest
@@ -466,6 +466,32 @@ def test_non_finite_level_and_unknown_bucket_raise() -> None:
         valuation(bond("NaN"), reference)
     with pytest.raises(ValueError, match="rating bucket"):
         valuation(Instrument("x", "bond", "Purple", Decimal(1), Decimal(1)), reference)
+
+
+@pytest.mark.parametrize(
+    ("level_bp", "expected_score"),
+    [
+        (Decimal("140.0000004"), 3),
+        (Decimal("59.9999996"), 3),
+        (Decimal("140.0000005"), 2),
+        (Decimal("59.9999995"), 4),
+        (Decimal("199.9999995"), 1),
+        (Decimal("0.0000005"), 5),
+    ],
+)
+def test_valuation_rounds_difference_to_six_decimals_half_up_before_banding(
+    level_bp: Decimal, expected_score: int
+) -> None:
+    reference = book(*bonds("100", "100", "100", "100", "100"))
+    result = valuation(bond(str(level_bp)), reference)
+    assert result.score == expected_score
+
+
+def test_valuation_ignores_low_ambient_decimal_precision() -> None:
+    reference = book(*bonds("100", "100", "100", "100", "100"))
+    with localcontext(Context(prec=4)):
+        result = valuation(bond("140.0000004"), reference)
+    assert result.score == 3
 
 
 def test_valuation_reason_carries_no_module_ids() -> None:

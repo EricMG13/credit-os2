@@ -445,7 +445,7 @@ class Observation:
 
 
 _PLAIN = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
-_BRACKETED = re.compile(r"\((\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\)")
+_BRACKETED = re.compile(r"\((\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?[x%])?\)")
 _MARK = re.compile(r"\s?[x%]$")  # a unit mark written beside the figure: the unit column says it
 
 

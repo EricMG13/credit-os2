@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-28 — Section-review remediation Slice 1B-2 (`H-04`, `M-08`, `M-09`, `M-10`, `M-32`)
+
+- Base `origin/main` (`92f408a2e`), branch `fix/phase-1b2-delivery-cp8-rec`; synthetic/unit offline proof (`USD 0.00` paid calls; `506 <= 800` changed lines, `0` added suppressions).
+- Unified `changes_check` prefix/suffix currency, sign, bracket and uppercase-scale parsing (`_prefix_pattern`, `_figure_context`, ISO `_CODES` whitelist, bounded in-place lookback) so signed/bracketed currency differences catch K8 without non-currency acronym regressions; updated `markdown_delivery` (`currency` fallback to `money`, trailing `Basis:` extraction to `Fact.basis` with verbatim `raw_lines` citations), `handoff_delivery` (`hide_comments(..., strip_inline=True)` outside inline code/fences while `credit_snapshot.py` opts out via `strip_inline=False`, verbatim `Citation.quote` across `mapped_module` and `model_handoff_delivery._literal_tables`), `prose_checks.figure_issues` (`_visible` HTML-comment stripping outside findings), `changes._BRACKETED` (`(12.3%)`, `(4.5x)`), and `recommendation.valuation` (6-decimal `ROUND_HALF_UP` before `band()`, keeping `band()` and `Valuation.difference_bp` exact).
+- Gates & reviews: `tools/quality_gate.py --base origin/main` (`0` findings), `lint-imports` (`4 kept, 0 broken`), `probe_1b2_round{1,2,3}.py` all exit `0`, `2,591` passed across 19 targeted delivery/changes/prose/recommendation/snapshot/repo-rules suites, `confidence-review` & post-edit `rewrite-tournament` (Incumbent held), `mx-precise` PASS (`H=0, M=0`), `mx-adversary` PASS after Round-3 `mx-autonomous` → fresh `mx-feature` (`H=0, M=0, L=0, I=2`), and fresh whole-branch `mx-architect` adversarial review PASS (`H=0, M=0, L=0, I=3`).
+- Not verified: full weekly `pytest` suite, `mutmut` mutation testing, GitNexus index refresh, and live/browser runs (backend-only slice).
+
 ## 2026-11-28 — Section-review remediation Slice 1B-1 (`H-03`, `H-05`, `M-11`, `M-12`, `M-13`)
 
 - Base `origin/main` (`959b3232c`), branch `fix/phase-1b1-doc-extraction`; synthetic/unit offline proof (`USD 0.00` paid calls; `799 <= 800` changed lines, `0` added suppressions, `-1` removed `# noqa: BLE001`).
@@ -917,49 +924,3 @@ then 5; the narrow layout and the controls listed below.
 - Adversarial review of fetch and parsing: 13 confirmed findings repaired test-first; probes re-run hold.
 - CI on PR head `80858f2` (this PR on top of PR #82): all three checks passed, including the full web suite; the local C2-002 `ConnectedApp.test.tsx` timeout under coverage load did not recur there.
 - Not verified: the SSGA files' real layout, date order, content type and redirects, and live reach of www.ssga.com (refused by the build environment's proxy); the owner's real CLO pack; real-browser rendering of the two launcher blocks; the 1904 date-system reading against Mac-authored files.
-
-## 2026-11-25 — Chart periods: every supplied period, one order, periods on X
-
-- Scope: the owner's ruling of 2026-11-25 (all periods; oldest fiscal year → latest → YTD/PYTD →
-  LTM → PF → forecasts; periods on X), desktop only. Spec
-  `docs/superpowers/specs/2026-11-25-chart-periods.md`. One rule, `src/deploy_vii/period_order.py`
-  and `web/src/utils/periodOrder.ts`, both tested against the hand-written
-  `tests/fixtures/period-order-cases.json` (82 labels, 52 unparseable, 12 orders). Labels are read
-  strictly: any unknown word or number makes a label a stated gap, drawn last as written.
-- Changed: CP-1 strips S.1–S.3, S.5 plot every T4.14 period with a fact (no four-quarter rule);
-  S.4 in maturity-date order; `PF` period type; Markdown chart routes, the catalogue and Changes
-  order by the rule and take the latest reported period (never PF or forecast; refused when
-  dated and fiscal-labelled actuals mix); HTML Model M1–M3 rule order, annual only by contract;
-  issuer-library reader charts, tiles and legacy trend/path/comparison charts take order and the
-  latest from the store; connected trend, path, forecast, Overview and foundation lead charts.
-- Gates on the final tree, all exit 0: `tools/quality_gate.py` (0 findings, 27 files, 5,201
-  lines); pytest period_order, financial_series, chart_period_delivery, credit_os_catalogue,
-  credit_os_store, cash_bridge, cpos_cp1_check (875), changes and model_shell_browser (694),
-  cpos_launch `-k "period or net_debt or chart or strip or figure or model"` (241); issuer-library
-  node tests (830); web typecheck, lint, format:check, unused, duplication; vitest
-  `connected/report` (2,560), the rest of `connected` (2,038), components, utils, model, library,
-  styles, App, data (2,571). Python/TypeScript differential: 2,450,436 labels, 0 differences.
-- Before/after: the branch's tests run against a `main` checkout at `4aaec9d1` (only the new rule
-  module and a one-class stand-in added where a test imports them) fail as expected: strip and
-  maturity-order tests, Markdown ordering, store and node chart tests (14), five web "LTM and PF"
-  tests (34 of 90 in their files). The M1–M3 and shell-note tests fail there only on a missing
-  helper; their behaviour was shown by a mutation run. The mixed-form refusal was already a
-  refusal on `main` and is a guard. Issuer-library browser tests on the final tree: 103 passed,
-  1 skipped.
-- Fidelity check, synthetic data only: CP-1 strips with 11 periods rendered through `render_svg`
-  with the shell CSS and viewed (labels turn 45°, all present, rule order, values equal the facts);
-  the shell shows the unplaced-period and annual-only notes (headless Chrome test); issuer library
-  at 1440 (reader chart and Forecast card X order, values equal cells; tiles headline LTM, a
-  PF/forecast-only tile shows a dash and says why); connected trend chart and leverage path in a
-  scratch build at 1440 (X order, values against ticks). Foundation leads checked in jsdom only.
-- Open, not fixed: on an 11-period S.1/S.2 strip the Y tick labels lose a character on the left;
-  interest cover, net debt strip and bars, and Periods still show periods as rows (spec, "Not yet
-  compliant"); `NET_DEBT.rules` asks one form per table, stricter than the check now enforced;
-  `financial_reconciliation.py` and `statement_validation.py` can still pick a PF balance by date.
-- Not verified: any real or retained issuer run; a desktop browser on the connected foundation
-  leads; `tests/test_financial_workflow.py` (exceeds the 5-minute limit); the weekly suite;
-  Windows. No paid execution.
-- After merging `main` (PRs 79, 80 and 81, to `0b18fdb`): quality gate 0 findings; targeted
-  pytest 1,705; whole `test_cpos_launch.py` 1,077 passed, 1 skipped; web typecheck; vitest 578
-  (PR 81's, `ConnectedApp`, period rule); the K6 CI timeout in `ConnectedApp.test.tsx` was PR 80's fix.
-- Trimmed oldest entries to keep this record under 1,000 lines.

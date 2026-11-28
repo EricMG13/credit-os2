@@ -107,11 +107,25 @@ class _Paragraph:
     lines: tuple[tuple[int, str], ...]
     code: bool = False
 
+    def _has_basis(self) -> bool:
+        return (
+            not self.code
+            and len(self.lines) > 1
+            and visible(self.lines[-1][1]).strip().startswith("Basis: ")
+        )
+
+    @property
+    def basis(self) -> str | None:
+        if not self._has_basis():
+            return None
+        return plain(" ".join(visible(self.lines[-1][1]).split()))
+
     @property
     def text(self) -> str:
         if self.code:
             return " ".join(line.strip() for _, line in self.lines)
-        return plain(" ".join(" ".join(visible(line).split()) for _, line in self.lines))
+        kept = self.lines[:-1] if self._has_basis() else self.lines
+        return plain(" ".join(" ".join(visible(line).split()) for _, line in kept))
 
 
 @dataclass(frozen=True)
@@ -275,7 +289,8 @@ def _literal_view(
 
     digest = hashlib.sha256(raw).hexdigest()
     source, facts, tables, _ = _literal_tables(module_id, raw, digest)
-    lines = hide_comments(physical_lines(raw.decode("utf-8")), module_id)
+    raw_lines = physical_lines(raw.decode("utf-8"))
+    lines = hide_comments(raw_lines, module_id)
     shown = hide_fenced(lines)  # A `#` line inside a fence is code, not a heading.
     headings = [(n, found[1]) for n, line in enumerate(shown, 1) if (found := heading_of(line))]
     metadata: dict[str, tuple[str, str]] = {}
@@ -317,7 +332,8 @@ def _literal_view(
                     text=paragraph.text,
                     value_class="source",
                     basis=(
-                        "Literal wrapped paragraph from the model-authored handoff; "
+                        paragraph.basis
+                        or "Literal wrapped paragraph from the model-authored handoff; "
                         "no new analysis."
                     ),
                     citations=tuple(
@@ -325,9 +341,9 @@ def _literal_view(
                             source_id=module_id,
                             source_sha256=digest,
                             locator=f"line {n}",
-                            quote=line,
+                            quote=raw_lines[n - 1],
                         )
-                        for n, line in paragraph.lines
+                        for n, _ in paragraph.lines
                     ),
                 )
             )
@@ -787,7 +803,9 @@ def _numeric_observations(
                         route.chart_unit or ""
                     ],
                     scale=Decimal(1000000) if route.chart_unit == "US$m" else Decimal(1),
-                    currency=(_currency_of(figure_unit) if _is_money(route) else "USD")
+                    currency=(
+                        _currency_of(figure_unit or money or None) if _is_money(route) else "USD"
+                    )
                     if route.chart_unit == "US$m"
                     else None,
                     period=category,

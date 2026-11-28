@@ -442,6 +442,11 @@ def test_a_figure_held_only_inside_a_reader_passage_is_refused() -> None:
     assert len(figure_issues(text)) == 2
 
 
+def test_a_figure_inside_an_html_comment_outside_findings_does_not_hold_a_passage() -> None:
+    assert len(fidelity("Debt was USD 999m.", "<!-- USD 999m -->")) == 1
+    assert len(fidelity("Debt was USD 999m.", "<!--\nUSD 999m\n-->")) == 1
+
+
 @pytest.mark.parametrize(
     ("passage", "detail", "accepted"),
     [

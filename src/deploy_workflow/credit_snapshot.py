@@ -662,7 +662,9 @@ def _doc(module: str, raw: bytes) -> _Doc:
         )
         return _Doc(module, (), "", sha, "the handoff is not valid UTF-8 text")
     try:
-        lines = hd.hide_fenced(hd.hide_comments(hd.physical_lines(text), module))
+        lines = hd.hide_fenced(
+            hd.hide_comments(hd.physical_lines(text), module, strip_inline=False)
+        )
     except ValueError as error:
         _LOG.warning("credit snapshot: the %s handoff cannot be read: %s", module, error)
         return _Doc(module, (), text, sha, str(error))

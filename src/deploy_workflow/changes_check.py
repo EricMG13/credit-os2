@@ -133,7 +133,31 @@ _MONTH_COUNT = re.compile(r"(?<![\d.])\b(?:[1-9]|1[0-2])M\b")
 _TENOR = re.compile(
     r"(?<![\d.])\b(?:[1-9]|1[0-2])M\s?(?=(?i:LIBOR|SOFR|EURIBOR|SONIA|[E€]STR|TONA|BBSW|CDOR)\b)"
 )
-_MONEY_BEFORE = re.compile(rf"(?:[$€£¥]|\b(?:{_CODES}))\s?[-+−]?\s?\(?\s?$")
+_HS = r"[^\S\r\n]*"
+_CURR_TOKEN = rf"(?-i:(?<![\w.])(?:[A-Z]{{1,3}})?[$€£¥]|(?<![\w.])(?:{_CODES})(?![A-Za-z_]))"
+_PREFIX_LOOKBACK = 32
+
+
+def _prefix_pattern(sign: str, *, named: bool = False) -> str:
+    def g(name: str, body: str) -> str:
+        return f"(?P<{name}>{body})" if named else f"(?:{body})"
+
+    return (
+        rf"{g('m_out', rf'(?<![\w.]){sign}')}?{g('c_out', _CURR_TOKEN + _HS)}?"
+        rf"{g('open', r'\(')}{_HS}"
+        rf"(?:{g('m_in1', sign)}{_HS}{g('c_in1', _CURR_TOKEN)}{_HS}"
+        rf"|{g('c_in2', _CURR_TOKEN)}{_HS}(?:{g('m_in2', sign)}{_HS})?"
+        rf"|{g('m_in3', sign)}{_HS})?"
+        rf"|{g('m_pre', rf'(?<![\w.]){sign}')}?{g('c_bare', _CURR_TOKEN)}{_HS}"
+        rf"|{g('c_signed', _CURR_TOKEN)}{_HS}{g('m_after', sign)}"
+        rf"|{g('m_bare', rf'(?<![\w.]){sign}')}"
+    )
+
+
+_MONEY_BEFORE = re.compile(
+    rf"(?:(?:(?<![\w.])[-−])?{_CURR_TOKEN}{_HS}(?:\({_HS}(?:[-−]{_HS})?|[-−])?"
+    rf"|(?:(?<![\w.])[-−])?\({_HS}(?:[-−]{_HS}{_CURR_TOKEN}{_HS}|{_CURR_TOKEN}{_HS}(?:[-−]{_HS})?))$",
+)
 _YEAR_TOKEN = re.compile(r"(?:19|20)\d{2}")
 # A unit ends its word: no letter, digit or `&` after it, and no hyphen or slash and a letter
 # (`m&a`, `k-shaped`, `m/m`, `millionaires` are words, not units).
@@ -154,13 +178,18 @@ _YEAR_UNIT = re.compile(
 # A 19xx/20xx number directly followed by `s` and no letter or digit is a bond or decade name (`EUR
 # 2029s, 480bp`, `the 1990s`), a year in every reading.
 _BOND_NAME = re.compile(r"s(?![^\W_])")
-_YEAR_BEFORE = re.compile(rf"(?:[$€£¥]|\b(?:{_CODES})) ?$")
+_SUFFIX_CURR = (
+    rf"(?-i:(?:[A-Z]{{1,3}})?[$€£¥](?:{_HS}{_CURRENCY_SCALE})?"
+    rf"|(?:{_CODES})(?:{_HS}{_CURRENCY_SCALE}|(?![A-Za-z_])))"
+)
 # Any unit or currency after a number below 100 makes it a figure, not a count (`30m`, `30 USD`).
 _UNITED = re.compile(
-    r"\s*(?:%|x\b|bps?\b|pp\b|[mk]\b|mn\b|bn\b|mln\b|bln\b|(?i:million|billion|thousand|percent)"
-    r"|(?:[A-Z]{2,3})?[$€£¥]\w{0,2}\b|[A-Z]{3}\b)"
+    rf"{_HS}(?:%|(?:x|bps?|pp|(?i:million|billion|thousand|percent))\b"
+    rf"|(?:mn|bn|mln|bln|[mk])\b"
+    rf"|{_SUFFIX_CURR})"
 )
-_CURRENCY = re.compile(r"(?:[$€£¥]|\b[A-Z]{3}) ?$")
+_PREFIX = re.compile(rf"(?:{_prefix_pattern(r'[-−]', named=True)})$")
+_CURR_SCALE_AFTER = re.compile(rf"{_HS}{_CURRENCY_SCALE}")
 _NOT_EVIDENCE = frozenset({"", "-", "—", "–", "n/a", "none", "not stated"})
 _DASHES = frozenset({"", "-", "—", "–"})
 _UP = r"rose|rise|risen|rises|increased?|increases|grew|grown|up|higher|gained|added"
@@ -171,7 +200,7 @@ _SENTENCE_END = re.compile(r"[.;:!?]\s")
 # bracket, up to its first digit or leading dot (the text must end there).
 _AS_DIFFERENCE = re.compile(
     rf"\b(?:by|{_UP}|{_DOWN})\s+(?:by\s+)?(?:about\s+|roughly\s+|nearly\s+)?"
-    r"(?:[-+−]\s?)?\(?\s?[\d.]$",
+    rf"(?:{_prefix_pattern(r'[-+−]')})?[\d.]$",
     re.IGNORECASE,
 )
 
@@ -190,7 +219,7 @@ class Figure:
         return abs(self.signed)
 
 
-def _is_year(masked: str, match: re.Match[str], *, header: bool) -> bool:
+def _is_year(masked: str, match: re.Match[str], *, header: bool, currency: bool = False) -> bool:
     """Whether the number `match` of `masked` is a year and no figure. A 19xx/20xx number with no
     decimal part or thousands separator is a year, except when a currency stands before it (`USD
     1913`), or a unit (`_YEAR_UNIT`) directly after it (`2010m`, `1913 million`, `2010 USDm`); a
@@ -200,9 +229,36 @@ def _is_year(masked: str, match: re.Match[str], *, header: bool) -> bool:
         return False
     if header or _BOND_NAME.match(masked, match.end()):
         return True
-    if _YEAR_BEFORE.search(masked[max(0, match.start() - 4) : match.start()]):
+    if currency:
         return False
     return not _YEAR_UNIT.match(masked, match.end())
+
+
+def _figure_context(
+    masked: str, match: re.Match[str]
+) -> tuple[bool, bool, bool, re.Match[str] | None]:
+    """Parse sign, enclosing brackets, currency, and trailing unit/scale around `match`."""
+    prefix = _PREFIX.search(masked, max(0, match.start() - _PREFIX_LOOKBACK), match.start())
+    groups: Mapping[str, str | None] = prefix.groupdict() if prefix is not None else {}
+    inner_curr = any(groups.get(k) is not None for k in ("c_in1", "c_in2", "c_bare", "c_signed"))
+    outer_curr = groups.get("c_out") is not None
+    scale = _CURR_SCALE_AFTER.match(masked, match.end()) if inner_curr or outer_curr else None
+    united = _UNITED.match(masked, match.end())
+    if scale is not None and masked[scale.end() : scale.end() + 1] == ")":
+        close_end = scale.end()
+    elif united is not None and masked[united.end() : united.end() + 1] == ")":
+        close_end = united.end()
+    else:
+        close_end = match.end()
+    bracket = groups.get("open") is not None and masked[close_end : close_end + 1] == ")"
+    currency = inner_curr or (bracket and outer_curr)
+    if currency and scale is not None and united is None:
+        united = scale
+    minus = any(
+        groups.get(k) is not None
+        for k in ("m_out", "m_in1", "m_in2", "m_in3", "m_pre", "m_after", "m_bare")
+    )
+    return minus, bracket, currency, united
 
 
 def _figures(cell: str, *, counts: bool = True, header: bool = False) -> list[Figure]:
@@ -213,11 +269,9 @@ def _figures(cell: str, *, counts: bool = True, header: bool = False) -> list[Fi
     make the figure negative. `header`: the cell is of a table header row."""
     masked = _EXEMPT.sub(lambda m: " " * len(m[0]), cell)
     masked = _TENOR.sub(lambda m: " " * len(m[0]), masked)
-    amounts: set[int] = set()  # where a `7M` after a currency starts: an amount, so a figure
 
     def _month_count(m: re.Match[str]) -> str:
-        if _MONEY_BEFORE.search(masked, 0, m.start()):
-            amounts.add(m.start())
+        if _MONEY_BEFORE.search(masked, max(0, m.start() - _PREFIX_LOOKBACK), m.start()):
             return m[0]
         return " " * len(m[0])
 
@@ -226,16 +280,11 @@ def _figures(cell: str, *, counts: bool = True, header: bool = False) -> list[Fi
     for match in _FIGURE.finditer(masked):
         token = match[0]
         small = "." not in token and "," not in token and int(token) < COUNT_BELOW
-        united = _UNITED.match(masked, match.end())
-        before_text = masked[max(0, match.start() - 8) : match.start()]
-        currency = _CURRENCY.search(before_text[-4:]) or match.start() in amounts
-        if _is_year(masked, match, header=header) or (
+        minus, bracket, currency, united = _figure_context(masked, match)
+        if _is_year(masked, match, header=header, currency=currency) or (
             not counts and small and not united and not currency
         ):
             continue
-        before = masked[max(0, match.start() - 2) : match.start()]
-        minus = re.search(r"(?:^|[^\w.])[-−]$", before) is not None
-        bracket = before.endswith("(") and masked[match.end() : match.end() + 1] == ")"
         value = decimal(token)
         found.append(
             Figure(-value if minus or bracket else value, match.start(), match.end(), minus=minus)
@@ -404,9 +453,9 @@ def _direction_issues(text: str, differences: set[Decimal], where: str) -> list[
     issues = []
     text = _DATE.sub(_blanks, text)
     for figure in _figures(text, counts=False):
-        lead = text[max(0, figure.start - 60) : figure.start]
-        if not _AS_DIFFERENCE.search(lead + text[figure.start : figure.start + 1]):
+        if not _AS_DIFFERENCE.search(text, max(0, figure.start - 60), figure.start + 1):
             continue
+        lead = text[max(0, figure.start - 60) : figure.start]
         sizes = {d for d in differences if abs(d) == figure.size}
         if not sizes:
             issues.append(
@@ -415,7 +464,7 @@ def _direction_issues(text: str, differences: set[Decimal], where: str) -> list[
             )
             continue
         words = list(_DIRECTION.finditer(_SENTENCE_END.split(lead)[-1]))
-        if words and figure.minus:
+        if words and (figure.minus or figure.signed < 0):
             issues.append(
                 f"{where}: the difference {figure.signed} carries a sign after a direction word; "
                 "write its size with the word (fell by 0.60x) or the signed value alone."
@@ -425,7 +474,7 @@ def _direction_issues(text: str, differences: set[Decimal], where: str) -> list[
                 f"{where}: the direction of the difference {figure.size} contradicts the pack's "
                 f"sign ({', '.join(str(d) for d in sorted(sizes))})."
             )
-        elif not words and figure.minus and figure.signed not in differences:
+        elif not words and (figure.minus or figure.signed < 0) and figure.signed not in differences:
             issues.append(
                 f"{where}: the difference {figure.signed} is not a pack difference (sign)."
             )
