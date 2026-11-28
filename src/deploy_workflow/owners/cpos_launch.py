@@ -44,6 +44,7 @@ from deploy_workflow import (
     method_scripts_completeness,
     platform_io,
 )
+from deploy_workflow import sector_rv_refresh as srv
 from deploy_workflow.calc_checks import calc_issues
 from deploy_workflow.changes import (
     DELIVERED_WHOLE,
@@ -237,7 +238,6 @@ from deploy_workflow.run_expectations import (
     guess_kind,
     no_legal_documents,
 )
-from deploy_workflow import sector_rv_refresh as srv
 from deploy_workflow.workflow import _put
 
 log = logging.getLogger(__name__)

@@ -14,7 +14,7 @@ from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.handoff_delivery import MarkdownRoute
 from deploy_workflow.owners import cp2g, cpos_forecast
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
-from deploy_workflow.owners.cpos_cp1_statements import StatementSpec
+from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
 from deploy_workflow.owners.cpos_launch_tables import (
     MONEY,
     OwnerTable,
@@ -528,7 +528,7 @@ CP1_CHECK_BLOCK = (
     f"exactly one of {', '.join(f'`{f}`' for f in cp1_check.PERIOD_FORMS)}; the Unit of a fixed "
     f"row is a currency code and `millions` or `thousands` ({cp1_check.UNIT_EXAMPLE}). Keep the "
     "issuer's own lines and labels and add these rows beside them, labels exact, one row each: "
-    + "; ".join(_fixed_rows(spec) for spec in cp1_check.STATEMENTS)
+    + "; ".join(_fixed_rows(spec) for spec in STATEMENTS)
     + f". A cell is {cp1_check.PLAIN}; a missing figure is never zero, and no words go beside a "
     "number. `Total Debt` is the balance-sheet carrying value, current plus long-term, net of "
     "issuance costs and discounts. `Net Cash Change`, the three activity totals and `FX Effect "
