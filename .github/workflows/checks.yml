@@ -168,6 +168,8 @@ jobs:
       - run: npm --prefix web run format:check
       - run: npm --prefix web run typecheck
       - run: npm --prefix web run unused
+      - name: dead code, unused files and duplicate exports (Fallow, pinned)
+        run: npx --yes fallow@3.8.1 dead-code --root web
       - run: npm --prefix web run duplication
       - run: npm --prefix web test
       - run: npm --prefix web run build
