@@ -114,6 +114,7 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allowed_hosts: frozenset[str]
     advertised_port: int
+    origin_scheme = "http"
 
     def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler]) -> None:
         self.active_connections = 0
@@ -272,15 +273,22 @@ class Handler(BaseHTTPRequestHandler):
     def check_origin(self) -> None:
         service = cast(Server, self.server)
         found = self.headers.get_all("Host") or []
-        if len(found) != 1 or found[0] not in service.allowed_hosts:
+        if len(found) != 1:
+            raise refuse(403, "this address is not the one the service was started on")
+        host = found[0].lower() if service.origin_scheme == "https" else found[0]
+        if host not in service.allowed_hosts:
             raise refuse(403, "this address is not the one the service was started on")
         site = self.headers.get_all("Sec-Fetch-Site")
         if site is not None and site not in (["same-origin"], ["none"]) and not self.navigation():
             raise refuse(403, "the request came from another site")
         origins = self.headers.get_all("Origin") or []
-        acceptable = [f"http://{found[0]}"]
-        if service.advertised_port == 80 and found[0].endswith(":80"):
-            acceptable.append(f"http://{found[0][:-3]}")  # browsers leave the default port out
+        acceptable = [f"{service.origin_scheme}://{host}"]
+        default_port = 443 if service.origin_scheme == "https" else 80
+        suffix = f":{default_port}"
+        if service.advertised_port == default_port and host.endswith(suffix):
+            acceptable.append(
+                f"{service.origin_scheme}://{host[: -len(suffix)]}"
+            )  # browsers leave the default port out
         if (self.command != "GET" or origins) and not (
             len(origins) == 1 and origins[0] in acceptable
         ):
@@ -309,11 +317,13 @@ class Handler(BaseHTTPRequestHandler):
             headers = {"Content-Type": JSON, "Cache-Control": "no-store", **reply.headers}
         try:
             self.send_response(reply.status)
-            self.send_header("Content-Length", str(len(data)))
+            bodyless = 100 <= reply.status < 200 or reply.status == 204
+            if not bodyless:
+                self.send_header("Content-Length", str(len(data)))
             for name, value in headers.items():
                 self.send_header(name, value)
             self.end_headers()
-            if self.command != "HEAD":
+            if self.command != "HEAD" and not bodyless:
                 self.wfile.write(data)
         except OSError as error:  # the peer went away or stalled: nothing more can be said to it
             self.logger.info(

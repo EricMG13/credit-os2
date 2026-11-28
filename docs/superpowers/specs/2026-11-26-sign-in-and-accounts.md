@@ -197,6 +197,15 @@ last two cannot be finished in this repository alone.
 With the application on the network the request limits matter again: a ceiling on connections per
 remote address, and the connection deadline, both of which Signal's old server had.
 
+### Office HTTPS proxy ruling, 27 November 2026
+
+The owner selected the IT-managed HTTPS proxy. The app binds to loopback, accepts the
+dedicated host configured in `CREDIT_OS_HTTPS_ORIGIN` and uses that HTTPS origin for callback
+and cookie handling (`__Host-credit_os_session` and `__Host-credit_os_signin_flow`, each with
+`Path=/`, `Secure`, `HttpOnly`, `SameSite=Lax`, and no `Domain`). IT holds the certificate and enforces per-client connection limits.
+The standalone Run Start command serves localhost only. The Work PC verifies the trusted
+hostname, proxy, recipient browser, tenant policy and identity-provider access.
+
 ## 6. Slices
 
 Each is one PR, in order; each leaves main working.

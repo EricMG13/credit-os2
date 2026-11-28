@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from uuid import UUID
 
 from msal import PublicClientApplication, TokenCache  # type: ignore[import-untyped]
 
 TENANT_ENV = "CREDIT_OS_ENTRA_TENANT"
+PUBLIC_ORIGIN_ENV = "CREDIT_OS_HTTPS_ORIGIN"
 CLIENT_ENV = "CREDIT_OS_ENTRA_CLIENT"
 ACCOUNTS_DIR_ENV = "CREDIT_OS_ACCOUNTS_DIR"
 PAIR_REQUIRED = "set both Entra tenant and client IDs"
@@ -36,6 +40,40 @@ class EntraIds:
         return cls(tenant_id=tenant_id, client_id=client_id)
 
 
+def configured_https_origin(environ: Mapping[str, str], ids: EntraIds | None) -> str | None:
+    """Read the office hostname configured by the launcher for an IT-managed HTTPS proxy."""
+    origin = environ.get(PUBLIC_ORIGIN_ENV)
+    if origin is None:
+        return None
+    if ids is None:
+        raise ValueError(PAIR_REQUIRED)
+    try:
+        parsed = urlsplit(origin)
+    except ValueError as error:
+        raise ValueError(f"{PUBLIC_ORIGIN_ENV} must be a dedicated HTTPS hostname") from error
+    hostname = parsed.hostname or ""
+    if not (
+        len(hostname) <= 253
+        and hostname != "localhost"
+        and not hostname.endswith(".localhost")
+        and re.fullmatch(
+            r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?",
+            hostname,
+        )
+        and parsed.netloc == hostname
+        and origin == f"https://{hostname}"
+    ):
+        raise ValueError(f"{PUBLIC_ORIGIN_ENV} must be a dedicated HTTPS hostname")
+    for value in (ids.tenant_id, ids.client_id):
+        try:
+            parsed_uuid = UUID(value)
+        except ValueError as error:
+            raise ValueError("Entra tenant and client IDs must be canonical UUIDs") from error
+        if str(parsed_uuid) != value.lower():
+            raise ValueError("Entra tenant and client IDs must be canonical UUIDs")
+    return origin
+
+
 @dataclass(frozen=True)
 class EntraProvider:
     """The actual MSAL client and independently configured expected issuer."""
@@ -55,6 +93,7 @@ class EntraRuntimeConfig:
     client_id: str
     accounts_dir: Path
     provider_factory: EntraProviderFactory
+    https_origin: str | None = None
 
 
 class _DiscardingTokenCache(TokenCache):  # type: ignore[misc]
@@ -80,3 +119,8 @@ def public_client(
         token_cache=_DiscardingTokenCache(),
         http_client=http_client,
     )
+
+
+def microsoft_provider(client_id: str, authority: str) -> EntraProvider:
+    """Use Microsoft's tenant endpoint and expect its v2 issuer."""
+    return EntraProvider(public_client(client_id, authority), f"{authority}/v2.0")

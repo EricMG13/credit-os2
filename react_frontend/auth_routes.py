@@ -29,6 +29,7 @@ from . import auth_gate
 log = logging.getLogger(__name__)
 
 FLOW_COOKIE = "credit_os_signin_flow"
+HOST_FLOW_COOKIE = "__Host-credit_os_signin_flow"
 FLOW_COOKIE_PATH = "/auth/callback"
 FLOW_LIFETIME = 600
 _FLOW_KEY = re.compile(r"[A-Za-z0-9_-]{43}", re.ASCII)
@@ -101,7 +102,16 @@ def _cookie(*, name: str, value: str, path: str, max_age: int, secure: bool) -> 
 
 
 def _is_secure(handler: http_base.Handler) -> bool:
-    return isinstance(handler.connection, ssl.SSLSocket)
+    return (
+        isinstance(handler.connection, ssl.SSLSocket)
+        or getattr(handler.server, "origin_scheme", "http") == "https"
+    )
+
+
+def _flow_cookie(handler: http_base.Handler) -> tuple[str, str]:
+    if getattr(handler.server, "origin_scheme", "http") == "https":
+        return HOST_FLOW_COOKIE, "/"
+    return FLOW_COOKIE, FLOW_COOKIE_PATH
 
 
 def _callback_uri(handler: http_base.Handler) -> str:
@@ -200,7 +210,7 @@ class AuthRoutes:
     ) -> http_base.Reply:
         if url.query or url.fragment:
             return _plain(400, _FIXED_SIGN_IN_ERROR)
-        if redirect := _canonical_localhost(handler, url):
+        if self._config.https_origin is None and (redirect := _canonical_localhost(handler, url)):
             return redirect
         return self._sign_in_page(200)
 
@@ -389,7 +399,12 @@ class AuthRoutes:
             self._web_dist,
             "sign-in.html",
             direct=True,
-            headers={"Content-Type": "text/html; charset=utf-8", **_security_headers()},
+            headers={
+                "Content-Type": "text/html; charset=utf-8",
+                "Content-Security-Policy": "frame-ancestors 'none'",
+                "X-Frame-Options": "DENY",
+                **_security_headers(),
+            },
         )
         if not isinstance(reply.body, bytes):
             raise TypeError("the sign-in page did not resolve to bytes")
@@ -402,9 +417,12 @@ class AuthRoutes:
         return http_base.Reply(status, page, reply.headers)
 
     def _start(self, handler: http_base.Handler) -> http_base.Reply:
-        if redirect := _canonical_localhost(handler, urllib.parse.urlsplit(handler.path)):
-            return redirect
-        redirect_uri = _callback_uri(handler)
+        if self._config.https_origin is None:
+            if redirect := _canonical_localhost(handler, urllib.parse.urlsplit(handler.path)):
+                return redirect
+            redirect_uri = _callback_uri(handler)
+        else:
+            redirect_uri = f"{self._config.https_origin}/auth/callback"
         authority = f"https://login.microsoftonline.com/{self._config.tenant_id}"
         try:
             provider = self._config.provider_factory(self._config.client_id, authority)
@@ -433,15 +451,16 @@ class AuthRoutes:
         key = self._pending.start(flow, now=datetime.now(UTC))
         if key is None:
             return _plain(503, "too many sign-in attempts are pending")
+        flow_name, flow_path = _flow_cookie(handler)
         return http_base.Reply(
             302,
             b"",
             {
                 "Location": auth_uri,
                 "Set-Cookie": _cookie(
-                    name=FLOW_COOKIE,
+                    name=flow_name,
                     value=key,
-                    path=FLOW_COOKIE_PATH,
+                    path=flow_path,
                     max_age=FLOW_LIFETIME,
                     secure=_is_secure(handler),
                 ),
@@ -506,9 +525,9 @@ class AuthRoutes:
             303,
             b"",
             {
-                "Location": "/",
+                "Location": "/workspace" if self._config.https_origin else "/",
                 "Set-Cookie": _cookie(
-                    name=auth_gate.COOKIE,
+                    name=auth_gate.session_cookie_name(handler),
                     value=token,
                     path="/",
                     max_age=int(sessions.SESSION_LENGTH.total_seconds()),
@@ -534,7 +553,8 @@ class AuthRoutes:
         ):
             return None
         cookie_headers = handler.headers.get_all("Cookie") or []
-        flow_key = _cookie_value(cookie_headers, FLOW_COOKIE, _FLOW_KEY)
+        flow_name, _ = _flow_cookie(handler)
+        flow_key = _cookie_value(cookie_headers, flow_name, _FLOW_KEY)
         if flow_key is None:
             return None
         flow = self._pending.take(flow_key, values["state"], now=datetime.now(UTC))
@@ -545,7 +565,10 @@ class AuthRoutes:
     def _passcode(
         self, handler: http_base.Handler, account: store.Account | None
     ) -> http_base.Reply:
-        token = auth_gate.session_token(handler.headers.get_all("Cookie") or [])
+        token = auth_gate.session_token(
+            handler.headers.get_all("Cookie") or [],
+            name=auth_gate.session_cookie_name(handler),
+        )
         if account is None or token is None:
             return http_base.refuse(401, "sign in first")
         passcode = self._passcode_value(handler)
@@ -583,7 +606,11 @@ class AuthRoutes:
         return passcode
 
     def _sign_out(self, handler: http_base.Handler) -> http_base.Reply:
-        token = auth_gate.session_token(handler.headers.get_all("Cookie") or [])
+        cookie_name = auth_gate.session_cookie_name(handler)
+        token = auth_gate.session_token(
+            handler.headers.get_all("Cookie") or [],
+            name=cookie_name,
+        )
         if token is not None:
             db = store.open_db(self._config.accounts_dir, create=False)
             try:
@@ -595,7 +622,7 @@ class AuthRoutes:
             b"",
             {
                 "Set-Cookie": _cookie(
-                    name=auth_gate.COOKIE,
+                    name=cookie_name,
                     value="",
                     path="/",
                     max_age=0,

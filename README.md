@@ -28,11 +28,14 @@ Excel workbooks are analysis inputs only; they are not deliverables.
 
 ## Sign-in and accounts
 
-The connected application's ordinary loopback launch reports that sign-in is off when neither
-`CREDIT_OS_ENTRA_TENANT` nor `CREDIT_OS_ENTRA_CLIENT` is set. Set the two identifiers together
-for an Entra deployment. The current HTTP launcher refuses configured sign-in before startup.
-Browser cookies share a hostname across ports, so deployment needs a dedicated HTTPS hostname.
-Real Entra activation belongs to the work-PC rollout.
+The ordinary loopback launch reports sign-in as off when neither Entra ID is set.
+For office deployment, IT owns the trusted HTTPS hostname and terminates TLS at its proxy.
+Configure the tenant and client IDs together and set `CREDIT_OS_HTTPS_ORIGIN` to the dedicated
+origin, for example `https://credit-os.example.org`. The backend binds only to loopback and
+enforces that configured host and browser origin. The proxy forwards the configured Host and
+routes visitors to `/workspace`. Entra's redirect address is that origin plus `/auth/callback`.
+IT sets the connection deadline and per-client request limits at the proxy.
+The Work PC checklist confirms the real tenant, proxy, account roles and a colleague's access.
 
 An account store uses `CREDIT_OS_ACCOUNTS_DIR`, an absolute private directory outside the shared
 `--root`. The owner can set the Analyst or Admin passcode with the accounts command. The command
