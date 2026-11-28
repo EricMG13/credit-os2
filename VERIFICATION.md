@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-28 — Institutional voice, prose/fidelity checks, calc verifier, and host-session provenance
+
+- Base `origin/main` (`959b3232c`), branch `swarm_tone_analysis_reports` (owner approval 2026-11-28, items 1–4; offline only — no paid provider calls, no swarm run, `docs/reuse/selected-methods/` untouched).
+- **Slice 1 (ruling + `prose_checks.py`):** Recorded `docs/rulings/2026-11-28-institutional-voice-and-prose-checks.md` (cross-referenced from `2026-11-11-reader-and-issuer-report.md`). Extended Check 8 (eighth-point 3-decimal coupons `6.375%` only with `%`, `mm` currency scale, enumerated operational units), Fidelity Check (scale-equivalent shorthand `$29.5bn` against held millions/table headers and coarser 1-decimal display rounding in reader passages only; `key_figures_issues` stays exact; non-zero never rounds to zero; non-value columns & years/dates/refs excluded from scale inference; unary minus before currency handled in `_is_amount_alone`), and Check 11 (bans legacy textbook headings `Porter's Five Forces`, `PEST`/`PESTEL`/`PESTLE`, `SWOT`, `Overall credit view` under `## Findings`).
+- **Slice 2 (pre-`METHOD_MARK` prompts):** Updated `PROSE_PASSAGES`, `_VOICE_HEAD`, `CP0_BLOCK`, and `CP6A_BLOCK` and added `CP2_PROSE_SCOPE_BLOCK` (folds Steps 5A–5B substance into `Key findings`, `Business and operating leverage`, `T2.10`; bans 5A–5C/Step 13 headings) and `CP3_DESK_VIEW_BLOCK` (Conditional Desk View) strictly before `METHOD_MARK`. Recomputed `CP4_DEEP_EXECUTED_SHA256_AT_39F1803` and updated 3 exceeded `INSTRUCTION_BUDGET` ceilings (`earnings_update`, `lite_credit_assessment`, `short_snapshot`) to exact measured totals.
+- **Slice 3A (`calc_checks.py` + `.importlinter`):** Added pure stdlib (`ast` + `Decimal`, zero `eval()`) `## Calculations` arithmetic verifier in `.importlinter` layer 5 wired into `cpos_launch.checker()`. Validated read-only across all 8 in-repo fixtures (0 issues) and 752 real swarm handoffs (0 crashes, 0 false positives on descriptive/chained rows, real sum/rounding/zero-truncation errors caught).
+- **Slice 3B (host-session provenance):** Exposed fail-closed `run_execution_mode` in `library_index.py`, propagated `executionMode="host-session"` only for host-session runs in `update_library.py` (keeping `/connected/library` and live/synthetic snapshots byte-identical), and rendered `"Host session · no independent QA"` in `FactChips` (`ReportLibrary.tsx`) and printed purpose report `qualifiers` (`export/reportExport.tsx`) using `DESIGN.md` warning tokens (`#9A3412` on `#FFF7ED` / `#FED7AA`).
+- **Verification & Fidelity Scope (offline candidate build, zero paid calls):**
+  - `uv run python tools/quality_gate.py --base origin/main` → exit 0 (`0 findings`, import contracts clean).
+  - Targeted Python suites: `test_prose_checks.py`, `test_citation_chips_and_fidelity.py`, `test_calc_checks.py` (539 passed after confidence-review fixes), `test_cpos_launch.py` (1,126 passed, 1 skipped), `test_cpos_register_scope.py`, `test_quality_gate.py`, `test_library_index.py`, `test_methodology_selection.py`, `test_repo_rules.py`, `test_cp2_scorecard.py`, `test_react_publication.py`, `test_react_frontend.py`, `test_react_performance.py`, `test_react_runtime_identity.py` (all exit 0).
+  - Web gates: `eslint --max-warnings=0`, `prettier --check`, `tsc --noEmit`, `knip`, `duplication`, `npm run build`, `node --test "scripts/*.test.mjs"` (84/84), Vitest (6 files, 171 passed), `fallow@3.8.1 dead-code --root web --no-cache` (0 issues).
+  - Real-browser proof (candidate build on isolated `/tmp/cos-host-proof` fixture with `host-session-run` + `live-control-run`): `browser` subagent verified visible warning chip on `#overview` and `#deliverables` and absence on `live-control-run` across `1440×900`, `1280×800`, `1024×768` (0 console/network errors); `docs/design/preview/check-render.cjs --widths 1440,1280,1024` exited 0 (`9/9 ok`, `no failures`); visual inspection & Impeccable critique clean.
+  - Reviews: `mx-advisor` plan critique (4H/4M/2L all ruled), per-slice `mx-precise` reviews (all PASS `H=0/M=0/L=0`), branch `confidence-review` (3 confirmed edge bugs patched with TDD), post-edit `rewrite-tournament` (incumbent held), whole-branch `mx-architect` `adversarial-reviewer` (initial `H=0/M=2/L=4/I=2`: ReDoS, unary-sign double-negation, `_is_note_on` minus-currency, and `DecimalException` comments fixed with TDD; scoped re-review **PASS `H=0/M=0/L=0/I=0`**).
+- Not verified: live paid LLM runs or EDGAR swarm pass against the updated prompts (explicitly excluded); `test_credit_screening_pathway.py` pre-existing byte-pin drift on `origin/main`; full weekly pytest/Vitest suites; standalone `complexipy` CLI (not installed; McCabe `C901 <= 15` checked via `tools/quality_gate.py`); cross-checking `completion["module_execution"]` against `live/calls.jsonl`.
+
 ## 2026-11-28 — Outstanding slices integration (D-06, D-07, D-08, D-09, D-09a, D-150-CI)
 
 - PR #150 (`2fd2b9a3`) and PR #184 (`fa3301cb2`, Gemini settings, static frontend retirement, React
@@ -925,58 +940,4 @@ then 5; the narrow layout and the controls listed below.
 - Not verified: anything the documents describe, none of which is built; the rubric text against
   the owner's image (not in the repository; taken from the spec's transcription); the SSGA file
   columns; the full suite.
-## 2026-11-25 — Layer 1 modules in Lite, Full and Deep; CP-DR in Lite; caps 20/30/50 (branch `claude/busy-shannon-x4bwy3`, base `main` at `4aaec9d`)
-
-- Scope: the `lite_credit_assessment` and `credit_snapshot` presets (`contracts.py`, web `api.ts`),
-  their report sections (`report_view.py`), the two cap tables (`PATHWAY_CAP_USD`,
-  `RULED_CAPS_USD`), the cap sentences of `AGENTS.md` and `PRODUCT.md`, the Deep card's question,
-  three synthetic proof handoffs and the tests that pin these. Ruling
-  `docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md`; `METHODOLOGY-REVIEW.md` entry.
-  Registry, method files, `changes.py` and delivery code unchanged. No provider was called.
-- Owner, 2026-11-25: "all credit assessment pathways (lite, full and deep) should include all layer
-  1 modules"; "lite runs cp-dr too, user only provides comps if they want to at launcher."; "raise
-  cap to 20/30/50". The second and third were relayed by the coordinating session; the cap raise
-  was confirmed in this session ("Yes, raise to 20/30/50"). That the purpose pathways stay at USD 20
-  is the coordinating session's reading.
-- Modules: Lite is CP-0, CP-1, CP-1A, CP-1B, CP-DR, CP-1C, CP-1D, CP-2, CP-2A (9 calls without
-  CP-8). Full gains CP-1B, CP-1C, CP-1D (17 calls; run order CP-0, CP-1, CP-1A, CP-1B, CP-DR, CP-1C,
-  CP-1D, CP-2, CP-4, CP-2A, CP-2E, CP-2D, CP-2G, CP-3C, CP-3, CP-5, CP-6). Deep is unchanged: Full
-  plus CP-2H, CP-3D, CP-4C. CP-DR runs in all three; CP-1C takes its peer pack only with the default
-  peer source (CP-DR's public peers), otherwise no pack is requested. Comparables are optional.
-- Coverage page: its fixed columns follow Full's preset, so 14 become 17; a Full run made before the
-  change shows CP-1B, CP-1C and CP-1D as not in the pathway (disclosed in the ruling; no layout
-  test covers the column count).
-- Sections: Lite (9 to 12) and Full (12 to 15) gain headline results, earnings quality and peer
-  positioning, owned and placed as in Deep; the peer figure draws in both. Fidelity scope: synthetic
-  handoffs only, through the launcher and library browser tests for Lite and Full (7 passed); no
-  delivered report from a model was read.
-- Instructions (test input): Lite 416,093 to 669,952 characters, Full 1,468,993 to 1,650,316; each
-  ceiling rose by its measured increase. The seven other pathways are byte-identical.
-- Caps: Lite USD 15 to 20, Full 25 to 30, Deep 40 to 50; the rest stay 20. Kept and tested: `--cap`
-  above the pathway cap is refused, a folder's cap never rises, start-up refuses a table entry above
-  its ruled figure. The page reads its caps from the service; web fixtures and 18 goldens changed
-  only in cap figures.
-- CP-8: an earlier preset Lite or Full run stays the comparison base; the pack marks the added
-  modules as run now and not before, and the checker accepts `New` only with cause `Method change`
-  (`tests/test_changes.py`, synthetic).
-- Cost, estimate not measured (GPT Sol, Balanced, with CP-8 and one USD 5.73 hold): Lite about
-  USD 11.2, Full 19.7, Deep 22.2. Claude Opus at 2.26 times: Full with CP-8 is about USD 31 to 41
-  with a hold, past USD 30; left open for the owner.
-- Review: one independent review of the diff. It found four tests still at Full's 14 modules
-  (`test_react_coverage`, `test_react_runtime_identity`), the proof script's "14 of 14 modules", the
-  legacy-cap rule without a discriminating test (restored: a table entry of 12 gives 12, and the
-  test fails under `return LEGACY_CAP`), cent slips in the ruling and kit copy at the old Full cap;
-  all repaired. Left: the kit's saved example run (`web/fixtures/run.json`, USD 25, 13 modules).
-- Commands, exit 0: `uv run python tools/quality_gate.py` (0 findings, 16 files); pytest, not
-  browser, one file at a time: 87 files, 6,857 passed (`test_financial_workflow` timed out under
-  parallel load and was not rerun); browser files for the library, launcher, changes, model shell
-  and signal pages passed; web `tsc`, eslint, prettier, and the whole vitest suite (461 files,
-  7,899 passed).
-- Not verified: no paid or live run exercised the new presets or caps (no Lite run of any kind
-  exists, nor a Full run with CP-1B, CP-1C, CP-1D); CP-DR's web lookup feeding CP-1C in Lite; the
-  three sections in a delivered report; the Changes page against a real earlier run; the cost
-  estimate; a resume of a real folder started at an old cap; `npm run proof:connected` (needs
-  Chrome, Edge and a built `web/dist`); `test_reporting_currency_proof` (same); the Coverage page at
-  17 columns in a browser; the slow Python tests.
-
 - Trimmed oldest entries to keep this record under 1,000 lines.

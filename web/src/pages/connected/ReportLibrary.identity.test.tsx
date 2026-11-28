@@ -578,3 +578,42 @@ it("draws no note when the register has no issuer/instrument column", async () =
   const el = await bandWith(fullRegister([["Moody's", "B2"]], ["agency", "rating"]), moody);
   expect(noteCount(el)).toBe(0);
 });
+
+const HOST_LABEL = "Host session · no independent QA";
+const HOST_TITLE =
+  "Produced in a host session: deterministic prose and arithmetic checks ran, without independent model-provider QA.";
+
+it.each(["#overview", "#deliverables"] as const)(
+  "shows the host-session provenance badge with warning tokens on %s",
+  async (hash) => {
+    const snapshot = fixture();
+    const run = snapshot.workspace.runs.acmeKey;
+    if (!run) throw new Error("Expected a fixture run");
+    run.executionMode = "host-session";
+    const el = await band(snapshot, hash);
+    const chip = within(facts(el))
+      .getAllByRole("listitem")
+      .find((item) => item.textContent === HOST_LABEL);
+    expect(chip).toBeDefined();
+    expect(chip).toBeVisible();
+    expect(chip).toHaveClass("border-warning-edge", "bg-warning-fill", "text-warning-text");
+    expect(chip).toHaveAttribute("title", HOST_TITLE);
+  },
+);
+
+it.each([
+  ["live-provider", "#overview"],
+  ["live-provider", "#deliverables"],
+  [undefined, "#overview"],
+  [undefined, "#deliverables"],
+] as const)(
+  "omits the host-session provenance badge when executionMode is %s on %s",
+  async (executionMode, hash) => {
+    const snapshot = fixture();
+    const run = snapshot.workspace.runs.acmeKey;
+    if (!run) throw new Error("Expected a fixture run");
+    run.executionMode = executionMode;
+    const el = await band(snapshot, hash);
+    expect(within(facts(el)).queryByText(HOST_LABEL)).toBeNull();
+  },
+);
