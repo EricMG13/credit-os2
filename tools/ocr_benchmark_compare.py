@@ -39,7 +39,7 @@ _COMPACT_HANDOFF_STATUS = (
     f"n/a for CP-0..CP-1D (COMPACT_HANDOFF_MODULES = {sorted(COMPACT_HANDOFF_MODULES)})"
 )
 _CONVERTED_SOURCE_SUFFIXES = (".pdf.jsonl", ".htm.jsonl", ".html.jsonl", ".docx.jsonl")
-_TEN_K_RE = re.compile(r"10[-_]?k", re.IGNORECASE)
+_TEN_K_RE = re.compile(r"(?:10[-_ ]?k|annual[-_ ]?report)", re.IGNORECASE)
 _PAGE_LOCATOR_RE = re.compile(r"(\d+)")
 _POST_CUTOFF_TOKENS = ("q1fy25", "2024-12-28", "2024_12_28")
 _STATEMENT_KEYWORDS = (

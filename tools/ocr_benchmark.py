@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, DecimalException, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -45,6 +45,11 @@ from deploy_workflow.owners.cpos_launch_review import _attempt as _event_attempt
 from deploy_workflow.owners.cpos_launch_review import _uncharged_summaries
 from deploy_workflow.research.intake import effective_cutoff
 from deploy_workflow.run_events import EVENTS, progress, read_events
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 from proof import launcher
 from tools.ocr_benchmark_compare import (
     BENCHMARK_MODULES,
@@ -673,6 +678,7 @@ def run_offline_benchmark(cfg: OfflineConfig) -> dict[str, Any]:
     if raw_out.is_symlink():
         raise LaunchRefused(f"--out {cfg.out}: must not be a symlink")
     out = raw_out.resolve()
+    cfg = replace(cfg, out=out)
     if cfg.tdg_pack is not None:
         pack_res = cfg.tdg_pack.expanduser().resolve()
         if out.is_relative_to(pack_res) or pack_res.is_relative_to(out):
@@ -794,13 +800,16 @@ def _events_compaction_spend(events_path: Path) -> Decimal:
     if not events_path.is_file():
         return Decimal(0)
     events = _read_strict_events(events_path)
-    if _uncharged_summaries(events):
-        raise LaunchRefused("trial-cap halted: uncharged compaction summary in prior arm")
-    late = {
-        (e.get("module"), _event_attempt(e) or idx, e.get("call_index")): e.get("usd")
-        for idx, e in enumerate(events)
-        if e.get("event") == "compaction_charge_late"
-    }
+    try:
+        if _uncharged_summaries(events):
+            raise LaunchRefused("trial-cap halted: uncharged compaction summary in prior arm")
+        late = {
+            (e.get("module"), _event_attempt(e) or idx, e.get("call_index")): e.get("usd")
+            for idx, e in enumerate(events)
+            if e.get("event") == "compaction_charge_late"
+        }
+    except TypeError as exc:
+        raise LaunchRefused("trial-cap halted: invalid compaction event in prior arm") from exc
     amounts = [
         _parse_nonneg_usd(usd, "unreadable late compaction charge in prior arm")
         for usd in late.values()
@@ -832,7 +841,7 @@ def _stage_live_sources(
     sources_res = sources_dir.expanduser().resolve()
     ctx_res = context_path.expanduser().resolve() if context_path is not None else None
     staged_dir.mkdir(parents=True, exist_ok=True)
-    staged_dests: dict[Path, Path] = {}
+    staged_dests: dict[str, Path] = {}
     for src in sorted(sources_res.rglob("*")):
         if not src.is_file():
             continue
@@ -843,12 +852,13 @@ def _stage_live_sources(
             continue
         is_converted = arm != "pypdf-baseline" and src.suffix.lower() == ".pdf"
         dest = staged_dir / f"{rel.as_posix()}.jsonl" if is_converted else staged_dir / rel
-        if dest in staged_dests:
-            prev = staged_dests[dest]
+        dest_key = dest.as_posix().lower()
+        if dest_key in staged_dests:
+            prev = staged_dests[dest_key]
             raise LaunchRefused(
                 f"--sources collision: {prev.name} and {src.name} both map to {dest.name}"
             )
-        staged_dests[dest] = src
+        staged_dests[dest_key] = src
         dest.parent.mkdir(parents=True, exist_ok=True)
         if is_converted:
             result = convert_pdf(src, arm)

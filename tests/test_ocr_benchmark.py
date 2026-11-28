@@ -1286,3 +1286,61 @@ def test_ocr_relevant_text_arm_filtering_golden_and_option1_parity(
     assert off["relevant_text_summary"]["arm"] == "ocr-relevant-text"
     assert off["priority2"]["fast_text_llm_pairing"]["config"] == "copilot-luna-xhigh"
     assert (tmp_path / "off_rel" / "offline_benchmark.md").is_file()
+
+
+def test_polish_annual_report_classify_case_collision_tilde_out_and_corrupt_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert (
+        ocr_benchmark_compare._classify_10k_source("TDG_FY2024_annual-report_SEC-PDF_123.pdf.jsonl")
+        == "pdf"
+    )
+
+    sources_dir = tmp_path / "sources"
+    sources_dir.mkdir()
+    (sources_dir / "doc.PDF").write_bytes(_make_pdf_bytes(["Page 1"]))
+    (sources_dir / "doc.pdf.jsonl").write_text('{"page": 1, "text": "x"}\n', encoding="utf-8")
+    monkeypatch.setattr(
+        ocr_benchmark,
+        "convert_pdf",
+        lambda pdf, arm, **_k: ConversionResult(arm, str(pdf), ("Page 1",), 0.01, 1, 1, (), 6, 6),
+    )
+    with pytest.raises(LaunchRefused, match="collision"):
+        ocr_benchmark._stage_live_sources(sources_dir, tmp_path / "staged", "pypdfium2-md")
+
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    monkeypatch.setenv("HOME", str(home_dir))
+    pack = tmp_path / "pack"
+    pack.mkdir()
+    (pack / "notes.txt").write_text("Background", encoding="utf-8")
+    tdg_pdf = tmp_path / "TDG_10-K.pdf"
+    tdg_pdf.write_bytes(_make_pdf_bytes(["FORM 10-K\nNet sales 100"]))
+    ctx_data = json.loads((ROOT / "cases" / "cpdr-context-cutoff" / "context.json").read_text())
+    ctx_path = tmp_path / "ctx.json"
+    ctx_path.write_text(json.dumps(ctx_data), encoding="utf-8")
+    off = run_offline_benchmark(
+        OfflineConfig(
+            out=Path("~/off_tilde"),
+            tdg_pdf=tdg_pdf,
+            tdg_pack=pack,
+            tdg_context=ctx_path,
+            arms=("pypdf-baseline",),
+            skip_ocr_stress=True,
+            skip_parallel_check=True,
+        )
+    )
+    assert off["phase3_staging"]["skipped"] is False
+    expanded_out = home_dir.resolve() / "off_tilde"
+    assert (expanded_out / "offline_benchmark.json").is_file()
+    assert (expanded_out / "staged" / "pypdf-baseline" / "sources").is_dir()
+    assert (expanded_out / "prepared" / "pypdf-baseline").is_dir()
+
+    bad_arm_dir = tmp_path / "bad_arm_dir"
+    bad_arm_dir.mkdir()
+    (bad_arm_dir / "events.jsonl").write_text(
+        json.dumps({"event": "compaction_charge_late", "module": ["CP-0"], "usd": "0.01"}) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(LaunchRefused, match="invalid compaction event"):
+        ocr_benchmark._inspect_prior_arm_spend(bad_arm_dir)

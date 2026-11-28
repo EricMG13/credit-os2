@@ -221,7 +221,9 @@ def _has_form_xobject(page: PageObject) -> bool:
         )
         if resources is None:
             return False
-        xobjects = _deref(resources.get("/XObject")) if isinstance(resources, Mapping) else False
+        if not isinstance(resources, Mapping):
+            return True
+        xobjects = _deref(resources.get("/XObject"))
         if xobjects is None:
             return False
         if not isinstance(xobjects, Mapping):

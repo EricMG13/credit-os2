@@ -304,7 +304,8 @@ def test_pdf_cover_pages_uses_existing_page_text_cache_without_reparsing(
 
         monkeypatch.setattr("pypdf.PdfReader", refuse_reader)
         assert handoff.pdf_cover_pages(raw, limit=3) == list(cached_pages)
-        handoff._PAGE_TEXT[key] = ("Cover cached", "Page 2", "Page 3", "Page 4")
+        with handoff._PAGE_TEXT_LOCK:
+            handoff._PAGE_TEXT[key] = ("Cover cached", "Page 2", "Page 3", "Page 4")
         assert handoff.pdf_cover_pages(raw, limit=3) == ["Cover cached", "Page 2", "Page 3"]
     finally:
         with handoff._PAGE_TEXT_LOCK:
