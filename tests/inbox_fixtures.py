@@ -41,11 +41,11 @@ STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 def _kill_leftovers(layout: Layout) -> None:
     # load_readable skips a bad file on purpose (the test left it); load_all would raise on it.
     for record in load_readable(layout)[0]:
-        if record.pid > 0:
+        if record.status == "running" and record.pid > 0:
             try:
                 os.kill(record.pid, signal.SIGKILL)
                 os.waitpid(record.pid, 0)
-            except (ProcessLookupError, ChildProcessError):
+            except (ProcessLookupError, ChildProcessError, PermissionError):
                 pass
 
 
