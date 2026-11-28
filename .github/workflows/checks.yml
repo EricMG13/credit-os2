@@ -61,6 +61,7 @@ jobs:
             tests/test_handoff_loop.py tests/test_handoff_transport.py \
             tests/test_deploy_vii_context.py \
             tests/test_changes.py tests/test_citation_markers.py \
+            tests/test_calc_checks.py tests/test_credit_screening_pathway.py \
             tests/test_web_search_scope.py tests/test_prose_checks.py \
             tests/test_confidence.py tests/test_method_scripts.py \
             tests/test_method_scripts_rest.py tests/test_cpos_register_scope.py \

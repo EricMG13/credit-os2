@@ -157,9 +157,11 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # `tests/test_cpos_launch.all_instructions(tmp, "lite_credit_assessment")`. No golden or pin of an
 # instruction's bytes existed, so these two are recorded here; the comparison of every module of
 # every other pathway was also made once, base against head, with a scratch script (see the report).
+# Updated for intentional instruction changes on 2026-11-26 (CP-1 instruction PR) and 2026-11-28
+# (PR #188 institutional voice / cutoff rules).
 LITE_INSTRUCTIONS_AT_BASE = {
-    "CP-0": (73557, "3e7ccd5649b0d2bc2af1e009aaa95a70b1298c40bf9bc89da83dd67aa28978ee"),
-    "CP-1": (58760, "c4c686b59e5f34423eebd7e74299bfee339b53543f3c2626ae53b69639f0d0b4"),
+    "CP-0": (74906, "6933e750c357b54fbf3a49b05a78b891ad314374bec2e19290bf69cdb9d12ef8"),
+    "CP-1": (62188, "dac2091b229a253a23f7c3a870fd0a458894ae8b282e2c0b00e88bef0525f0fd"),
 }
 
 
