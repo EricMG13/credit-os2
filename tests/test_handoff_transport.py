@@ -171,7 +171,7 @@ def test_new_copilot_loops_pin_transport_and_unversioned_loops_stay_legacy(tmp_p
 
 def test_compact_prompt_guard_stops_accumulated_requests_with_headroom(tmp_path) -> None:
     class OfflineCopilot:
-        config_id = "copilot-opus-medium"
+        config_id = "copilot-sol-medium"
         ruling = Path("test-ruling")
 
     loop = HandoffExecutor(
@@ -188,6 +188,51 @@ def test_compact_prompt_guard_stops_accumulated_requests_with_headroom(tmp_path)
     oversized = TurnRequest((Message("user", "x" * 600_000),), (), 16_000, "medium")
     with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
         loop._guard_compact_request(task, oversized)
+
+
+def test_d08_opus_compact_prompt_guard_and_estimate_use_2_39_bytes_per_token(tmp_path) -> None:
+    class OfflineOpus:
+        config_id = "copilot-opus-medium"
+        ruling = Path("test-ruling")
+
+    loop = HandoffExecutor(
+        tmp_path / "opus-guard",
+        adapter=OfflineOpus(),
+        cap_usd=Decimal(1),
+        check=lambda *_: (),
+        events=tmp_path / "opus-guard",
+    )
+    # 400,000 bytes passes under 3.85 (103,897 <= 144,000); refuses at 2.39 (167,365 > 144,000).
+    with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
+        loop._guard_compact_request(_CP3, _request_of_bytes(400_000))
+    # Exact boundary for 144,000 input limit at 2.39: floor(144,000 * 2.39) = 344,160 bytes.
+    loop._guard_compact_request(_CP3, _request_of_bytes(344_160))
+    with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
+        loop._guard_compact_request(_CP3, _request_of_bytes(344_161))
+
+    # compact_prompt_estimated records ceil(prompt_bytes / 2.39) for copilot-opus-medium.
+    opus_run = tmp_path / "opus-run"
+
+    class OpusAdapter(Adapter):
+        config_id = "copilot-opus-medium"
+        ruling = Path("synthetic")
+
+    reply = replace(
+        turn(ToolCall("w", "write_handoff", {"markdown": GOOD.decode()})),
+        billed_usd=Decimal("0.01"),
+    )
+    run_loop = HandoffExecutor(
+        opus_run, adapter=OpusAdapter(reply), cap_usd=Decimal(10), check=check, events=opus_run
+    )
+    current = replace(task(), module_id="CP-3", handoffs={"CP-1": b"## Findings\nRevenue 100.\n"})
+    assert run_loop(current) == GOOD
+    (invocation,) = opus_run.glob("modules/*/invocation.json")
+    (estimate,) = (
+        event
+        for event in read_events(opus_run / EVENTS)
+        if event["event"] == "compact_prompt_estimated"
+    )
+    assert estimate["estimated_input_tokens"] == (invocation.stat().st_size * 100 + 238) // 239
 
 
 def test_oversized_compact_repair_stops_before_reserving_or_sending(tmp_path) -> None:

@@ -525,9 +525,49 @@ def test_the_largest_accepted_request_is_held_and_one_byte_more_is_refused(confi
         pricing_module.handoff_reservation_usd(config, largest + 1, 1000)
 
 
-@given(st.integers(min_value=1, max_value=2_000_000))
-def test_m1r_prompt_bytes_within_inverts_the_estimate(tokens: int) -> None:
+@given(
+    st.sampled_from([None, "copilot-sol-medium", "copilot-opus-medium", "claude-opus-5.5"]),
+    st.integers(min_value=1, max_value=2_000_000),
+)
+def test_m1r_prompt_bytes_within_inverts_the_estimate(
+    model_or_config: str | None, tokens: int
+) -> None:
     from deploy_workflow.model.copilot import prompt_bytes_within, prompt_tokens_estimate
 
-    fits = prompt_bytes_within(tokens)
-    assert prompt_tokens_estimate(fits) <= tokens < prompt_tokens_estimate(fits + 1)
+    fits = prompt_bytes_within(tokens, model_or_config)
+    assert (
+        prompt_tokens_estimate(fits, model_or_config)
+        <= tokens
+        < prompt_tokens_estimate(fits + 1, model_or_config)
+    )
+
+
+@pytest.mark.parametrize(
+    ("model_or_config", "expected"),
+    [
+        (None, D("3.85")),
+        ("copilot-sol-medium", D("3.85")),
+        ("copilot-sol-high", D("3.85")),
+        ("copilot-luna-xhigh", D("3.85")),
+        ("gpt-6.1-sol", D("3.85")),
+        ("gpt-6-luna", D("3.85")),
+        ("opus-medium", D("3.85")),
+        ("opus-high", D("3.85")),
+        ("copilot-opus-medium", D("2.39")),
+        ("copilot-opus-high", D("2.39")),
+        ("claude-opus-5.5", D("2.39")),
+        ("claude-opus-5-5-20261101", D("2.39")),
+        ("  COPILOT-OPUS-MEDIUM  ", D("2.39")),
+    ],
+)
+def test_d08_bytes_per_token_estimate_by_model_or_config(
+    model_or_config: str | None, expected: Decimal
+) -> None:
+    from deploy_workflow.model.copilot import bytes_per_token_estimate
+    from deploy_workflow.model.pricing import handoff_reservation_usd, request_reservation_usd
+
+    assert bytes_per_token_estimate(model_or_config) == expected
+    # D-08 estimate does not weaken money holds: copilot-opus-* still reserves at 1 byte/token.
+    assert handoff_reservation_usd(
+        "copilot-opus-medium", 10_000, 16_000
+    ) == request_reservation_usd(price_of("copilot-opus-medium"), 10_000 + 4096, 16_000)

@@ -2276,3 +2276,115 @@ def test_h3_default_prices_at_the_table_rates_do_not_warn(
     with caplog.at_level(logging.WARNING):
         assert call(long_rig(rig, row), request()).kind == "ok"
     assert not any("hold assumes" in r.getMessage() for r in caplog.records)
+
+
+def _opus_rig(rig: Rig, script: list[Step], *, limit: int = 100_000) -> CopilotAdapter:
+    rig.ruling.write_text(
+        "lifts: live-provider-pause\nby: user\ndate: 2026-11-28\nconfigs: copilot-opus-medium\n",
+        encoding="utf-8",
+    )
+    rig.client.models = [
+        {
+            "id": "claude-opus-5.5",
+            "supportedReasoningEfforts": ["low", "medium", "high"],
+            "capabilities": {
+                "limits": {
+                    "max_prompt_tokens": limit,
+                    "max_context_window_tokens": limit * 2,
+                }
+            },
+        }
+    ]
+    return rig.make(
+        script,
+        spec=ModelSpec("copilot-opus-medium", "copilot", "claude-opus-5.5", "medium"),
+    )
+
+
+def _sized_opus_request(
+    target_bytes: int, history: tuple[Message, ...] = (), *, tool_call_id: str | None = None
+) -> TurnRequest:
+    if not history:
+        tail = Message("user", "")
+        base = TurnRequest((SYSTEM, tail), (TOOL,), 1000, "medium")
+    elif tool_call_id is not None:
+        tail = Message("tool", "", tool_call_id=tool_call_id)
+        base = TurnRequest((*history, tail), (TOOL,), 1000, "medium")
+    else:
+        tail = Message("user", "")
+        base = TurnRequest((*history, tail), (TOOL,), 1000, "medium")
+    overhead = len(dump_json(dataclasses.asdict(base)).encode())
+    pad = target_bytes - overhead
+    assert pad >= 0
+    if not history:
+        made = TurnRequest((SYSTEM, Message("user", "x" * pad)), (TOOL,), 1000, "medium")
+    elif tool_call_id is not None:
+        made = TurnRequest(
+            (*history, Message("tool", "x" * pad, tool_call_id=tool_call_id)),
+            (TOOL,),
+            1000,
+            "medium",
+        )
+    else:
+        made = TurnRequest((*history, Message("user", "x" * pad)), (TOOL,), 1000, "medium")
+    assert len(dump_json(dataclasses.asdict(made)).encode()) == target_bytes
+    return made
+
+
+def test_d08_opus_guard_context_enforces_2_39_before_opening_session(rig: Rig) -> None:
+    # 100,000 token limit -> floor(100,000 * 2.39) = 239,000 bytes (up to 385,000 under 3.85).
+    script: list[Step] = [
+        said("OK"),
+        Emit(
+            wire(
+                "assistant.usage",
+                {
+                    "model": "claude-opus-5.5",
+                    "inputTokens": 100_000,
+                    "outputTokens": 5,
+                    "finishReason": "stop",
+                    "copilotUsage": {"totalNanoAiu": 1000},
+                },
+            )
+        ),
+        Idle(),
+    ]
+    adapter = _opus_rig(rig, script, limit=100_000)
+    over = _sized_opus_request(239_001)
+    refused = call(adapter, over)
+    assert refused.kind == "not_sent" and refused.error_class == "ContextTooLong"
+    assert rig.client.sessions == []
+
+    at_limit = _sized_opus_request(239_000)
+    ok = call(adapter, at_limit, digest="e" * 64)
+    assert ok.kind == "ok" and len(rig.client.sessions) == 1
+
+
+def test_d08_opus_continuation_turn_enforces_2_39(rig: Rig) -> None:
+    tool_script: list[Step] = [
+        said(""),
+        Invoke("c1", TOOL.name, {"p": 1}),
+        Emit(
+            wire(
+                "assistant.usage",
+                {
+                    "model": "claude-opus-5.5",
+                    "inputTokens": 100,
+                    "outputTokens": 5,
+                    "finishReason": "tool_calls",
+                    "numToolCalls": 1,
+                    "copilotUsage": {"totalNanoAiu": 1000},
+                },
+            )
+        ),
+        Await(),
+        Idle(),
+    ]
+    adapter = _opus_rig(rig, tool_script, limit=100_000)
+    first = call(adapter, TurnRequest((SYSTEM, USER), (TOOL,), 1000, "medium"))
+    assert first.kind == "ok"
+    history = adapter._states[DIGEST].history
+    over = _sized_opus_request(239_001, history, tool_call_id="c1")
+    second = adapter.complete(over, invocation_digest=DIGEST, call_index=1, reservation_id="r2")
+    assert second.kind == "not_sent" and second.error_class == "ContextTooLong"
+    assert len(rig.client.sessions[0].sent) == 1

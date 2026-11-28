@@ -25,7 +25,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from deploy_workflow.model.adapter import ModelAdapter
+from deploy_workflow.model.adapter import AdapterReply, ModelAdapter
+from deploy_workflow.model.budget import BudgetError, exact_sum
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.model.loop_helpers import redacted_request
 from deploy_workflow.model.pricing import handoff_reservation_usd
@@ -51,6 +52,85 @@ SUBMIT = " Submit the notes with write_notes."
 
 class ReadingStopped(RuntimeError):
     """The reading cannot go on: a cap would be passed, or a call failed or cannot be priced."""
+
+
+def _finite_usd(value: object) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, Decimal):
+        return None
+    if not value.is_finite() or value < 0:
+        return None
+    return value
+
+
+def _call_charge(reply: AdapterReply) -> Decimal | None:
+    """Total reported USD charge for one reader call (``billed_usd`` plus completed
+    compactions), or None when the reply charge or any charged compaction is missing or invalid.
+
+    Matches ``ai_call._compactions_usd``: a failed compaction with no usage block
+    (``kind == "complete"``, ``success is False``, ``usd is None``, ``not usage_reported``) is
+    uncharged; any other completed compaction requires a finite non-negative ``Decimal`` charge,
+    and any non-complete compaction carrying a non-None ``usd`` fails closed (``None``).
+    """
+    billed = _finite_usd(reply.billed_usd)
+    if billed is None:
+        return None
+    charges: list[Decimal] = [billed]
+    for compaction in reply.compactions:
+        if compaction.kind == "complete":
+            if (
+                compaction.success is False
+                and compaction.usd is None
+                and not compaction.usage_reported
+            ):
+                continue
+            usd = _finite_usd(compaction.usd)
+            if usd is None:
+                return None
+            charges.append(usd)
+        elif compaction.usd is not None:
+            return None
+    try:
+        return exact_sum(charges)
+    except BudgetError:
+        return None
+
+
+def _check_charge(
+    label: str, reply: AdapterReply, hold: Decimal, total_usd: Decimal | None
+) -> Decimal:
+    if total_usd is not None and total_usd > hold:
+        raise ReadingStopped(
+            f"{label}: charge USD {total_usd} overran hold USD {hold} ({reply.kind})"
+        )
+    if reply.kind != "ok" or reply.turn is None or total_usd is None:
+        raise ReadingStopped(f"{label}: {reply.kind}; charge {total_usd}")
+    return total_usd
+
+
+def _add_spend(label: str, spent: Decimal, total_usd: Decimal, cap: Decimal) -> Decimal:
+    try:
+        new_spent = exact_sum((spent, total_usd))
+    except BudgetError as exc:
+        raise ReadingStopped(f"{label}: spend sum failed: {exc}") from None
+    if new_spent > cap:
+        raise ReadingStopped(f"{label}: total spend USD {new_spent} passed the cap {cap}")
+    return new_spent
+
+
+def _extract_notes(label: str, reply: AdapterReply) -> str:
+    assert reply.turn is not None
+    if reply.compactions:
+        raise ReadingStopped(
+            f"{label}: the runtime summarised the document; "
+            "notes from a summary are not a reading of the whole"
+        )
+    if reply.turn.stop_reason not in _COMPLETE:
+        raise ReadingStopped(f"{label}: stopped with {reply.turn.stop_reason}")
+    written = [c.arguments.get("markdown", "") for c in reply.turn.tool_calls]
+    text = "\n".join(str(w) for w in written if w) or reply.turn.text
+    if not text.strip():
+        raise ReadingStopped(f"{label}: the reader wrote no notes")
+    return text.strip()
 
 
 def parts(pages: Sequence[Mapping[str, Any]], limit: int = PART_BYTES) -> list[str]:
@@ -158,9 +238,13 @@ def read_documents(  # noqa: PLR0913 - one keyword per setting of the reading
             reply = adapter.complete(
                 request, invocation_digest=digest, call_index=0, reservation_id=f"reader-{digest}"
             )
+            total_usd = _call_charge(reply)
+            overrun = bool(total_usd is not None and total_usd > hold)
             record: dict[str, Any] = {"module": module, "source": name, "part": number}
             record.update(config=config.config_id, kind=reply.kind, error=reply.error_class)
-            record["settled_usd"] = None if reply.billed_usd is None else str(reply.billed_usd)
+            record["reserved_usd"] = str(hold)
+            record["settled_usd"] = None if total_usd is None else str(total_usd)
+            record["overrun"] = overrun
             record["usage"] = None if reply.usage is None else asdict(reply.usage)
             record["compactions"] = len(reply.compactions)
             with (out / "reader-calls.jsonl").open("a") as log:
@@ -170,21 +254,10 @@ def read_documents(  # noqa: PLR0913 - one keyword per setting of the reading
             release = getattr(adapter, "release", None)
             if callable(release):
                 release(digest)
-            if reply.kind != "ok" or reply.turn is None or reply.billed_usd is None:
-                raise ReadingStopped(f"{name}{which}: {reply.kind}; charge {reply.billed_usd}")
-            spent += reply.billed_usd
-            if reply.compactions:
-                raise ReadingStopped(
-                    f"{name}{which}: the runtime summarised the document; "
-                    "notes from a summary are not a reading of the whole"
-                )
-            if reply.turn.stop_reason not in _COMPLETE:
-                raise ReadingStopped(f"{name}{which}: stopped with {reply.turn.stop_reason}")
-            written = [c.arguments.get("markdown", "") for c in reply.turn.tool_calls]
-            text = "\n".join(str(w) for w in written if w) or reply.turn.text
-            if not text.strip():
-                raise ReadingStopped(f"{name}{which}: the reader wrote no notes")
-            notes.append(text.strip())
+            label = f"{name}{which}"
+            charge = _check_charge(label, reply, hold, total_usd)
+            spent = _add_spend(label, spent, charge, cap)
+            notes.append(_extract_notes(label, reply))
         sha256 = hashlib.sha256(sources[name]).hexdigest()
         notes_path.write_text(cpos_reader.notes_file(name, sha256, "\n\n".join(notes)))
     return spent

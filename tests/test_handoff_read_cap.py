@@ -180,3 +180,14 @@ def test_h2_a_session_admitting_more_than_the_old_cap_keeps_the_old_cap(tmp_path
     # admits 868,928 tokens: 3,345,372 bytes, half 1,672,686, capped at 1,100,000
     adapter = Copilot("copilot-sol-medium", None, 868_928)
     assert read_result(tmp_path, adapter, 1_200_000)["text"] == handoff.READS_FULL
+
+
+def test_d08_opus_default_tier_session_reads_half_at_2_39_bytes_per_token(tmp_path: Path) -> None:
+    # admits 140,928 tokens: floor(140,928 x 2.39) = 336,817 bytes, half is 168,408
+    # (Sol at 3.85 is 271,286).
+    def make() -> Copilot:
+        return Copilot("copilot-opus-medium", None, 140_928)
+
+    extra = extra_for(tmp_path / "e", make, 168_408)
+    assert read_result(tmp_path / "at", make(), extra)["text"] != handoff.READS_FULL
+    assert read_result(tmp_path / "over", make(), extra + 1)["text"] == handoff.READS_FULL

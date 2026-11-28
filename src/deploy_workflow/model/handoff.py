@@ -1605,13 +1605,15 @@ class HandoffExecutor:
         if budget is not None:
             largest = handoff_largest_request_bytes(self.adapter.config_id)
             if largest is not None:
-                fits = min(largest, prompt_bytes_within(budget))
+                fits = min(largest, prompt_bytes_within(budget, self.adapter.config_id))
                 return max(MAX_CONTEXT_FOR_READS, fits - READ_HEADROOM_BYTES)
             return MAX_CONTEXT_FOR_READS
         admits_query = getattr(self.adapter, "prompt_admits", None)
         admits = admits_query(digest) if callable(admits_query) else None
         if type(admits) is int and admits > 0:
-            return min(MAX_CONTEXT_FOR_READS, prompt_bytes_within(admits) // 2)
+            return min(
+                MAX_CONTEXT_FOR_READS, prompt_bytes_within(admits, self.adapter.config_id) // 2
+            )
         return MAX_CONTEXT_FOR_READS
 
     def _guard_compact_request(
@@ -1636,11 +1638,11 @@ class HandoffExecutor:
             assert held is not None  # covers_long_context holds only where it is set
             input_limit = held
             basis = "hold bound"
-            if (tokens := prompt_tokens_estimate(size)) > budget:
+            if (tokens := prompt_tokens_estimate(size, config)) > budget:
                 estimate, input_limit, basis = tokens, budget, "long budget"
             combined_limit = input_limit + request.max_output_tokens
         else:
-            estimate = prompt_tokens_estimate(size)
+            estimate = prompt_tokens_estimate(size, config)
             combined_limit = COMPACT_COMBINED_LIMIT
             basis = "serialized-byte estimate"
             input_limit = combined_limit - request.max_output_tokens
@@ -1915,7 +1917,7 @@ class HandoffExecutor:
         """Record compact prompt sizing before sending."""
         if self.config.provider != "copilot":
             return
-        tokens = prompt_tokens_estimate(prompt_bytes)
+        tokens = prompt_tokens_estimate(prompt_bytes, self.adapter.config_id)
         if self._compact_handoffs(task):
             self._event(
                 "compact_prompt_estimated",
