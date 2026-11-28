@@ -1344,3 +1344,186 @@ def test_polish_annual_report_classify_case_collision_tilde_out_and_corrupt_even
     )
     with pytest.raises(LaunchRefused, match="invalid compaction event"):
         ocr_benchmark._inspect_prior_arm_spend(bad_arm_dir)
+
+
+def test_m1_all_blank_pages_filter_relevant_pages_and_refuse_scanned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blank_pages = ["", "  \n", "\t", "", ""]
+    filtered, kept, reduction = filter_relevant_pages(blank_pages, source_name="scanned.pdf")
+    assert filtered == tuple(blank_pages)
+    assert kept == ()
+    assert reduction == 0.0
+    assert not any("[Relevant Page Map" in p for p in filtered)
+
+    pdf_path = tmp_path / "scanned.pdf"
+    pdf_path.write_bytes(_make_pdf_bytes(blank_pages))
+    monkeypatch.setattr(ocr_benchmark_converters.shutil, "which", lambda n: f"/usr/bin/{n}")
+    monkeypatch.setattr(
+        ocr_benchmark_converters.subprocess,
+        "run",
+        lambda cmd, **_: subprocess.CompletedProcess(
+            cmd, 0, stdout=json.dumps({"pages": blank_pages, "blank_pages": []}), stderr=""
+        ),
+    )
+    res = convert_pdf(pdf_path, "ocr-relevant-text")
+    assert res.error is None
+    assert res.non_empty_pages == 0
+    assert res.kept_pages == ()
+
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    (staged / "scanned.pdf.jsonl").write_bytes(pages_to_jsonl(res.pages))
+    with pytest.raises(LaunchRefused, match="scanned image"):
+        cpos_launch.read_documents(staged)
+
+
+def test_m2_stage_live_sources_mirrors_cpos_launch_ignore_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sources_dir = tmp_path / "sources"
+    sources_dir.mkdir()
+    (sources_dir / "valid.pdf").write_bytes(_make_pdf_bytes(["FORM 10-K\nSeptember 30, 2024"]))
+    (sources_dir / "~$lock.pdf").write_bytes(b"office-lock")
+    (sources_dir / "_hidden.pdf").write_bytes(b"underscore-prefixed")
+    (sources_dir / "_private").mkdir()
+    (sources_dir / "_private" / "nested.pdf").write_bytes(b"nested-underscore")
+    (sources_dir / "slides.pptx").write_bytes(b"unsupported-suffix")
+
+    seen_converted: list[str] = []
+
+    def fake_convert(pdf: Path, arm: str, **_k: Any) -> ConversionResult:
+        seen_converted.append(pdf.name)
+        return ConversionResult(
+            arm, str(pdf), ("FORM 10-K\nSeptember 30, 2024",), 0.01, 1, 1, (), 30, 40
+        )
+
+    monkeypatch.setattr(ocr_benchmark, "convert_pdf", fake_convert)
+
+    staged_base = ocr_benchmark._stage_live_sources(
+        sources_dir, tmp_path / "staged_base", "pypdf-baseline"
+    )
+    assert sorted(
+        p.relative_to(staged_base).as_posix() for p in staged_base.rglob("*") if p.is_file()
+    ) == ["valid.pdf"]
+    assert seen_converted == []
+
+    staged_md = ocr_benchmark._stage_live_sources(
+        sources_dir, tmp_path / "staged_md", "pypdfium2-md"
+    )
+    assert sorted(
+        p.relative_to(staged_md).as_posix() for p in staged_md.rglob("*") if p.is_file()
+    ) == ["valid.pdf.jsonl"]
+    assert seen_converted == ["valid.pdf"]
+
+
+def test_m3_live_trial_cap_insufficient_for_hold_halts_cleanly_on_arm2_plus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx_path, sources, _ = _setup_live_gate_env(tmp_path, monkeypatch)
+    ruling = tmp_path / "ruling_sol.md"
+    ruling.write_text(
+        "lifts: live-provider-pause\nby: user\ndate: 2026-11-28\nconfigs: copilot-sol-medium\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        ocr_benchmark,
+        "convert_pdf",
+        lambda pdf, arm, **_k: ConversionResult(
+            arm, str(pdf), ("FORM 10-K\nSeptember 30, 2024",), 0.01, 1, 1, (), 30, 40
+        ),
+    )
+
+    def spend_22(manifest: Path, directory: Path, **_kwargs: Any) -> Path:
+        live_dir = directory / "live"
+        live_dir.mkdir(parents=True, exist_ok=True)
+        (live_dir / "calls.jsonl").write_text(
+            json.dumps({"settled_usd": "22.00", "cost_status": "billed"}) + "\n",
+            encoding="utf-8",
+        )
+        return manifest
+
+    # Arm 1 spends $22.00 of $25.00 trial_cap -> remaining $3.00 < sol-medium single-call hold
+    out_dir = tmp_path / "out_hold_halt"
+    with patch.object(cpos, "run_live_handoffs", side_effect=spend_22):
+        rc = ocr_benchmark.main(
+            [
+                "live",
+                "--context",
+                str(ctx_path),
+                "--sources",
+                str(sources),
+                "--config",
+                "copilot-sol-medium",
+                "--ruling",
+                str(ruling),
+                "--out",
+                str(out_dir),
+                "--arms",
+                "pypdf-baseline",
+                "pypdfium2-md",
+                "--trial-cap",
+                "25",
+            ]
+        )
+    assert rc == 0
+    summary = json.loads((out_dir / "live_benchmark.json").read_text(encoding="utf-8"))
+    assert summary["halted_reason"] == "trial_cap_insufficient_for_hold"
+    assert len(summary["arms"]) == 1
+    assert summary["arms"][0]["arm"] == "pypdf-baseline"
+
+    # Arm 1 itself with cap=$3.00 still propagates LaunchRefused
+    with pytest.raises(LaunchRefused, match="call holds up to USD"):
+        run_live_benchmark(
+            LiveOptions(
+                ctx_path,
+                sources,
+                "copilot-sol-medium",
+                ruling,
+                tmp_path / "out_arm1_fail",
+                arms=("pypdf-baseline",),
+                cap=Decimal(3),
+            )
+        )
+
+
+def test_low1_low2_low3_regressions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Low 1: None cells in raw_values are not coerced to literal "None"
+    czr_gold = tmp_path / "czr_none.json"
+    czr_gold.write_text(
+        json.dumps(
+            [
+                {
+                    "source_id": "czr-fy2025-10k",
+                    "locator": "page:1",
+                    "rows": [{"label": "Net revenues", "raw_values": ["11,200", None]}],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    score = score_extraction_against_caesars_golden(["Net revenues 11,200"], czr_gold)
+    assert score["exact_page_matched_lines"] == 1
+
+    # Low 2: linear O(N) token-based _split_table_cells without regex backtracking
+    assert ocr_benchmark_converters._split_table_cells("Net revenues 1,200 1,100") == [
+        "Net revenues",
+        "1,200",
+        "1,100",
+    ]
+    assert ocr_benchmark_converters._split_table_cells("2024 100 200") == ["2024", "100", "200"]
+    assert ocr_benchmark_converters._split_table_cells("100 200") is None
+    long_non_row = "Item" + " 100" * 500 + " end"
+    assert ocr_benchmark_converters._split_table_cells(long_non_row) is None
+
+    # Low 3: KeyError and TypeError from PdfReader return error ConversionResult cleanly
+    pdf_path = tmp_path / "corrupt.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4\n")
+    for exc in (KeyError("missing"), TypeError("bad xref")):
+        monkeypatch.setattr(
+            ocr_benchmark_converters,
+            "PdfReader",
+            lambda *_a, _e=exc, **_k: (_ for _ in ()).throw(_e),
+        )
+        res = convert_pdf(pdf_path, "pypdf-baseline")
+        assert res.error is not None and res.pages == ()

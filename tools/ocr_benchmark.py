@@ -846,7 +846,9 @@ def _stage_live_sources(
         if not src.is_file():
             continue
         rel = src.relative_to(sources_res)
-        if any(part.startswith(".") for part in rel.parts):
+        if any(part.startswith((".", "_", "~$")) for part in rel.parts):
+            continue
+        if src.suffix.lower() not in cpos_launch.SOURCE_SUFFIXES:
             continue
         if ctx_res is not None and src.resolve() == ctx_res:
             continue
@@ -939,15 +941,21 @@ def run_live_benchmark(opts: LiveOptions) -> dict[str, Any]:
             halted_reason = "trial_cap_reached"
             break
         staged = _stage_live_sources(sources, out / arm / "sources", arm, context_path=context_path)
-        prepared = cpos_launch.prepare(
-            context_path,
-            staged,
-            out / arm / "run",
-            config=opts.config,
-            cap=str(arm_cap),
-            modules=opts.modules,
-            prior=opts.prior,
-        )
+        try:
+            prepared = cpos_launch.prepare(
+                context_path,
+                staged,
+                out / arm / "run",
+                config=opts.config,
+                cap=str(arm_cap),
+                modules=opts.modules,
+                prior=opts.prior,
+            )
+        except LaunchRefused as exc:
+            if trial_cap is not None and completed_arms and "call holds up to USD" in str(exc):
+                halted_reason = "trial_cap_insufficient_for_hold"
+                break
+            raise
         cpos.run_live_handoffs(
             prepared.manifest,
             prepared.directory,

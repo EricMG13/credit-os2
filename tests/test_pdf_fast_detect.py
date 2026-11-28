@@ -5,10 +5,10 @@ from __future__ import annotations
 import hashlib
 import io
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
-from pypdf import PdfReader, PdfWriter
+from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.errors import PyPdfError
 from pypdf.generic import (
     ArrayObject,
@@ -203,7 +203,7 @@ def test_image_xobject_only_returns_false_and_skips_second_pass(
     ],
 )
 def test_malformed_resources_or_xobject_fails_safe_true(stub: dict[str, Any]) -> None:
-    assert _has_form_xobject(stub) is True  # type: ignore[arg-type]
+    assert _has_form_xobject(cast(PageObject, stub)) is True
 
 
 def test_inspection_exception_fails_safe_true() -> None:
@@ -211,7 +211,7 @@ def test_inspection_exception_fails_safe_true() -> None:
         def get_inherited(self, key: str) -> Any:
             raise PyPdfError("corrupt parent cycle")
 
-    assert _has_form_xobject(BrokenPage()) is True  # type: ignore[arg-type]
+    assert _has_form_xobject(cast(PageObject, BrokenPage())) is True
 
 
 # --- 2. pdf_cover_pages -------------------------------------------------------------------------

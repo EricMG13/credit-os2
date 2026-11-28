@@ -831,7 +831,7 @@ def _line_matches_page(row: Mapping[str, Any], page_text: str) -> tuple[bool, in
     norm_page = " ".join(page_text.lower().split())
     label_ok = bool(label) and (label in norm_page)
     raw_vals = row.get("raw_values") if row.get("raw_values") is not None else row.get("values")
-    vals = [v for v in (raw_vals or ()) if str(v).strip()]
+    vals = [v for v in (raw_vals or ()) if v is not None and str(v).strip()]
     neg_tot = 0
     neg_ok = 0
     all_vals_ok = True

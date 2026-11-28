@@ -116,9 +116,6 @@ _RELEVANT_PAGE_RE = re.compile(
     re.IGNORECASE,
 )
 
-_FINANCIAL_ROW_RE = re.compile(
-    r"^(.+?)\s+([($€£]?-?[\d,]+(?:\.\d+)?%?\)?(?:\s+[($€£]?-?[\d,]+(?:\.\d+)?%?\)?)+)$"
-)
 _NUMERIC_TOKEN_RE = re.compile(r"^[($€£]?-?[\d,]+(?:\.\d+)?%?\)?$")
 _PAGE_SUFFIX_RE = re.compile(r"-(\d+)\.png$")
 
@@ -403,6 +400,8 @@ def filter_relevant_pages(
     total = len(pages)
     if total == 0:
         return (), (), 0.0
+    if not any(p.strip() for p in pages):
+        return tuple(pages), (), 0.0
     cover_end = min(3, total)
     kept_indices = list(range(1, cover_end + 1))
     if total <= 3:
@@ -440,13 +439,14 @@ def _split_table_cells(line: str) -> list[str] | None:
     parts = [part.strip() for part in re.split(r" {2,}|\t+", stripped) if part.strip()]
     if len(parts) >= 2:
         return parts
-    match = _FINANCIAL_ROW_RE.match(stripped)
-    if match is None:
+    tokens = stripped.split()
+    tail_start = len(tokens)
+    while tail_start > 1 and _NUMERIC_TOKEN_RE.match(tokens[tail_start - 1]):
+        tail_start -= 1
+    tail = tokens[tail_start:]
+    if len(tail) < 2:
         return None
-    tail = [tok for tok in match.group(2).split() if _NUMERIC_TOKEN_RE.match(tok)]
-    if not tail:
-        return None
-    return [match.group(1).strip(), *tail]
+    return [" ".join(tokens[:tail_start]), *tail]
 
 
 def _format_markdown_table(rows: Sequence[Sequence[str]]) -> list[str]:
@@ -562,7 +562,7 @@ def _run_pypdf_baseline(pdf_path: Path, started: float) -> ConversionResult:
     try:
         reader = PdfReader(str(pdf_path.resolve()))
         pages = [pdf_page_text(page)[0] for page in reader.pages]
-    except (OSError, PyPdfError, ValueError, AttributeError) as exc:
+    except (OSError, PyPdfError, ValueError, AttributeError, KeyError, TypeError) as exc:
         return _error_result("pypdf-baseline", pdf_path, time.perf_counter() - started, str(exc))
     return _build_result("pypdf-baseline", pdf_path, pages, time.perf_counter() - started)
 
@@ -725,7 +725,7 @@ def _run_docling_arm(
     resolved_pdf = str(pdf_path.resolve())
     try:
         expected_pages = len(PdfReader(resolved_pdf).pages)
-    except (OSError, PyPdfError, ValueError, AttributeError) as exc:
+    except (OSError, PyPdfError, ValueError, AttributeError, KeyError, TypeError) as exc:
         return _error_result(arm, pdf_path, time.perf_counter() - started, str(exc))
     force_ocr = "1" if arm == "docling-ocr" else "0"
     cmd = [
@@ -773,7 +773,7 @@ def _run_tesseract_ocr(
     resolved_pdf = str(pdf_path.resolve())
     try:
         expected_pages = len(PdfReader(resolved_pdf).pages)
-    except (OSError, PyPdfError, ValueError, AttributeError) as exc:
+    except (OSError, PyPdfError, ValueError, AttributeError, KeyError, TypeError) as exc:
         return _error_result("tesseract-ocr", pdf_path, time.perf_counter() - started, str(exc))
     with tempfile.TemporaryDirectory(prefix="tesseract-ocr-") as tmp_dir:
         prefix = Path(tmp_dir) / "page"
