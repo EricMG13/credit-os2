@@ -1,0 +1,21 @@
+GOAL: Execute a bounded refactoring and performance optimization sweep on EricMG13/credit-os2 per docs/sweeps/final-audit-sweep/CONTRACT.md and README.md.
+
+SEQUENCE (Stages 0-5, no skipped barriers):
+0. Prepare: refresh BASE from origin/main HEAD, run `gitnexus analyze --index-only <abs-path>` (exclude `.gitnexus/` via `$(git rev-parse --git-path info/exclude)`), verify `OD-4` live status, issue `tools/dev_ledger.py` approval card, record Stage 0 baseline.
+1. Discover Refactoring: run parallel read-only investigators + skeptics (`fallow`, `knip`, `jscpd`, `ruff-gate`, `.importlinter`, `finding-duplicate-functions`, `ponytail-audit`, `rewrite-tournament-sweep`); write `register.md` (max 40 rows total; `OD-1` excludes Signal news).
+2. Launch Refactoring: partition disjoint file ownership across isolated git worktrees; TDD causal test before defect fixes; verify each task with fresh `mx-precise` (+ `mx-invariants`/`mx-adversary` on sensitive code); max 2 normal fix rounds + 1 `mx-autonomous` round 3.
+3. Re-baseline & Discover Perf: strict barrier on final Stage 2 tree. Coordinator runs Chrome DevTools MCP sequentially (or Playwright CDP fallback; lock one harness per dimension). Separate production vs CI/test workloads; rank by `Impact * Confidence / Risk` (`Confidence >= 2`, `score >= 2.0`).
+4. Launch Optimization: land ranked items sequentially/disjointly; verify K=5+1 (or K=3 cold browser) Median + IQR (`gain >= threshold` AND `>= 2 * max(IQR_before, IQR_after)`) or `noise=0` deterministic thresholds; add work-count guards; revert misses.
+5. Pre-merge Send-off: `ponytail-review`, `confidence-review`, `rewrite-tournament` -> final matched `measurements.md` -> full CI + local gates + real-browser/`impeccable` gate on display-affecting diffs + `gitleaks` -> `gitnexus-pr-review` + `mx-architect` -> trim `VERIFICATION.md` (<1,000 lines) -> write `report.md` -> open unmerged PR(s) <= 800 lines.
+
+VOID CONDITIONS: stale BASE; shared checkout across concurrent writers; mixing MCP and CDP across a pair; unverified/below-2x-IQR perf claims; weakened tests; Signal news edits without `OD-1` override; missing display-diff browser/`impeccable` proof; raw traces/secrets committed.
+
+FINAL EVIDENCE TABLE (return verbatim):
+| Item / Check | Scope / Identity | Baseline -> Final (or Exit) | Guard / Artifact |
+|---|---|---|---|
+| BASE & Tree | origin/main SHA -> candidate SHA | | |
+| Gates & Tests | quality_gate, pytest, web, fallow, proof:connected, gitleaks | | |
+| Refactoring Rows | Fixed / Deferred / Decision / Not-a-defect | | register.md |
+| Perf Dimensions | Production & CI/test Median +/- IQR or deterministic bytes | | measurements.md |
+| PR(s) & Verdict | Unmerged PR URL(s) (<=800 lines), mx-architect H/M/L | | report.md |
+Not verified: <explicit list>
