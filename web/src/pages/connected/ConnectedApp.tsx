@@ -1,11 +1,14 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
-import { Button } from "@/components/base/buttons/button";
 import { Workspace } from "./Workspace";
 import { AccountControl } from "./AccountControl";
 import { Skeleton } from "@/components/gap/Skeleton";
-import { PageHeader } from "../../shell/PageHeader";
-import { Shell, type Area } from "../../shell/Shell";
+import type { Area } from "../../shell/Shell";
 import { CleanShell } from "../../clean-sheet/CleanShell";
+import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
+import { LandingPage } from "../../clean-sheet/LandingPage";
+import { NotificationsBell } from "../../clean-sheet/NotificationsDrawer";
+import { AdminConsole } from "../../clean-sheet/AdminConsole";
+import { PageNotFound } from "../../clean-sheet/RecoveryStates";
 import { askAhead, LIBRARY_ADDRESS, snapshotAddress } from "./ahead";
 import type { Mode } from "./api";
 import { COVERAGE_ADDRESS } from "./coverageData";
@@ -115,6 +118,8 @@ const RUN = /^\/run\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,79})\/?$/;
 
 type Route =
   | { kind: "workspace"; signal: boolean }
+  | { kind: "landing" }
+  | { kind: "admin" }
   | { kind: "library" }
   | { kind: "coverage" }
   | { kind: "run-list" }
@@ -128,6 +133,8 @@ type Route =
 function routeOf(path: string, signal: boolean, signedIn = false): Route {
   if (signedIn && (path === "/workspace" || path === "/workspace/"))
     return { kind: "workspace", signal };
+  if (path === "/landing" || path === "/landing/") return { kind: "landing" };
+  if (path === "/admin" || path === "/admin/") return { kind: "admin" };
   if (path === "/" || path === "/index.html") return { kind: "library" };
   if (path === "/coverage" || path === "/coverage/") return { kind: "coverage" };
   if (path === "/runs" || path === "/runs/") return { kind: "run-list" };
@@ -162,7 +169,13 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
 }
 
 function areaOf(route: Route): Area | null {
-  if (route.kind === "workspace") return null;
+  if (
+    route.kind === "workspace" ||
+    route.kind === "landing" ||
+    route.kind === "admin" ||
+    route.kind === "missing"
+  )
+    return null;
   if (route.kind === "signal") return "signal";
   if (route.kind === "coverage") return "coverage";
   return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
@@ -172,12 +185,15 @@ function areaOf(route: Route): Area | null {
 
 function routeTitle(route: Route) {
   if (route.kind === "workspace") return "Workspace";
+  if (route.kind === "landing") return "Platform overview";
+  if (route.kind === "admin") return "Admin console";
   if (route.kind === "start") return "Start a run";
   if (route.kind === "run-list") return "Run activity";
   if (route.kind === "run") return "Run progress";
   if (route.kind === "report") return "Credit report";
   if (route.kind === "signal") return "Signal";
   if (route.kind === "coverage") return "Coverage";
+  if (route.kind === "missing") return "Page not found";
   return "Library";
 }
 
@@ -189,6 +205,8 @@ function CurrentPage({
   navigate,
   signalProfileRevision,
   signIn,
+  signedIn,
+  signal,
 }: {
   route: Route;
   prior: string | null;
@@ -197,8 +215,14 @@ function CurrentPage({
   navigate: (path: string) => void;
   signalProfileRevision: number;
   signIn: boolean;
+  signedIn: boolean;
+  signal: boolean;
 }) {
   if (route.kind === "workspace") return <Workspace signal={route.signal} />;
+  if (route.kind === "landing")
+    return <LandingPage readOnly={readOnly} signIn={signedIn} signal={signal} />;
+  if (route.kind === "admin")
+    return <AdminConsole mode={mode} readOnly={readOnly} signIn={signedIn} signal={signal} />;
   if (route.kind === "library") return <ReportLibrary readOnly={readOnly} />;
   if (route.kind === "coverage") return <Coverage readOnly={readOnly} />;
   if (readOnly && route.kind === "run-list") return <RunReadOnly title="Run activity" />;
@@ -219,26 +243,7 @@ function CurrentPage({
   if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
   if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
   if (route.kind === "signal") return <SignalLive profileRevision={signalProfileRevision} />;
-  return (
-    <>
-      <PageHeader
-        title="Page not found"
-        actions={
-          <>
-            <Button href="/">Open the Library</Button>
-            {!readOnly && (
-              <Button href="/runs" color="secondary">
-                Open Run activity
-              </Button>
-            )}
-          </>
-        }
-      />
-      <p className="reading-copy mt-6 max-w-3xl text-body text-text-secondary">
-        This address has no page. The link may be mistyped, or the report may have been renamed.
-      </p>
-    </>
-  );
+  return <PageNotFound readOnly={readOnly} />;
 }
 
 export function ConnectedApp({
@@ -272,13 +277,45 @@ export function ConnectedApp({
   }, [title]);
   // The Signal screens fill the page region edge to edge, as they do in the design reference.
   const bleed = route.kind === "signal";
-  const ActiveShell = route.kind === "library" ? CleanShell : Shell;
+  const quickItems: PaletteDestination[] = [
+    {
+      id: "nav-landing",
+      label: "Platform overview",
+      href: "/landing",
+      group: "Destinations",
+      detail: "Workspace readiness & modules",
+    },
+    {
+      id: "nav-admin",
+      label: "Admin console",
+      href: "/admin",
+      group: "Destinations",
+      detail: "Runtime mode & pathway USD caps",
+    },
+    ...(signedIn
+      ? [
+          {
+            id: "nav-workspace",
+            label: "Workspace",
+            href: "/workspace",
+            group: "Destinations" as const,
+            detail: "Executive desk home",
+          },
+        ]
+      : []),
+  ];
   return (
-    <ActiveShell
+    <CleanShell
       current={areaOf(route)}
       bleed={bleed}
       sections={sectionsFor(readOnly, signal)}
       symbol="/symbol.svg"
+      quickItems={quickItems}
+      headerExtra={
+        !readOnly ? (
+          <NotificationsBell readOnly={readOnly} signal={signal && !readOnly} />
+        ) : undefined
+      }
       account={
         signedIn ? (
           <AccountControl
@@ -305,9 +342,11 @@ export function ConnectedApp({
             navigate={navigate}
             signalProfileRevision={signalProfileRevision}
             signIn={signIn}
+            signedIn={signedIn}
+            signal={signal}
           />
         </Suspense>
       </PreviewReport>
-    </ActiveShell>
+    </CleanShell>
   );
 }

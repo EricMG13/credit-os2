@@ -57,6 +57,12 @@ function redirectToSignIn() {
   window.location.assign("/sign-in");
 }
 
+const PROFILE_GUIDANCE: Record<ProfileType, string> = {
+  reader: "Can inspect published reports and Coverage cohorts.",
+  analyst: "Can prepare, review, and submit capped runs.",
+  admin: "Full run preparation and governance access.",
+};
+
 export function AccountControl({
   enabled = true,
   navigate = redirectToSignIn,
@@ -150,7 +156,7 @@ export function AccountControl({
       : "Account";
 
   return (
-    <div className="relative flex min-h-14 shrink-0 items-center">
+    <div className="relative flex min-h-[var(--cs-control-h)] shrink-0 items-center">
       <Button
         className="outline-focus-ring"
         size="sm"
@@ -167,26 +173,35 @@ export function AccountControl({
         id="account-controls"
         aria-label="Account controls"
         hidden={!open}
-        className="absolute top-full right-0 z-20 mt-2 w-80 rounded-ds-md border border-border-subtle bg-surface-card p-4 shadow-2"
+        className="cs-ops-popover absolute top-full right-0 z-30 mt-2 w-80 p-4"
       >
         {loaded && account ? (
           <>
-            <p className="text-small font-semibold text-text-primary">{account.display_name}</p>
-            <p className="mt-1 text-small text-text-secondary">
-              {profileName(account.profile_type)} profile
-            </p>
+            <div className="flex items-start justify-between gap-2 border-b border-[var(--cs-border)] pb-3">
+              <div className="min-w-0">
+                <p className="text-small font-semibold text-[var(--cs-ink)]">
+                  {account.display_name}
+                </p>
+                <p className="mt-0.5 text-caption text-[var(--cs-ink-secondary)]">
+                  {PROFILE_GUIDANCE[account.profile_type]}
+                </p>
+              </div>
+              <span className="cs-ops-pill cs-ops-pill-accent shrink-0">
+                {profileName(account.profile_type)} profile
+              </span>
+            </div>
             <form
-              className="mt-4 grid gap-3"
+              className="mt-3.5 grid gap-3"
               onSubmit={(event) => {
                 event.preventDefault();
                 void submitPasscode();
               }}
             >
-              <label className="grid gap-1.5 text-small font-medium text-text-primary">
+              <label className="grid gap-1.5 text-small font-medium text-[var(--cs-ink)]">
                 Admin passcode
                 <input
                   autoComplete="off"
-                  className="min-h-9 rounded-ds-sm border border-border-control bg-surface-card px-3 text-body text-text-primary outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"
+                  className="min-h-9 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] px-3 text-body text-[var(--cs-ink)] outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"
                   type="password"
                   value={passcode}
                   onChange={(event) => {
@@ -195,6 +210,9 @@ export function AccountControl({
                   disabled={busy}
                 />
               </label>
+              <p className="text-caption text-[var(--cs-ink-muted)]">
+                Enter an owner-issued passcode to elevate your active session role.
+              </p>
               <Button
                 type="submit"
                 size="sm"
@@ -204,27 +222,34 @@ export function AccountControl({
                 Use passcode
               </Button>
             </form>
-            <Button
-              className="mt-2"
-              color="tertiary"
-              size="sm"
-              onPress={() => {
-                void signOut();
-              }}
-              isDisabled={busy}
-            >
-              Sign out
-            </Button>
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--cs-border)] pt-3">
+              <a
+                href="/admin"
+                className="text-caption font-semibold text-[var(--cs-accent)] no-underline hover:underline"
+              >
+                Admin console
+              </a>
+              <Button
+                color="tertiary"
+                size="sm"
+                onPress={() => {
+                  void signOut();
+                }}
+                isDisabled={busy}
+              >
+                Sign out
+              </Button>
+            </div>
           </>
         ) : (
-          <p role="status" className="text-small text-text-secondary">
+          <p role="status" className="text-small text-[var(--cs-ink-secondary)]">
             {loaded
               ? "Your account could not be loaded. Refresh to try again."
               : "Loading account…"}
           </p>
         )}
         {message && (
-          <p role="alert" className="mt-3 text-small text-text-secondary">
+          <p role="alert" className="mt-3 text-small text-[var(--cs-ink-secondary)]">
             {message}
           </p>
         )}

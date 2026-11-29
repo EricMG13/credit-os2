@@ -274,7 +274,7 @@ export function RunProgress({
   const keyed = new Set(steps.map((step) => step.state)).size > 1;
   const checked = live ? clockOf(run.observed_at) : undefined;
   return (
-    <>
+    <div className="cs-ops-page">
       <Breadcrumb href="/runs" root="Run activity">
         {run?.issuer_name || "Run"}
       </Breadcrumb>
@@ -475,7 +475,7 @@ export function RunProgress({
             />
           )}
           <Bento>
-            <Tile span={12} label="Pipeline" className="gap-2 p-3 sm:p-4">
+            <Tile span={12} label="Pipeline" className="cs-ops-card gap-2 p-3 sm:p-4">
               <div className={HEADER_GRID}>
                 <SpendBlock spend={spendFigure(run)} parts={spendParts(run)} />
                 <div className={HEADER_BLOCK}>
@@ -534,7 +534,7 @@ export function RunProgress({
                 </Well>
               )}
             </Tile>
-            <Tile span={12} label="Activity" className="gap-2 p-3 sm:p-4">
+            <Tile span={12} label="Activity" className="cs-ops-card gap-2 p-3 sm:p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                 <h2 className="text-h4 font-medium text-text-primary">What just happened</h2>
                 {lines.length > 0 && (
@@ -561,7 +561,7 @@ export function RunProgress({
           className="mt-4"
         >
           <Bento>
-            <Tile span={12} label="Pipeline, loading" className="gap-2 p-3 sm:p-4">
+            <Tile span={12} label="Pipeline, loading" className="cs-ops-card gap-2 p-3 sm:p-4">
               <div className={HEADER_GRID}>
                 <section aria-label="Spend, loading" className={SPEND_BLOCK}>
                   <Well className="border border-border-hairline p-3">
@@ -583,7 +583,7 @@ export function RunProgress({
                 )}
               </Well>
             </Tile>
-            <Tile span={12} label="Activity, loading" className="gap-2 p-3 sm:p-4">
+            <Tile span={12} label="Activity, loading" className="cs-ops-card gap-2 p-3 sm:p-4">
               {problem ? <GapNote>No activity is known.</GapNote> : <Skeleton lines={3} />}
             </Tile>
           </Bento>
@@ -605,6 +605,6 @@ export function RunProgress({
           }}
         />
       )}
-    </>
+    </div>
   );
 }

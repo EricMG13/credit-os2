@@ -1,10 +1,13 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { ConnectedApp } from "./ConnectedApp";
 import { standingApart } from "./start/connectedTesting";
 
 Element.prototype.scrollIntoView = vi.fn();
+beforeAll(async () => {
+  await import("./StartRun");
+});
 beforeEach(() => {
   vi.stubGlobal("crypto", webcrypto);
 });
