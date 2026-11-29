@@ -1,8 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 import sample from "../signal/live/snapshot.sample.json";
 import type { SignalSlice } from "../signal/slice";
+
+beforeAll(async () => {
+  await import("../signal/live/SignalLive");
+});
 
 afterEach(() => {
   cleanup();

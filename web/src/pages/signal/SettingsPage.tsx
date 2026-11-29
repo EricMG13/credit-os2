@@ -5,7 +5,7 @@
 // A reader's list holds Topics and Notifications; on a service it also holds Digests, which any
 // named user builds (spec section 2); the design-reference app's reader list stays as it was.
 // Issuers is a writer's section, listed where the snapshot delivers the watchlist.
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
 import { cx } from "@/utils/cx";
 import { usePageWrite, useSignalActions, type SignalWrite } from "./actions";
@@ -117,11 +117,20 @@ function AccountSettings({ scene, section, writer, state }: SettingsProps) {
     });
   };
   const [visible, setVisible] = useState<ReadonlyMap<string, string>>(new Map());
+  const visibleSeq = useRef(new Map<string, number>());
   const see = (groupId: string, value: string) => {
-    setVisible(new Map(visible).set(groupId, value));
+    const seq = (visibleSeq.current.get(groupId) ?? 0) + 1;
+    visibleSeq.current.set(groupId, seq);
+    setVisible((held) => new Map(held).set(groupId, value));
     if (page === null) return;
     const back = () => {
-      setVisible((held) => new Map([...held].filter(([id]) => id !== groupId)));
+      if (visibleSeq.current.get(groupId) !== seq) return;
+      setVisible((held) => {
+        if (!held.has(groupId)) return held;
+        const next = new Map(held);
+        next.delete(groupId);
+        return next;
+      });
     };
     const word = VISIBILITY.find((v) => v.label === value)?.key;
     if (word === undefined) {
@@ -135,12 +144,14 @@ function AccountSettings({ scene, section, writer, state }: SettingsProps) {
   };
   const live = page !== null;
   const authenticatedProfile = live && profileType !== undefined;
+  const namedLive =
+    live && (profileType !== undefined || (scene.snapshot.viewer.name ?? "").trim() !== "");
   const allowed = (s: (typeof SECTIONS)[number]) =>
     s.id === "accounts"
       ? authenticatedProfile
       : writer ||
         s.reader ||
-        (live && s.id === "digests") ||
+        (namedLive && s.id === "digests") ||
         (authenticatedProfile && s.id === "sources");
   // A snapshot that says nothing of issuers has no Issuers section, for anyone.
   const held = SECTIONS.filter((s) => s.id !== "issuers" || settings.issuers !== null);

@@ -2,7 +2,7 @@
 // into it, and its own thread rules. Over the service's sample (groups 3 Committee prep, 1 Leveraged
 // credit, 2 Shipping desk; topics 1 Packaging, 2 Telecoms, 3 Shipping). Paths, bodies, names and
 // sentences are written out by hand.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import fixture from "../../../../fixtures/signal.json";
 import { SignalActionsContext, type SignalActions } from "../actions";
 import { GroupsSection } from "../settings/GroupsSection";
@@ -12,6 +12,7 @@ import {
   content,
   currentWith,
   lookAgain,
+  never,
   refusal,
   serve,
   showLive,
@@ -520,5 +521,72 @@ describe("Thread rules in the sample", () => {
     expect(block("Shipping desk").getByRole("switch")).toBeChecked();
     expect(fetch).not.toHaveBeenCalled();
     expect(page().queryByText("These apply to every group.")).toBeNull();
+  });
+});
+
+describe("group visibility optimistic updates", () => {
+  const selectButton = (group: string) =>
+    screen.getByRole("button", { name: new RegExp(`Visibility: ${group}`) });
+  const chooseVisibility = (group: string, label: string) => {
+    fireEvent.click(selectButton(group));
+    fireEvent.click(screen.getByRole("option", { name: label }));
+  };
+
+  it("keeps optimistic selections for two different groups visible simultaneously", async () => {
+    const service = serve(currentWith());
+    service.replies.set("POST /signal/api/groups/1/visibility", never);
+    service.replies.set("POST /signal/api/groups/2/visibility", never);
+    showLive("#/signal/main/settings/groups");
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+
+    chooseVisibility("Leveraged credit", "Members only");
+    chooseVisibility("Shipping desk", "Visible to everyone");
+
+    expect(selectButton("Leveraged credit")).toHaveTextContent("Members only");
+    expect(selectButton("Shipping desk")).toHaveTextContent("Visible to everyone");
+  });
+
+  it("keeps the latest selection visible when an earlier toggle settles first", async () => {
+    const service = serve(currentWith());
+    let resolveFirst!: (response: Response) => void;
+    let resolveSecond!: (response: Response) => void;
+    let callCount = 0;
+    service.replies.set("POST /signal/api/groups/3/visibility", () => {
+      callCount += 1;
+      return new Promise<Response>((resolve) => {
+        if (callCount === 1) resolveFirst = resolve;
+        else resolveSecond = resolve;
+      });
+    });
+    showLive("#/signal/main/settings/groups");
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+
+    chooseVisibility("Committee prep", "Visible to everyone");
+    chooseVisibility("Committee prep", "Members only");
+    expect(selectButton("Committee prep")).toHaveTextContent("Members only");
+
+    await waitFor(() => {
+      expect(resolveFirst).toBeTypeOf("function");
+    });
+    service.snapshot = currentWith((snapshot) => {
+      groupOf(snapshot, "3").visibility = "Visible to everyone";
+    });
+    await act(async () => {
+      resolveFirst(Response.json({ visibility: "everyone" }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(selectButton("Committee prep")).toHaveTextContent("Members only");
+
+    await waitFor(() => {
+      expect(resolveSecond).toBeTypeOf("function");
+    });
+    service.snapshot = currentWith((snapshot) => {
+      groupOf(snapshot, "3").visibility = "Members only";
+    });
+    await act(async () => {
+      resolveSecond(Response.json({ visibility: "invited" }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(selectButton("Committee prep")).toHaveTextContent("Members only");
   });
 });

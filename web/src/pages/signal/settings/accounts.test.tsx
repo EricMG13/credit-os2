@@ -47,6 +47,19 @@ function api(accounts: ReturnType<typeof account>[], self: number) {
   return { calls, fetchMock };
 }
 
+function stubLocalAuthMe(me: Record<string, unknown>) {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((path: string) => {
+      calls.push(path);
+      if (path === "/auth/me") return Promise.resolve(Response.json({ account: me }));
+      throw new Error(`Unexpected request ${path}`);
+    }),
+  );
+  return calls;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -73,9 +86,46 @@ describe("Accounts settings", () => {
     expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Profile:/ })).toBeNull();
     expect(calls).toEqual([
-      { path: "/auth/accounts", method: "GET", body: null },
       { path: "/auth/me", method: "GET", body: null },
+      { path: "/auth/accounts", method: "GET", body: null },
     ]);
+  });
+
+  it("shows local work-PC mode without calling /auth/accounts when /auth/me has local: true", async () => {
+    const calls = stubLocalAuthMe({
+      id: 1,
+      display_name: "Eric Green",
+      profile_type: "admin",
+      local: true,
+    });
+
+    render(<AccountsSection profileType="admin" />);
+
+    expect(await screen.findByText(/Eric Green \(Admin\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Local work-PC mode/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Profile:/ })).toBeNull();
+    expect(calls).toEqual(["/auth/me"]);
+  });
+
+  it("fails closed as unreadable when /auth/me reports local: true with a non-positive or non-integer id", async () => {
+    for (const badId of [0, -1, 1.5]) {
+      const calls = stubLocalAuthMe({
+        id: badId,
+        display_name: "Eric",
+        profile_type: "admin",
+        local: true,
+      });
+
+      const { unmount } = render(<AccountsSection profileType="admin" />);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "The account service returned unreadable account data.",
+      );
+      expect(screen.queryByText(/Local work-PC mode/i)).toBeNull();
+      expect(calls).toEqual(["/auth/me"]);
+      unmount();
+    }
   });
 
   it("changes another account's profile and disables it through exact routes", async () => {

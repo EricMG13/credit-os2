@@ -168,4 +168,27 @@ describe("AccountControl", () => {
     expect(container).toBeEmptyDOMElement();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("shows local work-PC mode without passcode form or Sign out when account.local is true", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL): Promise<Response> => {
+      if (requestPath(input) === "/auth/me") {
+        return Promise.resolve(
+          Response.json({
+            account: { id: 1, display_name: "Eric Green", profile_type: "admin", local: true },
+          }),
+        );
+      }
+      throw new Error(`Unexpected request ${requestPath(input)}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AccountControl navigate={vi.fn()} />);
+
+    const trigger = await screen.findByRole("button", { name: "Eric Green · Admin" });
+    fireEvent.click(trigger);
+    expect(screen.getByText("Eric Green")).toBeInTheDocument();
+    expect(screen.getByText("Admin profile · Local work-PC mode")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Admin passcode")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use passcode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+  });
 });
