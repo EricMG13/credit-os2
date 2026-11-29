@@ -112,6 +112,9 @@ class Server(ThreadingHTTPServer):
     """A server bound to ``address`` as given, answering only to that host and its bound port."""
 
     daemon_threads = True
+    # Raise TCP listen backlog from stdlib's default of 5 so concurrent bursts up to
+    # MAX_CONNECTIONS = 64 do not overflow the kernel accept queue on macOS.
+    request_queue_size = 128
     allowed_hosts: frozenset[str]
     advertised_port: int
     origin_scheme = "http"

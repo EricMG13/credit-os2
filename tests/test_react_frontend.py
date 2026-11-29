@@ -6,7 +6,11 @@ import os
 import re
 import shutil
 import threading
+import time
+from collections import OrderedDict
 from collections.abc import Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from http.client import HTTPConnection
 from pathlib import Path
@@ -19,13 +23,16 @@ import update_library
 from openpyxl import load_workbook
 
 from deploy_vii.contracts import PATHWAY_CAP_USD
+from deploy_workflow import credit_snapshot, credit_snapshot_workbook, library_index
+from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.inbox import activity, runs, startup
 from deploy_workflow.inbox.layout import Layout, ensure_layout
 from deploy_workflow.inbox.scheduler import Scheduler
 from deploy_workflow.model.budget import Budget
 from deploy_workflow.run_events import EVENTS, ModuleState, append_event
+from deploy_workflow.run_start import reference_portfolio
 from deploy_workflow.run_start.service import _Server
-from react_frontend import _app_page, make_server, run_activity
+from react_frontend import _app_page, deliverables, make_server, run_activity
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -1098,6 +1105,376 @@ def test_credit_snapshot_downloads_with_a_control_character_in_the_rv_worksheet(
     shown = [c.value for ws in load_workbook(io.BytesIO(body)) for r in ws.iter_rows() for c in r]
     assert "text holds a control character" in shown
     assert not any(isinstance(v, str) and "10021" in v for v in shown)
+
+
+def _long_request(
+    server: _Server, path: str, timeout: float = 30
+) -> tuple[int, bytes, dict[str, str]]:
+    connection = HTTPConnection("127.0.0.1", server.server_address[1], timeout=timeout)
+    try:
+        connection.request("GET", path)
+        reply = connection.getresponse()
+        return reply.status, reply.read(), dict(reply.getheaders())
+    finally:
+        connection.close()
+
+
+def test_credit_snapshot_coalesces_concurrent_identical_requests_and_caches(
+    hosted: _Server, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    _publish_run(root, folder)
+    if hasattr(deliverables, "clear_cache"):
+        deliverables.clear_cache()
+
+    real_workbook_bytes = credit_snapshot_workbook.workbook_bytes
+    counter_lock = threading.Lock()
+    calls = 0
+
+    def counted_workbook_bytes(snapshot: credit_snapshot.Snapshot) -> bytes:
+        nonlocal calls
+        with counter_lock:
+            calls += 1
+        time.sleep(0.05)
+        return real_workbook_bytes(snapshot)
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", counted_workbook_bytes)
+
+    path = SNAPSHOT_PATH.format(folder)
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(lambda _: _long_request(hosted, path), range(10)))
+
+    assert all(status == 200 for status, _, _ in results)
+    assert calls == 1
+    bodies = [body for _, body, _ in results]
+    assert len(set(bodies)) == 1
+    assert load_workbook(io.BytesIO(bodies[0])).sheetnames == list(cs.SHEETS)
+
+    seq_status, seq_body, _ = request(hosted, path)
+    assert seq_status == 200
+    assert seq_body == bodies[0]
+    assert calls == 1
+
+
+def test_credit_snapshot_cache_invalidates_on_portfolio_refresh_and_refuses_tampering(
+    hosted: _Server, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    layout = _publish_run(root, folder)
+    if hasattr(deliverables, "clear_cache"):
+        deliverables.clear_cache()
+
+    real_workbook_bytes = credit_snapshot_workbook.workbook_bytes
+    counter_lock = threading.Lock()
+    calls = 0
+
+    def counted_workbook_bytes(snapshot: credit_snapshot.Snapshot) -> bytes:
+        nonlocal calls
+        with counter_lock:
+            calls += 1
+        return real_workbook_bytes(snapshot)
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", counted_workbook_bytes)
+
+    path = SNAPSHOT_PATH.format(folder)
+    status1, body1, _ = request(hosted, path)
+    assert status1 == 200
+    assert calls == 1
+
+    status2, body2, _ = request(hosted, path)
+    assert status2 == 200
+    assert body2 == body1
+    assert calls == 1
+
+    updated = dataclasses.replace(cs.clo_portfolio(), as_of=date(2026, 3, 21))
+    portfolios.Store(reference_portfolio.standing_root(layout)).save(updated)
+
+    status3, body3, _ = request(hosted, path)
+    assert status3 == 200
+    assert calls == 2
+    assert load_workbook(io.BytesIO(body3)).sheetnames == list(cs.SHEETS)
+
+    handoffs = list(built.folder.glob("requests/CP-1/*/1.response.md"))
+    assert handoffs
+    for handoff in handoffs:
+        handoff.write_bytes(handoff.read_bytes() + b"\nchanged after pinning\n")
+
+    status4, body4, _ = request(hosted, path)
+    assert status4 == 404
+    assert json.loads(body4) == {"error": "credit snapshot unavailable"}
+    assert calls == 2
+
+
+def test_credit_snapshot_singleflight_error_releases_waiters_and_lru_bounds_cache(
+    hosted: _Server, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    layout = _publish_run(root, folder)
+    if hasattr(deliverables, "clear_cache"):
+        deliverables.clear_cache()
+
+    real_workbook_bytes = credit_snapshot_workbook.workbook_bytes
+
+    def failing_workbook_bytes(_snapshot: credit_snapshot.Snapshot) -> bytes:
+        time.sleep(0.05)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", failing_workbook_bytes)
+
+    path = SNAPSHOT_PATH.format(folder)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: request(hosted, path), range(4)))
+
+    assert all(status == 500 for status, _, _ in results)
+    assert not deliverables._IN_FLIGHT
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", real_workbook_bytes)
+    ok_status, ok_body, _ = request(hosted, path)
+    assert ok_status == 200
+    assert load_workbook(io.BytesIO(ok_body)).sheetnames == list(cs.SHEETS)
+
+    deliverables.clear_cache()
+    run = credit_snapshot.load_run(
+        built.folder, [portfolios.Store(reference_portfolio.standing_root(layout))]
+    )
+    lru_calls = 0
+
+    def counted_stub(snap: credit_snapshot.Snapshot) -> bytes:
+        nonlocal lru_calls
+        lru_calls += 1
+        return f"wb-{snap.run_id}".encode()
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", counted_stub)
+    variants = [
+        dataclasses.replace(run, run_id=f"{run.run_id}-{index}")
+        for index in range(deliverables.MAX_CACHED_WORKBOOKS + 1)
+    ]
+    for index in range(deliverables.MAX_CACHED_WORKBOOKS):
+        variant = variants[index]
+        assert deliverables._cached_workbook(variant) == f"wb-{variant.run_id}".encode()
+    assert len(deliverables._CACHE) == deliverables.MAX_CACHED_WORKBOOKS
+    assert lru_calls == deliverables.MAX_CACHED_WORKBOOKS
+
+    # Hit key 0 so it moves to MRU; inserting a new key must evict key 1 (LRU), not key 0.
+    assert deliverables._cached_workbook(variants[0]) == f"wb-{variants[0].run_id}".encode()
+    assert lru_calls == deliverables.MAX_CACHED_WORKBOOKS
+    assert deliverables._cached_workbook(variants[-1]) == f"wb-{variants[-1].run_id}".encode()
+    assert len(deliverables._CACHE) == deliverables.MAX_CACHED_WORKBOOKS
+    assert lru_calls == deliverables.MAX_CACHED_WORKBOOKS + 1
+
+    assert deliverables._cached_workbook(variants[0]) == f"wb-{variants[0].run_id}".encode()
+    assert lru_calls == deliverables.MAX_CACHED_WORKBOOKS + 1
+    assert deliverables._cached_workbook(variants[1]) == f"wb-{variants[1].run_id}".encode()
+    assert lru_calls == deliverables.MAX_CACHED_WORKBOOKS + 2
+
+
+def test_credit_snapshot_downloads_with_lone_surrogate_in_portfolio_findings(
+    hosted: _Server, root: Path
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    _publish_run(root, folder)
+    clo_path = built.stores.standing.root / "clo.json"
+    clo_data = json.loads(clo_path.read_text("utf-8"))
+    clo_data["portfolio"]["findings"] = ["note\ud800"]
+    clo_path.write_text(json.dumps(clo_data), "utf-8")
+
+    deliverables.clear_cache()
+    status, body, _ = request(hosted, SNAPSHOT_PATH.format(folder))
+    assert status == 200
+    assert load_workbook(io.BytesIO(body)).sheetnames == list(cs.SHEETS)
+
+    def digest_of(text: str) -> str:
+        hasher = hashlib.sha256()
+        deliverables._feed_digest(hasher, text)
+        return hasher.hexdigest()
+
+    assert digest_of("\ud800") != digest_of("\ud801")
+    assert digest_of("\ud800") != digest_of("\ufffd")
+
+
+def test_credit_snapshot_cache_setitem_memory_error_releases_waiters_and_clears_inflight(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _FailingCache(OrderedDict[str, bytes]):
+        def __setitem__(self, key: str, value: bytes) -> None:
+            raise MemoryError("cache full")
+
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    run = credit_snapshot.load_run(built.folder, built.stores.both())
+    deliverables.clear_cache()
+    monkeypatch.setattr(deliverables, "_CACHE", _FailingCache())
+
+    build_started = threading.Event()
+    allow_finish = threading.Event()
+    waiter_entered = threading.Event()
+    orig_wait = deliverables._wait_for_flight
+
+    def paused_workbook_bytes(_snapshot: credit_snapshot.Snapshot) -> bytes:
+        build_started.set()
+        assert allow_finish.wait(timeout=5)
+        return b"xlsx-bytes"
+
+    def spied_wait(flight: deliverables._InFlight) -> bytes:
+        waiter_entered.set()
+        return orig_wait(flight)
+
+    monkeypatch.setattr(credit_snapshot, "gather", lambda _run: "gathered")
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", paused_workbook_bytes)
+    monkeypatch.setattr(deliverables, "_wait_for_flight", spied_wait)
+
+    pool = ThreadPoolExecutor(max_workers=2)
+    flight: deliverables._InFlight | None = None
+    try:
+        leader_future = pool.submit(deliverables._cached_workbook, run)
+        assert build_started.wait(timeout=5)
+        assert len(deliverables._IN_FLIGHT) == 1
+        flight = next(iter(deliverables._IN_FLIGHT.values()))
+        waiter_future = pool.submit(deliverables._cached_workbook, run)
+        assert waiter_entered.wait(timeout=5)
+        allow_finish.set()
+
+        with pytest.raises(MemoryError, match="cache full"):
+            leader_future.result(timeout=5)
+        with pytest.raises(RuntimeError, match="credit snapshot build failed: MemoryError"):
+            waiter_future.result(timeout=5)
+    finally:
+        allow_finish.set()
+        done_before_cleanup = flight.done.is_set() if flight is not None else False
+        if flight is not None and not done_before_cleanup:
+            flight.done.set()
+        pool.shutdown(wait=True)
+
+    assert not deliverables._IN_FLIGHT
+    assert done_before_cleanup
+
+
+def test_credit_snapshot_clear_cache_generation_and_non_bytes_rejection(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    run = credit_snapshot.load_run(built.folder, built.stores.both())
+    deliverables.clear_cache()
+    monkeypatch.setattr(credit_snapshot, "gather", lambda _run: "gathered")
+
+    # 1. Generation guard: clear_cache() mid-flight keeps stale output out of _CACHE.
+    build_started = threading.Event()
+    allow_finish = threading.Event()
+
+    def paused_bytes(_snapshot: credit_snapshot.Snapshot) -> bytes:
+        build_started.set()
+        assert allow_finish.wait(timeout=5)
+        return b"stale-xlsx"
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", paused_bytes)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        stale_future = pool.submit(deliverables._cached_workbook, run)
+        assert build_started.wait(timeout=5)
+        deliverables.clear_cache()
+        assert not deliverables._IN_FLIGHT
+        allow_finish.set()
+        assert stale_future.result(timeout=5) == b"stale-xlsx"
+    assert not deliverables._CACHE
+
+    # 2. Non-bytes return fails without entering _CACHE.
+    deliverables.clear_cache()
+    none_result: Any = None
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", lambda _snap: none_result)
+    with pytest.raises(TypeError, match="workbook_bytes must return bytes"):
+        deliverables._cached_workbook(run)
+    assert not deliverables._CACHE
+    assert not deliverables._IN_FLIGHT
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_type"),
+    [
+        (library_index.Refused("stale manifest"), library_index.Refused),
+        (KeyboardInterrupt("aborted"), RuntimeError),
+    ],
+)
+def test_credit_snapshot_waiter_exception_isolation(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: BaseException,
+    expected_type: type[Exception],
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    run = credit_snapshot.load_run(built.folder, built.stores.both())
+    deliverables.clear_cache()
+    monkeypatch.setattr(credit_snapshot, "gather", lambda _run: "gathered")
+
+    started = threading.Event()
+    release = threading.Event()
+    waiter_ready = threading.Barrier(3)
+    orig_wait = deliverables._wait_for_flight
+
+    def failing_bytes(_snapshot: credit_snapshot.Snapshot) -> bytes:
+        started.set()
+        assert release.wait(timeout=5)
+        raise failure
+
+    def barrier_wait(flight: deliverables._InFlight) -> bytes:
+        waiter_ready.wait(timeout=5)
+        return orig_wait(flight)
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", failing_bytes)
+    monkeypatch.setattr(deliverables, "_wait_for_flight", barrier_wait)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        leader_fut = pool.submit(deliverables._cached_workbook, run)
+        assert started.wait(timeout=5)
+        w1 = pool.submit(deliverables._cached_workbook, run)
+        w2 = pool.submit(deliverables._cached_workbook, run)
+        waiter_ready.wait(timeout=5)
+        release.set()
+        with pytest.raises(type(failure)):
+            leader_fut.result(timeout=5)
+        with pytest.raises(expected_type) as exc1:
+            w1.result(timeout=5)
+        with pytest.raises(expected_type) as exc2:
+            w2.result(timeout=5)
+        assert exc1.value is not exc2.value
+    assert not deliverables._IN_FLIGHT
+
+
+def test_credit_snapshot_fingerprint_canonical_and_fallback(
+    root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def digest_of(value: object) -> str:
+        hasher = hashlib.sha256()
+        deliverables._feed_digest(hasher, value)
+        return hasher.hexdigest()
+
+    assert digest_of(("a", "bc")) != digest_of(("ab", "c"))
+    assert digest_of(None) != digest_of("")
+    assert digest_of(1) != digest_of(True)
+    assert digest_of(Decimal("1.0")) != digest_of(Decimal("1.00"))
+    assert digest_of(date(2026, 3, 20)) != digest_of(datetime(2026, 3, 20, tzinfo=UTC))
+    assert digest_of((1, 2)) != digest_of([1, 2])
+    assert digest_of({1, 2}) != digest_of(frozenset({1, 2}))
+    assert digest_of({1, 2}) == digest_of({2, 1})
+    assert digest_of(-0.0) != digest_of(0.0)
+    assert digest_of(float("nan")) == digest_of(float("nan"))
+    assert digest_of({"a": 1, "b": 2}) == digest_of({"b": 2, "a": 1})
+
+    with pytest.raises(TypeError, match="unsupported fingerprint value"):
+        digest_of(object())
+
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    run = credit_snapshot.load_run(built.folder, built.stores.both())
+    bad_exec: dict[str, Any] = {"CP-1": object()}
+    odd_run = dataclasses.replace(run, execution=bad_exec)
+    monkeypatch.setattr(credit_snapshot, "gather", lambda _run: "gathered")
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", lambda _snap: b"uncached-xlsx")
+
+    deliverables.clear_cache()
+    with caplog.at_level("WARNING", logger="react_frontend.deliverables"):
+        assert deliverables._cached_workbook(odd_run) == b"uncached-xlsx"
+    assert "credit snapshot fingerprint skipped" in caplog.text
+    assert not deliverables._CACHE
 
 
 @pytest.mark.parametrize("page", ["/start", "/runs", "/coverage"])

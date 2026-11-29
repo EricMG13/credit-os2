@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import logging
+import math
 import re
+import threading
+from collections import OrderedDict
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
+
+from pydantic import BaseModel
 
 from deploy_workflow import credit_snapshot, credit_snapshot_workbook, http_base, library_index
 from deploy_workflow import reference_portfolios as portfolios
@@ -18,6 +30,217 @@ from . import artifacts
 SNAPSHOT = re.compile(r"/connected/deliverables/([^/]+)/credit-snapshot\.xlsx")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _LOG = logging.getLogger(__name__)
+
+MAX_CACHED_WORKBOOKS = 16
+MAX_CONCURRENT_BUILDS = 2
+
+
+class _Updater(Protocol):
+    def update(self, data: bytes, /) -> None: ...
+
+
+@dataclass
+class _InFlight:
+    generation: int = 0
+    done: threading.Event = field(default_factory=threading.Event)
+    data: bytes | None = None
+    refused_reason: str | None = None
+    error_summary: str | None = None
+
+
+_CACHE_LOCK = threading.Lock()
+_BUILD_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_BUILDS)
+_CACHE: OrderedDict[str, bytes] = OrderedDict()
+_IN_FLIGHT: dict[str, _InFlight] = {}
+_CACHE_GENERATION = 0
+
+
+def clear_cache() -> None:
+    """Clear the cached Credit Snapshot workbooks (primarily for tests)."""
+    global _CACHE_GENERATION
+    with _CACHE_LOCK:
+        _CACHE_GENERATION += 1
+        _CACHE.clear()
+        _IN_FLIGHT.clear()
+
+
+def _feed_bytes(hasher: _Updater, tag: bytes, payload: bytes) -> None:
+    hasher.update(tag)
+    hasher.update(len(payload).to_bytes(8, "big"))
+    hasher.update(payload)
+
+
+def _feed_text(hasher: _Updater, tag: bytes, text: str) -> None:
+    _feed_bytes(hasher, tag, text.encode("utf-8", "surrogatepass"))
+
+
+def _scalar_bytes(value: object) -> tuple[bytes, bytes] | None:
+    result: tuple[bytes, bytes] | None = None
+    if value is None:
+        result = (b"NONE", b"")
+    elif isinstance(value, bool):
+        result = (b"BOOL", b"\x01" if value else b"\x00")
+    elif isinstance(value, int):
+        result = (b"INT_", str(value).encode("utf-8"))
+    elif isinstance(value, float):
+        text = "nan" if math.isnan(value) else repr(value)
+        result = (b"FLT_", text.encode("utf-8"))
+    elif isinstance(value, Decimal):
+        result = (b"DEC_", str(value).encode("utf-8"))
+    elif isinstance(value, str):
+        result = (b"STR_", value.encode("utf-8", "surrogatepass"))
+    elif isinstance(value, bytes):
+        result = (b"BYT_", value)
+    elif isinstance(value, datetime):
+        result = (b"DTTM", value.isoformat().encode("utf-8"))
+    elif isinstance(value, date):
+        result = (b"DATE", value.isoformat().encode("utf-8"))
+    return result
+
+
+def _feed_dataclass(hasher: _Updater, value: Any) -> None:
+    cls = type(value)
+    _feed_text(hasher, b"DCLS", f"{cls.__module__}.{cls.__qualname__}")
+    dc_fields = dataclasses.fields(value)
+    hasher.update(len(dc_fields).to_bytes(8, "big"))
+    for item in dc_fields:
+        _feed_text(hasher, b"FLDN", item.name)
+        _feed_digest(hasher, getattr(value, item.name))
+
+
+def _feed_mapping(hasher: _Updater, mapping: Mapping[Any, Any]) -> None:
+    items = sorted(mapping.items(), key=lambda item: (type(item[0]).__qualname__, repr(item[0])))
+    hasher.update(b"MAP_")
+    hasher.update(len(items).to_bytes(8, "big"))
+    for key, val in items:
+        _feed_digest(hasher, key)
+        _feed_digest(hasher, val)
+
+
+def _feed_sequence(hasher: _Updater, tag: bytes, items: Sequence[object]) -> None:
+    hasher.update(tag)
+    hasher.update(len(items).to_bytes(8, "big"))
+    for item in items:
+        _feed_digest(hasher, item)
+
+
+def _feed_set(hasher: _Updater, tag: bytes, items: AbstractSet[object]) -> None:
+    digests: list[bytes] = []
+    for item in items:
+        sub = hashlib.sha256()
+        _feed_digest(sub, item)
+        digests.append(sub.digest())
+    digests.sort()
+    hasher.update(tag)
+    hasher.update(len(digests).to_bytes(8, "big"))
+    for item_digest in digests:
+        hasher.update(item_digest)
+
+
+def _feed_digest(hasher: _Updater, value: object) -> None:
+    scalar = _scalar_bytes(value)
+    if scalar is not None:
+        _feed_bytes(hasher, scalar[0], scalar[1])
+    elif not isinstance(value, type) and dataclasses.is_dataclass(value):
+        _feed_dataclass(hasher, value)
+    elif isinstance(value, BaseModel):
+        _feed_text(hasher, b"PYD_", type(value).__qualname__)
+        _feed_digest(hasher, value.model_dump(mode="json"))
+    elif isinstance(value, Mapping):
+        _feed_mapping(hasher, value)
+    elif isinstance(value, (tuple, list)):
+        _feed_sequence(hasher, b"TUPL" if isinstance(value, tuple) else b"LIST", value)
+    elif isinstance(value, (set, frozenset)):
+        _feed_set(hasher, b"SET_" if isinstance(value, set) else b"FSET", value)
+    else:
+        raise TypeError(f"unsupported fingerprint value: {type(value).__qualname__}")
+
+
+def _run_fingerprint(run: credit_snapshot.SnapshotRun) -> str:
+    hasher = hashlib.sha256()
+    _feed_digest(hasher, run)
+    return hasher.hexdigest()
+
+
+def _lookup_or_join(digest: str) -> bytes | tuple[_InFlight, bool]:
+    with _CACHE_LOCK:
+        cached = _CACHE.get(digest)
+        if cached is not None:
+            _CACHE.move_to_end(digest)
+            return cached
+        existing = _IN_FLIGHT.get(digest)
+        if existing is not None:
+            return existing, False
+        flight = _InFlight(generation=_CACHE_GENERATION)
+        _IN_FLIGHT[digest] = flight
+        return flight, True
+
+
+def _wait_for_flight(flight: _InFlight) -> bytes:
+    flight.done.wait()
+    if flight.refused_reason is not None:
+        raise library_index.Refused(flight.refused_reason)
+    if flight.error_summary is not None:
+        raise RuntimeError(f"credit snapshot build failed: {flight.error_summary}")
+    if flight.data is None:
+        raise RuntimeError("singleflight leader finished without data or error")
+    return flight.data
+
+
+def _record_flight_error(flight: _InFlight, exc: BaseException) -> None:
+    if isinstance(exc, library_index.Refused):
+        flight.refused_reason = str(exc)
+        return
+    detail = str(exc)
+    name = type(exc).__qualname__
+    flight.error_summary = f"{name}: {detail}" if detail else name
+
+
+def _build_and_store(digest: str, flight: _InFlight, run: credit_snapshot.SnapshotRun) -> bytes:
+    completed = False
+    try:
+        with _BUILD_SEMAPHORE:
+            data = credit_snapshot_workbook.workbook_bytes(credit_snapshot.gather(run))
+        if not isinstance(data, bytes):
+            raise TypeError("workbook_bytes must return bytes")
+        with _CACHE_LOCK:
+            if flight.generation == _CACHE_GENERATION:
+                _CACHE[digest] = data
+                _CACHE.move_to_end(digest)
+                while len(_CACHE) > MAX_CACHED_WORKBOOKS:
+                    _CACHE.popitem(last=False)
+            flight.data = data
+            completed = True
+        return data
+    except BaseException as exc:
+        with _CACHE_LOCK:
+            flight.data = None
+            _record_flight_error(flight, exc)
+        raise
+    finally:
+        with _CACHE_LOCK:
+            if not completed and flight.refused_reason is None and flight.error_summary is None:
+                flight.error_summary = "credit snapshot build aborted"
+            if _IN_FLIGHT.get(digest) is flight:
+                _IN_FLIGHT.pop(digest, None)
+            flight.done.set()
+
+
+def _cached_workbook(run: credit_snapshot.SnapshotRun) -> bytes:
+    try:
+        digest = _run_fingerprint(run)
+    except TypeError as error:
+        _LOG.warning("credit snapshot fingerprint skipped (%s); building uncached", error)
+        with _BUILD_SEMAPHORE:
+            return credit_snapshot_workbook.workbook_bytes(credit_snapshot.gather(run))
+
+    slot = _lookup_or_join(digest)
+    if isinstance(slot, bytes):
+        return slot
+    flight, leader = slot
+    if not leader:
+        return _wait_for_flight(flight)
+    return _build_and_store(digest, flight, run)
 
 
 def _stores(layout: Layout, folder: str) -> list[portfolios.Store]:
@@ -49,7 +272,7 @@ def reply(
         raise http_base.refuse(404, "credit snapshot unavailable")
     try:
         run = credit_snapshot.load_run(path, _stores(layout, folder))
-        data = credit_snapshot_workbook.workbook_bytes(credit_snapshot.gather(run))
+        data = _cached_workbook(run)
     except library_index.Refused as reason:
         _LOG.warning("credit snapshot refused for run %r: %s", folder, reason)
         raise http_base.refuse(404, "credit snapshot unavailable") from None

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from deploy_workflow.inbox.layout import Layout
-from react_frontend import _library_index
+from react_frontend import _library_index, library_cards
 
 
 def publication(
@@ -228,3 +228,30 @@ def test_blocked_metadata_follows_the_readers_first_nonempty_level_three_rule(
     assert "not_assessable" not in _report_entries(snapshot)["case"]
     snapshot["workspace"]["outputs"]["case/CP-6.md"]["state"] = {"established": False}
     assert _report_entries(snapshot)["case"]["not_assessable"] == ["CP-6"]
+
+
+def test_reader_visible_uses_bounded_pure_string_cache_without_changing_rules() -> None:
+    cache_fn = library_cards._reader_visible_text
+    assert hasattr(cache_fn, "cache_info")
+    assert cache_fn.cache_info().maxsize == 2048
+    cache_fn.cache_clear()
+
+    cases = [
+        ("Leverage is stable at 3.2x.", True),
+        ("Debt is USD 3,105m; cover is 2.67x.\nBasis: filing.txt, p. 2.", True),
+        ("Leverage is stable at 3.2x. [CP-1, p. 2]", True),
+        ("Module status: skipped due to missing inputs.", False),
+        ("Run SKILL check before accepting output.", False),
+        ("Cash flow is missing (G1) across Q4.", False),
+        ("2.5x (G1) remains well above the covenant floor.", True),
+        ("Debt schedule reported on p. 14.", False),
+        ("Coverage improved over 4 pp year-on-year.", True),
+        ("Summary appears on the front page.", True),
+    ]
+    for _ in range(2):
+        for text, expected in cases:
+            assert library_cards._reader_visible({"text": text}) is expected
+
+    info = cache_fn.cache_info()
+    assert info.misses == len(cases)
+    assert info.hits >= len(cases)

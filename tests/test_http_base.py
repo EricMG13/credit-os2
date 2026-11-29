@@ -8,6 +8,7 @@ this base, passes.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import socket
 import socketserver
@@ -531,6 +532,54 @@ def test_connections_beyond_the_ceiling_are_closed_and_slots_are_returned(toy, m
         assert time.monotonic() < deadline
         time.sleep(0.01)
     assert toy.ask("GET", "/")[0] == 200
+
+
+def test_server_configures_listen_backlog_above_connection_ceiling(monkeypatch):
+    backlogs: list[int] = []
+    real_listen = socket.socket.listen
+
+    def record_listen(sock: socket.socket, *args: int) -> None:
+        if args:
+            backlogs.append(args[0])
+        real_listen(sock, *args)
+
+    monkeypatch.setattr(socket.socket, "listen", record_listen)
+    server = _Plain(("127.0.0.1", 0), _PlainHandler)
+    try:
+        assert len(backlogs) == 1
+        assert backlogs[0] >= 128
+        assert http_base.Server.request_queue_size == 128
+        assert backlogs[0] >= run_start_service.MAX_CONNECTIONS
+    finally:
+        server.server_close()
+
+
+def test_burst_up_to_connection_ceiling_completes_without_drops(toy):
+    request = f"GET / HTTP/1.1\r\nHost: {toy.host}\r\nConnection: close\r\n\r\n".encode()
+
+    async def one_request() -> tuple[int, dict[str, str], bytes]:
+        reader, writer = await asyncio.open_connection("127.0.0.1", toy.port)
+        try:
+            writer.write(request)
+            await writer.drain()
+            raw = await reader.read()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+        return parse(raw)
+
+    async def burst() -> list[tuple[int, dict[str, str], bytes]]:
+        return await asyncio.gather(*(one_request() for _ in range(64)))
+
+    results = asyncio.run(asyncio.wait_for(burst(), timeout=10))
+    assert len(results) == 64
+    assert all((status, body) == (200, b"page") for status, _, body in results)
+
+    server = cast(http_base.Server, toy.server)
+    deadline = time.monotonic() + 3
+    while server.active_connections:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
 
 
 # -- files ------------------------------------------------------------------------------------
