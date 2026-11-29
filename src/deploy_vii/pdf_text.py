@@ -7,7 +7,7 @@ import io
 import logging
 import re
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import NoReturn, Protocol, cast
 
@@ -159,43 +159,76 @@ def _split_table_cells(line: str) -> list[str] | None:
     return [" ".join(tokens[:tail_start]), *tail]
 
 
-def _format_markdown_table(rows: Sequence[Sequence[str]]) -> list[str]:
+def _format_markdown_table(rows: Sequence[Sequence[str]]) -> Iterator[str]:
     width = max(len(row) for row in rows)
-    formatted: list[str] = []
-    for row in rows:
+    for idx, row in enumerate(rows):
         cells = [cell.replace("|", "\\|") for cell in row]
         cells.extend([""] * (width - len(cells)))
-        formatted.append("| " + " | ".join(cells) + " |")
-    sep = "| " + " | ".join(["---"] * width) + " |"
-    return [formatted[0], sep, *formatted[1:]]
+        yield "| " + " | ".join(cells) + " |"
+        if idx == 0:
+            yield "| " + " | ".join(["---"] * width) + " |"
 
 
-def _flush_table_buf(table_buf: list[tuple[str, list[str]]], out: list[str]) -> None:
+def _append_markdown_line(
+    out: list[str], line: str, emitted_chars: int, max_chars: int | None
+) -> int:
+    next_chars = emitted_chars + (1 if out else 0) + len(line)
+    if max_chars is not None and next_chars > max_chars:
+        raise ValueError("extracted PDF text exceeds limit")
+    out.append(line)
+    return next_chars
+
+
+def _flush_table_buf(
+    table_buf: list[tuple[str, list[str]]],
+    out: list[str],
+    emitted_chars: int,
+    max_chars: int | None,
+) -> int:
     if len(table_buf) >= 2 and any(
         ch.isdigit() for _, row in table_buf for cell in row for ch in cell
     ):
         width = max(len(row) for _, row in table_buf)
         if len(table_buf) * width <= MAX_TABLE_CELLS:
-            out.extend(_format_markdown_table([row for _, row in table_buf]))
+            for md_line in _format_markdown_table([row for _, row in table_buf]):
+                emitted_chars = _append_markdown_line(out, md_line, emitted_chars, max_chars)
             table_buf.clear()
-            return
-    out.extend(raw_line for raw_line, _ in table_buf)
+            return emitted_chars
+    for raw_line, _ in table_buf:
+        emitted_chars = _append_markdown_line(out, raw_line, emitted_chars, max_chars)
     table_buf.clear()
+    return emitted_chars
 
 
-def lines_to_markdown(raw: str) -> str:
+def lines_to_markdown(raw: str, *, max_chars: int | None = MAX_PDF_TEXT_CHARS) -> str:
     """Reconstruct Markdown pipe tables for numeric multi-column blocks while keeping prose."""
+    if max_chars is not None and max_chars < 0:
+        raise ValueError("extracted PDF text exceeds limit")
     normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
     out: list[str] = []
+    emitted_chars = 0
     table_buf: list[tuple[str, list[str]]] = []
+    table_raw_chars = 0
+    table_width = 0
     for line in normalized.splitlines():
         cells = _split_table_cells(line)
         if cells is not None:
-            table_buf.append((line.rstrip(), cells))
+            raw_line = line.rstrip()
+            table_buf.append((raw_line, cells))
+            table_raw_chars += (1 if out or len(table_buf) > 1 else 0) + len(raw_line)
+            table_width = max(table_width, len(cells))
+            if (
+                max_chars is not None
+                and len(table_buf) * table_width > MAX_TABLE_CELLS
+                and emitted_chars + table_raw_chars > max_chars
+            ):
+                raise ValueError("extracted PDF text exceeds limit")
         else:
-            _flush_table_buf(table_buf, out)
-            out.append(line.rstrip())
-    _flush_table_buf(table_buf, out)
+            emitted_chars = _flush_table_buf(table_buf, out, emitted_chars, max_chars)
+            table_raw_chars = 0
+            table_width = 0
+            emitted_chars = _append_markdown_line(out, line.rstrip(), emitted_chars, max_chars)
+    _flush_table_buf(table_buf, out, emitted_chars, max_chars)
     return "\n".join(out)
 
 
@@ -292,10 +325,23 @@ def _is_pdfium_encrypted_error(exc: Exception) -> bool:
     return err_code in (4, 5) or "password" in msg or "security" in msg
 
 
+_ENCRYPTION_ERROR_TOKENS = (
+    "aes",
+    "encrypt",
+    "cryptography",
+    "security",
+    "subfilter",
+    "stmf",
+    "strf",
+    "eff",
+    "/crypt",
+)
+
+
 def is_pypdf_encryption_error(exc: Exception) -> bool:
     """Return True when a pypdf DependencyError/NotImplementedError stems from encryption."""
     msg = str(exc).lower()
-    return any(token in msg for token in ("aes", "encrypt", "cryptography", "security"))
+    return any(token in msg for token in _ENCRYPTION_ERROR_TOKENS)
 
 
 def raise_pypdf_error(exc: Exception) -> NoReturn:
@@ -410,7 +456,8 @@ def extract_pdf_pages(raw: bytes, *, markdown: bool = True) -> list[str]:
     formatted: list[str] = []
     formatted_chars = 0
     for page in pages:
-        md_page = lines_to_markdown(page)
+        remaining = MAX_PDF_TEXT_CHARS - formatted_chars
+        md_page = lines_to_markdown(page, max_chars=remaining)
         formatted_chars += len(md_page)
         if formatted_chars > MAX_PDF_TEXT_CHARS:
             raise ValueError("extracted PDF text exceeds limit")

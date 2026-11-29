@@ -540,6 +540,9 @@ def _read_pypdf_cover(raw: bytes, limit: int) -> list[str]:
         has_text = False
         total_chars = 0
         for page in reader.pages:
+            content = page.get_contents()
+            if content is not None and len(content.get_data()) > pdf_text.MAX_PDF_BYTES:
+                raise ValueError("PDF page content stream exceeds size limit")
             text = pdf_page_text(page)[0]
             total_chars += len(text)
             if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:

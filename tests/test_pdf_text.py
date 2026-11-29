@@ -764,3 +764,150 @@ def test_handoff_pdf_cover_pages_enforces_size_page_and_char_caps(
     monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", 5)
     with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
         handoff.pdf_cover_pages(text_pdf, limit=3)
+
+
+def test_lines_to_markdown_aborts_incrementally_at_max_chars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    block = "\n".join(["\t".join(["1"] * 64)] + ["a\t1" for _ in range(311)])
+    many_blocks = "\n\n".join([block] * 20)
+    total_lines = len(many_blocks.splitlines())
+    seen_lines = 0
+    orig_split = pdf_text._split_table_cells
+
+    def counting_split(line: str) -> list[str] | None:
+        nonlocal seen_lines
+        seen_lines += 1
+        return orig_split(line)
+
+    monkeypatch.setattr(pdf_text, "_split_table_cells", counting_split)
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        lines_to_markdown(many_blocks, max_chars=1_000)
+    assert seen_lines < total_lines // 5
+
+    # Exact boundary and max_chars=None remain valid.
+    assert lines_to_markdown("1234", max_chars=4) == "1234"
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        lines_to_markdown("12345", max_chars=4)
+    assert lines_to_markdown("a  1\nb  2", max_chars=None).startswith("| a | 1 |")
+
+
+def test_extract_pdf_pages_passes_remaining_char_budget_to_lines_to_markdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    p1 = _text_stream("Row   1   2", y=700) + b" " + _text_stream("Val   3   4", y=680)
+    p2 = _text_stream("Next   5   6", y=700) + b" " + _text_stream("More   7   8", y=680)
+    pdf = _make_pdf([p1, p2])
+    md_p1_len = len(lines_to_markdown(extract_pdf_pages(pdf, markdown=False)[0]))
+
+    seen_budgets: list[int | None] = []
+    orig_l2m = pdf_text.lines_to_markdown
+
+    def spy_l2m(raw: str, *, max_chars: int | None = pdf_text.MAX_PDF_TEXT_CHARS) -> str:
+        seen_budgets.append(max_chars)
+        return orig_l2m(raw, max_chars=max_chars)
+
+    monkeypatch.setattr(pdf_text, "lines_to_markdown", spy_l2m)
+    budget = md_p1_len + 10
+    monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", budget)
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        extract_pdf_pages(pdf, markdown=True)
+    assert seen_budgets == [budget, 10]
+
+
+def test_is_pypdf_encryption_error_handles_subfilter_stmf_strf_eff_and_crypt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for msg in (
+        "/SubFilter NOT supported",
+        "StmF Method /MyCustomCFM NOT supported!",
+        "StrF Method /MyCustomCFM NOT supported!",
+        "EFF Method /MyCustomCFM NOT supported!",
+        "Unsupported filter /Crypt",
+    ):
+        assert pdf_text.is_pypdf_encryption_error(NotImplementedError(msg)) is True
+    assert (
+        pdf_text.is_pypdf_encryption_error(NotImplementedError("Unsupported filter /Foo")) is False
+    )
+
+    monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda: None)
+    subfilter_pdf = _make_xref_pdf(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+            b"<< /Length 2 >>\nstream\nBT\nendstream",
+            b"<< /Filter /Standard /SubFilter /adbe.pkcs7.s5 /V 4 /R 4 /O <"
+            + b"aa" * 32
+            + b"> /U <"
+            + b"bb" * 32
+            + b"> /P -4 >>",
+        ],
+        trailer_extra="/Encrypt 5 0 R",
+    )
+    stmf_pdf = _make_xref_pdf(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+            b"<< /Length 2 >>\nstream\nBT\nendstream",
+            b"<< /Filter /Standard /V 4 /R 4 /O <"
+            + b"aa" * 32
+            + b"> /U <"
+            + b"bb" * 32
+            + b"> /P -4 /CF << /StdCF << /CFM /MyCustomCFM >> >> /StmF /StdCF >>",
+        ],
+        trailer_extra="/Encrypt 5 0 R",
+    )
+    crypt_pdf = _make_xref_pdf(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+            (
+                b"<< /Filter /Crypt /DecodeParms << /Type /CryptFilterDecodeParms /Name /StdCF >> "
+                b"/Length 4 >>\nstream\nabcd\nendstream"
+            ),
+        ]
+    )
+    for enc_pdf in (subfilter_pdf, stmf_pdf, crypt_pdf):
+        monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            extract_pdf_pages(enc_pdf)
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            handoff.pdf_cover_pages(enc_pdf, limit=3)
+
+
+def test_handoff_pdf_cover_pages_refuses_oversized_content_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pypdf.generic import ArrayObject
+
+    writer = PdfWriter()
+    font = writer._add_object(
+        DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+    )
+    stream = DecodedStreamObject()
+    stream.set_data(b" " * 10_000)
+    stream = stream.flate_encode()
+    ref = writer._add_object(stream)
+    page = writer.add_blank_page(612, 792)
+    page[NameObject("/Contents")] = ArrayObject([ref] * 10)
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+    )
+    buf = io.BytesIO()
+    writer.write(buf)
+    bomb_pdf = buf.getvalue()
+    assert len(bomb_pdf) < 50_000
+
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    monkeypatch.setattr(pdf_text, "MAX_PDF_BYTES", 50_000)
+    with pytest.raises(ValueError, match="PDF page content stream exceeds size limit"):
+        handoff.pdf_cover_pages(bomb_pdf, limit=3)
