@@ -1,0 +1,570 @@
+"""PowerPoint decks (.pptx) in an issuer folder: streaming ZIP/XML text extraction."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+
+import pytest
+
+import deploy_workflow.pptx_text as pptx_mod
+from deploy_workflow.pptx_text import SlideText, pptx_slides, pptx_text
+
+NS_P = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+NS_A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+NS_R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+NS_REL = 'xmlns="http://schemas.openxmlformats.org/package/2006/relationships"'
+NS_C = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"'
+NS_MC = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
+
+TYPE_SLIDE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide"
+TYPE_CHART = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart"
+TYPE_NOTES = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide"
+TYPE_HYPERLINK = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+
+
+def _rels_xml(rels: list[tuple[str, str, str, str | None]]) -> str:
+    items: list[str] = []
+    for rel_id, rel_type, target, mode in rels:
+        mode_attr = f' TargetMode="{mode}"' if mode is not None else ""
+        items.append(
+            f'<Relationship Id="{rel_id}" Type="{rel_type}" Target="{target}"{mode_attr}/>'
+        )
+    return f"<Relationships {NS_REL}>{''.join(items)}</Relationships>"
+
+
+def _slide_xml(sp_tree_inner: str, *, show: str | None = None) -> str:
+    show_attr = f' show="{show}"' if show is not None else ""
+    return (
+        f"<p:sld {NS_P} {NS_A} {NS_R} {NS_MC}{show_attr}>"
+        f"<p:cSld><p:spTree>{sp_tree_inner}</p:spTree></p:cSld>"
+        "</p:sld>"
+    )
+
+
+def _sp_xml(paragraphs: str, *, ph_type: str | None = None) -> str:
+    ph = f'<p:ph type="{ph_type}"/>' if ph_type else ""
+    return (
+        '<p:sp><p:nvSpPr><p:cNvPr id="1" name="s"/><p:cNvSpPr/>'
+        f"<p:nvPr>{ph}</p:nvPr></p:nvSpPr>"
+        f"<p:txBody><a:bodyPr/>{paragraphs}</p:txBody></p:sp>"
+    )
+
+
+def _para_xml(*runs: str) -> str:
+    return f"<a:p>{''.join(runs)}</a:p>"
+
+
+def _run_xml(text: str) -> str:
+    return f'<a:r><a:rPr lang="en-US"/><a:t>{text}</a:t></a:r>'
+
+
+def _build_pptx(
+    slides: list[tuple[str, str, str]],
+    *,
+    extra: dict[str, str | bytes] | None = None,
+    compress_type: int = zipfile.ZIP_STORED,
+) -> bytes:
+    """Build a minimal .pptx from ``(rId, target, slide_xml)`` entries in deck order."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=compress_type) as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        sld_ids = "".join(
+            f'<p:sldId id="{256 + idx}" r:id="{rel_id}"/>'
+            for idx, (rel_id, _target, _xml) in enumerate(slides)
+        )
+        pres = f"<p:presentation {NS_P} {NS_R}><p:sldIdLst>{sld_ids}</p:sldIdLst></p:presentation>"
+        archive.writestr("ppt/presentation.xml", pres)
+        pres_rels = [(rel_id, TYPE_SLIDE, target, None) for rel_id, target, _xml in slides]
+        archive.writestr("ppt/_rels/presentation.xml.rels", _rels_xml(pres_rels))
+        for _rel_id, target, xml in slides:
+            member_path = target.lstrip("/") if target.startswith("/") else f"ppt/{target}"
+            archive.writestr(member_path, xml)
+        for name, content in (extra or {}).items():
+            archive.writestr(name, content)
+    return out.getvalue()
+
+
+def test_deck_order_differs_from_filename_order_and_supports_root_relative_targets() -> None:
+    slide1 = _slide_xml(_sp_xml(_para_xml(_run_xml("Second in deck"))))
+    slide2 = _slide_xml(_sp_xml(_para_xml(_run_xml("First in deck"))))
+    raw = _build_pptx(
+        [
+            ("rId2", "slides/slide2.xml", slide2),
+            ("rId1", "/ppt/slides/slide1.xml", slide1),
+        ]
+    )
+    assert pptx_slides(raw) == [
+        SlideText(number=1, text="First in deck", hidden=False),
+        SlideText(number=2, text="Second in deck", hidden=False),
+    ]
+    assert pptx_text(raw) == "Slide 1\nFirst in deck\n\nSlide 2\nSecond in deck"
+
+
+def test_shapes_fields_tabs_breaks_properties_and_sldnum_skipped() -> None:
+    p_props = '<a:pPr algn="l"><a:tabLst><a:tab pos="720"/></a:tabLst></a:pPr>'
+    para = (
+        f"<a:p>{p_props}"
+        + _run_xml("Revenue")
+        + "<a:r><a:t>\t</a:t></a:r>"
+        + '<a:r><a:t>1,200</a:t></a:r><a:br/><a:fld type="datetime"><a:t>FY25</a:t></a:fld>'
+        + "<a:r><a:tab/><a:t>OK</a:t></a:r>"
+        + '<a:endParaRPr lang="en-US"/></a:p>'
+    )
+    slide_num_shape = _sp_xml(_para_xml(_run_xml("99")), ph_type="sldNum")
+    raw = _build_pptx([("rId1", "slides/slide1.xml", _slide_xml(_sp_xml(para) + slide_num_shape))])
+    assert pptx_slides(raw) == [SlideText(number=1, text="Revenue\t1,200\nFY25\tOK")]
+
+
+def test_grouped_shapes_and_nesting_depth_limit() -> None:
+    grouped = f"<p:grpSp>{_sp_xml(_para_xml(_run_xml('Inside group')))}</p:grpSp>"
+    raw = _build_pptx([("rId1", "slides/slide1.xml", _slide_xml(grouped))])
+    assert pptx_slides(raw) == [SlideText(number=1, text="Inside group")]
+
+    deep_inner = _sp_xml(_para_xml(_run_xml("Too deep")))
+    for _ in range(pptx_mod.MAX_XML_DEPTH + 1):
+        deep_inner = f"<p:grpSp>{deep_inner}</p:grpSp>"
+    deep_raw = _build_pptx([("rId1", "slides/slide1.xml", _slide_xml(deep_inner))])
+    with pytest.raises(ValueError, match="depth limit"):
+        pptx_slides(deep_raw)
+
+
+def test_tables_with_multi_paragraph_cells() -> None:
+    cell_a1 = f"<a:tc><a:txBody>{_para_xml(_run_xml('Facility'))}</a:txBody></a:tc>"
+    cell_b1 = f"<a:tc><a:txBody>{_para_xml(_run_xml('USD m'))}</a:txBody></a:tc>"
+    cell_a2 = (
+        f"<a:tc><a:txBody>{_para_xml(_run_xml('Term Loan'))}"
+        f"{_para_xml(_run_xml('Tranche B'))}</a:txBody></a:tc>"
+    )
+    cell_b2 = f"<a:tc><a:txBody>{_para_xml(_run_xml('7,250'))}</a:txBody></a:tc>"
+    tbl = (
+        "<p:graphicFrame><a:graphic><a:graphicData><a:tbl>"
+        f"<a:tr>{cell_a1}{cell_b1}</a:tr>"
+        f"<a:tr>{cell_a2}{cell_b2}</a:tr>"
+        "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
+    )
+    raw = _build_pptx([("rId1", "slides/slide1.xml", _slide_xml(tbl))])
+    assert pptx_slides(raw) == [
+        SlideText(number=1, text="Facility | USD m\nTerm Loan Tranche B | 7,250")
+    ]
+
+
+def test_mc_alternate_content_prefers_nonempty_choice_and_falls_back() -> None:
+    shape_alt = (
+        "<mc:AlternateContent>"
+        f'<mc:Choice Requires="x">{_sp_xml(_para_xml(_run_xml("Modern choice")))}</mc:Choice>'
+        f"<mc:Fallback>{_sp_xml(_para_xml(_run_xml('Legacy fallback')))}</mc:Fallback>"
+        "</mc:AlternateContent>"
+    )
+    empty_choice_alt = (
+        "<mc:AlternateContent>"
+        f'<mc:Choice Requires="x">{_sp_xml(_para_xml(_run_xml("   ")))}</mc:Choice>'
+        f"<mc:Fallback>{_sp_xml(_para_xml(_run_xml('Used fallback')))}</mc:Fallback>"
+        "</mc:AlternateContent>"
+    )
+    inline_alt = _sp_xml(
+        "<a:p><mc:AlternateContent>"
+        f'<mc:Choice Requires="y">{_run_xml("Inline choice")}</mc:Choice>'
+        f"<mc:Fallback>{_run_xml('Inline fallback')}</mc:Fallback>"
+        "</mc:AlternateContent></a:p>"
+    )
+    raw = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(shape_alt + empty_choice_alt + inline_alt))]
+    )
+    assert pptx_slides(raw) == [
+        SlideText(number=1, text="Modern choice\nUsed fallback\nInline choice")
+    ]
+
+
+def test_hidden_slides_and_empty_slide_omission_in_pptx_text() -> None:
+    s1 = _slide_xml(_sp_xml(_para_xml(_run_xml("Visible"))), show="1")
+    s2 = _slide_xml(_sp_xml(_para_xml(_run_xml("  "))))
+    s3 = _slide_xml(_sp_xml(_para_xml(_run_xml("Hidden zero"))), show="0")
+    s4 = _slide_xml(_sp_xml(_para_xml(_run_xml("Hidden false"))), show="False")
+    raw = _build_pptx(
+        [
+            ("rId1", "slides/slide1.xml", s1),
+            ("rId2", "slides/slide2.xml", s2),
+            ("rId3", "slides/slide3.xml", s3),
+            ("rId4", "slides/slide4.xml", s4),
+        ]
+    )
+    assert pptx_slides(raw) == [
+        SlideText(number=1, text="Visible", hidden=False),
+        SlideText(number=2, text="", hidden=False),
+        SlideText(number=3, text="Hidden zero", hidden=True),
+        SlideText(number=4, text="Hidden false", hidden=True),
+    ]
+    assert pptx_text(raw) == (
+        "Slide 1\nVisible\n\nSlide 3 [hidden]\nHidden zero\n\nSlide 4 [hidden]\nHidden false"
+    )
+
+
+def test_embedded_ole_object_notice() -> None:
+    ole = (
+        "<p:graphicFrame><a:graphic><a:graphicData>"
+        '<p:oleObj name="Workbook"/>'
+        "</a:graphicData></a:graphic></p:graphicFrame>"
+    )
+    raw = _build_pptx([("rId1", "slides/slide1.xml", _slide_xml(ole))])
+    assert pptx_slides(raw) == [SlideText(number=1, text="[Embedded object not extracted]")]
+
+
+def test_speaker_notes_and_external_hyperlink_ignored() -> None:
+    slide = _slide_xml(_sp_xml(_para_xml(_run_xml("Main deck point"))))
+    notes = _slide_xml(
+        _sp_xml(_para_xml(_run_xml("1")), ph_type="sldNum")
+        + _sp_xml("", ph_type="sldImg")
+        + _sp_xml(_para_xml(_run_xml("Talk track: leverage fell.")), ph_type="body")
+    )
+    slide_rels = _rels_xml(
+        [
+            ("rId1", TYPE_HYPERLINK, "https://example.com/report", "External"),
+            ("rId2", TYPE_NOTES, "../notesSlides/notesSlide1.xml", None),
+        ]
+    )
+    raw = _build_pptx(
+        [("rId1", "slides/slide1.xml", slide)],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": slide_rels,
+            "ppt/notesSlides/notesSlide1.xml": notes,
+        },
+    )
+    assert pptx_slides(raw) == [
+        SlideText(number=1, text="Main deck point\nNotes:\nTalk track: leverage fell.")
+    ]
+
+
+def test_chart_sparse_index_alignment_and_formats() -> None:
+    chart_sparse = (
+        f"<c:chartSpace {NS_C} {NS_A}><c:chart>"
+        "<c:title><c:tx><c:rich><a:bodyPr/>"
+        f"{_para_xml(_run_xml('EBITDA'))}"
+        "</c:rich></c:tx></c:title>"
+        "<c:plotArea><c:barChart>"
+        "<c:ser>"
+        '<c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Adj EBITDA</c:v></c:pt>'
+        "</c:strCache></c:strRef></c:tx>"
+        "<c:cat><c:strRef><c:strCache>"
+        '<c:pt idx="0"><c:v>FY2022</c:v></c:pt>'
+        '<c:pt idx="1"><c:v>FY2023</c:v></c:pt>'
+        '<c:pt idx="2"><c:v>FY2024</c:v></c:pt>'
+        "</c:strCache></c:strRef></c:cat>"
+        "<c:val><c:numRef><c:numCache>"
+        '<c:pt idx="0"><c:v>100</c:v></c:pt>'
+        '<c:pt idx="2"><c:v>140</c:v></c:pt>'
+        "</c:numCache></c:numRef></c:val>"
+        "</c:ser>"
+        "</c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    chart_multi_scatter = (
+        f"<c:chartSpace {NS_C} {NS_A}><c:chart>"
+        '<c:title><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Yield Curve</c:v></c:pt>'
+        "</c:strCache></c:strRef></c:tx></c:title>"
+        "<c:plotArea><c:scatterChart><c:ser>"
+        "<c:tx><c:v>Spread</c:v></c:tx>"
+        "<c:xVal><c:multiLvlStrRef><c:multiLvlStrCache>"
+        '<c:lvl><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:lvl>'
+        '<c:lvl><c:pt idx="0"><c:v>2025</c:v></c:pt><c:pt idx="1"><c:v>2025</c:v></c:pt></c:lvl>'
+        "</c:multiLvlStrCache></c:multiLvlStrRef></c:xVal>"
+        "<c:yVal><c:numLit>"
+        '<c:pt idx="0"><c:v>325</c:v></c:pt><c:pt idx="1"><c:v>310</c:v></c:pt>'
+        "</c:numLit></c:yVal>"
+        "</c:ser></c:scatterChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    chart_formula_only = (
+        f"<c:chartSpace {NS_C} {NS_A}><c:chart>"
+        "<c:title><c:tx><c:rich><a:bodyPr/>"
+        f"{_para_xml(_run_xml('Unpopulated'))}"
+        "</c:rich></c:tx></c:title>"
+        "<c:plotArea><c:lineChart><c:ser>"
+        "<c:val><c:numRef><c:f>Sheet1!$B$2:$B$5</c:f></c:numRef></c:val>"
+        "</c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    slide_rels = _rels_xml(
+        [
+            ("rId1", TYPE_CHART, "../charts/chart1.xml", None),
+            ("rId2", TYPE_CHART, "../charts/chart1.xml", None),
+            ("rId3", TYPE_CHART, "../charts/chart2.xml", None),
+            ("rId4", TYPE_CHART, "../charts/chart3.xml", None),
+        ]
+    )
+    raw = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": slide_rels,
+            "ppt/charts/chart1.xml": chart_sparse,
+            "ppt/charts/chart2.xml": chart_multi_scatter,
+            "ppt/charts/chart3.xml": chart_formula_only,
+        },
+    )
+    expected = (
+        "[Chart: EBITDA]\n"
+        "Category | Adj EBITDA\n"
+        "FY2022 | 100\n"
+        "FY2023 | \n"
+        "FY2024 | 140\n"
+        "[Chart: Yield Curve]\n"
+        "Category | Spread\n"
+        "Q1 / 2025 | 325\n"
+        "Q2 / 2025 | 310\n"
+        "[Chart: Unpopulated (no cached data)]"
+    )
+    assert pptx_slides(raw) == [SlideText(number=1, text=expected)]
+
+
+def test_chart_str_lit_and_absurd_idx_rejected() -> None:
+    chart_lit = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart><c:ser>"
+        '<c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt></c:strLit></c:cat>'
+        '<c:val><c:numLit><c:pt idx="0"><c:v>42</c:v></c:pt></c:numLit></c:val>'
+        "</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    raw_lit = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": chart_lit,
+        },
+    )
+    assert pptx_slides(raw_lit) == [
+        SlideText(number=1, text="[Chart]\nCategory | Series 1\nA | 42")
+    ]
+
+    absurd = pptx_mod.MAX_CHART_POINTS + 1
+    for bad_idx in (str(absurd), "-1", "not-int"):
+        chart_bad = chart_lit.replace('idx="0"', f'idx="{bad_idx}"', 1)
+        raw_bad = _build_pptx(
+            [("rId1", "slides/slide1.xml", _slide_xml(""))],
+            extra={
+                "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                    [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+                ),
+                "ppt/charts/chart1.xml": chart_bad,
+            },
+        )
+        with pytest.raises(ValueError, match="chart point idx"):
+            pptx_slides(raw_bad)
+
+
+def test_streaming_zip_bomb_never_calls_read_and_aborts_mid_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    big_text = "A" * 4096
+    raw = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(_sp_xml(_para_xml(_run_xml(big_text)))))],
+        compress_type=zipfile.ZIP_DEFLATED,
+    )
+
+    def _forbid_read(self: zipfile.ZipFile, name: str | zipfile.ZipInfo) -> bytes:
+        raise AssertionError("archive.read() must not be called")
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", _forbid_read)
+    monkeypatch.setattr(pptx_mod, "MAX_EXPANDED_BYTES", 1024)
+    monkeypatch.setattr(pptx_mod, "READ_CHUNK_BYTES", 256)
+
+    # First verify the header check blocks oversized declared members.
+    with pytest.raises(ValueError, match="extraction limit"):
+        pptx_slides(raw)
+
+    # Now simulate a spoofed-header archive where ZipFile.infolist() reports tiny file_size
+    # (16 bytes) while archive.open() still yields the real 4 KiB decompressed stream.
+    orig_infolist = zipfile.ZipFile.infolist
+    orig_open = zipfile.ZipFile.open
+    real_sizes: dict[str, int] = {}
+    stream_bytes_pulled = 0
+
+    def _spoofed_infolist(self: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+        infos = orig_infolist(self)
+        for info in infos:
+            real_sizes.setdefault(info.filename, info.file_size)
+            info.file_size = 16
+        return infos
+
+    def _real_open(
+        self: zipfile.ZipFile,
+        name: str | zipfile.ZipInfo,
+        mode: str = "r",
+    ) -> io.BufferedReader | zipfile.ZipExtFile:
+        nonlocal stream_bytes_pulled
+        info = name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)
+        info.file_size = real_sizes.get(info.filename, info.file_size)
+        stream = orig_open(self, info, mode)
+        orig_stream_read = stream.read
+
+        def _counting_read(n: int = -1) -> bytes:
+            nonlocal stream_bytes_pulled
+            chunk = orig_stream_read(n)
+            stream_bytes_pulled += len(chunk)
+            return chunk
+
+        monkeypatch.setattr(stream, "read", _counting_read)
+        return stream
+
+    monkeypatch.setattr(zipfile.ZipFile, "infolist", _spoofed_infolist)
+    monkeypatch.setattr(zipfile.ZipFile, "open", _real_open)
+
+    with pytest.raises(ValueError, match="extraction limit"):
+        pptx_slides(raw)
+    assert stream_bytes_pulled <= 1024 + 256
+
+
+def test_duplicate_and_case_insensitive_zip_entries_rejected() -> None:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("ppt/presentation.xml", f"<p:presentation {NS_P}/>")
+        archive.writestr("PPT/presentation.xml", f"<p:presentation {NS_P}/>")
+    with pytest.raises(ValueError, match="duplicate ZIP members"):
+        pptx_slides(out.getvalue())
+
+    out_exact = io.BytesIO()
+    with zipfile.ZipFile(out_exact, "w") as archive:
+        archive.writestr("ppt/presentation.xml", f"<p:presentation {NS_P}/>")
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            archive.writestr("ppt/presentation.xml", f"<p:presentation {NS_P}/>")
+    with pytest.raises(ValueError, match="duplicate ZIP members"):
+        pptx_slides(out_exact.getvalue())
+
+
+@pytest.mark.parametrize(
+    "bad_name",
+    ["../evil.xml", "ppt\\slide1.xml", "/ppt/slide1.xml"],
+)
+def test_unsafe_zip_filenames_rejected(bad_name: str) -> None:
+    raw = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={bad_name: "<x/>"},
+    )
+    with pytest.raises(ValueError, match="unsafe ZIP member path"):
+        pptx_slides(raw)
+
+
+@pytest.mark.parametrize(
+    ("target", "mode", "expected_msg"),
+    [
+        ("../../outside.xml", None, "escapes ppt/"),
+        ("https://evil.example/chart.xml", None, "unsafe relationship target"),
+        ("charts/chart1.xml", "External", "external relationship target"),
+    ],
+)
+def test_unsafe_chart_notes_and_slide_rels_rejected(
+    target: str, mode: str | None, expected_msg: str
+) -> None:
+    raw_chart_rel = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml([("rId1", TYPE_CHART, target, mode)]),
+        },
+    )
+    with pytest.raises(ValueError, match=expected_msg):
+        pptx_slides(raw_chart_rel)
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr(
+            "ppt/presentation.xml",
+            (
+                f"<p:presentation {NS_P} {NS_R}>"
+                '<p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>'
+            ),
+        )
+        archive.writestr(
+            "ppt/_rels/presentation.xml.rels",
+            _rels_xml([("rId1", TYPE_SLIDE, target, mode)]),
+        )
+        archive.writestr("ppt/slides/slide1.xml", _slide_xml(""))
+    with pytest.raises(ValueError, match=expected_msg):
+        pptx_slides(out.getvalue())
+
+
+def test_dtd_entity_and_utf16_nul_rejected() -> None:
+    dtd_slide = _slide_xml("").replace("<p:sld", "<!DOCTYPE foo><p:sld")
+    with pytest.raises(ValueError, match="DTD/entity"):
+        pptx_slides(_build_pptx([("rId1", "slides/slide1.xml", dtd_slide)]))
+
+    entity_slide = _slide_xml("").replace("<p:sld", "<!ENTITY x 'y'><p:sld")
+    with pytest.raises(ValueError, match="DTD/entity"):
+        pptx_slides(_build_pptx([("rId1", "slides/slide1.xml", entity_slide)]))
+
+    nul_slide = f"{_slide_xml('')}\x00"
+    with pytest.raises(ValueError, match="DTD/entity"):
+        pptx_slides(_build_pptx([("rId1", "slides/slide1.xml", nul_slide)]))
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr(
+            "ppt/presentation.xml",
+            (
+                f"<p:presentation {NS_P} {NS_R}>"
+                '<p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>'
+            ),
+        )
+        archive.writestr(
+            "ppt/_rels/presentation.xml.rels",
+            _rels_xml([("rId1", TYPE_SLIDE, "slides/slide1.xml", None)]),
+        )
+        archive.writestr("ppt/slides/slide1.xml", _slide_xml("").encode("utf-16-le"))
+    with pytest.raises(ValueError, match="invalid UTF-8|DTD/entity"):
+        pptx_slides(out.getvalue())
+
+
+def test_member_and_slide_limits_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = _build_pptx(
+        [
+            ("rId1", "slides/slide1.xml", _slide_xml("")),
+            ("rId2", "slides/slide2.xml", _slide_xml("")),
+        ]
+    )
+    monkeypatch.setattr(pptx_mod, "MAX_SLIDES", 1)
+    with pytest.raises(ValueError, match="slide limit"):
+        pptx_slides(raw)
+
+    monkeypatch.setattr(pptx_mod, "MAX_SLIDES", 1_000)
+    monkeypatch.setattr(pptx_mod, "MAX_ZIP_MEMBERS", 3)
+    with pytest.raises(ValueError, match="too many ZIP members"):
+        pptx_slides(raw)
+
+
+def test_structural_errors_rejected() -> None:
+    with pytest.raises(zipfile.BadZipFile):
+        pptx_slides(b"not a zip")
+
+    no_pres = io.BytesIO()
+    with zipfile.ZipFile(no_pres, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+    with pytest.raises(ValueError, match="missing ppt/presentation.xml"):
+        pptx_slides(no_pres.getvalue())
+
+    empty_slides = io.BytesIO()
+    with zipfile.ZipFile(empty_slides, "w") as archive:
+        archive.writestr(
+            "ppt/presentation.xml",
+            f"<p:presentation {NS_P}><p:sldIdLst/></p:presentation>",
+        )
+    with pytest.raises(ValueError, match="no slides"):
+        pptx_slides(empty_slides.getvalue())
+
+    dup_out = io.BytesIO()
+    with zipfile.ZipFile(dup_out, "w") as archive:
+        archive.writestr(
+            "ppt/presentation.xml",
+            (
+                f"<p:presentation {NS_P} {NS_R}><p:sldIdLst>"
+                '<p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/>'
+                "</p:sldIdLst></p:presentation>"
+            ),
+        )
+        archive.writestr(
+            "ppt/_rels/presentation.xml.rels",
+            _rels_xml(
+                [
+                    ("rId1", TYPE_SLIDE, "slides/slide1.xml", None),
+                    ("rId2", TYPE_SLIDE, "/ppt/slides/slide1.xml", None),
+                ]
+            ),
+        )
+        archive.writestr("ppt/slides/slide1.xml", _slide_xml(""))
+    with pytest.raises(ValueError, match="duplicate slide reference"):
+        pptx_slides(dup_out.getvalue())
