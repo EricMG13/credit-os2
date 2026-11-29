@@ -373,7 +373,7 @@ def test_unmarked_legacy_publication_keeps_modules_without_endorsing_an_attempt(
 
 
 def test_designation_marker_requires_all_verified_handoffs() -> None:
-    from credit_os.store import designate_published_outputs
+    from deploy_workflow.credit_os.store import designate_published_outputs
 
     workspace = _report(None)["workspace"]
     runs, outputs = workspace["runs"], workspace["outputs"]

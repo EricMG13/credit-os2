@@ -2,7 +2,8 @@
 Add-Back ID column. Synthetic tables; the expected values are written here, not computed."""
 
 import pytest
-from credit_os import store
+
+from deploy_workflow.credit_os import store
 
 OLD = ["Step", "Amount", "Reporting unit", "Basis and limitation"]
 NEW = ["Step", "Amount", "Add-Back ID", "Reporting unit", "Basis and limitation"]

@@ -23,6 +23,7 @@ from library_fixtures import (
     method,
 )
 
+from deploy_workflow.credit_os.store import workspace_store
 from deploy_workflow.credit_os_catalogue import catalogue
 from deploy_workflow.credit_os_chips import (
     chips,
@@ -39,7 +40,6 @@ from deploy_workflow.library_index import build_library
 
 ROOT = Path(__file__).resolve().parents[1]
 import update_library
-from credit_os.store import workspace_store
 
 KEYS = ("K", "M", "J", "PDF", "Settings")
 
@@ -1156,7 +1156,7 @@ LIVE = ROOT / "tests" / "fixtures" / "live_2026_11_25"
 
 
 def test_a_list_form_sources_section_is_the_inventory_and_opens_the_cited_pages(tmp_path):
-    from credit_os.source import parse_source
+    from deploy_workflow.credit_os.source import parse_source
 
     run, _ = real_run(tmp_path)
     # Hand-typed from the fixture: the list names the 10-K with this sha256; the context entry is

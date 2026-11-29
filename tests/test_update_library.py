@@ -316,10 +316,9 @@ def test_data_js_carries_state_placement_and_words(tmp_path):
 
 def count_work(monkeypatch) -> dict[str, int]:
     """Wrap each reader of a delivery so one build's view.json reads and delivery checks count."""
-    from credit_os import store
-
     import deploy_workflow.credit_os_catalogue as cat
     import deploy_workflow.library_index as index
+    from deploy_workflow.credit_os import store
 
     counts = {"view_reads": 0, "delivery_checks": 0}
 

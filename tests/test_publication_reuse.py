@@ -10,12 +10,12 @@ from pathlib import Path
 
 import pytest
 import update_library
-from credit_os import cashflow, store
 from library_fixtures import CITED, SOURCE_NAME, SOURCE_PAGES, inventory_text, make_run, method
 
 import deploy_workflow.credit_os_catalogue as catalogue_module
 import deploy_workflow.credit_os_chips as chips_module
 import deploy_workflow.library_index as index
+from deploy_workflow.credit_os import cashflow, store
 from deploy_workflow.derived import STORE, Derived, derived, reuse
 
 SOURCE_SHA = hashlib.sha256(SOURCE_PAGES).hexdigest()

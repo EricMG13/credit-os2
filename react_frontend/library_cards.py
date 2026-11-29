@@ -7,10 +7,9 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
-from credit_os.handoff_fields import reader_fields, report_fields
-from credit_os.source import structured
-
 from deploy_workflow.changes import custom_lead_order
+from deploy_workflow.credit_os.handoff_fields import reader_fields, report_fields
+from deploy_workflow.credit_os.source import structured
 
 _METHOD_NOTE = re.compile(
     r"^(?:Module status|Two method texts)\b|^Confidence is \d|qa_status|committee_status"

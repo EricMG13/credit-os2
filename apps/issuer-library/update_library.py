@@ -31,13 +31,12 @@ HERE = Path(__file__).resolve().parent
 PACKAGED = (HERE / "src").is_dir()  # The Windows package keeps the engine's src beside this file.
 ROOT = HERE if PACKAGED else HERE.parents[1]
 
-from credit_os.source import strict_loads
-from credit_os.store import UnreadableFile, regular_chunks, workspace_store
-
 from deploy_vii.platform_io import flags, locks
 from deploy_vii.registry import plan
 from deploy_workflow.changes import PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import page_verdicts
+from deploy_workflow.credit_os.source import strict_loads
+from deploy_workflow.credit_os.store import UnreadableFile, regular_chunks, workspace_store
 from deploy_workflow.credit_os_catalogue import catalogue
 from deploy_workflow.credit_os_chips import chips
 from deploy_workflow.derived import reuse

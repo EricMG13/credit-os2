@@ -7,7 +7,6 @@ from threading import Event
 
 import pytest
 import update_library
-from credit_os.source import strict_loads
 from library_fixtures import make_run, method, with_changes
 from test_changes import REGISTERS
 from test_update_library import (
@@ -18,6 +17,8 @@ from test_update_library import (
     outcome,
     write_record,
 )
+
+from deploy_workflow.credit_os.source import strict_loads
 
 
 @pytest.fixture(autouse=True)

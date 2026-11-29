@@ -3,9 +3,9 @@
 import hashlib
 
 import pytest
-from credit_os import store
 
 from deploy_workflow import confidence
+from deploy_workflow.credit_os import store
 from deploy_workflow.credit_os_chips import chips
 
 ROWS = [
