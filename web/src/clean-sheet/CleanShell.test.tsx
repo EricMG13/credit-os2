@@ -1,9 +1,14 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ReportLibrary } from "../pages/connected/LibraryIndex";
 import { CleanShell } from "./CleanShell";
 import { CommandPalette, type PaletteDestination } from "./CommandPalette";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.localStorage.removeItem("credit-os:density");
+  vi.unstubAllGlobals();
+});
 const SECTIONS = [
   { area: "library", href: "/" },
   { area: "coverage", href: "/coverage" },
@@ -62,15 +67,35 @@ describe("CleanShell", () => {
     const root = rendered.container.querySelector(".cs-root");
     expect(screen.queryByRole("link", { name: "Start run" })).toBeNull();
     expect(root).toHaveAttribute("data-density", "comfortable");
-    const densityButton = screen.getByRole("button", { name: "Comfortable density" });
+    const densityButton = screen.getByRole("button", { name: "Compact" });
+    expect(densityButton).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(densityButton);
     expect(root).toHaveAttribute("data-density", "compact");
-    expect(densityButton).toHaveAccessibleName("Compact density");
+    expect(densityButton).toHaveAccessibleName("Compact");
     expect(densityButton).toHaveAttribute("aria-pressed", "true");
     expect(addSpy.mock.calls.length).toBe(initialCalls);
     fireEvent.click(densityButton);
-    expect(densityButton).toHaveAccessibleName("Comfortable density");
+    expect(root).toHaveAttribute("data-density", "comfortable");
+    expect(densityButton).toHaveAttribute("aria-pressed", "false");
+    expect(densityButton).toHaveAccessibleName("Compact");
     addSpy.mockRestore();
+  });
+
+  it("persists compact density across remounts in localStorage", () => {
+    const first = render(
+      <CleanShell current="library" sections={[SECTIONS[0]]}>
+        <p>Page</p>
+      </CleanShell>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Compact" }));
+    first.unmount();
+    const second = render(
+      <CleanShell current="library" sections={[SECTIONS[0]]}>
+        <p>Page</p>
+      </CleanShell>,
+    );
+    expect(second.container.querySelector(".cs-root")).toHaveAttribute("data-density", "compact");
+    expect(screen.getByRole("button", { name: "Compact" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("guards global Cmd+K / Ctrl+K shortcuts, toggles closed from palette, and restores focus", () => {
@@ -93,7 +118,7 @@ describe("CleanShell", () => {
     fireEvent.keyDown(combobox, { key: "k", ctrlKey: true });
     expect(dialog).not.toHaveAttribute("open");
     expect(filterInput).toHaveFocus();
-    const searchButton = screen.getByRole("button", { name: "Search, open command palette" });
+    const searchButton = screen.getByRole("button", { name: "Quick jump, open command palette" });
     searchButton.focus();
     fireEvent.click(searchButton);
     expect(dialog).toHaveAttribute("open");
@@ -157,5 +182,187 @@ describe("CleanShell", () => {
     expect(screen.getAllByRole("option")[0]).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(combobox, { key: "ArrowUp" });
     expect(screen.getAllByRole("option")[2]).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("wires live issuers from ReportLibrary into CommandPalette and updates placeholder dynamically", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json({
+            catalogue: {
+              real: [
+                {
+                  id: "atlas-deep-2025",
+                  name: "Atlas Components",
+                  issuer: "Atlas Components",
+                  ticker: "ATLC",
+                  title: "Deep credit assessment",
+                  date: "2025-12-31",
+                  sector: "Consumer Discretionary & Retail",
+                  period: "FY2025",
+                  metrics: {},
+                },
+                {
+                  id: "atlas-lite-2026",
+                  name: "Atlas Components",
+                  issuer: "Atlas Components",
+                  ticker: "ATLC",
+                  title: "Lite credit assessment",
+                  date: "2026-03-31",
+                  sector: "Consumer Discretionary & Retail",
+                  period: "LTM Mar-26",
+                  metrics: {},
+                },
+              ],
+            },
+            workspace: {
+              runs: {
+                deep: {
+                  folder: "atlas-deep-2025",
+                  issuerKey: "atlas",
+                  pathway: "deep_credit_assessment",
+                  publicationVerified: true,
+                  assessmentScope: "standard",
+                  lead: {
+                    module: "CP-2",
+                    output: "atlas-deep-2025/CP-2.md",
+                    sha256: "e".repeat(64),
+                    line: 12,
+                    text: "Stable.",
+                  },
+                },
+                lite: {
+                  folder: "atlas-lite-2026",
+                  issuerKey: "atlas",
+                  pathway: "lite_credit_assessment",
+                  publicationVerified: true,
+                  assessmentScope: "standard",
+                },
+              },
+            },
+          }),
+        ),
+      ),
+    );
+    render(
+      <CleanShell current="library" sections={[SECTIONS[0], SECTIONS[1]]}>
+        <ReportLibrary />
+      </CleanShell>,
+    );
+    await screen.findByRole("heading", { name: "Atlas Components" });
+    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    const dialog = screen.getByRole("dialog", { name: "Command palette" });
+    const combobox = within(dialog).getByRole("combobox");
+    expect(combobox).toHaveAttribute("placeholder", "Jump to Library, Coverage, or issuer...");
+    fireEvent.change(combobox, { target: { value: "Atlas" } });
+    const atlasOptions = within(dialog).getAllByRole("option", { name: /Atlas Components/ });
+    expect(atlasOptions).toHaveLength(2);
+    expect(atlasOptions[0]).toHaveAttribute("href", "/report/atlas-deep-2025");
+    expect(within(atlasOptions[0] as HTMLElement).getByText("Issuers")).toBeVisible();
+    expect(atlasOptions[1]).toHaveAttribute("href", "/report/atlas-lite-2026");
+
+    // Exact date query matches only the newer related Lite run, not the December Deep primary item.
+    fireEvent.change(combobox, { target: { value: "31 March 2026" } });
+    const marchOptions = within(dialog).getAllByRole("option");
+    expect(marchOptions).toHaveLength(1);
+    expect(marchOptions[0]).toHaveAttribute("href", "/report/atlas-lite-2026");
+  });
+
+  it("disambiguates same-day related runs with UTC times in CommandPalette", async () => {
+    const lite = (id: string, publishedAt: string) => ({
+      cat: {
+        id,
+        name: "Atlas Components",
+        issuer: "Atlas Components",
+        ticker: "ATLC",
+        title: "Lite credit assessment",
+        date: "2026-03-31",
+        sector: "Industrials",
+        period: "LTM Mar-26",
+        metrics: {},
+      },
+      run: {
+        folder: id,
+        issuerKey: "atlas",
+        pathway: "lite_credit_assessment",
+        publicationVerified: true,
+        assessmentScope: "standard",
+        publishedAt,
+      },
+    });
+    const pm = lite("atlas-lite-pm", "2026-03-31T16:45:00Z");
+    const am = lite("atlas-lite-am", "2026-03-31T09:15:00Z");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json({
+            catalogue: {
+              real: [
+                {
+                  ...pm.cat,
+                  id: "atlas-deep-2025",
+                  title: "Deep credit assessment",
+                  date: "2025-12-31",
+                  period: "FY2025",
+                },
+                pm.cat,
+                am.cat,
+              ],
+            },
+            workspace: {
+              runs: {
+                deep: {
+                  ...pm.run,
+                  folder: "atlas-deep-2025",
+                  pathway: "deep_credit_assessment",
+                  publishedAt: "2025-12-31T12:00:00Z",
+                  lead: {
+                    module: "CP-2",
+                    output: "atlas-deep-2025/CP-2.md",
+                    sha256: "e".repeat(64),
+                    line: 12,
+                    text: "Stable.",
+                  },
+                },
+                pm: pm.run,
+                am: am.run,
+              },
+            },
+          }),
+        ),
+      ),
+    );
+    render(
+      <CleanShell current="library" sections={[SECTIONS[0]]}>
+        <ReportLibrary />
+      </CleanShell>,
+    );
+    await screen.findByRole("heading", { name: "Atlas Components" });
+    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    fireEvent.change(within(screen.getByRole("dialog")).getByRole("combobox"), {
+      target: { value: "31 March 2026" },
+    });
+    expect(screen.getByText("Newer · 31 March 2026 (16:45 UTC)")).toBeVisible();
+    expect(screen.getByText("Newer · 31 March 2026 (09:15 UTC)")).toBeVisible();
+  });
+
+  it("syncs aria-selected and .is-active when Tab moves focus onto a palette option", () => {
+    render(<CommandPalette open items={PALETTE_ITEMS} onClose={vi.fn()} />);
+    const options = screen.getAllByRole("option");
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+    fireEvent.focus(options[1] as HTMLElement);
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    expect(options[1]).toHaveClass("is-active");
+    expect(options[0]).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("omits 'or issuer...' from CommandPalette placeholder when no Issuers items are present", () => {
+    render(<CommandPalette open items={PALETTE_ITEMS} onClose={vi.fn()} />);
+    expect(screen.getByRole("combobox")).toHaveAttribute(
+      "placeholder",
+      "Jump to Library, Coverage...",
+    );
   });
 });
