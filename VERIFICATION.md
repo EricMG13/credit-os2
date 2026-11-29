@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-28 — Section-review remediation Slice 2B (`M-23`, `M-27`)
+
+- Base `origin/main` (`71e13372e`), branch `fix/phase-2b-gate-and-packager`; synthetic/unit offline proof (`USD 0.00` paid calls; `783 <= 800` changed lines, `0` net added suppressions).
+- Hardened `tools/quality_gate.py` (`resolve_base` merge-base diffing, `_parse_error` UTF-8-sig/BOM/`SyntaxError` handling failing closed on unmodified `[syntax]` crashes and unkept parse errors, `FILE_LEVEL_CODES` row-1 retention on owned paths, `git diff -a -U0` for NUL-byte `.py` files, exact old-to-new hunk anchor mapping for deleted/replaced decorators without downstream overreach, non-blank `MOVED_RUN = 3`, and UTF-8-safe `_run` decoding); hardened `tools/package_react_windows.py` & `Run-React-Proof.cmd` (deduplicated `CP1_ANSWER_KEY`, case-insensitive & Windows-hazard path/collision checks preserving `.env.example`, symlinked `web/dist` and reserved bundle path guards, `connected.html` verification preserving CRLF in `Run-React-Proof.cmd`, and `ZipFile.testzip()` before `.zip.sha256`).
+- Gates & reviews: all 7 `probe_2b_*.py` probes exit `0`, `tools/quality_gate.py --base origin/main` (`0` findings), `lint-imports` (`4 kept, 0 broken`), `81` passed across `test_quality_gate.py`, `test_package_react_windows.py`, `test_repo_rules.py`, `confidence-review` & post-edit `rewrite-tournament` (Incumbents held), `mx-precise` PASS (`H=0, M=0`), `mx-adversary` Round-3 PASS (`H=0, M=0, L=0, I=2`), and fresh whole-branch `mx-architect` adversarial review PASS (`H=0, M=0, L=0, I=3`).
+- Not verified: Windows host `cmd.exe` execution of `Run-React-Proof.cmd`, live `npm ci`/`npm run build` inside `package_react_windows.package()`, and full weekly `pytest` suite (`tests/test_final_audit_tools.py` has 2 pre-existing `origin/main` `KeyError: 'msal'` failures resolved in disjoint Slice 2A).
+
 ## 2026-11-28 — Section-review remediation Slice 1C-2 (`M-06`)
 
 - Base `origin/main` (`71e13372e`), branch `fix/phase-1c2-copilot-close`; synthetic/unit offline proof (`USD 0.00` paid calls; `504 <= 800` changed lines, `0` net added suppressions).
