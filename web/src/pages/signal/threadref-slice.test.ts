@@ -1,5 +1,5 @@
 // A story's thread reference: it names a thread of the snapshot that is about this very story.
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
 import { withMain, type Scene } from "./test-helpers";
 

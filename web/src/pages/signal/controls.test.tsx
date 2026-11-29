@@ -4,7 +4,7 @@
 // brightwell, halvorsen; waiting oakhaven, pellant, brightwell-clearance, oakhaven-affirm; older
 // lenmark, karsten).
 import { fireEvent, screen, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show } from "./test-helpers";
 
 /** A copy of the fixture slice with scene `id`'s freshness replaced. */

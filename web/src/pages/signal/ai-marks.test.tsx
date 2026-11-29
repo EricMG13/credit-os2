@@ -2,7 +2,7 @@
 // of lines, a dashed edge and an accessible name on a tag or kind label the pass chose.
 import { screen, within } from "@testing-library/react";
 import { readSlice } from "./slice";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show, type Json, type Members } from "./test-helpers";
 
 const CORVANE = "Corvane Packaging to close two plants as volumes fall";

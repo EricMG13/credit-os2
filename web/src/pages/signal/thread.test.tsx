@@ -1,6 +1,6 @@
 // The thread panel (mock frames "Thread panel" and "Thread archived"; behaviour list 2.9; ruling 19, 20).
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show, settled } from "./test-helpers";
 
 const GROUP = "/signal/main/group/leveraged-credit";

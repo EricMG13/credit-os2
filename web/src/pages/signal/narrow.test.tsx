@@ -2,7 +2,7 @@
 // the Channels button. The width is asked of matchMedia, which the test's document lacks (every other
 // test therefore draws the wide layout); here it is stood in for.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { page, settled, show, withMain } from "./test-helpers";
 import { refusal, serve, showLive } from "./live/test-helpers";
 

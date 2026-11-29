@@ -1,7 +1,7 @@
 // Reader rules the sweep confirmed missing (register rows S2, S3, S4, S6, S7): each has a malformed
 // record naming its path, and the fixture itself reads. Expected paths and words come from the
 // register's rulings, not from the reader.
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
 
 type Item = Record<string, unknown>;

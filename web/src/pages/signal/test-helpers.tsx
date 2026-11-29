@@ -1,7 +1,7 @@
 // Shared set-up for the Signal page and slice tests: render Signal pages on the Signal fixture,
 // the page query, the settle wait and the fixture copy helpers. Test-only: no test's expected value lives here.
 import { act, render, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { useHashRoute } from "../../route";
 import { PageHeader } from "../../shell/PageHeader";
 import { Shell } from "../../shell/Shell";
@@ -15,6 +15,12 @@ export type Members = { [key: string]: Json };
 export type Scene = (typeof fixture.slice.scenes)[number];
 
 const HOME = signalRoutes.find((route) => route.home !== undefined)?.home ?? "";
+const TEST_SECTIONS = [
+  { area: "library", href: "#/" },
+  { area: "model", href: "#/model" },
+  { area: "run", href: "#/run" },
+  { area: "signal", href: "#/signal" },
+] as const;
 
 /** Test-only host matching `signalRoutes` without mounting Signal in static `<App>`. */
 function SignalTestHost({ slice }: { slice: unknown }) {
@@ -24,7 +30,7 @@ function SignalTestHost({ slice }: { slice: unknown }) {
   const matched = matchRoute(target, signalRoutes);
   if (matched === null) {
     return (
-      <Shell current={null}>
+      <Shell current={null} sections={TEST_SECTIONS}>
         <PageHeader title="Page not found" />
         <p className="mt-6 text-text-secondary">No page has this address</p>
       </Shell>
@@ -33,7 +39,7 @@ function SignalTestHost({ slice }: { slice: unknown }) {
   const parsed = readSlice(slice);
   if (parsed.kind === "invalid") {
     return (
-      <Shell current="signal">
+      <Shell current="signal" sections={TEST_SECTIONS}>
         <PageHeader title={matched.route.title} />
         <p className="mt-6 text-text-secondary">This part of the library could not be read</p>
         <p className="mt-2 text-text-secondary">{parsed.reason}</p>
@@ -41,16 +47,7 @@ function SignalTestHost({ slice }: { slice: unknown }) {
     );
   }
   return (
-    <Shell
-      current="signal"
-      bleed
-      sections={[
-        { area: "library", href: "#/" },
-        { area: "model", href: "#/model" },
-        { area: "run", href: "#/run" },
-        { area: "signal", href: "#/signal" },
-      ]}
-    >
+    <Shell current="signal" bleed sections={TEST_SECTIONS}>
       <SourceContext.Provider value={{ schema: "credit-os-data/1", issuers: [], signal: slice }}>
         {matched.route.render(matched.params)}
       </SourceContext.Provider>

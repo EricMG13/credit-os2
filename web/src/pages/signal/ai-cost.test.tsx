@@ -1,7 +1,7 @@
 // Settings, AI and cost (mock frames 7, 8 and 9). Expected wording and sample values are the frames';
 // the toggles' reason is decision 0006 ruling 21.
 import { screen } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show, page } from "./test-helpers";
 
 const switches = () => page().getAllByRole("switch");

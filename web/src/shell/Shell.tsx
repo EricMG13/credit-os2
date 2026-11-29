@@ -12,7 +12,12 @@ const ITEMS = [
 ] as const;
 
 /** Coverage and Signal are pages of the connected app only: each has a bar item where `sections` names it. */
-const COVERAGE = { area: "coverage", label: "Coverage", href: "/coverage", icon: BarChartSquare02 };
+const COVERAGE = {
+  area: "coverage",
+  label: "Coverage",
+  href: "/coverage",
+  icon: BarChartSquare02,
+} as const;
 const SIGNAL = { area: "signal", label: "Signal", href: "/signal", icon: Signal01 } as const;
 const [LIBRARY, ...AFTER_LIBRARY] = ITEMS;
 

@@ -1,7 +1,7 @@
 // The colour-signal-build ruling (PR 7): the kind dot on a story card, the one key above a list, and
 // the strength pips. Expected classes and words are written by hand, never read from the code.
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { KindDot } from "./parts/KindDot";
 import { show } from "./test-helpers";
 

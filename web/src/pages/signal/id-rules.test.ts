@@ -1,7 +1,7 @@
 // Whole-branch findings L1, L2, L3, L5: records the reader used to accept and a page then drew as a
 // contradiction, a dead link or a dropped value. Each has a malformed record naming its path; the
 // fixture itself reads. Expected paths and words come from the controller's rulings, not the reader.
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
 
 type Item = Record<string, unknown>;

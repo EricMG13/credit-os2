@@ -1,6 +1,6 @@
 // A topic order is looked up by its own key: a channel topic named like an Object.prototype member
 // whose order is missing must raise the wiring-fault error, not read an inherited value.
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import type * as SliceModule from "./slice";
 import { readSlice, type SignalSlice } from "./slice";
 import { show } from "./test-helpers";

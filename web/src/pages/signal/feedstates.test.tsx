@@ -2,7 +2,7 @@
 // Wording comes from the predecessor's built behaviour (list 2.2) and mock states frames 2 to 7.
 import type { ComponentProps } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { FeedPage, type FeedEntry } from "./FeedPage";
 import { readSlice } from "./slice";
 import { show } from "./test-helpers";

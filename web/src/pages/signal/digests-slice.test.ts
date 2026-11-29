@@ -1,6 +1,6 @@
 // The digests of a snapshot: their issues, points and stories, and the references between the
 // digests, the channel list and the feed's digest cards. Expected paths and reasons are written out.
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
 import { change, type Json } from "./test-helpers";
 

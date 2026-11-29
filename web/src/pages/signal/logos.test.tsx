@@ -4,7 +4,7 @@
 // give it three through the fixture's optional `logos` key: a few made-up bytes each, not a picture
 // and not any publisher's. With no service nothing is asked of anyone.
 import { fireEvent, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { LOGO_BYTES, logoUrl, readLogoUrl } from "./logo-data";
 import { readSlice } from "./slice";
 import { change, page, show } from "./test-helpers";

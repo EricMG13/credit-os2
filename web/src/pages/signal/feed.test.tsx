@@ -1,5 +1,5 @@
 import { fireEvent, screen, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show } from "./test-helpers";
 
 /** A copy of the fixture slice with the first story of scene `main` changed. */

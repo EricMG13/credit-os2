@@ -1,6 +1,6 @@
 // The reader's rules for Settings' sources, and how they agree with the feed's own claims about
 // sources. Expected paths and reasons are written out; the fixture is main's five sources.
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
 import { change, type Json } from "./test-helpers";
 
