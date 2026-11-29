@@ -91,14 +91,17 @@ export const refusal =
  */
 export function serve(first: unknown = sample) {
   const READ = "GET /signal/api/snapshot";
+  const LIBRARY = "GET /connected/library";
   const service = {
     snapshot: first,
     calls: [] as string[],
     bodies: [] as unknown[],
     replies: new Map<string, Reply>(),
+    /** Signal calls without the non-blocking `/connected/library` bridge fetch. */
+    signalCalls: () => service.calls.filter((call) => call !== LIBRARY),
     /** Snapshot reads, whatever each asked to be carried in full. */
     reads: () => service.calls.filter((call) => call.startsWith(READ)).length,
-    writes: () => service.calls.filter((call) => !call.startsWith(READ)),
+    writes: () => service.calls.filter((call) => !call.startsWith(READ) && call !== LIBRARY),
   };
   const fetch = vi.fn((path: string, init?: RequestInit) => {
     const call = `${init?.method ?? "GET"} ${path}`;
@@ -106,7 +109,12 @@ export function serve(first: unknown = sample) {
     if (init?.body !== undefined) service.bodies.push(init.body);
     const reply = service.replies.get(call);
     if (reply !== undefined) return Promise.resolve(reply(init));
-    return Promise.resolve(Response.json(call.startsWith(READ) ? service.snapshot : {}));
+    const fallback = call.startsWith(READ)
+      ? service.snapshot
+      : call === LIBRARY
+        ? { catalogue: { real: [] }, workspace: { runs: {} } }
+        : {};
+    return Promise.resolve(Response.json(fallback));
   });
   vi.stubGlobal("fetch", fetch);
   return service;

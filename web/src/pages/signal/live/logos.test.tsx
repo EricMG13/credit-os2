@@ -86,7 +86,7 @@ describe("a source with no logo", () => {
       expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1"));
     });
     expect(tile(FILING)).toHaveTextContent("TT");
-    expect(service.calls).toEqual([READ, logoImageCall("1")]);
+    expect(service.signalCalls()).toEqual([READ, logoImageCall("1")]);
   });
 
   it("draws letters only and asks for nothing where a snapshot says nothing of logos", async () => {
@@ -105,7 +105,7 @@ describe("a source with no logo", () => {
     await settle();
     expect(tile(TOWERS)).toHaveTextContent("HW");
     expect(images()).toEqual([]);
-    expect(service.calls).toEqual([READ]);
+    expect(service.signalCalls()).toEqual([READ]);
   });
 
   it("draws its letters and asks for nothing where the service says it holds none", async () => {

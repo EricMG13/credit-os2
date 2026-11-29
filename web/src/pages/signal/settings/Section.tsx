@@ -5,7 +5,8 @@
 import { useId, type ReactNode } from "react";
 
 /** The redesign's tile: 20px radius, a hairline edge, no shadow. */
-const TILE = "min-w-0 rounded-ds-lg border border-border-subtle bg-surface-card p-5 sm:p-6";
+const TILE =
+  "cs-sig-tile min-w-0 rounded-ds-lg border border-border-subtle bg-surface-card p-5 sm:p-6";
 
 export function Section({
   title,

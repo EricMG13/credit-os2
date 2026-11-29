@@ -426,10 +426,10 @@ describe.each(CASES)("$name", ({ at, ready, steps, sent, bodies, given }) => {
     const service = serve(currentWith(given));
     showLive(`#/signal/main/${at}`);
     await drawn(ready);
-    const before = service.calls.length;
+    const before = service.signalCalls().length;
     steps();
     await waitFor(() => {
-      expect(sinceFirstWrite(service.calls.slice(before))).toEqual([
+      expect(sinceFirstWrite(service.signalCalls().slice(before))).toEqual([
         ...sent,
         expect.stringMatching(READ_AGAIN),
       ]);
@@ -444,11 +444,11 @@ describe.each(CASES)("$name", ({ at, ready, steps, sent, bodies, given }) => {
     for (const call of sent) service.replies.set(call, refusal(409, REFUSED));
     showLive(`#/signal/main/${at}`);
     await drawn(ready);
-    const before = service.calls.length;
+    const before = service.signalCalls().length;
     steps();
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(`Error: ${REFUSED}`);
-    expect(sinceFirstWrite(service.calls.slice(before))).toEqual(sent.slice(0, 1));
+    expect(sinceFirstWrite(service.signalCalls().slice(before))).toEqual(sent.slice(0, 1));
   });
 });
 
@@ -560,7 +560,7 @@ describe("a thread's panel", () => {
     showLive("#/signal/main/group/1/thread/1");
     await drawn("Thread");
     await waitFor(() => {
-      expect(service.calls).toEqual([READ, `${READ}&thread=1`]);
+      expect(service.signalCalls()).toEqual([READ, `${READ}&thread=1`]);
     });
     window.location.hash = "#/signal/main/group/1/thread/3";
     await waitFor(() => {
@@ -585,7 +585,7 @@ describe("a thread's panel", () => {
     const panel = within(await screen.findByRole("dialog"));
     // The comment itself, and the reply that quotes it.
     expect(await panel.findAllByText("Sharing for Thursday.")).toHaveLength(2);
-    expect(service.calls).toEqual([READ, `${READ}&thread=1`]);
+    expect(service.signalCalls()).toEqual([READ, `${READ}&thread=1`]);
   });
 });
 

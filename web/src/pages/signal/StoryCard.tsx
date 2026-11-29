@@ -20,6 +20,7 @@ import { Rating } from "./parts/Rating";
 import { StageProgress } from "./parts/StageProgress";
 import { Tags } from "./parts/Tags";
 import { useSignalActions } from "./actions";
+import { LibraryUnfurlCard, useMatchingLibraryIssuers } from "./live/libraryBridge";
 import { sceneHref } from "./SignalFrame";
 import { ShareDialog } from "./ShareDialog";
 import type { SignalScene, SignalStory } from "./slice";
@@ -362,13 +363,17 @@ export function StoryCard(props: Props) {
       return refusal;
     });
   };
+  const libraryIssuers = useMatchingLibraryIssuers(story.issuers.map((issuer) => issuer.name));
   return (
-    <article ref={card} className="py-6">
+    <article ref={card} className="cs-sig-card py-6">
       <MediaObject tile={story.source.monogram} source={story.source}>
         <Byline story={story} />
         <HeadlineBlock story={story} link={link} />
         <SignalRows story={story} />
         <AboutRow story={story} scene={scene} />
+        {libraryIssuers.map((issuer) => (
+          <LibraryUnfurlCard key={issuer.href} issuer={issuer} />
+        ))}
         <ShareRows story={story} />
         <Actions
           story={story}

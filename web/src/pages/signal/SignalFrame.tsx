@@ -22,6 +22,7 @@ import { AvatarLabelGroup } from "./parts/Avatar";
 import { PHONE_TARGETS } from "./parts/classes";
 import { useWide } from "./parts/useWide";
 import { ChannelPanel } from "./ChannelPanel";
+import { useLibraryIssuer } from "./live/libraryBridge";
 import { SignalViewerContext } from "./viewer";
 import type { SignalIssuerChannel, SignalScene } from "./slice";
 
@@ -104,8 +105,13 @@ function Row({
   );
 }
 
-const Count = ({ children }: { children: ReactNode }) => (
-  <span className="ml-3 font-mono text-caption font-normal text-text-tertiary tabular-nums">
+const Count = ({ unread = false, children }: { unread?: boolean; children: ReactNode }) => (
+  <span
+    className={cx(
+      "ml-3 font-mono text-caption tabular-nums",
+      unread ? "cs-sig-unread-pill" : "font-normal text-text-tertiary",
+    )}
+  >
     {children}
   </span>
 );
@@ -121,9 +127,11 @@ function FollowRow({
   on,
   item,
   follow,
+  libraryLinked = false,
 }: Omit<RowProps, "children"> & {
   item: { id: string; name: string; count: string | null; followed: boolean };
   follow: SignalFollow;
+  libraryLinked?: boolean;
 }) {
   const followed = follow.on(item);
   return (
@@ -131,7 +139,18 @@ function FollowRow({
       href={href}
       icon={icon}
       on={on}
-      mark={<Count>{item.count ?? "n.a."}</Count>}
+      mark={
+        <>
+          {libraryLinked ? (
+            <span
+              className="cs-sig-lib-dot ml-1.5"
+              aria-hidden="true"
+              title="Report published in Credit OS Library"
+            />
+          ) : null}
+          <Count>{item.count ?? "n.a."}</Count>
+        </>
+      }
       after={
         <ButtonUtility
           tooltip={`${followed ? "Unfollow" : "Follow"} ${item.name}`}
@@ -146,6 +165,30 @@ function FollowRow({
     >
       {item.name}
     </Row>
+  );
+}
+
+function IssuerRowItem({
+  scene,
+  issuer,
+  on,
+  follow,
+}: {
+  scene: SignalScene;
+  issuer: SignalIssuerChannel;
+  on: boolean;
+  follow: SignalFollow;
+}) {
+  const libraryIssuer = useLibraryIssuer(issuer.name);
+  return (
+    <FollowRow
+      href={sceneHref(scene, `issuer/${encodeURIComponent(issuer.id)}`)}
+      icon={Building07}
+      on={on}
+      item={issuer}
+      follow={follow}
+      libraryLinked={libraryIssuer !== null}
+    />
   );
 }
 
@@ -167,12 +210,11 @@ function IssuerRows({
       <Heading>Issuers</Heading>
       <ul className="flex flex-col gap-px">
         {issuers.map((issuer) => (
-          <FollowRow
+          <IssuerRowItem
             key={issuer.id}
-            href={sceneHref(scene, `issuer/${encodeURIComponent(issuer.id)}`)}
-            icon={Building07}
+            scene={scene}
+            issuer={issuer}
             on={isCurrent(current, "issuer", issuer.id)}
-            item={issuer}
             follow={follow}
           />
         ))}
@@ -208,7 +250,7 @@ function ChannelList({
         // Beside the page it is a tile inside the page gutter, as tall as the region allows.
         panel
           ? "min-h-full w-full px-4 pt-5 pb-5"
-          : "my-8 ml-8 w-64 shrink-0 overflow-y-auto rounded-ds-lg border border-border-subtle p-3",
+          : "cs-sig-rail my-8 ml-8 w-64 shrink-0 overflow-y-auto rounded-ds-lg border border-border-subtle p-3",
       )}
     >
       <h2
@@ -221,6 +263,7 @@ function ChannelList({
       >
         Signal
       </h2>
+      <p className="cs-sig-rail-kicker px-2 pt-2">Desk</p>
       <ul className="flex flex-col gap-px pt-1">
         {views.map((view) => (
           <Row
@@ -268,7 +311,11 @@ function ChannelList({
               href={sceneHref(scene, `group/${encodeURIComponent(group.id)}`)}
               icon={Users01}
               on={isCurrent(current, "group", group.id)}
-              mark={group.unread === null ? undefined : <Count>{group.unread}</Count>}
+              mark={
+                group.unread === null ? undefined : (
+                  <Count unread={group.unread !== "0"}>{group.unread}</Count>
+                )
+              }
             >
               {group.name}
             </Row>
@@ -407,7 +454,7 @@ export function SignalFrame({
     />
   );
   return (
-    <div className={cx("flex h-full text-body", PHONE_TARGETS)}>
+    <div className={cx("cs-sig-frame flex h-full text-body", PHONE_TARGETS)}>
       <a
         href="#signal-content"
         className={SKIP}
@@ -434,6 +481,7 @@ export function SignalFrame({
         {wide ? null : (
           <ChannelPanel
             place={placeOf(scene, current)}
+            issuerName={current.kind === "issuer" ? placeOf(scene, current) : null}
             unread={anyUnread(scene)}
             open={listOpen}
             onOpenChange={setListOpen}
