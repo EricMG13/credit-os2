@@ -9,6 +9,7 @@ import pytest
 
 from deploy_workflow.model import adapter as adapter_module
 from deploy_workflow.model.adapter import (
+    DIRECT_HTTP_TESTING_GRANT,
     AdapterReply,
     LiveAdapter,
     LivePauseInForce,
@@ -16,6 +17,7 @@ from deploy_workflow.model.adapter import (
     RecordingConflict,
     RecordingError,
     RecordingMissing,
+    direct_http_ruled,
     live_adapter,
     recorded_adapter,
 )
@@ -26,6 +28,7 @@ from deploy_workflow.model.transport import (
     Request,
     Response,
     TransportError,
+    https_transport,
 )
 from deploy_workflow.model.turn import (
     Message,
@@ -791,3 +794,43 @@ def test_recorded_duplicates_with_reordered_keys_do_not_conflict(tmp_path: Path)
     second = {"http_status": 400, "error_class": "ProviderRejected", "kind": "sent_known"}
     write(tmp_path / "rec.jsonl", line(DIGEST, 0, first), line(DIGEST, 0, second))
     assert complete(recorded_adapter(SPEC, tmp_path)).kind == "sent_known"
+
+
+def test_direct_http_testing_grant_gates_https_transport_and_cpos_route(tmp_path: Path) -> None:
+    from deploy_workflow.model.configs import CONFIGS
+    from deploy_workflow.owners import cpos
+
+    root = tmp_path / "rulings"
+    root.mkdir()
+    plain = root / "plain.md"
+    plain.write_text(RULING_TEXT, encoding="utf-8")
+    assert direct_http_ruled(None) is False
+    assert direct_http_ruled(plain, rulings_root=root) is False
+    with pytest.raises(LivePauseInForce, match="direct HTTP model transport is retired"):
+        LiveAdapter(SPEC, plain, transport=https_transport, rulings_root=root)
+    with pytest.raises(ValueError, match="require a Copilot configuration"):
+        cpos.live_adapter_for(CONFIGS["sol-medium"], plain, {}, root)
+
+    granted = root / "direct.md"
+    granted.write_text(
+        RULING_TEXT.replace(
+            "configs: sol-medium", f"configs: sol-medium {DIRECT_HTTP_TESTING_GRANT}"
+        ),
+        encoding="utf-8",
+    )
+    assert direct_http_ruled(granted, rulings_root=root) is True
+    direct = LiveAdapter(SPEC, granted, transport=https_transport, rulings_root=root)
+    assert direct.ruling == granted
+    assert direct._rulings_root == root
+    routed = cpos.live_adapter_for(CONFIGS["sol-medium"], granted, {}, root)
+    assert isinstance(routed, LiveAdapter)
+    assert routed._rulings_root == root
+    cpos._verify_adapter_route(routed)
+
+    only_grant = root / "only_grant.md"
+    only_grant.write_text(
+        RULING_TEXT.replace("configs: sol-medium", f"configs: {DIRECT_HTTP_TESTING_GRANT}"),
+        encoding="utf-8",
+    )
+    with pytest.raises(LivePauseInForce, match="sol-medium"):
+        LiveAdapter(SPEC, only_grant, transport=https_transport, rulings_root=root)

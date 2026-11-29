@@ -80,6 +80,7 @@ from deploy_workflow.model.adapter import (
     KEY_VARIABLES,
     LivePauseInForce,
     check_ruling,
+    direct_http_ruled,
 )
 from deploy_workflow.model.budget import Budget
 from deploy_workflow.model.configs import CONFIGS
@@ -1958,20 +1959,30 @@ def _record_own_pid() -> None:
 
 def _check_cli_route(config: str, live: bool, ruling: Path | None) -> None:
     if live:
-        _require_live_route(config)
+        if direct_http_ruled(ruling):
+            _require_live_route(config, ruling)
+        else:
+            _require_live_route(config)
     if live and ruling is None:
         raise LaunchRefused(f"--live needs --ruling docs/rulings/<file>.md naming {config}")
     if ruling is not None:
         check_ruling(config, ruling)
     if not live:
         return
-    key = KEY_VARIABLES["copilot"]
-    if not (os.environ.get(key) or os.environ.get(COPILOT_GH_LOGIN_VARIABLE) == "1"):
-        raise LaunchRefused(
-            f"--live needs {key} (or {COPILOT_GH_LOGIN_VARIABLE}=1) in the launching environment"
-        )
-    if not Path(os.environ.get(COPILOT_RUNTIME_VARIABLE, "")).is_file():
-        raise LaunchRefused(f"--live needs {COPILOT_RUNTIME_VARIABLE} to name an existing file")
+    provider = CONFIGS[config].provider
+    if provider == "copilot":
+        key = KEY_VARIABLES["copilot"]
+        if not (os.environ.get(key) or os.environ.get(COPILOT_GH_LOGIN_VARIABLE) == "1"):
+            raise LaunchRefused(
+                f"--live needs {key} (or {COPILOT_GH_LOGIN_VARIABLE}=1)"
+                " in the launching environment"
+            )
+        if not Path(os.environ.get(COPILOT_RUNTIME_VARIABLE, "")).is_file():
+            raise LaunchRefused(f"--live needs {COPILOT_RUNTIME_VARIABLE} to name an existing file")
+        return
+    key = KEY_VARIABLES[provider]
+    if not os.environ.get(key):
+        raise LaunchRefused(f"--live needs {key} in the launching environment")
 
 
 def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:

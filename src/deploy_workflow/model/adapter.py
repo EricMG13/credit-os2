@@ -72,6 +72,7 @@ LIVE_RULINGS_ROOT = Path(__file__).resolve().parents[3] / "docs" / "rulings"
 _REFLECTED_RAW = b'"[redacted]"'
 _UNPARSABLE_RAW = b'"[withheld: UnparsableReply]"'
 _PAUSE_LIFT = "live-provider-pause"
+DIRECT_HTTP_TESTING_GRANT = "direct-http-testing"
 _RULING_KEYS = ("lifts", "by", "date", "configs")
 _RULING_LINE = re.compile(r"^[ \t]*(lifts|by|date|configs):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -207,6 +208,17 @@ def check_ruling(config_id: str, ruling: Path, *, rulings_root: Path | None = No
     if config_id not in [t for t in re.split(r"[\s,]+", found["configs"][0]) if t]:
         raise LivePauseInForce(f"the ruling does not list {config_id!r}")
     return GateResult(path, hashlib.sha256(data).hexdigest(), day)
+
+
+def direct_http_ruled(ruling: Path | None, *, rulings_root: Path | None = None) -> bool:
+    """Whether ``ruling`` explicitly grants ``direct-http-testing`` for non-Copilot test runs."""
+    if ruling is None:
+        return False
+    try:
+        check_ruling(DIRECT_HTTP_TESTING_GRANT, ruling, rulings_root=rulings_root)
+    except LivePauseInForce:
+        return False
+    return True
 
 
 # ---------------------------------------------------------------- recorded
@@ -371,10 +383,13 @@ class LiveAdapter:
         self._gate = check_live_gate(
             model, ruling, rulings_root=rulings_root
         )  # first: before any environment access
-        if transport is https_transport:
+        if transport is https_transport and not direct_http_ruled(
+            ruling, rulings_root=rulings_root
+        ):
             raise LivePauseInForce("direct HTTP model transport is retired; use Copilot CLI")
         self.config_id = model.config_id
         self._ruling = Path(ruling)
+        self._rulings_root = rulings_root
         self._model = model
         self._transport = transport
         self._environ = environ  # None: os.environ, read only at the first complete
@@ -489,6 +504,7 @@ def live_adapter(
 __all__ = [
     "COPILOT_GH_LOGIN_VARIABLE",
     "COPILOT_RUNTIME_VARIABLE",
+    "DIRECT_HTTP_TESTING_GRANT",
     "KEY_VARIABLES",
     "AdapterReply",
     "GateResult",
@@ -501,6 +517,7 @@ __all__ = [
     "RecordingMissing",
     "check_live_gate",
     "check_ruling",
+    "direct_http_ruled",
     "live_adapter",
     "recorded_adapter",
 ]
