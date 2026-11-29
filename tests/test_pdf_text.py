@@ -966,6 +966,9 @@ def test_numeric_only_table_parity_across_backends_and_launch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    assert pdf_text.has_usable_page_text("100 200") is False
+    assert lines_to_markdown("100 200") == "100 200"
+
     numeric_table_pdf = _make_pdf(
         [
             (
@@ -978,44 +981,74 @@ def test_numeric_only_table_parity_across_backends_and_launch(
     two_row_3col_pdf = _make_pdf(
         [b"BT /F1 12 Tf 72 700 Td (2024   2023   2022) Tj 0 -20 Td (1,234   1,100   980) Tj ET"]
     )
-    two_row_2col_pdf = _make_pdf(
+    two_col_inline_pdf = _make_pdf(
         [b"BT /F1 12 Tf 72 700 Td (2024   2023) Tj 0 -20 Td (1,234   1,100) Tj ET"]
+    )
+    two_col_positioned_pdf = _make_pdf(
+        [
+            (
+                b"BT /F1 12 Tf 72 700 Td (2024) Tj 200 0 Td (2023) Tj "
+                b"-200 -20 Td (1,234) Tj 200 0 Td (1,100) Tj ET"
+            )
+        ]
+    )
+    form_numeric_table_pdf = make_form(
+        FORM_ONLY,
+        (
+            b"BT /F1 12 Tf 72 700 Td (2024   2023   2022) Tj "
+            b"0 -20 Td (1,234   1,100   980) Tj "
+            b"0 -20 Td (500   450   400) Tj ET"
+        ),
     )
     page_marker_pdf = _make_pdf([_text_stream("12")])
 
-    has_pdfium = pdf_text._load_pypdfium2() is not None
-    if has_pdfium:
-        pdfium_numeric = extract_pdf_pages(numeric_table_pdf, markdown=True)
-        pdfium_two_row = extract_pdf_pages(two_row_3col_pdf, markdown=True)
+    cases = (
+        ("numeric_table", numeric_table_pdf, ("| 2024 | 2023 | 2022 |", "| 500 | 450 | 400 |")),
+        ("two_row_3col", two_row_3col_pdf, ("| 2024 | 2023 | 2022 |", "| 1,234 | 1,100 | 980 |")),
+        ("two_col_inline", two_col_inline_pdf, ("| 2024 | 2023 |", "| 1,234 | 1,100 |")),
+        ("two_col_positioned", two_col_positioned_pdf, ("| 2024 | 2023 |", "| 1,234 | 1,100 |")),
+        (
+            "form_numeric_table",
+            form_numeric_table_pdf,
+            ("| 2024 | 2023 | 2022 |", "| 500 | 450 | 400 |"),
+        ),
+    )
 
+    has_pdfium = pdf_text._load_pypdfium2() is not None
+    pdfium_outputs: dict[str, list[str]] = {}
+    if has_pdfium:
+        for name, raw_pdf, _ in cases:
+            pdfium_outputs[name] = extract_pdf_pages(raw_pdf, markdown=True)
+
+    pypdf_outputs: dict[str, list[str]] = {}
     with monkeypatch.context() as mp:
         mp.setattr(pdf_text, "_load_pypdfium2", lambda: None)
-        pypdf_numeric = extract_pdf_pages(numeric_table_pdf, markdown=True)
-        pypdf_two_row = extract_pdf_pages(two_row_3col_pdf, markdown=True)
-        pypdf_two_col = extract_pdf_pages(two_row_2col_pdf, markdown=True)
+        for name, raw_pdf, _ in cases:
+            pypdf_outputs[name] = extract_pdf_pages(raw_pdf, markdown=True)
 
-    assert "| 2024 | 2023 | 2022 |" in pypdf_numeric[0]
-    assert "| 500 | 450 | 400 |" in pypdf_numeric[0]
-    assert "| 2024 | 2023 | 2022 |" in pypdf_two_row[0]
-    assert "| 1,234 | 1,100 | 980 |" in pypdf_two_row[0]
-    assert "| 2024 | 2023 |" in pypdf_two_col[0]
-    if has_pdfium:
-        assert pdfium_numeric == pypdf_numeric
-        assert pdfium_two_row == pypdf_two_row
+    for name, _, expected_rows in cases:
+        assert pypdf_outputs[name] and pypdf_outputs[name][0]
+        for row in expected_rows:
+            assert row in pypdf_outputs[name][0]
+        if has_pdfium:
+            assert pdfium_outputs[name] == pypdf_outputs[name]
 
     context_path = tmp_path / "context.json"
     ctx_src = Path(__file__).resolve().parents[1] / "cases/cpdr-context-cutoff/context.json"
     context_path.write_text(ctx_src.read_text())
 
-    num_dir = tmp_path / "numeric"
-    num_dir.mkdir()
-    (num_dir / "numeric_table.pdf").write_bytes(numeric_table_pdf)
-    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
-    reading = read_documents(num_dir)
-    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
-    prepared = prepare(context_path, num_dir, tmp_path / "out_num", config="sol-medium", cap="25")
-    assert len(reading.documents) == 1
-    assert reading.documents == prepared.documents
+    for name, raw_pdf, _ in cases:
+        case_dir = tmp_path / name
+        case_dir.mkdir()
+        (case_dir / f"{name}.pdf").write_bytes(raw_pdf)
+        monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+        reading = read_documents(case_dir)
+        monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+        prepared = prepare(
+            context_path, case_dir, tmp_path / f"out_{name}", config="sol-medium", cap="25"
+        )
+        assert len(reading.documents) == 1
+        assert reading.documents == prepared.documents
 
     marker_dir = tmp_path / "marker"
     marker_dir.mkdir()

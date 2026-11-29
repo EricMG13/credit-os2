@@ -159,6 +159,16 @@ def _split_table_cells(line: str) -> list[str] | None:
     return [" ".join(tokens[:tail_start]), *tail]
 
 
+def _split_table_row(line: str) -> list[str] | None:
+    cells = _split_table_cells(line)
+    if cells is not None:
+        return cells
+    tokens = line.strip().split()
+    if len(tokens) == 2 and all(_NUMERIC_TOKEN_RE.match(tok) for tok in tokens):
+        return tokens
+    return None
+
+
 def _format_markdown_table(rows: Sequence[Sequence[str]]) -> Iterator[str]:
     width = max(len(row) for row in rows)
     for idx, row in enumerate(rows):
@@ -212,7 +222,7 @@ def lines_to_markdown(raw: str, *, max_chars: int | None = MAX_PDF_TEXT_CHARS) -
     table_md_min_chars = 0
     table_width = 0
     for line in normalized.splitlines():
-        cells = _split_table_cells(line)
+        cells = _split_table_row(line)
         if cells is not None:
             raw_line = line.rstrip()
             table_buf.append((raw_line, cells))
@@ -265,7 +275,7 @@ def has_usable_page_text(text: str) -> bool:
         return True
     consecutive_rows = 0
     for line in text.splitlines():
-        cells = _split_table_cells(line)
+        cells = _split_table_row(line)
         if cells is not None and any(ch.isdigit() for cell in cells for ch in cell):
             consecutive_rows += 1
             if consecutive_rows >= 2:

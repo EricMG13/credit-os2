@@ -26,6 +26,7 @@ from pypdf.errors import DependencyError, PyPdfError
 from deploy_vii.contracts import Contract, Coverage, Identifier, Run, Source, Span, Text
 from deploy_vii.pdf_text import (
     ENCRYPTED_PDF_ERROR,
+    has_usable_page_text,
     is_pypdf_encryption_error,
     ocr_numeric_warnings,
     raise_pypdf_error,
@@ -264,8 +265,9 @@ def pdf_page_text(page: PageObject) -> tuple[str, str | None]:
         return layout, None
     plain = page.extract_text()
     if not layout.strip():
-        # Alphabetic text is usable without numbers. A numeric page marker still allows OCR.
-        return (plain, PLAIN_ONLY) if any(char.isalpha() for char in plain) else (layout, None)
+        # Alphabetic text or structured numeric tables are usable;
+        # a numeric page marker still allows OCR.
+        return (plain, PLAIN_ONLY) if has_usable_page_text(plain) else (layout, None)
     # Plain mode may split a number layout reads whole, so compare the amount of text, not tokens.
     if _alnum(plain) <= _alnum(layout):
         return layout, None
