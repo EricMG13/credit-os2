@@ -1813,3 +1813,23 @@ def test_resume_spend_counts_unknown_reservations_matching_run_activity(
     preview = scheduler.issue_resume_preview(old.id)
     assert preview["previous_unsettled"] == f"{unknown_hold:.2f}"
     assert preview["previous_spent"] == f"{plan.previous_spent:.2f}"
+
+
+def test_run_activity_intermediate_ancestor_manifest_validation(root: Path) -> None:
+    lay = ensure_layout(root / "mid")
+    _write_provenance_calls(_seed_provenance_run(lay, "r0"), synthetic_call=False)
+    r1_dir = _seed_provenance_run(lay, "r1", resumed_from="r0")
+    r2_dir = _seed_provenance_run(lay, "r2", resumed_from="r1")
+    _write_provenance_calls(r2_dir, synthetic_call=False)
+    assert run_activity.reply(lay, "r2").body["execution"] == "live-provider"
+
+    # Missing workflow.json on intermediate ancestor without calls.jsonl -> None
+    (r1_dir / "workflow.json").unlink()
+    assert run_activity.reply(lay, "r2").body["execution"] is None
+
+    # Synthetic workflow.json on intermediate ancestor without calls.jsonl -> mixed -> None
+    (r1_dir / "workflow.json").write_text(
+        json.dumps({"execution": "synthetic", "instructions": {"CP-0": {}}}),
+        encoding="utf-8",
+    )
+    assert run_activity.reply(lay, "r2").body["execution"] is None

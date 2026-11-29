@@ -342,8 +342,13 @@ def _collect_ancestor_modes(
         parent_dir = _safe_run_dir(runs_root, parent.id)
         if parent_dir is None:
             return False
-        if _has_calls_file(parent_dir) or not parent.resumed_from:
-            parent_exec = execution(parent_dir, parent, _manifest(parent_dir))
+        manifest = _manifest(parent_dir)
+        if (
+            _has_calls_file(parent_dir)
+            or not parent.resumed_from
+            or manifest.get("execution") != "live-provider"
+        ):
+            parent_exec = execution(parent_dir, parent, manifest)
             if parent_exec is None:
                 return False
             modes.add(parent_exec)

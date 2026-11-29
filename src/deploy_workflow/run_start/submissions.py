@@ -1998,44 +1998,48 @@ def _compute_resume_budget(
     return None, cap_ceiling, note
 
 
-def _resume_digest(  # noqa: PLR0913 - canonical digest binding all staged resume artifacts
-    *,
-    resumed_from: str,
-    context_sha256: str,
-    source_files: tuple[tuple[str, str], ...],
-    modules: tuple[str, ...],
-    max_turns: int,
-    model: str,
-    effort: str,
-    config: str,
-    prior_choice: str,
-    cap: str,
-    newest_document_date: str,
-    accepted_tuples: tuple[tuple[str, str, str, str, str, str, str], ...],
-    live_web_files: tuple[tuple[str, str], ...],
-    reference_portfolio_files: tuple[tuple[str, str], ...],
-    prior_handoffs: tuple[tuple[str, str], ...] = (),
-) -> str:
+@dataclass(frozen=True)
+class _ResumeDigestInput:
+    """Canonical inputs bound into the staged resume digest."""
+
+    resumed_from: str
+    context_sha256: str
+    source_files: tuple[tuple[str, str], ...]
+    modules: tuple[str, ...]
+    max_turns: int
+    model: str
+    effort: str
+    config: str
+    prior_choice: str
+    cap: str
+    newest_document_date: str
+    accepted_tuples: tuple[tuple[str, str, str, str, str, str, str], ...]
+    live_web_files: tuple[tuple[str, str], ...]
+    reference_portfolio_files: tuple[tuple[str, str], ...]
+    prior_handoffs: tuple[tuple[str, str], ...] = ()
+
+
+def _resume_digest(data: _ResumeDigestInput) -> str:
     payload: dict[str, Any] = {
         "kind": "resume/1",
-        "resumed_from": resumed_from,
-        "context": context_sha256,
-        "files": [[rel, sha] for rel, sha in sorted(source_files)],
-        "modules": list(modules),
-        "max_turns": max_turns,
-        "model": model,
-        "effort": effort,
-        "config": config,
-        "prior": prior_choice,
-        "prior_handoffs": [[name, sha] for name, sha in sorted(prior_handoffs)],
-        "cap": cap,
-        "retained_modules": [item[0] for item in accepted_tuples],
-        "accepted_handoffs": [list(item) for item in accepted_tuples],
-        "live_web": [[name, sha] for name, sha in sorted(live_web_files)],
-        "reference_portfolio": [[rel, sha] for rel, sha in sorted(reference_portfolio_files)],
+        "resumed_from": data.resumed_from,
+        "context": data.context_sha256,
+        "files": [[rel, sha] for rel, sha in sorted(data.source_files)],
+        "modules": list(data.modules),
+        "max_turns": data.max_turns,
+        "model": data.model,
+        "effort": data.effort,
+        "config": data.config,
+        "prior": data.prior_choice,
+        "prior_handoffs": [[name, sha] for name, sha in sorted(data.prior_handoffs)],
+        "cap": data.cap,
+        "retained_modules": [item[0] for item in data.accepted_tuples],
+        "accepted_handoffs": [list(item) for item in data.accepted_tuples],
+        "live_web": [[name, sha] for name, sha in sorted(data.live_web_files)],
+        "reference_portfolio": [[rel, sha] for rel, sha in sorted(data.reference_portfolio_files)],
     }
-    if newest_document_date:
-        payload["newest_document_date"] = newest_document_date
+    if data.newest_document_date:
+        payload["newest_document_date"] = data.newest_document_date
     text = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return _sha256_bytes(text.encode("ascii"))
 
@@ -2122,15 +2126,15 @@ def _prepare_resume_candidate(
     return prepared, config, balanced, cap_ceiling, previous_cap
 
 
-def _build_resume_plan(  # noqa: PLR0913 - assembles verified ResumePlan fields
+def _build_resume_plan(
     layout: Layout,
     old_record: runs.Record,
-    old_run_dir: Path,
-    drop: Path,
     context_raw: bytes,
     source_files: tuple[tuple[str, str], ...],
     work: Path,
 ) -> ResumePlan:
+    old_run_dir = layout.runs / old_record.id
+    drop = layout.drops / old_record.id
     prepared, config, balanced, cap_ceiling, previous_cap = _prepare_resume_candidate(
         layout, work, drop, old_record
     )
@@ -2178,21 +2182,23 @@ def _build_resume_plan(  # noqa: PLR0913 - assembles verified ResumePlan fields
         }
     )
     digest_value = _resume_digest(
-        resumed_from=old_record.id,
-        context_sha256=_sha256_bytes(context_raw),
-        source_files=source_files,
-        modules=old_record.modules,
-        max_turns=old_record.max_turns,
-        model=old_record.model,
-        effort=old_record.effort,
-        config=config,
-        prior_choice=prior_choice,
-        cap=str(fresh_cap),
-        newest_document_date=old_record.newest_document_date,
-        accepted_tuples=accepted_tuples,
-        live_web_files=live_web_files,
-        reference_portfolio_files=ref_files,
-        prior_handoffs=prior_handoffs,
+        _ResumeDigestInput(
+            resumed_from=old_record.id,
+            context_sha256=_sha256_bytes(context_raw),
+            source_files=source_files,
+            modules=old_record.modules,
+            max_turns=old_record.max_turns,
+            model=old_record.model,
+            effort=old_record.effort,
+            config=config,
+            prior_choice=prior_choice,
+            cap=str(fresh_cap),
+            newest_document_date=old_record.newest_document_date,
+            accepted_tuples=accepted_tuples,
+            live_web_files=live_web_files,
+            reference_portfolio_files=ref_files,
+            prior_handoffs=prior_handoffs,
+        )
     )
     return ResumePlan(
         source_record=old_record,
@@ -2266,9 +2272,7 @@ def inspect_resume(
             layout.state.mkdir(parents=True, exist_ok=True)
             work = Path(tempfile.mkdtemp(prefix="summary-", dir=layout.state))
             try:
-                return _build_resume_plan(
-                    layout, old_record, old_run_dir, drop, context_raw, source_files, work
-                )
+                return _build_resume_plan(layout, old_record, context_raw, source_files, work)
             finally:
                 _remove(work)
         finally:
@@ -2426,51 +2430,60 @@ def cleanup_staged_resume(layout: Layout, new_id: str, *, include_ref: bool = Tr
         _unlink_or_rmtree(target)
 
 
-def _copy_resume_trees(  # noqa: PLR0913 - staging paths per tree
+@dataclass(frozen=True)
+class _StageTargets:
+    """Staging folder paths for each resume tree."""
+
+    drop_stage: Path
+    run_stage: Path
+    ref_stage: Path | None
+
+
+def _copy_resume_trees(
     layout: Layout,
     plan: ResumePlan,
     old_id: str,
-    drop_stage: Path,
-    run_stage: Path,
-    ref_stage: Path | None,
+    targets: _StageTargets,
 ) -> None:
-    drop_stage.mkdir(parents=True)
+    targets.drop_stage.mkdir(parents=True)
     old_drop = layout.drops / old_id
     _require_plain_dir(old_drop, "earlier drop folder")
     _refuse_links(old_drop, [_CONTEXT_NAME])
     _copy_verified(
         old_drop / _CONTEXT_NAME,
-        drop_stage / _CONTEXT_NAME,
+        targets.drop_stage / _CONTEXT_NAME,
         _sha256_bytes(plan.context_bytes),
     )
     for rel, sha in plan.source_files:
         _refuse_links(old_drop, rel.split("/"))
-        _copy_verified(old_drop / PurePosixPath(rel), drop_stage / PurePosixPath(rel), sha)
+        _copy_verified(old_drop / PurePosixPath(rel), targets.drop_stage / PurePosixPath(rel), sha)
     old_run = layout.runs / old_id
     _require_plain_dir(old_run, "earlier run folder")
     _require_plain_dir(old_run / "requests", "earlier requests folder")
-    run_stage.mkdir(parents=True)
-    _stage_accepted_handoffs(run_stage, plan.accepted)
+    targets.run_stage.mkdir(parents=True)
+    _stage_accepted_handoffs(targets.run_stage, plan.accepted)
     if plan.live_web_files:
         old_live = old_run / "live"
         old_web = old_live / "web"
         _require_plain_dir(old_live, "earlier live folder")
         _require_plain_dir(old_web, "earlier live/web folder")
-        new_web = run_stage / "live" / "web"
+        new_web = targets.run_stage / "live" / "web"
         for name, sha in plan.live_web_files:
             _refuse_links(old_web, name.split("/"))
             _copy_verified(old_web / name, new_web / name, sha)
-    if plan.reference_portfolio_files and ref_stage is not None:
+    if plan.reference_portfolio_files and targets.ref_stage is not None:
         ref_base = layout.engine / "reference_portfolios"
         ref_runs = ref_base / "runs"
         old_ref = ref_runs / old_id
         _require_plain_dir(ref_base, "reference portfolios folder")
         _require_plain_dir(ref_runs, "reference portfolio runs folder")
         _require_plain_dir(old_ref, "earlier reference portfolio folder")
-        ref_stage.mkdir(parents=True)
+        targets.ref_stage.mkdir(parents=True)
         for rel, sha in plan.reference_portfolio_files:
             _refuse_links(old_ref, rel.split("/"))
-            _copy_verified(old_ref / PurePosixPath(rel), ref_stage / PurePosixPath(rel), sha)
+            _copy_verified(
+                old_ref / PurePosixPath(rel), targets.ref_stage / PurePosixPath(rel), sha
+            )
 
 
 def stage_resume_files(
@@ -2496,7 +2509,7 @@ def stage_resume_files(
     run_stage = layout.runs / f".stage-{new_id}-{tag}"
     ref_stage = (ref_runs / f".stage-{new_id}-{tag}") if include_ref else None
     try:
-        _copy_resume_trees(layout, plan, old_id, drop_stage, run_stage, ref_stage)
+        _copy_resume_trees(layout, plan, old_id, _StageTargets(drop_stage, run_stage, ref_stage))
         os.replace(drop_stage, drop_final)
         os.replace(run_stage, run_final)
         if ref_stage is not None and ref_final is not None:
@@ -2650,19 +2663,21 @@ def resume_digest_for_staged(layout: Layout, record: runs.Record, drop: Path) ->
     ref_files = _ref_portfolio_files(layout, record.id)
     prior_handoffs = _staged_prior_handoffs(layout, record, ctx)
     return _resume_digest(
-        resumed_from=record.resumed_from,
-        context_sha256=_sha256_bytes(context_raw),
-        source_files=source_files,
-        modules=record.modules,
-        max_turns=record.max_turns,
-        model=record.model,
-        effort=record.effort,
-        config=record.config,
-        prior_choice=record.prior,
-        cap=record.cap,
-        newest_document_date=record.newest_document_date,
-        accepted_tuples=accepted_tuples,
-        live_web_files=live_web_files,
-        reference_portfolio_files=ref_files,
-        prior_handoffs=prior_handoffs,
+        _ResumeDigestInput(
+            resumed_from=record.resumed_from,
+            context_sha256=_sha256_bytes(context_raw),
+            source_files=source_files,
+            modules=record.modules,
+            max_turns=record.max_turns,
+            model=record.model,
+            effort=record.effort,
+            config=record.config,
+            prior_choice=record.prior,
+            cap=record.cap,
+            newest_document_date=record.newest_document_date,
+            accepted_tuples=accepted_tuples,
+            live_web_files=live_web_files,
+            reference_portfolio_files=ref_files,
+            prior_handoffs=prior_handoffs,
+        )
     )
