@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from xml.etree import ElementTree as ET
-from zipfile import ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 from deploy_vii.preparation import MAX_EXPANDED_BYTES
 
@@ -41,11 +41,16 @@ MAX_ZIP_MEMBERS = 10_000
 MAX_SLIDES = 1_000
 MAX_XML_DEPTH = 32
 MAX_CHART_POINTS = 10_000
+MAX_CHART_SERIES = 100
+MAX_CHART_CELLS = 50_000
+MAX_OUTPUT_CHARS = 20_000_000
 READ_CHUNK_BYTES = 64 * 1024
 
 _PARA_PROPERTIES = frozenset({f"{A}pPr", f"{A}rPr", f"{A}endParaRPr"})
 _SLIDE_SKIP_PH = frozenset({"sldNum"})
 _NOTES_SKIP_PH = frozenset({"sldNum", "sldImg"})
+_OLE_NOTICE = "[Embedded object not extracted]"
+_ALLOWED_ZIP_COMPRESSION = frozenset({ZIP_STORED, ZIP_DEFLATED})
 
 
 @dataclass(frozen=True)
@@ -63,29 +68,53 @@ class _ChartSeries:
     values: dict[int, str]
 
 
+@dataclass(frozen=True)
+class _ChartGroup:
+    categories: dict[int, str]
+    series: list[_ChartSeries]
+
+
 class _ZipBudget:
-    """Streaming ZIP reader enforcing a cumulative expanded-byte limit and XML cache."""
+    """Streaming ZIP reader enforcing expanded-byte limits and caching rendered parts."""
 
     def __init__(self, archive: ZipFile) -> None:
         self._archive = archive
-        self._members = {info.filename: info for info in archive.infolist()}
+        self._by_lower = {info.filename.lower(): info for info in archive.infolist()}
         self._bytes_read = 0
-        self._xml_cache: dict[str, ET.Element] = {}
+        self._chart_cache: dict[str, list[str]] = {}
+        self._notes_cache: dict[str, list[str]] = {}
 
     def has_member(self, path: str) -> bool:
-        return path in self._members
+        return path.lower() in self._by_lower
+
+    def canonical_path(self, path: str) -> str:
+        info = self._by_lower.get(path.lower())
+        return path if info is None else info.filename
 
     def read_xml(self, path: str) -> ET.Element:
-        cached = self._xml_cache.get(path)
-        if cached is not None:
-            return cached
-        info = self._members.get(path)
+        info = self._by_lower.get(path.lower())
         if info is None:
             raise ValueError(f"missing ZIP member: {path}")
         raw_part = self._read_member_bytes(info)
-        element = _decode_xml(raw_part, path)
-        self._xml_cache[path] = element
-        return element
+        return _decode_xml(raw_part, info.filename)
+
+    def chart_lines(self, path: str) -> list[str]:
+        key = path.lower()
+        cached = self._chart_cache.get(key)
+        if cached is not None:
+            return cached
+        lines = _chart_lines(self.read_xml(path))
+        self._chart_cache[key] = lines
+        return lines
+
+    def notes_lines(self, path: str) -> list[str]:
+        key = path.lower()
+        cached = self._notes_cache.get(key)
+        if cached is not None:
+            return cached
+        lines = _sp_tree_lines(self.read_xml(path), _NOTES_SKIP_PH)
+        self._notes_cache[key] = lines
+        return lines
 
     def _read_member_bytes(self, info: ZipInfo) -> bytes:
         chunks: list[bytes] = []
@@ -101,16 +130,27 @@ class _ZipBudget:
         return b"".join(chunks)
 
 
+def _joined_char_len(lines: list[str]) -> int:
+    if not lines:
+        return 0
+    return sum(len(line) for line in lines) + len(lines) - 1
+
+
 def pptx_slides(raw: bytes) -> list[SlideText]:
     """Return one ``SlideText`` per slide in true deck order; raises on invalid files."""
     with ZipFile(io.BytesIO(raw)) as archive:
         _validate_archive(archive)
         budget = _ZipBudget(archive)
         slide_paths = _slide_targets(budget)
-        return [
-            _extract_slide(budget, slide_path, number)
-            for number, slide_path in enumerate(slide_paths, start=1)
-        ]
+        slides: list[SlideText] = []
+        total_chars = 0
+        for number, slide_path in enumerate(slide_paths, start=1):
+            slide = _extract_slide(budget, slide_path, number, MAX_OUTPUT_CHARS - total_chars)
+            total_chars += len(slide.text)
+            if total_chars > MAX_OUTPUT_CHARS:
+                raise ValueError("extracted presentation text exceeds limit")
+            slides.append(slide)
+        return slides
 
 
 def pptx_text(raw: bytes) -> str:
@@ -129,6 +169,8 @@ def _validate_archive(archive: ZipFile) -> None:
     if len(infos) > MAX_ZIP_MEMBERS:
         raise ValueError("too many ZIP members")
     for info in infos:
+        if info.compress_type not in _ALLOWED_ZIP_COMPRESSION:
+            raise ValueError("unsupported ZIP compression method")
         name = info.filename
         if "\\" in name or "\x00" in name or name.startswith("/") or ".." in name.split("/"):
             raise ValueError("unsafe ZIP member path")
@@ -166,7 +208,7 @@ def _resolve_target(base_dir: str, target: str, target_mode: str | None) -> str:
         raise ValueError("unsafe relationship target")
     joined = target.lstrip("/") if target.startswith("/") else posixpath.join(base_dir, target)
     norm = posixpath.normpath(joined)
-    if norm in ("", ".", "..") or norm.startswith("../") or not norm.startswith("ppt/"):
+    if norm in ("", ".", "..") or norm.startswith("../") or not norm.lower().startswith("ppt/"):
         raise ValueError("relationship target escapes ppt/")
     return norm
 
@@ -226,12 +268,13 @@ def _resolve_slide_list(
             raise ValueError(f"missing slide relationship: {rel_id}")
         target, target_mode = rels_by_id[rel_id]
         slide_path = _resolve_target("ppt", target, target_mode)
-        if slide_path in seen:
+        lowered = slide_path.lower()
+        if lowered in seen:
             raise ValueError("duplicate slide reference")
         if not budget.has_member(slide_path):
             raise ValueError(f"missing slide part: {slide_path}")
-        seen.add(slide_path)
-        paths.append(slide_path)
+        seen.add(lowered)
+        paths.append(budget.canonical_path(slide_path))
     return paths
 
 
@@ -261,22 +304,34 @@ def _append_unique_target(
     resolved = _resolve_target(base_dir, target, target_mode)
     if not budget.has_member(resolved):
         raise ValueError(f"missing related part: {resolved}")
-    if resolved not in dest:
-        dest.append(resolved)
+    canonical = budget.canonical_path(resolved)
+    if canonical.lower() not in {item.lower() for item in dest}:
+        dest.append(canonical)
 
 
-def _extract_slide(budget: _ZipBudget, slide_path: str, number: int) -> SlideText:
+def _extract_slide(
+    budget: _ZipBudget,
+    slide_path: str,
+    number: int,
+    remaining_chars: int,
+) -> SlideText:
     slide_root = budget.read_xml(slide_path)
     hidden = slide_root.attrib.get("show", "1").strip().lower() in {"0", "false"}
     lines = _sp_tree_lines(slide_root, _SLIDE_SKIP_PH)
+    if _joined_char_len(lines) > remaining_chars:
+        raise ValueError("extracted presentation text exceeds limit")
     chart_paths, notes_paths = _slide_relations(budget, slide_path)
     for chart_path in chart_paths:
-        lines.extend(_chart_lines(budget.read_xml(chart_path)))
+        lines.extend(budget.chart_lines(chart_path))
+        if _joined_char_len(lines) > remaining_chars:
+            raise ValueError("extracted presentation text exceeds limit")
     notes_lines: list[str] = []
     for notes_path in notes_paths:
-        notes_lines.extend(_sp_tree_lines(budget.read_xml(notes_path), _NOTES_SKIP_PH))
+        notes_lines.extend(budget.notes_lines(notes_path))
     if notes_lines:
         lines.append("Notes:\n" + "\n".join(notes_lines))
+        if _joined_char_len(lines) > remaining_chars:
+            raise ValueError("extracted presentation text exceeds limit")
     return SlideText(number=number, text="\n".join(lines), hidden=hidden)
 
 
@@ -329,18 +384,22 @@ def _shape_lines(shape: ET.Element, depth: int, skip_placeholders: frozenset[str
 
 
 def _graphic_frame_lines(frame: ET.Element, depth: int) -> list[str]:
+    return _walk_graphic_node(frame, depth)
+
+
+def _walk_graphic_node(node: ET.Element, depth: int) -> list[str]:
     if depth > MAX_XML_DEPTH:
         raise ValueError("XML nesting exceeds depth limit")
-    if frame.find(f".//{P}oleObj") is not None:
-        return ["[Embedded object not extracted]"]
     lines: list[str] = []
-    for child in frame:
+    for child in node:
         if child.tag == f"{A}tbl":
             lines.extend(_table_lines(child, depth + 1))
+        elif child.tag == f"{P}oleObj":
+            lines.append(_OLE_NOTICE)
         elif child.tag == f"{MC}AlternateContent":
-            lines.extend(_alternate_content_lines(child, depth + 1, _graphic_frame_lines))
+            lines.extend(_alternate_content_lines(child, depth + 1, _walk_graphic_node))
         else:
-            lines.extend(_graphic_frame_lines(child, depth + 1))
+            lines.extend(_walk_graphic_node(child, depth + 1))
     return lines
 
 
@@ -380,12 +439,14 @@ def _alternate_content_lines(
 ) -> list[str]:
     if depth > MAX_XML_DEPTH:
         raise ValueError("XML nesting exceeds depth limit")
-    branches = [*alt.findall(f"{MC}Choice"), *alt.findall(f"{MC}Fallback")]
-    for branch in branches:
+    ole_fallback: list[str] | None = None
+    for branch in (*alt.findall(f"{MC}Choice"), *alt.findall(f"{MC}Fallback")):
         lines = extract(branch, depth + 1)
-        if any(line.strip() for line in lines):
+        if any(line.strip() and line != _OLE_NOTICE for line in lines):
             return lines
-    return []
+        if ole_fallback is None and _OLE_NOTICE in lines:
+            ole_fallback = lines
+    return ole_fallback or []
 
 
 def _paragraph_text(paragraph: ET.Element, depth: int) -> str:
@@ -427,24 +488,54 @@ def _chart_lines(chart_root: ET.Element) -> list[str]:
     if chart_el is None:
         return []
     title = _chart_title(chart_el)
-    header = f"[Chart: {title}]" if title else "[Chart]"
-    series_list: list[_ChartSeries] = []
-    categories: dict[int, str] = {}
+    extracted: list[tuple[_ChartSeries, dict[int, str]]] = []
     for index, ser in enumerate(chart_el.iter(f"{C}ser"), start=1):
-        series, ser_cats = _extract_series(ser, index)
-        series_list.append(series)
-        for idx, label in ser_cats.items():
-            if idx not in categories or not categories[idx]:
-                categories[idx] = label
-    if not series_list or not any(series.values for series in series_list):
+        if index > MAX_CHART_SERIES:
+            raise ValueError("chart exceeds series limit")
+        extracted.append(_extract_series(ser, index))
+    if not extracted or not any(series.values for series, _ in extracted):
         no_data = f"[Chart: {title} (no cached data)]" if title else "[Chart (no cached data)]"
         return [no_data]
-    all_indices = sorted(set(categories).union(*(s.values for s in series_list)))
-    lines = [header, " | ".join(["Category", *(s.name for s in series_list)])]
-    for idx in all_indices:
-        row = [categories.get(idx, ""), *(s.values.get(idx, "") for s in series_list)]
-        lines.append(" | ".join(row))
+    groups = _group_chart_series(extracted)
+    group_tables = [
+        (group, sorted(set(group.categories).union(*(s.values for s in group.series))))
+        for group in groups
+    ]
+    total_cells = sum(len(indices) * len(group.series) for group, indices in group_tables)
+    if total_cells > MAX_CHART_CELLS:
+        raise ValueError("chart exceeds cell limit")
+    header = f"[Chart: {title}]" if title else "[Chart]"
+    lines = [header]
+    for group, indices in group_tables:
+        lines.append(" | ".join(["Category", *(s.name for s in group.series)]))
+        for idx in indices:
+            row = [group.categories.get(idx, ""), *(s.values.get(idx, "") for s in group.series)]
+            lines.append(" | ".join(row))
     return lines
+
+
+def _group_chart_series(
+    extracted: list[tuple[_ChartSeries, dict[int, str]]],
+) -> list[_ChartGroup]:
+    groups: list[_ChartGroup] = []
+    ungrouped: list[_ChartSeries] = []
+    for series, ser_cats in extracted:
+        if not ser_cats:
+            if groups:
+                groups[0].series.append(series)
+            else:
+                ungrouped.append(series)
+            continue
+        matched = next((group for group in groups if group.categories == ser_cats), None)
+        if matched is not None:
+            matched.series.append(series)
+        else:
+            new_series = [*ungrouped, series] if not groups else [series]
+            ungrouped.clear()
+            groups.append(_ChartGroup(categories=ser_cats, series=new_series))
+    if not groups and ungrouped:
+        groups.append(_ChartGroup(categories={}, series=ungrouped))
+    return groups
 
 
 def _chart_title(chart_el: ET.Element) -> str:
@@ -511,22 +602,29 @@ def _parse_pt_cache(cache: ET.Element) -> dict[int, str]:
     points: dict[int, str] = {}
     for pt in cache.findall(f"{C}pt"):
         idx = _parse_pt_idx(pt.attrib.get("idx"))
+        if idx in points:
+            raise ValueError("duplicate chart point index")
         v = pt.find(f"{C}v")
         points[idx] = "" if v is None or v.text is None else v.text
     return points
 
 
 def _parse_multi_lvl_cache(cache: ET.Element) -> dict[int, str]:
-    levels_by_idx: dict[int, list[str]] = {}
-    for lvl in cache.findall(f"{C}lvl"):
-        for pt in lvl.findall(f"{C}pt"):
-            idx = _parse_pt_idx(pt.attrib.get("idx"))
-            v = pt.find(f"{C}v")
-            text = "" if v is None or v.text is None else v.text
-            bucket = levels_by_idx.setdefault(idx, [])
-            if text:
-                bucket.append(text)
-    return {idx: " / ".join(parts) for idx, parts in levels_by_idx.items()}
+    levels = [_parse_pt_cache(lvl) for lvl in cache.findall(f"{C}lvl")]
+    if not levels:
+        return {}
+    all_indices = sorted(set().union(*levels))
+    for lvl_points in levels[1:]:
+        last_label = ""
+        for idx in all_indices:
+            if idx in lvl_points:
+                last_label = lvl_points[idx]
+            elif last_label:
+                lvl_points[idx] = last_label
+    return {
+        idx: " / ".join(lvl_points[idx] for lvl_points in levels if lvl_points.get(idx))
+        for idx in all_indices
+    }
 
 
 def _parse_pt_idx(raw_idx: str | None) -> int:

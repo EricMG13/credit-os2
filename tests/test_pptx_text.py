@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import zipfile
+from collections.abc import Sequence
+from typing import IO, Literal
 
 import pytest
 
@@ -23,7 +25,7 @@ TYPE_NOTES = "http://schemas.openxmlformats.org/officeDocument/2006/relationship
 TYPE_HYPERLINK = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
 
 
-def _rels_xml(rels: list[tuple[str, str, str, str | None]]) -> str:
+def _rels_xml(rels: Sequence[tuple[str, str, str, str | None]]) -> str:
     items: list[str] = []
     for rel_id, rel_type, target, mode in rels:
         mode_attr = f' TargetMode="{mode}"' if mode is not None else ""
@@ -386,8 +388,8 @@ def test_streaming_zip_bomb_never_calls_read_and_aborts_mid_stream(
     def _real_open(
         self: zipfile.ZipFile,
         name: str | zipfile.ZipInfo,
-        mode: str = "r",
-    ) -> io.BufferedReader | zipfile.ZipExtFile:
+        mode: Literal["r", "w"] = "r",
+    ) -> IO[bytes]:
         nonlocal stream_bytes_pulled
         info = name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)
         info.file_size = real_sizes.get(info.filename, info.file_size)
@@ -568,3 +570,333 @@ def test_structural_errors_rejected() -> None:
         archive.writestr("ppt/slides/slide1.xml", _slide_xml(""))
     with pytest.raises(ValueError, match="duplicate slide reference"):
         pptx_slides(dup_out.getvalue())
+
+
+@pytest.mark.parametrize("compress_type", [zipfile.ZIP_LZMA, zipfile.ZIP_BZIP2])
+def test_non_opc_zip_compression_rejected_without_decompressing(
+    monkeypatch: pytest.MonkeyPatch,
+    compress_type: int,
+) -> None:
+    raw = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(_sp_xml(_para_xml(_run_xml("Secret")))))],
+        compress_type=compress_type,
+    )
+
+    def _forbid_open(
+        self: zipfile.ZipFile,
+        name: str | zipfile.ZipInfo,
+        mode: Literal["r", "w"] = "r",
+    ) -> IO[bytes]:
+        raise AssertionError("archive.open() must not be called for unsupported compression")
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", _forbid_open)
+    with pytest.raises(ValueError, match="unsupported ZIP compression method"):
+        pptx_slides(raw)
+
+    # Also verify spoofed tiny file_size headers are rejected before opening.
+    orig_infolist = zipfile.ZipFile.infolist
+
+    def _spoofed_infolist(self: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+        infos = orig_infolist(self)
+        for info in infos:
+            info.file_size = 16
+        return infos
+
+    monkeypatch.setattr(zipfile.ZipFile, "infolist", _spoofed_infolist)
+    with pytest.raises(ValueError, match="unsupported ZIP compression method"):
+        pptx_slides(raw)
+
+
+def test_chart_series_and_cell_limits_and_output_char_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    too_many_series = "".join(
+        "<c:ser><c:tx><c:v>S</c:v></c:tx>"
+        '<c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>'
+        for _ in range(pptx_mod.MAX_CHART_SERIES + 1)
+    )
+    chart_series_overflow = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart>"
+        f"{too_many_series}"
+        "</c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    raw_series = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": chart_series_overflow,
+        },
+    )
+    with pytest.raises(ValueError, match="chart exceeds series limit"):
+        pptx_slides(raw_series)
+
+    # 10 series x 5,001 points = 50,010 cells > MAX_CHART_CELLS (50,000).
+    pts_5001 = "".join(f'<c:pt idx="{idx}"><c:v>1</c:v></c:pt>' for idx in range(5_001))
+    ten_series = "".join(
+        f"<c:ser><c:tx><c:v>S{n}</c:v></c:tx><c:val><c:numLit>{pts_5001}</c:numLit></c:val></c:ser>"
+        for n in range(10)
+    )
+    chart_cell_overflow = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart>"
+        f"{ten_series}"
+        "</c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    raw_cells = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": chart_cell_overflow,
+        },
+    )
+    with pytest.raises(ValueError, match="chart exceeds cell limit"):
+        pptx_slides(raw_cells)
+
+    # Shared chart referenced across 10 slides amplifies output past MAX_OUTPUT_CHARS,
+    # while chart XML is only opened/parsed once and slide XML DOMs are not retained.
+    pts_500 = "".join(f'<c:pt idx="{idx}"><c:v>123456</c:v></c:pt>' for idx in range(500))
+    shared_chart = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart><c:ser>"
+        "<c:tx><c:v>Metric</c:v></c:tx>"
+        f"<c:val><c:numLit>{pts_500}</c:numLit></c:val>"
+        "</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    slides_10 = [(f"rId{n}", f"slides/slide{n}.xml", _slide_xml("")) for n in range(1, 11)]
+    extra_shared: dict[str, str | bytes] = {"ppt/charts/chart1.xml": shared_chart}
+    for n in range(1, 11):
+        extra_shared[f"ppt/slides/_rels/slide{n}.xml.rels"] = _rels_xml(
+            [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+        )
+    raw_amplified = _build_pptx(slides_10, extra=extra_shared)
+
+    opened_paths: list[str] = []
+    orig_open = zipfile.ZipFile.open
+
+    def _tracking_open(
+        self: zipfile.ZipFile,
+        name: str | zipfile.ZipInfo,
+        mode: Literal["r", "w"] = "r",
+    ) -> IO[bytes]:
+        path = name.filename if isinstance(name, zipfile.ZipInfo) else name
+        opened_paths.append(path)
+        return orig_open(self, name, mode)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", _tracking_open)
+    result_ok = pptx_slides(raw_amplified)
+    assert len(result_ok) == 10
+    assert opened_paths.count("ppt/charts/chart1.xml") == 1
+
+    monkeypatch.setattr(pptx_mod, "MAX_OUTPUT_CHARS", 20_000)
+    with pytest.raises(ValueError, match="extracted presentation text exceeds limit"):
+        pptx_slides(raw_amplified)
+
+
+def test_combo_and_scatter_charts_keep_distinct_category_groups_separate() -> None:
+    combo_chart = (
+        f"<c:chartSpace {NS_C}><c:chart>"
+        "<c:title><c:tx><c:v>Revenue vs Guidance</c:v></c:tx></c:title>"
+        "<c:plotArea><c:barChart>"
+        "<c:ser><c:tx><c:v>Revenue</c:v></c:tx>"
+        "<c:cat><c:strRef><c:strCache>"
+        '<c:pt idx="0"><c:v>FY2022</c:v></c:pt><c:pt idx="1"><c:v>FY2023</c:v></c:pt>'
+        "</c:strCache></c:strRef></c:cat>"
+        "<c:val><c:numRef><c:numCache>"
+        '<c:pt idx="0"><c:v>100</c:v></c:pt><c:pt idx="1"><c:v>120</c:v></c:pt>'
+        "</c:numCache></c:numRef></c:val></c:ser>"
+        "</c:barChart><c:lineChart>"
+        "<c:ser><c:tx><c:v>Guidance</c:v></c:tx>"
+        "<c:cat><c:strRef><c:strCache>"
+        '<c:pt idx="0"><c:v>FY2024E</c:v></c:pt><c:pt idx="1"><c:v>FY2025E</c:v></c:pt>'
+        "</c:strCache></c:strRef></c:cat>"
+        "<c:val><c:numRef><c:numCache>"
+        '<c:pt idx="0"><c:v>140</c:v></c:pt><c:pt idx="1"><c:v>160</c:v></c:pt>'
+        "</c:numCache></c:numRef></c:val></c:ser>"
+        "</c:lineChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    scatter_chart = (
+        f"<c:chartSpace {NS_C}><c:chart>"
+        "<c:title><c:tx><c:v>Leverage vs Spread</c:v></c:tx></c:title>"
+        "<c:plotArea><c:scatterChart>"
+        "<c:ser><c:tx><c:v>Peers</c:v></c:tx>"
+        "<c:xVal><c:numRef><c:numCache>"
+        '<c:pt idx="0"><c:v>1.5</c:v></c:pt><c:pt idx="1"><c:v>2.5</c:v></c:pt>'
+        "</c:numCache></c:numRef></c:xVal>"
+        "<c:yVal><c:numRef><c:numCache>"
+        '<c:pt idx="0"><c:v>210</c:v></c:pt><c:pt idx="1"><c:v>240</c:v></c:pt>'
+        "</c:numCache></c:numRef></c:yVal></c:ser>"
+        "<c:ser><c:tx><c:v>Issuer</c:v></c:tx>"
+        "<c:xVal><c:numRef><c:numCache>"
+        '<c:pt idx="0"><c:v>4.0</c:v></c:pt>'
+        "</c:numCache></c:numRef></c:xVal>"
+        "<c:yVal><c:numRef><c:numCache>"
+        '<c:pt idx="0"><c:v>350</c:v></c:pt>'
+        "</c:numCache></c:numRef></c:yVal></c:ser>"
+        "</c:scatterChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    raw = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [
+                    ("rId1", TYPE_CHART, "../charts/chart1.xml", None),
+                    ("rId2", TYPE_CHART, "../charts/chart2.xml", None),
+                ]
+            ),
+            "ppt/charts/chart1.xml": combo_chart,
+            "ppt/charts/chart2.xml": scatter_chart,
+        },
+    )
+    expected = (
+        "[Chart: Revenue vs Guidance]\n"
+        "Category | Revenue\n"
+        "FY2022 | 100\n"
+        "FY2023 | 120\n"
+        "Category | Guidance\n"
+        "FY2024E | 140\n"
+        "FY2025E | 160\n"
+        "[Chart: Leverage vs Spread]\n"
+        "Category | Peers\n"
+        "1.5 | 210\n"
+        "2.5 | 240\n"
+        "Category | Issuer\n"
+        "4.0 | 350"
+    )
+    assert pptx_slides(raw) == [SlideText(number=1, text=expected)]
+
+
+def test_ole_in_mc_choice_or_sibling_does_not_drop_table() -> None:
+    tbl_xml = (
+        "<a:tbl><a:tr>"
+        f"<a:tc><a:txBody>{_para_xml(_run_xml('Facility'))}</a:txBody></a:tc>"
+        f"<a:tc><a:txBody>{_para_xml(_run_xml('500'))}</a:txBody></a:tc>"
+        "</a:tr></a:tbl>"
+    )
+    alt_frame = (
+        "<p:graphicFrame><a:graphic><a:graphicData>"
+        "<mc:AlternateContent>"
+        '<mc:Choice Requires="x"><p:oleObj name="Workbook"/></mc:Choice>'
+        f"<mc:Fallback>{tbl_xml}</mc:Fallback>"
+        "</mc:AlternateContent>"
+        "</a:graphicData></a:graphic></p:graphicFrame>"
+    )
+    sibling_frame = (
+        "<p:graphicFrame><a:graphic><a:graphicData>"
+        f'{tbl_xml}<p:oleObj name="Attachment"/>'
+        "</a:graphicData></a:graphic></p:graphicFrame>"
+    )
+    raw = _build_pptx([("rId1", "slides/slide1.xml", _slide_xml(alt_frame + sibling_frame))])
+    assert pptx_slides(raw) == [
+        SlideText(
+            number=1,
+            text="Facility | 500\nFacility | 500\n[Embedded object not extracted]",
+        )
+    ]
+
+
+def test_duplicate_pt_idx_rejected_and_sparse_multi_lvl_forward_filled() -> None:
+    dup_chart = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart><c:ser>"
+        "<c:cat><c:strRef><c:strCache>"
+        '<c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="0"><c:v>B</c:v></c:pt>'
+        "</c:strCache></c:strRef></c:cat>"
+        '<c:val><c:numLit><c:pt idx="0"><c:v>10</c:v></c:pt></c:numLit></c:val>'
+        "</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    raw_dup = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": dup_chart,
+        },
+    )
+    with pytest.raises(ValueError, match="duplicate chart point index"):
+        pptx_slides(raw_dup)
+
+    dup_lvl_chart = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart><c:ser>"
+        "<c:cat><c:multiLvlStrRef><c:multiLvlStrCache>"
+        '<c:lvl><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:lvl>'
+        '<c:lvl><c:pt idx="0"><c:v>2024</c:v></c:pt><c:pt idx="0"><c:v>2025</c:v></c:pt></c:lvl>'
+        "</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"
+        '<c:val><c:numLit><c:pt idx="0"><c:v>10</c:v></c:pt></c:numLit></c:val>'
+        "</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    raw_dup_lvl = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": dup_lvl_chart,
+        },
+    )
+    with pytest.raises(ValueError, match="duplicate chart point index"):
+        pptx_slides(raw_dup_lvl)
+
+    sparse_multi_chart = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart><c:ser>"
+        "<c:tx><c:v>EBITDA</c:v></c:tx>"
+        "<c:cat><c:multiLvlStrRef><c:multiLvlStrCache>"
+        "<c:lvl>"
+        '<c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt>'
+        '<c:pt idx="2"><c:v>Q1</c:v></c:pt><c:pt idx="3"><c:v>Q2</c:v></c:pt>'
+        "</c:lvl>"
+        "<c:lvl>"
+        '<c:pt idx="0"><c:v>2024</c:v></c:pt><c:pt idx="2"><c:v>2025</c:v></c:pt>'
+        "</c:lvl>"
+        "</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"
+        "<c:val><c:numLit>"
+        '<c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>12</c:v></c:pt>'
+        '<c:pt idx="2"><c:v>14</c:v></c:pt><c:pt idx="3"><c:v>16</c:v></c:pt>'
+        "</c:numLit></c:val>"
+        "</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    raw_multi = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": sparse_multi_chart,
+        },
+    )
+    expected = (
+        "[Chart]\nCategory | EBITDA\nQ1 / 2024 | 10\nQ2 / 2024 | 12\nQ1 / 2025 | 14\nQ2 / 2025 | 16"
+    )
+    assert pptx_slides(raw_multi) == [SlideText(number=1, text=expected)]
+
+
+def test_case_insensitive_slide_rels_and_part_lookup() -> None:
+    slide = _slide_xml(_sp_xml(_para_xml(_run_xml("Main point"))))
+    notes = _slide_xml(_sp_xml(_para_xml(_run_xml("Note body")), ph_type="body"))
+    chart = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart><c:ser>"
+        '<c:cat><c:strLit><c:pt idx="0"><c:v>FY24</c:v></c:pt></c:strLit></c:cat>'
+        '<c:val><c:numLit><c:pt idx="0"><c:v>99</c:v></c:pt></c:numLit></c:val>'
+        "</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    slide_rels = _rels_xml(
+        [
+            ("rId1", TYPE_CHART, "../charts/chart1.xml", None),
+            ("rId2", TYPE_NOTES, "../notesSlides/notesSlide1.xml", None),
+        ]
+    )
+    raw = _build_pptx(
+        [("rId1", "slides/slide1.xml", slide)],
+        extra={
+            "ppt/slides/_rels/Slide1.xml.rels": slide_rels,
+            "ppt/charts/Chart1.xml": chart,
+            "ppt/notesSlides/NotesSlide1.xml": notes,
+        },
+    )
+    assert pptx_slides(raw) == [
+        SlideText(
+            number=1,
+            text="Main point\n[Chart]\nCategory | Series 1\nFY24 | 99\nNotes:\nNote body",
+        )
+    ]
