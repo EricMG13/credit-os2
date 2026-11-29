@@ -10,8 +10,17 @@ import { PageHeader } from "../../shell/PageHeader";
 import { TextLink } from "../run/TextLink";
 import { getActivity, serviceText, type Activity, type Mode } from "./api";
 import { Figure, GapNote, Tile } from "./report/overview/Tile";
-import { EndedRow, RunGroup, RunningRow, runPath, WaitingRow } from "./runActivityParts";
+import {
+  EndedRow,
+  RunGroup,
+  RunningRow,
+  runPath,
+  WaitingRow,
+  type EndedRunWithResume,
+  type LiveRunWithResume,
+} from "./runActivityParts";
 import { stamp } from "./runFigures";
+import { useCanPrepare } from "./runProgressParts";
 
 const RELOAD_MS = 5000;
 const RUN_LINK = 'a[href^="/run/"]';
@@ -83,13 +92,36 @@ function groupForRunPath(activity: Activity, path: string) {
   );
 }
 
+function secondaryActionRemoved(
+  next: Activity,
+  rowPath: string,
+  group: string,
+  link: HTMLAnchorElement,
+) {
+  const endedRow: EndedRunWithResume | undefined = next.ended?.find(
+    (entry) => runPath(entry) === rowPath,
+  );
+  if (link.search === "?resume=1") {
+    return !endedRow || !endedRow.resumable || Boolean(endedRow.active_resume);
+  }
+  if (group === "ended" && link.pathname !== rowPath) {
+    return (
+      !endedRow ||
+      !endedRow.active_resume ||
+      runPath({ id: endedRow.active_resume }) !== link.pathname
+    );
+  }
+  return false;
+}
+
 /** What is running, waiting and ended without a report. A run's own page has its spend, modules and activity. */
 export function RunActivity({ mode }: { mode?: Mode }) {
   useEffect(() => {
     document.title = "Run activity — Credit OS";
   }, []);
+  const canPrepare = useCanPrepare();
   const content = useRef<HTMLDivElement>(null);
-  const focusedRun = useRef<{ node: Element; href: string } | null>(null);
+  const focusedRun = useRef<{ node: Element; href: string; fallbackPath?: string } | null>(null);
   const rememberRunFocus = useCallback((next: Activity) => {
     focusedRun.current = null;
     const node = document.activeElement;
@@ -98,9 +130,17 @@ export function RunActivity({ mode }: { mode?: Mode }) {
     const link = node.closest<HTMLAnchorElement>(RUN_LINK);
     const group = link?.closest<HTMLElement>("[data-run-group]")?.dataset.runGroup;
     if (!link || !group) return;
-    if (groupForRunPath(next, link.pathname) !== group) {
-      focusedRun.current = { node, href: link.href };
-      // Leave the departing row before the list moves its run to another group.
+    const rowPath = link.closest<HTMLElement>("[data-run-path]")?.dataset.runPath ?? link.pathname;
+    const movedGroup = groupForRunPath(next, rowPath) !== group;
+    const actionGone = secondaryActionRemoved(next, rowPath, group, link);
+    if (movedGroup || actionGone) {
+      const fallbackPath = link.pathname !== rowPath || Boolean(link.search) ? rowPath : undefined;
+      focusedRun.current = {
+        node,
+        href: link.href,
+        ...(fallbackPath ? { fallbackPath } : {}),
+      };
+      // Leave the departing row before the list moves its run or removes its resume action.
       region.focus({ preventScroll: true });
     }
   }, []);
@@ -112,10 +152,12 @@ export function RunActivity({ mode }: { mode?: Mode }) {
     if (!previous || !region) return;
     const restoreFocus = () => {
       if (document.activeElement !== region) return;
-      const link = [...region.querySelectorAll<HTMLAnchorElement>(RUN_LINK)].find(
-        (entry) => entry.href === previous.href,
-      );
-      link?.focus();
+      const links = [...region.querySelectorAll<HTMLAnchorElement>(RUN_LINK)];
+      const exact = links.find((entry) => entry.href === previous.href);
+      const fallback = previous.fallbackPath
+        ? links.find((entry) => entry.pathname === previous.fallbackPath && !entry.search)
+        : undefined;
+      (exact ?? fallback)?.focus();
     };
     let frame: number | undefined;
     // The old row can be removed in a separate commit from the poll.
@@ -132,9 +174,9 @@ export function RunActivity({ mode }: { mode?: Mode }) {
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [read]);
-  const running = read?.runs.filter((run) => run.status === "running") ?? [];
-  const waiting = read?.runs.filter((run) => run.status === "queued") ?? [];
-  const ended = read?.ended ?? [];
+  const running: LiveRunWithResume[] = read?.runs.filter((run) => run.status === "running") ?? [];
+  const waiting: LiveRunWithResume[] = read?.runs.filter((run) => run.status === "queued") ?? [];
+  const ended: EndedRunWithResume[] = read?.ended ?? [];
   const endedTotal = Math.max(read?.ended_total ?? 0, ended.length);
   const none = running.length + waiting.length + ended.length === 0;
   return (
@@ -253,7 +295,7 @@ export function RunActivity({ mode }: { mode?: Mode }) {
             }
           >
             {ended.map((run) => (
-              <EndedRow key={run.id} run={run} />
+              <EndedRow key={run.id} run={run} canPrepare={canPrepare} />
             ))}
           </RunGroup>
         )}

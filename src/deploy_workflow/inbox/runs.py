@@ -26,6 +26,7 @@ from deploy_workflow.run_expectations import Item
 log = logging.getLogger(__name__)
 
 Status = Literal["queued", "running", "finished", "failed", "capped", "rejected", "interrupted"]
+RESUMABLE_STATUSES: frozenset[Status] = frozenset({"failed", "capped", "interrupted"})
 
 _REGISTRY = "issuers.json"
 DEFAULT_MAX_TURNS = 32
@@ -81,6 +82,8 @@ class Record:
     approved_summary_limits: list[Item] | None = None
     newest_document_date: str = ""  # Optional approved override for sealed-upload recovery.
     config: str = ""  # Copilot config shown when approved. Older records predate the cutover.
+    resumed_from: str = ""  # earlier stopped run ID whose accepted modules were staged here
+    retained_modules: tuple[str, ...] = ()  # verified contiguous accepted modules carried over
 
 
 def approved_summary_limits(value: object) -> list[Item] | None:
@@ -202,6 +205,7 @@ def _load(path: Path) -> Record:
         data = json.loads(path.read_text(encoding="utf-8"))
         data["files"] = _names(data.get("files", []))
         data["modules"] = _names(data.get("modules", []))
+        data["retained_modules"] = _names(data.get("retained_modules", []))
         data["approved_summary_limits"] = approved_summary_limits(
             data.get("approved_summary_limits")
         )
@@ -333,6 +337,32 @@ def known_module(name: object, pathway: str = "") -> bool:
     )
 
 
+def _check_resume_options(record: Record) -> None:
+    """Validate resume provenance and retained module names on a record."""
+    if not isinstance(record.resumed_from, str) or (
+        record.resumed_from
+        and (
+            not _PRIOR.fullmatch(record.resumed_from)
+            or record.resumed_from in (".", "..")
+            or record.resumed_from == record.id
+        )
+    ):
+        raise ValueError(f"run {record.id}: resumed_from {record.resumed_from!r} is not a run id")
+    if not isinstance(record.retained_modules, tuple) or (
+        bool(record.resumed_from) != bool(record.retained_modules)
+    ):
+        raise ValueError(
+            f"run {record.id}: retained_modules must be a tuple set together with resumed_from"
+        )
+    seen: set[str] = set()
+    for name in record.retained_modules:
+        if not isinstance(name, str) or name not in METHODS:
+            raise ValueError(f"run {record.id}: {name!r} is not a retained module")
+        if name in seen:
+            raise ValueError(f"run {record.id}: duplicate retained module {name!r}")
+        seen.add(name)
+
+
 def _check_options(record: Record) -> None:
     """``ValueError`` unless the record's modules are method names or the forecast code, its
     turns a whole number in range and its model and effort known: a hand-edited record must not
@@ -354,6 +384,7 @@ def _check_options(record: Record) -> None:
     turns = record.max_turns
     if not isinstance(turns, int) or isinstance(turns, bool) or not _TURNS[0] <= turns <= _TURNS[1]:
         raise ValueError(f"run {record.id}: max_turns {turns!r} is not a whole number 1 to 64")
+    _check_resume_options(record)
 
 
 def command(
