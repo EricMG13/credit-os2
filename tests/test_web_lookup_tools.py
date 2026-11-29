@@ -93,7 +93,7 @@ def handoff_md(
     ("setting", "kind", "expected"),
     [
         ("default", "public", True),
-        ("default", "private", False),
+        ("default", "private", True),
         ("default", "synthetic", False),
         ("on", "public", True),
         ("on", "private", True),

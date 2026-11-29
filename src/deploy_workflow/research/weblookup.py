@@ -765,6 +765,11 @@ class WebLookup:
         self._last_sec_start: float | None = None
         self.discovered_urls: set[str] = set()
 
+    @property
+    def runtime(self) -> Runtime:
+        """The injected external runtime (network, clock, env, Signal callback)."""
+        return self._runtime
+
     def record_discovered(self, urls: Iterable[str]) -> None:
         """Record valid https URLs discovered by search tools, normalised by ``_fetch_key``."""
         for url in urls:

@@ -76,6 +76,7 @@ from deploy_workflow.model.turn import (
     MODEL_EFFORTS,
     Compaction,
     Message,
+    ToolCall,
     ToolSpec,
     Turn,
     TurnRequest,
@@ -87,6 +88,10 @@ from deploy_workflow.model.turn import (
 )
 from deploy_workflow.prose_checks import lost_values
 from deploy_workflow.research.contracts import ResearchError
+from deploy_workflow.research.plan import (
+    DepthTracker,
+    validate_research_plan,
+)
 from deploy_workflow.research.weblookup import (
     EVENT_LABEL,
     EdgarResult,
@@ -170,23 +175,30 @@ def web_search_offered(ruled: bool, module_id: str, case_kind: str) -> bool:
     return ruled and module_id == WEB_SEARCH_MODULE and case_kind in WEB_SEARCH_CASE_KINDS
 
 
-# Web lookup (owner: "On by default for public cases"): fetch_page and the SEC EDGAR tools, which
-# make no provider call, so they need no ruling and hold no fee. Only the research module is offered
-# them. The launcher's Lookup line, the loop and the run's loop.json all ask this one function.
+def host_web_search_offered(enabled: bool, module_id: str, case_kind: str) -> bool:
+    """Whether ``module_id`` of a ``case_kind`` run gets host-controlled Python search tools."""
+    return enabled and module_id == WEB_SEARCH_MODULE and case_kind in WEB_SEARCH_CASE_KINDS
+
+
+# Web lookup (Ruling R1: on by default for public and private cases): fetch_page and the SEC
+# EDGAR tools, which make no provider call, so they need no ruling and hold no fee. Only the
+# research module is offered them. The launcher's Lookup line, the loop and the run's loop.json
+# all ask this one function.
 WEB_LOOKUP_MODULES = ("CP-DR",)
 WEB_LOOKUP_SETTINGS = ("default", "on", "off")
 
 
 def web_lookup_offered(setting: str, module_id: str, case_kind: str) -> bool:
     """Whether ``module_id`` of a ``case_kind`` run gets the lookup tools. ``setting`` is
-    ``default`` (on for a public case, off otherwise), ``on`` (any case kind) or ``off``."""
+    ``default`` (on for public and private cases, off for synthetic), ``on`` (any case kind) or
+    ``off``."""
     if setting not in WEB_LOOKUP_SETTINGS:
         raise ValueError(
             f"web_lookup must be one of {', '.join(WEB_LOOKUP_SETTINGS)}, not {setting!r}"
         )
     if module_id not in WEB_LOOKUP_MODULES or setting == "off":
         return False
-    return setting == "on" or case_kind == "public"
+    return setting == "on" or case_kind in WEB_SEARCH_CASE_KINDS
 
 
 def recorded_web_lookup(loop_json: Path) -> str | None:
@@ -330,6 +342,19 @@ READS_FULL = (
     "ERROR: this module has read as much as its context allows. Use what you have read, record "
     "anything unread that matters as a gap, and submit with write_handoff."
 )
+HOST_WEB_SEARCH_RULES = (
+    "Host-controlled 2-pass external research is active. "
+    "Pass 1: before running any external search tool, call write_research_plan once with "
+    "issuer_scope, bear_case_hypothesis, 4 to 6 targeted credit questions (at least one with "
+    "is_bear_case=true), and peer_targets when peers are requested. "
+    "Pass 2: execute web_search, sec_efts_search, and signal_search across your planned "
+    "questions (including at least one explicit disconfirming/bear-case query), then fetch every "
+    "URL you intend to cite via fetch_page and read it with read_pages or search_source before "
+    "citing. Pre-flight privacy boundary: outbound queries and URLs may carry only public names "
+    "and terms, never private figures, file names, or source text. Cite planned question IDs in "
+    "## Findings or tables alongside read web-* IDs, or log searched-none-found gaps by question "
+    "ID under ## Gaps."
+)
 
 
 def _tool(name: str, description: str, **properties: Any) -> ToolSpec:
@@ -340,6 +365,19 @@ def _tool(name: str, description: str, **properties: Any) -> ToolSpec:
             "type": "object",
             "properties": properties,
             "required": list(properties),
+            "additionalProperties": False,
+        },
+    )
+
+
+def _opt_tool(name: str, description: str, required: Sequence[str], **properties: Any) -> ToolSpec:
+    return ToolSpec(
+        name,
+        description,
+        {
+            "type": "object",
+            "properties": properties,
+            "required": list(required),
             "additionalProperties": False,
         },
     )
@@ -432,8 +470,78 @@ LOOKUP_TOOLS: tuple[ToolSpec, ...] = (
     ),
 )
 LOOKUP_NAMES = frozenset(t.name for t in LOOKUP_TOOLS)
+HOST_SEARCH_TOOLS: tuple[ToolSpec, ...] = (
+    _opt_tool(
+        "web_search",
+        "Search public web pages via host Search API; fetch every cited URL via fetch_page.",
+        ("query",),
+        query={"type": "string"},
+        count={"type": "integer", "minimum": 1, "maximum": 10},
+    ),
+    _opt_tool(
+        "sec_efts_search",
+        "Full-text search SEC EDGAR filings up to the run's research cutoff.",
+        ("query",),
+        query={"type": "string"},
+        forms={"type": "array", "items": {"type": "string"}},
+        limit={"type": "integer", "minimum": 1, "maximum": 20},
+    ),
+    _opt_tool(
+        "signal_search",
+        "Search the local read-only Signal news and filing archive up to the cutoff.",
+        ("query",),
+        query={"type": "string"},
+        limit={"type": "integer", "minimum": 1, "maximum": 20},
+    ),
+    _opt_tool(
+        "write_research_plan",
+        "Pass 1: lock the 4 to 6 question external research plan before searching or drafting.",
+        ("issuer_scope", "bear_case_hypothesis", "questions"),
+        issuer_scope={"type": "string"},
+        bear_case_hypothesis={"type": "string"},
+        questions={
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 6,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "question": {"type": "string"},
+                    "focus": {
+                        "type": "string",
+                        "enum": [
+                            "credit_risk",
+                            "bear_case",
+                            "peers",
+                            "industry",
+                            "sponsor",
+                            "regulatory",
+                            "litigation",
+                            "liquidity",
+                            "other",
+                        ],
+                    },
+                    "is_bear_case": {"type": "boolean"},
+                    "is_peer_discovery": {"type": "boolean"},
+                    "search_terms": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 4,
+                        "items": {"type": "string"},
+                    },
+                },
+                "required": ["id", "question", "focus", "search_terms"],
+                "additionalProperties": False,
+            },
+        },
+        peer_targets={"type": "array", "items": {"type": "string"}},
+    ),
+)
+HOST_SEARCH_NAMES = frozenset(t.name for t in HOST_SEARCH_TOOLS)
 _LOOKUP_DISPATCH_NAMES = LOOKUP_NAMES | frozenset({"sec_efts_search", "signal_search"})
-_RESEARCH_TOOL_NAMES = _LOOKUP_DISPATCH_NAMES | frozenset({"web_search"})
+_RESEARCH_TOOL_NAMES = _LOOKUP_DISPATCH_NAMES | frozenset({"web_search", "write_research_plan"})
+_READ_CAPPED_TOOLS = frozenset({"read_pages", "web_search", "sec_efts_search", "signal_search"})
 _SEC_HOSTS = {
     "sec_company_search": "www.sec.gov",
     "sec_efts_search": "efts.sec.gov",
@@ -797,12 +905,14 @@ class ModuleTools:
         lookup_dir: Path | None = None,
         compact_handoffs: bool = False,
         search_client: WebSearchClient | None = None,
+        depth_tracker: DepthTracker | None = None,
     ) -> None:
         self.task, self.directory, self.check = task, directory, check
         self.strip_markers = strip_markers
         self.compact_handoffs = compact_handoffs
         self.events = events
         self.search_client = search_client
+        self.depth_tracker = depth_tracker
         self.sources: dict[str, dict[str, Any]] = {
             name: {"sha256": hashlib.sha256(raw).hexdigest(), "pages": _pages(name, raw)}
             for name, raw in task.sources.items()
@@ -832,14 +942,17 @@ class ModuleTools:
         return result
 
     def _dispatch(self, name: str, args: dict[str, Any]) -> str:
-        if (name in _LOOKUP_DISPATCH_NAMES and self.lookup is None) or (
-            name == "web_search" and self.search_client is None
+        if (
+            (name in _LOOKUP_DISPATCH_NAMES and self.lookup is None)
+            or (name == "web_search" and self.search_client is None)
+            or (name == "write_research_plan" and self.depth_tracker is None)
         ):
             return f"ERROR: {name} is not offered to this module"
         offered = (
             {t.name for t in TOOLS}
             | (_LOOKUP_DISPATCH_NAMES if self.lookup else set())
             | ({"web_search"} if self.search_client else set())
+            | ({"write_research_plan"} if self.depth_tracker is not None else set())
         )
         if self.compact_handoffs:
             offered.add("read_handoff")
@@ -904,6 +1017,41 @@ class ModuleTools:
             raise ValueError("lookup is not offered to this module")
         return self.lookup
 
+    def write_research_plan(
+        self,
+        issuer_scope: str,
+        bear_case_hypothesis: str,
+        questions: list[dict[str, Any]],
+        peer_targets: list[str] | None = None,
+    ) -> str:
+        if self.depth_tracker is None:
+            return "ERROR: write_research_plan is not offered to this module"
+        if self.depth_tracker.plan is not None:
+            return "ERROR: research_plan.json is already written and locked for this attempt"
+        raw: dict[str, Any] = {
+            "issuer_scope": issuer_scope,
+            "bear_case_hypothesis": bear_case_hypothesis,
+            "questions": questions,
+        }
+        if peer_targets is not None:
+            raw["peer_targets"] = peer_targets
+        validated = validate_research_plan(raw, require_peers=self.depth_tracker.require_peers)
+        if isinstance(validated, str):
+            return f"ERROR: {validated}"
+        self.depth_tracker.set_plan(validated)
+        if self.events is not None:
+            append_event(
+                self.events,
+                "research_plan_written",
+                module=self.task.module_id,
+                questions=len(validated.questions),
+            )
+        ids = ", ".join(item.id for item in validated.questions)
+        return (
+            f"Research plan written and locked ({len(validated.questions)} questions: {ids}). "
+            "Proceed to Pass 2 searches."
+        )
+
     def fetch_page(self, url: str) -> str:
         if not isinstance(url, str):
             return "ERROR: url must be text"
@@ -916,7 +1064,14 @@ class ModuleTools:
             return "ERROR: query must be text"
         if (blocked := self._block_outgoing("sec_company_search", query)) is not None:
             return blocked
-        return self._web_result(self._lookup().company_search(query), "sec_company_search")
+        result = self._lookup().company_search(query)
+        if (
+            not isinstance(result, Refused)
+            and self.depth_tracker is not None
+            and 1 <= len(query.strip()) <= 100
+        ):
+            self.depth_tracker.record_search(query)
+        return self._web_result(result, "sec_company_search")
 
     def sec_efts_search(
         self, query: str, forms: Sequence[str] | None = None, limit: int = 10
@@ -935,9 +1090,14 @@ class ModuleTools:
         for candidate in candidates:
             if (blocked := self._block_outgoing("sec_efts_search", candidate)) is not None:
                 return blocked
-        return self._web_result(
-            self._lookup().efts_search(query, forms or (), limit), "sec_efts_search"
-        )
+        result = self._lookup().efts_search(query, forms or (), limit)
+        if (
+            not isinstance(result, Refused)
+            and self.depth_tracker is not None
+            and 1 <= len(query.strip()) <= 400
+        ):
+            self.depth_tracker.record_search(query)
+        return self._web_result(result, "sec_efts_search")
 
     def signal_search(self, query: str, limit: int = 10) -> str:
         if self.lookup is None:
@@ -949,6 +1109,8 @@ class ModuleTools:
         result = self._lookup().signal_search(query, limit)
         if isinstance(result, Refused):
             return f"ERROR: {result.reason}"
+        if self.depth_tracker is not None:
+            self.depth_tracker.record_search(query)
         return result.summary
 
     def web_search(self, query: str, count: int = 8) -> str:
@@ -961,6 +1123,15 @@ class ModuleTools:
         if (blocked := self._block_outgoing("web_search", query)) is not None:
             return blocked
         result = self.search_client.search(query, count=count)
+        if (
+            self.depth_tracker is not None
+            and query.strip()
+            and (
+                not isinstance(result, Refused)
+                or result.reason.startswith("search_api_unconfigured:")
+            )
+        ):
+            self.depth_tracker.record_search(query)
         if isinstance(result, Refused):
             self._web_search_event(refused=result.reason[:300])
             return f"ERROR: {result.reason}"
@@ -1081,6 +1252,8 @@ class ModuleTools:
         ):
             return "ERROR: page numbers must be integers within the source, first <= last"
         last = min(last, first + MAX_PAGES_PER_READ - 1, len(src["pages"]))
+        if self.depth_tracker is not None and source_id in self.web:
+            self.depth_tracker.record_read(source_id)
         return "\n".join(
             f"<<<SOURCE id={source_id} sha256={src['sha256']} page={n}>>>\n"
             f"{src['pages'][n - 1]}\n<<<END>>>"
@@ -1109,6 +1282,8 @@ class ModuleTools:
                 hits.append(f"page {n}: …{snippet}…")
             if len(hits) >= MAX_HITS:
                 break
+        if self.depth_tracker is not None and source_id in self.web:
+            self.depth_tracker.record_read(source_id)
         return "\n".join(hits) or "no hits"
 
     def edit_handoff(self, edits: list[dict[str, str]]) -> str:
@@ -1177,27 +1352,54 @@ class ModuleTools:
         pages = {sid: (item, "".join(self.sources[sid]["pages"])) for sid, item in self.web.items()}
         return KnownPages(pages, self.web_rows)
 
+    def _depth_pushback(self, markdown: str) -> str | None:
+        if self.depth_tracker is None or self.depth_tracker.depth_pushback_used:
+            return None
+        depth_issues = self.depth_tracker.check_handoff(markdown)
+        if not depth_issues:
+            return None
+        self.depth_tracker.mark_pushback_used()
+        _put(self.directory / "depth_pushback.draft.md", markdown.encode("utf-8"))
+        _put(
+            self.directory / "depth_pushback.review.json",
+            dump_json({"issues": depth_issues}).encode(),
+        )
+        if self.events is not None:
+            append_event(self.events, "depth_pushback", module=self.task.module_id)
+        return (
+            f"DEPTH_PUSHBACK (does not use your {MAX_WRITES} submission attempts; "
+            f"{MAX_WRITES - self.writes} writes left)\n"
+            + "\n".join(depth_issues)
+            + "\nAfter gathering evidence, resubmit the full handoff with write_handoff."
+        )
+
+    def _strip_markers_if_needed(self, markdown: str) -> tuple[str, int]:
+        if not self.strip_markers:
+            return markdown, 0
+        cleaned, removed = strip_citation_markers(markdown)
+        if removed:
+            _put(
+                self.directory / f"{self.writes}.markers.json",
+                dump_json({"citation_markers_removed": removed}).encode(),
+            )
+            if self.events is not None:
+                append_event(
+                    self.events,
+                    "citation_markers_removed",
+                    module=self.task.module_id,
+                    count=removed,
+                )
+        return cleaned, removed
+
     def write_handoff(self, markdown: str) -> str:
         from deploy_workflow.owners.cpos import _checked_handoff
 
         if not isinstance(markdown, str):
             return "ERROR: markdown must be text"
+        if (pushback := self._depth_pushback(markdown)) is not None:
+            return pushback
         self.writes += 1
-        removed = 0
-        if self.strip_markers:
-            markdown, removed = strip_citation_markers(markdown)
-            if removed:
-                _put(
-                    self.directory / f"{self.writes}.markers.json",
-                    dump_json({"citation_markers_removed": removed}).encode(),
-                )
-                if self.events is not None:
-                    append_event(
-                        self.events,
-                        "citation_markers_removed",
-                        module=self.task.module_id,
-                        count=removed,
-                    )
+        markdown, removed = self._strip_markers_if_needed(markdown)
         self.draft = markdown.encode("utf-8")
         _put(self.directory / f"{self.writes}.draft.md", self.draft)
         issues = [
@@ -1440,6 +1642,11 @@ _FILING_STOPWORDS = frozenset(
         "xlsx",
         "doc",
         "docx",
+        "html",
+        "htm",
+        "jsonl",
+        "json",
+        "md",
         "10k",
         "10q",
         "8k",
@@ -1465,10 +1672,20 @@ _STANDALONE_NUMBER = re.compile(
 )
 
 
+def _strip_invisible_and_marks(text: str) -> str:
+    return "".join(
+        ch for ch in text if unicodedata.category(ch)[0] not in ("M", "C") or ch in "\t\n\r"
+    )
+
+
 def _normalise_leak_text(text: str) -> str:
-    """Strip Unicode Cf format chars and apply NFKC normalization."""
-    stripped = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
-    return unicodedata.normalize("NFKC", stripped)
+    """Strip M*/C* (except tab/CR/LF), apply NFKC + casefold, and re-normalise to fixed point."""
+    folded = _strip_invisible_and_marks(
+        unicodedata.normalize("NFKC", _strip_invisible_and_marks(text))
+    ).casefold()
+    return _strip_invisible_and_marks(
+        unicodedata.normalize("NFKC", _strip_invisible_and_marks(folded))
+    )
 
 
 def _is_benign_number(value: int) -> bool:
@@ -1510,9 +1727,15 @@ def _query_variants(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(_normalise_leak_text(v) for v in raw))
 
 
+_CONVERTED_JSONL_SUFFIXES = (".html.jsonl", ".htm.jsonl", ".docx.jsonl")
+
+
 def _filename_tokens(name: str, allowed: set[str]) -> list[str]:
-    norm = _normalise_leak_text(name).lower()
-    stem = PurePath(norm).stem
+    norm = _normalise_leak_text(name)
+    if norm in ("context", "context.json"):
+        return []
+    base = norm.removesuffix(".jsonl") if norm.endswith(_CONVERTED_JSONL_SUFFIXES) else norm
+    stem = PurePath(base).stem
     candidates = [norm, *([stem] if len(stem) >= 2 else []), *_ALLOWED_TOKEN.findall(stem)]
     return [
         tok
@@ -1524,19 +1747,17 @@ def _filename_tokens(name: str, allowed: set[str]) -> list[str]:
 
 
 def _filename_leak(
-    variants_lower: tuple[str, ...], files: Mapping[str, str], allowed_terms: Sequence[str]
+    variants: tuple[str, ...], files: Mapping[str, str], allowed_terms: Sequence[str]
 ) -> tuple[str, str] | None:
     if not files:
         return None
     allowed = {
-        tok
-        for term in allowed_terms
-        for tok in _ALLOWED_TOKEN.findall(_normalise_leak_text(term).lower())
+        tok for term in allowed_terms for tok in _ALLOWED_TOKEN.findall(_normalise_leak_text(term))
     }
     for name in files:
         for token in _filename_tokens(name, allowed):
             pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(token)}(?![A-Za-z0-9])")
-            if any(pattern.search(variant) for variant in variants_lower):
+            if any(pattern.search(variant) for variant in variants):
                 return "source_filename", f"matched source file token {token!r}"
     return None
 
@@ -1554,7 +1775,7 @@ def check_outgoing_query(
     private filename/stem or private numeric figure from ``files`` / ``other_text``, or ``None``.
     """
     variants = _query_variants(text)
-    if found := _filename_leak(tuple(v.lower() for v in variants), files, allowed_terms):
+    if found := _filename_leak(variants, files, allowed_terms):
         return found
     variant_figs = [_private_figures(v) for v in variants]
     allowed_figures = _private_figures(" ".join(allowed_terms))
@@ -1624,7 +1845,14 @@ def _handoff_transport(directory: Path, copilot: bool) -> str | None:
     return COMPACT_HANDOFF_VERSION
 
 
-def _module_system(instructions: bytes, *, searching: bool, looking: bool, compact: bool) -> str:
+def _module_system(
+    instructions: bytes,
+    *,
+    searching: bool,
+    looking: bool,
+    compact: bool,
+    host_searching: bool = False,
+) -> str:
     source_rule = {
         (False, False): SOURCE_RULE,
         (True, False): SOURCE_AND_WEB_RULE,
@@ -1652,6 +1880,7 @@ def _module_system(instructions: bytes, *, searching: bool, looking: bool, compa
         "dates and requested scope; distinguish subsequent events."
         + (WEB_SEARCH_RULES if searching else "")
         + ("\n\n" + WEB_LOOKUP_RULES if looking else "")
+        + ("\n\n" + HOST_WEB_SEARCH_RULES if host_searching else "")
         + compact_rule
     )
 
@@ -1755,6 +1984,7 @@ class HandoffExecutor:
         max_output_tokens: int = 16000,
         events: Path | None = None,
         web_search: bool = False,
+        host_web_search: bool = False,
         effort_by_module: Mapping[str, str] | None = None,
         web_lookup: str = "off",
         web_hosts: Sequence[str] = (),
@@ -1770,7 +2000,12 @@ class HandoffExecutor:
         self.config = CONFIGS[adapter.config_id]
         if web_search and self.config.provider != "openai":
             raise ValueError(f"web search is offered on OpenAI only, not {adapter.config_id}")
+        if host_web_search and web_search:
+            raise ValueError("host_web_search and web_search cannot both be enabled")
+        if host_web_search and self.config.provider != "copilot":
+            raise ValueError(f"host web search is offered on Copilot only, not {adapter.config_id}")
         self.web_search = web_search
+        self.host_web_search = host_web_search
         # Lookup is off unless the caller asks: the product default (on for a public case) is set by
         # ``run_live_handoffs``, so a library caller never gets network lookups by accident.
         # ``web_lookup`` is ``on`` or ``off``: ``run_live_handoffs`` settles ``default`` against the
@@ -1824,6 +2059,7 @@ class HandoffExecutor:
                         else {}
                     ),
                     **({"web_search": WEB_SEARCH_MODULE} if web_search else {}),
+                    **({"host_web_search": True} if host_web_search else {}),
                     **({"web_lookup": True} if web_lookup == "on" else {}),
                     **({"effort_by_module": efforts} if efforts else {}),
                     **({"auth": auth} if (auth := getattr(adapter, "auth", None)) else {}),
@@ -1843,13 +2079,22 @@ class HandoffExecutor:
         )
 
     def _module_tools(
-        self, task: HandoffTask, searching: bool, looking: bool
+        self,
+        task: HandoffTask,
+        searching: bool,
+        looking: bool,
+        *,
+        host_searching: bool = False,
     ) -> tuple[ToolSpec, ...]:
+        host_tools = tuple(
+            t for t in HOST_SEARCH_TOOLS if task.draft is None or t.name != "write_research_plan"
+        )
         return (
             *TOOLS,
             *((READ_HANDOFF_TOOL,) if self._compact_handoffs(task) else ()),
             *((hosted_web_search(WEB_SEARCH_CALLS_PER_TURN),) if searching else ()),
             *(LOOKUP_TOOLS if looking else ()),
+            *(host_tools if host_searching else ()),
         )
 
     def _handoff_context(self, task: HandoffTask) -> dict[str, dict[str, object]]:
@@ -2077,17 +2322,93 @@ class HandoffExecutor:
         self.budget.reserve(call_id, usd, config_id=self.adapter.config_id)
         self._last_look(task, call_id)
 
+    def _init_module_tools(self, task: HandoffTask, folder: Path) -> ModuleTools:
+        searching = web_search_offered(self.web_search, task.module_id, task.run.case_kind)
+        looking = web_lookup_offered(self.web_lookup, task.module_id, task.run.case_kind)
+        host_searching = looking and host_web_search_offered(
+            self.host_web_search, task.module_id, task.run.case_kind
+        )
+        lookup = self._web_lookup(task) if looking else None
+        search_client = (
+            WebSearchClient(lookup.runtime, self.lookup_cutoff or task.run.as_of)
+            if host_searching and lookup is not None
+            else None
+        )
+        head = task.instructions.decode("utf-8", errors="ignore").partition(
+            "Selected method, verbatim:\n\n"
+        )[0]
+        require_peers = "TDR.6" in head
+        depth_tracker = (
+            DepthTracker.load(folder, require_peers=require_peers)
+            if host_searching and task.draft is None
+            else None
+        )
+        return ModuleTools(
+            task,
+            folder,
+            self.check,
+            self.events,
+            strip_markers=searching,
+            lookup=lookup,
+            lookup_dir=self.directory if looking else None,
+            compact_handoffs=self._compact_handoffs(task),
+            search_client=search_client,
+            depth_tracker=depth_tracker,
+        )
+
+    def _execute_turn_tools(
+        self,
+        module: ModuleTools,
+        digest: str,
+        calls: Sequence[ToolCall],
+        request: TurnRequest,
+    ) -> tuple[list[dict[str, str]], list[Message]]:
+        results: list[dict[str, str]] = []
+        messages: list[Message] = []
+        size = len(dump_json(asdict(request)))
+        read_cap = self._read_cap(digest)
+        for call in calls:
+            if call.bad_arguments:
+                result = "ERROR: malformed tool arguments"
+            elif call.name in _READ_CAPPED_TOOLS and size >= read_cap:
+                result = READS_FULL
+            else:
+                before_depth = (
+                    module.depth_tracker.snapshot()
+                    if call.name in _READ_CAPPED_TOOLS and module.depth_tracker is not None
+                    else None
+                )
+                result = self._tool_result(call.name, module.call(call.name, call.arguments))
+                if call.name in _READ_CAPPED_TOOLS:
+                    result_size = len(dump_json(result))
+                    if size + result_size > read_cap:
+                        if before_depth is not None and module.depth_tracker is not None:
+                            module.depth_tracker.restore(before_depth)
+                        result = READS_FULL
+                        size = max(size, read_cap)
+                    else:
+                        size += result_size
+            messages.append(Message("tool", result, tool_call_id=call.call_id))
+            results.append({"call_id": call.call_id, "name": call.name, "text": result})
+            if module.accepted or module.writes >= MAX_WRITES:
+                break
+        return results, messages
+
     def _run_module(self, task: HandoffTask) -> bytes:
         if task.draft is not None and self.redactor.bytes_(task.draft) != task.draft:
             raise ValueError("cpos_repair_draft: credential-like content is not permitted")
         searching = web_search_offered(self.web_search, task.module_id, task.run.case_kind)
         looking = web_lookup_offered(self.web_lookup, task.module_id, task.run.case_kind)
-        tools = self._module_tools(task, searching, looking)
+        host_searching = looking and host_web_search_offered(
+            self.host_web_search, task.module_id, task.run.case_kind
+        )
+        tools = self._module_tools(task, searching, looking, host_searching=host_searching)
         system = _module_system(
             task.instructions,
             searching=searching,
             looking=looking,
             compact=self._compact_handoffs(task),
+            host_searching=host_searching,
         )
         history = _seed_history(
             system,
@@ -2112,16 +2433,7 @@ class HandoffExecutor:
         self.written_after_compaction = None
         self._digest = digest
         self._record_first_prompt(task, len(encoded))
-        module = ModuleTools(
-            task,
-            folder,
-            self.check,
-            self.events,
-            strip_markers=searching,
-            lookup=self._web_lookup(task) if looking else None,
-            lookup_dir=self.directory if looking else None,
-            compact_handoffs=self._compact_handoffs(task),
-        )
+        module = self._init_module_tools(task, folder)
         self._query_check = (
             (
                 # the run's own files only: retained web pages are public, not the run's material
@@ -2151,24 +2463,10 @@ class HandoffExecutor:
                     provider_blocks=returned.provider_blocks,
                 )
             )
-            results = []
-            size = len(dump_json(asdict(request)))
-            read_cap = self._read_cap(digest)
-            for call in returned.tool_calls:
-                result = (
-                    "ERROR: malformed tool arguments"
-                    if call.bad_arguments
-                    else module.call(call.name, call.arguments)
-                )
-                result = self._tool_result(call.name, result)
-                if call.name == "read_pages":
-                    if size + len(dump_json(result)) > read_cap:
-                        result = READS_FULL
-                    size += len(dump_json(result))
-                history.append(Message("tool", result, tool_call_id=call.call_id))
-                results.append({"call_id": call.call_id, "name": call.name, "text": result})
-                if module.accepted or module.writes >= MAX_WRITES:
-                    break
+            results, tool_messages = self._execute_turn_tools(
+                module, digest, returned.tool_calls, request
+            )
+            history.extend(tool_messages)
             _put(folder / f"{index}.tools.json", dump_json(results).encode())
             if module.accepted:
                 assert module.draft is not None

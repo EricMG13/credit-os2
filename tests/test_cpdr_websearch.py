@@ -1187,3 +1187,166 @@ def test_module_tools_call_dispatches_new_research_tools_and_guards_errors(
     sig_re = tools.call("signal_search", {"query": "Northbridge"})
     assert sig_re == "ERROR: signal_search could not use the run's retained web pages"
     assert "/Users/secret" not in sig_re
+
+
+def test_check_outgoing_query_blocks_cc_nul_and_mn_obfuscation(tmp_path: Path) -> None:
+    net = FakeNet(handler=lambda _h, _p: ok(b'{"web":{"results":[]}}', "application/json"))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    lookup = WebLookup(RunScope(tmp_path / "run", CUTOFF, "CP-DR"), rt)
+    folder = tmp_path / "module"
+    folder.mkdir()
+    tools = ModuleTools(
+        _private_task(sources={"lender-pack.txt": b"Northbridge Holdings EBITDA 425."}),
+        folder,
+        lambda _t, _r: (),
+        tmp_path / "events",
+        lookup=lookup,
+        lookup_dir=tmp_path / "run",
+        search_client=WebSearchClient(rt, CUTOFF),
+    )
+
+    for tool_name, args in (
+        ("web_search", {"query": "Northbridge 4\x0025"}),
+        ("web_search", {"query": "Northbridge len\x00der-pack"}),
+        ("web_search", {"query": "Northbridge 4\u034f25"}),
+        ("sec_efts_search", {"query": "Northbridge 4\x0025"}),
+        ("sec_efts_search", {"query": "Northbridge len\x00der-pack"}),
+        ("sec_efts_search", {"query": "Northbridge 4\u034f25"}),
+    ):
+        reply = tools.call(tool_name, args)
+        assert reply.startswith("ERROR: QUERY_BLOCKED_LEAK:"), (tool_name, args, reply)
+    assert net.requests == []
+
+    # Whitespace Cc chars (\t, \n, \r) still separate tokens rather than fusing "4" and "25".
+    assert check_outgoing_query("Northbridge 4\t25", {"lender-pack.txt": "EBITDA 425"}) is None
+    assert check_outgoing_query("Northbridge 4\n25", {"lender-pack.txt": "EBITDA 425"}) is None
+
+
+def test_check_outgoing_query_blocks_me_mc_post_nfkc_mn_and_pre_nfkc_combining(
+    tmp_path: Path,
+) -> None:
+    net = FakeNet(handler=lambda _h, _p: ok(b'{"web":{"results":[]}}', "application/json"))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    lookup = WebLookup(RunScope(tmp_path / "run", CUTOFF, "CP-DR"), rt)
+    folder = tmp_path / "module"
+    folder.mkdir()
+    tools = ModuleTools(
+        _private_task(sources={"lender-pack.txt": b"Northbridge Holdings EBITDA 425."}),
+        folder,
+        lambda _t, _r: (),
+        tmp_path / "events",
+        lookup=lookup,
+        lookup_dir=tmp_path / "run",
+        search_client=WebSearchClient(rt, CUTOFF),
+    )
+
+    obfuscated_queries = (
+        "Northbridge 4\u20dd25",  # Me enclosing mark
+        "Northbridge len\u20ddder-pack",  # Me enclosing mark
+        "Northbridge 4\u090325",  # Mc spacing combining mark
+        "Northbridge len\uff9eder-pack",  # post-NFKC Mn (\uff9e -> \u3099)
+        "Northbridge 4\uff9f25",  # post-NFKC Mn (\uff9f -> \u309a)
+        "Northbridge le\u0308nder-pack",  # pre-NFKC combining mark (e + \u0308 -> ë)
+    )
+    for tool_name in ("web_search", "sec_efts_search"):
+        for query in obfuscated_queries:
+            reply = tools.call(tool_name, {"query": query})
+            assert reply.startswith("ERROR: QUERY_BLOCKED_LEAK:"), (tool_name, query, reply)
+    assert net.requests == []
+
+
+def test_check_outgoing_query_blocks_u0130_and_post_casefold_expansions(tmp_path: Path) -> None:
+    net = FakeNet(handler=lambda _h, _p: ok(b'{"web":{"results":[]}}', "application/json"))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    lookup = WebLookup(RunScope(tmp_path / "run", CUTOFF, "CP-DR"), rt)
+    folder = tmp_path / "module"
+    folder.mkdir()
+    tools = ModuleTools(
+        _private_task(sources={"audit-pack.txt": b"Northbridge Holdings EBITDA 425."}),
+        folder,
+        lambda _t, _r: (),
+        tmp_path / "events",
+        lookup=lookup,
+        lookup_dir=tmp_path / "run",
+        search_client=WebSearchClient(rt, CUTOFF),
+    )
+
+    for tool_name, args in (
+        ("web_search", {"query": "Northbridge aud\u0130t"}),
+        ("sec_efts_search", {"query": "Northbridge aud\u0130t"}),
+        ("fetch_page", {"url": "https://www.sec.gov/search?q=aud%C4%B0t"}),
+    ):
+        reply = tools.call(tool_name, args)
+        assert reply.startswith("ERROR: QUERY_BLOCKED_LEAK:"), (tool_name, args, reply)
+    assert net.requests == []
+
+    audit_files = {"audit-pack.txt": "Northbridge Holdings EBITDA 425."}
+    for blocked_query in (
+        "Northbridge aud\u0130t",
+        "https://www.sec.gov/search?q=aud%C4%B0t",
+        "https://www.sec.gov/search?q=aud%25C4%25B0t",
+        "Northbridge audi\u1e97",
+        "Northbridge 425\u0130",
+    ):
+        assert check_outgoing_query(blocked_query, audit_files) is not None, blocked_query
+
+    # Filename or allowed_terms containing U+0130
+    assert check_outgoing_query("Northbridge audit", {"aud\u0130t-pack.txt": "EBITDA 425"}) == (
+        "source_filename",
+        "matched source file token 'audit'",
+    )
+    assert (
+        check_outgoing_query(
+            "Northbridge audit",
+            audit_files,
+            allowed_terms=["aud\u0130t"],
+        )
+        is None
+    )
+
+    # Other post-casefold expansion / equivalence bypasses
+    assert check_outgoing_query("Northbridge stra\u00dfe", {"strasse-pack.txt": "x"}) is not None
+    assert check_outgoing_query("Northbridge stra\u1e9ee", {"strasse-pack.txt": "x"}) is not None
+    assert check_outgoing_query("Northbridge \u017fecret", {"secret-pack.txt": "x"}) is not None
+    assert check_outgoing_query("Northbridge ban\u212a", {"bank-pack.txt": "x"}) is not None
+
+    # U+0131 (dotless i) does not crash/corrupt and whitespace Cc still separates figure tokens
+    assert check_outgoing_query("Northbridge aud\u0131t", audit_files) is None
+    assert check_outgoing_query("Northbridge 4\t25", audit_files) is None
+    assert check_outgoing_query("Northbridge 4\n25", audit_files) is None
+
+
+def test_check_outgoing_query_allows_context_and_converted_suffixes() -> None:
+    files = {
+        "context": '{"run": {"case_kind": "private"}, "ebitda": 425}',
+        "context.json": '{"ebitda": 9876}',
+        "release.html.jsonl": "Q4 liquidity 250M.",
+        "exhibit.htm.jsonl": "Exhibit summary 125M.",
+        "report.docx.jsonl": "Annual review 310M.",
+        "notes.md": "Public commentary.",
+        "lender-pack.html.jsonl": "Confidential lender deck.",
+        "project-aurora.htm.jsonl": "Acquisition memo.",
+    }
+    allowed = ("Northbridge Holdings",)
+
+    for clean in (
+        "Northbridge Holdings industry context",
+        "https://ir.example.com/press/q4-update.html",
+        "https://www.sec.gov/Archives/edgar/data/123456/form10k.htm",
+        "Northbridge Holdings json jsonl md docx",
+    ):
+        assert check_outgoing_query(clean, files, allowed_terms=allowed) is None, clean
+
+    for leaked_name in (
+        "Northbridge lender-pack covenants",
+        "Northbridge lender covenants",
+        "https://ir.example.com/lender-pack.html",
+        "Northbridge project-aurora debt",
+        "Northbridge aurora refinancing",
+    ):
+        res = check_outgoing_query(leaked_name, files, allowed_terms=allowed)
+        assert res is not None and res[0] == "source_filename", (leaked_name, res)
+
+    for leaked_fig in ("Northbridge 425", "Northbridge 9876", "Northbridge 250"):
+        res = check_outgoing_query(leaked_fig, files, allowed_terms=allowed)
+        assert res is not None and res[0] == "source_figure", (leaked_fig, res)

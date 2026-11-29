@@ -8730,7 +8730,14 @@ def lookup_lines(tmp_path, capsys, kind, *flags, agent=None, monkeypatch=None):
                 "(public case default)"
             ),
         ),
-        ("private", (), "Lookup:   off: private case (default); --web-lookup on forces it"),
+        (
+            "private",
+            (),
+            (
+                "Lookup:   on: CP-DR may fetch allowlisted public pages and SEC EDGAR "
+                "(private case default)"
+            ),
+        ),
         ("synthetic", (), "Lookup:   off: synthetic case (default); --web-lookup on forces it"),
         ("private", ("--web-lookup", "on"), "Lookup:   on (forced by --web-lookup on)"),
         ("public", ("--web-lookup", "off"), "Lookup:   off (forced by --web-lookup off)"),
@@ -8768,7 +8775,7 @@ def test_the_sec_line_appears_when_lookup_is_on_and_the_contact_string_is_not_se
         "SEC:      sec.gov lookups will be refused: DEPLOY_WORKFLOW_SEC_USER_AGENT is not set"
     )
     (tmp_path / "b").mkdir()
-    off = lookup_lines(tmp_path / "b", capsys, "private", monkeypatch=monkeypatch)
+    off = lookup_lines(tmp_path / "b", capsys, "synthetic", monkeypatch=monkeypatch)
     assert len(off) == 1  # nothing to refuse while lookup is off
 
 
@@ -8917,7 +8924,7 @@ def test_run_live_handoffs_resolves_the_default_against_the_case_kind(tmp_path, 
         seen.update(kwargs)
         raise Stop
 
-    for kind, expected in (("public", "on"), ("private", "off")):
+    for kind, expected in (("public", "on"), ("private", "on"), ("synthetic", "off")):
         monkeypatch.setattr(handoff, "HandoffExecutor", executor)
         monkeypatch.setattr(cpos, "live_adapter_for", lambda *a, **k: object())
         out = tmp_path / kind
@@ -9039,7 +9046,7 @@ def test_w5_the_same_retained_handoff_with_its_page_in_the_index_is_accepted(tmp
 def test_w5_with_lookup_off_a_retained_handoff_is_checked_as_before(tmp_path, provider):
     from test_web_lookup_tools import PAGE
 
-    retained = retained_cpdr(tmp_path, provider, kind="private")
+    retained = retained_cpdr(tmp_path, provider, kind="synthetic")
     response = retained[2]
     bad = cites_a_page(response, MISSING_PAGE, PAGE)
     resume_with(retained, bad, tmp_path / "again")
