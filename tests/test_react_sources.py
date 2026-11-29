@@ -545,11 +545,24 @@ def test_source_handles_unsupported_pdf_encryption_filters_and_missing_rev_clean
     src_brotli = _run_source(bytes(out))
     assert src_brotli.problem is not None and "PyPdfError" in src_brotli.problem
 
+    class _DummyDoc:
+        raw = object()
+
+        def close(self) -> None:
+            return None
+
+    class _DummyMod:
+        PdfiumError = RuntimeError
+
+        @staticmethod
+        def PdfDocument(raw: bytes) -> _DummyDoc:
+            return _DummyDoc()
+
     monkeypatch.setattr(
         pdf_text,
         "_load_pypdfium2",
         lambda: (
-            __import__("pypdfium2"),
+            _DummyMod(),
             type("MissingRev", (), {})(),
         ),
     )

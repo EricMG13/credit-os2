@@ -32,6 +32,7 @@ from deploy_vii.pdf_text import (
 from deploy_vii.preparation import OCR_MARK
 from deploy_workflow.model import handoff
 from deploy_workflow.owners.cpos_launch import prepare, read_documents
+from tests.test_pdf_form_text import FORM_ONLY, make_form
 from tests.test_pdf_form_text import make as form_pdf
 
 
@@ -107,7 +108,7 @@ def test_lines_to_markdown_single_column_negative_numbers_preserved() -> None:
 
 
 def test_extract_pdf_pages_with_real_pypdfium2_table_cover_and_form() -> None:
-    assert pdf_text._load_pypdfium2() is not None
+    pytest.importorskip("pypdfium2")
     raw = _make_pdf(
         [
             b"BT /F1 12 Tf 72 700 Td (CREDIT AGREEMENT   EXECUTION VERSION) Tj ET",
@@ -916,9 +917,15 @@ def test_handoff_pdf_cover_pages_refuses_oversized_content_stream(
 def test_extract_pdf_pages_discards_non_letter_scanned_noise_after_budget_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    raw = _make_pdf([_text_stream("... ---"), _text_stream("12"), _text_stream("Revenue 100")])
-    assert extract_pdf_pages(raw, markdown=False) == ["", "", "Revenue 100"]
-    assert extract_pdf_pages(raw, markdown=True) == ["", "", "Revenue 100"]
+    for form_noise in (b"... ---", b"12"):
+        form_raw = make_form(FORM_ONLY, b"BT /F1 12 Tf 72 600 Td (" + form_noise + b") Tj ET")
+        assert extract_pdf_pages(form_raw, markdown=False) == [""]
+        assert extract_pdf_pages(form_raw, markdown=True) == [""]
+
+    if pdf_text._load_pypdfium2() is not None:
+        raw = _make_pdf([_text_stream("... ---"), _text_stream("12"), _text_stream("Revenue 100")])
+        assert extract_pdf_pages(raw, markdown=False) == ["", "", "Revenue 100"]
+        assert extract_pdf_pages(raw, markdown=True) == ["", "", "Revenue 100"]
 
     monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", 5)
     with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):

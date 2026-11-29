@@ -223,15 +223,23 @@ it("keeps two identical problems as two lines", () => {
   expect(refusalLines(`${one}; ${one}`)).toHaveLength(2);
 });
 
-describe("a refusal line never shows raw data", () => {
-  const FORM_SENTENCE = "The form could not be read by the service. Reload the page and try again.";
-  let warn: MockInstance<typeof console.warn>;
+function useConsoleWarnSpy(): () => MockInstance<typeof console.warn> {
+  let warn: MockInstance<typeof console.warn> | undefined;
   beforeEach(() => {
     warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   });
   afterEach(() => {
-    warn.mockRestore();
+    warn?.mockRestore();
   });
+  return () => {
+    if (!warn) throw new Error("console.warn spy accessed outside test lifecycle");
+    return warn;
+  };
+}
+
+describe("a refusal line never shows raw data", () => {
+  const FORM_SENTENCE = "The form could not be read by the service. Reload the page and try again.";
+  const warn = useConsoleWarnSpy();
 
   it("D1 leaves text that is not in the service's form whole", () => {
     const text = "Error: the service failed; Detail: try later";
@@ -242,14 +250,14 @@ describe("a refusal line never shows raw data", () => {
     expect(refusalLines("deal_terms[0].zzz_yyy: must be x.")).toEqual([
       "Facilities and deal terms · Facility 1 · Zzz yyy: must be x.",
     ]);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0]?.[0])).toContain("deal_terms[0].zzz_yyy");
+    expect(warn()).toHaveBeenCalledTimes(1);
+    expect(String(warn().mock.calls[0]?.[0])).toContain("deal_terms[0].zzz_yyy");
   });
 
   it("D3 turns form-level problems into one fixed sentence", () => {
     expect(refusalLines("$: duplicate key 'run'")).toEqual([FORM_SENTENCE]);
     expect(refusalLines("schema: must be 'x/1'.")).toEqual([FORM_SENTENCE]);
-    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn()).toHaveBeenCalledTimes(2);
   });
 
   it("D4 puts the service's choice message in plain words", () => {
@@ -288,7 +296,7 @@ describe("a refusal line never shows raw data", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("this value");
     expect(lines[0]).not.toContain("ask_price_limit");
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn()).toHaveBeenCalledTimes(1);
   });
 
   it("D9 counts list entries, not lines", () => {
@@ -359,13 +367,7 @@ describe("a refusal line never shows raw data", () => {
 });
 
 describe("low batch", () => {
-  let warn: MockInstance<typeof console.warn>;
-  beforeEach(() => {
-    warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  });
-  afterEach(() => {
-    warn.mockRestore();
-  });
+  const warn = useConsoleWarnSpy();
 
   it.each([
     ["run.run_type", "Purpose", "Market view", "'research', 'primary' or 'secondary'"],
@@ -383,18 +385,18 @@ describe("low batch", () => {
     ).toEqual([
       "The modules chosen (Source readiness, Financial foundation): fills no Distressed & Restructuring report section",
     ]);
-    expect(warn).not.toHaveBeenCalled();
+    expect(warn()).not.toHaveBeenCalled();
     const planned =
       "--modules: CP-8 is planned automatically when an earlier run of this issuer and pathway is listed; it cannot be selected";
     const lines = refusalLines(planned);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^Requested modules: .*cannot be selected$/);
     expect(lines[0]).not.toContain("--");
-    expect(warn).not.toHaveBeenCalled();
+    expect(warn()).not.toHaveBeenCalled();
     expect(refusalLines("--cap 30: one sol-medium call holds up to USD 31.00")).toEqual([
       "One sol-medium call holds up to USD 31.00",
     ]);
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn()).toHaveBeenCalledTimes(1);
     const dashes = "Reading a -- b went wrong; try again";
     expect(refusalLines(dashes)).toEqual([dashes]);
   });
@@ -417,10 +419,10 @@ describe("low batch", () => {
     const [live = ""] = refusalLines("--live needs --ruling docs/x.md");
     expect(live).not.toMatch(/(?<![\w-])--[a-z]/);
     expect(live).toContain("this setting");
-    expect(warn).toHaveBeenCalledTimes(3); // the dropped prefixes, and the flag left in the second
-    warn.mockClear();
+    expect(warn()).toHaveBeenCalledTimes(3); // the dropped prefixes, and the flag left in the second
+    warn().mockClear();
     expect(refusalLines('Read "--keep" a -- b')).toEqual(['Read "--keep" a -- b']);
-    expect(warn).not.toHaveBeenCalled();
+    expect(warn()).not.toHaveBeenCalled();
     const [inner = ""] = refusalLines("run.as_of: use --force here");
     expect(inner).toBe("Issuer and case date · As-of date: use this setting here");
   });
@@ -432,7 +434,7 @@ describe("low batch", () => {
     expect(refusalLines("--prior: 'CP-9' is neither `none` nor the name of a run folder")).toEqual([
       "'CP-9' is neither `none` nor the name of a run folder",
     ]);
-    warn.mockClear();
+    warn().mockClear();
   });
 });
 
