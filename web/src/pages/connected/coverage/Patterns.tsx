@@ -394,15 +394,25 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
                     tickFormatter={(value: number) => {
                       const endpoint = value === 0 ? diffBounds[0] : diffBounds[1];
                       const direction = field ? DIRECTION[field.id] : undefined;
-                      const word = direction
-                        ? value === 0
+                      const negativeLower =
+                        direction === "lower" &&
+                        levelPoints.some(
+                          (point) =>
+                            compare(point.member.value, "0") < 0 ||
+                            compare(point.prior.value, "0") < 0,
+                        );
+                      if (negativeLower) return signed(endpoint, current?.unit ?? "");
+                      const cmp = compare(endpoint, "0");
+                      const word =
+                        direction && cmp !== 0
                           ? direction === "lower"
-                            ? "Better"
-                            : "Worse"
-                          : direction === "lower"
-                            ? "Worse"
-                            : "Better"
-                        : "";
+                            ? cmp < 0
+                              ? "Better"
+                              : "Worse"
+                            : cmp > 0
+                              ? "Better"
+                              : "Worse"
+                          : "";
                       return `${word ? `${word} ` : ""}${signed(endpoint, current?.unit ?? "")}`;
                     }}
                     width="auto"
@@ -458,7 +468,7 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
                   <td>{openRun(member.issuer, member, operand("current", member))}</td>
                 </tr>
               ))}
-              {levelPoints.length >= 3 && (levelMedian || differenceMedian) && (
+              {(levelMedian || differenceMedian) && (
                 <tr>
                   <th>Median (computed)</th>
                   <td>{period}</td>
@@ -488,6 +498,15 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
                             </a>
                           </p>
                         ))}
+                        {differenceMedian &&
+                          levelPoints.map((point) => (
+                            <p key={`prior-${point.issuer.key}`}>
+                              {operand("Prior difference input", point.prior)};{" "}
+                              <a href={evidenceLink(point.prior.run, point.prior.fact)}>
+                                Open run for {point.issuer.name}
+                              </a>
+                            </p>
+                          ))}
                       </div>
                     </details>
                   </td>
@@ -508,9 +527,7 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
           aria-label="Two measures"
           className="rounded-ds-lg border border-border-subtle bg-surface-card p-3"
         >
-          <h3 className="font-medium">
-            Two measures <span className="text-caption text-text-tertiary">computed</span>
-          </h3>
+          <h3 className="font-medium">Two measures</h3>
           <p className="text-caption text-text-secondary">
             {period}; only issuers qualifying on both measures are plotted.
           </p>

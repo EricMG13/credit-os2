@@ -319,18 +319,20 @@ describe("Monitor", () => {
     expect(leverage).toHaveStyle({ backgroundColor: POSITION[1] });
   });
 
-  it("uses the worse tint for an adverse change on a ruled lower-is-better field", () => {
+  function renderFieldUpdate(update: (item: Fact) => Fact) {
     const { data, issuers } = fixture();
     const field = fields[0][0];
     const transformed: Coverage = {
       ...data,
-      facts: data.facts.map((item) =>
-        item.field === field && item.issuer === "issuer-1" && item.period === "FY2025"
-          ? { ...item, text: "6.0", at: 6 }
-          : item,
-      ),
+      facts: data.facts.map((item) => (item.field === field ? update(item) : item)),
     };
-    render(<Monitor data={transformed} issuers={issuers} selected={null} onSelect={vi.fn()} />);
+    return render(<Monitor data={transformed} issuers={issuers} selected={null} onSelect={vi.fn()} />);
+  }
+
+  it("uses the worse tint for an adverse change on a ruled lower-is-better field", () => {
+    renderFieldUpdate((item) =>
+      item.issuer === "issuer-1" && item.period === "FY2025" ? { ...item, text: "6.0", at: 6 } : item,
+    );
     const cell = screen.getByRole("cell", { name: /Beta SA, Total debt \/ EBITDA/ });
     expect(cell).toHaveStyle({ backgroundColor: WORSE[2] });
     expect(cell).toHaveAttribute("title", expect.stringContaining("worse"));
@@ -384,17 +386,10 @@ describe("Monitor", () => {
   });
 
   it("does not draw a difference or sparkline across unorderable periods", () => {
-    const { data, issuers } = fixture();
-    const field = fields[0][0];
-    const transformed: Coverage = {
-      ...data,
-      facts: data.facts.map((item) =>
-        item.field === field
-          ? { ...item, period: item.period === "FY2024" ? "Earlier filing" : "Later filing" }
-          : item,
-      ),
-    };
-    render(<Monitor data={transformed} issuers={issuers} selected={null} onSelect={vi.fn()} />);
+    renderFieldUpdate((item) => ({
+      ...item,
+      period: item.period === "FY2024" ? "Earlier filing" : "Later filing",
+    }));
     expect(screen.getByLabelText("Period")).toHaveValue("Earlier filing");
     const cell = screen.getByRole("cell", { name: /Alpha plc, Total debt \/ EBITDA/ });
     expect(cell).toHaveTextContent("6.0x");
@@ -403,17 +398,11 @@ describe("Monitor", () => {
   });
 
   it("hatches a gap without displaying it as a figure or zero", () => {
-    const { data, issuers } = fixture();
-    const field = fields[0][0];
-    const transformed: Coverage = {
-      ...data,
-      facts: data.facts.map((item) =>
-        item.field === field && item.issuer === "issuer-4" && item.period === "FY2025"
-          ? { ...item, text: "", at: null, gap: true }
-          : item,
-      ),
-    };
-    render(<Monitor data={transformed} issuers={issuers} selected={null} onSelect={vi.fn()} />);
+    renderFieldUpdate((item) =>
+      item.issuer === "issuer-4" && item.period === "FY2025"
+        ? { ...item, text: "", at: null, gap: true }
+        : item,
+    );
     const row = screen.getByRole("row", { name: /Epsilon Inc/ });
     const cell = within(row).getAllByRole("cell")[0];
     expect(cell).toHaveClass("gap-hatch");
@@ -422,21 +411,15 @@ describe("Monitor", () => {
   });
 
   it("uses neutral tint for a negative leverage multiple", () => {
-    const { data, issuers } = fixture();
-    const field = fields[0][0];
-    const transformed: Coverage = {
-      ...data,
-      facts: data.facts.map((item) =>
-        item.field === field && item.issuer === "issuer-0"
-          ? {
-              ...item,
-              text: item.period === "FY2024" ? "-1.0" : "-2.0",
-              at: item.period === "FY2024" ? -1 : -2,
-            }
-          : item,
-      ),
-    };
-    render(<Monitor data={transformed} issuers={issuers} selected={null} onSelect={vi.fn()} />);
+    renderFieldUpdate((item) =>
+      item.issuer === "issuer-0"
+        ? {
+            ...item,
+            text: item.period === "FY2024" ? "-1.0" : "-2.0",
+            at: item.period === "FY2024" ? -1 : -2,
+          }
+        : item,
+    );
     const cell = screen.getByRole("cell", { name: /Alpha plc, Total debt \/ EBITDA/ });
     expect(cell).toHaveStyle({ backgroundColor: NEUTRAL[2] });
     expect(cell).not.toHaveAttribute("title", expect.stringContaining("better"));
@@ -452,23 +435,125 @@ describe("Monitor", () => {
   });
 
   it("keeps extreme finite written decimals inside the chart pixel bounds", () => {
-    const { data, issuers } = fixture();
-    const field = fields[0][0];
-    const transformed: Coverage = {
-      ...data,
-      facts: data.facts.map((item) =>
-        item.field === field
-          ? { ...item, text: item.period === "FY2024" ? "9".repeat(400) : "8".repeat(400) }
-          : item,
-      ),
-    };
-    const { container } = render(
-      <Monitor data={transformed} issuers={issuers} selected={null} onSelect={vi.fn()} />,
-    );
+    const { container } = renderFieldUpdate((item) => ({
+      ...item,
+      text: item.period === "FY2024" ? "9".repeat(400) : "8".repeat(400),
+    }));
     const points = [...container.querySelectorAll("polygon, polyline")].flatMap((shape) => [
       shape.getAttribute("points") ?? "",
       shape.getAttribute("d") ?? "",
     ]);
     expect(points.join(" ")).not.toMatch(/NaN|Infinity/);
+  });
+
+  it("populates the Period selector and renders measures even when Total debt / EBITDA has no periods", () => {
+    const { data, issuers } = fixture();
+    const withoutFirstField: Coverage = {
+      ...data,
+      facts: data.facts.filter((item) => item.field !== fields[0][0] && item.period === "FY2024"),
+    };
+    render(<Monitor data={withoutFirstField} issuers={issuers} selected={null} onSelect={vi.fn()} />);
+    expect(screen.getByLabelText("Period")).toHaveValue("FY2024");
+    expect(screen.getByRole("cell", { name: /Alpha plc, Net debt \/ EBITDA/ })).toHaveTextContent(
+      "5.0x",
+    );
+    expect(screen.getByRole("cell", { name: /Alpha plc, Revenue/ })).toHaveTextContent("9");
+  });
+
+  it("sorts cohort members before excluded out rows regardless of raw numeric value", () => {
+    const { data, issuers } = fixture();
+    const revenueField = fields[5][0];
+    const [alpha, beta, gamma, delta, epsilon] = issuers as [
+      Issuer,
+      Issuer,
+      Issuer,
+      Issuer,
+      Issuer,
+    ];
+    const revenueFacts: Fact[] = [
+      fact(alpha, revenueField, "FY2025", "4000", "USD thousands", 501),
+      fact(beta, revenueField, "FY2025", "10", "USD millions", 502),
+      fact(gamma, revenueField, "FY2025", "30", "USD millions", 503),
+      {
+        ...fact(delta, revenueField, "FY2025", "Not supplied", "USD millions", 504),
+        at: null,
+        gap: true,
+      },
+      fact(epsilon, revenueField, "FY2025", "20", "USD millions", 505),
+    ];
+    const mixedUnits: Coverage = {
+      ...data,
+      facts: [...data.facts.filter((item) => item.field !== revenueField), ...revenueFacts],
+    };
+    render(<Monitor data={mixedUnits} issuers={issuers} selected={null} onSelect={vi.fn()} />);
+    const sortBtn = screen.getByRole("button", { name: "Sort by Revenue" });
+    fireEvent.click(sortBtn); // ascending
+    fireEvent.click(sortBtn); // descending
+    const table = screen.getByRole("table", { name: "Monitor" });
+    const rowIssuers = within(table)
+      .getAllByRole("row")
+      .slice(2)
+      .map((row) => row.querySelector("th")?.textContent.trim());
+    expect(rowIssuers).toEqual(["Gamma AG", "Epsilon Inc", "Beta SA", "Alpha plc", "Delta Ltd"]);
+  });
+
+  it("opens on the latest primary CP-1 period even when debt-maturing includes Thereafter and orders recognized periods first", () => {
+    const { data, issuers } = fixture();
+    const alpha = issuers[0] as Issuer;
+    const customFacts: Fact[] = [
+      fact(alpha, fields[1][0], "FY2023", "5.2", "x", 701),
+      fact(alpha, fields[1][0], "FY2024", "4.8", "x", 702),
+      fact(alpha, fields[7][0], "FY2025", "100", "USD millions", 703),
+      fact(alpha, fields[7][0], "FY2026", "150", "USD millions", 704),
+      fact(alpha, fields[7][0], "Thereafter", "200", "USD millions", 705),
+    ];
+    render(
+      <Monitor
+        data={{ ...data, facts: customFacts }}
+        issuers={issuers}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    const select = screen.getByLabelText<HTMLSelectElement>("Period");
+    expect(select).toHaveValue("FY2024");
+    expect([...select.options].map((option) => option.value)).toEqual([
+      "FY2023",
+      "FY2024",
+      "FY2025",
+      "FY2026",
+      "Thereafter",
+    ]);
+    expect(screen.getByRole("cell", { name: /Alpha plc, Net debt \/ EBITDA/ })).toHaveTextContent(
+      "4.8x",
+    );
+  });
+
+  it("opens on the latest CP-1 period rather than forward debt-maturing years", () => {
+    const { data, issuers } = fixture();
+    const alpha = issuers[0] as Issuer;
+    const customFacts: Fact[] = [
+      fact(alpha, fields[0][0], "FY2023", "5.5", "x", 801),
+      fact(alpha, fields[0][0], "FY2024", "4.5", "x", 802),
+      fact(alpha, fields[1][0], "FY2023", "4.5", "x", 803),
+      fact(alpha, fields[1][0], "FY2024", "3.5", "x", 804),
+      fact(alpha, fields[7][0], "FY2026", "120", "USD millions", 805),
+      fact(alpha, fields[7][0], "FY2027", "180", "USD millions", 806),
+    ];
+    render(
+      <Monitor
+        data={{ ...data, facts: customFacts }}
+        issuers={issuers}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText("Period")).toHaveValue("FY2024");
+    expect(screen.getByRole("cell", { name: /Alpha plc, Total debt \/ EBITDA/ })).toHaveTextContent(
+      "4.5x",
+    );
+    expect(screen.getByRole("cell", { name: /Alpha plc, Net debt \/ EBITDA/ })).toHaveTextContent(
+      "3.5x",
+    );
   });
 });

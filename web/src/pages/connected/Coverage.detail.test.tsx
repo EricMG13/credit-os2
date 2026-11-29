@@ -73,3 +73,27 @@ test("opening another issuer while one is open moves focus to its heading", asyn
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3, name: "Beta SA" }));
   });
 });
+
+test("filtering out an open issuer closes the drawer without render-phase console warnings or errors", async () => {
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    answer();
+    window.history.replaceState(null, "", "/coverage?view=matrix");
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Alpha plc" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 3, name: "Alpha plc" })).toBeInTheDocument();
+    });
+    const search = screen.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "beta" } });
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { level: 3, name: "Alpha plc" })).toBeNull();
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
+  } finally {
+    errorSpy.mockRestore();
+    warnSpy.mockRestore();
+  }
+});

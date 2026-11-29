@@ -720,7 +720,7 @@ const RUN_CODE = /\b\d{8}-\d{6}-\d{2}\b/;
 // A register, calculation or scenario id written inside a sentence ("CP-1C T4.10 EV/EBITDA",
 // "(calculation R9)", "the Downside scenario S02"): machinery, drawn only in Evidence.
 const REGISTER_CODE_IN_TEXT =
-  /\bCP-[A-Z0-9]+ T[A-Z0-9]{0,4}\.\d+(?:\.\d+)?\b|\bcalculations? R\d+\b|\bscenario S\d{2}\b/;
+  /\bCP-[A-Z0-9]+ T[A-Z0-9]{0,4}\.\d+(?:\.\d+)?\b|\b[Cc]alculations? [KR]\d+\b|\bscenario S\d{2}\b/;
 
 function contextualMatch(
   text: string,

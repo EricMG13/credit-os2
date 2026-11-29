@@ -136,7 +136,7 @@ describe("Patterns", () => {
     expect(
       within(level).getAllByRole("link", { name: /Open run/ }).filter((link) => !medianRow.contains(link)),
     ).toHaveLength(4);
-    expect(within(medianRow).getAllByRole("link", { name: /Open run/ })).toHaveLength(5);
+    expect(within(medianRow).getAllByRole("link", { name: /Open run/ })).toHaveLength(9);
     expect(screen.queryByRole("img", { name: /fitted line/i })).toBeNull();
 
     const band = screen.getByRole("table", { name: "Cohort band data" });
@@ -210,7 +210,10 @@ describe("Patterns", () => {
     };
     rerender(<Patterns data={onePeriod} issuers={issuers} selected={null} onSelect={vi.fn()} />);
     const onePeriodTable = screen.getByRole("table", { name: "Level versus difference data" });
-    const alpha = within(onePeriodTable).getByRole("row", { name: /Alpha.*FY2026/ });
+    const alpha = within(onePeriodTable)
+      .getAllByRole("row", { name: /Alpha.*FY2026/ })
+      .find((row) => row.querySelector("button")?.textContent === "Alpha");
+    if (!alpha) throw new Error("Alpha issuer row is missing");
     expect(alpha).toHaveTextContent("7x");
     expect(alpha).toHaveTextContent("No adjacent prior period");
     expect(within(alpha).getByRole("link", { name: /Open run/ })).toHaveAccessibleName(/FY2026: 7x.*basis FY2026 issuer basis/i);
@@ -382,5 +385,106 @@ describe("Patterns", () => {
     expect(within(heat).getByRole("row", { name: /Beta/ })).toHaveTextContent(
       "FY2025: other unit (USD millions)",
     );
+  });
+
+  it("derives Y-axis Better/Worse labels from endpoint sign, suppresses zero, and hides labels when lower-is-better has negative multiples", () => {
+    const { data, issuers } = fixture();
+    const baseFacts = data.facts.filter((item) => item.field !== debt);
+    const withDebtPairs = (pairs: [string, string][]): Coverage => ({
+      ...data,
+      facts: [
+        ...baseFacts,
+        ...pairs.flatMap(([fy25, fy26], i) => [
+          fact(issuers[i] as Issuer, debt, "FY2025", fy25, "x", i * 2 + 1),
+          fact(issuers[i] as Issuer, debt, "FY2026", fy26, "x", i * 2 + 2),
+        ]),
+      ],
+    });
+    const three = issuers.slice(0, 3);
+    const { rerender } = render(
+      <Patterns
+        data={withDebtPairs([
+          ["4.0", "4.5"],
+          ["5.0", "6.0"],
+          ["6.0", "8.0"],
+        ])}
+        issuers={three}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    const plot = () => screen.getByRole("img", { name: "Level against difference scatter chart" });
+    const yTicks = () =>
+      [
+        ...plot().querySelectorAll(".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value"),
+      ].map((node) => node.textContent);
+    expect(yTicks()).toEqual(["Worse +0.5x", "Worse +2x"]);
+
+    // Endpoint at 0 has no Better/Worse word.
+    rerender(
+      <Patterns
+        data={withDebtPairs([
+          ["4.0", "4.0"],
+          ["5.0", "6.0"],
+          ["6.0", "8.0"],
+        ])}
+        issuers={three}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(yTicks()).toEqual(["0x", "Worse +2x"]);
+
+    // Negative leverage multiple suppresses Better/Worse completely on Y-axis.
+    rerender(
+      <Patterns
+        data={withDebtPairs([
+          ["-1.0", "-2.0"],
+          ["5.0", "6.0"],
+          ["6.0", "8.0"],
+        ])}
+        issuers={three}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(yTicks()).toEqual(["−1x", "+2x"]);
+  });
+
+  it("renders level median when >= 3 current members exist with < 3 paired diffs, traces prior operands when differenceMedian exists, and omits computed from Two measures", () => {
+    const { data, issuers } = fixture();
+    // Two measures heading must not say "computed".
+    const { rerender } = render(
+      <Patterns data={data} issuers={issuers} selected={null} onSelect={vi.fn()} />,
+    );
+    const twoSection = screen.getByRole("region", { name: "Two measures" });
+    expect(
+      within(twoSection).getByRole("heading", { level: 3, name: /^Two measures/ }),
+    ).toHaveTextContent(/^Two measures$/);
+
+    // Median trace with differenceMedian present includes BOTH current and prior operands.
+    const levelTable = screen.getByRole("table", { name: "Level versus difference data" });
+    const medianRow = within(levelTable).getByRole("row", { name: /Median \(computed\)/ });
+    fireEvent.click(within(medianRow).getByText("Open run evidence"));
+    expect(
+      within(medianRow).getByText(/Prior difference input FY2025: 8x; basis FY2025 issuer basis/),
+    ).toBeInTheDocument();
+    expect(within(medianRow).getAllByRole("link", { name: /Open run/ })).toHaveLength(9);
+
+    // 3 current members at FY2026, only 2 with FY2025 prior facts (< 3 paired diffs).
+    const fewerPaired: Coverage = {
+      ...data,
+      facts: data.facts.filter(
+        (item) => !(item.field === debt && item.period === "FY2025" && item.issuer === "issuer-2"),
+      ),
+    };
+    rerender(
+      <Patterns data={fewerPaired} issuers={issuers.slice(0, 3)} selected={null} onSelect={vi.fn()} />,
+    );
+    const sparseMedianRow = within(
+      screen.getByRole("table", { name: "Level versus difference data" }),
+    ).getByRole("row", { name: /Median \(computed\)/ });
+    expect(sparseMedianRow).toHaveTextContent("17x");
+    expect(sparseMedianRow).toHaveTextContent("No median (fewer than three paired issuers)");
   });
 });
