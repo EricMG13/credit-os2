@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { comparePeriodKeys, periodKey } from "@/utils/periodOrder";
 import {
   evidenceLink,
   latestRun,
@@ -82,7 +83,6 @@ export function Monitor({
   selected: string | null;
   onSelect: (issuer: string) => void;
 }) {
-  const firstField = MEASURE_FIELDS[0] as string;
   const dataByField = useMemo(
     () =>
       new Map(
@@ -94,17 +94,32 @@ export function Monitor({
     [data],
   );
   const periodData = useMemo(() => {
-    const indexedData = dataByField.get(firstField);
-    return {
-      periods: periodsFor(indexedData ?? data, issuers, firstField),
-      ordered: periodsOrdered(indexedData ?? data, issuers, firstField),
-    };
-  }, [data, dataByField, issuers, firstField]);
-  const periods = periodData.periods;
+    const periodsByField = MEASURE_FIELDS.map((field) => {
+      const fieldData = dataByField.get(field) ?? data;
+      return { field, fieldData, list: periodsFor(fieldData, issuers, field) };
+    });
+    const distinct = [...new Set(periodsByField.flatMap((entry) => entry.list))];
+    const recognized: { period: string; key: NonNullable<ReturnType<typeof periodKey>> }[] = [];
+    const unplaceable: string[] = [];
+    for (const item of distinct) {
+      const key = periodKey(item);
+      if (key !== null) recognized.push({ period: item, key });
+      else unplaceable.push(item);
+    }
+    recognized.sort((a, b) => comparePeriodKeys(a.key, b.key));
+    const periods = [...recognized.map(({ period: item }) => item), ...unplaceable];
+    const primary = periodsByField.find((entry) => entry.list.length > 0);
+    const defaultPeriod = primary
+      ? periodsOrdered(primary.fieldData, issuers, primary.field)
+        ? primary.list.at(-1)
+        : primary.list[0]
+      : undefined;
+    return { periods, defaultPeriod };
+  }, [data, dataByField, issuers]);
+  const { periods, defaultPeriod } = periodData;
   const [periodPick, setPeriodPick] = useState("");
   const [tint, setTint] = useState<Tint>("difference");
   const [sort, setSort] = useState<{ field: string; descending: boolean } | null>(null);
-  const defaultPeriod = periodData.ordered ? periods.at(-1) : periods.at(0);
   const period = periods.includes(periodPick) ? periodPick : (defaultPeriod ?? "");
   const measures = useMemo(
     () =>
@@ -224,23 +239,14 @@ export function Monitor({
     const target = measures.get(sort.field)?.cohort;
     if (!target) return [...issuers];
     const original = new Map(issuers.map((issuer, index) => [issuer.key, index]));
+    const memberByKey = new Map(target.members.map((member) => [member.issuer.key, member]));
     return [...issuers].sort((a, b) => {
-      const af =
-        target.members.find((member) => member.issuer.key === a.key)?.fact ??
-        target.out.find((item) => item.issuer.key === a.key)?.fact;
-      const bf =
-        target.members.find((member) => member.issuer.key === b.key)?.fact ??
-        target.out.find((item) => item.issuer.key === b.key)?.fact;
-      const av = af?.at;
-      const bv = bf?.at;
-      if (av === null || av === undefined || bv === null || bv === undefined) {
-        return av !== null && av !== undefined
-          ? -1
-          : bv !== null && bv !== undefined
-            ? 1
-            : (original.get(a.key) ?? 0) - (original.get(b.key) ?? 0);
-      }
-      const order = av - bv;
+      const am = memberByKey.get(a.key);
+      const bm = memberByKey.get(b.key);
+      if (!am && !bm) return (original.get(a.key) ?? 0) - (original.get(b.key) ?? 0);
+      if (!am) return 1;
+      if (!bm) return -1;
+      const order = (am.fact.at ?? 0) - (bm.fact.at ?? 0);
       return (
         (sort.descending ? -order : order) ||
         (original.get(a.key) ?? 0) - (original.get(b.key) ?? 0)

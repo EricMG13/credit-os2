@@ -111,6 +111,49 @@ function readerData(data: Data): Data {
   };
 }
 
+type ShownQuery = {
+  filters: Filters;
+  fieldId: string;
+  periodPick: string;
+  unitPick: string | null;
+  view: View;
+  chosen: ReadonlySet<string>;
+  onlyChosen: boolean;
+};
+
+function selectShown(data: Data, numbers: readonly Data["fields"][number][], state: ShownQuery) {
+  const { filters, fieldId, periodPick, unitPick, view, chosen, onlyChosen } = state;
+  const field = numbers.find((item) => item.id === fieldId) ?? numbers[0];
+  const stated = field ? periodsOf(data, data.issuers, field.id) : [];
+  const period =
+    stated.find((item) => item === periodPick) ??
+    (field ? commonPeriod(data, data.issuers, field.id) : null);
+  // The bounds read one figure at one period in one reporting unit; Trend draws every period, so
+  // it applies none. A bound removes an issuer only after comparing its figure: an issuer stated in
+  // another unit, or with no one figure for the period, was not compared and stays, listed apart.
+  const [low, high] = [readBound(filters.min), readBound(filters.max)];
+  const boundSet = view !== "trend" && (low.value !== null || high.value !== null);
+  // The unit is read from the issuers the other filters keep, not from every issuer.
+  const unbounded = matchIssuers(data, { ...filters, min: "", max: "" }, null).filter(
+    (issuer) => !onlyChosen || chosen.has(issuer.key),
+  );
+  const bound =
+    field && period !== null
+      ? boundUnit(data, unbounded, field.id, period, unitPick)
+      : { units: [], unit: null, tied: [] };
+  // Two units tie: the page does not choose, so the bound stays open until the reader does.
+  const waiting = boundSet && bound.unit === null && bound.tied.length > 0;
+  const matched = matchIssuers(
+    data,
+    waiting ? { ...filters, min: "", max: "" } : filters,
+    field?.id ?? null,
+    view === "trend" ? null : period,
+    bound.unit,
+  );
+  const shown = onlyChosen ? matched.filter((issuer) => chosen.has(issuer.key)) : matched;
+  return { field, stated, period, low, high, boundSet, bound, waiting, shown };
+}
+
 function Dashboard({ data: served }: { data: Data }) {
   const data = useMemo(() => readerData(served), [served]);
   const [start] = useState(addressState);
@@ -137,7 +180,26 @@ function Dashboard({ data: served }: { data: Data }) {
   );
   const numbers = data.fields.filter((item) => item.kind === "number" && item.series !== "row");
   const choices = data.fields.filter((item) => item.kind === "choice");
-  const field = numbers.find((item) => item.id === fieldId) ?? numbers[0];
+  const { field, stated, period, low, high, boundSet, bound, waiting, shown } = selectShown(
+    data,
+    numbers,
+    { filters, fieldId, periodPick, unitPick, view, chosen, onlyChosen },
+  );
+  // An issuer a filter or search removes is closed, so its return is not an opening: the detail
+  // takes focus only when the analyst opens it.
+  const closeIfHidden = (next: Partial<ShownQuery>) => {
+    if (open === null) return;
+    const nextShown = selectShown(data, numbers, {
+      filters: next.filters ?? filters,
+      fieldId: next.fieldId ?? fieldId,
+      periodPick: next.periodPick ?? periodPick,
+      unitPick: next.unitPick !== undefined ? next.unitPick : unitPick,
+      view: next.view ?? view,
+      chosen: next.chosen ?? chosen,
+      onlyChosen: next.onlyChosen ?? onlyChosen,
+    }).shown;
+    if (!nextShown.some((issuer) => issuer.key === open)) setOpen(null);
+  };
   const sectors = [...new Set(data.issuers.flatMap((issuer) => issuer.sector ?? []))].sort();
   const pathways = [
     ...new Set(data.issuers.flatMap((issuer) => latestRun(issuer)?.pathwayTitle ?? [])),
@@ -168,35 +230,10 @@ function Dashboard({ data: served }: { data: Data }) {
   }, [view, field, filters]);
 
   const set = (change: Partial<Filters>) => {
-    setFilters((previous) => ({ ...previous, ...change }));
+    const nextFilters = { ...filters, ...change };
+    setFilters(nextFilters);
+    closeIfHidden({ filters: nextFilters });
   };
-  const stated = field ? periodsOf(data, data.issuers, field.id) : [];
-  const period =
-    stated.find((item) => item === periodPick) ??
-    (field ? commonPeriod(data, data.issuers, field.id) : null);
-  // The bounds read one figure at one period in one reporting unit; Trend draws every period, so
-  // it applies none. A bound removes an issuer only after comparing its figure: an issuer stated in
-  // another unit, or with no one figure for the period, was not compared and stays, listed apart.
-  const [low, high] = [readBound(filters.min), readBound(filters.max)];
-  const boundSet = view !== "trend" && (low.value !== null || high.value !== null);
-  // The unit is read from the issuers the other filters keep, not from every issuer.
-  const unbounded = matchIssuers(data, { ...filters, min: "", max: "" }, null).filter(
-    (issuer) => !onlyChosen || chosen.has(issuer.key),
-  );
-  const bound =
-    field && period !== null
-      ? boundUnit(data, unbounded, field.id, period, unitPick)
-      : { units: [], unit: null, tied: [] };
-  // Two units tie: the page does not choose, so the bound stays open until the reader does.
-  const waiting = boundSet && bound.unit === null && bound.tied.length > 0;
-  const matched = matchIssuers(
-    data,
-    waiting ? { ...filters, min: "", max: "" } : filters,
-    field?.id ?? null,
-    view === "trend" ? null : period,
-    bound.unit,
-  );
-  const shown = onlyChosen ? matched.filter((issuer) => chosen.has(issuer.key)) : matched;
   /** What an issuer's newest run states for the chosen figure and period. */
   const figureOf = (issuer: Issuer): { unit: string } | { reason: string } => {
     const run = latestRun(issuer);
@@ -228,11 +265,10 @@ function Dashboard({ data: served }: { data: Data }) {
     : [];
   const compared = applied ? shown.filter(comparedIn).length : 0;
   const toggle = (key: string) => {
-    setChosen((previous) => {
-      const next = new Set(previous);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
+    const next = new Set(chosen);
+    if (!next.delete(key)) next.add(key);
+    setChosen(next);
+    closeIfHidden({ chosen: next });
   };
   const saveGroup = () => {
     const name = groupName.trim();
@@ -243,9 +279,6 @@ function Dashboard({ data: served }: { data: Data }) {
     setGroupName("");
   };
   const detail = shown.find((issuer) => issuer.key === open);
-  // An issuer a filter or search removes is closed, so its return is not an opening: the detail
-  // takes focus only when the analyst opens it.
-  if (open !== null && !detail) setOpen(null);
   const column = data.columns.find((item) => item.code === filters.module);
   const choiceField = choices.find((item) => item.id === filters.choice);
   // Filters set in the disclosure show beside the chips and remove themselves.
@@ -280,6 +313,7 @@ function Dashboard({ data: served }: { data: Data }) {
             onPress={() => {
               setPeriodPick(item);
               setUnitPick(null);
+              closeIfHidden({ periodPick: item, unitPick: null });
             }}
           >
             {item}
@@ -301,6 +335,7 @@ function Dashboard({ data: served }: { data: Data }) {
       onChange={(id) => {
         setFieldId(id);
         setUnitPick(null);
+        closeIfHidden({ fieldId: id, unitPick: null });
       }}
     >
       <FieldOptions fields={numbers} titles={titles} />
@@ -342,7 +377,10 @@ function Dashboard({ data: served }: { data: Data }) {
           segments={VIEWS.map((item) => ({ key: item.id, label: item.name }))}
           onSelect={(key) => {
             const next = VIEWS.find((item) => item.id === key);
-            if (next) setView(next.id);
+            if (next) {
+              setView(next.id);
+              closeIfHidden({ view: next.id });
+            }
           }}
         />
         <label className="relative block w-full min-w-0 sm:max-w-md sm:flex-1">
@@ -416,8 +454,10 @@ function Dashboard({ data: served }: { data: Data }) {
                     published(group).every((key) => chosen.has(key))
                   }
                   onPress={() => {
-                    setChosen(new Set(published(group)));
+                    const nextChosen = new Set(published(group));
+                    setChosen(nextChosen);
                     setOnlyChosen(true);
+                    closeIfHidden({ chosen: nextChosen, onlyChosen: true });
                   }}
                 >
                   {group.name}
@@ -591,6 +631,7 @@ function Dashboard({ data: served }: { data: Data }) {
                         pressed={unit === bound.unit}
                         onPress={() => {
                           setUnitPick(unit);
+                          closeIfHidden({ unitPick: unit });
                         }}
                       >
                         {unit === "" ? "No unit stated" : unitNamer(bound.units)(unit)}
@@ -617,7 +658,9 @@ function Dashboard({ data: served }: { data: Data }) {
                 className="size-4"
                 checked={onlyChosen}
                 onChange={(event) => {
-                  setOnlyChosen(event.currentTarget.checked);
+                  const checked = event.currentTarget.checked;
+                  setOnlyChosen(checked);
+                  closeIfHidden({ onlyChosen: checked });
                 }}
               />
               Show only ticked issuers

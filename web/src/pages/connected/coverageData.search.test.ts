@@ -61,3 +61,18 @@ it("finds a passage by the module name the page draws in place of its code", () 
 it("finds a passage across its Markdown marks", () => {
   expect(found("foo bar covenant")).toEqual(["c"]);
 });
+
+it("does not match method notes or hidden impact references in search", () => {
+  const withNotes: Coverage = {
+    ...data,
+    facts: [
+      ...data.facts,
+      { ...passage("a", "Module status: complete"), impact: "See calculation K1 for details." },
+    ],
+  };
+  expect(matchIssuers(withNotes, { ...NO_FILTERS, query: "Module status" }, null)).toEqual([]);
+  expect(matchIssuers(withNotes, { ...NO_FILTERS, query: "calculation K1" }, null)).toEqual([]);
+  expect(matchIssuers(withNotes, { ...NO_FILTERS, query: "Read this in Evidence" }, null)).toEqual(
+    [],
+  );
+});

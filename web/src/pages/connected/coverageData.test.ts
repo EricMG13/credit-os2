@@ -469,3 +469,43 @@ it("a search does not keep an issuer on a decision module's passage", () => {
   expect(matchIssuers(data, { ...NO_FILTERS, query: "moderate" }, null)).toHaveLength(1);
   expect(matchIssuers(data, { ...NO_FILTERS, query: "add exposure" }, null)).toHaveLength(0);
 });
+
+test("commonPeriod ignores unrankable repeated rows when picking the most stated or first unordered period", () => {
+  const repeated: Coverage = {
+    columns: [],
+    issuers: [
+      { key: "a", name: "Alpha", sector: null, runs: [run("a1", "2026-03-31")] },
+      { key: "b", name: "Beta", sector: null, runs: [run("b1", "2026-03-31")] },
+    ],
+    fields: [
+      {
+        id: LEVERAGE,
+        module: "CP-1",
+        group: "Leverage",
+        label: "Net debt / EBITDA",
+        kind: "number",
+        series: "period",
+      },
+    ],
+    facts: [
+      fact("a1", "a", LEVERAGE, { period: "FY2023", text: "3.0", at: 3.0, unit: "x" }),
+      fact("a1", "a", LEVERAGE, { period: "FY2024", text: "3.5", at: 3.5, unit: "x" }),
+      fact("a1", "a", LEVERAGE, { period: "FY2024", text: "3.6", at: 3.6, unit: "x" }),
+      fact("b1", "b", LEVERAGE, { period: "FY2023", text: "4.0", at: 4.0, unit: "x" }),
+      fact("b1", "b", LEVERAGE, { period: "FY2024", text: "4.5", at: 4.5, unit: "x" }),
+      fact("b1", "b", LEVERAGE, { period: "FY2024", text: "4.6", at: 4.6, unit: "x" }),
+    ],
+  };
+  expect(commonPeriod(repeated, repeated.issuers, LEVERAGE)).toBe("FY2023");
+
+  const unorderedRepeated: Coverage = {
+    ...repeated,
+    issuers: [repeated.issuers[0] as Issuer],
+    facts: [
+      fact("a1", "a", LEVERAGE, { period: "First half", text: "3.1", at: 3.1, unit: "x" }),
+      fact("a1", "a", LEVERAGE, { period: "First half", text: "3.2", at: 3.2, unit: "x" }),
+      fact("a1", "a", LEVERAGE, { period: "Second half", text: "3.3", at: 3.3, unit: "x" }),
+    ],
+  };
+  expect(commonPeriod(unorderedRepeated, unorderedRepeated.issuers, LEVERAGE)).toBe("Second half");
+});

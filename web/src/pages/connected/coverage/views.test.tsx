@@ -6,7 +6,7 @@ import { Matrix } from "./Matrix";
 import { IssuerDetail } from "./IssuerDetail";
 import { RunStates } from "./RunStates";
 import { RankView } from "./Rank";
-import { moduleTitle, named } from "./shared";
+import { IN_EVIDENCE, moduleTitle, named, prose } from "./shared";
 
 afterEach(cleanup);
 
@@ -495,4 +495,54 @@ it("never cuts a stage name: a one-module stage keeps a wider column and longer 
   }
   const cols = [...container.querySelectorAll("col")];
   expect(cols).toHaveLength(1 + container.querySelectorAll('thead tr:nth-child(2) th').length);
+});
+
+it("withholds method notes via prose and routes referenced impact and confidence in FindView", () => {
+  expect(prose("Module status: complete")).toBeNull();
+  expect(prose("Confidence is 80%")).toBeNull();
+  expect(prose("   ")).toBeNull();
+
+  const findData: Coverage = {
+    ...data,
+    issuers: [data.issuers[0] as Issuer],
+    facts: [
+      fact("a", {
+        field: "find",
+        text: "Refinancing risk is elevated.",
+        impact: "See calculation K1 for details.",
+        confidence: "High (CP-1)",
+        at: null,
+        period: null,
+        unit: undefined,
+        line: 21,
+      }),
+      fact("a", {
+        field: "find",
+        text: "Liquidity buffer is narrow.",
+        impact: "   ",
+        confidence: "High (report.pdf)",
+        at: null,
+        period: null,
+        unit: undefined,
+        line: 22,
+      }),
+    ],
+  };
+
+  render(
+    <FindView
+      data={findData}
+      issuers={[data.issuers[0] as Issuer]}
+      query=""
+      titles={new Map([["CP-2", "Fundamental credit"]])}
+    />,
+  );
+  const items = screen.getAllByRole("listitem");
+  expect(items[0]).toHaveTextContent(`Creditor impact: ${IN_EVIDENCE}`);
+  expect(items[0]).toHaveTextContent("Confidence: High (Financial foundation)");
+  expect(items[0]).not.toHaveTextContent("calculation K1");
+  expect(items[0]).not.toHaveTextContent("CP-1");
+  expect(items[1]).not.toHaveTextContent("Creditor impact:");
+  expect(items[1]).toHaveTextContent(`Confidence: ${IN_EVIDENCE}`);
+  expect(items[1]).not.toHaveTextContent("report.pdf");
 });

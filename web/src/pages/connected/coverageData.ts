@@ -185,12 +185,30 @@ export function commonPeriod(
   field: string,
 ): string | null {
   const periods = periodsOf(data, issuers, field);
-  if (!periodsOrdered(data, issuers, field)) return reportedFirst(periods)[0] ?? null;
-  // Each run counts once for a period, however many rows it states it on.
-  const runs = new Map<string, Set<string>>();
+  // A run counts for a period only when it states a single numeric row for it (rankable).
+  const byPeriodRun = new Map<string, Map<string, Fact[]>>();
   for (const fact of newestFacts(data, issuers, field)) {
-    if (fact.period !== null && fact.at !== null)
-      runs.set(fact.period, (runs.get(fact.period) ?? new Set()).add(fact.run));
+    if (fact.period === null) continue;
+    let byRun = byPeriodRun.get(fact.period);
+    if (!byRun) {
+      byRun = new Map();
+      byPeriodRun.set(fact.period, byRun);
+    }
+    const rows = byRun.get(fact.run);
+    if (rows) rows.push(fact);
+    else byRun.set(fact.run, [fact]);
+  }
+  const runs = new Map<string, Set<string>>();
+  for (const [period, byRun] of byPeriodRun) {
+    const rankable = new Set<string>();
+    for (const [runKey, rows] of byRun) {
+      if (rows.length === 1 && rows[0]?.at !== null) rankable.add(runKey);
+    }
+    if (rankable.size > 0) runs.set(period, rankable);
+  }
+  if (!periodsOrdered(data, issuers, field)) {
+    const reported = reportedFirst(periods);
+    return reported.find((period) => runs.has(period)) ?? reported[0] ?? null;
   }
   const counts = (period: string | null) => runs.get(period ?? "")?.size ?? 0;
   let best: string | null = null;

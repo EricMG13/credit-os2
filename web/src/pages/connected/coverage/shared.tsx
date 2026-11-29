@@ -1,6 +1,6 @@
 import { moduleName, UNNAMED_MODULE } from "../api";
 import { type CellState, type CoverageRun } from "../coverageData";
-import { containsReference, readerText } from "../publishedReport";
+import { containsReference, methodNote, readerText } from "../publishedReport";
 import { asOfDate } from "../runFigures";
 
 export const STATE_WORDS: Record<CellState, string> = {
@@ -17,8 +17,8 @@ export const STATE_WORDS: Record<CellState, string> = {
  * codes named; nothing when the text carries a source reference, which is read in Evidence.
  */
 export function prose(text: string | undefined): string | null {
-  const plain = (text ?? "").replaceAll("**", "").replaceAll("`", "");
-  return plain === "" || containsReference(plain) ? null : readerText(plain);
+  const plain = (text ?? "").replaceAll("**", "").replaceAll("`", "").trim();
+  return plain === "" || methodNote(plain) || containsReference(plain) ? null : readerText(plain);
 }
 
 export const IN_EVIDENCE = "Read this in Evidence.";

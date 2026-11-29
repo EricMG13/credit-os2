@@ -11,6 +11,8 @@ const referenced = [
   "Basis as run 20261117-094923-01.",
   "∅ G3 n.m.",
   "Net leverage ∅ G4 at FY2025; see ∅ [G31].",
+  "See calculation K1 for details.",
+  "Calculation K1 shows leverage.",
 ];
 const ordinary = [
   "Gross debt at 2024 year end includes finance leases.",

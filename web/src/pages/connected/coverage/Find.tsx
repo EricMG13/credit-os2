@@ -103,6 +103,7 @@ export function FindView({
   const count = found.reduce((total, { facts }) => total + facts.length, 0);
   const passage = (run: CoverageRun) => (fact: Fact) => {
     const item = fields.get(fact.field);
+    const hasImpact = Boolean(fact.impact?.trim());
     const impact = prose(fact.impact);
     return (
       <li
@@ -116,17 +117,17 @@ export function FindView({
         <p className="reading-copy text-body wrap-anywhere text-text-primary">
           <Marked text={prose(fact.text) ?? IN_EVIDENCE} wanted={wanted} />
         </p>
-        {impact && (
+        {hasImpact && (
           <p className="text-small wrap-anywhere text-text-secondary">
             <span className="text-text-tertiary">Creditor impact: </span>
-            <span>
-              <Marked text={impact} wanted={wanted} />
-            </span>
+            <span>{impact ? <Marked text={impact} wanted={wanted} /> : IN_EVIDENCE}</span>
           </p>
         )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-small">
-          {fact.confidence && (
-            <span className="text-text-secondary">Confidence: {fact.confidence}</span>
+          {fact.confidence?.trim() && (
+            <span className="text-text-secondary">
+              Confidence: {prose(fact.confidence) ?? IN_EVIDENCE}
+            </span>
           )}
           <TextLink href={evidenceLink(run, fact)} className={`${HIT} text-small font-normal`}>
             Open in Evidence
