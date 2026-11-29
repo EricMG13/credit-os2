@@ -5,6 +5,7 @@ import { AccountControl } from "./AccountControl";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageHeader } from "../../shell/PageHeader";
 import { Shell, type Area } from "../../shell/Shell";
+import { CleanShell } from "../../clean-sheet/CleanShell";
 import { askAhead, LIBRARY_ADDRESS, snapshotAddress } from "./ahead";
 import type { Mode } from "./api";
 import { COVERAGE_ADDRESS } from "./coverageData";
@@ -271,8 +272,9 @@ export function ConnectedApp({
   }, [title]);
   // The Signal screens fill the page region edge to edge, as they do in the design reference.
   const bleed = route.kind === "signal";
+  const ActiveShell = route.kind === "library" ? CleanShell : Shell;
   return (
-    <Shell
+    <ActiveShell
       current={areaOf(route)}
       bleed={bleed}
       sections={sectionsFor(readOnly, signal)}
@@ -306,6 +308,6 @@ export function ConnectedApp({
           />
         </Suspense>
       </PreviewReport>
-    </Shell>
+    </ActiveShell>
   );
 }
