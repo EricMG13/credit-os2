@@ -149,6 +149,7 @@ _ENV_ALLOWED = frozenset(
 )
 log = logging.getLogger(__name__)
 _INVOKED = object()  # queue marker: a tool handler was called
+_CLOSED_MSG = "AdapterClosed: the adapter was closed before sending"
 
 
 def _teardown_budget() -> float:
@@ -324,7 +325,7 @@ class _Creds:
     env: Mapping[str, str] = field(repr=False)
 
 
-@dataclass(frozen=True)
+@dataclass
 class _Call:
     request: TurnRequest
     digest: str
@@ -333,6 +334,7 @@ class _Call:
     started: float
     deadline: float
     reservation: str
+    sent: bool = False
 
 
 def _same(a: Message, b: Message) -> bool:
@@ -648,12 +650,16 @@ class CopilotAdapter:
         self._long_context = long_context
         self._cached: _Creds | None = None
         self._states: dict[str, _State] = {}
+        self._exchanges: set[asyncio.Task[Any]] = set()
         self._teardowns: set[asyncio.Task[None]] = set()
         self._notes: list[str] = []  # release failures; close() raises them
+        self._close_notes: list[str] = []  # close_lock-owned; never mutated by loop thread
+        self._close_lock = threading.Lock()  # strictly outer to _lock; never taken off close()
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._closed = False
+        self._stopping = False
         self._released = False
 
     @property
@@ -725,16 +731,18 @@ class CopilotAdapter:
             message=message,
         )  # fmt: skip
 
-    def _loop_running(self) -> asyncio.AbstractEventLoop:
-        with self._lock:
-            if self._loop is None:
-                loop = asyncio.new_event_loop()
-                self._thread = threading.Thread(
-                    target=self._run, args=(loop,), daemon=True, name="copilot-adapter"
-                )
-                self._loop = loop
-                self._thread.start()
-            return self._loop
+    def _ensure_loop_locked(self) -> asyncio.AbstractEventLoop:
+        if self._loop is None:
+            loop = asyncio.new_event_loop()
+            ready = threading.Event()
+            loop.call_soon(ready.set)
+            self._thread = threading.Thread(
+                target=self._run, args=(loop,), daemon=True, name="copilot-adapter"
+            )
+            self._loop = loop
+            self._thread.start()
+            ready.wait()
+        return self._loop
 
     @staticmethod
     def _run(loop: asyncio.AbstractEventLoop) -> None:
@@ -765,6 +773,34 @@ class CopilotAdapter:
             )
         return None
 
+    def _await_exchange(
+        self,
+        future: concurrent.futures.Future[AdapterReply],
+        loop: asyncio.AbstractEventLoop,
+        call: _Call,
+    ) -> AdapterReply:
+        # the only teardown step on the reply's path is abort() after a timeout
+        try:
+            return future.result(timeout=self._overall_s + _ABORT_S + _OUTER_SLACK_S)
+        except concurrent.futures.TimeoutError:
+            if not loop.is_closed():
+                future.cancel()
+                try:
+                    loop.call_soon_threadsafe(self._release, call.digest)
+                except RuntimeError:
+                    log.debug("release after timeout on closed loop: close() already released it")
+            unsent = _CLOSED_MSG if self._closed else "OverallTimeout: the exchange timed out"
+            error_class, text = OVERALL_TIMEOUT, "the exchange outlasted its overall bound"
+        except concurrent.futures.CancelledError:
+            unsent = _CLOSED_MSG
+            error_class, text = ADAPTER_CLOSED, "the adapter was closed during the call"
+        if not call.sent:
+            return self._not_sent(PRE_SEND_FAILURE, unsent, call.started)
+        return AdapterReply(
+            "sent_unknown", None, None, None, error_class, None, call.started, self._clock(),
+            message=text,
+        )  # fmt: skip
+
     def complete(
         self,
         request: TurnRequest,
@@ -793,33 +829,21 @@ class CopilotAdapter:
             effort = effort_for(self._model, request.effort)
         except ProviderConfigError as error:
             return self._not_sent(type(error).__name__, redactor.text(str(error)), started)
-        loop = self._loop_running()
-        call = _Call(
-            request,
-            invocation_digest,
-            call_index,
-            effort,
-            started,
-            loop.time() + self._overall_s,
-            reservation_id,
-        )
         environ = os.environ if self._environ is None else self._environ
         private = (str(Path(runtime).parent), *(environ.get(n, "") for n in _PROFILE_VARIABLES))
         options = ClientOptions(runtime, token, "", creds.env, private)
-        future = asyncio.run_coroutine_threadsafe(self._exchange(call, options, redactor), loop)
-        # the only teardown step on the reply's path is abort() after a timeout
-        try:
-            return future.result(timeout=self._overall_s + _ABORT_S + _OUTER_SLACK_S)
-        except concurrent.futures.TimeoutError:
-            future.cancel()
-            loop.call_soon_threadsafe(self._release, invocation_digest)
-            error_class, text = OVERALL_TIMEOUT, "the exchange outlasted its overall bound"
-        except concurrent.futures.CancelledError:
-            error_class, text = ADAPTER_CLOSED, "the adapter was closed during the call"
-        return AdapterReply(
-            "sent_unknown", None, None, None, error_class, None, started, self._clock(),
-            message=text,
-        )  # fmt: skip
+        with self._lock:
+            if self._closed:
+                return self._not_sent(
+                    PRE_SEND_FAILURE, "AdapterClosed: the adapter is closed", started
+                )
+            loop = self._ensure_loop_locked()
+            deadline = loop.time() + self._overall_s
+            call = _Call(
+                request, invocation_digest, call_index, effort, started, deadline, reservation_id
+            )
+            future = asyncio.run_coroutine_threadsafe(self._exchange(call, options, redactor), loop)
+        return self._await_exchange(future, loop, call)
 
     def drain_compactions(self, invocation_digest: str) -> tuple[Compaction, ...]:
         """The compaction events still queued for a kept exchange, taken off its queue: what the
@@ -827,14 +851,16 @@ class CopilotAdapter:
         session. Best effort: an exchange already released, an adapter closed or a loop that does
         not answer within the bound gives nothing (documented fail-open: a compaction that began
         and never reported its end is disclosed by the loop as uncharged)."""
-        loop = self._loop
-        if loop is None or self._closed:
-            return ()
-        future = asyncio.run_coroutine_threadsafe(self._drain(invocation_digest), loop)
+        with self._lock:
+            if self._loop is None or self._closed:
+                return ()
+            loop = self._loop
+            future = asyncio.run_coroutine_threadsafe(self._drain(invocation_digest), loop)
         try:
             return future.result(timeout=_OUTER_SLACK_S)
-        except concurrent.futures.TimeoutError:
-            future.cancel()
+        except (concurrent.futures.TimeoutError, concurrent.futures.CancelledError):
+            if not loop.is_closed():
+                future.cancel()
             log.warning(
                 "the compaction drain for an exchange did not answer within %.0f s; what it "
                 "held is not read (a start without an end is disclosed as uncharged)",
@@ -856,13 +882,13 @@ class CopilotAdapter:
         none. Do not call it while a call under the same digest is in flight: the executor
         calls it only after the module's last call returns, and a release during the digest's own
         open can leave a session created on a stopped client."""
-        loop = self._loop
-        if loop is None or self._closed:
-            return
-        try:
-            loop.call_soon_threadsafe(self._release, invocation_digest)
-        except RuntimeError:  # the loop closed between the check and here: close() released it
-            log.debug("release of an exchange after the loop closed: close() already did it")
+        with self._lock:
+            if self._loop is None or self._closed:
+                return
+            try:
+                self._loop.call_soon_threadsafe(self._release, invocation_digest)
+            except RuntimeError:  # the loop closed between the check and here: close() released it
+                log.debug("release of an exchange after the loop closed: close() already did it")
 
     def long_tier_in_force(self, invocation_digest: str) -> bool:
         """True only while this digest's exchange holds a session the runtime confirmed on the long
@@ -907,11 +933,87 @@ class CopilotAdapter:
                 records.append(event_record(item))
         return compactions(dump_json(records))
 
+    @staticmethod
+    def _run_on_loop(
+        loop: asyncio.AbstractEventLoop, make_coro: Callable[[], Any], timeout: float
+    ) -> list[str] | None:
+        future: concurrent.futures.Future[list[str]] = concurrent.futures.Future()
+        tasks: list[asyncio.Task[list[str]]] = []
+        timed_out = threading.Event()
+
+        def on_done(task: asyncio.Task[list[str]]) -> None:
+            if not future.done() and not task.cancelled():
+                exc = task.exception()
+                future.set_result(task.result()) if exc is None else future.set_exception(exc)
+
+        def start() -> None:
+            if not timed_out.is_set() and future.set_running_or_notify_cancel():
+                tasks.append(loop.create_task(make_coro()))
+                tasks[0].add_done_callback(on_done)
+                if timed_out.is_set():
+                    tasks[0].cancel()
+
+        loop.call_soon_threadsafe(start)
+        try:
+            return future.result(timeout=timeout)
+        except concurrent.futures.TimeoutError:
+            timed_out.set()
+            future.cancel()
+            if tasks:
+                try:
+                    loop.call_soon_threadsafe(tasks[0].cancel)
+                except RuntimeError:
+                    log.debug("loop closed before task cancel")
+            return None
+
+    @staticmethod
+    def _stop_loop(loop: asyncio.AbstractEventLoop, thread: threading.Thread) -> None:
+        if thread.is_alive() and loop.is_running():
+            try:
+                loop.call_soon_threadsafe(loop.stop)
+            except RuntimeError:
+                log.debug("loop stopped before call_soon_threadsafe(loop.stop)")
+
+    @staticmethod
+    def _drain_stopped_loop(loop: asyncio.AbstractEventLoop) -> None:
+        try:
+            asyncio.get_running_loop()
+            return
+        except RuntimeError:
+            pass
+        for _ in range(10):
+            for task in (pending := asyncio.all_tasks(loop)):
+                task.cancel()
+            loop.call_soon(loop.stop)
+            loop.run_forever()
+            if not pending:
+                break
+
+    def _teardown_loop(
+        self, loop: asyncio.AbstractEventLoop, thread: threading.Thread
+    ) -> list[str]:
+        if not (thread.is_alive() and loop.is_running()):
+            return []
+        notes = self._run_on_loop(loop, self._shutdown, _teardown_budget() + _CLOSE_SLACK_S)
+        if notes is None:
+            notes = ["release exceeded its budget; clients force-stopped"]
+            if thread.is_alive() and loop.is_running():
+                forced = self._run_on_loop(loop, self._force_all, _FORCE_S + _CLOSE_SLACK_S)
+                notes += ["force_stop did not finish"] if forced is None else forced
+            if thread.is_alive() and loop.is_running():
+                self._run_on_loop(loop, self._cancel_pending, _CLOSE_SLACK_S)
+        self._stop_loop(loop, thread)
+        return notes
+
     def close(self) -> None:
         """Release every exchange (concurrently, within one exchange's teardown budget), force-stop
         what is left, stop the loop and join its thread. Idempotent once released; a call after
         a failed release retries it. Release failures are raised, after everything else was
         released."""
+        with self._close_lock:
+            self._close_locked()
+
+    def _close_locked(self) -> None:
         with self._lock:
             self._closed = True
             if self._released:
@@ -920,43 +1022,55 @@ class CopilotAdapter:
             if loop is None or thread is None:
                 self._released = True
                 return
-        notes: list[str] = []
-        shutdown = asyncio.run_coroutine_threadsafe(self._shutdown(), loop)
-        try:
-            notes += shutdown.result(timeout=_teardown_budget() + _CLOSE_SLACK_S)
-        except concurrent.futures.TimeoutError:
-            shutdown.cancel()
-            notes.append("release exceeded its budget; clients force-stopped")
-            force = asyncio.run_coroutine_threadsafe(self._force_all(), loop)
-            try:
-                notes += force.result(timeout=_FORCE_S + _CLOSE_SLACK_S)
-            except concurrent.futures.TimeoutError:
-                notes.append("force_stop did not finish")
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(timeout=_JOIN_S)
+        join_timeout = max(_JOIN_S, _CLOSE_SLACK_S) if self._stopping else _JOIN_S
+        if not self._stopping:
+            self._close_notes.extend(self._teardown_loop(loop, thread))
+            self._stopping = True
+        else:
+            self._stop_loop(loop, thread)
         if thread.is_alive():
-            raise RuntimeError("; ".join([*notes, "the loop thread did not stop"]))
-        loop.close()
-        self._released = True
+            thread.join(timeout=join_timeout)
+        if thread.is_alive():
+            raise RuntimeError(
+                "; ".join([*self._close_notes, *self._notes, "the loop thread did not stop"])
+            )
+        if not loop.is_closed():
+            self._drain_stopped_loop(loop)
+            loop.close()
+        notes, self._close_notes[:], self._notes[:] = [*self._close_notes, *self._notes], [], []
+        with self._lock:
+            self._released = True
         if notes:
             raise RuntimeError("; ".join(notes))
 
     # -------------------------------------------------------- the loop side
 
+    async def _cancel_pending(self) -> list[str]:
+        others = asyncio.all_tasks() - {asyncio.current_task()}
+        for task in others:
+            task.cancel()
+        if others:
+            await asyncio.wait(others, timeout=_CLOSE_SLACK_S / 2)
+        await asyncio.sleep(0)
+        return []
+
     async def _shutdown(self) -> list[str]:
         for state in list(self._states.values()):
             for future in state.pending.values():
                 future.cancel()
+        for task in list(self._exchanges):
+            task.cancel()
         await asyncio.sleep(0)
         for digest in list(self._states):
             self._release(digest)
+        timed_out = False
         if self._teardowns:
-            await asyncio.wait(set(self._teardowns), timeout=_teardown_budget() + 1)
+            _, pending = await asyncio.wait(set(self._teardowns), timeout=_teardown_budget())
+            timed_out = bool(pending)
         notes = await self._force_all()
-        others = asyncio.all_tasks() - {asyncio.current_task()}
-        for task in others:
-            task.cancel()
-        await asyncio.gather(*others, return_exceptions=True)
+        if timed_out:
+            notes.insert(0, "release exceeded its budget; clients force-stopped")
+        await self._cancel_pending()
         notes, self._notes = [*self._notes, *notes], []
         return notes
 
@@ -1158,7 +1272,19 @@ class CopilotAdapter:
     async def _exchange(
         self, call: _Call, options: ClientOptions, redactor: Redactor
     ) -> AdapterReply:
-        sent = False  # from the first send or tool result on, the runtime may have acted
+        if self._closed:
+            return self._not_sent(PRE_SEND_FAILURE, _CLOSED_MSG, call.started)
+        if (task := asyncio.current_task()) is not None:
+            self._exchanges.add(task)
+        try:
+            return await self._run_exchange(call, options, redactor)
+        finally:
+            if task is not None:
+                self._exchanges.discard(task)
+
+    async def _run_exchange(
+        self, call: _Call, options: ClientOptions, redactor: Redactor
+    ) -> AdapterReply:
         try:
             answers: dict[str, str]
             nudge: str | None
@@ -1175,7 +1301,10 @@ class CopilotAdapter:
                 state = found
                 answers, nudge = _plan_next(call.request, state)
                 _guard_context(call.request, state, self._model.model)
-            sent = True
+            if self._closed:
+                self._release(call.digest)
+                raise _Refuse(PRE_SEND_FAILURE, _CLOSED_MSG)
+            call.sent = True
             state.calls.clear()
             await self._deliver(state, answers, nudge, call.deadline)
             records, timeout = await self._collect(state, call.deadline)
@@ -1189,18 +1318,22 @@ class CopilotAdapter:
             return self._not_sent(refusal.error_class, refusal.message, call.started)
         except _ToolCallLost:
             return self._failed(call, TOOL_CALL_LOST, "a pending tool handler was cancelled")
+        except asyncio.CancelledError:
+            if not call.sent:
+                return self._failed(call, PRE_SEND_FAILURE, _CLOSED_MSG, sent=False)
+            raise
         except TimeoutError:
             return self._failed(
                 call,
-                OVERALL_TIMEOUT if sent else PRE_SEND_FAILURE,
-                "the exchange timed out" if sent else "OverallTimeout: the exchange timed out",
-                sent=sent,
+                OVERALL_TIMEOUT if call.sent else PRE_SEND_FAILURE,
+                "the exchange timed out" if call.sent else "OverallTimeout: the exchange timed out",
+                sent=call.sent,
             )
         except Exception as error:  # noqa: BLE001 - released, and reported as a reply
-            cls = ADAPTER_ERROR if sent else PRE_SEND_FAILURE
+            cls = ADAPTER_ERROR if call.sent else PRE_SEND_FAILURE
             scrubbed = _ABSOLUTE_PATH.sub("<path>", self._scrub(str(error), options))
             text = f"{cls}: {type(error).__name__}: {scrubbed}"
-            return self._failed(call, cls, _snippet(redactor, text), sent=sent)
+            return self._failed(call, cls, _snippet(redactor, text), sent=call.sent)
 
     def _scrub(self, text: str, options: ClientOptions) -> str:
         """``text`` without the runtime path, the exchange's home or the working directory."""

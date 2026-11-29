@@ -10,9 +10,13 @@ started handler to return before the script goes on.
 import asyncio
 import dataclasses
 import json
+import logging
+import threading
 import time
 import uuid
+import warnings
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path, PureWindowsPath
@@ -2388,3 +2392,209 @@ def test_d08_opus_continuation_turn_enforces_2_39(rig: Rig) -> None:
     second = adapter.complete(over, invocation_digest=DIGEST, call_index=1, reservation_id="r2")
     assert second.kind == "not_sent" and second.error_class == "ContextTooLong"
     assert len(rig.client.sessions[0].sent) == 1
+
+
+# ---------------------------------------------------------------- M-06 close() races
+
+
+def _race(ad: CopilotAdapter, ready: threading.Event, work: Any, go: Any = None) -> Any:
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        fut = pool.submit(work)
+        assert ready.wait(5)
+        ad.close()
+        if go is not None:
+            go.set()
+        return fut.result(timeout=5)
+
+
+def _slow(
+    mp: pytest.MonkeyPatch, obj: Any, attr: str, ev: threading.Event, orig: Any = None
+) -> None:
+    async def w(*a: Any) -> Any:
+        if orig is FakeClient.start:
+            await orig(*a)
+        elif attr == "send":
+            a[0].sent.append(a[1])
+        ev.set()
+        await asyncio.sleep(10)
+        return await orig(*a) if attr == "_drain" else "id"
+
+    mp.setattr(obj, attr, w)
+
+
+def _pause_effort(mp: pytest.MonkeyPatch, ev: threading.Event, go: threading.Event) -> None:
+    real = copilot_adapter.effort_for
+    mp.setattr(copilot_adapter, "effort_for", lambda m, a: (ev.set(), go.wait(5), real(m, a))[2])
+
+
+def _close_msg(ad: CopilotAdapter) -> str:
+    try:
+        ad.close()
+        return ""
+    except RuntimeError as err:
+        return str(err)
+
+
+def test_m06_racing_close_before_lock(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    ad, entered, go = rig.make(text_script()), threading.Event(), threading.Event()
+    _pause_effort(monkeypatch, entered, go)
+    reply = _race(ad, entered, lambda: call(ad, request()), go)
+    assert reply.kind == "not_sent" and reply.error_class == copilot_adapter.PRE_SEND_FAILURE
+    assert ad._loop is None and ad._thread is None
+    assert not any(t.name == "copilot-adapter" and t.is_alive() for t in threading.enumerate())
+
+
+@pytest.mark.parametrize("stage", ["before_lock", "in_open"])
+def test_m06_close_before_send_executor(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    ready, go = threading.Event(), threading.Event()
+    if stage == "before_lock":
+        _pause_effort(monkeypatch, ready, go)
+    else:
+        _slow(monkeypatch, FakeClient, "start", ready, FakeClient.start)
+    (run_dir := tmp_path / "run").mkdir(exist_ok=True)
+    ad = rig.make(text_script())
+    ex = HandoffExecutor(run_dir, adapter=ad, cap_usd=Decimal(10), check=check)
+    with pytest.raises(RuntimeError):
+        _race(ad, ready, lambda: ex(task()), go if stage == "before_lock" else None)
+    assert ex.budget.spent == 0 and ex.budget.reserved == 0 and ex.budget.stop_kind != "unknown"
+    (rec,) = CallLog(run_dir, Redactor()).records()
+    assert rec["error_class"] == copilot_adapter.PRE_SEND_FAILURE and not Decimal(
+        rec["settled_usd"]
+    )
+
+
+def test_m06_close_after_send(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    begun = threading.Event()
+    _slow(monkeypatch, FakeSession, "send", begun)
+    reply = _race((ad := rig.make(text_script())), begun, lambda: call(ad, request()))
+    assert reply.kind == "sent_unknown" and reply.error_class == copilot_adapter.ADAPTER_CLOSED
+
+
+def test_m06_drain_and_release_racing_close(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    ad = rig.make(tool_script())
+    assert (first := call(ad, request())).turn and first.turn.stop_reason == "tool_use"
+    in_drain = threading.Event()
+    _slow(monkeypatch, ad, "_drain", in_drain, ad._drain)
+    assert _race(ad, in_drain, lambda: ad.drain_compactions(DIGEST)) == ()
+    ad.release(DIGEST)
+
+
+def test_m06_concurrent_close_serializes_cleanly(rig: Rig) -> None:
+    ad = rig.make(text_script())
+    assert call(ad, request()).kind == "ok"
+    b = threading.Barrier(4, timeout=5)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda _: (b.wait(), ad.close()), range(4), timeout=5))
+    assert rig.client.stopped == 1 and ad._loop and ad._loop.is_closed() and ad._released
+
+
+def _set_bounds(mp: pytest.MonkeyPatch, *vals: float) -> None:
+    keys = (
+        "_DISCONNECT_S", "_STOP_S", "_FORCE_S", "_CLOSE_SLACK_S", "_JOIN_S",
+        "_ABORT_S", "_OUTER_SLACK_S",
+    )  # fmt: skip
+    for k, v in zip(keys, vals):
+        mp.setattr(copilot_adapter, k, v)
+
+
+def _leaked(caught: list[warnings.WarningMessage]) -> list[warnings.WarningMessage]:
+    return [
+        w for w in caught if w.category is RuntimeWarning
+        and ("never awaited" in str(w.message) or "Task was destroyed" in str(w.message))
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("mode", ["exited", "unblocks", "consecutive", "clean_slow_stop"])
+def test_m06_retry_close(rig: Rig, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    vals = (0.05,) * 5 if mode == "exited" else (0.05, 0.05, 0.40, 0.10, 0.01)
+    _set_bounds(monkeypatch, *vals)
+    ev = threading.Event()
+    if mode != "clean_slow_stop":
+        monkeypatch.setattr(FakeClient, "stop", lambda _s: asyncio.sleep(1.0))
+        monkeypatch.setattr(FakeClient, "force_stop", lambda _s: asyncio.sleep(0, ev.wait(2)))
+    ad = rig.make(text_script())
+    assert call(ad, request()).kind == "ok"
+    if mode == "clean_slow_stop":
+        orig = ad._shutdown
+
+        async def _slow_sd() -> list[str]:
+            notes = await orig()
+            assert ad._loop is not None
+            ad._loop.call_soon(ad._loop.call_soon, ev.wait, 2)
+            return notes
+
+        monkeypatch.setattr(ad, "_shutdown", _slow_sd)
+    with pytest.raises(RuntimeError, match="the loop thread did not stop") as first:
+        ad.close()
+    if mode == "consecutive":
+        with pytest.raises(RuntimeError, match="the loop thread did not stop") as second:
+            ad.close()
+        assert (s := str(second.value)) == str(first.value)
+        assert s.count("release exceeded its budget") == 1
+    if mode == "exited":
+        ev.set()
+        assert ad._thread is not None and (ad._thread.join(2), not ad._thread.is_alive())[1]
+    if timer := (threading.Timer(0.02, ev.set) if mode != "exited" else None):
+        timer.start()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        t0 = time.monotonic()
+        try:
+            msg = _close_msg(ad)
+        finally:
+            if timer:
+                ev.set()
+                timer.join(timeout=2)
+    assert time.monotonic() - t0 < (0.15 if mode == "exited" else 0.25) and not _leaked(caught)
+    assert ad._loop is not None and ad._loop.is_closed() and ad._released is True
+    if mode == "exited":
+        assert "release exceeded its budget" in msg
+        ad.close()
+    elif mode == "clean_slow_stop":
+        assert str(first.value) == "the loop thread did not stop" and msg == ""
+    else:
+        assert "force_stop did not finish" in msg and msg.count("release exceeded its budget") == 1
+
+
+@pytest.mark.parametrize(
+    "mode", ["unsent_stop_timeout", "sent_stop_timeout", "unsent_shutdown_hang"]
+)
+def test_m06_shutdown_timeout_settles_inflight_complete(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, mode: str
+) -> None:
+    _set_bounds(monkeypatch, *(0.05,) * 7)
+    ev = threading.Event()
+
+    async def slow_stop(_s: Any) -> None:
+        try:
+            await asyncio.sleep(10)
+        finally:
+            await asyncio.sleep(0.22)
+
+    monkeypatch.setattr(FakeClient, "stop", slow_stop)
+    tgt, attr = (FakeSession, "send") if mode == "sent_stop_timeout" else (FakeClient, "start")
+    _slow(monkeypatch, tgt, attr, ev)
+    ad = rig.make(text_script(), overall_s=0.6)
+    if mode == "unsent_shutdown_hang":
+        monkeypatch.setattr(ad, "_shutdown", lambda: asyncio.sleep(1.0))
+    with (
+        caplog.at_level(logging.ERROR, logger="concurrent.futures"),
+        warnings.catch_warnings(record=True) as caught,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        warnings.simplefilter("always")
+        fut = pool.submit(lambda: call(ad, request()))
+        assert ev.wait(2)
+        t0 = time.monotonic()
+        _close_msg(ad)
+        assert ad._loop is not None and ad._loop.is_closed()
+        reply, elapsed = fut.result(timeout=2), time.monotonic() - t0
+    assert elapsed < 0.50 and not _leaked(caught)
+    assert not [r for r in caplog.records if r.name.startswith("concurrent.futures")]
+    sent = mode == "sent_stop_timeout"
+    assert reply.kind == ("sent_unknown" if sent else "not_sent")
+    assert reply.error_class == (
+        copilot_adapter.ADAPTER_CLOSED if sent else copilot_adapter.PRE_SEND_FAILURE
+    )
