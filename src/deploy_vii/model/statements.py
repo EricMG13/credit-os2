@@ -186,7 +186,7 @@ def excluded_addbacks(regs: Cp1Registers, exclude_unrealised: bool) -> frozenset
     return frozenset(
         b.addback_id
         for b in regs.addbacks
-        if b.source is not None and b.realization_status in UNREALISED
+        if not b.not_applicable and b.source is not None and b.realization_status in UNREALISED
     )
 
 
@@ -202,7 +202,9 @@ def _left_out(accounts: dict[str, Cell], excluded: frozenset[str]) -> bool:
     # Every add-back has a cell on every column (`account_frame`).
     cells = (accounts[f"addback:{addback}"] for addback in excluded)
     return any(
-        cell.reason != "NOT_SOURCED" and (cell.value is None or cell.value > 0) for cell in cells
+        cell.reason not in {"NOT_SOURCED", "NOT_APPLICABLE"}
+        and (cell.value is None or cell.value > 0)
+        for cell in cells
     )
 
 
@@ -223,7 +225,7 @@ def _income(get: _Get, accounts: dict[str, Cell], excluded: frozenset[str]) -> d
         for key, cell in accounts.items()
         if key.startswith("addback:")
         and (key.removeprefix("addback:") not in excluded or is_deduction(cell))
-        and cell.reason != "NOT_SOURCED"
+        and cell.reason not in {"NOT_SOURCED", "NOT_APPLICABLE"}
     ]
     adjusted = _stated(
         calc(((ebitda, 1), *addbacks)),
@@ -242,7 +244,7 @@ def _income(get: _Get, accounts: dict[str, Cell], excluded: frozenset[str]) -> d
 
 def _zero_if_absent(cell: Cell) -> Cell:
     """A financing line CP-1 has no row for counts as zero."""
-    return Cell(Decimal(0)) if cell.reason == "NOT_SOURCED" else cell
+    return Cell(Decimal(0)) if cell.reason in {"NOT_SOURCED", "NOT_APPLICABLE"} else cell
 
 
 def _waterfall(get: _Get, adjusted: Cell) -> dict[str, Cell]:

@@ -26,6 +26,8 @@ from __future__ import annotations
 import csv
 import io
 import re
+import xml.etree.ElementTree as ET
+import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -33,6 +35,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation
 from pathlib import Path
+from zipfile import BadZipFile, LargeZipFile
 
 from deploy_vii.contracts import Span
 from deploy_vii.inputs.csv_text import CsvDecodeError, decode_csv_text
@@ -827,9 +830,25 @@ def _workbook_parts(name: str, raw: bytes) -> list[Part]:
     )
 
 
+_WORKBOOK_ERRORS = (
+    BadZipFile,
+    LargeZipFile,
+    ET.ParseError,
+    ValueError,
+    KeyError,
+    IndexError,
+    TypeError,
+    EOFError,
+    OSError,
+    RuntimeError,
+    NotImplementedError,
+    zlib.error,
+)
+
+
 def _sheets_parts(name: str, raw: bytes) -> list[Part]:
     found: list[Part] = []
-    for sheet in workbook_sheets(raw):
+    for sheet in tuple(book(raw).sheets):
         rows = sheet_rows(raw, sheet) or []
         if folded(sheet) in ("holdings", "market data") or (
             (header := holdings_header(rows)) is not None and "par" in header[1]
@@ -881,7 +900,10 @@ def _parts(files: Mapping[str, bytes]) -> tuple[list[Part], dict[str, str]]:
                     numbered = tuple((n, tuple(r)) for n, r in enumerate(rows, 1))
                     found.append(Part(name, None, role, numbered))
             elif lower.endswith(".xlsx"):
-                found += _workbook_parts(name, raw)
+                try:
+                    found += _workbook_parts(name, raw)
+                except _WORKBOOK_ERRORS as error:
+                    refused[name] = (str(error), True)
     beside = any(part.role in ("mandate", "constraints") for part in found)
     kept = [part for part in found if beside or part.sheet is not None or part.role != "holdings"]
     return kept, {name: error for name, (error, headed) in refused.items() if headed or beside}
@@ -1689,7 +1711,8 @@ def file_findings(export: Export, findings: Findings) -> None:
         )
         findings.add(labels[-1], "layout", "files", problem, "repeated")
     for name, error in export.refused.items():
-        problem = f"the CSV reader refuses the file ({error}), so no part of it is read"
+        reader = "workbook" if name.lower().endswith(".xlsx") else "CSV"
+        problem = f"the {reader} reader refuses the file ({error}), so no part of it is read"
         findings.add(name, "layout", "file", problem, "refused")
 
 
@@ -1882,8 +1905,13 @@ def summary_findings(
     findings: Findings,
 ) -> None:
     file = export.files["exposure"]
+    has_priced_zero = found.positions > 0 and len(found.unpriced) < found.positions
     for key, label, exact, how in _headline(found, shape):
-        if exact is None or (not found.value and key not in _COUNTED):
+        if exact is None or (
+            not found.value
+            and key not in _COUNTED
+            and not (key in {"nav", "price"} and has_priced_zero)
+        ):
             continue
         if key in claims:
             _claim_finding(file, claims[key], label, exact, findings, **how)
@@ -2110,25 +2138,46 @@ def _headline(
     )
 
 
-def _internal_findings(file: str, claims: Mapping[str, Claim], findings: Findings) -> None:
-    """Stated figures that disagree with each other: the average price against NAV over par, and a
-    yield below the margin over the base rate."""
-    price, nav, par = claims.get("price"), claims.get("nav"), claims.get("par")
-    if price is not None and nav is not None and par is not None and par.value.value:
+def _price_consistent(price: Claim, nav: Claim, par: Claim) -> bool:
+    """Whether `price` lies within its own rounding of `share(nav, par)` across all
+    possible true values of `nav` and `par` bounded by their `half_unit` tolerances."""
+    nav_lo = EXACT.subtract(nav.value.value, nav.value.half_unit)
+    nav_hi = EXACT.add(nav.value.value, nav.value.half_unit)
+    par_lo = EXACT.subtract(par.value.value, par.value.half_unit)
+    par_hi = EXACT.add(par.value.value, par.value.half_unit)
+    if par_lo <= 0 <= par_hi:
         ratio = share(nav.value.value, par.value.value)
         allowed = EXACT.add(price.value.half_unit, Decimal("0.0005"))
-        if nav.value.value:  # the ratio of two rounded figures: each one's relative rounding
+        if nav.value.value:
             relative = EXACT.add(
                 EXACT.divide(nav.value.half_unit, EXACT.abs(nav.value.value)),
                 EXACT.divide(par.value.half_unit, EXACT.abs(par.value.value)),
             )
             allowed = EXACT.add(allowed, EXACT.multiply(EXACT.abs(ratio), relative))
-        if EXACT.abs(EXACT.subtract(price.value.value, ratio)) > allowed:
-            problem = (
-                f"the weighted average price is stated as {price.text}; the stated NAV over the "
-                f"stated par is {plain(ratio.quantize(Decimal('0.001'), context=EXACT))}"
-            )
-            findings.add(file, price.where, price.cell, problem, "metric")
+        return EXACT.abs(EXACT.subtract(price.value.value, ratio)) <= allowed
+    bounds = [share(n, d) for n in (nav_lo, nav_hi) for d in (par_lo, par_hi)]
+    low = EXACT.subtract(min(bounds), price.value.half_unit)
+    high = EXACT.add(max(bounds), price.value.half_unit)
+    return low <= price.value.value <= high
+
+
+def _internal_findings(file: str, claims: Mapping[str, Claim], findings: Findings) -> None:
+    """Stated figures that disagree with each other: the average price against NAV over par, and a
+    yield below the margin over the base rate."""
+    price, nav, par = claims.get("price"), claims.get("nav"), claims.get("par")
+    if (
+        price is not None
+        and nav is not None
+        and par is not None
+        and par.value.value
+        and not _price_consistent(price, nav, par)
+    ):
+        ratio = share(nav.value.value, par.value.value)
+        problem = (
+            f"the weighted average price is stated as {price.text}; the stated NAV over the "
+            f"stated par is {plain(ratio.quantize(Decimal('0.001'), context=EXACT))}"
+        )
+        findings.add(file, price.where, price.cell, problem, "metric")
     ytm, margin = claims.get("ytm"), claims.get("margin")
     if (
         ytm is not None
@@ -2941,7 +2990,14 @@ def _same_cell(a: str, b: str) -> bool:
     if folded(a) == folded(b):
         return True
     one, two = quantity(a), quantity(b)
-    return one is not None and two is not None and one.value == two.value and _same_family(one, two)
+    return (
+        one is not None
+        and two is not None
+        and one.value == two.value
+        and one.operator == two.operator
+        and one.strict == two.strict
+        and _same_family(one, two)
+    )
 
 
 # --- The mandate ---

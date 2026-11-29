@@ -199,11 +199,12 @@ _KPI_KINDS: dict[str, _Kind] = {"PERIOD_FLOW": "flow", "PERIOD_END": "balance"}
 _Entry = tuple[str, _Kind, str, Cell]
 
 
-_SPARSE_ACCOUNTS = frozenset({"lease_payments_in_financing", "interest_paid_in_financing"})
+SPARSE_ACCOUNTS = frozenset({"lease_payments_in_financing", "interest_paid_in_financing"})
+_SPARSE_ZERO = frozenset({"NOT_SOURCED", "NOT_APPLICABLE"})
 
 
 def _account_kind(metric_id: str) -> _Kind:
-    if metric_id in _SPARSE_ACCOUNTS:
+    if metric_id in SPARSE_ACCOUNTS:
         return "sparse"
     if metric_id in FLOW_METRICS:
         return "flow"
@@ -235,18 +236,26 @@ def _entries(regs: Cp1Registers) -> Iterator[_Entry]:
     """(key, kind, period id, cell) for every register row."""
     for a in regs.accounts:
         kind = _account_kind(a.metric_id)
-        cell = _row(a.value, a.source, a.metric_id in OUTFLOW_METRICS)
-        if a.calculation is not None:
-            if a.metric_id != "opex_including_da" or a.calculation.value != cell.value:
-                raise ValueError("Invalid calculated operating-expense input")
-            cell = a.calculation
-        if _no_cost_of_revenue(a):
-            cell = ABSENT
+        if a.not_applicable:
+            cell = replace(_NOT_APPLICABLE, input_sources=refs([a.source]))
+        else:
+            cell = _row(a.value, a.source, a.metric_id in OUTFLOW_METRICS)
+            if a.calculation is not None:
+                if a.metric_id != "opex_including_da" or a.calculation.value != cell.value:
+                    raise ValueError("Invalid calculated operating-expense input")
+                cell = a.calculation
+            if _no_cost_of_revenue(a):
+                cell = ABSENT
         yield f"acct:{a.metric_id}", kind, a.period_id, cell
     for s in regs.segments:
         yield f"bu:{s.segment_id}", "flow", s.period_id, _row(s.revenue, s.source)
     for b in regs.addbacks:
-        yield f"addback:{b.addback_id}", "sparse", b.period_id, _row(b.value, b.source)
+        cell = (
+            replace(_NOT_APPLICABLE, input_sources=refs([b.source]))
+            if b.not_applicable
+            else _row(b.value, b.source)
+        )
+        yield f"addback:{b.addback_id}", "sparse", b.period_id, cell
     for k in regs.kpis:
         kind = _KPI_KINDS.get(k.value_type, "exact")
         yield f"kpi:{k.kpi_id}", kind, k.period_id, _row(k.value, k.source)
@@ -292,6 +301,7 @@ PARTLY_STATED = "FY, YTD and PYTD not all stated"
 # The periods a sparse item's cover is chosen from.
 _COVERING = frozenset({"QUARTER", "YTD", "FY", "LTM"})
 _UNSTATED = Cell(None, "NOT_STATED")  # a row without a figure
+_NOT_APPLICABLE = Cell(None, "NOT_APPLICABLE")
 
 
 def _reported(series: _Series, period_id: str | None) -> Cell:
@@ -311,11 +321,19 @@ def _sum(series: _Series, parts: Iterable[tuple[Cell, int]]) -> Cell:
     if not cells:
         return ABSENT
     missing = [cell for cell, _ in cells if cell.value is None]
-    unstated = next((c for c in missing if c.reason != "NOT_SOURCED"), None)
+    ignored = _SPARSE_ZERO if series.kind == "sparse" else frozenset({"NOT_SOURCED"})
+    unstated = next((c for c in missing if c.reason not in ignored), None)
     if unstated is not None:
         return Cell(None, "COMPONENT_MISSING", note=unstated.note, arithmetic=arithmetic)
     if missing and (len(missing) == len(cells) or series.kind != "sparse"):
-        return replace(ABSENT if len(missing) == len(cells) else _MISSING, arithmetic=arithmetic)
+        if len(missing) == len(cells):
+            empty = (
+                _NOT_APPLICABLE
+                if series.kind == "sparse" and all(c.reason == "NOT_APPLICABLE" for c in missing)
+                else ABSENT
+            )
+            return replace(empty, arithmetic=arithmetic)
+        return replace(_MISSING, arithmetic=arithmetic)
     return calc((cell, sign) for cell, sign in cells if cell.value is not None)
 
 
@@ -381,10 +399,16 @@ def _resolved(series: _Series, register: _Register, period_id: str | None) -> Ce
     if own.value is not None:
         differs = tiled and parts.value is not None and beyond_rounding(own.value, parts.value)
         cell = replace(own, note=join_notes(own.note, _FROM_PARTS if differs else None))
-    elif own.reason != "NOT_SOURCED":
+    elif own.reason not in _SPARSE_ZERO:
         cell = own
-    elif tiled or parts.value is None:
-        cell = parts
+    elif tiled:
+        cell = own if own.reason == "NOT_APPLICABLE" and parts.reason == "NOT_SOURCED" else parts
+    elif parts.value is None:
+        cell = (
+            own
+            if own.reason == "NOT_APPLICABLE" and parts.reason in _SPARSE_ZERO
+            else (ABSENT if parts.reason == "NOT_APPLICABLE" else parts)
+        )
     else:
         cell = _UNSPANNED_PARTS  # a partial sum is never the period's figure
     series.resolved[period_id] = cell
@@ -474,10 +498,10 @@ def _step(
         cell = _part(series, register, period, part)
         if cell == _UNSPANNED_PARTS:
             unspanned = unspanned or (last, cell)
-        elif cell.reason != "NOT_SOURCED":
+        elif cell.reason not in _SPARSE_ZERO:
             return last, cell
         elif _dated(part) != _dated(period):
-            nothing = (last, None)
+            nothing = (last, cell)
     return nothing or unspanned
 
 
@@ -494,7 +518,7 @@ def _partly_stated(spec: _Spec, cells: list[tuple[Cell, int]]) -> bool:
     one (the LTM is then the FY's). A part missing otherwise is `_sum`'s."""
     if spec.column.kind != "LTM" or len(cells) != 3:
         return False
-    found = [cell.value is not None for cell, _ in cells]
+    found = [cell.value is not None or cell.reason == "NOT_APPLICABLE" for cell, _ in cells]
     absent = [cell.reason == "NOT_SOURCED" for cell, _ in cells]
     if not any(found) or not all(map(operator.or_, found, absent)):
         return False
@@ -547,7 +571,7 @@ def _read(key: str, series: _Series, register: _Register, spec: _Spec) -> Cell:
     only kept beside the reason)."""
     found = _READERS[series.kind](series, register, spec)
     ltm_only = key.startswith("addback:") and spec.column.kind == "LTM"
-    if ltm_only and found.reason == "NOT_SOURCED" and found.stated is not None:
+    if ltm_only and found.reason in _SPARSE_ZERO and found.stated is not None:
         return _reported(series, spec.stated)
     return found
 
