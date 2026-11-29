@@ -62,7 +62,6 @@ from deploy_workflow.handoff_delivery import (
     verify_files,
 )
 from deploy_workflow.library_index import Refused, completion_records, delivery_folder
-from deploy_workflow.model.adapter import direct_http_ruled
 from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
 from deploy_workflow.model.configs import CONFIGS, ModelConfig
 from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
@@ -74,7 +73,7 @@ from deploy_workflow.workflow import _put
 if TYPE_CHECKING:
     from _thread import _ThreadHandle
 
-    from deploy_workflow.model.adapter import LiveAdapter, ModelAdapter
+    from deploy_workflow.model.adapter import LiveAdapter
     from deploy_workflow.model.copilot_adapter import CopilotAdapter
     from deploy_workflow.model.handoff import HandoffExecutor
 
@@ -1002,7 +1001,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     if (request.execution == "live-provider") != live:
         raise ValueError("cpos_execution_mode: live mode requires the bounded live executor")
     if live and isinstance(execute, HandoffExecutor):
-        _verify_adapter_route(execute.adapter)
+        _require_live_route(execute.adapter.config_id)
     if (
         live
         and isinstance(execute, HandoffExecutor)
@@ -1282,45 +1281,20 @@ def _module_execution(
     return {m: "retained-response-replay" if m in retained else request.execution for m in ordered}
 
 
-def _require_live_route(
-    config: str, ruling: Path | None = None, *, rulings_root: Path | None = None
-) -> None:
-    if CONFIGS[config].provider != "copilot" and not direct_http_ruled(
-        ruling, rulings_root=rulings_root
-    ):
+def _require_live_route(config: str) -> None:
+    if CONFIGS[config].provider != "copilot":
         raise ValueError("live CP-OS runs require a Copilot configuration")
-
-
-def _verify_live_route(
-    config: str, ruling: Path | None = None, *, rulings_root: Path | None = None
-) -> None:
-    if direct_http_ruled(ruling, rulings_root=rulings_root):
-        _require_live_route(config, ruling, rulings_root=rulings_root)
-    else:
-        _require_live_route(config)
-
-
-def _verify_adapter_route(adapter: "ModelAdapter") -> None:
-    from deploy_workflow.model.adapter import LiveAdapter
-
-    rulings_root = adapter._rulings_root if isinstance(adapter, LiveAdapter) else None
-    _verify_live_route(adapter.config_id, adapter.ruling, rulings_root=rulings_root)
 
 
 def live_adapter_for(
     selected: "ModelConfig", ruling: Path, environ: Mapping[str, str], rulings_root: Path | None
 ) -> "LiveAdapter | CopilotAdapter":
     """Build the sole live adapter. Its caller closes the runtime and its sessions."""
-    _verify_live_route(selected.config_id, ruling, rulings_root=rulings_root)
+    _require_live_route(selected.config_id)
+    from deploy_workflow.model.copilot_adapter import CopilotAdapter
     from deploy_workflow.model.turn import ModelSpec
 
     spec = ModelSpec(selected.config_id, selected.provider, selected.model, selected.effort)
-    if selected.provider != "copilot":
-        from deploy_workflow.model.adapter import LiveAdapter
-
-        return LiveAdapter(spec, ruling, environ=environ, rulings_root=rulings_root)
-    from deploy_workflow.model.copilot_adapter import CopilotAdapter
-
     return CopilotAdapter(spec, ruling, environ=environ, rulings_root=rulings_root)
 
 
@@ -1618,7 +1592,7 @@ def run_comparison(
     if (request.execution == "live-provider") != live:
         raise ValueError("cpos_execution_mode: live mode requires the bounded live executor")
     if live and isinstance(execute, HandoffExecutor):
-        _verify_adapter_route(execute.adapter)
+        _require_live_route(execute.adapter.config_id)
     if (
         live
         and isinstance(execute, HandoffExecutor)
