@@ -1793,3 +1793,16 @@ def test_offline_cli_accepts_pptx_flag(tmp_path: Path) -> None:
     assert pptx_rep["pptx_supported"] is True
     assert pptx_rep["slide_count"] == 1
     assert pptx_rep["chars"] > 0
+
+
+def test_filter_relevant_pages_falls_back_when_covers_blank_and_later_non_keyword() -> None:
+    pages = ["", "   ", "\n", "General company overview without financial keywords."]
+    filtered, kept, reduction = ocr_benchmark_converters.filter_relevant_pages(
+        pages, source_name="overview.pdf"
+    )
+    assert kept == (1, 2, 3, 4)
+    assert reduction == 0.0
+    assert (
+        "[Original PDF page 4 of 4]\nGeneral company overview without financial keywords."
+        in filtered
+    )

@@ -31,7 +31,7 @@ from deploy_vii.pdf_text import (
 )
 from deploy_vii.preparation import OCR_MARK
 from deploy_workflow.model import handoff
-from deploy_workflow.owners.cpos_launch import prepare, read_documents
+from deploy_workflow.owners.cpos_launch import LaunchRefused, prepare, read_documents
 from tests.test_pdf_form_text import FORM_ONLY, make_form
 from tests.test_pdf_form_text import make as form_pdf
 
@@ -917,19 +917,115 @@ def test_handoff_pdf_cover_pages_refuses_oversized_content_stream(
 def test_extract_pdf_pages_discards_non_letter_scanned_noise_after_budget_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    for form_noise in (b"... ---", b"12"):
-        form_raw = make_form(FORM_ONLY, b"BT /F1 12 Tf 72 600 Td (" + form_noise + b") Tj ET")
-        assert extract_pdf_pages(form_raw, markdown=False) == [""]
-        assert extract_pdf_pages(form_raw, markdown=True) == [""]
+    noise_pdf = _make_pdf(
+        [_text_stream("... ---"), _text_stream("12"), _text_stream("Revenue 100")]
+    )
+    form_noises = [
+        make_form(FORM_ONLY, b"BT /F1 12 Tf 72 600 Td (" + tok + b") Tj ET")
+        for tok in (b"... ---", b"12")
+    ]
+    assert pdf_text.has_usable_page_text("Revenue 100") is True
+    assert pdf_text.has_usable_page_text("2024   2023\n1,234   1,100") is True
+    for blank in (
+        "",
+        "   ",
+        "... ---",
+        "12",
+        "12\n13",
+        "---   ---",
+        "2024   2023\n\n1,234   1,100",
+    ):
+        assert pdf_text.has_usable_page_text(blank) is False
 
-    if pdf_text._load_pypdfium2() is not None:
-        raw = _make_pdf([_text_stream("... ---"), _text_stream("12"), _text_stream("Revenue 100")])
-        assert extract_pdf_pages(raw, markdown=False) == ["", "", "Revenue 100"]
-        assert extract_pdf_pages(raw, markdown=True) == ["", "", "Revenue 100"]
+    has_pdfium = pdf_text._load_pypdfium2() is not None
+    if has_pdfium:
+        assert extract_pdf_pages(noise_pdf, markdown=False) == ["", "", "Revenue 100"]
+        assert extract_pdf_pages(noise_pdf, markdown=True) == ["", "", "Revenue 100"]
+        for raw in form_noises:
+            assert extract_pdf_pages(raw, markdown=False) == [""]
+            assert extract_pdf_pages(raw, markdown=True) == [""]
+
+    with monkeypatch.context() as mp:
+        mp.setattr(pdf_text, "_load_pypdfium2", lambda: None)
+        assert extract_pdf_pages(noise_pdf, markdown=False) == ["", "", "Revenue 100"]
+        assert extract_pdf_pages(noise_pdf, markdown=True) == ["", "", "Revenue 100"]
+        for raw in form_noises:
+            assert extract_pdf_pages(raw, markdown=False) == [""]
+            assert extract_pdf_pages(raw, markdown=True) == [""]
 
     monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", 5)
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
     with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
         extract_pdf_pages(_make_pdf([_text_stream("1234567890")]))
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        handoff.pdf_cover_pages(_make_pdf([_text_stream("1234567890")]), limit=3)
+
+
+def test_numeric_only_table_parity_across_backends_and_launch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    numeric_table_pdf = _make_pdf(
+        [
+            (
+                b"BT /F1 12 Tf 72 700 Td (2024   2023   2022) Tj "
+                b"0 -20 Td (1,234   1,100   980) Tj "
+                b"0 -20 Td (500   450   400) Tj ET"
+            )
+        ]
+    )
+    two_row_3col_pdf = _make_pdf(
+        [b"BT /F1 12 Tf 72 700 Td (2024   2023   2022) Tj 0 -20 Td (1,234   1,100   980) Tj ET"]
+    )
+    two_row_2col_pdf = _make_pdf(
+        [b"BT /F1 12 Tf 72 700 Td (2024   2023) Tj 0 -20 Td (1,234   1,100) Tj ET"]
+    )
+    page_marker_pdf = _make_pdf([_text_stream("12")])
+
+    has_pdfium = pdf_text._load_pypdfium2() is not None
+    if has_pdfium:
+        pdfium_numeric = extract_pdf_pages(numeric_table_pdf, markdown=True)
+        pdfium_two_row = extract_pdf_pages(two_row_3col_pdf, markdown=True)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(pdf_text, "_load_pypdfium2", lambda: None)
+        pypdf_numeric = extract_pdf_pages(numeric_table_pdf, markdown=True)
+        pypdf_two_row = extract_pdf_pages(two_row_3col_pdf, markdown=True)
+        pypdf_two_col = extract_pdf_pages(two_row_2col_pdf, markdown=True)
+
+    assert "| 2024 | 2023 | 2022 |" in pypdf_numeric[0]
+    assert "| 500 | 450 | 400 |" in pypdf_numeric[0]
+    assert "| 2024 | 2023 | 2022 |" in pypdf_two_row[0]
+    assert "| 1,234 | 1,100 | 980 |" in pypdf_two_row[0]
+    assert "| 2024 | 2023 |" in pypdf_two_col[0]
+    if has_pdfium:
+        assert pdfium_numeric == pypdf_numeric
+        assert pdfium_two_row == pypdf_two_row
+
+    context_path = tmp_path / "context.json"
+    ctx_src = Path(__file__).resolve().parents[1] / "cases/cpdr-context-cutoff/context.json"
+    context_path.write_text(ctx_src.read_text())
+
+    num_dir = tmp_path / "numeric"
+    num_dir.mkdir()
+    (num_dir / "numeric_table.pdf").write_bytes(numeric_table_pdf)
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    reading = read_documents(num_dir)
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    prepared = prepare(context_path, num_dir, tmp_path / "out_num", config="sol-medium", cap="25")
+    assert len(reading.documents) == 1
+    assert reading.documents == prepared.documents
+
+    marker_dir = tmp_path / "marker"
+    marker_dir.mkdir()
+    (marker_dir / "page_marker.pdf").write_bytes(page_marker_pdf)
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    with pytest.raises(LaunchRefused, match="no extractable text"):
+        read_documents(marker_dir)
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    with pytest.raises(LaunchRefused, match="no extractable text"):
+        prepare(context_path, marker_dir, tmp_path / "out_marker", config="sol-medium", cap="25")
 
 
 def test_is_pypdf_encryption_error_rejects_eff_false_positives() -> None:

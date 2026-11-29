@@ -22,7 +22,6 @@ from deploy_vii.preparation import (
     PLAIN_HEADER,
     _alnum,
     _has_form_xobject,
-    _substantive,
     pdf_page_text,
 )
 from deploy_workflow.context import load_context
@@ -145,7 +144,7 @@ def _legacy_two_pass(page: PageObject) -> str:
     layout = page.extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
     plain = page.extract_text()
     if not layout.strip():
-        return plain if _substantive(plain) else layout
+        return plain if any(char.isalpha() for char in plain) else layout
     if _alnum(plain) <= _alnum(layout):
         return layout
     return f"{layout}\n\n{PLAIN_HEADER}\n{plain}"

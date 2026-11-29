@@ -257,6 +257,24 @@ def _has_dense_numeric_table(text: str) -> bool:
     return False
 
 
+def has_usable_page_text(text: str) -> bool:
+    """Return True when page text has letters, a dense numeric table, or >= 2 numeric table rows."""
+    if any(ch.isalpha() for ch in text):
+        return True
+    if _has_dense_numeric_table(text):
+        return True
+    consecutive_rows = 0
+    for line in text.splitlines():
+        cells = _split_table_cells(line)
+        if cells is not None and any(ch.isdigit() for cell in cells for ch in cell):
+            consecutive_rows += 1
+            if consecutive_rows >= 2:
+                return True
+        else:
+            consecutive_rows = 0
+    return False
+
+
 def is_relevant_page(page_text: str, page_number: int) -> bool:
     """Return True when a 1-based page should be kept by the credit-relevance filter."""
     if page_number < 1:
@@ -400,7 +418,7 @@ def _extract_pdfium_doc_pages(doc: _PdfDocument, pdfium_raw: _PdfiumRawModule) -
         total_chars += len(raw_text)
         if total_chars > MAX_PDF_TEXT_CHARS:
             raise ValueError("extracted PDF text exceeds limit")
-        pages.append(raw_text if any(ch.isalpha() for ch in raw_text) else "")
+        pages.append(raw_text if has_usable_page_text(raw_text) else "")
     return pages
 
 
@@ -446,7 +464,7 @@ def _extract_with_pypdf(raw: bytes) -> list[str]:
             total_chars += len(raw_text)
             if total_chars > MAX_PDF_TEXT_CHARS:
                 raise ValueError("extracted PDF text exceeds limit")
-            pages.append(raw_text)
+            pages.append(raw_text if has_usable_page_text(raw_text) else "")
         return pages
     except (AttributeError, DependencyError, NotImplementedError) as exc:
         raise_pypdf_error(exc)

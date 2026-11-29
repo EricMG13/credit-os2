@@ -336,6 +336,8 @@ def filter_relevant_pages(
     for pno in range(4, total + 1):
         if _is_relevant_page(pages[pno - 1], pno):
             kept_indices.append(pno)
+    if not any(pages[pno - 1].strip() for pno in kept_indices):
+        kept_indices = list(range(1, total + 1))
 
     raw_chars = sum(len(page) for page in pages)
     kept_raw_chars = sum(len(pages[pno - 1]) for pno in kept_indices)

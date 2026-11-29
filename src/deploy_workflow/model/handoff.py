@@ -653,6 +653,7 @@ def _read_pypdf_cover(raw: bytes, limit: int) -> list[str]:
             total_chars += len(text)
             if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
                 raise ValueError("extracted PDF text exceeds limit")
+            text = text if pdf_text.has_usable_page_text(text) else ""
             pages.append(text)
             has_text = has_text or bool(text.strip())
             if len(pages) >= limit and has_text:
