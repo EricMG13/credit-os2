@@ -1817,6 +1817,10 @@ def _is_tdr7_header(header: Sequence[str]) -> bool:
     return "txn_id" in cols and bool(cols & _TDR7_HEADER_COLS)
 
 
+def _is_tdr6_header(header: Sequence[str]) -> bool:
+    return "peer_id.operand" in {title.strip("`*_ ").lower() for title in header}
+
+
 def _fence_opener(line: str) -> tuple[str, int] | None:
     match = _FENCE_OPEN.match(line)
     if match is None:
@@ -1851,19 +1855,26 @@ def _unwrap_line(
 
 
 def _next_tdr7_scope(
-    line: str, tdr7_level: int | None, tdr7_tag: bool, *, had_table: bool
-) -> tuple[int | None, bool]:
+    line: str,
+    tdr7_level: int | None,
+    tdr7_tag: bool,
+    tag_heading: bool,
+    *,
+    had_table: bool,
+) -> tuple[int | None, bool, bool]:
     if heading := _HEADING.match(line):
         level = len(heading.group(1))
         if _TDR7_MARK.search(line):
-            return level, False
+            return level, False, False
         next_level = None if tdr7_level is not None and level <= tdr7_level else tdr7_level
-        return next_level, False
+        keep_tag = tdr7_tag and not had_table and not tag_heading
+        return next_level, keep_tag, keep_tag
     if _TDR7_TABLE_ID.match(line):
-        return tdr7_level, True
+        return tdr7_level, True, False
     if _ANY_TABLE_ID.match(line):
-        return None, False
-    return tdr7_level, (False if had_table else tdr7_tag)
+        return None, False, False
+    keep = not line.strip() and not had_table
+    return tdr7_level, (tdr7_tag and keep), (tag_heading and keep)
 
 
 @dataclass
@@ -1906,6 +1917,7 @@ class _Handoff:
         header: list[str] | None = None
         tdr7_level: int | None = None
         tdr7_tag = False
+        tag_heading = False
         fence: tuple[str, int] | None = None
         in_comment = False
         for number, line in enumerate(self.lines):
@@ -1913,6 +1925,7 @@ class _Handoff:
             if visible is None:
                 if header is not None:
                     tdr7_tag = False
+                    tag_heading = False
                     header = None
                 continue
             if (
@@ -1921,8 +1934,8 @@ class _Handoff:
                 or _ANY_TABLE_ID.match(visible)
                 or "|" not in visible
             ):
-                tdr7_level, tdr7_tag = _next_tdr7_scope(
-                    visible, tdr7_level, tdr7_tag, had_table=header is not None
+                tdr7_level, tdr7_tag, tag_heading = _next_tdr7_scope(
+                    visible, tdr7_level, tdr7_tag, tag_heading, had_table=header is not None
                 )
                 header = None
                 continue
@@ -1933,8 +1946,10 @@ class _Handoff:
             self.direct[number] = self.named_pages(visible)
             if not _is_separator(cells):
                 self.keyed.setdefault(cells[0].strip("`"), set()).update(self.direct[number])
-                if not is_header and (
-                    tdr7_level is not None or tdr7_tag or _is_tdr7_header(header)
+                if (
+                    not is_header
+                    and not _is_tdr6_header(header)
+                    and (tdr7_level is not None or tdr7_tag or _is_tdr7_header(header))
                 ):
                     self.tdr7_rows.add(number)
 
@@ -2225,6 +2240,8 @@ def _tdr7_tier_issues(
     pages = ", ".join(sorted(cited))
     tier_cell = _column(cells, header, "trust_tier")
     if tier_cell is None:
+        tier_cell = _column(cells, header, "trust tier")
+    if tier_cell is None:
         if TRUST_TIER_OPEN in actual_tiers:
             return [
                 (
@@ -2255,7 +2272,7 @@ def _tdr7_tier_issues(
 
 def _bounded_match(token: str, quote: str) -> bool:
     prefix = r"(?<![\d.,])" if token[:1].isdigit() else ""
-    suffix = r"(?![\d.,])" if token[-1:].isdigit() else ""
+    suffix = r"(?!\d)(?![.,]\d)" if token[-1:].isdigit() else ""
     return re.search(f"{prefix}{re.escape(token)}{suffix}", quote) is not None
 
 
@@ -2299,6 +2316,8 @@ def _tdr7_row_issues(doc: _Handoff, number: int, hosted: bool) -> tuple[list[str
     row = doc.lines[number].strip()
     label = f'TDR.7 row "{_first_cell(row)}"'
     issues = [] if hosted else _unfetched(doc, row, label)
+    if _first_cell(row).strip("`*_ ").lower() in {"none", "none.none"} and not doc.direct[number]:
+        return issues, set()
     cited = doc.cited_pages(number)
     issues += [
         f"{label} cites {sid}, a page dated after the cutoff: a later event carries no figure, "

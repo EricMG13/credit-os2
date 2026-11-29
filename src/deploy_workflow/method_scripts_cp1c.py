@@ -10,6 +10,7 @@ Tier-2 press-reported precedent deal disclosure.
 import calendar
 import re
 import types
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -79,7 +80,15 @@ CP1C_NOTE = (
     "vs CP-1 LTM end, and requires Tier-2 disclosure for press-reported T4.9 deals.\n\n"
 )
 
-_BLENDED_TERMS = re.compile(r"\b(?:blended|combined|mixed|pooled)\b")
+_NEGATED_BLEND = re.compile(
+    r"\b(?:not|never|no|without)\s+(?:blended|combined|mixed|pooled)\b[^,;.)]*"
+    r"|\b(?:excluding|excludes?|not\s+(?:using|including))\b[^,;.)]*"
+)
+_BLENDED_TERMS = re.compile(
+    r"\bblended\b"
+    r"|\b(?:combined|mixed|pooled)\s+(?:trading|transactions?|precedent|m\s*&\s*a|"
+    r"peers?|multiples?|pools?|comps?|t4\.8|t4\.9)\b"
+)
 _TRADING_CUES = re.compile(r"\bt4\.8\b|\btrading\b|\bpublic\s+(?:trading|comps?|peers?)\b")
 _TXN_CUES = re.compile(
     r"\bt4\.9\b|\bprecedent\b|\btransactions?\b|\bm\s*&\s*a\b|\btv/(?:ebitda|rev|revenue)\b"
@@ -98,8 +107,9 @@ _GAP_TOKENS = ("-", "—", "–")
 
 
 def _contradiction(fig: str, reg: str, entity: str, stated: str, reason: str) -> Outcome:
-    st, r = stated, reason
-    return Outcome("CP-1C", PEER_STATISTICS, fig, reg, entity, "contradicted", stated=st, reason=r)
+    return Outcome(
+        "CP-1C", PEER_STATISTICS, fig, reg, entity, "contradicted", stated=stated, reason=reason
+    )
 
 
 def _is_missing(cell: str, tables: types.ModuleType) -> bool:
@@ -112,16 +122,18 @@ def _strip_unit(cell: str) -> str:
 
 
 def _benchmark_source(text: str) -> str | None:
-    lower = _plain(text).casefold()
-    has_tr, has_tx = bool(_TRADING_CUES.search(lower)), bool(_TXN_CUES.search(lower))
-    if _BLENDED_TERMS.search(lower) or (has_tr and has_tx):
+    cleaned = _NEGATED_BLEND.sub(" ", _plain(text).casefold())
+    has_tr, has_tx = bool(_TRADING_CUES.search(cleaned)), bool(_TXN_CUES.search(cleaned))
+    if _BLENDED_TERMS.search(cleaned) or (has_tr and has_tx):
         return "blended"
     return "T4.8" if has_tr else ("T4.9" if has_tx else None)
 
 
 def _key(name: str) -> str:
     text = re.sub(r"\s*\((?:x|%|times|percent)\)\s*$", "", _label(name))
-    return " ".join(ABBREVIATIONS.get(w, w) for w in text.split())
+    return "/".join(
+        " ".join(ABBREVIATIONS.get(w, w) for w in part.split()) for part in text.split("/")
+    )
 
 
 def _base_metric(cell: str) -> str:
@@ -288,6 +300,11 @@ def _issuer(text: str) -> set[str]:
     return {_label(f) for f in re.findall(pat, head, re.MULTILINE) if f.strip()}
 
 
+def _is_borrower(name: str, issuer: set[str]) -> bool:
+    lbl = _label(name)
+    return "borrower" in lbl or lbl in issuer
+
+
 COMPARABILITY: tuple[str, ...] = (
     "comparable with limitations",
     "not comparable",
@@ -326,10 +343,6 @@ def _payloads(
 ) -> list[list[dict[str, Any]]]:
     issuer = _issuer(text)
 
-    def marked(entity: str) -> bool:
-        name = _label(entity)
-        return "borrower" in name or name in issuer
-
     def payload(peers: list[_Peer]) -> list[dict[str, Any]]:
         return [
             {
@@ -343,8 +356,8 @@ def _payloads(
         ]
 
     peers = list(series.peers)
-    if any(marked(p.entity) for p in peers):
-        return [payload([p for p in peers if not marked(p.entity)])]
+    if any(_is_borrower(p.entity, issuer) for p in peers):
+        return [payload([p for p in peers if not _is_borrower(p.entity, issuer)])]
     same = [p for p in peers if _label(core.bare(p.cell)) == _label(core.bare(stated.borrower))]
     return [payload(peers), *([payload([p for p in peers if p not in same])] if same else [])]
 
@@ -525,8 +538,6 @@ def _match_t46_row(
             "when both T4.8 and T4.9 multiples exist in T4.6"
         )
     candidates = [r for _, r in by_base.get(base, [])]
-    if not candidates and t49_base != base:
-        candidates = [r for reg, r in by_base.get(t49_base, []) if reg == "T4.9"]
     return (candidates[0] if len(candidates) == 1 else None), None
 
 
@@ -620,8 +631,52 @@ class _Operand:
     period_end: date | None
 
 
+_OperandMap = dict[str, dict[str, list[_Operand]]]
+_TABLE_ID_TAG_RE = re.compile(r"^\s*<!--\s*table-id:\s*(\S+)\s*-->\s*$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class _ParsedTable:
+    heading: str
+    table_id: str | None
+    table: Table
+
+
+@dataclass(frozen=True)
+class _ExternalOperands:
+    aux: _OperandMap
+    tdr6: _OperandMap
+
+    @property
+    def sources(self) -> tuple[_OperandMap, _OperandMap]:
+        return (self.aux, self.tdr6)
+
+
+@dataclass(frozen=True)
+class _EvRowInput:
+    ev_op: _Operand
+    ev_local: bool
+    own: dict[str, _Operand | None]
+    cols: set[str]
+    slugs: set[str]
+    ext: _ExternalOperands
+
+
 def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", _plain(name).casefold())
+
+
+def _peer_slugs(entity: str, aliases: dict[str, set[str]]) -> set[str]:
+    slug = _slug(entity)
+    return {slug} | aliases.get(slug, set())
+
+
+def _eom_day(year: int, month: int) -> int:
+    return calendar.monthrange(year, month)[1]
+
+
+def _expand_year(raw: str) -> int:
+    return 2000 + int(raw) if len(raw) == 2 else int(raw)
 
 
 _MONTHS = (
@@ -639,29 +694,36 @@ _HALF_DATE = re.compile(r"\b(H[12]|9M)[\s\-']*(?:FY[\s\-']*)?(\d{2,4})\b", re.IG
 _FY_DATE = re.compile(r"\bFY[\s\-']*(\d{2,4})\b", re.IGNORECASE)
 
 
+def _parse_calendar_ymd(text: str) -> tuple[int, int, int] | None:
+    if m := _ISO_DATE.search(text):
+        return (int(m[1]), int(m[2]), int(m[3]))
+    if m := _DMY_DATE.search(text):
+        return (int(m[3]), _MONTHS[m[2].casefold()], int(m[1]))
+    if m := _MDY_DATE.search(text):
+        return (int(m[3]), _MONTHS[m[1].casefold()], int(m[2]))
+    if m := _MY_DATE.search(text):
+        mo, yr = _MONTHS[m[1].casefold()], int(m[2])
+        return (yr, mo, _eom_day(yr, mo))
+    return None
+
+
+def _parse_fiscal_ymd(text: str) -> tuple[int, int, int] | None:
+    if m := _QUARTER_DATE.search(text):
+        mo, yr = int(m[1]) * 3, _expand_year(m[2])
+        return (yr, mo, _eom_day(yr, mo))
+    if m := _HALF_DATE.search(text):
+        mo, day = {"h1": (6, 30), "h2": (12, 31), "9m": (9, 30)}[m[1].casefold()]
+        return (_expand_year(m[2]), mo, day)
+    if m := _FY_DATE.search(text):
+        return (_expand_year(m[1]), 12, 31)
+    return None
+
+
 def _parse_period_end(cell: str) -> date | None:
     """Parse common financial period labels (`YYYY-MM-DD`, `Q3 FY2024`, `FY2024`) to a date."""
     if not (text := _plain(cell)):
         return None
-    ymd: tuple[int, int, int] | None = None
-    if m := _ISO_DATE.search(text):
-        ymd = (int(m[1]), int(m[2]), int(m[3]))
-    elif m := _DMY_DATE.search(text):
-        ymd = (int(m[3]), _MONTHS[m[2].casefold()], int(m[1]))
-    elif m := _MDY_DATE.search(text):
-        ymd = (int(m[3]), _MONTHS[m[1].casefold()], int(m[2]))
-    elif m := _MY_DATE.search(text):
-        mo, yr = _MONTHS[m[1].casefold()], int(m[2])
-        ymd = (yr, mo, calendar.monthrange(yr, mo)[1])
-    elif m := _QUARTER_DATE.search(text):
-        mo, yr = int(m[1]) * 3, 2000 + int(m[2]) if len(m[2]) == 2 else int(m[2])
-        ymd = (yr, mo, calendar.monthrange(yr, mo)[1])
-    elif m := _HALF_DATE.search(text):
-        yr = 2000 + int(m[2]) if len(m[2]) == 2 else int(m[2])
-        mo, day = {"h1": (6, 30), "h2": (12, 31), "9m": (9, 30)}[m[1].casefold()]
-        ymd = (yr, mo, day)
-    elif m := _FY_DATE.search(text):
-        ymd = (2000 + int(m[1]) if len(m[1]) == 2 else int(m[1]), 12, 31)
+    ymd = _parse_calendar_ymd(text) or _parse_fiscal_ymd(text)
     if ymd is None:
         return None
     try:
@@ -700,9 +762,69 @@ def _col_index(header: list[str], names: tuple[str, ...]) -> int | None:
     return next((labels.index(name) for name in names if name in labels), None)
 
 
+def _read_pipe_table(lines: list[str], start: int) -> tuple[Table | None, int]:
+    sep = core._cells(lines[start + 1])
+    if not (sep and all(core._SEPARATOR.fullmatch(c) for c in sep)):
+        return None, start + 1
+    hdr = core._cells(lines[start])
+    rows, j = [], start + 2
+    while j < len(lines) and lines[j].lstrip().startswith("|"):
+        if len(row := core._cells(lines[j])) == len(hdr):
+            rows.append(row)
+        j += 1
+    return (hdr, rows), j
+
+
+def _iter_tables(text: str) -> Iterator[_ParsedTable]:
+    lines, i, heading, tag = core._unfenced(text), 0, "", None
+    while i < len(lines):
+        line = lines[i]
+        if core._HEADING.match(line):
+            heading = line
+        elif m := _TABLE_ID_TAG_RE.match(line):
+            tag = m[1]
+        elif (
+            i + 1 < len(lines)
+            and line.lstrip().startswith("|")
+            and lines[i + 1].lstrip().startswith("|")
+        ):
+            table, i = _read_pipe_table(lines, i)
+            if table is not None:
+                yield _ParsedTable(heading, tag, table)
+                tag = None
+                continue
+        elif line.strip():
+            tag = None
+        i += 1
+
+
+def _tdr_table(cpdr: str, ident: str, fallback_cols: tuple[str, ...] = ()) -> Table | str:
+    if not isinstance(table := register_table(cpdr, ident), str):
+        return table
+    id_re = re.compile(rf"\b{re.escape(ident).replace(r'\.', r'[.-]?')}\b", re.IGNORECASE)
+    parsed = list(_iter_tables(cpdr))
+    by_mark = [
+        pt.table
+        for pt in parsed
+        if (id_re.search(pt.table_id) if pt.table_id else id_re.search(pt.heading))
+    ]
+    if len(by_mark) == 1:
+        return by_mark[0]
+    if fallback_cols and not by_mark:
+        by_cols = [
+            pt.table
+            for pt in parsed
+            if (pt.table_id is None or id_re.search(pt.table_id))
+            and all(c in {_label(h) for h in pt.table[0]} for c in fallback_cols)
+        ]
+        if len(by_cols) == 1:
+            return by_cols[0]
+    return table
+
+
 def _tdr4_aliases(cpdr: str) -> dict[str, set[str]]:
     aliases: dict[str, set[str]] = {}
-    if isinstance(table := register_table(cpdr, "TDR.4"), str):
+    if isinstance(table := _tdr_table(cpdr, "TDR.4", ("peer_id", "name")), str):
         return aliases
     hdr = [_label(h) for h in table[0]]
     if "peer_id" not in hdr or "name" not in hdr:
@@ -715,10 +837,10 @@ def _tdr4_aliases(cpdr: str) -> dict[str, set[str]]:
     return aliases
 
 
-def _tdr6_operands(cpdr: str, tables: types.ModuleType) -> dict[str, dict[str, list[_Operand]]]:
-    out: dict[str, dict[str, list[_Operand]]] = {}
+def _tdr6_operands(cpdr: str, tables: types.ModuleType) -> _OperandMap:
+    out: _OperandMap = {}
     needed = ("peer_id.operand", "amount", "unit", "currency", "period_end")
-    if isinstance(table := register_table(cpdr, "TDR.6"), str) or any(
+    if isinstance(table := _tdr_table(cpdr, "TDR.6", ("peer_id.operand", "amount")), str) or any(
         col not in (hdr := [_label(h) for h in table[0]]) for col in needed
     ):
         return out
@@ -728,12 +850,16 @@ def _tdr6_operands(cpdr: str, tables: types.ModuleType) -> dict[str, dict[str, l
             continue
         pid, _, op_name = peer_op.partition(".")
         p_slug, op_key = _slug(pid), op_name.strip().casefold()
-        unit = (currency_of(row[idx["currency"]]), scale_of(row[idx["unit"]]))
+        amount = row[idx["amount"]]
+        ccy, sc = currency_of(row[idx["currency"]]), scale_of(row[idx["unit"]])
+        amt_ccy, amt_scale = currency_of(amount), scale_of(amount)
+        if (amt_ccy and ccy and amt_ccy != ccy) or (amt_scale and sc and amt_scale != sc):
+            continue
         op = _parse_operand(
-            row[idx["amount"]],
+            amount,
             _plain(row[idx["period_end"]]),
             tables,
-            unit=unit,
+            unit=(ccy or amt_ccy, sc or amt_scale),
             is_multiple=(op_key == "ev_ebitda"),
         )
         if op is not None and p_slug:
@@ -785,10 +911,8 @@ def _row_operands(
     return ops, present
 
 
-def _aux_table_operands(
-    text: str, tables: types.ModuleType
-) -> dict[str, dict[str, list[_Operand]]]:
-    out: dict[str, dict[str, list[_Operand]]] = {}
+def _aux_table_operands(text: str, tables: types.ModuleType) -> _OperandMap:
+    out: _OperandMap = {}
     for ident in ("T4.3", "T4.4", "T4.5"):
         if isinstance(table := register_table(text, ident), str):
             continue
@@ -817,9 +941,9 @@ def _find_external_operand(
     slugs: set[str],
     op_key: str,
     anchor: _Operand,
-    sources: tuple[dict[str, dict[str, list[_Operand]]], ...],
+    ext: _ExternalOperands,
 ) -> _Operand | None:
-    for src in sources:
+    for src in ext.sources:
         for slug in slugs:
             for op in src.get(slug, {}).get(op_key, []):
                 if _periods_compatible(anchor, op) and _units_compatible(
@@ -839,7 +963,7 @@ def ev_identity_outcome(
     mkt, debt, cash, ev = operands
     exp = mkt.value + debt.value - cash.value
     slack = half(mkt.dp) + half(debt.dp) + half(cash.dp)
-    unit = f"{ev.currency} {ev.scale}".strip() if ev.currency and ev.scale else ""
+    unit = f"{ev.currency} {ev.scale}" if ev.currency and ev.scale else ""
     where = core._Where("CP-1C", PEER_STATISTICS, f"EV identity: {entity}", register)
     return core._judged(
         core._Claim(
@@ -890,35 +1014,33 @@ def _ev_crosschecks(
     text: str, loaded: Loaded, cpdr: str, tdr4: dict[str, set[str]]
 ) -> list[Outcome]:
     tdr6 = _tdr6_operands(cpdr, loaded.tables) if cpdr else {}
-    ext = (_aux_table_operands(text, loaded.tables), tdr6)
+    ext = _ExternalOperands(_aux_table_operands(text, loaded.tables), tdr6)
     outcomes: list[Outcome] = []
     for reg in ("T4.8", "T4.9"):
         if isinstance(table := register_table(text, reg), str):
             continue
-        m_col = _col_index(table[0], ("ev/ebitda", "tv/ebitda"))
-        m_lbl = _plain(table[0][m_col]) if m_col is not None else "EV/EBITDA"
         ev_al, m_al = (
             (_T48_EV, ("ev/ebitda",)) if reg == "T4.8" else (_T49_EV, ("tv/ebitda", "ev/ebitda"))
         )
+        m_col = _col_index(table[0], m_al)
+        m_lbl = _plain(table[0][m_col]) if m_col is not None else "EV/EBITDA"
         for row in table[1]:
             if _is_missing(entity := _plain(row[0]), loaded.tables):
                 continue
-            slugs = {_slug(entity)} | tdr4.get(_slug(entity), set())
+            slugs = _peer_slugs(entity, tdr4)
             own, cols = _row_operands(
                 table, row, loaded.tables, ev_aliases=ev_al, mult_aliases=m_al
             )
-            anchor = own.get("ev") or own.get("market_cap")
+            anchor = next(
+                (own[k] for k in ("ev", "market_cap", "debt", "cash", "ebitda") if own.get(k)),
+                None,
+            )
             ev_op, ev_loc = own.get("ev"), own.get("ev") is not None
             if ev_op is None and "ev" not in cols and anchor is not None:
-                ev_op = _find_external_operand(
-                    slugs, "enterprise_value" if reg == "T4.8" else "ev", anchor, ext
-                )
+                ev_op = _find_external_operand(slugs, "enterprise_value", anchor, ext)
             if ev_op is not None:
-                outcomes.extend(
-                    _check_ev_row(
-                        reg, entity, m_lbl, (ev_op, ev_loc, own, cols, slugs, ext), loaded.tables
-                    )
-                )
+                row_in = _EvRowInput(ev_op, ev_loc, own, cols, slugs, ext)
+                outcomes.extend(_check_ev_row(reg, entity, m_lbl, row_in, loaded.tables))
     return outcomes
 
 
@@ -926,12 +1048,17 @@ def _check_ev_row(
     register: str,
     entity: str,
     mult_label: str,
-    row_info: tuple[
-        _Operand, bool, dict[str, _Operand | None], set[str], set[str], tuple[Any, ...]
-    ],
+    row_info: _EvRowInput,
     tables: types.ModuleType,
 ) -> list[Outcome]:
-    ev_op, ev_local, own, cols, slugs, ext = row_info
+    ev_op, ev_local, own, cols, slugs, ext = (
+        row_info.ev_op,
+        row_info.ev_local,
+        row_info.own,
+        row_info.cols,
+        row_info.slugs,
+        row_info.ext,
+    )
 
     def res(k: str) -> tuple[_Operand | None, bool]:
         if (val := own.get(k)) is not None:
@@ -954,7 +1081,7 @@ def _check_ev_row(
             (
                 op
                 for s in slugs
-                for op in ext[1].get(s, {}).get("ev_ebitda", [])
+                for op in ext.tdr6.get(s, {}).get("ev_ebitda", [])
                 if _periods_compatible(ev_op, op)
             ),
             None,
@@ -966,8 +1093,19 @@ def _check_ev_row(
 
 # --- Comparability contradictions & Tier-2 disclosure ------------------------------------------
 
-_IFRS_RE = re.compile(r"\bifrs(?:\s*16)?\b", re.IGNORECASE)
-_GAAP_RE = re.compile(r"\b(?:(?<!non-)(?<!non )(?:us|u\.s\.)\s+gaap|asc\s*842)\b", re.IGNORECASE)
+_IFRS_RE = re.compile(r"(?<!non-)(?<!non )(?<!pre-)(?<!pre )\bifrs(?:\s*16)?\b", re.IGNORECASE)
+_NON_US_GAAP_RE = re.compile(
+    r"\b(?:non[\s-]+(?:(?:us|u\.s\.)\s+)?gaap|"
+    r"(?:uk|u\.k\.|local|canadian|french|german|japanese|indian|swiss|dutch|spanish|italian|"
+    r"australian|chinese|korean|brazilian|hong\s+kong|hk|singapore)\s+gaap)\b",
+    re.IGNORECASE,
+)
+_GAAP_RE = re.compile(r"\b(?:(?:(?:us|u\.s\.)\s+)?gaap|asc\s*842)\b", re.IGNORECASE)
+_AS_REPORTED_RE = re.compile(r"\bas\s+reported(?:\s+in\b[^,.)]*)?", re.IGNORECASE)
+_FORECAST_PERIOD_RE = re.compile(
+    r"\b(?:forecast|projected|estimate|budget|guidance|subsequent)\b|\b(?:fy)?\d{2,4}\s*[epf]\b",
+    re.IGNORECASE,
+)
 _ADJ_EBITDA_RE = re.compile(
     r"\b(?:adjusted|adj\.?)\s+ebitda\b|\bebitda\s*\(\s*(?:adjusted|adj\.?)\s*\)", re.IGNORECASE
 )
@@ -976,7 +1114,8 @@ _REP_EBITDA_RE = re.compile(
     r"|\bebitda\s*\(\s*(?:reported|unadjusted)\s*\)"
     r"|(?<!adjusted )(?<!adj\. )(?<!adj )\bebitda\s*"
     r"\(\s*(?:(?:us|u\.s\.)\s+)?(?:gaap|ifrs(?:\s*16)?)\s*\)"
-    r"|(?<!non-)(?<!non )\b(?:(?:us|u\.s\.)\s+)?(?:gaap|ifrs(?:\s*16)?)\s+ebitda\b",
+    r"|(?<!non-)(?<!non )(?<!pre-)(?<!pre )\b"
+    r"(?:(?:us|u\.s\.)\s+)?(?:gaap|ifrs(?:\s*16)?)\s+ebitda\b",
     re.IGNORECASE,
 )
 _ADJ_WORD = re.compile(r"\b(?:adjusted|adj\.?)\b", re.IGNORECASE)
@@ -1002,6 +1141,7 @@ _BASIS_SKIP_COLS = frozenset(
         "comp status",
         "comparability status",
         "calc status",
+        "calculation status",
         "calc/comp status",
         "source",
         "currency",
@@ -1018,47 +1158,70 @@ _BASIS_SKIP_COLS = frozenset(
 _TIER2_SCAN_COLS = ("source", "note", "status", "basis", "trust_tier", "trust tier", "limitation")
 
 
+@dataclass(frozen=True)
+class _BorrowerBasis:
+    acct: str | None = None
+    ebitda: str | None = None
+
+
+@dataclass(frozen=True)
+class _CompContext:
+    cp1_end: date | None
+    tdr4: dict[str, set[str]]
+    tdr5: dict[str, str]
+    doc_basis: _BorrowerBasis = _BorrowerBasis()
+
+
+@dataclass(frozen=True)
+class _TableContext:
+    acct: str | None
+    ebitda: str | None
+    anchor_end: date | None
+
+
+@dataclass(frozen=True)
+class _CompRow:
+    peer_name: str
+    period_raw: str
+    comp_raw: str
+    row: list[str]
+
+
 def _lags_over_six_months(peer_end: date, issuer_end: date) -> bool:
     months = (issuer_end.year - peer_end.year) * 12 + (issuer_end.month - peer_end.month)
     if months != 6:
         return months > 6
-    both_eom = (
-        peer_end.day == calendar.monthrange(peer_end.year, peer_end.month)[1]
-        and issuer_end.day == calendar.monthrange(issuer_end.year, issuer_end.month)[1]
+    both_eom = peer_end.day == _eom_day(peer_end.year, peer_end.month) and (
+        issuer_end.day == _eom_day(issuer_end.year, issuer_end.month)
     )
     return not both_eom and issuer_end.day > peer_end.day
 
 
+def _collect_cp1_dates(table: Table, bucket: tuple[list[date], list[date]]) -> None:
+    hdr = [_label(c) for c in table[0]]
+    p_c, e_c = hdr.index("period"), hdr.index("end")
+    for row in table[1]:
+        if _FORECAST_PERIOD_RE.search(_plain(row[p_c])):
+            continue
+        if (d := _parse_period_end(row[e_c])) is not None:
+            bucket[1].append(d)
+            if any(tok in _label(row[p_c]) for tok in ("ltm", "ttm")):
+                bucket[0].append(d)
+
+
 def _cp1_period_end(cp1_text: str) -> date | None:
-    lines, i = core._unfenced(cp1_text), 0
     best: tuple[list[date], list[date]] = ([], [])
     fb: tuple[list[date], list[date]] = ([], [])
-    while i + 1 < len(lines):
-        if lines[i].lstrip().startswith("|") and lines[i + 1].lstrip().startswith("|"):
-            sep = core._cells(lines[i + 1])
-            if sep and all(core._SEPARATOR.fullmatch(c) for c in sep):
-                hdr, rows, j = [_label(c) for c in core._cells(lines[i])], [], i + 2
-                while j < len(lines) and lines[j].lstrip().startswith("|"):
-                    if len(row := core._cells(lines[j])) == len(hdr):
-                        rows.append(row)
-                    j += 1
-                i = j
-                if "period" in hdr and "end" in hdr:
-                    p_c, e_c = hdr.index("period"), hdr.index("end")
-                    tgt = best if "start" in hdr else fb
-                    for r in rows:
-                        if (d := _parse_period_end(r[e_c])) is not None:
-                            tgt[1].append(d)
-                            if "ltm" in _label(r[p_c]) or "ttm" in _label(r[p_c]):
-                                tgt[0].append(d)
-                continue
-        i += 1
+    for item in _iter_tables(cp1_text):
+        hdr = [_label(c) for c in item.table[0]]
+        if "period" in hdr and "end" in hdr:
+            _collect_cp1_dates(item.table, best if "start" in hdr else fb)
     return next((max(b) for b in (*best, *fb) if b), None)
 
 
 def _tdr5_definitions(cpdr: str) -> dict[str, str]:
     defs: dict[str, list[str]] = {}
-    if isinstance(table := register_table(cpdr, "TDR.5"), str):
+    if isinstance(table := _tdr_table(cpdr, "TDR.5", ("peer_id.dimension", "observation")), str):
         return {}
     hdr = [_label(h) for h in table[0]]
     if "peer_id.dimension" not in hdr or "observation" not in hdr:
@@ -1073,7 +1236,8 @@ def _tdr5_definitions(cpdr: str) -> dict[str, str]:
 
 def _accounting_basis(text: str) -> str | None:
     norm = re.sub(r"\s+", " ", text)
-    has_ifrs, has_gaap = bool(_IFRS_RE.search(norm)), bool(_GAAP_RE.search(norm))
+    has_ifrs = bool(_IFRS_RE.search(norm))
+    has_gaap = bool(_GAAP_RE.search(_NON_US_GAAP_RE.sub(" ", norm)))
     return (
         "both"
         if has_ifrs and has_gaap
@@ -1085,12 +1249,19 @@ def _ebitda_basis(text: str, *, allow_bare: bool) -> str | None:
     norm = re.sub(r"\s+", " ", text)
     has_eb = allow_bare or "ebitda" in norm.casefold()
     has_adj = bool(_ADJ_EBITDA_RE.search(norm)) or (has_eb and bool(_ADJ_WORD.search(norm)))
-    has_rep = bool(_REP_EBITDA_RE.search(norm)) or (has_eb and bool(_REP_WORD.search(norm)))
+    rep_norm = _AS_REPORTED_RE.sub(" ", norm)
+    has_rep = bool(_REP_EBITDA_RE.search(_NON_US_GAAP_RE.sub(" ", norm))) or (
+        has_eb and bool(_REP_WORD.search(rep_norm))
+    )
     return (
         "both"
         if has_adj and has_rep
         else ("adjusted" if has_adj else ("reported" if has_rep else None))
     )
+
+
+def _resolve_ebitda_basis(mdef: str, full_text: str) -> str | None:
+    return _ebitda_basis(mdef, allow_bare=True) or _ebitda_basis(full_text, allow_bare=False)
 
 
 def _basis_text_for_row(header: list[str], row: list[str]) -> tuple[str, str]:
@@ -1105,34 +1276,58 @@ def _basis_text_for_row(header: list[str], row: list[str]) -> tuple[str, str]:
     return " ".join(general), " ".join(metric_def)
 
 
+def _doc_borrower_basis(text: str, issuer: set[str]) -> _BorrowerBasis:
+    acct: str | None = None
+    ebitda: str | None = None
+    for reg in ("T4.2", "T4.3", "T4.4", "T4.5", "T4.8"):
+        if isinstance(table := register_table(text, reg), str):
+            continue
+        e_col = _col_index(table[0], ("entity", "peer entity"))
+        if e_col is None:
+            if reg == "T4.2":
+                continue
+            e_col = 0
+        for row in table[1]:
+            if not _is_borrower(row[e_col], issuer):
+                continue
+            gen, mdef = _basis_text_for_row(table[0], row)
+            acct = acct or _accounting_basis(gen)
+            ebitda = ebitda or _resolve_ebitda_basis(mdef, gen)
+    return _BorrowerBasis(acct, ebitda)
+
+
+def _t42_borrower_end(table: Table, b_col: int) -> date | None:
+    is_combo = _label(table[0][b_col]) == "borrower value/period"
+    for row in table[1]:
+        raw = _plain(row[b_col]).split("/")[-1].strip() if is_combo else row[b_col]
+        if (d := _parse_period_end(raw)) is not None:
+            return d
+    return None
+
+
 def _table_borrower_context(
-    register: str, table: Table, issuer: set[str], cp1_end: date | None
-) -> tuple[str | None, str | None, date | None]:
+    register: str, table: Table, issuer: set[str], ctx: _CompContext
+) -> _TableContext:
     if register == "T4.2":
         b_col = _col_index(table[0], ("borrower period", "borrower value/period"))
-        b_end = None
-        if b_col is not None:
-            is_combo = _label(table[0][b_col]) == "borrower value/period"
-            for r in table[1]:
-                raw = _plain(r[b_col]).split("/")[-1].strip() if is_combo else r[b_col]
-                if (d := _parse_period_end(raw)) is not None:
-                    b_end = d
-                    break
-        return None, None, cp1_end or b_end
+        b_end = _t42_borrower_end(table, b_col) if b_col is not None else None
+        return _TableContext(ctx.doc_basis.acct, ctx.doc_basis.ebitda, ctx.cp1_end or b_end)
     e_col = _col_index(table[0], ("entity", "peer entity")) or 0
     p_col = _col_index(table[0], ("period", "period used"))
     acct, ebitda, b_end = None, None, None
     for row in table[1]:
-        if "borrower" not in (lbl := _label(row[e_col])) and lbl not in issuer:
+        if not _is_borrower(row[e_col], issuer):
             continue
         gen, mdef = _basis_text_for_row(table[0], row)
         acct = acct or _accounting_basis(gen)
-        ebitda = (
-            ebitda or _ebitda_basis(mdef, allow_bare=True) or _ebitda_basis(gen, allow_bare=False)
-        )
+        ebitda = ebitda or _resolve_ebitda_basis(mdef, gen)
         if p_col is not None and b_end is None:
             b_end = _parse_period_end(row[p_col])
-    return acct, ebitda, cp1_end or b_end
+    return _TableContext(
+        acct or ctx.doc_basis.acct,
+        ebitda or ctx.doc_basis.ebitda,
+        ctx.cp1_end or b_end,
+    )
 
 
 def _peer_name_and_period(register: str, table: Table, row: list[str]) -> tuple[str, str]:
@@ -1152,54 +1347,91 @@ def _peer_name_and_period(register: str, table: Table, row: list[str]) -> tuple[
     return _plain(row[e_col]), raw
 
 
-def _comparability_table_outcomes(
-    register: str,
-    table: Table,
-    issuer: set[str],
-    ctx: tuple[date | None, dict[str, set[str]], dict[str, str]],
-) -> list[Outcome]:
-    cp1_end, tdr4, tdr5 = ctx
-    comp_col, calc_col = _status_columns(table[0])
-    if comp_col is None:
-        return []
-    b_acct, b_ebitda, anchor_end = _table_borrower_context(register, table, issuer, cp1_end)
+def _comp_contradiction(
+    register: str, peer_name: str, comp_raw: str, kind: str, detail: str
+) -> Outcome:
     tail = (
         "and cannot be marked unqualified Comparable; use Comparable with Limitations "
         "or Not Comparable"
     )
+    why = f"{register} peer `{peer_name}` has {detail} {tail}"
+    return _contradiction(
+        f"Comparability ({kind}): {peer_name}", register, peer_name, comp_raw, why
+    )
+
+
+def _row_comparability_outcomes(
+    register: str,
+    header: list[str],
+    crow: _CompRow,
+    tctx: _TableContext,
+    ctx: _CompContext,
+) -> list[Outcome]:
+    slugs = _peer_slugs(crow.peer_name, ctx.tdr4)
+    tdr5_text = " ".join(ctx.tdr5[s] for s in slugs if s in ctx.tdr5)
+    gen, mdef = _basis_text_for_row(header, crow.row)
+    combined = f"{gen} {tdr5_text}".strip()
+    out: list[Outcome] = []
+    p_acct = _accounting_basis(combined)
+    if p_acct == "both" or (tctx.acct and p_acct and tctx.acct != p_acct):
+        out.append(
+            _comp_contradiction(
+                register,
+                crow.peer_name,
+                crow.comp_raw,
+                "accounting",
+                "an IFRS 16 vs US GAAP accounting mismatch",
+            )
+        )
+    p_eb = _resolve_ebitda_basis(mdef, combined)
+    if p_eb == "both" or (tctx.ebitda and p_eb and tctx.ebitda != p_eb):
+        out.append(
+            _comp_contradiction(
+                register,
+                crow.peer_name,
+                crow.comp_raw,
+                "EBITDA basis",
+                "an Adjusted vs Reported EBITDA mismatch",
+            )
+        )
+    if (
+        tctx.anchor_end is not None
+        and (peer_end := _parse_period_end(crow.period_raw)) is not None
+        and _lags_over_six_months(peer_end, tctx.anchor_end)
+    ):
+        out.append(
+            _comp_contradiction(
+                register,
+                crow.peer_name,
+                crow.comp_raw,
+                "period lag",
+                f"a peer period end ({peer_end.isoformat()}) lagging issuer LTM end "
+                f"({tctx.anchor_end.isoformat()}) by more than 6 months",
+            )
+        )
+    return out
+
+
+def _comparability_table_outcomes(
+    register: str,
+    table: Table,
+    issuer: set[str],
+    ctx: _CompContext,
+) -> list[Outcome]:
+    comp_col, calc_col = _status_columns(table[0])
+    if comp_col is None:
+        return []
+    tctx = _table_borrower_context(register, table, issuer, ctx)
     outcomes: list[Outcome] = []
     for row in table[1]:
         peer_name, period_raw = _peer_name_and_period(register, table, row)
-        if not peer_name or "borrower" in (lbl := _label(peer_name)) or lbl in issuer:
+        if not peer_name or _is_borrower(peer_name, issuer):
             continue
         comp_raw, _ = _statuses(row, comp_col, calc_col)
         if _closed(comp_raw, COMPARABILITY) != "comparable":
             continue
-        slug = _slug(peer_name)
-        tdr5_text = " ".join(tdr5[s] for s in ({slug} | tdr4.get(slug, set())) if s in tdr5)
-        gen, mdef = _basis_text_for_row(table[0], row)
-        combined = f"{gen} {tdr5_text}".strip()
-
-        def flag(kind: str, detail: str, _p: str = peer_name, _c: str = comp_raw) -> None:
-            why = f"{register} peer `{_p}` has {detail} {tail}"
-            outcomes.append(_contradiction(f"Comparability ({kind}): {_p}", register, _p, _c, why))
-
-        p_acct = _accounting_basis(combined)
-        if p_acct == "both" or (b_acct and p_acct and b_acct != p_acct):
-            flag("accounting", "an IFRS 16 vs US GAAP accounting mismatch")
-        p_eb = _ebitda_basis(mdef, allow_bare=True) or _ebitda_basis(combined, allow_bare=False)
-        if p_eb == "both" or (b_ebitda and p_eb and b_ebitda != p_eb):
-            flag("EBITDA basis", "an Adjusted vs Reported EBITDA mismatch")
-        if (
-            anchor_end is not None
-            and (peer_end := _parse_period_end(period_raw)) is not None
-            and _lags_over_six_months(peer_end, anchor_end)
-        ):
-            flag(
-                "period lag",
-                f"a peer period end ({peer_end.isoformat()}) lagging issuer LTM end "
-                f"({anchor_end.isoformat()}) by more than 6 months",
-            )
+        crow = _CompRow(peer_name, period_raw, comp_raw, row)
+        outcomes.extend(_row_comparability_outcomes(register, table[0], crow, tctx, ctx))
     return outcomes
 
 
@@ -1213,19 +1445,70 @@ def _section_text(text: str, heading_pattern: str) -> str:
     return "\n".join(out)
 
 
+def _t49_deal_refs(t49: Table, real_rows: list[list[str]]) -> tuple[set[str], list[str]]:
+    cols = [
+        i
+        for i in (
+            _col_index(t49[0], ("txn name", "entity", "target", "deal")),
+            _col_index(t49[0], ("txn_id", "txn id")),
+        )
+        if i is not None
+    ] or [0]
+    texts = [_plain(row[i]) for row in real_rows for i in cols if i < len(row)]
+    return {_slug(t) for t in texts if _slug(t)}, texts
+
+
+def _tdr7_row_matches_t49(
+    row: list[str],
+    txn_col: int | None,
+    tgt_col: int | None,
+    t49_refs: tuple[set[str], list[str]],
+) -> bool:
+    t49_slugs, t49_texts = t49_refs
+    if (
+        tgt_col is not None
+        and (tgt_slug := _slug(row[tgt_col]))
+        and tgt_slug != "none"
+        and (
+            tgt_slug in t49_slugs
+            or (len(tgt_slug) >= 4 and any(tgt_slug in r or r in tgt_slug for r in t49_slugs))
+        )
+    ):
+        return True
+    return (
+        txn_col is not None
+        and (tid := _plain(row[txn_col])) != ""
+        and tid.casefold() != "none"
+        and (
+            _slug(tid) in t49_slugs
+            or any(re.search(rf"\b{re.escape(tid)}\b", txt, re.IGNORECASE) for txt in t49_texts)
+        )
+    )
+
+
+def _tdr7_uses_tier2(cpdr: str, t49: Table, real_rows: list[list[str]]) -> bool:
+    if not cpdr or isinstance(tdr7 := _tdr_table(cpdr, "TDR.7", ("txn_id",)), str):
+        return False
+    if (t_col := _col_index(tdr7[0], ("trust_tier", "trust tier"))) is None:
+        return False
+    tier2_rows = [r for r in tdr7[1] if _plain(r[t_col]).casefold() == "tier2_open"]
+    if not tier2_rows:
+        return False
+    txn_col = _col_index(tdr7[0], ("txn_id", "txn id"))
+    tgt_col = _col_index(tdr7[0], ("target",))
+    if txn_col is None and tgt_col is None:
+        return True
+    t49_refs = _t49_deal_refs(t49, real_rows)
+    return any(_tdr7_row_matches_t49(r, txn_col, tgt_col, t49_refs) for r in tier2_rows)
+
+
 def _tier2_disclosure_outcome(text: str, tables: types.ModuleType, cpdr: str) -> list[Outcome]:
     if isinstance(t49 := register_table(text, "T4.9"), str):
         return []
     real_rows = [r for r in t49[1] if not _is_missing(r[0], tables) and _label(r[0]) != "none"]
     if not real_rows:
         return []
-    tdr7_tier2 = False
-    if (
-        cpdr
-        and not isinstance(tdr7 := register_table(cpdr, "TDR.7"), str)
-        and (t_col := _col_index(tdr7[0], ("trust_tier", "trust tier"))) is not None
-    ):
-        tdr7_tier2 = any(_plain(r[t_col]).casefold() == "tier2_open" for r in tdr7[1])
+    tdr7_tier2 = _tdr7_uses_tier2(cpdr, t49, real_rows)
     cue_cols = [
         i for i, h in enumerate(t49[0]) if any(tok in _label(h) for tok in _TIER2_SCAN_COLS)
     ]
@@ -1262,14 +1545,16 @@ def _comparability_checks(
 ) -> list[Outcome]:
     issuer = _issuer(text)
     cpdr = upstream.get("CP-DR", "")
-    cp1_end = _cp1_period_end(upstream["CP-1"]) if "CP-1" in upstream else None
-    tdr5 = _tdr5_definitions(cpdr) if cpdr else {}
+    ctx = _CompContext(
+        cp1_end=_cp1_period_end(upstream["CP-1"]) if "CP-1" in upstream else None,
+        tdr4=tdr4,
+        tdr5=_tdr5_definitions(cpdr) if cpdr else {},
+        doc_basis=_doc_borrower_basis(text, issuer),
+    )
     outcomes: list[Outcome] = []
     for register in ("T4.2", "T4.5", "T4.8", "T4.9"):
         if not isinstance(table := register_table(text, register), str):
-            outcomes.extend(
-                _comparability_table_outcomes(register, table, issuer, (cp1_end, tdr4, tdr5))
-            )
+            outcomes.extend(_comparability_table_outcomes(register, table, issuer, ctx))
     outcomes.extend(_tier2_disclosure_outcome(text, loaded.tables, cpdr))
     return outcomes
 

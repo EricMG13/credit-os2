@@ -650,6 +650,7 @@ def test_private_run_with_cp1c_injects_private_peers_block(tmp_path: Path) -> No
     assert cpos_launch.CPDR_PRIVATE_PEERS_BLOCK in cpdr_head
     assert "TDR.6" in cpdr_head  # DepthTracker require_peers condition holds
     assert "write_research_plan" in cpdr_head
+    assert "when two-pass research is offered" in cpdr_head
 
 
 @pytest.mark.parametrize(
@@ -671,3 +672,92 @@ def test_private_run_without_cp1c_or_peer_source_omits_peer_blocks(
     cpdr_head = texts["CP-DR"].partition(cpos_launch.METHOD_MARK)[0]
     assert cpos_launch.PEER_PACK_BLOCK not in cpdr_head
     assert cpos_launch.CPDR_PRIVATE_PEERS_BLOCK not in cpdr_head
+
+
+# 4. Confidence-review regressions (#10, #11, #14) -----------------------------------------------
+
+
+def test_tdr7_table_id_prose_clears_scope_and_descriptive_heading_preserves_it() -> None:
+    known, named = _known_pages()
+    primary, _ = named["primary"]
+    press, _ = named["press"]
+
+    # md_poison: prose after <!-- table-id: cpdr.TDR.7 --> must clear scope; peer_id.operand never
+    # treated as TDR.7.
+    md_poison = _handoff(
+        _source_row(primary),
+        (
+            "<!-- table-id: cpdr.TDR.7 -->\n"
+            "No precedent transactions.\n\n"
+            "| peer_id.operand | amount | unit | currency | period_end | "
+            "evidence_id | locator | quote |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            f"| peerco.ebitda | 999 | millions | USD | 2025-03-31 | {primary.source_id} | "
+            "p.4 | real ebitda 100 |\n"
+        ),
+    )
+    poison_issues = web_handoff_issues(md_poison, known)
+    assert any('TDR.6 row "peerco.ebitda"' in i and "999" in i for i in poison_issues), (
+        poison_issues
+    )
+
+    # md_hdr: single descriptive heading after <!-- table-id: cpdr.TDR.7 --> keeps TDR.7 scope.
+    md_hdr = _handoff(
+        _source_row(press),
+        (
+            "<!-- table-id: cpdr.TDR.7 -->\n"
+            "### Precedent M&A\n"
+            "| deal_key | target | multiple_value | trust_tier | source | quote |\n"
+            "|---|---|---|---|---|---|\n"
+            f"| TXN-1 | TargetCo | 15.0x | tier2_open | {press.source_id} | "
+            "TargetCo was acquired by BuyerCo on 2025-04-10 at an implied enterprise value of "
+            "EUR 1,850 million, representing 10.5x EV/EBITDA |\n"
+        ),
+    )
+    hdr_issues = web_handoff_issues(md_hdr, known)
+    assert any('TDR.7 row "TXN-1"' in i and "15.0x" in i for i in hdr_issues), hdr_issues
+
+
+def test_tdr7_none_placeholder_citing_tdr2_gap_with_web_id_accepted() -> None:
+    known, named = _known_pages()
+    primary, _ = named["primary"]
+    pid = primary.source_id
+    tdr2 = (
+        "### TDR.2 Gaps\n| evidence_id | claim | source |\n|---|---|---|\n"
+        f"| G-MNA | Searched {pid}; no precedent M&A found | {pid} |\n\n"
+    )
+    none_row = (
+        "| none | none | none | Not supplied | Not supplied | EV/EBITDA | "
+        "Not supplied: no precedent M&A found | Searched news and filings | none | "
+        "Not supplied | G-MNA | none | Not supplied |\n"
+    )
+    md = _handoff(_source_row(primary), tdr2 + _tdr7_table(none_row))
+    assert web_handoff_issues(md, known) == []
+
+
+def test_tdr7_trust_tier_space_header_and_bounded_match_sentence_period() -> None:
+    known, named = _known_pages()
+    press, _ = named["press"]
+    quote = "representing 10.5x EV/EBITDA on LTM earnings"
+    header = (
+        "### TDR.7 Precedent M&A\n"
+        "| txn_id | target | acquirer | date | deal_ev | multiple_metric | multiple_value | "
+        "basis_note | source_type | trust tier | evidence_id | locator | quote |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+    )
+    spoof = (
+        f"| TXN-1 | TargetCo | BuyerCo | 2025-04-10 | Not supplied: EV omitted | EV/EBITDA | "
+        f"10.5x | LTM | news | tier1_primary | {press.source_id} | para 1 | {quote} |\n"
+    )
+    issues = web_handoff_issues(_handoff(_source_row(press), header + spoof), known)
+    assert any('claims trust_tier "tier1_primary"' in i and "tier2_open" in i for i in issues), (
+        issues
+    )
+    valid_space_tier = spoof.replace("| tier1_primary |", "| tier2_open |")
+    assert web_handoff_issues(_handoff(_source_row(press), header + valid_space_tier), known) == []
+
+    assert weblookup._bounded_match("500", "Deal valued at 500.")
+    assert weblookup._bounded_match("10.5", "sold at 10.5.")
+    assert not weblookup._bounded_match("10.5", "sold at 10.50")
+    assert not weblookup._bounded_match("10.5", "sold at 10.55")
+    assert not weblookup._bounded_match("10.5", "sold at 210.5")

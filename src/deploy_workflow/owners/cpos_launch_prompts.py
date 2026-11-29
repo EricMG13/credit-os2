@@ -344,10 +344,11 @@ PEER_PACK_BLOCK = (
 )
 CPDR_PRIVATE_PEERS_BLOCK = (
     "Private issuer peer discovery: because this is a private issuer with no public market cap, "
-    "Pass 1's research plan (`write_research_plan`) must include completed-peer / precedent M&A "
-    "multiple discovery alongside public peer discovery, and Pass 2 must locate precedent M&A "
-    "multiples into TDR.7 (with `trust_tier` `tier2_open` for press/news sources and "
-    "`Not supplied: <reason>` when absent, never `0`) alongside public peers in TDR.4–TDR.6.\n\n"
+    "include completed-peer / precedent M&A multiple discovery alongside public peer discovery "
+    "(in `write_research_plan` when two-pass research is offered, and in your peer search), and "
+    "record precedent M&A multiples in TDR.7 (with `trust_tier` `tier2_open` for press/news "
+    "sources and `Not supplied: <reason>` when absent, never `0`) alongside public peers in "
+    "TDR.4–TDR.6.\n\n"
 )
 PEER_READER_BLOCK = (
     "Peer source: the context sets `valuation.peer_source` to `cp_dr_public`, so take the peer set "

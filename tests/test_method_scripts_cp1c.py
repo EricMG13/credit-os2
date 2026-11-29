@@ -762,3 +762,329 @@ def test_property_quantile_and_implied_ev_monotonicity(multiples: list[float], e
         f"{t410_row}\n\n"
     )
     assert ms.issues("CP-1C", text) == ()
+
+
+# 5. Confidence-review regressions & mutation hardening ----------------------------------------
+
+
+def test_tdr6_embedded_scale_and_currency_conflict_skips_operand():
+    t48_bn = (
+        "### T4.8 - Public trading comps\n\n"
+        "| Entity | EV | EV/EBITDA | Period | Currency | Scale | Comp Status |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| Peer A | 800 | 8.0x | 2024-12-31 | USD | bn | Comparable |\n\n"
+    )
+    cpdr_scale_conflict = (
+        "### TDR.6 Located peer figures\n\n"
+        "| peer_id.operand | amount | unit | currency | period_end | evidence_id | locator "
+        "| quote |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+        "| peer_a.ebitda | 100 million | billions | USD | 2024-12-31 | ev-1 | p1 "
+        "| EBITDA 100 million |\n\n"
+    )
+    out_bn = _by_figure(_doc(t48_bn), upstream={"CP-DR": cpdr_scale_conflict})
+    assert "EV/EBITDA cross-check: Peer A" not in out_bn
+
+    t48_m = (
+        "### T4.8 - Public trading comps\n\n"
+        "| Entity | EV | EV/EBITDA | Period | Currency | Scale | Comp Status |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| Peer A | 100 | 9.5x | 2024-12-31 | USD | m | Comparable |\n\n"
+    )
+    cpdr_bn_conflict = (
+        "### TDR.6 Located peer figures\n\n"
+        "| peer_id.operand | amount | unit | currency | period_end | evidence_id | locator "
+        "| quote |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+        "| peer_a.ebitda | 0.1 billion | millions | USD | 2024-12-31 | ev-1 | p1 "
+        "| EBITDA 0.1 billion |\n\n"
+    )
+    out_m = _by_figure(_doc(t48_m), upstream={"CP-DR": cpdr_bn_conflict})
+    assert "EV/EBITDA cross-check: Peer A" not in out_m
+
+    cpdr_ccy_conflict = (
+        "### TDR.6 Located peer figures\n\n"
+        "| peer_id.operand | amount | unit | currency | period_end | evidence_id | locator "
+        "| quote |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+        "| peer_a.ebitda | EUR 100 | millions | USD | 2024-12-31 | ev-1 | p1 | EBITDA 100 |\n\n"
+    )
+    t48_usd_m = t48_m.replace("| 100 | 9.5x |", "| 800 | 8.0x |")
+    assert "EV/EBITDA cross-check: Peer A" not in _by_figure(
+        _doc(t48_usd_m), upstream={"CP-DR": cpdr_ccy_conflict}
+    )
+
+    cpdr_embedded_only = (
+        "### TDR.6 Located peer figures\n\n"
+        "| peer_id.operand | amount | unit | currency | period_end | evidence_id | locator "
+        "| quote |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+        "| peer_a.ebitda | EUR 100 million | — | — | 2024-12-31 | ev-1 | p1 "
+        "| EBITDA EUR 100 million |\n\n"
+    )
+    t48_eur_m = t48_usd_m.replace("| USD | m |", "| EUR | m |")
+    assert (
+        _by_figure(_doc(t48_eur_m), upstream={"CP-DR": cpdr_embedded_only})[
+            "EV/EBITDA cross-check: Peer A"
+        ].status
+        == "agreed"
+    )
+
+
+def test_ev_rev_and_tv_rev_shorthand_normalization():
+    t48 = (
+        "### T4.8 - Public trading comps\n\n"
+        "| Entity | EV/Rev (x) | Comp Status |\n|---|---|---|\n"
+        "| Peer A | 2.0x | Comparable |\n"
+        "| Peer B | 3.0x | Comparable |\n"
+        "| Peer C | 4.0x | Comparable |\n\n"
+    )
+    t49 = (
+        "### T4.9 - Transaction comps\n\n"
+        "| Txn Name | TV/Rev (x) | Comp Status |\n|---|---|---|\n"
+        "| Deal 1 | 2.5x | Comparable |\n"
+        "| Deal 2 | 3.5x | Comparable |\n"
+        "| Deal 3 | 4.5x | Comparable |\n\n"
+    )
+    t46 = (
+        "### T4.6 - Summary statistics\n\n"
+        "| Metric | Borrower Value | Peer Avg | Median | Min | Max | Q1 | Q3 | N |\n"
+        "|---|---|---|---|---|---|---|---|---|\n"
+        "| Public Trading EV/Revenue (T4.8) | — | Not calculable (N=3) | 3.0x | 2.0x | 4.0x "
+        "| Not calculable | Not calculable | 3 |\n"
+        "| Precedent M&A TV/Revenue (T4.9) | — | Not calculable (N=3) | 3.5x | 2.5x | 4.5x "
+        "| Not calculable | Not calculable | 3 |\n\n"
+    )
+    t410 = (
+        "### T4.10 - Implied enterprise value\n\n"
+        "| Method | Multiple Source/Value | Borrower Metric/Period | Low | Median | High |\n"
+        "|---|---|---|---|---|---|\n"
+        "| Public Trading EV/Revenue (T4.8) | T4.6 | Revenue FY2024 USD 100m "
+        "| USD 200m | USD 300m | USD 400m |\n"
+        "| Precedent M&A TV/Revenue (T4.9) | T4.6 | Revenue FY2024 USD 100m "
+        "| USD 250m | USD 350m | USD 450m |\n\n"
+    )
+    outcomes = ms.run("CP-1C", _doc(t48 + t49 + t46 + t410))
+    assert not any(o.status == "not checked" for o in outcomes), outcomes
+    assert ms.issues("CP-1C", _doc(t48 + t49 + t46 + t410)) == ()
+    by_fig = {o.figure: o for o in outcomes}
+    assert by_fig["Peer Median: Public Trading EV/Revenue (T4.8)"].status == "agreed"
+    assert by_fig["Peer Median: Precedent M&A TV/Revenue (T4.9)"].status == "agreed"
+    assert by_fig["Implied EV Base: Public Trading EV/Revenue (T4.8)"].status == "agreed"
+    assert by_fig["Implied EV Base: Precedent M&A TV/Revenue (T4.9)"].status == "agreed"
+
+
+def test_benchmark_source_negated_and_combined_qualifier_not_blended():
+    t46 = (
+        "### T4.6 - Summary statistics\n\n"
+        "| Metric | Borrower Value | Peer Avg | Median | Min | Max | N |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| EV/EBITDA - Combined (T4.8) | — | Not calculable (N=3) | 10.0x | 8.0x | 12.0x | 3 |\n\n"
+    )
+    t410 = (
+        "### T4.10 - Implied enterprise value\n\n"
+        "| Method | Multiple Source/Value | Borrower Metric/Period | Low | Median | High |\n"
+        "|---|---|---|---|---|---|\n"
+        "| Public Trading EV/EBITDA (T4.8) | T4.8 (not blended with precedent M&A) "
+        "| EBITDA FY2024 USD 500m | USD 4,000m | USD 5,000m | USD 6,000m |\n\n"
+    )
+    outcomes = ms.run("CP-1C", _doc(_t48_basic() + _t49_basic() + t46 + t410))
+    assert not any(o.status == "contradicted" for o in outcomes), outcomes
+
+    for blended_label in (
+        "Blended Trading & Transaction EV/EBITDA",
+        "T4.8 + T4.9",
+        "Combined trading and precedent EV/EBITDA",
+        "Mixed comps",
+    ):
+        assert cp1c._benchmark_source(blended_label) == "blended", blended_label
+    assert cp1c._benchmark_source("EV/EBITDA - Combined (T4.8)") == "T4.8"
+    assert cp1c._benchmark_source("T4.8 (not blended with precedent M&A)") == "T4.8"
+    assert cp1c._benchmark_source("T4.8 excluding precedent M&A") == "T4.8"
+
+
+def test_cross_table_borrower_basis_fallback_catches_t42_t45_t49():
+    t48 = (
+        "### T4.8 - Public trading comps\n\n"
+        "| Entity | EV | EV/EBITDA | Period | Metric Def | Comp Status |\n"
+        "|---|---|---|---|---|---|\n"
+        "| Borrower Co (borrower) | 1,000 | 10.0x | 2024-12-31 "
+        "| IFRS 16 Adjusted EBITDA | Comparable |\n\n"
+    )
+    t42 = (
+        "### T4.2 - Metric alignment register\n\n"
+        "| Metric | Borrower Value/Period | Peer Entity | Peer Value/Period | AP1-AP11 "
+        "| Comparability Status | Limitation Notes |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| Net Leverage | 4.0x / 2024-12-31 | Peer A | 4.2x / 2024-12-31 "
+        "| US GAAP Reported EBITDA | Comparable | None |\n\n"
+    )
+    t45 = (
+        "### T4.5 - Credit metrics\n\n"
+        "| Entity | Total Leverage | Period | Metric Def | Comp Status |\n"
+        "|---|---|---|---|---|\n"
+        "| Peer B | 4.5x | 2024-12-31 | US GAAP Reported EBITDA | Comparable |\n\n"
+    )
+    t49 = (
+        "### T4.9 - Transaction comps\n\n"
+        "| Txn Name | TV | TV/EBITDA | Period | Metric Def | Comp Status | Source |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| Deal 1 | 900 | 9.0x | 2024-12-31 | US GAAP Reported EBITDA | Comparable | SEC 8-K |\n\n"
+    )
+    found = _by_figure(_doc(t48 + t42 + t45 + t49))
+    for peer in ("Peer A", "Peer B", "Deal 1"):
+        assert found[f"Comparability (accounting): {peer}"].status == "contradicted", peer
+        assert found[f"Comparability (EBITDA basis): {peer}"].status == "contradicted", peer
+
+
+def test_comparability_scanner_false_positives_and_bare_gaap():
+    as_rep = "Adjusted EBITDA (as reported in 10-K)"
+    assert cp1c._ebitda_basis(as_rep, allow_bare=True) == "adjusted"
+    assert cp1c._ebitda_basis(as_rep, allow_bare=False) == "adjusted"
+
+    assert cp1c._accounting_basis("Non-IFRS EBITDA") is None
+    assert cp1c._accounting_basis("Pre-IFRS 16") is None
+    assert cp1c._accounting_basis("GAAP") == "us_gaap"
+    for non_us in ("Non-GAAP", "Non-U.S. GAAP", "UK GAAP", "Local GAAP"):
+        assert cp1c._accounting_basis(non_us) is None, non_us
+
+    t48_calc_status = (
+        "### T4.8 - Public trading comps\n\n"
+        "| Entity | EV | EV/EBITDA | Period | Calculation Status | Notes | Comp Status |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| Borrower Co (borrower) | 1,000 | 10.0x | 2024-12-31 | Reported "
+        "| Adjusted EBITDA (as reported in 10-K) | Comparable |\n"
+        "| Peer A | 800 | 8.0x | 2024-12-31 | Reported | Adjusted EBITDA | Comparable |\n\n"
+    )
+    assert ms.issues("CP-1C", _doc(t48_calc_status)) == ()
+
+    t48_bare_gaap = (
+        "### T4.8 - Public trading comps\n\n"
+        "| Entity | EV | EV/EBITDA | Period | Metric Def | Comp Status |\n"
+        "|---|---|---|---|---|---|\n"
+        "| Borrower Co (borrower) | 1,000 | 10.0x | 2024-12-31 | IFRS 16 | Comparable |\n"
+        "| Peer A | 800 | 8.0x | 2024-12-31 | GAAP | Comparable |\n"
+        "| Peer B | 800 | 8.0x | 2024-12-31 | Non-IFRS EBITDA | Comparable |\n"
+        "| Peer C | 800 | 8.0x | 2024-12-31 | Local GAAP | Comparable |\n\n"
+    )
+    found = _by_figure(_doc(t48_bare_gaap))
+    assert found["Comparability (accounting): Peer A"].status == "contradicted"
+    assert "Comparability (accounting): Peer B" not in found
+    assert "Comparability (accounting): Peer C" not in found
+
+
+def test_cp1_period_end_skips_forecast_rows_when_no_ltm_row():
+    cp1 = (
+        "### Period\n\n"
+        "| Period | Start | End |\n"
+        "|---|---|---|\n"
+        "| FY2024 | 2024-01-01 | 2024-12-31 |\n"
+        "| FY2025E | 2025-01-01 | 2025-12-31 |\n\n"
+    )
+    assert cp1c._cp1_period_end(cp1) == date(2024, 12, 31)
+
+    t45_ok = (
+        "### T4.5 - Credit metrics\n\n"
+        "| Entity | Total Leverage | Period | Comp Status |\n|---|---|---|---|\n"
+        "| Peer A | 4.2x | FY2024 | Comparable |\n\n"
+    )
+    assert ms.issues("CP-1C", _doc(t45_ok), upstream={"CP-1": cp1}) == ()
+
+    t45_lag = t45_ok.replace("| FY2024 |", "| 2024-03-31 |")
+    assert (
+        _by_figure(_doc(t45_lag), upstream={"CP-1": cp1})[
+            "Comparability (period lag): Peer A"
+        ].status
+        == "contradicted"
+    )
+
+
+def test_ev_crosschecks_fallback_anchor_and_t49_enterprise_value_lookup():
+    t48_dc_only = (
+        "### T4.8 - Public trading comps\n\n"
+        "| Entity | Debt | Cash | EV/EBITDA | Period | Currency | Scale | Comp Status |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+        "| Peer A | 300 | 100 | 8.0x | 2024-12-31 | USD | m | Comparable |\n\n"
+    )
+    cpdr = (
+        "### TDR.6 Located peer figures\n\n"
+        "| peer_id.operand | amount | unit | currency | period_end | evidence_id | locator "
+        "| quote |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+        "| peer_a.enterprise_value | 900 | millions | USD | 2024-12-31 | ev-1 | p1 | EV 900 |\n"
+        "| peer_a.market_cap | 600 | millions | USD | 2024-12-31 | ev-1 | p1 | Mkt 600 |\n"
+        "| peer_a.ebitda | 100 | millions | USD | 2024-12-31 | ev-1 | p1 | EBITDA 100 |\n\n"
+    )
+    found_t48 = _by_figure(_doc(t48_dc_only), upstream={"CP-DR": cpdr})
+    assert found_t48["EV identity: Peer A"].status == "disagreed"
+    assert found_t48["EV/EBITDA cross-check: Peer A"].status == "disagreed"
+
+    t49_dc_only = (
+        "### T4.9 - Transaction comps\n\n"
+        "| Txn Name | Debt | Cash | TV/EBITDA | Period | Currency | Scale | Comp Status "
+        "| Source |\n"
+        "|---|---|---|---|---|---|---|---|---|\n"
+        "| Peer A | 300 | 100 | 8.0x | 2024-12-31 | USD | m | Comparable | SEC 8-K |\n\n"
+    )
+    found_t49 = _by_figure(_doc(t49_dc_only), upstream={"CP-DR": cpdr})
+    assert found_t49["EV identity: Peer A"].status == "disagreed"
+    assert found_t49["TV/EBITDA cross-check: Peer A"].status == "disagreed"
+
+
+def test_tier2_disclosure_only_triggers_for_deals_used_in_t49_and_flexible_tdr7_tables():
+    t49_primary_only = (
+        "### T4.9 - Transaction comps\n\n"
+        "| Txn Name | Date | Type | Buyer/Seller | TV | TV/EBITDA | Period | Metric Def "
+        "| Comp Status | Source |\n"
+        "|---|---|---|---|---|---|---|---|---|---|\n"
+        "| PrimaryTarget (SEC 8-K) | 2024-08-01 | M&A | B1/S1 | 900 | 9.0x | 2024-12-31 "
+        "| Reported | Comparable | SEC 8-K |\n\n"
+    )
+    cpdr_mixed = (
+        "### TDR.7 Precedent M&A\n\n"
+        "| txn_id | target | acquirer | date | deal_ev | multiple_metric | multiple_value "
+        "| trust_tier | evidence_id | locator | quote |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|\n"
+        "| d1 | PrimaryTarget | B1 | 2024-08-01 | 900 | EV/EBITDA | 9.0x | tier1_primary "
+        "| ev-1 | p1 | PrimaryTarget at 9.0x |\n"
+        "| d2 | RumorExcluded | B2 | 2024-09-01 | 500 | EV/EBITDA | 12.0x | tier2_open "
+        "| ev-2 | p1 | RumorExcluded at 12.0x |\n\n"
+    )
+    assert ms.issues("CP-1C", _doc(t49_primary_only), upstream={"CP-DR": cpdr_mixed}) == ()
+
+    t49_targetco = t49_primary_only.replace("PrimaryTarget (SEC 8-K)", "TargetCo").replace(
+        "SEC 8-K", "Filing"
+    )
+    cpdr_nonleading_heading = (
+        "### Precedent M&A Transactions (TDR.7)\n\n"
+        "| txn_id | target | acquirer | date | deal_ev | multiple_metric | multiple_value "
+        "| trust_tier | evidence_id | locator | quote |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|\n"
+        "| d1 | TargetCo | B1 | 2024-08-01 | 900 | EV/EBITDA | 9.0x | tier2_open "
+        "| ev-1 | p1 | TargetCo at 9.0x |\n\n"
+    )
+    up = {"CP-DR": cpdr_nonleading_heading}
+    found_nonleading = _by_figure(_doc(t49_targetco), upstream=up)
+    assert found_nonleading["Tier-2 precedent source disclosure"].status == "contradicted"
+
+    cpdr_nodot_tag = (
+        "### Precedent Deals\n"
+        "<!-- table-id: cpdr.TDR7 -->\n\n"
+        "| txn_id | target | trust_tier |\n|---|---|---|\n"
+        "| d1 | TargetCo | tier2_open |\n\n"
+    )
+    assert (
+        _by_figure(_doc(t49_targetco), upstream={"CP-DR": cpdr_nodot_tag})[
+            "Tier-2 precedent source disclosure"
+        ].status
+        == "contradicted"
+    )
+
+
+def test_lags_over_six_months_boundary_cases():
+    assert cp1c._lags_over_six_months(date(2024, 6, 29), date(2024, 12, 30)) is True
+    assert cp1c._lags_over_six_months(date(2024, 6, 30), date(2024, 12, 30)) is False
+    assert cp1c._lags_over_six_months(date(2024, 8, 31), date(2025, 2, 28)) is False
+    assert cp1c._lags_over_six_months(date(2024, 8, 30), date(2025, 2, 28)) is False
+    assert cp1c._lags_over_six_months(date(2024, 7, 31), date(2025, 2, 28)) is True
+    assert cp1c._lags_over_six_months(date(2025, 6, 30), date(2024, 12, 31)) is False
