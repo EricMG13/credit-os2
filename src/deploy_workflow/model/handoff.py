@@ -42,6 +42,7 @@ from deploy_vii.contracts import Span
 from deploy_vii.model._cells import CONTEXT, calc
 from deploy_vii.model.frame import Cell
 from deploy_vii.model.metrics import _ratio
+from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, extract_pdf_pages
 from deploy_vii.preparation import pdf_page_text, xlsx_content
 from deploy_vii.registry import modules
 from deploy_workflow.model.adapter import AdapterReply, ModelAdapter
@@ -508,9 +509,7 @@ def _pages(name: str, raw: bytes) -> list[str]:
 
 def _read_pages(name: str, raw: bytes) -> list[str]:
     if raw.startswith(b"%PDF"):
-        from pypdf import PdfReader
-
-        return [pdf_page_text(p)[0] for p in PdfReader(io.BytesIO(raw)).pages]
+        return extract_pdf_pages(raw)
     if _is_workbook(raw):
         return _workbook_pages(raw)
     text = raw.decode("utf-8")
@@ -522,6 +521,27 @@ def _read_pages(name: str, raw: bytes) -> list[str]:
         ):
             return [r["text"] for r in rows]
     return [text[i : i + 12000] for i in range(0, len(text), 12000)] or [""]
+
+
+def _read_pypdf_cover(raw: bytes, limit: int) -> list[str]:
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+
+    try:
+        reader = PdfReader(io.BytesIO(raw))
+        if reader.is_encrypted:
+            raise ValueError(ENCRYPTED_PDF_ERROR)
+        pages: list[str] = []
+        has_text = False
+        for page in reader.pages:
+            text = pdf_page_text(page)[0]
+            pages.append(text)
+            has_text = has_text or bool(text.strip())
+            if len(pages) >= limit and has_text:
+                break
+        return pages
+    except AttributeError as error:
+        raise PyPdfError(f"Damaged PDF structure: {error}") from error
 
 
 def pdf_cover_pages(raw: bytes, limit: int = 3) -> list[str]:
@@ -539,17 +559,7 @@ def pdf_cover_pages(raw: bytes, limit: int = 3) -> list[str]:
                 if kept[idx].strip():
                     return list(kept[: idx + 1])
             return list(kept)
-    from pypdf import PdfReader
-
-    pages: list[str] = []
-    has_text = False
-    for page in PdfReader(io.BytesIO(raw)).pages:
-        text = pdf_page_text(page)[0]
-        pages.append(text)
-        has_text = has_text or bool(text.strip())
-        if len(pages) >= limit and has_text:
-            break
-    return pages
+    return _read_pypdf_cover(raw, limit)
 
 
 # A hosted-search answer carries provider citation markers: U+E200 "cite" U+E202 "turn<N>view<M>"

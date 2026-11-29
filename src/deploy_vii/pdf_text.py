@@ -1,0 +1,377 @@
+"""Fast PDF text extraction (pypdfium2 with pypdf fallback), Markdown tables, and OCR guards."""
+
+from __future__ import annotations
+
+import importlib
+import io
+import logging
+import re
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Protocol, cast
+
+MAX_PDF_BYTES = 50 * 1024 * 1024
+MAX_PDF_PAGES = 2_000
+MAX_PDF_TEXT_CHARS = 25_000_000
+BLANK_PAGE_CHAR_THRESHOLD = 20
+ENCRYPTED_PDF_ERROR = "Encrypted PDF: supply an authorized decrypted copy"
+OMITTED_PAGE_TEMPLATE = "[Boilerplate omitted — original page {page}]"
+
+LOGGER = logging.getLogger(__name__)
+_PDFIUM_LOCK = threading.Lock()
+
+_NUMERIC_TOKEN_RE = re.compile(r"^\(?-?[$€£]?\(?-?\d[\d,]*(?:\.\d+)?%?\)?$")
+_SIGNATURE_RE = re.compile(
+    r"(?:POWER\s+OF\s+ATTORNEY|Pursuant\s+to\s+the\s+requirements\s+of\s+Section\s+(?:13|15\(d\)))",
+    re.IGNORECASE,
+)
+_EXHIBIT_INDEX_RE = re.compile(
+    r"(?:\bEXHIBIT\s+INDEX\b|\bItem\s+15\b[^a-z0-9]{0,20}Exhibits)",
+    re.IGNORECASE,
+)
+_COMPENSATION_ONLY_RE = re.compile(
+    r"(?:stock[- ]based\s+compensation|restricted\s+stock\s+units?|"
+    r"stock\s+options?\s+(?:granted|exercised|outstanding)|executive\s+compensation|"
+    r"401\(k\)\s+plan|defined\s+benefit\s+plan)",
+    re.IGNORECASE,
+)
+_FINANCIAL_OR_DEBT_PATTERNS: tuple[str, ...] = (
+    (
+        r"consolidated\s+statements?\s+of\s+(?:operations|income|earnings|comprehensive|"
+        r"cash\s+flows?|stockholders['’]?\s+equity|shareholders['’]?\s+equity|"
+        r"financial\s+position)"
+    ),
+    r"consolidated\s+balance\s+sheets?",
+    (
+        r"non-?gaap|adjusted\s+ebitda|ebitda\s+reconciliation|"
+        r"reconciliation\s+of\s+net\s+(?:income|loss)"
+    ),
+    (
+        r"segment\s+(?:results|information|data)|net\s+sales\s+by\s+segment|"
+        r"reportable\s+segments?"
+    ),
+    r"long-term\s+debt|short-term\s+debt|total\s+debt|indebtedness|debt\s+obligations?",
+    (
+        r"credit\s+(?:agreement|facilit(?:y|ies))|"
+        r"revolving\s+(?:credit|facilit(?:y|ies)|loan)|term\s+loan|"
+        r"senior\s+(?:secured\s+)?notes?|subordinated\s+notes?|convertible\s+notes?|"
+        r"indenture|maturit(?:y|ies)"
+    ),
+    (
+        r"covenant|leverage\s+ratio|interest\s+coverage|fixed\s+charge\s+coverage|"
+        r"borrowing\s+base"
+    ),
+    (
+        r"liquidity\s+and\s+capital\s+resources|guarantor\s+subsidiaries?|"
+        r"restricted\s+subsidiaries?"
+    ),
+)
+_FINANCIAL_OR_DEBT_RE = re.compile("|".join(_FINANCIAL_OR_DEBT_PATTERNS), re.IGNORECASE)
+_RELEVANT_EXTRA_PATTERNS: tuple[str, ...] = (
+    (
+        r"interest\s+rate\s+(?:swap|cap|collar)|derivative\s+instruments?|"
+        r"hedging\s+activities?"
+    ),
+    r"lease\s+obligations?|operating\s+leases?|finance\s+leases?",
+    (
+        r"acquisitions?\s+and\s+divestitures?|business\s+combinations?|"
+        r"goodwill\s+and\s+intangible"
+    ),
+    r"subsequent\s+events?|commitments\s+and\s+contingencies",
+    r"item\s+1\b[^a-z0-9]+business\b|item\s+7a?\b[^a-z0-9]+(?:management|quantitative)",
+    (
+        r"consolidated\s+financial\s+statements|net\s+(?:revenues?|sales)|"
+        r"operating\s+(?:income|loss)|interest\s+expense"
+    ),
+)
+_RELEVANT_PAGE_RE = re.compile(
+    "|".join((*_FINANCIAL_OR_DEBT_PATTERNS, *_RELEVANT_EXTRA_PATTERNS)),
+    re.IGNORECASE,
+)
+
+_OCR_SIGNATURES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("section-sign-currency", re.compile(r"§\s*\d{1,3}(?:[.,]\d{3})+(?!\d)")),
+    ("colon-in-number", re.compile(r"(?<![\d.:])\d{1,3}:\d{3}(?![\d:])")),
+    (
+        "dot-thousands-currency",
+        re.compile(
+            r"\$\s*\d{1,3}\.\d{3}(?!\d|\s*(?:billion|million|thousand|trillion|"
+            r"bn\b|mn\b|m\b|b\b|/|per\b))",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+class _PdfTextPage(Protocol):
+    def get_text_bounded(self) -> str | None: ...
+    def close(self) -> None: ...
+
+
+class _PdfPage(Protocol):
+    def get_textpage(self) -> _PdfTextPage: ...
+    def close(self) -> None: ...
+
+
+class _PdfDocument(Protocol):
+    raw: object
+
+    def __len__(self) -> int: ...
+    def __getitem__(self, index: int) -> _PdfPage: ...
+    def close(self) -> None: ...
+
+
+class _PdfiumModule(Protocol):
+    PdfDocument: Callable[[bytes], _PdfDocument]
+
+
+class _PdfiumRawModule(Protocol):
+    def FPDF_GetSecurityHandlerRevision(self, document: object) -> int: ...
+
+
+@dataclass(frozen=True)
+class RelevantPages:
+    """Filtered PDF pages with 1-based kept page numbers and character reduction."""
+
+    pages: tuple[str, ...]
+    kept_page_numbers: tuple[int, ...]
+    source_page_count: int
+    char_reduction_pct: float
+
+
+def _split_table_cells(line: str) -> list[str] | None:
+    stripped = line.strip()
+    if not stripped:
+        return None
+    parts = [part.strip() for part in re.split(r" {2,}|\t+", stripped) if part.strip()]
+    if len(parts) >= 2:
+        return parts
+    tokens = stripped.split()
+    tail_start = len(tokens)
+    while tail_start > 1 and _NUMERIC_TOKEN_RE.match(tokens[tail_start - 1]):
+        tail_start -= 1
+    tail = tokens[tail_start:]
+    if len(tail) < 2:
+        return None
+    return [" ".join(tokens[:tail_start]), *tail]
+
+
+def _format_markdown_table(rows: Sequence[Sequence[str]]) -> list[str]:
+    width = max(len(row) for row in rows)
+    formatted: list[str] = []
+    for row in rows:
+        cells = [cell.replace("|", "\\|") for cell in row]
+        cells.extend([""] * (width - len(cells)))
+        formatted.append("| " + " | ".join(cells) + " |")
+    sep = "| " + " | ".join(["---"] * width) + " |"
+    return [formatted[0], sep, *formatted[1:]]
+
+
+def _flush_table_buf(table_buf: list[tuple[str, list[str]]], out: list[str]) -> None:
+    if len(table_buf) >= 2 and any(
+        ch.isdigit() for _, row in table_buf for cell in row for ch in cell
+    ):
+        out.extend(_format_markdown_table([row for _, row in table_buf]))
+    else:
+        out.extend(raw_line for raw_line, _ in table_buf)
+    table_buf.clear()
+
+
+def lines_to_markdown(raw: str) -> str:
+    """Reconstruct Markdown pipe tables for numeric multi-column blocks while keeping prose."""
+    normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+    out: list[str] = []
+    table_buf: list[tuple[str, list[str]]] = []
+    for line in normalized.splitlines():
+        cells = _split_table_cells(line)
+        if cells is not None:
+            table_buf.append((line.rstrip(), cells))
+        else:
+            _flush_table_buf(table_buf, out)
+            out.append(line.rstrip())
+    _flush_table_buf(table_buf, out)
+    return "\n".join(out)
+
+
+def _has_dense_numeric_table(text: str) -> bool:
+    numeric_tokens = 0
+    numeric_lines = 0
+    for line in text.splitlines():
+        line_count = 0
+        for token in line.split():
+            cleaned = token.strip("|")
+            if cleaned and _NUMERIC_TOKEN_RE.match(cleaned):
+                line_count += 1
+        if line_count > 0:
+            numeric_lines += 1
+            numeric_tokens += line_count
+            if numeric_tokens >= 6 and numeric_lines >= 3:
+                return True
+    return False
+
+
+def is_relevant_page(page_text: str, page_number: int) -> bool:
+    """Return True when a 1-based page should be kept by the credit-relevance filter."""
+    if page_number < 1:
+        raise ValueError("page_number must be at least 1")
+    if page_number <= 3:
+        return True
+    if len(page_text.strip()) < BLANK_PAGE_CHAR_THRESHOLD or _SIGNATURE_RE.search(page_text):
+        return False
+    has_fin_or_debt = bool(_FINANCIAL_OR_DEBT_RE.search(page_text))
+    if not has_fin_or_debt and (
+        _EXHIBIT_INDEX_RE.search(page_text) or _COMPENSATION_ONLY_RE.search(page_text)
+    ):
+        return False
+    return bool(_RELEVANT_PAGE_RE.search(page_text)) or _has_dense_numeric_table(page_text)
+
+
+def filter_relevant_pages(
+    pages: Sequence[str], *, preserve_page_numbers: bool = True
+) -> RelevantPages:
+    """Filter extracted PDF pages to cover + financial/debt/numeric pages."""
+    total = len(pages)
+    if total == 0:
+        return RelevantPages(
+            pages=(), kept_page_numbers=(), source_page_count=0, char_reduction_pct=0.0
+        )
+    if not any(page.strip() for page in pages):
+        return RelevantPages(
+            pages=tuple(pages),
+            kept_page_numbers=tuple(range(1, total + 1)),
+            source_page_count=total,
+            char_reduction_pct=0.0,
+        )
+    kept_indices = [idx for idx, text in enumerate(pages, 1) if is_relevant_page(text, idx)]
+    if not any(pages[idx - 1].strip() for idx in kept_indices):
+        kept_indices = list(range(1, total + 1))
+
+    kept_set = set(kept_indices)
+    if preserve_page_numbers:
+        out_pages = tuple(
+            pages[idx - 1] if idx in kept_set else OMITTED_PAGE_TEMPLATE.format(page=idx)
+            for idx in range(1, total + 1)
+        )
+    else:
+        out_pages = tuple(pages[idx - 1] for idx in kept_indices)
+
+    raw_chars = sum(len(page) for page in pages)
+    out_chars = sum(len(page) for page in out_pages)
+    reduction_pct = max(0.0, (raw_chars - out_chars) / raw_chars * 100.0) if raw_chars > 0 else 0.0
+    return RelevantPages(
+        pages=out_pages,
+        kept_page_numbers=tuple(kept_indices),
+        source_page_count=total,
+        char_reduction_pct=reduction_pct,
+    )
+
+
+def ocr_numeric_warnings(text: str) -> tuple[str, ...]:
+    """Return deduplicated OCR numeric-corruption tags without modifying raw text."""
+    return tuple(tag for tag, pattern in _OCR_SIGNATURES if pattern.search(text))
+
+
+def _load_pypdfium2() -> tuple[_PdfiumModule, _PdfiumRawModule] | None:
+    try:
+        pdfium_mod = importlib.import_module("pypdfium2")
+        pdfium_raw = importlib.import_module("pypdfium2.raw")
+    except ImportError:
+        return None
+    return cast(_PdfiumModule, pdfium_mod), cast(_PdfiumRawModule, pdfium_raw)
+
+
+def _is_pdfium_encrypted_error(exc: Exception) -> bool:
+    err_code = getattr(exc, "err_code", None)
+    msg = str(exc).lower()
+    return err_code in (4, 5) or "password" in msg or "security" in msg
+
+
+def _read_pdfium_page(doc: _PdfDocument, idx: int) -> str:
+    page = doc[idx]
+    try:
+        textpage = page.get_textpage()
+        try:
+            raw_text = textpage.get_text_bounded() or ""
+        finally:
+            textpage.close()
+    finally:
+        page.close()
+    return raw_text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _extract_pdfium_doc_pages(doc: _PdfDocument, pdfium_raw: _PdfiumRawModule) -> list[str]:
+    rev = pdfium_raw.FPDF_GetSecurityHandlerRevision(doc.raw)
+    if isinstance(rev, int) and rev != -1:
+        raise ValueError(ENCRYPTED_PDF_ERROR)
+    page_count = len(doc)
+    if page_count > MAX_PDF_PAGES:
+        raise ValueError(f"PDF exceeds page limit ({MAX_PDF_PAGES})")
+    pages: list[str] = []
+    total_chars = 0
+    for idx in range(page_count):
+        raw_text = _read_pdfium_page(doc, idx)
+        total_chars += len(raw_text)
+        if total_chars > MAX_PDF_TEXT_CHARS:
+            raise ValueError("extracted PDF text exceeds limit")
+        pages.append(raw_text)
+    return pages
+
+
+def _extract_with_pypdfium2(raw: bytes) -> list[str] | None:
+    loaded = _load_pypdfium2()
+    if loaded is None:
+        return None
+    pdfium_mod, pdfium_raw = loaded
+    pdfium_error_cls: type[Exception] = getattr(pdfium_mod, "PdfiumError", RuntimeError)
+    with _PDFIUM_LOCK:
+        try:
+            doc = pdfium_mod.PdfDocument(raw)
+            try:
+                return _extract_pdfium_doc_pages(doc, pdfium_raw)
+            finally:
+                doc.close()
+        except pdfium_error_cls as exc:
+            if _is_pdfium_encrypted_error(exc):
+                raise ValueError(ENCRYPTED_PDF_ERROR) from exc
+            LOGGER.debug("pypdfium2 extraction failed; falling back to pypdf: %s", exc)
+            return None
+
+
+def _extract_with_pypdf(raw: bytes) -> list[str]:
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+
+    from deploy_vii.preparation import pdf_page_text
+
+    try:
+        reader = PdfReader(io.BytesIO(raw))
+        if reader.is_encrypted:
+            raise ValueError(ENCRYPTED_PDF_ERROR)
+        raw_pages = list(reader.pages)
+    except AttributeError as error:
+        raise PyPdfError(f"Damaged PDF structure: {error}") from error
+    if len(raw_pages) > MAX_PDF_PAGES:
+        raise ValueError(f"PDF exceeds page limit ({MAX_PDF_PAGES})")
+    pages: list[str] = []
+    total_chars = 0
+    for page in raw_pages:
+        try:
+            raw_text = pdf_page_text(page)[0].replace("\r\n", "\n").replace("\r", "\n")
+        except AttributeError as error:
+            raise PyPdfError(f"Damaged PDF structure: {error}") from error
+        total_chars += len(raw_text)
+        if total_chars > MAX_PDF_TEXT_CHARS:
+            raise ValueError("extracted PDF text exceeds limit")
+        pages.append(raw_text)
+    return pages
+
+
+def extract_pdf_pages(raw: bytes, *, markdown: bool = True) -> list[str]:
+    """Extract normalized per-page PDF text via pypdfium2 with pypdf fallback."""
+    if len(raw) > MAX_PDF_BYTES:
+        raise ValueError("PDF exceeds size limit")
+    pages = _extract_with_pypdfium2(raw)
+    if pages is None:
+        pages = _extract_with_pypdf(raw)
+    return [lines_to_markdown(page) for page in pages] if markdown else pages

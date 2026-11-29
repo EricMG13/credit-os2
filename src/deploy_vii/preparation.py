@@ -24,6 +24,7 @@ from pypdf import PageObject, PdfReader
 from pypdf.errors import PyPdfError
 
 from deploy_vii.contracts import Contract, Coverage, Identifier, Run, Source, Span, Text
+from deploy_vii.pdf_text import ocr_numeric_warnings
 
 MAX_BYTES = 50 * 1024 * 1024
 MAX_EXPANDED_BYTES = 200 * 1024 * 1024
@@ -201,7 +202,14 @@ class _Ocr:
         if not _substantive(text):
             return None, EMPTY_PAGE
         self.read_pages.append(locator)
-        return text, f"{OCR_MARK} (tesseract {self.version}); verify against the original"
+        note = f"{OCR_MARK} (tesseract {self.version}); verify against the original"
+        warnings = ocr_numeric_warnings(text)
+        if warnings:
+            LOGGER.warning(
+                "OCR numeric verification warning for %s: %s", locator, ", ".join(warnings)
+            )
+            note = f"{note}; numeric OCR warning ({', '.join(warnings)})"
+        return text, note
 
 
 def _alnum(text: str) -> int:

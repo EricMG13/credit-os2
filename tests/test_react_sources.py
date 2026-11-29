@@ -198,10 +198,34 @@ def test_pdf_form_text_reaches_source_page_without_changing_original(
     assert isinstance(page.body, bytes)
     assert b"Page heading 2026" in page.body
     assert b"Revenue 4,275.5" in page.body
-    assert b"reading-order" in page.body.lower()
     original = sources.reply(urlsplit(url), layout.runs, snapshot)
     assert original.body == raw
     assert (folder / "inputs" / digest).read_bytes() == raw
+
+
+def test_pdf_form_text_pypdf_fallback_keeps_reading_order_banner(
+    published: tuple[Layout, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from deploy_vii import pdf_text
+
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda: None)
+    layout, snapshot = published
+    raw = form_pdf()
+    digest = hashlib.sha256(raw).hexdigest()
+    name = "Issuer form.pdf"
+    folder = layout.runs / FOLDER
+    (folder / "inputs" / digest).write_bytes(raw)
+    (folder / "workflow.json").write_text(json.dumps({"sources": {name: {"sha256": digest}}}))
+    record = snapshot["workspace"]["runs"]["run-key"]
+    record["evidence"]["sources"] = [{"name": name, "sha256": digest}]
+    url = f"{sources.PREFIX}{FOLDER}/{digest}/{quote(name, safe='')}"
+    page = sources.reply(urlsplit(url + "?page=1"), layout.runs, snapshot)
+    assert isinstance(page.body, bytes)
+    assert b"Page heading 2026" in page.body
+    assert b"Revenue 4,275.5" in page.body
+    assert b"reading-order" in page.body.lower()
 
 
 def test_original_sha_inventory_headers_cannot_turn_hash_into_filename(
