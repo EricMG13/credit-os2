@@ -140,13 +140,11 @@ REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src"
 REACT_FRONTEND = REPO / "react_frontend"
 CONTRACTS = REPO / ".importlinter"
-ENGINE_CONTRACT = (
-    "deploy_vii, the engine, imports neither deploy_workflow nor the issuer library's credit_os"
-)
+ENGINE_CONTRACT = "deploy_vii, the engine, imports nothing from deploy_workflow"
 LAYERS_CONTRACT = "deploy_workflow: services, orchestration, delivery, analytical, engine"
 OWNERS_CONTRACT = "every deploy_workflow.owners module is listed"
 SIGNAL_IDENTITY_CONTRACT = "accounts never depends on Signal identity or services"
-REACT_FRONTEND_CONTRACT = "deploy_vii, deploy_workflow and credit_os never import react_frontend"
+REACT_FRONTEND_CONTRACT = "deploy_vii and deploy_workflow never import react_frontend"
 
 
 def _tree(tmp_path: Path, monkeypatch) -> Path:

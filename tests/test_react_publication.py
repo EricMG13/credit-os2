@@ -5,9 +5,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import update_library
 from library_fixtures import make_run, method, rewrite_completion
 
+from deploy_workflow import update_library
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.library_index import (
     Library,

@@ -16,7 +16,6 @@ from typing import Any
 
 import library_fixtures
 import pytest
-import update_library
 from library_fixtures import make_run, method, with_changes, without_report
 from test_cpos_launch import all_instructions, context_file, issuer_folder
 from test_cpos_register_scope import CREDIT_SCREENING_L10, SCREENING_FIXTURE, _screening_text
@@ -24,7 +23,7 @@ from test_handoff_loop import GOOD, Adapter, check, turn
 
 from deploy_vii import registry
 from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD, PATHWAY_MODULES, Run
-from deploy_workflow import credit_os_chips, library_index, method_scripts
+from deploy_workflow import credit_os_chips, library_index, method_scripts, update_library
 from deploy_workflow.changes import find_prior
 from deploy_workflow.inbox import startup
 from deploy_workflow.model import handoff

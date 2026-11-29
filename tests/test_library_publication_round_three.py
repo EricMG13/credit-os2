@@ -6,7 +6,6 @@ from pathlib import Path
 from threading import Event
 
 import pytest
-import update_library
 from library_fixtures import make_run, method, with_changes
 from test_changes import REGISTERS
 from test_update_library import (
@@ -18,6 +17,7 @@ from test_update_library import (
     write_record,
 )
 
+from deploy_workflow import update_library
 from deploy_workflow.credit_os.source import strict_loads
 
 

@@ -8,9 +8,9 @@ import json
 from pathlib import Path
 
 import pytest
-import update_library
 from library_fixtures import make_run
 
+from deploy_workflow import update_library
 from deploy_workflow.credit_os import evidence
 from deploy_workflow.library_index import Refused
 

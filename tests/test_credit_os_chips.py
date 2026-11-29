@@ -23,6 +23,7 @@ from library_fixtures import (
     method,
 )
 
+from deploy_workflow import update_library
 from deploy_workflow.credit_os.store import workspace_store
 from deploy_workflow.credit_os_catalogue import catalogue
 from deploy_workflow.credit_os_chips import (
@@ -39,7 +40,6 @@ from deploy_workflow.credit_os_chips import (
 from deploy_workflow.library_index import build_library
 
 ROOT = Path(__file__).resolve().parents[1]
-import update_library
 
 KEYS = ("K", "M", "J", "PDF", "Settings")
 

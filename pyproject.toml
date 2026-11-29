@@ -9,9 +9,6 @@ dependencies = [
     "openpyxl==3.1.5",
     "github-copilot-sdk==1.0.28",
     "msal==1.39.0",
-    # The engine rebuilds the library after a run (cpos_launch.update_library_at); the library
-    # imports the engine. The cycle is declared.
-    "issuer-library",
 ]
 
 [project.optional-dependencies]
@@ -32,12 +29,6 @@ required-version = "==0.12.5"
 [tool.uv.build-backend]
 module-root = "src"
 module-name = ["deploy_workflow", "deploy_vii"]
-
-[tool.uv.workspace]
-members = ["apps/issuer-library"]
-
-[tool.uv.sources]
-issuer-library = { workspace = true }
 
 [dependency-groups]
 dev = ["pytest==9.1.1", "ruff==0.17.1", "mypy==2.4.0", "hypothesis==6.170.5", "import-linter==2.16"]

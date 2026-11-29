@@ -2967,13 +2967,54 @@ def test_consolidated_store_resolves_packaged_engine_root(tmp_path):
     assert packaged_store.visual_catalogue() == [{"id": "PACKAGED-1", "name": "Bundle"}]
 
 
-@pytest.mark.parametrize(
-    "module_name",
-    ["source", "evidence", "handoff_fields", "cashflow", "store"],
-)
-def test_transitional_credit_os_aliases_preserve_module_identity(module_name):
-    import importlib
+def test_bare_credit_os_and_update_library_packages_are_removed():
+    import importlib.util
 
-    assert importlib.import_module(f"credit_os.{module_name}") is importlib.import_module(
-        f"deploy_workflow.credit_os.{module_name}"
+    assert importlib.util.find_spec("credit_os") is None
+    assert importlib.util.find_spec("update_library") is None
+
+
+def test_consolidated_update_library_resolves_checkout_and_packaged_roots(tmp_path):
+    import importlib.util
+    import shutil
+
+    from deploy_workflow import update_library
+
+    assert update_library.ROOT == ROOT.resolve()
+    assert update_library.PACKAGED is False
+
+    engine = tmp_path / "engine"
+    pkg_dir = engine / "src/deploy_workflow"
+    pkg_dir.mkdir(parents=True)
+    shutil.copy2(ROOT / "src/deploy_workflow/update_library.py", pkg_dir / "update_library.py")
+
+    spec = importlib.util.spec_from_file_location(
+        "_packaged_update_library", pkg_dir / "update_library.py"
     )
+    assert spec is not None and spec.loader is not None
+    packaged_update_library = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(packaged_update_library)
+
+    assert packaged_update_library.ROOT == engine.resolve()
+    assert packaged_update_library.PACKAGED is True
+
+
+def test_update_library_cli_shim_publishes_workspace_data_js(tmp_path):
+    import subprocess
+    import sys
+
+    workspace = tmp_path / "ws"
+    (workspace / "runs").mkdir(parents=True)
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "apps/issuer-library/update_library.py"),
+            "--workspace",
+            str(workspace),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (workspace / "library/data.js").is_file()

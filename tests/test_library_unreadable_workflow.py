@@ -5,8 +5,9 @@ import zipfile
 from pathlib import Path
 
 import pytest
-import update_library
 from library_fixtures import make_run, method, put
+
+from deploy_workflow import update_library
 
 
 def test_unreadable_workflow_still_publishes_delivered_handoffs(

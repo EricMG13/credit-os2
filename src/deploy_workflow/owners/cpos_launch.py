@@ -14,7 +14,6 @@ import argparse
 import contextlib
 import functools
 import hashlib
-import importlib.util
 import json
 import logging
 import os
@@ -2804,17 +2803,10 @@ def parallel_line(width: int, retained: bool) -> str:
 
 
 def update_library_at(workspace: Path) -> Any:
-    """Rebuild ``workspace/library`` with the library app's ``update_library`` module: a checkout
-    installs it (the issuer-library package), the Windows package lists its folder in the bundled
-    Python's path file. Returns None, after a note, when it is not installed."""
-    try:
-        module = importlib.import_module("update_library")
-    except ModuleNotFoundError as error:
-        if error.name != "update_library":
-            raise
-        print(f"Library not updated: update_library.py not found. {_library_command(workspace)}")
-        return None
-    return module.update_library(workspace)
+    """Rebuild ``workspace/library`` with ``deploy_workflow.update_library``."""
+    from deploy_workflow import update_library
+
+    return update_library.update_library(workspace)
 
 
 def _library_command(workspace: Path) -> str:
