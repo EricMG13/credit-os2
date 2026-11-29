@@ -41,21 +41,27 @@ class _Updater(Protocol):
 
 @dataclass
 class _InFlight:
+    generation: int = 0
     done: threading.Event = field(default_factory=threading.Event)
     data: bytes | None = None
-    error: BaseException | None = None
+    refused_reason: str | None = None
+    error_summary: str | None = None
 
 
 _CACHE_LOCK = threading.Lock()
 _BUILD_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_BUILDS)
 _CACHE: OrderedDict[str, bytes] = OrderedDict()
 _IN_FLIGHT: dict[str, _InFlight] = {}
+_CACHE_GENERATION = 0
 
 
 def clear_cache() -> None:
     """Clear the cached Credit Snapshot workbooks (primarily for tests)."""
+    global _CACHE_GENERATION
     with _CACHE_LOCK:
+        _CACHE_GENERATION += 1
         _CACHE.clear()
+        _IN_FLIGHT.clear()
 
 
 def _feed_bytes(hasher: _Updater, tag: bytes, payload: bytes) -> None:
@@ -65,7 +71,7 @@ def _feed_bytes(hasher: _Updater, tag: bytes, payload: bytes) -> None:
 
 
 def _feed_text(hasher: _Updater, tag: bytes, text: str) -> None:
-    _feed_bytes(hasher, tag, text.encode("utf-8"))
+    _feed_bytes(hasher, tag, text.encode("utf-8", "surrogatepass"))
 
 
 def _scalar_bytes(value: object) -> tuple[bytes, bytes] | None:
@@ -82,7 +88,7 @@ def _scalar_bytes(value: object) -> tuple[bytes, bytes] | None:
     elif isinstance(value, Decimal):
         result = (b"DEC_", str(value).encode("utf-8"))
     elif isinstance(value, str):
-        result = (b"STR_", value.encode("utf-8"))
+        result = (b"STR_", value.encode("utf-8", "surrogatepass"))
     elif isinstance(value, bytes):
         result = (b"BYT_", value)
     elif isinstance(value, datetime):
@@ -165,39 +171,59 @@ def _lookup_or_join(digest: str) -> bytes | tuple[_InFlight, bool]:
         existing = _IN_FLIGHT.get(digest)
         if existing is not None:
             return existing, False
-        flight = _InFlight()
+        flight = _InFlight(generation=_CACHE_GENERATION)
         _IN_FLIGHT[digest] = flight
         return flight, True
 
 
 def _wait_for_flight(flight: _InFlight) -> bytes:
     flight.done.wait()
-    if flight.error is not None:
-        raise flight.error
+    if flight.refused_reason is not None:
+        raise library_index.Refused(flight.refused_reason)
+    if flight.error_summary is not None:
+        raise RuntimeError(f"credit snapshot build failed: {flight.error_summary}")
     if flight.data is None:
         raise RuntimeError("singleflight leader finished without data or error")
     return flight.data
 
 
+def _record_flight_error(flight: _InFlight, exc: BaseException) -> None:
+    if isinstance(exc, library_index.Refused):
+        flight.refused_reason = str(exc)
+        return
+    detail = str(exc)
+    name = type(exc).__qualname__
+    flight.error_summary = f"{name}: {detail}" if detail else name
+
+
 def _build_and_store(digest: str, flight: _InFlight, run: credit_snapshot.SnapshotRun) -> bytes:
+    completed = False
     try:
         with _BUILD_SEMAPHORE:
             data = credit_snapshot_workbook.workbook_bytes(credit_snapshot.gather(run))
+        if not isinstance(data, bytes):
+            raise TypeError("workbook_bytes must return bytes")
+        with _CACHE_LOCK:
+            if flight.generation == _CACHE_GENERATION:
+                _CACHE[digest] = data
+                _CACHE.move_to_end(digest)
+                while len(_CACHE) > MAX_CACHED_WORKBOOKS:
+                    _CACHE.popitem(last=False)
+            flight.data = data
+            completed = True
+        return data
     except BaseException as exc:
         with _CACHE_LOCK:
-            flight.error = exc
-            _IN_FLIGHT.pop(digest, None)
-            flight.done.set()
+            flight.data = None
+            _record_flight_error(flight, exc)
         raise
-    with _CACHE_LOCK:
-        flight.data = data
-        _CACHE[digest] = data
-        _CACHE.move_to_end(digest)
-        while len(_CACHE) > MAX_CACHED_WORKBOOKS:
-            _CACHE.popitem(last=False)
-        _IN_FLIGHT.pop(digest, None)
-        flight.done.set()
-    return data
+    finally:
+        with _CACHE_LOCK:
+            if not completed and flight.refused_reason is None and flight.error_summary is None:
+                flight.error_summary = "credit snapshot build aborted"
+            if _IN_FLIGHT.get(digest) is flight:
+                _IN_FLIGHT.pop(digest, None)
+            flight.done.set()
 
 
 def _cached_workbook(run: credit_snapshot.SnapshotRun) -> bytes:
