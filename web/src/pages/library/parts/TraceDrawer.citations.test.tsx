@@ -26,12 +26,29 @@ const cite = (label: string, quote: string | null): TraceCitation => ({
   sha256: "c".repeat(64),
 });
 
-function draw(lookup: ((item: string) => TraceCitation[] | undefined) | null) {
+function draw(
+  lookup: ((item: string) => TraceCitation[] | undefined) | null,
+  item = trace,
+  cleanSheet = false,
+) {
   render(
     <TraceCitations.Provider value={lookup}>
-      <TraceDrawer trace={trace} evidenceHref="#e" isOpen onClose={() => {}} />
+      <TraceDrawer
+        trace={item}
+        evidenceHref="#e"
+        isOpen
+        cleanSheet={cleanSheet}
+        onClose={() => {}}
+      />
     </TraceCitations.Provider>,
   );
+}
+
+function expectCleanDialog() {
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.querySelector(".cs-limitation")).not.toBeNull();
+  expect(dialog.querySelector(".gap-hatch")).toBeNull();
+  return dialog;
 }
 
 it("shows every citation of the line, not only the first passage", () => {
@@ -64,4 +81,60 @@ it("has one way forward in its footer and one close control", () => {
   draw(null);
   expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
   expect(screen.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute("href", "#e");
+});
+
+it("renders clean-sheet limitation instead of hatched gap box and replaces handoff subtitle when cleanSheet is true", () => {
+  const missingBasisTrace: Trace = {
+    ...trace,
+    heading: "Chart data: leverage",
+    statement: "Period — FY2025\nRevenue — 1250.00\nBasis and limitation — Original filing",
+    derivation: {
+      label: "Evidence retained with this item",
+      value: "",
+      note: null,
+      children: [
+        { label: "Basis was not recorded for this item", value: null, note: null, children: [] },
+      ],
+    },
+    excerpt: null,
+  };
+  draw(() => [cite("two", null)], missingBasisTrace, true);
+  const dialog = expectCleanDialog();
+  expect(dialog).toHaveTextContent("Liquidity · Source table row 5");
+  expect(dialog).not.toHaveTextContent(/Handoff line/i);
+  expect(screen.getByRole("heading", { level: 2, name: "Leverage" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Close" })).toHaveClass(
+    "border-[var(--cs-border-control)]",
+  );
+  const claim = screen.getByText(/Period — FY2025/);
+  expect(claim).toHaveClass("whitespace-pre-line");
+  expect(claim.textContent).not.toContain("Basis and limitation");
+  expect(screen.getByText("Basis was not recorded for this item")).toBeVisible();
+  expect(screen.getByText("No passage text was recorded for this citation.")).toBeVisible();
+});
+
+it("renders clean-sheet limitation when citations list is empty under cleanSheet", () => {
+  draw(() => [], trace, true);
+  expectCleanDialog();
+  expect(screen.getByText("No source passage was recorded for this item.")).toBeVisible();
+});
+
+it("shows a quiet direct-table note when cleanSheet has a recorded basis and no formula steps", () => {
+  draw(
+    null,
+    {
+      ...trace,
+      derivation: {
+        label: "Evidence retained with this item",
+        value: "",
+        note: null,
+        children: [{ label: "Basis", value: "Original filing page 2", note: null, children: [] }],
+      },
+    },
+    true,
+  );
+  expect(
+    screen.getByText("Direct table value — no separate formula steps recorded."),
+  ).toBeVisible();
+  expect(screen.queryByText("No derivation was recorded for this item.")).toBeNull();
 });

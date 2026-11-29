@@ -61,6 +61,19 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
   }
 
   const filtered = useMemo(() => items.filter((item) => matches(item, query)), [items, query]);
+  const hasIssuers = useMemo(() => items.some((item) => item.group === "Issuers"), [items]);
+  const destinationLabels = useMemo(
+    () =>
+      items
+        .filter((item) => item.group === "Destinations")
+        .slice(0, 3)
+        .map((item) => item.label),
+    [items],
+  );
+  const placeholder =
+    destinationLabels.length > 0
+      ? `Jump to ${destinationLabels.join(", ")}${hasIssuers ? ", or issuer" : ""}...`
+      : "Jump to a destination...";
   const hasResults = filtered.length > 0;
   const clampedIndex = hasResults ? Math.min(activeIndex, filtered.length - 1) : -1;
   const activeItem = clampedIndex >= 0 ? filtered[clampedIndex] : undefined;
@@ -126,7 +139,7 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
     }
   };
 
-  const optionId = (id: string) => `${listId}-opt-${id}`;
+  const optionId = (index: number) => `${listId}-opt-${String(index)}`;
 
   return (
     <dialog
@@ -145,7 +158,7 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
         <h2 id={headingId} className="sr-only">
           Command palette
         </h2>
-        <div className="flex items-center gap-2.5 border-b border-[var(--cs-border)] px-3.5 py-3">
+        <div className="cs-palette-search flex items-center gap-2.5 border-b border-[var(--cs-border)] px-3.5 py-3">
           <SearchLg aria-hidden className="size-4 shrink-0 text-[var(--cs-ink-muted)]" />
           <input
             ref={inputRef}
@@ -153,9 +166,9 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
             role="combobox"
             aria-expanded={hasResults}
             aria-controls={hasResults ? listId : undefined}
-            aria-activedescendant={activeItem ? optionId(activeItem.id) : undefined}
-            aria-label="Search destinations and issuers"
-            placeholder="Jump to Library, Coverage, Run activity, or issuer..."
+            aria-activedescendant={clampedIndex >= 0 ? optionId(clampedIndex) : undefined}
+            aria-label={hasIssuers ? "Search destinations and issuers" : "Search destinations"}
+            placeholder={placeholder}
             value={query}
             onChange={(event) => {
               setQuery(event.currentTarget.value);
@@ -185,7 +198,7 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
             {filtered.map((item, index) => (
               <li key={item.id} role="presentation" className="flex">
                 <a
-                  id={optionId(item.id)}
+                  id={optionId(index)}
                   ref={(node) => {
                     if (node) linkRefs.current.set(item.id, node);
                     else linkRefs.current.delete(item.id);
@@ -194,6 +207,9 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
                   aria-selected={index === clampedIndex}
                   href={item.href}
                   onMouseEnter={() => {
+                    setActiveIndex(index);
+                  }}
+                  onFocus={() => {
                     setActiveIndex(index);
                   }}
                   onClick={(event) => {

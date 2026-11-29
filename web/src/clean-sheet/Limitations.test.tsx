@@ -30,6 +30,12 @@ describe("Limitations (OD-03)", () => {
     expect(document.body).not.toHaveTextContent(/This page could not read/i);
   });
 
+  it("exposes both heading level 2 and status roles when statusRole is set", () => {
+    render(<CleanEmptyState title="No matches" description="Try" statusRole />);
+    expect(screen.getByRole("heading", { level: 2, name: "No matches" })).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("No matches");
+  });
+
   it("places aria-live outside role=alert, locks rapid double-clicks, and restores focus", async () => {
     let resolveRetry!: () => void;
     const onRetry = vi.fn(

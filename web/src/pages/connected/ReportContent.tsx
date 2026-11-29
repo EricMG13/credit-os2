@@ -71,8 +71,13 @@ export function HandoffDownload({ run, entry }: { run: PublishedRun; entry: Outp
 
 const traceTarget = (entry: OutputEntry, line?: number) => evidenceToken(entry, line);
 
-function tableStatement(table: Table, row: Table["rows"][number]) {
+function tableStatement(table: Table, row: Table["rows"][number], cleanSheet = false) {
   return displayColumns(table.headers, true, table.rows)
+    .filter(
+      (index) =>
+        !cleanSheet ||
+        !/^basis(?:\s+and\s+limitation)?$/i.test((table.headers[index] ?? "").trim()),
+    )
     .map((index) =>
       row.cells[index] ? [table.headers[index], row.cells[index]].filter(Boolean).join(" — ") : "",
     )
@@ -105,6 +110,7 @@ export function traceDetails(
   section: Section,
   block: Block,
   line: number,
+  cleanSheet = false,
 ) {
   const sourceFree =
     block.type === "table" &&
@@ -140,7 +146,7 @@ export function traceDetails(
     block.type === "text"
       ? readParagraph(block.text).body
       : block.type === "table" && row
-        ? tableStatement(block, row)
+        ? tableStatement(block, row, cleanSheet)
         : section.heading;
   const readerColumns =
     block.type === "table" ? displayColumns(block.headers, false, block.rows) : [];
@@ -297,8 +303,9 @@ function buildTrace(
   line: number,
   target: string,
   pathway?: string | null,
+  cleanSheet = false,
 ): Trace {
-  const details = traceDetails(snapshot, entry, section, block, line);
+  const details = traceDetails(snapshot, entry, section, block, line, cleanSheet);
   const { statement } = details;
   const confidence = section.heading === CONFIDENCE_INPUTS;
   // These generated placeholders carry no citation. Keep every real citation or qualification.
@@ -309,7 +316,7 @@ function buildTrace(
   return {
     title: `Sources for ${section.heading}`,
     heading: section.heading,
-    subtitle: `${moduleName(entry.output.module, pathway)} · Handoff line ${String(line)}`,
+    subtitle: `${moduleName(entry.output.module, pathway)} · ${cleanSheet ? (block.type === "table" ? "Source table row" : "Source line") : "Handoff line"} ${String(line)}`,
     statement: confidence
       ? confidenceStatement(entry)
       : section.heading === FORECAST_INPUTS
@@ -351,11 +358,21 @@ export function traceForLine(
   _index: number,
   line: number,
   pathway?: string | null,
+  cleanSheet = false,
 ) {
   const found = handoffBlockAt(entry, line);
   return (
     found &&
-    buildTrace(snapshot, entry, found.section, found.block, line, traceTarget(entry, line), pathway)
+    buildTrace(
+      snapshot,
+      entry,
+      found.section,
+      found.block,
+      line,
+      traceTarget(entry, line),
+      pathway,
+      cleanSheet,
+    )
   );
 }
 

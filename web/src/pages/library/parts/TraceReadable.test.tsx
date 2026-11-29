@@ -64,3 +64,23 @@ it("says a derivation nobody recorded is not recorded, instead of a bare label",
   expect(screen.getByText("No derivation was recorded for this item.")).toBeVisible();
   expect(screen.queryByText("Evidence retained with this item")).toBeNull();
 });
+
+it("renders InlineLimitation without gap-hatch when cleanSheet is set on an empty derivation", () => {
+  const { container } = render(
+    <DerivationTree
+      cleanSheet
+      node={{ label: "Evidence retained with this item", value: "", note: null, children: [] }}
+    />,
+  );
+  expect(screen.getByText("No derivation was recorded for this item.")).toBeVisible();
+  expect(container.querySelector(".cs-limitation")).not.toBeNull();
+  expect(container.querySelector(".gap-hatch")).toBeNull();
+});
+
+it("renders missing value row without gap-hatch when cleanSheet is set on DerivationTree", () => {
+  const { container } = render(
+    <DerivationTree cleanSheet node={leaf("Basis was not recorded for this item", null)} />,
+  );
+  expect(screen.getByText("Basis was not recorded for this item")).toBeVisible();
+  expect(container.querySelector(".gap-hatch")).toBeNull();
+});

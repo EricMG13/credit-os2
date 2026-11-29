@@ -33,6 +33,7 @@ export function InlineLimitation(props: {
 export function CleanEmptyState(props: {
   title: string;
   description: string;
+  statusRole?: boolean;
   action?: { label: string; href?: string; onPress?: () => void };
   icon?: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 }) {
@@ -40,17 +41,15 @@ export function CleanEmptyState(props: {
   return (
     <section className="cs-empty" aria-label={props.title}>
       <div
-        className="inline-flex size-11 items-center justify-center rounded-[var(--cs-radius-control)] border border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] text-[var(--cs-accent)]"
-        aria-hidden
+        role={props.statusRole ? "status" : undefined}
+        className="inline-flex items-center justify-center gap-2"
       >
-        <Icon aria-hidden className="size-[22px]" />
-      </div>
-      <div className="flex flex-col gap-1.5">
+        <Icon aria-hidden className="size-5 shrink-0 text-[var(--cs-accent)]" />
         <h2 className="cs-heading m-0 text-[18px] leading-[1.3] font-semibold">{props.title}</h2>
-        <p className="m-0 text-sm leading-normal text-[var(--cs-ink-secondary)]">
-          {props.description}
-        </p>
       </div>
+      <p className="-mt-1.5 m-0 text-sm leading-normal text-[var(--cs-ink-secondary)]">
+        {props.description}
+      </p>
       {props.action && (
         <footer className="mt-1 flex justify-center">
           {props.action.href !== undefined ? (
@@ -144,7 +143,9 @@ export function CleanErrorState(props: {
                 aria-busy={isRetrying || undefined}
                 className="cs-util-btn"
               >
-                {props.retryLabel ?? "Try again"}
+                {isRetrying
+                  ? (props.pendingLabel ?? "Retrying…")
+                  : (props.retryLabel ?? "Try again")}
               </button>
             </div>
           )}
