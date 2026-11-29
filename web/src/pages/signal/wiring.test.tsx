@@ -1,11 +1,9 @@
 // A topic order is looked up by its own key: a channel topic named like an Object.prototype member
 // whose order is missing must raise the wiring-fault error, not read an inherited value.
-import { render } from "@testing-library/react";
 import fixture from "../../../fixtures/signal.json";
-import { App } from "../../App";
-import type { LoadResult } from "../../data";
 import type * as SliceModule from "./slice";
 import { readSlice, type SignalSlice } from "./slice";
+import { show } from "./test-helpers";
 
 const actual = await vi.importActual<typeof SliceModule>("./slice");
 vi.mock("./slice", async (importOriginal) => {
@@ -39,12 +37,7 @@ describe("the topic page's order lookup", () => {
   it("throws the wiring-fault error when a topic has no order of its own", () => {
     vi.mocked(readSlice).mockReturnValue({ kind: "ok", data: withoutOrder() });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const ok: LoadResult = {
-      kind: "ok",
-      data: { schema: "credit-os-data/1", issuers: [], signal: fixture.slice },
-    };
-    window.location.hash = "#/signal/main/topic/constructor";
-    expect(() => render(<App result={ok} />)).toThrow(
+    expect(() => show("/signal/main/topic/constructor", fixture.slice)).toThrow(
       'the slice reader let through topic "constructor" with no order',
     );
   });

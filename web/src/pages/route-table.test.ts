@@ -143,39 +143,42 @@ describe("the real page groups", () => {
       expect(routeTable.readers[group](undefined)).toEqual({ kind: "absent" });
     },
   );
+
+  it("holds no /signal routes in the static route table", () => {
+    expect(routeTable.routes.some((r) => r.path.startsWith("/signal"))).toBe(false);
+    expect(Object.keys(routeTable.readers)).toEqual(["library", "model", "run"]);
+  });
 });
 
 describe("declared homes", () => {
-  const sig = "/signal/:space/feed/:tab";
+  const run = "/run/:space/feed/:tab";
   const withHome = (path: string, home: string) => ({ ...route(path), home });
 
   it.each([
-    ["a concrete address its path matches", withHome(sig, "/signal/main/feed/for-you"), 0],
-    ["a route with no home", route(sig), 0],
-    ["a home with a : segment", withHome(sig, "/signal/:space/feed/for-you"), 1],
-    ["a home its path does not match", withHome(sig, "/signal/main/other"), 1],
-    ["a home another route matches first", withHome("/signal/b/c", "/signal/b/c"), 1],
-    ["a home outside the group", withHome("/signal/x", "/model/x"), 1],
-    ["a home with a query", withHome("/signal/:q", "/signal/a?b"), 1],
-    ["a home with an encoded colon", withHome("/signal/:q", "/signal/a%3Ab"), 0],
+    ["a concrete address its path matches", withHome(run, "/run/main/feed/for-you"), 0],
+    ["a route with no home", route(run), 0],
+    ["a home with a : segment", withHome(run, "/run/:space/feed/for-you"), 1],
+    ["a home its path does not match", withHome(run, "/run/main/other"), 1],
+    ["a home another route matches first", withHome("/run/b/c", "/run/b/c"), 1],
+    ["a home outside the group", withHome("/run/x", "/model/x"), 1],
+    ["a home with a query", withHome("/run/:q", "/run/a?b"), 1],
+    ["a home with an encoded colon", withHome("/run/:q", "/run/a%3Ab"), 0],
   ])("%s: %i problem(s)", (_, candidate, count) => {
-    const earlier = candidate.path === "/signal/b/c" ? [route("/signal/:p/c")] : [];
+    const earlier = candidate.path === "/run/b/c" ? [route("/run/:p/c")] : [];
     expect(homeProblems([...earlier, candidate])).toHaveLength(count);
   });
 
   it("names the group when a home leaves it though its route matches", () => {
-    const stray = withHome("/:group/x", "/signal/x");
+    const stray = withHome("/:group/x", "/run/x");
     expect(areaOf(stray.path)).toBe("library");
-    expect(homeProblems([stray])).toEqual(["/:group/x: home /signal/x is outside /library/"]);
+    expect(homeProblems([stray])).toEqual(["/:group/x: home /run/x is outside /library/"]);
   });
 
   it("flags a second home in one group, and only in the same group", () => {
-    const first = withHome("/signal/a", "/signal/a");
-    const second = withHome("/signal/b", "/signal/b");
-    expect(homeProblems([first, second])).toEqual([
-      "/signal/b: group signal already has a home, /signal/a",
-    ]);
-    expect(homeProblems([first, withHome("/run/b", "/run/b")])).toEqual([]);
+    const first = withHome("/run/a", "/run/a");
+    const second = withHome("/run/b", "/run/b");
+    expect(homeProblems([first, second])).toEqual(["/run/b: group run already has a home, /run/a"]);
+    expect(homeProblems([first, withHome("/model/b", "/model/b")])).toEqual([]);
   });
 
   it("finds no problem in the real route table", () => {

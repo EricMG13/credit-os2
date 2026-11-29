@@ -7,7 +7,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 const script = path.join(import.meta.dirname, "fixture-data.mjs");
-const GROUPS = ["library", "model", "run", "signal"];
+const GROUPS = ["library", "model", "run"];
 
 function run(outDir, fixtures) {
   return spawnSync(process.execPath, [script, outDir, ...(fixtures ? [fixtures] : [])], {
@@ -52,7 +52,7 @@ test("the committed fixtures are accepted and data.js holds exactly what they ho
   });
 });
 
-test("four empty fixtures give the schema and no issuers, and no slice", () => {
+test("three empty fixtures give the schema and no issuers, and no slice", () => {
   withDirs({}, (fixtures, out) => {
     const result = run(out, fixtures);
     assert.equal(result.status, 0, result.stderr);
@@ -67,7 +67,7 @@ test("data.js carries exactly the slices the fixtures have, and the library's is
   const files = {
     library: JSON.stringify({ slice: { n: 1 }, issuers: [{ id: "x", name: "X" }] }),
     run: JSON.stringify({ slice: [] }),
-    signal: JSON.stringify({ params: { "/signal/:id": [{ id: "a" }] } }),
+    model: JSON.stringify({ params: { "/model/:id": [{ id: "a" }] } }),
   };
   withDirs(files, (fixtures, out) => {
     const result = run(out, fixtures);
@@ -84,10 +84,10 @@ test("data.js carries exactly the slices the fixtures have, and the library's is
 for (const [label, group, text, mentions] of [
   ["has an unknown top-level key", "model", '{"slyce":{}}', /slyce/],
   ["carries issuers outside library.json", "run", '{"issuers":[]}', /issuers/],
-  ["is an array", "signal", "[]", /JSON object/],
-  ["is null", "signal", "null", /JSON object/],
-  ["is a string", "signal", '"x"', /JSON object/],
-  ["is broken JSON", "signal", "{", /signal\.json/],
+  ["is an array", "run", "[]", /JSON object/],
+  ["is null", "run", "null", /JSON object/],
+  ["is a string", "model", '"x"', /JSON object/],
+  ["is broken JSON", "run", "{", /run\.json/],
   ["has a malformed params entry", "model", '{"params":{"/model/:a":[{"a":1}]}}', /string values/],
 ]) {
   test(`a fixture that ${label} fails and names its file`, () => {

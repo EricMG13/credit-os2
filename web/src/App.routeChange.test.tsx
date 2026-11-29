@@ -23,7 +23,6 @@ const ok: LoadResult = {
     library: library.slice,
     model: read("model").slice,
     run: read("run").slice,
-    signal: read("signal").slice,
   },
 };
 
@@ -115,6 +114,7 @@ describe("the document title", () => {
     ],
     ["#/run/start/start", "Start a run — Start — TransDigm Group — Credit OS"],
     ["#/run/activity/finished", "Run activity — Credit OS"],
+    ["#/signal", "Page not found — Credit OS"],
     ["#/kit", "Component kit — Credit OS"],
     ["#/nowhere", "Page not found — Credit OS"],
   ])("at %s reads %j", (hash, title) => {

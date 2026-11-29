@@ -3,7 +3,6 @@
 // credit, 2 Shipping desk; topics 1 Packaging, 2 Telecoms, 3 Shipping). Paths, bodies, names and
 // sentences are written out by hand.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import fixture from "../../../../fixtures/signal.json";
 import { SignalActionsContext, type SignalActions } from "../actions";
 import { GroupsSection } from "../settings/GroupsSection";
 import type { SignalSettingsRule } from "../slice";
@@ -393,8 +392,8 @@ describe("Topics", () => {
   });
 
   it("says there are no topics yet, with the way to Settings, Topics, and nothing to save", () => {
-    const group = fixture.slice.scenes[0]?.snapshot.settings.groups[0];
-    if (group === undefined) throw new Error("the fixture has a first group");
+    const group = currentWith().scenes[0].snapshot.settings.groups[0];
+    if (group === undefined) throw new Error("the sample has a first group");
     const actions: SignalActions = {
       write: vi.fn(() => Promise.resolve({ refusal: null, reply: {} })),
       reveal: () => undefined,

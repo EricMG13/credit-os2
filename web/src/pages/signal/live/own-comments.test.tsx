@@ -3,7 +3,6 @@
 // the viewer's own reply ("2", under Ines K's comment) and comment ("4"). Paths, bodies, names and
 // sentences are written out by hand.
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import fixture from "../../../../fixtures/signal.json";
 import { settled, show } from "../test-helpers";
 import { currentWith, refusal, serve, showLive, type Snapshot } from "./test-helpers";
 
@@ -70,11 +69,12 @@ describe("which of their own comments a viewer may change", () => {
   });
 
   it("offers neither with no service, whatever a comment says", () => {
-    const slice = structuredClone(fixture.slice);
-    for (const comment of slice.scenes[0]?.snapshot.threads[0]?.comments ?? []) {
-      if (!comment.removed) Object.assign(comment, { canEdit: true, canRemove: true });
-    }
-    show("/signal/main/group/leveraged-credit/thread/corvane-thread", slice);
+    const slice = currentWith((snapshot) => {
+      for (const comment of snapshot.threads[0]?.comments ?? []) {
+        if (!comment.removed) Object.assign(comment, { canEdit: true, canRemove: true });
+      }
+    });
+    show("/signal/main/group/1/thread/1", slice);
     expect(screen.getAllByRole("button", { name: /^Reply to / }).length).toBeGreaterThan(0);
     expect(buttons("Edit your comment")).toEqual([]);
     expect(buttons("Remove your comment")).toEqual([]);
@@ -301,8 +301,7 @@ describe("Admin moderation", () => {
     );
     expect(screen.queryByRole("button", { name: /^Remove (this thread|comment by)/ })).toBeNull();
     cleanup();
-    const slice = structuredClone(fixture.slice);
-    show("/signal/main/group/leveraged-credit/thread/corvane-thread", slice);
+    show("/signal/main/group/1/thread/1", currentWith());
     expect(screen.queryByRole("button", { name: /^Remove (this thread|comment by)/ })).toBeNull();
   });
 

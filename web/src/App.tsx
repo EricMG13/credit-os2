@@ -60,7 +60,6 @@ const BARE_GROUP = new Map<string, SliceKey>([
   ["/library", "library"],
   ["/model", "model"],
   ["/run", "run"],
-  ["/signal", "signal"],
 ]);
 
 /** A group's bare address is its first route with a `home`, drawn as if that address were typed. */

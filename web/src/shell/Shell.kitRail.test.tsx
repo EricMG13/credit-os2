@@ -4,11 +4,11 @@ import { Shell } from "./Shell";
 // OQ-05 (README R10): the component kit is a design page, not a reader's page. It stays reachable
 // by its address (#/kit) and leaves the rail.
 describe("Shell rail without the kit", () => {
-  it("names Library, Model, Run and Signal, in that order, and no Kit", () => {
+  it("names Library, Model and Run, in that order, and no Kit or Signal", () => {
     render(<Shell current="library">content</Shell>);
     const rail = screen.getByRole("navigation", { name: "Areas" });
     const links = within(rail).getAllByRole("link");
-    expect(links.map((a) => a.textContent)).toEqual(["Library", "Model", "Run", "Signal"]);
+    expect(links.map((a) => a.textContent)).toEqual(["Library", "Model", "Run"]);
     expect(links.map((a) => a.getAttribute("href"))).not.toContain("#/kit");
   });
 

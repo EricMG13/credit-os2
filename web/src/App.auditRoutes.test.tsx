@@ -35,7 +35,7 @@ it.each([
   const absent = () => ({ kind: "absent" }) as const;
   const table: RouteTable = {
     routes: [{ path: `/${area}/example`, title, render: () => <></> }],
-    readers: { library: absent, model: absent, run: absent, signal: absent },
+    readers: { library: absent, model: absent, run: absent },
   };
   window.location.hash = `#/${area}/example`;
   render(<App result={{ kind: "missing" }} table={table} />);

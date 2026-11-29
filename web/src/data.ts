@@ -1,12 +1,12 @@
-/** The page groups, each owning one optional member of the data file. */
-export const SLICE_KEYS = ["library", "model", "run", "signal"] as const;
+/** The static page groups, each owning one optional member of the data file. */
+export const SLICE_KEYS = ["library", "model", "run"] as const;
 export type SliceKey = (typeof SLICE_KEYS)[number];
 
 /** A group's member is whatever the data file held, unread: the group's own reader checks it. */
 export type LibraryData = {
   schema: "credit-os-data/1";
   issuers: readonly { id: string; name: string }[];
-} & { [Key in SliceKey]?: unknown };
+} & { [Key in SliceKey]?: unknown } & { signal?: unknown };
 
 export type LoadResult =
   { kind: "ok"; data: LibraryData } | { kind: "missing" } | { kind: "newer"; schema: string };

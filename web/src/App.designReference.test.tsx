@@ -18,7 +18,6 @@ const read = (group: string): Fixture =>
 const library = read("library");
 const model = read("model");
 const run = read("run");
-const signal = read("signal");
 
 const ok: LoadResult = {
   kind: "ok",
@@ -28,7 +27,6 @@ const ok: LoadResult = {
     library: library.slice,
     model: model.slice,
     run: run.slice,
-    signal: signal.slice,
   },
 };
 
@@ -95,8 +93,9 @@ describe("the design-reference line on the static pages", () => {
     },
   );
 
-  it("is not drawn on a Signal page", () => {
-    open(hashes(signal)[0] ?? "");
+  it("is not drawn on retired static #/signal, which renders Page not found", () => {
+    open("#/signal/main/feed/for-you");
+    expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
     expect(screen.queryByText(TITLE)).toBeNull();
   });
 
