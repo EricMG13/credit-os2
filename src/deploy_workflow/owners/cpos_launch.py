@@ -80,6 +80,19 @@ from deploy_workflow.markdown_delivery import (
     markdown_files,
     require_issuer,
 )
+from deploy_workflow.method_specs import (
+    METHOD_MARK,
+    _method_file,
+    method_heading,
+    method_sections,
+    without_notes,
+)
+from deploy_workflow.method_specs import (
+    _scoped_sections as _base_scoped_sections,
+)
+from deploy_workflow.method_specs import (
+    method_text as _base_method_text,
+)
 from deploy_workflow.model.adapter import (
     COPILOT_GH_LOGIN_VARIABLE,
     COPILOT_RUNTIME_VARIABLE,
@@ -169,7 +182,6 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     FORECAST_BLOCK,
     LAYER1_FORECAST_BLOCK,
     MAP_TEXT_RULE,
-    METHOD_MARK,
     PEER_PACK_BLOCK,
     PEER_READER_BLOCK,
     PERIOD_REQUIRED_BLOCK,
@@ -219,7 +231,6 @@ from deploy_workflow.owners.cpos_launch_tables import (
     _pro_forma_issues,
     chart_issues,
 )
-from deploy_workflow.owners.cpos_reader import without_notes
 from deploy_workflow.portfolio_workbook import NOT_COLLECTED, PortfolioCheck
 from deploy_workflow.portfolio_workbook import check as portfolio_check
 from deploy_workflow.portfolio_workbook import instructions as portfolio_instructions
@@ -307,6 +318,7 @@ __all__ = [
     "SOURCES_RULES",
     "STRESS_BLOCK",
     "TRANSPORT_RULES",
+    "TRIMMED_METHODS",
     "UPSTREAM_SCOPE_NOTE",
     "VOICE_RULES",
     "_APPENDIX",
@@ -316,6 +328,7 @@ __all__ = [
     "_charge_notes",
     "_chart_header",
     "_chart_route",
+    "_method_file",
     "_net_debt_issues",
     "_none_rule",
     "_owner_tables",
@@ -326,8 +339,11 @@ __all__ = [
     "chart_issues",
     "cp2_scorecard_block",
     "has_scope",
+    "method_heading",
+    "method_sections",
     "methods_for",
     "pathway_method",
+    "trim_method",
     "without_notes",
 ]
 
@@ -890,75 +906,17 @@ def _layout(
     return layout, tuple(omitted)
 
 
-def method_sections(module: str, pathway: str | None = None) -> list[tuple[str, str]]:
-    """The selected method a module is sent, as (name, text) sections in instruction order. In a
-    pathway that has its own method for the module (`PATHWAY_METHODS`) that is the method;
-    otherwise it is `METHODS[module]`.
-
-    Each section is written into the instructions under a ``=== name sha256 hex ===`` heading, so
-    a run's retained instructions record exactly which method it ran.
-    """
-    return [(name, _method_file(name)) for name in methods_for(module, pathway)]
-
-
-def _method_file(name: str) -> str:
-    """A method file's text; `path § heading` gives the one heading line of any level
-    `#{2,6} heading` and everything under it, to the next heading of the same or higher level."""
-    path, _, heading = name.partition(" § ")
-    text = (ROOT / path).read_text(encoding="utf-8")
-    if not heading:
-        return text
-    found = list(re.finditer(rf"^(#{{2,6}}) {re.escape(heading)}\n", text, re.MULTILINE))
-    if len(found) != 1:
-        raise ValueError(f"{path}: expected one heading {heading!r}, found {len(found)}")
-    start, level = found[0].start(), len(found[0][1])
-    after = re.compile(rf"^#{{1,{level}}} ", re.MULTILINE).search(text, found[0].end())
-    return text[start:] if after is None else text[start : after.start()]
-
-
-def method_heading(name: str, text: str) -> str:
-    """The heading that names one method section and the sha256 of its text."""
-    return f"=== {name} sha256 {_sha(text.encode())} ==="
-
-
 def method_text(module: str, pathway: str | None = None, phases: tuple[str, ...] = ()) -> str:
     """The method block exactly as a module's instructions carry it: each selected section under
     a heading that names it and the sha256 of its whole text, and, for a module in
     `TRIMMED_METHODS`, without the block's repeats (`trim_method`)."""
-    block = "\n\n".join(
-        f"{method_heading(name, text)}\n{text}"
-        for name, text in _scoped_sections(module, pathway, phases)
-    )
-    return trim_method(block) if module in TRIMMED_METHODS else block
-
-
-def _sections(module: str, pathway: str | None) -> list[tuple[str, str]]:
-    """`method_sections` in its one-argument form unless a pathway is named, so a caller (or a test
-    stand-in) that knows only the module is called as before."""
-    if pathway_method(module, pathway) is None:
-        return method_sections(module)
-    return method_sections(module, pathway)
+    return _base_method_text(module, pathway, phases, _sections_fn=method_sections)
 
 
 def _scoped_sections(
     module: str, pathway: str | None, phases: tuple[str, ...]
 ) -> list[tuple[str, str]]:
-    sections = _sections(module, pathway)
-    if not phases:
-        return sections
-    scoped = [
-        part
-        for name, text in sections
-        if (part := cpos_launch_methods.scope_section(name, text, module, phases)) is not None
-    ]
-    steps = [
-        (path, _method_file(path))
-        for phase in phases
-        if (path := cpos_launch_methods.PHASE_STEP_FILES.get(phase)) is not None
-    ]
-    at = next((i for i, (name, _) in enumerate(scoped) if name == _SCORE), len(scoped))
-    scoped[at:at] = steps
-    return scoped
+    return _base_scoped_sections(module, pathway, phases, _sections_fn=method_sections)
 
 
 def register_scope(module: str, pathway: str | None = None, phases: tuple[str, ...] = ()) -> str:

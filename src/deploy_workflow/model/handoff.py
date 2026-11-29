@@ -121,7 +121,7 @@ log = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
-    from deploy_workflow.owners.cpos import HandoffTask
+    from deploy_workflow.handoff_contract import HandoffTask
 
 Check = Callable[["HandoffTask", bytes], tuple[str, ...]]
 MAX_PAGES_PER_READ = 8
@@ -1392,7 +1392,7 @@ class ModuleTools:
         return cleaned, removed
 
     def write_handoff(self, markdown: str) -> str:
-        from deploy_workflow.owners.cpos import _checked_handoff
+        from deploy_workflow.handoff_contract import _checked_handoff
 
         if not isinstance(markdown, str):
             return "ERROR: markdown must be text"

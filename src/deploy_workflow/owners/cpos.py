@@ -51,8 +51,15 @@ from deploy_workflow.changes import (
     pack_builder,
     prior_sources,
 )
-from deploy_workflow.handoff_delivery import (
+from deploy_workflow.handoff_contract import (
     HEADINGS,
+    HandoffTask,
+    _checked_handoff,
+    _proceed,
+    _unheard,
+    request_fingerprint,
+)
+from deploy_workflow.handoff_delivery import (
     DeliveryRequest,
     HandoffInput,
     MarkdownLayout,
@@ -81,6 +88,16 @@ if TYPE_CHECKING:
 
 
 log = logging.getLogger(__name__)
+
+# Names moved to `handoff_contract` (Layer 5); callers and tests keep importing them from here.
+__all__ = [
+    "HEADINGS",
+    "HandoffTask",
+    "_checked_handoff",
+    "_proceed",
+    "_unheard",
+    "request_fingerprint",
+]
 
 # What a run records when CP-8 was planned and not produced (owner, 2026-11-12): the completion
 # record's `changes` line, the delivery manifest's `changes_note`, a run event and stderr.
@@ -189,40 +206,6 @@ class ModuleHalted(RuntimeError):
     was not accepted, and its own acceptance check reads that module's handoff."""
 
 
-def _proceed() -> None:
-    """Nothing stops a module that runs alone."""
-
-
-def _unheard(error: Exception) -> None:
-    """Nobody waits to hear of the failure of a module that runs alone: it is raised."""
-
-
-@dataclass(frozen=True)
-class HandoffTask:
-    """Exact local model inputs; bytes and mapping proxies prevent in-place edits."""
-
-    run: Run
-    module_id: str
-    instructions: bytes
-    sources: Mapping[str, bytes]
-    handoffs: Mapping[str, bytes]
-    attempt: int
-    feedback: tuple[str, ...]
-    draft: bytes | None = None  # Explicit targeted repair; never automatic retry of a sent call.
-    # Every handoff accepted so far in the run: read by the checker alone (prose check 7), so it
-    # is not in the request fingerprint. With modules in flight at once it is still every module
-    # the plan lists before this one (``_Before``): reading it waits for them.
-    accepted: Mapping[str, bytes] = MappingProxyType({})
-    # Raises ``ModuleHalted`` once the launch can no longer accept this module; the executor asks
-    # before each paid exchange, so a module in flight stops at its next call.
-    proceed: Callable[[], None] = _proceed
-    # Called by the executor the moment this module's run is known to have failed: when a
-    # reply is known bad, before the settlement and the log are written, and again with the
-    # failure raised, before the session is drained. With modules in flight at once, nothing
-    # starts after it and no module after this one sends another call.
-    failed: Callable[[Exception], None] = _unheard
-
-
 def _pinned_inputs(base: Path, entries: Mapping[str, HandoffInput]) -> dict[str, bytes]:
     result = {}
     for name, spec in entries.items():
@@ -231,29 +214,6 @@ def _pinned_inputs(base: Path, entries: Mapping[str, HandoffInput]) -> dict[str,
             raise ValueError(f"cpos_input_changed: {name}")
         result[name] = raw
     return result
-
-
-def _checked_handoff(
-    task: HandoffTask,
-    response: bytes,
-    check: Callable[[HandoffTask, bytes], tuple[str, ...]],
-) -> tuple[str, ...]:
-    try:
-        text = response.decode("utf-8")
-    except UnicodeDecodeError:
-        return ("The response must be UTF-8 Markdown.",)
-    actual = tuple(line[3:] for line in text.splitlines() if line.startswith("## "))
-    if actual != HEADINGS:
-        return (
-            "Use exactly these six H2 headings, once in this order: "
-            + "; ".join("## " + heading for heading in HEADINGS)
-            + ". All subsections must use ### or deeper, never ##. "
-            + f"Received H2 headings: {actual!r}.",
-        )
-    issues = check(task, response)
-    if type(issues) is not tuple or any(not isinstance(x, str) or not x.strip() for x in issues):
-        raise ValueError("cpos_check: verifier must return a tuple of nonempty issue strings")
-    return issues
 
 
 def _retain_request(path: Path, raw: bytes, module_id: str) -> bool:
@@ -291,13 +251,6 @@ def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> Non
         record = method_scripts.record(task.module_id, response, task.handoffs, task.run.pathway)
     if record is not None:
         _retain_review(path, json.dumps(record, sort_keys=True, indent=2).encode())
-
-
-def request_fingerprint(inputs: Mapping[str, object]) -> str:
-    """The name of a module's request folder: the sha256 of everything the request was given,
-    instructions included. Each ``<n>.request.json`` there holds these inputs plus its attempt and
-    feedback, so a reader can check that the folder still holds what it was named for."""
-    return _sha(json.dumps(inputs, sort_keys=True).encode())
 
 
 def _handoff(  # noqa: PLR0913 - existing signature

@@ -1,5 +1,6 @@
 """tools/quality_gate.py: which files it takes into scope."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -135,21 +136,29 @@ def test_code_that_only_moved_still_answers_for_names_that_do_not_resolve():
     assert not quality_gate.in_scope(finding("ruff", "gone.py", 5, "F821", "x"), owned, context)
 
 
-SRC = Path(__file__).resolve().parents[1] / "src"
-CONTRACTS = Path(__file__).resolve().parents[1] / ".importlinter"
+REPO = Path(__file__).resolve().parents[1]
+SRC = REPO / "src"
+REACT_FRONTEND = REPO / "react_frontend"
+CONTRACTS = REPO / ".importlinter"
 ENGINE_CONTRACT = (
     "deploy_vii, the engine, imports neither deploy_workflow nor the issuer library's credit_os"
 )
 LAYERS_CONTRACT = "deploy_workflow: services, orchestration, delivery, analytical, engine"
 OWNERS_CONTRACT = "every deploy_workflow.owners module is listed"
 SIGNAL_IDENTITY_CONTRACT = "accounts never depends on Signal identity or services"
+REACT_FRONTEND_CONTRACT = "deploy_vii, deploy_workflow and credit_os never import react_frontend"
 
 
 def _tree(tmp_path: Path, monkeypatch) -> Path:
     """A copy of the repository's packages and import contracts, imported ahead of the real ones."""
     shutil.copytree(SRC, tmp_path / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(
+        REACT_FRONTEND,
+        tmp_path / "react_frontend",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
     shutil.copy(CONTRACTS, tmp_path / ".importlinter")
-    monkeypatch.setenv("PYTHONPATH", str(tmp_path / "src"))
+    monkeypatch.setenv("PYTHONPATH", f"{tmp_path / 'src'}{os.pathsep}{tmp_path}")
     return tmp_path
 
 
@@ -202,9 +211,54 @@ def test_a_new_module_fails_until_it_is_placed_in_a_layer(tmp_path, monkeypatch)
     ]
 
 
+def test_a_deploy_workflow_import_of_react_frontend_breaks_the_gate(tmp_path, monkeypatch):
+    root = _tree(tmp_path, monkeypatch)
+    top = root / "src/deploy_workflow/run_start/__init__.py"
+    top.write_text(top.read_text(encoding="utf-8") + "\nimport react_frontend\n", encoding="utf-8")
+    assert _broken(root) == [
+        ("imports", ".importlinter", "BROKEN", f"name = {REACT_FRONTEND_CONTRACT}")
+    ]
+    assert quality_gate.main(["--root", str(root), "--checks", "imports"]) == 1
+
+
+def test_importlinter_has_zero_ignored_imports():
+    text = CONTRACTS.read_text(encoding="utf-8")
+    assert "ignore_imports" not in text
+    cmd = [
+        sys.executable,
+        "-c",
+        quality_gate.LINT_IMPORTS,
+        "--config",
+        ".importlinter",
+        "--no-cache",
+    ]
+    done = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, check=False)
+    assert done.returncode == 0
+    assert "5 kept, 0 broken" in done.stdout
+    assert "ignored import" not in done.stdout
+
+
+def test_handoff_contract_and_method_specs_parity():
+    from deploy_workflow import handoff_contract, method_specs
+    from deploy_workflow.owners import cpos, cpos_reader
+
+    assert method_specs.ROOT == REPO
+    assert (method_specs.ROOT / "docs/reuse/selected-methods").is_dir()
+    sample = {"module_id": "CP-1", "instructions": "Check.", "sources": {"a": "b"}}
+    assert handoff_contract.request_fingerprint(sample) == cpos.request_fingerprint(sample)
+    block = "### Section\nBody.\nFirst-pass reading notes. A separate reader went through each doc."
+    assert method_specs.without_notes(block) == cpos_reader.without_notes(block)
+
+
 def _layer_members(section: str) -> set[str]:
-    layers = section.split("layers =\n", 1)[1].split("\nignore_imports", 1)[0]
-    return {name.strip() for line in layers.splitlines() for name in line.split(":")}
+    layers = section.split("layers =\n", 1)[1]
+    return {
+        name.strip()
+        for line in layers.splitlines()
+        if line.strip() and not line.lstrip().startswith(";")
+        for name in line.split(":")
+        if name.strip()
+    }
 
 
 def test_both_contracts_name_the_same_owners_modules():
