@@ -215,3 +215,251 @@ def test_both_contracts_name_the_same_owners_modules():
     in_layers = {m.removeprefix("owners.") for m in _layer_members(layers) if "owners." in m}
     assert in_layers == _layer_members(owners)
     assert "cpos_launch" in in_layers and "pins" in in_layers
+
+
+def test_code_gate_uses_merge_base_when_base_branch_advances(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "shared.py").write_text("import os\ny = 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "ancestor")
+    _git(repo, "branch", "-M", "main")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _git(repo, "checkout", "-q", "main")
+    (repo / "shared.py").write_text("y = 2\n", encoding="utf-8")
+    _git(repo, "add", "shared.py")
+    _git(repo, "commit", "-q", "-m", "main advances")
+    _git(repo, "checkout", "-q", "feature")
+
+    result = quality_gate.code_gate(repo, "main")
+    assert result.files == []
+    assert result.findings == []
+
+    # Invalid ref raises GateError, while valid commit with no common ancestor falls back.
+    import pytest
+
+    with pytest.raises(quality_gate.GateError):
+        quality_gate.resolve_base(repo, "no-such-ref")
+    base_sha = subprocess.run(
+        ["git", "rev-parse", "main"], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    _git(repo, "checkout", "--orphan", "unrelated")
+    (repo / "other.py").write_text("z = 1\n", encoding="utf-8")
+    _git(repo, "add", "other.py")
+    _git(repo, "commit", "-q", "-m", "orphan")
+    assert quality_gate.resolve_base(repo, base_sha) == base_sha
+
+
+def test_syntax_error_returns_ruff_finding_without_crashing(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "bad.py").write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    (repo / "bad.py").write_text("x = 1\ndef bad(:\n    pass\n", encoding="utf-8")
+
+    result = quality_gate.code_gate(repo, "HEAD")
+    assert any(f.tool == "ruff" and f.path == "bad.py" for f in result.findings)
+    assert quality_gate.main(["--root", str(repo), "--base", "HEAD", "--checks", "code"]) == 1
+
+
+def test_deleting_decorator_pulls_function_into_scope_unlike_blank_line(tmp_path):
+    repo = _repo(tmp_path)
+    base_src = (
+        "def dec(fn):\n"
+        "    return fn\n\n\n"
+        "def bar():\n"
+        "    unused_bar = 1\n"
+        "    return 2\n\n\n"
+        "@dec\n"
+        "def foo():\n"
+        "    unused_foo = 1\n"
+        "    return 3\n"
+    )
+    (repo / "sample.py").write_text(base_src, encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+
+    # Deleting @dec pulls foo() into owned without pulling bar().
+    (repo / "sample.py").write_text(base_src.replace("@dec\n", ""), encoding="utf-8")
+    result = quality_gate.code_gate(repo, "HEAD")
+    codes = [(f.line, f.code, f.message) for f in result.findings]
+    assert any(code == "F841" and "unused_foo" in msg for _, code, msg in codes)
+    assert not any("unused_bar" in msg for _, _, msg in codes)
+
+    # Deleting a blank line between bar() and @dec/foo() does NOT pull foo() into owned.
+    (repo / "sample.py").write_text(base_src.replace("\n\n\n@dec", "\n\n@dec"), encoding="utf-8")
+    blank_result = quality_gate.code_gate(repo, "HEAD")
+    assert blank_result.findings == []
+
+    # Multi-line decorator deletion also pulls foo() into owned.
+    multi_base = (
+        "def dec(**_kw):\n"
+        "    return lambda fn: fn\n\n\n"
+        "@dec(\n"
+        "    flag=True,\n"
+        ")\n"
+        "def foo():\n"
+        "    unused_multi = 1\n"
+        "    return 3\n"
+    )
+    (repo / "multi.py").write_text(multi_base, encoding="utf-8")
+    _git(repo, "add", "multi.py")
+    _git(repo, "commit", "-q", "-m", "multi")
+    (repo / "multi.py").write_text(
+        multi_base.replace("@dec(\n    flag=True,\n)\n", ""), encoding="utf-8"
+    )
+    multi_result = quality_gate.code_gate(repo, "HEAD")
+    assert any(
+        f.path == "multi.py" and f.code == "F841" and "unused_multi" in f.message
+        for f in multi_result.findings
+    )
+
+
+def test_moved_run_requires_non_blank_lines_and_line_zero_in_scope():
+    places = quality_gate.lost_places({1: "", 2: "", 3: "import os"})
+    assert quality_gate.split_lines("\n\nimport os\n", {1, 2, 3}, places) == {1, 2, 3}
+
+    moved_fn = quality_gate.lost_places({1: "def f():", 2: "", 3: "    a = 1", 4: "    return a"})
+    assert (
+        quality_gate.split_lines("def f():\n\n    a = 1\n    return a\n", {1, 2, 3, 4}, moved_fn)
+        == set()
+    )
+
+    finding = quality_gate.Finding("ruff", "a.py", 0, "E902", "module error")
+    assert quality_gate.in_scope(finding, {"a.py": {1}}, {"a.py": {1}})
+    assert not quality_gate.in_scope(finding, {"a.py": set()}, {"a.py": {1}})
+
+
+def test_imported_syntax_error_does_not_abort_mypy_or_format(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "pkg").mkdir()
+    (repo / "pkg/__init__.py").write_text("", encoding="utf-8")
+    (repo / "pkg/b.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "c.py").write_text("z = 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+
+    (repo / "pkg/__init__.py").write_text("def bad(:\n    pass\n", encoding="utf-8")
+    (repo / "pkg/b.py").write_text("def f(x: int) -> int:\n  return x\n", encoding="utf-8")
+    (repo / "c.py").write_text("def g() -> int:\n  return 'wrong'\n", encoding="utf-8")
+
+    assert quality_gate.main(["--root", str(repo), "--base", "HEAD", "--checks", "code"]) == 1
+    result = quality_gate.code_gate(repo, "HEAD")
+    assert any(f.tool == "ruff" and f.path == "pkg/__init__.py" for f in result.findings)
+    assert any(f.tool == "mypy" and f.path == "c.py" for f in result.findings)
+    assert any(f.tool == "format" and f.path == "pkg/b.py" for f in result.findings)
+    assert any(f.tool == "format" and f.path == "c.py" for f in result.findings)
+
+
+def test_function_deletion_does_not_overreach_and_decorator_removal_tracks_def(tmp_path):
+    repo = _repo(tmp_path)
+    whole_base = (
+        "def keep():\n    return 1\n\n\n"
+        "def removed():\n    return 2\n\n\n"
+        "def untouched():\n    unused_whole = 1\n    return 3\n"
+    )
+    tail_base = (
+        "def edited():\n    x = 1\n    y = 2\ndef untouched():\n    unused_tail = 1\n    return 3\n"
+    )
+    comment_base = "@dec\n# note\ndef foo():\n    unused_comment = 1\n    return 2\n"
+    blank_base = (
+        "def bar():\n    return 1\n\n@dec\ndef foo():\n    unused_blank = 1\n    return 2\n"
+    )
+    (repo / "whole.py").write_text(whole_base, encoding="utf-8")
+    (repo / "tail.py").write_text(tail_base, encoding="utf-8")
+    (repo / "comment.py").write_text(comment_base, encoding="utf-8")
+    (repo / "blank.py").write_text(blank_base, encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+
+    (repo / "whole.py").write_text(whole_base.replace("def removed():\n    return 2\n\n\n", ""))
+    (repo / "tail.py").write_text(tail_base.replace("    y = 2\n", ""))
+    (repo / "comment.py").write_text(comment_base.replace("@dec\n", ""))
+    (repo / "blank.py").write_text(blank_base.replace("@dec\n", "\n"))
+
+    result = quality_gate.code_gate(repo, "HEAD")
+    msgs = [(f.path, f.code, f.message) for f in result.findings]
+    assert not any("unused_whole" in m or "unused_tail" in m for _, _, m in msgs)
+    assert any(p == "comment.py" and c == "F841" and "unused_comment" in m for p, c, m in msgs)
+    assert any(p == "blank.py" and c == "F841" and "unused_blank" in m for p, c, m in msgs)
+
+
+def test_non_utf8_bytes_in_diff_do_not_crash_run(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "latin.py").write_bytes(b"# -*- coding: latin-1 -*-\ndef f():\n    return 'caf\xe9'\n")
+    _git(repo, "add", "latin.py")
+    _git(repo, "commit", "-q", "-m", "base")
+    (repo / "latin.py").write_bytes(b"# -*- coding: latin-1 -*-\ndef f():\n    return 'caf\xe92'\n")
+    assert quality_gate.changed_lines(repo, "HEAD", "latin.py") == {3}
+    owned, _ = quality_gate.scopes(repo, "HEAD", ["latin.py"])
+    assert owned["latin.py"] == {2, 3}
+
+
+def test_unmodified_syntax_error_fails_closed(tmp_path):
+    import pytest
+
+    # Case 1: unmodified broken pkg/__init__.py
+    (tmp_path / "r1").mkdir()
+    r1 = _repo(tmp_path / "r1")
+    (r1 / "pkg").mkdir()
+    (r1 / "pkg/__init__.py").write_text("def broken(:\n", encoding="utf-8")
+    (r1 / "pkg/b.py").write_text("x = 1\n", encoding="utf-8")
+    _git(r1, "add", ".")
+    _git(r1, "commit", "-q", "-m", "base")
+    (r1 / "pkg/b.py").write_text('def f() -> int:\n    return "wrong"\n', encoding="utf-8")
+    with pytest.raises(quality_gate.GateError):
+        quality_gate.code_gate(r1, "HEAD")
+    assert quality_gate.main(["--root", str(r1), "--base", "HEAD", "--checks", "code"]) == 2
+
+    # Case 2: unmodified broken imported module + another modified unparsable file
+    (tmp_path / "r2").mkdir()
+    r2 = _repo(tmp_path / "r2")
+    (r2 / "bad.py").write_text("def broken(:\n", encoding="utf-8")
+    (r2 / "caller.py").write_text("x = 1\n", encoding="utf-8")
+    (r2 / "other_bad.py").write_text("x = 1\n", encoding="utf-8")
+    _git(r2, "add", ".")
+    _git(r2, "commit", "-q", "-m", "base")
+    (r2 / "other_bad.py").write_text("def still_broken(:\n", encoding="utf-8")
+    (r2 / "caller.py").write_text(
+        'import bad\n\n\ndef f() -> int:\n    _ = bad\n    return "wrong"\n', encoding="utf-8"
+    )
+    with pytest.raises(quality_gate.GateError):
+        quality_gate.code_gate(r2, "HEAD")
+    assert quality_gate.main(["--root", str(r2), "--base", "HEAD", "--checks", "code"]) == 2
+
+
+def test_non_utf8_file_reports_ruff_e902_instead_of_format_gate_error(tmp_path):
+    repo = _repo(tmp_path)
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    (repo / "bad_utf8.py").write_bytes(b'x = "\xff"\n')
+
+    assert quality_gate.main(["--root", str(repo), "--base", "HEAD", "--checks", "code"]) == 1
+    result = quality_gate.code_gate(repo, "HEAD")
+    assert any(
+        f.tool == "ruff" and f.path == "bad_utf8.py" and f.code == "E902" for f in result.findings
+    )
+
+
+def test_unparsable_and_bom_edits_fail_closed(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "foo.py").write_text("def ok() -> int:\n    return 1\n", encoding="utf-8")
+    (repo / "latin.py").write_bytes(b"# -*- coding: latin-1 -*-\ndef f():\n    return 'caf\xe9'\n")
+    (repo / "bom.py").write_bytes(b"\xef\xbb\xbfx = 1\n")
+    (repo / "deep.py").write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    (repo / "foo.py").write_bytes(
+        b"def ok() -> int:\n    return 1\n\n\ndef bad():\n    return 'caf\xe9'\n"
+    )
+    (repo / "latin.py").write_bytes(
+        b"# -*- coding: latin-1 -*-\ndef f() -> int:\n    return 'caf\xe92'\n"
+    )
+    (repo / "bom.py").write_bytes(b"\xef\xbb\xbfx = 1\n\n\ndef f() -> int:\n  return 'bad'\n")
+    (repo / "deep.py").write_bytes(b"x = (\n" + b"[\n" * 250 + b"1\n" + b"]\n" * 250 + b")\n")
+    assert quality_gate.main(["--root", str(repo), "--base", "HEAD", "--checks", "code"]) == 1
+    found = {(f.path, f.tool, f.code) for f in quality_gate.code_gate(repo, "HEAD").findings}
+    assert {("foo.py", "ruff", "E902"), ("latin.py", "ruff", "E902")} <= found
+    assert {("bom.py", "mypy", "return-value"), ("bom.py", "format", "FMT")} <= found
+    assert ("deep.py", "python", "syntax") in found
+    assert not quality_gate.in_scope(
+        quality_gate.Finding("ruff", "a.py", 1, "E902", "x"), {"a.py": set()}, {"a.py": {1}}
+    )

@@ -41,7 +41,6 @@ SOURCE_PATHS = (
     "src",
     CP1_ANSWER_KEY,  # imported by a web TypeScript test in newer revisions
     "uv.lock",
-    "tests/fixtures/cp1-instruction-pr/answer-key.json",
     "web",
     ":(exclude)apps/issuer-library/credit_os/web",
     ":(exclude)docs/templates/context-form.html",
@@ -52,25 +51,70 @@ def git(project: Path, *args: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(project), *args])
 
 
+WINDOWS_ILLEGAL_CHARS = frozenset('<>:"|?*\\')
+WINDOWS_RESERVED_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)}
+    | {f"lpt{i}" for i in range(1, 10)}
+)
+RESERVED_BUNDLE_PATHS = frozenset(
+    {"source-commit.txt", "proof-artifacts/connected-build-manifest.json"}
+)
+
+
+def _is_unsafe_segment(part: str) -> bool:
+    if part in {"", ".", ".."}:
+        return True
+    if any(ch in WINDOWS_ILLEGAL_CHARS or ord(ch) < 32 for ch in part):
+        return True
+    if part.endswith((".", " ")):
+        return True
+    low = part.casefold()
+    if low in {".env", "node_modules", ".venv"}:
+        return True
+    if low.startswith(".env.") and low != ".env.example":
+        return True
+    return low.split(".", 1)[0] in WINDOWS_RESERVED_NAMES
+
+
+def _is_unsafe_archive_path(
+    name: str, *, is_symlink: bool, reject_web_dist: bool, is_dir: bool = False
+) -> bool:
+    if is_symlink or not name:
+        return True
+    raw = name[:-1] if is_dir and name.endswith("/") else name
+    parts = raw.split("/")
+    if any(_is_unsafe_segment(part) for part in parts):
+        return True
+    parts_low = tuple(part.casefold() for part in parts)
+    bad_ext = parts_low[-1].endswith((".rtf", ".key", ".pem"))
+    bad_dist = reject_web_dist and parts_low[:2] == ("web", "dist")
+    return bad_ext or bad_dist
+
+
+def _record_archive_path(written: set[str], arcname: str) -> None:
+    folded = "/".join(part.rstrip(". ") for part in PurePosixPath(arcname).parts).casefold()
+    if folded in written:
+        raise ValueError(f"duplicate Windows archive path: {arcname}")
+    written.add(folded)
+
+
 def validate_source(source: ZipFile) -> None:
     paths: set[str] = set()
     for entry in source.infolist():
         name = entry.filename
-        path = PurePosixPath(name)
-        if (
-            path.is_absolute()
-            or any(part in {"..", ".env", "node_modules", ".venv"} for part in path.parts)
-            or name.endswith((".rtf", ".key", ".pem"))
-            or path.parts[:2] == ("web", "dist")
-            or ":" in name
-            or "\\" in name
-            or stat.S_ISLNK(entry.external_attr >> 16)
+        is_symlink = stat.S_ISLNK(entry.external_attr >> 16)
+        if _is_unsafe_archive_path(
+            name, is_symlink=is_symlink, reject_web_dist=True, is_dir=entry.is_dir()
         ):
             raise ValueError(f"unsupported source archive entry: {name}")
-        folded = str(path).casefold()
-        if folded in paths:
-            raise ValueError(f"duplicate Windows archive path: {name}")
-        paths.add(folded)
+        normalized = name.rstrip("/").casefold()
+        if any(
+            normalized == reserved or normalized.startswith(f"{reserved}/")
+            for reserved in RESERVED_BUNDLE_PATHS
+        ):
+            raise ValueError(f"unsupported source archive entry: {name}")
+        _record_archive_path(paths, name)
 
 
 def build_web(source: Path) -> None:
@@ -80,17 +124,32 @@ def build_web(source: Path) -> None:
     subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=source / "web", check=True)
     subprocess.run([npm, "run", "build"], cwd=source / "web", check=True)
     dist = source / "web/dist"
-    if not (dist / "index.html").is_file():
-        raise ValueError("the build did not create web/dist/index.html")
+    if dist.is_symlink():
+        raise ValueError("unsupported build entry: web/dist")
+    for required in ("index.html", "connected.html", "data.js"):
+        if not (dist / required).is_file():
+            raise ValueError(f"the build did not create web/dist/{required}")
     if (dist / "data.js").read_bytes() != (source / "web/public/data.js").read_bytes():
         raise ValueError("the build must contain the empty connected data placeholder")
 
 
 def write_bundle(source: ZipFile, workspace: Path, output: Path) -> None:
     dist = workspace / "web/dist"
+    if dist.is_symlink():
+        raise ValueError("unsupported build entry: web/dist")
+    written: set[str] = set()
     with ZipFile(output, "w", ZIP_DEFLATED) as dest:
         for entry in source.infolist():
+            is_symlink = stat.S_ISLNK(entry.external_attr >> 16)
+            if _is_unsafe_archive_path(
+                entry.filename,
+                is_symlink=is_symlink,
+                reject_web_dist=True,
+                is_dir=entry.is_dir(),
+            ):
+                raise ValueError(f"unsupported source archive entry: {entry.filename}")
             if not entry.is_dir():
+                _record_archive_path(written, entry.filename)
                 dest.writestr(
                     ZipInfo(entry.filename, entry.date_time),
                     source.read(entry),
@@ -100,8 +159,13 @@ def write_bundle(source: ZipFile, workspace: Path, output: Path) -> None:
             if path.is_symlink():
                 raise ValueError(f"unsupported build entry: {path.name}")
             if path.is_file():
-                dest.writestr(f"web/dist/{path.relative_to(dist).as_posix()}", path.read_bytes())
+                arcname = f"web/dist/{path.relative_to(dist).as_posix()}"
+                if _is_unsafe_archive_path(arcname, is_symlink=False, reject_web_dist=False):
+                    raise ValueError(f"unsupported build entry: {arcname}")
+                _record_archive_path(written, arcname)
+                dest.writestr(arcname, path.read_bytes())
         for name in ("SOURCE-COMMIT.txt", "proof-artifacts/connected-build-manifest.json"):
+            _record_archive_path(written, name)
             dest.writestr(name, (workspace / name).read_bytes())
 
 
@@ -125,6 +189,10 @@ def package(project: Path, revision: str, output: Path) -> str:
         build_web(root)
         pending = Path(staging) / output.name
         write_bundle(source, root, pending)
+        with ZipFile(pending) as archive:
+            bad = archive.testzip()
+        if bad is not None:
+            raise ValueError(f"corrupt package archive entry: {bad}")
         with pending.open("rb") as file:
             digest = hashlib.file_digest(file, "sha256").hexdigest()
         pending.replace(output)
