@@ -16,11 +16,15 @@ a gap and cannot become a live constraint or exposure"). It computes nothing a m
 
 from __future__ import annotations
 
+import lzma
 import re
+import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from urllib.parse import unquote
+from xml.etree import ElementTree as ET
+from zipfile import BadZipFile, LargeZipFile
 
 from deploy_vii.inputs.portfolio import SHEETS, Issue, validate_portfolio_bytes
 from deploy_vii.inputs.portfolio_export import ExportReport, recognise, validate_export
@@ -79,13 +83,58 @@ class PortfolioCheck:
 NOT_COLLECTED = PortfolioCheck(collected=False, declared=False)
 
 
-def sheet_names(raw: bytes) -> tuple[str, ...]:
-    """The sheet names of an OOXML workbook, or () when it cannot be read as one."""
+_XLSX_ERRORS = (
+    ValueError,
+    UnicodeError,
+    OSError,
+    BadZipFile,
+    LargeZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    RuntimeError,
+    ET.ParseError,
+    KeyError,
+    IndexError,
+    TypeError,
+    NotImplementedError,
+)
+
+
+def _validate_workbook(name: str, raw: bytes, run_date: date) -> ValidationReport:
+    try:
+        return validate_portfolio_bytes(name, raw, run_date=run_date)
+    except _XLSX_ERRORS as error:
+        return ValidationReport(
+            ok=False,
+            rows=0,
+            issues=(
+                Issue(
+                    file=name,
+                    sheet="Mandate",
+                    cell="A1",
+                    problem=(
+                        "prepare cannot read this file as an OOXML workbook: "
+                        f"{type(error).__name__}: {error}"
+                    ),
+                    fix="save the file as an Excel Workbook (.xlsx) and validate again",
+                ),
+            ),
+        )
+
+
+def _read_sheets(raw: bytes) -> tuple[str, ...] | None:
+    """The sheet names of an OOXML workbook, or None when it cannot be read as one."""
     try:
         coverage = xlsx_content(raw).coverage
-    except Exception:  # noqa: BLE001 - any reader failure means "not a workbook here"
-        return ()
+    except _XLSX_ERRORS:
+        return None
     return tuple(unquote(item.locator.removeprefix("sheet:")) for item in coverage)
+
+
+def sheet_names(raw: bytes) -> tuple[str, ...]:
+    """The sheet names of an OOXML workbook, or () when it cannot be read as one."""
+    return _read_sheets(raw) or ()
 
 
 def is_portfolio_workbook(raw: bytes) -> bool:
@@ -99,16 +148,22 @@ def check(
     name -> bytes; the run's `.xlsx` and `.csv` sources)."""
     if pathway not in PATHWAYS:
         return PortfolioCheck(collected=False, declared=declared)
-    templates = {
-        name: raw
-        for name, raw in sorted(files.items())
-        if name.lower().endswith(".xlsx") and is_portfolio_workbook(raw)
-    }
+    templates: dict[str, bytes] = {}
+    corrupt: dict[str, bytes] = {}
+    for name, raw in sorted(files.items()):
+        if not name.lower().endswith(".xlsx"):
+            continue
+        sheets = _read_sheets(raw)
+        if sheets is None:
+            corrupt[name] = raw
+        elif len(set(sheets) & set(SIGNATURE)) >= SIGNATURE_LEAST:
+            templates[name] = raw
     found = [
-        Workbook(name, validate_portfolio_bytes(name, raw, run_date=run_date))
-        for name, raw in templates.items()
+        Workbook(name, _validate_workbook(name, raw, run_date))
+        for name, raw in sorted({**templates, **corrupt}.items())
     ]
-    rest = {name: raw for name, raw in files.items() if name not in templates}
+    handled = set(templates) | set(corrupt)
+    rest = {name: raw for name, raw in files.items() if name not in handled}
     roles = recognise(rest)
     if roles:
         report = validate_export({name: rest[name] for name in roles}, run_date=run_date)

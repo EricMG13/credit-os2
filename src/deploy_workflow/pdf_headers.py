@@ -98,6 +98,51 @@ def _statement_title_start(lines: list[str]) -> int | None:
     return titles[-1] if titles else None
 
 
+_DURATION_MONTHS = {"three": 3, "six": 6, "nine": 9, "twelve": 12}
+
+
+def _duration_kinds(durations: list[str]) -> list[tuple[str, int]]:
+    return [
+        ("Year", 12) if token == "Year" else (token.title(), _DURATION_MONTHS[token.lower()])
+        for token in durations
+    ] or [("Year", 12)]
+
+
+def _complete_dates_duration_header(span: str, isos: list[str]) -> tuple[str, ...] | None:
+    labels = _duration_labels(span)
+    if not labels or len(labels) not in (1, len(isos)):
+        return None
+    per_col = labels * len(isos) if len(labels) == 1 else labels
+    if all(label in ("Year", "Twelve") for label in per_col):
+        return (" | ".join("FY " + iso for iso in isos),)
+    spans = [
+        _canonical_duration(
+            "Year Ended" if label in ("Year", "Twelve") else f"{label} Months Ended", iso
+        )
+        for label, iso in zip(per_col, isos, strict=True)
+    ]
+    return (" | ".join(spans), " | ".join(iso[:4] for iso in isos))
+
+
+def _years_residue_ok(
+    years_line: str, year_matches: list[re.Match[str]], *, statement: str
+) -> bool:
+    if (
+        statement != "BS"
+        and _duration_labels(years_line) is not None
+        and len(_DATE.findall(years_line)) == len(year_matches)
+    ):
+        return True
+    for left, right in pairwise(year_matches):
+        residue = years_line[left.end() : right.start()]
+        residue = re.sub(rf"(?i)\b(?:notes?|references?|{_MONTH})\b", " ", residue)
+        if re.search(r"[A-Za-z]", residue):
+            return False
+    residue = years_line[year_matches[-1].end() :]
+    residue = re.sub(rf"(?i)\b(?:notes?|references?|{_MONTH})\b", " ", residue)
+    return not re.search(r"[A-Za-z]", residue)
+
+
 def mapping_headers(  # noqa: C901, PLR0911, PLR0912, PLR0915 - pre-existing (C901 52 at base, 48 now)
     page_text: str, *, first_data_line: int, statement: Literal["BS", "IS", "CFS"]
 ) -> tuple[str, ...] | None:
@@ -131,7 +176,8 @@ def mapping_headers(  # noqa: C901, PLR0911, PLR0912, PLR0915 - pre-existing (C9
         full = _DATE.findall(" ".join(candidates))
         if len(full) < 1:
             return None
-        dates = []
+        isos: list[str] = []
+        dates: list[str] = []
         for match in full:
             month, day, year = (
                 (match[0], match[1], match[2]) if match[0] else (match[4], match[3], match[5])
@@ -139,27 +185,16 @@ def mapping_headers(  # noqa: C901, PLR0911, PLR0912, PLR0915 - pre-existing (C9
             iso = _iso(month, day, year)
             if iso is None:
                 return None
+            isos.append(iso)
             dates.append(date.fromisoformat(iso).strftime("%B %d, %Y"))
         if statement == "BS":
             return (" | ".join(dates),)
-        # Ensure each printed end date has a printed duration.
-        span = duration_lines[-1]
-        spans = _DUR.findall(span)
-        if not spans:
-            return None
-        return (" | ".join(_canonical_duration(span, d) for d in dates),)
+        return _complete_dates_duration_header(duration_lines[-1], isos)
     years = _YEARS.findall(years_line)
     if len(years) < 2:
         return None
     year_matches = list(_YEARS.finditer(years_line))
-    for left, right in pairwise(year_matches):
-        residue = years_line[left.end() : right.start()]
-        residue = re.sub(rf"(?i)\b(?:notes?|references?|{_MONTH})\b", " ", residue)
-        if re.search(r"[A-Za-z]", residue):
-            return None
-    residue = years_line[year_matches[-1].end() :]
-    residue = re.sub(rf"(?i)\b(?:notes?|references?|{_MONTH})\b", " ", residue)
-    if re.search(r"[A-Za-z]", residue):
+    if not _years_residue_ok(years_line, year_matches, statement=statement):
         return None
     if statement == "BS":
         # Bind column-specific dates in order; a single explicit AS OF date can
@@ -235,12 +270,8 @@ def mapping_headers(  # noqa: C901, PLR0911, PLR0912, PLR0915 - pre-existing (C9
         month_days = [(m, d) for m, d, _ in complete_dates]
     if not month_days:
         return None
-    span_tokens = durations
-    is_year = "year" in dline.lower()
-    kinds = [
-        (x.title(), 12 if is_year else {"three": 3, "six": 6, "nine": 9, "twelve": 12}[x.lower()])
-        for x in span_tokens
-    ] or [("Year", 12)]
+    kinds = _duration_kinds(durations)
+    is_year = all(months == 12 for _, months in kinds)
     if (
         complete_dates
         and len(complete_dates) < len(years)
@@ -270,14 +301,14 @@ def mapping_headers(  # noqa: C901, PLR0911, PLR0912, PLR0915 - pre-existing (C9
         return (" | ".join(ends),)
     spanrow = []
     for i in range(len(years)):
-        kind, _ = kinds[min(len(kinds) - 1, i // max(1, len(years) // len(kinds)))]
+        kind, months = kinds[min(len(kinds) - 1, i // max(1, len(years) // len(kinds)))]
         md_index = (
             i
             if len(month_days) == len(years)
             else (i // max(1, len(years) // len(month_days)) if len(month_days) > 1 else 0)
         )
         month, day = month_days[md_index]
-        label = "Year Ended " if kind == "Year" else f"{kind} Months Ended "
+        label = "Year Ended " if months == 12 else f"{kind} Months Ended "
         spanrow.append(label + month.title() + " " + day)
     span_row_text = " | ".join(spanrow)
     # One span per column permits distinct ends under a mixed year/date header.

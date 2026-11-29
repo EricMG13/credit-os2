@@ -74,6 +74,32 @@ class Document:
     facts: tuple[Fact, ...]
 
 
+def _attr_str(attrs: dict[str, str | None], name: str, default: str = "") -> str:
+    if name not in attrs:
+        return default
+    value = attrs[name]
+    if value is None:
+        raise ValueError(f"valueless {name} attribute in inline-XBRL")
+    return value
+
+
+def _build_fact(f: dict[str, Any], identifier: str) -> Fact:
+    a = f["attrs"]
+    return Fact(
+        identifier,
+        _attr_str(a, "name"),
+        _attr_str(a, "contextref"),
+        _attr_str(a, "unitref"),
+        "".join(f["text"]).strip(),
+        int(_attr_str(a, "scale", "0")),
+        a.get("sign") == "-",
+        _attr_str(a, "xsi:nil", "false") in {"true", "1"},
+        _attr_str(a, "format"),
+        f["table"],
+        f["row"],
+    )
+
+
 class _Parser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -103,7 +129,7 @@ class _Parser(HTMLParser):
             if local in {"segment", "scenario", "explicitmember", "typedmember"}:
                 self.context["dimensional"] = True
             if local == "identifier":
-                self.context["scheme"] = a.get("scheme", "")
+                self.context["scheme"] = _attr_str(a, "scheme")
         if local == "unit" and a.get("id"):
             self.unit = {"id": a["id"], "measures": [], "divide": False}
         if self.unit is not None and local == "divide":
@@ -162,28 +188,13 @@ class _Parser(HTMLParser):
             self.unit = None
         if tag == "ix:nonfraction" and self.active_facts:
             f = self.active_facts.pop()
-            a = f["attrs"]
             # The id attribute is optional in Inline XBRL 1.1; a fact without one keeps "".
-            identifier = a.get("id") or ""
+            identifier = f["attrs"].get("id") or ""
             if identifier in self.ids:
                 raise ValueError("duplicate inline fact id")
             if identifier:
                 self.ids.add(identifier)
-            self.facts.append(
-                Fact(
-                    identifier,
-                    a.get("name", ""),
-                    a.get("contextref", ""),
-                    a.get("unitref", ""),
-                    "".join(f["text"]).strip(),
-                    int(a.get("scale", "0")),
-                    a.get("sign") == "-",
-                    a.get("xsi:nil", "false") in {"true", "1"},
-                    a.get("format", ""),
-                    f["table"],
-                    f["row"],
-                )
-            )
+            self.facts.append(_build_fact(f, identifier))
         if tag == "table" and self.tables:
             self.tables.pop()
         if self.open_names[tag]:
