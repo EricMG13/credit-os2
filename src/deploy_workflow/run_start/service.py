@@ -77,6 +77,16 @@ failure is 500 ``{"error": "the service failed; see its log"}`` (its cause goes 
     200 ``prior.inputs``: the earlier run's context (dates blank), file names and sizes (never file
     content), level, modules and turns; ``error`` (relative names only) when the folder's listing
     was refused. 404 for an unknown run.
+``GET /api/runs/<run id>/resume``
+    200: the resume preview for a stopped, capped or interrupted run with at least one accepted
+    module (accepted and remaining modules, remaining estimate, hold, cap, prior,
+    ``actor_locked``, ``submitted_by`` and the resume ``digest`` to approve), and records the
+    per-actor issued approval. 404 for an unknown run; 400 when the run cannot be resumed.
+``POST /api/runs/<run id>/resume``
+    Header ``X-Shown-Cap: <USD>``: the resume cap the page displays; 400 when absent or not the
+    issued resume cap. Body ``{"approved": true, "digest": "<digest>", "submitted_by": "<name>"}``.
+    200 ``{"run", "status", "resumed_from", "retained_modules", "cap"}``. Repeating it with the
+    same ``digest`` returns the same run.
 ``GET /api/issuers/<issuer id>`` (``[a-z0-9-]{1,40}``)
     200 ``prior.issuer``: ``{"runs", "latest_as_of", "latest_run", "issuer_name"}``.
 ``POST /api/submissions/<id>/carry``
@@ -216,6 +226,7 @@ _STANDING = re.compile(r"/api/reference-portfolios(?:/([a-z0-9_-]{1,64})(/refres
 _RUN_ID = r"[0-9A-Za-z._-]{1,80}"
 _RUN = re.compile(rf"/api/runs/({_RUN_ID})")
 _RUN_INPUTS = re.compile(rf"/api/runs/({_RUN_ID})/inputs")
+_RUN_RESUME = re.compile(rf"/api/runs/({_RUN_ID})/resume")
 _ISSUER = re.compile(r"/api/issuers/([a-z0-9-]{1,40})")
 _NO_FILES = "that run has no stored documents"
 _RUN_FIELDS = (
@@ -261,6 +272,8 @@ def requires_preparer(method: str, path: str) -> bool:
         }
     if (standing := _STANDING.fullmatch(path)) and standing[1]:
         return method == "POST" or (method == "DELETE" and standing[2] == "/files")
+    if _RUN_RESUME.fullmatch(path):
+        return method in ("GET", "POST")
     return False
 
 
@@ -380,6 +393,8 @@ class Handler(http_base.Handler):
         issuer = _ISSUER.fullmatch(path)
         if issuer:
             raise Reply(200, prior.issuer(self._layout, issuer[1]))
+        if resume := _RUN_RESUME.fullmatch(path):
+            raise Reply(200, self._resume_preview(resume[1]))
         run = _RUN.fullmatch(path)
         if run:
             raise Reply(200, self._run(run[1]))
@@ -391,6 +406,8 @@ class Handler(http_base.Handler):
             self._post_reference(reference[1], url.query if reference[2] else None)
         if (standing := _STANDING.fullmatch(url.path)) and standing[1]:
             self._post_standing(standing[1], standing[2], url.query)
+        if resume := _RUN_RESUME.fullmatch(url.path):
+            self._resume(resume[1], self._json_body())
         found = _SUBMISSION.fullmatch(url.path)
         if not found:
             return
@@ -480,7 +497,11 @@ class Handler(http_base.Handler):
         except standing_portfolios.Busy as busy:
             raise refuse(409, str(busy)) from None
         except submissions.Refused as refusal:
-            missing = str(refusal) in (_UNKNOWN, _UNKNOWN_RUN, standing_portfolios.UNKNOWN)
+            missing = isinstance(refusal, submissions.NotFound) or str(refusal) in (
+                _UNKNOWN,
+                _UNKNOWN_RUN,
+                standing_portfolios.UNKNOWN,
+            )
             raise refuse(404 if missing else 400, str(refusal)) from None
 
     def _upload(self, sid: str, name: str) -> None:
@@ -530,6 +551,71 @@ class Handler(http_base.Handler):
             )
         )
         raise Reply(200, {"run": record.id, "status": record.status})
+
+    def _require_resume_shown_cap(
+        self, run_id: str, digest: str, actor: submissions.RunActor | None
+    ) -> None:
+        """Refuse a resume whose page did not show the issued resume spending cap."""
+        taken = self._guarded(
+            lambda: self._service.scheduler.record_of_resume(run_id, digest, actor)
+        )
+        if taken is not None:
+            expected_cap = taken.cap
+        else:
+            approval = self._guarded(
+                lambda: submissions.issued_resume_approval(self._layout, run_id, actor)
+            )
+            if not approval.digest or not approval.cap:
+                raise refuse(400, submissions.NO_SUMMARY_ISSUED)
+            expected_cap = approval.cap
+        if self.headers.get_all(SHOWN_CAP_HEADER) != [expected_cap]:
+            raise refuse(
+                400,
+                f"this page is out of date: it does not show the resume spending cap of USD "
+                f"{expected_cap}. Review the resume summary again.",
+            )
+
+    def _resume_preview(self, run_id: str) -> dict[str, Any]:
+        sites = self.headers.get_all("Sec-Fetch-Site") or []
+        if any(site.strip().lower() not in ("", "same-origin", "none") for site in sites):
+            raise refuse(403, "cross-site request refused")
+        preview = cast(
+            dict[str, Any],
+            self._guarded(
+                lambda: self._service.scheduler.issue_resume_preview(run_id, self.run_actor())
+            ),
+        )
+        if isinstance(preview.get("reason"), str):
+            preview["reason"] = served_reason(self._layout, preview["reason"])
+        return preview
+
+    def _resume(self, run_id: str, body: Any) -> None:
+        if not isinstance(body, dict) or body.get("approved") is not True:
+            raise refuse(400, "the request needs explicit approval and the resume preview digest")
+        digest = body.get("digest")
+        submitted_by = body.get("submitted_by", "")
+        if not isinstance(digest, str) or not digest or not isinstance(submitted_by, str):
+            raise refuse(400, "the request needs explicit approval and the resume preview digest")
+        actor = self.run_actor()
+        self._require_resume_shown_cap(run_id, digest, actor)
+        record = self._guarded(
+            lambda: self._service.scheduler.resume(
+                run_id,
+                digest,
+                actor=actor,
+                submitted_by=submitted_by,
+            )
+        )
+        raise Reply(
+            200,
+            {
+                "run": record.id,
+                "status": record.status,
+                "resumed_from": record.resumed_from,
+                "retained_modules": list(record.retained_modules),
+                "cap": record.cap,
+            },
+        )
 
     def _run(self, run_id: str) -> dict[str, Any]:
         records, unreadable = runs.load_readable(self._layout)

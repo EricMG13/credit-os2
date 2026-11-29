@@ -8,9 +8,13 @@ import json
 import os
 import shutil
 import sys
+import threading
 import zipfile
+from contextlib import contextmanager
 from dataclasses import asdict
+from datetime import UTC, datetime
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -19,9 +23,11 @@ import pytest
 from inbox_fixtures import HERE, layout, pump, settings, status
 from test_cpos_launch import ISSUER, context_file, issuer_folder
 
+import react_frontend
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD
 from deploy_vii.registry import dependencies
 from deploy_workflow import sector_rv_refresh as srv
+from deploy_workflow.accounts import sessions, store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox import scheduler as scheduler_module
 from deploy_workflow.inbox.layout import ensure_layout
@@ -30,7 +36,9 @@ from deploy_workflow.inbox.scheduler import Scheduler
 from deploy_workflow.model import run_lock
 from deploy_workflow.owners import cpos_custom, cpos_launch
 from deploy_workflow.owners.cpos_launch import update_library_at
-from deploy_workflow.run_start import reference_portfolio, submissions
+from deploy_workflow.run_start import reference_portfolio, service, submissions
+from react_frontend import run_activity
+from react_frontend.auth_gate import COOKIE
 from tools import synthetic_reference_portfolios as synthetic
 
 pytest_plugins = ["inbox_fixtures"]
@@ -1195,3 +1203,583 @@ def test_reference_portfolio_collision_in_new_id_and_cleanup_protection(
     ):
         scheduler.resume(old.id, preview["digest"], submitted_by="Alex M")
     assert orphan.is_dir()
+
+
+# ---------------------------------------------------------------------------
+# 6. HTTP resume endpoints, auth/read-only enforcement, and run_activity
+# ---------------------------------------------------------------------------
+
+
+def _raw_http_call(
+    port: int,
+    method: str,
+    path: str,
+    body: bytes | None = None,
+    *,
+    headers: list[tuple[str, str]] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    host = f"127.0.0.1:{port}"
+    conn = HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.putrequest(method, path, skip_host=True)
+        conn.putheader("Host", host)
+        if method != "GET":
+            conn.putheader("Origin", f"http://{host}")
+            conn.putheader("Content-Length", str(len(body or b"")))
+            conn.putheader("Content-Type", "application/json")
+        for key, value in headers or []:
+            conn.putheader(key, value)
+        conn.endheaders()
+        if body:
+            conn.send(body)
+        resp = conn.getresponse()
+        return resp.status, json.loads(resp.read())
+    finally:
+        conn.close()
+
+
+def _http_call(
+    port: int,
+    method: str,
+    path: str,
+    body: dict[str, Any] | bytes | None = None,
+    *,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    raw = json.dumps(body).encode("utf-8") if isinstance(body, dict) else body
+    host = f"127.0.0.1:{port}"
+    req_headers: dict[str, str] = {"Host": host}
+    if method != "GET":
+        req_headers["Origin"] = f"http://{host}"
+        req_headers["Content-Length"] = str(len(raw or b""))
+        if isinstance(body, dict):
+            req_headers["Content-Type"] = "application/json"
+    if headers:
+        req_headers.update(headers)
+    conn = HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request(method, path, body=raw, headers=req_headers)
+        resp = conn.getresponse()
+        return resp.status, json.loads(resp.read())
+    finally:
+        conn.close()
+
+
+@contextmanager
+def _serve_thread(server: Any) -> Any:
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def _minimal_web(web: Path) -> Path:
+    web.mkdir(parents=True, exist_ok=True)
+    (web / "index.html").write_text(
+        '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" '
+        "content=\"connect-src 'none'\"></head><body>fixture</body></html>",
+        encoding="utf-8",
+    )
+    return web
+
+
+def _mint_account(
+    accounts_dir: Path,
+    *,
+    object_id: str,
+    given_name: str,
+    family_name: str,
+    profile_type: str,
+) -> tuple[int, str]:
+    db = store.open_db(accounts_dir)
+    try:
+        now = datetime.now(UTC)
+        acct = store.register_reader(
+            db,
+            tenant_id="tenant-1",
+            object_id=object_id,
+            name=f"{given_name} {family_name}",
+            email=f"{object_id}@example.com",
+            given_name=given_name,
+            family_name=family_name,
+            now=now,
+        )
+        if profile_type != "reader":
+            store.set_profile_type(db, acct.id, profile_type)
+        token = sessions.mint_session(db, acct.id, now=now)
+        return acct.id, token
+    finally:
+        db.close()
+
+
+def test_service_http_resume_preview_validation_and_idempotency(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
+    monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps({"fail_on": "CP-0"}))
+    non_resumable = _upload_and_submit(
+        scheduler, root, tmp_path, pathway="lite_credit_assessment", issuer_id="nr1"
+    )
+    pump(
+        scheduler,
+        lambda: all(r.status not in ("queued", "running") for r in load_all(layout(root))),
+        limit=120,
+    )
+
+    with _serve_thread(service.make_server(scheduler, "127.0.0.1", 0)) as port:
+        assert _http_call(port, "GET", "/api/runs/does-not-exist/resume")[0] == 404
+        st_nr, nr_body = _http_call(port, "GET", f"/api/runs/{non_resumable.id}/resume")
+        assert st_nr == 400 and isinstance(nr_body["error"], str) and nr_body["error"]
+
+        st_get, preview = _http_call(port, "GET", f"/api/runs/{old.id}/resume")
+        assert st_get == 200
+        assert preview["accepted_modules"] == ["CP-0"]
+        assert preview["remaining_modules"]
+        assert preview["cap"]
+        assert preview["hold"]
+        assert preview["estimated_remaining"] is not None
+        assert preview["previous_spent"] is not None
+        assert preview["digest"]
+        assert preview["actor_locked"] is False
+        assert preview["submitted_by"] == "Ana L"
+
+        cap = str(preview["cap"])
+        digest = str(preview["digest"])
+        path = f"/api/runs/{old.id}/resume"
+        good_payload = {"approved": True, "digest": digest, "submitted_by": "Alex M"}
+
+        # Missing or wrong X-Shown-Cap -> 400 out-of-date
+        for hdrs in (None, {service.SHOWN_CAP_HEADER: "999"}):
+            st, err = _http_call(port, "POST", path, good_payload, headers=hdrs)
+            assert st == 400 and "out of date" in err["error"]
+
+        cap_hdr = {service.SHOWN_CAP_HEADER: cap}
+        for bad_payload in (
+            {"approved": False, "digest": digest, "submitted_by": "Alex M"},
+            {"approved": 1, "digest": digest, "submitted_by": "Alex M"},
+            {"approved": True, "submitted_by": "Alex M"},
+            {"approved": True, "digest": "0" * 64, "submitted_by": "Alex M"},
+            {"approved": True, "digest": digest, "submitted_by": "invalid-name"},
+        ):
+            assert _http_call(port, "POST", path, bad_payload, headers=cap_hdr)[0] == 400
+
+        st_ok, created = _http_call(port, "POST", path, good_payload, headers=cap_hdr)
+        assert st_ok == 200
+        assert created["status"] == "queued"
+        assert created["resumed_from"] == old.id
+        assert created["retained_modules"] == ["CP-0"]
+        assert created["cap"] == cap
+        new_id = created["run"]
+
+        # Issued approval was cleared, yet idempotent repeat POST returns the same run ID
+        assert not (layout(root).state / f".resume-{old.id}-local.issued").exists()
+        st_rep1, rep1 = _http_call(port, "POST", path, good_payload, headers=cap_hdr)
+        assert st_rep1 == 200 and rep1["run"] == new_id
+
+        # Pump resumed run to completion; repeat POST after resumed run ends still returns same ID
+        monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps({}))
+        pump(
+            scheduler,
+            lambda: all(r.status not in ("queued", "running") for r in load_all(layout(root))),
+            limit=120,
+        )
+        assert {r.id: r for r in load_all(layout(root))}[new_id].status == "finished"
+        st_rep2, rep2 = _http_call(port, "POST", path, good_payload, headers=cap_hdr)
+        assert st_rep2 == 200 and rep2["run"] == new_id
+        # Wrong X-Shown-Cap on idempotent replay -> 400
+        assert (
+            _http_call(port, "POST", path, good_payload, headers={service.SHOWN_CAP_HEADER: "999"})[
+                0
+            ]
+            == 400
+        )
+
+
+def test_resume_preview_strips_server_paths_and_rejects_bad_cap_and_cross_site(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
+    lay = layout(root)
+    secret_reason = (
+        f"could not be filed: [Errno 13] Permission denied: '{root}/_engine/library/secret.json'"
+    )
+    updated = Record(**{**asdict(old), "reason": secret_reason})
+    save(lay, updated)
+    scheduler._records[old.id] = updated
+    path = f"/api/runs/{old.id}/resume"
+
+    with _serve_thread(service.make_server(scheduler, "127.0.0.1", 0)) as port:
+        st_run, run_body = _http_call(port, "GET", f"/api/runs/{old.id}")
+        st_prev, preview = _http_call(port, "GET", path)
+        assert st_run == 200 and st_prev == 200
+        assert str(root) not in preview["reason"]
+        assert preview["reason"] == run_body["reason"]
+
+        cap = str(preview["cap"])
+        digest = str(preview["digest"])
+        raw_good = json.dumps(
+            {"approved": True, "digest": digest, "submitted_by": "Alex M"}
+        ).encode("utf-8")
+        for bad_hdrs in (
+            [(service.SHOWN_CAP_HEADER, cap), (service.SHOWN_CAP_HEADER, cap)],
+            [(service.SHOWN_CAP_HEADER, f"{cap} ")],
+            [(service.SHOWN_CAP_HEADER, f"{cap}.00")],
+        ):
+            assert _raw_http_call(port, "POST", path, raw_good, headers=bad_hdrs)[0] == 400
+        assert (
+            _http_call(
+                port,
+                "POST",
+                path,
+                {"approved": "true", "digest": digest, "submitted_by": "Alex M"},
+                headers={service.SHOWN_CAP_HEADER: cap},
+            )[0]
+            == 400
+        )
+
+
+def test_react_frontend_auth_and_readonly_resume(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
+    accounts_dir = tmp_path / "accounts"
+    _, reader_tok = _mint_account(
+        accounts_dir,
+        object_id="oid-reader",
+        given_name="Rita",
+        family_name="Reader",
+        profile_type="reader",
+    )
+    a1_id, a1_tok = _mint_account(
+        accounts_dir,
+        object_id="oid-a1",
+        given_name="Alice",
+        family_name="Analyst",
+        profile_type="analyst",
+    )
+    _, a2_tok = _mint_account(
+        accounts_dir,
+        object_id="oid-a2",
+        given_name="Bob",
+        family_name="Analyst",
+        profile_type="analyst",
+    )
+    web = _minimal_web(tmp_path / "web")
+    path = f"/api/runs/{old.id}/resume"
+    assert service.requires_preparer("GET", path) is True
+    assert service.requires_preparer("POST", path) is True
+
+    models = {"gpt-6.1-sol": frozenset({"medium", "high"})}
+    with (
+        react_frontend.make_server(
+            root, web=web, sign_in=True, accounts_dir=accounts_dir, copilot_models=models
+        ) as srv_auth,
+        _serve_thread(srv_auth) as port,
+    ):
+        reader_hdr = {"Cookie": f"{COOKIE}={reader_tok}"}
+        a1_hdr = {"Cookie": f"{COOKIE}={a1_tok}"}
+        a2_hdr = {"Cookie": f"{COOKIE}={a2_tok}"}
+
+        assert _http_call(port, "GET", path, headers=reader_hdr)[0] == 403
+        assert _http_call(port, "POST", path, {"approved": True}, headers=reader_hdr)[0] == 403
+
+        issued_a1 = layout(root).state / f".resume-{old.id}-a{a1_id}.issued"
+        st_xsite, _ = _http_call(
+            port,
+            "GET",
+            path,
+            headers={
+                **a1_hdr,
+                "Sec-Fetch-Site": "cross-site",
+                "Sec-Fetch-Mode": "navigate",
+                "Sec-Fetch-Dest": "document",
+            },
+        )
+        assert st_xsite == 403
+        assert not issued_a1.exists()
+
+        st_p, preview = _http_call(port, "GET", path, headers=a1_hdr)
+        assert st_p == 200
+        assert preview["actor_locked"] is True
+        assert preview["submitted_by"] == "Alice A"
+
+        payload = {"approved": True, "digest": preview["digest"], "submitted_by": "Forged Z"}
+        cap_hdr = {service.SHOWN_CAP_HEADER: str(preview["cap"])}
+
+        # Second Analyst cannot reuse first Analyst's issued approval before or after submit
+        assert _http_call(port, "POST", path, payload, headers={**a2_hdr, **cap_hdr})[0] == 400
+
+        st_ok, created = _http_call(port, "POST", path, payload, headers={**a1_hdr, **cap_hdr})
+        assert st_ok == 200
+        rec = {r.id: r for r in load_all(layout(root))}[created["run"]]
+        assert rec.account_id == a1_id and rec.submitted_by == "Alice A"
+
+        assert _http_call(port, "POST", path, payload, headers={**a2_hdr, **cap_hdr})[0] == 400
+
+    with (
+        react_frontend.make_server(root, web=web, read_only=True) as srv_ro,
+        _serve_thread(srv_ro) as ro_port,
+    ):
+        assert _http_call(ro_port, "POST", path, {"approved": True, "digest": "x"})[0] == 405
+
+
+def test_run_activity_resume_fields(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
+    monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps({"fail_on": "CP-0"}))
+    zero_acc = _upload_and_submit(
+        scheduler, root, tmp_path, pathway="lite_credit_assessment", issuer_id="za1"
+    )
+    pump(
+        scheduler,
+        lambda: all(r.status not in ("queued", "running") for r in load_all(layout(root))),
+        limit=120,
+    )
+    lay = layout(root)
+
+    listing_before = run_activity.listing(lay).body
+    ended_before = {item["id"]: item for item in listing_before["ended"]}
+    assert ended_before[old.id]["resumable"] is True
+    assert run_activity.reply(lay, old.id).body["resumable"] is True
+    for omitted in ("active_resume", "resumed_from", "retained_modules"):
+        assert omitted not in ended_before[old.id]
+    for omitted in ("resumable", "active_resume", "resumed_from", "retained_modules"):
+        assert omitted not in ended_before[zero_acc.id]
+        assert omitted not in run_activity.reply(lay, zero_acc.id).body
+
+    preview = scheduler.issue_resume_preview(old.id)
+    resumed = scheduler.resume(old.id, preview["digest"], submitted_by="Alex M")
+    listing_during = run_activity.listing(lay).body
+    ended_during = {item["id"]: item for item in listing_during["ended"]}
+    live_during = {item["id"]: item for item in listing_during["runs"]}
+    assert ended_during[old.id]["active_resume"] == resumed.id
+    assert "resumable" not in ended_during[old.id]
+    assert live_during[resumed.id]["resumed_from"] == old.id
+
+    old_reply = run_activity.reply(lay, old.id).body
+    assert old_reply["active_resume"] == resumed.id and "resumable" not in old_reply
+    new_reply = run_activity.reply(lay, resumed.id).body
+    assert new_reply["resumed_from"] == old.id
+    assert new_reply["retained_modules"] == list(resumed.retained_modules)
+
+
+def test_run_activity_synthetic_origin_and_cycle_guard(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
+    launcher = _write_test_launcher(root)
+    scheduler = Scheduler(settings(root, launcher=(sys.executable, launcher)))
+    monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps({"crash_delivery": True}))
+    deliv_parent = _upload_and_submit(
+        scheduler, root, tmp_path, pathway="lite_credit_assessment", issuer_id="dp1"
+    )
+    pump(scheduler, lambda: status(root) == ["failed"], limit=120)
+    lay = layout(root)
+
+    parent_calls = lay.runs / deliv_parent.id / "live" / "calls.jsonl"
+    syn_lines = []
+    for line in parent_calls.read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        row["reported_model"] = "synthetic"
+        row["request_id"] = "synthetic"
+        syn_lines.append(json.dumps(row))
+    parent_calls.write_text("\n".join(syn_lines) + "\n", encoding="utf-8")
+
+    dp_preview = scheduler.issue_resume_preview(deliv_parent.id)
+    deliv_child = scheduler.resume(deliv_parent.id, dp_preview["digest"], submitted_by="Alex M")
+    monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps({}))
+    pump(
+        scheduler,
+        lambda: all(r.status not in ("queued", "running") for r in load_all(lay)),
+        limit=120,
+    )
+    assert not (lay.runs / deliv_child.id / "live" / "calls.jsonl").exists()
+    assert run_activity.reply(lay, deliv_child.id).body["execution"] == "synthetic"
+
+    # Mixed provenance: child also made live-provider calls after synthetic parent -> None
+    child_calls = lay.runs / deliv_child.id / "live" / "calls.jsonl"
+    child_calls.parent.mkdir(parents=True, exist_ok=True)
+    first_row = json.loads(syn_lines[0])
+    first_row["reported_model"] = "gpt-6.1-sol"
+    first_row["request_id"] = "live-req-1"
+    child_calls.write_text(json.dumps(first_row) + "\n", encoding="utf-8")
+    assert run_activity.reply(lay, deliv_child.id).body["execution"] is None
+
+    # Cyclic resumed_from metadata without calls.jsonl does not infinite-loop
+    cyc_lay = ensure_layout(root / "cyc")
+    for rid, parent_id in (("run-a", "run-b"), ("run-b", "run-a")):
+        save(
+            cyc_lay,
+            Record(
+                rid,
+                "lite_credit_assessment",
+                rid,
+                "failed",
+                "2026-11-29T00:00:00Z",
+                resumed_from=parent_id,
+                retained_modules=("CP-0",),
+            ),
+        )
+        run_dir = cyc_lay.runs / rid
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "workflow.json").write_text(
+            json.dumps({"execution": "live-provider"}), encoding="utf-8"
+        )
+    assert run_activity.reply(cyc_lay, "run-a").body["execution"] is None
+
+
+def _seed_provenance_run(lay: Any, rid: str, *, resumed_from: str = "") -> Path:
+    save(
+        lay,
+        Record(
+            rid,
+            "lite_credit_assessment",
+            rid,
+            "failed",
+            "2026-11-29T00:00:00Z",
+            issuer_id="iss1",
+            issuer_name="Issuer 1",
+            as_of="2026-11-01",
+            model="gpt",
+            effort="balanced",
+            config="copilot-sol-medium",
+            resumed_from=resumed_from,
+            retained_modules=("CP-0",) if resumed_from else (),
+        ),
+    )
+    run_dir = lay.runs / rid
+    run_dir.mkdir(parents=True, exist_ok=True)
+    ident = {
+        "run_id": "iss1-2026-11-01-lite_credit_assessment-copilot-sol-medium",
+        "issuer_id": "iss1",
+        "issuer_name": "Issuer 1",
+        "as_of": "2026-11-01",
+        "pathway": "lite_credit_assessment",
+    }
+    (run_dir / "identity.json").write_text(json.dumps({"run": ident}), encoding="utf-8")
+    (run_dir / "workflow.json").write_text(
+        json.dumps({"execution": "live-provider", "run": ident, "instructions": {"CP-0": {}}}),
+        encoding="utf-8",
+    )
+    return run_dir
+
+
+def _write_provenance_calls(run_dir: Path, *, synthetic_call: bool) -> None:
+    live = run_dir / "live"
+    live.mkdir(parents=True, exist_ok=True)
+    row = {
+        "schema_version": "model-call/1",
+        "run_id": "iss1-2026-11-01-lite_credit_assessment-copilot-sol-medium",
+        "case_id": "iss1",
+        "pathway": "lite_credit_assessment",
+        "module_id": "CP-0",
+        "step_id": "step-1",
+        "attempt": 1,
+        "call_index": 0,
+        "config_id": "copilot-sol-medium",
+        "provider": "copilot",
+        "requested_model": "gpt-6.1-sol",
+        "reported_model": "synthetic" if synthetic_call else "gpt-6.1-sol",
+        "requested_effort": "medium",
+        "invocation_digest": "0" * 64,
+        "request_id": "synthetic" if synthetic_call else "live-req-1",
+        "http_status": 200,
+        "started_at": "2026-11-29T00:00:00Z",
+        "first_byte_at": "2026-11-29T00:00:00Z",
+        "finished_at": "2026-11-29T00:00:01Z",
+        "input_tokens": 10,
+        "cached_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 5,
+        "reasoning_tokens": 0,
+        "reserved_usd": "0.01",
+        "settled_usd": "0.001",
+        "cost_status": "computed",
+        "tool_calls": [],
+        "submit_sha256": None,
+        "error_class": None,
+        "error": None,
+    }
+    (live / "calls.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+
+def test_run_activity_full_chain_provenance_and_symlinks(root: Path) -> None:
+    # 1. 3-hop mixed chain: r0 synthetic -> r1 live -> r2 (delivery-only and own live calls)
+    lay_mix = ensure_layout(root / "mix")
+    _write_provenance_calls(_seed_provenance_run(lay_mix, "r0"), synthetic_call=True)
+    _write_provenance_calls(
+        _seed_provenance_run(lay_mix, "r1", resumed_from="r0"), synthetic_call=False
+    )
+    r2_dir = _seed_provenance_run(lay_mix, "r2", resumed_from="r1")
+    assert run_activity.reply(lay_mix, "r2").body["execution"] is None
+    _write_provenance_calls(r2_dir, synthetic_call=False)
+    assert run_activity.reply(lay_mix, "r2").body["execution"] is None
+
+    # 2. Symlinked ancestor runs/<parent> (both direct child and 3-hop intermediate)
+    lay_pdir = ensure_layout(root / "pdir")
+    _write_provenance_calls(_seed_provenance_run(lay_pdir, "gp"), synthetic_call=False)
+    p_dir = _seed_provenance_run(lay_pdir, "p", resumed_from="gp")
+    _write_provenance_calls(p_dir, synthetic_call=True)
+    real_p = lay_pdir.runs / "p-real"
+    p_dir.rename(real_p)
+    p_dir.symlink_to(real_p)
+    c_dir = _seed_provenance_run(lay_pdir, "c", resumed_from="p")
+    assert run_activity.reply(lay_pdir, "c").body["execution"] is None
+    _write_provenance_calls(c_dir, synthetic_call=False)
+    assert run_activity.reply(lay_pdir, "c").body["execution"] is None
+
+    # 3. Symlinked parent/live and symlinked parent/live/calls.jsonl
+    lay_live = ensure_layout(root / "plive")
+    p_live = _seed_provenance_run(lay_live, "p-live")
+    real_live = p_live / "live_real"
+    real_live.mkdir()
+    (p_live / "live").symlink_to(real_live)
+    c_live = _seed_provenance_run(lay_live, "c-live", resumed_from="p-live")
+    _write_provenance_calls(c_live, synthetic_call=False)
+    assert run_activity.reply(lay_live, "c-live").body["execution"] is None
+
+    lay_calls = ensure_layout(root / "pcalls")
+    _write_provenance_calls(_seed_provenance_run(lay_calls, "gp"), synthetic_call=False)
+    p_calls = _seed_provenance_run(lay_calls, "p", resumed_from="gp")
+    _write_provenance_calls(p_calls, synthetic_call=True)
+    real_calls = p_calls / "live" / "real.jsonl"
+    (p_calls / "live" / "calls.jsonl").rename(real_calls)
+    (p_calls / "live" / "calls.jsonl").symlink_to(real_calls)
+    c_mid = _seed_provenance_run(lay_calls, "c-mid", resumed_from="p")
+    assert run_activity.reply(lay_calls, "c-mid").body["execution"] is None
+    _write_provenance_calls(c_mid, synthetic_call=False)
+    assert run_activity.reply(lay_calls, "c-mid").body["execution"] is None
+
+    # 4. Hand-edited absolute parent.id escaping runs_root -> None
+    lay_abs = ensure_layout(root / "abs")
+    outside = root / "outside_run"
+    outside.mkdir(parents=True)
+    _write_provenance_calls(outside, synthetic_call=True)
+    lay_abs.state.mkdir(parents=True, exist_ok=True)
+    (lay_abs.state / "outside.json").write_text(
+        json.dumps(
+            {
+                "id": str(outside),
+                "pathway": "lite_credit_assessment",
+                "folder": "outside",
+                "status": "failed",
+                "claimed_at": "2026-11-29T00:00:00Z",
+                "issuer_id": "iss1",
+                "issuer_name": "Issuer 1",
+                "as_of": "2026-11-01",
+                "model": "gpt",
+                "effort": "balanced",
+                "config": "copilot-sol-medium",
+            }
+        ),
+        encoding="utf-8",
+    )
+    _seed_provenance_run(lay_abs, "c-abs", resumed_from=str(outside))
+    assert run_activity.reply(lay_abs, "c-abs").body["execution"] is None
