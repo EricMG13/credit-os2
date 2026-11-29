@@ -50,8 +50,17 @@ import {
   valuationInputs,
   type InputGroup,
 } from "./reviewInputs";
+import { hasPinnedAssumptions, readAssumptions } from "./assumptions";
+import type { EditedSections } from "./intake";
+import { hasModuleOptions, hasNonDefaultValuation, readValuation } from "./valuation";
 
 type EditStep = "documents" | "purpose" | "context";
+type SheetReview = {
+  answers: Answers;
+  summary: Summary;
+  attachmentNames?: Readonly<Record<string, string | undefined>>;
+  edited?: EditedSections;
+};
 
 /** At least 32 px tall everywhere, 44 px at phone width. */
 const TARGET = "min-h-8 max-[480px]:min-h-11";
@@ -636,11 +645,7 @@ export function ReviewSheet({
   synthetic = false,
   decision,
 }: {
-  review: {
-    answers: Answers;
-    summary: Summary;
-    attachmentNames?: Readonly<Record<string, string | undefined>>;
-  };
+  review: SheetReview;
   accepted: ReadonlySet<string>;
   onAccept: (ids: readonly string[], checked: boolean) => void;
   onEdit: (step: EditStep) => void;
@@ -729,11 +734,7 @@ function EverythingSubmitSends({
   onEdit,
   onModules,
 }: {
-  review: {
-    answers: Answers;
-    summary: Summary;
-    attachmentNames?: Readonly<Record<string, string | undefined>>;
-  };
+  review: SheetReview;
   disabled: boolean;
   synthetic: boolean;
   onEdit: (step: EditStep) => void;
@@ -755,13 +756,33 @@ function EverythingSubmitSends({
           .map((code) => moduleName(code, run.pathway))
       : [];
   const advanced = answers.level === "advanced";
-  // Valuation, Module options and Scenario assumptions are drawn only at the Advanced level.
+  const runs = { cp3: requested.includes("CP-3"), cp6: requested.includes("CP-6") };
+  const valuationDrawn =
+    advanced ||
+    Boolean(review.edited?.valuation) ||
+    hasNonDefaultValuation(readValuation(answers.context.valuation));
+  const moduleOptionsDrawn =
+    (runs.cp3 || runs.cp6) &&
+    (advanced ||
+      Boolean(review.edited?.module_options) ||
+      hasModuleOptions(answers.context.module_options, runs));
+  const assumptionsDrawn =
+    advanced ||
+    Boolean(review.edited?.assumptions) ||
+    hasPinnedAssumptions(readAssumptions(answers.context.assumptions));
+  // Valuation, Module options and Scenario assumptions are editable wherever drawn on More context.
   const inputBlocks = [
     { group: issuerDetails(answers.context), drawn: true },
     { group: contextDetails(answers.context), drawn: true },
-    { group: valuationInputs(answers.context, advanced), drawn: advanced },
-    { group: moduleOptionInputs(answers.context, requested, advanced), drawn: advanced },
-    { group: assumptionInputs(answers.context, requested, advanced), drawn: advanced },
+    { group: valuationInputs(answers.context, valuationDrawn), drawn: valuationDrawn },
+    {
+      group: moduleOptionInputs(answers.context, requested, moduleOptionsDrawn),
+      drawn: moduleOptionsDrawn,
+    },
+    {
+      group: assumptionInputs(answers.context, requested, assumptionsDrawn),
+      drawn: assumptionsDrawn,
+    },
   ].flatMap(({ group, drawn }) => (group ? [{ group, drawn }] : []));
   const empty = inputBlocks.filter(({ group }) => allNotGiven(group)).length;
   const count = 4 + inputBlocks.length;

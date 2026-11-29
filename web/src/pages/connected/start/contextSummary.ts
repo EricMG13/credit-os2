@@ -4,7 +4,12 @@
  */
 import { drawnModules, moduleName } from "../api";
 import { CUSTOM, CUSTOM_EFFORTS } from "./customSelection";
-import { ASSUMPTIONS_TITLE, PINS, type AssumptionsForm } from "./assumptions";
+import {
+  ASSUMPTIONS_TITLE,
+  shownAssumptionPins,
+  type AssumptionsForm,
+  type PinKey,
+} from "./assumptions";
 import type { FieldKey } from "./fields";
 import type { Attachment, IntakeView } from "./intake";
 import {
@@ -267,8 +272,12 @@ export function moduleOptionsSummary(
   ]);
 }
 
-export function assumptionsSummary(form: AssumptionsForm, modules: readonly string[]) {
-  const shown = PINS.filter((pin) => modules.includes(pin.module));
+export function assumptionsSummary(
+  form: AssumptionsForm,
+  modules: readonly string[],
+  options: { includePinnedOutsideModules?: boolean; extraPins?: readonly PinKey[] } = {},
+) {
+  const shown = shownAssumptionPins(form, modules, options);
   if (!shown.length) return "No module in this run takes a pinned value";
   const pinned = shown.filter((pin) => form[pin.key] !== null).map((pin) => moduleName(pin.module));
   return pinned.length ? `${String(pinned.length)} pinned: ${pinned.join(", ")}` : "None pinned";

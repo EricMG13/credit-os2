@@ -25,7 +25,7 @@ import {
   type Mode,
 } from "./api";
 import { fileRoles } from "./start/contextSummary";
-import { sendableAssumptions } from "./start/assumptions";
+import { PINS, readAssumptions, sendableAssumptions } from "./start/assumptions";
 import { checkQuestionFocus, runModules } from "./start/focus";
 import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start/rows";
 import { sendableModuleOptions, sendableValuation } from "./start/valuation";
@@ -990,7 +990,12 @@ function IntakeForm({
       });
     }
     if (forms.assumptions)
-      details.assumptions = sendableAssumptions(forms.assumptions, context.assumptions, requested);
+      details.assumptions = sendableAssumptions(
+        forms.assumptions,
+        context.assumptions,
+        requested,
+        level !== "advanced" || Boolean(copy),
+      );
     for (const kind of CONTEXT_ROW_KINDS) {
       const edited = rows[kind];
       if (edited) details[kind] = sendableRows(kind, edited, run.run_type === "primary");
@@ -1084,6 +1089,11 @@ function IntakeForm({
         management_bridge: attachments.management_bridge,
         portfolio_workbook: attachments.portfolio_workbook,
         prior_case: attachments.prior_case,
+      },
+      edited: {
+        valuation: forms.valuation !== undefined,
+        module_options: forms.module_options !== undefined,
+        assumptions: forms.assumptions !== undefined,
       },
     });
     setLastReview({
@@ -1424,6 +1434,10 @@ function IntakeForm({
     analystNote,
     newest,
     forms,
+    rawModuleOptions: context.module_options,
+    carriedAssumptionPins: PINS.filter(
+      (pin) => readAssumptions(context.assumptions)[pin.key] !== null,
+    ).map((pin) => pin.key),
     ...contextFormValues(forms, context),
     changeAssumptions: (next) => {
       clearProblem("assumptions");

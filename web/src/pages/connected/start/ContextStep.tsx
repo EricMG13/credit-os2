@@ -5,6 +5,8 @@ import { moduleName, drawnModules } from "../api";
 import { focusChoices as focusChoicesFor, runModules } from "./focus";
 import { field, label } from "../layout";
 import { AssumptionFields } from "./AssumptionFields";
+import { hasPinnedAssumptions } from "./assumptions";
+import { hasModuleOptions, hasNonDefaultValuation } from "./valuation";
 import {
   assumptionsSummary,
   datesSummary,
@@ -370,14 +372,25 @@ function RowEditors({ view, kinds }: { view: IntakeView; kinds: readonly RowKind
 function AdvancedSections({ view, section }: { view: IntakeView; section: SectionOf }) {
   const advanced = view.level === "advanced";
   const named = view.problem?.field;
+  const runs = { cp3: view.requested.includes("CP-3"), cp6: view.requested.includes("CP-6") };
   const valuation =
     advanced ||
     view.forms.valuation !== undefined ||
-    view.forms.module_options !== undefined ||
     named === "valuation" ||
-    named === "module_options";
-  const runs = { cp3: view.requested.includes("CP-3"), cp6: view.requested.includes("CP-6") };
-  const assumptions = advanced || Boolean(view.forms.assumptions) || named === "assumptions";
+    hasNonDefaultValuation(view.valuation);
+  const moduleOptions =
+    (runs.cp3 || runs.cp6) &&
+    (advanced ||
+      view.forms.module_options !== undefined ||
+      named === "module_options" ||
+      hasModuleOptions(view.rawModuleOptions, runs));
+  const assumptions =
+    advanced ||
+    Boolean(view.forms.assumptions) ||
+    named === "assumptions" ||
+    hasPinnedAssumptions(view.assumptions);
+  const includeOutside = !advanced || Boolean(view.copy);
+  const carriedPins = includeOutside ? view.carriedAssumptionPins : [];
   return (
     <>
       {valuation && (
@@ -392,7 +405,7 @@ function AdvancedSections({ view, section }: { view: IntakeView; section: Sectio
           </div>
         </Section>
       )}
-      {valuation && (runs.cp3 || runs.cp6) && (
+      {moduleOptions && (
         <Section {...section("module_options", moduleOptionsSummary(view.moduleOptions, runs))}>
           <ModuleOptionsFields
             form={view.moduleOptions}
@@ -404,7 +417,15 @@ function AdvancedSections({ view, section }: { view: IntakeView; section: Sectio
         </Section>
       )}
       {assumptions && (
-        <Section {...section("assumptions", assumptionsSummary(view.assumptions, view.requested))}>
+        <Section
+          {...section(
+            "assumptions",
+            assumptionsSummary(view.assumptions, view.requested, {
+              includePinnedOutsideModules: includeOutside,
+              extraPins: carriedPins,
+            }),
+          )}
+        >
           <div className="grid gap-3 lg:col-span-2">
             <p className="text-small text-text-secondary">
               Optional. Pin a value only where you hold a house view; otherwise the module chooses.
@@ -412,6 +433,8 @@ function AdvancedSections({ view, section }: { view: IntakeView; section: Sectio
             <AssumptionFields
               form={view.assumptions}
               modules={view.requested}
+              includePinnedOutsideModules={includeOutside}
+              carriedPins={carriedPins}
               onChange={view.changeAssumptions}
               marker={problemAttrs(view.problem, "assumptions")}
               message={<FieldMessage problem={view.problem} field="assumptions" />}

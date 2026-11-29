@@ -1,5 +1,5 @@
 import { moduleName } from "../api";
-import { blankPin, PINS, type AssumptionsForm, type PinKey } from "./assumptions";
+import { blankPin, shownAssumptionPins, type AssumptionsForm, type PinKey } from "./assumptions";
 import type { ReactNode } from "react";
 import { RowEditor, RowInput, type Marker } from "./RowEditor";
 
@@ -7,18 +7,25 @@ import { RowEditor, RowInput, type Marker } from "./RowEditor";
 export function AssumptionFields({
   form,
   modules,
+  includePinnedOutsideModules = false,
+  carriedPins = [],
   onChange,
   marker,
   message,
 }: {
   form: AssumptionsForm;
   modules: readonly string[];
+  includePinnedOutsideModules?: boolean;
+  carriedPins?: readonly PinKey[];
   onChange: (next: AssumptionsForm) => void;
   /** On the section's first control, so a refusal naming the section lands there. */
   marker?: Marker;
   message?: ReactNode;
 }) {
-  const shown = PINS.filter((pin) => modules.includes(pin.module));
+  const shown = shownAssumptionPins(form, modules, {
+    includePinnedOutsideModules,
+    extraPins: carriedPins,
+  });
   const set = (key: PinKey, value: AssumptionsForm[PinKey]) => {
     onChange({ ...form, [key]: value });
   };
