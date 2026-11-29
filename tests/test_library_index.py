@@ -20,7 +20,7 @@ from library_fixtures import (
     sha,
 )
 
-from deploy_workflow import library_index
+from deploy_workflow import library_index, method_specs
 from deploy_workflow.library_index import build_library, current_method
 from deploy_workflow.owners import cpos_launch
 
@@ -449,7 +449,7 @@ def test_a_run_cpos_completed_with_a_fake_provider_is_listed(tmp_path, monkeypat
     assert run["modules"][0]["summary"] is None
 
     # The same run is still listed, and marked, once a method it ran on changes.
-    sections = cpos_launch.method_sections
+    sections = method_specs.method_sections
 
     def amended(module):
         return (
@@ -458,7 +458,7 @@ def test_a_run_cpos_completed_with_a_fake_provider_is_listed(tmp_path, monkeypat
             else (sections(module))
         )
 
-    monkeypatch.setattr(cpos_launch, "method_sections", amended)
+    monkeypatch.setattr(method_specs, "method_sections", amended)
     library = build_library(tmp_path / "ws", tmp_path / "ws/library", current_method())
     assert library.excluded == []
     names = [name for name, _ in sections("CP-1")]
@@ -468,7 +468,7 @@ def test_a_run_cpos_completed_with_a_fake_provider_is_listed(tmp_path, monkeypat
     def reduced(module):
         return sections(module)[1:] if module == "CP-1" else sections(module)
 
-    monkeypatch.setattr(cpos_launch, "method_sections", reduced)
+    monkeypatch.setattr(method_specs, "method_sections", reduced)
     library = build_library(tmp_path / "ws", tmp_path / "ws/library", current_method())
     assert library.excluded == []
     assert [r["method_changes"] for r in library.runs] == [[f"CP-1: {names[0]} no longer selected"]]

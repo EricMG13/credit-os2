@@ -39,9 +39,11 @@ from deploy_vii.contracts import (
 )
 from deploy_vii.registry import modules
 from deploy_vii.report_view import FactCoord, ReportView, build, pathways
+from deploy_workflow.handoff_contract import HEADINGS
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 
-HEADINGS = ("Request", "Sources", "Findings", "Calculations", "Gaps", "Next module")
+__all__ = ["HEADINGS"]
+
 SECTIONS = (
     "key-findings",
     "company-operating-model",

@@ -12,6 +12,7 @@ from deploy_workflow import confidence
 from deploy_workflow import cp2_scorecard as scorecard
 from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.handoff_delivery import MarkdownRoute
+from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cp2g, cpos_forecast
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
@@ -22,6 +23,8 @@ from deploy_workflow.owners.cpos_launch_tables import (
     _chart_header,
     _owner_table,
 )
+
+__all__ = ["METHOD_MARK"]
 
 # The user's Microsoft 365 Copilot custom instruction (supplied 2026-11-05, every clause kept),
 # plus the one line the 2026-11-11 ruling (decision 8) adds: a persona that applies to every module.
@@ -906,5 +909,3 @@ TEST_DISTRESS_BLOCK = (
     "no trigger is evidenced.` the first item of `### Limitations`. Assume nothing else.\n\n"
 )
 TEST_SCOPE_PREFIX = "Test run, not a delivery: CP-4C assumed a distress trigger. "
-# The method block follows this line and runs to the end of a module's instructions.
-METHOD_MARK = "Selected method, verbatim:\n\n"

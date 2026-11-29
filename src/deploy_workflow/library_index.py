@@ -13,9 +13,10 @@ in this run:
   not unlist it.
 - answered here: each module was answered in this run (not replayed from another run, not
   synthetic). The request record beside its accepted answer still has the fingerprint CP-OS named
-  its folder by (``cpos.request_fingerprint``), so it holds the instructions actually sent.
+  its folder by (``handoff_contract.request_fingerprint``), so it holds the instructions
+  actually sent.
 - methods: the method block sent is compared with the one the launcher sends that module today
-  (``cpos_launch.method_text``). A run whose block differs (a section changed, added or dropped)
+  (``method_specs.method_text``). A run whose block differs (a section changed, added or dropped)
   is still listed and marked: its record carries ``method_changes``, one ``"<module>: <detail>"``
   per module, empty for a run on today's methods (owner, 2026-11-11).
 
@@ -272,7 +273,7 @@ def sent_instructions(folder: Path, module: str, response: str, identity: Mappin
     record names the answer in that folder, so a record that still has that fingerprint is the
     request actually sent.
     """
-    from deploy_workflow.owners.cpos import request_fingerprint
+    from deploy_workflow.handoff_contract import request_fingerprint
 
     match = _RESPONSE.match(response)
     if not match or match[1] != module:
@@ -296,12 +297,12 @@ def pathway_method(
 ) -> tuple[str, list[tuple[str, str]]] | None:
     """The method block and the section headings a pathway selects for a module in place of the
     injected one-argument lookups (plan C2: credit screening's CP-L10); None when it has none."""
-    from deploy_workflow.owners.cpos_launch import (
+    from deploy_workflow.method_specs import (
         _scoped_sections,
         method_heading,
         method_text,
     )
-    from deploy_workflow.owners.cpos_launch import pathway_method as selected
+    from deploy_workflow.method_specs import pathway_method as selected
 
     if not phases and selected(module, pathway) is None:
         return None
@@ -339,7 +340,7 @@ def check_methodology(
 ) -> list[str]:
     """Refuse unless every module was answered here and has a current method. Returns what changed
     in the method block of a module since it was sent ("<module>: <detail>"); empty when none."""
-    from deploy_workflow.owners.cpos_launch import METHOD_MARK, without_notes
+    from deploy_workflow.method_specs import METHOD_MARK, without_notes
 
     method_text, method_headings = method
     identity = run_identity(run)
@@ -679,7 +680,7 @@ def mark_latest(runs: list[dict[str, Any]]) -> None:
 
 def current_method() -> tuple[MethodText, MethodHeadings]:
     """The launcher's own definition of each module's current method."""
-    from deploy_workflow.owners.cpos_launch import (
+    from deploy_workflow.method_specs import (
         METHODS,
         method_heading,
         method_sections,

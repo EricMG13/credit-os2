@@ -16,6 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from deploy_workflow.method_specs import _RULE_OPENS, without_notes
+
+__all__ = ["without_notes"]
+
 
 @dataclass(frozen=True)
 class Reader:
@@ -134,9 +138,6 @@ def reader_documents(module: str, documents: Sequence[Mapping[str, Any]]) -> lis
     )
 
 
-_RULE_OPENS = "First-pass reading notes. A separate reader went through each "
-
-
 def notes_rule(module: str) -> str:
     """The rule a module is given with its notes."""
     return (
@@ -212,8 +213,3 @@ def notes_block(
     if missing := [d for d in documents if d not in parts]:
         raise NotesRefused(f"no notes on {missing[0]}, which {module}'s reader is given")
     return "\n" + notes_rule(module) + "\n\n" + "\n\n".join(parts[n] for n in sorted(parts)) + "\n"
-
-
-def without_notes(method_block: str) -> str:
-    """The method block of a sent instruction with any reading notes after it removed."""
-    return method_block.partition("\n" + _RULE_OPENS)[0]
