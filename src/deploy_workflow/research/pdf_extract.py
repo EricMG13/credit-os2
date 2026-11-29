@@ -244,13 +244,34 @@ def _apply_posix_limits(memory_limit_bytes: int) -> None:
     _set_rlimit(resource.RLIMIT_AS, memory_limit_bytes)
 
 
+def _linux_vm_hwm_bytes(status_path: Path = Path("/proc/self/status")) -> int | None:
+    """Return Linux post-execve peak RSS (``VmHWM``) in bytes, or ``None`` if unavailable."""
+    try:
+        text = status_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        # Caller falls back to getrusage(RUSAGE_SELF), which still enforces the memory cap.
+        return None
+    for line in text.splitlines():
+        if not line.startswith("VmHWM:"):
+            continue
+        parts = line.split(":", 1)[1].split()
+        if len(parts) == 2 and parts[0].isascii() and parts[0].isdigit() and parts[1] == "kB":
+            return int(parts[0]) * 1024
+        return None
+    return None
+
+
 def _check_rss(memory_limit_bytes: int) -> None:
     if os.name != "posix":
         return
-    import resource
+    rss_bytes: int | None = None
+    if sys.platform.startswith("linux"):
+        rss_bytes = _linux_vm_hwm_bytes()
+    if rss_bytes is None:
+        import resource
 
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    rss_bytes = rss if sys.platform == "darwin" else rss * 1024
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        rss_bytes = rss if sys.platform == "darwin" else rss * 1024
     if rss_bytes > memory_limit_bytes:
         sys.exit(EXIT_MEMORY_LIMIT)
 

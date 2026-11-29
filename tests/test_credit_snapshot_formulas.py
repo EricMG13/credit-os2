@@ -31,6 +31,8 @@ from deploy_workflow import credit_snapshot_workbook as writer
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
 
+pytestmark = pytest.mark.slow
+
 READER_SHEETS = ("Snapshot", "Model", "Inputs", "Matrix")
 CLO, LVLN = "CLO portfolio", "Loan index fund (LVLN)"
 

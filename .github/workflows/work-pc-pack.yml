@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   pack:
-    if: github.repository == 'EricMG13/RBOT-HTML'
+    if: github.repository == 'EricMG13/credit-os2'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

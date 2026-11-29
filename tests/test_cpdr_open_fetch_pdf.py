@@ -950,3 +950,97 @@ def test_fetch_page_refuses_pdf_when_text_is_empty_after_neutralise(tmp_path: Pa
     assert reason.startswith("pdf_unreadable:")
     assert "no extractable text" in reason
     assert files_retained(tmp_path) == []
+
+
+def test_check_rss_linux_uses_vmhwm_ignores_parent_ru_maxrss_and_falls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    resource = pytest.importorskip("resource")
+    limit = 512 * 1024 * 1024
+    proc_status = Path("/proc/self/status")
+    orig_read_text = Path.read_text
+    status_payload: str | OSError = "Name:\tpython3\nVmHWM:\t   42000 kB\nVmRSS:\t   40000 kB\n"
+
+    def fake_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self == proc_status:
+            if isinstance(status_payload, OSError):
+                raise status_payload
+            return status_payload
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fake_read_text)
+    monkeypatch.setattr(pdf_extract.sys, "platform", "linux")
+
+    # 1. Inflated parent ru_maxrss (700 MiB) must NOT trigger exit when VmHWM is 42 MiB.
+    monkeypatch.setattr(resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=700 * 1024))
+    pdf_extract._check_rss(limit)
+
+    # 2. Linux VmHWM above cap (600,000 kB > 512 MiB) MUST exit with EXIT_MEMORY_LIMIT
+    # even when ru_maxrss is low.
+    monkeypatch.setattr(resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=42 * 1024))
+    status_payload = "Name:\tpython3\nVmHWM:\t600000 kB\n"
+    with pytest.raises(SystemExit) as exc_vmhwm:
+        pdf_extract._check_rss(limit)
+    assert exc_vmhwm.value.code == pdf_extract.EXIT_MEMORY_LIMIT
+
+    # 3. Unreadable /proc/self/status or missing/malformed VmHWM falls back to ru_maxrss * 1024.
+    for fallback_payload in (
+        OSError("proc unavailable"),
+        "Name:\tpython3\nVmRSS:\t42000 kB\n",
+        "Name:\tpython3\nVmHWM:\tnot-a-number kB\n",
+        "Name:\tpython3\nVmHWM:\t600000 MB\n",
+    ):
+        status_payload = fallback_payload
+        monkeypatch.setattr(
+            resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=42 * 1024)
+        )
+        pdf_extract._check_rss(limit)
+
+        monkeypatch.setattr(
+            resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=600 * 1024)
+        )
+        with pytest.raises(SystemExit) as exc_fallback:
+            pdf_extract._check_rss(limit)
+        assert exc_fallback.value.code == pdf_extract.EXIT_MEMORY_LIMIT
+
+    # 4. Direct _linux_vm_hwm_bytes parsing checks on real files.
+    valid_status = tmp_path / "status_valid"
+    valid_status.write_text("Name:\tpython3\nVmHWM:\t   42000 kB\n", encoding="utf-8")
+    assert pdf_extract._linux_vm_hwm_bytes(valid_status) == 42000 * 1024
+
+    for bad_text in (
+        "Name:\tpython3\nVmRSS:\t42000 kB\n",
+        "VmHWM:\tabc kB\n",
+        "VmHWM:\t42000 MB\n",
+        "VmHWM:\t42000\n",
+        "VmHWM:\t\n",
+    ):
+        bad_status = tmp_path / "status_bad"
+        bad_status.write_text(bad_text, encoding="utf-8")
+        assert pdf_extract._linux_vm_hwm_bytes(bad_status) is None
+
+    assert pdf_extract._linux_vm_hwm_bytes(tmp_path / "nonexistent_status") is None
+
+
+def test_check_rss_darwin_uses_ru_maxrss_in_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    resource = pytest.importorskip("resource")
+    limit = 512 * 1024 * 1024
+    monkeypatch.setattr(pdf_extract.sys, "platform", "darwin")
+
+    # 600 * 1024 bytes is under 512 MiB (proving * 1024 is NOT applied on macOS).
+    monkeypatch.setattr(resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=600 * 1024))
+    pdf_extract._check_rss(limit)
+
+    # Exactly at limit does not exit.
+    monkeypatch.setattr(resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=limit))
+    pdf_extract._check_rss(limit)
+
+    # Above limit exits with EXIT_MEMORY_LIMIT.
+    monkeypatch.setattr(resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=limit + 1))
+    with pytest.raises(SystemExit) as exc_darwin:
+        pdf_extract._check_rss(limit)
+    assert exc_darwin.value.code == pdf_extract.EXIT_MEMORY_LIMIT

@@ -148,6 +148,10 @@ pyuse = {
         "`tests/model/test_copilot_adapter.py` imports it. No offline "
         "step calls a provider."
     ),
+    "msal": (
+        "Microsoft Entra ID public-client configuration and token cache in "
+        "`src/deploy_workflow/accounts/entra.py` (used by `react_frontend/auth_routes.py`)."
+    ),
 }
 for spec in py["project"]["dependencies"]:
     name, ver = pinned(spec) if "==" in spec else (spec, "")
@@ -266,6 +270,10 @@ devnpm = {
     "eslint": "`npm run lint`.",
     "eslint-plugin-jsx-a11y": "Lint rules: `web/eslint.config.mjs`.",
     "eslint-plugin-react-hooks": "Lint rules: `web/eslint.config.mjs`.",
+    "fast-check": (
+        "Property-based tests under `web/src/` "
+        "(`web/src/pages/connected/coverage/coverageMath.test.ts`)."
+    ),
     "jscpd": "`npm run duplication` (`web/scripts/duplication.mjs`).",
     "jsdom": "DOM for the tests: `web/vitest.config.ts`.",
     "knip": "`npm run unused`.",

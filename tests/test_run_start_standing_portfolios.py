@@ -180,6 +180,7 @@ class Box:
     clock: Clock
     allowed_hosts: frozenset[str] = http_base.hosts("127.0.0.1", PORT)
     advertised_port: int = PORT
+    origin_scheme: str = "http"
 
     def wire(self, funds: Funds) -> Funds:
         """Fetch with ``funds`` from now on."""
