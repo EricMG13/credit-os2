@@ -323,8 +323,10 @@ def _make_dirs(target: Path) -> None:
     while not probe.exists():
         missing.append(probe)
         probe = probe.parent
+    if not missing and not target.is_dir():
+        target.mkdir(exist_ok=True)
     for directory in reversed(missing):
-        directory.mkdir()
+        directory.mkdir(exist_ok=True)
         _fsync_dir(directory.parent)
 
 

@@ -8457,8 +8457,9 @@ def test_a_delivered_run_is_finished_and_its_relaunch_delivers_nothing_again(
 def test_a_second_launch_refused_at_its_settings_records_no_stop_in_the_running_runs_log(
     tmp_path, provider, capsys
 ):
-    """A second launch with other loop settings is refused at live/loop.json before the folder
-    lock; its stop, once written, ended the running module in the log (run_events.progress)."""
+    """A second launch against an active run folder is refused immediately at the folder lock
+    with RunDirBusy; once released, a resume with contradicting loop settings is refused at
+    live/loop.json before an executor is bound, leaving events.jsonl untouched in both cases."""
     from deploy_workflow.model.run_lock import _single_writer
 
     argv = compacting_run(tmp_path, provider)
@@ -8466,7 +8467,11 @@ def test_a_second_launch_refused_at_its_settings_records_no_stop_in_the_running_
     out = tmp_path / "out"
     before = read_events(out / "events.jsonl")
     with _single_writer(out):  # the first launch, still running
-        assert main([*argv, "--max-turns", "40"]) == 1
+        assert main([*argv, "--max-turns", "40"]) != 0
+    assert "is held by another run" in capsys.readouterr().err
+    assert read_events(out / "events.jsonl") == before
+
+    assert main([*argv, "--max-turns", "40"]) == 1
     assert "identity_mismatch" in capsys.readouterr().err
     assert read_events(out / "events.jsonl") == before
 
@@ -11209,3 +11214,20 @@ def test_cp3_and_cp6_desk_view_instructions(tmp_path):
             assert cpos_launch.CP3_DESK_VIEW_BLOCK not in text, module
         if module not in {"CP-3", "CP-6"}:
             assert "Conditional Desk View" not in text.partition(cpos_launch.METHOD_MARK)[0], module
+
+
+def test_h02_prepare_refuses_held_run_directory_without_modifying_files(tmp_path, monkeypatch):
+    from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
+
+    out, ctx, src = tmp_path / "out", context_file(tmp_path), issuer_folder(tmp_path)
+    seen, real = [], cpos_launch.load_context
+    monkeypatch.setattr(cpos_launch, "load_context", lambda b: (seen.append(1), real(b))[1])
+    prepare(ctx, src, out, config="sol-medium", cap="15")
+    assert len(seen) == 1
+    before = ((out / "workflow.json").read_bytes(), (out / "instructions/CP-0.md").read_bytes())
+    with _single_writer(out), pytest.raises(RunDirBusy):
+        prepare(ctx, src, out, config="sol-medium", cap="10")
+    assert (
+        (out / "workflow.json").read_bytes(),
+        (out / "instructions/CP-0.md").read_bytes(),
+    ) == before

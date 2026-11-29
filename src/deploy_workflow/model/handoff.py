@@ -21,7 +21,7 @@ import unicodedata
 import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException, Inexact, localcontext
@@ -1990,6 +1990,7 @@ class HandoffExecutor:
         web_hosts: Sequence[str] = (),
         lookup_cutoff: date | None = None,
         lookup_runtime: Runtime | None = None,
+        _locked: bool = False,
     ) -> None:
         if (
             adapter.config_id not in CONFIGS
@@ -2035,37 +2036,42 @@ class HandoffExecutor:
         self._gate = threading.Lock()  # guards the two below
         self._in_flight = 0  # references to the shared writer lock and ledger
         self._writer: AbstractContextManager[None] | None = None  # the folder lock they share
+        self._externally_locked = _locked
         self.directory, self.adapter, self.check = directory, adapter, check
         self.events = events
         self.redactor = redactor or Redactor()
         self.max_turns, self.max_output_tokens = max_turns, max_output_tokens
-        self.budget = Budget(cap_usd, directory)
-        self.log = CallLog(directory, self.redactor)
-        self.handoff_transport = _handoff_transport(directory, self.config.provider == "copilot")
         # the settled module runs whose session the adapter keeps until it is closed
         self._sessions: list[_Session] = []
-        _put(
-            directory / "loop.json",
-            dump_json(
-                {
-                    "config": adapter.config_id,
-                    "cap": str(cap_usd),
-                    "max_turns": max_turns,
-                    "max_output_tokens": max_output_tokens,
-                    "execution": "live-provider" if adapter.ruling is not None else "offline",
-                    **(
-                        {"handoff_transport": self.handoff_transport}
-                        if self.handoff_transport is not None
-                        else {}
-                    ),
-                    **({"web_search": WEB_SEARCH_MODULE} if web_search else {}),
-                    **({"host_web_search": True} if host_web_search else {}),
-                    **({"web_lookup": True} if web_lookup == "on" else {}),
-                    **({"effort_by_module": efforts} if efforts else {}),
-                    **({"auth": auth} if (auth := getattr(adapter, "auth", None)) else {}),
-                }
-            ).encode(),
-        )
+        directory.mkdir(parents=True, exist_ok=True)
+        with nullcontext() if _locked else _single_writer(directory):
+            self.budget = Budget(cap_usd, directory)
+            self.log = CallLog(directory, self.redactor)
+            self.handoff_transport = _handoff_transport(
+                directory, self.config.provider == "copilot"
+            )
+            _put(
+                directory / "loop.json",
+                dump_json(
+                    {
+                        "config": adapter.config_id,
+                        "cap": str(cap_usd),
+                        "max_turns": max_turns,
+                        "max_output_tokens": max_output_tokens,
+                        "execution": "live-provider" if adapter.ruling is not None else "offline",
+                        **(
+                            {"handoff_transport": self.handoff_transport}
+                            if self.handoff_transport is not None
+                            else {}
+                        ),
+                        **({"web_search": WEB_SEARCH_MODULE} if web_search else {}),
+                        **({"host_web_search": True} if host_web_search else {}),
+                        **({"web_lookup": True} if web_lookup == "on" else {}),
+                        **({"effort_by_module": efforts} if efforts else {}),
+                        **({"auth": auth} if (auth := getattr(adapter, "auth", None)) else {}),
+                    }
+                ).encode(),
+            )
 
     def _effort(self, task: HandoffTask) -> str:
         return self.effort_by_module.get(task.module_id, self.config.effort)
@@ -2274,7 +2280,9 @@ class HandoffExecutor:
         """Acquire the writer lock and reload on first entry. Overlapping users share both."""
         with self._gate:
             if self._in_flight == 0:
-                writer = _single_writer(self.directory)
+                writer: AbstractContextManager[None] = (
+                    nullcontext() if self._externally_locked else _single_writer(self.directory)
+                )
                 writer.__enter__()
                 try:
                     # Reload only after acquiring the writer lock: a second executor may
