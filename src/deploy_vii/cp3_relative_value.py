@@ -71,6 +71,29 @@ from deploy_vii.business_context import (
     referencable,
     spelled,
 )
+from deploy_vii.context import (
+    CONTEXT_SOURCE_ID as CONTEXT_SOURCE,
+)
+from deploy_vii.context import (
+    NUM as CONTEXT_NUM,
+)
+from deploy_vii.context import (
+    SCHEMA as CONTEXT_SCHEMA,
+)
+from deploy_vii.context_cites import (
+    STALE_DAYS,
+    UNREADABLE,
+    ContextTextError,
+    _cite_member,
+    _Member,
+    context_text,
+)
+from deploy_vii.context_cites import (
+    _members as _context_members,
+)
+from deploy_vii.context_cites import (
+    value_offsets as _context_value_offsets,
+)
 from deploy_vii.contracts import (
     Citation,
     Claim,
@@ -440,15 +463,10 @@ def cp3_upstream(store: Execution, attempt: Attempt) -> Upstream:
 # --- the context file's market evidence (B6, B6a) ----------------------------------------------
 # A pack that holds a `context` source (the user's context file, `context/1`) carries quotes and
 # deal-talk rows. Python reads them from the frozen spans, binds each to a CP-1 facility, cites
-# each figure in the context's own text and offers the rows as T3.3 rows `c01...`; the model cites
-# a row by id only (`Basis.context_rows`) and writes or copies no context figure. The engine may
-# not import `deploy_workflow`, so it reads the bytes itself and re-checks only what it uses.
+# each figure in the context's own text via `deploy_vii.context_cites` and offers the rows as
+# T3.3 rows `c01...`; the model cites a row by id only (`Basis.context_rows`) and writes or
+# copies no context figure.
 
-CONTEXT_SOURCE = "context"
-CONTEXT_SCHEMA = "context/1"
-CONTEXT_NUM = r"^\d+(\.\d+)?$"  # `deploy_workflow.context.NUM`; a parity test pins the two
-STALE_DAYS = 30  # a quote more than this many whole days before the run as-of is stale
-UNREADABLE = "context source unreadable: "
 USER_SUPPLIED = "Market evidence rows from the context file are user-supplied figures"
 NOT_STATED = "Not stated"
 CONTEXT_CAP = f"a context quote is more than {STALE_DAYS} days old"
@@ -481,9 +499,7 @@ DEAL_RANGES = (
     ("OID talk", "talk_oid_low", "talk_oid_high", ""),
 )
 _ARRAYS = ("quotes", "deal_terms")
-_WS = re.compile(r"[ \t\n\r]*")
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
-_DECODER = json.JSONDecoder()
 
 
 @dataclass(frozen=True)
@@ -523,17 +539,6 @@ class _Parsed:
     quotes: tuple[dict[str, str], ...]
     deals: tuple[dict[str, str], ...]
     issues: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class _Member:
-    """Where one string member of a row sits in the text: the key's and the value's opening
-    quote, the value's end (after its closing quote) and the row object's `{`."""
-
-    key_start: int
-    value_start: int
-    value_end: int
-    object_start: int
 
 
 @dataclass(frozen=True)
@@ -650,17 +655,17 @@ def _read_context(source: Source, run: Run) -> _Parsed:
     make the file unreadable. `prepare` never calls `load_context`, so every figure, date and
     identity used is re-checked here; no other form rule is re-applied. The source must be
     `text/plain` with one line per span: citations map a line of the joined text to its span."""
-    text = "\n".join(span.text for span in source.spans)
+    if source.status != "ready":
+        problem = f"{UNREADABLE}status is {source.status}: {source.limitation}"
+        return _Parsed("", (), (), (problem,))
+    try:
+        text = context_text(source)
+    except ContextTextError as error:
+        return _Parsed("", (), (), (UNREADABLE + str(error),))
 
     def refused(*problems: str) -> _Parsed:
         return _Parsed(text, (), (), tuple(UNREADABLE + problem for problem in problems))
 
-    if source.status != "ready":
-        return refused(f"status is {source.status}: {source.limitation}")
-    if source.media_type != "text/plain":
-        return refused(f"media type is {source.media_type}, not text/plain")
-    if any("\n" in span.text for span in source.spans):
-        return refused("a span holds more than one line")
     try:
         loaded = json.loads(text, object_pairs_hook=_no_duplicates)
     except json.JSONDecodeError as error:
@@ -677,113 +682,24 @@ def _read_context(source: Source, run: Run) -> _Parsed:
     return refused(*problems) if problems else _Parsed(text, quotes, deals, ())
 
 
-def _skip(text: str, at: int) -> int:
-    found = _WS.match(text, at)  # `[ \t\n\r]*` matches at every offset
-    return at if found is None else found.end()
-
-
-def _expect(text: str, at: int, char: str) -> int:
-    if text[at : at + 1] != char:
-        raise ValueError(f"expected {char!r} at offset {at}")
-    return _skip(text, at + 1)
-
-
-def _after(text: str, at: int, close: str) -> int:
-    """After one member or element ending at `at`: past a ',' , or at the closing `close`."""
-    at = _skip(text, at)
-    if text[at : at + 1] == ",":
-        return _skip(text, at + 1)
-    if text[at : at + 1] != close:
-        raise ValueError(f"expected ',' or {close!r} at offset {at}")
-    return at
-
-
-def _object_members(text: str, at: int, prefix: str, found: dict[str, _Member]) -> int:
-    """Read the object at `at`; record each string member as `<prefix>.<key>`; return its end."""
-    start = at
-    at = _expect(text, at, "{")
-    while text[at : at + 1] != "}":
-        key, end = _DECODER.raw_decode(text, at)
-        if not isinstance(key, str):
-            raise TypeError(f"member name at offset {at} is not text")
-        key_start, at = at, _expect(text, _skip(text, end), ":")
-        value, end = _DECODER.raw_decode(text, at)
-        if isinstance(value, str):
-            path = f"{prefix}.{key}"
-            if path in found:
-                raise ValueError(f"duplicate member {path}")
-            found[path] = _Member(key_start, at, end, start)
-        at = _after(text, end, "}")
-    return at + 1
-
-
-def _array_members(text: str, at: int, key: str, found: dict[str, _Member]) -> int:
-    """Read the array at `at` (`quotes` or `deal_terms`); record the string members of each of
-    its objects; return the offset after its `]`."""
-    at = _expect(text, at, "[")
-    index = 0
-    while text[at : at + 1] != "]":
-        if text[at : at + 1] == "{":
-            end = _object_members(text, at, f"{key}[{index}]", found)
-        else:
-            _, end = _DECODER.raw_decode(text, at)
-        at, index = _after(text, end, "]"), index + 1
-    return _skip(text, at + 1)
-
-
 def _members(text: str) -> dict[str, _Member]:
-    """Every string member of `quotes[i]` and `deal_terms[i]`, by `<array>[i].<field>`. Raises
-    ValueError on text that is not a JSON object."""
-    found: dict[str, _Member] = {}
-    at = _expect(text, _skip(text, 0), "{")
-    while text[at : at + 1] != "}":
-        key, end = _DECODER.raw_decode(text, at)
-        at = _expect(text, _skip(text, end), ":")
-        if key in _ARRAYS and text[at : at + 1] == "[":
-            end = _array_members(text, at, key, found)
-        else:
-            _, end = _DECODER.raw_decode(text, at)
-        at = _after(text, end, "}")
-    return found
+    """Every string member of `quotes[i]` and `deal_terms[i]`, by `<array>[i].<field>`."""
+    return _context_members(text, _ARRAYS)
 
 
 def _value_offsets(text: str) -> dict[str, int]:
     """The offset of each row string value's opening `"` in `text`, by `<array>[i].<field>`."""
-    return {path: member.value_start for path, member in _members(text).items()}
-
-
-def _cite(source: Source, text: str, member: _Member) -> Citation | None:
-    """One figure cited in the context's own text (B20, B20a): the member alone on its line, else
-    the text from the row object's `{` through the figure when that is on one line and occurs once
-    in it, else None (never a guessed span)."""
-    line = text.count("\n", 0, member.value_start) + 1
-    span = source.spans[line - 1]
-    own = text[member.key_start : member.value_end]
-    quote = (
-        own
-        if span.text.strip() in (own, own + ",")
-        else text[member.object_start : member.value_end]
-    )
-    if "\n" in quote or span.text.count(quote) != 1 or source.sha256 is None:
-        return None
-    citation = Citation(
-        source_id=CONTEXT_SOURCE, source_sha256=source.sha256, locator=span.locator, quote=quote
-    )
-    return None if citation_issues((citation,), (source,)) else citation
+    return _context_value_offsets(text, _ARRAYS)
 
 
 def _cite_all(
-    ctx: _Reading, array: str, index: int, row: Mapping[str, str], fields: Sequence[str]
+    ctx: _Reading, array: str, index: int, fields: Sequence[str]
 ) -> tuple[Citation, ...] | None:
-    """The citations of the named figures of one row, in order; None unless every one cites. A
-    figure whose raw text is not exactly `"<value>"` (a JSON escape, say) is not cited: the
-    file's bytes would not hold the figure the Quote cell shows."""
+    """The citations of the named figures of one row, in order; None unless every one cites."""
     cited: list[Citation] = []
     for name in fields:
         member = ctx.members[f"{array}[{index}].{name}"]
-        if ctx.parsed.text[member.value_start : member.value_end] != f'"{row[name]}"':
-            return None
-        citation = _cite(ctx.source, ctx.parsed.text, member)
+        citation = _cite_member(ctx.source, ctx.parsed.text, member)
         if citation is None:
             return None
         cited.append(citation)
@@ -821,7 +737,7 @@ def _quote_row(ctx: _Reading, index: int, quote: Mapping[str, str]) -> ContextRo
     fields = [name for name, _ in QUOTE_FIGURES if quote[name]]
     if not fields:
         return f"context quote for facility {facility} carries no figure; not used"
-    cites = _cite_all(ctx, "quotes", index, quote, fields)
+    cites = _cite_all(ctx, "quotes", index, fields)
     if cites is None:
         return (
             f"context quote row {index + 1} for facility {facility} cannot be cited as one "
@@ -867,7 +783,7 @@ def _deal_row(ctx: _Reading, index: int, deal: Mapping[str, str]) -> ContextRow 
     here = f"context deal terms row {index + 1} for facility {facility}"
     if not shown:
         return f"{here} carries no complete talk range; not used"
-    cites = _cite_all(ctx, "deal_terms", index, deal, fields)
+    cites = _cite_all(ctx, "deal_terms", index, fields)
     if cites is None:
         return f"{here} cannot be cited as one unique span; not used"
     stale = _stale_text(facility, deal["as_of"], ctx.run_as_of)
@@ -898,7 +814,7 @@ def context_evidence(pack: PreparedPack, facilities: Collection[str]) -> Context
         return ContextEvidence((), parsed.issues, ())
     try:
         members = _members(parsed.text)
-    except (ValueError, TypeError) as error:
+    except ContextTextError as error:
         return ContextEvidence((), (f"{UNREADABLE}cannot locate the figures ({error})",), ())
     ctx = _Reading(source, parsed, members, facilities, pack.run.as_of)
     built = [
