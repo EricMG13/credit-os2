@@ -102,4 +102,126 @@ it("names a module in the drawer and never shows its code", () => {
   const drawn = within(screen.getByRole("dialog"));
   expect(drawn.getByText("Financial foundation prints two annual periods only.")).toBeVisible();
   expect(screen.getByRole("dialog")).not.toHaveTextContent(/\bCP-\d/);
+  expect(screen.getByRole("dialog")).toHaveTextContent("Handoff line 6");
+  expect(document.documentElement.dataset.csDrawer).toBeUndefined();
+});
+
+it("scrubs handoff jargon and sets data-cs-drawer only when hosted inside .cs-root", () => {
+  const tableEntry: OutputEntry = {
+    ...entry,
+    output: { ...entry.output, id: "case/CP-2G.md", module: "CP-2G" },
+    sections: [
+      {
+        heading: "Forecast inputs (machine-readable)",
+        level: 2,
+        line: 8,
+        blocks: [
+          {
+            type: "table",
+            line: 9,
+            headers: ["Input", "Value"],
+            rows: [{ line: 10, cells: ["Revenue growth", "4%"] }],
+          },
+        ],
+      },
+    ],
+  };
+
+  // Unrelated .cs-root elsewhere on the page must not affect a legacy non-.cs-root caller.
+  const legacy = render(
+    <div>
+      <div className="cs-root" />
+      <PublishedTraceProvider
+        snapshot={snapshot}
+        folder="case"
+        entries={[tableEntry]}
+        route="overview"
+      >
+        <PublishedSource href={evidenceHref("case", evidenceToken(tableEntry, 10))} name="inputs">
+          Inputs
+        </PublishedSource>
+      </PublishedTraceProvider>
+    </div>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Show sources for inputs" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Handoff line 10");
+  expect(screen.getByRole("dialog")).toHaveTextContent("in this handoff");
+  expect(document.documentElement.dataset.csDrawer).toBeUndefined();
+  legacy.unmount();
+
+  const cleanSheet = render(
+    <div className="cs-root">
+      <PublishedTraceProvider
+        snapshot={snapshot}
+        folder="case"
+        entries={[entry, tableEntry]}
+        route="overview"
+      >
+        <PublishedSource href={evidenceHref("case", evidenceToken(tableEntry, 10))} name="inputs">
+          Inputs
+        </PublishedSource>
+        <PublishedSource href={evidenceHref("case", evidenceToken(entry, 6))} name="prose">
+          Prose
+        </PublishedSource>
+      </PublishedTraceProvider>
+    </div>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Show sources for inputs" }));
+  const drawer = screen.getByRole("dialog");
+  expect(drawer).toHaveTextContent("Source table row 10");
+  expect(drawer).toHaveTextContent("in this source record");
+  expect(drawer.textContent).not.toMatch(/\bhandoff\b/i);
+  expect(document.documentElement.dataset.csDrawer).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show sources for prose" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Source line 6");
+  expect(screen.getByRole("dialog").textContent).not.toMatch(/\bhandoff\b/i);
+  cleanSheet.unmount();
+  expect(document.documentElement.dataset.csDrawer).toBeUndefined();
+});
+
+it("wires cleanSheet into traceForLine and TraceDrawer inside .cs-root for Chart data rows", () => {
+  const chartEntry: OutputEntry = {
+    ...entry,
+    output: { ...entry.output, id: "case/CP-1.md", module: "CP-1" },
+    sections: [
+      {
+        heading: "Chart data: leverage",
+        level: 3,
+        line: 20,
+        blocks: [
+          {
+            type: "table",
+            line: 22,
+            headers: ["Period", "Net debt / EBITDA", "Basis and limitation"],
+            rows: [{ line: 24, cells: ["FY2025", "3.25x", "Original filing page 4"] }],
+          },
+        ],
+      },
+    ],
+  };
+
+  render(
+    <div className="cs-root">
+      <PublishedTraceProvider
+        snapshot={snapshot}
+        folder="case"
+        entries={[chartEntry]}
+        route="overview"
+      >
+        <PublishedSource href={evidenceHref("case", evidenceToken(chartEntry, 24))} name="leverage">
+          Leverage
+        </PublishedSource>
+      </PublishedTraceProvider>
+    </div>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Show sources for leverage" }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("heading", { level: 2, name: "Leverage" })).toBeVisible();
+  expect(dialog).not.toHaveTextContent(/Chart data:/i);
+  const claim = within(dialog).getByText(/Period — FY2025/);
+  expect(claim.textContent).not.toContain("Basis and limitation");
+  expect(dialog.querySelector(".cs-limitation")).not.toBeNull();
+  expect(dialog.querySelector(".gap-hatch")).toBeNull();
 });

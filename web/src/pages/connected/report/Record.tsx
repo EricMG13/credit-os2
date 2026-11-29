@@ -127,7 +127,7 @@ function RunTotals({
       : null;
   const missing = pending ? "Loading…" : "Unavailable";
   return (
-    <dl className="grid gap-5 rounded-ds-md bg-surface-subtle p-5 sm:grid-cols-3">
+    <dl className="cs-mod-well grid gap-5 rounded-ds-md bg-surface-subtle p-5 sm:grid-cols-3">
       <RunTypeItem value={runType} missing={missing} />
       <ElapsedItem elapsed={elapsed} missing={missing} />
       <DeliveryItem value={value} missing={missing} />
@@ -185,7 +185,7 @@ function CapUsageItem({
       <dd className="font-semibold tabular-nums">{spend?.value ?? missing}</dd>
       <dd>
         {spend?.bar ? (
-          <div className="grid gap-1.5">
+          <div className="cs-cost-meter">
             <div className="flex items-center gap-2">
               <Meter
                 value={spend.bar.value}
@@ -357,7 +357,7 @@ function RunRecordSummary({
         ? "This run is not listed in the current library."
         : "Library admission is not recorded in this run record.";
   return (
-    <section className={card}>
+    <section className={`${card} cs-mod-card`}>
       <h3 className={heading}>Run record</h3>
       <p className="font-mono text-sm wrap-anywhere">{run.folder}</p>
       {run.changes?.note && (
@@ -401,7 +401,7 @@ function ApprovedSummaryLimits({
   pathway?: string | null;
 }) {
   return (
-    <section className={card}>
+    <section className={`${card} cs-mod-card`}>
       <h3 className={heading}>Approved summary limits</h3>
       {!value && !error ? (
         <p className="text-text-secondary">Loading the approved summary limits…</p>
@@ -449,7 +449,7 @@ function ModuleRecords({
   module?: string;
 }) {
   return (
-    <section className={card}>
+    <section className={`${card} cs-mod-card`}>
       <h3 className={heading}>Module records</h3>
       {synthetic && (
         <p className="text-sm text-text-secondary">
@@ -494,7 +494,7 @@ function ModuleRecords({
 
 function RecordedHashes({ run }: { run: PublishedRun }) {
   return (
-    <section className={card}>
+    <section className={`${card} cs-mod-card`}>
       <details className="group/record">
         <summary className={SUMMARY}>
           Recorded file hashes

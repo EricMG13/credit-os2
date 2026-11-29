@@ -67,19 +67,32 @@ export function TraceSplit({
   ].filter((source) => namesSource(references, source.name));
   return (
     <>
-      <Tile id={claimId} span={7} label="The claim" kicker={base.subtitle} title={base.heading}>
+      <Tile
+        id={claimId}
+        span={7}
+        label="The claim"
+        kicker={base.subtitle}
+        title={base.heading}
+        className="cs-mod-card"
+      >
         <TraceClaim trace={base} />
         <TraceBasis trace={base} />
       </Tile>
-      <Tile span={5} label="The source" title="The source" kicker="What the claim rests on">
+      <Tile
+        span={5}
+        label="The source"
+        title="The source"
+        kicker="What the claim rests on"
+        className="cs-mod-card"
+      >
         <TraceSourcePassage trace={sourced} />
         <CitedSources links={base.sourceLinks ?? []} />
       </Tile>
-      <Tile span={12} label="How it was derived" title="How it was derived">
+      <Tile span={12} label="How it was derived" title="How it was derived" className="cs-mod-card">
         <div className={`grid min-w-0 gap-6 ${sources.length ? "lg:grid-cols-[3fr_2fr]" : ""}`}>
           <DerivationTree node={withoutBasis(base.derivation)} />
           {sources.length > 0 && (
-            <div className="grid min-w-0 content-start gap-3">
+            <div className="cs-mod-well grid min-w-0 content-start gap-3 p-3.5">
               <h4 className="text-small font-medium text-text-primary">Source records</h4>
               <ul className="divide-y divide-border-hairline">
                 {sources.map(({ name, documentDate, type, sha256 }) => (

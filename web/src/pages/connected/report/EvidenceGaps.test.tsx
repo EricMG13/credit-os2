@@ -209,7 +209,7 @@ it("draws no High, Medium or Low count as a fact when no gap states a rank", () 
 it("names the order it draws", () => {
   render(<GapSummary run={run} entries={entries} />);
   expect(screen.getByRole("table")).toHaveAccessibleName(
-    /then High, Medium, Low, then those with none stated/,
+    /then High, Material, Medium, Low, Scope limit, then those with none stated/,
   );
 });
 
