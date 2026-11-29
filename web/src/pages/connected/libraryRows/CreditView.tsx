@@ -1,41 +1,147 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FileSearch02 } from "@untitledui/icons";
+import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+import type { SourcedTrace } from "@/pages/library/parts/TraceParts";
 import { TextLink } from "../../run/TextLink";
+import { moduleName, UNNAMED_MODULE } from "../api";
 import {
   containsReference,
   evidenceHref,
   evidenceToken,
+  outputEntries,
   publishedRunForFolder,
   readerText,
-  reportPath,
+  resolveEvidenceLocation,
   type LibraryRun,
 } from "../publishedReport";
+import { traceForLine } from "../ReportContent";
+import { readerTrace } from "../report/PublishedTrace";
+import { citationsAt } from "../report/traceCitations";
 import { buildReportView } from "../reportView";
 import { plainText, richParts } from "../richText";
 import { issuerPassageBody, leadIdentity, publishedLead } from "../issuerEntry";
-import type { LoadSnapshot } from "./rowSnapshot";
+import { asOfDate } from "../runFigures";
+import { useReturnFocus, type LoadSnapshot } from "./rowSnapshot";
 
-type CardFinding = { body: string; href: string };
+type CardFinding = { body: string; href: string; token: string; moduleId?: string; line: number };
 
 /** The trace control as the row's figures draw it: one icon, the same everywhere. */
-const TRACE_LINK =
-  "flex size-8 flex-none items-center justify-center rounded-ds-sm border border-transparent text-text-tertiary outline-focus-ring hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:size-11";
+const TRACE_BUTTON =
+  "flex size-9 min-h-9 min-w-9 flex-none cursor-pointer items-center justify-center rounded-ds-sm border border-transparent text-text-tertiary outline-focus-ring hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:size-11";
 
-/** A finding as written, with its one sources control. */
-function LinkedFinding({ body, href }: CardFinding) {
+async function resolveCreditViewTrace(
+  run: LibraryRun,
+  { body, token, moduleId, line }: CardFinding,
+  label: string,
+  load: LoadSnapshot,
+): Promise<SourcedTrace> {
+  let snapshot = null;
+  try {
+    snapshot = await load(run.folder);
+  } catch (error) {
+    // Fail open to the verified lead summary so the drawer remains inspectable if snapshot fetch fails.
+    console.warn("Could not load snapshot trace for credit view; using published summary.", error);
+  }
+  if (
+    snapshot?.reportFolder === run.folder &&
+    (snapshot.workspace as { outputs?: unknown }).outputs
+  ) {
+    const admitted = publishedRunForFolder(snapshot.workspace.runs, run.folder);
+    if (admitted && (admitted[1] as { modules?: unknown }).modules) {
+      const [routeKey, selected] = admitted;
+      const entries = outputEntries(snapshot, selected, routeKey);
+      const location = resolveEvidenceLocation(entries, token);
+      if (location && location.line !== undefined) {
+        const trace = traceForLine(
+          snapshot,
+          location.entry,
+          location.index,
+          location.line,
+          run.pathway,
+          true,
+        );
+        if (trace) {
+          return readerTrace(
+            { ...trace, citations: citationsAt(snapshot, location.entry, location.line) },
+            run.pathway,
+          );
+        }
+      }
+    }
+  }
+  const resolvedModule = moduleId ? moduleName(moduleId, run.pathway) : "";
+  const subtitleModule =
+    !resolvedModule || resolvedModule === UNNAMED_MODULE ? "Credit summary" : resolvedModule;
+  return readerTrace(
+    {
+      title: label,
+      heading: "Credit view",
+      subtitle: `${subtitleModule} · Source line ${String(line)}`,
+      statement: readerText(plainText(body), run.pathway),
+      qualification: null,
+      excerpt: null,
+      evidenceItem: token,
+      derivation: {
+        label: "Published narrative lead",
+        value: "",
+        note: "Open in Evidence to inspect the full passage and cited sources.",
+        children: [],
+      },
+    },
+    run.pathway,
+  );
+}
+
+/** A finding as written, with its one sources button opening TraceDrawer in-place. */
+function LinkedFinding({
+  run,
+  load,
+  label,
+  ...finding
+}: CardFinding & { run: LibraryRun; load: LoadSnapshot; label: string }) {
+  const [drawerTrace, setDrawerTrace] = useState<SourcedTrace | null>(null);
+  const triggerRef = useReturnFocus(Boolean(drawerTrace));
+  const requestSeq = useRef(0);
+  useEffect(
+    () => () => {
+      requestSeq.current += 1;
+      setDrawerTrace(null);
+    },
+    [run.folder, finding.token],
+  );
+  const openDrawer = async () => {
+    const seq = ++requestSeq.current;
+    const trace = await resolveCreditViewTrace(run, finding, label, load);
+    if (requestSeq.current === seq) setDrawerTrace(trace);
+  };
   return (
-    <div className="flex items-start justify-between gap-3">
+    <div className="flex items-start justify-start gap-2.5">
       <p className="reading-copy min-w-0 text-body text-text-secondary">
-        {richParts(body, readerText)}
+        {richParts(finding.body, (text) => readerText(text, run.pathway))}
       </p>
-      <a
-        href={href}
-        aria-label="Sources for this credit view"
+      <button
+        type="button"
+        aria-label={label}
         title="Show sources"
-        className={TRACE_LINK}
+        className={TRACE_BUTTON}
+        onClick={(event) => {
+          triggerRef.current = event.currentTarget;
+          void openDrawer();
+        }}
       >
         <FileSearch02 aria-hidden="true" className="size-4" />
-      </a>
+      </button>
+      {drawerTrace && (
+        <TraceDrawer
+          trace={drawerTrace}
+          evidenceHref={finding.href}
+          isOpen
+          cleanSheet
+          onClose={() => {
+            setDrawerTrace(null);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -98,23 +204,28 @@ async function specialistCardFinding(
   const { reportSpecialistOverview } = await import("../export/reportExport");
   const finding = reportSpecialistOverview(buildReportView(snapshot, key, selected), selected, key)
     ?.findings[0];
-  return finding
-    ? {
-        body: finding.body,
-        href: evidenceHref(run.folder, evidenceToken({ output: finding.owner }, finding.line)),
-      }
-    : null;
+  if (!finding) return null;
+  const token = evidenceToken({ output: finding.owner }, finding.line);
+  return {
+    body: finding.body,
+    href: evidenceHref(run.folder, token),
+    token,
+    moduleId: (finding.owner as { module?: string }).module,
+    line: finding.line,
+  };
 }
 
 /** A relative value or portfolio run's first purpose finding, read when the row comes into view. */
 function SpecialistCardFinding({
   run,
   date,
+  label,
   unavailable,
   load,
 }: {
   run: LibraryRun;
   date: string;
+  label: string;
   unavailable: ReactNode;
   load: LoadSnapshot;
 }) {
@@ -154,7 +265,7 @@ function SpecialistCardFinding({
       ) : finding === null ? (
         unavailable
       ) : (
-        finding && <LinkedFinding {...finding} />
+        finding && <LinkedFinding {...finding} run={run} load={load} label={label} />
       )}
     </div>
   );
@@ -169,11 +280,15 @@ function SpecialistCardFinding({
 export function CreditView({
   run,
   date,
+  issuer,
+  pathway,
   showUnavailableFinding,
   load,
 }: {
   run: LibraryRun | undefined;
   date: string;
+  issuer?: string;
+  pathway?: string;
   showUnavailableFinding: boolean;
   load: LoadSnapshot;
 }) {
@@ -182,6 +297,9 @@ export function CreditView({
       A verified finding is unavailable for this report.
     </p>
   ) : null;
+  const label = issuer
+    ? `Show sources for credit view, ${issuer} (${pathway || "Credit report"}, ${asOfDate(date)})`
+    : "Sources for this credit view";
   if (
     run?.publicationVerified === true &&
     (run.pathway === "relative_value" || run.pathway === "portfolio_decision")
@@ -191,16 +309,29 @@ export function CreditView({
         key={cardKey(run, date)}
         run={run}
         date={date}
+        label={label}
         unavailable={unavailable}
         load={load}
       />
     );
   const lead = leadIdentity(run);
   if (!run || !lead) return unavailable;
-  const href = `${reportPath(run.folder)}#evidence/${encodeURIComponent(lead.output)}~${lead.sha256}-${String(lead.line)}`;
+  const token = evidenceToken({ output: { id: lead.output, sha256: lead.sha256 } }, lead.line);
+  const href = evidenceHref(run.folder, token);
   const body = issuerPassageBody(lead.text);
   if (containsReference(plainText(body)))
     return <TextLink href={href}>Read this credit view in Evidence</TextLink>;
   if (!publishedLead(run)) return unavailable;
-  return <LinkedFinding body={body} href={href} />;
+  return (
+    <LinkedFinding
+      body={body}
+      href={href}
+      token={token}
+      moduleId={lead.module}
+      line={lead.line}
+      run={run}
+      load={load}
+      label={label}
+    />
+  );
 }

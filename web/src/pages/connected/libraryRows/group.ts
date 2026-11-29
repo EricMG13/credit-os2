@@ -8,11 +8,13 @@ import {
   isIssuerAssessment,
   issuerGroups,
   relatedIssuerReports,
+  reportDate,
   scopeLabel,
   selectIssuerEntry,
 } from "../issuerEntry";
+import { asOfDate, shortAsOfDate } from "../runFigures";
 
-export type RunState = "Delivered" | "Test preview" | "No report published";
+export type RunState = "Delivered" | "Partial" | "Test preview" | "No report published";
 
 /** Another published report of the issuer the row links to: newer, or of the same as-of date. */
 type RelatedReport = { catalogue: CatalogueRun; run: LibraryRun; timing: string };
@@ -35,6 +37,8 @@ export type IssuerGroup = {
   published: LibraryRun | undefined;
   pathway: string;
   state: RunState;
+  /** Whether the selected run is a partial or non-assessment verified report, regardless of filter. */
+  partial: boolean;
   /** The selected run's scope in words, when it is published. */
   scope: string | undefined;
   /** Unfiltered, the issuer has no verified assessment, so the row says so. */
@@ -42,9 +46,16 @@ export type IssuerGroup = {
   related: RelatedReport[];
   /** The runs a search reads: every candidate run, as the selection had them. */
   searched: CatalogueRun[];
+  /** Published metadata by catalogue folder id, for same-day disambiguation and search. */
+  runsById: ReadonlyMap<string, LibraryRun>;
 };
 
-export const RUN_STATES: readonly RunState[] = ["Delivered", "Test preview", "No report published"];
+export const RUN_STATES: readonly RunState[] = [
+  "Delivered",
+  "Partial",
+  "Test preview",
+  "No report published",
+];
 
 /** The sectors and pathways of every run in the library, for the filters; a pathway filter does not narrow them. */
 export function libraryChoices(index: LibraryIndex): { sectors: string[]; pathways: string[] } {
@@ -79,6 +90,23 @@ export function sectorSlots(index: LibraryIndex): Map<string, SectorSlot> {
   );
 }
 
+/** Normalized UTC sort key preserving sub-millisecond fractional digits. */
+function publishedOrderKey(at: string | null | undefined): { ms: number; iso: string } {
+  const raw = at?.trim() ?? "";
+  if (!raw) return { ms: Number.NEGATIVE_INFINITY, iso: "" };
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return { ms: Number.NEGATIVE_INFINITY, iso: raw };
+  const fraction = /\.(\d{1,6})/.exec(raw)?.[1]?.padEnd(6, "0") ?? "000000";
+  return { ms: parsed, iso: `${new Date(parsed).toISOString().slice(0, 19)}.${fraction}` };
+}
+
+function comparePublishedAt(a: string | null | undefined, b: string | null | undefined): number {
+  const left = publishedOrderKey(a);
+  const right = publishedOrderKey(b);
+  if (left.ms !== right.ms) return left.ms - right.ms;
+  return left.iso.localeCompare(right.iso);
+}
+
 /**
  * One group per issuer, in the order the service first listed the issuer. With `pathway` other
  * than "all", only that pathway's runs are candidates and an issuer with none is left out.
@@ -93,16 +121,32 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
       : items;
     const selected = selectIssuerEntry(candidates, filtered);
     if (!selected) return [];
+    const runsById = new Map<string, LibraryRun>();
+    for (const { catalogue, run } of items) {
+      if (run) runsById.set(catalogue.id, run);
+    }
     const entries = items
       .map(({ catalogue }) => catalogue)
-      .sort((a, b) => b.date.localeCompare(a.date));
+      .sort(
+        (a, b) =>
+          reportDate(b.date).localeCompare(reportDate(a.date)) ||
+          b.date.localeCompare(a.date) ||
+          comparePublishedAt(runsById.get(b.id)?.publishedAt, runsById.get(a.id)?.publishedAt),
+      );
     const openable = new Set(items.flatMap(({ run, catalogue }) => (run ? [catalogue.id] : [])));
     const published = selected.run;
+    const assessmentUnavailable = !filtered && !isIssuerAssessment(published);
+    const isPartial =
+      Boolean(published) &&
+      (published?.assessmentScope === "partial" ||
+        (published?.publicationVerified === true && !isIssuerAssessment(published)));
     const state: RunState = !published
       ? "No report published"
       : index.preview
         ? "Test preview"
-        : "Delivered";
+        : isPartial
+          ? "Partial"
+          : "Delivered";
     return [
       {
         key,
@@ -113,23 +157,40 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
         published,
         pathway: runPathway(published ?? { pathway: null }, selected.catalogue),
         state,
+        partial: isPartial,
         scope: published ? scopeLabel(published) : undefined,
-        assessmentUnavailable: !filtered && !isIssuerAssessment(published),
+        assessmentUnavailable,
         related: relatedIssuerReports(items, selected).flatMap(({ catalogue, run, timing }) =>
           run ? [{ catalogue, run, timing }] : [],
         ),
         searched: candidates.map(({ catalogue }) => catalogue),
+        runsById,
       },
     ];
   });
 }
 
-/** Whether any candidate run's name, sector, period or date holds the typed words. */
+/** Whether any candidate run's name, sector, period, pathway, or ISO/displayed date holds every typed word. */
 export function matchesQuery(group: IssuerGroup, query: string): boolean {
   const wanted = query.trim().toLowerCase();
-  return group.searched.some((run) =>
-    [run.name, run.issuer, run.title, run.sector, run.period, run.date].some((value) =>
-      value.toLowerCase().includes(wanted),
-    ),
-  );
+  if (!wanted) return true;
+  const parts = wanted.split(/\s+/);
+  return group.searched.some((run) => {
+    const pathway = runPathway(group.runsById.get(run.id) ?? { pathway: null }, run);
+    const haystack = [
+      run.name,
+      run.issuer,
+      run.ticker ?? "",
+      run.title,
+      pathway,
+      run.sector,
+      run.period,
+      run.date,
+      asOfDate(run.date),
+      shortAsOfDate(run.date),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return parts.every((part) => haystack.includes(part));
+  });
 }

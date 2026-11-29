@@ -11,7 +11,7 @@ import {
 } from "../publishedReport";
 import { headlineSources } from "../reportView";
 import { traceForLine } from "../ReportContent";
-import type { LoadSnapshot } from "./rowSnapshot";
+import { useReturnFocus, type LoadSnapshot } from "./rowSnapshot";
 
 function metricIdentity(metric: CatalogueRun["metrics"][string] | undefined) {
   const { value = null, unit = null, period = null } = metric ?? {};
@@ -53,7 +53,14 @@ async function figureSource(catalogue: CatalogueRun, key: string, load: LoadSnap
   if (!source.href.startsWith(prefix)) return null;
   const location = resolveEvidenceLocation(entries, source.href.slice(prefix.length));
   if (!location || location.line === undefined) return null;
-  const trace = traceForLine(snapshot, location.entry, location.index, location.line);
+  const trace = traceForLine(
+    snapshot,
+    location.entry,
+    location.index,
+    location.line,
+    undefined,
+    true,
+  );
   return trace ? { trace, href: source.href } : null;
 }
 
@@ -78,6 +85,8 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
   const scope = `${catalogue.id}:${JSON.stringify(catalogue.metrics)}`;
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const isOpen = Boolean(lookup?.scope === scope && lookup.trace && lookup.href);
+  const triggerRef = useReturnFocus(isOpen);
   useEffect(
     () => () => {
       controller.current?.abort();
@@ -93,7 +102,11 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
       try {
         const found = await figureSource(catalogue, key, load);
         if (own.signal.aborted) return;
-        setLookup(found ? { scope, ...found } : { scope, error: NO_ROW });
+        setLookup(
+          found
+            ? { scope, href: found.href, trace: { ...found.trace, heading: name } }
+            : { scope, error: NO_ROW },
+        );
       } catch {
         if (!own.signal.aborted) setLookup({ scope, error: NOT_LOADED });
       }
@@ -106,31 +119,34 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
       type="button"
       aria-label={`Show sources for ${name}, ${owner}`}
       title="Show sources"
-      onClick={() => {
+      onClick={(event) => {
+        triggerRef.current = event.currentTarget;
         void request(key, name);
       }}
-      className="flex size-8 flex-none cursor-pointer items-center justify-center rounded-ds-sm border border-transparent text-text-tertiary outline-focus-ring hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:size-11"
+      className="flex size-9 min-h-9 min-w-9 flex-none cursor-pointer items-center justify-center rounded-ds-sm border border-transparent text-text-tertiary outline-focus-ring hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:size-11"
     >
       <FileSearch02 aria-hidden="true" className="size-4" />
     </button>
   );
+  const statusMessage =
+    active?.key && !active.trace && !active.error
+      ? `Loading sources for ${active.name ?? "this figure"}…`
+      : active?.error;
   const notes = (
     <>
-      {active?.key && !active.trace && !active.error && (
-        <p role="status" className="text-caption text-text-secondary">
-          Loading sources for {active.name}…
-        </p>
-      )}
-      {active?.error && (
-        <p role="status" className="text-caption text-text-secondary">
-          {active.error}
-        </p>
+      {statusMessage && (
+        <div className="border-t border-[var(--cs-border)] px-3.5 py-2">
+          <p role="status" className="text-caption text-text-secondary">
+            {statusMessage}
+          </p>
+        </div>
       )}
       {active?.trace && active.href && (
         <TraceDrawer
           trace={active.trace}
           evidenceHref={active.href}
           isOpen
+          cleanSheet
           onClose={() => {
             setLookup({ scope });
           }}

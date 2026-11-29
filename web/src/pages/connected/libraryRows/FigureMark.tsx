@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { ArrowDown, ArrowUp } from "@untitledui/icons";
 import { Missing } from "@/components/gap/Missing";
 import { cx } from "@/utils/cx";
-import { BETTER, WORSE } from "../visuals/signal/scales";
 import { changeSign, changeText, tone } from "../signal";
 import { withUnit } from "../publishedReport";
 import { ToneMark } from "../report/ToneMark";
@@ -37,8 +36,7 @@ const SHAPE_MARK = {
   worse: "**:data-shape:text-worse-mark",
   flat: "",
 } as const;
-const TINT = { better: BETTER[1], worse: WORSE[1] } as const;
-const CELL = "relative flex min-w-0 flex-col gap-1 rounded-ds-sm p-2 xl:pr-10";
+const CELL = "cs-figure-cell";
 
 /**
  * What a figure's change draws: its tone (the owner's table, `signal.ts`), and the sign of the
@@ -65,6 +63,7 @@ export function FigureMark({
   className,
   trace,
   showLabel = false,
+  definitionTerm = false,
 }: {
   name: string;
   metricKey: string;
@@ -74,50 +73,53 @@ export function FigureMark({
   trace?: ReactNode;
   /** Draw the label in the cell on a wide screen: its column header does not carry it. */
   showLabel?: boolean;
+  /** Render `<dt>` and `<dd>` inside the cell so a `<dl>` strip reuses the same figure mark. */
+  definitionTerm?: boolean;
 }) {
   const label = figureName(metricKey, name, figure);
+  const HeadTag = definitionTerm ? "dt" : "div";
+  const termLabel = definitionTerm && figure?.period ? `${label}, ${figure.period}` : label;
   const head = (
-    <div
-      className={cx(
-        "flex min-h-8 items-start justify-between gap-1 max-[480px]:min-h-11",
-        !showLabel && "xl:absolute xl:top-2 xl:right-2 xl:min-h-0",
-      )}
-    >
-      <span className={cx("text-caption text-text-secondary", !showLabel && "xl:sr-only")}>
-        {label}
+    <HeadTag className={cx("flex items-center justify-between gap-1", !showLabel && "lg:sr-only")}>
+      <span
+        className={cx(
+          "text-xs font-medium text-[var(--cs-ink-secondary)]",
+          !showLabel && "lg:sr-only",
+        )}
+      >
+        {termLabel}
       </span>
-      {trace}
-    </div>
+    </HeadTag>
   );
-  if (!stated(figure))
-    return (
-      <div data-tone="none" className={cx(CELL, className)}>
-        {head}
-        <span data-line="figure" className="font-mono text-body">
-          <Missing />
-        </span>
-        <span data-line="change" className="text-caption text-gap-text">
-          Not shown here
-        </span>
-      </div>
-    );
   const change = figureChange(metricKey, figure);
   const kind = change?.kind ?? "none";
   const Direction = change?.sign === 1 ? ArrowUp : ArrowDown;
   const tinted = kind === "better" || kind === "worse";
-  return (
-    <div
-      data-tone={kind}
-      style={tinted ? { backgroundColor: TINT[kind] } : undefined}
-      className={cx(CELL, className)}
-    >
-      {head}
-      <span data-line="figure" className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-        <span className="font-mono text-body font-medium wrap-anywhere text-text-primary tabular-nums">
-          {withUnit(figure.value, figure.unit)}
-        </span>
-        {figure.period && <span className="text-caption text-text-secondary">{figure.period}</span>}
+  const body = !stated(figure) ? (
+    <>
+      <span
+        data-line="figure"
+        className="flex min-h-9 items-center font-mono text-[18px] leading-6 font-semibold"
+      >
+        <Missing />
       </span>
+      <span data-line="change" className="text-caption text-gap-text">
+        Not shown here
+      </span>
+    </>
+  ) : (
+    <>
+      <div data-line="figure" className="flex min-h-9 min-w-0 items-center justify-between gap-1.5">
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+          <span className="cs-num font-mono text-[18px] leading-6 font-semibold wrap-anywhere text-text-primary tabular-nums">
+            {withUnit(figure.value, figure.unit)}
+          </span>
+          {!definitionTerm && figure.period && (
+            <span className="text-caption text-text-secondary">{figure.period}</span>
+          )}
+        </span>
+        {trace}
+      </div>
       {change ? (
         <span
           data-line="change"
@@ -144,6 +146,12 @@ export function FigureMark({
           No prior period stated
         </span>
       )}
+    </>
+  );
+  return (
+    <div data-tone={kind} data-metric={metricKey} className={cx(CELL, className)}>
+      {head}
+      {definitionTerm ? <dd className="flex min-w-0 flex-col gap-0.5">{body}</dd> : body}
     </div>
   );
 }

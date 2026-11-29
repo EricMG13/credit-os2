@@ -125,9 +125,9 @@ it("shows the qualified label in the cell on a wide screen when the header does 
   const { container, rerender } = render(
     <FigureMark name="Interest cover" metricKey="coverage" figure={figure} />,
   );
-  expect(screen.getByText("Reported EBITDA / cash interest on debt")).toHaveClass("xl:sr-only");
+  expect(screen.getByText("Reported EBITDA / cash interest on debt")).toHaveClass("lg:sr-only");
   rerender(<FigureMark name="Interest cover" metricKey="coverage" figure={figure} showLabel />);
-  expect(screen.getByText("Reported EBITDA / cash interest on debt")).not.toHaveClass("xl:sr-only");
+  expect(screen.getByText("Reported EBITDA / cash interest on debt")).not.toHaveClass("lg:sr-only");
   expect(container.textContent).toContain("4.19x");
 });
 
@@ -152,17 +152,19 @@ const worse = {
   change: "1.0",
 };
 
-it("tints a better cell green and a worse cell orange, by its tone, and marks the cell", () => {
+it("marks a better cell and a worse cell via data-tone CSS classes with zero inline styles", () => {
   const { container, rerender } = render(
     <FigureMark name="Net leverage" metricKey="net_leverage" figure={lev} />,
   );
-  const better = container.querySelector("[data-tone]");
+  const better = container.querySelector("[data-tone]") as HTMLElement;
   expect(better).toHaveAttribute("data-tone", "better");
-  expect((better as HTMLElement).style.backgroundColor).toBe("var(--color-scale-better-2)");
+  expect(better).toHaveClass("cs-figure-cell");
+  expect(better.getAttribute("style") ?? "").toBe("");
   rerender(<FigureMark name="Net leverage" metricKey="net_leverage" figure={worse} />);
-  const bad = container.querySelector("[data-tone]");
+  const bad = container.querySelector("[data-tone]") as HTMLElement;
   expect(bad).toHaveAttribute("data-tone", "worse");
-  expect((bad as HTMLElement).style.backgroundColor).toBe("var(--color-scale-worse-2)");
+  expect(bad).toHaveClass("cs-figure-cell");
+  expect(bad.getAttribute("style") ?? "").toBe("");
 });
 
 it("puts the mark colour on the glyphs only: the words and figures stay in ink", () => {
@@ -248,12 +250,31 @@ it("draws no arrow and no tint for a change that is not a number", () => {
   expect(cell.getAttribute("style") ?? "").toBe("");
 });
 
-it("keeps the cell's right padding past the head's inset and the 32 px trace button at xl", () => {
-  // The head sits at xl:top-2 xl:right-2 (8 px) and the button is 32 px: 8 + 32 = 40 px = pr-10.
+it("keeps the trace button adjacent inside the figure line rather than stranded in a corner", () => {
   const { container } = render(
-    <FigureMark name="Net leverage" metricKey="net_leverage" figure={lev} />,
+    <FigureMark
+      name="Net leverage"
+      metricKey="net_leverage"
+      figure={lev}
+      trace={<button type="button">trace</button>}
+    />,
   );
-  const cell = container.querySelector("[data-tone]");
-  expect(cell).toHaveClass("xl:pr-10");
-  expect(cell).not.toHaveClass("xl:pr-8");
+  const figureLine = container.querySelector('[data-line="figure"]');
+  expect(figureLine).not.toBeNull();
+  expect(figureLine?.contains(screen.getByRole("button", { name: "trace" }))).toBe(true);
+});
+
+it("renders explicit $0m cash with neutral data-metric='cash' and zero inline style", () => {
+  const { container } = render(
+    <FigureMark
+      name="Liquidity (cash)"
+      metricKey="cash"
+      figure={{ value: 0, unit: "US$m", period: "FY2025" }}
+    />,
+  );
+  expect(screen.getByText("$0m")).toBeVisible();
+  const cell = container.querySelector("[data-tone]") as HTMLElement;
+  expect(cell).toHaveAttribute("data-metric", "cash");
+  expect(cell).toHaveAttribute("data-tone", "none");
+  expect(cell.getAttribute("style") ?? "").toBe("");
 });
