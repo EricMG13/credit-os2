@@ -17,7 +17,6 @@ import {
   RequestError,
   serviceText,
   type Mode,
-  type ConnectedRun,
   type RunStatus,
 } from "./api";
 import { Breadcrumb } from "./layout";
@@ -27,9 +26,14 @@ import {
   HEADER_GRID,
   ElapsedLine,
   pipelineStages,
+  ResumeApprovalModal,
+  ResumedNotice,
   SPEND_BLOCK,
   SpendBlock,
   stoppedAt,
+  useCanPrepare,
+  type ResumeAccepted,
+  type RunWithResume,
 } from "./runProgressParts";
 import { Meter } from "./runMeter";
 import {
@@ -115,8 +119,34 @@ const REPORT_PROBLEMS = {
   },
 } as const;
 
-export function RunProgress({ id, mode }: { id: string; mode: Mode }) {
-  const [run, setRun] = useState<ConnectedRun>();
+export function RunProgress({
+  id,
+  mode,
+  initialResume,
+  onNavigate,
+}: {
+  id: string;
+  mode: Mode;
+  initialResume?: boolean;
+  onNavigate?: (path: string) => void;
+}) {
+  const [run, setRun] = useState<RunWithResume>();
+  const canPrepare = useCanPrepare();
+  const wantsResume =
+    initialResume ??
+    (typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("resume") === "1");
+  const navigate =
+    onNavigate ??
+    ((path: string) => {
+      window.location.assign(path);
+    });
+  const [dismissedForId, setDismissedForId] = useState<string | null>(null);
+  const [manualOpenForId, setManualOpenForId] = useState<string | null>(null);
+  const autoOpen = Boolean(
+    wantsResume && canPrepare && run?.resumable && !run.active_resume && dismissedForId !== id,
+  );
+  const resumeOpen = manualOpenForId === id || autoOpen;
   // The state leads the tab's title: a run left in a background tab says there whether it landed.
   const issuer = run?.issuer_name;
   const state = run ? WORDS[run.status] : undefined;
@@ -258,6 +288,7 @@ export function RunProgress({ id, mode }: { id: string; mode: Mode }) {
                   <StatusBadge set="Run states" state={WORDS[run.status]} live />
                 </span>
                 <Badge color="brand">{pathwayName(run.pathway)}</Badge>
+                {run.resumed_from && <Badge color="brand">Resumed</Badge>}
               </>
             )}
             {mode === "synthetic" && <Badge color="gray">Synthetic test</Badge>}
@@ -327,17 +358,55 @@ export function RunProgress({ id, mode }: { id: string; mode: Mode }) {
               tone={run.status === "capped" ? "warning" : "error"}
               title="Why this run ended without a report"
               action={
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <Button
-                    size="sm"
-                    color="secondary"
-                    href={`/start?from=${encodeURIComponent(id)}`}
-                    aria-describedby="run-restart-note"
-                    className="max-md:min-h-11"
-                  >
-                    Use this run’s inputs
-                  </Button>
-                  <span className="text-small text-text-primary">{restartNote}</span>
+                <div className="flex flex-col gap-2">
+                  {run.active_resume ? (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <Button
+                        size="sm"
+                        color="primary"
+                        href={`/run/${encodeURIComponent(run.active_resume)}`}
+                        className="max-md:min-h-11"
+                      >
+                        Open resumed run
+                      </Button>
+                      <span className="text-small text-text-primary">
+                        A resumed run for these files is already in progress.
+                      </span>
+                    </div>
+                  ) : (
+                    run.resumable &&
+                    canPrepare && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <Button
+                          size="sm"
+                          color="primary"
+                          onPress={() => {
+                            setManualOpenForId(id);
+                          }}
+                          aria-describedby="run-resume-note"
+                          className="max-md:min-h-11"
+                        >
+                          Resume stopped run
+                        </Button>
+                        <span id="run-resume-note" className="text-small text-text-primary">
+                          Continue on the same source files and skip already-accepted modules
+                          without re-paying.
+                        </span>
+                      </div>
+                    )
+                  )}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <Button
+                      size="sm"
+                      color="secondary"
+                      href={`/start?from=${encodeURIComponent(id)}`}
+                      aria-describedby="run-restart-note"
+                      className="max-md:min-h-11"
+                    >
+                      Use this run’s inputs
+                    </Button>
+                    <span className="text-small text-text-primary">{restartNote}</span>
+                  </div>
                 </div>
               }
             >
@@ -397,6 +466,13 @@ export function RunProgress({ id, mode }: { id: string; mode: Mode }) {
             >
               {reportProblem.text}
             </Alert>
+          )}
+          {run.resumed_from && (
+            <ResumedNotice
+              resumedFrom={run.resumed_from}
+              retainedModules={run.retained_modules ?? []}
+              pathway={run.pathway}
+            />
           )}
           <Bento>
             <Tile span={12} label="Pipeline" className="gap-2 p-3 sm:p-4">
@@ -512,6 +588,22 @@ export function RunProgress({ id, mode }: { id: string; mode: Mode }) {
             </Tile>
           </Bento>
         </div>
+      )}
+      {run && (
+        <ResumeApprovalModal
+          open={resumeOpen}
+          runId={id}
+          pathway={run.pathway}
+          onClose={() => {
+            setManualOpenForId(null);
+            setDismissedForId(id);
+          }}
+          onApproved={(accepted: ResumeAccepted) => {
+            setManualOpenForId(null);
+            setDismissedForId(id);
+            navigate(`/run/${encodeURIComponent(accepted.run)}`);
+          }}
+        />
       )}
     </>
   );

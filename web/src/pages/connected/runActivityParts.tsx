@@ -15,6 +15,13 @@ import { Figure, Tile } from "./report/overview/Tile";
 import { finishedFigure, stamp } from "./runFigures";
 import { Meter } from "./runMeter";
 
+export type LiveRunWithResume = LiveRun & { resumed_from?: string };
+export type EndedRunWithResume = EndedRun & {
+  resumable?: boolean;
+  active_resume?: string;
+  resumed_from?: string;
+};
+
 const ENDED = {
   failed: "Failed",
   capped: "Capped",
@@ -86,7 +93,7 @@ function nowRunning(run: LiveRun) {
 }
 
 /** A run in flight as one compact row: who, what state, how far, and where it is now. */
-export function RunningRow({ run }: { run: LiveRun }) {
+export function RunningRow({ run }: { run: LiveRunWithResume }) {
   const { bar } = finishedFigure(run);
   const now = nowRunning(run);
   const line = texts(
@@ -96,6 +103,7 @@ export function RunningRow({ run }: { run: LiveRun }) {
   const foot = texts(fileCount(run), ...notes(run));
   return (
     <li
+      data-run-path={runPath(run)}
       className={`${ROW} md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.3fr)] md:items-center`}
     >
       <div className="min-w-0">
@@ -106,6 +114,7 @@ export function RunningRow({ run }: { run: LiveRun }) {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Badge color="gray">{pathwayName(run.pathway)}</Badge>
+        {run.resumed_from && <Badge color="brand">Resumed</Badge>}
         <StatusBadge set="Run states" state="Running" live />
         {run.stalled && (
           <Badge color="warning" className="gap-1.5 pl-2" icon={<StatusShape shape="triangle" />}>
@@ -143,7 +152,7 @@ export function RunningRow({ run }: { run: LiveRun }) {
 }
 
 /** A run waiting for a slot: who, what pathway, and why it waits. */
-export function WaitingRow({ run, held }: { run: LiveRun; held: string }) {
+export function WaitingRow({ run, held }: { run: LiveRunWithResume; held: string }) {
   const lines = texts(
     texts(run.submitted_by && `submitted by ${run.submitted_by}`, fileCount(run)).join(" · "),
     // The list states the service's held reason once, above its rows: a row repeats only its own.
@@ -151,10 +160,14 @@ export function WaitingRow({ run, held }: { run: LiveRun; held: string }) {
     !run.reason && !held && "Waiting for an available run slot.",
   );
   return (
-    <li className={`${ROW} md:grid-cols-[minmax(0,1.5fr)_minmax(0,2.3fr)] md:items-center`}>
+    <li
+      data-run-path={runPath(run)}
+      className={`${ROW} md:grid-cols-[minmax(0,1.5fr)_minmax(0,2.3fr)] md:items-center`}
+    >
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         <RunIssuerLink run={run} />
         <Badge color="gray">{pathwayName(run.pathway)}</Badge>
+        {run.resumed_from && <Badge color="brand">Resumed</Badge>}
       </div>
       <div className="grid gap-0.5">
         {lines.map((text) => (
@@ -168,14 +181,30 @@ export function WaitingRow({ run, held }: { run: LiveRun; held: string }) {
 }
 
 /** A run that stopped without a report: its state, when, and the reason in words on the row. */
-export function EndedRow({ run }: { run: EndedRun }) {
+export function EndedRow({
+  run,
+  canPrepare = true,
+}: {
+  run: EndedRunWithResume;
+  canPrepare?: boolean;
+}) {
+  const reason = (
+    <p className="reading-copy text-small text-text-secondary wrap-anywhere">
+      {serviceText(run.reason, run.pathway) || "The run record gives no reason."}
+    </p>
+  );
+  const showActions = Boolean(run.active_resume || (run.resumable && canPrepare));
   return (
-    <li className={`${ROW} md:grid-cols-[minmax(0,1.5fr)_minmax(0,3fr)] md:items-start`}>
+    <li
+      data-run-path={runPath(run)}
+      className={`${ROW} md:grid-cols-[minmax(0,1.5fr)_minmax(0,3fr)] md:items-start`}
+    >
       <div className="flex min-w-0 flex-col gap-1">
         <RunIssuerLink run={run} />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <StatusBadge set="Run states" state={ENDED[run.status]} />
           <Badge color="gray">{pathwayName(run.pathway)}</Badge>
+          {run.resumed_from && <Badge color="brand">Resumed</Badge>}
           <span className="text-caption text-text-tertiary">
             {run.ended_at ? (
               <>
@@ -187,9 +216,38 @@ export function EndedRow({ run }: { run: EndedRun }) {
           </span>
         </div>
       </div>
-      <p className="reading-copy text-small text-text-secondary wrap-anywhere">
-        {serviceText(run.reason, run.pathway) || "The run record gives no reason."}
-      </p>
+      {showActions ? (
+        <div className="flex min-w-0 flex-col gap-1.5">
+          {reason}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {run.active_resume ? (
+              <TextLink
+                key="active"
+                href={`/run/${encodeURIComponent(run.active_resume)}`}
+                className="min-h-8 items-center max-[480px]:min-h-11"
+              >
+                Open resumed run
+              </TextLink>
+            ) : (
+              <TextLink
+                key="resume"
+                href={`/run/${encodeURIComponent(run.id)}?resume=1`}
+                className="min-h-8 items-center font-medium max-[480px]:min-h-11"
+              >
+                Resume stopped run
+              </TextLink>
+            )}
+            <TextLink
+              href={`/start?from=${encodeURIComponent(run.id)}`}
+              className="min-h-8 items-center text-text-secondary max-[480px]:min-h-11"
+            >
+              Start new run from these files
+            </TextLink>
+          </div>
+        </div>
+      ) : (
+        reason
+      )}
     </li>
   );
 }
