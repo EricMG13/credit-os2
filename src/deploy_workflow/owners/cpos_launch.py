@@ -174,6 +174,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CP3_MODE_LABELS,
     CP6A_BLOCK,
     CP8_BLOCK,
+    CPDR_PRIVATE_PEERS_BLOCK,
     CPDR_TWO_PASS_BLOCK,
     CURRENCY_RULE,
     DATA_PASSAGE,
@@ -278,6 +279,7 @@ __all__ = [
     "CP3_MODE_LABELS",
     "CP6A_BLOCK",
     "CP8_BLOCK",
+    "CPDR_PRIVATE_PEERS_BLOCK",
     "CPDR_TWO_PASS_BLOCK",
     "CURRENCY_CODES",
     "CURRENCY_RULE",
@@ -1734,6 +1736,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-5", upstream_scope_note(ordered, phase_selection), True),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
+        ("CP-DR", CPDR_PRIVATE_PEERS_BLOCK, peer_pack and settings.run.case_kind == "private"),
         (
             "CP-DR",
             CPDR_TWO_PASS_BLOCK,

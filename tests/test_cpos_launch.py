@@ -1811,13 +1811,19 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # (+4,737). Only earnings_update (+551), lite_credit_assessment (+5,014), and short_snapshot
 # (+3,962) exceed their prior ceilings, so only those three ceilings rise to their measured totals;
 # the other eight ceilings hold unchanged.
+# 2026-11-29 (Task 2.1, TDR.6 valuation operands & TDR.7 precedent M&A): PEER_PACK_BLOCK (+475)
+# and PEER_READER_BLOCK (+42) add +517 characters to pathways running CP-DR + CP-1C
+# (deep_credit_assessment 1,787,882 to 1,788,399; lite_credit_assessment 687,407 to 687,924;
+# credit_snapshot 1,625,588 to 1,626,105; distressed_restructuring 1,162,723 to 1,163,240;
+# relative_value 1,064,369 to 1,064,886). Only lite_credit_assessment exceeds its prior ceiling
+# (+517), so only lite_credit_assessment rises to 687,924; the other ten ceilings hold unchanged.
 INSTRUCTION_BUDGET = {
     "credit_screening": 346_500,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 687_407,
+    "lite_credit_assessment": 687_924,
     "credit_snapshot": 1_667_319,
     "covenant_refinancing": 1_157_279,
     "distressed_restructuring": 1_188_321,

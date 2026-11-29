@@ -157,10 +157,12 @@ def test_routing_rules_are_the_owners_text_plus_the_self_check_sentence():
 
 def test_routing_rules_name_no_register_the_peer_pack_or_the_checks_need():
     text = cpos_launch.ROUTING_RULES
-    for kept in ("TDR.2", "TDR.4", "TDR.5", "TDR.6", "Peer pack"):
+    for kept in ("TDR.2", "TDR.4", "TDR.5", "TDR.6", "TDR.7", "Peer pack"):
         assert kept not in text
+    assert "TDR.7" not in CUT["CP-DR"]
     # CP-DR's head still carries the peer pack block beside the routing rule.
     assert cpos_launch.PEER_PACK_BLOCK.count("TDR.4") == 1
+    assert "TDR.7" in cpos_launch.PEER_PACK_BLOCK
 
 
 def test_every_module_gets_routing_rules_once_right_after_transport_rules(every_module):

@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, quote_plus, unquote, urlsplit
 
-from deploy_workflow.prose_checks import LIST_MARKER
+from deploy_workflow.prose_checks import LIST_MARKER, _strip_comments
 from deploy_workflow.research import pdf_extract, webfetch
 from deploy_workflow.research.contracts import ResearchError
 
@@ -1486,8 +1486,30 @@ _HOST_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 # a page's id: ``web-`` and 12 lower-case hex digits (any case is read); any other form is not one
 _WEB_ID = re.compile(r"(?<![0-9A-Za-z-])web-[0-9a-f]{12}(?![0-9A-Za-z])", re.IGNORECASE)
 _URL = re.compile(r"https?://[^\s|<>\]\"“”`]+", re.IGNORECASE)
-_HEADING = re.compile(r"(#{1,6})[ \t]")
-_TDR6_ROW = re.compile(r"[A-Za-z0-9_-]+\.(?:revenue|ebitda|debt|interest|ffo)", re.IGNORECASE)
+_HEADING = re.compile(r"^\s*(#{1,6})\s")
+_FENCE_OPEN = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE = re.compile(r"^\s*(`{3,}|~{3,})\s*$")
+_TDR6_OPERANDS = (
+    "revenue",
+    "ebitda",
+    "debt",
+    "interest",
+    "ffo",
+    "cash",
+    "market_cap",
+    "enterprise_value",
+    "ev_ebitda",
+)
+_TDR6_ROW = re.compile(rf"[A-Za-z0-9_-]+\.(?:{'|'.join(_TDR6_OPERANDS)})", re.IGNORECASE)
+_TDR7_MARK = re.compile(r"\bTDR[.-]7\b", re.IGNORECASE)
+_TDR7_TABLE_ID = re.compile(r"^\s*<!--\s*table-id:\s*(?:\S*\.)?TDR[.-]?7\s*-->\s*$", re.IGNORECASE)
+_ANY_TABLE_ID = re.compile(r"^\s*<!--\s*table-id:\s*\S+\s*-->\s*$", re.IGNORECASE)
+_TDR7_HEADER_COLS = frozenset({"multiple_value", "deal_ev", "multiple_metric", "target"})
+_GAP_VALUE = re.compile(
+    r"^(?:not\s+(?:supplied|provided|available|disclosed))(?:\b|:|$)",
+    re.IGNORECASE,
+)
+_TDR7_EMPTY_MARKS = frozenset({"", "-", "—", "n/a"})
 _SEPARATOR_CELL = re.compile(r":?-+:?")
 _CELL_BREAK = re.compile(r"(?<!\\)\|")
 _ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -1790,6 +1812,60 @@ def _strictest(statuses: Sequence[str]) -> str:
     return max(statuses, key=lambda status: _STRICTNESS.get(status, 1))
 
 
+def _is_tdr7_header(header: Sequence[str]) -> bool:
+    cols = {title.strip("`*_ ").lower() for title in header}
+    return "txn_id" in cols and bool(cols & _TDR7_HEADER_COLS)
+
+
+def _fence_opener(line: str) -> tuple[str, int] | None:
+    match = _FENCE_OPEN.match(line)
+    if match is None:
+        return None
+    marker, info = match.group(1), match.group(2)
+    if marker[0] == "`" and "`" in info:
+        return None
+    return marker[0], len(marker)
+
+
+def _closes_fence(line: str, fence: tuple[str, int]) -> bool:
+    match = _FENCE_CLOSE.match(line)
+    return match is not None and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1]
+
+
+def _unwrap_line(
+    line: str, fence: tuple[str, int] | None, in_comment: bool
+) -> tuple[str | None, tuple[str, int] | None, bool]:
+    if fence is not None:
+        return None, (None if _closes_fence(line, fence) else fence), False
+    if not in_comment:
+        if _TDR7_TABLE_ID.match(line) or _ANY_TABLE_ID.match(line):
+            return line, None, False
+        if (opened := _fence_opener(line)) is not None:
+            return None, opened, False
+    visible, still_in_comment = _strip_comments(line, in_comment)
+    if not still_in_comment and (opened := _fence_opener(visible)) is not None:
+        return None, opened, False
+    if not visible.strip() and (still_in_comment or visible != line):
+        return None, None, still_in_comment
+    return visible, None, still_in_comment
+
+
+def _next_tdr7_scope(
+    line: str, tdr7_level: int | None, tdr7_tag: bool, *, had_table: bool
+) -> tuple[int | None, bool]:
+    if heading := _HEADING.match(line):
+        level = len(heading.group(1))
+        if _TDR7_MARK.search(line):
+            return level, False
+        next_level = None if tdr7_level is not None and level <= tdr7_level else tdr7_level
+        return next_level, False
+    if _TDR7_TABLE_ID.match(line):
+        return tdr7_level, True
+    if _ANY_TABLE_ID.match(line):
+        return None, False
+    return tdr7_level, (False if had_table else tdr7_tag)
+
+
 @dataclass
 class _Handoff:
     """A handoff read once: its lines, its table rows and the retained pages each one names. A page
@@ -1805,6 +1881,7 @@ class _Handoff:
     direct: dict[int, set[str]]  # line number -> the pages the row names
     keyed: dict[str, set[str]]  # first cell of a table row -> the pages the rows with it name
     texts: dict[str, str]
+    tdr7_rows: set[int] = field(default_factory=set)
 
     @classmethod
     def read(cls, markdown: str, known: Mapping[str, tuple[Retained, str]]) -> "_Handoff":
@@ -1822,18 +1899,44 @@ class _Handoff:
             by_id.setdefault(sid, []).append(item.status)
         status = {sid: _strictest(found) for sid, found in by_id.items()}
         doc = cls(markdown, _physical_lines(markdown), known, addresses, status, {}, {}, {}, {}, {})
+        doc._scan_rows()
+        return doc
+
+    def _scan_rows(self) -> None:
         header: list[str] | None = None
-        for number, line in enumerate(doc.lines):
-            if "|" not in line:
+        tdr7_level: int | None = None
+        tdr7_tag = False
+        fence: tuple[str, int] | None = None
+        in_comment = False
+        for number, line in enumerate(self.lines):
+            visible, fence, in_comment = _unwrap_line(line, fence, in_comment)
+            if visible is None:
+                if header is not None:
+                    tdr7_tag = False
+                    header = None
+                continue
+            if (
+                _HEADING.match(visible)
+                or _TDR7_TABLE_ID.match(visible)
+                or _ANY_TABLE_ID.match(visible)
+                or "|" not in visible
+            ):
+                tdr7_level, tdr7_tag = _next_tdr7_scope(
+                    visible, tdr7_level, tdr7_tag, had_table=header is not None
+                )
                 header = None
                 continue
-            cells = _cells(line)
+            cells = _cells(visible)
+            is_header = header is None
             header = header if header is not None else cells
-            doc.cells[number], doc.headers[number] = cells, header
-            doc.direct[number] = doc.named_pages(line)
+            self.cells[number], self.headers[number] = cells, header
+            self.direct[number] = self.named_pages(visible)
             if not _is_separator(cells):
-                doc.keyed.setdefault(cells[0].strip("`"), set()).update(doc.direct[number])
-        return doc
+                self.keyed.setdefault(cells[0].strip("`"), set()).update(self.direct[number])
+                if not is_header and (
+                    tdr7_level is not None or tdr7_tag or _is_tdr7_header(header)
+                ):
+                    self.tdr7_rows.add(number)
 
     def named_pages(self, text: str) -> set[str]:
         """The retained pages ``text`` names: by id (any case) or by address."""
@@ -1843,8 +1946,8 @@ class _Handoff:
                 found.add(sid)
         return found
 
-    def tdr6_pages(self, number: int) -> set[str]:
-        """The pages TDR.6 row ``number`` names, and those named by the rows (TDR.2 evidence) whose
+    def cited_pages(self, number: int) -> set[str]:
+        """The pages row ``number`` names, and those named by the rows (TDR.2 evidence) whose
         first cell is one of the tokens of its ``evidence_id`` cell: one hop, no chain."""
         found = set(self.direct[number])
         cells, header = self.cells[number], self.headers[number]
@@ -1852,6 +1955,9 @@ class _Handoff:
         for token in re.split(r"[;,\s]+", (cell or "").replace("`", "")):
             found |= self.keyed.get(token, set()) if token else set()
         return found
+
+    def tdr6_pages(self, number: int) -> set[str]:
+        return self.cited_pages(number)
 
     def later(self, pages: set[str]) -> list[str]:
         return sorted(sid for sid in pages if self.status.get(sid) == STATUS_LATER)
@@ -2044,11 +2150,33 @@ def _quote_text(cell: str) -> str:
     return _norm_text(text.strip(f" \t{_QUOTE_CHARS}"))
 
 
+def _row_quote(label: str, doc: _Handoff, number: int, cited: set[str]) -> tuple[list[str], str]:
+    cells, header = doc.cells[number], doc.headers[number]
+    pages = ", ".join(sorted(cited))
+    quote_cell = _column(cells, header, "quote")
+    quote = _quote_text(max(cells, key=len, default="") if quote_cell is None else quote_cell)
+    if not quote:
+        return [
+            (
+                f"{label} cites {pages} but has no quote: add the passage copied verbatim from "
+                "read_pages or search_source."
+            )
+        ], ""
+    if not any(quote in doc.text(sid) for sid in cited):
+        return [
+            (
+                f'{label} quotes "{quote[:60]}", which is not in the text of the page it cites '
+                f"({pages}): copy the passage verbatim from read_pages or search_source."
+            )
+        ], quote
+    return [], quote
+
+
 def _tdr6_row_issues(doc: _Handoff, number: int, hosted: bool) -> tuple[list[str], set[str]]:
     row = doc.lines[number].strip()
     label = f'TDR.6 row "{_first_cell(row)}"'
     issues = [] if hosted else _unfetched(doc, row, label)
-    cited = doc.tdr6_pages(number)
+    cited = doc.cited_pages(number)
     issues += [
         f"{label} cites {sid}, a page dated after the cutoff: a later event carries no figure, "
         "so remove the row or cite an earlier source."
@@ -2056,22 +2184,11 @@ def _tdr6_row_issues(doc: _Handoff, number: int, hosted: bool) -> tuple[list[str
     ]
     if not cited:
         return issues, set()
+    quote_issues, quote = _row_quote(label, doc, number, cited)
+    issues += quote_issues
     cells, header = doc.cells[number], doc.headers[number]
-    pages = ", ".join(sorted(cited))
-    quote_cell = _column(cells, header, "quote")
-    quote = _quote_text(max(cells, key=len, default="") if quote_cell is None else quote_cell)
-    if not quote:
-        issues.append(
-            f"{label} cites {pages} but has no quote: add the passage copied verbatim from "
-            "read_pages or search_source."
-        )
-    elif not any(quote in doc.text(sid) for sid in cited):
-        issues.append(
-            f'{label} quotes "{quote[:60]}", which is not in the text of the page it cites '
-            f"({pages}): copy the passage verbatim from read_pages or search_source."
-        )
     amount = _norm_text((_column(cells, header, "amount") or "").strip("`*_ "))
-    if quote and amount and amount not in quote:
+    if quote and amount and not _GAP_VALUE.match(amount) and not _bounded_match(amount, quote):
         issues.append(
             f'{label} states the amount "{amount[:40]}", which is not inside its quote: the '
             "amount is the figure exactly as it appears in the quote."
@@ -2084,9 +2201,128 @@ def _tdr6_issues(doc: _Handoff, hosted: bool) -> tuple[list[str], dict[int, set[
     issues: list[str] = []
     covered: dict[int, set[str]] = {}
     for number, cells in doc.cells.items():
+        if number in doc.tdr7_rows:
+            continue
         if _TDR6_ROW.fullmatch(cells[0].strip("`")):
             found, covered[number] = _tdr6_row_issues(doc, number, hosted)
             issues += found
+    return issues, covered
+
+
+def _tdr7_tier_issues(
+    label: str,
+    cited: set[str],
+    doc: _Handoff,
+    cells: list[str],
+    header: list[str],
+) -> list[str]:
+    actual_tiers = {doc.known[sid][0].trust_tier for sid in cited}
+    effective = (
+        TRUST_TIER_OPEN
+        if TRUST_TIER_OPEN in actual_tiers or len(actual_tiers) != 1
+        else next(iter(actual_tiers))
+    )
+    pages = ", ".join(sorted(cited))
+    tier_cell = _column(cells, header, "trust_tier")
+    if tier_cell is None:
+        if TRUST_TIER_OPEN in actual_tiers:
+            return [
+                (
+                    f"{label} cites {TRUST_TIER_OPEN} source(s) ({pages}) without a trust_tier "
+                    f"column declaring {TRUST_TIER_OPEN}."
+                )
+            ]
+        return []
+    claimed = _norm_text(tier_cell.strip("`*_ ")).lower()
+    if claimed in ("", "-", "—"):
+        return [f"{label} has a blank trust_tier cell: set trust_tier to {effective}."]
+    if claimed not in _TRUST_TIERS:
+        return [
+            (
+                f'{label} states trust_tier "{claimed}", which is not a valid trust tier '
+                f"({TRUST_TIER_PRIMARY} or {TRUST_TIER_OPEN})."
+            )
+        ]
+    if claimed != effective:
+        return [
+            (
+                f'{label} claims trust_tier "{claimed}" but cites {pages}, whose effective '
+                f"trust_tier is {effective}."
+            )
+        ]
+    return []
+
+
+def _bounded_match(token: str, quote: str) -> bool:
+    prefix = r"(?<![\d.,])" if token[:1].isdigit() else ""
+    suffix = r"(?![\d.,])" if token[-1:].isdigit() else ""
+    return re.search(f"{prefix}{re.escape(token)}{suffix}", quote) is not None
+
+
+def _figure_in_quote(col_name: str, raw_val: str, quote: str) -> bool:
+    if not any(ch.isdigit() for ch in raw_val):
+        return False
+    if _bounded_match(raw_val, quote):
+        return True
+    if col_name == "multiple_value" and raw_val[-1:].lower() in ("x", "×"):
+        stem = raw_val[:-1].strip()
+        if any(ch.isdigit() for ch in stem):
+            return (
+                re.search(
+                    rf"(?<![\d.,]){re.escape(stem)}\s*(?:(?:x|times|turns?)\b|×)",
+                    quote,
+                    re.IGNORECASE,
+                )
+                is not None
+            )
+    return False
+
+
+def _tdr7_figure_issues(label: str, cells: list[str], header: list[str], quote: str) -> list[str]:
+    issues: list[str] = []
+    for col_name in ("multiple_value", "deal_ev"):
+        cell = _column(cells, header, col_name)
+        if cell is None:
+            continue
+        raw_val = _norm_text(cell.strip("`*_ "))
+        if raw_val.lower() in _TDR7_EMPTY_MARKS or _GAP_VALUE.match(raw_val):
+            continue
+        if not _figure_in_quote(col_name, raw_val, quote):
+            issues.append(
+                f'{label} states {col_name} "{raw_val[:40]}", which is not inside its quote: '
+                "the figure must appear verbatim in the quote."
+            )
+    return issues
+
+
+def _tdr7_row_issues(doc: _Handoff, number: int, hosted: bool) -> tuple[list[str], set[str]]:
+    row = doc.lines[number].strip()
+    label = f'TDR.7 row "{_first_cell(row)}"'
+    issues = [] if hosted else _unfetched(doc, row, label)
+    cited = doc.cited_pages(number)
+    issues += [
+        f"{label} cites {sid}, a page dated after the cutoff: a later event carries no figure, "
+        "so remove the row or cite an earlier source."
+        for sid in doc.later(cited)
+    ]
+    if not cited:
+        return issues, set()
+    cells, header = doc.cells[number], doc.headers[number]
+    issues += _tdr7_tier_issues(label, cited, doc, cells, header)
+    quote_issues, quote = _row_quote(label, doc, number, cited)
+    issues += quote_issues
+    if quote:
+        issues += _tdr7_figure_issues(label, cells, header, quote)
+    return issues, ({quote} if quote else set())
+
+
+def _tdr7_issues(doc: _Handoff, hosted: bool) -> tuple[list[str], dict[int, set[str]]]:
+    """The TDR.7 precedent M&A rows checked one by one."""
+    issues: list[str] = []
+    covered: dict[int, set[str]] = {}
+    for number in sorted(doc.tdr7_rows):
+        found, covered[number] = _tdr7_row_issues(doc, number, hosted)
+        issues += found
     return issues, covered
 
 
@@ -2104,9 +2340,13 @@ def web_handoff_issues(
         return [_LINE_SEPARATOR_ISSUE]
     doc = _Handoff.read(markdown, known)
     tdr6, covered = _tdr6_issues(doc, hosted_search)
+    tdr7, covered7 = _tdr7_issues(doc, hosted_search)
+    for num, quotes in covered7.items():
+        covered.setdefault(num, set()).update(quotes)
     return [
         *_source_issues(doc, hosted_search),
         *_unknown_id_issues(doc),
         *_prose_and_row_issues(doc, covered),
         *tdr6,
+        *tdr7,
     ]
