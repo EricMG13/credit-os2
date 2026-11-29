@@ -501,3 +501,57 @@ def test_connected_source_route_and_read_only_writes(
             finally:
                 server.shutdown()
                 thread.join()
+
+
+def test_source_handles_unsupported_pdf_encryption_filters_and_missing_rev_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_vii import pdf_text
+
+    def _run_source(raw: bytes) -> sources.Source:
+        digest = hashlib.sha256(raw).hexdigest()
+        folder = "run-sec"
+        (tmp_path / folder / "inputs").mkdir(parents=True, exist_ok=True)
+        (tmp_path / folder / "inputs" / digest).write_bytes(raw)
+        (tmp_path / folder / "workflow.json").write_text(
+            json.dumps({"sources": {"doc.pdf": {"sha256": digest}}})
+        )
+        monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+        return sources._source(tmp_path, folder, "doc.pdf", digest, pages=True)
+
+    monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda: None)
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+        b"<< /Filter /BrotliDecode /Length 4 >>\nstream\nabcd\nendstream",
+    ]
+    out = bytearray(b"%PDF-1.7\n")
+    offsets = [0]
+    for idx, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out.extend(f"{idx} 0 obj\n".encode("ascii"))
+        out.extend(body)
+        out.extend(b"\nendobj\n")
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer << /Root 1 0 R /Size {len(offsets)} >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    src_brotli = _run_source(bytes(out))
+    assert src_brotli.problem is not None and "PyPdfError" in src_brotli.problem
+
+    monkeypatch.setattr(
+        pdf_text,
+        "_load_pypdfium2",
+        lambda: (
+            __import__("pypdfium2"),
+            type("MissingRev", (), {})(),
+        ),
+    )
+    src_missing_rev = _run_source(form_pdf())
+    assert src_missing_rev.problem is not None and "ValueError" in src_missing_rev.problem

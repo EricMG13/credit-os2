@@ -21,10 +21,15 @@ from zipfile import BadZipFile, ZipFile
 
 from pydantic import model_validator
 from pypdf import PageObject, PdfReader
-from pypdf.errors import PyPdfError
+from pypdf.errors import DependencyError, PyPdfError
 
 from deploy_vii.contracts import Contract, Coverage, Identifier, Run, Source, Span, Text
-from deploy_vii.pdf_text import ocr_numeric_warnings
+from deploy_vii.pdf_text import (
+    ENCRYPTED_PDF_ERROR,
+    is_pypdf_encryption_error,
+    ocr_numeric_warnings,
+    raise_pypdf_error,
+)
 
 MAX_BYTES = 50 * 1024 * 1024
 MAX_EXPANDED_BYTES = 200 * 1024 * 1024
@@ -271,12 +276,12 @@ def pdf_content(raw: bytes) -> Extraction:
     try:
         reader = PdfReader(io.BytesIO(raw), strict=True)
         if reader.is_encrypted:
-            raise ValueError("Encrypted PDF: supply an authorized decrypted copy")
+            raise ValueError(ENCRYPTED_PDF_ERROR)
         pages = list(reader.pages)
     # pypdf meets a damaged trailer or page tree (a number where a dictionary belongs, an object
     # that is a reference to itself) with AttributeError; the document has no readable structure.
-    except AttributeError as error:
-        raise PyPdfError(f"Damaged PDF structure: {error}") from error
+    except (AttributeError, DependencyError, NotImplementedError) as error:
+        raise_pypdf_error(error)
     ocr = _Ocr(raw)
     with closing(ocr):
         return _pdf_pages(pages, ocr)
@@ -301,7 +306,19 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
             text, note = pdf_page_text(page)
         # A damaged page object (a loop of self references, a dictionary where a stream belongs)
         # makes pypdf raise PyPdfError or AttributeError; that page alone is unreadable.
-        except (PyPdfError, AttributeError, ValueError, KeyError, TypeError) as error:
+        except (
+            PyPdfError,
+            AttributeError,
+            ValueError,
+            KeyError,
+            TypeError,
+            DependencyError,
+            NotImplementedError,
+        ) as error:
+            if isinstance(error, (DependencyError, NotImplementedError)) and (
+                is_pypdf_encryption_error(error)
+            ):
+                raise ValueError(ENCRYPTED_PDF_ERROR) from error
             coverage.append(
                 Coverage(
                     locator=locator,
@@ -560,6 +577,7 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
         ValueError,
         UnicodeError,
         PyPdfError,
+        DependencyError,
         BadZipFile,
         zlib.error,
         EOFError,

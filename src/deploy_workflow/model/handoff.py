@@ -42,7 +42,8 @@ from deploy_vii.contracts import Span
 from deploy_vii.model._cells import CONTEXT, calc
 from deploy_vii.model.frame import Cell
 from deploy_vii.model.metrics import _ratio
-from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, extract_pdf_pages
+from deploy_vii import pdf_text
+from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, extract_pdf_pages, raise_pypdf_error
 from deploy_vii.preparation import pdf_page_text, xlsx_content
 from deploy_vii.registry import modules
 from deploy_workflow.model.adapter import AdapterReply, ModelAdapter
@@ -525,23 +526,31 @@ def _read_pages(name: str, raw: bytes) -> list[str]:
 
 def _read_pypdf_cover(raw: bytes, limit: int) -> list[str]:
     from pypdf import PdfReader
-    from pypdf.errors import PyPdfError
+    from pypdf.errors import DependencyError
 
+    if len(raw) > pdf_text.MAX_PDF_BYTES:
+        raise ValueError("PDF exceeds size limit")
     try:
         reader = PdfReader(io.BytesIO(raw))
         if reader.is_encrypted:
             raise ValueError(ENCRYPTED_PDF_ERROR)
+        if len(reader.pages) > pdf_text.MAX_PDF_PAGES:
+            raise ValueError(f"PDF exceeds page limit ({pdf_text.MAX_PDF_PAGES})")
         pages: list[str] = []
         has_text = False
+        total_chars = 0
         for page in reader.pages:
             text = pdf_page_text(page)[0]
+            total_chars += len(text)
+            if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
+                raise ValueError("extracted PDF text exceeds limit")
             pages.append(text)
             has_text = has_text or bool(text.strip())
             if len(pages) >= limit and has_text:
                 break
         return pages
-    except AttributeError as error:
-        raise PyPdfError(f"Damaged PDF structure: {error}") from error
+    except (AttributeError, DependencyError, NotImplementedError) as error:
+        raise_pypdf_error(error)
 
 
 def pdf_cover_pages(raw: bytes, limit: int = 3) -> list[str]:

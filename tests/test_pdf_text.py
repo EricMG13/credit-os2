@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
-import json
 import logging
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -14,8 +12,8 @@ from typing import Any
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pypdf import PageObject, PdfReader, PdfWriter
-from pypdf.errors import PyPdfError
+from pypdf import PdfReader, PdfWriter
+from pypdf.errors import DependencyError, PyPdfError
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from deploy_vii import pdf_text, preparation
@@ -422,9 +420,6 @@ def test_ocr_page_appends_numeric_warning_suffix_and_logs_tag_only(
     finally:
         clean_ocr.close()
     assert clean_note == f"{OCR_MARK} (tesseract 5.5.0); verify against the original"
-    assert isinstance(page, PageObject)
-    assert isinstance(json.dumps({"note": note}), str)
-    assert hashlib.sha256(raw).hexdigest()
 
 
 # --- 7. Hypothesis property tests -----------------------------------------------------------------
@@ -464,3 +459,308 @@ def test_ocr_numeric_warnings_property_valid_deduplicated_tags(text: str) -> Non
     assert len(tags) == len(set(tags))
     assert all(tag in valid for tag in tags)
     assert tuple(t for t in valid if t in tags) == tags
+
+
+# --- 8. Security & resource-cap regressions -------------------------------------------------------
+
+
+def _make_xref_pdf(objs: list[bytes], trailer_extra: str = "") -> bytes:
+    out = bytearray(b"%PDF-1.7\n")
+    offsets = [0]
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out.extend(f"{i} 0 obj\n".encode("ascii"))
+        out.extend(body)
+        out.extend(b"\nendobj\n")
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    trailer = (
+        f"trailer << /Root 1 0 R /Size {len(offsets)} {trailer_extra} >>\n"
+        f"startxref\n{xref_pos}\n%%EOF\n"
+    )
+    out.extend(trailer.encode("ascii"))
+    return bytes(out)
+
+
+def _aes256_r6_pdf() -> bytes:
+    encrypt_dict = (
+        b"<< /Filter /Standard /V 5 /R 6 /Length 256 /O <"
+        + b"aa" * 48
+        + b"> /U <"
+        + b"bb" * 48
+        + b"> /OE <"
+        + b"cc" * 32
+        + b"> /UE <"
+        + b"dd" * 32
+        + b"> /P -4 /Perms <"
+        + b"ee" * 16
+        + b"> /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 /Length 32 >> >> "
+        + b"/StmF /StdCF /StrF /StdCF >>"
+    )
+    file_id = b"0123456789abcdef0123456789abcdef"
+    return _make_xref_pdf(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+            b"<< /Length 2 >>\nstream\nBT\nendstream",
+            encrypt_dict,
+        ],
+        trailer_extra=(
+            f"/Encrypt 5 0 R /ID [<{file_id.decode('ascii')}><{file_id.decode('ascii')}>]"
+        ),
+    )
+
+
+def _unsupported_filter_pdf(filter_name: str) -> bytes:
+    return _make_xref_pdf(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+            f"<< /Filter /{filter_name} /Length 4 >>\nstream\nabcd\nendstream".encode("ascii"),
+        ]
+    )
+
+
+def test_lines_to_markdown_caps_table_cols_and_cells_and_rechecks_markdown_chars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1) Row exceeding MAX_TABLE_COLS is emitted raw without quadratic padding.
+    wide_row = "\t".join(["1"] * (pdf_text.MAX_TABLE_COLS + 100))
+    narrow_rows = "\n".join(["a\t1"] * 200)
+    raw_wide = wide_row + "\n" + narrow_rows
+    md_wide = lines_to_markdown(raw_wide)
+    assert len(md_wide) < len(raw_wide) * 3
+    assert wide_row in md_wide
+
+    # 2) Table within MAX_TABLE_COLS whose cells > MAX_TABLE_CELLS falls back to raw lines.
+    cols = pdf_text.MAX_TABLE_COLS
+    rows = (pdf_text.MAX_TABLE_CELLS // cols) + 5
+    big_table_lines = ["  ".join(["1"] * cols) for _ in range(rows)]
+    raw_big = "\n".join(big_table_lines)
+    md_big = lines_to_markdown(raw_big)
+    assert "| --- |" not in md_big
+    assert md_big == raw_big
+
+    # 3) extract_pdf_pages(..., markdown=True) enforces MAX_PDF_TEXT_CHARS after formatting.
+    table_page = _text_stream("Row   1   2", y=700) + b" " + _text_stream("Val   3   4", y=680)
+    pdf = _make_pdf([table_page])
+    raw_pages = extract_pdf_pages(pdf, markdown=False)
+    raw_total = sum(len(page) for page in raw_pages)
+    md_pages = extract_pdf_pages(pdf, markdown=True)
+    md_total = sum(len(page) for page in md_pages)
+    assert md_total > raw_total
+    monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", raw_total)
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        extract_pdf_pages(pdf, markdown=True)
+
+
+def test_security_revision_fail_closed_and_pypdf_dependency_notimplemented_translation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plain_pdf = _make_pdf([_text_stream("Plain")])
+
+    class _DummyDoc:
+        raw = object()
+
+        def __len__(self) -> int:
+            return 1
+
+        def __getitem__(self, index: int) -> Any:
+            raise AssertionError("must not read pages before security check")
+
+        def close(self) -> None:
+            return None
+
+    class _DummyMod:
+        PdfiumError = RuntimeError
+
+        @staticmethod
+        def PdfDocument(raw: bytes) -> _DummyDoc:
+            return _DummyDoc()
+
+    for bad_raw_mod in (
+        object(),
+        type("BoolTrue", (), {"FPDF_GetSecurityHandlerRevision": staticmethod(lambda _: True)})(),
+        type("BoolFalse", (), {"FPDF_GetSecurityHandlerRevision": staticmethod(lambda _: False)})(),
+        type("NoneRev", (), {"FPDF_GetSecurityHandlerRevision": staticmethod(lambda _: None)})(),
+        type("RevZero", (), {"FPDF_GetSecurityHandlerRevision": staticmethod(lambda _: 0)})(),
+    ):
+        monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda r=bad_raw_mod: (_DummyMod(), r))
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            extract_pdf_pages(plain_pdf)
+
+    monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda: None)
+
+    aes_pdf = _aes256_r6_pdf()
+    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+        extract_pdf_pages(aes_pdf)
+    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+        handoff.pdf_cover_pages(aes_pdf, limit=3)
+    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+        preparation.pdf_content(aes_pdf)
+    src_aes = preparation.prepare_source(
+        preparation.SourceRequest(source_id="aes", path="aes.pdf", media_type="application/pdf"),
+        aes_pdf,
+    )
+    assert src_aes.status == "unreadable"
+    assert src_aes.extraction_status == "blocked"
+    assert ENCRYPTED_PDF_ERROR in (src_aes.limitation or "")
+
+    custom_sec = _make_xref_pdf(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+            b"<< /Length 2 >>\nstream\nBT\nendstream",
+            b"<< /Filter /CustomSec /V 1 /R 2 >>",
+        ],
+        trailer_extra="/Encrypt 5 0 R",
+    )
+    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+        extract_pdf_pages(custom_sec)
+    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+        handoff.pdf_cover_pages(custom_sec, limit=3)
+
+    for filter_name in ("BrotliDecode", "FooFilter"):
+        bad_filter = _unsupported_filter_pdf(filter_name)
+        with pytest.raises(PyPdfError):
+            extract_pdf_pages(bad_filter)
+        with pytest.raises(PyPdfError):
+            handoff.pdf_cover_pages(bad_filter, limit=3)
+        src_filter = preparation.prepare_source(
+            preparation.SourceRequest(
+                source_id=filter_name, path=f"{filter_name}.pdf", media_type="application/pdf"
+            ),
+            bad_filter,
+        )
+        assert src_filter.status == "unreadable"
+
+    class _AttrErrorReader:
+        is_encrypted = False
+
+        @property
+        def pages(self) -> Any:
+            raise AttributeError("damaged page tree")
+
+    monkeypatch.setattr("pypdf.PdfReader", lambda *args, **kwargs: _AttrErrorReader())
+    with pytest.raises(PyPdfError, match="Damaged PDF structure"):
+        handoff._read_pypdf_cover(plain_pdf, 3)
+
+
+def test_pdfium_count_chars_precaps_allocation_and_pypdf_checks_stream_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _ExplodingTextPage:
+        def count_chars(self) -> int:
+            return pdf_text.MAX_PDF_TEXT_CHARS + 1
+
+        def get_text_bounded(self) -> str:
+            raise AssertionError("get_text_bounded must not allocate after count_chars overflow")
+
+        def close(self) -> None:
+            return None
+
+    class _FakePage:
+        def get_textpage(self) -> _ExplodingTextPage:
+            return _ExplodingTextPage()
+
+        def close(self) -> None:
+            return None
+
+    class _FakeDoc:
+        raw = object()
+
+        def __len__(self) -> int:
+            return 1
+
+        def __getitem__(self, index: int) -> _FakePage:
+            return _FakePage()
+
+        def close(self) -> None:
+            return None
+
+    class _FakeMod:
+        PdfiumError = RuntimeError
+
+        @staticmethod
+        def PdfDocument(raw: bytes) -> _FakeDoc:
+            return _FakeDoc()
+
+    class _FakeRaw:
+        @staticmethod
+        def FPDF_GetSecurityHandlerRevision(doc_raw: object) -> int:
+            return -1
+
+    monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda: (_FakeMod(), _FakeRaw()))
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        extract_pdf_pages(b"%PDF-1.4\nfake")
+
+    monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda: None)
+    big_stream_pdf = _make_pdf([_text_stream("A" * 200)])
+    monkeypatch.setattr(pdf_text, "MAX_PDF_BYTES", 500)
+    assert len(big_stream_pdf) > 500
+    # Lower MAX_PDF_BYTES only inside _extract_with_pypdf via monkeypatch after raw check
+    monkeypatch.setattr(pdf_text, "MAX_PDF_BYTES", 50)
+    with pytest.raises(ValueError, match="PDF page content stream exceeds size limit"):
+        pdf_text._extract_with_pypdf(big_stream_pdf)
+
+
+def test_pdf_pages_handles_dependency_error_and_notimplemented_per_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _make_pdf([_text_stream("Page 1")])
+    page = PdfReader(io.BytesIO(raw)).pages[0]
+    ocr = preparation._Ocr(raw)
+    try:
+        monkeypatch.setattr(
+            preparation,
+            "pdf_page_text",
+            lambda _page: (_ for _ in ()).throw(DependencyError("brotli is required")),
+        )
+        extraction = preparation._pdf_pages([page], ocr)
+        assert extraction.coverage[0].status == "unreadable"
+
+        monkeypatch.setattr(
+            preparation,
+            "pdf_page_text",
+            lambda _page: (_ for _ in ()).throw(
+                NotImplementedError("Unsupported filter /FooFilter")
+            ),
+        )
+        extraction2 = preparation._pdf_pages([page], ocr)
+        assert extraction2.coverage[0].status == "unreadable"
+
+        monkeypatch.setattr(
+            preparation,
+            "pdf_page_text",
+            lambda _page: (_ for _ in ()).throw(
+                DependencyError("cryptography>=3.1 is required for AES algorithm")
+            ),
+        )
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            preparation._pdf_pages([page], ocr)
+    finally:
+        ocr.close()
+
+
+def test_handoff_pdf_cover_pages_enforces_size_page_and_char_caps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    with pytest.raises(ValueError, match="PDF exceeds size limit"):
+        handoff.pdf_cover_pages(b"x" * (MAX_PDF_BYTES + 1), limit=3)
+
+    blank_many = _make_pdf([b""] * 4)
+    monkeypatch.setattr(pdf_text, "MAX_PDF_PAGES", 3)
+    with pytest.raises(ValueError, match="PDF exceeds page limit"):
+        handoff.pdf_cover_pages(blank_many, limit=3)
+
+    monkeypatch.setattr(pdf_text, "MAX_PDF_PAGES", MAX_PDF_PAGES)
+    text_pdf = _make_pdf([_text_stream("1234567890")])
+    monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", 5)
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        handoff.pdf_cover_pages(text_pdf, limit=3)
