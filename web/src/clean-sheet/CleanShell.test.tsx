@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../pages/connected/LibraryIndex";
-import { CleanShell } from "./CleanShell";
+import { CleanShell, useRegisterQuickItems } from "./CleanShell";
 import { CommandPalette, type PaletteDestination } from "./CommandPalette";
 
 afterEach(() => {
@@ -364,5 +364,27 @@ describe("CleanShell", () => {
       "placeholder",
       "Jump to Library, Coverage...",
     );
+  });
+
+  it("registers and cleans up child quickItems via useRegisterQuickItems", () => {
+    const childItems = [dest("cov-rv", "RV Book"), dest("cov-pf", "Portfolio")];
+    function Child({ active }: { active: boolean }) {
+      useRegisterQuickItems(active ? childItems : []);
+      return <span>Child</span>;
+    }
+    const { rerender } = render(
+      <CleanShell current="coverage" sections={SECTIONS}>
+        <Child active />
+      </CleanShell>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    expect(screen.getByRole("option", { name: /RV Book/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Portfolio/ })).toBeInTheDocument();
+    rerender(
+      <CleanShell current="coverage" sections={SECTIONS}>
+        <Child active={false} />
+      </CleanShell>,
+    );
+    expect(screen.queryByRole("option", { name: /RV Book/ })).toBeNull();
   });
 });

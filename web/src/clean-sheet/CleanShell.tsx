@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from "react";
 import {
   AlignJustify,
@@ -44,6 +45,13 @@ const QuickItemsContext = createContext<((items: readonly PaletteDestination[]) 
   null,
 );
 
+const HasSignalContext = createContext(false);
+
+/** Whether the hosting CleanShell lists Signal in its top-bar navigation (`area === "signal"`). */
+export function useHasSignal(): boolean {
+  return useContext(HasSignalContext);
+}
+
 /** Registers page-specific destinations (such as loaded issuers) into CleanShell's CommandPalette. */
 export function useRegisterQuickItems(items: readonly PaletteDestination[]) {
   const register = useContext(QuickItemsContext);
@@ -75,6 +83,7 @@ const isPaletteShortcut = (event: globalThis.KeyboardEvent) => {
 
 type Props = ComponentProps<typeof Shell> & {
   quickItems?: readonly PaletteDestination[];
+  headerExtra?: ReactNode;
 };
 
 /** Clean-sheet light rounded-bento top-bar shell with Cmd/Ctrl+K CommandPalette and density toggle. */
@@ -93,6 +102,7 @@ export function CleanShell(props: Props) {
           : [];
       })
     : NAV_ITEMS.filter((navItem) => navItem.area !== "model");
+  const hasSignal = Boolean(props.sections?.some((entry) => entry.area === "signal"));
   const paletteItems: PaletteDestination[] = [
     ...visibleNav.map((navItem) => ({
       id: `nav-${navItem.area}`,
@@ -205,6 +215,7 @@ export function CleanShell(props: Props) {
             />
             <span>Compact</span>
           </button>
+          {props.headerExtra}
           {props.action && (
             <a href={props.action.href} className="cs-primary-cta">
               {props.action.label}
@@ -219,9 +230,11 @@ export function CleanShell(props: Props) {
         tabIndex={-1}
         className={props.bleed ? "cs-main cs-main-bleed" : "cs-main"}
       >
-        <QuickItemsContext.Provider value={setRegisteredItems}>
-          {props.children}
-        </QuickItemsContext.Provider>
+        <HasSignalContext.Provider value={hasSignal}>
+          <QuickItemsContext.Provider value={setRegisteredItems}>
+            {props.children}
+          </QuickItemsContext.Provider>
+        </HasSignalContext.Provider>
       </main>
       <CommandPalette
         open={paletteOpen}
