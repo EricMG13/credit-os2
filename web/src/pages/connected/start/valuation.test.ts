@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
+import { TEMPLATE } from "./goldenFixtures";
 import {
+  hasModuleOptions,
+  hasNonDefaultValuation,
   readModuleOptions,
   readValuation,
   sendableModuleOptions,
@@ -47,4 +50,30 @@ it("sends no choice for a module the pathway does not run", () => {
     cp3_mode: "clo_screening",
     cp6_deep_debate: true,
   });
+});
+
+it("recognises default vs non-default valuation and carried module options", () => {
+  expect(hasNonDefaultValuation(readValuation(undefined))).toBe(false);
+  expect(hasNonDefaultValuation(readValuation(TEMPLATE.valuation))).toBe(false);
+  expect(hasNonDefaultValuation(readValuation({ peer_source: "none" }))).toBe(true);
+  expect(hasNonDefaultValuation(readValuation({ basis: "blend" }))).toBe(true);
+  expect(hasNonDefaultValuation(readValuation({ peers: [{ name: "Peer A" }] }))).toBe(true);
+  expect(hasNonDefaultValuation(readValuation({ precedents: [{ target: "Target A" }] }))).toBe(
+    true,
+  );
+  expect(hasNonDefaultValuation(readValuation({ issuer_market: { ev_m: "5000" } }))).toBe(true);
+  expect(hasNonDefaultValuation(readValuation({ issuer_market: { ebitda_basis: "NTM" } }))).toBe(
+    true,
+  );
+  expect(hasNonDefaultValuation(readValuation({ user_multiple: { value: "8.5" } }))).toBe(true);
+  expect(hasNonDefaultValuation(readValuation({ user_multiple: { basis: "NTM" } }))).toBe(true);
+
+  expect(hasModuleOptions(undefined, { cp3: true, cp6: true })).toBe(false);
+  expect(hasModuleOptions([], { cp3: true, cp6: true })).toBe(false);
+  expect(hasModuleOptions({ cp3_mode: "", cp6_deep_debate: false }, { cp3: true, cp6: true })).toBe(
+    true,
+  );
+  expect(
+    hasModuleOptions({ cp3_mode: "", cp6_deep_debate: false }, { cp3: false, cp6: false }),
+  ).toBe(false);
 });

@@ -203,3 +203,28 @@ export function sendableModuleOptions(
     cp6_deep_debate: runs.cp6 && form.cp6_deep_debate,
   };
 }
+
+const hasChangedPart = (values: Part, blank: Part) =>
+  Object.entries(blank).some(([key, base]) => (values[key] ?? "") !== base);
+
+/** Whether the valuation holds any non-default choice, row, or detail field. */
+export function hasNonDefaultValuation(form: ValuationForm): boolean {
+  return (
+    form.peer_source !== "cp_dr_public" ||
+    form.basis !== "auto" ||
+    form.peers.length > 0 ||
+    form.precedents.length > 0 ||
+    hasChangedPart(form.issuer_market, BLANK_MARKET) ||
+    hasChangedPart(form.user_multiple, BLANK_MULTIPLE)
+  );
+}
+
+/** Whether carried module options hold a setting for a module this pathway runs. */
+export function hasModuleOptions(raw: unknown, runs: { cp3: boolean; cp6: boolean }): boolean {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const given = raw as Row;
+  return (
+    (runs.cp3 && typeof given.cp3_mode === "string") ||
+    (runs.cp6 && typeof given.cp6_deep_debate === "boolean")
+  );
+}

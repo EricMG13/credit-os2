@@ -290,6 +290,30 @@ describe("the one-line summaries", () => {
     };
     expect(assumptionsSummary(pinned, ["CP-2A", "CP-2D"])).toBe("2 pinned: Downside, Liquidity");
   });
+
+  it("includes exposed outside-pathway pins in the summary line", () => {
+    const carried = readAssumptions({
+      cp4c: { ev_multiple: "6.5", rationale: "Distressed comps" },
+    });
+    expect(
+      assumptionsSummary(carried, ["CP-0", "CP-1", "CP-2A", "CP-2D", "CP-2E", "CP-3C"], {
+        includePinnedOutsideModules: true,
+        extraPins: ["cp4c"],
+      }),
+    ).toBe("1 pinned: Recovery & fulcrum");
+    expect(
+      assumptionsSummary(carried, ["CP-0", "CP-1", "CP-DR", "CP-L10"], {
+        includePinnedOutsideModules: true,
+        extraPins: ["cp4c"],
+      }),
+    ).toBe("1 pinned: Recovery & fulcrum");
+    expect(
+      assumptionsSummary(readAssumptions({}), ["CP-0", "CP-1", "CP-DR", "CP-L10"], {
+        includePinnedOutsideModules: true,
+        extraPins: ["cp4c"],
+      }),
+    ).toBe("None pinned");
+  });
 });
 
 describe("the model and modules", () => {

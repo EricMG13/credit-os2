@@ -17,7 +17,7 @@ import {
 } from "../api";
 import type { ComparisonView } from "./referencePortfolio";
 import type { StandingView } from "./standingPortfoliosModel";
-import { readAssumptions, type AssumptionsForm } from "./assumptions";
+import { readAssumptions, type AssumptionsForm, type PinKey } from "./assumptions";
 import { CONTEXT_ROW_KINDS, type Row, type RowKind } from "./rows";
 import {
   readModuleOptions,
@@ -88,12 +88,19 @@ export const SOURCE_TYPE_HINT = "PDF, HTML, DOCX, PPTX, TXT, Markdown, XLSX, CSV
 export const SYNTHETIC_LIMITS =
   "A no-cost test can complete a first Full credit assessment with northbridge-filing.txt, optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt. The Custom selection walkthrough covers only a first run of Structural priority within Legal & covenants for Northbridge Synthetic Group, 2025-03-31. Upload northbridge-filing.txt and northbridge-credit-agreement.txt for that custom run. Mark the agreement as executed. Only the listed files are accepted for each walkthrough.";
 
+export type EditedSections = {
+  valuation?: boolean;
+  module_options?: boolean;
+  assumptions?: boolean;
+};
+
 export type Review = {
   id: string;
   answers: Answers;
   summary: Summary;
   cap: string;
   attachmentNames: Partial<Record<Attachment, string>>;
+  edited?: EditedSections;
 };
 
 export type Draft = { id: string; uploaded: Map<File, string>; copied: boolean };
@@ -281,6 +288,8 @@ export type IntakeView = {
   analystNote: string;
   newest: string;
   forms: Forms;
+  rawModuleOptions: unknown;
+  carriedAssumptionPins: readonly PinKey[];
   valuation: ValuationForm;
   moduleOptions: ModuleOptionsForm;
   assumptions: AssumptionsForm;

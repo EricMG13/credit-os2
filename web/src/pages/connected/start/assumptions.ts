@@ -171,19 +171,44 @@ function sendablePin(pin: Pin, form: PinForm) {
 
 /**
  * What is sent once the groups were edited: each shown group as its boxes hold it (null when
- * unticked); a group whose module the pathway does not run, as the loaded context held it.
+ * unticked); a group whose module the pathway does not run, as the loaded context held it unless
+ * carried/basic editing exposed it.
  */
 export function sendableAssumptions(
   form: AssumptionsForm,
   loaded: unknown,
   modules: readonly string[],
+  includeOutsideModules = false,
 ) {
   const kept = record(loaded) ?? {};
   return Object.fromEntries(
     PINS.map((pin) => {
-      if (!modules.includes(pin.module)) return [pin.key, kept[pin.key] ?? null];
+      if (!includeOutsideModules && !modules.includes(pin.module))
+        return [pin.key, kept[pin.key] ?? null];
       const edited = form[pin.key];
       return [pin.key, edited && sendablePin(pin, edited)];
     }),
+  );
+}
+
+/** Whether any scenario assumption pin is active. */
+export function hasPinnedAssumptions(form: AssumptionsForm): boolean {
+  return PINS.some((pin) => form[pin.key] !== null);
+}
+
+/** Pins shown in Scenario assumptions: in-pathway pins plus any exposed outside-pathway pins. */
+export function shownAssumptionPins(
+  form: AssumptionsForm,
+  modules: readonly string[],
+  {
+    includePinnedOutsideModules = false,
+    extraPins = [],
+  }: { includePinnedOutsideModules?: boolean; extraPins?: readonly PinKey[] } = {},
+): readonly Pin[] {
+  return PINS.filter(
+    (pin) =>
+      modules.includes(pin.module) ||
+      extraPins.includes(pin.key) ||
+      (includePinnedOutsideModules && form[pin.key] !== null),
   );
 }
