@@ -852,8 +852,10 @@ def test_pdf_extract_parse_success_empty_pages_fsize_and_port_zero_refusal(
         def extract_text(self) -> str:
             return self._txt
 
+    # In-process blank-page joining check: parent pytest RSS exceeds 512 MiB in full-suite runs.
+    in_process_cap = 1 << 40
     text_tail_blank, trunc_tail_blank = pdf_extract._extract_pages(
-        [_FakePage("A" * 25), _FakePage("")], 25, pdf_extract.SUBPROCESS_MEMORY_BYTES
+        [_FakePage("A" * 25), _FakePage("")], 25, in_process_cap
     )
     assert text_tail_blank == "A" * 25
     assert trunc_tail_blank is False
@@ -861,7 +863,7 @@ def test_pdf_extract_parse_success_empty_pages_fsize_and_port_zero_refusal(
     text_head_blank, trunc_head_blank = pdf_extract._extract_pages(
         [_FakePage("") for _ in range(15)] + [_FakePage("Revenue 100m")],
         25,
-        pdf_extract.SUBPROCESS_MEMORY_BYTES,
+        in_process_cap,
     )
     assert text_head_blank == "Revenue 100m"
     assert trunc_head_blank is False

@@ -13,10 +13,14 @@ them), the ``Content-Length`` and JSON body rules, the headers every response ca
 500, and the way a file is served (``contained_file``).
 
 What a service may set differently is a named parameter, never a branch on which service it is.
-The run start service sets the two that are left; the application built on it inherits them:
+The run start service sets the parameters below; the application built on it inherits them:
 
 ``Server.connection_limits``
     The most connections open at once, read for every connection.
+``Server.per_address_limit``
+    The most connections open at once from one peer address, or ``None``.
+``Handler.connection_deadline``
+    Maximum lifetime in seconds for one connection, or ``None``.
 ``Handler.logger``
     The service's own logger.
 
@@ -25,6 +29,7 @@ Routes, methods, body size limits and the kind of JSON value accepted stay in ea
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import logging
@@ -108,6 +113,20 @@ def refuse(status: int, text: str) -> Reply:
     return Reply(status, {"error": text})
 
 
+def _strip_brackets(host: str) -> str:
+    if host.startswith("[") and host.endswith("]") and _parse_ipv6(host[1:-1]) is not None:
+        return host[1:-1]
+    return host
+
+
+def _parse_ipv6(host: str) -> ipaddress.IPv6Address | None:
+    try:
+        parsed = ipaddress.ip_address(host.partition("%")[0])
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, ipaddress.IPv6Address) else None
+
+
 class Server(ThreadingHTTPServer):
     """A server bound to ``address`` as given, answering only to that host and its bound port."""
 
@@ -121,40 +140,60 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler]) -> None:
         self.active_connections = 0
+        self._per_address: dict[str, int] = {}
         self._count = threading.Lock()
-        super().__init__(address, handler)
+        bind_host = _strip_brackets(address[0])
+        if _parse_ipv6(bind_host) is not None:
+            self.address_family = socket.AF_INET6
+        super().__init__((bind_host, address[1]), handler)
         self.advertised_port = self.server_address[1]
-        self.allowed_hosts = hosts(address[0], self.advertised_port)
+        self.allowed_hosts = hosts(bind_host, self.advertised_port)
 
     def connection_limits(self) -> int:
         """The most connections open at once."""
         raise NotImplementedError
 
+    def per_address_limit(self) -> int | None:
+        """The most connections open at once from one peer address, or ``None``."""
+        return None
+
     def verify_request(self, request: Any, client_address: Any) -> bool:
         most = self.connection_limits()
+        most_per_address = self.per_address_limit()
+        address = str(client_address[0]) if client_address else ""
         with self._count:
-            if self.active_connections >= most:
+            held = self._per_address.get(address, 0)
+            if self.active_connections >= most or (
+                most_per_address is not None and held >= most_per_address
+            ):
                 return False  # closed by the server loop with no handler thread
             self.active_connections += 1
+            self._per_address[address] = held + 1
         return True
 
-    def _release(self) -> None:
+    def _release(self, client_address: Any) -> None:
+        address = str(client_address[0]) if client_address else ""
         with self._count:
             self.active_connections -= 1
+            held = self._per_address.get(address, 0)
+            if held <= 1:
+                self._per_address.pop(address, None)
+            else:
+                self._per_address[address] = held - 1
 
     def process_request(self, request: Any, client_address: Any) -> None:
         try:
             super().process_request(request, client_address)
         except BaseException:
             # the handler thread never ran (the OS refused it), so it cannot release
-            self._release()
+            self._release(client_address)
             raise
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._release()
+            self._release(client_address)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -166,6 +205,52 @@ class Handler(BaseHTTPRequestHandler):
 
     sys_version = ""
     logger: logging.Logger = log
+    _deadline: threading.Timer | None = None
+    _deadline_lock: threading.Lock | None = None
+
+    def connection_deadline(self) -> float | None:
+        """Maximum lifetime in seconds for one connection, or ``None``."""
+        return None
+
+    def setup(self) -> None:
+        super().setup()
+        seconds = self.connection_deadline()
+        if seconds is not None and seconds > 0:
+            client = str(self.client_address[0]) if self.client_address else ""
+            lock = threading.Lock()
+            self._deadline_lock = lock
+            timer = threading.Timer(seconds, self._expire)
+            timer.args = (self.connection, client, self.logger, timer.finished, lock)
+            timer.daemon = True
+            self._deadline = timer
+            timer.start()
+
+    @staticmethod
+    def _expire(
+        connection: socket.socket,
+        client: str,
+        logger: logging.Logger,
+        cancelled: threading.Event | None = None,
+        lock: threading.Lock | None = None,
+    ) -> None:
+        with lock if lock is not None else contextlib.nullcontext():
+            if cancelled is not None and cancelled.is_set():
+                return
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                return
+            logger.info("%s connection deadline reached", printable(client))
+
+    def finish(self) -> None:
+        try:
+            lock = self._deadline_lock
+            with lock if lock is not None else contextlib.nullcontext():
+                if self._deadline is not None:
+                    self._deadline.cancel()
+                    self._deadline = None
+        finally:
+            super().finish()
 
     def log_message(self, format: str, *args: Any) -> None:
         method, path = self._safe_request_metadata()
@@ -425,6 +510,7 @@ def read_regular(
 
 def wildcard(host: str) -> bool:
     """True when ``host`` is empty or resolves to an address that means every interface."""
+    host = _strip_brackets(host)
     if not host:
         return True
     try:
@@ -441,7 +527,14 @@ def wildcard(host: str) -> bool:
 
 def hosts(host: str, port: int) -> frozenset[str]:
     """The ``Host`` values answered for a service started on ``host:port``."""
-    names = [host, "localhost"] if host == "127.0.0.1" else [host]
+    bare = _strip_brackets(host)
+    parsed = _parse_ipv6(bare)
+    if parsed is not None:
+        _, sep, zone = bare.partition("%")
+        formatted = f"[{parsed.compressed}{sep}{zone}]"
+        names = [formatted, "localhost"] if parsed == ipaddress.IPv6Address("::1") else [formatted]
+    else:
+        names = [bare, "localhost"] if bare == "127.0.0.1" else [bare]
     allowed = {f"{name}:{port}" for name in names}
     if port == 80:
         allowed.update(names)  # a browser leaves the default port out of Host

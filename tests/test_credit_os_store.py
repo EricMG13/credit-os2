@@ -2849,3 +2849,85 @@ def test_the_pro_forma_section_is_placed_as_a_reference_table():
     (section,) = [s for s in sections if s["heading"] == "Pro forma interest and cover"]
     assert [b["type"] for b in section["blocks"]].count("table") == 1
     assert store.report_fields(sections, None)["words"]["reference"] > 0
+
+
+def test_sha256_refuses_symlinks_by_default_and_follows_when_asked(tmp_path):
+    target = tmp_path / "target.bin"
+    payload = b"hello world\n"
+    target.write_bytes(payload)
+    expected = hashlib.sha256(payload).hexdigest()
+    link = tmp_path / "link.bin"
+    link.symlink_to(target)
+
+    with pytest.raises(source.UnreadableFile):
+        source.sha256(link)
+    assert source.sha256(link, follow=True) == expected
+
+
+@pytest.mark.parametrize("pattern_name", ["delivery-01.json", "completed-01.json"])
+def test_run_hashes_refuses_symlinked_manifest_and_records_issue(tmp_path, pattern_name):
+    from credit_os import evidence
+
+    run_dir = tmp_path / "run-a"
+    run_dir.mkdir()
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"secret": 1}', encoding="utf-8")
+    (run_dir / pattern_name).symlink_to(outside)
+
+    issues: list[str] = []
+    rows = evidence.run_hashes(run_dir, {}, issues)
+
+    assert rows == [{"name": pattern_name, "sha256": None}]
+    assert len(issues) == 1
+    assert "run-a" in issues[0] and pattern_name in issues[0]
+
+
+def test_model_sources_refuses_in_root_broken_and_intermediate_symlinks(tmp_path):
+    (tmp_path / "runs/run-a").mkdir(parents=True)
+    outside_runs = tmp_path / "secret_outside_runs.txt"
+    payload = b"secret outside runs\n"
+    outside_runs.write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+
+    (tmp_path / "runs/run-a/link.txt").symlink_to(outside_runs)
+    (tmp_path / "runs/run-a/broken.txt").symlink_to(tmp_path / "does-not-exist")
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    (outside_dir / "file.txt").write_bytes(payload)
+    (tmp_path / "runs/run-a/sub").symlink_to(outside_dir)
+
+    issues: list[str] = []
+    rows = store.model_sources(
+        tmp_path,
+        {
+            "sources": {
+                "in_root": {"path": "runs/run-a/link.txt", "sha256": digest},
+                "broken": {"path": "runs/run-a/broken.txt", "sha256": digest},
+                "intermediate": {"path": "runs/run-a/sub/file.txt", "sha256": digest},
+            }
+        },
+        {},
+        folder="model-1",
+        issues=issues,
+    )
+
+    assert [row["sha256"] for row in rows] == [None, None, None]
+    assert len(issues) == 3
+    assert "not a readable file" in issues[0]
+    assert "not a readable file" in issues[1]
+    assert "invalid path or hash" in issues[2]
+
+
+def test_regular_chunks_maps_eloop_to_unreadable_file(tmp_path, monkeypatch):
+    import errno
+    import os
+
+    target = tmp_path / "f.txt"
+    target.write_bytes(b"hello")
+
+    def fake_open(*args, **kwargs):
+        raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+
+    monkeypatch.setattr(os, "open", fake_open)
+    with pytest.raises(source.UnreadableFile, match="a link"):
+        list(source.regular_chunks(target, follow=False))

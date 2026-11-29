@@ -666,9 +666,242 @@ def test_the_run_start_service_passes_its_own_parameters():
     assert handler.logger is run_start_service.log
     limits = run_start_service._Server.connection_limits(cast(Any, None))
     assert limits == run_start_service.MAX_CONNECTIONS == 64
+    assert run_start_service.MAX_CONNECTIONS_PER_ADDRESS == 16
+    http_server = type("FakeHttpServer", (), {"origin_scheme": "http"})()
+    https_server = type("FakeHttpsServer", (), {"origin_scheme": "https"})()
+    assert run_start_service._Server.per_address_limit(cast(Any, http_server)) == 16
+    assert run_start_service._Server.per_address_limit(cast(Any, https_server)) is None
+    assert (
+        run_start_service.Handler.connection_deadline(cast(Any, None))
+        == float(2 * run_start_service.SOCKET_TIMEOUT)
+        == 120.0
+    )
     assert run_start_service.MAX_JSON == 1024 * 1024
     assert {name for name in vars(handler) if name.startswith("do_")} == {
         "do_GET",
         "do_POST",
         "do_DELETE",
     }
+
+
+def test_per_address_connection_limit_rejects_excess_and_releases_slots(toy, monkeypatch):
+    monkeypatch.setattr(type(toy.server), "per_address_limit", lambda self: 2)
+    held: list[socket.socket] = []
+    server = cast(http_base.Server, toy.server)
+    try:
+        for _ in range(2):
+            held.append(socket.create_connection(("127.0.0.1", toy.port), timeout=5))
+        deadline = time.monotonic() + 5
+        while server.active_connections < 2:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        with socket.create_connection(("127.0.0.1", toy.port), timeout=3) as extra:
+            extra.settimeout(3)
+            try:
+                assert extra.recv(1) == b""
+            except (ConnectionResetError, BrokenPipeError):
+                pass
+        assert not closed(held[0], 0.15)
+    finally:
+        for sock in held:
+            sock.close()
+    deadline = time.monotonic() + 5
+    while server.active_connections:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert toy.ask("GET", "/")[0] == 200
+
+
+def test_connection_deadline_disconnects_trickling_client(caplog):
+    class _DeadlineHandler(_PlainHandler):
+        timeout = 5
+
+        def connection_deadline(self) -> float | None:
+            return 0.25
+
+    server = _Plain(("127.0.0.1", 0), _DeadlineHandler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    try:
+        with (
+            caplog.at_level(logging.INFO, logger=log.name),
+            socket.create_connection(("127.0.0.1", port), timeout=5) as sock,
+        ):
+            sock.settimeout(1.5)
+            disconnected = False
+            for _ in range(20):
+                try:
+                    sock.sendall(b"G")
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    disconnected = True
+                    break
+                time.sleep(0.05)
+            if not disconnected:
+                try:
+                    data = sock.recv(1)
+                    disconnected = data == b""
+                except (ConnectionResetError, BrokenPipeError):
+                    disconnected = True
+            assert disconnected
+        deadline = time.monotonic() + 5
+        while server.active_connections:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        log_deadline = time.monotonic() + 2
+        while "connection deadline reached" not in caplog.text:
+            assert time.monotonic() < log_deadline
+            time.sleep(0.01)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_hosts_supports_ipv6_literals_and_loopback():
+    assert http_base.hosts("::1", 8766) == {"[::1]:8766", "localhost:8766"}
+    assert http_base.hosts("[::1]", 8766) == {"[::1]:8766", "localhost:8766"}
+    assert http_base.hosts("::1", 80) == {"[::1]:80", "[::1]", "localhost:80", "localhost"}
+    assert http_base.hosts("2001:db8::1", 8766) == {"[2001:db8::1]:8766"}
+    assert http_base.hosts("2001:db8::1", 80) == {"[2001:db8::1]:80", "[2001:db8::1]"}
+    assert http_base.hosts("fe80::1%lo0", 8766) == {"[fe80::1%lo0]:8766"}
+
+
+def test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet():
+    assert http_base.Server.address_family == socket.AF_INET
+    server = _Plain(("::1", 0), _PlainHandler)
+    assert http_base.Server.address_family == socket.AF_INET
+    assert server.address_family == socket.AF_INET6
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    try:
+
+        def raw6(data: bytes) -> bytes:
+            with socket.create_connection(("::1", port), timeout=5) as sock:
+                sock.sendall(data)
+                chunks = []
+                while chunk := sock.recv(65536):
+                    chunks.append(chunk)
+            return b"".join(chunks)
+
+        get_req = f"GET / HTTP/1.1\r\nHost: [::1]:{port}\r\n\r\n".encode()
+        status, _, body = parse(raw6(get_req))
+        assert (status, body) == (200, b"page")
+
+        localhost_req = f"GET / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n".encode()
+        assert parse(raw6(localhost_req))[0] == 200
+
+        post_body = b'{"a": 1}'
+        post_req = (
+            f"POST /echo HTTP/1.1\r\nHost: [::1]:{port}\r\n"
+            f"Origin: http://[::1]:{port}\r\nContent-Length: {len(post_body)}\r\n\r\n"
+        ).encode() + post_body
+        status, _, body = parse(raw6(post_req))
+        assert (status, body) == (200, b'{"got": {"a": 1}}')
+
+        bad_host = f"GET / HTTP/1.1\r\nHost: ::1:{port}\r\n\r\n".encode()
+        assert parse(raw6(bad_host))[0] == 403
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    bracketed = _Plain(("[::1]", 0), _PlainHandler)
+    try:
+        assert bracketed.address_family == socket.AF_INET6
+        assert f"[::1]:{bracketed.advertised_port}" in bracketed.allowed_hosts
+    finally:
+        bracketed.server_close()
+
+    ipv4 = _Plain(("127.0.0.1", 0), _PlainHandler)
+    try:
+        assert ipv4.address_family == socket.AF_INET
+    finally:
+        ipv4.server_close()
+
+
+def test_hosts_canonicalizes_ipv6_and_wildcard_accepts_bracketed_unspecified(monkeypatch):
+    assert http_base.hosts("0:0:0:0:0:0:0:1", 8766) == {"[::1]:8766", "localhost:8766"}
+    assert http_base.hosts("2001:0DB8::1", 8766) == {"[2001:db8::1]:8766"}
+    assert http_base.hosts("[FE80::1%lo0]", 8766) == {"[fe80::1%lo0]:8766"}
+    assert http_base.wildcard("[::]")
+    assert http_base.wildcard("[::ffff:0.0.0.0]")
+    assert http_base._strip_brackets("[]") == "[]"
+
+    lookup = socket.getaddrinfo
+
+    def resolver(name: str, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return lookup(name, None, flags=socket.AI_NUMERICHOST)
+        except socket.gaierror:
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known") from None
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolver)
+    assert not http_base.wildcard("[]")
+
+
+def test_ipv6_uncompressed_bind_accepts_canonical_host_header():
+    server = _Plain(("0:0:0:0:0:0:0:1", 0), _PlainHandler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    try:
+        with socket.create_connection(("::1", port), timeout=5) as sock:
+            sock.sendall(f"GET / HTTP/1.1\r\nHost: [::1]:{port}\r\n\r\n".encode())
+            chunks = []
+            while chunk := sock.recv(65536):
+                chunks.append(chunk)
+        status, _, body = parse(b"".join(chunks))
+        assert (status, body) == (200, b"page")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_deadline_expire_after_cancel_does_not_shutdown_or_log(caplog, monkeypatch):
+    entered_expire = threading.Event()
+    cancel_done = threading.Event()
+    orig_expire = http_base.Handler._expire
+
+    @staticmethod
+    def wrapped_expire(*args: Any, **kwargs: Any) -> None:
+        entered_expire.set()
+        assert cancel_done.wait(timeout=2)
+        orig_expire(*args, **kwargs)
+
+    class _RaceHandler(_PlainHandler):
+        def connection_deadline(self) -> float | None:
+            return 0.02
+
+        def do_GET(self) -> None:
+            assert entered_expire.wait(timeout=2)
+            self.serve_request(lambda _u: http_base.Reply(200, b"page"))
+
+        def finish(self) -> None:
+            try:
+                if self._deadline is not None:
+                    self._deadline.cancel()
+                    self._deadline = None
+            finally:
+                cancel_done.set()
+            time.sleep(0.05)
+            super().finish()
+
+    monkeypatch.setattr(http_base.Handler, "_expire", wrapped_expire)
+    server = _Plain(("127.0.0.1", 0), _RaceHandler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    try:
+        with (
+            caplog.at_level(logging.INFO, logger=log.name),
+            socket.create_connection(("127.0.0.1", port), timeout=5) as sock,
+        ):
+            sock.sendall(f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
+            chunks = []
+            while chunk := sock.recv(65536):
+                chunks.append(chunk)
+        deadline = time.monotonic() + 2
+        while server.active_connections:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert parse(b"".join(chunks))[0] == 200
+        assert "connection deadline reached" not in caplog.text
+    finally:
+        server.shutdown()
+        server.server_close()

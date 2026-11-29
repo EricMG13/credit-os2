@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-29 — Phase 3 Slice 3A-1 (Library Publication, `sha256` Default, HTTP Deadlines/Per-IP & IPv6)
+
+- Base `origin/main` (`71e13372e`), branch `fix/phase-3a1-server-library-network` (findings `M-15`, `M-16`, `M-17`, `M-19`; `M-18` verified already resolved on `origin/main` via `_fetch_key`, `285 passed`).
+- Scope: `update_library.py` (`lstat`/junction-safe `remove_folder` propagating errors, POSIX `O_NOFOLLOW` lock, `target.is_junction()` refusal, `_check_contained_path` across `cp8_verdicts`/`handoff_zip`/`checked_bytes`, exception-safe staging cleanup), `credit_os/source.py` + `store.py` (`sha256(..., follow=False)` default, `ELOOP -> UnreadableFile`, symlink-safe `source_location`/`model_sources`), `http_base.py` + `run_start/service.py` (`per_address_limit` `16` HTTP / `None` HTTPS proxy, synchronized `connection_deadline` `2 * SOCKET_TIMEOUT`, IPv6 `AF_INET6` instance binding + RFC 5952 bracketed `hosts()` + `wildcard("[::]")`).
+- Gates: `uv run python tools/quality_gate.py --base origin/main` exit 0 (`0` findings), `uv run lint-imports` exit 0 (`4 kept`), `596 passed` across `test_{update_library,credit_os_store,http_base,run_start_service}.py`, `700 passed` with `test_{credit_os_catalogue,react_publication,publication_reuse}.py`, `19 passed` in `test_repo_rules.py`, all 5 adversary probes exit 0, `0` net added suppressions, `<= 800` changed lines.
+- Reviews & Ledger: `mx-precise` PASS (`H=0/M=0`), `mx-adversary` Round 1 FAIL (`3M/3L`) → `mx-feature` Fix Round 1 → `mx-adversary` Round 1 Re-Review PASS (`H=0/M=0/L=0`), `confidence-review` & `rewrite-tournament` clean, fresh whole-branch `mx-architect` `adversarial-reviewer` PASS (`H=0/M=0`). Ledger: `agent=mx-feature model=flash fix-rounds=1 gates-first-pass=y`.
+- Not verified: Windows NTFS directory junctions / `O_TEMPORARY` publication lock (verified on macOS/POSIX); 120s real-clock deadline wait; full weekly pytest suite; GitNexus (index-only failed on invalid UTF-8 at 85%).
+
 ## 2026-11-29 — Phase 3 Slice 3B (Coverage Analytics A–F Frontend Fixes & Live Browser Proof)
 
 - Base `origin/main` (`71e13372e`), branch `fix/phase-3b-coverage-frontend` (findings `M-28`, `M-31`, `M-34`, `M-35`, `M-36`, `M-37`, render-phase `setOpen(null)`; `MONITOR_GROUPS`/`CheckMark` dead exports verified already un-exported on `origin/main`).
@@ -951,13 +959,3 @@ then 5; the narrow layout and the controls listed below.
 - Oldest entries (2026-11-16, 42 lines with the separator) trimmed; git history keeps them.
 - CI on ubuntu-latest: fast-tests and the `secrets` job (tree and PR-history steps) passed on PR 95. Pre-merge fixes: download retry, `secrets.GITHUB_TOKEN`/`needs.secrets` and credential-name false positives (tests first).
 - Not verified: the curl retry path; rewrite-tournament skipped (test-only and sub-15-line scripts).
-
-## 2026-11-25 — Reference portfolios: intake, index holdings fetch, comparison portfolio at the launcher (PR #84, branch `claude/cool-gates-o27q8z`)
-
-- Scope: synthetic fixtures only (`tools/synthetic_reference_portfolios.py`, `tools/synthetic_portfolio_exports.py`); no owner CLO pack, no live SSGA file, no provider run.
-- Intake: CLO pack CSV/XLSX and header-driven holdings workbooks read into typed dated portfolios; missing vs zero, error markers, unpriced rows kept and flagged, malformed FIGI, exact par/MV with currency, buckets on the portfolio validator's scale. `tests/test_reference_portfolios.py`, `tests/test_portfolio_export.py`: pass.
-- Fetch: offline through injected wiring only (deadline, 8 MB ceiling, content type, `.xlsx`, ZIP checks, same-host redirects, previous set kept on failure, one fetch per key). `tests/test_reference_fetch.py`: pass.
-- Launcher presentation change (Documents step: Standing portfolios block; Compare against another portfolio). Fidelity check: jsdom tests that each line shows the stored as-of date, position count, failure message and previous as-of exactly as the service returns them; golden request files unchanged for a run with no comparison portfolio. `tests/test_run_start_standing_portfolios.py`, `tests/test_run_start_reference_portfolio.py`, `StandingPortfolios.test.tsx`, `ComparisonPortfolio.test.tsx`, `requests.comparison.test.tsx`: pass.
-- Adversarial review of fetch and parsing: 13 confirmed findings repaired test-first; probes re-run hold.
-- CI on PR head `80858f2` (this PR on top of PR #82): all three checks passed, including the full web suite; the local C2-002 `ConnectedApp.test.tsx` timeout under coverage load did not recur there.
-- Not verified: the SSGA files' real layout, date order, content type and redirects, and live reach of www.ssga.com (refused by the build environment's proxy); the owner's real CLO pack; real-browser rendering of the two launcher blocks; the 1904 date-system reading against Mac-authored files.
