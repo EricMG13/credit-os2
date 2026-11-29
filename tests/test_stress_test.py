@@ -126,3 +126,82 @@ def test_end_to_end_smoke_run_all_scenarios(tmp_path: Path) -> None:
         assert isinstance(entry["rss_mib"]["peak"], (int, float))
         assert isinstance(entry["peak_threads"], int)
         assert entry["peak_threads"] >= 1
+    assert scenarios["signal_writes"]["sub_metrics"]["stories_ingested"] > 0
+
+
+def test_has_anomalies_flags_non_cap_transport_errors_and_allows_cap_eof() -> None:
+    assert (
+        st._has_anomalies(
+            [
+                st.ScenarioResult(
+                    name="mixed_reads", total_requests=300, ok_count=262, reset_or_timeouts=38
+                )
+            ]
+        )
+        is True
+    )
+    assert (
+        st._has_anomalies(
+            [
+                st.ScenarioResult(
+                    name="mid_publish_swap", total_requests=600, ok_count=599, eof_drops=1
+                )
+            ]
+        )
+        is True
+    )
+    assert (
+        st._has_anomalies(
+            [
+                st.ScenarioResult(
+                    name="signal_writes", total_requests=250, ok_count=249, connect_errors=1
+                )
+            ]
+        )
+        is True
+    )
+    assert (
+        st._has_anomalies(
+            [
+                st.ScenarioResult(
+                    name="connection_cap",
+                    total_requests=80,
+                    ok_count=64,
+                    eof_drops=16,
+                    connect_errors=0,
+                    reset_or_timeouts=0,
+                )
+            ]
+        )
+        is False
+    )
+
+    tally_target = st.ScenarioResult(name="mixed_reads")
+    for kind in ("connect_error", "eof_drop", "reset_or_timeout"):
+        st._tally_reply(
+            tally_target,
+            st.HttpResponse(None, {}, b"", 1.0, error_kind=kind, error_detail=f"synthetic {kind}"),
+        )
+    assert len(tally_target.anomalies) == 3
+    assert st._has_anomalies([tally_target]) is True
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10\r\nhello",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n",
+        b"BADSTATUS\r\n\r\n",
+    ],
+)
+def test_parse_http_reply_rejects_truncated_or_malformed_frames(raw: bytes) -> None:
+    with pytest.raises(ValueError):
+        st._parse_http_reply(raw)
+
+
+def test_parse_scenarios_preserves_order_and_deduplicates() -> None:
+    assert st._parse_scenarios("mixed_reads,auth_burst,mixed_reads") == (
+        "mixed_reads",
+        "auth_burst",
+    )

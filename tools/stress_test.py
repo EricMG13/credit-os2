@@ -21,6 +21,7 @@ import math
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,7 @@ import time
 import zipfile
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -851,6 +852,7 @@ def serve_fixture_forever(fixture_dir: Path) -> int:
         if syn_js.is_file():
             shutil.copy2(syn_js, info.root / "_engine" / "library" / "data.js")
         if server.signal is not None:
+            signal_ingest.MIN_INTERVAL = timedelta(seconds=0)
             server.signal.loop = signal_service.Loop(
                 info.root, fetch_fn=_make_synthetic_fetch(), ai=ai_run.Setup(environ={})
             )
@@ -893,13 +895,17 @@ class ServerHandle:
         self._lock = threading.Lock()
         self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         self._stderr_thread.start()
-        assert self.proc.stdout is not None
-        ready_line = self.proc.stdout.readline()
-        if not ready_line:
-            raise RuntimeError(f"server child exited before ready: {self.stderr_snapshot()}")
-        ready = json.loads(ready_line)
-        self.port = int(ready["port"])
-        self.pid = int(ready["pid"])
+        try:
+            assert self.proc.stdout is not None
+            ready_line = self.proc.stdout.readline()
+            if not ready_line:
+                raise RuntimeError(f"server child exited before ready: {self.stderr_snapshot()}")
+            ready = json.loads(ready_line)
+            self.port = int(ready["port"])
+            self.pid = int(ready["pid"])
+        except BaseException:
+            self.close()
+            raise
 
     def _drain_stderr(self) -> None:
         assert self.proc.stderr is not None
@@ -940,14 +946,20 @@ class ServerHandle:
         return rss_mib, thr_count
 
     def close(self) -> None:
-        if self.proc.poll() is None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(timeout=5.0)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait(timeout=2.0)
-        self._stderr_thread.join(timeout=2.0)
+        try:
+            if self.proc.poll() is None:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                    self.proc.wait(timeout=2.0)
+        finally:
+            self._stderr_thread.join(timeout=2.0)
+            if self.proc.stdout is not None:
+                self.proc.stdout.close()
+            if self.proc.stderr is not None and not self._stderr_thread.is_alive():
+                self.proc.stderr.close()
 
 
 def _decode_chunked(raw: bytes) -> bytes:
@@ -956,14 +968,25 @@ def _decode_chunked(raw: bytes) -> bytes:
     while idx < len(raw):
         end = raw.find(b"\r\n", idx)
         if end < 0:
-            break
-        size = int(raw[idx:end].split(b";", 1)[0], 16)
+            raise ValueError("truncated chunked header")
+        size_token = raw[idx:end].split(b";", 1)[0].strip()
+        if not size_token:
+            raise ValueError("empty chunk size")
+        size = int(size_token, 16)
+        if size < 0:
+            raise ValueError("negative chunk size")
         idx = end + 2
         if size == 0:
-            break
+            if raw[idx:] != b"\r\n" and not raw[idx:].endswith(b"\r\n\r\n"):
+                raise ValueError("truncated terminating chunk")
+            return bytes(out)
+        if idx + size + 2 > len(raw):
+            raise ValueError("truncated chunked body")
+        if raw[idx + size : idx + size + 2] != b"\r\n":
+            raise ValueError("missing CRLF after chunk payload")
         out.extend(raw[idx : idx + size])
         idx += size + 2
-    return bytes(out)
+    raise ValueError("missing terminating zero-size chunk")
 
 
 def _parse_http_reply(raw: bytes) -> tuple[int, dict[str, str], bytes]:
@@ -971,7 +994,10 @@ def _parse_http_reply(raw: bytes) -> tuple[int, dict[str, str], bytes]:
     if not sep:
         raise ValueError("incomplete HTTP header block")
     lines = head.decode("iso-8859-1").split("\r\n")
-    status = int(lines[0].split(" ", 2)[1])
+    parts = lines[0].split(" ", 2)
+    if len(parts) < 2:
+        raise ValueError("malformed HTTP status line")
+    status = int(parts[1])
     headers = {
         name.strip().lower(): val.strip()
         for line in lines[1:]
@@ -979,6 +1005,10 @@ def _parse_http_reply(raw: bytes) -> tuple[int, dict[str, str], bytes]:
         if name
     }
     chunked = "chunked" in headers.get("transfer-encoding", "").lower()
+    if not chunked and "content-length" in headers:
+        expected_len = int(headers["content-length"])
+        if expected_len < 0 or len(rest) != expected_len:
+            raise ValueError(f"content-length mismatch: expected {expected_len}, got {len(rest)}")
     body = _decode_chunked(rest) if chunked else rest
     if headers.get("content-encoding", "").lower() == "gzip" and body:
         body = gzip.decompress(body)
@@ -1027,8 +1057,6 @@ async def send_http(port: int, spec: RequestSpec) -> HttpResponse:
         reset_types = (ConnectionResetError, BrokenPipeError, TimeoutError)
         kind = "reset_or_timeout" if isinstance(err, reset_types) else "connect_error"
         return _err_reply(started, kind, f"{type(err).__name__}: {err}")
-    except TimeoutError as err:
-        return _err_reply(started, "reset_or_timeout", f"TimeoutError: {err}")
     finally:
         if writer is not None:
             writer.close()
@@ -1045,6 +1073,11 @@ def _err_reply(started: float, kind: str, detail: str) -> HttpResponse:
     return HttpResponse(None, {}, b"", (time.perf_counter() - started) * 1000.0, kind, detail)
 
 
+def _append_bounded(notes: list[str], note: str, *, limit: int) -> None:
+    if len(notes) < limit:
+        notes.append(note)
+
+
 def _tally_reply(
     result: ScenarioResult,
     reply: HttpResponse,
@@ -1054,23 +1087,28 @@ def _tally_reply(
     if reply.error_kind is not None:
         if reply.error_kind == "connect_error":
             result.connect_errors += 1
+            _append_bounded(result.anomalies, f"connect_error: {reply.error_detail}", limit=5)
         elif reply.error_kind == "eof_drop":
             result.eof_drops += 1
+            _append_bounded(result.anomalies, f"eof_drop: {reply.error_detail}", limit=5)
         elif reply.error_kind == "reset_or_timeout":
             result.reset_or_timeouts += 1
+            _append_bounded(result.anomalies, f"reset_or_timeout: {reply.error_detail}", limit=5)
         else:
             result.bad_payloads += 1
-            result.anomalies.append(f"malformed HTTP response: {reply.error_detail}")
+            _append_bounded(
+                result.anomalies, f"malformed HTTP response: {reply.error_detail}", limit=20
+            )
         return
     assert reply.status is not None
     key = str(reply.status)
     result.status_counts[key] = result.status_counts.get(key, 0) + 1
     if reply.status == 500:
         result.error_500_count += 1
-        result.anomalies.append("HTTP 500 returned")
+        _append_bounded(result.anomalies, "HTTP 500 returned", limit=20)
     if validator is not None and (problem := validator(reply)) is not None:
         result.bad_payloads += 1
-        result.anomalies.append(problem)
+        _append_bounded(result.anomalies, problem, limit=20)
         return
     if 200 <= reply.status < 400:
         result.ok_count += 1
@@ -1112,7 +1150,7 @@ class _Sampler:
 
     async def run(self) -> None:
         while not self._stop.is_set():
-            rss, thr = self.server.sample_ps()
+            rss, thr = await asyncio.to_thread(self.server.sample_ps)
             self.peak_rss, self.peak_threads = max(self.peak_rss, rss), max(self.peak_threads, thr)
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=0.15)
@@ -1220,6 +1258,16 @@ def _mixed_target(
     return "/connected/context", _validate_json_dict
 
 
+def _count_signal_stories(root: Path) -> int:
+    db_path = root / "signal" / "signal.db"
+    conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=5.0)
+    try:
+        row = conn.execute("SELECT COUNT(*) FROM stories").fetchone()
+        return int(row[0]) if row is not None else 0
+    finally:
+        conn.close()
+
+
 async def _run_signal_writes(port: int, cfg: StressConfig, info: FixtureInfo) -> ScenarioResult:
     result = ScenarioResult(name="signal_writes")
     workers, total = min(cfg.concurrency, 40), min(cfg.concurrency * 5, 250)
@@ -1228,6 +1276,7 @@ async def _run_signal_writes(port: int, cfg: StressConfig, info: FixtureInfo) ->
     for idx in range(total):
         queue.put_nowait(idx)
     latencies: list[float] = []
+    stories_before = _count_signal_stories(info.root)
 
     async def worker() -> None:
         while not queue.empty():
@@ -1237,10 +1286,17 @@ async def _run_signal_writes(port: int, cfg: StressConfig, info: FixtureInfo) ->
             _tally_reply(result, reply, _validate_json_dict)
 
     await asyncio.gather(*(worker() for _ in range(min(workers, total))))
+    stories_after = _count_signal_stories(info.root)
+    if stories_after <= stories_before:
+        await asyncio.sleep(0.35)
+        stories_after = _count_signal_stories(info.root)
+    result.sub_metrics["stories_before"] = stories_before
+    result.sub_metrics["stories_after"] = stories_after
+    result.sub_metrics["stories_ingested"] = stories_after - stories_before
     status_reply = await send_http(
         port, RequestSpec("GET", "/signal/api/status", token=info.admin_token)
     )
-    _check_signal_status(result, status_reply)
+    _tally_reply(result, status_reply, partial(_validate_signal_status, result))
     result.latency_ms = latency_summary(latencies)
     return result
 
@@ -1270,19 +1326,15 @@ def _signal_spec(idx: int, token: str, info: FixtureInfo) -> RequestSpec:
     return RequestSpec("GET", "/signal/api/snapshot?format=2", token=token)
 
 
-def _check_signal_status(result: ScenarioResult, reply: HttpResponse) -> None:
-    if reply.status != 200:
-        result.anomalies.append(f"/signal/api/status returned {reply.status}")
-        return
-    try:
-        data = json.loads(reply.body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as err:
-        result.anomalies.append(f"/signal/api/status invalid JSON: {err}")
-        return
+def _validate_signal_status(result: ScenarioResult, reply: HttpResponse) -> str | None:
+    if (err := _validate_json_dict(reply, expected_status=200)) is not None:
+        return err
+    data = json.loads(reply.body.decode("utf-8"))
     loop_error = data.get("loop_error")
     result.sub_metrics["loop_error"] = loop_error
     if loop_error is not None:
-        result.anomalies.append(f"Signal loop_error: {loop_error}")
+        return f"Signal loop_error: {loop_error}"
+    return None
 
 
 async def _run_auth_burst(port: int, cfg: StressConfig, info: FixtureInfo) -> ScenarioResult:
@@ -1347,16 +1399,32 @@ def _check_auth_reply(
     return None
 
 
+def _validate_submission_reply(reply: HttpResponse) -> str | None:
+    if (err := _validate_json_dict(reply, expected_status=200)) is not None:
+        return err
+    sid = json.loads(reply.body.decode("utf-8")).get("id")
+    if not isinstance(sid, (str, int)) or not str(sid):
+        return "submission create response missing 'id'"
+    return None
+
+
+def _create_submission_id(result: ScenarioResult, reply: HttpResponse) -> str | None:
+    before_bad = result.bad_payloads
+    _tally_reply(result, reply, _validate_submission_reply)
+    if reply.error_kind is not None or result.bad_payloads > before_bad:
+        return None
+    return str(json.loads(reply.body.decode("utf-8"))["id"])
+
+
 async def _run_large_uploads(port: int, cfg: StressConfig, info: FixtureInfo) -> ScenarioResult:
     result = ScenarioResult(name="large_uploads")
     token = info.analyst_tokens[0]
     sids: list[str] = []
-    for idx in range(4):
+    for _ in range(4):
         reply = await send_http(port, RequestSpec("POST", "/api/submissions", token=token))
-        if reply.status != 200:
-            result.anomalies.append(f"submission {idx} create failed: {reply.status}")
+        if (sid := _create_submission_id(result, reply)) is None:
             return result
-        sids.append(str(json.loads(reply.body.decode("utf-8"))["id"]))
+        sids.append(sid)
     payload = b"X" * (cfg.upload_mib * 1024 * 1024)
     upload_latencies: list[float] = []
     read_latencies: list[float] = []
@@ -1400,6 +1468,7 @@ async def _run_connection_cap(port: int, cfg: StressConfig, info: FixtureInfo) -
     result = ScenarioResult(name="connection_cap")
     token = info.admin_token
     held_writers: list[asyncio.StreamWriter] = []
+    over_replies: list[HttpResponse] = []
     try:
         for _ in range(SERVER_CONNECTIONS_CAP):
             _, writer = await asyncio.wait_for(
@@ -1408,18 +1477,35 @@ async def _run_connection_cap(port: int, cfg: StressConfig, info: FixtureInfo) -
             held_writers.append(writer)
         await asyncio.sleep(0.2)
         overflow = min(16, MAX_CONCURRENCY - SERVER_CONNECTIONS_CAP)
-        over_replies = await asyncio.gather(
-            *(
-                send_http(port, RequestSpec("GET", "/connected/context", token=token, timeout=2.0))
-                for _ in range(overflow)
+        over_replies = list(
+            await asyncio.gather(
+                *(
+                    send_http(
+                        port, RequestSpec("GET", "/connected/context", token=token, timeout=2.0)
+                    )
+                    for _ in range(overflow)
+                )
             )
         )
     finally:
         for writer in held_writers:
             writer.close()
-    rejected = sum(1 for r in over_replies if r.error_kind is not None)
-    if rejected == 0:
-        result.anomalies.append("overflow connections above 64 were not rejected")
+    rejected = sum(
+        1
+        for r in over_replies
+        if r.error_kind in ("connect_error", "eof_drop")
+        or (
+            r.error_kind == "reset_or_timeout"
+            and not (r.error_detail or "").startswith("TimeoutError:")
+        )
+    )
+    hung = sum(1 for r in over_replies if (r.error_detail or "").startswith("TimeoutError:"))
+    served = sum(1 for r in over_replies if r.status is not None)
+    if not over_replies or rejected < len(over_replies) or served > 0 or hung > 0:
+        result.anomalies.append(
+            f"overflow connections above {SERVER_CONNECTIONS_CAP}: "
+            f"rejected={rejected}/{len(over_replies)}, served={served}, hung={hung}"
+        )
     if (recovery_ms := await _poll_recovery(port, token)) is None:
         result.anomalies.append("server did not recover within 3.0s after closing 64 idle sockets")
     herd = min(80, MAX_CONCURRENCY)
@@ -1472,13 +1558,17 @@ def _tally_reply_cap(result: ScenarioResult, reply: HttpResponse) -> None:
 
 async def _poll_recovery(port: int, token: str) -> float | None:
     started = time.perf_counter()
-    for _ in range(60):
+    deadline = time.monotonic() + 3.0
+    while (remaining := deadline - time.monotonic()) > 0:
         rep = await send_http(
-            port, RequestSpec("GET", "/connected/context", token=token, timeout=1.0)
+            port,
+            RequestSpec("GET", "/connected/context", token=token, timeout=min(1.0, remaining)),
         )
         if rep.status == 200:
             return (time.perf_counter() - started) * 1000.0
-        await asyncio.sleep(0.05)
+        sleep_for = min(0.05, max(0.0, deadline - time.monotonic()))
+        if sleep_for > 0:
+            await asyncio.sleep(sleep_for)
     return None
 
 
@@ -1584,7 +1674,7 @@ def _print_summary(results: Sequence[ScenarioResult]) -> None:
 def _parse_scenarios(raw: str) -> tuple[str, ...]:
     if raw.strip().lower() == "all":
         return SCENARIO_NAMES
-    chosen = tuple(part.strip() for part in raw.split(",") if part.strip())
+    chosen = tuple(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
     unknown = [name for name in chosen if name not in SCENARIO_NAMES]
     if not chosen or unknown:
         raise ValueError(f"unknown scenario(s): {', '.join(unknown) or raw}")
@@ -1632,7 +1722,14 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[StressConfig, Path | 
 
 def _has_anomalies(results: Sequence[ScenarioResult]) -> bool:
     return any(
-        r.error_500_count > 0 or r.sqlite_busy_count > 0 or r.bad_payloads > 0 or bool(r.anomalies)
+        r.error_500_count > 0
+        or r.sqlite_busy_count > 0
+        or r.bad_payloads > 0
+        or bool(r.anomalies)
+        or (
+            r.name != "connection_cap"
+            and (r.connect_errors > 0 or r.eof_drops > 0 or r.reset_or_timeouts > 0)
+        )
         for r in results
     )
 
