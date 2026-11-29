@@ -3,6 +3,7 @@
 // sentence and reads nothing. Paths, bodies, names and sentences are written out by hand.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
+  content,
   currentWith,
   go,
   lookAgain,
@@ -764,14 +765,34 @@ describe("a reader on a service", () => {
     expect(screen.queryByRole("button", { name: /^(New thread|Attach story)$/ })).toBeNull();
     window.location.hash = "#/signal/main/settings/topics";
     await drawn("Settings");
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-      "Topics",
-      "Digests",
-      "Notifications",
-    ]);
+    await waitFor(() => {
+      expect(
+        content()
+          .getAllByRole("tab")
+          .map((tab) => tab.textContent),
+      ).toEqual(["Topics", "Digests", "Notifications"]);
+    });
     expect(screen.queryByRole("button", { name: /^(New topic|Edit: )/ })).toBeNull();
     window.location.hash = "#/signal/main/settings/groups";
     expect(await screen.findByText("This section is for writers")).toBeInTheDocument();
+  });
+
+  it("hides Digests for an anonymous live snapshot with no profileType or viewer name", async () => {
+    serve(
+      currentWith((snapshot) => {
+        snapshot.viewer = { name: null, initials: null, role: "reader", roleLabel: "Reader" };
+      }),
+    );
+    showLive("#/signal/main/settings/digests");
+    await drawn("Settings");
+    await waitFor(() => {
+      expect(
+        content()
+          .getAllByRole("tab")
+          .map((tab) => tab.textContent),
+      ).toEqual(["Topics", "Notifications"]);
+    });
+    expect(screen.getByText("This section is for writers")).toBeInTheDocument();
   });
 
   it("builds a digest of their own from Settings", async () => {

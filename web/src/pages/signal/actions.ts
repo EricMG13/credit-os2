@@ -7,6 +7,8 @@ export type SignalWrite = {
   method: "POST" | "DELETE";
   path: string;
   body?: Record<string, unknown>;
+  rawBody?: Blob | ArrayBuffer | Uint8Array<ArrayBuffer>;
+  contentType?: string;
   /** The write changes who is reading, so nothing drawn before it is held across the re-read. */
   fresh?: true;
 };

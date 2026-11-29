@@ -84,6 +84,16 @@ export const writes = {
     post(id === null ? "/issuers" : `/issuers/${part(id)}/edit`, form),
   dropIssuer: (id: string) => remove(`/issuers/${part(id)}`),
   source: (name: string, kind: string, url: string) => post("/sources", { name, kind, url }),
+  importSource: (
+    source: string,
+    rawBody: Blob | ArrayBuffer | Uint8Array<ArrayBuffer>,
+    contentType = "application/xml",
+  ): SignalWrite => ({
+    method: "POST",
+    path: `/sources/${part(source)}/import`,
+    rawBody,
+    contentType,
+  }),
   approveSource: (source: string) => post(`/admin/sources/${part(source)}/approve`),
   pauseSource: (source: string) => post(`/admin/sources/${part(source)}/pause`),
   moderateThread: (thread: string) => remove(`/admin/threads/${part(thread)}`),

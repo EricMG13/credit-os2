@@ -14,9 +14,25 @@ type Account = {
   signed_in_at: string | null;
 };
 type Directory = { accounts: Account[] };
-type SignedIn = { account: { id: number } | null };
+type SignedIn =
+  | { account: null }
+  | { account: { id: number; local: false } }
+  | { account: { id: number; local: true; displayName: string; profileType: ProfileType } };
+type AccountsResult =
+  | { kind: "directory"; accounts: Account[]; self: number }
+  | { kind: "local"; displayName: string; profileType: ProfileType };
 
 class UnreadableAccounts extends Error {}
+
+function profileName(profile: ProfileType): string {
+  if (profile === "reader") return "Reader";
+  if (profile === "analyst") return "Analyst";
+  return "Admin";
+}
+
+function isProfileType(value: unknown): value is ProfileType {
+  return value === "reader" || value === "analyst" || value === "admin";
+}
 
 const navigateTo = (path: string) => {
   window.location.assign(path);
@@ -65,24 +81,51 @@ function readDirectory(value: unknown): Directory {
 function readSignedIn(value: unknown): SignedIn {
   if (!isRecord(value) || !Object.hasOwn(value, "account")) throw new UnreadableAccounts();
   if (value.account === null) return { account: null };
-  if (!isRecord(value.account) || typeof value.account.id !== "number") {
+  if (
+    !isRecord(value.account) ||
+    typeof value.account.id !== "number" ||
+    !Number.isSafeInteger(value.account.id) ||
+    value.account.id < 1
+  ) {
     throw new UnreadableAccounts();
   }
-  return { account: { id: value.account.id } };
+  if (Object.hasOwn(value.account, "local") && value.account.local === true) {
+    if (
+      typeof value.account.display_name !== "string" ||
+      !isProfileType(value.account.profile_type)
+    ) {
+      throw new UnreadableAccounts();
+    }
+    return {
+      account: {
+        id: value.account.id,
+        local: true,
+        displayName: value.account.display_name,
+        profileType: value.account.profile_type,
+      },
+    };
+  }
+  return { account: { id: value.account.id, local: false } };
 }
 
-async function readAccounts(signal: AbortSignal): Promise<{ accounts: Account[]; self: number }> {
-  const [directoryReply, selfReply] = await Promise.all([
-    request<unknown>("/auth/accounts", { signal }),
-    request<unknown>("/auth/me", { signal }),
-  ]);
-  const directory = readDirectory(directoryReply);
+async function readAccounts(signal: AbortSignal): Promise<AccountsResult> {
+  const selfReply = await request<unknown>("/auth/me", { signal });
   const signedIn = readSignedIn(selfReply);
   if (signedIn.account === null) throw new RequestError("sign in first", 401);
-  if (!directory.accounts.some((account) => account.id === signedIn.account?.id)) {
+  if (signedIn.account.local) {
+    return {
+      kind: "local",
+      displayName: signedIn.account.displayName,
+      profileType: signedIn.account.profileType,
+    };
+  }
+  const selfId = signedIn.account.id;
+  const directoryReply = await request<unknown>("/auth/accounts", { signal });
+  const directory = readDirectory(directoryReply);
+  if (!directory.accounts.some((account) => account.id === selfId)) {
     throw new UnreadableAccounts();
   }
-  return { accounts: directory.accounts, self: signedIn.account.id };
+  return { kind: "directory", accounts: directory.accounts, self: selfId };
 }
 
 function requestFailure(error: unknown): { status: number | null; message: string } {
@@ -117,8 +160,7 @@ export function AccountsSection({
   const [refreshKey, setRefreshKey] = useState(0);
   const [directory, setDirectory] = useState<{
     key: number;
-    accounts: Account[];
-    self: number;
+    data: AccountsResult;
   } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
@@ -127,7 +169,7 @@ export function AccountsSection({
     const controller = new AbortController();
     void readAccounts(controller.signal)
       .then((next) => {
-        setDirectory({ key: refreshKey, ...next });
+        setDirectory({ key: refreshKey, data: next });
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -151,7 +193,8 @@ export function AccountsSection({
       if (!isRecord(result) || !Object.hasOwn(result, "account")) throw new UnreadableAccounts();
       const updated = readAccount(result.account);
       if (updated.id !== account.id) throw new UnreadableAccounts();
-      if (account.id === directory?.self) {
+      const selfId = directory?.data.kind === "directory" ? directory.data.self : undefined;
+      if (account.id === selfId) {
         if (updated.disabled) {
           navigate("/sign-in");
         } else {
@@ -174,7 +217,7 @@ export function AccountsSection({
   };
 
   const admin = profileType === "admin";
-  const currentDirectory = directory?.key === refreshKey ? directory : null;
+  const currentDirectory = directory?.key === refreshKey ? directory.data : null;
   return (
     <Section title="Accounts" hint="Account access and profile are controlled by an Admin.">
       {message === null ? null : (
@@ -186,6 +229,16 @@ export function AccountsSection({
         message === null ? (
           <p role="status">Loading accounts…</p>
         ) : null
+      ) : currentDirectory.kind === "local" ? (
+        <div className="rounded-ds-md border border-border-subtle bg-surface-subtle p-4 text-small text-text-secondary">
+          <p className="font-medium text-text-primary">
+            {`Local work-PC mode: signed in on this device as ${currentDirectory.displayName} (${profileName(currentDirectory.profileType)}).`}
+          </p>
+          <p className="mt-1">
+            Multi-user directory management is available only when Microsoft Entra sign-in is
+            configured.
+          </p>
+        </div>
       ) : currentDirectory.accounts.length === 0 ? (
         <p className="text-small text-text-tertiary">No accounts are registered.</p>
       ) : (

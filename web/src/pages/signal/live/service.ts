@@ -111,7 +111,16 @@ export async function readSnapshot(stop: AbortSignal, query: string): Promise<Re
 
 /** The write's answer: the service's reply, or the sentence saying why it was not accepted. */
 export async function sendWrite(request: SignalWrite, stop: AbortSignal): Promise<SignalAnswer> {
-  const init = request.body === undefined ? { method: request.method } : postJson(request.body);
+  const init: RequestInit =
+    request.rawBody !== undefined
+      ? {
+          method: request.method,
+          headers: { "Content-Type": request.contentType ?? "application/xml" },
+          body: request.rawBody,
+        }
+      : request.body === undefined
+        ? { method: request.method }
+        : postJson(request.body);
   try {
     return { refusal: null, reply: await ask(request.path, init, stop) };
   } catch (failure) {

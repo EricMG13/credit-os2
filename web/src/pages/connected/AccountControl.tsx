@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 
 type ProfileType = "reader" | "analyst" | "admin";
-type Account = { id: number; display_name: string; profile_type: ProfileType };
+type Account = { id: number; display_name: string; profile_type: ProfileType; local?: boolean };
 
 function accountFrom(value: unknown): Account | null {
   if (typeof value !== "object" || value === null || !("account" in value)) return null;
@@ -25,6 +25,9 @@ function accountFrom(value: unknown): Account | null {
     id: account.id,
     display_name: account.display_name,
     profile_type: account.profile_type,
+    ...(Object.hasOwn(account, "local") && "local" in account && account.local === true
+      ? { local: true }
+      : {}),
   };
 }
 
@@ -173,48 +176,54 @@ export function AccountControl({
           <>
             <p className="text-small font-semibold text-text-primary">{account.display_name}</p>
             <p className="mt-1 text-small text-text-secondary">
-              {profileName(account.profile_type)} profile
+              {account.local
+                ? `${profileName(account.profile_type)} profile · Local work-PC mode`
+                : `${profileName(account.profile_type)} profile`}
             </p>
-            <form
-              className="mt-4 grid gap-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void submitPasscode();
-              }}
-            >
-              <label className="grid gap-1.5 text-small font-medium text-text-primary">
-                Admin passcode
-                <input
-                  autoComplete="off"
-                  className="min-h-9 rounded-ds-sm border border-border-control bg-surface-card px-3 text-body text-text-primary outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"
-                  type="password"
-                  value={passcode}
-                  onChange={(event) => {
-                    setPasscode(event.currentTarget.value);
+            {account.local ? null : (
+              <>
+                <form
+                  className="mt-4 grid gap-3"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void submitPasscode();
                   }}
-                  disabled={busy}
-                />
-              </label>
-              <Button
-                type="submit"
-                size="sm"
-                isLoading={busy}
-                isDisabled={busy || passcode.length === 0}
-              >
-                Use passcode
-              </Button>
-            </form>
-            <Button
-              className="mt-2"
-              color="tertiary"
-              size="sm"
-              onPress={() => {
-                void signOut();
-              }}
-              isDisabled={busy}
-            >
-              Sign out
-            </Button>
+                >
+                  <label className="grid gap-1.5 text-small font-medium text-text-primary">
+                    Admin passcode
+                    <input
+                      autoComplete="off"
+                      className="min-h-9 rounded-ds-sm border border-border-control bg-surface-card px-3 text-body text-text-primary outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"
+                      type="password"
+                      value={passcode}
+                      onChange={(event) => {
+                        setPasscode(event.currentTarget.value);
+                      }}
+                      disabled={busy}
+                    />
+                  </label>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    isLoading={busy}
+                    isDisabled={busy || passcode.length === 0}
+                  >
+                    Use passcode
+                  </Button>
+                </form>
+                <Button
+                  className="mt-2"
+                  color="tertiary"
+                  size="sm"
+                  onPress={() => {
+                    void signOut();
+                  }}
+                  isDisabled={busy}
+                >
+                  Sign out
+                </Button>
+              </>
+            )}
           </>
         ) : (
           <p role="status" className="text-small text-text-secondary">

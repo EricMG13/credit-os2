@@ -2,7 +2,7 @@
 // State and Health sort by the delivered ranks (a source with no health sorts last either way);
 // Failing shows its reason under the badge. Proposing a source writes: in the sample it is disabled
 // with its reason in view; on a service it opens a form, and the owner approves from the command line.
-import { useState } from "react";
+import { useRef, useState, type ChangeEvent } from "react";
 import type { SortDescriptor } from "react-aria-components";
 import { Globe01, Plus } from "@untitledui/icons";
 import { Table } from "@/components/application/table/table";
@@ -21,6 +21,34 @@ import { SampleReason, useSampleOff } from "./SampleReason";
 
 const REASON_ID = "signal-sources-write-reason";
 const COLUMNS = ["name", "state", "health"] as const;
+const IMPORT_MAX_BYTES = 2 * 1024 * 1024;
+
+function canImportSource(source: SignalSource): boolean {
+  return (
+    source.state === "Approved" &&
+    source.kind !== "Market data" &&
+    !source.kind.toLowerCase().startsWith("market")
+  );
+}
+
+function importReplyNote(reply: unknown): string {
+  if (typeof reply === "object" && reply !== null && !Array.isArray(reply)) {
+    const record = reply as Record<string, unknown>;
+    if (Object.hasOwn(record, "new") && Object.hasOwn(record, "folded")) {
+      const added = record["new"];
+      const folded = record["folded"];
+      if (
+        typeof added === "number" &&
+        Number.isInteger(added) &&
+        typeof folded === "number" &&
+        Number.isInteger(folded)
+      ) {
+        return `Imported ${String(added)} new (${String(folded)} folded).`;
+      }
+    }
+  }
+  return "Feed imported.";
+}
 
 function order(sources: SignalSource[], sort: SortDescriptor | undefined): SignalSource[] {
   const column = COLUMNS.find((c) => c === sort?.column);
@@ -145,11 +173,55 @@ export function SourcesSection({
   writer: boolean;
 }) {
   const [sort, setSort] = useState<SortDescriptor | undefined>();
+  const [importingId, setImportingId] = useState<string | null>(null);
+  const importingRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const importSourceIdRef = useRef<string | null>(null);
   const page = usePageWrite();
   const actions = useSignalActions();
   const { profileType } = useSignalViewer();
   const canModerate = profileType === "admin" && page !== null;
+  const canImport = writer && page !== null;
+  const hasActions = canModerate || canImport;
   const tiles = sources.some((source) => source.logo);
+
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    const sourceId = importSourceIdRef.current;
+    importSourceIdRef.current = null;
+    if (importingRef.current) return;
+    if (file === undefined || sourceId === null || page === null) return;
+    if (file.size === 0) {
+      page.note("Feed file is empty.");
+      return;
+    }
+    if (file.size > IMPORT_MAX_BYTES) {
+      page.note("Feed file is larger than 2 MiB.");
+      return;
+    }
+    importingRef.current = true;
+    setImportingId(sourceId);
+    try {
+      const answer = await page.send(writes.importSource(sourceId, file));
+      if (answer.status === 401 || answer.status === 403) actions?.refresh();
+      if (answer.refusal === null && answer.stale !== true) {
+        page.note(importReplyNote(answer.reply));
+      }
+    } finally {
+      importingRef.current = false;
+      setImportingId(null);
+    }
+  };
+
+  const moderateSource = (request: ReturnType<typeof writes.approveSource>, note: string) => {
+    if (page === null) return;
+    void page.send(request).then((answer) => {
+      if (answer.status === 401 || answer.status === 403) actions?.refresh();
+      if (answer.refusal === null && answer.stale !== true) page.note(note);
+    });
+  };
+
   return (
     <Section
       wide
@@ -157,6 +229,17 @@ export function SourcesSection({
       hint="Stories come only from approved sources. Anyone who writes can propose one; an Admin approves."
       action={writer ? <Propose /> : undefined}
     >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".xml,.rss,.atom,application/xml,text/xml,application/rss+xml,application/atom+xml"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(event) => {
+          void handleFileChange(event);
+        }}
+      />
       <SampleReason id={REASON_ID}>Sample data: sources cannot be proposed here.</SampleReason>
       {sources.length === 0 ? (
         <p className="text-small text-text-tertiary">No sources yet.</p>
@@ -196,9 +279,14 @@ export function SourcesSection({
                 {/* Its own column only from 1536px, where five columns fit beside the section list. */}
                 <Table.Head id="check" className="max-2xl:hidden" label="Last check and item" />
                 <Table.Head id="weeks" label={weeksHeading} />
-                {canModerate ? <Table.Head id="actions" label="Admin actions" /> : null}
+                {hasActions ? (
+                  <Table.Head id="actions" label={canModerate ? "Admin actions" : "Import"} />
+                ) : null}
               </Table.Header>
-              <Table.Body items={order(sources, sort)}>
+              <Table.Body
+                items={order(sources, sort)}
+                dependencies={[canModerate, canImport, importingId]}
+              >
                 {(source) => (
                   <Table.Row id={source.id}>
                     <Table.Cell>
@@ -230,39 +318,50 @@ export function SourcesSection({
                     <Table.Cell>
                       {source.weeks.length === 0 ? null : <WeekBars weeks={source.weeks} />}
                     </Table.Cell>
-                    {canModerate ? (
+                    {hasActions ? (
                       <Table.Cell>
                         <div className="flex flex-wrap gap-2">
-                          <Button
-                            color="secondary"
-                            size="sm"
-                            isDisabled={source.state === "Approved"}
-                            onPress={() => {
-                              void page.send(writes.approveSource(source.id)).then((answer) => {
-                                if (answer.status === 401 || answer.status === 403)
-                                  actions?.refresh();
-                                if (answer.refusal === null && answer.stale !== true)
-                                  page.note("Source approved.");
-                              });
-                            }}
-                          >
-                            Approve
-                          </Button>
-                          <Button
-                            color="secondary"
-                            size="sm"
-                            isDisabled={source.state === "Paused"}
-                            onPress={() => {
-                              void page.send(writes.pauseSource(source.id)).then((answer) => {
-                                if (answer.status === 401 || answer.status === 403)
-                                  actions?.refresh();
-                                if (answer.refusal === null && answer.stale !== true)
-                                  page.note("Source paused.");
-                              });
-                            }}
-                          >
-                            Pause
-                          </Button>
+                          {canModerate ? (
+                            <>
+                              <Button
+                                color="secondary"
+                                size="sm"
+                                isDisabled={source.state === "Approved"}
+                                onPress={() => {
+                                  moderateSource(
+                                    writes.approveSource(source.id),
+                                    "Source approved.",
+                                  );
+                                }}
+                              >
+                                Approve
+                              </Button>
+                              <Button
+                                color="secondary"
+                                size="sm"
+                                isDisabled={source.state === "Paused"}
+                                onPress={() => {
+                                  moderateSource(writes.pauseSource(source.id), "Source paused.");
+                                }}
+                              >
+                                Pause
+                              </Button>
+                            </>
+                          ) : null}
+                          {canImport && canImportSource(source) ? (
+                            <Button
+                              color="secondary"
+                              size="sm"
+                              isDisabled={importingId !== null}
+                              isLoading={importingId === source.id}
+                              onPress={() => {
+                                importSourceIdRef.current = source.id;
+                                fileInputRef.current?.click();
+                              }}
+                            >
+                              Import feed
+                            </Button>
+                          ) : null}
                         </div>
                       </Table.Cell>
                     ) : null}
