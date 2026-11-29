@@ -50,6 +50,7 @@ markers = [
     "live: paid/provider execution; paused",
     "browser: real browser proof",
     "one_width: a fake-provider launcher test that makes no launch at two modules at once",
+    "slow: multi-minute end-to-end workbook and financial-workflow suites (run in weekly-tests)",
 ]
 
 [tool.ruff]

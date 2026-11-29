@@ -23,6 +23,8 @@ from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_workbook as writer
 from deploy_workflow.cp2_scorecard import FACTORS, level_text
 
+pytestmark = pytest.mark.slow
+
 READER_SHEETS = ("Snapshot", "Model", "Inputs", "Matrix")
 
 

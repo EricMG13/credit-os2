@@ -31,6 +31,8 @@ from deploy_workflow import library_index
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
 
+pytestmark = pytest.mark.slow
+
 LOGGER = "deploy_workflow.credit_snapshot"
 DAMAGED = (
     "The stored portfolio 'jnk' cannot be read: its file is damaged or is not a stored portfolio."

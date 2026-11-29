@@ -5,6 +5,7 @@ import io
 import json
 import re
 import shutil
+from collections import Counter
 from copy import copy, deepcopy
 from datetime import date
 from fractions import Fraction
@@ -1139,6 +1140,7 @@ def genuine_promoted_case(genuine_quality_case, tmp_path_factory):
     return workflow
 
 
+@pytest.mark.slow
 def test_full_component_promotes_and_publishes_actual_model(tmp_path, genuine_closed_case):
     from deploy_vii.downstream_readiness import DownstreamReport
     from deploy_workflow.financial_workflow import (
@@ -1252,13 +1254,13 @@ def _keys_at_any_depth(value):
             yield from _keys_at_any_depth(item)
 
 
+@pytest.mark.slow
 def test_quality_read_serves_narrowed_quality_scope_bound_to_full_inputs(
     tmp_path, genuine_quality_case
 ):
     """Rulings items 85 and 87: the scope, each record narrowed to kind and reference."""
     from deploy_vii.cp1_quality import cp1_quality_inputs
     from deploy_vii.cp1_workflow import cp1_registers
-    from deploy_vii.live.prompts import quality_scope
 
     workflow = clone_workflow(genuine_quality_case[0], tmp_path)
     read = workflow.read_inputs()
@@ -1268,20 +1270,84 @@ def test_quality_read_serves_narrowed_quality_scope_bound_to_full_inputs(
     assert attempt.module_id == "CP-1" and served.step_id == "quality"
     registers = cp1_registers(store, attempt.ticket_id)
     inputs = cp1_quality_inputs(registers)
-    expected = quality_scope(registers, inputs)
-    for entry in expected["evidence"]:
-        entry["record"] = {k: entry["record"][k] for k in ("kind", "reference")}
-    expected_body = json.dumps(expected, sort_keys=True, separators=(",", ":"))
     assert read["inputs_sha256"] == inputs.content_hash()
-    assert read["body"] == expected_body
-    assert workflow.read_inputs()["body"] == expected_body
+    assert read["body"] == workflow.read_inputs()["body"]
     body = json.loads(read["body"])
-    assert "coverage_cells" in body and "references" not in body
+    assert read["body"] == json.dumps(body, sort_keys=True, separators=(",", ":"))
+    assert set(body) == {
+        "note",
+        "coverage_policy",
+        "source_gate",
+        "module_status",
+        "claims",
+        "evidence",
+        "coverage_slots",
+        "coverage_cells",
+        "references_by_basis",
+        "inherited_findings",
+    }
+    assert "references" not in body
+    assert body["coverage_policy"] == inputs.coverage_policy
+    assert body["source_gate"] == inputs.source_gate
+    assert body["module_status"] == inputs.module_status
+    assert body["references_by_basis"] == dict(Counter(item.basis for item in inputs.ceilings))
+    assert body["inherited_findings"] == [
+        item.model_dump(mode="json") for item in inputs.inherited_findings
+    ]
+    narrative = registers.downstream.inputs.narrative
+    findings = {item.finding_id: item.model_dump(mode="json") for item in narrative.review.findings}
+    assert body["claims"] == [
+        {
+            "claim_id": claim.claim_id,
+            "dimension": findings[claim.claim_id]["dimension"],
+            "title": findings[claim.claim_id]["title"],
+            "evidence": findings[claim.claim_id]["evidence"],
+            "risk_mechanic": findings[claim.claim_id]["risk_mechanic"],
+            "credit_implication": findings[claim.claim_id]["credit_implication"],
+            "evidence_ids": list(claim.evidence_ids),
+        }
+        for claim in inputs.claims
+    ]
+    catalogue = {
+        item.evidence_id: item.model_dump(mode="json") for item in narrative.inputs.catalogue
+    }
+    ceilings = {item.evidence_id: item for item in inputs.ceilings}
+    cited_ids = list(dict.fromkeys(eid for claim in inputs.claims for eid in claim.evidence_ids))
+    assert body["evidence"] == [
+        {
+            "evidence_id": evidence_id,
+            "ceiling": ceilings[evidence_id].ceiling,
+            "basis": ceilings[evidence_id].basis,
+            "record": {
+                "kind": catalogue[evidence_id]["kind"],
+                "reference": catalogue[evidence_id]["reference"],
+            },
+        }
+        for evidence_id in cited_ids
+    ]
+    facts_by_cell_id = {
+        "qa-cell:" + hashlib.sha256(f"{len(f.fact_id)}:{f.fact_id}".encode()).hexdigest(): f
+        for f in registers.module.facts
+    }
+    expected_slots = []
+    cell_counts: Counter[tuple[str, str, bool]] = Counter()
+    for slot in inputs.coverage:
+        if slot.field_id.startswith("qa-cell:"):
+            fact = facts_by_cell_id[slot.field_id]
+            cell_counts[(fact.table_id, fact.status, slot.present)] += 1
+        else:
+            expected_slots.append(slot.model_dump(mode="json"))
+    assert body["coverage_slots"] == expected_slots
+    assert body["coverage_cells"] == [
+        {"table_id": table, "status": status, "present": present, "slots": count}
+        for (table, status, present), count in sorted(cell_counts.items())
+    ]
     assert len(read["body"]) < 524_288
     assert len(read["body"]) * 20 < len(inputs.model_dump_json())
     assert not {"record_json", "citations", "quote"} & set(_keys_at_any_depth(body))
 
 
+@pytest.mark.slow
 def test_qa_lineage_upgrade_refuses_actual_promotion(tmp_path, genuine_quality_case):
     template, raw_review, _ = genuine_quality_case
     workflow = clone_workflow(template, tmp_path)
@@ -1299,6 +1365,7 @@ def test_qa_lineage_upgrade_refuses_actual_promotion(tmp_path, genuine_quality_c
     )
 
 
+@pytest.mark.slow
 def test_partial_publication_quarantined_repair_and_history(
     tmp_path, monkeypatch, genuine_promoted_case
 ):
@@ -1338,6 +1405,7 @@ def test_partial_publication_quarantined_repair_and_history(
         verify_financial_slice_receipt(store, forged, model_directory=tmp_path / "model")
 
 
+@pytest.mark.slow
 def test_finish_and_interrupt_failure_still_quarantines(
     tmp_path, monkeypatch, genuine_promoted_case
 ):
@@ -1357,6 +1425,7 @@ def test_finish_and_interrupt_failure_still_quarantines(
     assert not (tmp_path / "refused.json").exists()
 
 
+@pytest.mark.slow
 def test_publication_bytes_live_head_and_foreign_store_refuse(tmp_path, genuine_closed_case):
     from deploy_workflow.financial_workflow import (
         FinancialSliceReceipt,
@@ -1423,6 +1492,7 @@ def test_publication_bytes_live_head_and_foreign_store_refuse(tmp_path, genuine_
         verify_financial_slice_receipt(Execution(gap_store), receipt, model_directory=model)
 
 
+@pytest.mark.slow
 def test_invalid_repair_cannot_disappear_from_sealed_audit(tmp_path, genuine_promoted_case):
     from deploy_workflow.financial_workflow import verify_financial_slice_receipt
 
@@ -1552,6 +1622,7 @@ def test_actual_empty_standalone_statement_still_refuses(tmp_path, monkeypatch):
     assert Execution(tmp_path / "store").read().content_hash() == before
 
 
+@pytest.mark.slow
 def test_source_free_refusal_detaches_mutable_arguments(tmp_path, genuine_quality_case):
     workflow = clone_workflow(genuine_quality_case[0], tmp_path)
     arguments = {"source_id": "financial", "scope": {"value": "before"}}

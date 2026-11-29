@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-28 — Section-review remediation Slice 2A (`H-06`, `H-07`, `H-08`, `M-25`, `M-26`)
+
+- Base `origin/main` (`71e13372e`), branch `fix/phase-2a-ci-oracles-knip`; offline CI/test verification (`USD 0.00` paid calls; `375 <= 800` changed lines, `0` net added suppressions).
+- Repaired `tests/model/test_gate.py` (independent 6-key `KEY_ENV_NAMES` assertion outside `os_trap`) and removed it from `tests/known-failures.txt` (updating line 4's missing-ruling note); replaced the manual file allowlist in `.github/workflows/checks.yml` with `-m "not live and not browser and not slow" $deselect tests proof/test_launcher.py` plus `fetch-depth: 0` on `fast-tests`; registered `slow` in `pyproject.toml` for the 4 workbook-heavy `test_credit_snapshot*.py` files and 8 `genuine_*` tests in `test_financial_workflow.py`; added `fetch-depth: 0` to `weekly-tests.yml` and targeted `'EricMG13/credit-os2'` in `work-pc-pack.yml`; repaired the 2 silently rotted omitted suites (`Box.origin_scheme` in `test_run_start_standing_portfolios.py`, `msal`/`fast-check` usage entries in `requirements_table.py` + `test_final_audit_tools.py`); replaced circular production-helper oracles in `test_downside_follows_forward_model.py` and `test_financial_workflow.py` with independent pure-Decimal/literal and raw-register oracles.
+- Gates & reviews: `probe_checks_fast_tests_shallow_checkout.py` exit `0`, `tools/quality_gate.py --base origin/main` (`0` findings), `lint-imports` (`4 kept, 0 broken`), `2,850` passed across all 59 previously-omitted test files (`-m "not live and not browser and not slow"`), `320` passed across targeted suites, `25` passed in `test_gate.py`, `24` passed in `test_financial_workflow.py`, `confidence-review` clean (`rewrite-tournament` exempt for test/CI/config changes), `mx-precise` PASS (`H=0, M=0` after 1 fix round), and fresh whole-branch `mx-architect` adversarial review PASS (`H=0, M=0, L=4, I=3`).
+- Not verified: live GitHub Actions runner execution, full single-command run of all ~13,838 tests, remaining `@pytest.mark.slow`/`live`/`browser` tests, and the 2 remaining `known-failures.txt` entries whose ruling files do not exist in this repo.
+
 ## 2026-11-28 — Section-review remediation Slice 1C-1 (`H-02`, `M-05`, `M-07`)
 
 - Base `origin/main` (`71e13372e`), branch `fix/phase-1c1-cpos-locking`; synthetic/unit offline proof (`USD 0.00` paid calls; `385 <= 800` changed lines, `0` net added suppressions).

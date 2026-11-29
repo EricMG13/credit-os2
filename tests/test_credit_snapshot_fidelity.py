@@ -46,6 +46,8 @@ from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.cp2_scorecard import parse_scorecard
 
+pytestmark = pytest.mark.slow
+
 READER_SHEETS = ("Snapshot", "Model", "Inputs", "Matrix")
 KINDS = ("copied", "gap", "computed", "entered at run start")
 SOURCE_KINDS = (*KINDS, "analyst", "label", "formula", "rule")

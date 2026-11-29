@@ -9,7 +9,7 @@ import json
 import logging
 import re
 import types
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Context, Decimal, Inexact, localcontext
 from pathlib import Path
 
 import pytest
@@ -17,7 +17,7 @@ from credit_os import store
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from deploy_workflow.owners import cp2g, cpos_forecast, cpos_launch
+from deploy_workflow.owners import cpos_launch
 from deploy_workflow.owners.cpos_forecast import model_files
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tdg_sol_high_2026_11_13"
@@ -102,6 +102,65 @@ def test_a_block_with_no_shock_publishes_the_bytes_it_always_did():
 decimals = st.integers(min_value=0, max_value=10_000).map(lambda n: str(Decimal(n) / 10_000))
 
 
+def _format_exact(value: Decimal) -> str:
+    if value == 0:
+        return "0"
+    with localcontext() as ctx:
+        ctx.prec = 80
+        return format(value.normalize(), "f")
+
+
+def _independent_downside_reference(
+    document: dict, decline: str, increase: str
+) -> list[dict[str, str | None]]:
+    """Pure-Decimal 3-year accounting oracle independent of `cp2g` and `cpos_forecast`."""
+    base = document["base"]
+    base_drivers = document["base_drivers"]
+    override = document.get("downside_drivers") or {}
+    drivers = {name: override.get(name, base_drivers[name])["values"] for name in base_drivers}
+    revenue = Decimal(base["revenue"]["amount"])
+    debt = Decimal(base["debt"]["amount"])
+    cash = Decimal(base["cash"]["amount"])
+    s = Decimal(decline)
+    k = Decimal(increase)
+    exact_ctx = Context(prec=38, rounding=ROUND_HALF_EVEN)
+    exact_ctx.traps[Inexact] = True
+    ratio_ctx = Context(prec=38, rounding=ROUND_HALF_EVEN)
+    years: list[dict[str, str | None]] = []
+    for t in range(3):
+        with localcontext(exact_ctx):
+            g = Decimal(drivers["revenue_growth"][t])
+            m = Decimal(drivers["ebitda_margin"][t])
+            c = Decimal(drivers["capex_pct_revenue"][t])
+            w = Decimal(drivers["tax_wc_pct_revenue"][t])
+            r = Decimal(drivers["interest_rate"][t])
+            div = Decimal(drivers["dividends"][t])
+            rep = Decimal(drivers["debt_repayment"][t])
+            revenue = revenue * (Decimal(1) + g)
+            ebitda = revenue * m * (Decimal(1) - s)
+            interest = debt * (r * (Decimal(1) + k))
+            tax_wc = revenue * w
+            capex = revenue * c
+            fcf = (ebitda - interest - tax_wc) - capex
+            debt = debt - rep
+            cash = cash + fcf - div - rep
+        if interest <= 0:
+            coverage_text: str | None = None
+        else:
+            with localcontext(ratio_ctx):
+                coverage_text = _format_exact(ebitda / interest)
+        years.append(
+            {
+                "revenue": _format_exact(revenue),
+                "ebitda": _format_exact(ebitda),
+                "interest": _format_exact(interest),
+                "closing_cash": _format_exact(cash),
+                "coverage": coverage_text,
+            }
+        )
+    return years
+
+
 @settings(max_examples=25, deadline=None)
 @given(
     decline=decimals,
@@ -122,30 +181,56 @@ def test_the_stress_case_equals_the_forecast_of_the_shock_over_the_cases_drivers
         }
         downside = {"revenue_growth": driver}
     block = block_with(downside_shock=shock(decline, increase), downside_drivers=downside)
-    inputs = cpos_forecast.parse(block, CP1.decode("utf-8"))
-    base = inputs.base_drivers
-    drivers = base if inputs.downside_drivers is None else inputs.downside_drivers.over(base)
-    operands = cp2g.Operands(
-        **{
-            key: cp2g.Val(None if o.amount is None else Decimal(o.amount), o.reason)
-            for key, o in inputs.base.items()
-        }
-    )
-    expected = cp2g.forecast(
-        operands=operands,
-        drivers=cp2g.Drivers.from_submission(drivers),
-        shock=(Decimal(decline), Decimal(increase)),
-    )
+    document = json.loads(FENCED.search(block).group(1))
+    expected_years = _independent_downside_reference(document, decline, increase)
     exact = exact_of(block)
     got = exact["outputs"]["DOWNSIDE"]["years"]
-    for year, want in zip(got, expected.years, strict=True):
+    for year, want in zip(got, expected_years, strict=True):
         for name in ("revenue", "ebitda", "interest", "closing_cash", "coverage"):
-            assert year[name]["amount"] == (
-                None
-                if getattr(want, name).amount is None
-                else format(getattr(want, name).amount, "f")
-            )
+            assert year[name]["amount"] == want[name]
     assert ("downside_basis" in exact) is with_downside_drivers
+    if with_downside_drivers:
+        assert exact["downside_basis"] == "downside_drivers"
+
+
+def test_downside_stress_three_year_literal_answer_key():
+    downside = {
+        "revenue_growth": {
+            "values": ["0", "0", "0"],
+            "category": "Analyst Interpretation",
+            "rationale": "r",
+            "limitation": None,
+        }
+    }
+    exact = exact_of(block_with(downside_shock=shock("0.2", "0.3"), downside_drivers=downside))
+    assert exact["downside_basis"] == "downside_drivers"
+    got = exact["outputs"]["DOWNSIDE"]["years"]
+    literal_expected = [
+        {
+            "revenue": "7940",
+            "ebitda": "3338.6112",
+            "interest": "1982.6872",
+            "closing_cash": "1553.504",
+            "coverage": "1.6838819557618569384015794321968689766",
+        },
+        {
+            "revenue": "7940",
+            "ebitda": "3338.6112",
+            "interest": "1936.467",
+            "closing_cash": "-309.7718",
+            "coverage": "1.7240733769281893262317405873686460962",
+        },
+        {
+            "revenue": "7940",
+            "ebitda": "3338.6112",
+            "interest": "1929.13552",
+            "closing_cash": "-2165.71612",
+            "coverage": "1.7306255394644332711265406589994258154",
+        },
+    ]
+    for year, want in zip(got, literal_expected, strict=True):
+        for name, value in want.items():
+            assert year[name]["amount"] == value
 
 
 # --- 2. the page's labels -------------------------------------------------------------------

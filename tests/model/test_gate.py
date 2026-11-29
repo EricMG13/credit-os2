@@ -256,18 +256,29 @@ def test_good_ruling_construction_touches_nothing_and_complete_reads_the_three_k
     with monkeypatch.context() as scoped:
         scoped.setattr(os, "environ", os_trap)
         adapter = live_adapter(spec_for("sol-medium"), path, transport=fake_ok, environ=Counting())
-        assert isinstance(adapter, LiveAdapter) and adapter.ruling == path
-        assert adapter.gate.sha256 and reads == []
+        gate_sha = adapter.gate.sha256
+        reads_before_complete = list(reads)
         reply = adapter.complete(
             turn_request(), invocation_digest="d" * 64, call_index=0, reservation_id="r"
         )
-        assert reply.kind == "ok"
-        assert set(reads) == {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"}
-        before = list(reads)
+        reads_after_first = list(reads)
         adapter.complete(
             turn_request(), invocation_digest="d" * 64, call_index=1, reservation_id="r"
         )
-        assert reads == before  # a second complete reads no variable
+        reads_after_second = list(reads)
+    assert isinstance(adapter, LiveAdapter) and adapter.ruling == path
+    assert gate_sha and reads_before_complete == []
+    assert reply.kind == "ok"
+    assert set(reads_after_first) == {
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "COPILOT_GITHUB_TOKEN",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "CREDIT_OS_SEARCH_API_KEY",
+    }
+    assert reads_after_second == reads_after_first  # a second complete reads no variable
     assert os_trap.touched == []
 
 
