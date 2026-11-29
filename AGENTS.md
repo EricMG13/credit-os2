@@ -160,3 +160,7 @@ scope, and evidence. Reconcile returned work from separate sessions in the same 
 
 For shared-ledger setup, the Claude hook binding, dashboard access, and recovery commands, use
 [Running the coordinator locally](docs/superpowers/specs/2026-11-27-dev-coordinator.md#running-the-coordinator-locally).
+
+## Final audit sweep
+
+When asked for `"final audit sweep"`, execute [the final audit sweep bundle](docs/sweeps/final-audit-sweep/README.md) (`CONTRACT.md`, `goal.txt`, `SWARM-PROMPT.md`, Stages 0–5) from live `origin/main`.
