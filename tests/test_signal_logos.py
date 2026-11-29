@@ -475,3 +475,126 @@ def test_the_loop_fetches_logos_after_the_ingest_job_with_its_own_fetch(tmp_path
     )
     loop.run_once(NOW)
     assert icons.calls == ["https://wire.example/favicon.ico"] and loop.logo_error is None
+
+
+def test_truncated_and_malformed_headers_are_refused():
+    # PNG truncated at 28 bytes (>= 24 bytes, < 33 bytes) or wrong IHDR chunk prefix
+    with pytest.raises(LogoError, match="PNG header is cut short"):
+        sniff(png()[:28])
+    with pytest.raises(LogoError, match="PNG header is cut short"):
+        sniff(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rXXXX" + b"\x00" * 17)
+
+    # JPEG truncated SOF
+    with pytest.raises(LogoError, match="JPEG frame header is missing or cut short"):
+        sniff(jpeg()[:27])
+
+    # JPEG SOF with length = 7 (too short for valid SOF0), even with trailing bytes
+    bad_sof_len7 = b"\xff\xd8\xff\xc0" + struct.pack(">HBHHB", 7, 8, 16, 16, 1) + b"\x00" * 8
+    with pytest.raises(LogoError, match="JPEG frame header is missing or cut short"):
+        sniff(bad_sof_len7)
+
+    # Malformed SOF (length = 7) followed by a valid SOF0 must immediately refuse, not fall through
+    valid_sof = b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, 16, 16, 1) + b"\x01\x11\x00"
+    malformed_then_valid = b"\xff\xd8\xff\xc0\x00\x07\x08\x00\x10\x00\x10" + valid_sof + b"\xff\xd9"
+    with pytest.raises(LogoError, match="JPEG frame header is missing or cut short"):
+        sniff(malformed_then_valid)
+
+    # Non-SOF segment truncated before declared length
+    truncated_app0 = b"\xff\xd8\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00"
+    with pytest.raises(LogoError, match="JPEG markers are not well formed"):
+        sniff(truncated_app0)
+
+    # ICO overlapping directory (offset < 22) and zero-size entry (size == 0)
+    overlapping_ico = (
+        b"\x00\x00\x01\x00\x01\x00" + struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, 32, 33, 6) + png()
+    )
+    with pytest.raises(LogoError):
+        sniff(overlapping_ico)
+    zero_size_ico = (
+        b"\x00\x00\x01\x00\x01\x00" + struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, 32, 0, 22) + png()
+    )
+    with pytest.raises(LogoError):
+        sniff(zero_size_ico)
+
+
+def test_image_route_and_delivered_bytes(tmp_path):
+    assert logos.ALLOWED_MEDIA_TYPES == frozenset(
+        {"image/png", "image/jpeg", "image/gif", "image/webp", "image/x-icon"}
+    )
+    db = store.open_db(tmp_path)
+    with_logo = _source(db, "https://a.example/rss", name="A")
+    without = _source(db, "https://b.example/rss", name="B")
+    paused = _source(db, "https://c.example/rss", name="C")
+    tampered = _source(db, "https://d.example/rss", name="D")
+    empty_data = _source(db, "https://e.example/rss", name="E")
+    logos.fetch_one(db, _due_row(db, with_logo), NOW, Icons())
+    logos.fetch_one(db, _due_row(db, paused), NOW, Icons())
+    store.set_source_state(db, paused, "paused")
+    logos.fetch_one(db, _due_row(db, tampered), NOW, Icons())
+    logos.fetch_one(db, _due_row(db, empty_data), NOW, Icons())
+    db.execute("PRAGMA ignore_check_constraints = ON")
+    with db:
+        db.execute(
+            "UPDATE source_logos SET media_type='image/svg+xml' WHERE source_id=?", (tampered,)
+        )
+        db.execute("UPDATE source_logos SET data=? WHERE source_id=?", (b"", empty_data))
+    db.execute("PRAGMA ignore_check_constraints = OFF")
+    assert logos.delivered_bytes(db, with_logo) == ("image/png", png())
+    assert logos.delivered_bytes(db, tampered) is None
+    assert logos.delivered(db, tampered) is None
+    assert logos.delivered_bytes(db, empty_data) is None
+    db.close()
+
+    svc = Live(tmp_path, signed_in=True)
+    reader_cookie = f"credit_os_session={svc.create_account_session('Tobias O', 'reader')[1]}"
+    try:
+        conn = contextlib.closing(
+            __import__("http.client").client.HTTPConnection("127.0.0.1", svc.port, timeout=20)
+        )
+        with conn as http_conn:
+            http_conn.request(
+                "GET",
+                f"/signal/api/logos/{with_logo}/image",
+                headers={"Cookie": reader_cookie},
+            )
+            resp = http_conn.getresponse()
+            raw = resp.read()
+            assert resp.status == 200
+            assert resp.getheader("Content-Type") == "image/png"
+            assert resp.getheader("Cache-Control") == "no-store"
+            assert raw == png()
+
+        for n in (without, paused, tampered, empty_data, 999, 0):
+            s, _, r = svc.call("GET", f"/api/logos/{n}/image", cookie=reader_cookie)
+            assert (s, r) == (404, {"error": "no logo for this source"})
+        assert svc.call("GET", f"/api/logos/{with_logo}/image")[0] == 401
+        db = store.open_db(tmp_path)
+        logos.set_enabled(db, False, NOW)
+        db.close()
+        off = svc.call("GET", f"/api/logos/{with_logo}/image", cookie=reader_cookie)
+        assert (off[0], off[2]) == (404, {"error": "no logo for this source"})
+    finally:
+        svc.close()
+
+
+def test_non_blob_data_in_source_logos_returns_none_and_404(tmp_path):
+    db = store.open_db(tmp_path)
+    text_row = _source(db, "https://text.example/rss", name="Text")
+    int_row = _source(db, "https://int.example/rss", name="Int")
+    logos.fetch_one(db, _due_row(db, text_row), NOW, Icons())
+    logos.fetch_one(db, _due_row(db, int_row), NOW, Icons())
+    with db:
+        db.execute("UPDATE source_logos SET data='not-bytes' WHERE source_id=?", (text_row,))
+        db.execute("UPDATE source_logos SET data=100 WHERE source_id=?", (int_row,))
+    assert logos.delivered_bytes(db, text_row) is None
+    assert logos.delivered_bytes(db, int_row) is None
+    db.close()
+
+    svc = Live(tmp_path, signed_in=True)
+    reader_cookie = f"credit_os_session={svc.create_account_session('Tobias O', 'reader')[1]}"
+    try:
+        for n in (text_row, int_row):
+            status, _, body = svc.call("GET", f"/api/logos/{n}/image", cookie=reader_cookie)
+            assert (status, body) == (404, {"error": "no logo for this source"})
+    finally:
+        svc.close()

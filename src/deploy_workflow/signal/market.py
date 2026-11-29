@@ -44,12 +44,13 @@ import json
 import logging
 import re
 import sqlite3
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from deploy_workflow.signal import texts
+from deploy_workflow.signal import fetch, texts
 from deploy_workflow.signal.feeds import SUMMARY_LIMIT
 from deploy_workflow.signal.fetch import Fetched, FetchRefused
 from deploy_workflow.signal.store import (
@@ -76,6 +77,8 @@ SOURCE_NAME = "Market backdrop (FRED)"
 SOURCE_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 SERIES_URL = SOURCE_URL + "?id={id}"
 POST_LINK = "https://fred.stlouisfed.org/"
+ACCEPT = "text/csv, */*;q=0.5"
+USER_AGENT = f"Python-urllib/{sys.version_info.major}.{sys.version_info.minor}"
 DEFAULT_HOUR = 7
 HOUR_KEY = "market_hour"
 MAX_SERIES = 20
@@ -164,6 +167,11 @@ class Outcome:
 
 
 Fetch = Callable[[str, str | None, str | None], Fetched]
+
+
+def fetch_series(url: str, etag: str | None, modified: str | None) -> Fetched:
+    """Fetch one FRED CSV series with CSV Accept and a standard urllib User-Agent."""
+    return fetch.fetch(url, etag, modified, accept=ACCEPT, user_agent=USER_AGENT)
 
 
 # Reading FRED's CSV

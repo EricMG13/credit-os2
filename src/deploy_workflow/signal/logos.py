@@ -59,6 +59,9 @@ REFRESH = timedelta(days=30)
 RETRY = timedelta(days=1)
 SWITCH_KEY = "logos"
 ACCEPT = "image/png, image/x-icon, image/vnd.microsoft.icon, image/gif, image/jpeg, image/webp"
+ALLOWED_MEDIA_TYPES = frozenset(
+    {"image/png", "image/jpeg", "image/gif", "image/webp", "image/x-icon"}
+)
 NOT_FOUND = "no logo for this source"
 
 LogoFetch = Callable[[str], Fetched]
@@ -78,7 +81,7 @@ def _sized(kind: str, width: int, height: int) -> str:
 
 
 def _png(data: bytes) -> str:
-    if len(data) < 24 or data[12:16] != b"IHDR":
+    if len(data) < 33 or data[8:16] != b"\x00\x00\x00\rIHDR":
         raise LogoError("the PNG header is cut short")
     width, height = struct.unpack(">II", data[16:24])
     return _sized("image/png", width, height)
@@ -111,9 +114,12 @@ def _ico(data: bytes) -> str:
     count = int.from_bytes(data[4:6], "little") if len(data) >= 6 else 0
     if count == 0 or len(data) < 6 + 16 * count:
         raise LogoError("the ICO directory is cut short")
+    dir_end = 6 + 16 * count
     for index in range(count):
         entry = data[6 + 16 * index : 22 + 16 * index]
         size, offset = struct.unpack("<II", entry[8:16])
+        if size == 0 or offset < dir_end:
+            raise LogoError("an ICO image has an invalid offset or size")
         if offset + size > len(data):
             raise LogoError("an ICO image runs past the end of the file")
         _sized("image/x-icon", entry[0] or 256, entry[1] or 256)
@@ -141,10 +147,12 @@ def _jpeg(data: bytes) -> str:
             break
         else:
             length = int.from_bytes(data[at + 2 : at + 4], "big")
-            if marker in _FRAMES and length >= 7 and at + 9 <= len(data):
+            if marker in _FRAMES:
+                if length < 8 or at + 2 + length > len(data):
+                    raise LogoError("the JPEG frame header is missing or cut short")
                 height, width = struct.unpack(">HH", data[at + 5 : at + 9])
                 return _sized("image/jpeg", width, height)
-            if length < 2:
+            if length < 2 or at + 2 + length > len(data):
                 raise LogoError("the JPEG markers are not well formed")
             at += 2 + length
     raise LogoError("the JPEG frame header is missing or cut short")
@@ -337,9 +345,9 @@ def logo_ids(db: sqlite3.Connection) -> frozenset[int]:
     return frozenset(int(row[0]) for row in rows.fetchall())
 
 
-def delivered(db: sqlite3.Connection, source_id: int) -> dict[str, str] | None:
-    """``{"type", "data"}`` (base64) of an approved source's icon; None for an unknown,
-    unapproved or logo-less source, or while switched off (one answer for each)."""
+def delivered_bytes(db: sqlite3.Connection, source_id: int) -> tuple[str, bytes] | None:
+    """``(media_type, data)`` of an approved source's icon; None for an unknown, unapproved,
+    logo-less or invalidly stored source, or while switched off (one answer for each)."""
     if not enabled(db):
         return None
     row = db.execute(
@@ -349,7 +357,24 @@ def delivered(db: sqlite3.Connection, source_id: int) -> dict[str, str] | None:
     ).fetchone()
     if row is None:
         return None
-    return {"type": str(row["media_type"]), "data": base64.b64encode(row["data"]).decode()}
+    media_type = str(row["media_type"])
+    raw = row["data"]
+    if not isinstance(raw, bytes):
+        return None
+    data = bytes(raw)
+    if media_type not in ALLOWED_MEDIA_TYPES or not (1 <= len(data) <= MAX_BYTES):
+        return None
+    return media_type, data
+
+
+def delivered(db: sqlite3.Connection, source_id: int) -> dict[str, str] | None:
+    """``{"type", "data"}`` (base64) of an approved source's icon; None for an unknown,
+    unapproved or logo-less source, or while switched off (one answer for each)."""
+    found = delivered_bytes(db, source_id)
+    if found is None:
+        return None
+    media_type, data = found
+    return {"type": media_type, "data": base64.b64encode(data).decode()}
 
 
 def status(db: sqlite3.Connection) -> list[str]:

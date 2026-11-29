@@ -214,3 +214,29 @@ def test_a_named_zone_and_a_twelve_hour_clock_are_read_as_written(stamp, utc):
 )
 def test_an_unknown_or_ambiguous_zone_leaves_the_entry_undated(stamp):
     assert _published(stamp) is None
+
+
+@pytest.mark.parametrize(
+    ("stamp", "utc"),
+    [
+        ("Friday, November 27, 2026 - 09:34", datetime(2026, 11, 27, 9, 34, tzinfo=UTC)),
+        ("Monday, January 5, 2026 - 14:05:09", datetime(2026, 1, 5, 14, 5, 9, tzinfo=UTC)),
+        ("Wednesday, December 31, 2025 - 00:00", datetime(2025, 12, 31, 0, 0, tzinfo=UTC)),
+    ],
+)
+def test_fca_drupal_pubdate_parses_to_utc(stamp, utc):
+    assert _published(stamp) == utc
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        "Friday, February 30, 2026 - 09:34",
+        "Friday, April 31, 2026 - 09:34",
+        "Friday, November 27, 2026 - 25:00",
+        "Friday, November 27, 2026 - 09:60",
+        "Friday, Novembro 27, 2026 - 09:34",
+    ],
+)
+def test_fca_invalid_calendar_dates_give_none(stamp):
+    assert _published(stamp) is None

@@ -94,13 +94,24 @@ export function SignalLive({ profileRevision = 0 }: { profileRevision?: number }
   useTopOnRoute(route);
   const logos = useLogos();
   const place = useMemo(() => placeOf(route), [route]);
-  const { source, failure, actions, asOf } = useLiveSignal(place.at, route);
+  const { source, failure, actions: rawActions, asOf } = useLiveSignal(place.at, route);
+  const actions = useMemo(
+    () => ({
+      ...rawActions,
+      refresh: () => {
+        logos.retryFailed();
+        rawActions.refresh();
+      },
+    }),
+    [rawActions, logos],
+  );
   const lastProfileRevision = useRef(profileRevision);
   useEffect(() => {
     if (lastProfileRevision.current === profileRevision) return;
     lastProfileRevision.current = profileRevision;
+    logos.reset();
     actions.refresh();
-  }, [actions, profileRevision]);
+  }, [actions, logos, profileRevision]);
   if (place.matched === null) return <NotFound />;
   if (source === null) {
     return failure === null ? <Loading /> : <Unread failure={failure} onRetry={actions.refresh} />;

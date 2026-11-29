@@ -576,3 +576,64 @@ def test_a_stored_hour_outside_0_to_23_is_taken_as_the_default_with_a_warning(db
         assert market.hour(db) == 7
         assert market.due(db, NOW) and not market.due(db, NOW - timedelta(minutes=1))
     assert "the stored market hour '25' is not 0 to 23; 7 is used" in caplog.text
+
+
+def test_fetch_series_uses_csv_accept_and_urllib_user_agent(monkeypatch):
+    import sys
+
+    from deploy_workflow.signal import fetch as fetch_module
+
+    recorded: list[tuple[str, str | None, str | None, str, str]] = []
+
+    def fake_fetch(
+        url: str,
+        etag: str | None,
+        modified: str | None,
+        *,
+        accept: str = fetch_module.ACCEPT,
+        user_agent: str = fetch_module.USER_AGENT,
+    ) -> Fetched:
+        recorded.append((url, etag, modified, accept, user_agent))
+        return Fetched(b"observation_date,SOFR\n2026-11-24,4.57\n", None, None)
+
+    monkeypatch.setattr(fetch_module, "fetch", fake_fetch)
+    expected_ua = f"Python-urllib/{sys.version_info.major}.{sys.version_info.minor}"
+    assert market.ACCEPT == "text/csv, */*;q=0.5"
+    assert market.USER_AGENT == expected_ua
+    got = market.fetch_series("https://fred.stlouisfed.org/graph/fredgraph.csv?id=SOFR", None, None)
+    assert got.body == b"observation_date,SOFR\n2026-11-24,4.57\n"
+    assert recorded == [
+        (
+            "https://fred.stlouisfed.org/graph/fredgraph.csv?id=SOFR",
+            None,
+            None,
+            "text/csv, */*;q=0.5",
+            expected_ua,
+        )
+    ]
+
+
+def test_cli_and_loop_use_market_fetch_series_by_default(tmp_path, monkeypatch):
+    from deploy_workflow.signal import cli_issuers, service
+
+    assert cli_issuers.FETCH is market.fetch_series
+    called: list[str] = []
+
+    def fake_series(url: str, etag: str | None, modified: str | None) -> Fetched:
+        called.append(url)
+        return Fetched(b"observation_date,SOFR\n2026-11-24,4.57\n", None, None)
+
+    monkeypatch.setattr(market, "fetch_series", fake_series)
+    default_loop = service.Loop(tmp_path)
+    default_loop._fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=SOFR", None, None)
+    assert called == ["https://fred.stlouisfed.org/graph/fredgraph.csv?id=SOFR"]
+
+    custom_calls: list[str] = []
+
+    def custom_fetch(url: str, etag: str | None, modified: str | None) -> Fetched:
+        custom_calls.append(url)
+        return Fetched(b"", None, None)
+
+    injected_loop = service.Loop(tmp_path, fetch_fn=custom_fetch)
+    injected_loop._fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=SOFR", None, None)
+    assert custom_calls == ["https://fred.stlouisfed.org/graph/fredgraph.csv?id=SOFR"]

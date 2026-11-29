@@ -29,7 +29,7 @@ import unicodedata
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from deploy_workflow.signal.feeds import Entry, shorten
+from deploy_workflow.signal.feeds import Entry, plain_html, shorten
 from deploy_workflow.signal.fetch import Declared
 from deploy_workflow.signal.store import (
     StoreError,
@@ -147,20 +147,21 @@ def _form_name(entry: Entry, form: str | None) -> str:
 
 
 def _summary(entry: Entry, form: str | None) -> str:
-    filed = _FILED.search(entry.summary)
+    source = " ".join(plain_html(entry.summary).split())
+    filed = _FILED.search(source)
     if filed is not None:
         date = filed.group(1)
     elif entry.published is not None:
         date = entry.published.astimezone(UTC).date().isoformat()
     else:
         date = None
-    accession = _ACCESSION.search(entry.summary)
+    accession = _ACCESSION.search(source)
     said = ([f"Form {form}"] if form else []) + ([f"filed {date}"] if date else [])
     if accession:
         said.append(f"accession number {accession.group(1)}")
     head = ", ".join(said) + "." if said else ""
     head = head[:1].upper() + head[1:]  # "Filed 2026-11-24, ..." when there is no form
-    rest = _HEADER.sub("", entry.summary) if filed is not None else entry.summary
+    rest = _HEADER.sub("", source) if filed is not None else source
     return shorten(f"{head} {rest}".strip())
 
 

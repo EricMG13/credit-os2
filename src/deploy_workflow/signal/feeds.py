@@ -73,11 +73,16 @@ class _TextOnly(HTMLParser):
             self.parts.append(data)
 
 
-def _summary(raw: str) -> str:
+def plain_html(raw: str) -> str:
+    """Strip HTML tags and decode character references using ``_TextOnly``."""
     parser = _TextOnly()
     parser.feed(raw)
     parser.close()
-    return shorten("".join(parser.parts))
+    return "".join(parser.parts)
+
+
+def _summary(raw: str) -> str:
+    return shorten(plain_html(raw))
 
 
 def shorten(plain: str) -> str:
@@ -114,6 +119,38 @@ _ZONE_HOURS = {
 }  # fmt: skip
 _ZONE_NAME = re.compile(r"(?<![A-Za-z])([A-Za-z]{2,5})\s*$")
 _CLOCK_12 = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp])\.?[Mm]\.?(?![A-Za-z])")
+_FCA_MONTHS = {
+    "January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6,
+    "July": 7, "August": 8, "September": 9, "October": 10, "November": 11, "December": 12,
+}  # fmt: skip
+_FCA_DATE = re.compile(
+    r"\s*(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+"
+    r"([A-Za-z]+)\s+([0-9]{1,2}),\s+([0-9]{4})\s+-\s+([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?\s*",
+    re.ASCII,
+)
+
+
+def _fca_date(text: str) -> datetime | None:
+    """Parse FCA Drupal's English ``<pubDate>`` without ``strptime`` (locale-independent)."""
+    match = _FCA_DATE.fullmatch(text)
+    if match is None:
+        return None
+    month_name, day_s, year_s, hour_s, minute_s, second_s = match.groups()
+    month = _FCA_MONTHS.get(month_name)
+    if month is None:
+        return None
+    try:
+        return datetime(
+            int(year_s),
+            month,
+            int(day_s),
+            int(hour_s),
+            int(minute_s),
+            int(second_s) if second_s else 0,
+            tzinfo=UTC,
+        )
+    except ValueError:
+        return None
 
 
 def _clock_24(text: str) -> str | None:
@@ -146,7 +183,7 @@ def _rss_date(text: str) -> datetime | None:
                 moment = moment.replace(tzinfo=timezone(timedelta(hours=hours)))
         return _utc(moment)
     except (ValueError, OverflowError):
-        return _iso_date(text)
+        return _iso_date(text) or _fca_date(text)
 
 
 def _text(parent: ET.Element, tag: str) -> str:

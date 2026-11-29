@@ -1,17 +1,18 @@
-// A source's logo, where the page has one to draw in place of the source's letters. The image is
-// never an address of the source's own: it is a `data:` URL the page builds from bytes the service
-// stored (live/logos.ts) or the design fixture carries, so nothing is loaded from any other site
-// and the app's content policy (images from its own origin or `data:` only) holds.
+// A source's logo, where the page has one to draw in place of the source's letters. Live Signal
+// draws same-origin `/signal/api/logos/<id>/image` URLs served by the application (live/logos.ts),
+// while offline design fixtures carry validated `data:` URLs (slice.ts), so nothing is loaded from
+// any other site and strict `img-src 'self'` CSP holds in connected builds.
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 
 /** What a tile needs to know of its source: which one it is, and whether the service holds a logo for it. */
 export type LogoOf = { id: string | null; logo: boolean };
 
 /**
- * Where logos come from. `read` gives a source's logo as a `data:` URL, or null while it is not
- * known or there is none; `want` says a tile is drawing that source (the store may then ask for
- * it, once); `subscribe` tells one tile when its own source's logo arrives or goes; `broken` says
- * the browser could not draw the image, so no other tile of that source tries it.
+ * Where logos come from. `read` gives a source's logo URL (same-origin `/signal/api/logos/<id>/image`
+ * on live Signal, or `data:` URL in offline fixtures), or null while it is not known or there is
+ * none; `want` says a tile is drawing that source (the store may then ask for it, once); `subscribe`
+ * tells one tile when its own source's logo arrives or goes; `broken` says the browser could not
+ * draw the image, so no other tile of that source tries it.
  */
 export type LogoStore = {
   read: (id: string) => string | null;

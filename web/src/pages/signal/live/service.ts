@@ -3,6 +3,7 @@
 import { postJson, request, RequestError } from "../../connected/api";
 import { errorText, isUnreachable } from "../../connected/useResource";
 import type { SignalAnswer, SignalWrite } from "../actions";
+import { LOGO_BYTES, LOGO_TYPES } from "../logo-data";
 import { readSlice, type SignalSlice } from "../slice";
 import type { FeedError } from "./hold";
 
@@ -12,8 +13,11 @@ export const TIMEOUT_MS = 20_000;
 
 class TimedOut extends Error {}
 
-/** One request, given up when the page goes (`stop`) or when no answer comes in time. */
-async function ask(path: string, init: RequestInit, stop: AbortSignal): Promise<unknown> {
+/** Runs an async call, giving up when the page goes (`stop`) or when no answer comes in time. */
+async function withTimeout<T>(
+  stop: AbortSignal,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   const cancel = () => {
     controller.abort();
@@ -22,13 +26,18 @@ async function ask(path: string, init: RequestInit, stop: AbortSignal): Promise<
   stop.addEventListener("abort", cancel);
   const timer = setTimeout(cancel, TIMEOUT_MS);
   try {
-    return await request<unknown>(`${API}${path}`, { ...init, signal: controller.signal });
+    return await run(controller.signal);
   } catch (failure) {
     throw controller.signal.aborted && !stop.aborted ? new TimedOut() : failure;
   } finally {
     clearTimeout(timer);
     stop.removeEventListener("abort", cancel);
   }
+}
+
+/** One request, given up when the page goes (`stop`) or when no answer comes in time. */
+async function ask(path: string, init: RequestInit, stop: AbortSignal): Promise<unknown> {
+  return withTimeout(stop, (signal) => request<unknown>(`${API}${path}`, { ...init, signal }));
 }
 
 /** The service's own sentence where it sent one, as given. */
@@ -114,20 +123,54 @@ export async function sendWrite(request: SignalWrite, stop: AbortSignal): Promis
   }
 }
 
+export type LogoRead =
+  { kind: "ok"; url: string } | { kind: "none" } | { kind: "transient" } | { kind: "aborted" };
+
+function validLogoLength(rawLength: string | null): boolean {
+  if (rawLength === null) return true;
+  const trimmed = rawLength.trim();
+  if (!/^\d+$/.test(trimmed)) return false;
+  const declared = Number(trimmed);
+  return Number.isSafeInteger(declared) && declared > 0 && declared <= LOGO_BYTES;
+}
+
+const stopped = (signal: AbortSignal): boolean => signal.aborted;
+
 /**
- * A source's logo as the service holds it: its media type and its bytes in base64, as sent (the
- * caller decides whether that is a logo). Null when the service holds none, or did not answer.
+ * Probes and validates a source's same-origin logo image endpoint without throwing. Returns
+ * `{ kind: "ok", url }` only for validated raster image bytes within `LOGO_BYTES`.
  */
-export async function readLogo(
-  source: string,
-  stop: AbortSignal,
-): Promise<{ type: unknown; data: unknown } | null> {
+export async function readLogo(source: string, stop: AbortSignal, revision = 0): Promise<LogoRead> {
+  if (stopped(stop)) return { kind: "aborted" };
+  const suffix = revision > 0 ? `?r=${String(revision)}` : "";
+  const url = `${API}/logos/${encodeURIComponent(source)}/image${suffix}`;
   try {
-    const reply = await ask(`/logos/${encodeURIComponent(source)}`, {}, stop);
-    if (typeof reply !== "object" || reply === null) return null;
-    const { type, data } = reply as { type?: unknown; data?: unknown };
-    return { type, data };
+    return await withTimeout(stop, async (signal) => {
+      const response = await fetch(url, { credentials: "same-origin", signal });
+      if (stopped(stop)) return { kind: "aborted" };
+      if (response.status === 200) {
+        const contentType = (response.headers.get("content-type") ?? "")
+          .split(";")[0]
+          ?.trim()
+          .toLowerCase();
+        if (!contentType || !LOGO_TYPES.includes(contentType)) return { kind: "none" };
+        if (!validLogoLength(response.headers.get("content-length"))) return { kind: "none" };
+        const buffer = await response.arrayBuffer();
+        if (stopped(stop)) return { kind: "aborted" };
+        if (buffer.byteLength < 1 || buffer.byteLength > LOGO_BYTES) return { kind: "none" };
+        return { kind: "ok", url };
+      }
+      if (
+        response.status === 401 ||
+        response.status === 408 ||
+        response.status === 429 ||
+        response.status >= 500
+      ) {
+        return { kind: "transient" };
+      }
+      return { kind: "none" };
+    });
   } catch {
-    return null;
+    return stopped(stop) ? { kind: "aborted" } : { kind: "transient" };
   }
 }

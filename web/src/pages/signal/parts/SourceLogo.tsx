@@ -20,8 +20,9 @@ export function SourceLogo({
   children: ReactNode;
 }) {
   const { url, broken: report } = useLogo(source);
-  // The address that could not be drawn: a later one (another source in this tile) is tried afresh.
+  // The address that could not be drawn: cleared whenever `url` moves away from it so a later recovery is tried afresh.
   const [broken, setBroken] = useState<string | null>(null);
+  if (broken !== null && url !== broken) setBroken(null);
   if (url === null || url === broken) return children;
   return (
     <img
