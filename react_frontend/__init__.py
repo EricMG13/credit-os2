@@ -306,8 +306,8 @@ def _static_cache(path: str, relative: str, *, sign_in: bool = False) -> str | N
 def _app_page(path: str, *, signal: bool = False, sign_in: bool = False) -> bool:
     """Whether ``path`` is a page of the app; ``/signal`` only where Signal is hosted."""
     return bool(
-        path in {"/", "/index.html", "/start", "/runs", "/coverage"}
-        or path in {"/start/", "/runs/", "/coverage/"}
+        path in {"/", "/index.html", "/start", "/runs", "/coverage", "/landing", "/admin"}
+        or path in {"/start/", "/runs/", "/coverage/", "/landing/", "/admin/"}
         or (sign_in and path in {"/workspace", "/workspace/"})
         or (signal and path in signal_host.PAGE_PATHS)
         or RUN_PAGE.fullmatch(path)
