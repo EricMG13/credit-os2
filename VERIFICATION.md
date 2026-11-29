@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-29 — Phase 4A offline local work-PC Signal mode, offline XML import, and `M-39` port consistency (`D-01`, `H-10`, `M-39`)
+
+- Base `origin/main` (`239de051f`), branch `feat/phase-4a-offline-signal-backend` (offline only, zero paid calls; pre-flight confirmed PR #193 `b7278a89a` already resolved `H-11` and `M-38`).
+- Changes: recorded `docs/rulings/2026-11-28-offline-local-work-pc-signal.md` (no `lifts:`/`configs:`; paid-run pause preserved); added `accounts.store.{validate_local_name,ensure_local_admin}` and loopback-only `--local-user`/`--accounts-dir` in `react_frontend/{__init__,__main__}.py` (refusing Entra/HTTPS/sign-in/preview/inside-root, `"local": True` in `/auth/me`); added atomic `signal.ingest.import_feed_bytes`, `signal import` CLI (`regular_open`, `O_NOFOLLOW`), and `POST /signal/api/sources/<id>/import` (`IMPORT_MAX_BODY = 2 MiB`, `_writer` auth before body read); enforced non-443 port and ASCII whitespace/control rejection across `fetch.{_locate,check_form,_redirect_url}` and `cli.py`; added deterministic `hypothesis` property tests (`tests/test_signal_properties.py`).
+- Automated gates: `uv run pytest tests/test_signal_*.py tests/test_accounts_*.py tests/test_auth_*.py tests/test_react_frontend_signal.py tests/test_reference_fetch.py tests/test_repo_rules.py -q` (`2,611 passed`), `uv run lint-imports` (`4 kept, 0 broken`, `accounts` independent of `signal`), `uv run python tools/quality_gate.py --base origin/main` (`0 findings`), `gitleaks_tracked.sh` (`no leaks`), `0` net added suppressions, `790` changed lines (`<= 800`), all `12/12` reviewer probes exit `0`.
+- Reviews: `mx-precise` **PASS** (`0H/0M/3L/2I`), `mx-invariants` FAIL (`1M` non-atomic import TOCTOU) & `mx-adversary` FAIL (`1M` whitespace/control in `_locate`/`_redirect_url`, `1L` `what` label) → `mx-feature` Fix Round 1 → scoped `mx-invariants` & `mx-adversary` re-reviews **PASS** (`0H/0M/0L`) → `confidence-review` & `rewrite-tournament` clean → fresh whole-branch `mx-architect` `adversarial-reviewer` **PASS** (`0H/0M/3L`). Ledger: `agent=mx-feature model=flash fix-rounds=1 gates-first-pass=y`.
+- Not verified: live network fetches or paid LLM/AI calls (`CREDIT_OS_SIGNAL_AI=1`); Windows `regular_open`/ACL paths on macOS; web frontend build and live browser proof (Slice `4B`); full weekly pytest suite.
+
 ## 2026-11-29 — Phase 3C StartRun Basic-vs-Advanced visibility and Review edit parity (`M-22`)
 
 - Base `origin/main` (`71e13372e`), branch `fix/phase-3c-startrun-basic-advanced` (offline only, zero paid calls; revised coordinator ruling preserved standing `context/1` contract and all 19 `.golden` snapshots while enforcing exact 1:1 visibility and Review edit-control parity).

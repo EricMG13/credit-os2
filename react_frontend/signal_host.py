@@ -51,11 +51,12 @@ from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.http_base import Reply, refuse
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.signal import ai_run, service, store
+from deploy_workflow.signal import ai_run, fetch, service, store
 from deploy_workflow.signal.routing import Incoming
 
 __all__ = [
     "AI_SWITCH",
+    "IMPORT_MAX_BODY",
     "PAGE_PATHS",
     "REPLY_HEADERS",
     "SignalHost",
@@ -70,6 +71,8 @@ API_PREFIX = "/signal/api/"
 PAGE_PATHS = frozenset({"/signal", "/signal/"})
 MAX_QUERY = 512
 MAX_BODY = 64 * 1024
+IMPORT_MAX_BODY = fetch.MAX_BYTES
+_IMPORT_PATH = re.compile(r"/signal/api/sources/[0-9]{1,18}/import")
 TICK = 60.0  # seconds between two passes of the loop
 STOP_SECONDS = 5.0  # how long shutdown waits for a pass in flight (the thread is a daemon)
 AI_SWITCH = "CREDIT_OS_SIGNAL_AI"
@@ -112,7 +115,8 @@ class SignalHost:
         query = url.query if handler.command == "GET" else ""
         if len(query) > MAX_QUERY or not _QUERY.fullmatch(query):
             raise refuse(400, "the query string is not valid")
-        data = _body(handler)
+        is_import = handler.command == "POST" and _IMPORT_PATH.fullmatch(url.path) is not None
+        data = None if is_import else _body(handler)
         account = cast(_AccountHandler, handler).account
         request = Incoming(
             handler.command,
@@ -121,6 +125,9 @@ class SignalHost:
             account,
             body=lambda: _json_object(data, required=True),
             optional_body=lambda: _json_object(data, required=False),
+            raw_body=(
+                (lambda: handler.sized_body(IMPORT_MAX_BODY)) if is_import else _unused_raw_body
+            ),
         )
         return service.answer(self.loop.root, self.loop, request)
 
@@ -136,6 +143,10 @@ class SignalHost:
                 db.close()
         except (OSError, sqlite3.Error, store.StoreError) as error:
             raise OSError(f"cannot open the store under {self.loop.root}: {error}") from error
+
+
+def _unused_raw_body() -> bytes:
+    raise refuse(411, "a body needs Content-Length")
 
 
 def _body(handler: http_base.Handler) -> bytes | None:

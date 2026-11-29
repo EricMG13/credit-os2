@@ -655,3 +655,53 @@ def set_analyst_name_override_as_admin(
         _require_enabled_admin(db, actor_id)
         value = _validate_analyst_name(analyst_name)
         _set_analyst_name_locked(db, account_id, value)
+
+
+def validate_local_name(display_name: str) -> str:
+    """Clean and validate the local Admin display name; StoreError if empty, long or reserved."""
+    cleaned = _clean(display_name)
+    if not cleaned:
+        raise StoreError("the account has no name")
+    if len(cleaned) > MAX_DISPLAY_NAME:
+        raise StoreError(f"display name must be at most {MAX_DISPLAY_NAME} characters")
+    reads_as = "".join(ch for ch in cleaned if ch not in _JOINERS).casefold()
+    if reads_as in RESERVED_DISPLAY_NAMES:
+        raise StoreError(f"display name {cleaned!r} is reserved")
+    return cleaned
+
+
+def ensure_local_admin(db: sqlite3.Connection, display_name: str, *, now: datetime) -> Account:
+    """Get or create the loopback-only local Admin account under a write lock."""
+    created = utc_text(now)
+    cleaned = validate_local_name(display_name)
+    parts = cleaned.split()
+    given_name = parts[0] if len(parts) >= 2 else None
+    family_name = parts[-1] if len(parts) >= 2 else None
+    with write_transaction(db):
+        existing = account_by_identity(db, "local", "local-user")
+        if existing is not None:
+            if existing.disabled:
+                raise StoreError("the local account is disabled")
+            if existing.display_name != cleaned and _name_taken(db, cleaned):
+                raise Conflict(f"the display name {cleaned!r} is already taken")
+            db.execute(
+                "UPDATE accounts SET display_name=?, given_name=?, family_name=?,"
+                " profile_type='admin' WHERE id=?",
+                (cleaned, given_name, family_name, existing.id),
+            )
+            account = account_by_id(db, existing.id)
+        else:
+            if _name_taken(db, cleaned):
+                raise Conflict(f"the display name {cleaned!r} is already taken")
+            cursor = db.execute(
+                "INSERT INTO accounts(tenant_id, object_id, display_name, email, given_name,"
+                " family_name, profile_type, created_at, disabled)"
+                " VALUES ('local', 'local-user', ?, 'local@localhost', ?, ?, 'admin', ?, 0)",
+                (cleaned, given_name, family_name, created),
+            )
+            if cursor.lastrowid is None:
+                raise StoreError("the new account has no row id")
+            account = account_by_id(db, cursor.lastrowid)
+        if account is None:
+            raise StoreError("the local account could not be read back")
+    return account

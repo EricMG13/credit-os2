@@ -846,3 +846,26 @@ def test_open_db_without_create_never_recreates_a_file_deleted_before_connect(
     with pytest.raises(sqlite3.OperationalError):
         open_db(folder, create=False)
     assert not (folder / "accounts.db").exists()
+
+
+def test_ensure_local_admin(tmp_path: Path) -> None:
+    db = open_db(tmp_path / "store")
+    try:
+        acc = store_module.ensure_local_admin(db, "  Eric   Green ", now=T0)
+        exp = ("local", "local-user", "admin", False)
+        assert (acc.tenant_id, acc.object_id, acc.profile_type, acc.disabled) == exp
+        assert acc.display_name == "Eric Green"
+        assert store_module.effective_analyst_name(acc) == "Eric G"
+        same = store_module.ensure_local_admin(db, "Eric Stone", now=T0)
+        assert same.id == acc.id and store_module.effective_analyst_name(same) == "Eric S"
+        for bad in ("", "   ", "before accounts", "A" * 61):
+            with pytest.raises(StoreError):
+                store_module.ensure_local_admin(db, bad, now=T0)
+        _reg(db, name="Taken Name")
+        with pytest.raises(Conflict):
+            store_module.ensure_local_admin(db, "Taken Name", now=T0)
+        disable_account(db, acc.id)
+        with pytest.raises(StoreError, match="disabled"):
+            store_module.ensure_local_admin(db, "Eric Stone", now=T0)
+    finally:
+        db.close()

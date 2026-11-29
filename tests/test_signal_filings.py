@@ -300,11 +300,12 @@ def test_another_host_never_gets_the_contact_even_when_one_is_declared():
     assert plain.requests[0][1]["User-Agent"] == USER_AGENT
 
 
-def test_www_sec_gov_on_another_port_never_gets_the_contact():
-    """Review finding 14: the first hop to www.sec.gov:8443 (a hand-edited row) got it."""
+def test_www_sec_gov_on_another_port_is_refused_before_any_request():
+    """M-39: non-default port on hop 0 is refused before any connection."""
     wire = Wire(Reply(200, EDGAR_ATOM))
-    _fetch(wire, ALTICE_URL.replace("www.sec.gov/", "www.sec.gov:8443/"), SEC)
-    assert wire.requests[0][1]["User-Agent"] == USER_AGENT
+    with pytest.raises(FetchRefused, match="default port"):
+        _fetch(wire, ALTICE_URL.replace("www.sec.gov/", "www.sec.gov:8443/"), SEC)
+    assert wire.requests == []
 
 
 def test_a_filing_source_row_at_another_port_is_refused_before_any_request(db):

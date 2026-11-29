@@ -181,8 +181,9 @@ def test_one_private_address_among_public_is_refused():
 
 def test_public_https_passes():
     check_address(URL, resolve=PUBLIC)
-    check_address("https://feeds-1.example.org:8443/x", resolve=PUBLIC)
     check_address("https://WWW.Example.org/feed", resolve=PUBLIC)
+    with pytest.raises(FetchRefused, match="default port"):
+        check_address("https://feeds-1.example.org:8443/x", resolve=PUBLIC)
 
 
 def test_check_address_looks_the_resolver_up_at_call_time(monkeypatch):
@@ -401,11 +402,11 @@ def test_identity_encoding_is_asked_for_on_every_hop():
     assert [headers["Accept-Encoding"] for _, headers in wire.requests] == ["identity", "identity"]
 
 
-def test_a_port_on_the_first_address_is_connected_to_and_named_in_host():
+def test_a_non_default_port_on_the_first_address_is_refused():
     wire = Wire(ok())
-    run(wire, "https://feeds-1.example.org:8443/x")
-    assert wire.targets[0].port == 8443
-    assert wire.requests[0][1]["Host"] == "feeds-1.example.org:8443"
+    with pytest.raises(FetchRefused, match="default port"):
+        run(wire, "https://feeds-1.example.org:8443/x")
+    assert wire.targets == []
 
 
 @pytest.mark.parametrize(
@@ -768,3 +769,27 @@ def test_fetch_sends_custom_user_agent_and_refuses_invalid_user_agent():
     for bad in ("", "bad\nagent", "caf\u00e9", "x" * 201):
         with pytest.raises(FetchRefused, match="user agent is not plain text"):
             run(Wire(ok()), user_agent=bad)
+
+
+def test_whitespace_control_and_what_port_refusal() -> None:
+    for bad in (
+        "https://example.org/with space",
+        "https://evil\n.example.org/feed",
+        "https://example.org/\x07feed",
+        "https://example.org/\x7ffeed",
+    ):
+        with pytest.raises(FetchRefused, match="plain printable text"):
+            check_address(bad, resolve=PUBLIC)
+        wire = Wire(ok())
+        with pytest.raises(FetchRefused, match="plain printable text"):
+            run(wire, bad)
+        assert not wire.targets
+        redir = Wire(redirect(bad), ok())
+        with pytest.raises(FetchRefused):
+            run(redir)
+        assert len(redir.targets) == 1
+    rules, w = fetch_module.Rules(what="holdings file"), Wiring(Wire(ok()))
+    with pytest.raises(FetchRefused, match="holdings file address must use the default port"):
+        fetch_module.fetch_document(
+            "https://www.ssga.com:8443/holdings.xlsx", rules, resolve=PUBLIC, wiring=w
+        )

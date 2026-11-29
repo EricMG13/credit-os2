@@ -196,6 +196,8 @@ def _plain_host(netloc: str, what: str) -> str:
 
 def _locate(url: str, *, redirect: bool, what: str = "feed") -> _Place:
     """The host, port and request path of an acceptable https address."""
+    if any(ch <= " " or ch == "\x7f" for ch in url):
+        raise FetchRefused(f"{what} address must be plain printable text with no spaces")
     try:
         parts = urlsplit(url)
         port = parts.port
@@ -203,13 +205,15 @@ def _locate(url: str, *, redirect: bool, what: str = "feed") -> _Place:
         raise FetchRefused(f"{what} address is not valid: {_short(error)}") from error
     if parts.scheme != "https":
         raise FetchRefused("only https addresses are fetched")
-    if port == 0:
-        raise FetchRefused("feed address must use the default port")
     if not parts.netloc:
         raise FetchRefused("address has no host")
     host = _plain_host(parts.netloc, what)
-    if redirect and port not in (None, _DEFAULT_PORT):
-        raise FetchRefused("a redirect must use the default port")
+    if port not in (None, _DEFAULT_PORT):
+        raise FetchRefused(
+            "a redirect must use the default port"
+            if redirect
+            else f"{what} address must use the default port"
+        )
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     if not path.isascii():
         raise FetchRefused(f"{what} address path must be ASCII")
@@ -251,9 +255,7 @@ def check_form(url: str) -> None:
     (`check_address`)."""
     if not _PRINTABLE.fullmatch(url):
         raise FetchRefused("feed address must be plain printable text with no spaces")
-    place = _locate(url, redirect=False)
-    if place.port != _DEFAULT_PORT:
-        raise FetchRefused("feed address must use the default port")
+    _locate(url, redirect=False)
 
 
 def _declared_length(response: ResponseLike) -> int | None:
@@ -299,8 +301,8 @@ def _read_body(response: ResponseLike, budget: _Budget) -> bytes:
 def _redirect_url(current: str, response: ResponseLike, hops: int) -> str:
     if hops >= MAX_REDIRECTS:
         raise FetchRefused(f"more than {MAX_REDIRECTS} redirects")
-    location = (response.getheader("Location") or "").strip()
-    if not location:
+    location = response.getheader("Location") or ""
+    if not location or any(ch <= " " or ch == "\x7f" for ch in location):
         raise FetchRefused("the redirect has no usable location")
     try:
         return urljoin(current, location)

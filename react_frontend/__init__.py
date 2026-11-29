@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import ipaddress
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import sys
 import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from functools import partialmethod
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -20,8 +22,11 @@ from deploy_workflow import http_base, reference_fetch
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.entra import (
     ACCOUNTS_DIR_ENV,
+    CLIENT_ENV,
     HTTPS_REQUIRED,
     PAIR_REQUIRED,
+    PUBLIC_ORIGIN_ENV,
+    TENANT_ENV,
     EntraIds,
     EntraProviderFactory,
     EntraRuntimeConfig,
@@ -413,9 +418,24 @@ class _SignalReplies(service.Handler):
     account: account_store.Account | None = None  # who the gate found (None without a session)
     auth_config: EntraRuntimeConfig | None = None
     auth_routes: auth_routes.AuthRoutes | None = None
+    local_user_id: int | None = None
 
     def check_origin(self) -> None:
         super().check_origin()
+        if self.local_user_id is not None and self.accounts is not None:
+            if getattr(self.server, "origin_scheme", "http") != "http" or not _is_loopback_peer(
+                self.client_address[0]
+            ):
+                raise http_base.refuse(403, "local-user mode requires loopback HTTP")
+            db = account_store.open_db(self.accounts, create=False)
+            try:
+                account = account_store.account_by_id(db, self.local_user_id)
+            finally:
+                db.close()
+            if account is None or account.disabled:
+                raise http_base.refuse(401, "sign in first")
+            self.account = account
+            return
         if self.accounts is not None:
             self.account = auth_gate.check(
                 self,
@@ -454,17 +474,25 @@ class _SignalReplies(service.Handler):
                 raise reply
 
 
-def _auth_me(accounts: Path | None, path: str, account: account_store.Account | None) -> None:
+def _auth_me(
+    accounts: Path | None,
+    path: str,
+    account: account_store.Account | None,
+    *,
+    local: bool = False,
+) -> None:
     """Where sign-in is on, answer ``GET /auth/me``: the signed-in account, or none."""
     if accounts is None or path != "/auth/me":
         return
-    shown = None
+    shown: dict[str, Any] | None = None
     if account is not None:
         shown = {
             "id": account.id,
             "display_name": account.display_name,
             "profile_type": account.profile_type,
         }
+        if local:
+            shown["local"] = True
     raise http_base.Reply(200, {"account": shown})
 
 
@@ -530,7 +558,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
             },
         )
     signal_host.divert(routes.signal, handler, url)
-    _auth_me(handler.accounts, path, handler.account)
+    _auth_me(handler.accounts, path, handler.account, local=handler.local_user_id is not None)
     run_access = _run_access(handler.accounts, handler.account)
     reply = _connected_reply(handler._layout, url, routes.context, routes.caps, run_access)
     if reply is not None:
@@ -708,6 +736,42 @@ def _apply_https_origin(server: Server, https_origin: str | None) -> None:
     server.origin_scheme = "https"
 
 
+def _is_loopback_peer(peer: object) -> bool:
+    try:
+        return ipaddress.ip_address(str(peer).partition("%")[0]).is_loopback
+    except ValueError:
+        return False
+
+
+def _check_local_user(
+    local_user: str | None,
+    environment: Mapping[str, str],
+    provider_factory: EntraProviderFactory | None,
+    *,
+    preview: bool,
+    sign_in: bool,
+) -> None:
+    if local_user is None:
+        return
+    if preview:
+        raise ValueError("local-user mode is for the live application only")
+    if sign_in:
+        raise ValueError("local-user mode cannot be combined with sign-in mode")
+    if provider_factory is not None or any(
+        key in environment for key in (TENANT_ENV, CLIENT_ENV, PUBLIC_ORIGIN_ENV)
+    ):
+        raise ValueError("local-user mode cannot be combined with Entra sign-in or HTTPS origin")
+    account_store.validate_local_name(local_user)
+
+
+def _ensure_local_account(accounts: Path, local_user: str) -> int:
+    db = account_store.open_db(accounts)
+    try:
+        return account_store.ensure_local_admin(db, local_user, now=datetime.now(UTC)).id
+    finally:
+        db.close()
+
+
 @contextmanager
 def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     root: Path,
@@ -722,6 +786,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     sign_in: bool = False,
     accounts_dir: Path | None = None,
     provider_factory: EntraProviderFactory | None = None,
+    local_user: str | None = None,
 ) -> Iterator[Server]:
     """Hold the upstream scheduler for the lifetime of the React HTTP server.
 
@@ -735,6 +800,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         raise ValueError("--port must be from 0 to 65535")
     environment = os.environ if environ is None else environ
     preview = read_only or synthetic
+    _check_local_user(local_user, environment, provider_factory, preview=preview, sign_in=sign_in)
     if preview and provider_factory is not None:
         raise ValueError("sign-in is for the live application only")
     entra_ids = None if preview else EntraIds.from_environment(environment)
@@ -745,7 +811,11 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         raise ValueError(PAIR_REQUIRED)
     if entra_ids is not None and provider_factory is None:
         raise ValueError(HTTPS_REQUIRED)
-    sign_in_enabled = sign_in or (entra_ids is not None and provider_factory is not None)
+    sign_in_enabled = (
+        sign_in
+        or (local_user is not None)
+        or (entra_ids is not None and provider_factory is not None)
+    )
     selected_accounts_dir = accounts_dir
     if sign_in_enabled and selected_accounts_dir is None:
         configured_folder = environment.get(ACCOUNTS_DIR_ENV)
@@ -757,12 +827,15 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         accounts_dir=selected_accounts_dir,
         preview=preview,
     )
+    local_user_id = (
+        _ensure_local_account(accounts, local_user)
+        if local_user is not None and accounts is not None
+        else None
+    )
     auth_config = _entra_runtime_config(entra_ids, provider_factory, accounts, https_origin)
     dist = (web or PROJECT / "web" / "dist").resolve()
     # A proof run and the read-only preview open no feed store and run no background loop.
-    hosted = None
-    if not (read_only or synthetic):
-        hosted = signal_host.SignalHost(root, environ=environment)
+    hosted = None if preview else signal_host.SignalHost(root, environ=environment)
     page = _read_page(
         dist,
         synthetic=synthetic,
@@ -784,6 +857,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     context["copilot_models"] = scheduler.model_choices
     handler = _handler(dist, page, context, read_only=read_only, signal=hosted)
     handler.accounts = accounts
+    handler.local_user_id = local_user_id
     handler.auth_config = auth_config
     handler.auth_routes = (
         auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else None
@@ -811,11 +885,13 @@ def serve(  # noqa: PLR0913 - match the server options
     environ: Mapping[str, str] | None = None,
     sign_in: bool = False,
     accounts_dir: Path | None = None,
+    local_user: str | None = None,
 ) -> None:
     """Serve until interrupted: the HTTP server, the scheduler loop and, where Signal is hosted,
     its loop (started once the server is bound, stopped and joined on the way out). OSError
     when Signal's store cannot be opened."""
     environment = os.environ if environ is None else environ
+    _check_local_user(local_user, environment, None, preview=synthetic, sign_in=sign_in)
     if not synthetic:
         entra_ids = EntraIds.from_environment(environment)
         if entra_ids is not None and configured_https_origin(environment, entra_ids) is None:
@@ -830,11 +906,12 @@ def serve(  # noqa: PLR0913 - match the server options
         environ=environment,
         sign_in=sign_in,
         accounts_dir=accounts_dir,
+        local_user=local_user,
     ) as server:
         if sign_in and server.auth_config is None:
             raise ValueError("sign-in requires configured Entra IDs and HTTPS origin")
         with signal_host.running(server.signal):
-            if not synthetic and not sign_in and server.auth_config is None:
+            if not synthetic and not sign_in and local_user is None and server.auth_config is None:
                 print("sign-in is off", file=sys.stderr, flush=True)
             worker = threading.Thread(target=server.serve_forever)
             worker.start()

@@ -383,6 +383,7 @@ def answer(root: Path, loop: LoopState | None, request: _Incoming) -> _Reply:
                 body=request.body,
                 loop=loop,
                 optional_body=request.optional_body,
+                raw_body=request.raw_body,
             )
         )
     finally:

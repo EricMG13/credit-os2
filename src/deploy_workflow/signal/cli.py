@@ -6,6 +6,7 @@ clean-up of groups, threads and comments (which have no browser route), of sourc
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 import sys
 import time
@@ -13,16 +14,20 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from deploy_workflow import platform_io
 from deploy_workflow.signal import (
     ai_run,
     cli_ai,
     cli_clean,
     cli_issuers,
     cli_logos,
+    fetch,
     groups,
+    ingest as signal_ingest,
     threads,
 )
-from deploy_workflow.signal.fetch import FetchRefused, check_address
+from deploy_workflow.signal.feeds import FeedError
+from deploy_workflow.signal.fetch import FetchRefused, check_address, check_form
 from deploy_workflow.signal.groups import GroupError
 from deploy_workflow.signal.ingest import health, run_due
 from deploy_workflow.signal.store import (
@@ -75,6 +80,10 @@ def _parser() -> argparse.ArgumentParser:
 
     ingest = commands.add_parser("ingest")
     ingest.add_argument("--loop", action="store_true", help="a pass every 60 seconds")
+
+    imp = commands.add_parser("import", help="import an RSS or Atom feed file for a source")
+    imp.add_argument("--source", type=_positive_int, required=True)
+    imp.add_argument("file", type=Path)
 
     stories = commands.add_parser("stories")
     stories.add_argument("--limit", type=_positive_int, default=20)
@@ -173,6 +182,7 @@ def _topics(db: sqlite3.Connection, args: argparse.Namespace) -> None:
 
 def _sources(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.action == "propose":
+        check_form(args.url)
         check_address(args.url)
         propose_source(db, args.name, args.kind, args.url, args.by)
     elif args.action == "list":
@@ -188,6 +198,27 @@ def _ingest_command(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     _ingest(db, args.loop)
 
 
+def _read_feed_file(path: Path) -> bytes:
+    flags = platform_io.flags("O_RDONLY", "O_NOFOLLOW", "O_CLOEXEC", "O_NONBLOCK")
+    try:
+        fd = platform_io.regular_open(path, flags)
+        with os.fdopen(fd, "rb") as handle:
+            raw = handle.read(fetch.MAX_BYTES + 1)
+    except OSError as error:
+        raise FeedError(f"cannot read feed file {path}: {error}") from error
+    if len(raw) > fetch.MAX_BYTES:
+        raise FeedError(f"feed is larger than {fetch.MAX_BYTES} bytes")
+    return raw
+
+
+def _import_command(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    raw = _read_feed_file(args.file)
+    outcome = signal_ingest.import_feed_bytes(db, args.source, raw, datetime.now(UTC))
+    row = db.execute("SELECT name FROM sources WHERE id=?", (args.source,)).fetchone()
+    name = str(row["name"]) if row is not None else str(args.source)
+    print(f"{name}: imported {outcome.new} new ({outcome.folded} folded)")
+
+
 def _stories_command(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     _stories(db, args.limit)
 
@@ -197,6 +228,7 @@ _HANDLERS: dict[str, Handler] = {
     "sources": _sources,
     "topics": _topics,
     "ingest": _ingest_command,
+    "import": _import_command,
     "digests": cli_clean.run_digests,
     "threads": _moderate,
     "comments": _moderate,
@@ -242,7 +274,7 @@ def main(argv: Sequence[str] | None = None, ai: ai_run.Setup | None = None) -> i
         if args.command == "ai":
             return _ai(args, ai_run.Setup() if ai is None else ai)
         _dispatch(args)
-    except (StoreError, FetchRefused, GroupError) as error:
+    except (StoreError, FetchRefused, FeedError, GroupError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     except (sqlite3.Error, OverflowError, OSError) as error:  # a store that cannot be used

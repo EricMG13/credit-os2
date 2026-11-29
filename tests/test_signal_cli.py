@@ -65,6 +65,18 @@ def test_proposing_a_private_address_is_refused(tmp_path):
     assert run(tmp_path, "sources", "list")[1].strip() == ""
 
 
+def test_proposing_non_default_port_or_whitespace_is_refused(tmp_path):
+    for url, msg in (
+        ("https://example.org:8443/feed", "default port"),
+        ("https://example.org/with space", "plain printable"),
+    ):
+        code, out = run(
+            tmp_path, "sources", "propose", "X", "--kind", "news", "--url", url, "--by", "ak"
+        )
+        assert code == 2 and msg in out
+    assert run(tmp_path, "sources", "list")[1].strip() == ""
+
+
 def test_proposing_a_name_that_resolves_privately_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr("deploy_workflow.signal.fetch._resolve", lambda host: ["10.0.0.5"])
     code, out = run(

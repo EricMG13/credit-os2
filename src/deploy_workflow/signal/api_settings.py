@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from deploy_workflow.http_base import Reply, refuse
-from deploy_workflow.signal import ai_view, digests, fetch, store, topics
+from deploy_workflow.signal import ai_view, digests, feeds, fetch, ingest, store, topics
 from deploy_workflow.signal.routing import ID, Req, Route
 
 WRITERS = ("writer", "owner")
@@ -121,6 +121,27 @@ def _propose_source(req: Req) -> Reply:
     except store.StoreError as error:
         raise _fail(error) from None
     return Reply(200, {"id": str(found)})
+
+
+def _import_source(req: Req) -> Reply:
+    _writer(req, "import a feed")
+    raw = req.raw_body()
+    source_id = _number(req)
+    try:
+        outcome = ingest.import_feed_bytes(req.db, source_id, raw, _now())
+    except store.StoreError as error:
+        raise _fail(error) from None
+    except feeds.FeedError as error:
+        raise refuse(400, str(error)) from None
+    return Reply(
+        200,
+        {
+            "source_id": str(source_id),
+            "new": outcome.new,
+            "folded": outcome.folded,
+            "total": outcome.total,
+        },
+    )
 
 
 # Digests: any named user, a reader included, builds their own.
@@ -250,6 +271,7 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", re.compile(f"/api/topics/{ID}/edit"), _edit_topic),
     Route("DELETE", re.compile(f"/api/topics/{ID}"), _delete_topic),
     Route("POST", re.compile("/api/sources"), _propose_source),
+    Route("POST", re.compile(f"/api/sources/{ID}/import"), _import_source),
     Route("POST", re.compile("/api/digests"), _new_digest),
     Route("POST", re.compile(f"/api/digests/{ID}/edit"), _edit_digest),
     Route("DELETE", re.compile(f"/api/digests/{ID}"), _delete_digest),

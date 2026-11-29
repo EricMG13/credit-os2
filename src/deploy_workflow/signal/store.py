@@ -561,6 +561,9 @@ def _schema_version(db: sqlite3.Connection) -> int:
 @contextmanager
 def _write_transaction(db: sqlite3.Connection) -> Iterator[None]:
     """Hold the write lock: commit when the block ends, roll back if it raises."""
+    if db.in_transaction:
+        yield
+        return
     db.execute("BEGIN IMMEDIATE")
     try:
         yield
@@ -1175,7 +1178,7 @@ class Check:
 def record_check(db: sqlite3.Connection, source_id: int, check: Check) -> None:
     stamp = _utc_text(check.at)
     try:
-        with db:
+        with _write_transaction(db):
             db.execute(
                 "INSERT INTO source_checks(source_id, at, ok, reason, etag, modified, new_stories)"
                 " VALUES(?, ?, ?, ?, ?, ?, ?)",
