@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-28 — Priority 1 PDF speedups and OCR/PDF benchmark framework (`local_ocr_performance`)
+
+- Scope: Priority 1 single-pass `pdf_page_text` + inherited-`/Resources` `/Form` XObject check (`src/deploy_vii/preparation.py`), `pdf_cover_pages` (`src/deploy_workflow/model/handoff.py`), `cover_only` in `read_documents` (`src/deploy_workflow/owners/cpos_launch.py`), Markdown cover stripping (`src/deploy_workflow/run_expectations.py`), isolated multi-arm PDF converter/OCR benchmark, telemetry & golden-sheet comparator, and fail-closed gated `live` runner (`tools/ocr_benchmark_converters.py`, `tools/ocr_benchmark_compare.py`, `tools/ocr_benchmark.py`, `tests/test_pdf_fast_detect.py`, `tests/test_ocr_benchmark.py`). Zero changes to `pyproject.toml` or `uv.lock`; zero `# noqa` / `# type: ignore` suppressions; zero live provider spend.
+- Real offline benchmarks (read-only external packs in `~/Documents/` and `~/cos-live/`): Priority 1 achieved 0 byte mismatches across 530 pages of 5 real issuer PDFs (32%–48% faster full extraction; 8.9×–78.2× faster cover detection). Multi-arm extraction on TDG FY2024 10-K PDF (160p, 16 direct `financial_gold` facts, 2 negative) and Caesars FY2025 10-K PDF (195p, 100 `czr-fy2025-10k` lines, 83 negative): `pypdfium2-md` (0.66s Caesars / 2.04s TDG) and `ocr-relevant-text` (1.01s Caesars, 54.2% char reduction / 0.97s TDG, 37.0% char reduction) both hit 100% golden recall and 100% negative-sign preservation; `docling-hybrid` took 136.8s–206.3s and dropped to 88% on Caesars; `pdfplumber-hybrid` glued words on TDG's tight-kerned font. Option-1 `read_documents`/`prepare` parity passed on `CP-0..CP-1D` for all 5 arms; Priority 2 `HandoffExecutor` `width=1` vs `width=2` parity passed with real `cpos_launch.checker` (`copilot-sol-medium` serial fallback vs `copilot-luna-xhigh` concurrent `width=2`, byte-identical handoffs). Historical TDG comparison (`test-tdg-deep-sol-a`, `20261116-185348-01`, `tdg-deep-sol-62-high-retry`) confirmed 35–84 HTML 10-K reads vs 1–2 PDF reads, 0 CP-1 issues, and 33.2%–37.9% projected `width=2` speedup.
+- Checks on final tree (`57638253f`): `tools/quality_gate.py --base main` exited 0 (`0 finding(s) in 9 changed file(s), 5244 line(s) in scope`); targeted pytest suites passed (`133 passed` across `test_pdf_fast_detect.py`, `test_ocr_benchmark.py`, `test_cpos_parallel.py` post-final fix; `822 passed` across 11 core suites and `1,155 passed, 1 skipped` in `mx-architect`'s `test_cpos_launch.py` sweep pre-final-fix). Reviews: `mx-advisor` pre-dispatch critique (12 findings applied), `mx-precise` PASS on Tasks 1 & 2, `mx-adversary` PASS on Task 2 (all 5 saved probes exit 0), inline confidence-review + rewrite-tournament (`_has_form_xobject` Challenger 2c applied; `pdf_cover_pages` incumbent held), and `mx-architect` whole-branch `adversarial-reviewer` scoped re-review PASS (0 High, 0 Medium).
+- Not verified: live Copilot provider calls (paused pending owner ruling/launch), full repository test suite beyond targeted suites, and `.pptx` extraction (currently excluded from `cpos_launch.SOURCE_SUFFIXES`).
+
 ## 2026-11-24 — Review fixes on the issuer front page and report exports
 
 - Scope: eleven of the thirteen findings of the review of this branch, then the medium and high findings of two spec reviews and one adversarial review of those fixes. All under `web/src/pages/connected/`. Synthetic fixtures only; no provider was called, no retained handoff was read and no browser was used.
@@ -955,34 +962,3 @@ Scope: presentation only, all under `web/`; no backend, handoff, provider or mod
 - Backend/Python pins match RBOT-HTML `256101a`; React dependencies unchanged.
   No providers, Signal work or tournaments. ZIP not built/published; both browsers
   still require acceptance on the actual Windows work PC.
-
-## 2026-11-16 — Remaining Modules and ReportReader findings resolved
-
-- Verified both findings using `fallow inspect --file ... --format json` before
-  editing. Modules now separates output selection, figures, findings and saved
-  outputs. ReportReader separates its header, badges and status messages while
-  retaining its hooks, admission lookup and route handling. No suppressions.
-- Two Astra reviewers used confidence-review. Ranked doubts: (1) unpublished-run
-  admission and preview truthfulness, (2) retained-output selection/source identity,
-  (3) null/loading/error boundaries, (4) metrics and transformed figure table lines,
-  (5) navigation remounts, original workspace keys and title fallbacks. Compared
-  source and consumers with `71d55d4`; no defects found. Added adversarial tests for
-  catalogue-only rejection, preview with empty reason, null/error/title states,
-  default/selected/singleton/ambiguous outputs, invalid output addresses and exact
-  alternate evidence links. Calendar fixture now checks a distinct workspace key.
-- 72 focused tests across ten files pass. TypeScript, changed-file ESLint/Prettier
-  and Python quality gate pass. Fallow audit against `dd765b5`: PASS, zero introduced
-  and zero inherited findings. Backend/Python pins match RBOT-HTML `256101a`;
-  React dependency files unchanged. No providers, Signal work or tournaments.
-- Clean offline install/build, source tree
-  `9be6488b01f37c6b859ad39db4c02ab527d9c334`. Chrome 157.0.8103.78 run
-  `20261116-031733-01` and Edge 157.0.4341.60 run `20261116-031749-01` each pass
-  all 32 synthetic upload-to-report checks on macOS, including module charts,
-  mobile navigation, report history and evidence traces. Artifacts:
-  `proof-artifacts/run-cxcHo3/proof.json`. Source-snapshot proof, not ZIP proof.
-- Fidelity scope: compiled CSS byte-identical to the prior build; Astra confirmed
-  unchanged markup/order, and browser checks cover chart values and source links.
-  Actual retained Caesars Forecast opened at port 58339 with its original Test
-  preview/admission qualification; CP-2G download SHA-256 unchanged.
-- ZIP not built or published. Chrome and Edge acceptance on the Windows work PC
-  remains pending; macOS passes do not satisfy that gate.
