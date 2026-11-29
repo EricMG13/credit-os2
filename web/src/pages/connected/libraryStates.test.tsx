@@ -77,8 +77,8 @@ describe.each([
     const root = await emptyState();
     expect(root.querySelector("svg")).not.toBeNull();
     expect(within(root).getByText(/Reports appear here after they’re published/)).toBeVisible();
-    expect(screen.getAllByRole("link", { name: "Start a run" })).toHaveLength(1);
-    const start = within(root).getByRole("link", { name: "Start a run" });
+    expect(within(root).getAllByRole("link", { name: "Start run" })).toHaveLength(1);
+    const start = within(root).getByRole("link", { name: "Start run" });
     expect(start).toHaveAttribute("href", "/start");
     // The one action on the page is the primary button, not an outline.
     expect(start.className).toContain("bg-brand-solid");
@@ -106,9 +106,10 @@ describe("a library with a report", () => {
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByRole("heading", { name: "No reports yet" })).toBeNull();
     // Why no decision is drawn is said once for the list, not in each row.
-    expect(screen.getAllByText(/committee decision only with a recorded clearance/)).toHaveLength(
-      1,
-    );
+    expect(
+      screen.getAllByText(/The Library shows a committee decision only with a recorded clearance/),
+    ).toHaveLength(1);
+    expect(screen.getByText("1 issuer · 1 published")).toBeVisible();
   });
 
   it("keeps an unavailable saved filter explicit and clears back to an unfiltered library", async () => {
@@ -117,20 +118,51 @@ describe("a library with a report", () => {
     open();
 
     const clear = await screen.findByRole("button", { name: "Clear filters" });
-    expect(screen.getByRole("button", { name: "Mining (unavailable)" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: "Old review (unavailable)" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(screen.getByText("0 of 1 issuer match")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Sector" })).toHaveValue("Mining");
+    expect(
+      screen.getByRole<HTMLOptionElement>("option", { name: "Mining (unavailable)" }).selected,
+    ).toBe(true);
+    expect(screen.getByRole("combobox", { name: "Pathway" })).toHaveValue("Old review");
+    expect(
+      screen.getByRole<HTMLOptionElement>("option", { name: "Old review (unavailable)" }).selected,
+    ).toBe(true);
     expect(screen.getByRole("status")).toHaveTextContent("No issuers match these filters.");
 
     fireEvent.click(clear);
     expect(screen.getByRole("searchbox", { name: "Search issuers" })).toHaveFocus();
     expect(screen.getByRole("heading", { name: "Alpha Foods" })).toBeVisible();
     expect(window.location.search).toBe("");
+  });
+
+  it("restores filters from the URL on browser Back (popstate)", async () => {
+    const beta = {
+      ...ENTRY,
+      id: "beta-2026",
+      name: "Beta Rail",
+      issuer: "Beta Rail",
+      sector: "Rail",
+    };
+    window.history.replaceState(null, "", "/?sector=Food");
+    serve(
+      ok({
+        catalogue: { real: [ENTRY, beta] },
+        workspace: {
+          runs: {
+            ...FILLED.workspace.runs,
+            beta: { folder: beta.id, issuerKey: "beta", pathway: "lite_credit_assessment" },
+          },
+        },
+      }),
+    );
+    open();
+    expect(await screen.findByRole("heading", { name: "Alpha Foods" })).toBeVisible();
+    act(() => {
+      window.history.replaceState(null, "", "/?q=Beta");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(await screen.findByRole("heading", { name: "Beta Rail" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Alpha Foods" })).toBeNull();
   });
 });
 
@@ -153,7 +185,7 @@ describe("a library address", () => {
     open();
     const row = within(await screen.findByRole("list", { name: "Issuers" }));
     expect(row.getByText("No report published")).toBeVisible();
-    expect(row.queryByRole("link", { name: "Open report" })).toBeNull();
+    expect(row.queryByRole("link", { name: /^Open / })).toBeNull();
   });
 
   it("keeps the preview reason on screen above its rows", async () => {

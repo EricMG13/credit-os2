@@ -150,7 +150,7 @@ const digest = (value) => createHash("sha256").update(value).digest("hex");
 
 async function checkRunDocuments(page, channel, paidPreview) {
   // C1-002/T05 adds an empty-library action beside the existing header action.
-  await page.locator("main footer").getByRole("link", { name: "Start a run", exact: true }).click();
+  await page.locator("main footer").getByRole("link", { name: "Start run", exact: true }).click();
   const stepper = page.getByRole("list", { name: "Steps in this run" });
   await checkDesktopIntake(page, stepper);
   await stepper.getByText(paidPreview ? "Paid run" : "No-cost test", { exact: true }).waitFor();
@@ -1596,11 +1596,14 @@ async function checkLibrarySearch(context, endpoint) {
     await search.fill("zz no match");
     await library.getByText(/No issuers match these filters/).waitFor();
     await search.fill("Northbridge");
-    await library.getByRole("link", { name: "Open report", exact: true }).waitFor();
+    await library.getByRole("link", { name: /^Open .* — Northbridge/ }).waitFor();
     await search.fill("zz again");
     await library.getByText(/No issuers match these filters/).waitFor();
     await search.fill("");
-    await library.getByRole("link", { name: "Open report", exact: true }).waitFor();
+    await library
+      .getByRole("link", { name: /^Open / })
+      .first()
+      .waitFor();
   } finally {
     await library.close();
   }
