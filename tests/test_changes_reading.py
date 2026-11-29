@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from deploy_workflow.changes import _maturities
+from deploy_workflow.changes import _maturities, number
 from deploy_workflow.changes_check import (
     _direction_issues,
     _fact_row_issues,
@@ -277,3 +277,150 @@ def test_a_count_in_brackets_after_a_currency_code_is_no_figure() -> None:
 def test_a_month_count_before_a_benchmark_rate_is_exempt_after_a_currency() -> None:
     assert sizes("USD 3M LIBOR + 250bp") == ["250"]
     assert sizes("raised USD 3MSOFR") == []
+
+
+def test_currency_prefixed_differences_are_checked_by_k8() -> None:
+    diffs = {Decimal(-30)}
+    for text in (
+        "Cash rose by USD 30 million.",
+        "Cash rose by EUR 30 million.",
+        "Cash rose by GBP 30 million.",
+        "Cash rose by US$30 million.",
+        "Cash rose by $30 million.",
+        "Cash rose by €30 million.",
+        "Cash rose by £30 million.",
+    ):
+        issues = _direction_issues(text, diffs, "A passage")
+        assert len(issues) == 1 and "contradicts" in issues[0], text
+    bad_size = _direction_issues("Cash rose by USD 50 million.", diffs, "A passage")
+    assert len(bad_size) == 1 and "not a difference" in bad_size[0]
+    assert _direction_issues("Cash fell by USD 30 million.", diffs, "A passage") == []
+
+
+def test_bracketed_percentages_and_multiples_are_negated_by_number() -> None:
+    assert number("(12.3%)") == "-12.3"
+    assert number("(4.5x)") == "-4.5"
+    assert number("(1,234.5%)") == "-1,234.5"
+
+
+def test_k8_catches_sign_before_currency_bracket_and_glued_currency() -> None:
+    for text, diffs in (
+        ("Cash rose by -$30 million.", {Decimal(30)}),
+        ("Cash rose by -USD 30 million.", {Decimal(30)}),
+        ("Cash changed by -$30 million.", {Decimal(30)}),
+        ("Cash changed by -USD 30 million.", {Decimal(30)}),
+        ("Cash rose by USD -30.", {Decimal(30)}),
+        ("Cash rose by USD (30).", {Decimal(30)}),
+        ("Cash rose by USD (30) million.", {Decimal(30)}),
+        ("Cash changed by USD (30) million.", {Decimal(30)}),
+        ("Cash rose by EUR30m.", {Decimal(-30)}),
+        ("Cash rose by USD30 million.", {Decimal(-30)}),
+    ):
+        assert _direction_issues(text, diffs, "A passage"), text
+
+
+def test_k8_catches_currency_inside_brackets_unit_in_brackets_and_unspaced_code_minus() -> None:
+    for text, diffs in (
+        ("Cash rose by (USD 30) million.", {Decimal(30)}),
+        ("Cash changed by (USD 30) million.", {Decimal(30)}),
+        ("Cash fell by (USD 30) million.", {Decimal(-30)}),
+        ("Cash rose by ($30) million.", {Decimal(30)}),
+        ("Cash changed by ($30).", {Decimal(30)}),
+        ("Cash rose by (USD 30m).", {Decimal(30)}),
+        ("Cash rose by USD (30m).", {Decimal(30)}),
+        ("Cash rose by USD-30.", {Decimal(30)}),
+        ("Cash rose by USD-30 million.", {Decimal(30)}),
+        ("Cash changed by USD-30.", {Decimal(30)}),
+        ("Cash rose by EUR−30m.", {Decimal(30)}),
+        ("Cash rose by -USD  30.", {Decimal(30)}),
+        ("Cash rose by USD  -30.", {Decimal(30)}),
+    ):
+        assert _direction_issues(text, diffs, "A passage"), text
+    assert [
+        str(f.signed) for f in _figures("10-K and B-1 and 2024-2025 and non-30 and XUSD-30")
+    ] == ["10", "1", "30", "30"]
+
+
+def test_non_currency_acronyms_with_dash_or_bracket_are_no_figures() -> None:
+    for text in (
+        "See SEC-5 and TOP-5 and FCF-5.",
+        "See SUB (5) and SEC (5).",
+    ):
+        assert _figures(text, counts=False) == [], text
+        assert _passage_issues([text], {"measures": []}) == [], text
+
+
+def test_bracketed_currency_with_uppercase_scale_negates_and_fires_k8() -> None:
+    cases = (
+        ("(USD 7M)", Decimal(7)),
+        ("($7M)", Decimal(7)),
+        ("USD (7M)", Decimal(7)),
+        ("(USD 7.5M)", Decimal("7.5")),
+        ("USD (7.5M)", Decimal("7.5")),
+        ("(USD 30M)", Decimal(30)),
+        ("USD (30M)", Decimal(30)),
+        ("(USD 30K)", Decimal(30)),
+        ("USD (30B)", Decimal(30)),
+        ("(USD 30MN)", Decimal(30)),
+        ("USD (30BN)", Decimal(30)),
+        ("(USD 30MLN)", Decimal(30)),
+        ("USD (30BLN)", Decimal(30)),
+        ("(USD 30MM)", Decimal(30)),
+        ("USD (30MM)", Decimal(30)),
+        ("(USD 30 millions)", Decimal(30)),
+        ("(30 USDm)", Decimal(30)),
+        ("(30US$M)", Decimal(30)),
+        ("(USD 300M)", Decimal(300)),
+        ("USD (300M)", Decimal(300)),
+    )
+    for expr, amount in cases:
+        assert _direction_issues(f"Cash rose by {expr}.", {amount}, "P"), expr
+        assert _direction_issues(f"Cash fell by {expr}.", {-amount}, "P"), expr
+
+
+def test_signed_bracketed_currency_forms_fire_k8_and_accept_matching_pack_diff() -> None:
+    for expr, amount in (
+        ("(-$30)", Decimal(30)),
+        ("(-USD 30)", Decimal(30)),
+        ("(USD -30)", Decimal(30)),
+        ("(USD-30)", Decimal(30)),
+        ("USD (-30)", Decimal(30)),
+        ("(-USD 7M)", Decimal(7)),
+        ("(USD -7M)", Decimal(7)),
+        ("(USD-7M)", Decimal(7)),
+    ):
+        assert _direction_issues(f"Cash rose by {expr}.", {amount}, "P"), expr
+    assert _direction_issues("Cash changed by (-$30).", {Decimal(-30)}, "P") == []
+
+
+def test_multi_space_currency_and_identifier_boundaries() -> None:
+    for expr, amount in (
+        ("-US$  30", Decimal(30)),
+        ("US$  -30", Decimal(30)),
+        ("USD  -7M", Decimal(7)),
+    ):
+        assert _direction_issues(f"Cash rose by {expr}.", {amount}, "P"), expr
+    for text in (
+        "XUSD    -30",
+        "XUSD     30",
+        "XUSD    (30)",
+        "XUSD    -7M",
+        "XUSD 1913",
+    ):
+        assert _figures(text, counts=False) == [], text
+    assert sizes("USD  1913") == ["1913"]
+
+
+def test_preserved_non_currency_and_non_unit_invariants() -> None:
+    for text in (
+        "The debt sits in EUR (5 facilities) and cover holds.",
+        "A USD +3 move.",
+        "Form 10K and 24M tenor and Clause 5B.",
+        "30 millionaires",
+    ):
+        assert _figures(text, counts=False) == [], text
+        assert _passage_issues([text], {"measures": []}) == [], text
+    assert [str(f.size) for f in _figures("30 percent-owned", counts=False)] == ["30"]
+    assert [
+        str(f.signed) for f in _figures("10-K and B-1 and 2024-2025 and non-30 and XUSD-30")
+    ] == ["10", "1", "30", "30"]

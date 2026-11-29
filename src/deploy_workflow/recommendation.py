@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Context, Decimal, Inexact
+from decimal import ROUND_HALF_UP, Context, Decimal, Inexact
 from fractions import Fraction
 from math import floor
 from typing import Literal
@@ -125,6 +125,7 @@ def proposal(credit: int | None, valuation: int | None) -> int | None:
 
 MIN_NAMES = 5
 EXACT = Context(prec=200, traps=[Inexact])  # a sum or difference that would round raises instead
+_ROUND_6 = Context(prec=200, rounding=ROUND_HALF_UP)
 MEASURE_WORDS: dict[Measure, str] = {
     "discount_margin": "discount margin",
     "margin": "margin",
@@ -232,7 +233,7 @@ def valuation(instrument: Instrument, portfolio: Portfolio) -> Valuation:
     score = difference = None
     if not causes and median is not None and instrument.level_bp is not None:
         difference = EXACT.subtract(instrument.level_bp, median)
-        score = band(difference)
+        score = band(difference.quantize(Decimal("0.000001"), context=_ROUND_6))
         reason = (
             f"Valuation {score}: {instrument.name} is {difference} bp from the "
             f"{instrument.rating_bucket} median of {median} bp "

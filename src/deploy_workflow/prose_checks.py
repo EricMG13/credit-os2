@@ -1881,7 +1881,8 @@ def figure_issues(text: str) -> tuple[str, ...]:
     passages = _pooled(_findings_sections(text) or [])
     inside = {number for body in passages.values() for number, _ in body}
     inside |= _forecast_block_lines(text)
-    outside = [line for number, line in enumerate(_physical_lines(text), 1) if number not in inside]
+    visible_lines = _visible(list(enumerate(_physical_lines(text), 1)))
+    outside = [v.text for v in visible_lines if v.number not in inside]
     held = _held_figures([_stated(line) for line in outside])
     noted = _figures("\n".join(outside))  # with the notes, to name a figure held only in one
     lines = sorted(

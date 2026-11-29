@@ -166,3 +166,113 @@ def test_chart_route_bracketed_zero_is_positive_zero(token: str) -> None:
     assert fact.amount is not None
     assert fact.amount == 0
     assert not fact.amount.is_signed()
+
+
+@pytest.mark.parametrize(
+    ("money", "expected_currency"),
+    [
+        ("EUR millions", "EUR"),
+        ("GBP millions", "GBP"),
+        ("USD millions", "USD"),
+        ("EURm", "EUR"),
+        (None, None),
+    ],
+)
+def test_money_chart_without_cell_unit_inherits_handoff_money_currency(
+    money: str | None, expected_currency: str | None
+) -> None:
+    from deploy_workflow.handoff_delivery import MarkdownRoute
+    from deploy_workflow.markdown_delivery import _numeric_observations
+
+    raw = handoff("| Metric | FY24 |\n|---|---|\n| Revenue | 100 |")
+    view = literal_module("CP-1", raw.encode())[0]
+    table = next(t for t in view.tables if t.table_id.startswith("raw-"))
+    route = MarkdownRoute(
+        module_id="CP-1",
+        heading="Findings",
+        kind="chart",
+        block_id="b",
+        figure_id="S.3",
+        value_columns=("FY24",),
+        chart_unit="US$m",
+    )
+    updated = _numeric_observations(view, table, route, money=money)[0]
+    fact = next(f for f in updated.facts if f.table_id.startswith("chart-"))
+    assert fact.currency == expected_currency
+
+
+def test_trailing_basis_line_moves_to_fact_basis_and_stays_in_citations() -> None:
+    from deploy_vii.readiness import citation_issues
+
+    raw = handoff("Leverage is 3.5x.\nBasis: Annual.pdf, page 2.\n\nBasis: Orphan.pdf, page 1.")
+    view, source, _ = literal_module("CP-1", raw.encode())
+    facts = [f for f in view.facts if f.table_id.startswith("prose-")]
+    with_basis = next(f for f in facts if "Leverage" in (f.text or ""))
+    assert with_basis.text == "Leverage is 3.5x."
+    assert with_basis.basis == "Basis: Annual.pdf, page 2."
+    assert [c.quote for c in with_basis.citations] == [
+        "Leverage is 3.5x.",
+        "Basis: Annual.pdf, page 2.",
+    ]
+    assert [c.locator for c in with_basis.citations] == ["line 10", "line 11"]
+    assert citation_issues(with_basis.citations, (source,)) == ()
+    orphan = next(f for f in facts if "Orphan" in (f.text or ""))
+    assert orphan.text == "Basis: Orphan.pdf, page 1."
+
+
+def test_hide_comments_strips_inline_and_indented_comments_preserving_code() -> None:
+    from deploy_workflow.handoff_delivery import hide_comments
+
+    assert hide_comments(["<!-- reviewed -->", "  <!-- note -->  "], "t") == ["", ""]
+    assert hide_comments(["<!-- reviewed --> Leverage rose."], "t") == [" Leverage rose."]
+    assert hide_comments(["Leverage <!-- x --> rose."], "t") == ["Leverage  rose."]
+    assert hide_comments(["`<!-- keep -->` and <!-- drop -->"], "t") == ["`<!-- keep -->` and "]
+    assert hide_comments(["```", "<!-- keep -->", "```"], "t") == [
+        "```",
+        "<!-- keep -->",
+        "```",
+    ]
+    with pytest.raises(ValueError, match="t: line 1"):
+        hide_comments(["<!-- c --> | A | B |"], "t")
+    with pytest.raises(ValueError, match="t: line 1"):
+        hide_comments(["  <!-- c --> ## H"], "t")
+    with pytest.raises(ValueError, match="t: line 3"):
+        hide_comments(["<!--", "x", "--> <!-- c --> | A |"], "t")
+
+
+def test_hide_comments_preserves_midline_structural_text_after_prose_or_cells() -> None:
+    from deploy_workflow.handoff_delivery import hide_comments, table_faults
+
+    assert hide_comments(["| Revenue <!-- x --> | 100 |"], "t") == ["| Revenue  | 100 |"]
+    assert hide_comments(["| Revenue | 100 <!-- est --> |"], "t") == ["| Revenue | 100  |"]
+    assert hide_comments(["Compare <!-- x --> |A| vs |B|."], "t") == ["Compare  |A| vs |B|."]
+    assert hide_comments(["See <!-- x --> ---"], "t") == ["See  ---"]
+    assert hide_comments(["See <!-- x --> # Heading"], "t") == ["See  # Heading"]
+    broken = handoff("| Metric | FY24 |\n|---|---|\n| Revenue <!-- note --> | 100 |\n| Bad | row")
+    assert table_faults(broken)
+
+
+def test_table_and_mapped_module_citations_keep_verbatim_quote_with_inline_comments() -> None:
+    from deploy_vii.readiness import citation_issues
+    from deploy_workflow.handoff_delivery import mapped_module
+
+    raw_table = handoff("| Metric | FY24 |\n|---|---|\n| Revenue | 100 <!-- x --> 200 |")
+    view1, source1, _ = literal_module("CP-1", raw_table.encode())
+    fact1 = next(f for f in view1.facts if f.table_id.startswith("raw-"))
+    assert fact1.text == "100  200"
+    assert [c.quote for c in fact1.citations] == ["| Revenue | 100 <!-- x --> 200 |"]
+    assert citation_issues(fact1.citations, (source1,)) == ()
+
+    cp2 = (
+        "# CP-2\n\n## Request\nAsk.\n\n## Sources\nSrc.\n\n"
+        "## Findings\n**Assessment —** <!-- note --> Stable credit.\n\n**Thesis —** Holds.\n\n"
+        "### Ranked strengths, weaknesses and key risks\n"
+        "**Strengths**\n1. Scale.\n**Weaknesses**\n1. Debt.\n\n"
+        "## Calculations\nCalc.\n\n## Gaps\n| Gap | Detail |\n|---|---|\n| None | - |\n\n"
+        "## Next module\nCP-3\n"
+    )
+    view2, source2 = mapped_module("CP-2", cp2.encode())
+    fact2 = next(f for f in view2.facts if f.table_id == "cp2.key_findings")
+    assert fact2.text == "Assessment —  Stable credit."
+    assert [c.quote for c in fact2.citations] == ["**Assessment —** <!-- note --> Stable credit."]
+    assert citation_issues(fact2.citations, (source2,)) == ()

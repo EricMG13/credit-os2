@@ -229,14 +229,35 @@ def refuse_structural_tail(tail: str, number: int, name: str) -> None:
         )
 
 
-def hide_comments(lines: list[str], name: str) -> list[str]:
-    """The lines with each multi-line HTML comment blanked through its `-->`, as Markdown viewers
-    hide it, so no table or prose inside it is published; fenced text is left as written. A
-    comment may open anywhere in a line; the opening line keeps the text before its `<!--` (blank
-    when that is only spaces) and the closing line keeps the text after its `-->` (up to a later
-    `<!--`, by the same rule). Line numbers are unchanged. A comment that is never closed would
-    hide the rest of the handoff: refused. Text after `-->` that would read as a table row,
-    heading, fence or underline is refused (it belongs on its own line)."""
+_CODE_OR_COMMENT = re.compile(r"(`+).+?\1|<!--.*?-->")
+
+
+def _strip_inline(line: str, number: int, name: str) -> str:
+    """Remove complete inline HTML comments outside inline code spans; refuse structural tails."""
+    first_tail: str | None = None
+    out: list[str] = []
+    pos = 0
+    for match in _CODE_OR_COMMENT.finditer(line):
+        if match[0][0] == "`":
+            continue
+        out.append(line[pos : match.start()])
+        pos = match.end()
+        if first_tail is None:
+            first_tail = line[pos:]
+    if first_tail is None:
+        return line
+    out.append(line[pos:])
+    if not out[0].strip():
+        refuse_structural_tail(first_tail, number, name)
+    return "".join(out)
+
+
+def hide_comments(lines: list[str], name: str, *, strip_inline: bool = True) -> list[str]:
+    """The lines with each HTML comment blanked through its `-->`, as Markdown viewers hide it,
+    so no table or prose inside it is published; fenced text and inline code spans are left as
+    written. A comment may open anywhere in a line; text before `<!--` (blank when only spaces)
+    and text after `-->` (up to a later `<!--`) are kept. Line numbers are unchanged. Unclosed
+    comments and structural tails after `-->` are refused."""
     shown, fenced, opened = [], False, 0
     for number, line in enumerate(lines, 1):
         if opened:  # Inside a comment: hidden through its `-->`, and another may open after it.
@@ -244,6 +265,8 @@ def hide_comments(lines: list[str], name: str) -> list[str]:
             if not closed:
                 shown.append("")
                 continue
+            if strip_inline:
+                rest = _strip_inline(rest, number, name)
             start = comment_opener(rest)
             opened = number if start is not None else 0
             kept = rest if start is None else rest[:start]
@@ -252,14 +275,17 @@ def hide_comments(lines: list[str], name: str) -> list[str]:
             continue
         found = heading_of(line)
         fenced = fenced and not (found and found[0] == 2)  # A fence ends at a section.
-        if FENCE.match(line):
-            fenced = not fenced
-        start = None if fenced else comment_opener(line)
-        if start is None or FENCE.match(line):
+        if FENCE.match(line) or fenced:
+            fenced = fenced ^ bool(FENCE.match(line))
             shown.append(line)
+            continue
+        active = _strip_inline(line, number, name) if strip_inline else line
+        start = comment_opener(active)
+        if start is None:
+            shown.append(active if active.strip() or not line.strip() else "")
         else:
             opened = number
-            shown.append(line[:start] if line[:start].strip() else "")
+            shown.append(active[:start] if active[:start].strip() else "")
     if opened:
         raise ValueError(f"{name}: the HTML comment opened on line {opened} is never closed by -->")
     return shown
@@ -503,7 +529,7 @@ def mapped_module(  # noqa: C901, PLR0915 - pre-existing size (C901 18, 62 state
     ) -> None:
         columns = ["Content"] if prose else headers[1:]
         layouts = []
-        for n, (line, quote, values) in enumerate(rows):
+        for n, (line, _, values) in enumerate(rows):
             row_id = "company" if company else f"r{n}"
             label = plain(values[0])
             content = (
@@ -538,7 +564,7 @@ def mapped_module(  # noqa: C901, PLR0915 - pre-existing size (C901 18, 62 state
                                 source_id=source_id,
                                 source_sha256=sha,
                                 locator=f"line {line}",
-                                quote=quote,
+                                quote=lines[line - 1],
                             ),
                         ),
                     )
