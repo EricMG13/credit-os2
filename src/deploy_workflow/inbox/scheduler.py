@@ -363,20 +363,29 @@ class Scheduler:
         pid = record.pid or self._pid_from_file(record)
         return pid > 0 and runs.alive(pid)
 
-    def _accepted_resume(
-        self, run_id: str, approved_digest: str, actor: submissions.RunActor | None
-    ) -> Record | None:
-        record = next(
+    def _finished_resume_for(self, run_id: str) -> Record | None:
+        return next(
             (
                 item
                 for item in self._records.values()
-                if item.resumed_from == run_id and item.digest == approved_digest
+                if item.resumed_from == run_id and item.status == "finished"
             ),
             None,
         )
+
+    def _accepted_resume(
+        self, run_id: str, approved_digest: str, actor: submissions.RunActor | None
+    ) -> Record | None:
+        matches = [
+            item
+            for item in self._records.values()
+            if item.resumed_from == run_id and item.digest == approved_digest
+        ]
+        if not matches:
+            return None
+        record = max(matches, key=lambda item: item.id)
         if (
-            record is not None
-            and actor is not None
+            actor is not None
             and record.account_id is not None
             and record.account_id != actor.account_id
         ):
@@ -411,6 +420,10 @@ class Scheduler:
                 else "A resumed run for this stopped run is already queued or running."
             )
             raise submissions.Refused(message)
+        if self._finished_resume_for(run_id) is not None:
+            raise submissions.Refused(
+                "This stopped run has already been resumed to a finished report."
+            )
         return record
 
     def issue_resume_preview(
@@ -444,16 +457,16 @@ class Scheduler:
             raise submissions.Refused(ANALYST_NAME_RULE)
         return submitted_by, None
 
-    def _verify_resume_approval(
+    def _fresh_resume_approval(
         self,
         run_id: str,
         approved_digest: str,
         actor: submissions.RunActor | None,
         expected_cap: str | None = None,
-    ) -> submissions.IssuedApproval:
+    ) -> submissions.IssuedApproval | None:
         approval = submissions.issued_resume_approval(self.layout, run_id, actor)
         if not approval.digest:
-            raise submissions.Refused(submissions.NO_SUMMARY_ISSUED)
+            return None
         if actor is not None:
             if (approval.actor_id, approval.actor_name) != (actor.account_id, actor.analyst_name):
                 raise submissions.Refused(
@@ -470,6 +483,27 @@ class Scheduler:
                 "The stopped run changed after preview; review the resume summary again."
             )
         return approval
+
+    def _prepare_resume_under_lock(
+        self,
+        run_id: str,
+        approved_digest: str,
+        actor: submissions.RunActor | None,
+        *,
+        expected_cap: str | None = None,
+    ) -> tuple[bool, Record]:
+        """Return ``(True, existing)`` on idempotent replay or ``(False, old)`` when ready."""
+        fresh = self._fresh_resume_approval(
+            run_id, approved_digest, actor, expected_cap=expected_cap
+        )
+        if fresh is None:
+            if existing := self._accepted_resume(run_id, approved_digest, actor):
+                return True, existing
+            raise submissions.Refused(submissions.NO_SUMMARY_ISSUED)
+        old = self._check_resume_preconditions(run_id, for_preview=False)
+        if len(self._with_status("queued")) >= MAX_QUEUED:
+            raise submissions.Refused("too many runs are waiting; try again later")
+        return False, old
 
     def _build_resumed_record(
         self,
@@ -544,12 +578,9 @@ class Scheduler:
             raise submissions.Refused(submissions.NO_SUMMARY_ISSUED)
         approver, account_id = self._resume_approver(actor, submitted_by)
         with self.lock:
-            if existing := self._accepted_resume(run_id, approved_digest, actor):
+            is_replay, existing = self._prepare_resume_under_lock(run_id, approved_digest, actor)
+            if is_replay:
                 return existing
-            self._check_resume_preconditions(run_id, for_preview=False)
-            if len(self._with_status("queued")) >= MAX_QUEUED:
-                raise submissions.Refused("too many runs are waiting; try again later")
-            self._verify_resume_approval(run_id, approved_digest, actor)
         plan = submissions.inspect_resume(
             self.layout,
             run_id,
@@ -562,16 +593,15 @@ class Scheduler:
                 "The stopped run changed after preview; review the resume summary again."
             )
         with self.lock:
-            if existing := self._accepted_resume(run_id, approved_digest, actor):
-                return existing
-            old = self._check_resume_preconditions(run_id, for_preview=False)
-            if len(self._with_status("queued")) >= MAX_QUEUED:
-                raise submissions.Refused("too many runs are waiting; try again later")
+            is_replay, old = self._prepare_resume_under_lock(
+                run_id, approved_digest, actor, expected_cap=str(plan.cap)
+            )
+            if is_replay:
+                return old
             if not self.model_available(old.model, old.effort):
                 raise submissions.Refused(
                     "This model and effort are unavailable on the Copilot seat."
                 )
-            self._verify_resume_approval(run_id, approved_digest, actor, expected_cap=str(plan.cap))
             new_id = self._new_id()
             self._stage_resume_under_lock(run_id, plan, new_id)
             record = self._build_resumed_record(new_id, old, plan, approver, account_id)

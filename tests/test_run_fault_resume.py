@@ -800,9 +800,10 @@ def test_tampered_staged_files_fail_before_launch_and_active_guard_and_idempoten
 
     # Idempotent retry with same (run_id, digest) returns same record even after failure
     assert scheduler.resume(old.id, p_a1["digest"], actor=actor1).id == resumed.id
-    # Different actor with same (run_id, digest) gets refused
+    # Different actor without a fresh preview gets refused on idempotent replay
+    actor3 = submissions.RunActor(3, "Carol A")
     with pytest.raises(submissions.Refused, match="another account"):
-        scheduler.resume(old.id, p_a1["digest"], actor=actor2)
+        scheduler.resume(old.id, p_a1["digest"], actor=actor3)
 
     # Sweep cleans stale .resume-*.issued files
     old_file = lay.state / f".resume-{old.id}-a2.issued"
@@ -1833,3 +1834,233 @@ def test_run_activity_intermediate_ancestor_manifest_validation(root: Path) -> N
         encoding="utf-8",
     )
     assert run_activity.reply(lay, "r2").body["execution"] is None
+
+
+def _fail_staged_run_prelaunch(lay: Any, scheduler: Scheduler, run_id: str) -> None:
+    resp_file = next((lay.runs / run_id / "requests/CP-0").glob("*/1.response.md"))
+    resp_file.write_text(f"tampered {run_id}", encoding="utf-8")
+    with mock.patch.object(runs, "start") as start_spy:
+        scheduler.step()
+        start_spy.assert_not_called()
+    assert not (lay.runs / run_id / "workflow.json").exists()
+    assert {r.id: r for r in load_all(lay)}[run_id].status == "failed"
+
+
+def _post_resume_http(
+    port: int, run_id: str, preview: dict[str, Any], submitted_by: str, hdr: dict[str, str]
+) -> tuple[int, dict[str, Any]]:
+    return _http_call(
+        port,
+        "POST",
+        f"/api/runs/{run_id}/resume",
+        {"approved": True, "digest": preview["digest"], "submitted_by": submitted_by},
+        headers={**hdr, service.SHOWN_CAP_HEADER: str(preview["cap"])},
+    )
+
+
+def test_post_failure_resume_retry_and_idempotency(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
+    sched_init, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
+    sched_init.close()
+    lay = layout(root)
+    accounts_dir = tmp_path / "accounts_retry"
+    a1_id, a1_tok = _mint_account(
+        accounts_dir,
+        object_id="oid-retry-a1",
+        given_name="Alice",
+        family_name="Analyst",
+        profile_type="analyst",
+    )
+    a1_hdr = {"Cookie": f"{COOKIE}={a1_tok}"}
+    web = _minimal_web(tmp_path / "web_retry")
+    path = f"/api/runs/{old.id}/resume"
+    models = {"gpt-6.1-sol": frozenset({"medium", "high"})}
+
+    with (
+        react_frontend.make_server(
+            root, web=web, sign_in=True, accounts_dir=accounts_dir, copilot_models=models
+        ) as srv,
+        _serve_thread(srv) as port,
+    ):
+        assert srv.scheduler is not None
+        st_p1, p1 = _http_call(port, "GET", path, headers=a1_hdr)
+        assert st_p1 == 200
+        st_r2, r2_body = _post_resume_http(port, old.id, p1, "Alice A", a1_hdr)
+        assert st_r2 == 200
+        r2_id = r2_body["run"]
+        assert not (lay.state / f".resume-{old.id}-a1.issued").exists()
+
+        _fail_staged_run_prelaunch(lay, srv.scheduler, r2_id)
+
+        ended = {item["id"]: item for item in run_activity.listing(lay).body["ended"]}[old.id]
+        detail = run_activity.reply(lay, old.id).body
+        assert ended.get("resumable") is True and "active_resume" not in ended
+        assert detail.get("resumable") is True and "active_resume" not in detail
+
+        # Idempotent POST replay WITHOUT a new GET still returns dead R2
+        st_rep, rep_body = _post_resume_http(port, old.id, p1, "Alice A", a1_hdr)
+        assert st_rep == 200 and rep_body["run"] == r2_id and rep_body["status"] == "failed"
+
+        # Same actor: fresh GET + POST queues brand-new R3 and clears .issued
+        st_p2, p2 = _http_call(port, "GET", path, headers=a1_hdr)
+        assert st_p2 == 200 and (lay.state / f".resume-{old.id}-a1.issued").is_file()
+        st_r3, r3_body = _post_resume_http(port, old.id, p2, "Alice A", a1_hdr)
+        assert st_r3 == 200
+        r3_id = r3_body["run"]
+        assert r3_id != r2_id and r3_body["status"] == "queued"
+        assert {r.id: r for r in load_all(lay)}[r3_id].account_id == a1_id
+        assert not (lay.state / f".resume-{old.id}-a1.issued").exists()
+
+        # Subsequent idempotent POST replay returns R3 (latest), NOT dead R2
+        st_rep3, rep3_body = _post_resume_http(port, old.id, p2, "Alice A", a1_hdr)
+        assert st_rep3 == 200 and rep3_body["run"] == r3_id and rep3_body["status"] == "queued"
+
+
+def test_post_failure_resume_different_analyst_after_failure(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
+    sched_init, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
+    sched_init.close()
+    lay = layout(root)
+    accounts_dir = tmp_path / "accounts_multi"
+    _, a1_tok = _mint_account(
+        accounts_dir,
+        object_id="oid-multi-a1",
+        given_name="Alice",
+        family_name="Analyst",
+        profile_type="analyst",
+    )
+    a2_id, a2_tok = _mint_account(
+        accounts_dir,
+        object_id="oid-multi-a2",
+        given_name="Bob",
+        family_name="Analyst",
+        profile_type="analyst",
+    )
+    a1_hdr = {"Cookie": f"{COOKIE}={a1_tok}"}
+    a2_hdr = {"Cookie": f"{COOKIE}={a2_tok}"}
+    web = _minimal_web(tmp_path / "web_multi")
+    path = f"/api/runs/{old.id}/resume"
+    models = {"gpt-6.1-sol": frozenset({"medium", "high"})}
+
+    with (
+        react_frontend.make_server(
+            root, web=web, sign_in=True, accounts_dir=accounts_dir, copilot_models=models
+        ) as srv,
+        _serve_thread(srv) as port,
+    ):
+        assert srv.scheduler is not None
+        _, p1 = _http_call(port, "GET", path, headers=a1_hdr)
+        st_r2, r2_body = _post_resume_http(port, old.id, p1, "Alice A", a1_hdr)
+        assert st_r2 == 200
+        r2_id = r2_body["run"]
+        _fail_staged_run_prelaunch(lay, srv.scheduler, r2_id)
+
+        # Unpreviewed second analyst replay is still refused
+        st_unp, unp_body = _post_resume_http(port, old.id, p1, "Bob A", a2_hdr)
+        assert st_unp == 400 and "another account" in unp_body["error"]
+
+        # Different signed-in analyst: fresh GET + POST queues R3 under actor2's account_id
+        st_pa2, pa2 = _http_call(port, "GET", path, headers=a2_hdr)
+        assert st_pa2 == 200 and (lay.state / f".resume-{old.id}-a2.issued").is_file()
+        st_r3, r3_body = _post_resume_http(port, old.id, pa2, "Bob A", a2_hdr)
+        assert st_r3 == 200
+        r3_id = r3_body["run"]
+        assert r3_id != r2_id and r3_body["status"] == "queued"
+        assert not (lay.state / f".resume-{old.id}-a2.issued").exists()
+        assert {r.id: r for r in load_all(lay)}[r3_id].account_id == a2_id
+
+        # Replay by actor2 returns R3 (latest); unpreviewed replay by actor1 hits R3 owner check
+        st_rep, rep_body = _post_resume_http(port, old.id, pa2, "Bob A", a2_hdr)
+        assert st_rep == 200 and rep_body["run"] == r3_id
+        assert _post_resume_http(port, old.id, p1, "Alice A", a1_hdr)[0] == 400
+
+
+def test_finished_resume_blocks_further_resume_but_preserves_idempotent_replay(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
+    lay = layout(root)
+    actor1 = submissions.RunActor(1, "Alice A")
+    actor2 = submissions.RunActor(2, "Bob A")
+
+    # Actor2 previews while old is still resumable (leaves unused .issued on disk)
+    p2 = scheduler.issue_resume_preview(old.id, actor=actor2)
+    p1 = scheduler.issue_resume_preview(old.id, actor=actor1)
+    r2 = scheduler.resume(old.id, p1["digest"], actor=actor1)
+
+    monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps({}))
+    pump(
+        scheduler,
+        lambda: all(r.status not in ("queued", "running") for r in load_all(lay)),
+        limit=120,
+    )
+    assert {r.id: r for r in load_all(lay)}[r2.id].status == "finished"
+
+    # run_activity.listing and reply omit resumable on old
+    ended = {item["id"]: item for item in run_activity.listing(lay).body["ended"]}[old.id]
+    detail = run_activity.reply(lay, old.id).body
+    assert "resumable" not in ended and "active_resume" not in ended
+    assert "resumable" not in detail and "active_resume" not in detail
+
+    with _serve_thread(service.make_server(scheduler, "127.0.0.1", 0)) as port:
+        # Unauthenticated local GET refuses with 400 and writes no .issued file
+        st_get, body_get = _http_call(port, "GET", f"/api/runs/{old.id}/resume")
+        assert st_get == 400
+        assert "already been resumed to a finished report" in body_get["error"]
+        assert not (lay.state / f".resume-{old.id}-local.issued").exists()
+
+    # Same check with signed-in actors via scheduler/HTTP rules:
+    with pytest.raises(submissions.Refused, match="finished report"):
+        scheduler.issue_resume_preview(old.id, actor=actor1)
+    assert not (lay.state / f".resume-{old.id}-a1.issued").exists()
+
+    # Unused pre-existing preview from actor2 is also refused once R2 is finished
+    with pytest.raises(submissions.Refused, match="finished report"):
+        scheduler.resume(old.id, p2["digest"], actor=actor2)
+
+    # Idempotent replay of R2's original digest WITHOUT a new GET still returns R2 (finished)
+    replayed = scheduler.resume(old.id, p1["digest"], actor=actor1)
+    assert replayed.id == r2.id and replayed.status == "finished"
+
+    # Also verify HTTP POST idempotent replay returns 200 when R2 is local (account_id=None)
+    r2_local = Record(**{**asdict(replayed), "account_id": None})
+    save(lay, r2_local)
+    scheduler._records[r2_local.id] = r2_local
+    with _serve_thread(service.make_server(scheduler, "127.0.0.1", 0)) as port:
+        st_post, post_body = _http_call(
+            port,
+            "POST",
+            f"/api/runs/{old.id}/resume",
+            {"approved": True, "digest": p1["digest"], "submitted_by": "Alice A"},
+            headers={service.SHOWN_CAP_HEADER: str(p1["cap"])},
+        )
+        assert st_post == 200
+        assert post_body["run"] == r2.id and post_body["status"] == "finished"
+
+
+def test_run_activity_truncated_or_missing_events_agrees_resumable(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
+    lay = layout(root)
+    events_file = lay.runs / old.id / "events.jsonl"
+    assert events_file.is_file()
+
+    # Truncated events.jsonl (module_accepted missing)
+    events_file.write_text('{"event": "module_started", "module": "CP-0"}\n', encoding="utf-8")
+    ended_trunc = {item["id"]: item for item in run_activity.listing(lay).body["ended"]}[old.id]
+    reply_trunc = run_activity.reply(lay, old.id).body
+    assert ended_trunc.get("resumable") is True
+    assert reply_trunc.get("resumable") is True
+
+    # Missing events.jsonl
+    events_file.unlink()
+    ended_miss = {item["id"]: item for item in run_activity.listing(lay).body["ended"]}[old.id]
+    reply_miss = run_activity.reply(lay, old.id).body
+    assert ended_miss.get("resumable") is True
+    assert reply_miss.get("resumable") is True

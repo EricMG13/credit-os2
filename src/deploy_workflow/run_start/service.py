@@ -556,18 +556,18 @@ class Handler(http_base.Handler):
         self, run_id: str, digest: str, actor: submissions.RunActor | None
     ) -> None:
         """Refuse a resume whose page did not show the issued resume spending cap."""
-        taken = self._guarded(
-            lambda: self._service.scheduler.record_of_resume(run_id, digest, actor)
+        approval = self._guarded(
+            lambda: submissions.issued_resume_approval(self._layout, run_id, actor)
         )
-        if taken is not None:
-            expected_cap = taken.cap
-        else:
-            approval = self._guarded(
-                lambda: submissions.issued_resume_approval(self._layout, run_id, actor)
-            )
-            if not approval.digest or not approval.cap:
-                raise refuse(400, submissions.NO_SUMMARY_ISSUED)
+        if approval.digest and approval.cap:
             expected_cap = approval.cap
+        else:
+            taken = self._guarded(
+                lambda: self._service.scheduler.record_of_resume(run_id, digest, actor)
+            )
+            if taken is None:
+                raise refuse(400, submissions.NO_SUMMARY_ISSUED)
+            expected_cap = taken.cap
         if self.headers.get_all(SHOWN_CAP_HEADER) != [expected_cap]:
             raise refuse(
                 400,

@@ -280,6 +280,13 @@ def _active_resumes(records: Sequence[runs.Record]) -> dict[str, str]:
     }
 
 
+def _finished_resumes(records: Sequence[runs.Record]) -> frozenset[str]:
+    """Return stopped run IDs that already have a finished resumed child run."""
+    return frozenset(
+        item.resumed_from for item in records if item.resumed_from and item.status == "finished"
+    )
+
+
 def _resume_fields_for_live(record: runs.Record) -> dict[str, Any]:
     return {"resumed_from": record.resumed_from} if record.resumed_from else {}
 
@@ -289,15 +296,17 @@ def _resume_fields_for_ended(
     record: runs.Record,
     active_resumes: Mapping[str, str],
     *,
+    finished_resumes: frozenset[str] = frozenset(),
     manifest: dict[str, Any] | None = None,
-    states: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     fields: dict[str, Any] = {}
     if record.resumed_from:
         fields["resumed_from"] = record.resumed_from
     if active := active_resumes.get(record.id):
         fields["active_resume"] = active
-    elif submissions.can_resume_fast(layout, record, manifest=manifest, states=states):
+    elif record.id not in finished_resumes and submissions.can_resume_fast(
+        layout, record, manifest=manifest
+    ):
         fields["resumable"] = True
     return fields
 
@@ -402,6 +411,7 @@ def listing(layout: Layout) -> http_base.Reply:
     root = layout.runs.resolve()
     by_id = {item.id: item for item in records}
     active = _active_resumes(saved)
+    finished = _finished_resumes(saved)
     return http_base.Reply(
         200,
         {
@@ -441,7 +451,7 @@ def listing(layout: Layout) -> http_base.Reply:
                     "reason": _shown(layout, item.reason),
                     "ended_at": item.ended_at,
                     "submitted_by": item.submitted_by,
-                    **_resume_fields_for_ended(layout, item, active),
+                    **_resume_fields_for_ended(layout, item, active, finished_resumes=finished),
                 }
                 for item in ended
             ],
@@ -471,12 +481,13 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
     modules = _planned(manifest, states)
     by_id = {item.id: item for item in readable}
     active = _active_resumes(readable)
+    finished = _finished_resumes(readable)
     resume_fields = _resume_fields_for_ended(
         layout,
         record,
         active,
+        finished_resumes=finished,
         manifest=manifest,
-        states={code: state for code, state in modules},
     )
     if record.resumed_from:
         resume_fields["retained_modules"] = list(record.retained_modules)
