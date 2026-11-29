@@ -1,0 +1,101 @@
+/* --- Tokens & Limitations (PR-B0a) --- */
+:root {
+  --cs-canvas: rgb(245 247 251);
+  --cs-surface: var(--color-surface-card);
+  --cs-surface-muted: rgb(248 250 252);
+  --cs-surface-well: rgb(241 245 249);
+  --cs-ink: rgb(15 23 42);
+  --cs-ink-secondary: rgb(71 85 105);
+  --cs-ink-muted: rgb(82 94 112);
+  --cs-ink-inverse: var(--color-white);
+  --cs-border: rgb(226 232 240);
+  --cs-border-control: rgb(113 113 122);
+  --cs-border-strong: rgb(203 213 225);
+  --cs-accent: var(--color-action);
+  --cs-accent-hover: var(--color-action-hover);
+  --cs-accent-soft: var(--color-action-subtle);
+  --cs-accent-edge: var(--color-brand-200);
+  --cs-shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.03);
+  --cs-shadow-float: 0 16px 40px rgb(15 23 42 / 0.14), 0 2px 8px rgb(15 23 42 / 0.06);
+  --cs-radius-card: 16px;
+  --cs-radius-control: 10px;
+  --cs-radius-chip: 8px;
+  --cs-radius-pill: 9999px;
+  --cs-dir-better: var(--color-better-mark);
+  --cs-dir-worse: var(--color-worse-mark);
+  --cs-st-delivered: var(--color-action);
+  --cs-st-neutral: var(--color-category-8);
+  --cs-cash-ink: var(--cs-ink);
+  --cs-cash-surface: var(--cs-surface-well);
+  --cs-topbar-h: 56px;
+  --cs-pad-main-y: 24px;
+  --cs-pad-main-x: 32px;
+  --cs-pad-card: 20px;
+  --cs-gap: 14px;
+  --cs-control-h: 34px;
+}
+:where([data-density="compact"]) {
+  --cs-topbar-h: 48px;
+  --cs-pad-main-y: 16px;
+  --cs-pad-main-x: 24px;
+  --cs-pad-card: 14px;
+  --cs-gap: 10px;
+  --cs-control-h: 32px;
+}
+.cs-root {
+  @apply flex min-h-screen flex-col bg-[var(--cs-canvas)] font-[var(--font-body)] text-[var(--cs-ink)] caret-[var(--cs-accent)];
+  scrollbar-color: var(--cs-border-strong) transparent;
+}
+.cs-root [hidden] {
+  display: none !important;
+}
+.cs-root ::selection {
+  background-color: var(--color-action-subtle-hover);
+  color: var(--cs-ink);
+}
+:where(.cs-root)
+  :is(a, button, input, select, textarea, summary, [tabindex]):not(
+    main[tabindex="-1"]
+  ):focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  :where(.cs-root)
+    :is(a, button, input, select, textarea, summary, [tabindex]):not(
+      main[tabindex="-1"]
+    ):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+.cs-num {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.cs-heading {
+  text-wrap: balance;
+}
+.cs-util-btn {
+  @apply inline-flex min-h-[var(--cs-control-h)] min-w-8 cursor-pointer items-center justify-center gap-[7px] rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] px-[11px] text-[13px] font-medium whitespace-nowrap text-[var(--cs-ink)] transition-colors duration-150 hover:enabled:bg-[var(--cs-surface-well)] disabled:cursor-not-allowed disabled:opacity-60;
+}
+.cs-util-btn[aria-pressed="true"] {
+  @apply border-[var(--cs-accent)] bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
+}
+.cs-util-btn[aria-pressed="true"] .cs-util-dot {
+  background-color: var(--cs-accent);
+}
+.cs-limitation {
+  @apply flex items-start gap-2.5 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3.5 py-2.5 text-[13px] leading-normal text-[var(--cs-ink-secondary)];
+}
+.cs-limitation.is-warning {
+  @apply border-[var(--color-warning-edge)] bg-[var(--color-warning-fill)] text-[var(--color-warning-text)];
+}
+.cs-limitation.is-warning .cs-limitation-icon {
+  color: var(--color-worse-mark);
+}
+.cs-empty {
+  @apply mx-auto my-6 flex max-w-[480px] flex-col items-center gap-3 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] px-6 py-7 text-center shadow-[var(--cs-shadow-card)];
+}
+.cs-error {
+  @apply flex flex-col gap-1.5 rounded-[var(--cs-radius-card)] border border-[var(--color-error-edge)] bg-[var(--color-error-fill)] px-[18px] py-4 text-[var(--color-error-text)] shadow-[var(--cs-shadow-card)];
+}

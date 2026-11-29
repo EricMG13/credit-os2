@@ -244,13 +244,14 @@ on the well surface. Tooltip supporting text is `#D4D4D8`.
   is established (no better or worse for a negative leverage multiple). Signal colour never
   appears without a word or icon. Red is kept for failures, invalid input and a refusal at run
   start, never for a finding.
-- **Gaps:** a gap is one of two forms (owner, 2026-11-25): a figure-sized hatched note in a titled
-  tile, with at most one link to Evidence, or a line-sized hatched swatch with the sentence. A gap says only what the page
-  checked ("This page could not read the rating history.") or the module's own reason as written.
-  Reader words only: no "handoff", register, id or file name outside Evidence. A lead does not
-  say "the module" (it is drawn on that module's own page); elsewhere "module" is the reader's
-  word for a part of the report, as on the Modules page. A module-written word ("n.m.", "—") is
-  drawn as written; a written dash is not a missing value.
+- **Gaps (`OD-03`, 2026-11-28):** Hatched absence boxes and `"This page could not read..."` error
+  scaffolds are retired for all clean-sheet screens in favor of consequential-limitation grammar:
+  omit irrelevant unavailable panels, place concise inline limitations beside affected judgements,
+  preserve true time-series gaps without interpolating or inventing values, and keep reader words
+  only (no `"handoff"`, register, id or file name outside Evidence; a lead does not say `"the module"`,
+  and a module-written word such as `"n.m."` or `"—"` is drawn as written). Legacy `web/src/styles/theme.css`
+  and `docs/design/design-system.md` tokens remain quarantined strictly for not-yet-rebuilt screens
+  (`S02`–`S59`) during screen-by-screen cutover; only `web/public/symbol.svg` carries over visually.
 - **Type:** Geist 400/500/600 for text and headings; Geist Mono 400/500 with tabular numerals for
   figures, codes and axis labels. Ramp (size / line): display 44/48, h1 32/38, h2 24/30,
   h3 20/28, h4 18/26, lead 18/28, body 15/24, small 14/22, caption 12/16, metric 36/40,

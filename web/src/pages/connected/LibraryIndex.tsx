@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { ArrowUp, BookOpen01, SearchLg } from "@untitledui/icons";
-import { Alert } from "@/components/alert/Alert";
-import { EmptyState } from "@/components/application/empty-state/empty-state";
+import { ArrowUp, SearchLg } from "@untitledui/icons";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { Callout } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
+import { CleanEmptyState, CleanErrorState, InlineLimitation } from "../../clean-sheet/Limitations";
 import { PageHeader } from "../../shell/PageHeader";
 import { card } from "./layout";
 import { useCanStart } from "./startAction";
@@ -240,10 +239,10 @@ function MatchRuns({
               />
             ))}
           </ul>
-          <p className="reading-copy max-w-3xl text-caption text-text-tertiary">
-            Decision: the Library shows a committee decision only with a recorded clearance. A
-            report’s Committee decision page shows what the module wrote.
-          </p>
+          <InlineLimitation label="Decision">
+            the Library shows a committee decision only with a recorded clearance. A report’s
+            Committee decision page shows what the module wrote.
+          </InlineLimitation>
         </div>
       )}
     </div>
@@ -268,17 +267,24 @@ function useLibrary() {
   const [value, setValue] = useState<LibraryIndex | null>();
   const [problem, setProblem] = useState<Problem>();
   const [attempts, setAttempts] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const retryingRef = useRef(false);
   useEffect(() => {
     const controller = new AbortController();
     getLibraryIndex(controller.signal).then(
       (index) => {
         if (controller.signal.aborted) return;
+        retryingRef.current = false;
         setValue(index);
         setProblem(undefined);
+        setRetrying(false);
       },
       (failure: unknown) => {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
+          retryingRef.current = false;
           setProblem(isUnreachable(failure) ? "unreachable" : "failed");
+          setRetrying(false);
+        }
       },
     );
     return () => {
@@ -286,37 +292,30 @@ function useLibrary() {
     };
   }, [attempts]);
   const retry = () => {
+    if (retryingRef.current) return;
+    retryingRef.current = true;
+    setRetrying(true);
     setAttempts((count) => count + 1);
   };
-  return { value, problem, retry };
+  return { value, problem, retrying, retry };
 }
 
 function EmptyLibrary({ readOnly }: { readOnly: boolean }) {
   return (
-    <EmptyState>
-      <EmptyState.Header>
-        <EmptyState.FeaturedIcon icon={BookOpen01} />
-      </EmptyState.Header>
-      <EmptyState.Content>
-        <EmptyState.Title>No reports yet</EmptyState.Title>
-        <EmptyState.Description>
-          Reports appear here after they’re published.
-          {readOnly ? "" : " Start a run to publish the first."}
-        </EmptyState.Description>
-      </EmptyState.Content>
-      {!readOnly && (
-        <EmptyState.Footer>
-          <Button href="/start">Start a run</Button>
-        </EmptyState.Footer>
-      )}
-    </EmptyState>
+    <CleanEmptyState
+      title="No reports yet"
+      description={`Reports appear here after they’re published.${
+        readOnly ? "" : " Start a run to publish the first."
+      }`}
+      action={readOnly ? undefined : { label: "Start a run", href: "/start" }}
+    />
   );
 }
 
 export { resetCardFindings } from "./libraryRows/CreditView";
 
 export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
-  const { value, problem, retry } = useLibrary();
+  const { value, problem, retrying, retry } = useLibrary();
   const [filters, setFilters] = useState<LibraryFilters>(filtersFromAddress);
   useEffect(() => {
     document.title = "Library — Credit OS";
@@ -344,17 +343,12 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
       <PageHeader title="Library" />
       <section className="mt-6 grid gap-4">
         {problem && (
-          <Alert
-            tone="error"
+          <CleanErrorState
             title={PROBLEMS[problem].title}
-            action={
-              <Button size="sm" color="secondary" onPress={retry}>
-                Try again
-              </Button>
-            }
-          >
-            {PROBLEMS[problem].text}
-          </Alert>
+            description={PROBLEMS[problem].text}
+            onRetry={retry}
+            isRetrying={retrying}
+          />
         )}
         {value === undefined && !problem && (
           <div role="status" aria-label="Loading reports" className="grid gap-2">
