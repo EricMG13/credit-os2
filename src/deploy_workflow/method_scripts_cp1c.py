@@ -211,18 +211,24 @@ def _columns(table: Table) -> dict[str, list[tuple[int, int | None, str]]]:
     return out
 
 
-def _series(text: str, metric: str, register: str | None = None) -> _Series | str:
-    registers = (register,) if register in ("T4.8", "T4.9") else BENCHMARKS
+def _find_series(
+    text: str,
+    metric: str,
+    registers: tuple[str, ...],
+    *,
+    symmetric_alias: bool = False,
+) -> list[_Series]:
     found: list[_Series] = []
     base = _base_metric(metric)
     for ident in registers:
         if isinstance(table := register_table(text, ident), str):
             continue
         cols = _columns(table)
+        allow_alt = symmetric_alias or ident == "T4.9"
         slots = (
             cols.get(_key(metric))
             or cols.get(base)
-            or (cols.get(alt, []) if ident == "T4.9" and (alt := _t49_alt(base)) else [])
+            or (cols.get(alt, []) if allow_alt and (alt := _t49_alt(base)) else [])
         )
         comp, calc = _status_columns(table[0])
         for at, part, header in slots:
@@ -234,6 +240,18 @@ def _series(text: str, metric: str, register: str | None = None) -> _Series | st
                     _Peer(_plain(row[0]), cell, _unit(cell, header), *_statuses(row, comp, calc))
                 )
             found.append(_Series(ident, tuple(peers)))
+    return found
+
+
+def _has_both_t48_and_t49(text: str, metric: str) -> bool:
+    found = _find_series(text, metric, ("T4.8", "T4.9"), symmetric_alias=True)
+    usable = {s.register for s in found if any(_value(p.cell) is not None for p in s.peers)}
+    return usable == {"T4.8", "T4.9"}
+
+
+def _series(text: str, metric: str, register: str | None = None) -> _Series | str:
+    registers = (register,) if register in ("T4.8", "T4.9") else BENCHMARKS
+    found = _find_series(text, metric, registers)
     return (
         found[0]
         if len(found) == 1
@@ -464,6 +482,14 @@ def _t46(stated: _Stated, text: str, loaded: Loaded) -> tuple[list[Outcome], str
         )
         fig = f"Benchmark separation: {stated.metric}"
         return [_contradiction(fig, "T4.6", stated.metric, stated.metric, why)], None
+    if source is None and _has_both_t48_and_t49(text, stated.metric):
+        why = (
+            f"Both T4.8 (Public Trading) and T4.9 (Precedent M&A) hold `{stated.metric}` "
+            "multiples; T4.6 must report separate T4.8 Public Trading and T4.9 Precedent M&A "
+            "rows rather than pooling them"
+        )
+        fig = f"Benchmark separation: {stated.metric}"
+        return [_contradiction(fig, "T4.6", stated.metric, stated.metric, why)], None
 
     def where(stat: str) -> core._Where:
         return core._Where("CP-1C", PEER_STATISTICS, f"Peer {stat}: {stated.metric}", "T4.6")
@@ -523,7 +549,11 @@ def _build_t46_index(
 
 
 def _match_t46_row(
-    method: str, row_source: str | None, by_key: _T46ByKey, by_base: _T46ByBase
+    method: str,
+    row_source: str | None,
+    by_key: _T46ByKey,
+    by_base: _T46ByBase,
+    text: str = "",
 ) -> tuple[_Stated | None, str | None]:
     base = _canonical_metric(_base_metric(method), row_source)
     if not base:
@@ -532,10 +562,12 @@ def _match_t46_row(
         matches = by_key.get((base, row_source), [])
         return (matches[0] if len(matches) == 1 else None), None
     t49_base = _canonical_metric(base, "T4.9")
-    if by_key.get((base, "T4.8")) and by_key.get((t49_base, "T4.9")):
+    if (by_key.get((base, "T4.8")) and by_key.get((t49_base, "T4.9"))) or (
+        text and _has_both_t48_and_t49(text, base)
+    ):
         return None, (
             "T4.10 must state whether it uses T4.8 (Public Trading) or T4.9 (Precedent M&A) "
-            "when both T4.8 and T4.9 multiples exist in T4.6"
+            "when both T4.8 and T4.9 multiples exist"
         )
     candidates = [r for _, r in by_base.get(base, [])]
     return (candidates[0] if len(candidates) == 1 else None), None
@@ -564,7 +596,7 @@ def _t410(
                 _contradiction(f"Implied EV separation: {label}", "T4.10", label, label, why)
             )
             continue
-        stated, conflict = _match_t46_row(label, row_src, by_key, by_base)
+        stated, conflict = _match_t46_row(label, row_src, by_key, by_base, text)
         if conflict is not None:
             out.append(
                 _contradiction(f"Implied EV separation: {label}", "T4.10", label, label, conflict)
@@ -757,9 +789,19 @@ def _parse_operand(
     return _Operand(read[0], read[1], cell, c, s, period_raw, _parse_period_end(period_raw))
 
 
+def _strip_trailing_parens(cell: str) -> str:
+    return re.sub(r"\s*\([^)]*\)\s*$", "", _plain(cell)).strip()
+
+
 def _col_index(header: list[str], names: tuple[str, ...]) -> int | None:
     labels = [_label(h) for h in header]
-    return next((labels.index(name) for name in names if name in labels), None)
+    stripped = [_label(_strip_trailing_parens(h)) for h in header]
+    for name in names:
+        if name in labels:
+            return labels.index(name)
+        if name in stripped:
+            return stripped.index(name)
+    return None
 
 
 def _read_pipe_table(lines: list[str], start: int) -> tuple[Table | None, int]:
@@ -1023,7 +1065,7 @@ def _ev_crosschecks(
             (_T48_EV, ("ev/ebitda",)) if reg == "T4.8" else (_T49_EV, ("tv/ebitda", "ev/ebitda"))
         )
         m_col = _col_index(table[0], m_al)
-        m_lbl = _plain(table[0][m_col]) if m_col is not None else "EV/EBITDA"
+        m_lbl = _strip_trailing_parens(table[0][m_col]) if m_col is not None else "EV/EBITDA"
         for row in table[1]:
             if _is_missing(entity := _plain(row[0]), loaded.tables):
                 continue
@@ -1120,6 +1162,12 @@ _REP_EBITDA_RE = re.compile(
 )
 _ADJ_WORD = re.compile(r"\b(?:adjusted|adj\.?)\b", re.IGNORECASE)
 _REP_WORD = re.compile(r"\b(?:reported|unadjusted)\b", re.IGNORECASE)
+_AP_LABEL_RE = re.compile(r"\bAP\d+\s*\([^)]*\)", re.IGNORECASE)
+_NON_EBITDA_ADJ_RE = re.compile(
+    r"\b(?:adjusted|adj\.?)\s+(?:int(?:erest)?|debt|net\s+debt|gross\s+debt|lev(?:erage)?|"
+    r"ffo|cov(?:erage)?|rev(?:enue)?|margin|capex|cash|fcf|free\s+cash\s+flow)\b",
+    re.IGNORECASE,
+)
 _TIER2_CUE = re.compile(
     r"\b(?:tier2_open|tier[- ]?2|reuters|bloomberg|financial\s+times|wsj|"
     r"wall\s+street\s+journal|press|news|media|article)\b",
@@ -1235,7 +1283,7 @@ def _tdr5_definitions(cpdr: str) -> dict[str, str]:
 
 
 def _accounting_basis(text: str) -> str | None:
-    norm = re.sub(r"\s+", " ", text)
+    norm = _AP_LABEL_RE.sub(" ", re.sub(r"\s+", " ", text))
     has_ifrs = bool(_IFRS_RE.search(norm))
     has_gaap = bool(_GAAP_RE.search(_NON_US_GAAP_RE.sub(" ", norm)))
     return (
@@ -1246,9 +1294,10 @@ def _accounting_basis(text: str) -> str | None:
 
 
 def _ebitda_basis(text: str, *, allow_bare: bool) -> str | None:
-    norm = re.sub(r"\s+", " ", text)
+    norm = _AP_LABEL_RE.sub(" ", re.sub(r"\s+", " ", text))
     has_eb = allow_bare or "ebitda" in norm.casefold()
-    has_adj = bool(_ADJ_EBITDA_RE.search(norm)) or (has_eb and bool(_ADJ_WORD.search(norm)))
+    adj_norm = _NON_EBITDA_ADJ_RE.sub(" ", norm)
+    has_adj = bool(_ADJ_EBITDA_RE.search(norm)) or (has_eb and bool(_ADJ_WORD.search(adj_norm)))
     rep_norm = _AS_REPORTED_RE.sub(" ", norm)
     has_rep = bool(_REP_EBITDA_RE.search(_NON_US_GAAP_RE.sub(" ", norm))) or (
         has_eb and bool(_REP_WORD.search(rep_norm))

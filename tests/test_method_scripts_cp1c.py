@@ -1088,3 +1088,151 @@ def test_lags_over_six_months_boundary_cases():
     assert cp1c._lags_over_six_months(date(2024, 8, 30), date(2025, 2, 28)) is False
     assert cp1c._lags_over_six_months(date(2024, 7, 31), date(2025, 2, 28)) is True
     assert cp1c._lags_over_six_months(date(2025, 6, 30), date(2024, 12, 31)) is False
+
+
+def test_unlabelled_pooled_t46_and_t410_rejected_when_both_t48_and_t49_hold_metric():
+    t46_pooled = (
+        "### T4.6 - Summary statistics\n\n"
+        "| Metric | Borrower Value | Peer Avg | Median | Min | Max | N |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| EV/EBITDA | — | 10.5x | 10.5x | 8.0x | 13.0x | 6 |\n\n"
+    )
+    t410_unlabelled = (
+        "### T4.10 - Implied enterprise value\n\n"
+        "| Method | Multiple Source/Value | Borrower Metric/Period | Low | Median | High |\n"
+        "|---|---|---|---|---|---|\n"
+        "| EV/EBITDA | T4.6 | EBITDA FY2024 USD 500m | USD 4,000m | USD 5,250m | USD 6,500m |\n\n"
+    )
+    text = _doc(_t48_basic() + _t49_basic() + t46_pooled + t410_unlabelled)
+    found = _by_figure(text)
+    assert found["Benchmark separation: EV/EBITDA"].status == "contradicted"
+    assert found["Implied EV separation: EV/EBITDA"].status == "contradicted"
+    assert "Implied EV Base: EV/EBITDA" not in found
+    issues = ms.issues("CP-1C", text)
+    assert any("T4.6 states EV/EBITDA" in i and "Both T4.8" in i for i in issues), issues
+    assert any("T4.10 states EV/EBITDA" in i and "T4.8" in i for i in issues), issues
+
+    # Cross-metric EV/Revenue <-> TV/Revenue pooling is also rejected.
+    t48_rev = (
+        "### T4.8 - Public trading comps\n\n"
+        "| Entity | EV | EV/Rev | Period | Comp Status |\n"
+        "|---|---|---|---|---|\n"
+        "| Peer A | 800 | 2.0x | 2024-12-31 | Comparable |\n"
+        "| Peer B | 1,000 | 3.0x | 2024-12-31 | Comparable |\n"
+        "| Peer C | 1,200 | 4.0x | 2024-12-31 | Comparable |\n\n"
+    )
+    t49_rev = (
+        "### T4.9 - Transaction comps\n\n"
+        "| Txn Name | TV | TV/Revenue | Period | Comp Status | Source |\n"
+        "|---|---|---|---|---|---|\n"
+        "| Deal 1 | 900 | 2.5x | 2024-12-31 | Comparable | S2 |\n"
+        "| Deal 2 | 1,100 | 3.5x | 2024-12-31 | Comparable | S2 |\n"
+        "| Deal 3 | 1,300 | 4.5x | 2024-12-31 | Comparable | S2 |\n\n"
+    )
+    t46_rev = (
+        "### T4.6 - Summary statistics\n\n"
+        "| Metric | Borrower Value | Peer Avg | Median | Min | Max | N |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| EV/Revenue | — | 3.25x | 3.25x | 2.0x | 4.5x | 6 |\n\n"
+    )
+    t410_rev = (
+        "### T4.10 - Implied enterprise value\n\n"
+        "| Method | Multiple Source/Value | Borrower Metric/Period | Low | Median | High |\n"
+        "|---|---|---|---|---|---|\n"
+        "| EV/Revenue | T4.6 | Revenue FY2024 USD 100m | USD 200m | USD 325m | USD 450m |\n\n"
+    )
+    rev_found = _by_figure(_doc(t48_rev + t49_rev + t46_rev + t410_rev))
+    assert rev_found["Benchmark separation: EV/Revenue"].status == "contradicted"
+    assert rev_found["Implied EV separation: EV/Revenue"].status == "contradicted"
+
+    # Single-table (only T4.8, or T4.8 + empty/none T4.9 placeholder) remains valid.
+    t46_single = (
+        "### T4.6 - Summary statistics\n\n"
+        "| Metric | Borrower Value | Peer Avg | Median | Min | Max | N |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| EV/EBITDA | — | Not calculable | 10.0x | 8.0x | 12.0x | 3 |\n\n"
+    )
+    t410_single = (
+        "### T4.10 - Implied enterprise value\n\n"
+        "| Method | Multiple Source/Value | Borrower Metric/Period | Low | Median | High |\n"
+        "|---|---|---|---|---|---|\n"
+        "| EV/EBITDA | T4.6 | EBITDA FY2024 USD 500m | USD 4,000m | USD 5,000m | USD 6,000m |\n\n"
+    )
+    assert ms.issues("CP-1C", _doc(_t48_basic() + t46_single + t410_single)) == ()
+    t49_none = (
+        "### T4.9 - Transaction comps\n\n"
+        "| Txn Name | TV | TV/EBITDA | Period | Comp Status | Source |\n"
+        "|---|---|---|---|---|---|\n"
+        "| none | — | — | — | Not Comparable | None |\n\n"
+    )
+    assert ms.issues("CP-1C", _doc(_t48_basic() + t49_none + t46_single + t410_single)) == ()
+
+
+def test_col_index_matches_unit_suffixed_headers_without_false_positives():
+    assert cp1c._col_index(["Entity", "Mkt Cap Date"], ("mkt cap",)) is None
+    assert cp1c._col_index(["Entity", "Mkt Cap Date", "Mkt Cap (USD m)"], ("mkt cap",)) == 2
+
+    hdr = (
+        "| Entity | Mkt Cap (USD m) | Debt (USD m) | Cash (USD m) | EV (USD m) "
+        "| EBITDA (USD m) | EV/EBITDA (x) | Period | Comp Status |\n"
+        "|---|---|---|---|---|---|---|---|---|\n"
+    )
+    t48_bad = (
+        "### T4.8 - Public trading comps\n\n"
+        + hdr
+        + "| Peer A | 600 | 300 | 100 | 850 | 100 | 9.5x | 2024-12-31 | Comparable |\n\n"
+    )
+    found = _by_figure(_doc(t48_bad))
+    assert found["EV identity: Peer A"].status == "disagreed"
+    assert found["EV/EBITDA cross-check: Peer A"].status == "disagreed"
+
+    t48_ok = (
+        "### T4.8 - Public trading comps\n\n"
+        + hdr
+        + "| Peer A | 600 | 300 | 100 | 800 | 100 | 8.0x | 2024-12-31 | Comparable |\n\n"
+    )
+    found_ok = _by_figure(_doc(t48_ok))
+    assert found_ok["EV identity: Peer A"].status == "agreed"
+    assert found_ok["EV/EBITDA cross-check: Peer A"].status == "agreed"
+    assert ms.issues("CP-1C", _doc(t48_ok)) == ()
+
+
+def test_comparability_ignores_ap_criterion_labels_and_non_ebitda_adj_metrics():
+    t42 = (
+        "### T4.2 - Metric alignment register\n\n"
+        "| Metric | Borrower Value/Period | Peer Entity | Peer Value/Period | AP1-AP11 "
+        "| Comparability Status | Limitation Notes |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| Net Leverage | 4.0x / 2024-12-31 | Peer A | 4.2x / 2024-12-31 "
+        "| AP5 (IFRS/US GAAP): both IFRS 16 | Comparable | Aligned |\n"
+        "| Net Leverage | 4.0x / 2024-12-31 | Peer B | 4.3x / 2024-12-31 "
+        "| AP7 (reported vs adjusted): both Adjusted EBITDA | Comparable | Aligned |\n\n"
+    )
+    assert ms.issues("CP-1C", _doc(t42)) == ()
+
+    t42_real_mismatch = t42.replace(
+        "| AP5 (IFRS/US GAAP): both IFRS 16 |",
+        "| AP5 (IFRS/US GAAP): borrower IFRS 16 vs peer US GAAP |",
+    ).replace(
+        "| AP7 (reported vs adjusted): both Adjusted EBITDA |",
+        "| AP7 (reported vs adjusted): borrower Reported EBITDA vs peer Adjusted EBITDA |",
+    )
+    found = _by_figure(_doc(t42_real_mismatch))
+    assert found["Comparability (accounting): Peer A"].status == "contradicted"
+    assert found["Comparability (EBITDA basis): Peer B"].status == "contradicted"
+
+    t45 = (
+        "### T4.5 - Credit metrics\n\n"
+        "| Entity | Total Leverage | Period | Metric Def | Comp Status |\n"
+        "|---|---|---|---|---|\n"
+        "| Borrower Co (borrower) | 4.0x | 2024-12-31 | Reported EBITDA | Comparable |\n"
+        "| Peer A | 4.2x | 2024-12-31 | Reported EBITDA; Adj Int Coverage aligned "
+        "| Comparable |\n\n"
+    )
+    assert ms.issues("CP-1C", _doc(t45)) == ()
+    assert cp1c._ebitda_basis("Reported EBITDA; Adj Int Coverage aligned", allow_bare=True) == (
+        "reported"
+    )
+    assert cp1c._ebitda_basis("Adjusted EBITDA", allow_bare=True) == "adjusted"
+    assert cp1c._ebitda_basis("Reported EBITDA (borrower Adjusted)", allow_bare=True) == "both"
+    assert cp1c._ebitda_basis("Adjusted vs Reported EBITDA", allow_bare=True) == "both"

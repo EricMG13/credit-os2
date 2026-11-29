@@ -2312,11 +2312,27 @@ def _tdr7_figure_issues(label: str, cells: list[str], header: list[str], quote: 
     return issues
 
 
+def _tdr7_none_placeholder(cells: list[str], header: list[str]) -> bool:
+    for col_name in ("deal_ev", "multiple_value"):
+        cell = _column(cells, header, col_name)
+        if cell is None:
+            continue
+        raw_val = _norm_text(cell.strip("`*_ ")).lower()
+        if raw_val != "none" and raw_val not in _TDR7_EMPTY_MARKS and not _GAP_VALUE.match(raw_val):
+            return False
+    return True
+
+
 def _tdr7_row_issues(doc: _Handoff, number: int, hosted: bool) -> tuple[list[str], set[str]]:
     row = doc.lines[number].strip()
     label = f'TDR.7 row "{_first_cell(row)}"'
     issues = [] if hosted else _unfetched(doc, row, label)
-    if _first_cell(row).strip("`*_ ").lower() in {"none", "none.none"} and not doc.direct[number]:
+    cells, header = doc.cells[number], doc.headers[number]
+    if (
+        _first_cell(row).strip("`*_ ").lower() in {"none", "none.none"}
+        and not doc.direct[number]
+        and _tdr7_none_placeholder(cells, header)
+    ):
         return issues, set()
     cited = doc.cited_pages(number)
     issues += [
@@ -2326,7 +2342,6 @@ def _tdr7_row_issues(doc: _Handoff, number: int, hosted: bool) -> tuple[list[str
     ]
     if not cited:
         return issues, set()
-    cells, header = doc.cells[number], doc.headers[number]
     issues += _tdr7_tier_issues(label, cited, doc, cells, header)
     quote_issues, quote = _row_quote(label, doc, number, cited)
     issues += quote_issues

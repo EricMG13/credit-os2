@@ -761,3 +761,25 @@ def test_tdr7_trust_tier_space_header_and_bounded_match_sentence_period() -> Non
     assert not weblookup._bounded_match("10.5", "sold at 10.50")
     assert not weblookup._bounded_match("10.5", "sold at 10.55")
     assert not weblookup._bounded_match("10.5", "sold at 210.5")
+
+
+def test_tdr7_none_placeholder_with_real_figures_runs_full_checks() -> None:
+    known, named = _known_pages()
+    later, _ = named["later"]
+    tdr2 = (
+        "### TDR.2 Gaps\n| evidence_id | claim | source |\n|---|---|---|\n"
+        f"| E7 | Deal details | {later.source_id} |\n\n"
+    )
+    spoofed_none = (
+        "| none | LateTargetCo | LateBuyer | 2025-09-01 | USD 2,400 million | EV/EBITDA | "
+        "12.0x | LTM | news | tier1_primary | E7 | para 1 | "
+        "LateTargetCo agreed to be acquired by LateBuyer on 2025-09-01 for USD 2,400 million "
+        "at 12.0x EV/EBITDA. |\n"
+    )
+    md = _handoff(_source_row(later, " (Later event)"), tdr2 + _tdr7_table(spoofed_none))
+    issues = web_handoff_issues(md, known)
+    assert issues
+    assert any(later.source_id in i and "after the cutoff" in i for i in issues), issues
+    assert any('claims trust_tier "tier1_primary"' in i and "tier2_open" in i for i in issues), (
+        issues
+    )
