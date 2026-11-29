@@ -1,6 +1,6 @@
 // The group view (mock frames "Group view, writer" and "Group view, reader"; behaviour list 2.4, 2.5).
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show } from "./test-helpers";
 
 const LEV = "/signal/main/group/leveraged-credit";

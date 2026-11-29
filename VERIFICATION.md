@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-29 — Phase 4C-2 relocate retired `web/fixtures/signal.json` out of static fixtures (`D-02`)
+
+- Base Slice `4C-1` (`b7e94e957`), branch `chore/phase-4c2-delete-static-signal-fixture` (offline only, zero paid calls; pure 100% rename + test-only import updates).
+- Changes: `git mv web/fixtures/signal.json web/test-fixtures/signal-scenes.json` (removing `signal.json` from `web/fixtures/` while keeping `web/scripts/duplication.mjs` untouched and preserving all 69 Signal test files / 1,296 tests), updated all 34 test-only imports under `web/src/pages/signal/`, and applied minor cleanup in `route-table.ts`, `Shell.tsx`, and `signal/test-helpers.tsx`.
+- Automated gates: `npm --prefix web run lint`, `format:check`, `typecheck`, `unused` (`knip`), `duplication` (`3.00%`, `scripts/duplication.mjs` untouched), `audit` (0 vulns), `build` (`0` `signal-scenes`/`test-fixtures`/`signal.json` references in `web/dist/`), `test:scripts` (84/84), `CI=1 npm --prefix web run test:file:gates`, `npm --prefix web test` (`692/692` files, `10,549/10,549` tests; `97%` stmts / `98.41%` lines), `fallow@3.8.1 dead-code` (`0` issues), `tools/quality_gate.py --base b7e94e957` (`0` findings), `uv run lint-imports` (`4 kept, 0 broken`), `gitleaks_tracked.sh` (`no leaks`), and `tests/test_package_react_windows.py` + `tests/test_repo_rules.py` + `tests/test_signal_digest_snapshot.py` (`53 passed`) exited 0; `0` added suppressions.
+- Reviews: `mx-precise` **PASS** (`0H/0M/0L/3I`) → fresh whole-branch `mx-architect` `adversarial-reviewer` **PASS** (`0H/0M/4L/3I`). Ledger: `agent=mx-feature model=flash fix-rounds=0 gates-first-pass=y` (escalated from `mx-scaffold` after `jscpd` gate caught `web/src` placement).
+- Not verified: `npm --prefix web run proof:connected` (verified on parent `4C-1` `b7e94e957`); full Windows ZIP emission via `tools/package_react_windows.py`; full Python suite outside the 4 targeted suites.
+
 ## 2026-11-29 — Phase 4C-1 retire static `#/signal` mount (`D-02`, narrow amendment to `R10`)
 
 - Base `origin/main` (`91c3d1f9f`), branch `refactor/phase-4c1-detach-static-signal` (offline only, zero paid calls; recorded `docs/rulings/2026-11-28-retire-static-signal-mount.md` with no `lifts:`/`configs:` — paid-run pause untouched).

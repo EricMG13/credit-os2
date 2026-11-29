@@ -1,6 +1,6 @@
 // Share to group and Comment on a story in the feed (mock frame "Share to group", behaviour list 2.6).
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show, settled } from "./test-helpers";
 
 const CORVANE = "Corvane Packaging to close two plants as volumes fall";

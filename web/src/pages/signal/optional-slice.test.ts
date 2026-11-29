@@ -1,7 +1,7 @@
 // The members a service may leave out of a snapshot, which the sample does: what a comment's author
 // may still do to it, which topics post into a group, a group's own thread rules, and how many
 // entries of a ranked view are drawn first. Expected reasons are written out by hand.
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice, type SignalComment, type SignalSlice } from "./slice";
 import { withMain, type Json, type Scene } from "./test-helpers";
 

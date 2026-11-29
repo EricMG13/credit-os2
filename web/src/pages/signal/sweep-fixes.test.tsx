@@ -2,7 +2,7 @@
 // its expected values stated here: a channel link opens its page, a repeated sentence is a fresh node,
 // two lines with one text draw without a duplicate key.
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
 import { show } from "./test-helpers";
 

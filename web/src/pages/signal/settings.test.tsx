@@ -1,6 +1,6 @@
 // The settings page (mock settings frames 1, 2 and 6). Expected wording is the mock's, not the code's.
 import { fireEvent, screen, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show, page } from "./test-helpers";
 
 const tabs = () => page().getByRole("tablist", { name: "Settings sections" });

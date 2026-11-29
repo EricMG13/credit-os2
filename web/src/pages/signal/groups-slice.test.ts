@@ -1,5 +1,5 @@
 // The reader's rules for groups, their threads, and the viewer's name and initials.
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
 import { withMain, type Scene } from "./test-helpers";
 

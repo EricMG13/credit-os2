@@ -10,9 +10,9 @@ export { matchRoute };
 /**
  * `path` is a pattern with `:name` segments, for example `/library/:issuer/:run/overview`.
  *
- * `home` is a concrete address that `path` matches; the group's bare address (`#/signal`, or `#/`
+ * `home` is a concrete address that `path` matches; the group's bare address (`#/run`, or `#/`
  * for the library) draws the group's first route with a home as if it were that address, for
- * example path `/signal/:space/feed/:tab` with home `/signal/main/feed/for-you`.
+ * example path `/run/start` with home `/run/start`.
  * - A home is a double-quoted string literal in the group's routes.tsx, like `path`: a constant,
  *   a template string or another file would hide it from the from-disk script, and a test fails.
  * - A home must not name anything that comes from the data file unless the fixture and the

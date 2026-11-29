@@ -2,7 +2,7 @@
 // (hand-written sample data: scene 11). Names, counts, figures and sentences are the fixture's,
 // written out by hand; the market figures there are sample values, not market data.
 import { fireEvent, screen, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { change, page, show } from "./test-helpers";
 
 const SCENE = 11;

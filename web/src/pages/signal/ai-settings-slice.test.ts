@@ -1,6 +1,6 @@
 // The reader's rules for Topics, the digest form and AI and cost. Expected paths and reasons are
 // written out; each case changes the fixture's main scene (AI off) or ai-on in one place.
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
 import { change, type Json, type Members } from "./test-helpers";
 

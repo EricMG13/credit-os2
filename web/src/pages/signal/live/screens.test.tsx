@@ -3,7 +3,7 @@
 // page writes saves and follows, so nothing else may look as if it saves. The control
 // names allowed below are written out by hand; a control this file does not name fails the walk.
 import { act, cleanup, screen } from "@testing-library/react";
-import fixture from "../../../../fixtures/signal.json";
+import fixture from "../../../../test-fixtures/signal-scenes.json";
 import { readSlice, type SignalSlice } from "../slice";
 import current from "./snapshot.sample.json";
 import { serve, showLive } from "./test-helpers";

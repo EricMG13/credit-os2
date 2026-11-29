@@ -1,4 +1,4 @@
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
 import { change, type Json } from "./test-helpers";
 

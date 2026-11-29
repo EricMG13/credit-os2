@@ -1,5 +1,5 @@
 // The reader's rules for threads and their comments (mock frames "Thread panel" and "Thread archived").
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice, type SignalThread } from "./slice";
 import { withMain, type Scene } from "./test-helpers";
 

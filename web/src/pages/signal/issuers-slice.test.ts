@@ -2,7 +2,7 @@
 // and a market post's table, the issuer watchlist in the channel list, the feed and Settings, and
 // the filings line. Each rule is checked on a copy of the service's own format-2 sample with one
 // member changed; the reasons are written out by hand.
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { format2With, type Snapshot } from "./live/test-helpers";
 import { readSlice, type SignalMarketRow, type SignalStory } from "./slice";
 

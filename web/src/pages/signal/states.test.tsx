@@ -1,6 +1,6 @@
 // Unknown groups and digests, the unknown-scene link, and the rating-move list's position key.
 import { screen } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show } from "./test-helpers";
 
 const h1s = () => screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent);

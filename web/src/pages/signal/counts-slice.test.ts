@@ -2,7 +2,7 @@
 // topic's count and its view agree on emptiness, and so do a group's unread badge and its threads.
 // Only emptiness is compared; no list is counted. Expected paths and words come from the controller's
 // ruling on M1, not from the reader.
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
 
 type View = { top: string[]; latest: string[] };

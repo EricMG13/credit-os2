@@ -1,7 +1,7 @@
 // A channel topic whose id is an Object.prototype name must not pass a lookup by inheritance:
 // the reader refuses it when no order is delivered, and the pages never read an inherited value.
 import { screen } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
 import { show } from "./test-helpers";
 

@@ -1,6 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { declaredPaths, fillParams } from "../../../scripts/route-paths.mjs";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show } from "./test-helpers";
 
 function channels() {

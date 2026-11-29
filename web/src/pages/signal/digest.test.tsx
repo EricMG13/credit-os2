@@ -1,6 +1,6 @@
 // The digest page (mock digests frames 1, 3 and 4). Expected wording is the mock's, not the code's.
 import { fireEvent, screen, within } from "@testing-library/react";
-import fixture from "../../../fixtures/signal.json";
+import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show, page } from "./test-helpers";
 
 type Scene = (typeof fixture.slice.scenes)[number];
