@@ -11,6 +11,7 @@ needs issuer-specific row selectors; add it when a run can derive those from CP-
 """
 
 import argparse
+import contextlib
 import functools
 import hashlib
 import importlib.util
@@ -109,6 +110,7 @@ from deploy_workflow.model.pricing import (
     request_reservation_usd,
     web_search_usd,
 )
+from deploy_workflow.model.run_lock import _single_writer
 from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
 from deploy_workflow.owners import (
     cp2g,
@@ -1531,12 +1533,12 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
         raise LaunchRefused(f"--prior: {prior!r} is neither `none` nor the name of a run folder")
 
     rv_cache: list[srv.SectorRvCheck] = []
+    resolved = _target_directory(context, sources, out, config)
+    directory = resolved[-1]
 
-    def attempt(left_out: str | None) -> Prepared:
+    def attempt(left_out: str | None, write_stack: contextlib.ExitStack | None) -> Prepared:
         return _prepare(
-            context,
-            sources,
-            out,
+            resolved,
             config=config,
             cap=cap,
             modules=modules,
@@ -1551,12 +1553,18 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             rv_refresher=rv_refresher,
             _rv_cache=rv_cache,
             web_lookup=web_lookup,
+            _write_stack=write_stack,
         )
 
-    try:
-        return attempt(None)
-    except _Cp8DoesNotFit as unfit:
-        return attempt(unfit.note)
+    with contextlib.ExitStack() as stack:
+        write_stack: contextlib.ExitStack | None = stack
+        if directory.is_dir():
+            stack.enter_context(_single_writer(directory))
+            write_stack = None
+        try:
+            return attempt(None, write_stack)
+        except _Cp8DoesNotFit as unfit:
+            return attempt(unfit.note, write_stack)
 
 
 def _add_reading_notes(
@@ -1610,10 +1618,40 @@ def _write_prepared_files(  # noqa: PLR0913 - explicit staged file groups
     _put(manifest, raw)
 
 
+def _target_directory(
+    context: Path, sources: Path, out: Path | None, config: str
+) -> tuple[Path, Path, bytes, RunContext, Path]:
+    context_path = Path(context).expanduser().resolve()
+    folder = Path(sources).expanduser().resolve()
+    raw_context = context_path.read_bytes()
+    settings = load_context(raw_context)
+    run_id = f"{settings.identity.issuer_id}-{settings.run.as_of}-{settings.run.pathway}-{config}"
+    directory = (ROOT / "runs" / run_id if out is None else Path(out)).expanduser().resolve()
+    if directory.is_relative_to(folder):
+        raise LaunchRefused(f"--out {directory}: must be outside the issuer folder")
+    return context_path, folder, raw_context, settings, directory
+
+
+def _lock_for_write(
+    stack: contextlib.ExitStack | None,
+    directory: Path,
+    raw: bytes,
+    request: HandoffPlan,
+) -> None:
+    if stack is None:
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    stack.enter_context(_single_writer(directory))
+    manifest = directory / "workflow.json"
+    if manifest.exists() and manifest.read_bytes() != raw:
+        raise LaunchRefused(
+            f"--out {directory}: holds a different request"
+            f"{_cap_differs(_held_manifest(directory), request)}; choose a new --out"
+        )
+
+
 def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per setting
-    context: Path,
-    sources: Path,
-    out: Path | None,
+    target: tuple[Path, Path, bytes, RunContext, Path],
     *,
     config: str,
     cap: Decimal | str | None,
@@ -1629,13 +1667,11 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     rv_refresher: srv.SectorRvRefresher | None = None,
     _rv_cache: list[srv.SectorRvCheck] | None = None,
     web_lookup: str = "default",
+    _write_stack: contextlib.ExitStack | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
     fit the cap."""
-    context_path = Path(context).expanduser().resolve()
-    folder = Path(sources).expanduser().resolve()
-    raw_context = context_path.read_bytes()
-    settings = load_context(raw_context)
+    context_path, folder, raw_context, settings, directory = target
     chosen = tuple(modules) if modules else tuple(PATHWAY_MODULES[settings.run.pathway])
     # CP-MODEL means "publish the forecast" (owner, 2026-11-11); it makes no model call. A custom
     # run always plans it (owner, 2026-11-26), so CP-1 gets Deep's period block and the forecast is
@@ -1652,9 +1688,6 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             "pathway is listed; it cannot be selected"
         )
     run_id = f"{settings.identity.issuer_id}-{settings.run.as_of}-{settings.run.pathway}-{config}"
-    directory = (ROOT / "runs" / run_id if out is None else Path(out)).expanduser().resolve()
-    if directory.is_relative_to(folder):
-        raise LaunchRefused(f"--out {directory}: must be outside the issuer folder")
     held = _held_manifest(directory)
     prior, note, earlier = _earlier_run(
         directory,
@@ -1889,6 +1922,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         raise LaunchRefused(
             f"--out {directory}: holds a different request{cap_advice}; choose a new --out"
         )
+    _lock_for_write(_write_stack, directory, raw, request)
     _write_prepared_files(
         directory,
         manifest,

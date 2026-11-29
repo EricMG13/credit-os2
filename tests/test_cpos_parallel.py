@@ -2701,3 +2701,56 @@ def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_pa
     assert [m for e, m in names if e == "module_accepted"] == list(order)
     states = progress(events)
     assert set(states.modules.values()) == {"done"} and states.delivered
+
+
+def _prepare_h02(tmp_path):
+    return cpos_launch.prepare(
+        *workspace(tmp_path), tmp_path / "prepared", config=CONFIG, cap="25", prior="none"
+    )
+
+
+def test_h02_m07_run_live_handoffs_held_folder_raises_run_dir_busy_without_events_or_loop_json(
+    tmp_path,
+):
+    prepared, run_dir = _prepare_h02(tmp_path), tmp_path / "run"
+    run_dir.mkdir()
+    append_event(run_dir, "module_started", module="CP-0")
+    before = read_events(run_dir / EVENTS)
+    kw = {"ruling": RULING, "check": cpos_launch.checker(prepared.layout), "config": CONFIG}
+    with _single_writer(run_dir):
+        for width in (0, 1):
+            with pytest.raises(RunDirBusy):
+                cpos.run_live_handoffs(prepared.manifest, run_dir, module_width=width, **kw)
+    assert read_events(run_dir / EVENTS) == before and not (run_dir / "live/loop.json").exists()
+    with pytest.raises(ValueError, match="cpos_width"):
+        cpos.run_live_handoffs(prepared.manifest, run_dir, module_width=0, **kw)
+    assert read_events(run_dir / EVENTS) == before and not (run_dir / "live/loop.json").exists()
+
+
+def test_h02_run_live_handoffs_completes_without_self_deadlock(tmp_path, monkeypatch):
+    from deploy_workflow.model.copilot_adapter import CopilotAdapter
+    from deploy_workflow.model.turn import ModelSpec
+
+    prepared = _prepare_h02(tmp_path)
+    case_text = f"{prepared.plan.run.issuer_name} as of {prepared.plan.run.as_of}."
+    env = {"COPILOT_GITHUB_TOKEN": DUMMY_KEY, "COPILOT_CLI_PATH": __file__}
+    spec = ModelSpec(CONFIG, "copilot", "gpt-6.1-sol", "medium")
+
+    class CannedLiveAdapter(CopilotAdapter):
+        def __init__(self) -> None:
+            super().__init__(spec, RULING, environ=env)
+
+        def complete(self, request, **_identity):
+            if any(m.role == "tool" for m in request.messages):
+                return Priced.reply(None)
+            ctx = json.loads(request.messages[1].text)
+            return Priced.reply(canned_handoff(ctx, case_text, gated=True))
+
+    monkeypatch.setattr(cpos, "live_adapter_for", lambda *a, **k: CannedLiveAdapter())
+    run_dir, check = tmp_path / "live-run", cpos_launch.checker(prepared.layout)
+    receipt = _bounded(
+        lambda: cpos.run_live_handoffs(
+            prepared.manifest, run_dir, ruling=RULING, check=check, config=CONFIG, module_width=2
+        )
+    )
+    assert receipt.is_file() and progress(read_events(run_dir / EVENTS)).delivered

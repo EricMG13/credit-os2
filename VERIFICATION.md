@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-28 — Section-review remediation Slice 1C-1 (`H-02`, `M-05`, `M-07`)
+
+- Base `origin/main` (`71e13372e`), branch `fix/phase-1c1-cpos-locking`; synthetic/unit offline proof (`USD 0.00` paid calls; `385 <= 800` changed lines, `0` net added suppressions).
+- Acquired `_single_writer(directory)` at entry of `cpos.run_live_handoffs` (before `module_width`, `recorded_web_lookup`, `HandoffExecutor`, `run_handoffs(..., _locked=True)`, `"stopped"` logging, and `_release`), inside `HandoffExecutor.__init__` (releasing on exit; adding `_locked: bool = False` for external lock holders in `__init__` and `_enter`), and in `cpos_launch.prepare` (single `context`/`directory` resolution via `_target_directory`, immediate lock on existing directories, deferred `_lock_for_write` on fresh directories so refusals write nothing); made `Budget._make_dirs` race-safe with `exist_ok=True` while preserving `FileExistsError` on non-directories and parent fsyncs.
+- Gates & reviews: `tools/quality_gate.py --base origin/main` (`0` findings), `lint-imports` (`4 kept, 0 broken`), targeted `test_cpos_parallel.py`, `test_cpos_launch.py`, `test_handoff_loop.py`, `test_budget.py`, `test_repo_rules.py` passed, `confidence-review` & post-edit `rewrite-tournament` (Incumbent held), `mx-precise` PASS (`H=0, M=0`), `mx-invariants` PASS (`H=0, M=0`), `mx-adversary` PASS (`H=0, M=0`), and fresh whole-branch `mx-architect` adversarial review PASS (`H=0, M=0, L=1, I=2` on `1C-1`).
+- Not verified: full weekly `pytest` suite, skipped `CPOS_RETAINED_DIRECT_RUN` test (`test_cpos_launch.py:4257`), Windows `msvcrt` `.run.lock` path, multi-process OS-level contention across separate processes, and live provider execution.
+
 ## 2026-11-28 — Section-review remediation Slice 2B (`M-23`, `M-27`)
 
 - Base `origin/main` (`71e13372e`), branch `fix/phase-2b-gate-and-packager`; synthetic/unit offline proof (`USD 0.00` paid calls; `783 <= 800` changed lines, `0` net added suppressions).

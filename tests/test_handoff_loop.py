@@ -1777,3 +1777,19 @@ def test_second_model_request_sent_usage_overrun_records_full_charge_and_stops(
     assert Decimal(row["settled_usd"]) == summed_charge
     assert row["error_class"] == SECOND_MODEL_REQUEST
     assert len(adapter.requests) == 1
+
+
+def test_h02_handoff_executor_init_refuses_held_directory_before_writing_loop_json(
+    tmp_path: Path,
+) -> None:
+    from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
+
+    live_dir = tmp_path / "live"
+    live_dir.mkdir()
+    with _single_writer(live_dir), pytest.raises(RunDirBusy):
+        HandoffExecutor(live_dir, adapter=Adapter(), cap_usd=Decimal(10), check=check)
+    assert not (live_dir / "loop.json").exists() and not (live_dir / "owner-run-audit").exists()
+    with _single_writer(live_dir):
+        kw: dict[str, Any] = {"cap_usd": Decimal(10), "check": check, "_locked": True}
+        assert HandoffExecutor(live_dir, adapter=Adapter(turn(write_call())), **kw)(task()) == GOOD
+    assert (live_dir / "loop.json").is_file()

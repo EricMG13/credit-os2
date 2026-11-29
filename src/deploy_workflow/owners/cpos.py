@@ -13,6 +13,7 @@ The native report-navigation API that followed here (`navigation`, `verify_navig
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import logging
@@ -977,6 +978,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     on_handoff: Callable[[HandoffTask, bytes], None] | None = None,
     events: Path | None = None,
     width: int = 1,
+    _locked: bool = False,
 ) -> Path:
     """CP-OS exchange: plan, retain, check, pass current handoffs, deliver.
 
@@ -1096,7 +1098,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         },
     )
     directory.mkdir(parents=True, exist_ok=True)
-    with _single_writer(directory):
+    with contextlib.nullcontext() if _locked else _single_writer(directory):
         _put(directory / "identity.json", json.dumps(identity, sort_keys=True).encode())
         delivered = _recorded_delivery(directory)  # after the identity: same request, or refused
         if delivered is not None:
@@ -1526,74 +1528,78 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     if request.execution != "live-provider":
         raise ValueError("cpos_live_mode: manifest must explicitly declare live-provider")
     environment = os.environ if environ is None else environ
-    lookup = settled_web_lookup(
-        web_lookup,
-        list(request.instructions),
-        request.run.case_kind,
-        recorded_web_lookup(directory / "live" / "loop.json"),
-    )
-    adapter = live_adapter_for(CONFIGS[config], ruling, environment, rulings_root)
-    executor: HandoffExecutor | None = None
-    try:
-        executor = HandoffExecutor(
-            directory / "live",
-            adapter=adapter,
-            cap_usd=request.provider_cap_usd,
-            check=check,
-            redactor=Redactor.from_environ(environment),
-            max_turns=max_turns,
-            max_output_tokens=max_output_tokens,
-            events=directory,
-            web_search=web_search_run(config, ruling, rulings_root),
-            host_web_search=host_web_search_run(config) and lookup == "on",
-            effort_by_module=effort_by_module,
-            web_lookup=lookup,
-            web_hosts=web_hosts,
-            lookup_cutoff=lookup_cutoff,
-            lookup_runtime=Runtime(
-                env=environment,
-                signal_search=make_signal_story_search(signal_root),
-            ),
+    directory.mkdir(parents=True, exist_ok=True)
+    with _single_writer(directory):
+        if not 1 <= module_width <= MAX_MODULE_WIDTH:
+            raise ValueError(f"cpos_width: between 1 and {MAX_MODULE_WIDTH} modules at once")
+        lookup = settled_web_lookup(
+            web_lookup,
+            list(request.instructions),
+            request.run.case_kind,
+            recorded_web_lookup(directory / "live" / "loop.json"),
         )
-        result = run_handoffs(
-            manifest,
-            directory,
-            execute=executor,
-            check=check,
-            on_handoff=on_handoff,
-            events=directory,
-            width=module_width,
-        )
-    except BaseException as stop:
-        # Documented fail-open: a release failure must not mask the stop it follows; it is
-        # recorded as a note on the propagating exception.
-        if (
-            isinstance(stop, Exception)
-            and executor is not None
-            and not isinstance(stop, RunDirBusy)
-        ):
-            # A refused second invocation never held the folder; the running run owns its log.
-            # Its executor is refused first when its settings differ from the running one's
-            # (identity_mismatch on live/loop.json, before the folder lock); a stop recorded
-            # then would end the running module in the log (run_events.progress).
-            append_event(directory, "stopped", reason=stop_reason(stop))
+        adapter = live_adapter_for(CONFIGS[config], ruling, environment, rulings_root)
+        executor: HandoffExecutor | None = None
         try:
-            _release(adapter, executor)
-        except Exception as failure:  # noqa: BLE001 -- noted on the propagating stop
-            note = f"adapter release also failed: {failure}"
-            stop.add_note(note)
+            executor = HandoffExecutor(
+                directory / "live",
+                adapter=adapter,
+                cap_usd=request.provider_cap_usd,
+                check=check,
+                redactor=Redactor.from_environ(environment),
+                max_turns=max_turns,
+                max_output_tokens=max_output_tokens,
+                events=directory,
+                web_search=web_search_run(config, ruling, rulings_root),
+                host_web_search=host_web_search_run(config) and lookup == "on",
+                effort_by_module=effort_by_module,
+                web_lookup=lookup,
+                web_hosts=web_hosts,
+                lookup_cutoff=lookup_cutoff,
+                lookup_runtime=Runtime(
+                    env=environment,
+                    signal_search=make_signal_story_search(signal_root),
+                ),
+            )
+            result = run_handoffs(
+                manifest,
+                directory,
+                execute=executor,
+                check=check,
+                on_handoff=on_handoff,
+                events=directory,
+                width=module_width,
+                _locked=True,
+            )
+        except BaseException as stop:
+            # Documented fail-open: a release failure must not mask the stop it follows; it is
+            # recorded as a note on the propagating exception.
             if (
                 isinstance(stop, Exception)
-                and len(stop.args) == 1
-                and isinstance(stop.args[0], str)
+                and executor is not None
+                and not isinstance(stop, RunDirBusy)
             ):
-                stop.args = (f"{stop.args[0]}; {note}",)  # callers that print str(stop) show it
-        raise
-    try:
-        _release(adapter, executor)
-    except Exception as failure:  # noqa: BLE001 -- the finished run's result outranks the release
-        warnings.warn(f"adapter release failed: {failure}", RuntimeWarning, stacklevel=2)
-    return result
+                # Only emitted while holding _single_writer(directory) after HandoffExecutor
+                # succeeded (excluding RunDirBusy if live/ was independently locked); a refused
+                # second launch never writes "stopped" into the active run's log.
+                append_event(directory, "stopped", reason=stop_reason(stop))
+            try:
+                _release(adapter, executor)
+            except Exception as failure:  # noqa: BLE001 -- noted on the propagating stop
+                note = f"adapter release also failed: {failure}"
+                stop.add_note(note)
+                if (
+                    isinstance(stop, Exception)
+                    and len(stop.args) == 1
+                    and isinstance(stop.args[0], str)
+                ):
+                    stop.args = (f"{stop.args[0]}; {note}",)  # callers that print str(stop) show it
+            raise
+        try:
+            _release(adapter, executor)
+        except Exception as failure:  # noqa: BLE001 -- the finished run's result outranks the release
+            warnings.warn(f"adapter release failed: {failure}", RuntimeWarning, stacklevel=2)
+        return result
 
 
 def replay_handoffs(

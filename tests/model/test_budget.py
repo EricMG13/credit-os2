@@ -472,3 +472,24 @@ def test_budget_works_where_a_directory_cannot_be_opened(
     budget.settle("a", D("0.05"))
     assert (budget.reserved, budget.spent) == (D(0), D("0.05"))
     assert budget.stop_reason is None
+
+
+def test_make_dirs_and_budget_survive_concurrent_creation_and_refuse_file(tmp_path: Path) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from deploy_workflow.model.budget import _make_dirs
+
+    dirs, bdir, n = tmp_path / "a/b/c", tmp_path / "run/nested/dir", 16
+    for fn in (lambda: _make_dirs(dirs), lambda: Budget(D("1"), bdir)):
+        b = threading.Barrier(n, timeout=5)
+        with ThreadPoolExecutor(max_workers=n) as pool:
+            for f in [pool.submit(lambda fn=fn, b=b: (b.wait(), fn())) for _ in range(n)]:
+                f.result(timeout=5)
+    assert dirs.is_dir() and _marker_dir(bdir).is_dir()
+    (file := tmp_path / "file").write_text("x")
+    ((occ := tmp_path / "occ") / "owner-run-audit").mkdir(parents=True)
+    _marker_dir(occ).write_text("x")
+    for fn, path in ((_make_dirs, file), (lambda p: Budget(D("1"), p), occ)):
+        with pytest.raises(FileExistsError):
+            fn(path)
