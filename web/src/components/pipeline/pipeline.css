@@ -1,0 +1,39 @@
+/* A run in flight: the path into each running module is drawn in the accent, with or without
+   motion. Under reduced motion this solid accent line is the whole cue. */
+.pipeline-edge[data-edge="running"],
+.pipeline-edge[data-for] {
+  background-color: var(--color-action);
+}
+
+/* The vertical half of the pipeline's dash: the same slow dash as `.pipeline-flow` in theme.css,
+   run down a bus. It lives inside no-preference, so under reduced motion nothing moves. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes pipeline-flow-y {
+    from {
+      background-position: 0 0;
+    }
+    to {
+      background-position: 0 8px;
+    }
+  }
+
+  /* The flow is laid over a solid line: the connector colour runs between the moving dashes, so a
+     path from one module to the next reads as one continuous line. */
+  .pipeline-edge.pipeline-flow {
+    background-image: repeating-linear-gradient(
+      90deg,
+      var(--color-action) 0 4px,
+      var(--color-connector) 4px 8px
+    );
+  }
+
+  .pipeline-flow-y {
+    background-image: repeating-linear-gradient(
+      180deg,
+      var(--color-action) 0 4px,
+      var(--color-connector) 4px 8px
+    );
+    background-size: 1px 8px;
+    animation: pipeline-flow-y 1.2s linear infinite;
+  }
+}

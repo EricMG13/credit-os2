@@ -6,7 +6,6 @@ Part of the library's store (`credit_os.store`, which re-exports every name here
 import datetime
 import decimal
 import hashlib
-import json
 import re
 from collections.abc import Callable
 from typing import Any, NamedTuple, NotRequired, TypedDict
@@ -16,10 +15,12 @@ from credit_os.source import (
     describe,
     display_date,
     physical_lines,
+    strict_loads,
     text_or_none,
     valid_date,
 )
 from deploy_workflow.derived import derived
+from deploy_vii.markdown_comments import inline_comments
 
 CASHFLOW_FILES = ("forecast_exact.json", "calculation.json", "annual.md", "quarter.md")
 # The CP-1 handoff table labels the cash flow reader matches, exactly as the handoffs print them
@@ -117,12 +118,12 @@ CASHFLOW_NOTES = (
 HISTORY_NOTES = (
     CASHFLOW_NOTES[2],
     (
-        "Adj EBITDA is the earnings line the forecast inputs name in Financial foundation; in the "
+        "EBITDA is the earnings line the forecast inputs name in Financial foundation; in the "
         "forecast it is the model's earnings on that basis, not issuer guidance."
     ),
     (
         "Leverage is closing debt, as the forecast inputs name it in Financial foundation, over "
-        "Adj EBITDA. Leverage is shown for twelve-month periods only."
+        "EBITDA. Leverage is shown for twelve-month periods only."
     ),
     (
         "Historical interest is the Financial foundation line the forecast inputs name, which may "
@@ -387,26 +388,6 @@ def table_row(line: str) -> str | None:
     without trailing whitespace; None for any other line."""
     found = TABLE_ROW.fullmatch(line)
     return None if found is None else found[1]
-
-
-def inline_comments(line: str) -> tuple[str, bool]:
-    """`line` without its complete HTML comments, and whether one is still open at its end.
-    Code spans are blanked before looking for `<!--`; `<!-->` and `<!--->` are whole comments."""
-    kept = ""
-    while True:
-        masked = CODE_SPAN.sub(lambda m: "x" * len(m[0]), line)
-        opener = masked.find("<!--")
-        if opener < 0:
-            return kept + line, False
-        if masked.startswith(">", opener + 4):
-            end = opener + 5
-        elif masked.startswith("->", opener + 4):
-            end = opener + 6
-        elif (closer := masked.find("-->", opener + 4)) >= 0:
-            end = closer + 3
-        else:
-            return kept + line[:opener], True
-        kept, line = kept + line[:opener], line[end:]
 
 
 def shown_lines(lines: list[str]) -> list[str]:
@@ -1049,6 +1030,15 @@ def op_sum(c: CellContext, *rows: RowKey) -> Cell:
     return add_cells([c.grid[row][c.at] for row in rows], c.kind)
 
 
+def non_positive_divisor(cell: Cell) -> Cell | None:
+    """The record's refusal (ZERO_OR_NEGATIVE_DENOMINATOR) for a divisor cell whose exact value
+    is not above 0; None when it is positive, n.m., or has no value (derive handles those)."""
+    exact = cell["exact"]
+    if cell["status"] == "nm" or exact is None or decimal.Decimal(exact) > 0:
+        return None
+    return unavailable_cell(REASON_PHRASES["ZERO_OR_NEGATIVE_DENOMINATOR"])
+
+
 def op_growth(c: CellContext, source: RowKey) -> Cell:
     """YoY growth of an earlier row against the same row in the column's prior-year column."""
     current = c.grid[source][c.at]
@@ -1061,6 +1051,8 @@ def op_growth(c: CellContext, source: RowKey) -> Cell:
     if c.column.get("prior_not_year"):
         return unavailable_cell(PRIOR_NOT_YEAR)
     prior = c.grid[source][c.column["prior"]]
+    if (refused := non_positive_divisor(prior)) is not None:
+        return refused
     return derive("percent", [current, prior], lambda a, b: a / b - 1)
 
 
@@ -1113,6 +1105,8 @@ def op_senior(c: CellContext) -> Cell:
         )
     if problem is not None or total is None:
         return unavailable_cell(problem)
+    if (refused := non_positive_divisor(c.grid["adj"][c.at])) is not None:
+        return refused
     return derive("multiple", [c.grid["adj"][c.at]], lambda a: total / a)
 
 
@@ -1465,12 +1459,18 @@ def listed_add_backs(tables: dict[str, Table | None]) -> list[str]:
 
 
 # Row labels on the history path, by row key.
+# The inputs name no adjustment basis, so none is claimed ("Adj" is not published on this path).
 HISTORY_LABELS: dict[RowKey, str] = {
-    "adj": "Adj EBITDA (as named in Financial foundation)",
-    "ltm-adj": "LTM Adj EBITDA",
+    "adj": "EBITDA (as named in Financial foundation)",
+    "adj-margin": "EBITDA margin",
+    "adj-growth": "EBITDA YoY growth",
+    "ltm-adj": "LTM EBITDA",
     "interest": "Interest",
     "closing-debt": "Closing debt",
-    "coverage": "Interest coverage (Adj EBITDA / interest)",
+    "senior": "Senior secured leverage (secured debt / EBITDA)",
+    "total-leverage": "Total leverage (debt / EBITDA)",
+    "net-leverage": "Net leverage (net debt / EBITDA)",
+    "coverage": "Interest coverage (EBITDA / interest)",
 }
 
 
@@ -1627,6 +1627,7 @@ def cashflow_of(
             "start": c["start"],
             "end": c["end"],
             "ytd": c["ytd"],
+            "forecast": c["kind"] == "fc",
         }
         for c in columns
     ]
@@ -1676,11 +1677,11 @@ def read_cashflow(
     """
     stage = CASHFLOW_FILES[0]
     try:
-        exact = json.loads(files[stage].decode("utf-8"))
+        exact = strict_loads(files[stage].decode("utf-8"))
         forecast = forecast_inputs(exact)
         units = recorded_units(exact)
         stage = CASHFLOW_FILES[1]
-        record = json.loads(files[stage].decode("utf-8"))
+        record = strict_loads(files[stage].decode("utf-8"))
         fiscal = fiscal_inputs(record)
         quarter_values = quarter_inputs(record)
         columns = history_inputs(record)

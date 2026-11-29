@@ -287,7 +287,18 @@ it.each(["matched", "wrong table", "private basis", "proposal note"])(
       ).toBeInTheDocument();
       expect(screen.getByText("2.37%")).toBeInTheDocument();
       expect(screen.getByText("0%")).toBeInTheDocument();
-      expect(screen.getByText("limit 2.50%")).toBeInTheDocument();
+      // Each limit is a bullet row: its value as written beside the word, and as the tick.
+      expect(screen.getByText("2.50%")).toBeInTheDocument();
+      expect(screen.getByText("5.00%")).toBeInTheDocument();
+      expect(
+        screen.getByRole("img", {
+          name: "Single issuer: current exposure 2.37% against a limit of 2.50%.",
+        }),
+      ).toBeInTheDocument();
+      expect(container.querySelector('[data-limit="2.50%"]')).not.toBeNull();
+      expect(
+        screen.getByText(`Current exposure and limits in % NAV · ${date}`),
+      ).toBeInTheDocument();
     } else {
       expect(
         await screen.findByText(
@@ -979,7 +990,7 @@ function occurrences(container: HTMLElement, sentence: string) {
 const NOT_SHOWN_DECISION =
   "This decision is not shown in this report because no clearance for it is recorded.";
 const NOT_SHOWN_ON_SCREEN =
-  "This page does not show a bottom line for the Security selection module, because no clearance for it is recorded. Other passages of that module, such as its limitations, may be shown on this page. The Security selection page under Modules shows that module's findings.";
+  "This page does not show a bottom line for the Security selection module, because no clearance for it is recorded. Its other passages, such as its limitations, may be shown here; the Security selection page shows its findings.";
 const UNAVAILABLE_DECISION = "A published decision is unavailable for this run.";
 const OTHER_ROWS = "Other rows of the module's yield table are not shown in this report.";
 
@@ -1829,16 +1840,18 @@ it("counts only the candidates the check left out: no method note, printed passa
   expect(container.textContent).not.toMatch(/Module status|p\. 14|liquidity\.xlsx/);
 });
 
-it("counts a passage the check left out where an earlier-format report chooses one passage", () => {
+it("counts a passage the check left out and a passage shown only in part where an earlier-format report chooses one passage", () => {
   const market = archivedRelativeValuePublication([
     text("Security-selection view", "The price basis is reconciled in marks.xlsx.", 17),
   ]);
   open(market.snapshot, "relative-value");
-  expect(sectionText("Market-implied view")).toContain(oneWithheld);
+  expect(sectionText("Market-implied view")).toContain(
+    "2 passages in this section are not shown in this report.",
+  );
   cleanup();
   const clean = archivedRelativeValuePublication();
-  expect(open(clean.snapshot, "relative-value").container.textContent).not.toMatch(
-    /passages? in this section/,
+  expect(open(clean.snapshot, "relative-value").container.textContent).toContain(
+    "1 passage in this section is not shown in this report.",
   );
   cleanup();
 
@@ -1862,4 +1875,52 @@ it("counts a passage the check left out where an earlier-format report chooses o
   expect(
     open(archivedPortfolio().snapshot, "portfolio-decision").container.textContent,
   ).not.toMatch(/passages? in this section/);
+});
+
+it.each([
+  [
+    "Definition lock and top sheet",
+    "Periods are as the issuer reports them.",
+    "Reporting basis and limitations",
+  ],
+  [
+    "Monitoring and method changes justified by observed output",
+    "Watch the revolver.",
+    "What to watch",
+  ],
+])(
+  "counts a %s passage the earlier-format earnings report does not print",
+  (heading, body, section) => {
+    const earnings = legacyEarningsPublication();
+    Object.values(earnings.workspace.handoffs)[0]?.push(text(heading, body, 46));
+    const { container } = open(earnings, "earnings-update");
+    expect(container.textContent).not.toContain(body);
+    expect(sectionText(section)).toContain(oneWithheld);
+    expect(occurrences(container, oneWithheld)).toBe(1);
+  },
+);
+
+it("counts a posture passage the earlier-format portfolio report does not print", () => {
+  const portfolio = archivedPortfolio();
+  portfolio.snapshot.workspace.handoffs[portfolio.committee.sha256]?.push(
+    text("Final Sizing Posture", "The committee meets again in June.", 30),
+  );
+  const { container } = open(portfolio.snapshot, "portfolio-decision");
+  expect(container.textContent).not.toContain("meets again");
+  expect(sectionText("Portfolio decision and sizing")).toContain(oneWithheld);
+});
+
+it("keeps the price-trigger section with a count when its signal is reworded", () => {
+  const { snapshot } = archivedRelativeValuePublication();
+  const sections = Object.values(snapshot.workspace.handoffs)[0] ?? [];
+  const block = sections.find(({ heading }) => heading === "T3.9 — Observable monitoring triggers")
+    ?.blocks[0];
+  const row = block?.type === "table" ? block.rows[0] : undefined;
+  if (!row) throw new Error("fixture has no trigger row");
+  row.cells[1] = "Explicit price convention and two-way levels";
+  const { container } = open(snapshot, "relative-value");
+  expect(container.textContent).not.toContain("two-way levels");
+  expect(sectionText("What would change the view")).toBe(
+    `What would change the view${oneWithheld}`,
+  );
 });

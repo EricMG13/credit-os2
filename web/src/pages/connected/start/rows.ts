@@ -8,7 +8,11 @@ export type RowKind =
   | "peers"
   | "precedents"
   | "scenarios";
-/** The row editors the More context step draws under Context details, in order. */
+/**
+ * The row sections the review lists under Context details, in order. The More context step draws
+ * research questions under For the research and the other three under Ratings, quotes and
+ * facilities.
+ */
 export const CONTEXT_ROW_KINDS = ["deal_terms", "quotes", "ratings", "research_questions"] as const;
 export type RowField = {
   key: string;
@@ -336,7 +340,7 @@ export const ROW_SPECS: Record<RowKind, RowSpec> = {
         "Focus module",
         "select",
         undefined,
-        "Peer benchmark or Fundamental credit receive the answer; any other choice, or none, sends it to both.",
+        "Peer benchmark sends the question to Peer benchmark only, Fundamental credit to Fundamental credit only; Any, or Research questions, sends it to every module that answers questions.",
       ],
     ),
     summary: (row) => text(row, "text") || "New question",

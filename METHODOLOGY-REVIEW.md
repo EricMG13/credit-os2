@@ -1,5 +1,22 @@
 # Methodology across the related projects
 
+**Recommendation methodology, 2026-11-25 (owner; `docs/rulings/2026-11-25-deliverables-and-recommendations.md`):**
+an owner-supplied method, not selected from Deploy V or a later project, so it has no source
+revision. The selected methods already hold related scorecards and views, which stay as they are:
+CP-2's T2.7 financial profile scorecard (not written in this transport), CP-3's anchored 1–5 issuer scorecard (T3.3) and CP-6's
+Overweight / Neutral / Underweight bias. How the new proposal relates to them is open.
+`docs/methodology/portfolio-recommendation.md` holds it: the owner's Risk Rubric (17 factors, five
+levels each, Probability of default dropped), an equal-weight Credit Score with a floor, valuation
+bands against a reference bucket's median, a 5×5 table and per-portfolio limit caps. CP-2 will
+write the factor scores; the roll-up, bands, table and caps are to be deterministic code. The
+proposed recommendation is the one ruled exception to "Delivery adds no analysis" and is labelled
+proposed until the analyst confirms; whether that exception's wording also covers the valuation
+score and limit caps, which no module writes, is open in the ruling. The add-back split behind
+House EBITDA is read from CP-1D, not re-derived. Scope: documentation only; CP-2's instruction is
+unchanged. The owner closed the two rubric gaps on 2026-11-25 ("fix"); the valuation band
+edges stay open in that document.
+Not verified: any of it in code or in a run; the rubric text against the owner's image.
+
 **Presentation selection, 2026-11-11 (owner; `docs/rulings/2026-11-11-reader-and-issuer-report.md`):**
 the reader layer of `docs/reuse/selected-methods/CANON_SHARED.md` (its reader-facing research
 layer and credit-research reading order, in `CP_AB_EXPORT_SPEC.md`) is selected for every module
@@ -754,11 +771,12 @@ last-change commit given). Hashes and the named edits are in `manifest.json`.
   front matter and score removed (the source has no Microsoft 365 text); step 13's analytical rules restated without its tagged tables, in the steps they belong to (T4.18 debt instruments, the adjusted EBITDA bridge, period derivation, reconciliations); the runbook cut to what the step file does not hold;
   missing values are `Not supplied:` or `Not calculable:`, gaps plain sentences under `## Gaps`, the host's
   six H2s; statement tables T4.4-T4.6 and T4.9 in the shapes the CP-1 check reads; debt at carrying value
-  and reported EBITDA the primary denominator (owner, 2026-11-13). `prompts/CP-1.md` is still sent. The
+  and reported EBITDA the primary denominator (owner, 2026-11-13); T4.18 gains `Asset type` (`loan`, `bond`,
+  `other`, by the governing document a source states; owner, 2026-11-26). `prompts/CP-1.md` is still sent. The
   STEP_CONTRACTS sections written for the JSON runtime are no longer sent. CP-1 becomes a scored module
   (Confidence inputs). The schema and system references are archived, not sent.
 - CP-1A: PR #83 Deploy V skill and step bundles (cp-os `b57a344`), no later edit.
-- CP-1D: archived Deploy V skill plus caos (`99069f83`) rule 7: an empty CP-1 bridge gives one `NONE` row.
+- CP-1D: archived cp-os skill, edited in this repository: rule 7 copies supplied Add-Back IDs to T1D.1/T1D.2, requires distinct markers for unkeyed adjustments and boundary-only gap bridges, and reserves `NONE` for known zero add-backs; rule 8 retains the empty-bridge `NONE` row from caos (`99069f83`). The CP-1D delivery check enforces the join key.
 - CP-2G: step bundle plus caos (`592ee83a`) assumption-register rule: `base` and `downside` rows.
 - CP-2H, CP-3: now the live cp-os `b57a344` files (last changed `115f664`) after one named edit each: `unknown`
   (CP-2H) and `not assessable` (CP-3) dropped from the critical-cell blocklist.
@@ -806,6 +824,52 @@ two-quarter change-screen (TL10.1 to TL10.5) description in the CP-L10 rows abov
 rows describe the Python screen owner, which CP-OS does not run and which is unchanged. The L20 to L40
 aliases are not produced. Selected source revision: this project's cpl10.md at the commit that records this
 note. Detail: `docs/rulings/2026-11-11-module-presets-and-changes.md`, amendment 2026-11-12 (M6).
+
+**CP-L10 in the Credit screening pathway, 2026-11-25 (owner, ruling R12).** A new pathway `credit_screening`,
+"Credit screening", has the preset CP-0, CP-1, CP-DR, CP-L10 and a cap of USD 10 per run. In this pathway only,
+CP-OS sends CP-L10 the archived combined five-screen method, the "Actual Lite-loop amendment" selection
+(financial change, credit, liquidity and forward risk, security opportunity, creditor documents), not rewritten or
+summarised. Like every module's method, the block is sent trimmed (see "Trimmed as sent" below). `short_snapshot` is unchanged: it stays deactivated and keeps `cpl10.md`, which
+remains the CP-L10 method for the short snapshot and for past runs, so no other pathway's request, check or
+"Earlier methods" marker changes. See the CP-L10 rows above for the Python screen owner, which CP-OS still does
+not run.
+
+- Files sent, all under `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/`: `SKILL.md`; the five
+  `references/REF_CP-L10_`, `L20_`, `L23_`, `L30_` and `L40_ADAPTIVE_METHOD.md`; `references/CP-L10_CP_LITE_ANALYSIS_POLICY_v1.md`;
+  the five `references/CP-L10_`, `L20_`, `L23_`, `L30_` and `L40_SCHEMA_REFERENCE.md`. The launcher adds the
+  confidence score section, the three reader-layer sections and the register-scope section: 17 sections.
+- Not sent: the five `*payload.schema.txt` files and the base schema they refer to
+  (`CP_DEPLOY_V_LITE_MODULE_PAYLOAD_BASE_v1.schema.txt`, which is not in this repository). The reason is transport:
+  they describe the JSON payload that the Markdown transport overrides, what they constrain is restated in `SKILL.md`
+  and the schema references, and no selected module is sent a payload schema. Size is not the reason.
+- Registers: the 20 registers TL10.1-4, TL20.1-4, TL23.1-4, TL30.1-4 and TL40.1-4 are required and checked for this
+  pathway only, with none cut (`CPOS_REGISTER_SCOPE.md § CP-L10` cuts nothing). Too few rows in a register is
+  recorded as `noted`, not refused.
+- Reader output: five tables, one per screen, each with the header `Topic | Finding | Materiality | Evidence | Next
+  step` and six topic rows in reader words; the launcher refuses a table with another header. CP-DR's handoff is an
+  optional input of CP-L10. In this pathway CP-L10 reads "Credit screening" to the reader.
+- Source revision: cp-os `b57a344` (HEAD; the twelve files last changed in `a31f3f5`). Each archived file's sha256 equals
+  the cp-os file, checked read-only on 2026-11-25.
+- Trimmed as sent (owner, 2026-11-25: "apply recommendations", then "add now apply to all modules"; the instruction-length
+  sweep). CP-L10's block here is trimmed by `trim_method` as every module's is; the pathway is not exempt. The 17
+  sections total 104,782 characters untrimmed and 101,334 are sent (3,448 cut). Eleven pieces are cut and nothing is
+  reworded. Three paragraphs cannot apply in this transport: `SKILL.md` "## Invocation fields" and "## Automated QA
+  validation", and "#### Worked example" in the Confidence Score section of `CANON_SHARED.md`. Eight are exact repeats of
+  a paragraph already sent: "Shared presentation rules:" four times in `SKILL.md`, and "Required common fields" in
+  four of the five schema references. The archived files are unchanged, and no register or table id is lost: all
+  20 registers TL10.1 to TL40.4 are still required and each screen's `topic_ids` line is still sent.
+  `tests/test_credit_screening_method.py` pins this.
+- Measured offline (built requests, no provider call, 2026-11-26, after main's trim was merged): CP-L10's method text is
+  17 sections, 104,782 characters untrimmed and 101,334 sent (`SKILL.md` 66,108 bytes). Built instructions: CP-0 73,546;
+  CP-1 58,663; CP-DR 71,386; CP-L10 117,092; total 320,687 characters (before the merge: CP-0 75,257; CP-1 59,045;
+  CP-DR 72,504; CP-L10 120,540; total 327,346).
+- Cost holds at the USD 10 cap, from the price table: `copilot-sol-*` USD 7.17, so a new call can start only while
+  spend is at most USD 2.83; `copilot-luna-xhigh` USD 0.3585; `copilot-opus-*` (request bytes + 4,096) x USD 8 per million
+  + 2.56, which reaches USD 10 at 925,904 request bytes; `sol-*` (offline configurations only) USD 5.73. Every
+  configuration admits the preset, since one call fits. Nothing is cut to fit the cap; the only cut is the trim above.
+- Not established: no paid run was made. A real model's five-screen handoff is not shown (the proof is a synthetic
+  fixture). Whether a four-module run completes within USD 10 is not known. The payload schemas' constraints
+  beyond what `SKILL.md` and the schema references restate are not checked.
 
 **Full and lite credit assessments, 2026-11-13 (owner: "create full credit snapshot (full credit
 assessment) and a shorter version (lite credit assessment) to replace L10"; "L10 - keep it wired but
@@ -990,6 +1054,26 @@ of its own. The forecast leaves a facility in another currency out of its facili
 where T4.18 holds any such row, a facility must be named exactly as a block-currency row. CP-2A's stress copy and CP-8's method drop their USD-only examples and default.
 Selected source revision: the ruling above. Limit: offline proof only; no model has read this text.
 
+**Layer 1 in the Lite, Full and Deep credit assessments (owner, 2026-11-25: "all credit assessment
+pathways (lite, full and deep) should include all layer 1 modules"; "lite runs cp-dr too, user only
+provides comps if they want to at launcher."; "raise cap to 20/30/50"; ruling
+`docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md`).** No method text is newly selected
+and no method file changed. Layer 1 is CP-1, CP-1A, CP-1B, CP-1C and CP-1D, by the layer marks in
+`docs/reuse/selected-methods/skills/` (`Layer L1` in the CP-1A, CP-1B, CP-1C and CP-1D skill files;
+`layer`, `L1` in CP-1's system reference). CP-L10 carries the mark; the `short_snapshot` pathway stays deactivated, and CP-L10 runs in
+`credit_screening` (see "CP-L10 in the Credit screening pathway, 2026-11-25" above); CP-MODEL
+is not a module. Lite (`lite_credit_assessment`) and Full (`credit_snapshot`) gain CP-1B, CP-1C and
+CP-1D, each on its own selected method as in Deep and the purpose pathways, and Lite gains CP-DR;
+Deep is unchanged and now differs from Full by CP-2H, CP-3D and CP-4C. Order is the registry's
+plan. CP-DR runs in all three pathways; CP-1C receives its peer pack only when the peer source is
+CP-DR's public peers (the launcher's default), and with the analyst's own list or comparables, or
+no peers, CP-DR still runs but no pack is requested. The analyst's comparables are
+optional everywhere and never required. An earlier coordinator's ruling of the same day (Lite
+without CP-DR, CP-1C on the analyst's comparables only) was replaced by the owner's second quote
+and is not a scope reduction in force. Caps per run: Lite USD 20, Full 30, Deep 50; the purpose
+pathways stay at 20. Selected source revision: those layer marks and the ruling above. Limit:
+offline proof only; no model has run Lite at all, or Full with the three modules.
+
 ## Appendix: selected method files
 
 One row per file CP-OS sends as a module's method (`METHODS` in
@@ -1011,9 +1095,17 @@ on 2026-11-15 were fixed that day (owner: "fix"); a difference accepted later go
   12 hex digits of the file as sent.
 - `shared` rows are sent by section: `CANON_SHARED.md § CP_CONFIDENCE_SCORE.md` to every module
   sent a skill, its reader-layer sections to every prose module, and `CPOS_REGISTER_SCOPE.md
-  § <module>` to the ten modules it names.
-- Registered, not sent: `manifest.json` registers 98 further files that CP-OS does not send (schema
-  and system references, unsent companions, the CP-L10 change-screen skill and others), kept on purpose (owner,
+  § <module>` to the ten modules it names, and `§ CP-L10` to CP-L10 in `credit_screening`.
+- CP-L10 is sent the one page `cpl10.md` in `short_snapshot` (deactivated) and, in `credit_screening` only (owner, 2026-11-25, ruling R12), twelve archived
+  files of the cp-os `cp-l10-financial-change-screen` skill: `SKILL.md`, the five adaptive methods,
+  the lite analysis policy and the five schema references; the files are unedited and the block is trimmed as
+  it is sent, like every module's (see "Trimmed as sent" in the CP-L10 entry). The five `*payload.schema.txt`
+  files are not sent: they are JSON Schema for the JSON payload the Markdown transport overrides, each
+  refers to a base schema that is not in this repository, and what they constrain is restated in the sent
+  `SKILL.md` and schema references. Revision `b57a344` is cp-os HEAD; the files last changed in `a31f3f5`,
+  and each sha256 equals the cp-os file (checked 2026-11-25).
+- Registered, not sent: `manifest.json` registers 87 further files that CP-OS does not send (schema
+  and system references, unsent companions, the five CP-L10 payload schemas and others), kept on purpose (owner,
   2026-11-10: keep a copy of the methodology in the repo). Its `project_files` list registers the three
   sent method files that live outside the archive (`prompts/CP-1.md`, `cpl10.md`, `cp8.md`).
 - Not registered: none. The three unregistered top-level duplicates (`CP-3B_RUNBOOK.md`,
@@ -1026,7 +1118,7 @@ on 2026-11-15 were fixed that day (owner: "fix"); a difference accepted later go
 | CP-0 | `docs/reuse/selected-methods/skills/cp-0-source-readiness/references/REF_CP-0_STEPS.md` | cp-os (byte-identical to Deploy V) | no | c4d2e35 | `d367c334f529` |
 | CP-1 | `docs/reuse/selected-methods/skills/cp-1-canonical-data-foundation/SKILL.md` | caos-databricks | yes | dfff264, a14f9051 | `59ce07e40ef4` |
 | CP-1 | `docs/reuse/selected-methods/skills/cp-1-canonical-data-foundation/references/CP-1_RUNBOOK.md` | caos-databricks | yes | dfff264, b283233c | `c8f0279d5ba0` |
-| CP-1 | `docs/reuse/selected-methods/skills/cp-1-canonical-data-foundation/references/REF_CP-1_STEPS.md` | caos-databricks | yes | dfff264, a14f9051 | `2f5b9ef16503` |
+| CP-1 | `docs/reuse/selected-methods/skills/cp-1-canonical-data-foundation/references/REF_CP-1_STEPS.md` | caos-databricks | yes | dfff264, a14f9051 | `039b2e7774ac` |
 | CP-1 | `prompts/CP-1.md` | this repo | no | this repo | `f34798b2be15` |
 | CP-1A | `docs/reuse/selected-methods/skills/cp-1a-business-transaction-fact-pack/SKILL.md` | cp-os | no | b57a344 | `3885bc51b9fa` |
 | CP-1A | `docs/reuse/selected-methods/skills/cp-1a-business-transaction-fact-pack/references/REF_CP-1A_STEPS.md` | cp-os | no | b57a344 | `57a22436167d` |
@@ -1035,8 +1127,20 @@ on 2026-11-15 were fixed that day (owner: "fix"); a difference accepted later go
 | CP-1B | `docs/reuse/selected-methods/skills/cp-1b-earnings-delta/references/REF_CP-1B_STEPS.md` | cp-os | no | b57a344 | `5a5baa859471` |
 | CP-1C | `docs/reuse/selected-methods/skills/cp-1c-peer-benchmark/SKILL.md` | cp-os | no | not recorded | `4bd3b130ce0b` |
 | CP-1C | `docs/reuse/selected-methods/skills/cp-1c-peer-benchmark/references/REF_CP-1C_STEPS.md` | cp-os | no | not recorded | `fbbed9bac006` |
-| CP-1D | `docs/reuse/selected-methods/skills/cp-1d-earnings-quality/SKILL.md` | cp-os | yes | e67bf0c, 99069f83 | `56b74b7274a9` |
+| CP-1D | `docs/reuse/selected-methods/skills/cp-1d-earnings-quality/SKILL.md` | cp-os | yes | e67bf0c, 99069f83 | `e896bd58ed7f` |
 | CP-L10 | `src/deploy_vii/methods/cpl10.md` | this repo | no | this repo | `8c1eac8940dd` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/SKILL.md` | cp-os | no | b57a344 | `8ebb7d70cd46` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/REF_CP-L10_ADAPTIVE_METHOD.md` | cp-os | no | b57a344 | `0481a8aa4d7a` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/REF_CP-L20_ADAPTIVE_METHOD.md` | cp-os | no | b57a344 | `0d9a308aaa6e` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/REF_CP-L23_ADAPTIVE_METHOD.md` | cp-os | no | b57a344 | `51e2d1bfc4f6` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/REF_CP-L30_ADAPTIVE_METHOD.md` | cp-os | no | b57a344 | `852059fa62c4` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/REF_CP-L40_ADAPTIVE_METHOD.md` | cp-os | no | b57a344 | `f80e3cb4f91c` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L10_CP_LITE_ANALYSIS_POLICY_v1.md` | cp-os | no | b57a344 | `d0db9ea2476d` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L10_SCHEMA_REFERENCE.md` | cp-os | no | b57a344 | `046bf01ddf46` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L20_SCHEMA_REFERENCE.md` | cp-os | no | b57a344 | `1252e3a06b18` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L23_SCHEMA_REFERENCE.md` | cp-os | no | b57a344 | `9a25fee9bd06` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L30_SCHEMA_REFERENCE.md` | cp-os | no | b57a344 | `5a63b25907de` |
+| CP-L10 | `docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L40_SCHEMA_REFERENCE.md` | cp-os | no | b57a344 | `8f36b959e62c` |
 | CP-2 | `docs/reuse/selected-methods/skills/cp-2-fundamental-credit-synthesizer/SKILL.md` | cp-os | yes | b57a344, 99069f83 | `0b419cb292a5` |
 | CP-2 | `docs/reuse/selected-methods/skills/cp-2-fundamental-credit-synthesizer/references/REF_CP-2_STEPS.md` | cp-os | yes | b57a344, 99069f83 | `9200f6b0ab97` |
 | CP-2A | `docs/reuse/selected-methods/skills/cp-2a-downside-pathway/SKILL.md` | cp-os | no | not recorded | `4c23c05eb697` |
@@ -1085,4 +1189,4 @@ on 2026-11-15 were fixed that day (owner: "fix"); a difference accepted later go
 | CP-DR | `docs/reuse/selected-methods/skills/cp-dr-deep-research/references/REF_CP-DR_STEPS.md` | cp-os | yes | b57a344, c746ad67 | `cab435618c7f` |
 | CP-DR | `docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md` | cp-os | no | b57a344 | `5028a6476cdf` |
 | shared | `docs/reuse/selected-methods/CANON_SHARED.md` | cp-os | no | b57a344 | `1ab484c5072a` |
-| shared | `docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md` | this repo | no | this repo | `0f97542230b3` |
+| shared | `docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md` | this repo | no | this repo | `207cf04c681d` |

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -13,11 +14,13 @@ from typing import Any
 from deploy_workflow import http_base
 from deploy_workflow.inbox import activity, runs
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.inbox.plain_reason import plain_reason as _plain_reason
 from deploy_workflow.library_index import Refused, read_inside
 from deploy_workflow.model.budget import BudgetError, exact_sum, read_reservation_snapshot
 from deploy_workflow.model.pricing import money_text
 from deploy_workflow.owners.cpos_launch import METHODS
 from deploy_workflow.run_events import EVENTS, progress, read_events
+from deploy_workflow.run_start import submissions
 
 from .run_metadata import execution, library_admission, module_outputs
 
@@ -141,66 +144,6 @@ def _held(layout: Layout) -> str:
         # first poll) the note is left out; the runs themselves are read from their records.
         return ""
     return held if isinstance(held, str) else ""
-
-
-_PATH_START = r"(?P<start>^|[\s'\"(\[:=,;])"  # beginning of text, whitespace, a quote or bracket
-_PATH_BODY = r"[^\s'\"()\[\],;]"  # a path runs to whitespace, a quote, a bracket, `,` or `;`
-_ABSOLUTE = re.compile(
-    _PATH_START
-    + "(?P<path>"
-    + rf"/(?!/){_PATH_BODY}+"  # POSIX: one leading slash (`//` follows a URL scheme's colon)
-    + rf"|[A-Za-z]:[\\/]{_PATH_BODY}*"  # Windows drive, X:\ or X:/ (a doubled backslash is a run)
-    + rf"|\\{{2,4}}{_PATH_BODY}+"  # UNC \\host\share, single or doubled spelling
-    + ")"
-)
-# A quoted absolute path runs to its closing quote, so a space in a folder name does not end it.
-_QUOTED = re.compile(
-    r"(?P<q>['\"])(?P<path>(?:/(?!/)|[A-Za-z]:[\\/]|\\{2,4})(?:(?!(?P=q)).)*)(?P=q)"
-)
-_SEPARATORS = re.compile(r"[\\/]+")
-
-
-def _name(path: str) -> str | None:
-    """The last named segment of ``path``; None when it names nothing."""
-    named = [p for p in _SEPARATORS.split(path) if p and not re.fullmatch(r"[A-Za-z]:", p)]
-    return named[-1] if named else None
-
-
-def _quoted_last_segment(found: re.Match[str]) -> str:
-    name = _name(found["path"])
-    return found["q"] + name + found["q"] if name else found[0]
-
-
-def _last_segment(found: re.Match[str]) -> str:
-    name = _name(found["path"])
-    return found["start"] + name if name else found[0]
-
-
-def _plain_reason(root: str, sep: str, reason: str) -> str:
-    """A reason with no absolute path: the service root is removed and any other path keeps its
-    last segment.
-
-    1. ``root`` plus a separator is removed where it starts a path, in plain and backslash-doubled
-       form, leaving the path relative to the root.
-    2. The bare root becomes ``the service folder``.
-    3. Any absolute path left (POSIX, Windows drive, UNC) keeps only its last segment.
-
-    A path starts at the beginning of the text or after whitespace, a quote, a bracket, ``:``,
-    ``=``, ``,`` or ``;``. A URL, a fraction (``3/4``) and a relative path stay as stored.
-
-    A quoted path runs to its closing quote, so a space in a folder name is handled there. An
-    unquoted path stops at the first space: a folder name with a space in an unquoted path keeps
-    its tail (a known limit; the text marks no end).
-    """
-    if root.rstrip(sep):
-        prefix = root + sep
-        for form in {prefix, prefix.replace("\\", "\\\\")}:
-            reason = re.sub(rf"{_PATH_START}{re.escape(form)}", r"\g<start>", reason)
-        for form in {root, root.replace("\\", "\\\\")}:
-            # The bare root: at a path start, then the end, a delimiter, or a full stop that ends.
-            bare = rf"{_PATH_START}{re.escape(form)}(?=$|[\s'\")\],;]|\.(?:$|\s))"
-            reason = re.sub(bare, r"\g<start>the service folder", reason)
-    return _ABSOLUTE.sub(_last_segment, _QUOTED.sub(_quoted_last_segment, reason))
 
 
 _TRY_AGAIN = "To try again, choose Use this run’s inputs on the run's page."
@@ -328,6 +271,121 @@ def _texts_are_strings(record: runs.Record) -> bool:
     return all(isinstance(getattr(record, name), str) for name in _TEXT_FIELDS)
 
 
+def _active_resumes(records: Sequence[runs.Record]) -> dict[str, str]:
+    """Map stopped run ID -> active (queued/running) resumed run ID."""
+    return {
+        item.resumed_from: item.id
+        for item in records
+        if item.resumed_from and item.status in ("queued", "running")
+    }
+
+
+def _finished_resumes(records: Sequence[runs.Record]) -> frozenset[str]:
+    """Return stopped run IDs that already have a finished resumed child run."""
+    return frozenset(
+        item.resumed_from for item in records if item.resumed_from and item.status == "finished"
+    )
+
+
+def _resume_fields_for_live(record: runs.Record) -> dict[str, Any]:
+    return {"resumed_from": record.resumed_from} if record.resumed_from else {}
+
+
+def _resume_fields_for_ended(
+    layout: Layout,
+    record: runs.Record,
+    active_resumes: Mapping[str, str],
+    *,
+    finished_resumes: frozenset[str] = frozenset(),
+    manifest: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    if record.resumed_from:
+        fields["resumed_from"] = record.resumed_from
+    if active := active_resumes.get(record.id):
+        fields["active_resume"] = active
+    elif record.id not in finished_resumes and submissions.can_resume_fast(
+        layout, record, manifest=manifest
+    ):
+        fields["resumable"] = True
+    return fields
+
+
+def _has_calls_file(run_dir: Path) -> bool:
+    live = run_dir / "live"
+    calls = live / "calls.jsonl"
+    return not live.is_symlink() and calls.is_file() and not calls.is_symlink()
+
+
+def _has_live_symlink(run_dir: Path) -> bool:
+    live = run_dir / "live"
+    return live.is_symlink() or (live / "calls.jsonl").is_symlink()
+
+
+def _safe_run_dir(runs_root: Path, run_id: str) -> Path | None:
+    if not run_id:
+        return None
+    candidate = runs_root / run_id
+    if candidate.parent != runs_root or candidate.resolve() != candidate or not candidate.is_dir():
+        return None
+    if _has_live_symlink(candidate):
+        return None
+    return candidate
+
+
+def _collect_ancestor_modes(
+    runs_root: Path,
+    record: runs.Record,
+    by_id: Mapping[str, runs.Record],
+    modes: set[str],
+) -> bool:
+    seen = {record.id}
+    cur = record.resumed_from
+    while cur:
+        if cur in seen:
+            return False
+        seen.add(cur)
+        parent = by_id.get(cur)
+        if parent is None:
+            return False
+        parent_dir = _safe_run_dir(runs_root, parent.id)
+        if parent_dir is None:
+            return False
+        manifest = _manifest(parent_dir)
+        if (
+            _has_calls_file(parent_dir)
+            or not parent.resumed_from
+            or manifest.get("execution") != "live-provider"
+        ):
+            parent_exec = execution(parent_dir, parent, manifest)
+            if parent_exec is None:
+                return False
+            modes.add(parent_exec)
+        cur = parent.resumed_from
+    return True
+
+
+def _execution_with_origin(
+    layout: Layout,
+    record: runs.Record,
+    directory: Path,
+    manifest: dict[str, Any],
+    by_id: Mapping[str, runs.Record],
+) -> str | None:
+    """Resolve execution provenance across resumed chains, checking every ancestor."""
+    direct = execution(directory, record, manifest)
+    if not record.resumed_from or direct != "live-provider":
+        return direct
+    if _has_live_symlink(directory):
+        return None
+    modes: set[str] = {direct} if _has_calls_file(directory) else set()
+    if not _collect_ancestor_modes(layout.runs.resolve(), record, by_id, modes):
+        return None
+    if len(modes) > 1:
+        return None
+    return next(iter(modes)) if len(modes) == 1 else direct
+
+
 def listing(layout: Layout) -> http_base.Reply:
     """The runs that are running or waiting, and the latest that ended without a report.
 
@@ -351,6 +409,9 @@ def listing(layout: Layout) -> http_base.Reply:
     )[:_ENDED_SHOWN]
     snapshot = activity.snapshot(layout, records, now=datetime.now(UTC), held=_held(layout))
     root = layout.runs.resolve()
+    by_id = {item.id: item for item in records}
+    active = _active_resumes(saved)
+    finished = _finished_resumes(saved)
     return http_base.Reply(
         200,
         {
@@ -370,8 +431,14 @@ def listing(layout: Layout) -> http_base.Reply:
                     "files": len(shown["files"]),
                     "modules": _planned(
                         _manifest(root / shown["id"]),
-                        shown.get("modules", activity.module_states(shown["pathway"], [])),
+                        shown.get(
+                            "modules",
+                            activity.module_states(
+                                shown["pathway"], [], by_id[shown["id"]].modules
+                            ),
+                        ),
                     ),
+                    **_resume_fields_for_live(by_id[shown["id"]]),
                 }
                 for shown in snapshot["runs"]
             ],
@@ -384,6 +451,7 @@ def listing(layout: Layout) -> http_base.Reply:
                     "reason": _shown(layout, item.reason),
                     "ended_at": item.ended_at,
                     "submitted_by": item.submitted_by,
+                    **_resume_fields_for_ended(layout, item, active, finished_resumes=finished),
                 }
                 for item in ended
             ],
@@ -408,9 +476,21 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
     snapshot = activity.snapshot(layout, [record], now=datetime.now(UTC))
     [shown] = snapshot["runs"]
     usage = _usage(directory)
-    states = shown.get("modules", activity.module_states(record.pathway, []))
+    states = shown.get("modules", activity.module_states(record.pathway, [], record.modules))
     manifest = _manifest(directory)
     modules = _planned(manifest, states)
+    by_id = {item.id: item for item in readable}
+    active = _active_resumes(readable)
+    finished = _finished_resumes(readable)
+    resume_fields = _resume_fields_for_ended(
+        layout,
+        record,
+        active,
+        finished_resumes=finished,
+        manifest=manifest,
+    )
+    if record.resumed_from:
+        resume_fields["retained_modules"] = list(record.retained_modules)
     return http_base.Reply(
         200,
         {
@@ -429,9 +509,10 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
             "approved_summary_limits": record.approved_summary_limits,
             "module_outputs": module_outputs(directory, record),
             "library_admission": library_admission(layout, record),
-            "execution": execution(directory, record, manifest),
+            "execution": _execution_with_origin(layout, record, directory, manifest, by_id),
             "cap": _cap(manifest, shown.get("cap")),
             **usage,
+            **resume_fields,
             "stalled": shown.get("stalled", False),
             # The listing's `held` (`held` here is the reserved amount, from `_usage`), for a run
             # that waits on the service: queued, or kept "running" after its log ended (a

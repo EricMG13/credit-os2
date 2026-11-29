@@ -20,18 +20,12 @@ from react_frontend.run_activity import reply
 
 @pytest.fixture(scope="module")
 def engine_case(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Retain the offline Example Synthetic Group export for 2025-04-30."""
     retained = tmp_path_factory.mktemp("runtime-engine") / "case"
-    original = test_launcher.assert_exported_report
-
-    def retain(layout: Layout, run_id: str, legal: str) -> None:
-        original(layout, run_id, legal)
-        shutil.copytree(layout.root, retained)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(test_launcher, "assert_exported_report", retain)
-        test_launcher.test_real_scheduler_exports_the_submitted_run(
-            patch, "executed", "gpt", "balanced", "copilot-sol-medium"
-        )
+    with test_launcher.open_offline_scheduler() as scheduler:
+        record = test_launcher.run_full_assessment(scheduler, "executed", "gpt", "balanced")
+        test_launcher.assert_exported_report(scheduler.layout, record.id, "executed")
+        shutil.copytree(scheduler.layout.root, retained)
     return retained
 
 
@@ -72,7 +66,7 @@ def test_actual_synthetic_adapter_is_classified_at_the_settled_record_api(
     workflow = json.loads((directory / "workflow.json").read_bytes())
     assert workflow["execution"] == "live-provider"  # The prepared engine route, not its adapter.
     calls = [json.loads(line) for line in (directory / "live/calls.jsonl").read_text().splitlines()]
-    assert len(calls) == 14
+    assert len(calls) == 17  # Full: seventeen model calls (2026-11-25)
     assert {call["reported_model"] for call in calls} == {"synthetic"}
     assert {call["request_id"] for call in calls} == {"synthetic"}
     body = reply(layout, record.id).body
@@ -107,7 +101,7 @@ def test_actual_adapter_classification_reaches_the_connected_http_record(
             assert response.getheader("Cache-Control") == "no-store"
             assert body["execution"] == "synthetic"
             assert body["status"] == "finished"
-            assert len(body["module_outputs"]) == 14
+            assert len(body["module_outputs"]) == 17
         finally:
             connection.close()
             server.shutdown()

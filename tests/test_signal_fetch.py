@@ -408,6 +408,16 @@ def test_a_port_on_the_first_address_is_connected_to_and_named_in_host():
     assert wire.requests[0][1]["Host"] == "feeds-1.example.org:8443"
 
 
+@pytest.mark.parametrize(
+    "url", ["https://feeds-1.example.org:0/x", "https://feeds-1.example.org:00/x"]
+)
+def test_port_zero_is_refused_not_read_as_the_default_port(url):
+    with pytest.raises(FetchRefused, match="default port"):
+        fetch_module.check_form(url)
+    with pytest.raises(FetchRefused, match="default port"):
+        run(Wire(ok()), url)
+
+
 # Status and body
 def test_304_returns_no_body_and_the_validators_sent():  # none came back, so the sent ones stay
     wire = Wire(Reply(304))
@@ -683,3 +693,78 @@ def test_a_body_end_reached_after_the_deadline_is_refused():
     reply = Reply(200, b"", on_read=lambda: clock.advance(11))
     with pytest.raises(FetchRefused, match="longer than 10 seconds"):
         run(Wire(reply), clock=clock)
+
+
+def test_pinned_connection_augments_tls_context_with_certifi_and_pins_ip(monkeypatch):
+    import certifi
+
+    real_context = ssl.create_default_context()
+    load_calls: list[str | None] = []
+    real_load = real_context.load_verify_locations
+
+    def spy_load(*args: Any, cafile: str | None = None, **kwargs: Any) -> None:
+        load_calls.append(cafile)
+        real_load(*args, cafile=cafile, **kwargs)
+
+    monkeypatch.setattr(real_context, "load_verify_locations", spy_load)
+    monkeypatch.setattr(webfetch, "tls_context", lambda: real_context)
+    built: list[dict[str, Any]] = []
+
+    class Capture(Wire):
+        def __init__(self, host: str, ip: str, **kwargs: Any) -> None:
+            super().__init__(ok())
+            built.append({"host": host, "ip": ip, **kwargs})
+
+    monkeypatch.setattr(webfetch, "PinnedHTTPSConnection", Capture)
+    got = fetch(URL, None, None, resolve=PUBLIC)
+    assert got.body == b"<rss/>"
+    assert load_calls == [certifi.where()]
+    assert real_context.verify_mode == ssl.CERT_REQUIRED
+    assert real_context.check_hostname is True
+    assert len(built) == 1
+    assert (built[0]["host"], built[0]["ip"], built[0]["port"], built[0]["context"]) == (
+        "feeds.example.org",
+        PUBLIC_IP,
+        443,
+        real_context,
+    )
+
+    load_calls.clear()
+    monkeypatch.setattr(fetch_module, "_CERTIFI_BUNDLE", None)
+    target = ConnectionTarget("feeds.example.org", PUBLIC_IP, 443, 10, 1010.0, time.monotonic)
+    fetch_module._pinned_connection(target)
+    assert load_calls == []
+
+
+def test_pinned_connection_does_not_suppress_ssl_error(monkeypatch):
+    real_context = ssl.create_default_context()
+
+    def broken_load(*args: Any, **kwargs: Any) -> None:
+        raise ssl.SSLError("broken bundle")
+
+    monkeypatch.setattr(real_context, "load_verify_locations", broken_load)
+    monkeypatch.setattr(webfetch, "tls_context", lambda: real_context)
+    monkeypatch.setattr(fetch_module, "_CERTIFI_BUNDLE", "/nonexistent/cacert.pem")
+    target = ConnectionTarget("feeds.example.org", PUBLIC_IP, 443, 10, 1010.0, time.monotonic)
+    with pytest.raises(ssl.SSLError, match="broken bundle"):
+        fetch_module._pinned_connection(target)
+
+
+def test_fetch_sends_custom_user_agent_and_refuses_invalid_user_agent():
+    wire = Wire(ok())
+    run(wire, user_agent="Python-urllib/3.13")
+    assert wire.requests[0][1]["User-Agent"] == "Python-urllib/3.13"
+
+    # Declared still overrides on its own host on port 443, and falls back to user_agent on redirect
+    declared_wire = Wire(redirect("https://other.example.org/y"), ok())
+    run(
+        declared_wire,
+        declared=fetch_module.Declared("feeds.example.org", "Acme research@acme.example"),
+        user_agent="Python-urllib/3.13",
+    )
+    assert declared_wire.requests[0][1]["User-Agent"] == "Acme research@acme.example"
+    assert declared_wire.requests[1][1]["User-Agent"] == "Python-urllib/3.13"
+
+    for bad in ("", "bad\nagent", "caf\u00e9", "x" * 201):
+        with pytest.raises(FetchRefused, match="user agent is not plain text"):
+            run(Wire(ok()), user_agent=bad)

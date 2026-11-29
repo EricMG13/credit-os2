@@ -1,28 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
+import { Printer } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { ChartPrintContext } from "@/components/chart/ChartPrintContext";
 import { containsReference } from "../publishedReport";
 import { asOfDate } from "../runFigures";
-import {
-  exportHref,
-  exportRoute,
-  containsRunIdentifier,
-  type ExportId,
-  type ExportOption,
-  type ReportExport,
-} from "./reportExport";
+import { containsRunIdentifier, exportRoute, type ReportExport } from "./reportExport";
 import "./reportExport.css";
 
-function showHash(hash: string, from?: string) {
+function showHash(hash: string) {
   const oldURL = window.location.href;
-  if (from !== undefined) window.history.pushState({ reportExportFrom: from }, "", hash);
-  else window.history.replaceState(null, "", hash);
+  window.history.replaceState(null, "", hash);
   window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL: window.location.href }));
-}
-
-function openPreview(id: ExportId) {
-  showHash(exportHref(id), window.location.hash);
 }
 
 function closePreview() {
@@ -31,44 +19,10 @@ function closePreview() {
   else showHash("#overview");
 }
 
-export function ExportMenu({ options, reason }: { options: ExportOption[]; reason: string }) {
-  if (options.length === 0)
-    return (
-      <details className="relative">
-        <summary className="cursor-pointer rounded-lg px-3 py-2 text-sm font-semibold">
-          Export PDF
-        </summary>
-        <p className="absolute top-full right-0 z-10 w-64 rounded-ds-sm border border-border-hairline bg-surface-card p-3 text-sm shadow-2">
-          {reason}
-        </p>
-      </details>
-    );
-  return (
-    <MenuTrigger>
-      <Button color="secondary" size="sm">
-        Export PDF
-      </Button>
-      <Popover
-        className="rounded-ds-sm border border-border-hairline bg-surface-card p-1 shadow-2"
-        placement="bottom end"
-      >
-        <Menu aria-label="PDF formats">
-          {options.map(({ id, name }) => (
-            <MenuItem
-              key={id}
-              onAction={() => {
-                openPreview(id);
-              }}
-              className="cursor-pointer rounded-ds-xs px-3 py-2 text-sm outline-hidden data-focused:bg-surface-subtle"
-            >
-              {name}
-            </MenuItem>
-          ))}
-        </Menu>
-      </Popover>
-    </MenuTrigger>
-  );
-}
+/** A state of the preview as a quiet chip. */
+const CHIP =
+  "flex min-h-6 items-center rounded-ds-xs border border-border-hairline bg-surface-card px-2 text-caption text-text-secondary";
+const TOOL = "max-[480px]:min-h-11";
 
 function chartLayoutReady(root: HTMLElement) {
   return [...root.querySelectorAll(".recharts-responsive-container")].every((chart) => {
@@ -99,15 +53,23 @@ function blockTexts(root: HTMLElement) {
   return [...blocks.values()];
 }
 
+// The quote is written as \u0022 so the class check's string reader keeps its place in this file.
 function cssText(text: string) {
-  return `"${text.replace(/\s+/g, " ").replace(/["\\]/g, "\\$&")}"`;
+  return `"${text.replace(/\s+/g, " ").replace(/[\u0022\\]/g, "\\$&")}"`;
 }
 
-function PrintPaper({ report }: { report: Extract<ReportExport, { state: "ready" }> }) {
+function PrintPaper({
+  report,
+  autoPrint = false,
+}: {
+  report: Extract<ReportExport, { state: "ready" }>;
+  autoPrint?: boolean;
+}) {
   const { id, name, document: paper, qualifiers, previewNote, privateIds } = report;
   const root = useRef<HTMLElement>(null);
   const [layout, setLayout] = useState<"waiting" | "ready" | "failed" | "blocked">("waiting");
   const [attempt, setAttempt] = useState(0);
+  const printed = useRef(false);
   useEffect(() => {
     const element = root.current;
     if (!element) return;
@@ -155,6 +117,25 @@ function PrintPaper({ report }: { report: Extract<ReportExport, { state: "ready"
       cancelAnimationFrame(frame);
     };
   }, [attempt, privateIds]);
+  useEffect(() => {
+    if (!autoPrint) return;
+    const state: unknown = window.history.state;
+    if (
+      typeof state === "object" &&
+      state !== null &&
+      "reportPrintOnReady" in state &&
+      state.reportPrintOnReady === true
+    ) {
+      const remaining = { ...state };
+      delete remaining.reportPrintOnReady;
+      window.history.replaceState(remaining, "");
+    }
+  }, [autoPrint]);
+  useEffect(() => {
+    if (!autoPrint || layout !== "ready" || printed.current) return;
+    printed.current = true;
+    window.print();
+  }, [autoPrint, layout]);
   const scope = [paper.scope, ...qualifiers].join(" · ");
   const identity = [
     paper.ticker,
@@ -178,23 +159,33 @@ function PrintPaper({ report }: { report: Extract<ReportExport, { state: "ready"
   return (
     <>
       <div className="report-export-controls">
-        <Button color="secondary" size="sm" onPress={closePreview}>
-          Close preview
-        </Button>
+        <div className="grid min-w-0 gap-0.5">
+          <p className="text-caption text-text-tertiary">PDF preview</p>
+          <p className="font-display text-h4 font-semibold wrap-anywhere text-text-primary">
+            {name} · {paper.issuer}
+          </p>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
-          {layout === "waiting" && <p role="status">Preparing print layout…</p>}
+          {layout === "waiting" && (
+            <p role="status" className={CHIP}>
+              Preparing print layout…
+            </p>
+          )}
           {layout === "blocked" && (
-            <p role="alert">
+            <p role="alert" className="text-small text-error-text">
               This PDF cannot be printed because its text contains a link, a reference or a run
               identifier.
             </p>
           )}
           {layout === "failed" && (
             <>
-              <p role="alert">The print layout could not be prepared.</p>
+              <p role="alert" className="text-small text-error-text">
+                The print layout could not be prepared.
+              </p>
               <Button
                 color="secondary"
                 size="sm"
+                className={TOOL}
                 onPress={() => {
                   setLayout("waiting");
                   setAttempt((count) => count + 1);
@@ -204,8 +195,13 @@ function PrintPaper({ report }: { report: Extract<ReportExport, { state: "ready"
               </Button>
             </>
           )}
+          <Button color="secondary" size="sm" className={TOOL} onPress={closePreview}>
+            Close preview
+          </Button>
           <Button
             size="sm"
+            iconLeading={Printer}
+            className={TOOL}
             isDisabled={layout !== "ready"}
             onPress={() => {
               if (
@@ -250,9 +246,11 @@ function PrintPaper({ report }: { report: Extract<ReportExport, { state: "ready"
 export function ReportExportPreview({
   report,
   children,
+  autoPrint = false,
 }: {
   report?: ReportExport;
   children?: ReactNode;
+  autoPrint?: boolean;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -264,14 +262,21 @@ export function ReportExportPreview({
         PDF preview
       </h2>
       {report?.state === "ready" ? (
-        <PrintPaper report={report} />
+        <PrintPaper report={report} autoPrint={autoPrint} />
       ) : (
-        <>
-          <Button color="secondary" size="sm" onPress={closePreview}>
+        <div className="report-export-controls">
+          <p className="text-caption text-text-tertiary">PDF preview</p>
+          <Button color="secondary" size="sm" className={TOOL} onPress={closePreview}>
             Close preview
           </Button>
-          {report?.state === "unavailable" ? <p role="status">{report.reason}</p> : children}
-        </>
+          {report?.state === "unavailable" ? (
+            <p role="status" className="basis-full text-small text-text-secondary">
+              {report.reason}
+            </p>
+          ) : (
+            <div className="basis-full">{children}</div>
+          )}
+        </div>
       )}
     </section>
   );

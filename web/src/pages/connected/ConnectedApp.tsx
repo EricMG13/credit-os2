@@ -1,11 +1,15 @@
-import { lazy, Suspense, useEffect, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { Workspace } from "./Workspace";
+import { AccountControl } from "./AccountControl";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageHeader } from "../../shell/PageHeader";
 import { Shell, type Area } from "../../shell/Shell";
 import { askAhead, LIBRARY_ADDRESS, snapshotAddress } from "./ahead";
 import type { Mode } from "./api";
 import { COVERAGE_ADDRESS } from "./coverageData";
+import { RunReadOnly } from "./RunReadOnly";
+import { canStartRun, PreviewReport } from "./startAction";
 
 type PageFile<P> = { default: ComponentType<P> };
 
@@ -52,13 +56,15 @@ const ReportReader = page(() => import("./ReportLibrary").then((file) => file.Re
 const RunActivity = page(() => import("./RunActivity").then((file) => file.RunActivity));
 const RunProgress = page(() => import("./RunProgress").then((file) => file.RunProgress));
 const StartRun = page(() => import("./StartRun").then((file) => file.StartRun));
+const SignalLive = page(() => import("../signal/live/SignalLive").then((file) => file.SignalLive));
 
-function LoadingPage() {
+/** `bleed`: the page is drawn edge to edge, so the loading state takes the padding the shell left out. */
+function LoadingPage({ bleed = false }: { bleed?: boolean }) {
   return (
     <div
       role="status"
       aria-label="Loading this page"
-      className="mx-auto mt-6 grid w-full max-w-[96rem] gap-6"
+      className={`mx-auto mt-6 grid w-full max-w-[96rem] gap-6${bleed ? " px-4 sm:px-8" : ""}`}
     >
       <Skeleton lines={2} />
       <div className="grid gap-4 lg:grid-cols-2">
@@ -72,11 +78,20 @@ function LoadingPage() {
   );
 }
 
-const SECTIONS: { area: Area; href: string; label?: string }[] = [
-  { area: "library", href: "/" },
-  { area: "coverage", href: "/coverage" },
-  { area: "run", href: "/runs", label: "Run activity" },
-];
+type Section = { area: Area; href: string; label?: string };
+
+const LIBRARY: Section = { area: "library", href: "/" };
+const COVERAGE: Section = { area: "coverage", href: "/coverage" };
+const RUNS: Section = { area: "run", href: "/runs", label: "Run activity" };
+const SIGNAL: Section = { area: "signal", href: "/signal" };
+
+/** A read-only preview shows the library and coverage; Signal is listed where the server hosts Signal. */
+function sectionsFor(readOnly: boolean, signal: boolean): Section[] {
+  if (readOnly) return [LIBRARY, COVERAGE];
+  return signal ? [LIBRARY, COVERAGE, RUNS, SIGNAL] : [LIBRARY, COVERAGE, RUNS];
+}
+
+const START_ACTION = { href: "/start", label: "Start run" };
 
 function assign(path: string) {
   window.location.assign(path);
@@ -98,19 +113,25 @@ function reportFolder(path: string) {
 const RUN = /^\/run\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,79})\/?$/;
 
 type Route =
+  | { kind: "workspace"; signal: boolean }
   | { kind: "library" }
   | { kind: "coverage" }
   | { kind: "run-list" }
   | { kind: "run"; id: string }
   | { kind: "report"; id: string }
   | { kind: "start" }
+  | { kind: "signal" }
   | { kind: "missing" };
 
-function routeOf(path: string): Route {
+/** `signal`: the server hosts Signal and this is not a read-only preview; without it /signal is no page. */
+function routeOf(path: string, signal: boolean, signedIn = false): Route {
+  if (signedIn && (path === "/workspace" || path === "/workspace/"))
+    return { kind: "workspace", signal };
   if (path === "/" || path === "/index.html") return { kind: "library" };
   if (path === "/coverage" || path === "/coverage/") return { kind: "coverage" };
   if (path === "/runs" || path === "/runs/") return { kind: "run-list" };
   if (path === "/start" || path === "/start/") return { kind: "start" };
+  if (signal && (path === "/signal" || path === "/signal/")) return { kind: "signal" };
   const run = RUN.exec(path)?.[1];
   if (run) return { kind: "run", id: run };
   const report = reportFolder(path);
@@ -121,8 +142,8 @@ function routeOf(path: string): Route {
  * Ask for the file that draws this route. For the library and reports, start their first data
  * request once the file arrives, while React draws the page.
  */
-export function preloadPage(path: string, readOnly: boolean): Promise<unknown> {
-  const route = routeOf(path);
+export function preloadPage(path: string, readOnly: boolean, signal = false): Promise<unknown> {
+  const route = routeOf(path, signal && !readOnly);
   const reads = (address: string) => () => {
     askAhead(address);
   };
@@ -135,14 +156,26 @@ export function preloadPage(path: string, readOnly: boolean): Promise<unknown> {
   if (route.kind === "start") return StartRun.ask().catch(unloaded);
   if (route.kind === "run-list") return RunActivity.ask().catch(unloaded);
   if (route.kind === "run") return RunProgress.ask().catch(unloaded);
+  if (route.kind === "signal") return SignalLive.ask().catch(unloaded);
   return Promise.resolve();
 }
 
+function areaOf(route: Route): Area | null {
+  if (route.kind === "workspace") return null;
+  if (route.kind === "signal") return "signal";
+  if (route.kind === "coverage") return "coverage";
+  return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
+    ? "run"
+    : "library";
+}
+
 function routeTitle(route: Route) {
+  if (route.kind === "workspace") return "Workspace";
   if (route.kind === "start") return "Start a run";
   if (route.kind === "run-list") return "Run activity";
   if (route.kind === "run") return "Run progress";
   if (route.kind === "report") return "Credit report";
+  if (route.kind === "signal") return "Signal";
   if (route.kind === "coverage") return "Coverage";
   return "Library";
 }
@@ -153,26 +186,58 @@ function CurrentPage({
   mode,
   readOnly,
   navigate,
+  signalProfileRevision,
+  signIn,
 }: {
   route: Route;
   prior: string | null;
   mode: Mode;
   readOnly: boolean;
   navigate: (path: string) => void;
+  signalProfileRevision: number;
+  signIn: boolean;
 }) {
+  if (route.kind === "workspace") return <Workspace signal={route.signal} />;
   if (route.kind === "library") return <ReportLibrary readOnly={readOnly} />;
-  if (route.kind === "coverage") return <Coverage />;
-  if (readOnly && ["start", "run-list", "run"].includes(route.kind)) {
-    return (
-      <PageHeader title="Read-only preview" actions={<Button href="/">Back to Library</Button>} />
-    );
-  }
+  if (route.kind === "coverage") return <Coverage readOnly={readOnly} />;
+  if (readOnly && route.kind === "run-list") return <RunReadOnly title="Run activity" />;
+  if (readOnly && route.kind === "run") return <RunReadOnly title="Run progress" />;
+  if (readOnly && route.kind === "start") return <RunReadOnly title="Start run" />;
   if (route.kind === "start")
-    return <StartRun key={prior} mode={mode} navigate={navigate} from={prior ?? undefined} />;
-  if (route.kind === "run-list") return <RunActivity />;
+    return (
+      <StartRun
+        key={prior}
+        mode={mode}
+        navigate={navigate}
+        from={prior ?? undefined}
+        signIn={signIn}
+        profileRevision={signalProfileRevision}
+      />
+    );
+  if (route.kind === "run-list") return <RunActivity mode={mode} />;
   if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
   if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
-  return <PageHeader title="Page not found" actions={<Button href="/">Library</Button>} />;
+  if (route.kind === "signal") return <SignalLive profileRevision={signalProfileRevision} />;
+  return (
+    <>
+      <PageHeader
+        title="Page not found"
+        actions={
+          <>
+            <Button href="/">Open the Library</Button>
+            {!readOnly && (
+              <Button href="/runs" color="secondary">
+                Open Run activity
+              </Button>
+            )}
+          </>
+        }
+      />
+      <p className="reading-copy mt-6 max-w-3xl text-body text-text-secondary">
+        This address has no page. The link may be mistyped, or the report may have been renamed.
+      </p>
+    </>
+  );
 }
 
 export function ConnectedApp({
@@ -180,41 +245,67 @@ export function ConnectedApp({
   search = window.location.search,
   mode,
   readOnly = false,
+  signal = false,
+  signIn = false,
   navigate = assign,
 }: {
   path: string;
   search?: string;
   mode: Mode;
   readOnly?: boolean;
+  /** The server hosts Signal for this app: the page carries the hosted-Signal meta. */
+  signal?: boolean;
+  /** The server sets this only for a connected app backed by the configured sign-in runtime. */
+  signIn?: boolean;
   navigate?: (path: string) => void;
 }) {
-  const route = routeOf(path);
+  const signedIn = signIn && mode === "live" && !readOnly;
+  const route = routeOf(path, signal && !readOnly, signedIn);
   const prior = new URLSearchParams(search).get("from");
   const title = routeTitle(route);
+  // A page showing a retained test preview says so; the bar's action follows the pages' condition.
+  const [preview, setPreview] = useState(false);
+  const [signalProfileRevision, setSignalProfileRevision] = useState(0);
   useEffect(() => {
     document.title = `${title} — Credit OS`;
   }, [title]);
-  const current =
-    route.kind === "start" || route.kind === "run-list" || route.kind === "run"
-      ? "run"
-      : route.kind === "coverage"
-        ? "coverage"
-        : "library";
+  // The Signal screens fill the page region edge to edge, as they do in the design reference.
+  const bleed = route.kind === "signal";
   return (
     <Shell
-      current={current}
-      sections={readOnly ? SECTIONS.slice(0, 2) : SECTIONS}
+      current={areaOf(route)}
+      bleed={bleed}
+      sections={sectionsFor(readOnly, signal)}
       symbol="/symbol.svg"
+      account={
+        signedIn ? (
+          <AccountControl
+            onProfileUpdated={() => {
+              setSignalProfileRevision((value) => value + 1);
+            }}
+          />
+        ) : undefined
+      }
+      // Screen map, "On every screen": Start run is the bar's primary action, except on itself.
+      action={
+        route.kind === "start" || route.kind === "workspace" || !canStartRun(readOnly, preview)
+          ? undefined
+          : START_ACTION
+      }
     >
-      <Suspense fallback={<LoadingPage />}>
-        <CurrentPage
-          route={route}
-          prior={prior}
-          mode={mode}
-          readOnly={readOnly}
-          navigate={navigate}
-        />
-      </Suspense>
+      <PreviewReport value={setPreview}>
+        <Suspense fallback={<LoadingPage bleed={bleed} />}>
+          <CurrentPage
+            route={route}
+            prior={prior}
+            mode={mode}
+            readOnly={readOnly}
+            navigate={navigate}
+            signalProfileRevision={signalProfileRevision}
+            signIn={signIn}
+          />
+        </Suspense>
+      </PreviewReport>
     </Shell>
   );
 }

@@ -4,7 +4,8 @@ record, call records) without running CP-OS, so each test can damage exactly one
 
 import hashlib
 import json
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 METHOD = {
@@ -15,9 +16,17 @@ METHOD = {
 }
 
 
+def stand_in(module: str) -> str:
+    """The fixture's method text for a module: its own entry, else a stand-in (a custom run may
+    name any module the registry offers; no test reads these words)."""
+    return METHOD.get(module) or (
+        f"=== methods/{module.lower()}.md sha256 {{h}} ===\n# {module} method\nStand-in method."
+    )
+
+
 def method_block(module: str, version: str = "") -> str:
-    body = METHOD[module].split("\n", 1)[1] + version
-    heading = METHOD[module].split("\n", 1)[0].format(h=sha(body.encode()))
+    body = stand_in(module).split("\n", 1)[1] + version
+    heading = stand_in(module).split("\n", 1)[0].format(h=sha(body.encode()))
     return f"{heading}\n{body}"
 
 
@@ -25,7 +34,7 @@ def method(version: str = ""):
     """A stand-in for the launcher's current method: (text, headings) per module."""
 
     def text(module):
-        return method_block(module, version) if module in METHOD else None
+        return method_block(module, version)
 
     def headings(module):
         block = method_block(module, version)
@@ -90,6 +99,29 @@ class RunSpec:
     selection: str | None = "preset"  # workflow.json `selection`; None: an older run without it
     case_kind: str = "public"
     cp8: str | None = None  # The whole CP-8 handoff, when the run has that module.
+    answers: Mapping[str, str] = field(default_factory=dict)  # module -> its whole handoff
+    test_adaptations: tuple[str, ...] = ()  # workflow.json `test_adaptations`, when a test flag ran
+    preset_requested: tuple[str, ...] | None = None  # workflow.json `preset_requested_modules`
+    phase_selection: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+def _fixture_run(spec: RunSpec) -> dict[str, object]:
+    run = {
+        "schema_version": "run/2",
+        "run_id": f"{spec.issuer_id}-{spec.as_of}-{spec.pathway}",
+        "issuer_id": spec.issuer_id,
+        "issuer_name": spec.issuer_name,
+        "as_of": spec.as_of,
+        "method_version": "deploy-v-r14",
+        "case_kind": spec.case_kind,
+        "pathway": spec.pathway,
+        "requested_modules": list(spec.modules),
+    }
+    if spec.phase_selection:
+        run["phase_selection"] = {
+            parent: list(phases) for parent, phases in spec.phase_selection.items()
+        }
+    return run
 
 
 def make_run(workspace: Path, folder: str, **changes) -> Path:
@@ -102,18 +134,9 @@ def make_run(workspace: Path, folder: str, **changes) -> Path:
         spec.modules,
     )
     run_dir = workspace / "runs" / folder
-    run = {
-        "schema_version": "run/2",
-        "run_id": f"{issuer_id}-{as_of}-{spec.pathway}",
-        "issuer_id": issuer_id,
-        "issuer_name": issuer_name,
-        "as_of": as_of,
-        "method_version": "deploy-v-r14",
-        "case_kind": spec.case_kind,
-        "pathway": spec.pathway,
-        "requested_modules": list(modules),
-    }
+    run = _fixture_run(spec)
     instructions, handoffs, selected = {}, {}, {}
+    whole = ({"CP-8": spec.cp8} if spec.cp8 is not None else {}) | dict(spec.answers)
     for module in modules:
         text = f"# {module} for {issuer_name}\n\nSelected method, verbatim:\n\n"
         text += method_block(module, spec.version) + spec.sent_extra + "\n"
@@ -129,8 +152,7 @@ def make_run(workspace: Path, folder: str, **changes) -> Path:
             confidence=spec.cp0_confidence if module == "CP-0" else "Medium",
             finding=spec.cp1_finding if module == "CP-1" else FINDING_ROW,
         )
-        if module == "CP-8" and spec.cp8 is not None:
-            answer = spec.cp8
+        answer = whole.get(module, answer)
         if module == "CP-0":
             answer += spec.cp0_extra
         if module == "CP-1":
@@ -152,9 +174,20 @@ def make_run(workspace: Path, folder: str, **changes) -> Path:
         path = f"requests/{module}/{folder_sha}/1.response.md"
         handoffs[module] = {"path": path, "sha256": put(run_dir / path, answer.encode())}
         selected[module] = path
-    workflow = {"run": run, "instructions": instructions, "provider_cap_usd": "12"}
+    workflow = {
+        "run": run,
+        "instructions": instructions,
+        "provider_cap_usd": "12",
+        **(
+            {}
+            if spec.preset_requested is None
+            else {"preset_requested_modules": [*spec.preset_requested]}
+        ),
+    }
     if spec.selection is not None:
         workflow["selection"] = spec.selection
+    if spec.test_adaptations:
+        workflow["test_adaptations"] = list(spec.test_adaptations)
     if spec.supplied:
         workflow["sources"] = {
             name: {
@@ -387,26 +420,38 @@ def with_changes(
         rewrite_manifest(run_dir, lambda manifest: manifest.update(changes_note=note))
 
 
-def materialize_reference_ui(library: Path) -> Path:
-    """Add the retained static design reference to a test workspace after publication."""
-    import shutil
+def make_custom_run(workspace: Path, folder: str, modules: tuple[str, ...], **changes) -> Path:
+    """A completed custom run as the launcher records it (`prepare`'s manifest, read on 2026-11-26):
+    pathway `custom`, selection `explicit`, `requested_modules` the completed list (with CP-8
+    appended when the run compared), the preset's own list under `preset_requested_modules`. The
+    delivered modules are the requested ones. Synthetic: no model was called."""
+    answers = {
+        m: new_format_handoff(m, name=changes.get("issuer_name", "Northbridge Synthetic Group"))
+        for m in modules
+        if not (m == "CP-8" and changes.get("cp8") is not None)  # `make_run` takes the given one
+    }
+    answers.update(changes.pop("answers", {}))
+    return make_run(
+        workspace,
+        folder,
+        pathway="custom",
+        selection="explicit",
+        modules=modules,
+        preset_requested=("CP-0", "CP-1"),
+        answers=answers,
+        **changes,
+    )
 
-    root = Path(__file__).resolve().parents[1]
-    source = root / "apps/issuer-library/credit_os/web"
-    shutil.copytree(
-        source, library, ignore=shutil.ignore_patterns("*.test.cjs"), dirs_exist_ok=True
+
+def new_format_handoff(
+    module: str, bottom: str | None = None, name: str = "Northbridge Synthetic Group"
+) -> str:
+    """A handoff in the current format (a Bottom line passage under Findings), as a real run
+    writes it. A custom run exists only in this format."""
+    return (
+        f"# {module} handoff\n\n## Request\n{name}, as of 2025-03-31.\n\n"
+        f"## Findings\n\n### Bottom line\n\n{bottom or f'{module} view holds.'}\n\n"
+        "### Key findings\n\nA finding.\n\n"
+        "### Contrary evidence and what would change the view\n\nNone.\n\n"
+        "### Limitations\n\nSynthetic.\n\n## Sources\n- fixture\n"
     )
-    index = library / "index.html"
-    html = index.read_text(encoding="utf-8")
-    policy = (
-        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
-        "img-src 'self' data:; frame-src 'self'; connect-src 'none'; base-uri 'none'; "
-        "form-action 'none'"
-    )
-    index.write_text(
-        html.replace(
-            "<head>", f'<head><meta http-equiv="Content-Security-Policy" content="{policy}">', 1
-        ),
-        encoding="utf-8",
-    )
-    return index

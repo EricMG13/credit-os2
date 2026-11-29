@@ -4,927 +4,940 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
-## 2026-11-29 — Stdlib `.pptx` ingestion, OCR/PDF root-cause fixes, direct-HTTP testing opt-in, and live OpenAI `sol-medium` 3-arm TDG benchmark (`local_ocr_performance`)
-
-- Scope (`fb3c62d20..f17248a62`): stdlib streaming OOXML `.pptx` extractor (`src/deploy_workflow/pptx_text.py`, `.importlinter`), 1-page-per-slide CP-OS launcher/expectations/connected-UI `.pptx` integration (`src/deploy_workflow/owners/cpos_launch.py`, `src/deploy_workflow/run_expectations.py`, `web/src/pages/connected/{StartRun.tsx,start/plain.ts,report/Calendar.tsx}`), ruling-gated `direct-http-testing` opt-in (`src/deploy_workflow/model/{adapter.py,copilot_adapter.py,handoff.py}`, `src/deploy_workflow/owners/{cpos.py,cpos_launch.py}`), `.pptx` benchmark wiring plus four offline benchmark fixes (`tools/ocr_benchmark*.py`: `pdfplumber` `x_tolerance=1.5`, Docling `do_ocr=False` + compact Markdown tables, TDG statement/EBITDA locator retaining dot-leader tables, Unicode dash/quote scoring), and tests (`tests/test_pptx_text.py`, `tests/model/test_adapter.py`, `tests/test_ocr_benchmark.py`, `tests/test_cpos_launch.py`, `tests/test_pdf_fast_detect.py`, connected UI tests). Zero new dependencies (`pyproject.toml`/`uv.lock`/`web/package*.json` untouched); zero `# noqa`/`# type: ignore`/`eslint-disable` suppressions.
-- Root-cause investigation & post-fix offline verification: `mx-autonomous` traced Docling's 137s–206s latency to `TableFormerMode.ACCURATE` (~95% of wall time) and its +72% bloat to `tabulate(..., tablefmt="github")` space padding, Caesars's 88/100 score to unnormalized `—`/`’` (zero dropped numbers), `pdfplumber`'s TDG word-gluing to 2.50–2.59 pt gaps <= default `x_tolerance=3.0`, and Tesseract 5.5.0 OCR corruption on TDG dot-leader tables (whereas `docling-ocr` read them cleanly 1.7× faster). Post-fix offline runs confirmed: `pdfplumber-hybrid` (`x_tolerance=1.5`) extracted TDG 10-K in 11.5s with `period_end='2024-09-30'` and 23 statement pages including `p53/54/105/106/109` (was `None` / `[]`) while keeping Caesars at `100/100` (`83/83` negative signs, 22.3s); `_compact_markdown_tables` cut Docling TDG output from 921,981 to 569,772 chars (-38.2%); `_locate_tdg_statement_pages` retained `[6, 53, 54, 105, 106, 109, 110, 114, 121, 134]` on real TDG 10-K.
-- Authorized live OpenAI `sol-medium` (`gpt-6.1-sol`) 3-arm TDG benchmark (`CP-0..CP-1D`, Option-1 PDF pack with HTML 10-K removed, `--web-lookup off`, run via launching-env `OPENAI_API_KEY` under local untracked ruling `docs/rulings/2026-11-29-tdg-ocr-benchmark.md` after Copilot CLI `EricMG13` hit HTTP 402 monthly quota):
-  - `pypdf-baseline` (`~/cos-live-bench/tdg-ocr-20261129-sol-r2-baseline`): 73 calls, 3 rejected, \$3.52, 48.1m (`2,884.3s`, `CP-1` `1,536.2s`), 0 CP-1 issues, `14/30` (46.7%) in-scope `module_golden`, 134 `method_scripts` agreed (0 disagreed/contradicted).
-  - `pypdfium2-md` (`~/cos-live-bench/tdg-ocr-20261129-sol-r2-pypdfium2`): 69 calls, 5 rejected, \$2.92 (-17.1%), 31.9m (`1,914.7s`, -33.6%, `CP-1` `591.0s`), 0 CP-1 issues, `13/30` (43.3%) `module_golden`, 111 `method_scripts` agreed (0 disagreed/contradicted).
-  - `ocr-relevant-text` (`~/cos-live-bench/tdg-ocr-20261129-sol-r3-ocr-rel`): 67 calls, 3 rejected, \$2.64 (-24.9%, cache writes 411.6k vs 507.5k/544.0k), 33.2m (`1,991.6s`, -30.9%, `CP-1` `581.8s`), 0 CP-1 issues, `19/30` (63.3%) `module_golden`, 103 `method_scripts` agreed (`CP-1` 0 agreed / 5 not checked, 0 disagreed/contradicted).
-  - Caveat: `context.json` enforces `"cutoff": "2024-09-30"`, so `CP-0` inspected the 2024-11-07 signed FY2024 10-K PDF (`2–3` reads, `5–6` searches) and segregated it as post-cutoff across all 3 arms; `CP-1..CP-1D` predominantly read the pre-cutoff Q3 10-Q (`32–35` reads), so inter-arm latency/golden differences reflect both PDF intake and run-to-run LLM variance rather than heavy 10-K PDF extraction in `CP-1`.
-- Checks & reviews on `f17248a62`: `tools/quality_gate.py --base main` exited 0 (`0 finding(s) in 16 changed file(s), 9025 line(s) in scope`, `import-linter` clean); `npm --prefix web run gates` exited 0 (`326` test files / `5,581` tests passed, lint/format/typecheck/audit/unused/duplication/build/scripts/file:gates); targeted Python suites passed (`330`, `126`, `61`, `2`, `167`, `149`; 2 pre-existing `test_gate.py` failures in `tests/known-failures.txt`). Reviews: `mx-advisor` critique, `mx-precise` PASS on PPTX Tasks 1–3 and direct-HTTP opt-in, `mx-adversary` PASS on PPTX Task 1 (Round 3, amplification probes 1.06–12.74 MB) and direct-HTTP opt-in (Fix Round 1), `confidence-review` + post-edit `rewrite-tournament` (Incumbent held on `_group_chart_series` and `_pptx_page_rows`) + `ponytail-review`, and whole-branch `mx-architect` `adversarial-reviewer` PASS (`0` High, `0` Medium, `2` Low, `3` Info).
-- Presentation fidelity scope: connected UI changes add `.pptx` to intake allowlist/hint (`StartRun.tsx`), converted-suffix stripping (`plain.ts`), and filename redaction (`Calendar.tsx`); no layout, chart, or Evidence-separation changes; covered by `npm --prefix web run gates` and issuer-library `components`/`static` tests.
-- Not verified: live 10-K PDF-heavy `CP-1..CP-1D` benchmark under a post-filing cutoff (`>= 2025-01-31`), live model reading of a real issuer `.pptx` deck, full repository pytest suite, live browser Playwright upload check of `.pptx`, and re-running `docling-hybrid` end-to-end with `do_ocr=False` on full 195-page Caesars 10-K.
-
-## 2026-11-28 — Priority 1 PDF speedups and OCR/PDF benchmark framework (`local_ocr_performance`)
-
-- Scope: Priority 1 single-pass `pdf_page_text` + inherited-`/Resources` `/Form` XObject check (`src/deploy_vii/preparation.py`), `pdf_cover_pages` (`src/deploy_workflow/model/handoff.py`), `cover_only` in `read_documents` (`src/deploy_workflow/owners/cpos_launch.py`), Markdown cover stripping (`src/deploy_workflow/run_expectations.py`), isolated multi-arm PDF converter/OCR benchmark, telemetry & golden-sheet comparator, and fail-closed gated `live` runner (`tools/ocr_benchmark_converters.py`, `tools/ocr_benchmark_compare.py`, `tools/ocr_benchmark.py`, `tests/test_pdf_fast_detect.py`, `tests/test_ocr_benchmark.py`). Zero changes to `pyproject.toml` or `uv.lock`; zero `# noqa` / `# type: ignore` suppressions; zero live provider spend.
-- Real offline benchmarks (read-only external packs in `~/Documents/` and `~/cos-live/`): Priority 1 achieved 0 byte mismatches across 530 pages of 5 real issuer PDFs (32%–48% faster full extraction; 8.9×–78.2× faster cover detection). Multi-arm extraction on TDG FY2024 10-K PDF (160p, 16 direct `financial_gold` facts, 2 negative) and Caesars FY2025 10-K PDF (195p, 100 `czr-fy2025-10k` lines, 83 negative): `pypdfium2-md` (0.66s Caesars / 2.04s TDG) and `ocr-relevant-text` (1.01s Caesars, 54.2% char reduction / 0.97s TDG, 37.0% char reduction) both hit 100% golden recall and 100% negative-sign preservation; `docling-hybrid` took 136.8s–206.3s and dropped to 88% on Caesars; `pdfplumber-hybrid` glued words on TDG's tight-kerned font. Option-1 `read_documents`/`prepare` parity passed on `CP-0..CP-1D` for all 5 arms; Priority 2 `HandoffExecutor` `width=1` vs `width=2` parity passed with real `cpos_launch.checker` (`copilot-sol-medium` serial fallback vs `copilot-luna-xhigh` concurrent `width=2`, byte-identical handoffs). Historical TDG comparison (`test-tdg-deep-sol-a`, `20261116-185348-01`, `tdg-deep-sol-62-high-retry`) confirmed 35–84 HTML 10-K reads vs 1–2 PDF reads, 0 CP-1 issues, and 33.2%–37.9% projected `width=2` speedup.
-- Checks on final tree (`57638253f`): `tools/quality_gate.py --base main` exited 0 (`0 finding(s) in 9 changed file(s), 5244 line(s) in scope`); targeted pytest suites passed (`133 passed` across `test_pdf_fast_detect.py`, `test_ocr_benchmark.py`, `test_cpos_parallel.py` post-final fix; `822 passed` across 11 core suites and `1,155 passed, 1 skipped` in `mx-architect`'s `test_cpos_launch.py` sweep pre-final-fix). Reviews: `mx-advisor` pre-dispatch critique (12 findings applied), `mx-precise` PASS on Tasks 1 & 2, `mx-adversary` PASS on Task 2 (all 5 saved probes exit 0), inline confidence-review + rewrite-tournament (`_has_form_xobject` Challenger 2c applied; `pdf_cover_pages` incumbent held), and `mx-architect` whole-branch `adversarial-reviewer` scoped re-review PASS (0 High, 0 Medium).
-- Not verified: live Copilot provider calls (paused pending owner ruling/launch), full repository test suite beyond targeted suites, and `.pptx` extraction (currently excluded from `cpos_launch.SOURCE_SUFFIXES`).
-
-## 2026-11-24 — Review fixes on the issuer front page and report exports
-
-- Scope: eleven of the thirteen findings of the review of this branch, then the medium and high findings of two spec reviews and one adversarial review of those fixes. All under `web/src/pages/connected/`. Synthetic fixtures only; no provider was called, no retained handoff was read and no browser was used.
-- A report sentence the delivery writes now says only what the document shows, and is tied to the same lookup as the exhibit it names. Module passages print whole: the cuts of amounts and qualifications, and a prefix capture that could stop inside a figure, are removed. A passage left out by the reference check is counted in its section. An unshown decision reads "not shown in this report" in the PDF and "not shown on this page" on Overview, which names the module page. A held decision's limitations are left out of the Overview list with a pointer to the module.
-- References: a slash after a space is no longer a path; any `scheme://`, `//server/share`, drive and `file:/` forms are. The print check reads each block on its own, so neighbouring cells no longer block a PDF, and a content block has its own message.
-- Also: specialist Overviews keep Key charts; unparsed debt terms show as written; cash and undrawn facilities stay when their basis cannot be shown; the differing-rating notice stays on Overview; a specialist card's finding is cached per publication.
-- Checks on the final tree: 1,977 connected-page tests, TypeScript, lint and format on the changed files. The Python gate was not run; no Python changed.
-- Not changed: the selectors written for one retained case, which need a module-side contract. Known limitations left as low: single-segment and bare relative paths are not caught as references; "P50" and similar read as page citations; some PDF text still says "available in Evidence"; a readable action output with no decision in it is still described as "this decision".
-
-## 2026-11-24 — Issuer front page and report exports
-
-- On the branch based on main `96bd0ef3`, the connected reader and chart suite passed 2,178 tests, and 371 targeted offline Python checks passed across the scheduler, publication and service runs. TypeScript, changed-file lint and formatting, the production build, the unused and duplication checks, and the changed-code Python gate passed. Chrome rechecked the retained TransDigm Overview, exact CP-1 row trace and 390 px layout. The saved A4 PDF preserved all four tranche terms and gross funded debt on page one, with zero link annotations.
-- Integration confidence review checked older-run admissions, direct PDF routes, existing source traces and receipt stability across scheduler widths. A fixed publication clock preserves the scheduler test's byte comparison. The rewrite tournament kept the same-run export resolver beside the reader and kept exact metric identity for on-demand Evidence. No provider was called.
-
-
-- Chrome verified TransDigm's retained 28 December 2024 debt stack with tranches I–L on A4 page one and the same desktop and 390 px Overview. Principal, floating margin, maturity and the CP-1 row trace matched the handoff. Tranches replace the USD 8,702 million aggregate only when the owning section, unit, count, individual fields and principal reconcile. Total funded debt of USD 25,228 million, liquidity restrictions and the leverage chart stayed on page one. Astra and the rewrite tournament kept the validated replacement, and the production build, scoped lint and 90 focused tests passed. The broader Python gate still reports findings outside this TypeScript and CSS change.
-
-- The compact revision was verified using the earlier retained TransDigm 4 February 2025 and Caesars 5 November 2026 publications. In macOS Chrome, TransDigm page one shows the issuer profile, dated entered rating, USD 25,228 million of gross principal, the fully drawn USD 650 million July facility, USD 849 million of undrawn commitments, issuer EBITDA and cash-paid ratio labels, and the leverage chart. Caesars shows gross contractual principal and carrying value separately. Both saved landscape PDFs had zero link annotations, and the TransDigm tranche schedule remains in the exhibits.
-- Native Overview was checked at 1,440 and 390 px after layout settled, including the exact TransDigm profile trace and the Caesars profile. The production build, scoped format and lint, and 388 web tests passed. Astra cleared the revision. Confidence review and the rewrite tournament kept the exact gross reconciliation and existing chart renderers with a smaller print plot. The broader Python gate reported 3,004 findings outside this TypeScript and CSS revision.
-
-- Publication contract verified independently of presentation. Seven native historical reports and three explicitly qualified historical previews retained their receipt-pinned issuer, run, owner and handoff digests in isolated copies. Current-tier scope and publication time remain unverified for older completions. Candidate Markdown did not establish affirmative action or sizing clearance.
-- Astra's adversarial recheck cleared publication after fixes for unpinned workflow scope, superseded output selection and pre-upgrade data. The follow-up admission and reader group passed 152 tests, and the final publication group passed 29. The isolated task gate found zero findings. Confidence review and the rewrite tournament kept explicit scope validation and simplified the optional comparison bound.
-- Native Chrome Overview matched retained TransDigm on 4 February 2025 and 30 September 2024 and Caesars on 5 November 2026. The check covered selected-run identity, exact figures and qualifiers, three chart slots, source locator suppression, keyboard trace, an absent leverage denominator and 390 px layout without page overflow. The retained cases used earlier or partial scope, with no confirmed owned Model.
-- Astra cleared the front-page review after repairs to unverified action display, visible section selection, retained limitations and amount units. The final focused groups passed 143 reader and 31 identity tests. TypeScript, scoped lint, production build, the isolated 13-file Python gate and 84 catalogue and publication checks passed. The rewrite tournament retained explicit ordering and chart ownership checks.
-- Credit Snapshot PDF passed final saved-file checks on macOS Chromium. Retained TransDigm and Caesars print the decision, main qualification and figure strip on page one of four and three A4 landscape pages, respectively. Continuations carry full exhibits and repeated scope. Text, chart paths, annotations, unclipped bounds, exact missingness and the maturity, revolver, FCF and coverage qualifiers were checked against the selected handoffs with browser headers off. Synthetic long-table stress checked pagination separately.
-- Astra cleared the Snapshot after fixes to mixed source locators and qualifications, exact verification of holds, private identifiers and financial table basis. The web check passed 412 focused tests, scoped formatting/lint and a production build. The browser action preserved the selected run and return tab and waited for printable geometry. Windows and packaged desktop proof remain open.
-- All five specialist PDFs passed Chrome 158 A4 landscape checks with zero link annotations. The retained cases were TransDigm earnings, Ares Capital relative value, Life Time refinancing, iHeartMedia distress and LQD's Ares Capital holdings. Earnings, Ares and LQD used qualified historical previews. The checks covered exact unequal fiscal periods, clean and dirty yield differences, reported zero versus missing repayment, bounded downside cash flows, same-date held exposure and the relevant decision restrictions. B&G and Sotera remained unavailable from both menu and direct route.
-- The final integration repaired unsafe held-action prose and holds without substantive Portfolio evidence. The retained Ares and LQD findings open the exact owner lines in Evidence. A synthetic dated yield chart prints its full maturity ticks and percent axis. The TransDigm Snapshot keeps its authored confidence and removes the reference to the gaps ledger. Native Chrome kept Overview, Changes, Modules, Forecast and Evidence on the selected run.
-- The focused Python group passed 1,121 checks with one paid case skipped. The task-isolated quality gate found zero findings in 13 Python files. The prescribed worktree gate reported 3,000 findings against the broader dirty comparison. No provider was called.
-- Final Connected reader and shared chart tests passed 2,158 checks in 138 files. Scoped lint and formatting, TypeScript, the production build and the open-from-disk check passed. The final Chrome Library cards for Ares and LQD matched the same first passage and exact Evidence owner and line opened by Overview. Both previews showed the held actions and returned to the originating run and tab. The card guards rejected a mismatched scoped response. Confidence review and the rewrite tournament retained the shared purpose selection and independently traced restrictions.
-- Astra cleared the final integration after independently inspecting the saved PDFs, exact held-action and exposure treatment, same-run card and Overview proofs, and final test and quality-gate results.
-## 2026-11-24 — Review fixes for PRs #72 and #71
-
-- Scope: the thirteen findings of the review of PRs #72 and #71, on `claude/gracious-hamilton-ciefz4`. Presentation under `web/src/pages/connected/` and the parallel CP-OS path in `handoff.py`, `cpos.py` and `cpos_launch.py`. Synthetic fixtures and fake providers only. No provider was called and no retained run was read.
-- Forecast page. The statement's source trace covers the columns shown. A period only one case publishes stays in the comparison and reads "Not published" for the others. Cases with no common period draw no comparison and say so. An excluded period is named with its reason. Case names are computed once per model; a label no other case shares is shown as published, and a collision gets the group's reader text or a worded ordinal. The selected case is matched by its raw group. Changes draws nothing for an empty module comparison. Run progress names the earliest unaccepted module at a checker stop.
-- Parallel CP-OS. The last look is the final step before dispatch and checks the ledger before the module. A call it refuses, and a call the adapter did not send, is logged as `turn_not_sent`. A failed hold release never replaces the refusal, and a halted module's unreleased hold is named on the launch's failure. The launcher states one module at a time when retained handoffs force it. A launch-wide stop is worded as one.
-- Checks run on the final tree: 1,874 connected-page tests, TypeScript, lint and format on the changed files; 247 targeted Python tests across the parallel, budget, handoff-loop and web-search files, 14 selected launcher tests with one historical case skipped, and the changed-code gate with zero findings. One connected-page test failed once in five runs while the Python tests ran alongside; it was not identified and did not repeat. The full suites were not run.
-- Review. Two spec reviews and two adversarial reviews, each followed by repairs. The first fix to the turn event let a stop arriving during the event write through to dispatch; the look was restored to last and the test that covered it was restored. The adversarial reviews mutated the source in scratch copies: 18 of 19 web and 5 of 6 Python mutations were caught. The confidence-review and rewrite-tournament skills were not available in this session; the adversarial passes stood in for them. No browser was used; pages were rendered in jsdom.
-- Known limitations, left as low. An `other` grid drawn as its own statement can show the no-common-period sentence beside a drawn comparison. One case that publishes a period twice gets a left-out sentence at the statement although both columns are drawn, and the trends section drops that period without a notice when no cash proxy row exists. A third case disjoint from two that share periods is drawn as "Not published" with no notice. The statement header applies reader text to a name where the cards do not. A `not_sent` reply whose release then fails leaves a `turn` with no `turn_not_sent`. A halt and a ledger stop met together now raise the ledger stop. At a width of three or more the run page may still name a bystander at a checker stop; not confirmed.
-## 2026-11-24 — Coverage page (`/coverage`), first build
-
-- New top-level page of the connected app and one read-only reply, `/connected/coverage`, under
-  `docs/rulings/2026-11-24-coverage-page.md`. It reads the admitted publication only: fourteen
-  fixed module columns, five cell states by the Library's existing rules, and fields from the
-  Reader summary and typed `Chart data:` tables. It adds no parser, score, average or difference.
-- Retained evidence, module level only: three TransDigm CP-1 handoffs of the 2026-11-15 live runs
-  (as of 2024-09-30), each as its own publication. Leverage, net leverage and debt maturities kept
-  the text, period, unit and Basis read by hand from each Markdown file, and each figure's line is
-  its own table row. One issuer and one module: not a TDG pathway and not a cross-issuer case.
-- Everything across issuers is synthetic: figures keep text, period, unit and Basis; a stated gap
-  is listed apart, never ranked or shown as zero; a rank reads one reader-chosen period and keeps
-  reporting units apart; the page draws no module code, hash, file name or run folder.
-- Presentation fidelity, Chromium at 1500 px on a five-issuer synthetic publication: Modules, Rank,
-  Find and Trend drew with no console error. Edge, mobile widths and keyboard use were not checked.
-  The Evidence link's address follows `resolveEvidenceLocation` by reading; it was not clicked
-  through to a published report.
-- Review fixes, same day: text now comes from the current Findings sections (the synthetic
-  current-format CP-2 gives its bottom line, three findings and three limitations); module text
-  and Basis pass the reader's reference rule; adjusted headings join their reported measure;
-  gaps count `## Gaps` entries and `Not supplied:` cells (the retained TDG CP-1 is no longer plain
-  "Delivered"); absent modules are read against the run's recorded `requested_modules`, a new
-  field of the published run; period order reuses the reader's `periodOrder`.
-- Browser check repeated after the review fixes, Chromium at 1500 px, same five-issuer synthetic
-  publication with recorded plans: Modules (gaps and "Not asked for in this run" drawn), Rank,
-  Find by issuer name, Trend and an unavailable sector from the link drew with no console error.
-- Not done: confidence-review and rewrite-tournament (their definitions are not in this
-  repository or session), the full web and Python suites, and a check against the design system's component rules; the page uses native selects,
-  checkboxes and tables as the Library list does.
-
-## 2026-11-24 — Parallel CP-OS review fixes for PR #71
-
-- Offline fake-provider runs reproduced a reserved call reaching dispatch after an unknown charge
-  or overrun. The final check now uses the shared ledger and releases the unsent hold at zero.
-  The original failure remains the recorded reason for the stop.
-- At a USD 15 cap, widths 1 and 2 now both accept CP-0, CP-1 and CP-1A and settle USD 8.20.
-  Funded workers still overlap. Admission checks the reloaded ledger, configured turns and
-  attempts, hosted search fees, and exact pricing. An unavailable bound defers to serial calls.
-- Tested interrupts before native startup and before Python bootstrap completed on CPython 3.13.
-  Cleanup joins started workers and preserves the original interrupt. The library admission test
-  now uses pytest's provider fixture and verifies a default-width launch.
-- Scope covers synthetic handoffs, scheduler runs and library admission. The concurrency review
-  and rewrite tournament retained the locked-ledger admission and the startup cleanup paths.
-- Targeted offline pytest passed 1,315 tests, with one historical retained-run test skipped.
-  The parallel scheduler file passed 70 tests. The changed-code gate reported zero findings.
-
-## 2026-11-24 — Performance fixes on main `13b7d43b`
-
-- Recovered staged code from the earlier integration and applied it to current main. The two overlaps shared route parsing between preloading and rendering, and retained the run-chart memo boundary. Astra reproduced a same-grid Forecast crash when `Upside` and `Upside case` got different names in the chart and table. Both now share the resolved name. The new same-grid test failed before the fix and passed after it, alongside the existing split-grid test. Astra cleared that fix and both overlaps in patch `b1a24422`.
-- Confidence review checked read-only routes, one-use preload data, report chart output, exact Evidence links, and distinct scenario values and dates. The Chrome and Edge synthetic workflow exercised desktop and mobile Forecast, cash and debt figures, and keyboard source traces in `run-YRqxgd`. Its scope was the synthetic workspace.
-- Passed 1,882 connected and route tests, 3,468 offline web tests, 581 targeted Python tests, and 76 Node script checks. Build, ESLint, formatting, the changed-code Python gate and 126 offline route probes passed. The Python rerun used a short temporary directory to stay within the app's 80-character workspace limit.
-- Fallow found zero dead-code issues or duplicate groups. The six structural complexity findings also appear on main with the same scores.
-- In the earlier integration on `2e488751`, six pages of the retained Caesars preview matched at 1440 × 900. Forecast preserved all 118 controls and showed the four recorded FY2029E date spans. The earlier scanner benchmark over the same 9,537 tokens took 41–43 ms versus 84–85 ms at `1112176d`. Other prototype results were 326 to 1.4 ms for the 25-run library index, 323 to 151 ms for a repeated identical report response, and 770 to 693 ms for cold Chrome Overview rendering.
-
-## 2026-11-18 — Modules at once: an opt-in, off by default
-
-- Scope: synthetic adapters and canned replies only, one shared Linux container. Nothing above
-  width 1 has run against a live provider; no Windows. Ruling:
-  `docs/rulings/2026-11-18-parallel-modules.md` (owner, 2026-11-18: "Parallel modules
-  permitted.").
-- Changed: CP-OS can run up to four modules whose producers are accepted at once
-  (`--parallel-modules`, `CREDIT_OS_PARALLEL_MODULES`). The default is 1. Modules start and are
-  accepted in plan order, one budget serves the run, and a reserve blocked only by another
-  module's open hold waits for it to settle.
-- Width 1, two independent reviews: 35 launches over 19 scenarios (clean, rejections, kills,
-  interrupts, overruns, cap stops, relaunches) leave the same run folder, library, stdout and
-  exit codes as before, apart from one new `launch_started` event that every reader ignores.
-- Width 2 to 4: the cap held in every stress (3,114 rounds, never above the cap; no call sent
-  twice), and accepted handoffs, deliveries and the library are byte-identical to width 1 over
-  14 seeded runs. Three review rounds found and closed: a module that started and paid after
-  another had failed; a cap stop reported as a provider failure; a running module shown stopped
-  after a relaunch; a hang after an observer stop; a budget wait on a hold whose thread had
-  ended; an interrupt that did not exit.
-- Known limits of the opt-in, each stated in the ruling: a module in flight when another fails
-  keeps its request without an answer and must be repaired too before the run resumes; a call
-  can still begin in the instant between a bad reply and its report (5 of 80 trials built to
-  hit it, within 0.05 ms median); a later module's result waits for the modules before it,
-  which a live provider has not been seen to tolerate.
-- Commands: `tools/quality_gate.py` 0 findings; `tests/test_cpos_parallel.py` (58) with the
-  handoff, model, inbox, run page and proof files 1,453 passed; `tests/test_cpos_launch.py` and
-  the run start scheduler and service 1,172 passed. The reviewer's reproductions for the last
-  four findings were run again on the final commit: hang gone (1.1 s), second interrupt exits
-  in 1.3 s, no start after a bad reply, no call after its report.
-- Not verified: any live run above width 1; two sessions on one seat; Windows locks. The last
-  fix round was checked against its four findings only, not by a further open review.
-
-## 2026-11-18 — Connected pages: first draw and report redraws
-
-- Scope: headless Chromium only, the two-run synthetic workspace, one shared Linux container.
-  No Chrome or Edge, no Windows, no real report, no run with an earlier run to compare.
-- Changed: the connected entry waits for the page's own file for at most 300 ms before the first
-  draw, so React's 300 ms fallback hold is not met when the file is already there, and asks for
-  the library index or the report once the file has loaded. The report page, its view, its
-  parts and the run charts are not redrawn when nothing they read has changed.
-- Medians of 5: report first content 497 to 306 ms, library 344 to 86 ms, the source highlight
-  switch on Forecast 234 to 17 ms. At four times CPU slowdown the report's file takes longer
-  than 300 ms and both builds take the same path (1,121 and 1,080 ms).
-- Fidelity check, by a second reviewer on fresh builds of both commits: text, titles, requests
-  and their order, alerts, console errors, tab order and PDF text are the same for the library
-  and both reports across every tab at 1440, 768 and 390 px, with the file delayed 0 to
-  1,500 ms, failing, and the first read failing nine ways. Generated element ids are one step
-  lower; every reference to one resolves. A first build that kept charts out of the page until
-  scrolled near, and one that kept library figure sources, failed the first review (chart text
-  not findable, stale sources) and were removed.
-- Commands: web `lint`, `format:check`, `typecheck`, `unused`, `duplication` exit 0; `npm test`
-  5,293 passed on the branch before the merge.
-- Not verified: Chrome and Edge on the work PC; a late portfolio basis in a browser.
-
-## 2026-11-18 — Adversarial review of the performance changes; fonts, imports, publisher reuse
-
-- Scope: synthetic runs and fixtures on one shared Linux container. No provider call, no real
-  issuer file, no Windows. Each part was attacked by a separate reviewer given the diff only;
-  every confirmed defect was reproduced, corrected with a test, and its reproduction run again.
-- Merged change of the entry below, three confirmed: (1) a run recorded before the Copilot
-  cutover lost its module outputs on the run page (its workflow names the configuration without
-  `copilot-`); a record with no config now matches that name; (2) the 64 MB limit of the run
-  page's publication read was a check before the read (3 of 6,363 raced reads answered from a
-  larger file); the read is now bounded on the open handle; (3) the kept publication was keyed
-  on file identity and times, which do not show every change; it is keyed on the sha256 of the
-  bytes read each request. That costs time: publication requests at 30 runs take about 20 ms
-  (6 to 10 ms in the entry below, 110 to 150 ms before it).
-- Fonts and imports: `/fonts/*.woff2` and `/symbol.svg` are fresh for a day (a font replaced
-  under its name can be stale that long). Review: every file under `/fonts/` had the lifetime;
-  now only fonts, and the test asks for `data.js`. `model.handoff` no longer imports every
-  module owner: `react_frontend` 906 to 612 ms, `owners.cpos_launch` 966 to 688 ms (min of 3).
-- Publisher: handoff sections, chips and the cash-flow grid are reused between publications of
-  one process, by the sha256 of bytes read in that publication (256 MiB of pickled values, least
-  recently used first out). Every pinned file is still read and hashed each publication (362
-  files, 269 digests, as before). At 30 runs a repeat publication takes 1.6 to 1.9 s (3.9 to
-  4.1 s before). Review: a value pickle could not copy made a run unreadable, and a grid that
-  failed for a passing reason stayed missing until restart; both corrected. The reviewer's
-  scenarios (tampered, removed, renamed, changed source text) are byte-identical to the parent.
-- Commands: `tools/quality_gate.py` 0 findings; pytest on the server, proof, publisher, store,
-  chips, changes, handoff, model, inbox and quality-gate files 3,054 passed.
-- Not fixed: publication still grows with the number of runs (reads, hashes, 840 download
-  files at 30 runs). Not verified: a live run, real PDFs, Windows. One server test failed once
-  under load and passed in the next ten runs; it was not identified.
-
-## 2026-11-18 — Performance review: source pages, publication reads, library index, PR checks
-
-- Scope: synthetic runs with canned replies on one Linux container (4 cores, shared with other
-  jobs). No provider call, no real issuer file, no Windows, no browser proof. Medians of 7
-  loopback requests unless stated. The PDF is a Chromium-printed text file, not a filing.
-- Source pages: `model.handoff._pages` now keeps the pages of bytes it has read, by their sha256,
-  in memory (50 million characters, least recently read first out). The reader still reads and
-  hashes the original on every request. One 250-page PDF source: report open 9.5 s to 41 ms after
-  the first open in a process (9.1 s); one cited page 9.8 s to 3 ms. A synthetic run with one
-  10-page PDF read it 46 times: 46.2 s to 3.9 s.
-- Publication: `admission.published` keeps the parsed `data.js` until the file's identity changes
-  (inode, size, modified and changed times); a file changed less than 2 s ago is not kept. At 30
-  runs (16.1 MB): library 116 to 9.5 ms, reports list 124 to 6.4, report entry 145 to 6.2, report
-  snapshot 155 to 45, finished run page 146 to 30, source download 112 to 5.7, portfolio basis
-  120 to 5.7. The kept object takes about 48 MB at that size.
-- Library index: the reply leaves out each run's `files` list, which no page reads: 1,306,297 to
-  92,407 bytes decoded at 30 runs (102,754 to 6,619 gzip).
-- PR checks: `checks.yml` now runs `tests/test_react_*.py`, `proof/test_launcher.py` and a `web`
-  job (lint, format, types, unused, duplication, component tests, build, script tests). At
-  2e48875 57 of 254 server tests failed or errored (run identifiers and a launcher signature
-  from the Copilot cutover) and `npm run unused` failed on one export; the tests and the export
-  are corrected. One server defect found by them: an output without `module` made the report
-  list and the library index answer 500 (`library_cards._designated_output`).
-- Commands: `tools/quality_gate.py` 0 findings; pytest on `tests/test_react_*.py`,
-  `proof/test_launcher.py`, `tests/test_handoff_loop.py`, `tests/test_handoff_transport.py`,
-  `tests/model`, `tests/test_quality_gate.py`, `tests/test_library_index.py`,
-  `tests/test_update_library.py` 1,377 passed; `tests/test_cpos_launch.py`, the run start and
-  inbox scheduler, runs and activity files 1,523 passed; web `lint`, `format:check`, `typecheck`,
-  `unused`, `duplication`, `test:scripts` exit 0. `npm test` (5,285 tests) passed before the
-  one-word web edit; after it the start-page files (281 tests) passed.
-- Confidence review, ranked: (1) a kept publication could go stale or be changed by a reply:
-  tests cover a swapped folder, a same-size rewrite in place, a missing file and every read
-  route against the shared object; (2) kept pages could bypass the hash check: the hash is taken
-  on each request before the lookup, and changed bytes are refused (test); (3) a caller could
-  edit kept pages: each call gets its own list (test); (4) the run page's admission lookup lost
-  a guard: the link and 64 MB checks stay, and a pending run still reads nothing (tests).
-- Not fixed: the publisher still rebuilds the whole library for each run end and each service
-  start, under the scheduler lock (0.12 s a run: 3.5 s at 30 runs), and `data.js` grows by about
-  0.5 MB a synthetic run. The profile is flat, so this needs per-run publication, a design choice.
-- Not verified: a live run, real PDFs, Windows, the web gates in GitHub Actions before this PR.
-
-## 2026-11-18 — Copilot cutover, compact handoffs and connected publication
-
-- Astra's end-of-phase review and follow-up confirmed the pinned SDK disables background
-  compaction and autonomous continuations. The Opus hold prices one input token per serialized
-  byte plus runtime framing. Tests covered rejected direct HTTP routes, unavailable Luna effort
-  and disabled seat policy, first and later context checks, and the approved configuration and cap.
-- Confidence review exercised interrupted publication, stale uploads and on-disk edits to approved
-  inputs, including module list, model route and cap. A restart refused the changed queue entries
-  before dispatch. Failed capability checks opened the app offline with paid choices unavailable.
-- Read-only TDG inputs estimated CP-3 at 61,424, CP-5 at 48,098 and CP-6 at 50,061 initial tokens.
-  The prior full requests estimated 209,269, 252,017 and 223,679 respectively. These are serialized
-  request estimates. Offline tests passed an exact chunk through the continuation and validated
-  the resulting handoff. Unknown transport versions and source text with split credentials refused.
-- Clean extraction of ZIP SHA-256 `8b5c0a8f03f776a2fbc0a40b4882be419546d93e3daa04cecaaa60f6292ba1c7`
-  (local proof snapshot `08e281b9`) passed Chrome `20261118-020520-01` and Edge
-  `20261118-020552-01` on macOS. Both exercised intake, report pages and verified a downloaded
-  handoff against its published SHA-256. The old library URL redirected and its script returned
-  404. Zero non-loopback page requests. Static fixture checks passed.
-- The Python quality gate passed. Focused Python checks passed for launch, model, scheduler,
-  intake and publication. Embedded packaging verified that rebuilding removes retired files.
-- Follow-up confidence and Astra review checked the stored first-prompt estimate, the oversized
-  repair refusal before reservation, and the exact seat status in the review summary. A stale
-  picker cannot enable paid Submit. Passed 509 web and 402 targeted Python tests plus the repair check.
-- On macOS the pinned SDK 1.0.28 opened a local stdio connection to Copilot CLI 1.0.108 (protocol 3).
-  The isolated status check reported unauthenticated and created zero sessions.
-- Integrated with main `c1439225`. ZIP SHA-256 `593911cc8a84f6d2722daee9e7aa983564ef57b9ec0a735f50c79bfb8c2bf47d`
-  (proof snapshot `b7fcc73b`) passed clean-extraction Chrome `20261118-020828-01`
-  and Edge `20261118-020859-01` on macOS with zero non-loopback page requests.
-  Passed 232 targeted Python tests, 540 web tests, the quality gate, lint and typecheck.
-  Astra confirmed the merge retained the desktop styles and Copilot approval and cap checks.
-- Deployment-seat verification, the first authorized paid run and Windows work-PC acceptance
-  are pending. Native Copilot search stays unavailable pending evidence and cost verification.
-
-## 2026-11-18 — Desktop review follow-up after PR #64
-
-- Astra reviewed the merged desktop diff. Fixed activity polling after a malformed response, source-run provenance for reused inputs, Forecast copy for missing calculations, and the retry action named by the service. Verified the regressions, exact source-run link and draft preservation, retained layout, 680 Forecast cells and three confidence scores in the live desktop checks. Chrome and Edge passed offline workflow proof (`run-ryqfCu`), and all 83 file routes rendered. 1,161 frontend and 42 Python tests, build, lint, formatting and the quality gate passed. Fallow passed against merged main with zero new findings and against the original base with 12 styling advisories for values already on that base.
-
-## 2026-11-18 — Desktop Impeccable refinement
-
-- Distill, Clarify, Layout, Typeset, Quieter, Harden, Animate and Polish covered the connected and file-based React workflow. The retained Caesars desktop preview checked Library, History, Overview, Calendar, Changes, Modules, Forecast and Evidence. All 680 Forecast display cells and confidence scores of 33, 0 and 54 matched, including source trace access.
-- Chrome and Edge passed the synthetic desktop workflow (`run-0lS2Cg`). Local browser fixtures verified long text, stale-filter recovery, keyboard focus as runs changed groups, stable feed and module rows, and the reduced-motion setting. Chrome rendered 83 file-based Library, Model and Run routes.
-- All 3,844 focused tests, production build, changed-file ESLint and Prettier, and the quality gate passed. The confidence review checked report figures, source destinations, run approval and caps, polling behavior, and missing values.
-
-## 2026-11-18 — Fallow follow-up on main
-
-- Verified all 18 original warnings with per-file Fallow inspection before refactoring. Fallow 3.8.1 audit against `origin/main` passed with zero new complexity, dead-code, or duplication findings. Seven styling advisories point to arbitrary utility literals already present on main. No suppressions or threshold changes.
-- All 570 focused tests passed. Build, changed-file lint and formatting, and Python quality gate passed. Desktop synthetic proof passed in Chrome and Edge (`run-LeBkY9`). Retained Caesars matched all 680 display cells and confidence scores of 33, 0, and 54 with their trace controls. Post-edit review retained the separate intake session, validation, and report trace responsibilities.
-
-## 2026-11-18 — Module Bottom line confidence
-
-- Retained Caesars desktop preview. Verified 33/100 and 0/100 as Insufficient Information and 54/100 as Low, with distinct fills and the original confidence and prose traces. The tile remains available when the score has no rendered Bottom line. All 97 focused tests, build, lint and formatting passed. The Python gate passed with the untracked predecessor copy excluded.
-
-## 2026-11-18 — Forecast redesign
-
-- Desktop preview verified at 1440 × 900 and 1280 × 900. Cash flow and scenario comparison open together. Compared all 680 historical and forecast display cells with the retained Caesars calculation record, including periods, missing values and zeros.
-- In-app preview verified FY2029E scenario comparison, Growth rates, Chart or Table and the downside source drawer. Design review confirmed the stronger selected-control state after recapture. Claude Model handoff and RBOT-HTML `fc010a7` informed the layout.
-- 174 focused tests passed. Chrome and Edge completed the synthetic desktop proof in `run-ikJ2Lt`. Build, lint and formatting passed. The Python gate passed with the untracked predecessor copy excluded. Post-edit review retained exact row matching and the separate-grid fallback.
-
-## 2026-11-18 — Desktop Forecast case comparison
-
-- Retained Caesars, Chrome at 1440 × 900. The four FY2029E figures fit on one row, reducing the case section from 384 to 230 px. Each value matched the retained preview. The opening qualification and shared rounding note appeared once in the comparison. Verified all four source buttons, arrow-key case selection, active comparison row and downside trace.
-- The focused frontend suite passed 134 tests. Chrome and Edge passed desktop synthetic proof (run-1oq0zs). Build, formatting and changed-component lint passed. The unfiltered Python gate found 3,008 issues in the untracked predecessor copy; excluding it yielded zero. Post-edit review confirmed the model supplies a common period and unit, and only exact matches to visible qualification text are removed from case labels.
-
-## 2026-11-18 — Connected desktop findings and Forecast proof
-
-- Retained Caesars preview at 1440 × 900 in Chrome. Library identified the test preview in both layouts and labelled 4.19× using the retained debt cash-interest basis. Read-only intake and progress controls were checked.
-- All 49 limitations across 12 modules matched the previous preview in order, prose and trace labels. Chart index focused Run charts 16 px from the top, including on reload. The Evidence model register appeared for Forward credit model and was absent under Legal.
-- Chrome and Edge passed the desktop-only synthetic proof (run-DQdHfb), including both intake cost labels, the qualification immediately preceding case figures, the scope disclosure and scenario comparison. An earlier Edge run timed out loading intake. The complete rerun passed on both browsers.
-- 314 focused frontend and 94 backend tests passed, as did build, lint and formatting. The Python gate reported 3,008 findings in the untracked predecessor copy and zero on the changed project code. Post-edit review retained grouped rows and per-history-entry scroll offsets.
-
-## 2026-11-18 — Forecast adversarial review
-
-- Exact recorded scope limits open their input trace. Generated notes link to Evidence Record. Assumption links require matching ordered headers and a unique full row. Jumps target available Forecast sections.
-- Retained Caesars Chrome fidelity check preserved four interest basis rows, the original input wording in the trace, and all 17 register rows and source links. Driver scrolling stayed within a 390 px viewport.
-- The combined local checkout passed 1,457 connected frontend tests and 170 focused Python tests. The isolated Forecast patch passed all 1,456 C1–C5 tests, build, lint, formatting, and the Python import gate. Chrome and Edge passed the full synthetic flow on the isolated patch.
-- Confidence review checked split excerpts, missing inputs, ambiguous row identity and section availability. Rewrite comparison kept the exact-row index and exact-text membership check.
-
-## 2026-11-17 — Caesars Forecast desktop
-
-- Retained test preview, 1440 × 900 Chrome. The base-case qualification immediately precedes the four FY2029E cash proxies (US$m 496.85, 131.38, 684.03, 326.97). The first value is visible in the opening viewport.
-- The Interest and Interest coverage basis rows in both tables matched the retained limitation exactly. The trace included the original scope limit. Evidence reproduced all 17 register rows cell for cell, with 17 matched source-row links. Forecast omitted the register identifiers and production categories.
-- At desktop widths the driver table has a named keyboard scroll region and pinned driver names. Focused tests passed (183), as did TypeScript, changed-file ESLint, formatting and the connected build. The unfiltered Python gate reported 3,008 findings in the existing untracked predecessor copy; excluding only that copy produced zero findings. Scope is presentation fidelity for this run.
-
-## 2026-11-17 — Post-audit app repairs
-
-- Re-ran connected sections C1–C5 and static sections S2 and S6. All 2,374 focused
-  frontend tests and 553 focused backend tests passed. The build and 125 offline
-  route visits passed. The Python quality gate passed in an isolated checkout
-  containing the patch. ESLint and Prettier passed on changed web files.
-- On macOS Chrome, the accepted newest-document warning matched the saved
-  metadata and Evidence Record. The static build guided readers to the connected
-  service when no draft was available and opened the sample form when one was.
-- Chrome and Edge passed the connected synthetic flow after the browser check
-  began waiting for the Evidence Summary tab to become active.
-- Confidence review checked digest compatibility, changed overrides, restart
-  recovery, approval snapshot consistency, History output ownership and labels,
-  prior repayment inputs, and the empty-draft boundary. The rewrite tournament
-  retained the ordered History metadata scan and date limit calculation.
-
-## 2026-11-17 — Stage 7 final audit handoff
-
-- Application source `a987af9b`. Stage 7 adds audit evidence and work-PC documents.
-- Locked setup, Python quality, 6,285 fast Python passes with one existing skip,
-  573 Node checks, 5,259 frontend passes at 97.69% lines and 73 script checks.
-- Native Chrome and Edge synthetic proof and 138 native file checks passed on
-  both the checkout and the checksummed runtime ZIP. The screenshot reports
-  record paired baseline and final states and the independent ZIP comparison.
-- The work-PC rehearsal stopped at the two missing pins with the source unchanged.
-  Actual Windows setup, live or paid runs, real Submit and Teams remain unverified.
-- [Final gates](docs/audit/2026-11-16-final/output/7-send-off/gates.md) ·
-  [Audit summary](docs/audit/2026-11-16-final/output/SUMMARY.md)
-
-## 2026-11-17 — Stage 6 sweep
-
-- Scope: six reviewed refactors on the repaired app, with the same tests, public routes,
-  handoffs and protected inputs. Nine production files add 21 and remove 66 lines.
-- Passed: 5,259 frontend tests including 630 Signal tests, native 97.69% lines,
-  6,285 Python tests plus one existing skip, 573 Node checks, both quality gates,
-  73 script checks, 138 native file checks, and synthetic Chrome and Edge proof.
-- Measured: 20 fewer duplicated frontend lines. Paired History row data 2,168 to
-  109 bytes with the same requests and markup.
-- Source pins, retry outcomes and limits: [sweep report](docs/audit/2026-11-16-final/output/6-sweep/report.md).
-
-## 2026-11-17 final audit presentation fidelity
-
-On repair tree `bb94ddce`, rebuilt both surfaces and captured connected
-synthetic Northbridge and the static fixture with native Chrome 157.0.8103.78
-at 1440 by 900. Both captures exited 0. Checked 267 distinct screens
-(29 connected, 238 static), 654 sourced drawers, 419 explicit missing-source
-markers and zero coverage gaps, trace errors or outside application-context
-attempts. The immutable comparator and baseline matched 126 stored hashes.
-Its 28 self-test cases passed. The full comparison covered 7,761 entries.
-The unmodified diff exited 1, reporting seven new differences, fourteen
-omissions and 352 not-found items. Each is explained in
-`docs/audit/2026-11-16-final/output/5-repair/fidelity/after-report.md`
-and the item readbacks, including scoped event counts, retained drawer basis
-and inputs, static sample notices and unchanged call totals. Static had no
-difference flags. Browser background proxy denials are counted separately.
-This evidence covers values, units, periods, source statements and
-qualifications in the captured screens. Other browsers, CSS presentation,
-remaining controls, work-PC and real-run behavior were outside this check.
-
-## 2026-11-17 — Final audit T18 Forecast recovery (audit/repair-2)
-
-- Scope: optional contextual Forecast traces; exact model qualification ledger on Evidence Record;
-  recorded drivers/shock/facilities; desktop long tokens; assigned Forecast Low/Info display fixes.
-  No analytical calculation, Python, prompt, handoff or protected Signal source changed.
-- Test first: eight recovery tests, a Downside containment test, three confidence/caption cases and
-  the invalid-grid Record-link assertion each failed before their corresponding production fix.
-- Passed: 333 affected tests, then 40 focused after final source metadata; 743 caller/Signal tests; lint, format, typecheck, knip, duplication,
-  build, 70 script tests, pinned-uv quality gate and native Chrome/Edge offline file gates.
-- Unchanged C4-002/003/025/026 probes passed. Native Chrome 157 and Edge 155 checked synthetic
-  source tokens, the ledger, selected-case figures and seven intercepted states each, with no
-  outside hosts or page errors. Exact scopes and original expected-text changes: [T18 report](docs/audit/2026-11-16-final/output/5-repair/T18.md).
-- Early independent source/context findings were reproduced red and addressed within the still-open fourth round; final code pin `f7f1e011`. Fresh final verdicts remain with the lead.
-- Not verified: fresh independent primary/adversarial final verdicts, final combined branch and live cases.
-
-## 2026-11-17 — Run state from one reading of the event log; a delivered run is finished (branch `claude/jolly-gauss-0erxtn`)
-
-Scope: how a run's end and its modules' states are read from `events.jsonl` (`run_events.progress`, used by `inbox/runs.outcome` and `inbox/activity.module_states`), the new module state `stopped` in the React run pages and the static library's run steps, the run page's `held_reason`, and CP-OS's relaunch of a folder that already holds a completion record (`owners/cpos.py`). Launcher options, caps, budget, checkers and delivery files unchanged. No provider was called and no paid run was made.
-- Owner, 2026-11-17: asked to find the app's implicit state machines, then "do it" to the fixes proposed from that inventory.
-- Changed: (1) the log is read once, in order: a `stopped` ends the running module and Report (`stopped`; before, a stopped module read `running` for good); modules run one at a time, so the next start or `delivery_started` ends one still running (a launch killed mid-module; a CP-8 not produced, which read running beside a delivered Report); a later start runs a module again; the run's end is the last stop no start followed (before: the first stop in a log shared by every launch); exit 0 is finished (a live launch returns 0 only once it delivered; before, a lost `delivered` line made it "failed: launcher exited 0"), and the scheduler still requires the library to list the run. (2) `stopped` reads "Interrupted" in React (`moduleWord`, Run activity) and in the static library (`runSteps`, amber segment, warning mark). (3) The single-run reply carries the scheduler's hold note as `held_reason` (`held` there is the reserved amount), path-scrubbed like `reason`, only for a run that waits on the service: queued, or kept "running" after its log ended (read from the log, not by probing the PID, which could reap the scheduler's child); the run page shows it. (4) A run folder with a completion record is finished: a live relaunch returns its delivery with no call and writes nothing; a non-live replay into it is refused (it would check no bytes); one with two records, or whose recorded delivery is gone, is refused (`cpos_delivered`, "start a new run"). A launch refused before it held the folder (its executor's settings differ from the running launch's: `identity_mismatch` on `live/loop.json`) no longer appends `stopped` to the running run's log. Before, a relaunch whose completion bytes differed (changed rendering, a forecast that now passes) wrote a second record and the library refused the run as ambiguous. This generalises the 2026-11-12 rule that a relaunch after CP-8 was not produced "leaves the delivery as it is, makes no new call and says so"; `_recorded_not_produced` is removed. (5) `tests/test_react_frontend.py` holds `RunStatus`, `EndedRun` and `ModuleState` in `web/src/pages/connected/api.ts` to the Python literals; the Python status-set copies are typed with `Status`.
-- Not changed, by decision: a module whose request was saved but whose response was not stays `cpos_interrupted` on relaunch. The request may have been paid; the executor keeps its own re-entry marker; a capped folder cannot continue anyway (the cap is pinned). Recovery remains a new run.
-- Tests: new cases for stop/relaunch ordering, one module at a time and CP-8 not produced, last-stop and exit-0 outcomes, `held_reason` (ended, held, running again) and a stopped module in the reply, the TS/Python contract, a delivered run's relaunch (no call, no `delivery_files` call, one record), a replay into a delivered folder, a folder with two records, and a refused second launch leaving the log as it was; the delivered-relaunch and two-record tests fail on the previous `cpos.py`, the second-launch test without the new guard. `test_an_unreadable_compaction_note_still_flags_the_module` now removes the completion record first (a launch killed before it), since a delivered run is no longer resumed.
-- Commands, exit 0: `tools/quality_gate.py` (0 findings); pytest `test_cpos_launch` (910 passed, 1 skipped paid), `test_changes`, `test_cp8_comparison`, `test_library_index`, `test_credit_os_store`, `test_handoff_loop`, `test_cpos_cp1_check`, `test_inbox_runs`, `test_inbox_activity`, `test_inbox_scheduler`, `test_inbox_teams`, `test_react_frontend`, `test_react_admission`, `test_run_start_submissions`, `test_context_form`; `node --test components.test.cjs static.test.cjs` (576); `npx vitest run src/pages/connected src/pages/run src/components` (1,467); `tsc --noEmit`; eslint and prettier on the changed files; `node scripts/build.mjs`.
-- Fidelity check: the static run steps (labelled and compact) rendered in Chromium with `screen.css`: the stopped step reads "Interrupted" with the warning mark on the neutral card, amber in the compact bar, 2 of 4 done. The built React run page served by `react_frontend` (synthetic mode) over a run held "running" after a `stopped` event: "Held by the service" with the note, CP-1 "Interrupted", "1 of 3" modules.
-- Review: one independent read-only review of the diff. Confirmed and fixed: the refused second launcher's `stopped` (now acted on by `progress`); `held_reason` was the service-wide note on any live run's page, unscrubbed; CP-8 not produced left running after delivery. Also taken: a non-live replay into a delivered folder passed unchecked (now refused); the missing-delivery refusal now says to start a new run. Left: a relaunch of a delivered folder with other loop settings stops at `loop.json` before the delivered check (exit 1, nothing written to the log now); a delivered run killed before its `delivered` line keeps its Report running in the log (the scheduler's exit-0 rule covers its own launches). Rewrite comparison for `progress`, `outcome`, `_recorded_delivery`: a table-driven `progress` was no shorter or clearer; kept.
-- Not verified: `pytest -m browser` (Chrome cannot start in this sandbox; `test_run_start_page.py` timed out), the full suite, a live run, Teams cards with a stopped module (they count done modules only).
-## 2026-11-17 — CP-DR may read finance.yahoo.com (PR #52, merged to `main` as `859b3ae1`)
-
-Scope: the research module's web allowlist and its statement on both start pages: `src/deploy_workflow/research/`, `src/deploy_workflow/run_start/`, `src/deploy_workflow/model/`, `docs/rulings/`, `docs/audit/`, `docs/templates/` (older start page), `web/src/pages/connected/start/` (review sheet) and their tests. No provider was called and nothing was fetched from a Yahoo host.
-- Owner, 2026-11-16: "Use public source like yahoo finance for cp-dr. We want information on all modules". Owner, 2026-11-17, asked with the exposure put plainly: "Yes, allow it".
-- Changed: `finance.yahoo.com` alone joins the allowlist (28 to 29 domains; `yahoo.com` and other Yahoo hosts are not added). The summary gains `web_lookup`, the launcher's own setting for the run; both start pages say, exactly when it is true, that the research module may read Yahoo Finance pages, that their addresses name what it looks up and that no document is sent. The research instruction tells the module how a Yahoo page is cited (Source type `Other`, a Gaps line, undated, current figures not used for an earlier cutoff). The ruling `docs/rulings/2026-11-13-cpdr-web-lookup.md` records the amendment, what Yahoo sees (three headers) and the header audit; `docs/audit/2026-11-16-final/README.md` rule R8 records the exception.
-- Fidelity check (presentation, as the PR body states it): `vitest run src/pages/connected/ConnectedApp.test.tsx` for the connected review sheet; for the older page a Playwright probe from disk (`file://`, no service) showed the Yahoo row once with `web_lookup` true and never with false, absent, a string or the research module left out; the browser-marked tests were then run locally by the PR manager.
-- Reviews: one independent adversarial review (first verdict request changes; three Medium, fixed and re-checked with probes: the older page's test could never pass, the Yahoo citation rules were not told to the module, a Claude run "reads only its files" sat beside the Yahoo row). After the send-back, the PR manager's combined run on the first head (4863dfa1) found six browser tests failing (four new Yahoo tests returning an `error` key the harness refuses; two existing "stay in view" tests broken because the new row made the card taller). Fix round 738d40a9 (Approve/Submit sticky in the older page; the test returns only asserted fields) was re-reviewed (Opus `mx-precise`: pass, one Info held for the end batch) and re-verified.
-- Commands on head 2c508753, run by the PR manager: `npm --prefix web run proof:connected` exit 0, pass 2 / fail 0 (Chrome 157, Edge 157); `pytest -m browser` on `tests/test_run_start_page.py`, `tests/test_reporting_currency_proof.py`, `tests/test_cpos_launch.py` 173 passed; CI both checks green. As recorded in the PR body (at 4863dfa, the author's run): `tests/test_weblookup.py` 241 passed, `tests/test_web_lookup_tools.py` 264, `tests/test_run_start_submissions.py` 164 (3 skipped), `tests/test_run_start_service.py` 97, `tests/test_cpos_launch.py` 938, `tools/quality_gate.py` 0 findings, `lint-imports` 3 contracts kept, web typecheck and lint exit 0, vitest 156 on the connected page file. The header audit is by test: a Yahoo request on the wire is the request line and three headers, and redirects to consent hosts are refused.
-- Not verified: anything fetched from a live Yahoo host (consent redirects, script-drawn pages, whether pages state no date); a mechanical check of the Yahoo citation rules (none exists; follow-up for the owner); a live CP-DR run; the full suite (weekly CI).
-
-## 2026-11-16 — Keep the library and the scheduler working beside an unreadable run record (PR #39, merged to `main` as `82f0fceb`)
-
-Scope: backend ordering and admission code, no presentation change and no web change: `react_frontend/admission.py`, `src/deploy_workflow/inbox/` (runs, scheduler), `src/deploy_workflow/run_start/` (prior, service) and their tests.
-- Owner's instruction: one unreadable run record (`state/<run id>.json`) used to fail every library reply and stop the scheduler. Now only the affected run is strict. The library hides that run's folder; the scheduler starts, never writes or deletes the file, reserves the id, counts one running slot and one daily start for it, keeps sealed uploads while any record is unreadable and ignores a readable copy with the same run id (`runs.name_key`, case and Unicode form). Run lookups refuse only that run. With no unreadable file nothing changes. `load_all` still raises.
-- Reviews (adversarial, ordering code): two High findings in two rounds (a readable copy carrying the bad file's id could overwrite it and start its run; the same through Unicode form), both fixed; the final re-review was clean (six mutants of the comparison caught, four hard limits held, 707 name pairs sharing one key).
-- Commands as recorded in the PR body, on head 0919f266: `uv run pytest` over admission, inbox scheduler and runs, prior, service, react frontend and run activity tests exit 0 (332 passed); `tools/quality_gate.py` exit 0. 507 changed lines, 12 files. One existing test replaced on purpose.
-- Not verified: the whole Python suite and the web suite; Windows or a case-distinct file system; a real restart after repairing a file; a real launcher process; hundreds of bad files. Left as is: the page of the run whose own record is unreadable shows a generic failure and logs a traceback each poll. Predates the change (for the owner): `/library/` is served without admission; the comparison module can choose an unaccepted run folder; the folder lock leaks if start-up raises; a stray readable record is tracked under its id; `_load` does not check a record's id against its file name.
-
-## 2026-11-16 — Run activity: no absolute path in a run's reason; an unreadable record no longer fails the list (PR #36, merged to `main` as `e70380c5`)
-
-Scope: the connected Run activity page and its service reply: `react_frontend/run_activity.py`, `src/deploy_workflow/inbox/runs.py` (read-only `load_readable`), `web/src/pages/connected/` (`RunActivity.tsx`, `api.ts`) and their tests. Scheduler, `load_all` and admission unchanged.
-- Changed: a run's reason (ended list, running list, single-run reply) no longer shows an absolute path: the bare service root reads "the service folder" and any other absolute path keeps its last segment (POSIX, Windows, network shares; a quoted path is cut whole). File names, URLs and relative paths stay. One unreadable run record no longer fails the list or a single-run page; the list sends an `unreadable` count and the page says "Some run records could not be read", and the empty state no longer claims nothing is running beside one. The skip is a documented fail-open on a display path; not logged because the page polls every 5 seconds.
-- Review: one adversarial review, three Medium (a spaced folder name kept its tail; a non-text id still failed the list; the page said nothing was running beside unreadable records), fixed and re-reviewed clean with mutation checks.
-- Fidelity check (presentation): not recorded in the PR body beyond the web tests below.
-- Commands as recorded in the PR body, on 9c459b17: `uv run pytest` on `tests/test_react_frontend.py`, `tests/test_react_run_activity.py`, `tests/test_run_start_scheduler.py` exit 0 (112 passed); `tools/quality_gate.py` 0; web `lint`, `format:check`, `typecheck`, `unused`, `duplication` exit 0; `npm test` exit 0 (3,507 tests). All 19 reason texts the scheduler writes come out as intended; a 100,000-character reason costs 32 to 44 ms.
-- Not verified: Windows (paths tested as strings); an unquoted path with a space in a folder name, an apostrophe path in single quotes and a path after `file://`, `<`, `{`, a backtick or curly quotes still show (by ruling); a page with both an unreadable record and a listed run; `/sweep refactoring discover`, `confidence-review`, `rewrite-tournament` and the browser proof were not run; with one bad record file admission still fails library replies and the scheduler refuses to start (predates this PR; PR #39 addresses it).
-
-## 2026-11-16 — Run activity: list runs that ended without a report (PR #34, merged to `main` as `94110a54`)
-
-Scope: PR 3 (Task 9) of `docs/superpowers/plans/2026-11-16-connected-reader-high-gaps.md`: `react_frontend/run_activity.py`, `web/src/pages/connected/` (`RunActivity.tsx`, `api.ts`), their tests and the plan. Task 10 is dropped (the Start flow has no Confirm step).
-- Changed: `GET /connected/activity` gains `ended` (the 20 latest runs that failed, hit the cap, were rejected or were interrupted; seven fields each, no spend, folders or file lists) and `ended_total`. The page adds a third group, "Ended without a report", with issuer linked to the run's page, pathway, state, end time and reason; the tally shows the real total and the group says "Showing the latest 20 of N." when cut; a run with no end time shows "Not recorded". A reason is sent without the service's root directory on the ended list, the running list and the single-run reply.
-- Reviews: task review approved; whole-branch adversarial review two Medium (the tally showed 20 for ever; a Windows OS-error path was not stripped), fixed and re-reviewed with mutation checks; a last test-only fix made the path test platform independent.
-- Fidelity check (presentation): not recorded in the PR body beyond the web tests below.
-- Commands as recorded in the PR body: `uv run pytest tests/test_react_frontend.py tests/test_react_run_activity.py` 29 passed on the head; `tools/quality_gate.py` 0 findings; web `lint`, `format:check`, `typecheck`, `unused`, `duplication` and `npm test` (163 files, 3,506 tests) exit 0 on the last commit that changed `web/`, before the rebase onto 3c96a3a2. The list is read-only (about 35 ms per poll at 1,000 saved records). 451 changed lines.
-- Not verified: Windows (path cases are simulated strings); `/sweep refactoring discover`, `confidence-review`, `rewrite-tournament` and the browser proof were not run; a path outside the service root, a file name under it, the bare root with nothing after it and a root in a different drive-letter case are still sent in a reason; a hand-edited record with a non-text reason or end time fails the whole list.
-
-## 2026-11-17 — PR 3: the review sheet shows every input Submit sends (branch `claude/review-sheet-every-input`)
-
-Scope: a presentation change to the connected start page's review sheet (`web/src/pages/connected/start/ReviewSheet.tsx`, new `start/reviewInputs.ts`), with labels moved unchanged from `StartRun.tsx` into `start/plain.ts` and `start/rows.ts`. What Submit sends, the reviewed-summary digest, the caps, limit acceptance and the service are unchanged; no Python changed. No provider was called.
-- Owner, 2026-11-16: the review sheet shows every input the analyst approves, in plain words.
-- Changed: the sheet adds the issuer ID and issue classification, the legal documents and the three file boxes, Issuer details, Context details (each facility, quote, rating and research question, the analyst's note among the questions), Valuation and peers, Module options and Scenario assumptions, and shows the form level, model and effort and turns per module at every level. Labels come from the page's own sources (`plain.ts`, `rows.ts`, `valuation.ts`, `assumptions.ts`); module lists use names, never the forecast. A blank or unsent input reads `Not given`, never 0. The form version (`context.schema`) is sent and not drawn.
-- Fidelity check, scope the review sheet of a Full credit assessment at the Basic and Advanced levels, synthetic inputs: V1–V26 in `ConnectedApp.test.tsx` assert each input's label and value as hand-written strings; 26 failed before the change (at the sheet lookup) and pass after. V27 asserts that no text on the sheet or its limits matches braces, `snake_case` keys, module codes, ids or `context/1`. It passed before and after (a guard). The N8 and N9 request bodies are unchanged and pass. One older assertion (Basic hides turns, model and effort) now asserts they are shown, under the owner's rule.
-- Browser check (scratch Playwright script, not committed; Chrome for Testing 153 on the synthetic `proof.serve`): an Advanced run with inputs in every group. The service accepted the summary. Every key of the sent body appears on the sheet with its value, except `context.schema` and the five new-issue facility boxes, which are sent blank and not drawn for a run that is not a new issue. The sheet text has no raw pattern.
-- Commands, exit 0 on 366bdb1: `npm --prefix web ci`; `npm --prefix web run` lint, format:check, typecheck, test (173 files, 3,944 tests), unused, duplication (1.57%), build; `tools/quality_gate.py` (0 findings, no Python changed). The first full test run, on 50dd42a, failed only by V27 timing out at 6.97 s against the 5 s default under load; 366bdb1 gives V27 20 s.
-- Not verified:
-  - `proof:connected`: it needs branded Google Chrome and Microsoft Edge; this container has Chrome for Testing only (`/opt/google/chrome/chrome` links to it) and no Edge.
-  - `pytest -m browser tests/test_run_start_page.py`: in this container the run did not finish: its first 12 tests failed at about two minutes each, and the first, run alone, failed because its headless Chrome `--dump-dom` call against the service hung to the 120 s timeout (Chrome renders a trivial page in 0.6 s). That file drives the older start page (`docs/templates/context-form.html`), which this branch does not change.
-  - Other pathways in a browser; a live or paid run; the full weekly suite.
-
-## 2026-11-17 — Browser proof declares an executed agreement (branch `claude/proof-cp4-gate`)
-
-Scope: `proof:connected` on main 4f8a375a. Synthetic fixtures and the proof script only; no product code changed, no provider called.
-- Broke: `proof:connected` failed (`pass 0, fail 2`, `AssertionError: stopped: checker`, run `failed`; reproduced by the PR manager, not re-run here) from d64bdf81 (#45). CP-4's acceptance now enforces its source gate: a run declaring no legal documents must write the blocked handoff. The proof declared none and its canned CP-4 is a full analysis.
-- Refused alternative: blocking the canned CP-4. The proof's calendar asserts 37 rows and 9 "Synthetic note" rows (`web/scripts/connected-proof.mjs`, checkCalendar), 4 rows from each of 9 handoffs including CP-4; a blocked CP-4 gives 34 and 8, and drops the covenant chart and maps. Ruling (PR manager, coordinator): declare the agreement instead; no assertion is changed.
-- Fix: `proof/northbridge-credit-agreement.txt` (fictional; "Credit Agreement" / "EXECUTION VERSION"); `verify_upload` accepts the filing plus optionally the workbook and the agreement, each byte-checked; the script uploads it and sets Legal documents to Executed and The agreement to that file. No assertion edited; no document-count assertion changed.
-- `guess_kind` reads the file as `credit_agreement`, executed True, so `cp4-declared-executed-none-recognised` cannot fire (checked on the fixture, not on the run's forecast page).
-- Results: `npm --prefix web run proof:connected` exit 0, pass 2 fail 0 (Chrome 157, Edge 157). `proof/test_launcher.py` 4 passed (one added). `tests/test_cpos_launch.py -m "not live and not browser"` 938 passed. Quality gate (tools/quality_gate.py) exit 0.
-- Not verified: the forecast page of the proof run (limits shown) was not read; the before-fix failure was not re-run in this worktree.
-
-## 2026-11-16 — Module test and repair routine: offline, one live Deep run on Claude Opus medium, then the market-data modules on GitHub Copilot GPT Sol (repairs ported onto `main` `4f8a375a` by branch `claude/module-routine-repairs`, from `e6028846`)
-
-Scope: offline gates and the canned browser proof on `main` `a438cb9f` plus the routine's repairs;
-one **live** launch from the React launcher (`python -m react_frontend`, Submit on an approved
-summary, standing ruling `2026-11-11-run-start-submit.md`), Deep credit assessment, Claude Opus at
-Fast (all medium, `opus-medium`), cap USD 40, the retained TDG FY2024 public files (as of
-2024-09-30, legal documents `none`), run `20261116-185348-01` in `~/cos-live/tdg-deep-20261116b`
-(outside the repo). Owner: "run the module test and repair routine offline then live", "Use opus
-medium anthropic key", "Deep, cap USD 40". One case and route; outputs are candidates until
-reviewed.
-
-- Offline, `main`: CP-OS tests 1,696 passed; React 129; library 245 (1 skipped, screenshot);
-  `web` gates exit 0 (171 files, 3,663 tests); `tools/quality_gate.py` 0 findings. The connected
-  browser proof **failed** in Chrome and Edge: PR #40 made the analyst's name required and the proof
-  never types it (`main` types it since `951bcda0`). CLI dry launch of the same Deep run: 20
-  modules, cap USD 40, exit 0, no provider.
-- Repaired, ported onto `main` `4f8a375a` by branch `claude/module-routine-repairs` (tests first:
-  5 of its 9 new tests failed on `main`; the other 4 are guards that pass before and after):
-  1. Uploaded names over 80 characters lost their extension (`safe_name` cut), so the TDG annual
-     report PDF (84 characters) was stored without `.pdf` and silently ignored by the launcher; two
-     long names agreeing for 80 characters overwrote each other. Now the last part keeps its suffix
-     and gains 8 hex of its SHA-256 (`run_start/submissions.py`); in the routine the launcher then
-     read all five files. 2. Issuer ID `pattern` was invalid under the `v` flag (console error,
-     native check skipped); now `[a-z0-9][a-z0-9\-]{0,39}` on the start page #42 rebuilt
-     (`StartRun.tsx`). 3. CP-DR's web page text ran table cells together (`Sep 30, 20241,398.32`);
-     cells are now separated by ` | `. The routine's other two repairs are not in this branch: the
-     proof's name line is on `main` since `951bcda0`; `finance.yahoo.com` is a separate PR. Gates
-     on the branch: 550 targeted tests (submissions, service, React frontend, web lookup) and 486
-     in the related start-page and lookup files passed, quality gate 0 findings, `web` typecheck,
-     lint, prettier and vitest (3,917) exit 0 on Node 22; one independent review: pass with Lows,
-     none High or Medium. Browser-marked tests and the connected proof run after the PR opens.
-- Live run: 18 of 20 modules accepted, then **stopped at the cap** before CP-5 (USD 35.62 settled;
-  the next call's hold would pass USD 40). No module failed; 11 drafts were sent back once and
-  corrected on the next write (page locators in prose, figures not backed by tables, unit-less
-  figures, chart-data wording). Handoff chain: every request's upstream hash equals that module's
-  accepted response (0 mismatches). Method-script checks: none sent back on any accepted handoff
-  (for example CP-4 46 agreed, CP-1B 32, CP-1D 12, CP-1 7). Run activity drew the run as Capped,
-  18 of 20, Evidence validation Interrupted, Committee decision and Report Not run; no report was
-  published, so the library and report views were not checked on live output.
-- Market test data: the owner's Bloomberg aerospace loan sheet transcribed (five TransDigm tranches,
-  nine peers, four index rows; 147 figures, each found in the OCR text) and **re-dated from
-  2026-06-27 to 2024-09-30 at the owner's instruction** ("This is a test just updated the figures to
-  make it run"); typed quotes for term loans J–N, ratings Moody's Ba3, S&P BB- (facility).
-- Module-output run (ruling `2026-11-16-tdg-subset-copilot-sol.md`, temp folder
-  `~/cos-live/tdg-subset-sol`, scratch driver): 13 Opus answers reused, CP-2H, CP-3D,
-  CP-3C, CP-4C, CP-3, CP-5, CP-6 on `copilot-sol-medium`: **7 of 7 accepted, USD 4.51**, 104 handoff
-  pins 0 mismatches, answer key 13 of 15 (the two misses are sound choices: CP-3 used the Ba and
-  Ba/B indices, −4 and −169 bp, correct; CP-3C declined the quotes after CP-3D's block). GPT Sol on
-  OpenAI was refused (no credits, USD 0).
-- Fixes, ranked (owner, 2026-11-16: modules that need the RV Book will have it at deployment):
-  1. High. **CP-4 acceptance must enforce its source gate.** CP-4 concluded covenant capacity and
-     compliance (5.50x against 7.25x) from the 10-K's summary with no executed agreement, though its
-     method says "Blocked: No executed governing document. STOP" and the launcher forecast "Will
-     refuse"; CP-OS accepted it. **Done: #45, merged `d64bdf81`** (refused unless Blocked when no
-     agreement is declared; CP-3 then writes Capital structure; CP-4 told its gate; review pass after
-     one fix round). Open: rerun CP-4 with the agreements in `~/cos-live/tdg-agreements`.
-  2. High, owner's call. **Opus medium does not finish Full or Deep under its cap** (Full's twelve
-     modules before CP-5 cost USD 25.91 against 25; Deep needs about 43 against 40), so an ordinary
-     run stops with no report. **Owner: "Default Full and Deep to GPT Sol"**: the start page already
-     does (2026-11-12 amendment); OpenAI has no credits, so the default cannot run until topped up.
-  3. Medium. **A wrong prose figure passed every check**: CP-1D says compensation lifts leverage
-     "about 0.39x"; its own formula gives 22,967/3,871 − 22,967/4,088 = 0.315x (CP-5 caught it as
-     minor). **Done: #47, merged `4f8a375a`**: a note in a table cell backed it; such a note now
-     holds only a restatement of its cell's value (review pass).
-  4. Medium. **Late requests are too large for Copilot**: first prompts CP-5 about 252,000 tokens
-     (plus 32,000 output, over the 272,000 limit), CP-6 224,000, CP-3 209,000; Copilot summarised all
-     three. No figure was lost this time (every CP-5 and CP-6 figure traces upstream). Smaller inputs
-     to CP-3, CP-5, CP-6 also remove fix 5's cause and cut Opus cost (fix 2).
-  5. Medium. **Summaries Copilot does not bill are invisible to the cap** (CP-3, CP-6): hold an
-     allowance per summary, or stop it happening (fix 4).
-  6. Medium, deployment setting. **Set `DEPLOY_WORKFLOW_SEC_USER_AGENT`**: without it CP-1C found no
-     peers and CP-DR's SEC lookups were refused; the launcher readiness could say so.
-  7. Check at deployment. Only CP-3's instructions say the Sector RV Book is current; CP-3D requires
-     dated quotes and blocked on the re-dated sheet. If RV Book rows carry no quote date, CP-3D,
-     CP-3C and CP-2H may block while CP-3 proceeds; then give them CP-3's policy.
-  8. Low, one batch after the final phase: GPT Sol writes calculator results at 37 decimals in tables
-     (34 lines in CP-3C, CP-5, CP-6; Opus none); a `.pdf.` name loses its suffix; `# Market quotes
-     as of` is not read as a quotes file; `_row_has_cell` is not reset at `table`; the review sheet
-     shows codes and "Will refuse wording open until A-live."; favicon 404.
-- No fix needed: CP-3D and CP-3C market inference, CP-3's comparisons and CP-2H's facility ratings
-  get the RV Book at deployment (CP-3 already worked fully on the test sheet). Leverage 6.02x and
-  5.50x are two labelled bases, not a conflict: CP-1 states both (reported EBITDA, and EBITDA As
-  Defined, the revolver test's measure) and the gap; this corrects the earlier note. CP-4C Not
-  Applicable is right (no distress trigger). The library leaves out runs with reused answers by design.
-- Not verified: library and report views on live output; CP-3D on dated RV Book quotes; the cell
-  separator on a live page; Copilot's billing of summaries; other issuers; Windows; the full suite;
-  on this branch, the browser-marked tests, the connected proof and the web gates on Node 24.
-
-## 2026-11-17 — PR 2: a run in the currency its source files report in (branch `claude/reporting-currency`)
-
-Scope: the whole branch against `main` 0bca1822. That covers the two entries below (PRs 44 and 46, merged into this branch) and the work listed here. Ruling: `docs/rulings/2026-11-16-reporting-currency-from-sources.md`. No provider was called and no paid run was made. The proof is synthetic: retained, canned module answers, labelled as such.
-- Owner, 2026-11-16: "it has to run run on any reported currency provided by the source files"; "modules should be currency agnostic, the source files dictate reporting currency"; on a facility with no reporting-currency amount: "the sources materials will contain a selected FX rate for the reporting. and that can be used to calculate it."
-- Money tables: CP-2D's liquidity bridge, CP-3C's refinancing need and CP-4C's value allocation take CP-1's money unit (`US$m` for USD, otherwise ISO code + `m`). They are told what it is, and told that a foreign instrument enters at T4.18's `Reporting Currency Amount`, otherwise `Not supplied`, never at a rate of their own. The issuer library accepts one money unit per table.
-- The currency is not asked: neither start page asks for or sends `run.reporting_currency`, which is optional in the context. The `cp2d-non-usd` rule and the US-dollar warnings are removed. The library's run currency comes from CP-1.
-- Forecast: the run's currency is CP-1's money unit. A CP-2G block stating another currency is refused. A facility whose T4.18 `Currency` is not the run's is refused, and its debt stays in the remainder at the interest-rate driver. CP-1's statement readers moved to `owners/cpos_cp1_statements.py` (a pure move; `.importlinter` gains membership only).
-- Reviews:
-  - Task reviews (mx-precise) on every task, PR 44 and PR 46.
-  - Money-path review (mx-adversary): one High, fixed. The forecast took its currency from CP-2G's block, defaulting to USD, so a USD 125 balance was scheduled as GBP.
-  - Whole-branch adversarial review (Opus 5.5; Fable unavailable): one Medium, fixed (CP-3C and CP-4C had no foreign-facility rule), and one Low on an ordinary USD input, fixed.
-  - Re-review: all fixed. Each reviewer's probe exits 1 on 2cf77df7 and 0 on 981cad96.
-  - Sweep (discover only): no High or Medium finding.
-- Fidelity check (`tests/test_reporting_currency_proof.py`, deep pathway, hand-written expected amounts):
-  - GBP and CHF runs go through the launcher's checks, delivery and the library with their own amounts (`£…m`, `CHF …m`).
-  - A facility with no stated amount and no stated rate shows a `Not supplied` total, never 0. The total is a fixture cell, since no code sums T4.18.
-  - The FX rate's locator appears only on Evidence.
-  - A USD run's delivered files and pages are byte-identical to `main`'s, after normalising timestamps, temp paths and hashes; the instruction files differ on purpose.
-- Correction to the PR 44 entry below: 14 of its 17 new cases failed before the change, not 9; three were added with the change.
-- Commands, exit 0 on 981cad96: all 9 browser-marked files exit 0 (changes 1, cpos_launch 12, library full assessment 3, library changes 8, library page 104 + 1 skipped, model shell 7, reporting-currency proof 5, run start page 152, signal page 13);
-  - `tools/quality_gate.py` (0 findings) and `lint-imports`;
-  - `tests/test_cpos_launch.py` (930 passed, 1 skipped);
-  - the facilities, scale, proof and CP-1 check tests (476 passed);
-  - on 943280ee (web unchanged since): `npm --prefix web run` lint, format:check, typecheck, test (3,909), unused, duplication, build and `proof:connected` (Chrome and Edge).
-- Not verified:
-  - no live or paid run, and no real non-USD issuer, so whether models follow the new text is unknown;
-  - CP-1 computing a total from T4.18;
-  - the full weekly suite.
-
-## 2026-11-16 — What the models are sent works in any currency (branch `claude/reporting-currency-method-text`, into `claude/reporting-currency`)
-
-Scope: method text and the launcher and repair text sent to models, under ruling `docs/rulings/2026-11-16-reporting-currency-from-sources.md`; the forecast's unit reader (`cpos_forecast._CURRENCY`) and facility check (`_check_facilities`). No rule id, selector or money-table unit changed; the one new check behaviour is the facility refusal below; the frozen non-CP-1 selector digest is unchanged. No provider was called.
-- Changed method text (new under the ruling, not copied from an earlier package; manifest named edits, METHODOLOGY-REVIEW rows): CP-1's step file (step 3: the presentation currency, a functional currency recorded in T4.2, conversion only at a rate the sources state; T4.18 gains `Reporting Currency Amount` and `FX Rate` (the rate only; its locator in `Source`) with their rules, the never-invent rule, amortisation in the instrument's currency, those cells plus the financing-cost row reconcile to `Total Debt`); CP-2D's SKILL Canon Core rule 11 (a foreign facility's debt balance at `Reporting Currency Amount`; its undrawn, commitment, amortisation or maturity amount only where CP-1 states it in the statements' currency, else `Not supplied`, never a partial total); CP-2A's stress copy and CP-8's method lose a USD default and three USD-only examples.
-- Changed launcher and repair text: `VOICE_RULES`, `PERIOD_TABLE_BLOCK`, `UNIT_EXAMPLE` (CP-1 check block and its unit refusal), the CP-1, CP-2E and CP-2G script notes and `prose_checks.FIGURE_ADVICE` show a GBP (and euro) example beside each USD one. `_CURRENCY` reads any ISO 4217 code in capitals, so `CHFk` is thousands; a scan of every table cell of the 408 tracked Markdown files (45,746 cells) found none whose reading changed.
-- PR 46 review (PR 2 controller; 1 High, 1 Medium, 2 Low), each fixed with its test red first: F1 `_check_facilities` refuses a facility whose T4.18 `Currency` is not the block's, naming it and its currency, and `FORECAST_BLOCK` tells CP-2G to leave it out (answer key: a GBP run, base debt 600, GBP term loan 250 at 6.00% and EUR notes EUR 400 = GBP 350; both rows refused, the GBP row alone accepted with year-1 interest 15.00 and unallocated debt 350); F2 rule 11 as above; F3 CP-1's check block: a figure in another currency is `Not supplied` "unless converted at a rate the sources state, as step 3 allows" (`CP1_CHECK_DIGEST` re-pinned); F4 `FX Rate and Source` renamed `FX Rate` so no locator is drawn outside Evidence.
-- PR 46 review round 2 (M1, Medium): the F1 check failed open (a facility named `EUR notes due 2030`, an `Instrument` `EUR notes (2030)`, a `Currency` cell `Euro`). Now T4.18's `Currency` is an ISO 4217 code, `FORECAST_BLOCK` asks for names copied exactly, and where any T4.18 row's currency does not read as the block's, every facility must match a block-currency row exactly (trimmed, emphasis removed, ignoring case) or is refused, named. Answer key (c)-(f) refused, (g)-(h) accepted, round 1's (a)-(b) unchanged; two round-1 cases (a `Currency` cell blank or `Not supplied`) now refuse their facility, as the ruling requires. Every retained live CP-1 handoff with a T4.18 (4 files) reads USD on every row, so none is affected.
-- Instruction sizes, each pathway's ceiling raised by its measured increase on the tree merged with base 943280e (+1,203 short_snapshot to +2,559 deep); method-text pins of CP-1, CP-2A, CP-2D and CP-8 recomputed. 9c685dd pins `CP1_CHECK_BLOCK`'s digest to show its money-unit sentence left CP-1's block alone; the widened unit example changes that block, so the test puts the example back before checking the pin, and F3 (below) re-pinned that digest for its added clause.
-- Tests, red on the base source and green here: `test_cp1_is_sent_each_instruments_reporting_currency_amount_and_never_invents_a_rate`, `test_cp2d_is_sent_one_currency_rule_for_its_liquidity_tables`, `test_no_text_sent_to_a_model_gives_usd_as_its_only_example` (one kept exemption: CP-4's illustrative covenant quote `$200m`), `test_cpos_scale.py` CHF cases.
-- Commands, exit 0 on the tree merged with base 943280e: `tools/quality_gate.py` (0 findings) and `--base origin/claude/reporting-currency` (CI's base; 0 findings); `pytest tests/test_cpos_launch.py tests/test_methodology_selection.py tests/test_method_scripts.py` (1,182 passed, 1 skipped); forecast tests `test_cpos_scale`, `test_cpos_periods`, `test_cpos_facilities`, `test_start_forecast_pathways`, `test_negative_cash_not_calculable`, `test_downside_follows_forward_model` (472 passed); `test_cpos_cp1_check`, `test_prose_checks`, `test_changes`, `test_context_form`, `test_context_module_options`, `test_credit_os_catalogue`, `test_run_expectations_words`, `test_run_start_service`, `test_inbox_activity` (1,521 passed, 1 skipped).
-- Not verified: no real model has read this text; no non-USD run (live or paid); the full weekly suite. Oldest entry trimmed.
-
-## 2026-11-16 — Report pages show a run's figures in its own currency (branch `claude/reporting-currency-report-pages`, into `claude/reporting-currency`, PR 2)
-
-Scope: the connected React report only (`web/src/pages/connected/reportView.ts`, `report/Forecast.tsx`, `report/Securities.tsx`, `report/Modules.tsx` and their tests); ruling `docs/rulings/2026-11-16-reporting-currency-from-sources.md`. No Python, method, launcher or library change; `withUnit` and `unitLabel` unchanged. No provider was called.
-- Owner, 2026-11-16: "it has to run run on any reported currency provided by the source files"; "the source files dictate reporting currency".
-- Changed: the Overview credit-metric tiles (liquidity, free cash flow, net debt, contractual principal, maturities) take the run's money unit, the one the catalogue records with the run's cash figure (CP-1's), else the one money unit (`US$m|[A-Z]{3}m`) the table states, and carry the row's unit into the value and year change; a row or schedule in another unit draws no tile. The Forecast basis note accepts `<ISO code> millions` and labels the difference with it. On a non-USD run the Instrument decisions card notes that market levels are US market quotes in US dollars.
-- Fidelity check: hand-written expected strings for GBP (`£1,250m`, `+£150m vs H1 2025`, `£5.00m`), CHF (`CHF 1,250m`, `CHF 5.00m`), EUR (`€5.00m`), mixed-unit tables and USD (`$1,250m`, `$5.00m`, the whole tile object); 9 new cases failed before the change, every USD case passed before and after. Two existing assertions pinned the superseded USD-only rule and change citing the ruling: the GBP maturity-schedule refusal now has its catalogue state the run's unit (`US$m`); the Forecast "unsupported unit" case uses `EUR thousands` for `EUR millions`.
-- Commands, exit 0: `npm --prefix web ci`; `npm --prefix web run` lint, format:check, typecheck, test (172 files, 3,906 tests), unused, duplication, build; `tools/quality_gate.py` (0 changed Python files).
-- Not verified: `proof:connected` (exit 1: it needs branded Google Chrome and Microsoft Edge, and this container has Chromium only; it stops at the brand check before any report page); a real non-USD run's pages. Oldest entry trimmed.
-- Follow-up (owner, 2026-11-16: "fix price chart"; branch `claude/reporting-currency-report-pages` restarted from `claude/reporting-currency` after #44 merged): the Instrument decisions price and yield chart accepts CP-3's last-trade basis line with its amounts in any `<ISO code> millions`, not only `USD millions`; the trades stay US market quotes. Tests: the chart drawn for GBP, CHF and EUR (prices `$99.00`, `$89.00`, yields `7.005000%`, `9.12%`), red before the change; withheld for `GBP thousands`, `£ millions`, `GBPm`, `gbp millions` and a line naming two currencies. `npm --prefix web ci` and `run` lint, format:check, typecheck, test (173 files, 3,917 tests), unused, duplication, build: exit 0. Not verified: a CP-3 handoff from a real non-USD run; `proof:connected` (Chromium only, as above).
-
-## 2026-11-16 — Earnings Update runs CP-1A (branch `claude/earnings-update-cp1a`)
-
-Scope: the `earnings_update` preset and its copies (`src/deploy_vii/contracts.py`, `web/src/pages/connected/api.ts`, `docs/templates/context-form.html` `PATHWAYS` and `RUN_ORDER`) and the tests that pin them; ruling `docs/rulings/2026-11-16-earnings-update-cp1a.md`. Caps, launcher, registry, method files and delivery code unchanged. No provider was called.
-- Owner, 2026-11-16: "Cp-1a should run most of the time. It describes the issuer."; asked about Earnings Update, "Add it to Earnings Update".
-- Changed: the preset gains CP-1A after CP-MODEL; run order from `registry.plan` CP-0, CP-1, CP-1A, CP-1B, CP-DR, CP-2E, CP-1D, CP-5; `company-profile` is routed to CP-1A instead of omitted. The owner's `PRESET_ANSWER_KEY` changes for `earnings_update` only. Instructions 546,723 → 651,532 characters (+104,809); the prompt-size ceiling rises by that, to 651,538.
-- Cap: USD 20 unchanged; estimate USD 4.18 to 5.64 from the last live Earnings Update run (USD 3.51) and CP-1A's recorded cost (USD 1.0643); not measured.
-- Commands, exit 0: `tools/quality_gate.py` (0 findings); `tests/test_cpos_launch.py` whole (906 passed, 1 skipped paid); the brief's pytest set (1,082 passed, incl. `test_start_forecast_pathways`, `test_context_form`, `test_pathway_tiers`, `test_changes`, `test_run_expectations*`, `test_run_start_*`); `pytest -m browser tests/test_run_start_page.py` (152 passed); `npm --prefix web run` lint, format:check, typecheck, test (3,889), unused, duplication, build, proof:connected (Chrome and Edge).
-- Not verified: an Earnings Update run with CP-1A (live or paid); the Company profile section's text in a delivered Earnings Update report; the Changes page against an earlier run without CP-1A (read from `changes.py`, not run).
-
-## 2026-11-16 — Start a run: Leave out, fields in place of JSON, no raw data shown (branch `claude/module-removal-pathways-1d072a`, PR 1)
-
-Scope: the connected React start page (`web/src/pages/connected/StartRun.tsx`, `api.ts`, `layout.tsx`, `start/*`), the summary answer's new `omitted_titles` (`owners/cpos_launch.py`, `run_start/submissions.py`, `run_start/service.py`) and the wording of 14 forecast rules (`run_expectations.py`). The launcher's rules, the digest, cap and acceptance code, the older start page and currency behaviour (PR 2) are unchanged. No provider was called and no paid run was made.
-- Owner, 2026-11-16: remove modules likely to fail "as a means of reducing costs, so modules do not run"; "Users should never be putting data into JSON entries"; "fix, no raw data should be visible", then "Yes, rewrite them" for the forecast sentences.
-- Changed: Leave out / Put back on each Will refuse card (the refusing modules and those refusing because they read them; the analyst presses Review run again); Valuation and peers, Module options and Scenario assumptions as fields with example input, the JSON text areas removed; a service refusal in the screen's labels, sent to its control through the field-error path where the control is drawn (the note's refusal to the note box), the rest in the notice; option labels for case kind, model and effort; omitted report sections by title; the Source lookup line in sentences; 14 rules' reason and fix reworded.
-- Pre-existing defect fixed here (owner ruling 2026-11-16, relayed): the React page's pathway lists differed from the service presets — no `CP-MODEL` on any forecast pathway, and CP-1A on Relative Value and Portfolio Decision — so any explicit module list it sent (an Advanced choice, a carried choice, now a Leave out) published no forecast on Earnings Update, Relative Value and Portfolio Decision while the summary looked the same. `PATHWAYS` in `web/src/pages/connected/api.ts` now equals `deploy_vii.contracts.PATHWAY_MODULES` for every listed pathway (`tests/test_start_forecast_pathways.py` reads the expected lists from the service); `CP-MODEL` is sent but never drawn or counted as a module; a carried list gains it only on a pathway whose preset holds it. Presets and launcher unchanged. A module choice made at Advanced is cleared when the level leaves Advanced, so a Basic run sends `modules: []` again.
-- Fidelity check: what is sent — N8 (Basic, nothing left out) compares the summary body with a literal written in the test, and the same test copied unchanged onto `main` a438cb9f passes there; N9 (Distressed, Legal & covenants left out) and R2a-c (one module left out on each forecast pathway, the preset list with `CP-MODEL`) pin the module lists; R1 pins `[]` at Basic after an Advanced choice. What is shown — refusal lines swept against every `_Rules` message template with no path, row index, snake-case token or quoted identifier left (D10); the review sheet's facts and module list, Leave out names, "Left out", the picker, the pathway cards and the focus choices never show a code or "Cash flow model" (R10, S3, S4, Task S fix round 1). Rule wording — a script loading `RULES` from `main` and from the branch compared all 21 rules field by field: only `reason`/`fix` differ (23 cells in 14 rules).
-- Commands, exit 0, on the final tree: `npm --prefix web run` build, lint, format:check, typecheck, unused, duplication, test (172 files, 3,889 tests) and proof:connected (Chrome and Edge, 2 pass); `uv run python tools/quality_gate.py` (0 findings, 430 lines in scope); `pytest tests/test_start_forecast_pathways.py tests/test_run_expectations_words.py tests/test_run_start_submissions.py tests/test_run_start_service.py tests/test_context_form.py` (352 passed); `pytest -m browser tests/test_run_start_page.py` 152 passed (before the fix round, which changed only `web/src`).
-- Review: one adversarial whole-branch review on Opus (High 0, Medium 2: a Basic run sending an Advanced module choice; the note's refusal on a question row that does not exist) and two scoped re-reviews (round 1 left a Medium: Leave out named "Cash flow model"; round 2 pass); the pathway-list change had its own task review (a Medium: the review sheet's Modules list showed and counted "Cash flow model"; fixed, re-review pass). Clean, with probes: Submit sends only the reviewed body; Leave out bypasses no acceptance, cap or digest; left-out modules do not run; the fields send loaded values back exactly ("0", "-50", "8.50", null, ""). A register-only refactoring sweep found no defect introduced and 13 Low structural costs, left for the next phase sweep; 7 Low and 2 Info review findings wait for the end batch.
-- Not verified: a live or paid run from the page; focus, scroll and section opening for a routed refusal in a real browser by hand (jsdom tests and the browser proof only); Windows; the full Python suite.
-
-## 2026-11-16 — Older start page: name refusal routes to the pathway step again (branch `claude/legacy-start-page-name`)
-
-Scope: `docs/templates/context-form.html` (`errorStage`), `tests/test_run_start_page.py` and `web/scripts/connected-proof.mjs` only.
-- Broke: after #40 the 15 browser tests in `tests/test_run_start_page.py` that open the review failed. Causes: (1) the service's new name sentence ("Enter your name as your first name and initial...") has no `submitted_by`, so `errorStage` gave a name refusal no "Go to" button; (2) setups that never typed a name now got a name refusal and so no summary items.
-- Fixed: `errorStage` also matches `first name and initial` and sends it to `pathway`; eight page setups type `Ana L`; the "80 characters" assertion now reads the service's new sentence. `links == ["pathway"]` unchanged; it failed (`[]`) before the page fix and passed after.
-- Commands: `pytest -m browser tests/test_run_start_page.py` 152 passed (one earlier loaded-machine run had 3 unrelated tests fail with a Chrome `CalledProcessError`; each passed alone and in the next full run); `tests/test_run_start_submissions.py tests/test_run_start_service.py` 257 passed; `tools/quality_gate.py` 0 findings.
-- Proof: `npm --prefix web run proof:connected` also failed on a438cb9f (Chrome and Edge, exit 1: the Submit, spend up to USD 25.00 button never appeared) because `web/scripts/connected-proof.mjs` never entered "Your name"; it now fills `Ana L` and passes (2 pass, exit 0).
-- Not verified: the page in a real browser by hand; React start page (unchanged); CI (deselects browser tests).
-
-## 2026-11-16 — Teams cards carry the design as inline images (branch `claude/zealous-keller-yvc5mb`)
-
-Scope: presentation of the four Teams cards only (`inbox/teams.py` card parts, `inbox/teams_brand.py`, new `tools/teams_brand_images.mjs`); no change to when or what is posted.
-- Owner asked why the cards fell short of the mock-ups, then "try step 2 now": the brand pieces as images inside the card.
-- Changed: status pills, shapes and meta icons are the app's own, drawn by the tool as palette PNGs (pill about 1.2 KB, shape about 0.2 KB); the state stripe, progress bars, callout tints and the Stopped tile are PNGs made by the sender, the tints partly transparent; `Badge`, `ProgressBar`, `Icon` and Markdown bold are no longer used; summary rows stop at a posted size of 23 KB; the post is compact JSON.
-- Fidelity check: the four sample cards in `docs/design/teams-cards/` rendered with adaptivecards 3 and Microsoft's Teams light and dark host configurations (`adaptivecards-designer`), `rendered-light-dark-2x.png`, compared with `docs/design/mockups/teams-cards.html`: header, stripe, pills, icons, callouts, bars, tiles and rows match the mock-up's layout; the font, the button colour and rounded borders do not (Teams' own). Sizes posted: 9.7 to 11.1 KB for a run card, 20.9 KB for the sample summary with five finished rows.
-- Tests: `tests/test_inbox_teams.py` 76 passed, with the stripe colour, bar fill and tint alpha read from the PNGs by a reader written in the test; scheduler, service and React-server files passed; quality gate 0 findings.
-- Not verified: Teams itself, light or dark, desktop or mobile.
-
-## 2026-11-16 — Teams run cards and the analyst's name (branch `claude/zealous-keller-yvc5mb`, `main` at `52f798f` merged)
-
-Scope: a new sender (`src/deploy_workflow/inbox/teams.py`, `teams_brand.py`), its hook in the scheduler and the two services' start-up, the name rule in `run_start/submissions.py`, the React start page and the older start page's help text. No provider, handoff, module or library change; nothing was posted to Teams and no paid run was made.
-- Owner, 2026-11-16: cards for run activity only (started, report ready, stopped, summary); summary at 09:00, 13:00, 17:00 and 21:00 UK time on weekdays, skipped when quiet, five finished runs then a count; every card links to the library; the analyst's name is required as a first name and one initial ("Eric G"), two allowed ("Eric MG").
-- Changed: with `CREDIT_OS_TEAMS_WEBHOOK` and `CREDIT_OS_TEAMS_LINK` both set the scheduler posts each run's cards once (ledger `_engine/teams.json`; the first poll records existing runs and posts none) and the summary on its slots; with neither it posts nothing; with one the service refuses to start. `submitted_by` is refused unless it is a first name, a space and one or two capital initials, on the service and on the React page (same rule, `start/analystName.ts`); an empty name is refused. The report-ready card carries the library Overview's lead bottom line (`summary_fields`) unchanged.
-- Tests (synthetic, no network; posts go to a list): `tests/test_inbox_teams.py` 74 passed, with expected card texts written out by hand, the UK summer-time boundaries of 2026, restart, failed-post, unsaved-ledger, hand-edited-record and unreadable-ledger cases, a local HTTP server for the post and its refused redirect, and one scheduler run through the fake launcher; `tests/test_run_start_submissions.py` 153 passed (7 accepted and 12 refused names); the scheduler, service, activity, prior, context-form, React-server and launcher files, 1,900 tests in all, passed; `web`: `src/pages/connected` 34 files passed, typecheck, eslint, prettier and knip clean. Quality gate on the working tree: 0 findings.
-- Review: one independent adversarial review of the working tree (2 High, 5 Medium, 7 Low) and its simpler-design pass. Fixed: any exception in the sender is caught and logged, so a bad record or a garbled reply cannot stop the poll; a webhook or link with an unreadable port, a control character, a query or a fragment refuses the start; launched runs no longer inherit the webhook; the summary lists at most 18 rows (measured under 22 KB for a 93-run day with 80-character names); a failed ledger save no longer stops the pass; the retry counter is replaced by an age limit (two hours for a run card, the slot window for a summary) and a summary that was not posted leaves its runs for the next; a redirect is refused. Left as designed: a run ending after 21:00 UK is in no summary; module-written Markdown marks in the bottom line are shown as written.
-- Card check: the four payloads in `docs/design/teams-cards/` are the sender's output for sample runs (5.2 to 12.8 KB posted); rendered with Microsoft's reference renderer (adaptivecards 3), where the header, layout and text draw and `Badge` and `ProgressBar` fall back to text.
-- Not verified: a post to a real Teams channel, and so how Teams draws `Icon`, `Badge`, `ProgressBar`, `icon:Library` and the Fluent icon names; `tests/test_run_start_page.py` (browser), edited to type a valid name but not run: headless Chrome's `--dump-dom` hangs in this container even on a one-line local file; the full `web` gates and the full Python suite; Windows.
-- For the owner: card text goes to Microsoft (issuer, pathway, analyst name, times, counts, cap, the lead bottom line); a card's links work only for a reader who can reach `CREDIT_OS_TEAMS_LINK`; the report-ready card shows no count of stated limits because the library holds none; earlier records keep their free-text names and the summary shortens them ("Dana Reyes" to "Dana R"). The oldest entry here (2026-11-13, CP-DR web lookup) was trimmed to stay under 1,000 lines; git history keeps it.
-## 2026-11-16 — Reader: year-on-year comparator on metric cards; colour by a fixed better/worse table (branch `claude/reports-formatting-updates-cfb43a`, not pushed)
-
-Scope: the catalogue's headline metrics (`src/deploy_workflow/credit_os_catalogue.py`: `chart_rows`, `prior_metric`, `handoff_metrics`) and the connected reader (`web/src/pages/connected/{signal.ts,HeadlineFigures.tsx,reportView.ts,report/YearChange.tsx,report/Changes.tsx,report/IdentityBand.tsx}`, `web/src/pages/library/{slice.ts,parts/MetricTile.tsx,parts/ChangeCard.tsx}`). Sits on the entry below.
-- Changed: each headline metric gains `prior {value, period}` and `change` (current minus the same column one year earlier, `Decimal`, as written) when exactly one prior-year row with a quotable figure and the same unit exists; else the metric is unchanged. Library and Overview headline cards and the Overview credit-metric tiles draw `[arrow] +0.2x vs FY2023` under the value; the tiles take the prior column from the CP-1 Period table (Start and End both one year earlier) and subtract in exact decimal (`exactDifference`, BigInt). No prior, no comparator. Colour: comparator, comparable Changes cards and rating outlook use the success or error text colour; sign, arrow and a hidden word carry the same meaning.
-- Fidelity check: answer key `web/src/pages/connected/signal.cases.json` (46 cases, exact equality, written by the coordinating session); catalogue tests per key line plus a `hypothesis` property (`change == format(Decimal(a) - Decimal(b), "f")`); tile tests for label and dated periods, ambiguous and missing Period rows. Seen in the browser proof on the synthetic run: five headline cards with comparators (`-0.75x`, `-0.95x`, `+0.80x`, `-$25m`, `-$50m` vs FY2023) in the expected colours.
-- Gates, exit 0, on the working tree: `npm run gates` from `web/` (170 files, 3,542 tests) before the last fix; after it `vitest src/pages` (133 files, 3,101 tests), typecheck, lint, format, unused, duplication, build, `npm run proof:connected` (Chrome and Edge); `uv run python tools/quality_gate.py`; `pytest tests/test_credit_os_catalogue.py tests/test_changes.py` (721 passed).
-- Reviews: `mx-precise` task review: pass, no High or Medium; its Info note that label periods (`FY2024`) gave the Overview tiles no comparator was fixed test-first (one round, not re-reviewed).
-- Rulings (coordinating session, for the owner to confirm or reverse): the change is this year minus last year; lower is better for leverage, net leverage, gross and net debt; higher is better for coverage, cash, undrawn, liquidity and free cash flow; principal and maturities carry no judgement; gaps, limitations, "Changed" markers, Downside, rate sensitivity and Forecast stay uncoloured.
-- Known: a chart table with a half-year, LTM or repeated period yields no headline metric, so no comparator; the launch check (`owners/cpos_launch_tables.py`) already refuses such a table, so a finished run cannot hold one.
-- After merging `main` at `7e2724b8` (commits `6a669c94`, `f5105bb9`, conflicts in this file and `reportView.test.ts`, both sides kept): the three blue links `main` added in `report/OverviewModules.tsx` use `link-gray`; the band's CP-1A description and sector go through `readerText` (PR-manager ruling), entered sector and ratings as entered; the back-end subtraction is exact at any length and a zero change has no sign (was rounding past 28 digits, `-0`); the browser proof enters one rating at run start and asserts it, with a red Negative outlook, in the band. Gates, exit 0: `npm run gates` (170 files, 3,577 tests), `npm run proof:connected` (Chrome and Edge), quality gate, `pytest` catalogue and changes (725 passed), the reviewer's `py_prior_metric.py` probe. These fixes were not separately reviewed.
-- After merging `main` at `94110a54` (`b35ae746`; conflict in this file only): whole-branch review (`mx-architect`, `adversarial-reviewer`): two Medium, no High. Fixed test-first in one round, re-reviewed clean by `mx-precise` against the reviewer's probes: (M1) `prior` and `change` are sent only when both years' `Basis and limitation` give the same `definition_key`, the cross-run comparison's own rule, now one function in `credit_os_catalogue.py` that `changes.py` imports (reconstructed TDG rows had drawn `-0.33x vs FY2023` in green against a pro-forma basis note); (M2) a CP-1A description holding a source reference draws `Business description in Evidence` and the trace control, no text or title; a handoff sector holding one is omitted. Gates on that head, exit 0: `npm run gates` (170 files, 3,612 tests), `npm run proof:connected` (Chrome and Edge), quality gate, `pytest` catalogue and changes (729 passed), probes `py_tdg_basis.py`, `py_prior_edges.py`, `intact_and_contrast.sh`. Parked Low: Company profile fact read by position; `link-gray` links do not wrap; `docs/design/design-system.md` still says links are Ultramarine; `library/parts/MetricTile.tsx` imports from `connected/`; rating date and clamped description reachable by hover only.
-- PR #37 review round (PR manager, Medium): better and worse differed by colour alone. Fixed test-first, re-reviewed clean (`mx-precise`): `report/ToneMark.tsx` draws a filled circle with "better", a diamond with "worse", a ring with "unchanged" as visible text, once, on the comparator and comparable Changes cards; no tone, no word or shape. The band shows "Entered at run start" with the rating tiles. Ruling recorded as relayed: `docs/rulings/2026-11-11-reader-and-issuer-report.md`, amendment 2026-11-16 (two delivery exceptions; cap waived for #37). Gates on the head merged with `main` `e70380c5`, exit 0: `npm run gates` (170 files, 3,615 tests), `npm run proof:connected` (Chrome and Edge, with a 375px no-overflow check on the Overview cards), quality gate, `pytest` catalogue and changes (729 passed). Parked Low: the 375px check does not assert it found cards; a trailing separator shows where the comparator line wraps.
-- Owner round after #37 merged as `85292995`, for a follow-up PR, 2026-11-16 ("use different measure revenue or adj ebitda"; "drop undrawn"; "Yes, add note"; "fix"): `cash` carries no judgement, `revenue` and `adjusted_ebitda` are judged (higher is better) and sent by the catalogue from `Chart data: revenue and EBITDA` with prior and exact change (well-formed comma-grouped money accepted for these two keys only); headline cards are net leverage, gross leverage, interest coverage, revenue, adjusted EBITDA, cash; the band adds one link, "Ratings & triggers shows a different rating for <agency>", when an entered issuer rating differs from every issuer-level row of that module's `T2R.1` register (no register text drawn); the comparator's trailing separator is gone and the 375px proof check asserts it found cards. Review (`mx-precise`): one Medium (the note ignored issuer versus instrument scope, from the brief's rule), fixed test-first and re-reviewed clean with an asserting probe. Gates on `8a98f270` (merged with `main` `d6282d80`), exit 0: `npm run gates` (170 files, 3,641 tests), `npm run proof:connected` (Chrome and Edge); on its parent merge `fb98c924`: quality gate, `pytest` catalogue and changes (733 passed); the fix after it changes only `IdentityBand.tsx` and its test. Parked Low: a note can still show when the register's only issuer-level row is a subsidiary's, a withdrawn rating, or an instrument row that mentions "the issuer". Not verified: the Revenue and Adjusted EBITDA cards and the note in a browser (the synthetic run has neither); a real ratings-module handoff; the older library page now drawing `revenue`.
-- For the owner: the PR is 1,940 changed lines by the global gate's count (820 without tests, answer keys and this file); split or waive. The year-on-year change is computed by delivery and the better/worse table is a new judgement; both were asked for in this session and sit against "delivery adds no analysis".
-- Not verified: a real CP-1 handoff or a paid run; the Overview tiles and coloured Changes cards in a browser (tests only); the band with a real description in a browser; colour contrast and screen-reader reading; `confidence-review`, `rewrite-tournament`, `/sweep refactoring discover` and the whole-branch review; Windows.
-
-## 2026-11-16 — Reader: company band in the report header, one money format, gray links (branch `claude/reports-formatting-updates-cfb43a`, not pushed)
-
-Scope: presentation of the connected issuer report (`web/src/pages/connected/`, four files under `web/src/pages/library/`, `web/src/components/base/buttons/button.tsx`), `web/scripts/connected-proof.mjs`, and the catalogue's `ratings` field (`src/deploy_workflow/credit_os_catalogue.py`). No module prompt or method changed.
-- Changed: (1) `report/IdentityBand.tsx` between the header and the tabs on every report tab: business description verbatim from CP-1A (`company_description` register, else the single `Business` row of `Company profile`), sector (catalogue, else register, else `Sector and segments` row), and the ratings the analyst entered at run start, now passed through the catalogue as `label/agency/scope/outlook/date` (was `[]`); missing or ambiguous data is drawn as a stated gap. (2) `withUnit`/`unitLabel`: millions of a currency read `$2,222m`, `£1,250m`, `€90m`, `CHF 300m`, labels `$m`; digits unchanged, no rounding. (3) 23 blue underlined links became kit buttons in a new `link-gray` colour, the trace fallback an icon button; destinations and accessible names unchanged.
-- Fidelity check: answer key `web/src/pages/connected/moneyUnits.cases.json` (33 cases, exact equality, written by the coordinating session); `ReportLibrary.identity.test.tsx` (9 tests: exact strings, precedence, gaps, position on four tabs); `linkStyle.test.ts` (no `text-action` + `underline`, no new `link-color` under `connected/` or `library/`). Existing expectations changed only from old unit wording to the new format of the same digits.
-- Gates, exit 0, on the working tree: `npm run gates` from `web/` (166 files, 3,488 tests, lint, format, typecheck, audit, unused, duplication, build, script tests, file gates); `npm run proof:connected` (Chrome and Edge, synthetic run); `uv run python tools/quality_gate.py` (0 findings); `pytest tests/test_credit_os_catalogue.py` (22 passed).
-- Reviews: `mx-precise` task review: one Medium (sector tied to the description's source), fixed in one round and re-reviewed clean against the reviewer's probe; no High.
-- Rulings (coordinating session, for the owner to confirm or reverse): ratings come from the run-start entries, not CP-2H (which runs in two pathways only and has no fixed register shape); module-written text and cells (for example `−USD 5.13 million`) stay verbatim; a non-numeric value with a money unit is drawn without the unit.
-- Known: `ReportLibrary.wayfinding.test.tsx` and `ConnectedApp.test.tsx` each timed out once in a full run under load and pass alone; the first reproduces on unchanged code. Parked Low/Info: `(150)`, `+10`, `150*` with a money unit lose the unit (no upstream source writes these); outlook lookup on a plain object; diff is about 840 lines.
-- Not verified: the band with a real description and rating tiles in a browser (the synthetic run shows the gap state only); a real CP-1A handoff carrying the `company_description` register; entered ratings through a published `data.js` end to end (path read, not run); the older issuer-library page with a non-empty `ratings` list; `confidence-review`, `rewrite-tournament`, `/sweep refactoring discover` and the whole-branch review were not run; Windows.
-
-## 2026-11-16 — Browser proof on merged `main` (`4be1e30d`)
-
-Scope: `npm --prefix web run proof:connected` on the tree at `4be1e30d`, after `uv sync --locked`, `npm --prefix web ci` and `npm --prefix web run build`. Beyond the earlier run at `ab661d8d`, `main` now also contains #25, #26, #28, #29, #30 and #31. Synthetic Northbridge case with canned model responses; no provider, no paid run, no credentials. Load average at start 4.99.
-- Result: pass. Exit code 0; 2 of 2 browsers run and passed (tests 2, pass 2, fail 0, skipped 0). Google Chrome 157.0.8103.78 completed run `20261116-152404-01`; Microsoft Edge 157.0.4341.60 completed run `20261116-152432-01`. No check failed.
-- Not verified: Windows; the proof ran once; the proof drives no row control of the typed-row editor (#20, #21) and the pages and controls its script does not open; the reader's PR 3 and the reports-formatting work are not yet on `main`, so the proof must run again after they land.
-
-## 2026-11-16 — Start a run: errors on their fields; focus, announcements and readiness (PRs #31 and #30, merged to `main` as `8c76c434` and `4be1e30d`)
-
-Scope: PR D of `docs/superpowers/plans/2026-11-16-start-run-review-and-rows.md`, split in two: #31 (Task 6, 529 changed lines): `web/src/components/base/buttons/button.tsx`, `web/src/pages/connected/{StartRun.tsx,ConnectedApp.test.tsx}` and `web/src/pages/connected/start/{RowEditor.tsx,RowEditor.test.tsx,rows.ts}`; #30 (Tasks 7 and 8, 799 changed lines, stacked on #31): `web/scripts/connected-proof.mjs`, `web/src/pages/connected/{StartRun.tsx,layout.tsx,ConnectedApp.test.tsx}`, `web/src/pages/connected/start/{RowEditor.tsx,RowEditor.test.tsx,StartReadiness.tsx}` (new) and `web/src/pages/run/start/{Purpose.tsx,Start.tsx}`. The cap, review, acceptance and submit code is not changed (compared byte for byte by a probe); in #31 the validation messages, their order and the point they are raised are the same, only where the message is drawn changed; in #30 `withDraft` gained only the focus memory.
-- Changed (#31): a validation problem is shown on its own field instead of one notice at the top: the page goes to the field's step, opens the section it sits in, focuses and scrolls to it, and draws the message under it; editing the field clears it. Beside the step action, `1 problem to fix: …` takes the analyst back to the field and wraps on narrow screens. Service refusals and network failures stay in the general notice. Row editors: a row keeps its open or closed state when a row above it is removed; after Remove, focus stays in the editor; required fields (quote date and provider, rating agency and rating, question text) are marked, as the static form requires them.
-- Changed (#30): keyboard focus stays where it was when a request finishes; a step's heading takes focus only after a step change, not on first load. After inspecting, `1 document inspected, 0 ignored.` is announced, and announced again on a repeat. Readiness is four status rows (Documents inspected, Purpose chosen, Decisions made (`n of m`), Summary approved) with the cap bar; on narrow screens one line beside the step action: `2 of 4 ready · USD 0.00 of USD 25.00`. "Purpose chosen" stays Met after going back a step; it resets only on a different issuer or a carried-over run. Help lines: case kind, run form level, the earlier run's as-of date, and "Add at least one document to continue." Pathway cards show a radio dot; the review's actions stack on mobile with Submit last; the mobile step line and the stepper labels switch on one condition. Rows: the facility requirement is stated once; an invalid field has an error border; "Required" sits beside its label; removing a row is announced.
-- Gates: #31, web gates (`npm --prefix web run gates`) exit 0 with current `main` merged in (the last step, route visits in a browser, timed out once at 60 s and passed on re-run); `tools/quality_gate.py` exit 0; Chrome proof (`web/scripts/connected-proof.mjs`) exit 0 on #30's branch, which contains #31's change, with current `main` merged in. #30, web gates, the Chrome proof and `tools/quality_gate.py` exit 0 with current `main` merged in; the proof's new keyboard-stepper and focus-after-Inspect checks pass. The commit each ran on is not stated in either body.
-- Fidelity check (#30): against the synthetic service's own `/summary` (Northbridge case, Playwright in Chrome, 17 checks, all pass): each of the 8 items needing a decision is in exactly one decision card; issuer, as-of date, pathway, module count, cap and documents match the response; no module code or launcher flag in the review at the Basic level. Looked at in Chrome at 1440, 900 and 390 px, every step: no horizontal overflow; focus stays on "Inspect documents" after inspecting. #31 was looked at in Chrome against the synthetic service at 1440, 1100, 768 and 390 px (before `main` was merged in): the error sits under its field with focus in it; the problem button fits the viewport at every width (it was cut off at 390 px before the last commit).
-- Reviews: #31: task review (one Medium, a line added inside `changeRun`, fixed and re-reviewed); a separate review of the paid-submit path (pass: no sequence enables Submit on a stale or unapproved summary); sweep discovery, confidence-review, ponytail-review and rewrite-tournament (no defect); whole-branch adversarial review (pass, no High or Medium). #30: task review (spec met); a separate review of the paid-submit path (pass: readiness rows equal the gates they describe; the cap shown equals the cap sent); sweep discovery, confidence-review, ponytail-review, rewrite-tournament; whole-branch adversarial review, which failed the first head on one Medium (the purpose row after going back), fixed test-first and re-reviewed: approved, no High or Medium open.
-- Rulings / Known: one ruled change to the plan's own test: "Purpose chosen" is Not met on the Purpose step until Continue. #31 known, handled in #30 or left for the owner: the footer says "1 problem" when more than one field is wrong, the next one shows after the first is fixed; cutoff and turns messages sit behind the browser's own date and number checks.
-- For the owner (not fixed here): a step not yet reached is drawn as amber "Not met"; the badge set has two states. Below 1041px the one-line summary and the full panel are both drawn. The Basic-level help line names Advanced inputs (the plan's sentence). Older than this work: a run id in "Starting from run …" on Documents; a general notice drawn above the step heading with no scroll to it; the review's content reaching the card edge at 390px; focus lost after removing a document. Owed at merge: this entry, and the `/impeccable critique` re-run against the 21/40 baseline, which is still owed.
-- Not verified: Edge and Windows; a screen reader (whether the message is read once or twice; the announcements); Safari and Firefox; development StrictMode focus order (the built bundle is not affected); a paid run against a live provider; the earnings and new-issue pathways in the browser proof; the `/impeccable critique` re-run; #30 was retargeted to `main` after #31 merged; the merged tree equals #30's head tree, on which CI's two checks had passed; nothing was re-run on `main`.
-
-## 2026-11-16 — Final audit: stage briefs and cloud launch prompt (PR #29, merged to `main` as `7e2724b8`)
-
-Scope: documentation only: the new `docs/audit/2026-11-16-final/` (the briefs for the final audit before the work-PC hand-over); no application code changes.
-- Changed: `README.md` (scope with Signal excluded, stages, the 12 sections, rulings and the rules every agent follows), `FINDINGS-SCHEMA.md` (one finding format and the severity table), `stages/0-baseline.md` to `stages/7-send-off.md` (one brief per stage), `CLOUD-PROMPT.md` (the prompt that starts the audit in a cloud session) and `work-pc-init-prompt.draft.md` (draft first-setup prompt for the work PC; stage 7 finishes it as `docs/work-pc/WORK-PC-INIT-PROMPT.md`). Docs only, so it took the batched docs review; no sweep or whole-branch review applies.
-- Gates: none stated in the PR body beyond: every path the briefs cite was checked to exist.
-- Not verified: the audit has not been run; the briefs are untested as a workflow; the commands the briefs name were not executed; ruling R3 (which findings are repaired or parked) is the author's reading, not confirmed by the owner; CI's two checks passed on the PR head before merge.
-
-## 2026-11-16 — Wayfinding test: wait up to 5 s for the first render (PR #28, merged to `main` as `a9a9420b`)
-
-Scope: test only: `web/src/pages/connected/ReportLibrary.wayfinding.test.tsx`. No assertion, fixture, source or config file changes.
-- Changed: one line, `configure({ asyncUtilTimeout: 5000 })`, for this file only (its 14 `findBy…` waits were on Testing Library's 1,000 ms default); the rest of the diff is prettier wrapping the import.
-- Gates: before, on `main`'s reader code at a load average of about 60, the full suite failed 1 of 3,456 (this file) and the file alone failed 2 of 3 runs, always its first test at 1.0–1.2 s. After, on `a1ec33f9`: `npm test` exit 0 (load rose from 15 to 89 during the run); the file alone passed 6 of 6 runs; `npm run lint`, `format:check`, `typecheck`, `unused` exit 0.
-- Not verified: not run at the load of 170–210 where up to 4 of the 14 tests failed, so a slower machine could still pass 5 s; why the first render takes over a second was not profiled; CI's two checks passed on the PR head before merge.
-
-## 2026-11-16 — Reader: unnamed module brackets keep their attribution; the Changes page states no-comparison in plain words (PR #26, merged to `main` as `5df9c29b`)
-
-Scope: `readerText` and `publishedReport.ts`, `report/Changes.tsx`, `report/Record.tsx`, `api.ts` and `start/ReviewSheet.tsx` under `web/src/pages/connected/`, with two ruling files in `docs/rulings/`. Owner rulings of 2026-11-16 on three items left open by #23 and by the review of rewritten work: the dropped attribution, launcher text on a findings page, and the scope of the web-search statement.
-- Changed: on findings pages a bracketed code directly after that module's own name is still dropped; after any other words a known code becomes " (module name)" ("The haircut (CP-3) holds." now reads "The haircut (Security selection) holds."); an unknown code stays; `plainModuleNames` (Evidence page, trace drawer) is unchanged. The Changes page draws none of the service's reason text and states which case applies in a fixed sentence: "First run of this pathway." (plus "An earlier run exists but could not be used for comparison." when one was skipped), "The comparison was planned but not produced for this run.", "This run was not compared with an earlier run.", or the existing "No comparison was recorded for this run."; the reference check reads the raw note. Evidence draws the raw stored note as "Comparison note:" in the Run record card. `changesSentence` moved from `start/plain.ts` to `api.ts` beside `serviceText`; Start's review draws what it drew before.
-- Answer key: `moduleCodes.cases.json` gains 8 rows (34 in all); the earlier 26 are unchanged. One pins an accepted outcome: a handoff that names a module differently ("Financial data foundation (CP-1)") draws as "Financial data foundation (Financial foundation)".
-- Gates: at `14aa7326`, from `web/`, exit 0 (implementer): lint, format:check, typecheck, unused, duplication; the six affected test files (106 tests, also run by the reviewer). The full suite was run at `3b92ff61` (3,454 passed) and not re-run after the fix round because the machine was under heavy load; CI on the PR is the full-suite run. Merges cleanly with `main` at `1748db76` (#25 in); nothing else reads the note.
-- Reviews: task review (`mx-precise`) at `3b92ff61`: one Medium (the reference check ran on converted text and let a mangled register id through), fixed; scoped re-review approved. Every real note form the service writes (not accepted, pack not built, module failed with a register id, budget and cap notes, run folder, earlier run unavailable, first run with and without a skipped run) was run through the page: no error code, launcher wording, figure, module code, run id or folder is drawn. New tests were seen failing first. The whole-branch adversarial pass, `confidence-review` and `rewrite-tournament` were not run.
-- Rulings / Known: rulings recorded in `docs/rulings/2026-11-11-reader-and-issuer-report.md` (2026-11-16 amendment extended) and `docs/rulings/2026-11-11-run-start-submit.md` (the web-search statement shows for public and private cases). Low, parked: `Evidence.test.tsx` removes its `fetch` stub at the end of the test body, not in `afterEach`; three hand mutants of the new bracket code survive because a later pass gives the same text.
-- Not verified: any page in a browser; a retained run (literal notes and fixtures only); a stored note that begins with none of the three phrases, beyond the empty and referenced cases; Windows; CI's two checks passed on the PR head before merge; nothing was re-run on the merged tree.
-
-## 2026-11-16 — Reader Overview: one bottom line per module and the run's limitations (PR #25, merged to `main` as `1748db76`)
-
-Scope: PR 2b of `docs/superpowers/plans/2026-11-16-connected-reader-high-gaps.md` (Task 7): `ReportContent.tsx`, `ReportLibrary.tsx`, `reportView.ts` and the new `report/OverviewModules.tsx` under `web/src/pages/connected/`, with their tests. `readerText`, `report/Changes.tsx` and `api.ts` are not touched.
-- Changed: Overview shows, after the lead module's passages and the figures, a Bottom line by module (one row per other module that ran, in run order: name linked to its module page, state badge, the module's bottom line, one trace control; a bottom line that holds a source reference is a link to Evidence; a module that wrote none shows a gap) and Limitations (every limitation the run's modules wrote, each once, first writer kept, shown as written less its Basis line and module codes, with the module's name and a trace control). The lead's own Limitations passage is no longer drawn separately on Overview. Earlier-format runs (a Reader summary, no passages): the summary's bottom line and limitation are used, read without bracket citations. Module-written text goes through `readerText`.
-- Gates: on `9acc9b7f`, `npm run lint`, `format:check`, `typecheck`, `unused`, `duplication` exit 0. The full suite was not green on the head commit: `npm test` on `9acc9b7f` gave 163 files, 3,456 tests, 2 failed, both in `ReportLibrary.wayfinding.test.tsx`, at a machine load average of 170-210; that file is not touched, it failed the same way on `daf62560` (before this branch) under load and passed 14 of 14 at normal load. The last green full run is the previous commit `90063705` (3,452 tests). 681 changed lines against the 800 cap (including the plan document).
-- Reviews: task review approved, no High or Medium. Whole-branch adversarial review: one Medium (earlier-format runs said no limitation was recorded), fixed in `9acc9b7f` and re-reviewed clean with mutation checks. Not run: `/sweep refactoring discover`, `confidence-review`, `rewrite-tournament`, the browser proof and fidelity check.
-- Rulings / Known: parked Low findings: a lead limitation written as a table is not on Overview; a module with outputs but no designated one is absent from the list; two limitations from one module give same-named trace buttons; a `* ` bulleted list is parsed as one item (predates this branch); de-duplication ignores punctuation, as the producer's check does.
-- For the owner: the PR body asked for `npm test` to be rerun at normal load before merging.
-- Not verified: no real published run checked, earlier-format included; a summary limitation that reads "None" would be listed as a limitation; the full suite on the head commit; CI's two checks passed on the PR head before merge; nothing was re-run on the merged tree.
-
-## 2026-11-16 — Browser proof on merged `main` (`ab661d8d`)
-
-Scope: `npm --prefix web run proof:connected` on the merged tree at `ab661d8d`, after `uv sync --locked`, `npm --prefix web ci` and `npm --prefix web run build`. Synthetic Northbridge case with canned model responses; no provider, no paid run, no credentials.
-- Result: pass. Exit code 0; 2 of 2 browsers run and passed (tests 2, pass 2, fail 0, skipped 0). Google Chrome 157.0.8103.78 completed run `20261116-132537-01`; Microsoft Edge 157.0.4341.60 completed run `20261116-132612-01`. No check failed, so the `checkForecastEvidence` failure that #21's body reports on a tree with `main` merged did not occur here.
-- Not verified: Windows; the proof drives no row control of the typed-row editor (#20, #21); the proof ran once.
-
-## 2026-11-16 — Start a run: context as typed rows (PRs #20 and #21, merged to `main` as `b18d6a7c` and `ab661d8d`)
-
-Scope: the More context step of Start a run (PR C of `docs/superpowers/plans/2026-11-16-start-run-review-and-rows.md`, Task 5, split in two): `web/src/pages/connected/start/{rows.ts,RowEditor.tsx,RowEditor.test.tsx}` (#20, 602 added lines, nothing an analyst sees until #21) and `web/src/pages/connected/{StartRun.tsx,ConnectedApp.test.tsx}` (#21, 249 changed lines). The pathway cap, review, acceptance and submit code is not changed.
-- Changed: facilities and deal terms, quotes, ratings and research questions are typed, repeatable, labelled rows with add and remove, with labels, hints, placeholders and options ported from `docs/templates/context-form.html`, in place of four JSON text boxes. Each row sends every key of the service's model for its kind (17 facility, 9 quote, 5 rating, 2 question) as trimmed strings, `""` when blank; new-issue-only facility keys are `""` when the run is not a new issue; a row still exactly as "Add" created it is not sent; keys the page does not know are kept. Valuation, scenario assumptions and module options stay as JSON, drawn only at the Advanced level or at any level while they hold an edit. A kind the analyst did not edit is sent exactly as the prior run held it.
-- Gates: #20, `npm --prefix web run gates` exit 0 with current `main` merged in. #21, web gates and `tools/quality_gate.py` exit 0 with current `main` merged in. Chrome proof on #21: exit 0 before `main` was merged in; with `main` merged it failed in `checkForecastEvidence` (`connected-proof.mjs:990`), and `main` failed at the same assertion without the change. The proof on merged `main` at `ab661d8d` is in the entry above.
-- Reviews: task review, sweep discovery, confidence-review, ponytail-review, rewrite-tournament and a whole-branch adversarial review on the whole of PR C. The whole-branch review failed the first head on one High (rows sent with blank keys left out, refused by the service) and one Medium (values sent untrimmed); both were fixed test-first and the re-review approved with no High or Medium open. #21's final head was approved with no High or Medium finding open. Looked at in Chrome at 1440 and 390 px against the synthetic service.
-- Rulings / Known, parked for PR D: a row's open or closed state follows its position after a row above is removed (values stay on the right row); focus falls to the page when the last row is removed; no required marks or checks before review, so a refused value is learned at review; an all-blank prior facility is dropped when another facility is edited.
-- For the owner: #21's body owes this entry as the fidelity-check record for PR C (what the rows send against the service's reader and the static form); the record is the scope above and the reviews' probes, which called the service's reader directly.
-- Not verified: Edge and Windows; real keyboard and screen-reader use; a live request to the service (the service's reader was called directly by the review probes); paid mode against a live service; the Chrome proof drives no row control; #21's branch was updated with `main` (head `737d0758`) before merge and only CI ran on that head.
-
-## 2026-11-16 — Reader and Start: one rule for module codes on screen (PR #23, merged to `main` as `bbb5b3dd`)
-
-Scope: module codes drawn on the connected issuer report reader and Start, under `web/src/pages/connected/` (`publishedReport.ts`, `api.ts`, `ReportContent.tsx`, `report/{Changes,ModuleTable,calculations}`, `start/{plain,ReviewSheet}`) with tests, `moduleCodes.cases.json` and `moduleCodes.test.ts`, and `docs/rulings/2026-11-11-reader-and-issuer-report.md`. Fifteen files. Two sessions had written two module-code strippers for the 2026-11-16 ruling (#6 for Start, #13 for the reader); this makes one rule with a named function per kind of text.
-- Changed: findings pages use `readerText` (new, in `publishedReport.ts`): it drops " (CP-x)" after a name and replaces a standalone module code with the module's name; a run of codes joined by "/" is replaced code by code; a code inside a register id, a file name or a path, and an unknown code, stay as stored. Used by prose, tables, bottom lines and trace-control labels in `ReportContent.tsx`, the Changes cards, and the typed table cells in `report/ModuleTable.tsx`, including the limitations ledger's "What closed it" cell that raised the question in #18. The Evidence page and trace drawer keep `plainModuleNames`, drawn as on `main`; `PublishedTable` picks the function from its `evidence` flag; `report/calculations.ts` now cleans each part before the app's own " · " join. Service text on Start is `serviceText` in `api.ts` (the old `plainText` from `start/plain.ts`, moved and renamed, behaviour identical). The literal "Confidence inputs" uses the `CONFIDENCE_INPUTS` constant; an unreachable alternative in `RECORD_CODE` is removed. The ruling file gains the owner's 2026-11-16 amendment, which supersedes ruling 2 of the reader plan ("a bare code is drawn as stored").
-- Answer key: `moduleCodes.cases.json`, 26 literal `[surface, input, expected]` rows written by the PR-manager session, not the implementer; `moduleCodes.test.ts` asserts each exactly. A second key of six rows from the reader session, never shown to the implementer, also passes.
-- Gates: at `5c775e5e`, from `web/`, exit 0 (implementer): lint, format:check, typecheck, unused, duplication, test. The reviewer ran the full suite at `5c91ef9e` (3,424 passed) and the affected files plus probes at `5c775e5e` (67 passed).
-- Reviews: task review (`mx-precise`) at `5c91ef9e`: two Medium (Evidence tables and the trace-drawer statement went through the new rule; the second came from the brief), one Low (a code next to a slash); all fixed in `5c775e5e`; scoped re-review approved. Of 19 hand mutants, 11 are killed by committed tests, 5 more by the reviewer's probes, 3 survive (each needs a backslash, digit, underscore or unspaced bracket directly before the code). The whole-branch adversarial pass, `confidence-review` and `rewrite-tournament` were not run.
-- Rulings / Known: one expectation changed: `ReportContent.drawings.test.tsx` asserted a bare "CP-2" stays on a findings page; it now expects "Fundamental credit", per the ruling. `plainModuleNames` drops any " (CP-x)" even with no module name before it ("The haircut (CP-3) holds." loses the code and gains nothing); older than this change, not altered. `CP-4A`, `CP-4B` and `CP-4D` have no name in the web table, so they stay as codes.
-- Not verified: any page in a browser; the retained runs (fixtures and literal cases only); a table whose cell is only a module code beside a name column on a findings page; the whole-branch adversarial pass, `confidence-review` and `rewrite-tournament`; Windows. `proof:connected` was not run on #23's own head; it ran on merged `main` at `ab661d8d` (entry above).
-
-## 2026-11-16 — Reader: CP-8 limitations ledger on Changes; passages in fixed order with gaps (PR #18, merged to `main` as `32260ab1`)
-
-Scope: the connected issuer report reader only, under `web/src/pages/connected/` (`ReportContent.tsx`, `publishedReport.ts`, `report/ModuleTable.tsx`) with their tests; PR 2a (Tasks 5 and 6) of `docs/superpowers/plans/2026-11-16-connected-reader-high-gaps.md`. Seven files, 594 changed lines against the 800 cap.
-- Changed: on Changes, the comparison module's "Limitations ledger" is drawn as a typed card grouped by status (Closed, Still open, New, then others), one trace control per row, the two ref columns not drawn, and it no longer appears under "Statements and records". On module pages and Changes, the four reader passages (Bottom line, Key findings, Contrary evidence and what would change the view, Limitations) are drawn in that order, then the other sections in handoff order; a prose module that lacks a passage, or whose passage has nothing drawable, gets a gap card; data modules owe only the bottom line; Overview draws no gap cards. Passage slots are picked by role and line, so a nested or repeated section named like a passage cannot displace the real one.
-- Gates on `daf62560`, exit 0: `npm run lint`, `format:check`, `typecheck`, `unused`, `duplication`; `npm test` 160 files, 3,388 tests.
-- Reviews: task reviews, one fix round each (Task 5: three Medium; Task 6: one High, one Medium), both re-reviewed clean with mutation checks; whole-branch adversarial review: CLEAN, no High or Medium, 11 Low (parked for the end batch).
-- Rulings / Known: the ledger's "What closed it" cell can hold a bare module code (the method requires a code there; a retained run wrote "CP-2A: …"); a bare code is drawn as stored, per the plan's ruling 2.
-- For the owner: the 2026-11-12 amendment says a reader sees no module code, which conflicts with the bare code above; not changed here.
-- Not verified: `/sweep refactoring discover`, `confidence-review`, `rewrite-tournament`, the browser proof and the fidelity check were not run; no live CP-8 handoff parsed end to end (fixtures are hand-built from the method); a passage drawn as a map or events table; the fallback generic table still draws the ledger's ref columns when a column is missing or a cell holds a reference; `ReportLibrary.wayfinding.test.tsx` (untouched) failed under heavy machine load during review and passed at normal load.
-
-## 2026-11-16 — Start a run: state before Submit that the research module searches the web (PR #17, merged to `main` as `f41ab956`)
-
-Scope: the run-start summary and review: `src/deploy_workflow/owners/cpos_launch.py`, `src/deploy_workflow/run_start/submissions.py`, `web/src/pages/connected/{api.ts,start/ReviewSheet.tsx}` with tests, and root `.gitignore`. The Submit gate, cap, digest and submit request (`StartRun.tsx` is not in the diff) and the `Web:` line's text do not change.
-- Changed: the summary gains `web_search` (boolean), from a new `web_search_on` in `cpos_launch.py` that the launcher's `Web:` line now also uses, so the line and the summary share one rule. When true, the review ("What will run") shows above the limits and the approval: "The research module will search the web. The issuer's name and the questions it researches go to OpenAI's search." Nothing is drawn when it is false or absent. Root `.gitignore` now ignores `/node_modules/`. The digest does not cover summary output fields, so no existing digest changed.
-- Gates at `86f1d169`, exit 0: `uv run python tools/quality_gate.py`; `pytest tests/test_run_start_submissions.py` (141 passed); from `web/`: lint, format:check, typecheck, vitest `ConnectedApp.test.tsx` (51 passed). `tests/test_cpos_launch.py` passed on the pre-amend commit with the same `cpos_launch.py` diff, not re-run after.
-- Reviews: `mx-adversary` (paid launch path): the summary's flag matched the executor's own search decision on 180 combinations (pathway, case kind, model, effort, module set); the `Web:` line is identical to `main` on 336 cases; four hand mutants of the sentence all caught. One Medium (six generated vitest cache files, two holding a local absolute path, in the first commit) fixed by rewriting the unpushed commit without them; no commit on the branch contains `node_modules` (checked from git). One Low (no public-case test), added. Both reviewer probes exit 0.
-- Rulings / Known: from `docs/rulings/2026-11-11-run-start-submit.md`, amendment 2026-11-12 (for a private case the page states this before Submit; no such text existed under `web/src`). Ruling by the PR-manager session, for the owner to confirm or reverse: the statement shows whenever search will run (public and private), not only for private cases.
-- For the owner: confirm or reverse that ruling. The Start plan's unstarted PRs C and D will edit `ReviewSheet.tsx` and `ConnectedApp.test.tsx` and must branch after this merge.
-- Not verified: a live or paid launch (no provider called); a browser render; the three web tests were not seen failing before the component existed (covered by the mutants); a ruling file or pause changing between summary and launch; Windows; the gates and CI ran on the branch head, not re-run on the merged tree.
-
-## 2026-11-16 — Issuer calendar: one shape per category, category word visible in each row (PR #16, merged to `main` as `8bbb74ab`)
-
-Scope: presentation only: `web/src/pages/connected/visuals/EventLane.tsx` and `EventLane.test.tsx`. `EventLane.fixture.ts` unchanged.
-- Changed: the four event categories differ by shape, the same in the year strip, the list rows and the legend toggles: Historical filled circle, Scheduled half-filled circle, User reminder ring (all from `StatusShape`), Scenario an outlined diamond drawn inline. The category word is visible text in each row; its screen-reader-only copy is gone. Reason: #10 left Historical and Scheduled differing by colour alone and Scenario on the dashed ring, against `docs/design/design-system.md` (every state carries a shape and a word, each state in a set has its own shape, the dashed ring means a gap and nothing else).
-- Answer key: the design-system rule above; tests written first (29 of 41 failed before the change).
-- Gates at `7f070cc8`, from `web/`, exit 0: lint, format:check, typecheck, unused, duplication, vitest on `EventLane.test.tsx`, `report/Calendar.test.tsx`, `visuals/LegacyVisuals.test.tsx` (71 tests).
-- Reviews: task review (`mx-precise`): approved, no High or Medium; nine hand mutants, all killed. One Low (status-only-in-panel is not asserted directly for rows with a quoted status) and one Info (Scenario handled outside the shape lookup), both parked for the end-of-phase batch.
-- Rulings / Known: one existing assertion was removed and one replaced, because fixture rows whose status equals their category word would now match twice; the reviewer confirmed no check weakened. No other open PR or in-flight session edits `EventLane.tsx`.
-- Not verified: the layout at 375px and 44px targets (read from classes only); the look in a browser or grayscale; a screen reader; the full suite; `proof:connected`; the gates and CI ran on the branch head, not re-run on the merged tree.
-
-## 2026-11-16 — Reader: plain module names, CP-1's own lead and labels, confidence score (PR #13, merged to `main` as `7fcff960`)
-
-Scope: the connected issuer report reader only, under `web/src/pages/connected/` (`reportView.ts`, `publishedReport.ts`, `api.ts`, `ReportContent.tsx`, `ReportLibrary.tsx`, `report/{Modules,Calendar,Changes,Confidence,Evidence,calculations}`, `start/{plain,ReviewSheet}`) with their tests, plus the plan `docs/superpowers/plans/2026-11-16-connected-reader-high-gaps.md` (PR 1 of 3). No Python, handoff, provider or model change. Gated code head `550bb2dc`; the merged head `b85899f5` adds only plan text.
-- Changed: `moduleName` returns the plain name and `plainModuleNames` drops " (CP-x)" from handoff text wherever drawn (prose, tables, bottom lines, trace drawers and control names, Evidence Gaps, calculation steps, Changes cards); a stored file name such as `Deck (CP-1) Q3.pdf` is shown as stored. CP-1 leads with its own bottom line (the app-written "Lease-adjusted gross leverage is …" sentence is gone) and its tiles carry the handoff's own row label, column header or calculation text, selected by a typed `MetricKey`. The published `confidence` field is drawn as one tile on the module page (value and band as published, or the publisher's sentence when there is none); its trace opens the Confidence inputs rows, and that table leaves the reading path for Evidence. `moduleTitle` is folded into `moduleName`.
-- Rulings applied: `docs/rulings/2026-11-11-reader-and-issuer-report.md` amendment 2026-11-12 (no module code on screen); `docs/rulings/2026-11-12-module-output-review-changes.md` item 9 (confidence score on the module page); AGENTS.md (delivery adds no analysis).
-- Gates on `550bb2dc`, from `web/`, exit 0: test (159 files, 3,319 tests), lint, format:check, typecheck, unused, duplication. CI's two checks passed on the merged head `b85899f5`. The build, `test:scripts` and `test:file:gates` are not recorded as run.
-- Reviews: task reviews by `mx-precise` (Task 1 one fix round; Tasks 2 and 3 clean); whole-branch `adversarial-reviewer` by `mx-architect`: 0 High, 3 Medium, all fixed in `550bb2dc` and re-reviewed clean. Not run: `/sweep refactoring discover`, `confidence-review`, `rewrite-tournament`.
-- Known, Low, parked for the batch: a " (CP-x)" is kept only when a known file extension follows before the next `;`, `,`, `|` or newline, so an unlisted extension (`Scan (CP-1).png`), a comma inside a file name, and a calculation note whose source part names a file still show the code; forecast model strings are not filtered; four small test gaps; two leftover uses of the literal "Confidence inputs".
-- For the owner: 856 changed lines of code and tests against the 800-line cap (lift unconfirmed past 09:00 GMT 2026-11-16), plus the 650-line plan; the plan's PR 2 and PR 3 were refreshed only for PR 2 (split into 2a and 2b) and PR 3 needs the same before it starts.
-- Not verified: the reader in a browser (no fidelity check of the plain names, CP-1 lead or confidence tile on a retained run); `proof:connected`; a screen reader; Windows; Python gates (no Python changed); a mutation run. No paid execution.
-
-## 2026-11-16 — Start a run: limits as grouped decisions (PRs #11 and #12, merged to `main` as `8868f96d` and `915b0f79`)
-
-Scope: the connected Start a run review only, under `web/` (`start/limits.ts`, `start/ReviewSheet.tsx`, `StartRun.tsx`, `components/status/sets.ts`, `scripts/connected-proof.mjs`) plus the design-system and plan docs. The Python service, the submit request and the Submit gate (`checksComplete`, `capForPathway`, `requireSummaryCap`, `invalidateReview`, `makeReview`, `submitReviewed`) are byte-identical to `main`. No provider called.
-- Changed: "Readiness checks" becomes "Limits to decide": one card per decision (status badge Will refuse / Gap / Limited / Check, cause and fix in plain words, `Will also refuse:` and `Also affects:` lines, one acceptance per group); items needing no decision fold under "No action needed (n)"; no module code is drawn. A line above the approval says how many decisions remain. An acceptance carries across a stepper or Edit return only for the same limit id and reason, issuer ID and pathway; the approval is never carried; "Carry over from latest run" and "This is a different issuer" drop it.
-- Answer key: the 180 cases built from the service's own readiness rows in the whole-branch review, and the reviewer's 13-case probe with 400 generated summaries (#11): no item needing a decision falls outside a group, no code is drawn, and ticking every card hands over exactly the required ids.
-- Gates at `fb1fb3ba` (branch cut from `8c4abeb7`), exit 0: `npm --prefix web run gates`, Chrome 157 `connected-proof.mjs`, `uv run python tools/quality_gate.py`. CI's `changed code passes…` and `fast tests and page logic` passed on #11 and on #12 at its final head (`aaa33fbe` plus three later commits) before each merge; #12 was retargeted to `main` after #11 merged and CI was not re-run on the merged tree.
-- Reviews: task review (one Low, fixed); paid-submit path by `mx-adversary` (one Medium, an acceptance carried to a different typed issuer, fixed test-first in `2056ece7`, re-review approved); sweep `refactoring discover changed-update` (no defect, one Info); whole-branch `adversarial-reviewer` (one Medium, a following module that will refuse listed only under "Also affects", fixed test-first in `6805f268`, re-review approved); `confidence-review`, `ponytail-review`, `rewrite-tournament` (no defect).
-- Rulings: the issuer ID is the carry identity (renaming under the same ID still carries); changing pathway and back before the next review carries; limit acceptance is enforced by the page only, as on `main`. Parked for the plan's last PR: a following module whose refusal has a different root cause can sit in a card whose cause is only "limited".
-- Not verified: the gates and Chrome proof on the merged tree and on the last two fixes (`2056ece7`, `6805f268`); the review in Chrome after those two fixes (viewed at desktop and mobile widths before them); Edge and Windows; keyboard and screen-reader behaviour in a real browser (jsdom only); paid mode against the live service (mock fetch); behaviour against the live service for #11's grouping. No paid execution.
-
-## 2026-11-16 — Browser proof script brought up to the merged reader (branch `claude/proof-forecast-every-scenario`, from `main` at `8bbb74ab`)
-
-- Scope: `web/scripts/connected-proof.mjs` only; no product code. On `main` the proof failed 0 of 2 (Chrome 157.0.8103.78 and Edge, macOS) at two assertions that predate deliberate, unit-tested product changes. (1) Cash proxy table with "Downside shock" selected: the script expected no "Base case" row; since `cc836f5f` every case is drawn and the selected one emphasised (`LegacyForecast.test.tsx`), so it now expects exactly one "Base case" and one "Downside shock" row. (2) Phone trace control: the script measured the button box as at least 44px; since `8d2089bc` the box is 28px with a 9px outset hit area (`ResponsiveReading.test.tsx`), which computes to exactly 44px by 44px, so it now requires the corner pixels of that square (22px before the centre to 21px after it, both ways) to hit the button.
-- Result: `npm run proof:connected` exits 0, 2 of 2, all synthetic upload-to-finished-report checks in both browsers; evidence `proof-artifacts/run-4T32BF/proof.json`. This is the first execution of the calendar check written for the year strip (Scenario marker and category toggle, Table view, trace drawer): it passes in both browsers. `lint`, `format:check` and `test:scripts` exit 0. Synthetic data, no provider.
-- Seen while measuring, not fixed (predates): at 390px wide the trace controls in the last column of the Forecast "Scenario comparison" table have their hit area cut off on the right by the table's edge.
-- Review: one scoped review, pass, three Low (probe the full 44px, applied; no browser assertion that the selected case is emphasised, the unit test holds it; clearance near a viewport edge, not seen).
-- Not verified: that the hit-area check fails on a build without the outset (reasoned from the 28px box, not run); Windows; the full suite on this branch (script-only change).
-
-## 2026-11-16 — Issuer calendar: year strip over a grouped list (PR #10, branch `claude/calendar-compact-strip`, base `main` at `a9aec10a`)
-
-Scope: presentation only: `web/src/pages/connected/visuals/EventLane.tsx`, its tests and answer key, the old-drawing assertions in `report/Calendar.test.tsx` and `visuals/LegacyVisuals.test.tsx`, and the calendar check in `web/scripts/connected-proof.mjs`. No backend, handoff, provider or model change. Gated code head `84e41de3`.
-- Changed: the per-event rows with a position track are replaced by (1) a strip with one column per year that has events and one marker per event, the years with no event in the input named ("No events 1974 to 2013"), and (2) one list in date order grouped by year. A row shows date and precision, category mark, title, credit relevance, module and trace control; status, published date and (where the host does not send it to the drawer) source are in a per-row detail panel, closed at first, with "Show all details". The legend entries are toggles that show or hide a category (owner request). A marker moves focus to its row; row and marker highlight each other on hover and focus. Layout switches on the drawing's own width (container query), so a half-width module card gets the stacked layout. No heading elements in the drawing (the old `h5` skipped a level).
-- Rulings by this session: a linear date axis was rejected (60 of 69 Caesars events fall in 2020–2032, 18 in 2026, so positions overplot); every detail line visible at 14px/22px cannot reach half height (about 200 characters per event), so status and published date moved to the detail panel; markers are outside the tab order (`tabIndex=-1`) and the rows' own controls are the keyboard path; collapsing one row after "Show all details" returns the button to "Show all details". The brief's figure target of 3,300px was missed by 46px (3,346px); the page target (half of 8,480px) is met.
-- Prior art: nothing reusable in the owner's repositories (`gh search code`, owner `EricMG13`: timeline, strip, calendar); patterns taken from Preline Timeline (date-group label beside rows) and Preline Accordion (button `aria-expanded`/`aria-controls`, hidden panel), read on the live pages; no approved library has a unit dot strip; Flowbite's pages returned HTTP 429 and were not read. No dependency added.
-- Answer key: `EventLane.fixture.ts`, 14 hand-written events (four categories, four precisions, a same-date pair, a "Not supplied" published text) with stated year, order and gaps, committed with the implementation; `EventLane.test.tsx` asserts each event's title, date, precision, relevance, status, published and source text once per row, its marker, category, year group, order and original row index against it.
-- Gates on `84e41de3` from `web/`, all exit 0: lint, format:check, typecheck, test (159 files, 3,311 tests, statements 93.49%), unused, duplication, build, test:scripts, test:file:gates.
-- Reviews: one task review (no High or Medium; five Low, applied). Sweep `refactoring discover changed-update` on the PR diff: one confirmed defect (with "Show all details" on, a row's own button did nothing and the row stayed open after "Hide all details"), fixed with its probe failing first and its first test passing after; the probe's second test looks for a "Hide all details" button the ruling above removes, and an added test covers that cause; one measured cost deferred to the phase sweep (the hover and focus handlers repeat in `Marker` and `EventRow`, 15 lines). Browser check found the half-width card defect (466px card, text columns about 100px), fixed. Whole-branch adversarial review on `b8c47da1`: no High; one Medium, this record describing the first commit, corrected here; four Low, applied in `84e41de3` (its stale-highlight probe exit 1 before, 0 after). Not run: `confidence-review` and `rewrite-tournament` as named steps.
-- Fidelity check on `84e41de3`, retained Caesars run `20261115-114658-01`, read-only preview of the built branch, 69 events. At 1440x900: calendar page 4,138px (8,480px before in the same browser pane, recorded earlier as 8,568px), figure 3,346px (7,688px); 69 markers and 69 rows, each marker's `aria-controls` resolving to a distinct row; 138 row controls in tab order; no duplicate id; headings h1, h2, h3, h3; no horizontal overflow; Historical off leaves 23 rows (1,992px), Scheduled off 46 rows (3,139px), the five gap texts unchanged in both; "Show all details" opens all 69 panels (7,588px) and closes them; a marker click puts a visible focus ring on its row and Tab moves on to that row's trace control, Enter opens the drawer. At 375x812: 12,854px (27,904px before), no horizontal overflow, 141 row and toggle targets all at least 44x44 with none overlapping, markers not touch targets. Module pages: the drawing appears on six (CP-0, CP-1A, CP-2E, CP-3, CP-4, CP-DR) with no overflow; the 466px card for CP-1A is 2,546px for 20 events with the title at the card's width. The accessibility tree names each year group, gap and marker.
-- For the owner: the PR is 1,061 changed lines against the 800-line cap, whose lift was not confirmed past 09:00 GMT today; the entry trimmed to keep this file under 1,000 lines (2026-11-13, negative cash) is in git history; status text reaches the marker name and detail panel as written, unscreened for source references, as on `main`.
-- Not verified: a real screen reader; real touch devices; Windows; `proof:connected` (run here, 0 of 2: Chrome timed out waiting for the synthetic run to finish using the main checkout's Python environment, Edge is not installed, so the edited calendar check never executed; not tried on `main`); Scenario and User reminder events in a browser (answer key only); a mutation run beyond the reviewer's 12 hand mutants. No paid execution.
-
-## 2026-11-16 — Report reader design critique: five priorities, review fixes, main merged (branch `claude/fable-reviewers-critique-b4de59`)
-
-Scope: presentation only, all under `web/`; no backend, handoff, provider or model change. Source: an Impeccable critique of the connected issuer report reader (21/40; snapshot under `.impeccable/critique/`). Gated code head `8d2089bc`; the branch holds `origin/main` at `8c4abeb7` (three merges, the last docs only; the first resolved conflicts in `ReportContent.tsx`, `ReportLibrary.tsx` and `ReportLibrary.design.test.tsx`, resolution reviewed from git objects: nothing dropped from either side). Nothing pushed.
-- Changed: numbered record tables (`T4.4 …`, `P3 …`, `Confidence inputs`) leave module pages for a "Statements and records" card linking to Evidence, while every module-written sentence in such a section stays on the page; trace controls visible at rest, drawer values wrap; "Chart data:" headings and tables a chart already draws removed; qualifications moved from forecast table headers to a note list under the table; axis ticks from zero on round steps, every scenario drawn with one emphasised and one end value label; scroll-spy navigator; skip link, per-page title, heading order, 44px phone targets, a disclosure for empty forecast columns. Calendar: the shared-lane drawing was built, measured taller (17,038px against 11,168px) and withdrawn; rows kept with a wider label column.
-- Gates on `8d2089bc`, from `web/`, all exit 0: lint, format:check, typecheck, test (159 files, 3,287 tests, statements 93.51%), unused, duplication, build, test:scripts, test:file:gates.
-- Reviews: per-task review of each change; whole-branch adversarial review (1 High, 2 Medium), confidence review (2 Medium) and a rewrite tournament on the pre-merge head; one fix wave; its re-review found all four fixed and nothing above Low. The High was a qualification sentence inside a coded section no longer drawn (fixture `tests/fixtures/esg/CP-2E-h4.md` lines 134 and 232); it is drawn once again.
-- Fidelity check, retained Caesars run `20261115-114658-01` in a read-only preview of the built head at 1440x900: CP-1 module page 10,716px (28,702px before) with no register-code heading and no "Chart data:" heading; records card lists 8 tables and the Evidence link; 63 trace controls, none hidden; no heading-level skip; navigator marks "Figures and records" while its block is in view, the last entry at the bottom and "Bottom line" at the top; Forecast headers at most 77px (273px before) with the interest-basis qualification once per note list and in no header; no overlapping chart text in 10 charts; calendar 8,568px with no horizontal overflow; Overview shows the labelled "Test preview" note. At 375x812: no horizontal overflow, trace hit area 44x44, no pinned column.
-- Open, not fixed: a table's scroll-region label can differ from its heading on the Overview; `ticks` keeps an unused parameter; a heading that only looks like a code ("P50 …") is treated as one; promoted monitoring tables keep their code in the heading (`T2.12`, predates); a non-finite chart value falls back to an empty axis without a log (unreachable today); a scenario ending early could put its name near the emphasised value label (not measured).
-- For the owner: the calendar's planned lane layout is not delivered and needs a different design; five uncoded CP-1 summary tables stay on the module page; module-written prose defects, the repeated run charts on Forecast and the History list reading "Finished" for a test-preview run predate this work.
-- Not verified: a screen reader; real touch devices; Windows and CI; the browser proof script (`proof:connected`); the CP-2E coded-section fix in a browser (its handoffs are fixtures, not a retained run); the Changes page beyond its shared code path; a mutation run. No paid execution.
-
-## 2026-11-16 — Start a run: four steps and one plain review (PR #6, main `76ed9dde`)
-
-- Scope: the connected Start a run flow only. Five steps became four (Documents, Purpose, More context, Review and start; completed stepper steps are buttons) and the review became one sheet, "What will run", with an Edit button per block and no module code, run id or launcher flag below the Advanced level. Service text is rewritten on the page only (`web/src/pages/connected/start/plain.ts`); the Python service, the summary data and the submit request are unchanged. Brief: `.impeccable/surfaces/web-src-pages-connected-startrun-tsx.md`.
-- Merged main twice on the way (`ed26598a` per-pathway caps; `c88773d8` intake hooks and panels, where main's file was taken whole and the four-step changes re-applied). Paid-submit path reviewed after each merge by a read-only reviewer: main's cap, review and submit functions are byte-identical; 33 cases in paid and synthetic mode (jsdom, mock fetch) found no submit against a cap, pathway, digest, acceptance or approval other than the review on screen; 11 of 12 hand mutants killed (the survivor: the pathway cards' `invalidateReview` is redundant while no pathway control shares the screen with the review).
-- Defects found by review and fixed test-first: the review footer read "Step 5 of 5"; a run id reached the Changes line when a skipped run's reason quoted an issuer name with brackets; the `SEC:` label stayed on a lookup line; the comparison caveat ("earlier format", "earlier methods") was dropped and is now shown without the run folder; focus fell to the page body after a stepper return (the step heading's `key`, dropped on main in `89e4e2be`, is restored, which also returns focus after Continue and Previous).
-- Gates at `57eadd8e`, the merged tree: `npm --prefix web run gates` exit 0; Chrome 157.0.8103.78 run `20261116-100900-01` passes the synthetic upload-to-finished-report proof on macOS (`proof-artifacts/run-xBeXl3`); Python quality gate zero findings (no Python changed); 800 changed lines. Merged on the owner's instruction while CI's "fast tests and page logic" was still running; its result was not seen before the merge.
-- Presentation fidelity scope: the Purpose step and the review viewed in Chrome at 1440 px and 390 px at `08144b4b`, before both merges; afterwards the adopted shorter `ReviewSheet` was compared by rendered markup against the version it replaced on seven summary fixtures (identical), and the page was not viewed again. Not verified: Edge and Windows; keyboard focus in a real browser (jsdom only); paid mode against the live service (no provider called); widths of about 640–815 px and 1041–1159 px, where neither the step line nor the stepper labels name the step. Known, with the owner: lookup lines, one environment-variable name and omitted-section ids are drawn as the service sends them.
-
-## 2026-11-16 — Six-fix PR integration with current main
-
-- Main advanced to `ed26598a` (Run activity). Merged it into the six-fix branch, retaining both verification entries and resolving the API conflict with upstream LiveRun/Activity/getActivity plus the private ReportEntry type. Astra confirms all six-fix production changes and upstream activity routes/components are preserved exactly; no new feature or design change. Native backend and pins remain unchanged.
-- Combined-source verification: 196 connected tests pass (86.90% line coverage), 30 bridge tests pass, full web ESLint/Prettier and TypeScript pass, Python quality gate zero findings. Clean offline install/dual build from tree `510a7c0f05f61356fbd1de95f3fb49162c9a0bde`; Chrome 157.0.8103.78 `20261116-092647-01` and Edge 157.0.4341.60 `20261116-092716-01` each pass all 38 synthetic upload-to-finished-report checks on macOS. Evidence: `proof-artifacts/run-wxeUO5/proof.json`. Final Fallow audit against current main: PASS, zero introduced and zero inherited findings.
-- No paid execution, tournaments or ZIP. ZIP remains held pending actual Windows work-PC proof in both browsers. Historical verification entries retained in git history when trimmed below 1,000 lines.
-
-## 2026-11-16 — Six remaining frontend Fallow findings
-
-- Verified each reported item before editing using its `fallow inspect`, `dead-code --trace` or `dupes --trace` command. Removed only ReportEntry's unused export; extracted the repeated following paragraphs and empty findings notice; isolated citation rendering; split Run intake into stable step/panel components, state hooks and bounded derived-data helpers. No suppression, dependency, native backend or Credit OS design changes.
-- Confidence review, ranked: (1) form extraction could alter approval/submission or hidden data — Astra found Listed equity uncheck retained an old ticker; restored the original atomic clear and verified the actual review payload. Frozen cap, pending locks, retries and single submission retain their guards; (2) hooks/components could reset state, focus or uploaded/prior files — stable top-level definitions and hook order reviewed; UI regressions exercise carry-latest success/no-history, file copying, exact reviewed context and zero premature submit; (3) report extraction could move qualifications/trace identity — literal paragraph order, bold qualification, exact block line/hash/source link and both empty notices tested; (4) citation extraction could change missing/empty/file/source precedence — exact original file/page URLs, SHA-256, excerpt, missing identity and mismatch warning verified. Astra independently approves final Run, report and citation changes. No remaining confirmed defect in scope; no tournaments.
-- Final combined connected suite: 194 tests across 25 files passed, 86.64% line coverage. A separate cold-import reader test exceeded its one-second heading wait; allowed three seconds for the lazy chunk and reran the entire ConnectedApp file: 24/24 passed. This test-only change does not alter the frozen runtime. TypeScript, changed-file ESLint/Prettier, clean offline install and dual build pass. Python quality gate: zero findings (no Python changes). Final Fallow against `24531dae`: PASS, zero introduced and zero inherited findings.
-- Frozen runtime/build source tree `9e4bdadb490826c28acc70c9003df3b832eba3f2`; Chrome 157.0.8103.78 run `20261116-091915-01` and Edge 157.0.4341.60 run `20261116-091944-01` each pass all 38 synthetic upload-to-finished-report checks on macOS. Evidence: `proof-artifacts/run-ozVMtZ/proof.json`. Read-only Caesars preview moved to `http://127.0.0.1:58346/report/20261115-114658-01#overview`. Its run records, outputs, handoffs, models and chips equal the preceding preview exactly; visible Overview keeps its Test preview/withheld-method qualification. This is retained data, not a new live analytical run.
-- Fidelity scope: Astra compares rendered structures/classes/copy and source identities against merged `24531dae`; focused tests and branded browser checks cover the five-step Run and report pages, including selected narrow layouts. Native backend and pins remain RBOT-HTML `be953752`; React manifest/lock unchanged. No paid providers, Signal changes, historical-run mutation, ZIP, push or publication. Windows work-PC Chrome and Edge proof remains outstanding; ZIP stays held. Trimmed oldest whole entries below 1,000 lines; git history retains them.
-
-## 2026-11-16 — Run activity section in the connected interface (branch `claude/run-activity-section-81a806`)
-
-- Added `/runs`: the runs that are running and waiting, after the Claude Design brand-application mock "E · Run activity" and today's HTML Run activity view. Counts, the service's hold note, a card per running run (pathway, state, a stalled mark, module progress and one chip per module, source-file count, the name warning) and a Waiting table with each run's reason. Each issuer links to its run page. The rail's Run item opens it; Start a run stays a button there and on Library; a run page's breadcrumb returns to it.
-- New `GET /connected/activity` reads the live records fresh through `deploy_workflow.inbox.activity.snapshot` and sends a fixed set of fields: no spend, folder, process ID, digest or file names (a count only). The hold note is read from the `_engine/activity.js` the scheduler writes. RBOT-HTML's scheduler and `inbox` modules are unchanged. Departures from the mock, following the later HTML view's rule: no run code and no file list; the page re-reads every 5 seconds.
-- Confidence review, ranked: (1) audit fields reaching the page — the endpoint test compares a running run's whole entry with a hand-written one; (2) the list and the run page disagreeing on progress — both now use `finishedFigure` and the prepared plan's modules (seen as 3 of 15 against 3 of 14 in the browser, repaired); (3) a failed read shown as "no run" — a failed or malformed read shows "Run activity could not be read", tested. Rewrite review of `listing`, `useActivity` and `RunningCard` done inline, no sub-agents: kept. Reading the whole list from `activity.js` was rejected, since it is absent until the first poll.
-- Gates: `tests/test_react_frontend.py` 9 pass with 118 scheduler and activity tests; 186 frontend tests across 24 files; TypeScript, ESLint and Prettier on the changed folders, knip, duplication and build pass; Python quality gate zero findings. Not run: the full suites, the Chrome and Edge connected proof, the a11y gate.
-- Presentation fidelity scope: seeded local preview (two running, one stalled, three waiting, a hold note; no scheduler loop, no provider) viewed at 1440 px, 800 px and 375 px, and one run page for the breadcrumb. The empty and unreadable states are covered by tests only. `StatusBadge` gains an optional `label`; no other design-system component changed.
-- After merging main at RBOT-HTML `be953752` (per-pathway caps): the run list takes no cap, as main's snapshot and single-run reply no longer do. Inherited findings fixed on the owner's instruction: the ESLint error at `web/src/ConnectedLoadBoundary.tsx:22` (braces only) and Prettier on `web/.fallowrc.json` and `web/knip.json`; ESLint and Prettier now pass on all of `web`. The browser preview was not repeated after the merge. Merged without an independent review, changed-update sweep or whole-branch adversarial review (owner: no sub-agents).
-
-## 2026-11-16 — RBOT-HTML main update to be953752
-
-- Merged RBOT-HTML `be953752e5e6b981e24082d452637c5120d63825` (remote main verified again before completion). Native `src/`, `apps/issuer-library`, Python manifest/lock/version exactly match that revision; React manifest/lock unchanged. Imported methodology, PDF Form-XObject extraction, pathway tiers and retained script-check evidence without replacing the Credit OS frontend or performance fixes.
-- Adapted the bridge and React intake to native per-pathway caps (Lite USD 15, Full 25, Deep 40, purpose pathways 20), exact `X-Shown-Cap` summary/submit acknowledgements, and native historical-cap display. Deep shows 20 analytical modules; native delivery adds CP-MODEL. Changing pathway invalidates review; pending review locks navigation; absent/malformed/mismatched caps block submission.
-- Evidence conditionally shows native retained script checks with exact outcomes, counts, reasons, script hashes and accepted-response attribution. Earnings-update Overview can use CP-1B only after higher-priority leads; it is labelled Earnings view and cannot supply a committee action. Source serving reuses the new PDF extractor while preserving original bytes.
-- Confidence review, ranked: (1) changed scheduler/summary contracts could break startup or acknowledge the wrong cap — traced bridge callers, repaired removed global-cap arguments, checked frozen approval, mismatch, missing-cap, concurrent navigation and retry cases; (2) historical caps or optional-module selection could drift — native tier regressions and independent Astra review pass; (3) retained script checks could imply a different attempt or alter null/zero — adapter uses native accepted records and exact values, reader tests and browser/native comparisons pass; (4) earnings fallback/helper extraction could change qualifications or trace identity — scoped fallback tests, explicit action/maturity boundary cases and final Astra comparison pass; (5) PDF extraction could change original downloads — form-body/page and exact-byte regression passes; (6) performance/offline/data fidelity could regress — lazy/scoped-fetch browser assertions, dual build and exact retained-Caesars data equality pass. Initial browser attempts exposed test-helper argument/navigation omissions; repaired the script and reran both from upload. No confirmed defect remains in this scope.
-- Astra backend, intake and report reviewers approve; final helper recheck confirms exact paragraph order, qualifications, section references and trace identities. No tournaments. Presentation fidelity scope: existing Credit OS Run/report assertions in both branded browsers (desktop and selected mobile views); inspected the new Evidence Script checks desktop screenshot. Caesars remains a retained qualified Test preview, not new live analysis; no script checks invented for its historical snapshot.
-- Tests: 3,067 focused native Python passes (known failures/irrelevant live cases deselected), 565 native JavaScript passes, 72 bridge passes, 186 connected React passes across 24 files with 84.9% line coverage; final test-fixture type correction followed by TypeScript and 10 reader tests passing. Changed-file ESLint/Prettier, TypeScript, fresh offline install, dual build and existing Chrome file:// gates pass. Python quality gate: zero findings. Fallow against `63d7edd`: PASS, zero introduced and six inherited findings; no suppression changes.
-- Frozen runtime/build tree `3d727f069ea7dccb4a8635f11b553930ca5de0e0`; passing browser-proof tree `9d545b0fbb89099bd8be3a3daa4161592748be3b` differs in test scripts only (subsequent test-only Paragraph end fields typechecked). Chrome 157.0.8103.78 run `20261116-085154-01` and Edge 157.0.4341.60 run `20261116-085227-01` each pass all 38 synthetic upload-to-finished-report checks on macOS. Artifacts: `proof-artifacts/run-JGyo4g/proof.json`; synthetic responses retained, no real provider invoked.
-- Updated Caesars preview: `http://127.0.0.1:58345/report/20261115-114658-01#overview`, isolated read-only copy. Run records, outputs, handoffs, models and chips exactly equal the preceding preview. Native merge verification records remain in the upstream parent history; oldest local entries trimmed to stay under 1,000 lines. No predecessor/historical-run mutation, Signal work, paid execution or ZIP creation/publication. Actual Windows work-PC Chrome and Edge proof remains outstanding; ZIP stays held.
-
-## 2026-11-16 — Three connected-interface performance fixes
-
-- Removed whole-publication enrichment from original-source requests: each request verifies the requested file's publication/workflow identity and current bytes; raw file downloads skip page extraction. Library uses a compact index; a report fetch scopes heavy content to its run and a valid Changes dependency while retaining history/ambiguity metadata. Added negotiated gzip and immutable caching for hashed connected assets.
-- Separate connected build lazily loads Run, activity, library and report routes; the offline classic-script build still works from file://. Credit OS components/styles, native analytical code and dependency versions remain unchanged. The 628.4 KB report-reader chunk is deferred on Run; 227.4 KB is the bootstrap file alone, not total initial JavaScript.
-- Local retained-Caesars measurements (three requests, medians; not Web Vitals): library 2,933,438 to 18,654 decoded bytes (2,318 gzip), 357.5 to 12.9 ms; unchanged 12,160-byte source page 353.8 to 13.7 ms. Final frozen preview confirms compact sizes and exact equality of retained run records, outputs, handoffs, models and chips against the previous preview. Measurements: `proof-artifacts/run-HAyUPU/performance-measurements.json`.
-- Confidence review, ranked: (1) scoped data could alter financial history/CP-8 admission — Astra reproduced duplicate-folder ambiguity loss and null-current crashes; repaired and independently rechecked, with wrong-issuer/unfinished/missing-prior cases; (2) direct source access could weaken identity checks — request-time hash/tamper, admission, traversal and page tests pass; (3) split builds could break offline use or error recovery — dual build/file gates pass; real reload button unit-tested (real failed-chunk injection not tested); (4) extraction could change reader data/design — retained-data equality, component and browser checks pass; (5) search after filter changes — reproduced stale event.currentTarget crash, capture value synchronously, component and both browser regressions pass; (6) gzip/cache/query boundaries — quality-value, malformed/duplicate query, gzip round-trip/Vary/cache tests pass. No remaining confirmed defect in this scope.
-- Astra backend final recheck approves admission, source verification, scoped snapshots and CP-8 guards; Astra UI final review approves repeated search, Overview design and exact trace excerpt/warning/page identity/focus. Forecast/Evidence/Run desktop/mobile fidelity sampled on the preceding implementation build; both final branded proofs cover the synthetic equivalents. Actual Caesars remains a retained, qualified Test preview, not a new analytical run.
-- Gates: 51 focused Python tests; 63 frontend tests across seven files; TypeScript/build, changed-file ESLint and Chrome file:// gates pass. Python quality gate: zero findings. Fallow against `c519093`: PASS, zero introduced/inherited findings. No tournaments.
-- Fresh offline install and dual build, runtime tree `7662375c19bd55eb4082ba72bdd0ef79f81f0d50`; final proof tree `db9b41075f6849450fa7e918e389ca895fefbf8e` differs only in the browser script. Corrected test-only URL serialization, the paired fixture's scoped-route interception and additional-page creation after initial proof failures. Final Chrome 157.0.8103.78 run `20261116-044325-01` and Edge 157.0.4341.60 run `20261116-044350-01` each pass all 37 upload-to-finished-report checks on macOS, including source bytes/pages, repeated searches, scoped fetches and deferred route bundles. Evidence: `proof-artifacts/run-HAyUPU/proof.json`.
-- Caesars opened at `http://127.0.0.1:58344/report/20261115-114658-01#overview` from the frozen runtime/build, in an isolated read-only copy. Native backend/Python pins match RBOT-HTML `256101a`; React dependencies unchanged. No paid providers, Signal work, historical-run mutation or ZIP creation/publication. Actual Windows work-PC Chrome and Edge proof remains outstanding; ZIP stays held. Trimmed oldest entries to keep this record under 1,000 lines; git history retains them.
-
-## 2026-11-16 — Caesars original source files and citation links
-
-- Root causes: the retained preview copied deliveries/library but omitted workflow pins and inputs; native inventory parsing assumed key/file columns while Caesars CP-0 uses Original/sha256; raw TXT input pages were unavailable to the JSONL-only citation reader. Added a React-side bridge using verified workflow identities, original input bytes and RBOT's native page extraction, without changing native code or saved handoffs.
-- Evidence Sources, cited rows and the trace drawer now open the verified original file and available cited page/range. Actual extracted text alone is labelled as a source excerpt. Native unmatched-quote/value findings remain explicit; page labels state that supplied-source pagination can differ from printed filings. Existing Credit OS layout/components remain.
-- Retained Caesars `20261115-114658-01`: 18 original files match recorded SHA-256 across retained inputs/source pack; all 18 HTTP file responses and first pages checked exactly. 1,049 page references now link; 819 missing-text and 230 missing-inventory warnings resolved. Remaining recorded limitations: 706 rows without a page/register citation, 106 Not Supplied, 29 pages without a source key, and 156 unmatched quote/value checks. This proves connectivity to retained inputs (some extracts), not new source authentication or analytical correctness.
-- Confidence review, ranked: (1) wrong source or hidden tampering — require published filename/hash plus workflow identity, rehash bytes on access, reject traversal/symlinks and unavailable/withheld runs; (2) lost genuine warnings/legacy evidence — reproduced and fixed missing-file identity loss and no-workflow chip replacement, retaining native reasons; (3) misleading excerpts/page identity — fixed claim-as-excerpt fallback, URL punctuation encoding and ambiguous page labels, using native page extraction unchanged; (4) historical mutation — reproduced copied data.js symlink overwrite in temporary fixtures, replaced directory entry before exclusive creation, regression verifies original target untouched; (5) preview startup — shortened temporary prefix after native 80-character root limit refused startup, then successfully served an isolated read-only copy. No outstanding defect in this scope.
-- Astra source reviewer independently confirms hash/identity/failure behaviour and symlink preservation; Astra UI reviewer confirms actual source text, pages 1–2, mismatch warning, drawer focus/Escape and readable links at 390px. No remaining blockers in either review. No tournaments.
-- Targeted verification: 36 Python tests pass; 62 frontend tests across five files pass; TypeScript, changed-file ESLint and build pass. Python quality gate: zero findings. Fallow against `fbcc5ac`: PASS, zero introduced findings, two inherited ReportContent findings (unchanged ReportFindings complexity and duplication).
-- Fresh offline source build from tree `585f57dcf86dfaf5f8ce2bc67629dcf2c5394061`: Chrome 157.0.8103.78 `20261116-041031-01` and Edge 157.0.4341.60 `20261116-041049-01` each pass 34 synthetic upload-to-finished-report checks on macOS, including actual source file/page opening. Evidence: `proof-artifacts/run-YDopBV/proof.json` and `caesars-sources.json`. Subsequent runtime change only shortens the standalone retained-preview temporary-directory prefix, verified by successful startup and HTTP read-only checks.
-- Presentation fidelity scope: actual Caesars Sources, CP-1 cited excerpts and trace drawer sampled in browser, including 390px; Credit OS styling preserved. User preview open at `http://127.0.0.1:58342/report/20261115-114658-01#evidence/sources`, using tested web assets. Test-preview/admission qualification retained; original report untouched. POST/DELETE blocked by read-only mode.
-- RBOT-HTML backend/Python pins match `256101a`; React dependencies unchanged. No paid providers, Signal work, ZIP creation, push or publication. Real Windows work-PC Chrome and Edge proof is still outstanding; ZIP remains held.
-
-## 2026-11-16 — Five remaining Fallow findings
-
-- Verified all four clone IDs with their `fallow dupes --trace` commands and Evidence with `fallow inspect` before edits. Shared chart name/shape validation, positional keys and period data preparation; shared exact evidence section-line membership; split Evidence routing, navigation, summary, sources and handoffs into bounded components. No suppressions.
-- Audit then exposed the pre-existing comparison-row complexity; verified its inspect command and extracted unchanged comparability, period and difference predicates. Final audit against `fbcc5ac`: PASS, zero introduced and zero inherited findings.
-- Confidence review, ranked: (1) financial semantics — Astra independently checked 19,440 before/after cases plus literal missing/zero/currency/precision/revision expectations; implementer checked another 10,000; (2) chart data/key/validation fidelity — independent Astra frozen-input assertions cover sparse cells, zero/null, signed values, hostile/duplicate names, order and exact errors; (3) evidence identity/routing/admission — retained exact match predicate, module/source filters, alternate links and stale-address rejection, covered by regression tests and parent diff review. No outstanding defect in this scope.
-- Targeted tests pass: chart subset 96; Evidence/publishedReport/design subset 32; connected app/design/Changes/legacy visuals/Forecast subset 58 (overlapping design tests); final Evidence rerun 11/11. TypeScript, changed-file ESLint/Prettier and Python quality gate pass (zero findings).
-- Fresh offline install/build from source tree `34510a2dd75d3ce8154534329c3f49525a0d7b02`; Chrome 157.0.8103.78 `20261116-035824-01` and Edge 157.0.4341.60 `20261116-035841-01` each pass all 33 synthetic upload-to-finished-report checks on macOS. Evidence: `proof-artifacts/run-vuQ8ku/proof.json`. Final commit additionally tightens one test-only excluded-module matcher; runtime source matches this tested tree.
-- Presentation fidelity scope: unchanged classes/markup/labels and chart data checked by component tests and branded browser proof. Opened retained Caesars in the app at `http://127.0.0.1:58341/report/20261115-114658-01#evidence/summary`; 12 handoffs/18 sources; Financial foundation opens the exact saved CP-1 revision. Observed Credit OS layout and Evidence controls preserved. This retained preview still reports missing source text/inventory entries; opening its handoff does not establish complete underlying source availability.
-- RBOT-HTML backend and pins remain identical to `256101a`; React dependencies unchanged. No providers, Signal, tournaments, ZIP build or publication. Actual Windows work-PC Chrome and Edge proof remains outstanding; ZIP stays held.
-
-## 2026-11-16 — Evidence gap complexity repair
-
-- Verified the app finding before editing with `fallow inspect --file src/pages/connected/report/Evidence.tsx --format json`: `gapRecords` cyclomatic 15 / cognitive 24. Extracted table title selection and row conversion; retained block filters and per-row appending. No suppressions or design changes.
-- The subsequent audit exposed `checkReadingLayout` CRAP 42 (cyclomatic 6, estimated coverage absent). Verified with its `fallow inspect` command before separating null/dimension assertions; preserved exact `===` semantics. This browser check executes in both branded proofs.
-- Confidence review, ranked: (1) lost gap/source identity — Astra compared 3,600 adversarial inputs with the original, exact equality; (2) title fallback, no-gap and ledger exclusions, sparse/zero details and order — nine Evidence tests pass, including two independent boundary regressions; (3) large-table append — reproduced spread argument-limit failure, replaced with individual appends, Astra verified actual helpers with 200,000 rows; (4) assertion semantics — restored original handling of negative zero. No outstanding Astra finding.
-- 38 targeted tests pass; final Evidence subset 9/9 passes. TypeScript, changed-file ESLint/Prettier and Python quality gate pass (zero findings). Final Fallow audit against `fbcc5ac`: PASS, zero introduced findings, five inherited findings remain.
-- Final source tree `e26d7fe86f3bf6d9a480aa4907c7b1dae1a5cc10`; fresh build passes all 33 upload-to-finished-report checks in each browser on macOS: Chrome 157.0.8103.78 (`20261116-035417-01`) and Edge 157.0.4341.60 (`20261116-035435-01`). Evidence: `proof-artifacts/run-9vzN45/proof.json`. This is synthetic source-snapshot proof, not a Windows or ZIP proof.
-- Fidelity scope: behavior-preserving Evidence parser and test assertions only; no layout, component, chart, number, qualification or backend edits. Native backend and pins match RBOT-HTML `256101a`; React dependencies unchanged. No providers, tournaments, Signal changes or ZIP build/publication. Windows work-PC Chrome and Edge proof remains required.
-- Trimmed the oldest verification entry to keep this record below 1,000 lines; git history retains it.
+## 2026-11-28 — Institutional voice, prose/fidelity checks, calc verifier, and host-session provenance
+
+- Base `origin/main` (`959b3232c`), branch `swarm_tone_analysis_reports` (owner approval 2026-11-28, items 1–4; offline only — no paid provider calls, no swarm run, `docs/reuse/selected-methods/` untouched).
+- **Slice 1 (ruling + `prose_checks.py`):** Recorded `docs/rulings/2026-11-28-institutional-voice-and-prose-checks.md` (cross-referenced from `2026-11-11-reader-and-issuer-report.md`). Extended Check 8 (eighth-point 3-decimal coupons `6.375%` only with `%`, `mm` currency scale, enumerated operational units), Fidelity Check (scale-equivalent shorthand `$29.5bn` against held millions/table headers and coarser 1-decimal display rounding in reader passages only; `key_figures_issues` stays exact; non-zero never rounds to zero; non-value columns & years/dates/refs excluded from scale inference; unary minus before currency handled in `_is_amount_alone`), and Check 11 (bans legacy textbook headings `Porter's Five Forces`, `PEST`/`PESTEL`/`PESTLE`, `SWOT`, `Overall credit view` under `## Findings`).
+- **Slice 2 (pre-`METHOD_MARK` prompts):** Updated `PROSE_PASSAGES`, `_VOICE_HEAD`, `CP0_BLOCK`, and `CP6A_BLOCK` and added `CP2_PROSE_SCOPE_BLOCK` (folds Steps 5A–5B substance into `Key findings`, `Business and operating leverage`, `T2.10`; bans 5A–5C/Step 13 headings) and `CP3_DESK_VIEW_BLOCK` (Conditional Desk View) strictly before `METHOD_MARK`. Recomputed `CP4_DEEP_EXECUTED_SHA256_AT_39F1803` and updated 3 exceeded `INSTRUCTION_BUDGET` ceilings (`earnings_update`, `lite_credit_assessment`, `short_snapshot`) to exact measured totals.
+- **Slice 3A (`calc_checks.py` + `.importlinter`):** Added pure stdlib (`ast` + `Decimal`, zero `eval()`) `## Calculations` arithmetic verifier in `.importlinter` layer 5 wired into `cpos_launch.checker()`. Validated read-only across all 8 in-repo fixtures (0 issues) and 752 real swarm handoffs (0 crashes, 0 false positives on descriptive/chained rows, real sum/rounding/zero-truncation errors caught).
+- **Slice 3B (host-session provenance):** Exposed fail-closed `run_execution_mode` in `library_index.py`, propagated `executionMode="host-session"` only for host-session runs in `update_library.py` (keeping `/connected/library` and live/synthetic snapshots byte-identical), and rendered `"Host session · no independent QA"` in `FactChips` (`ReportLibrary.tsx`) and printed purpose report `qualifiers` (`export/reportExport.tsx`) using `DESIGN.md` warning tokens (`#9A3412` on `#FFF7ED` / `#FED7AA`).
+- **Verification & Fidelity Scope (offline candidate build, zero paid calls):**
+  - `uv run python tools/quality_gate.py --base origin/main` → exit 0 (`0 findings`, import contracts clean).
+  - Targeted Python suites: `test_prose_checks.py`, `test_citation_chips_and_fidelity.py`, `test_calc_checks.py` (539 passed after confidence-review fixes), `test_cpos_launch.py` (1,126 passed, 1 skipped), `test_cpos_register_scope.py`, `test_quality_gate.py`, `test_library_index.py`, `test_methodology_selection.py`, `test_repo_rules.py`, `test_cp2_scorecard.py`, `test_react_publication.py`, `test_react_frontend.py`, `test_react_performance.py`, `test_react_runtime_identity.py` (all exit 0).
+  - Web gates: `eslint --max-warnings=0`, `prettier --check`, `tsc --noEmit`, `knip`, `duplication`, `npm run build`, `node --test "scripts/*.test.mjs"` (84/84), Vitest (6 files, 171 passed), `fallow@3.8.1 dead-code --root web --no-cache` (0 issues).
+  - Real-browser proof (candidate build on isolated `/tmp/cos-host-proof` fixture with `host-session-run` + `live-control-run`): `browser` subagent verified visible warning chip on `#overview` and `#deliverables` and absence on `live-control-run` across `1440×900`, `1280×800`, `1024×768` (0 console/network errors); `docs/design/preview/check-render.cjs --widths 1440,1280,1024` exited 0 (`9/9 ok`, `no failures`); visual inspection & Impeccable critique clean.
+  - Reviews: `mx-advisor` plan critique (4H/4M/2L all ruled), per-slice `mx-precise` reviews (all PASS `H=0/M=0/L=0`), branch `confidence-review` (3 confirmed edge bugs patched with TDD), post-edit `rewrite-tournament` (incumbent held), whole-branch `mx-architect` `adversarial-reviewer` (initial `H=0/M=2/L=4/I=2`: ReDoS, unary-sign double-negation, `_is_note_on` minus-currency, and `DecimalException` comments fixed with TDD; scoped re-review **PASS `H=0/M=0/L=0/I=0`**).
+- Not verified: live paid LLM runs or EDGAR swarm pass against the updated prompts (explicitly excluded); `test_credit_screening_pathway.py` pre-existing byte-pin drift on `origin/main`; full weekly pytest/Vitest suites; standalone `complexipy` CLI (not installed; McCabe `C901 <= 15` checked via `tools/quality_gate.py`); cross-checking `completion["module_execution"]` against `live/calls.jsonl`.
+
+## 2026-11-28 — Outstanding slices integration (D-06, D-07, D-08, D-09, D-09a, D-150-CI)
+
+- PR #150 (`2fd2b9a3`) and PR #184 (`fa3301cb2`, Gemini settings, static frontend retirement, React
+  Fallow cleanup) passed 4/4 GitHub CI checks and merged into `main`.
+- Office HTTPS proxy (`e0df02b1` / D-06), hosted Signal logging (`7e79650c`), reporting-currency
+  Chrome proof (`0a540159`, adapted after static frontend retirement), Copilot Opus `2.39`
+  bytes/token + reader overrun recording (`c596d2f2` / D-08 & D-09a Option 1 keeping `1x` holds),
+  per-run Sector RV Bloomberg refresh adapter (`08e23c23` / D-07), and docs reconciliation
+  (`fdb7f382`) integrated cleanly on `main` (`f42427ae`, after #186).
+- Combined verification (zero paid calls): `tools/quality_gate.py` 0 findings, `gitleaks_tracked.sh`
+  0 leaks, 2,471+ targeted pytest passed (incl. 5/5 Chrome GBP/CHF proofs, 19/19 repo rules, 36/36
+  Sector RV refresh), `web` lint/format/typecheck/unused/duplication/build and 84/84 script tests
+  passed, and live Run Start browser verification confirmed non-blocking `run:sector-rv-pending-refresh`.
+
+## 2026-11-28 — Fallow duplicate exports after PR #150, and a correction to the entry below
+
+- PR #150 added two exports whose names other files also export, so `fallow dead-code --root web`
+  reported two duplicate pairs on main `549fa926`. Renamed `changes/model.ts` `stated` to
+  `statedReason` and `moduleRecordsModel.ts` `statedGap` to `statedGapLabel`, with their callers
+  and tests; behaviour and the `pathway` argument are unchanged. Fallow reports 0 issues.
+- Correction to the PR #184 entry below: its figures were measured on `06e1c997`, before main
+  (PR #150) was merged in. On the merged code, `test:file:gates` was killed at its 300 s limit on
+  macOS after `/signal/main/settings/digests` (it is not in PR CI); Vitest under full parallel
+  load passed 688 of 690 files, the two timeouts being in files the PR did not change. The
+  post-merge review found the passport test importing the deleted browser module (fixed in
+  `fa3301cb`) and this record's early claims.
+
+## 2026-11-28 — Gemini settings, static frontend retirement, and React Fallow cleanup
+
+- Base `origin/main` (`06e1c997`), branch `gemini_model_settings`.
+- Added Gemini/Antigravity project settings (`GEMINI.md`, `.agents/agents/mx-*.md` synced with `~/.gemini/config/agents/`, `.agents/hooks.json` + `.agents/hooks/lint_edited.py` with fail-closed validation and external-symlink rejection, `client="gemini"` in `tools/dev_ledger.py`, updated `AGENTS.md` and `docs/superpowers/specs/2026-11-27-dev-coordinator.md`), verified by `tests/test_gemini_hooks.py` (22 passed, added to PR CI `fast-tests`), `tests/test_dev_ledger.py`, `tests/test_repo_rules.py`, and `diff -rq -x 'cavecrew-*' ~/.gemini/config/agents .agents/agents`.
+- Retired the outdated static issuer-library frontend (`apps/issuer-library/credit_os/web/`, 27 orphaned `tests/browser_cdp_*` / `tests/browser_probe_*` scripts, and static-only Node/browser tests and CI entries), extracted shared headless Chrome helpers (`tests/browser_helper.py`), and preserved all active Python publication/packaging/React runtime paths (`test_model_shell_browser.py` 10 passed in Chrome, `test_issuer_library_packaging.py`, `test_package_react_windows.py`, 1,717+ targeted Python tests + `test_cpos_launch.py` 1,123 passed).
+- Resolved all 16 `fallow dead-code --root web` findings (plus `MONITOR_GROUPS` for `knip`) with zero inline suppressions: `fallow dead-code --root web` reports 0 issues, `knip` 0 issues, ESLint/Prettier/tsc/duplication/build passed, Vitest `594/594` files (`9,877/9,877` tests), `test:scripts` `82/82`, `test:file:gates` passed.
+- Clean-tree live browser proof (`CREDIT_OS_REQUIRE_CLEAN_SOURCE=1 npm --prefix web run proof:connected` and `CREDIT_OS2_DASHBOARD_PROOF=proof-artifacts/dev-dashboard node web/scripts/dev-dashboard-proof.mjs`) runs against the clean committed candidate `HEAD` in Google Chrome `158.0.8127.88` and Microsoft Edge `158.0.4370.45`, binding `source_commit`/`gitCommit` to the exact tested commit SHA in gitignored `proof-artifacts/`.
+- Quality gate (`tools/quality_gate.py --base origin/main`): 0 findings across all changed Python files; `gitleaks` passed (`no leaks found`); independent `mx-precise` review + re-review passed (0 open High/Medium/Low).
+- Not verified: `tests/test_reporting_currency_proof.py` fails on a pre-existing `origin/main` CP-1 fixture check (`T4.18 Asset type must appear in exactly one column.`); live Antigravity runtime hook firing; Windows packaging execution on Windows; full weekly pytest suite.
+
+
+## 2026-11-27 — Signal reservation and paid write follow-up
+
+- Independent review of `016302d3` found a stale worker could reserve after its claim had been
+  recovered and a paid write fault could allow a manual retry before the next slot. Both new
+  cases failed first with two SQLite connections and fake models. The repair checks ownership in
+  the transaction that reserves the call and records paid storage faults at the planned story
+  mark. 163 targeted tests passed, including the request handler and recovery tests. No live call.
+- Review of `9a2078f2` found that an unsettled call or an unwritten failure receipt could still
+  release a manual slot early. The two follow-up regressions failed first with synthetic model
+  replies and SQLite faults. The repair keeps unsettled calls held and applies the post-call
+  storage recovery to failure receipts. The fallback records the original trigger and planned
+  story scope. 165 targeted tests passed, including the loopback request and hosted Signal paths.
+- Exact-candidate review of `891e0403` found an unsettled call could still allow another digest
+  call in the same pass past the per-pass limit, and CI reported two `Coverage.detail.test.tsx`
+  failures after `main` made Monitor the default Coverage view. `ai_digest.Writer.draft` now stops
+  further calls for the pass on `SettlementFault` (146 targeted Signal and repo-rules tests plus
+  the changed-code quality gate passed), and `Coverage.detail.test.tsx` selects `?view=matrix`
+  (eslint, prettier, tsc, and 35 Coverage tests passed). No live call.
+- Adversarial audit of `fdd43c3c` found `ai_call.charge` did not catch `BudgetError` from
+  `exact_sum`, non-SQLite post-reserve exceptions in `ai_call._settle` bypassed `SettlementFault`,
+  `Coverage.detail.test.tsx` used substring focus assertions, the claim-retention test probed at
+  `CALL_BOUND` rather than past it, and unrecordable post-claim failures landed in `left_due`
+  instead of `held`. All five were fixed test-first, re-verified by scoped adversarial review
+  (0 findings, 573 Signal pytest tests, 36 Coverage Vitest tests, quality gate 0 findings), and
+  re-proved in real Chrome and Edge (`proof:connected`). No live call.
+
+## 2026-11-27 — Sectioned review integration against main
+
+- Combined draft `686d9837` with main `06e1c997`. Resolved twelve conflict paths. Kept main's
+  Foundation comparison rules, Colour legends and Signal claim ownership, and the draft's evidence
+  filtering, pathway labels and digest failure isolation.
+- Owner decisions D-04 and D-05. Refuse new manual requests during a digest claim. A failed write
+  advances the story mark only through the planned scope. The 113 ownership, recovery, concurrent
+  SQLite and digest scope tests passed. The browser web changes passed TypeScript and 487 focused
+  tests covering Foundation and Signal forms. This evidence uses fixtures. It records no paid run.
+
+## 2026-11-27 — Outstanding-work baseline
+
+- On main `06e1c997`, all 190 CP-2 scorecard tests and the reported Signal run-once regression
+  passed. The former is covered by the heading-plus-tag test merged in #122. Signal used pinned web
+  dependencies and the signed-in loopback test app.
+- The five synthetic GBP/CHF reporting-currency cases stopped during CP-1 acceptance because T4.18
+  lacked the required Asset type column. Browser assertions remain pending. All three inherited
+  nightly failures reproduced. Two pin missing rulings and one pins the former three-key contract.
+- Draft #150 at `686d9837` had four green checks. The merge trial against `06e1c997` found twelve
+  conflicts. These results establish baseline scope only.
+
+## 2026-11-26 — CP-3C currency and earnings-delta fidelity (PR #114)
+
+- H3 synthetic CP-3C proof. A EUR due amount against a USD funding table withholds the maturity total
+  check and explains the required conversion. The control for a foreign instrument beyond the horizon passes.
+- H6 synthetic earnings-delta DOM proof. The lead displayed `+50 bps`, `+100 basis points` and
+  `+0.5 percentage points` for the three handoff examples. PR #114 retained the fail-first probes and
+  used jsdom for the render. Scope was fixture-only with no browser, provider or retained issuer run.
+
+## 2026-11-27 — Coordinator activity timeline
+
+Live Chrome and Edge exercised rejection, same-attempt recovery, refresh and retained drafts.
+The coordinating Codex chat received the native review. Claude start/stop used fixtures because Claude Code was signed out.
+
+## 2026-11-27 — Development coordinator and dashboard
+
+- Real Chrome and Edge on the local dashboard verified the run selector, ranked decisions,
+  decision details, reply drafting and copying, worker status, and unchanged ledger state.
+  Impeccable review of desktop and mobile led to a hidden-until-focused skip link and tighter
+  mobile worker columns. Fixture runs and worker decisions were synthetic.
+- Retained native Codex observation verified Astra medium through the ChatGPT subscription.
+  An isolated worker wrote the exact fixture and was accepted with zero reserved units.
+- A disposable GitHub target blocked stale, failed and wrongly attributed proof and allowed
+  the repaired tested tree. Claude subscription dispatch and production merge rules need
+  separate qualification. See the development coordinator rollout plan for the pilot scope.
+- The review repairs cover stale approvals, mismatched task and candidate evidence, canary
+  rollback, worker deadlines, and preservation of explicitly revalidated work.
+- The Windows ZIP retains the independent build manifest and hashes the same archived sources
+  when packaged and extracted on different hosts.
+
+
+## 2026-11-27 — Foundation and Signal integration
+
+- Ported the focused follow-up from `ecc60c58` onto `cb0a438f`. Foundation kept only the data and chart changes needed for like-for-like comparisons and the previously approved Segments and Periods cases.
+- Foundation and Modules used older TransDigm CP-1 data and synthetic cases for units, zero and gaps, and like-for-like comparisons. PR review added cases for equivalent, opposing and unrecognized swap scopes, source locators in Evidence, and comparable segment sales alongside mixed EBITDA.
+- Signal used synthetic DOM tests for draft ownership across Settings tabs. Two SQLite connections checked late results, recurring recovery after restart or a busy write, queued requests, and reservation ordering when a model call starts after the digest claim.
+- Not verified: live issuer or provider execution and the weekly full Python suite.
+
+## 2026-11-27 — Event timeline interaction fidelity
+
+The synthetic EventLane suite passed all 45 tests, including a marker click that focuses its row
+and hover in both directions. The change only shares the four event handlers for enter, leave,
+focus and blur. The marker and row still receive their own activation callbacks.
+
+## 2026-11-27 — Sign-in parked Low and Info batch (after slice 6)
+
+- Scope: 19 of the 29 parked sign-in Low/Info rows still open on `main` at `f300698c`, gathered
+  from the slice 1 to 6 reviews and `docs/TODO.md` item 24. Accounts: a joiner-only name is no
+  name (sign-in refused, not a 500); the reserved display name ignores case and joiners;
+  `open_db(create=False)` never creates a folder or `accounts.db` (read-write URI open); NFC
+  before analyst-name derivation; `--accounts-dir` also after the group; one CLI helper.
+  Gate: no request re-creates a deleted store (the gate and all six `auth_routes` openers; 500,
+  start-up still creates); a quoted or escaped session cookie is no session; the start-up
+  inside-root check survives a vanishing path and stops if the shared folder goes; one public
+  denial text and role set. Run start: a signed Submit with no summary says so; a digest-less
+  signed summary shows the approval error first.
+- Left out, with reasons in the plan: the folder named in the missing-store message, grapheme-safe
+  cuts, the gate's clock, two structural rows for the next phase sweep, in-flight demotion (plan
+  ruling), older builds reading `account_id`, and the owner rows (TODO 15, 23, 25, store
+  ancestors, standing portfolios, duplicate analyst names, lockout window, scrypt under the lock).
+- Tests: test-first per row; simulations are labelled (a case-variant spelling on Linux CI, a
+  concurrent delete, Linux `listxattr`); the 403-close and start-up-order tests characterise
+  existing behaviour. The digest-less summary message's component test is its fidelity check
+  (scope: the signed Review step's error text).
+- Checked on macOS: the accounts, auth, React, run-start, inbox and Signal suites, 3,335 passed;
+  the one failure, `test_signal_settings.py::test_run_once_now_with_stories_in_scope_writes_no_issue_and_says_why`,
+  fails identically on unchanged `main` (owner). The quality gate, import contracts and the web
+  lint, format, typecheck, unused, duplication and build steps exited 0.
+- Reviews: plan critique (Opus 5.5 xhigh, Fable limited) 3 High and 8 Medium, applied to the
+  briefs; three task reviews passed; confidence review and rewrite tournament (one CLI helper
+  merged); security review 1 Medium (a test failing on Linux CI) and pre-merge review 1 Medium (a
+  test plugin replacing a shared fixture in the weekly run), both fixed and re-reviewed with
+  their probes exiting 0. Two fix rounds.
+- Not verified: Windows (`as_uri()` read-write open), a real Linux run (simulated), the weekly
+  full suite, and the Signal settings failure's cause.
+
+## 2026-11-26 — Sectioned code review of the app (branch `claude/compassionate-cori-rjp34q`), integrated
+
+- Scope: offline only; no provider call, no paid run. Eleven path-disjoint sections of non-test app code, each in its own cloud sub-session; reviewers Sonnet (medium effort) running the `code-review` skill at xhigh on standing code with per-file coverage; fixes by `mx-feature` with a failing test first, `mx-adversary` on money, ordering and security fixes, two counted rounds, then `mx-autonomous` and a fresh `mx-feature`. A branch may not carry a regression against base `030805f` introduced by its own fixes. Plan critique by `mx-advisor`; findings needing a ruling are held for the owner.
+- S05 (owners cp3-cpos, `030805f..0a08c46`, merged `c2b4a03`): fixed attemptless late-compaction double disclosure, reader parse before paid calls, empty period chart tables, comma grouping (`1,5` read as 15), gapped optional rows read as zero in statement identities (High), T4.18 faults, the forecast row reader and dated part-year flow bases. Retired-route findings (page_unit, cpdr, cpl10, cp3c, cp3d, cp4c native owner checks; `OwnerWorkflow(` built nowhere in `src/`) recorded, not fixed. Scope: deterministic unit tests on synthetic handoffs; coordinator re-ran the 714 targeted tests and the gate on the merged tree; no presentation change.
+- S06 (signal, inbox, research, run_start, prompts, tools, react_frontend; `030805f..2967ade`, merged `0634e91`): 38 High/Medium fixed with fail-first tests, among them paid-call ordering in Signal digests (no double payment left on the tested paths), fence look-alike detection, the scheduler and run records, feed DTD checks and web-lookup row, charset and fetch-key handling; `mx-adversary` audited the money, ordering and security fixes; two regressions its own fixes caused were repaired to base behaviour. Open for the owner: a second paid digest call on a busy stale-claim settle (C5-T1), an older source id at a shared address (C9-T1), contrary limitations in the dossier (C10-F3), two findings in text sent to models. Coordinator re-ran on the merged tree: signal 1,881 (with `CI=true`), inbox and run start 884, react and launcher 476, research/prompts/tools 1,013 passed; gate 0. Fidelity (synthetic fixtures): the Activity module list for a queued custom run, Coverage's unreadable CP-2H row and the Teams "Run started" file count match their inputs.
+- S10 (web connected: top level, start, visuals, coverage, library rows, export; `030805f..f953cc5`, merged `eb84325`): 41 High/Medium fixed, among them Back during an in-flight submit, focus routing, raw handoff reasons and citations drawn on the Forecast page (now drawn exactly or as "Amount recorded in model evidence."), purpose-report passages dropped without a withheld count, and period brackets kept in prose. Two existing assertions changed with the coordinator's approval, both now disclosing a passage base dropped silently. A lane-fitting regression was reverted to base. Open for the owner: lane label overlap and some citation shapes (Q7), the Portfolio Decision export (Q10), gap and chart/table disclosure (Q11). Coordinator re-ran on the merged tree: tsc, eslint and prettier on the changed files, knip, vitest connected 1,336 + top level 1,076 + ConnectedApp 228 + report 2,831, all passed. Fidelity, fixtures only: schedule amounts drawn exactly or as the evidence sentence; withheld counts match the unprinted fixture passages; no real issuer run or browser render.
+- S03 (workflow core, `src/deploy_workflow/*.py`, 14 chunks, `030805f..e5d94b9`, merged `76d21d5`): 6 High and about 110 Medium fixed test-first, among them the delivery boundary, Credit Snapshot workbook cells and units, the EV copy-check scale, the bridge closing gap, method checks, CP-8 figure checks, reference portfolios, source-text extraction and control characters in request log lines; each fix replayed against base on test inputs and `tests/fixtures`. One conflict with `main` (`credit_snapshot._source_rows`) resolved keeping both sides. Fidelity: workbook cells compared with the literal handoff text and model JSON (kind, text, unit, number format) for the changed readers; issuer-library pages not re-rendered. Scope: synthetic and fixture inputs, no live run.
+- S02 (engine input and model layer, `0634e917..74abe13`, merged after `main` `9b4fbe7` at `a9481bd`): money fixes (Anthropic usage merge, connect failures booked as not sent, the ruled 1 byte per token for anthropic and openrouter, Copilot partial or unavailable credits booked unknown, atomic budget markers), key redaction after escapes and in bad arguments, the handoff web row and workbook comment sheets, and the portfolio-export checker; two of its fixes regressed and were reverted to base, leaving two checker defects open for the owner. Coordinator re-ran on the merged tree: its 13 new test files and `test_changes` 812, `tests/model` 943, and the 59 files that use the changed modules 6,915 passed. Fidelity, fixture only: the trace drawer's passport kind word, Evidence text and TEST DATA banner match each fixture fact's citations and run kind.
+- S09 (web report pages: Forecast, Overview, Changes, Modules, Evidence and the other analysis pages; `8cf9087..bceef8d`, merged after `07a69a0`): 4 High and about 50 Medium fixed test-first, among them source references kept off reader pages, figures, separators and qualifications drawn exactly, missing versus zero, pathway names, and search and trace reading hidden sections; one existing assertion changed with the coordinator's ruling (bridge amounts drawn without forced decimals). Open for the owner: gap phrases drawn as the evidence sentence, a dropped `restated` qualification, stress-chart parsing (Q18), a lead sentence above a gap table (Q20), the trace drawer on hidden lines and the portfolio-basis failure wording (coordinator fixes queued). One merge conflict with `main`'s report repair (`moduleFrameModel.proseSection`) resolved keeping both parameters. Coordinator re-ran on the merged tree: vitest report 3,098, ReportContent 52, ReportLibrary 103, visuals 480, export 116, libraryRows 36 passed; eslint, prettier and tsc clean. Fidelity: drawn values against synthetic handoff fixtures in 49 new tests (jsdom, no browser or real run).
+- Codex refresh merged main `4f9689bd` and kept both verification records. On the merged tree: 645 targeted offline account, auth, Run Start, inbox and repo-rules tests passed, as did the Python gate and Node 24.16.0 typecheck. Seventeen Node tests checked sign-in and the queued report fixes against synthetic inputs, including hidden trace content, portfolio-basis errors and pathway-specific wording.
+- S01 (engine core, `f3e13da..a49ef2ab`): preserved the Claude closures, reviewed the 52 other top-level Python files whole, and repaired the active PDF fallback for alphabetic agreement text. The 150 merged-tree tests and quality gate passed. Scope: synthetic PDF pages and report fixtures, including retained layout, original periods, table limitations, and trace lines. Unresolved historical chunk labels, retired-route findings and Q21 remain recorded in the review.
+- S12 (accounts delta, `07a69a04..9f9ec894`): reviewed the original and newer main hunks, applied the existing Analyst/Admin policy to standing portfolio mutations, and made disable revoke current sessions atomically while retaining recorded sign-in timestamps. The independent static audit, merged-tree gate and 325 offline account, role and Run Start tests passed. Scope: SQLite lifecycle and test application paths, with no presentation change or production Entra proof.
+- First-exchange hold (`bc74cdfc`): preflight prices the assembled initial CP-0 request from pinned inputs. Independent rate arithmetic and BASE/candidate request digests matched on the checked offline routes. The money audit and 251 merged-tree handoff/launch checks passed, as did the quality gate. Scope: synthetic inputs, with no paid call. Later-module sizing and unusual environment-specific redaction expansion remain subject to the actual pre-send reserve.
+- S04 (CP-1/CP-2 owners, `07a69a04..da8ea88b`): reviewed the full allowlist, refused repayments above known opening debt and updated the owner-approved scale fixture to repay exactly USD 590m. The companion acceptance fix records the forecast refusal while the rest of the report still publishes. Independent audit and 326 merged-tree tests passed, plus the quality gate. Scope: deterministic synthetic CP-1/CP-2G outputs, T2H.6, and the report and completion event, with retired owner issues held.
+- S07 (library/tooling, `07a69a04..9cc8fffa`): recovered legacy holds and downloads, serialized the publication scan and install, localized malformed input issues, and repaired selected-revision packaging and proof navigation. The merged-tree gate, 211 Python tests, 578 Node library/resolver tests, production build and 79 script tests passed on Node 24.16.0. Scope: synthetic publication with actual macOS process contention and rollback, plus jsdom proof navigation. Native Windows concurrency and surviving BASE malformed nested-pack cases remain open.
+- S11 (shared web, `1925062c..10e6d9ac`): reviewed the full shared, Model, Run and Signal scope, preserved drafts across queued or stale writes, scoped digest read marks to the displayed issue, and matched chart legends and bridge labels to their data. The two owner-approved test updates cover paused digest reads and Portfolio Fit gap titles. Node 24.16.0 merged-tree checks passed (809 Model, 1,252 Signal and 298 Run tests, TypeScript and imports). Scope: synthetic DOM and checked-in fixtures, no browser or live service proof.
+- S08 report leads (`1925062c..a0b28bdb`) preserve stated units, periods, figures, qualifiers, gaps and source handling. Fidelity checks used retained fixtures and synthetic DOM cases. The staged lead and caller run passed 1,450 tests. The final bridge wording passed 57 focused tests on the merge and independent React rendering, with only authored amounts shown.
+- S08 Foundation passed 1,358 section tests and 3,149 merged report and reader tests on Node 24.16.0. The two owner-approved assertions check FY2023 segment values alongside explicit FY2024 gaps and the retained Interest cover period row. Fidelity checks matched the older TransDigm FY2023/FY2024 CP-1 handoff and synthetic gap, unit and comparison cases. The merged build, all 79 script tests, the quality gate and four import contracts passed.
+- Final branch review corrected CP-3 unit selection and locked Signal form inputs while a write is pending. The independent CP-3 audit checked 29 scenarios and the merged rerun passed 575 tests. Signal passed 214 focused tests and independent cancellation and stale-response checks. Scope was offline with synthetic handoffs and service responses.
+- The fast CI job selects all 77 review-added Python test files. The offline selection passed 10,601 tests, plus six new CP-3 cases, after shorter macOS temporary paths resolved five environment errors. The merged quality gate, four import contracts and 577 library tests passed. Shared ForecastBreaks fixtures preserved the tested inputs and assertions, and the web duplication check passed at 2.97%.
+- Node 24.16.0 passed lint, formatting, types, unused and duplicate checks, both production builds and all 79 script tests. Before the Foundation merge, the eight bounded web batches passed all 10,046 tests in 657 files. Merged V8 line coverage was 98.36% against the existing 80% threshold.
+- Not verified: native Windows, real browser and live/provider execution, the weekly full Python suite, and a full web-suite rerun after the Foundation merge.
+
+## 2026-11-26 — Main-based TransDigm preview repairs
+
+- Local repairs build on GitHub main `f3e13da2`. The historical 2024-09-30 Deep retry has 18 accepted handoffs. Evidence validation and Committee are outstanding. The first attempt has one accepted handoff. The 19 individual HTTP downloads and both ZIP archives match retained response bytes.
+- Desktop browser fidelity covered all 18 module screens and the report tabs. Eight screens display the previously hidden findings and limitations with their source controls. The FY2024 and FY2023 cash charts show USD 1,880m and USD 1,236m after capex. Downside retains the exact threshold fractions and USD −86.4844m deep-case cash flow. The earnings bridge adds USD 21m and USD 52m to USD 3,813m and retains each excluded amount separately.
+- Restored calculation drawers preserve the operands and limitations in CP-2G C06/C07, CP-2H C03 and CP-3C C04. Forecast uses the existing calculator on the pinned CP-1 and CP-2G bytes. The test replay shows FY2027 base net leverage of 4.19x alongside 4.17x in the handoff. The USD 487m receivables balance is carried by the calculator instead of repaid at expiry. This is a partial, unpublished test preview.
+- History lists the 18-module retry ahead of the one-module attempt using the exact UTC receipt timestamps. Changes shows the stored first-run reason. Deliverables reports the partial run and shows no available artifacts.
+- Confidence review and rewrite tournament covered exact register headers and units, missing versus zero, run identity and timestamp ordering, and digest-checked downloads. The repairs reuse the normal download publisher. Targeted checks passed 981 frontend tests and 29 Python tests. The Python quality gate reported zero findings.
+
+## 2026-11-26 — Sign-in slice 6, run preparation and submission by profile
+
+- Slice 6 is stacked on draft #133 at `ee4f5e9b`. With sign-in on, a Reader opens Start a run
+  read-only and gets a fixed 403 on the 12 preparation and submission method/path pairs before any
+  body, file or scheduler work. An Analyst or Admin prepares and submits.
+- The analyst name comes from the account (given name and family initial, `Eric G`) or an Admin
+  override (`POST /auth/accounts/{id}/analyst-name`, `accounts analyst-name`), never from the
+  request. A name that cannot be derived refuses summary and Submit with `an Admin must set your
+  analyst name`. Account-store migration 2 adds the override; migration 1 is unchanged.
+- A signed-in summary binds the account and name into the issued approval, checked under the
+  submission lock before sealing and again when the record is built. The accepted record stores
+  `account_id`, which the activity script, connected projections and Teams cards leave out.
+  Sign-in-off behaviour, the approval digest and the caps are unchanged.
+- macOS runs on `c4dcc67c`: 1,260 Python tests (auth, accounts, run start, inbox, repo rules),
+  4,958 connected web tests, the quality gate with zero findings, four import contracts, web lint,
+  format, typecheck, unused code, duplication and build, all exit 0. Three legacy off-mode stress
+  tests start six to eight threads and stay unedited (owner).
+- On a local merge with `main` at `f3e13da2` (no conflicts), a signed Analyst's Custom CP-4 +
+  CP-4D request was accepted at USD 9 with the CP-4B dependency and `Eric G`, and 376 run-start
+  and Custom tests passed.
+- Desktop fidelity used the built app, a real account store outside `--root` and the pinned MSAL
+  loopback provider, in Chromium at 1024, 1280 and 1440 px. Reader saw guidance only and made no
+  intake request. The Analyst had no name field, reviewed as `Eric G` and queued one run with that
+  name and account. The unnameable Writer was refused, then queued as `Eric MG` after a real Admin
+  override. No layout, console or HTTP findings; 399 requests, all loopback; no credential value in
+  421 app log lines. The harness peaked at 11 threads against a bound of 16 for this browser proof
+  only (owner, 2026-11-26).
+- Reviews: task and ordering reviews with fixes (Codex session); confidence review; rewrite
+  tournament kept `issued_approval` and the `StartRun` view; changed-update sweep found no defect
+  and sends two structural rows (`StartRun.tsx`, `submissions.py` length) to the next phase sweep;
+  `mx-adversary` passed with 1 Low and 4 Info; the pre-merge adversarial review passed on Opus 5.5
+  (Fable limited) with 3 Low and 3 Info. Lows and Infos are parked for the batch after this slice.
+- Not verified: draft CI, native Windows, real Entra and work-PC deployment.
+
+## 2026-11-26 — Sign-in slice 5, browser Admin actions
+
+- Slice 5 is stacked on draft #131 at `7fd98c58`. The new routes cover source approval and pause,
+  thread, comment and group moderation, account disable and profile changes. Signal uses its
+  existing request-start authorization and moderation operations. The account mutations re-read
+  the enabled Admin inside the same write lock as the last-Admin guard, write and summary read.
+- Reader and Analyst can inspect the signed-in Sources and Accounts views. Analyst still has the
+  source proposal action. Account rows expose the safe summary and `Last recorded sign-in` from
+  the newest retained `sessions.created_at`. The internal `sessions.last_used_at` also represents
+  sign-in time under write-free lookup. The old Signal name editor and write are retired. The
+  existing CLI retains moderation actions and authority over the AI cap.
+- The real concurrent disable and demotion tests each leave one enabled Admin and deny the stale
+  actor. A forced SQLite summary failure returned 500 and rolled back the write. All five Signal
+  routes deny a later request after demotion and disable without changing Signal rows. The local
+  MSAL credential-log test exercised passcode promotion and Admin mutation with positive access
+  logging and no passcode, session or Entra credential values in the captured log.
+- Browser regressions cover denial, cascade confirmation, role changes and snapshot compatibility.
+  An ordinary authenticated 401 clears the held snapshot immediately. A successful passcode
+  promotion queues one snapshot read on the same page. The Accounts table updates its cached
+  rows across a role change and its named scroller owns the keyboard-accessible overflow.
+- Targeted macOS runs passed 289 Signal and application tests, 134 account tests after the guard
+  rewrite, 398 Signal web tests and 158 focused browser tests after the profile refresh fix.
+  The Python gate reported zero findings and all four import contracts passed. Web lint,
+  formatting, type checking, unused code and duplication checks passed.
+- Precise, ordering, defensive and architecture reviews passed. GPT handled the advisor and
+  architecture reviews with the owner's approval after Opus 5.5 xhigh OAuth expired. The
+  confidence review and changed-update sweep closed the stale controls and layout issues. The
+  rewrite tournament kept the live reducer and made the account guard's existing count explicit.
+- Desktop fidelity used the built app, separate local accounts and Signal stores, and the pinned
+  MSAL loopback provider. Chromium captured Sources and Accounts for Reader, Analyst and Admin at
+  1024, 1280 and 1440 px. The 1024 Accounts region scrolled 124 px by keyboard to expose every
+  profile trigger. The long display name, sign-in label, account profiles and blue focus treatments
+  were inspected. Reader and Analyst controls matched their permissions.
+- The browser promoted a Reader to Admin in the same document, changed an Analyst profile, and
+  verified the deliberate last-Admin 409. It approved source 6, removed comment 4, removed thread 2
+  and cascaded the remaining threads with group 1. Independent SQLite queries confirmed each
+  change. The removal text accurately applies to both author and Admin actions. Browser traffic
+  stayed on loopback. The expected 409 produced Chromium's resource notice.
+- Not verified: draft CI, native Windows, real Entra and work-PC deployment.
+
+## 2026-11-26 — Sign-in slice 4, Signal account identity and store upgrade
+
+- Scope is slice 4, stacked on draft #129 at `d778e9ab` and earlier slices. Signal uses the
+  application gate's Account and maps Reader, Analyst and Admin to reader, writer and owner.
+  The typed cookie and `signal users add` are retired. Signed-in `POST /api/me` returns 405
+  with `Allow: GET` and no cookie. All 40 formerly named routes return `401 sign in first` when
+  sign-in is off, including with the retired cookie. The unsigned status and snapshot responses
+  remain available. The forbidden import contract covers accounts depending on Signal.
+- Signal schema v9 preserves scripts 1–8. An existing v8 store gets a verified standalone
+  `signal.db.before-accounts` under the write lock. An older admitted store reaches v8 first.
+  After the durable copy, children are removed before parents and version 9 is marked in that
+  transaction. A fresh store gets no copy. Tests exercised overlapping openers, committed WAL
+  data, invalid and stale copies, actual partial `backup()` failure, and retry after verified
+  publication with the same bytes, device and inode. Earlier scripts and the v8 hash match.
+- Independent before, after and backup queries verified the exact retention set, including AI
+  ledger, settings, filing and market data, and `before accounts` on retained creator fields.
+  The owner's approved exception removes a logo row only with its deleted news-kind proposal.
+  That row remains in the verified backup. A retained foreign-key reference aborts the upgrade.
+- Three broad macOS groups passed 2,459 offline tests. After the final backup comparison
+  refinement, 55 focused migration, store and digest tests passed. A full loopback MSAL flow
+  exercised Signal and passcode promotion, with positive log controls and no credential values
+  in captured logs. The existing deny-by-default, 64 KiB body, short body, origin and visibility
+  controls passed. The changed-code gate and all four import contracts passed.
+- Confidence review, post-edit rewrite tournament and changed-update sweep ran. The digest
+  verifies actual SQLite row IDs and metadata. Task, ordering and defensive security reviews
+  passed. GPT handled advisor and pre-merge architecture after the Opus 5.5 xhigh OAuth expired,
+  with owner approval. The pre-merge review confirmed the existing Unicode cleaner regressions.
+- Not verified: native Windows, real Entra and HTTPS deployment, and final GitHub checks on the
+  draft. This draft changes no pages. The old Signal name dialog is removed in slice 5. Live use
+  depends on the work-PC sign-in rollout.
+
+## 2026-11-26 — Sign-in slice 3, offline Entra flow and registration
+
+- Scope: slice 3 and TODO item 22, stacked on #119 at `de2a5543` and #108. The owner authorized
+  proceeding while both remain drafts and excluded work-PC and Windows validation. The ordinary
+  HTTP launcher refuses paired Entra settings before the store or Scheduler starts. Without the
+  settings it prints the sign-in-off notice to stderr and still reports the address on stdout.
+  An explicit constructor provider runs the actual configured routes in the offline proof. A
+  dedicated deployment hostname and HTTPS remain rollout work. [RFC 6265 §8.5](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5)
+- Shared HTTP logs omit request queries, including in access, parser and service-error paths.
+  MSAL 1.39.0 completed the public-client PKCE flow through the injected loopback transport. It
+  accepted both the independently verified signed control and the altered-signature token with the
+  same claims. The test provider checks declared request values at authorization and at token
+  exchange. The real application drops the MSAL token-cache event. DEBUG captures and database
+  checks covered submitted passcodes, session values, authorization codes, PKCE verifiers and the
+  issued ID, access and refresh tokens. [Dependency record](docs/rulings/2026-11-26-sign-in-msal-pin.md)
+- The configured handler opens exact method and path pairs. The matrix covered 468 paths and seven
+  methods in eight shards of 819 app requests, half signed out and half signed in. It retains the
+  original gate-only cases. Two callbacks racing on the same flow produced one session. Other tests
+  covered wrong state, replay, tenant, issuer, audience and nonce refusal, first-sign-in Reader,
+  disabled account refusal, Admin passcode and lockout, and sign-out. The store remained outside
+  `--root`. Tests stayed within six threads and 1,000 sequential connections each.
+- Local macOS: 597 targeted Python tests, changed-code quality gate and three import
+  contracts passed. The MSAL query-mode warning remains visible. Confidence review, the post-edit
+  rewrite tournament and changed-update sweep ran. Per-task precise, order, defensive security and
+  pre-merge reviews passed. The owner approved GPT for advisor and architect after the Opus 5.5
+  xhigh attempt hit expired Claude authentication.
+- Desktop fidelity: lint, format, typecheck, unused-code, duplication, 18 focused web tests and the
+  production web build passed. Chromium rendered the actual sign-in and connected account pages
+  through the configured app at 1024, 1280 and 1440 px. A local HTTP driver finished the real
+  loopback callback and imported its returned session cookie. The browser showed the actual fixed
+  400 callback alert, Reader, Admin after passcode and the signed-out page. The sign-in view loaded
+  three initial resources. All 40 browser requests stayed on loopback.
+- GitHub's first run passed Python, import and leak checks. Its theme test found two inline hex
+  literals. The account trigger now uses the existing focus token, and the standalone test checks
+  the equivalent RGB color within the focus rule. All 32 targeted web tests and the web gates
+  passed. A fresh Chromium run confirmed the same focus color and completed all 40 requests on
+  loopback. The GPT task and architecture closure reviews passed.
+- Not verified: real Entra, browser navigation through Microsoft, live TLS rollout and native
+  Windows (TODO item 15), all excluded by the owner. The browser proof used the integrated local
+  provider. The full weekly suite and draft CI are separate from these local checks.
+
+## 2026-11-26 — Sign-in slice 2: sessions, the one check, the switch and `/auth/me` (PR #119)
+
+- Scope: `deploy_workflow.accounts` (sessions; folder rules and display names moved or fixed) and
+  `react_frontend` (the gate, the start-up switch, `/auth/me`, the sign-in meta) with their tests.
+  Sign-in stays off unless `make_server(sign_in=True, accounts_dir=...)` is used; nothing does yet.
+  No request to Microsoft, no model call, no live fetch, no new dependency. Stacked on #108.
+  Trimmed here: the seven oldest entries (all 2026-11-18, from "Desktop review follow-up after
+  PR #64" to "Connected desktop findings and Forecast proof").
+- Sessions: a `secrets.token_urlsafe(32)` token, only its SHA-256 stored, 12 real hours from
+  sign-in (UTC arithmetic; a London time across the clock change was 13 h before the fix); lookup
+  writes nothing; an unknown, expired, ended or malformed token, or a disabled account, gives no
+  session.
+- The check: after Host, `Sec-Fetch-Site` and `Origin`, before `Transfer-Encoding` and every route.
+  Only GET `/sign-in` and GET `/auth/me` pass without a session (exact method and path); app pages
+  and `/library` paths get a 303 to `/sign-in`; the rest get 401. The cookie counts only when its name
+  appears once across all `Cookie` headers; a store error is a 500, never "no session".
+- Start-up: sign-in refused in read-only and synthetic modes; the store's folder must be given,
+  absolute, private, outside `--root` by path and by file identity (case variants, the macOS
+  firmlink and `..` caught), and `--root` must exist. Linux POSIX ACLs refused; on Windows the folder
+  must be inside `%LOCALAPPDATA%` (simulated here). Display names: first free of three candidates,
+  at most 60 characters, "before accounts" reserved.
+- Checked: `tests/test_accounts_*.py` 147 and `tests/test_auth_*.py` 44 passed (440 with the server,
+  Signal-host, standing-portfolio and repo-rules tests); expected values are hand-written or come
+  from independent standard-library calls (`hashlib` for the stored hash, `os.path.realpath`);
+  `tools/quality_gate.py`, `lint-imports`, `mypy --strict` on the package, `ruff` exit 0. The
+  deny-by-default test sends every path the code names, 200 seeded hostile paths and all seven
+  methods: no route runs without a session, every route runs with one; with the gate call removed
+  22 tests fail. The log test finds no 8-character piece of any token and no stored hash anywhere.
+  Reviews: per-task `mx-precise` (four Mediums fixed), `mx-adversary` on the slice (two Mediums and
+  a Low fixed over two rounds, re-review passed), confidence review, rewrite tournament (incumbent
+  holds), sweep (3 Info), `mx-architect` pre-merge PASS, 2 Low and 3 Info (Opus 5.5 at xhigh: Fable
+  usage was exhausted).
+- Merge with refreshed slice 1 `1aecd0fe` and `main` `cebb1726`: 412 auth, accounts, frontend,
+  Signal-host and repo-rules tests passed on macOS, including deny-by-default positive controls
+  and the passcode and session log checks. The quality gate and all three import contracts
+  passed. The merge review confirmed the incoming deliverables route and all sign-in refusals
+  before Scheduler construction. The Windows work-PC check in TODO item 15 remains open.
+- Not verified: Windows and a real Linux ACL (both simulated); Linux bind mounts; SMB or OneDrive
+  ownership mapping; real browsers' cookies; concurrent load; the Ubuntu runner (the case-variant and
+  dot-dot tests skip there; nothing was run on Linux); routes whose path is built at run time (the
+  gate still runs before them); GitNexus (not indexed); CI on the PR head until it runs. The local
+  fast subset (2,611 passed) had one environmental failure, `test_react_runtime_identity` (a macOS
+  temp path of 125 characters, limit 80), and 156 skips for the missing web `node_modules`.
+
+## 2026-11-26 — Sign-in slice 1: account store, passcodes, lockout, accounts command line
+
+- Scope: new package `deploy_workflow.accounts` (store, passcodes, command line) and its tests
+  only. No route uses it; no request to Microsoft, no model call, no network access; no new
+  dependency. Built on the plan and spec of PR #99 (not yet on `main` when built). Trimmed here:
+  the oldest entries, to stay under 1,000 lines.
+- Store: `accounts.db` in the folder named by `CREDIT_OS_ACCOUNTS_DIR` or `--accounts-dir`
+  (absolute path only; the command line has no `--root`, and refusing a folder under the root is
+  slice 2's start-up check), WAL, one numbered migration, a made-here guard. On
+  POSIX the folder and file must belong to the running account and be open to no one else; the
+  file is created 0600. Not checked: access-control lists, and anything on Windows (owner's call).
+- Passcodes: Analyst and Admin only, 12 to 1,024 characters, scrypt (n 2^14, r 8, p 5) with a
+  16-byte salt each time, compared in constant time, the two must differ (checked in one
+  transaction). Lockout: five wrong in an hour (from the first failure) lock the identity for an
+  hour from the fifth; counted in the store before the passcode is checked, so a store that cannot
+  record a failure refuses rather than answers.
+- Command line: `python -m deploy_workflow.accounts passcode set {analyst,admin}` reads the
+  passcode twice at a terminal prompt that does not echo; a pipe, closed input, an argument or a
+  non-text byte is refused, and no usage error repeats what was typed. `accounts list`,
+  `accounts disable`, `accounts type`.
+- Checked: `tests/test_accounts_{store,passcodes,cli,logs}.py` 94 passed, expected values
+  written by hand by the coordinator; `tools/quality_gate.py` exit 0; `lint-imports` exit 0
+  (`accounts` in the services layer); `mypy --strict` on the package exit 0. The log test captures
+  every logger at DEBUG, stdout, stderr and exception text across the hostile cases and finds no
+  five-character piece of any passcode, nor any stored hash or salt. A pty run of the real prompt
+  did not echo (review probe). Reviews: per-task `mx-precise`, `mx-invariants` on the account race
+  and the lockout, `mx-adversary` on the slice (two Mediums fixed, re-review passed), `mx-architect`
+  pre-merge PASS, 6 Low and 5 Info (run on Opus 5.5 at xhigh: Fable usage was exhausted).
+- Merge with `main` `cebb1726`: accounts and repo-rules tests 113 passed on macOS, including the
+  passcode log check. The changed-code gate and all three import contracts passed.
+- Not verified: Windows (the work PC) and its folder permissions; Linux ACLs; races between
+  processes (threads only); a real full disk; CI on the PR head until it runs.
+- Review fixes, 2026-11-27: a correct passcode no longer clears earlier failures; the made-here
+  check runs before WAL; the account commands refuse a missing store; `accounts enable`;
+  `--accounts-dir` after the sub-command; names keep U+200C and U+200D.
+
+## 2026-11-26 — Credit Snapshot workbook: four sheets, download endpoint, fidelity check (PR #124)
+
+- Scope: offline only. No provider call, no paid run, no Excel and no LibreOffice (owner: "no libra office should be required"). Evidence: a synthetic every-module run, a synthetic run with no scorecard and the one retained real CP-1 handoff (TransDigm, as of 2024-09-30, outdated; CP-1 blocks only). The CP-1A, CP-1B, CP-1C, CP-1D, CP-2 and CP-DR shapes are synthetic. Rulings: `docs/rulings/2026-11-25-deliverables-and-recommendations.md`, section "Credit Snapshot workbook".
+- Built: `GET /connected/deliverables/<folder>/credit-snapshot.xlsx` writes one workbook (Snapshot, Inputs, Matrix, Sources) from a finished run's verified handoffs and pinned context; `credit_snapshot_workbook.py` is the one workbook writer (`tests/test_repo_rules.py`). Copied figures keep their digits; a missing value is a gap in words, never zero; every non-empty reader cell has one Sources row, and source references, file names, hashes and module ids appear on Sources only. The proposed recommendation is live Excel arithmetic over module-written scores and analyst cells, labelled proposed until confirmed. FIGI and Bloomberg ID are copied from a supplied RV worksheet on an exact maturity and asset-type join; no Bloomberg formula is written (`docs/TODO.md` item 14, work PC only).
+- Presentation change and its fidelity check: `tests/test_credit_snapshot_fidelity.py` re-reads the saved file against a frozen answer key written apart from the reader (`tests/fixtures/credit_snapshot/`, `tests/credit_snapshot_case.py`) on the three cases. Formulas checked by exact text and by hand evaluation against `recommendation.py`; mutation testing (mutmut 3.8.1) on the figure path, every survivor killed or justified as equivalent.
+- Coordinator's own check, PR head `02e05049` merged onto `main` `36c39519`: the fidelity, workbook, formulas, recommendation and repo-rules tests 602 passed; the every-module and TransDigm workbooks, built and reopened with openpyxl, hold exactly the four sheets, live formulas on the reader sheets and the formulas listed as text on Sources.
+- Reviews: task reviews with fix rounds (Task 3b's third through an `mx-autonomous` plan); confidence review 2 Medium fixed; rewrite tournament six simplifications, output identical over 61,755 cells; sweep one defect fixed, structural rows to the next phase sweep; pre-merge review on Opus while Fable is rate-limited (owner: "Use Opus meanwhile"), 6 Medium, then 2, fixed, then pass. 18 Lows parked for the end batch.
+- Not verified: Excel's own evaluation and rendering on Windows and Mac (hand-check steps in the PR body); a real run with a scorecard; real handoffs other than CP-1; an RV worksheet with real Bloomberg cached values; reading CP-1's `Asset type` (follow-up); the realised and unrealised split until CP-1D carries the Add-Back IDs; the weekly full suite.
+
+## 2026-11-26 — Custom selection with whole modules: run type, handoff rules, estimate and cap, CP-8 base, run start picker (PR #121)
+
+- Scope: offline only. No provider call and no paid run; no real custom run exists. Rulings: `docs/rulings/2026-11-26-custom-routing.md` (owner: "Yes, whole modules first", "Approve the cap").
+- Built: pathway `custom` ("Custom selection") at the Advanced level, GPT only; the analyst's whole modules completed by the registry with a reason per added module; the Deep block list, a module with no block reading "No report section of its own"; cap = min(USD 50, ceiling(sum of per-module estimates + the USD 7.17 hold)); CP-8 compares only with an earlier custom run of the same issuer and completed modules; three Advanced presets as starting selections.
+- Presentation change and its fidelity check: the custom selection page's picker, presets, running sum, hold and cap equal the hand-worked `answer-key-caps.md` for three presets at three efforts (rows without CP-8); the summary's server estimate replaces the page's; the web copy is pinned by `tests/test_custom_selection_web.py`. Scope: jsdom only, no rendered browser page.
+- Other pathways: requests byte for byte against `main` `3cfcc52f` (170 prepare and 40 service cases); a custom run's instructions equal Deep's apart from pathway lines.
+- Coordinator's own check at `7647979c`: the estimate code and its answer key read as ruled (Governance and ESG at fast effort 1.92 + 7.17 → USD 10); the custom, pathway and repo-rules tests 328 passed. The label commit `0e8e4aaa` was read.
+- Reviews: plan critique and pre-merge review on Opus while Fable is rate-limited (owner: "Use Opus meanwhile"); task reviews with fix rounds; confidence review and rewrite tournament found no confirmed defect; sweep 2 Low fixed, 9 structural rows to the next phase sweep; pre-merge pass with 3 Low and 3 Info.
+- Not verified: any real custom run; whether a run completes within its cap; the USD 50 ceiling binding on a real selection; a rendered page; Windows; parallel width above 1.
+
+## 2026-11-26 — CP-1 instructions: bridge Add-Back ID, T4.18 asset type, pro forma interest and cover (PR #120)
+
+- Scope: offline only. No provider call and no paid run; built by a cloud controller session. Evidence is synthetic tables, the retained Opus replay `tests/fixtures/live_2026_11_25/CP-1-replay-tdg.md` (TDG FY2024, outdated; a real model response replayed at USD 0) and the five retained CP-1 handoffs as a regression snapshot. No real CP-1 run on the new instructions exists.
+- Built: CP-1's EBITDA bridge is asked for `Step | Amount | Add-Back ID | Reporting unit | Basis and limitation` with ids `AB-1`, `AB-2`, ... checked by the launcher; T4.18 gains `Asset type` by governing document (owner: "By governing document"), a named method edit with the CP-1 method pin moved; a required `Pro forma interest and cover` table, outside the chart tables, whose cover and EBITDA the launcher ties to T4.9. The CP-2D liquidity bridge and CP-4C value allocation are asked for and checked as before (request bytes identical; 196 probed cases).
+- Presentation change and its fidelity check: the library and the React web read the bridge under the old and the new header to the same figures (chart columns, labels, amounts, unit); `Add-Back ID` is hidden in the chart Table view and on the Modules page and shown only on Evidence and in the trace drawer; the pro forma table is placed as a statement on the Modules page, not in a reader passage, Overview or chart, and CP-8's pack is unchanged with it. Store- and JS-level checks; no browser render.
+- Answer key written by hand before the code (`tests/fixtures/cp1-instruction-pr/answer-key.json`; 67 Python and 5 web tests). Coordinator's own check, PR head `04e4dc44` merged onto `main` `542c2276`: the answer-key, bridge-reader, CP-1 check, changes and repo-rules tests 1,000 passed; the launcher tests on bridge, pro forma, T4.18, method, budget, manifest and post-balance-sheet 110 passed.
+- Consequences: earlier runs show CP-1 as answered on an earlier method; a sentence added to the rule every module is sent changes every module's request bytes, so a run folder prepared before this is refused on re-prepare and resuming an in-flight run re-executes its modules; a retained pre-PR CP-1 response is refused on replay (the existing contract). `short_snapshot` (deactivated) has 775 characters of instruction headroom left.
+- Reviews: plan critique and pre-merge review on Opus while Fable is rate-limited (owner: "Use Opus meanwhile"); task reviews, a figure-path adversarial review (no High; one Medium fixed) and the pre-merge review (two Medium fixed, then merge-ready with Low only). `confidence-review`, `rewrite-tournament`, the sweep and `adversarial-reviewer` were absent in the cloud and not run.
+- Not verified: what a real model writes for the ids, `Asset type` and the pro forma table; CP-1D's use of the id (next PR) and CP-1B's validation of it; a launcher check of `Asset type` values; `tests/test_financial_workflow.py` and `tests/test_reporting_currency_proof.py`; a browser render; the weekly full suite. Two Lows open (a repair message's wording; a Basis label prefix).
+
+## 2026-11-26 — Money units drawn as currency symbols ($m, £m, €m) (branch `claude/module-currency-labels-34fdbf`)
+
+- Scope: presentation only, web reader (`docs/rulings/2026-11-26-money-unit-symbols.md`). No handoff, prompt, method, check, stored value or Python output changed; no provider call. Owner: all reader pages and the printed purpose reports; the Model page keeps `US$m`.
+- Built: `moneyUnits.ts` draws a money unit as its en-US `Intl` symbol (`$m`, `£m`, `€m`, `CA$m`, `¥m`; `CHFm` where none) and figures as `$1,250m`, `−$25m`, `CHF 300m`; Unit columns, unit fields, basis lines, chart Table views, captions and Coverage labels convert where drawn. Stored and matching values, Evidence's Unit cells and source text, the trace drawer and module prose keep the written unit.
+- Fidelity check: answer keys `moneyUnits.cases.json` and `signal.cases.json` (coordinator-written); a Modules-page test on the retained CP-1 TransDigm fixture and a replay test over eight retained handoffs find no `USD millions` or `US$m` outside module prose; an Evidence test keeps the raw cells. Rendered check on the synthetic run (`check-render.cjs`, 1440/1280/1024, Overview, Modules, Forecast, Changes, Coverage): 15 of 15 pass; page text shows no raw unit except module-written Forecast wording ("Stressed FCF (USD millions)"). Chromium and Node give the same symbols for 18 currencies.
+- Reviews: advisor (Opus 5.5 xhigh, Fable exhausted) 2 High, 5 Medium ruled into the plan; task reviews pass (task B: 1 Medium fixed); confidence review and rewrite tournament (one shared helper adopted); sweep discover 4 Lows, fixed in one batch; pre-merge review (mx-architect on Opus 5.5 xhigh) 1 Medium (chart Table views) fixed and re-reviewed, Lows taken.
+- Gates: CI `checks` run 45760301029 on `0580f154` (web: lint, format, types, unused, duplication, tests with coverage, build, scripts; fast tests; changed code; gitleaks) pass on attempt 2; attempt 1 failed one test this branch does not touch (`runLayout.test.tsx` tab title, read before its effect runs; passes 3 of 3 locally). Locally: `npm audit --omit=dev` exit 0; the browser file check passed 2 of 3 runs (the first failed in `checkRoutes`).
+- Not verified: Safari and Firefox symbol output (their Playwright builds are not installed); printed purpose reports in a real print dialog; a real non-USD run; the merge with `main` at `932e252c` (only this file conflicted).
+
+## 2026-11-26 — Copilot GPT Sol and GPT-6 Luna sessions at 1M context (branch `claude/copilot-1m-context-795226`)
+
+- Scope: offline only, base `ef005f64`. No seat, provider or paid call; every result below comes from fake clients, the installed SDK 1.0.28 source and hand-computed answer keys. No session has been seen on the long tier.
+- Owner (2026-11-26): "Full 1M" for GPT Sol and Luna; Claude Opus stays on its default tier; CP-3/5/6 compact limits raised; source reads "Read up to the hold"; one PR (over the 800-line cap).
+- Built: in a run (`live_adapter_for` only; Signal stays on the default tier) copilot-sol-* and copilot-luna-xhigh sessions open with `context_tier="long_context"` when the seat lists a long budget of at most 1,050,000 tokens and long-tier prices no dearer than the hold's rates; the tier is confirmed after creation (10 s bound) and a session the runtime leaves on the default tier falls back to its limits and is guarded again. The hold counts 3 bytes per token for these configs (was 2): hold amounts unchanged, requests up to 3,137,712 bytes held. CP-3/5/6 stop where the hold would. Source reads go to the smaller of the hold and the seat's budget less 991,808 bytes (2,145,904 at a budget of 814,991 tokens or more), never below 1,100,000. A call holding two model requests settles at the sum of their readable charges (was: hold kept as unknown). The 272K first-prompt advisory is removed.
+- Reviews: `/advisor` twice (Opus 5.5 xhigh, Fable exhausted); task review (`mx-precise`) pass; `mx-adversary` 1 Medium (two-request settle) fixed and re-reviewed pass; confidence review, rewrite tournament (one helper) and sweep discover; pre-merge `mx-architect` (Opus 5.5 xhigh) 1 Medium (read cap), fixed, then 1 Medium (read cap vs the seat's budget), fixed by a third round planned by `mx-autonomous`, re-review pass. Lows batched and fixed.
+- Gates on the final tree: `tools/quality_gate.py` 0 findings; `ruff check` and `ruff format --check` on the changed files; `lint-imports` 3 kept; affected Python tests (adapter, pricing, budget, handoff loop/transport/read cap, Signal, reader run, launcher subsets) pass.
+- First paid run's check: `session.usage_info.tokenLimit` in `live/raw/*.json` shows the long figure, not 272000; `calls.jsonl` charges for calls above 272K tokens.
+- `/ship` review (high): 4 findings, applied on the owner's instruction (2026-11-26, "Apply these 4 code-review findings") as a fourth fix round, beyond the two-plus-one rule. CP-3/5/6 seeds keep the 100,000 / 160,000 limits until the tier is confirmed long; on the default tier reads stop at half of what the session's guard admits (271,286 bytes for gpt-6.1-sol at 272,000 tokens); the seat's default-tier prices are checked before pinning and logged when dear on an unpinned session; the COPILOT.md scope line. Gates rerun: quality gate 0 findings, ruff, format, mypy, `lint-imports` exit 0; 442 and 94 tests pass. The fix round had no review of its own.
+- For the owner (predating or out of scope): the 3.85 bytes-per-token estimate understates Opus prompts; the reader run never compares a charge with its hold; whether a hold should cover two model requests in one call.
+- Not verified: what a seat lists (long budget, prices, price unit, `billing.multiplier`); that runtime 1.0.105 honours `contextTier`, reports it truthfully and enforces the budget on real tokens; Copilot's long-tier billing; how often the runtime makes two model requests in one send; latency and cost of ~557K-token requests; mutation testing (`mutmut` not installed); the full suite and the web gates.
+
+## 2026-11-26 — Offline replay: open items from the entry below resolved (branch `claude/replay-open-items`)
+
+- Scope: branch cut from `main` at `5e4f9aee` (PR 97 merged). Same real TDG Deep replay `20261125-162721-01` (USD 0, no provider call), viewed from the same copy of its root. No paid run; the build ran no provider.
+- Earnings label: the cash flow history says "EBITDA", not "Adj EBITDA" (`cashflow.py` labels and notes); the web readers accept both forms, so libraries published before this still read. `NET_LEVERAGE` is defined once.
+- Forward credit model downside (the handoff item, ruled by the coordinator: the tables and the machine block must describe one case): the launcher now recomputes the downside from the machine block and refuses a handoff whose stated downside net leverage differs from it, with a repair request naming the two ways to agree (a pre-shock downside interest rate, or no shock and full downside drivers); the instruction says the same. Tested on the real handoff: it is refused as written (7.39x stated, 6.81x / 6.29x / 5.82x computed) and both repairs pass. The check fails open, logged, where either side cannot be read.
+- Reader: the Forward credit model lead draws the upside case; Validation no longer reports an unread contradictions list where the module wrote a map, fills "Affects" and states its clearance note; Forecast states the module's case rationale, a stated zero funding gap as stated, and "no quarter column that can be read"; Ratings keeps the note under its register and states its notice once; Market-implied risk says "Not drawn." with the module's reason; a cell holding both a reference and a limitation keeps the limitation; "Stated, not drawn" replaces "No figure" for the stated FCF / debt fractions.
+- Evidence and trace: "Escalation consequence" columns are shown (seen on the real page: Downside, handoff line 214); "Downstream module affected" only where every cell is within this analysis; a Basis line after a list covers the items before it; the Forecast gap horizon is read from the Years column; Evidence links name the table. Chips (Python): a row's own source id, web keys, an n–n page range as one page, upstream chips in reader words, and list-form `## Sources` read into the inventory (this run: issuer-page chips 0 before, 1,524 computed after); a heading and its table-id tag count as one register.
+- Signal accent (left unchecked on PR 97): the hosted Signal pages use the theme's tokens and are already blue; no change.
+- Whole-branch adversarial review (independent, on the diff): 0 High, 2 Medium, both fixed with the reviewer's probes run: the downside repair request could not converge (its remedies are now ones that pass both checks, tested), and the chips fix had no effect on the real run because its inventory was empty (list-form sources are now read). Three Lows taken. The fixes had no second review.
+- Final state: rendered check 75 of 75 at 1440, 1280 and 1024 on the final build; tsc, build, eslint, prettier, knip, duplication exit 0; web tests 8,963 of 8,965 in a loaded run, the two that failed (`ReportLibrary.design` filter, `case-choice` S5-010) pass alone (26 of 26); CI's Python set 2,267 pass and 1 fails (`test_actual_adapter_classification…`, the macOS temp-root limit, as before); launcher tests 1,094 pass, 1 skipped; quality gate 0 findings.
+- Open: five modules' bottom-line paragraphs carry no Basis of their own (handoff content; not invented here); 191 chips cite a page without a source key and the peer module's web key is not in the inventory (55 chips, labelled); `ForecastRecord.tsx` still keys only "Adj EBITDA"; the model's block is named "Downside shock" where the reader says "Downside case"; the committee challenge ledger's presentation; four review Lows.
+- Not verified: the replay copy's published library was not regenerated, so the chip fixes, the "EBITDA" label and the reworded quarter-column message are proved by tests on the real handoffs, not seen on the replay pages; that a module follows the new downside instruction (needs a paid run); no confidence-review or rewrite-tournament of the diff; trace drawers beyond the cases above; widths below 1024; any run but this replay.
+
+## 2026-11-26 — Credit screening pathway: CP-0, CP-1, CP-DR and the five-screen CP-L10, cap USD 10 (PR #102)
+
+- Scope: offline only. No provider call and no paid run; the five screens' handoff is a hand-written synthetic one (`tests/fixtures/credit-screening/CP-L10.md`), checked column by column against the method. No real Credit Screening run exists.
+- Built: pathway `credit_screening` ("Credit screening") with its cap in `PATHWAY_CAP_USD` and `RULED_CAPS_USD`; a method and register lookup by pathway, with each module's present method as the default; in this pathway only, CP-L10 is sent the archived five-screen method (cp-os `b57a344`) and its 20 registers TL10.1 to TL40.4 are required and checked; CP-DR's handoff is an optional input of CP-L10; the module reads "Credit screening" in such a run. `short_snapshot` stays deactivated and unchanged.
+- Presentation change and its fidelity check: the run start page offers the pathway; in the issuer library CP-L10 leads Overview, Changes and Modules, the Modules lead shows the five screens, registers are held in Evidence, and Forecast says no model was published. Checked against the synthetic handoff by the PR's tests (`tests/test_credit_screening_pathway.py`, `tests/test_credit_screening_method.py` and the web tests beside the changed pages); no rendered browser page was checked.
+- Other pathways: reviewers' probes compared instructions, roles, request messages, module names, plans, caps and manifests with the base byte for byte, and the existing golden requests and method pins pass unedited.
+- Coordinator's own check on the PR head `8d7d64e0`: the preset, both cap entries and the `api.test.ts:92` change read as ruled; `tests/test_credit_screening_method.py`, `tests/test_pathway_tiers.py` and `tests/test_credit_screening_pathway.py`: 149 passed.
+- Gates at `8d7d64e0`, reported by the PR's controller: `tools/quality_gate.py`, `lint-imports`, 18 affected Python test files and the web lint, format, type, unused and duplication checks: exit 0. The whole web suite exited 1 locally: `ConnectedApp.test.tsx` timed out under a load average of 52 and passes alone (228 tests); CI is its gate.
+- Reviews: task reviews approved (the web task after fix rounds), cap audit no High or Medium, confidence review 2 Medium fixed, pre-merge review 3 Medium fixed then pass, review of the two merges with `main` pass.
+- Owner, 2026-11-26: the method trimming of `main` ("apply to all modules") applies to the five-screen method too ("Yes, trim it"): 104,782 characters become 101,334; three sections that cannot apply in this transport and eight exact repeats are cut, no register lost.
+- Not verified: what a real model writes for the five screens; whether a run completes within USD 10 (on `copilot-sol` each call reserves USD 7.17, so a call can start only while spend is at most USD 2.83); the Changes page with a real earlier run; accessibility and end-to-end browser tests; the full Python suite. Known and left: the Coverage filter and matrix headers name the module "Short credit snapshot" for every pathway.
+
+## 2026-11-26 — Recommendation calculation: best result across instruments; Unrated against "and below" (PR #100, merged as `bf06af10`)
+
+- Scope: synthetic and deterministic only; `src/deploy_workflow/recommendation.py` and its tests. No caller exists yet, no real constraints or holdings file, no real run.
+- Rulings applied (owner, 2026-11-25, `docs/rulings/2026-11-25-deliverables-and-recommendations.md`, "Two rulings after PR 2"): a portfolio's recommendation is the best result across every eligible instrument, each held to 3 on its own limit breach, naming the instrument it rests on; an Unrated instrument against a rating limit worded "and below" that does not name Unrated is "not read". Tie key (coordinator): not capped before capped, then the better Valuation, then the instrument's name.
+- Coordinator's own check against merged `main`: a clean B loan (Valuation 2) and a CCC second lien (Valuation 1) against a breached CCC limit read Modest OW resting on the B loan in both list orders; for an Unrated instrument, "Max CCC and below", "Max CCC & below" and "Max B and lower" read not read, "Max CCC and below incl. Unrated & Other" reads breached, "Max BB and above" does not apply: pass.
+- Gates at `bdb12fb2`, reported by the PR's controller: `tools/quality_gate.py`, `lint-imports`, `tests/test_recommendation.py` with `tests/test_quality_gate.py` and `tests/test_repo_rules.py` (392 tests): exit 0. The PR 2 reviewers' probes `adv_tie_order`, `wb_two_instruments`, `rr4_ampersand_rating` failed before and pass after. Mutation at `60639e74`: 1,024 mutants, 994 killed, 30 survivors, none in the changed functions. CI on the PR head: four checks passed.
+- Reviews: task review approved, calculation audit nothing at Medium or above, pre-merge review pass; no fix round. Low findings closed in two small commits.
+- Consequence to know: an Unrated instrument against a breached "CCC and below" limit is not capped (the limit is shown as not read), so it can be the portfolio's result ahead of a rated instrument held to 3.
+- Not verified: mutation after the last, test-only commit; any real file or caller; Unrated wordings outside the closed word lists (they stay not read). Predates this change: "Max CCC and below, unrated excluded" reads breached for an Unrated instrument.
+
+## 2026-11-25 — Instruction and reference length: review and offline measures
+
+- Scope: review only; no method text, launcher, prompt or presentation changed, no provider
+  called. Added `docs/sweeps/2026-11-25-instruction-length/REPORT.md` with two baseline files,
+  `tools/instruction_metrics.py` and `tests/test_instruction_metrics.py`. Trimmed here: the two
+  oldest entries (2026-11-16), at the merge with `7391207`.
+- Checked: `tools/quality_gate.py` exit 0; `tests/test_instruction_metrics.py` 3 passed, expected
+  values counted by hand from a literal text. The tool's deep and lite totals (1,815,970 and
+  677,194 characters) equal `tools/cp1_check_proof.py --instructions` on the same tree.
+- Corrected while checking: a first count of unsent reference files (347) was wrong; they are
+  sections of bundles that are sent. The measure now excludes them (5, all CP-0).
+- Offline stage of the trial (third pass): `tools/instruction_trial.py` and
+  `tests/test_instruction_trial.py` (5 passed; gate exit 0), four restructured method texts under
+  `trial/arms/C/` written by agents, and `offline/` results. Groups A, B and C of CP-3, CP-4, CP-5
+  and CP-6 were prepared from the PR #87 bundles (TransDigm 2024-09-30, outdated) and run through
+  the real executor and check with a stand-in provider: no id dropped in any group; the retained
+  CP-3 handoff fails today's check in every group. No provider called; `live` mode never run;
+  the C texts were not read against their sources by a person; `rewrite-tournament` not run.
+- Fourth pass: reading lists for CP-3, CP-4, CP-5 and CP-6 under `trial/reading/` (75 items; 239
+  quoted source passages, each matched exactly to its page or handoff by script; expected values
+  not checked by a person), the pilot ruling `docs/rulings/2026-11-25-instruction-length-trial-pilot.md`
+  (`check_ruling` accepts it for `copilot-opus-high` only) and a trial-wide cap in the script
+  (gate exit 0). Nothing was run live. Then, on the owner's instruction ("model is anthropic api
+  opus high"; "Lift the guard yourself for this trial"), the ruling names `opus-high` and the
+  script alone calls the Anthropic API directly; the engine's Copilot-only guard is unchanged.
+  `tests/test_instruction_trial.py` 9 passed; the live path was dry-run with the network call
+  replaced, never sent.
+- Pilot (fifth pass), on the owner's instructions ("use key from here", "run all offline and live
+  test concurrently", "raise the turn limit if a run hits 32", "run the blind reading when the
+  runs finish"): fourteen live single-module runs on `opus-high`, 285 calls, none failed, USD
+  54.83 settled against the USD 54 limit; ten accepted handoffs scored blind against the fixed
+  lists by agents. Records in `docs/sweeps/2026-11-25-instruction-length/pilot/`. One run per
+  group: no difference between groups can be claimed. The key came from the launching
+  environment only; no key is in the repository (checked by search of the copied records).
+- Before the full trial (owner: "do the six fixes, then run the full trial"): CP-4's covenant
+  headroom rule now names the four Direction words (`cpos_launch_tables.py`); two pins in
+  `tests/test_cpos_launch.py` recomputed with the reason; that file 1,001 passed with the
+  end-to-end and every-pathway tests left out; gate exit 0. Reading lists version 2 (bundled
+  items split; 332 quoted passages matched by script). Ruling
+  `2026-11-25-instruction-length-trial-cp4.md`. CP-2H's rating-trigger rule had the same gap and
+  was given the same words afterwards (owner: "fix the CP-2H chart wording too"); no run showed it.
+- Full trial of CP-4 (sixth pass; owner: "do the six fixes, then run the full trial", "approved
+  for both", "apply the recommendations and re-test as group D and compare with prior runs"): 19
+  accepted live runs in four groups on `opus-high`, plus a first-pass reader on `claude-haiku-5-5`
+  for group D; USD 98.53 settled of USD 101. Every accepted handoff but D-1 scored blind twice
+  against the 61-item list; readers agreed on 98.5% of scores. Records and scores in
+  `docs/sweeps/2026-11-25-instruction-length/trial-cp4/`. `tests/test_instruction_trial.py` 12
+  passed; gate exit 0. Three to five runs a group on one case: leads, not findings. No person
+  has checked the readers' scores. Keys came from the launching environment only.
+- Applied (owner: "apply recommendations"): CP-4 is sent its method without the block's repeats
+  (`TRIMMED_METHODS`); its sent text equals trial group B's byte for byte (`cmp`); other modules'
+  instructions unchanged (`cmp` on CP-0, CP-3, CP-6). `tests/test_cpos_launch.py` less the
+  end-to-end and every-pathway tests, `test_instruction_trial.py`, `test_methodology_selection.py`,
+  `test_method_scripts.py`, `test_cpos_register_scope.py`: passed, four pins and assertions
+  changed on purpose with the reason beside each; gate exit 0. Not run: the end-to-end tests,
+  any live run of the applied text (group B's three runs stand for it).
+- Then every module (owner: "add now apply to all modules"): checked for all 22 method blocks by
+  script (no register or table id lost, every required register and file heading present); the
+  same test files plus `test_library_index.py` and `test_update_library.py`, 1,562 passed, the
+  end-to-end and every-pathway tests left out; 19 more method-block pins recomputed. No live run
+  of any module but CP-4 on the trimmed text.
+- Reading notes in the engine (owner: "CP-4 now, probe CP-0 and CP-1", "Copilot, add a cheap
+  model"): `owners/cpos_reader.py`, launcher `--reading-notes`, the library comparison;
+  `tests/test_cpos_reader.py` with the launcher, trial, method, register and library files,
+  1,571 passed (end-to-end and every-pathway tests left out); gate exit 0. Off by default. Then (owner: "gpt luna xhigh"; "probes no live
+  re-run") `owners/cpos_reader_run.py`, the reader on `copilot-luna-xhigh`: 6 tests with a stand-in
+  adapter. Never run on a provider (no Copilot login here); no live launch with notes; Luna is not
+  the reader the trial tested.
+- Readers for CP-0, CP-1, CP-2, CP-3 and CP-5 (owner: "add D to the other modules, run offline
+  test, then PR"); none for CP-6. Offline: `tests/test_cpos_reader.py`, `test_cpos_reader_run.py`,
+  `test_instruction_trial.py`, `test_library_index.py`, 86 passed; CP-4's brief and rule unchanged
+  (compared with the version before). No model run of any of the five; no run evidence for them.
+  Merged `main` at `bc0a025` (conflicts in this file and `.importlinter`; both sides kept).
+- Pre-merge review (`mx-architect`, code and instruction changes): no High, four Medium, five Low.
+  The four Medium (a live CP-5 rule dropped by the trim; reader notes lost for a source in a
+  subfolder; a missing or partial notes folder accepted; summarised or cut-off replies kept as
+  notes) fixed by `mx-feature`, only the first test-first for all cases by its own account;
+  rechecked here: 118 passed in six test files, CP-5 keeps the rule, gate exit 0. Not run in
+  this session (skills absent): `confidence-review`, `rewrite-tournament`, the refactoring sweep,
+  `adversarial-reviewer`.
+- Not verified (second pass adds the parts of one request and a trial review; nothing built):
+  any effect of length on module output (no model run); token figures are estimates; the overridden and requirement counts are keyword counts; guidance read
+  from search extracts where the report says so. `confidence-review` was a self-check of the
+  measures against the prepared instructions; `rewrite-tournament` was not run (one small tool).
+
+## 2026-11-25 — Offline replay: four rendered failures fixed; 15 module pages and Forecast validated
+
+- Scope: branch `claude/replay-render-fixes` = `claude/screen-review-fable-agents-3cdf56` merged with `main` at `73912078` (PRs 81, 82), then the fixes. Real TDG Deep replay `20261125-162721-01` (USD 0, no provider call; a test assembly, not a delivery), viewed from a copy of its root (`~/cos-live/tdg-replay-copy-8f`; the original is held by the earlier viewer on 8767 and was not changed).
+- Merge: eight conflicts resolved keeping both sides; the redesign's choices stand where they met `main`'s (no `DotStrip`, both leverage tiles on one mark). Five stale test expectations corrected (Segmented is buttons, Full cap USD 30, Maturity gap text, a fixture missing `unplaced`).
+- Fixed: (1) Overview Forward path and the Forward credit model panels: `forwardPath` took a case from every column with a start date, so the real model's reported columns became cases "Fiscal year" and "Last twelve months"; cases are now forecast-period columns only, and a value label that would print over its neighbour is left out. (2) Forecast uses of cash: the outside labels of one bar are stacked a line apart ("0" stays stated). (3) Earnings changes: results and margins sit side by side only from 1280 px. (4) Found by the check after those: the Forecast path's period axis leaves out a label that would collide at 1024.
+- Rendered check (`check-render.cjs --widths 1440,1280,1024`, Overview, Forecast, Changes, Evidence, Calendar and all 20 module pages): 75 of 75, no failures (63 of 72 before). Gates: tsc, eslint, prettier, knip exit 0; web tests 8,273 pass; quality gate 0 findings.
+- Validation against the run's handoffs (four independent read-only reviews; every figure, period and stated gap checked matched; confidence scores recomputed and equal): 5 of 16 pages passed with notes only, 11 failed. The frontend findings were then fixed and re-reviewed by two further independent reviews (scoped to the findings fixed), with two more fix rounds for what those found.
+- Fixed after validation, each with a test fed the real handoff text: appendix registers written at `###` (gap ledgers, source gates, evidence-id registers) go to Evidence, not Statements; "Evidence" and "Source / Limitation" columns that carry qualifications are kept; machine-keyed registers and raw key columns (`cp2.…`, `cpdr.adoptions`, `cp1_references`, `question_id`) are held in Evidence and "calculation R9"-style ids are not reader text; Limitations follows Contrary evidence. Lead tiles now read the real shapes instead of "This page could not read …": fulcrum class and no switch for scenarios that do not exist; peer levels and the instrument matrix; clearance sentence, gap register and actions; committee stance (no confidence invented) and the bear cross-examination; the foreign-currency gap in the module's words; the earnings quality bridge with each step's support as written (the challenged 15 not drawn as a rejection) and leverage on every basis with its delta; break points and stressed multiples (unitless long fractions stated as written, not drawn; a qualified cell labelled by its multiple with the whole cell as a note; cases named by the module, the control included). Fundamental credit's leverage card shows net beside total with its note; covenant tests carry their conditions, the chart note and basket formulas. Forecast assumptions say "As base" where the model inherits base; the Forward credit model chart draws the upside case.
+- Whole-branch adversarial review (independent, on the 65 files changed after the merge): 0 High, 3 Medium, all fixed with the reviewer's probes run (P2a, P2b, P6a, P6c pass): module-written conclusions after the appendix heading stay on the module page (a section there is a register unless it is prose with no table); `downstream_use` and `consumer_module_id` columns are drawn nowhere again; a bridge step whose support the module states is not labelled "(support not read)". One Low taken: a bridge closes on its final total, never a subtotal. The five changed test expectations were judged acceptable. The fixes were confirmed on the real pages; they had no second review.
+- Final state: rendered check 75 of 75; tsc, eslint, prettier, knip, duplication exit 0; quality gate 0 findings; web tests 8,317 of 8,317.
+- Second merge of `main` at `51687adb` (PRs 84 to 95) for PR 97: one conflict (this file). `main`'s `start/standingPortfolios.ts` sat beside `StandingPortfolios.tsx`, one module on a case-insensitive disk, so it is renamed `standingPortfoliosModel.ts` (the branch's rule for such pairs); its comparison test now presses "Start no-cost test", the redesign's label. After it: tsc, eslint, prettier, knip, duplication exit 0; web tests 8,345 pass; repo-rule and React service tests 661 of 662 (`test_actual_adapter_classification…` fails here only because the macOS temp root is over the 80-character limit); quality gate against `main` 0 findings; gitleaks no leaks. The rendered check was not re-run after this merge.
+- Third and fourth merges of `main` for PR 97 (PR 96, then PR 83 at `6eb2c01c`, Signal hosted by the application): conflicts in this file, `docs/design/screen-map.md` (both wordings kept), `ConnectedApp.tsx` (Signal route added to the redesign's not-found page; the preview wrapper kept with `bleed`), and `signal/web/signal.css` (deleted with the standalone Signal server it styled; the branch's blue there goes with it). After: tsc, eslint, prettier, knip, duplication, build exit 0; web tests 8,939 pass; repo-rule, React service and Signal tests 834 of 835 (the same macOS temp-root failure); quality gate 0 findings. Not checked: whether the hosted Signal pages from `main` follow the blue-accent ruling; the rendered check after these merges.
+- Open (frontend): "Adj EBITDA" is a fixed label (`cashflow.py` history labels and five web matchers) where this model's basis is reported EBITDA; `modelLead.tsx` still omits the upside case; Validation still says it could not read a list of contradictions (the module wrote none as a register) and its remediation table's "Affects" column is empty; "Downside scenario S02", "Case description not recorded", a bare dash for a stated zero funding gap and "no quarter column Python can read" on Forecast; a bare "T4.10" is not matched as an id; a cell holding both a file reference and a limitation draws "In Evidence"; Ratings drops the note under its rating register and states one notice twice; Market-implied risk withholds its chart without saying so.
+- Open (handoff, owner decision): the Forward credit model's downside tables hold interest flat (7.39x, cover 2.16x) while its machine block gives only a shock, so the published model draws 6.81x / 6.29x / 5.82x and 1.64x; both reach the reader. Validation ratios written to 37 decimals.
+- Review Lows left open: the stress panels draw "No figure" for the stated FCF / debt fractions (the values are in the notes beneath); the foreign-currency gap is found by keyword; the leading-multiple pattern and `NET_LEVERAGE` exist in more than one file; `forwardPath` finds forecast columns by label though the model flags them.
+- Not verified: no confidence-review or rewrite-tournament of the diff; trace drawers and most of the Evidence page; widths below 1024; any run but this replay; the Python suite beyond the launcher tests the merge touched (113 pass).
+
+## 2026-11-25 — IN PROGRESS: live Sol screen test on real output (handover)
+
+- Ruling `docs/rulings/2026-11-25-tdg-all-modules-copilot-sol.md` (owner: three runs, cap USD 70 in
+  all, `copilot-sol-medium`; SEC contact set by the owner in `~/.zshenv`; test-only adaptations:
+  re-dated quotes read as current, CP-4C told to assume distress). Plan: scratch
+  `live-sol-plan.md` summarised here. Runs live in `~/cos-live/tdg-all-sol-20261125/_engine/runs`
+  (outside the repo; inputs are copies, originals' hashes unchanged).
+- Done: `test-tdg-lite-sol-b1` Lite, 5 of 5 accepted, USD 2.23; `test-tdg-lite-sol-b2` Lite plus
+  CP-L10 compared with b1, 7 of 7 accepted (CP-8 included), USD 2.55.
+- `test-tdg-deep-sol-a`, Deep preset, 20 modules, cap USD 40, `--test-assume-distress`: **stopped
+  at CP-2E turn 3, 10 of 20 accepted** (CP-0, 1, 1A, 1B, DR, 1C, 1D, 2, 4, 2A), USD 5.71 settled.
+  Cause: the gh account's GitHub Copilot **monthly quota is exhausted** (`quota: You have exceeded
+  your monthly quota`), recorded as `sent_unknown`, so one call hold (USD 7.17) stays counted
+  against the cap (`model/loop.py`). Relaunch only once a gh account with Copilot quota is signed
+  in (`gh auth status`), with the same command and cap; accepted modules are not re-sent:
+  `COPILOT_USE_GH_LOGIN=1 COPILOT_CLI_PATH=~/Library/Caches/github-copilot-sdk/cli/1.0.105/prebuilds/darwin-arm64/copilot-runtime
+  uv run python -m deploy_workflow.owners.cpos_launch --context ~/cos-live/tdg-all-sol-20261125/context.json
+  --sources ~/cos-live/tdg-all-sol-20261125/sources --config copilot-sol-medium --cap 40 --prior none
+  --ruling docs/rulings/2026-11-25-tdg-all-modules-copilot-sol.md --test-assume-distress
+  --out ~/cos-live/tdg-all-sol-20261125/_engine/runs/test-tdg-deep-sol-a --live`
+- New engine code: `--test-assume-distress` (off by default; refused without the ruling's grant, from
+  the run start service and without live permission; recorded as `test_adaptations`; such a run is
+  scope `partial` and never a comparison base). Adversarial review: pass after one fix round;
+  launcher tests 1,116 pass; quality gate 0 findings.
+- Screens on the real Lite output (viewer: `python -m react_frontend --root
+  ~/cos-live/tdg-all-sol-20261125 --port 8766`, started without the Copilot variables): Overview,
+  Changes, Calendar, History, Evidence, export and seven module pages checked against the accepted
+  handoffs and fixed; web tests 8,021 pass; rendered check 43 of 45 at 1440/1280/1024 (open: on
+  `#modules/CP-1` an axis "0" touches a period label at 1440 and 1024; a fix was in progress and
+  may be half-applied in `report/leads/foundation/`).
+- Owner, after the quota stop: "use what you have no further runs or use offline data". Offline
+  replay, USD 0: the no-cost proof engine (a scratch copy of `proof/`, repo untouched) fed the real
+  retained answers (Sol: today's 10 Deep modules and the 16 Nov subset's 2H, 3D, 3C, 4C, 3, 5, 6;
+  Opus: CP-1, 2E, 2D, 2G) for a full Deep TDG report, root `~/cos-live/tdg-replay-20261125`, run
+  `20261125-162721-01`, start script `SP/replay/start.sh` (SP = this session's scratchpad; lost on
+  reboot). Test assembly, not a delivery: pins are restated by the proof launcher. Sol's CP-1 was
+  refused by CP-2G ("no table cell of CP-1 is at row `Net sales`": Sol writes `NET SALES`; the
+  cross-module row match is case-sensitive, an engine finding), so CP-1 is Opus's. Rendered check
+  63 of 72: overlaps on CP-2G (all widths), #forecast "0"/"92" (all), #overview "5.12x"/"4.41x"
+  (1280, 1024), CP-1B labels outside at 1024. Validation of those pages stopped unstarted (Fable
+  limit). Done in the entry above.
+- To do (superseded by the line above for the Deep run): finish the Deep run (CP-2E, 2D, 2G, 2H, 3D, 3C, 4C, 3, 5, 6); validate its 13 further module pages, Forecast and Overview; scoped
+  re-review of the narrowed print citation rule (`export/printTable.ts`); final gates; replace this
+  entry with the result.
+- Found on real output, outside the frontend (not fixed): "Nine months ended …" periods match no
+  period-table row (CP-1 method); CP-0 writes a content map, not the readiness table; CP-2A states
+  no numerical stress; the builder's catalogue has no headline row for nine-month revenue;
+  `publishedReport.ts` `containsReference` misses a register id such as "T4.9"; the PDF capital
+  table omits "Cumulative leverage"; a liquidity trace shows pages with no passage;
+  `changes.py:832` can emit a code as a module title; Calendar prints "Published Not supplied" on
+  every row; Coverage has no Short snapshot column.
+
+## 2026-11-25 — All-screens design review and fixes; blue accent; no module codes; desktop only
+
+- Scope: the connected frontend on `claude/screen-review-fable-agents-3cdf56`, uncommitted (254 files).
+  Owner's rulings (2026-11-25): "review all screens and apply all relevant /impeccable skills";
+  "apply all fixes once the reviews finish"; "change the green used throughout to blue" and "change
+  those greens to blue too"; "remove module IDs" and "remove module IDs from evidence and trace
+  drawer too"; "no phone screen related work, app is only desktop". Recorded in `DESIGN.md`,
+  `PRODUCT.md` and `docs/design/screen-map.md`.
+- Review: eight screen groups (shell/Library/Coverage, Run start, Run activity/progress, Overview,
+  Changes/Calendar/History, Modules, Forecast, Evidence/trace drawer/export), each a design critique
+  then detector and rendered check: 0 P0, 21 P1, 65 P2, 24 P3. Findings that occur only below
+  1024 px were dropped. Each group's reviewer applied its own findings, then looked at its rendered
+  screens at 1440, 1280 and 1024 and fixed what it saw.
+- Changed: accent teal → blue `#1D4ED8` (Info is slate; chart series 2 plum, 5 violet long-dashed,
+  6 light blue; HTML Model, Signal and Teams positives the same blue). Module codes are drawn
+  nowhere; `moduleName`, `serviceText` and `readerText` rename exact methodology codes only, so
+  "CP-backed" and "CP-10" stay as written. "Start run" is the one primary action in the top bar.
+  Motion for live run state with a still cue under reduced motion. Three source files whose names
+  differed only by case (`moduleFrame.ts`, `evidenceSearch.ts`, `moduleRecords.ts`) are renamed
+  `…Model.ts`; before that the build failed on macOS.
+- Fidelity check (presentation change): `check-render.cjs --widths 1440,1280,1024 --stress` on a
+  fresh synthetic Northbridge run (`proof.serve`, no provider call): Library, Coverage, Run
+  activity, Run progress, Run start, Overview, Changes, Forecast, Evidence, Calendar, History and
+  the 14 delivered module pages: 75 of 75 pass. `drive-synthetic-run.cjs` completed the wizard,
+  the confirmation dialog and the run on the changed interface. Scope: layout and states on
+  synthetic text; not a check of content against a real run.
+- Gates (web): lint, format, typecheck, audit, knip, duplication, script tests, build and the
+  file check exit 0; vitest 463 files, 7,986 tests pass, coverage 96.7% statements. Python:
+  `tools/quality_gate.py` 0 findings; `tests/test_brand_tokens.py` 11 pass (its four expected
+  greens changed to the web register's values on the owner's instruction).
+  `tests/test_package_react_windows.py::test_selected_sources_include_the_react_design_specs`
+  fails until the design documents are committed: it compares `HEAD` with the working tree.
+- Left open: Overview row 5 leaves about 330 px blank in Forward path at 1280 and the header chips
+  wrap to three lines at 1024; the trace tooltip can cover a neighbouring control
+  (`report/PublishedTrace.tsx`); a waiting row repeats the held reason (`runActivityParts.tsx`);
+  the validation lead repeats the bottom line as its fallback (three tests pin it); the confidence
+  meter on a blocked module and the "14 against 15 modules" wording on Run start need the owner;
+  the older static library's `--green` (`apps/issuer-library`) and the Teams mockup are unchanged.
+- Not verified: paid mode on Run start (not rendered); a real Running run (states drawn from
+  fixtures); module leads with no delivered output in the synthetic run (CP-1B, 1C, 1D, 2H, 3D, 4C,
+  L10); print through the OS dialog (Playwright `page.pdf` only); the last small edits of the
+  rendered round were gate-checked on the rebuilt pages, not each looked at; the full Python suite;
+  Windows and Linux builds after the renames; no whole-branch adversarial review has run.
+## 2026-11-25 — HTTP base: parameters no service sets are deleted (branch `claude/zealous-wright-h66pam`; written on PR 83's head, re-checked on `main` after PR 83 merged)
+
+Scope: `src/deploy_workflow/http_base.py`, the one override in `run_start/service.py`, `tests/test_http_base.py`. Deletion only; no provider, handoff, module or page change; no model call.
+- Checked first: a search of every `.py` outside `.venv` found no user of the per-address limit, the connection deadline, `response_headers` or a `read_body` override outside the base and its toy `strict` test service. On `main` Signal's standalone server still sets all four, so this change is valid only on top of PR 83.
+- Deleted: the per-address half of `connection_limits` (now an `int`) and its bookkeeping; the deadline timer with `setup`, `_expire` and `finish`; `response_headers` and its loop; `read_body`, folded into `sized_body`. With them the toy `strict` service, its three tests, and the comparisons and pins that named these parameters. Every other assertion is as it was.
+- Tests (loopback sockets only): `tests/test_http_base.py`, `test_run_start_service.py`, `test_react_frontend_signal.py`, `test_react_frontend.py`: 340 passed. Quality gate with `--base 5f2927a`: 0 findings; `lint-imports`: 3 contracts kept; strict mypy on the two source files: clean. Commands ran as `uv run --no-config` (the container's uv is not the pinned version).
+- Review: plan critique before the work and one independent review of the diff, by models other than the implementer.
+- Not verified: the full and slow suites; Windows; `confidence-review` was done by hand (the skill, `rewrite-tournament`, `/sweep` and `adversarial-reviewer` are not installed in this cloud session).
+## 2026-11-25 — Signal runs inside the one application process (PR #83, branch `claude/lucid-feynman-bvglyi`)
+
+- Scope: local and synthetic only. Spec `docs/superpowers/specs/2026-11-25-signal-one-process.md`, plan beside it. `python -m react_frontend` in live mode answers `/signal/api/*` itself through `signal.service.answer` (`react_frontend/signal_host.py`) and runs Signal's loop in one thread started by `serve`; not in the read-only preview or synthetic mode. Removed: `react_frontend/signal_forward.py`, `--signal-url` (both commands), `run_start.service.signal_link`, the `signal serve` command and its server, `Start signal.cmd` (purged from an existing package folder), the `credit-os-signal-url` meta (now `credit-os-signal` = `on`).
+- Money (spec 4.4): the hosted loop is given the process environment only when `CREDIT_OS_SIGNAL_AI` is exactly `1`, read once when the host is built; otherwise an empty read-only mapping. Tests with a fake key, a recording model factory and a fetch that raises: keys present and no switch gives an empty environment, gate off for want of a key, no model built by `run_once`, by "run once now" or by start-up recovery, `ai_usage` 0 rows; `1` passes the mapping; twelve other values stay off. Reviewer mutations (switch ignored, truthy, read from the process) failed 3 to 18 tests each.
+- Method: seven tasks, one implementer subagent each, then a spec-compliance and a code-quality review by other subagents, findings fixed before the next task; a whole-change review ran the plan's adversarial cases. It found one defect, repaired test-first: `//signal/api/me` was answered by Signal without its two response headers.
+- Gates on the tree merged with `main` at `bc0a025` (two merges; conflicts in this file, both sides kept, and in `signal/fetch.py`, where main's `Rules`/`fetch_document` and this branch's declared contact, body cap and `check_form` were combined; 565 tests of both sides pass on it): `tools/quality_gate.py` 0 findings, `lint-imports` 3 kept, strict mypy clean on the changed modules (three known `import-untyped` errors elsewhere). Targeted pytest, CI's markers: `tests/test_signal_*.py` 1,754 passed; `tests/test_react_*.py` and `proof/test_launcher.py` 420; run start, HTTP base, packaging, repo rules, reference portfolios 574. Web: 8,766 tests in 493 files, lint, format, typecheck, knip, duplication, build, 78 script tests, file gates, audit, all exit 0.
+- Test changes: the forwarder's upstream tests, the `--signal-url`/`signal_link` tests, three start tests of the removed server and its per-address and deadline tests went with their subjects. One expected value changed: a POST body that stalls gets no reply and one log line (the 400 "the request body did not arrive" was only ever sent on Signal's own port). Three inputs changed to the application's rules, which the forwarder already applied: no body on DELETE (two tests), a 400-character search text (the 5,000-character one is now sent through `service.answer`).
+- Differences from the spec: section 7's search still finds the removed names in tests that assert they are absent or refused, in the packaging purge list and in dated records; comments and two test titles in `web/src` beyond `connected-main.tsx` were reworded; the 502 branch of the web client is kept for a proxy on the way.
+- Not verified: no real browser was driven for this change; no live feed, SEC, FRED, publisher or model request was made, so the hosted loop's first live fetch and first paid pass are unproven; `python -m react_frontend` was not left running for hours. `tests/test_reporting_currency_proof.py` fails 2 of 5 (Forecast rows, GBP and CHF) on this tree and identically on `main` `51687ad` alone; it passed before the merge. Open for the owner: whether audit ruling R8 (the application works offline) needs a recorded exception now that approved sources are fetched in the application's process (spec 4.5); `python -m react_frontend` configures no logging, so Signal's INFO lines and timestamps that `signal serve` printed are gone while `/signal/api/status` still says "see the log"; the unused per-address and deadline hooks left in `http_base.py`; the ruling `2026-11-25-signal-ai-pass.md` still says "the Signal service".
+
+## 2026-11-25 — Signal: issuers, filings, daily market post, source logos; screens to the redesign
+
+Scope: `src/deploy_workflow/signal/` (issuers, filings, market, logos, migration 7) and
+`web/src/pages/signal/` at the merge with main `f6cebbd`. Spec:
+`docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md`.
+
+- No SEC, FRED or publisher request and no model call was made by the build or its tests; a
+  test guard fails any Signal test that reaches the real network. EDGAR and FRED documents in
+  tests are synthetic, written in the published formats.
+- Lead's runs on the merged state: 1,745 tests in `tests/test_signal_*.py` pass; 357 server,
+  run start, pathway and packaging tests pass; quality gate 0 findings in 105 changed files;
+  `lint-imports` 3 contracts kept; strict mypy clean on 47 files. Web: 67 files, 1,639 tests in
+  the Signal, shell, app, connected-app and style suites pass; lint, typecheck, format, knip,
+  duplication, build, script tests and file gates exit 0.
+- Real browser (Chromium, seeded service, `react_frontend --signal-url`, 1280 and 375 px): the
+  98 functional checks of every earlier control pass on the merged build. The new issuer pages,
+  Filings tab, market card and logos were NOT driven in a browser; they are covered by unit and
+  rendering tests only.
+- Review: one adversarial round on the backend (format gating, the SEC contact string, approval,
+  market arithmetic against an independent oracle on 30,000 generated files, issuer matching
+  against an oracle) found one top finding (filings and market posts reaching digests and the
+  digest model call) and others; all were fixed test first and the oracle probes rerun with 0
+  mismatches. The fix pass, the logo service and the React wiring for these features have had
+  no independent review.
+- Presentation (fidelity scope: the Signal screens only). Brought to `DESIGN.md`: channel list
+  as a tile beside the page from 960 px, Channels button and left panel below; type ramp, radii,
+  no card shadows, 32 px controls and 44 px on a phone; mono numerals for counts, times and
+  dates. New: Issuers in the channel list, an issuer page, a Filings tab, the market post as a
+  dated table in its card, Settings → Issuers, source logos in the letter tiles (from `data:`
+  URLs built from the service's JSON, never another site's address). Today's page asks for
+  snapshot format 2; format 1 is unchanged for any other caller.
+- Known limits: the top bar wraps to two rows between 480 and 589 px with four areas (shell);
+  reader words "n.a." and service refusals naming ids; "AT&T", "3M", "GE" need a longer alias;
+  stores opened by earlier commits of this branch are refused; the first live SEC, FRED and icon
+  fetches are unproven; the ICE BofA series' terms are for the owner to confirm.
+
+## 2026-11-25 — Signal's AI pass ruled by the owner; merge with main
+
+- The owner approved the AI pass on 2026-11-25 ("approve AI pass") and chose a monthly cap of
+  USD 25 when asked. `docs/rulings/2026-11-25-signal-ai-pass.md` records both (configuration
+  `copilot-luna-xhigh`, `cap_usd: 25`); the draft is removed. On a fresh store `signal ai status`
+  names the ruling and still reports the pass off: no cap is set and no key is in the
+  environment, and `signal ai cap 30` is refused as above the ruled USD 25. No model was called
+  here; the live proof is still the owner's separate step. 527 AI, command-line, service and
+  digest tests pass with the ruling in place (they use their own rulings folders).
+- Main (`4aaec9d`: frontend redesign, Coverage page) is merged at `236fb83`. After it: 1,469
+  Signal tests, 190 React server tests and the whole web suite (474 files, 8,254 tests) pass.
+  The test guard against a live adapter now covers tests that import the Signal package only;
+  the run start tests build the adapter over a stand-in on purpose. The Signal screens still
+  carry the layout made for the previous shell; bringing them to the redesign is in progress and
+  will be recorded when checked.
+
+## 2026-11-25 — Signal: React screens on the service, steps 3 to 6, four review rounds
+
+Scope: `src/deploy_workflow/signal/`, `react_frontend/signal_forward.py`, `web/src/pages/signal/`,
+the connected app's rail and `/signal` route, at `8986ebe`. Owner instructions of 2026-11-24:
+wire the React screens to the service and remove the plain page; build backend steps 3, 4, 6,
+then 5; the narrow layout and the controls listed below.
+
+- No model or provider was called and no ruling was added. Every AI test is SYNTHETIC: a fake
+  model, or the real `CopilotAdapter` class driven by its test rig's fake client. A live proof is
+  a separate paid step. `docs/rulings/` holds no Signal ruling, so the pass is off; the draft
+  for the owner is `docs/superpowers/specs/2026-11-25-signal-ai-ruling-draft.md`, outside the
+  rulings folder, with its date, cap and answer left blank (`signal ai status` on a fresh store:
+  state off, ruling missing).
+- Lead's own runs on the final state: 1,469 tests in `tests/test_signal_*.py` pass (none
+  skipped, React reader present); quality gate 0 findings in 86 changed files; `lint-imports` 3
+  contracts kept; strict mypy clean on 38 files. Web: 327 files, 5,704 tests pass; lint,
+  typecheck, format, knip, duplication and build exit 0 (run at `7f23e62`, before the last
+  backend-only pass). Forwarder, packaging and HTTP base: 300 tests pass (at `1e89eed`).
+- Contract between the two sides: every snapshot the Python tests build is read by the real
+  `readSlice` from `web/src/pages/signal/slice.ts`; `snapshot.sample.json` is generated by the
+  service and read by the web tests.
+- Real browser (Chromium, a seeded service and `react_frontend --signal-url`, 1280 and 375 px),
+  lead's run on the final build: 98 checks pass — name, save, follow, share with a note, comment,
+  reply, react, edit and remove a comment, group create, rename, delete, members, topics and
+  rules, Top order with a discussed older story first, a thread delivered without comments
+  filling when opened, real refusals shown as the service's sentences. Every request went to the
+  app's own origin.
+- Reviews: four adversarial rounds on models other than each builder's, each followed by a fix
+  pass, test first, with the reviewers' scripts rerun. Round 1 found a snapshot one writer could
+  push past the forwarder's 4 MiB cap (reproduced: 260 posts blanked every screen); the worst
+  reachable store now builds to 2.86 MB in 0.39 s. Round 3 found the ruling read once per job (39
+  digest calls after the ruling was deleted; now 1) and a month's cap drainable through digest
+  runs (now 5 paid digest calls a name and 50 a service a UTC day, 10 a pass). Round 4 found
+  nothing that spends without the four preconditions, past the cap or past the day ceiling; its
+  findings are fixed and three of its scripts rerun by the lead (store id, digest bypasses, a
+  full day blocking other digests). The fourth fix pass itself has had no independent review.
+- Presentation changes (fidelity scope: the Signal screens only; issuer library and report pages
+  untouched). Design-reference app: story cards group strength, stage, rating moves and the AI
+  line under one AI mark, "also in" on its own row; below 1024 px the channel list opens from a
+  sticky Channels button as a panel from the left; group actions in an even grid; the Sources
+  table shows four columns until 1536 px and scrolls in a labelled region when narrow; the AI
+  section's line reads "The switches show the state of each part. They cannot be changed here."
+  (owner approved, 2026-11-25); an empty Digests list says "No digests yet". Live page only:
+  writer controls enabled and wired; per-group thread rules; one In Signal switch per
+  notification event; Digests in a reader's Settings; sentences when threads or sources are left
+  out. Checked by measurement at 320, 375, 414, 768, 1024, 1280 px (no element past the right
+  edge, page region 320 to 956 px) and by looking at the screenshots.
+- Known limits, not fixed: identity is a typed name, so writer actions are open to whoever types
+  a writer's name (spec 5.2; owner powers stay on the command line); a provider rate limit counts
+  as an unknown cost and switches the pass off until `signal ai clear` (spec 5.10); whether USD
+  0.3585 bounds one exchange's bill needs a live run; marking a thread read can miss one comment
+  committed within milliseconds of the snapshot; a store made by an earlier commit of this branch
+  is refused; digests at the cap skip their period's stories; SQLite waits 30 s for a lock while
+  the forwarder gives up at 5 s; the GitHub workflow changes could not be run here.
+
+## 2026-11-25 — Recommendation calculation: roll-up, 5×5 table, valuation bands, limit caps (PR #96, branch `claude/pr-2-recommendation-80b887`)
+
+- Scope: synthetic and deterministic only. One pure module, `src/deploy_workflow/recommendation.py`; no file read, no provider call, no real run, no real constraints or holdings file. Nothing calls it yet (the workbook, plan PR 4, will).
+- Answer key: `docs/methodology/portfolio-recommendation.md` sections 4 to 7 with the owner's four rulings of 2026-11-25 (exactly ±40 bp is a 3; per-instrument proposal on the instrument's own Valuation; eligibility by asset type; a limit is breached on no headroom, a breached status or a price below the floor). `tests/test_recommendation.py` (329 tests, the 25 table cells and both worked examples as literals, `hypothesis` properties): pass at `a62df0de`.
+- Coordinator's own check, written from the methodology and run against the PR's module: 25 table cells, both worked examples, the 12-factor threshold, an exact half, the Liquidity floor and every band edge: pass.
+- Gates at `a62df0de`, reported by the PR's controller: `tools/quality_gate.py`, `lint-imports`, and `tests/test_cp2_scorecard.py`, `tests/test_reference_portfolios.py`, `tests/test_quality_gate.py` (359 tests): exit 0. Mutation (`mutmut` 3.8.1): 971 mutants, 942 killed, 29 survivors justified as equivalent or reason-text only.
+- Reviews: three task reviews, a calculation audit (arithmetic correct by hand; 1 High and 6 Medium in limit-row matching, fixed) and the whole-branch review (1 High, 2 Medium, fixed in one wave, re-review approved). The limit code took four fix rounds and a fix wave; the fourth round and the sector-name fix were allowed by the owner. A limit row the code cannot tie to the issuer that the file shows breached, or shows nothing readable on, is "not read" and counted on the result, never a silent "does not apply".
+- Not verified: limit wording outside the closed word lists (such rows come out "not read"); any real constraints or holdings file; units (levels are taken in basis points, conversion is PR 4's); the 29 surviving mutants' equivalence by a second tool; the reason wording with a reader. Parked for the owner: with two equally attractive instruments the limit check rests on the first listed.
+
+## 2026-11-25 — Prose rules to checks: repo-rules tests and gitleaks in CI (branch `claude/prose-to-checks`)
+
+- Scope: `tests/test_repo_rules.py` (14 tests, fast-tests job) checks `VERIFICATION.md` < 1000 lines, `AGENTS.md`/`CLAUDE.md` ≤ 200, no tracked credential files, no `.superpowers/` tracked, no provider secrets in workflows, the two tracked `.xlsx` inputs, and at most one allowed workbook writer in `src/`/`apps/` (none today). Answer keys hand-written; reviewer probe `task1_workbook_import_forms.py` exit 0.
+- `secrets` job: gitleaks 8.30.1 (SHA-256 pinned) over tracked files, archives to depth 2, inline allows ignored; on PRs also every commit in `origin/<base>..HEAD`, failing closed when that range cannot be resolved (adversary probes exit 0); local run exit 0; planted fake key exit 1; same key under an allowlisted path exit 0 (accepted blind spot: `docs/work-pc/`, `docs/audit/2026-11-16-final/`, 43 digest findings, none a credential).
+- Oldest entries (2026-11-16, 42 lines with the separator) trimmed; git history keeps them.
+- CI on ubuntu-latest: fast-tests and the `secrets` job (tree and PR-history steps) passed on PR 95. Pre-merge fixes: download retry, `secrets.GITHUB_TOKEN`/`needs.secrets` and credential-name false positives (tests first).
+- Not verified: the curl retry path; rewrite-tournament skipped (test-only and sub-15-line scripts).
+
+## 2026-11-25 — Reference portfolios: intake, index holdings fetch, comparison portfolio at the launcher (PR #84, branch `claude/cool-gates-o27q8z`)
+
+- Scope: synthetic fixtures only (`tools/synthetic_reference_portfolios.py`, `tools/synthetic_portfolio_exports.py`); no owner CLO pack, no live SSGA file, no provider run.
+- Intake: CLO pack CSV/XLSX and header-driven holdings workbooks read into typed dated portfolios; missing vs zero, error markers, unpriced rows kept and flagged, malformed FIGI, exact par/MV with currency, buckets on the portfolio validator's scale. `tests/test_reference_portfolios.py`, `tests/test_portfolio_export.py`: pass.
+- Fetch: offline through injected wiring only (deadline, 8 MB ceiling, content type, `.xlsx`, ZIP checks, same-host redirects, previous set kept on failure, one fetch per key). `tests/test_reference_fetch.py`: pass.
+- Launcher presentation change (Documents step: Standing portfolios block; Compare against another portfolio). Fidelity check: jsdom tests that each line shows the stored as-of date, position count, failure message and previous as-of exactly as the service returns them; golden request files unchanged for a run with no comparison portfolio. `tests/test_run_start_standing_portfolios.py`, `tests/test_run_start_reference_portfolio.py`, `StandingPortfolios.test.tsx`, `ComparisonPortfolio.test.tsx`, `requests.comparison.test.tsx`: pass.
+- Adversarial review of fetch and parsing: 13 confirmed findings repaired test-first; probes re-run hold.
+- CI on PR head `80858f2` (this PR on top of PR #82): all three checks passed, including the full web suite; the local C2-002 `ConnectedApp.test.tsx` timeout under coverage load did not recur there.
+- Not verified: the SSGA files' real layout, date order, content type and redirects, and live reach of www.ssga.com (refused by the build environment's proxy); the owner's real CLO pack; real-browser rendering of the two launcher blocks; the 1904 date-system reading against Mac-authored files.
+
+## 2026-11-25 — Chart periods: every supplied period, one order, periods on X
+
+- Scope: the owner's ruling of 2026-11-25 (all periods; oldest fiscal year → latest → YTD/PYTD →
+  LTM → PF → forecasts; periods on X), desktop only. Spec
+  `docs/superpowers/specs/2026-11-25-chart-periods.md`. One rule, `src/deploy_vii/period_order.py`
+  and `web/src/utils/periodOrder.ts`, both tested against the hand-written
+  `tests/fixtures/period-order-cases.json` (82 labels, 52 unparseable, 12 orders). Labels are read
+  strictly: any unknown word or number makes a label a stated gap, drawn last as written.
+- Changed: CP-1 strips S.1–S.3, S.5 plot every T4.14 period with a fact (no four-quarter rule);
+  S.4 in maturity-date order; `PF` period type; Markdown chart routes, the catalogue and Changes
+  order by the rule and take the latest reported period (never PF or forecast; refused when
+  dated and fiscal-labelled actuals mix); HTML Model M1–M3 rule order, annual only by contract;
+  issuer-library reader charts, tiles and legacy trend/path/comparison charts take order and the
+  latest from the store; connected trend, path, forecast, Overview and foundation lead charts.
+- Gates on the final tree, all exit 0: `tools/quality_gate.py` (0 findings, 27 files, 5,201
+  lines); pytest period_order, financial_series, chart_period_delivery, credit_os_catalogue,
+  credit_os_store, cash_bridge, cpos_cp1_check (875), changes and model_shell_browser (694),
+  cpos_launch `-k "period or net_debt or chart or strip or figure or model"` (241); issuer-library
+  node tests (830); web typecheck, lint, format:check, unused, duplication; vitest
+  `connected/report` (2,560), the rest of `connected` (2,038), components, utils, model, library,
+  styles, App, data (2,571). Python/TypeScript differential: 2,450,436 labels, 0 differences.
+- Before/after: the branch's tests run against a `main` checkout at `4aaec9d1` (only the new rule
+  module and a one-class stand-in added where a test imports them) fail as expected: strip and
+  maturity-order tests, Markdown ordering, store and node chart tests (14), five web "LTM and PF"
+  tests (34 of 90 in their files). The M1–M3 and shell-note tests fail there only on a missing
+  helper; their behaviour was shown by a mutation run. The mixed-form refusal was already a
+  refusal on `main` and is a guard. Issuer-library browser tests on the final tree: 103 passed,
+  1 skipped.
+- Fidelity check, synthetic data only: CP-1 strips with 11 periods rendered through `render_svg`
+  with the shell CSS and viewed (labels turn 45°, all present, rule order, values equal the facts);
+  the shell shows the unplaced-period and annual-only notes (headless Chrome test); issuer library
+  at 1440 (reader chart and Forecast card X order, values equal cells; tiles headline LTM, a
+  PF/forecast-only tile shows a dash and says why); connected trend chart and leverage path in a
+  scratch build at 1440 (X order, values against ticks). Foundation leads checked in jsdom only.
+- Open, not fixed: on an 11-period S.1/S.2 strip the Y tick labels lose a character on the left;
+  interest cover, net debt strip and bars, and Periods still show periods as rows (spec, "Not yet
+  compliant"); `NET_DEBT.rules` asks one form per table, stricter than the check now enforced;
+  `financial_reconciliation.py` and `statement_validation.py` can still pick a PF balance by date.
+- Not verified: any real or retained issuer run; a desktop browser on the connected foundation
+  leads; `tests/test_financial_workflow.py` (exceeds the 5-minute limit); the weekly suite;
+  Windows. No paid execution.
+- After merging `main` (PRs 79, 80 and 81, to `0b18fdb`): quality gate 0 findings; targeted
+  pytest 1,705; whole `test_cpos_launch.py` 1,077 passed, 1 skipped; web typecheck; vitest 578
+  (PR 81's, `ConnectedApp`, period rule); the K6 CI timeout in `ConnectedApp.test.tsx` was PR 80's fix.
+
+## 2026-11-25 — Deliverables, Credit Snapshot workbook and recommendations: rulings and methodology
+
+- Scope: documentation only; no code, test, instruction or presentation changed, no provider
+  called. PR 0 of `docs/superpowers/specs/2026-11-25-deliverables-credit-snapshot.md` (owner,
+  2026-11-25: "Approve, start"). Added `docs/rulings/2026-11-25-deliverables-and-recommendations.md`
+  and `docs/methodology/portfolio-recommendation.md`; amended four bullets of `AGENTS.md` (one
+  permitted workbook, the proposed-recommendation exception, the Deliverables page in the reader
+  and completion bullets; cap sentence untouched); one `METHODOLOGY-REVIEW.md` paragraph. Trimmed
+  here: the oldest entries, all 2026-11-16 (the last three at the merge with `f6cebbd`).
+- Checked: the rubric's 85 level cells against the spec by script; `tools/quality_gate.py` exit 0
+  (no Python in scope); `check_live_gate` refuses the new ruling for all four configurations, run
+  directly (the test that sweeps `docs/rulings` and one other in `tests/model/test_gate.py` are in
+  `tests/known-failures.txt` and fail the same way without this change);
+  `tests/test_methodology_selection.py` and `tests/test_package_react_windows.py` pass. No test
+  pins the changed `AGENTS.md` text.
+- Review: one fresh reviewer, pass with fixes (6 Medium, 11 Low; no transcription error). Wording
+  fixed; open points are in the ruling's Left open. Pre-merge review: 1 Medium (quote
+  attribution), 6 Low, all applied, including four mock-up cells corrected to the table (3 MW).
+- Owner's answers (2026-11-25, "1. later 2. is fine 3. fix 4. fine 5. fine 6. update it"): three
+  rubric cells amended in the spec and the methodology (Leverage 4, Market share 2 and 3, wording
+  the coordinating session's); the four readings confirmed; `PRODUCT.md`'s Excel line amended.
+  Probe: the two changed rows, written by hand from the coordinator's message, match both files.
+- Not verified: anything the documents describe, none of which is built; the rubric text against
+  the owner's image (not in the repository; taken from the spec's transcription); the SSGA file
+  columns; the full suite.
+- Trimmed oldest entries to keep this record under 1,000 lines.

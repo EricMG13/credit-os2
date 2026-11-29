@@ -41,6 +41,58 @@ def table(heading: str, header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(out)
 
 
+@pytest.mark.parametrize(
+    ("instrument", "type_value", "valid"),
+    [
+        ("Synthetic revolver", "loan", True),
+        ("Synthetic notes", "bond", True),
+        ("Synthetic receivables facility", "other", True),
+        ("Synthetic term loan", "Not supplied: no governing document", True),
+        ("Financing cost adjustment", "Not applicable", True),
+        ("Financing cost adjustment", "loan", False),
+        ("Synthetic term loan", "not applicable", False),
+        ("Synthetic term loan", "Not supplied: ", False),
+        ("Synthetic term loan", "Not supplied: <reason>", False),
+        ("Synthetic term loan", "loan and bond", False),
+        ("Synthetic term loan", "lo*an", False),
+        ("Synthetic term loan", "", False),
+    ],
+)
+def test_launcher_checks_the_controlled_cp1_asset_type(instrument, type_value, valid):
+    """Synthetic Northbridge Holdings plc, 2026-03-31, selected method T4.18 rule."""
+    fixture = "## Findings\n" + table(
+        "T4.18 Debt instruments",
+        ["Instrument", "Type", "Asset type"],
+        [[instrument, "Term loan", type_value]],
+    )
+    issues = [issue for issue in _owned_issues("CP-1", (), fixture) if "T4.18 Asset type" in issue]
+    assert bool(issues) is not valid
+    if issues:
+        assert instrument in issues[0]
+
+
+def test_cp1_checks_that_the_stated_asset_type_column_is_unique():
+    """Synthetic Northbridge Holdings plc, 2026-03-31, conflicting explicit asset types."""
+    fixture = "## Findings\n" + table(
+        "T4.18 Debt instruments",
+        ["Instrument", "Asset type", "Asset type"],
+        [["Synthetic facility", "loan", "bond"]],
+    )
+    assert "T4.18 Asset type must appear in exactly one column." in _owned_issues(
+        "CP-1", (), fixture
+    )
+
+
+def test_a_current_cp1_draft_requires_asset_type_on_the_instrument_table():
+    """Synthetic Northbridge Holdings plc, 2026-03-31, older T4.18 table shape."""
+    fixture = "## Findings\n" + table(
+        "T4.18 Debt instruments", ["Instrument", "Type"], [["Synthetic facility", "Term loan"]]
+    )
+    proposal = _owned_issues("CP-1", (), fixture)
+    assert "T4.18 Asset type must appear in exactly one column." in proposal
+    assert not [issue for issue in check.cp1_issues(fixture) if "T4.18 Asset type" in issue]
+
+
 def statement(heading: str, rows: dict[str, tuple[str, str]], unit: str = UNIT) -> str:
     body = [[label, a, b, unit, BASIS, "10-K"] for label, (a, b) in rows.items()]
     return table(heading, ["Line item", "FY2024", "FY2023", "Unit", "Basis", "Source"], body)
@@ -1085,6 +1137,36 @@ def test_a_period_the_period_table_dates_twice_differently_is_refused():
     assert any("FY2024" in i and "twice" in i for i in _cp1_issues(text))
 
 
+# S04-6-1/6-2: one period printed under two labels with different dates is dated twice, as the
+# forecast reads it (`period_of`). Answer key: the probes' cases.
+@pytest.mark.parametrize("label", ["FY 2024", "FY2024 recast", "FY2024 restated", "FY2024 revised"])
+def test_one_period_dated_differently_under_two_labels_is_refused(label):
+    text = build(periods=(*PERIODS, (label, "2024-01-01", "2024-09-30")))
+    issue = (
+        f"`Period table` rows `FY2024`, `{label}` date one period, FY2024, with different dates; "
+        "write one row for it."
+    )
+    assert issue in _cp1_issues(text)
+
+
+def test_one_interim_dated_differently_under_two_labels_is_refused():
+    periods = (
+        *PERIODS,
+        ("9M 2025", "2024-10-01", "2025-06-30"),
+        ("9M FY2025", "2024-10-01", "2025-06-28"),
+    )
+    issue = (
+        "`Period table` rows `9M 2025`, `9M FY2025` date one period, 9M 2025, with different "
+        "dates; write one row for it."
+    )
+    assert issue in _cp1_issues(build(periods=periods))
+
+
+def test_one_period_dated_alike_under_two_labels_is_accepted():
+    text = build(periods=(*PERIODS, ("FY 2024", "2023-10-01", "2024-09-30")))
+    assert _cp1_issues(text) == ()
+
+
 def test_a_fiscal_year_ending_in_february_is_tied_by_its_date_not_its_label_arithmetic():
     # Fiscal 2024 ends 2025-02-01 and is headed FY2024 in the statements and the Period table.
     periods = (("FY2024", "2024-02-04", "2025-02-01"), ("FY2023", "2023-02-05", "2024-02-03"))
@@ -1425,11 +1507,11 @@ def owner_tables(unit: str) -> str:
             ),
             table(
                 "Chart data: EBITDA bridge",
-                ["Step", "Amount", *tail],
+                ["Step", "Amount", "Add-Back ID", *tail],
                 [
-                    ["Reported EBITDA", "3,813", unit, BASIS],
-                    ["Add-backs", "360", unit, BASIS],
-                    ["Adjusted EBITDA", "4,173", unit, BASIS],
+                    ["Reported EBITDA", "3,813", "Not applicable", unit, BASIS],
+                    ["Add-backs", "360", "AB-1", unit, BASIS],
+                    ["Adjusted EBITDA", "4,173", "Not applicable", unit, BASIS],
                 ],
             ),
             table(
@@ -1463,6 +1545,18 @@ def owner_tables(unit: str) -> str:
                 "Post-balance-sheet adjustments",
                 ["Event", "Date", "Amount", "Pro forma net debt", "Pro forma net leverage", *tail],
                 [["None found in the sources read", *["—"] * 4, unit, BASIS]],
+            ),
+            table(
+                "Pro forma interest and cover",
+                [
+                    "As of",
+                    "Pro forma interest",
+                    "Interest measure",
+                    "EBITDA",
+                    "Pro forma interest cover",
+                    *tail,
+                ],
+                [["Not stated", *["—"] * 4, unit, BASIS]],
             ),
         ]
     )

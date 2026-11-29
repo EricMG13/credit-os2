@@ -14,6 +14,7 @@ import {
   type Snapshot,
 } from "./publishedReport";
 import { buildReportView } from "./reportView";
+import { RunContext } from "@/pages/library/parts/RunContext";
 import { ModuleConfidence } from "./report/Confidence";
 import { ReportChanges } from "./report/Changes";
 
@@ -151,18 +152,20 @@ it("C1-014 C5-005 names the Evidence page and hides its ineffective source switc
   expect(screen.queryByRole("switch")).toBeNull();
 });
 
-it("J3-017 uses History for the history tab and names the issuer in its breadcrumb", async () => {
+it("J3-017 reaches Runs from the issuer crumb, names the page Runs and the issuer in its breadcrumb", async () => {
   const { snapshot } = fixture();
   reader(snapshot, "#history");
-  await screen.findByRole("heading", { name: "Report history" });
+  await screen.findByRole("region", { name: "Runs of Acme" });
+  const sections = screen.getByRole("navigation", { name: "Report sections" });
+  expect(within(sections).queryByRole("link", { name: "History" })).toBeNull();
+  const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
   expect(
-    within(screen.getByRole("navigation", { name: "Report sections" })).getByRole("link", {
-      name: "History",
-    }),
-  ).toHaveAttribute("href", "#history");
-  expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
-    "Library / Acme",
-  );
+    within(crumbs)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Library", "Acme", "Runs"]);
+  expect(within(crumbs).getByRole("link", { name: "Acme" })).toHaveAttribute("href", "#history");
+  expect(document.title).toBe("Runs — Acme — Credit OS");
   expect(screen.getByRole("link", { name: "Run progress" })).toHaveAttribute(
     "href",
     "/run/current",
@@ -206,14 +209,28 @@ it("C3-015 C3-027 J1-009 attributes the verified credit view to its exact Eviden
     text: "Cash covers interest.",
   };
   reader(snapshot, "#overview");
-  expect(await screen.findByRole("heading", { name: "Credit view" })).toBeVisible();
-  expect(screen.getAllByText("Cash covers interest.")).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Show sources for Credit view" }));
+  const call = await screen.findByRole("region", { name: "The call" });
+  expect(
+    within(call).getByRole("heading", { level: 3, name: "The call · Fundamental credit" }),
+  ).toBeInTheDocument();
+  // The call is the published line of the fundamental module, at display size, traced to it.
+  expect(within(call).getByText("Cash covers interest.")).toHaveClass("lg:text-display");
+  // Checked before the trace drawer opens over the page.
+  const nodes = screen.getAllByRole("link", { name: /^Committee decision/ });
+  expect(nodes.map((node) => node.getAttribute("href"))).toContain("#modules/CP-6");
+  fireEvent.click(within(call).getByRole("button", { name: "Show sources for the bottom line" }));
   expect(await screen.findByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
     "href",
     `/report/current#evidence/current%2FCP-2~${hashes[0]}-4`,
   );
+  // The committee's bottom line is on its own page only.
   expect(screen.queryByText("The credit view is stable.")).toBeNull();
+  // Both modules write the same second paragraph: only the call's copies are drawn (in full, and
+  // behind Read on).
+  const second = screen.getAllByText("The second paragraph remains qualified.");
+  expect(second).toHaveLength(2);
+  for (const copy of second) expect(call).toContainElement(copy);
+  expect(screen.queryByText("Decision rationale")).toBeNull();
 });
 
 it("J3-019 labels the source toggle by the highlight it actually controls", async () => {
@@ -224,7 +241,7 @@ it("J3-019 labels the source toggle by the highlight it actually controls", asyn
   expect(document.querySelector('[data-sources="on"]')).not.toBeNull();
 });
 
-it("C3-016 C3-021 keeps a referenced lead in its band with figures outside it", () => {
+it("C3-016 C3-021 keeps a referenced lead in its tile with figures outside it", () => {
   const { run, snapshot } = fixture();
   const entry = outputEntries(snapshot, run, "current").find(
     ({ output }) => output.module === "CP-6",
@@ -250,7 +267,7 @@ it("C3-016 C3-021 keeps a referenced lead in its band with figures outside it", 
     />,
   );
   const band = screen.getByRole("region", { name: "Credit view" });
-  expect(band).toHaveClass("bg-surface-inverse");
+  expect(band).toHaveClass("bg-surface-card", "rounded-ds-lg");
   expect(within(band).getByRole("link", { name: "Read this passage in Evidence" })).toHaveAttribute(
     "href",
     `/report/current#evidence/current%2FCP-6~${hashes[1]}-4`,
@@ -311,9 +328,15 @@ it("J3-015 states the confidence score denominator without changing its value", 
   const entry = outputEntries(snapshot, run, "current")[0];
   if (!entry) throw new Error("Missing confidence fixture");
   entry.output.confidence = { value: 73.25, band: "Medium" };
-  render(<ModuleConfidence snapshot={snapshot} run={run} entry={entry} entryIndex={0} />);
-  expect(screen.getByText("73.25")).toBeInTheDocument();
-  expect(screen.getByText("Medium · out of 100")).toBeInTheDocument();
+  render(
+    <RunContext.Provider value={{ traces: {}, open: () => undefined }}>
+      <ModuleConfidence confidence={entry.output.confidence} trace={null} />
+    </RunContext.Provider>,
+  );
+  const score = screen.getByRole("group", { name: "Confidence score" });
+  expect(within(score).getByText("73.25")).toBeInTheDocument();
+  expect(within(score).getByText("/ 100")).toBeInTheDocument();
+  expect(within(score).getByText("Medium")).toBeInTheDocument();
 });
 
 it("C5-025 ties each real table citation to its exact row", () => {
@@ -378,10 +401,10 @@ it("C1-023 uses the long as-of date on the report", () => {
 });
 
 it("C4-013 uses canonical money units without altering digits or signs", () => {
-  expect(unitLabel("USD millions")).toBe("US$m");
-  expect(unitLabel("GBP millions")).toBe("GBPm");
-  expect(withUnit("1234.50", "USD millions")).toBe("US$1,234.50m");
-  expect(withUnit("-1234.50", "GBPm")).toBe("-GBP 1,234.50m");
+  expect(unitLabel("USD millions")).toBe("$m");
+  expect(unitLabel("GBP millions")).toBe("£m");
+  expect(withUnit("1234.50", "USD millions")).toBe("$1,234.50m");
+  expect(withUnit("-1234.50", "GBPm")).toBe("-£1,234.50m");
 });
 
 it("C3-011 gives positive comparison movements their sign", () => {

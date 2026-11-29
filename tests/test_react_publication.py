@@ -52,6 +52,25 @@ def test_assessment_scope_uses_the_frozen_plan(
     assert assessment_scope(workflow, {**verified, "manifest": {"run": {}}}) == "unverified"
 
 
+def test_a_run_with_test_adaptations_is_never_standard() -> None:
+    run = {"requested_modules": ["CP-2", "CP-8"]}
+    verified = {
+        "manifest": {"run": run},
+        "handoffs": dict.fromkeys(["CP-1", "CP-2"]),
+        "delivery_sha256": "verified",
+    }
+    workflow = {
+        "run": run,
+        "selection": "preset",
+        "instructions": dict.fromkeys(["CP-1", "CP-2", "CP-8"]),
+        "preset_requested_modules": ["CP-2"],
+    }
+    assert assessment_scope(workflow, verified) == "standard"
+    flagged = {**workflow, "test_adaptations": ["test-assume-distress"]}
+    assert assessment_scope(flagged, verified) == "partial"
+    assert assessment_scope(flagged, {**verified, "delivery_sha256": None}) == "unverified"
+
+
 def test_native_scope_requires_the_completion_to_pin_the_workflow(tmp_path: Path) -> None:
     directory = make_run(tmp_path, "acme", report_page=False)
     workflow = directory / "workflow.json"
@@ -363,3 +382,29 @@ def test_designation_marker_requires_all_verified_handoffs() -> None:
 
     assert runs["acme"]["publicationVerified"] is False
     assert runs["acme"]["modules"]["CP-2"]["default"] == "acme/CP-2.md"
+
+
+def test_publication_fields_exposes_only_host_session_execution_mode(tmp_path: Path) -> None:
+    layout = Layout(tmp_path)
+    report = _report("Credit view.")
+    store = report["workspace"]
+    run = store["runs"]["acme"]
+    run["executionMode"] = "host-session"
+
+    for mode in ("live-provider", "synthetic", "retained-response-replay", None):
+        library = Library(runs=[{"id": "acme", "executionMode": mode}])
+        update_library.publication_fields(layout.engine, store, library)
+        assert "executionMode" not in run
+
+    library = Library(runs=[{"id": "acme", "executionMode": "host-session"}])
+    update_library.publication_fields(layout.engine, store, library)
+    assert run["executionMode"] == "host-session"
+
+    publication = layout.engine / "library" / "data.js"
+    publication.parent.mkdir(parents=True, exist_ok=True)
+    publication.write_text("window.CREDIT_OS_DATA=" + json.dumps(report) + ";")
+    index = _library_index(layout).body["workspace"]["runs"]["acme"]
+    assert "executionMode" not in index
+    _, scoped = _visible_scope(layout, "acme")
+    assert scoped is not None
+    assert scoped["workspace"]["runs"]["acme"]["executionMode"] == "host-session"

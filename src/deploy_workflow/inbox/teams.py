@@ -243,18 +243,18 @@ def due_slot(now: datetime) -> str:
 # a container or column. A tint is partly transparent, so Teams' own text stays readable on it in
 # the light and the dark theme alike.
 
-_BLUE, _GREEN, _AMBER = (0, 26, 255), (15, 128, 72), (224, 168, 0)
+_BLUE, _DONE, _AMBER = (0, 26, 255), (29, 78, 216), (224, 168, 0)
 _RED, _GREY = (165, 76, 72), (127, 132, 141)
 _TONE: Mapping[str, tuple[int, int, int]] = {
     "queued": _GREY,
     "running": _BLUE,
-    "finished": _GREEN,
+    "finished": _DONE,
     "failed": _RED,
     "capped": _AMBER,
     "rejected": _GREY,
     "interrupted": _AMBER,
 }
-_TINT_ALPHA = {_BLUE: 18, _AMBER: 30, _RED: 22, _GREEN: 22, _GREY: 22}  # out of 255
+_TINT_ALPHA = {_BLUE: 18, _AMBER: 30, _RED: 22, _DONE: 22, _GREY: 22}  # out of 255
 _TRACK = (*_GREY, 64)
 _EDGE_PX, _EDGE_SPAN = 3, 1600  # a callout's left rule, and the widest a card is drawn
 _STRIPE_PX = 160  # 1px high, stretched: about 3px high on a card 480px wide
@@ -454,9 +454,9 @@ def progress(layout: Layout, record: Record) -> tuple[int, int]:
         events = [e for e in read_events(layout.runs / record.id / EVENTS) if isinstance(e, dict)]
     except (OSError, ValueError):
         events = []  # fail-open, display only: no readable log reads as nothing done yet
-    states = activity.module_states(record.pathway, events)[:-1]
+    states = activity.module_states(record.pathway, events, record.modules)[:-1]
     total = len(states)
-    if record.modules:
+    if record.modules and record.pathway != "custom":  # a custom run's rows are completed already
         # The list's plan less the forecast code (no row), as cpos_launch.py plans it: producers
         # count, a repeat once. The launcher may append CP-8 (an earlier run is listed and its
         # call fits the cap); the record cannot say so, so a module the log shows started counts.

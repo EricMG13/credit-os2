@@ -222,10 +222,13 @@ from credit_os.handoff_fields import (
     STATED_GAP,
     STEP_HEADERS,
     WORD_GROUPS,
+    path_series,
+    period_columns,
     placements,
     reader_fields,
     report_fields,
     section_words,
+    visual_periods,
 )
 from credit_os.source import (
     CHUNK,
@@ -244,6 +247,7 @@ from credit_os.source import (
     sections_of,
     sha256,
     source_table_cells,
+    strict_loads,
     structured,
     table_block,
     text_block,
@@ -595,7 +599,7 @@ def recorded_revisions(run_dir: Path, issues: list[str]) -> list[tuple[str, str]
     ):
         try:
             raw = b"".join(regular_chunks(run_dir / name, follow=False))
-            earlier = json.loads(raw.decode("utf-8")).get(key)
+            earlier = strict_loads(raw.decode("utf-8")).get(key)
         except FileNotFoundError:
             continue
         except (OSError, ValueError, AttributeError, TypeError, RecursionError) as error:
@@ -608,7 +612,7 @@ def recorded_revisions(run_dir: Path, issues: list[str]) -> list[tuple[str, str]
 
 def delivery_json(folder: Path) -> dict[str, Any]:
     """folder/delivery.json read bounded and without following a link; raises when unreadable."""
-    loaded: dict[str, Any] = json.loads(
+    loaded: dict[str, Any] = strict_loads(
         b"".join(regular_chunks(folder / "delivery.json", follow=False)).decode("utf-8")
     )
     return loaded
@@ -625,7 +629,7 @@ def listed_view(folder: Path, delivery: dict[str, Any]) -> dict[str, Any]:
         raise UnreadableFile("view.json is not the plain file its delivery record lists")
 
     def read() -> dict[str, Any]:
-        view: dict[str, Any] = json.loads(raw.decode("utf-8"))
+        view: dict[str, Any] = strict_loads(raw.decode("utf-8"))
         return view_fields(view) if isinstance(view, dict) else view
 
     # The bytes have the listed hash, so what is read from them is that hash's.
@@ -714,17 +718,38 @@ def pinned_fields(
         fields["basis"] = locate_row(sections, config["basis"], module)
     visual = config.get("visual")
     if visual:
-        if not any(
-            b["type"] == "table" and b["line"] == visual["table"]
+        fields["visual"] = pinned_visual(sections, visual, module)
+    return fields
+
+
+def pinned_visual(
+    sections: list[dict[str, Any]], visual: dict[str, Any], module: str
+) -> dict[str, Any]:
+    """A curated visual with its quote located and, where it is drawn over periods, their order
+    by the one rule (the page draws what it is given and orders nothing)."""
+    table = next(
+        (
+            b
             for s in sections
             for b in s["blocks"]
-        ):
-            raise ValueError(f"{module}: visual table locator no longer matches")
-        quote = visual.get("noteQuote")
-        fields["visual"] = (
-            {**visual, "quote": locate_quote(sections, quote, module)} if quote else visual
-        )
-    return fields
+            if b["type"] == "table" and b["line"] == visual["table"]
+        ),
+        None,
+    )
+    if table is None:
+        raise ValueError(f"{module}: visual table locator no longer matches")
+    drawn = dict(visual)
+    if visual.get("noteQuote"):
+        drawn["quote"] = locate_quote(sections, visual["noteQuote"], module)
+    if visual["kind"] == "paths":
+        try:
+            drawn["paths"] = path_series(table)
+        except ValueError as error:
+            raise ValueError(f"{module}: {error}") from error
+    periods = visual_periods(visual, table)
+    if periods:
+        drawn["periods"] = periods
+    return drawn
 
 
 def linked(folder: Path) -> bool:
@@ -868,6 +893,10 @@ def handoff_parts(
     """Everything read from a handoff's bytes alone: its sections, its parse problem and the
     reader, report and confidence fields of an output holding it."""
     sections, problem = structured(raw, strict)
+    for block in (b for s in sections for b in s["blocks"] if b["type"] == "table"):
+        periods = period_columns(block["headers"])
+        if periods:
+            block["periods"] = periods
     fields = reader_fields(sections)
     fields.update(report_fields(sections, fields["summary"]))
     fields.update(confidence_fields(raw))
@@ -1310,7 +1339,7 @@ def run_shows(
     runs: dict[str, dict[str, Any]],
 ) -> bool:
     """Whether a run's Forecast lists this model: the same issuer key and the run named by the
-    model's run_id or by one of its sources (the rule of views.js runModels)."""
+    model's run_id or by one of its sources."""
     folder = artifact["folder"]
     # Documented fail-open: a record that cannot be read is not shown by a run; read_model reports
     # the same failure as a Workspace issue.
@@ -1413,7 +1442,7 @@ def recorded_run(run_dir: Path, issues: list[str] | None = None) -> dict[str, st
     """
     try:
         raw = b"".join(regular_chunks(run_dir / "workflow.json", follow=False))
-        manifest = json.loads(raw.decode("utf-8"))
+        manifest = strict_loads(raw.decode("utf-8"))
         return {key: value for key, value in manifest["run"].items() if isinstance(value, str)}
     except FileNotFoundError:
         return {}
@@ -1436,7 +1465,7 @@ def requested_modules(run_dir: Path) -> list[str] | None:
     cannot be read (`recorded_run` names an unreadable manifest in the issues)."""
     try:
         raw = b"".join(regular_chunks(run_dir / "workflow.json", follow=False))
-        asked = json.loads(raw.decode("utf-8"))["run"]["requested_modules"]
+        asked = strict_loads(raw.decode("utf-8"))["run"]["requested_modules"]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, MemoryError):
         return None
     if isinstance(asked, list) and all(isinstance(module, str) for module in asked):

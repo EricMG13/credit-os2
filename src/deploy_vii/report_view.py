@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, Self, TypedDict, Unpack
 
 from pydantic import model_validator
 
@@ -499,10 +499,51 @@ class Pathway(Contract):
     blocks: tuple[Identifier, ...]
 
 
+# The Deep credit assessment's sections, one object: the custom selection draws the same ones
+# (owner, 2026-11-26), omitting each whose owner did not run, so the two cannot drift.
+_DEEP_BLOCKS: tuple[str, ...] = (
+    "key-findings",
+    "company-operating-model",
+    "model-chart-strip",
+    "capital-structure",
+    "financials-credit-metrics",
+    "headline-results",
+    "earnings-quality",
+    "peer-positioning",
+    "strengths-weaknesses",
+    "downside-stress",
+    "break-points",
+    "liquidity-runway",
+    "forward-credit-path",
+    "rating-triggers",
+    "covenant-tests-headroom",
+    "recovery-by-class",
+    "refinancing-paths",
+    "market-against-fundamentals",
+    "relative-value",
+    "company-profile",
+    "transaction-summary",
+    "portfolio-fit",
+    "committee-challenge",
+    "what-changed",
+)
+
+
+def _preset_modules(pathway_id: PathwayId) -> tuple[str, ...]:
+    """The modules a run of ``pathway_id`` is read against to tell "not requested" from "not in this
+    Pathway". A custom run has no preset of its own: its modules are the analyst's list, so a
+    module it left out was not requested, as in Deep, whose preset holds every module (owner,
+    2026-11-26)."""
+    return PATHWAY_MODULES["deep_credit_assessment" if pathway_id == "custom" else pathway_id]
+
+
 # Decision 0009. Titles and questions are the cards of ``design/reference/rbot-report.dc.html``;
 # block ids follow each Front Page's outline (``rbot-fp-0N-*.dc.html``), "The call" excluded
 # because the call band is ``ReportView.call``. Ids that existing bindings name
 # (``financials-credit-metrics``, ``capital-structure``) keep those spellings.
+# Ruling 2026-11-25-layer-1-in-all-assessment-pathways: Lite and Full hold one lead section for each
+# layer 1 module they gained (CP-1B ``headline-results``, CP-1D ``earnings-quality``, CP-1C
+# ``peer-positioning``), owned and placed as in Deep.
 _PRESETS: tuple[tuple[PathwayId, str, str, tuple[str, ...]], ...] = (
     (
         "lite_credit_assessment",
@@ -513,6 +554,9 @@ _PRESETS: tuple[tuple[PathwayId, str, str, tuple[str, ...]], ...] = (
             "company-operating-model",
             "model-chart-strip",
             "financials-credit-metrics",
+            "headline-results",
+            "earnings-quality",
+            "peer-positioning",
             "strengths-weaknesses",
             "company-profile",
             "transaction-summary",
@@ -530,6 +574,9 @@ _PRESETS: tuple[tuple[PathwayId, str, str, tuple[str, ...]], ...] = (
             "model-chart-strip",
             "capital-structure",
             "financials-credit-metrics",
+            "headline-results",
+            "earnings-quality",
+            "peer-positioning",
             "strengths-weaknesses",
             "relative-value",
             "company-profile",
@@ -539,40 +586,15 @@ _PRESETS: tuple[tuple[PathwayId, str, str, tuple[str, ...]], ...] = (
             "what-changed",
         ),
     ),
-    # Ruling 2026-11-15-pathway-tiers-and-caps: the full assessment's twelve sections, the lite
-    # one's two downside sections and one lead section for each module Full does not run or show
-    # (CP-1B, CP-1D, CP-1C, CP-2D, CP-2G, CP-2H, CP-4, CP-4C, CP-3C, CP-3D), each owned as in its
+    # Ruling 2026-11-15-pathway-tiers-and-caps: the full assessment's sections (fifteen since
+    # 2026-11-25), the lite one's two downside sections and one lead section for each module Full
+    # does not run or show (CP-2D, CP-2G, CP-2H, CP-4, CP-4C, CP-3C, CP-3D), each owned as in its
     # purpose pathway. CP-DR and CP-2E keep no section, as in Full.
     (
         "deep_credit_assessment",
         "Deep credit assessment",
         "Should we own this issuer, in which instrument, and why, with every specialist view?",
-        (
-            "key-findings",
-            "company-operating-model",
-            "model-chart-strip",
-            "capital-structure",
-            "financials-credit-metrics",
-            "headline-results",
-            "earnings-quality",
-            "peer-positioning",
-            "strengths-weaknesses",
-            "downside-stress",
-            "break-points",
-            "liquidity-runway",
-            "forward-credit-path",
-            "rating-triggers",
-            "covenant-tests-headroom",
-            "recovery-by-class",
-            "refinancing-paths",
-            "market-against-fundamentals",
-            "relative-value",
-            "company-profile",
-            "transaction-summary",
-            "portfolio-fit",
-            "committee-challenge",
-            "what-changed",
-        ),
+        _DEEP_BLOCKS,
     ),
     (
         "earnings_update",
@@ -668,6 +690,27 @@ _PRESETS: tuple[tuple[PathwayId, str, str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "credit_screening",
+        "Credit screening",
+        (
+            "Which financial, credit, liquidity, market and legal points matter most, and where "
+            "is a full assessment needed?"
+        ),
+        (
+            "financial-change-screen",
+            "credit-screen",
+            "liquidity-forward-risk-screen",
+            "security-opportunity-screen",
+            "creditor-document-screen",
+        ),
+    ),
+    (
+        "custom",
+        "Custom selection",
+        "What do the modules you chose find about this issuer?",
+        _DEEP_BLOCKS,
+    ),
+    (
         "short_snapshot",
         "Short Credit Snapshot",
         "What is the credit view on one page, and what would change it?",
@@ -678,13 +721,13 @@ _PRESETS: tuple[tuple[PathwayId, str, str, tuple[str, ...]], ...] = (
 
 def pathways() -> tuple[Pathway, ...]:
     """The Pathway presets: Lite, Full and Deep credit assessments (the run start page offers them
-    in this order), FP 02 to FP 06, then the Short one."""
+    in this order), FP 02 to FP 06, the Credit screening, then the Short one."""
     return tuple(
         Pathway(
             id=pathway_id,
             title=title,
             question=question,
-            requested_modules=PATHWAY_MODULES[pathway_id],
+            requested_modules=_preset_modules(pathway_id),
             blocks=blocks,
         )
         for pathway_id, title, question, blocks in _PRESETS
@@ -977,7 +1020,7 @@ def module_display(view: View) -> Callable[[ModuleView], tuple[str, str]]:
     left out was not requested: it reads "Not run". Only a module outside the preset keeps
     "Not in this Pathway".
     """
-    preset = dependencies(PATHWAY_MODULES[view.run.pathway])
+    preset = dependencies(_preset_modules(view.run.pathway))
 
     def display(module: ModuleView) -> tuple[str, str]:
         not_requested = module.status == "not_in_pathway" and module.module_id in preset
@@ -1453,6 +1496,24 @@ def _strip_note(block_id: str) -> str:
 _SHORT_SNAPSHOT: Mapping[str, _Spec] = MappingProxyType(
     {"key-figures": _Spec("Key figures", "CP-L10", "dense", ("CP-L10",))}
 )
+# The Credit screening's five blocks (owner, 2026-11-25, ruling R12; plan ruling C4): CP-L10's five
+# reader tables, titled with the method's own front-table names. Each is a table of
+# ``Topic | Finding | Materiality | Evidence | Next step`` (the launcher refuses another header).
+_CREDIT_SCREENING: Mapping[str, _Spec] = MappingProxyType(
+    {
+        "financial-change-screen": _Spec("Financial change screen", "CP-L10", "dense", ("CP-L10",)),
+        "credit-screen": _Spec("Credit screen", "CP-L10", "dense", ("CP-L10",)),
+        "liquidity-forward-risk-screen": _Spec(
+            "Liquidity and forward-risk screen", "CP-L10", "dense", ("CP-L10",)
+        ),
+        "security-opportunity-screen": _Spec(
+            "Security opportunity screen", "CP-L10", "dense", ("CP-L10",)
+        ),
+        "creditor-document-screen": _Spec(
+            "Creditor-document screen", "CP-L10", "dense", ("CP-L10",)
+        ),
+    }
+)
 _COMPOSITIONS: tuple[Mapping[str, _Spec], ...] = (
     _CREDIT_SNAPSHOT,
     _EARNINGS_UPDATE,
@@ -1461,6 +1522,7 @@ _COMPOSITIONS: tuple[Mapping[str, _Spec], ...] = (
     _DISTRESSED,
     _EARNINGS_QUALITY,
     _SHORT_SNAPSHOT,
+    _CREDIT_SCREENING,
 )
 
 
@@ -1747,7 +1809,11 @@ def _token_runs(
     by_fact = {fact_id: ids for (owner, fact_id), ids in refs.items() if owner == module.module_id}
     out: list[TextRun] = []
     for run in resolve(text, prose.bind(module.facts), by_fact, names=names):
-        if run.kind == "text":
+        if run.kind == "text" and not run.text.strip():
+            # A run cannot be blank: the space between two tokens stays on the run before it.
+            if out:
+                out[-1] = out[-1].model_copy(update={"text": out[-1].text + run.text})
+        elif run.kind == "text":
             out.append(TextRun(text=run.text, kind="pen" if judged else "text"))
         else:
             out.append(TextRun(text=run.text, kind=run.kind, ref_id=run.ref_id))
@@ -1806,7 +1872,9 @@ def _prose_lines(
 def _summary(lines: tuple[Line, ...], rows: tuple[Row, ...]) -> str | None:
     """The one line a collapsed block shows: its first line of prose or its first row."""
     if lines:
-        return _clip(" ".join(run.text for run in lines[0].runs if run.kind != "fig"))
+        # A figure run keeps its text; only the trace mark (a run whose text is its ref id) goes.
+        marks = (run for run in lines[0].runs if run.kind != "fig" or run.text != run.ref_id)
+        return _clip(" ".join(run.text for run in marks))
     if rows:
         return _clip(f"{rows[0].label}: " + ", ".join(cell.text for cell in rows[0].cells))
     return None
@@ -1998,6 +2066,112 @@ def _cp1_supplied(module: ModuleView) -> tuple[Any, ...]:
     return supplied
 
 
+type _Cp1Current = Callable[[str], tuple[Fact, tuple[str, ...]]]
+
+
+def _cp1_captions(spec: Any) -> dict[str, str]:
+    """The reader's caption of each raw series; S.4's series are already facility names."""
+    expected_kind, expected_class, expected_unit, _ = _CP1_FORMS[spec.fig_id]
+    if (
+        spec.kind != expected_kind
+        or spec.unit_class != expected_class
+        or spec.unit not in expected_unit
+        or len(set(spec.series)) != len(spec.series)
+        or (not spec.points and not spec.reason)
+    ):
+        raise ValueError("CP1 chart metadata is inconsistent")
+    captions = {
+        name: _CP1_CHART_LABELS.get(name, name) if spec.fig_id != "S.4" else name
+        for name in spec.series
+    }
+    if len(set(captions.values())) != len(captions):
+        raise ValueError("CP1 chart series captions must be distinct")
+    return captions
+
+
+def _cp1_marks(
+    spec: Any, captions: Mapping[str, str], current: _Cp1Current
+) -> tuple[list[ChartMark], list[Row]]:
+    """A mark and a table-twin row per supplied point, in the producer's order."""
+    marks, rows = [], []
+    for index, point in enumerate(spec.points):
+        if point.series not in captions:
+            raise ValueError("CP1 chart point names an undeclared raw series")
+        fact, fact_refs = current(point.fact_id)
+        cell = _chart_fact_cell(fact, spec.unit_class, fact_refs)
+        caption = captions[point.series]
+        for companion_id in point.companion_fact_ids:
+            current(companion_id)  # a companion the report does not hold fails closed
+        marks.append(_chart_mark(fact, cell, series=caption, label=point.category))
+        # Reader text only: field names, ids and refs are Evidence's; the cell keeps its trace.
+        rows.append(
+            Row(
+                row_id=f"{spec.fig_id}.point.{index}",
+                label=f"{caption} · {point.category}",
+                cells=(cell,),
+            )
+        )
+    return marks, rows
+
+
+def _cp1_gaps_note(spec: Any, captions: Mapping[str, str]) -> str | None:
+    """The sentence for the periods a series has no fact at: "No reported value: Net leverage
+    (reported) at FY2023 and LTM 2025-06-30." Series in legend order, periods as labelled."""
+    periods: dict[str, list[str]] = {}
+    for gap in spec.gaps:
+        if gap.series not in captions:
+            raise ValueError("CP1 chart gap names an undeclared raw series")
+        periods.setdefault(captions[gap.series], []).append(gap.category)
+    stated = [
+        f"{caption} at {' and '.join(dict.fromkeys(periods[caption]))}"
+        for caption in captions.values()
+        if caption in periods
+    ]
+    return f"No reported value: {'; '.join(stated)}." if stated else None
+
+
+def _cp1_figure(
+    block_id: str, spec: Any, current: _Cp1Current, limitations: Mapping[str, str | None]
+) -> Figure:
+    """One supplied figure: its marks and its table twin, whose note states the gaps (the shell
+    draws a plotted chart's twin note under it). A ``reason`` figure carries no numeric point."""
+    captions = _cp1_captions(spec)
+    marks, rows = _cp1_marks(spec, captions, current)
+    plottable = any(mark.value is not None for mark in marks)
+    if plottable and spec.reason:
+        raise ValueError("CP1 unavailable chart metadata carries numeric points")
+    reason = spec.reason
+    if marks and not plottable:
+        stated = (reason, *(limitations[point.fact_id] for point in spec.points))
+        reason = "; ".join(dict.fromkeys(text for text in stated if text))
+    gaps = _cp1_gaps_note(spec, captions)
+    twin = Block(
+        block_id=f"{block_id}-{spec.fig_id.replace('.', '').lower()}-twin",
+        title=f"{spec.title} table",
+        owner="MODEL",
+        state="populated" if rows else "absent",
+        kind="dense",
+        scale=spec.unit,
+        columns=("Value",),
+        rows=tuple(rows),
+        note=" ".join(text for text in (reason, gaps, spec.note) if text) or None,
+    )
+    return Figure(
+        fig_id=spec.fig_id,
+        title=spec.title,
+        placement=_CP1_FORMS[spec.fig_id][3],
+        chart=ChartSpec(
+            kind=spec.kind,
+            series=tuple(captions.values()),
+            table_twin=twin,
+            marks=tuple(marks),
+            unit=spec.unit,
+            unit_class=spec.unit_class,
+            reason=reason,
+        ),
+    )
+
+
 def _cp1_figures(
     block_id: str,
     module: ModuleView,
@@ -2007,85 +2181,18 @@ def _cp1_figures(
 ) -> tuple[Figure, ...]:
     """Render the supplied figures named in ``wanted`` against this CP1 and the report index."""
     facts = {fact.fact_id: fact for fact in module.facts}
+    limitations = {fact_id: fact.limitation for fact_id, fact in facts.items()}
 
     def current(fact_id: str) -> tuple[Fact, tuple[str, ...]]:
         if fact_id not in facts:
             raise ValueError("CP1 chart references an unknown selected fact")
         return facts[fact_id], refs.get((module.module_id, fact_id), ())
 
-    figures = []
-    for spec in supplied:
-        if spec.fig_id not in wanted:
-            continue
-        expected_kind, expected_class, expected_unit, placement = _CP1_FORMS[spec.fig_id]
-        if (
-            spec.kind != expected_kind
-            or spec.unit_class != expected_class
-            or spec.unit not in expected_unit
-            or len(set(spec.series)) != len(spec.series)
-            or (not spec.points and not spec.reason)
-        ):
-            raise ValueError("CP1 chart metadata is inconsistent")
-        captions = {
-            name: _CP1_CHART_LABELS.get(name, name) if spec.fig_id != "S.4" else name
-            for name in spec.series
-        }
-        if len(set(captions.values())) != len(captions):
-            raise ValueError("CP1 chart series captions must be distinct")
-        marks, rows = [], []
-        for index, point in enumerate(spec.points):
-            if point.series not in captions:
-                raise ValueError("CP1 chart point names an undeclared raw series")
-            fact, fact_refs = current(point.fact_id)
-            cell = _chart_fact_cell(fact, spec.unit_class, fact_refs)
-            caption = captions[point.series]
-            labels = [f"{caption} · {point.category}"]
-            for companion_id in point.companion_fact_ids:
-                companion, companion_refs = current(companion_id)
-                companion_cell = _cell(companion, companion_refs)
-                companion_ref = companion_cell.gap_ref or companion_cell.ref_id
-                label = f"{companion.label}: {companion_cell.text}"
-                labels.append(label + (f" [{companion_ref}]" if companion_ref else ""))
-            marks.append(_chart_mark(fact, cell, series=caption, label=point.category))
-            rows.append(
-                Row(row_id=f"{spec.fig_id}.point.{index}", label=" · ".join(labels), cells=(cell,))
-            )
-        plottable = any(mark.value is not None for mark in marks)
-        if plottable and spec.reason:
-            raise ValueError("CP1 unavailable chart metadata carries numeric points")
-        reason = spec.reason
-        if marks and not plottable:
-            limitations = [facts[point.fact_id].limitation for point in spec.points]
-            reasons = [text for text in (reason, *limitations) if text]
-            reason = "; ".join(dict.fromkeys(reasons))
-        twin = Block(
-            block_id=f"{block_id}-{spec.fig_id.replace('.', '').lower()}-twin",
-            title=f"{spec.title} table",
-            owner="MODEL",
-            state="populated" if rows else "absent",
-            kind="dense",
-            scale=spec.unit,
-            columns=("Value",),
-            rows=tuple(rows),
-            note=reason,
-        )
-        figures.append(
-            Figure(
-                fig_id=spec.fig_id,
-                title=spec.title,
-                placement=placement,
-                chart=ChartSpec(
-                    kind=spec.kind,
-                    series=tuple(captions.values()),
-                    table_twin=twin,
-                    marks=tuple(marks),
-                    unit=spec.unit,
-                    unit_class=spec.unit_class,
-                    reason=reason,
-                ),
-            )
-        )
-    return tuple(figures)
+    return tuple(
+        _cp1_figure(block_id, spec, current, limitations)
+        for spec in supplied
+        if spec.fig_id in wanted
+    )
 
 
 def _cp1_strip(
@@ -2168,7 +2275,7 @@ def _registered_figures(
     return figures
 
 
-def _block(
+def _block(  # noqa: PLR0913 - existing signature
     block_id: str,
     pathway: Pathway,
     view: View,
@@ -2203,6 +2310,7 @@ def _block(
         "numbered": spec.numbered,
         "pinned": spec.pinned,
     }
+    slots: list[_Slot] = []  # prose bindings carry no table, so no register limitation
     if shown and spec.kind == "prose":
         lines = _prose_lines(shown, view, refs)
         if lines:
@@ -2246,6 +2354,15 @@ def _block(
                 for figure in figures
                 if figure.chart.reason
             )
+            # Every populated register's own limitation reaches the reader; a further register's
+            # is prefixed with its tab label, since its tab (rows) can carry no note.
+            further = (
+                f"{item.label}: {item.limitation}"
+                for item in slots
+                if item is not primary and item.rows and item.limitation
+            )
+            tail = _strip_note(block_id) if degraded else chart_note
+            note = "; ".join(t for t in (primary.limitation, *further, tail) if t)
             return Block(
                 **{**shape, "summary": _summary((), primary.rows) if spec.collapsed else None},
                 kind=kind,
@@ -2262,7 +2379,7 @@ def _block(
                 figures=_na_strip(block_id, spec.owner, primary.scale, _strip_reason(block_id))
                 if degraded
                 else figures,
-                note=_strip_note(block_id) if degraded else chart_note or None,
+                note=note or None,
             )
     blocked_because = {
         code: module.limitations[0]
@@ -2273,6 +2390,9 @@ def _block(
     if shown:
         words_state = "absent"
         note = f"Absent: {' · '.join(spec.producers)} supplied no rows for this block."
+        stated = tuple(dict.fromkeys(item.limitation for item in slots if item.limitation))
+        if stated:  # the producers' own words on the empty register, verbatim
+            note = f"{note} {' '.join(stated)}"
     kind = spec.kind if spec.kind != "chart" else "dense"
     return Block(
         block_id=block_id,
@@ -2641,7 +2761,7 @@ def build(view: View, pathway: Pathway, maps: Iterable["BindingMap"]) -> ReportV
             module.status in SHOWN_STATUSES or module.facts or module.tables or module.claims
         ):
             _validate_cp1b_layout(module)
-    if issues := validate_bindings(view, maps):
+    if issues := validate_bindings(view, maps, pathway=pathway):
         more = f" (and {len(issues) - 3} more)" if len(issues) > 3 else ""
         raise ValueError("Bindings do not cover the view: " + "; ".join(issues[:3]) + more)
     passports, index = build_index(view)
@@ -2700,7 +2820,9 @@ def call_state(report: ReportView) -> tuple[str, tuple[str, str] | None]:
 register_figure_producer(
     "financials-credit-metrics",
     _cp1_period_figures,
-    pathways=frozenset({"credit_snapshot", "lite_credit_assessment", "deep_credit_assessment"}),
+    pathways=frozenset(
+        {"credit_snapshot", "lite_credit_assessment", "deep_credit_assessment", "custom"}
+    ),
 )
 
 # --- Stage 3 chart wiring W2, group b: RV.3 (CP-1C) and CR.1 (CP-4) -------------------------------
@@ -2750,20 +2872,25 @@ def _shown_module(view: View, module_id: str) -> ModuleView | None:
     return module if module is not None and module.status in SHOWN_STATUSES else None
 
 
+class _FigureSpec(TypedDict):
+    """What a figure of points states about itself: the arguments its callers pass together."""
+
+    fig_id: str
+    title: str
+    kind: ChartKind
+    unit_class: UnitClass
+    unit: str
+    series: tuple[str, ...]
+    points: tuple[_ChartPoint, ...]
+    placement: FigurePlacement
+    summary: NotRequired[str | None]
+
+
 def _figure_of_points(
     block_id: str,
     module: ModuleView,
     refs: Mapping[tuple[str, str], tuple[str, ...]],
-    *,
-    fig_id: str,
-    title: str,
-    kind: ChartKind,
-    unit_class: UnitClass,
-    unit: str,
-    series: tuple[str, ...],
-    points: tuple[_ChartPoint, ...],
-    placement: FigurePlacement,
-    summary: str | None = None,
+    **spec: Unpack[_FigureSpec],
 ) -> Figure:
     """The figure of these points: each mark and twin row is read from its settled fact."""
     facts = {fact.fact_id: fact for fact in module.facts}
@@ -2774,42 +2901,53 @@ def _figure_of_points(
         return facts[fact_id], refs.get((module.module_id, fact_id), ())
 
     marks, rows = [], []
-    for index, point in enumerate(points):
+    for index, point in enumerate(spec["points"]):
         fact, fact_refs = current(point.fact_id)
-        cell = _settled_cell(fact, unit_class, fact_refs, strict_text=point.strict_text)
-        labels = [f"{point.series} · {point.category}"]
+        cell = _settled_cell(fact, spec["unit_class"], fact_refs, strict_text=point.strict_text)
         for companion_id in point.companions:
-            companion, companion_refs = current(companion_id)
-            companion_cell = _cell(companion, companion_refs)
-            companion_ref = companion_cell.ref_id  # a gap states its G# in its text
-            label = f"{companion.label}: {companion_cell.text}"
-            labels.append(label + (f" [{companion_ref}]" if companion_ref else ""))
+            current(companion_id)  # a companion the report does not hold fails closed
         marks.append(_chart_mark(fact, cell, series=point.series, label=point.category))
-        rows.append(Row(row_id=f"{fig_id}.point.{index}", label=" · ".join(labels), cells=(cell,)))
+        rows.append(
+            Row(
+                row_id=f"{spec['fig_id']}.point.{index}",
+                label=f"{point.series} · {point.category}",
+                cells=(cell,),
+            )
+        )
     twin = Block(
-        block_id=f"{block_id}-{fig_id.replace('.', '').lower()}-twin",
-        title=f"{title} table",
+        block_id=f"{block_id}-{spec['fig_id'].replace('.', '').lower()}-twin",
+        title=f"{spec['title']} table",
         owner=module.module_id,
         state="populated" if rows else "absent",
         kind="dense",
-        scale=unit,
+        scale=spec["unit"],
         columns=("Value",),
         rows=tuple(rows),
     )
     return Figure(
-        fig_id=fig_id,
-        title=title,
-        placement=placement,
-        summary=summary,
+        fig_id=spec["fig_id"],
+        title=spec["title"],
+        placement=spec["placement"],
+        summary=spec.get("summary"),
         chart=ChartSpec(
-            kind=kind,
-            series=series,
+            kind=spec["kind"],
+            series=spec["series"],
             table_twin=twin,
             marks=tuple(marks),
-            unit=unit,
-            unit_class=unit_class,
+            unit=spec["unit"],
+            unit_class=spec["unit_class"],
         ),
     )
+
+
+def _figure_with_note(figure: Figure, note: str | None) -> Figure:
+    """The figure with `note` on its table twin: the shell draws a plotted chart's twin note under
+    the chart, which is where a figure states what a reader must know about what is drawn. A
+    figure's `summary` is drawn only for a figure set beside a table."""
+    if not note:
+        return figure
+    twin = figure.chart.table_twin.model_copy(update={"note": note})
+    return figure.model_copy(update={"chart": figure.chart.model_copy(update={"table_twin": twin})})
 
 
 # RV.3: two panels, one unit class each (a ChartSpec has one). (fig_id, unit class, unit, metrics)
@@ -2830,6 +2968,8 @@ def _rv3_figures(
     Only peers whose T1C.1 ``included`` fact reads "Included" are drawn; an excluded peer's
     T1C.3 and T1C.5 facts are never read. No included peer, no figure.
     """
+    from deploy_vii.financial_series import numbered_labels
+
     module = _shown_module(view, "CP-1C")
     if module is None:
         return ()
@@ -2847,6 +2987,11 @@ def _rv3_figures(
             peers.append((match.group(1), names[match.group(1)]))
     if not peers:
         return ()
+    # Two peers may print one name: number them (1), (2) in row order.
+    peers = [
+        (peer_id, name)
+        for (peer_id, _), name in zip(peers, numbered_labels([n for _, n in peers]), strict=True)
+    ]
     figures = []
     for fig_id, unit_class, unit, metrics in _RV3_PANELS:
         if any(f"T1C.3.issuer.{m}" not in facts for m in metrics):
@@ -2916,7 +3061,7 @@ def _cr1_figures(
     """Covenant tests and headroom: a Threshold, Current and Headroom bullet row per T4.9 row.
 
     The threshold is the settled text ("4.00x") read by the strict parse. A row whose comparison
-    text is not a ceiling or a floor is not drawn and the figure names its comparison fact. No
+    text is not a ceiling or a floor is not drawn and the figure names its reader label. No
     legal verdict is drawn: the figure holds the three settled numbers and the companion texts.
     """
     module = _shown_module(view, "CP-4")
@@ -2935,20 +3080,30 @@ def _cr1_figures(
     def fact_id(row_id: str, field: str) -> str:
         return fact_of(row_id, field).fact_id
 
+    # A label two rows share is numbered "(1)", "(2)" in row order, so a reader never meets an id.
+    totals = Counter(row.label for row in table.rows)
+    seen: Counter[str] = Counter()
+    names: dict[str, str] = {}
+    for row in table.rows:
+        seen[row.label] += 1
+        names[row.row_id] = (
+            f"{row.label} ({seen[row.label]})" if totals[row.label] > 1 else row.label
+        )
     drawn, skipped = [], []
     for row in table.rows:
         comparison = facts.get((row.row_id, "comparison"))
         if comparison is None or comparison.text not in _CR1_COMPARISONS:
+            fact_id(row.row_id, "comparison")  # the row must hold its comparison fact
             skipped.append(
-                f"{fact_id(row.row_id, 'comparison')} is neither 'Not more than' nor 'Not less than'"
+                f"{names[row.row_id]} (its comparison is not 'Not more than' or 'Not less than')"
             )
             continue
         # A settled number in a unit other than the multiple is not drawn on the x axis; the figure
-        # says which fact (the report still builds, and the table shows the fact in its own unit).
+        # says which row (the report still builds, and the table shows the fact in its own unit).
         numbers = [fact_of(row.row_id, name) for name in ("current", "headroom")]
         odd = next((f for f in numbers if f.status == "known" and not _is_plain_multiple(f)), None)
         if odd is not None:
-            skipped.append(f"{odd.fact_id} is not a plain multiple")
+            skipped.append(f"{names[row.row_id]} (its {odd.label} is not a plain multiple)")
             continue
         drawn.append(row)
     note = "Not drawn: " + "; ".join(skipped) if skipped else None
@@ -2963,7 +3118,6 @@ def _cr1_figures(
         )
         chart = ChartSpec(kind="na", series=(), table_twin=twin, marks=(), unit="x", reason=note)
         return (Figure(fig_id="CR.1", title=_CR1_TITLE, chart=chart, placement="beside"),)
-    repeated = {label for label, n in Counter(row.label for row in drawn).items() if n > 1}
     points: list[_ChartPoint] = []
     for row in drawn:
         for series, field, companions, strict in (
@@ -2971,11 +3125,10 @@ def _cr1_figures(
             ("Current", "current", ("cp_1_metric", "test_on_cp_1_metric"), False),
             ("Headroom", "headroom", ("headroom_share", "test_on_cp_1_metric"), False),
         ):
-            category = f"{row.label} ({row.row_id})" if row.label in repeated else row.label
             points.append(
                 _ChartPoint(
                     series,
-                    category,
+                    names[row.row_id],
                     fact_id(row.row_id, field),
                     tuple(fact_id(row.row_id, name) for name in companions),
                     strict_text=strict,
@@ -3001,22 +3154,33 @@ def _cr1_figures(
 
 # -- group b (RV.3, CR.1) --
 # Deep shows the same blocks, owned by the same modules (ruling 2026-11-15-pathway-tiers-and-caps).
+# Lite and Full show ``peer-positioning`` too (ruling
+# 2026-11-25-layer-1-in-all-assessment-pathways); RV.3 reads CP-1C's own facts only, and draws
+# nothing when no peer is included.
 register_figure_producer(
     "peer-positioning",
     _rv3_figures,
-    pathways=frozenset({"relative_value", "deep_credit_assessment"}),
+    pathways=frozenset(
+        {
+            "relative_value",
+            "lite_credit_assessment",
+            "credit_snapshot",
+            "deep_credit_assessment",
+            "custom",
+        }
+    ),
 )
 register_figure_producer(
     "covenant-tests-headroom",
     _cr1_figures,
-    pathways=frozenset({"covenant_refinancing", "deep_credit_assessment"}),
+    pathways=frozenset({"covenant_refinancing", "deep_credit_assessment", "custom"}),
 )
 
 
 # --- Stage 3 chart wiring W2, group c: CR.2 (CP-2D) and CR.3 (CP-3C) ------------------------------
 
 
-def _liquidity_figure(
+def _liquidity_figure(  # noqa: PLR0913 -- one figure's fixed wiring; the options are keyword-only
     block_id: str,
     module: ModuleView,
     refs: Mapping[tuple[str, str], tuple[str, ...]],
@@ -3066,7 +3230,9 @@ def _liquidity_figure(
         row_header=row_header,
         columns=(record.axis_label,) if len(record.series) == 1 else tuple(record.series),
         rows=rows,
-        note=record.reason,
+        # The shell draws a plotted chart's twin note under it; a figure's `summary` only for a
+        # figure set beside a table, so the record's limitation note travels on the twin.
+        note=" ".join(text for text in (record.reason, record.note) if text) or None,
     )
     return Figure(
         fig_id=record.fig_id,
@@ -3110,7 +3276,7 @@ def _cr2_figures(
             owner="CP-2D",
             row_header="Step",
             placement="above",
-            summary=record.note,
+            summary=None,
         )
         for record in cp2d_chart_series(module)
     )
@@ -3155,7 +3321,7 @@ def _register_group_d() -> None:
         register_figure_producer(
             block_id,
             producer,
-            pathways=frozenset({"distressed_restructuring", "deep_credit_assessment"}),
+            pathways=frozenset({"distressed_restructuring", "deep_credit_assessment", "custom"}),
         )
 
 

@@ -1,5 +1,6 @@
 """The portfolio export: a fund's mandate, constraints and exposure report as CSV exports, with a
-holdings workbook (ruling 2026-11-15-full-assessment-portfolio-workbook, "The export shape").
+holdings workbook (ruling 2026-11-15-full-assessment-portfolio-workbook, "The export shape"). The
+holdings may also be a CSV file with the Holdings sheet's header row (`is_holdings`).
 
 This is the shape the owner's portfolio data arrives in, beside the template workbook
 (`deploy_vii.inputs.portfolio`). It is checked, never converted into the template: converting
@@ -25,13 +26,16 @@ from __future__ import annotations
 import csv
 import io
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation
 from pathlib import Path
 
 from deploy_vii.contracts import Span
+from deploy_vii.inputs.csv_text import CsvDecodeError, decode_csv_text
 from deploy_vii.inputs.rv_quotes import Issue, ValidationReport, sheet_cells
 from deploy_vii.preparation import xlsx_content
 
@@ -46,9 +50,34 @@ DM_RANGE = (Decimal(-1000), Decimal(10000))  # basis points
 FIGI = re.compile(r"^[A-Z0-9]{12}$")
 TOKEN = re.compile(r"^#(?:N/?A|VALUE!|REF!|DIV/0!|NAME\?|NUM!|NULL!)", re.IGNORECASE)
 RATING_LIKE = re.compile(r"^(?:[A-Z][a-z]{0,2}\d?|[A-Z]{1,3}[+-]?)\s*/\s*\S")
-MOJIBAKE = re.compile("[�\u0000-\u0008\u000b\u000c\u000e-\u001f]|Ã.|â€")
+MOJIBAKE = re.compile(
+    "[�\u0000-\u0008\u000b\u000c\u000e-\u001f]|Ã[\u0080-\u00bf€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]|â€"
+)
 WITHDRAWN = frozenset({"WR", "NR"})
-_AGENCIES = re.compile(r"\s+/\s+")  # Moody's / S&P; "#N/A" holds an unspaced slash
+NOT_AVAILABLE = frozenset({"N/A", "N/R"})  # an agency's part that gives no rating, as NR does
+# An agency slash (`B2 / B`, `B2/B`), or a whole error token as one agency's part: the token and
+# the vendor's words after it (`#N/A N/A`, `#N/A Field Not Applicable`) up to the next slash or
+# the end of the cell, so the slash inside a token is never a cut. The plain not-available
+# markers `N/A` and `N/R` (any case, not inside a word) are one part the same way.
+_AGENCY_PIECE = re.compile(
+    rf"(?P<token>(?:{TOKEN.pattern.lstrip('^')}(?:\s+N/A)?[^/]*?|(?<!\w)N/[AR](?!\w))"
+    r"(?=\s*/|\s*$))|\s*/\s*",
+    re.IGNORECASE,
+)
+
+
+def agency_parts(text: str) -> list[str]:
+    """A Ratings cell split at the slash between agencies; an error token is one part wherever
+    it stands (`B1/#N/A N/A`, `#N/A N/A/B+`)."""
+    parts: list[str] = []
+    start = 0
+    for piece in _AGENCY_PIECE.finditer(text):
+        if piece.group("token") is None:
+            parts.append(text[start : piece.start()])
+            start = piece.end()
+    return [*parts, text[start:]]
+
+
 SHOWN = Decimal("0.01")
 LISTED = 5  # rows named in one aggregated finding
 FILE_FIX = "export the file again from the source system"
@@ -89,14 +118,18 @@ FIX: Mapping[str, str] = {
     "unit": "enter the figure with its unit, e.g. 2.5% NAV, 313 bps or 4.8 yrs",
     "approximate": "enter the exact figure: an approximate value cannot be checked against a limit",
     "differs": "correct the file that is wrong: the two constraints files state different figures",
+    "unnamed": "enter the sector and the borrower name of each position",
     "lien": "enter the lien position (1L, 2L) at the start of Ranking",
     "headroom": "enter the limit minus the current value (or the reverse for a minimum)",
     "status": "enter the status the figures give: Breach exactly when the limit is not met",
     "layout": "export the report with its sections A to E, each a title row, a header row and "
     "data rows",
     "column": "export the sheet with its full header row",
+    "maturity": "export the holdings with their maturity dates",
     "missing": "add the holdings sheet: without it no stated figure can be verified",
     "par_cell": "enter the position's par in Holdings, a plain number",
+    "repeated": "supply one export: remove the other files that hold the same part",
+    "refused": FILE_FIX,
 }
 
 
@@ -129,6 +162,7 @@ class Quantity:
     approximate: bool = False
     places: int = 0
     scale: Decimal = Decimal(1)
+    strict: bool = False  # `<` or `>`: the limit itself is not met
 
     @property
     def half_unit(self) -> Decimal:
@@ -159,6 +193,7 @@ def quantity(text: str) -> Quantity | None:
         bool(found["approx"]),
         _places(number),
         multiplier,
+        (found["op"] or "") in ("<", ">"),
     )
 
 
@@ -206,9 +241,12 @@ def share(part: Decimal, whole: Decimal) -> Decimal:
     return EXACT.divide(EXACT.multiply(part, HUNDRED), whole) if whole else Decimal(0)
 
 
-def within(stated: Quantity, exact: Decimal, *, marked: bool = False) -> bool:
-    """Whether a stated figure is the exact one, allowing its rounding (and a mark at mid)."""
-    allowed = stated.half_unit
+def within(
+    stated: Quantity, exact: Decimal, *, marked: bool = False, extra: Decimal = Decimal(0)
+) -> bool:
+    """Whether a stated figure is the exact one, allowing its rounding (and a mark at mid); `extra`
+    is the rounding of the other stated figures `exact` was computed from."""
+    allowed = EXACT.add(stated.half_unit, extra)
     if marked:
         allowed = EXACT.add(allowed, EXACT.multiply(MARK_TOLERANCE, stated.value.copy_abs()))
     return EXACT.abs(EXACT.subtract(stated.value, exact)) <= allowed
@@ -227,13 +265,116 @@ def rows_named(numbers: Sequence[int]) -> str:
 # --- Reading the files ---------------------------------------------------------------------------
 
 
-def csv_rows(raw: bytes) -> list[list[str]]:
-    """A CSV's rows as stripped text (UTF-8, with or without a byte-order mark; else Latin-1)."""
+@dataclass(frozen=True)
+class Book:
+    """A workbook as parsed (`xlsx_content`): each sheet's cells by (column, row), and whether its
+    dates count from 1 January 1904 (`workbookPr date1904`) rather than 30 December 1899."""
+
+    sheets: Mapping[str, Mapping[tuple[int, int], Span]]
+    date1904: bool = False
+
+    def _sheet_name(self, name: str, *, exact: bool = False) -> str | None:
+        if exact:
+            return name if name in self.sheets else None
+        wanted = folded(name)
+        return next((title for title in self.sheets if folded(title) == wanted), None)
+
+    def sheet(self, name: str) -> Mapping[tuple[int, int], Span] | None:
+        """The sheet named `name`, whatever its case and spacing; None when there is none."""
+        wanted = self._sheet_name(name)
+        return None if wanted is None else self.sheets[wanted]
+
+
+@dataclass
+class _Reading:
+    """What one `reading` has parsed: workbooks and CSV files by their bytes (a parse that
+    failed, its error), each workbook sheet's rows and each workbook's parts."""
+
+    cached_formulas: bool
+    books: dict[bytes, Book | Exception] = field(default_factory=dict)
+    texts: dict[bytes, list[list[str]] | Exception] = field(default_factory=dict)
+    sheets: dict[tuple[bytes, str], tuple[Rows, int] | Exception] = field(default_factory=dict)
+    parts: dict[tuple[str, bytes], list[Part] | Exception] = field(default_factory=dict)
+
+
+_READING: ContextVar[_Reading | None] = ContextVar("portfolio_export_reading", default=None)
+
+
+@contextmanager
+def reading(*, cached_formulas: bool = False) -> Iterator[None]:
+    """Within the block each file's bytes are parsed once, however many parts, sheets and checks
+    read them; outside one, each call parses again. `cached_formulas`: a formula cell reads as
+    the value stored with it, blank when none is stored. The export's own check reads it as its
+    formula and that value (`Formula: ...`), which no figure reads, so a formula is never taken
+    for a frozen value there. Parsed content is shared within the block: it is not to be changed."""
+    current = _READING.get()
+    if current is not None and current.cached_formulas == cached_formulas:
+        yield
+        return
+    token = _READING.set(_Reading(cached_formulas))
     try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1")
-    return [[cell.strip() for cell in row] for row in csv.reader(io.StringIO(text))]
+        yield
+    finally:
+        _READING.reset(token)
+
+
+@contextmanager
+def _within() -> Iterator[None]:
+    """The reading in force, or the export check's own when none is."""
+    if _READING.get() is not None:
+        yield
+    else:
+        with reading():
+            yield
+
+
+def _once[K, T](cache: dict[K, T | Exception] | None, key: K, make: Callable[[], T]) -> T:
+    """`make()`, kept in `cache` under `key` when there is a cache; an error is kept and raised
+    again."""
+    if cache is None:
+        return make()
+    if key not in cache:
+        try:
+            cache[key] = make()
+        except Exception as error:  # noqa: BLE001 - kept, and raised again for each reader
+            cache[key] = error
+    found = cache[key]
+    if isinstance(found, Exception):
+        raise found
+    return found
+
+
+def _scope() -> _Reading | None:
+    return _READING.get()
+
+
+def _csv_rows(raw: bytes) -> list[list[str]]:
+    text = decode_csv_text(raw).removeprefix("\ufeff")
+    return [[cell.strip() for cell in row] for row in csv.reader(io.StringIO(text, newline=""))]
+
+
+def csv_rows(raw: bytes) -> list[list[str]]:
+    """A CSV's rows as stripped text (UTF-8, with or without a byte-order mark; else Windows-1252),
+    lines ending in CR, LF or CR LF.
+    Raises `csv.Error` for a file the CSV reader refuses (a cell longer than its limit) and
+    `CsvDecodeError` for one that is neither UTF-8 nor Windows-1252 text."""
+    scope = _scope()
+    return _once(None if scope is None else scope.texts, raw, lambda: _csv_rows(raw))
+
+
+_DATE1904 = "Workbook date system: 1904;"  # the limitation `xlsx_content` states for such a book
+
+
+def _parse_book(raw: bytes) -> Book:
+    content = xlsx_content(raw)
+    grids, _ = sheet_cells(content.spans, "workbook")
+    return Book(grids, any(note.startswith(_DATE1904) for note in content.limitations))
+
+
+def book(raw: bytes) -> Book:
+    """`raw` parsed as a workbook; within a `reading`, once. Raises what the parse raises."""
+    scope = _scope()
+    return _once(None if scope is None else scope.books, raw, lambda: _parse_book(raw))
 
 
 def _cells(row: Sequence[str]) -> list[str]:
@@ -242,10 +383,19 @@ def _cells(row: Sequence[str]) -> list[str]:
 
 @dataclass(frozen=True)
 class Cell:
+    """`percent_format`: a number shown as a percentage, so the stored value is a fraction.
+    `date1904`: a date cell of a workbook that counts its dates from 1904. `formula`: the cell
+    holds a formula (its text is then as the `reading` reads formulas)."""
+
     text: str
     numeric: bool = False
     date_format: bool = False
+    percent_format: bool = False
+    date1904: bool = False
+    formula: bool = False
 
+
+Rows = list[tuple[int, list[Cell]]]  # (row number, cells)
 
 _DATE_CODE = re.compile(r"[dmy]", re.IGNORECASE)
 _DATE_BUILTINS = frozenset({f"builtin:{n}" for n in (*range(14, 23), 45, 46, 47)})
@@ -261,55 +411,165 @@ def _is_date_format(code: str | None) -> bool:
     return bool(_DATE_CODE.search(bare)) and "0" not in bare
 
 
-def sheet_rows(raw: bytes, name: str) -> list[tuple[int, list[Cell]]] | None:
-    """A workbook sheet's rows as (row number, cells), or None when the sheet is not there."""
-    grids, _ = sheet_cells(xlsx_content(raw).spans, "workbook")
-    wanted = next((sheet for sheet in grids if folded(sheet) == folded(name)), None)
-    if wanted is None:
+def _is_percent_format(code: str | None) -> bool:
+    if code is None:
+        return False
+    if code.startswith("builtin:"):
+        return code in ("builtin:9", "builtin:10")
+    return "%" in _QUOTED.sub("", code)
+
+
+_PADDING = re.compile(r"_.")  # `_)` leaves the width of the character: not a placeholder
+_PLAIN_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?")
+_DOUBLE_EXPONENTS = range(-324, 309)  # the decimal exponents an IEEE double can hold
+_BUILTIN_PLACES = {"builtin:9": 0, "builtin:10": 2}
+_EXCEL_DIGITS = Context(prec=15, rounding=ROUND_HALF_EVEN)
+
+
+def _format_places(code: str | None) -> int:
+    """The decimal places a number format shows: the digit placeholders after the point in its
+    first section (quoted text and escapes left out); `builtin:9` none, `builtin:10` two."""
+    if code is None:
+        return 0
+    if code.startswith("builtin:"):
+        return _BUILTIN_PLACES.get(code, 0)
+    first = _PADDING.sub("", _QUOTED.sub("", code)).split(";")[0]
+    _, point, after = first.partition(".")
+    digits = re.split("[Ee]", after)[0] if point else ""
+    return sum(char in "0#?" for char in digits)
+
+
+def percent_text(text: str, code: str | None) -> str:
+    """A percent-formatted cell's stored fraction as the figure Excel shows (`0.397` with `0.00%`
+    is `39.70%`). Excel holds 15 significant digits, so the stored double's extra digits go first;
+    then the figure is scaled exactly and written with at least the format's places, never fewer
+    digits than stored. Text that is not a plain decimal as a workbook stores it (a formula's text,
+    NaN, `1_000`) or lies outside a double's range is kept as it is."""
+    if _PLAIN_DECIMAL.fullmatch(text) is None:
+        return text
+    stored = Decimal(text)
+    if stored and stored.adjusted() not in _DOUBLE_EXPONENTS:
+        return text
+    kept = _EXCEL_DIGITS.plus(stored).normalize(EXACT)
+    scaled = kept.scaleb(2, EXACT)
+    places = max(_format_places(code), -scaled.as_tuple().exponent)  # type: ignore[operator]
+    return f"{scaled.quantize(Decimal(1).scaleb(-places), context=EXACT):f}%"
+
+
+# A cell more than this many empty columns to the right of the last cell read in its row is left
+# out, and so is the rest of that row: no table has such a gap, and a row is then never longer than
+# its cells allow, however far right a stray cell is (XFD is column 16,384).
+FAR_COLUMNS = 100
+_EMPTY = Cell("")
+
+
+def _layout(
+    sheet: Mapping[tuple[int, int], Span], date1904: bool, cached: bool
+) -> tuple[Rows, int]:
+    """The rows, each as long as its last cell read, and the count of cells left out."""
+    by_row: dict[int, list[tuple[int, Span]]] = {}
+    for (column, row), span in sheet.items():
+        by_row.setdefault(row, []).append((column, span))
+    rows: Rows = []
+    far = 0
+    for number in sorted(by_row):
+        cells: list[Cell] = []
+        placed = sorted(by_row[number], key=lambda item: item[0])
+        for index, (column, span) in enumerate(placed):
+            if column - len(cells) - 1 > FAR_COLUMNS:
+                far += len(placed) - index
+                break
+            cells += [_EMPTY] * (column - len(cells) - 1)
+            cells.append(_cell(span, date1904, cached))
+        rows.append((number, cells))
+    return rows, far
+
+
+def _sheet(raw: bytes, name: str, *, exact: bool = False) -> tuple[Rows, int] | None:
+    """The sheet's rows and far cells (`_layout`), within a `reading` laid out once."""
+    parsed = book(raw)
+    title = parsed._sheet_name(name, exact=exact)
+    if title is None:
         return None
-    grid: Mapping[tuple[int, int], Span] = grids[wanted]
-    width = max((column for column, _ in grid), default=0)
-    numbers = sorted({row for _, row in grid})
-    return [
-        (number, [_cell(grid.get((column, number))) for column in range(1, width + 1)])
-        for number in numbers
-    ]
+    scope = _scope()
+    cached = scope is not None and scope.cached_formulas
+    return _once(
+        None if scope is None else scope.sheets,
+        (raw, title),
+        lambda: _layout(parsed.sheets[title], parsed.date1904, cached),
+    )
 
 
-def _cell(span: Span | None) -> Cell:
-    if span is None:
-        return Cell("")
+def sheet_rows(raw: bytes, name: str, *, exact: bool = False) -> Rows | None:
+    """A workbook sheet's rows as (row number, cells), or None when the sheet is not there. A row
+    runs to its last cell, so rows differ in length; a cell far to the right of the rest of its
+    row is left out (`FAR_COLUMNS`, `far_cells`). Use `exact=True` to require the worksheet
+    title's exact case and spacing. The default uses the first case- and space-folded match."""
+    found = _sheet(raw, name, exact=exact)
+    return None if found is None else found[0]
+
+
+def far_cells(raw: bytes, name: str) -> int:
+    """How many cells of the sheet `sheet_rows` leaves out for being far to the right."""
+    found = _sheet(raw, name)
+    return 0 if found is None else found[1]
+
+
+def _cell(span: Span, date1904: bool, cached: bool) -> Cell:
+    formula = span.formula is not None
     numeric = span.data_type == "n"
-    return Cell(span.text.strip(), numeric, numeric and _is_date_format(span.number_format))
+    text = span.text
+    if formula and cached:
+        text = span.cached_value or ""
+        numeric = numeric and span.cached_value is not None
+    dated = numeric and _is_date_format(span.number_format)
+    return Cell(
+        text.strip(),
+        numeric,
+        dated,
+        numeric and _is_percent_format(span.number_format),
+        dated and date1904,
+        formula,
+    )
 
 
 def workbook_sheets(raw: bytes) -> tuple[str, ...]:
     try:
-        grids, _ = sheet_cells(xlsx_content(raw).spans, "workbook")
+        return tuple(book(raw).sheets)
     except Exception:  # noqa: BLE001 - any reader failure: not a workbook here
         return ()
-    return tuple(grids)
 
 
 _TEXT_DATES = ("%Y-%m-%d", "%d-%b-%Y", "%d %b %Y", "%m/%d/%Y", "%d/%m/%Y", "%b %d, %Y")
+_SLASH_DATES = ("%m/%d/%Y", "%d/%m/%Y")
 _TWO_DIGIT = re.compile(r"^\d{1,2}[/-]\d{1,2}[/-]\d{2}$|^\d{1,2}-[A-Za-z]{3}-\d{2}$")
 
 
 def read_date(cell: Cell) -> date | None:
-    """A date from an Excel date cell (a serial number) or text in a full-year format."""
-    from datetime import datetime
-
+    """A date from an Excel date cell (a serial number) or text in a full-year format; a numeric
+    day/month date that reads two ways is unread."""
     if cell.date_format:
+        start = date(1904, 1, 1) if cell.date1904 else date(1899, 12, 30)
         try:
-            return date(1899, 12, 30) + timedelta(days=int(Decimal(cell.text)))
+            return start + timedelta(days=int(Decimal(cell.text)))
         except (InvalidOperation, OverflowError, ValueError):
             return None
+    slashed = {_parsed(cell.text, pattern) for pattern in _SLASH_DATES} - {None}
+    if len(slashed) > 1:  # 05/03/2025 is 3 May or 5 March: the text does not say, so it is unread
+        return None
     for pattern in _TEXT_DATES:
-        try:
-            return datetime.strptime(cell.text, pattern).date()
-        except ValueError:
-            continue
+        if (found := _parsed(cell.text, pattern)) is not None:
+            return found
     return None
+
+
+def _parsed(text: str, pattern: str) -> date | None:
+    from datetime import datetime
+
+    try:
+        return datetime.strptime(text, pattern).date()
+    except ValueError:
+        return None
 
 
 def text_date(text: str) -> date | None:
@@ -372,6 +632,11 @@ def section_key(title: str) -> str | None:
     return next((key for key, words in _SECTION_KEYS if any(w in text for w in words)), None)
 
 
+def is_breach_status(status: str) -> bool:
+    """A status that says the limit is breached: it names a breach (`Breach`, `In breach`)."""
+    return "breach" in folded(status)
+
+
 def _is_title(row: Sequence[str]) -> bool:
     filled = _cells(row)
     return len(filled) == 1 and bool(row) and row[0] == filled[0]
@@ -392,19 +657,69 @@ def column_index(header: Sequence[str], words: Iterable[str], skip: int = -1) ->
     return None
 
 
+# Never a field's column, whatever else the header says: a sub-sector is not the sector, and a
+# price per 100 par or a position id is not the par.
+_NOT_HOLDING: Mapping[str, frozenset[str]] = {
+    "sector": frozenset({"sub"}),
+    "par": frozenset({"price", "id"}),
+}
+_HEADER_WORD = re.compile(r"[^\W_]+")
+
+
+def _singular(word: str) -> str:
+    return word[:-1] if len(word) > 3 and word.endswith("s") else word
+
+
+def _header_words(text: str) -> tuple[str, ...]:
+    """A header cell's words, lower case and singular (`Ratings` is `rating`)."""
+    return tuple(_singular(word) for word in _HEADER_WORD.findall(folded(text)))
+
+
+_PHRASES: Mapping[str, tuple[tuple[str, ...], ...]] = {
+    key: tuple(_header_words(word) for word in words) for key, words in _HOLDING_COLUMNS.items()
+}
+# A borrower header holds the first word of one of the borrower's phrases (the cheap test).
+_BORROWER_WORDS = tuple({phrase[0] for phrase in _PHRASES["borrower"]})
+
+
+def _holding_column(heads: Sequence[tuple[str, ...]], key: str) -> int | None:
+    """The column of the holdings field `key`: the first header that is one of its words whole,
+    else the first that holds one as whole words, in the order `_HOLDING_COLUMNS` gives."""
+    refused = _NOT_HOLDING.get(key, frozenset())
+    allowed = [i for i, head in enumerate(heads) if not refused & set(head)]
+    for whole in (True, False):
+        for phrase in _PHRASES[key]:
+            size = len(phrase)
+            for index in allowed:
+                head = heads[index]
+                if head == phrase or (
+                    not whole
+                    and any(head[i : i + size] == phrase for i in range(len(head) - size + 1))
+                ):
+                    return index
+    return None
+
+
 def holdings_header(rows: Sequence[tuple[int, list[Cell]]]) -> tuple[int, dict[str, int]] | None:
-    """The header row's number and the column of each known holdings field."""
+    """The header row's number and the column of each known holdings field (`_holding_column`):
+    `Ratings` before `Rating Bucket`, `Holdings` before `Position ID`, words matched whole so an
+    `Admin Agent` is not a DM. The header is the first row of five filled cells or more that
+    names a borrower."""
     for number, cells in rows:
-        texts = [cell.text for cell in cells]
+        texts = [folded(cell.text) for cell in cells]
         if sum(1 for text in texts if text) < 5:
+            continue
+        if not any(word in text for text in texts for word in _BORROWER_WORDS):
+            continue  # cheaply: no borrower column, so not the header
+        heads = [_header_words(text) for text in texts]
+        if _holding_column(heads, "borrower") is None:
             continue
         columns = {
             key: index
-            for key, words in _HOLDING_COLUMNS.items()
-            if (index := column_index(texts, words)) is not None
+            for key in _HOLDING_COLUMNS
+            if (index := _holding_column(heads, key)) is not None
         }
-        if "borrower" in columns:
-            return number, columns
+        return number, columns
     return None
 
 
@@ -433,7 +748,7 @@ class Section:
 class Export:
     """The recognised files: each role's file name, rows and parsed content."""
 
-    files: dict[str, str] = field(default_factory=dict)  # role -> the first part's label
+    files: dict[str, str] = field(default_factory=dict)  # role -> the label of the part read
     roles: dict[str, str] = field(default_factory=dict)  # part label -> role, every part
     mandate: list[tuple[int, list[str]]] = field(default_factory=list)
     constraints: list[tuple[str, list[tuple[int, list[str]]], list[str]]] = field(
@@ -445,6 +760,9 @@ class Export:
     holding_columns: dict[str, int] = field(default_factory=dict)
     book: str = ""  # the workbook that holds the holdings
     empty_rows: dict[str, list[int]] = field(default_factory=dict)  # sheet -> row numbers
+    left_out: dict[str, list[int]] = field(default_factory=dict)  # sheet -> total and note rows
+    repeated: dict[str, list[str]] = field(default_factory=dict)  # role -> every file holding it
+    refused: dict[str, str] = field(default_factory=dict)  # export CSV -> the CSV reader's error
 
 
 @dataclass(frozen=True)
@@ -469,15 +787,47 @@ def _role(rows: Sequence[Sequence[str]]) -> str | None:
     return "exposure" if is_exposure(rows) else None
 
 
-def _text(cell: Cell) -> str:
-    """A workbook cell as the CSV export would write it: a date cell as its ISO date."""
+# The part name a holdings CSV's rows are reported under (a CSV has no sheet).
+CSV_HOLDINGS = "Holdings"
+
+
+def is_holdings(rows: Sequence[Sequence[str]]) -> bool:
+    """A CSV whose first filled row is a holdings header: a borrower and a par column. Only that
+    row is read as the header, so a data row that mentions a borrower cannot make a file the
+    holdings."""
+    header = holdings_header([(1, [Cell(text) for text in _first_row(rows)])])
+    return header is not None and "par" in header[1]
+
+
+def _text(cell: Cell, code: str | None = None) -> str:
+    """A workbook cell as the CSV export would write it: a date cell as its ISO date, a percent
+    cell as the percentage shown (`percent_text`; `code` is its number format)."""
     if cell.date_format:
         when = read_date(cell)
         return when.isoformat() if when is not None else cell.text
+    if cell.percent_format:
+        return percent_text(cell.text, code)
     return cell.text
 
 
+def _formats(raw: bytes, sheet: str) -> Mapping[tuple[int, int], Span]:
+    """The sheet's parsed cells by (column, row), for their number formats."""
+    return book(raw).sheet(sheet) or {}
+
+
+def _code(spans: Mapping[tuple[int, int], Span], column: int, row: int) -> str | None:
+    span = spans.get((column, row))
+    return None if span is None else span.number_format
+
+
 def _workbook_parts(name: str, raw: bytes) -> list[Part]:
+    scope = _scope()
+    return _once(
+        None if scope is None else scope.parts, (name, raw), lambda: _sheets_parts(name, raw)
+    )
+
+
+def _sheets_parts(name: str, raw: bytes) -> list[Part]:
     found: list[Part] = []
     for sheet in workbook_sheets(raw):
         rows = sheet_rows(raw, sheet) or []
@@ -487,7 +837,11 @@ def _workbook_parts(name: str, raw: bytes) -> list[Part]:
             kind = "market" if folded(sheet) == "market data" else "holdings"
             found.append(Part(name, sheet, kind))
             continue
-        texts = [[_text(cell) for cell in cells] for _, cells in rows]
+        spans = _formats(raw, sheet)
+        texts = [
+            [_text(cell, _code(spans, i + 1, number)) for i, cell in enumerate(cells)]
+            for number, cells in rows
+        ]
         if (role := _role(texts)) is not None:
             numbered = tuple((n, tuple(r)) for (n, _), r in zip(rows, texts, strict=True))
             found.append(Part(name, sheet, role, numbered))
@@ -497,26 +851,75 @@ def _workbook_parts(name: str, raw: bytes) -> list[Part]:
 def parts(files: Mapping[str, bytes]) -> list[Part]:
     """Every recognised part, CSV files and workbook sheets alike, in file order. A workbook's
     `Holdings` sheet (or any sheet whose header has a borrower and a par column) is the holdings;
-    its `Market Data` sheet the quote universe."""
+    its `Market Data` sheet the quote universe. A CSV that is not a mandate, constraints or
+    exposure file and whose first row is a holdings header (`is_holdings`) is the holdings too,
+    but only beside a mandate or constraints part: a lone holdings file among other sources is
+    not a fund's export. A CSV the CSV reader refuses holds no part (`refused_parts`)."""
+    return _parts(files)[0]
+
+
+def _parts(files: Mapping[str, bytes]) -> tuple[list[Part], dict[str, str]]:
+    """`parts`, and the CSV files the CSV reader refuses that look like a file of the export
+    (`_export_like`: by their first line, or by their name when a mandate or constraints part sits
+    beside them), with the reader's error. Any other refused CSV is skipped: the run's sources
+    hold every kind of CSV, and one that cannot be parsed holds no part of the export."""
     found: list[Part] = []
-    for name in sorted(files):
-        raw, lower = files[name], name.lower()
-        if lower.endswith(".csv"):
-            rows = csv_rows(raw)
-            if (role := _role(rows)) is not None:
-                numbered = tuple((n, tuple(r)) for n, r in enumerate(rows, 1))
-                found.append(Part(name, None, role, numbered))
-        elif lower.endswith(".xlsx"):
-            found += _workbook_parts(name, raw)
-    return found
+    refused: dict[str, tuple[str, bool]] = {}  # name -> (the error, whether its first line says)
+    with _within():
+        for name in sorted(files):
+            raw, lower = files[name], name.lower()
+            if lower.endswith(".csv"):
+                try:
+                    rows = csv_rows(raw)
+                except (csv.Error, CsvDecodeError) as error:
+                    headed = _export_like(name, raw)
+                    if headed is not False:
+                        refused[name] = (str(error), headed is True)
+                    continue
+                role = _role(rows) or ("holdings" if is_holdings(rows) else None)
+                if role is not None:
+                    numbered = tuple((n, tuple(r)) for n, r in enumerate(rows, 1))
+                    found.append(Part(name, None, role, numbered))
+            elif lower.endswith(".xlsx"):
+                found += _workbook_parts(name, raw)
+    beside = any(part.role in ("mandate", "constraints") for part in found)
+    kept = [part for part in found if beside or part.sheet is not None or part.role != "holdings"]
+    return kept, {name: error for name, (error, headed) in refused.items() if headed or beside}
+
+
+_EXPORT_WORDS = ("mandate", "constraint", "exposure", "holding")
+
+
+def _export_like(name: str, raw: bytes) -> bool | None:
+    """True for a CSV whose first line, read alone, is a mandate, constraints or holdings header or
+    an exposure report's section title; else None when its name holds an export word (a file of
+    the export only beside a mandate or constraints part: `_parts`); else False."""
+    named = None if any(word in folded(name) for word in _EXPORT_WORDS) else False
+    lines = raw.splitlines()
+    try:
+        first = csv_rows(lines[0]) if lines else []
+    except (csv.Error, CsvDecodeError):  # the first line alone is refused too: the name says
+        return named
+    if not first:
+        return named
+    row = first[0]
+    titled = _is_title(row) and section_key(row[0]) is not None
+    return True if titled or _role(first) is not None or is_holdings(first) else named
+
+
+UNREADABLE = "unreadable"  # the role `recognise` gives a refused export CSV
 
 
 def recognise(files: Mapping[str, bytes]) -> dict[str, str]:
-    """The files that hold a part of the export, with their parts' roles."""
+    """The files that hold a part of the export, with their parts' roles; a CSV of the export
+    that the CSV reader refuses is `unreadable`, so the check runs and reports it."""
+    found, refused = _parts(files)
     roles: dict[str, list[str]] = {}
-    for part in parts(files):
+    for part in found:
         if part.role != "market":
             roles.setdefault(part.file, []).append(part.role)
+    for name in refused:
+        roles.setdefault(name, []).append(UNREADABLE)
     return {name: ", ".join(found) for name, found in roles.items()}
 
 
@@ -537,23 +940,128 @@ def sections(rows: Sequence[tuple[int, Sequence[str]]]) -> dict[str, Section]:
     return found
 
 
-def _holding(sheet: str, number: int, cells: list[Cell], columns: Mapping[str, int]) -> Holding:
+def _holding(
+    sheet: str,
+    number: int,
+    cells: list[Cell],
+    columns: Mapping[str, int],
+    spans: Mapping[tuple[int, int], Span] | None = None,
+) -> Holding:
+    """A row's cells and their text; a percent-formatted cell's text is the percentage shown
+    (`percent_text`). Dates are not converted here: maturity is read from the cell."""
     picked = {
         key: cells[index] if index < len(cells) else Cell("") for key, index in columns.items()
     }
-    return Holding(number, sheet, {key: cell.text for key, cell in picked.items()}, picked)
+    text = {
+        key: percent_text(cell.text, _code(spans or {}, columns[key] + 1, number))
+        if cell.percent_format
+        else cell.text
+        for key, cell in picked.items()
+    }
+    return Holding(number, sheet, text, picked)
 
 
-def holding_rows(raw: bytes, sheet: str, export: Export) -> list[Holding]:
+def holding_rows(raw: bytes, sheet: str, export: Export, *, holdings: bool = True) -> list[Holding]:
     """The rows under the header of `sheet`; rows of empty cells are counted, not read."""
     rows = sheet_rows(raw, sheet)
     if rows is None:
         return []
+    return rows_under_header(rows, sheet, export, _formats(raw, sheet), holdings=holdings)
+
+
+def csv_holding_rows(part: Part, export: Export) -> list[Holding]:
+    """A holdings CSV's rows, as `holding_rows` reads a sheet's: every cell is text."""
+    rows = [(number, [Cell(text) for text in row]) for number, row in part.rows]
+    return rows_under_header(rows, CSV_HOLDINGS, export)
+
+
+_NOTES = ("source:", "note:", "notes:", "disclaimer")
+_LETTERS = re.compile(r"[^\W\d_]+")
+_SENTENCE_WORDS = 4  # a sentence has at least this many words of two letters or more
+
+
+def cell_kind(text: str) -> str:
+    """`empty` (blank), `token` (a vendor error token, `TOKEN`), `not_applicable` (a
+    `NOT_APPLICABLE` marker) or `value`: the one reading of a cell both holdings readers use."""
+    plain = text.strip()
+    if not plain:
+        return "empty"
+    if TOKEN.match(plain):
+        return "token"
+    return "not_applicable" if folded(plain) in NOT_APPLICABLE else "value"
+
+
+_TOTAL_WORD = re.compile(r"(?<![^\W_])(?:grand\s+total|sub[-\s]?totals?|totals?)(?![^\W_])")
+_WORDS = re.compile(r"[a-z0-9]+")
+
+
+def total_label(text: str) -> str | None:
+    """`total` or `subtotal` for a label holding a total word whole (`Total`, `Software Total`,
+    `Total (USD)`, `Top 20 Subtotal`, `Grand Total`) or the whole cell `Sum`, unless it holds a
+    legal form, dots removed (`Total Produce plc`, `Total S.A.`); else None."""
+    said = folded(text).rstrip(":").strip()
+    if said == "sum":
+        return "total"
+    found = _TOTAL_WORD.search(said)
+    if found is None or set(_WORDS.findall(said.replace(".", ""))) & (_LEGAL - {"the"}):
+        return None
+    return "subtotal" if found.group(0).startswith("sub") else "total"
+
+
+def note_label(text: str) -> bool:
+    """A source, note or disclaimer (its start), or a sentence: four words of two letters or
+    more, ending in `.`, `!` or `?`, more than half of them lower case (a name of that length is
+    capitalised, `Bank of America Corp.`; a legal form's single letters are no words, so
+    `Rossini S.à r.l.` is no sentence)."""
+    said = folded(text)
+    if said.startswith(_NOTES):
+        return True
+    words = [word for word in _LETTERS.findall(text) if len(word) > 1]
+    lower = sum(1 for word in words if word[0].islower())
+    return (
+        len(words) >= _SENTENCE_WORDS and said.endswith((".", "!", "?")) and 2 * lower > len(words)
+    )
+
+
+# The cells that identify a position: any of them filled makes the row a position.
+EVIDENCE = ("loan", "figi", "ratings", "cusip", "isin", "sedol", "identifier")
+
+
+def row_kind(texts: Mapping[str, str], first: str) -> str:
+    """`position`, `total` or `note`, the one row rule both holdings readers use (`texts` by
+    holdings column key, `first` the row's first filled cell). A row naming a loan, a FIGI or
+    another identifier or a rating, or a borrower or ticker besides its label, is a position;
+    else its label (the borrower, else `first`) decides: `total_label`, then `note_label`."""
+    if any(cell_kind(texts.get(key, "")) == "value" for key in EVIDENCE):
+        return "position"
+    borrower = texts.get("borrower", "")
+    label = borrower if borrower.strip() else first
+    if any(
+        cell_kind(texts.get(key, "")) == "value" and texts[key] != label
+        for key in ("borrower", "ticker")
+    ):
+        return "position"
+    if total_label(label) is not None:
+        return "total"
+    return "note" if note_label(label) else "position"
+
+
+def rows_under_header(
+    rows: Sequence[tuple[int, list[Cell]]],
+    sheet: str,
+    export: Export,
+    spans: Mapping[tuple[int, int], Span] | None = None,
+    *,
+    holdings: bool = True,
+) -> list[Holding]:
+    """The rows under the holdings header; rows of empty cells are counted, not read, and total,
+    subtotal and note rows (`row_kind`) are noted, not read as positions. Only the holdings sheet
+    (`holdings`) sets the export's holding columns; a market sheet's are its own."""
     header = holdings_header(rows)
     if header is None:
         return []
     start, columns = header
-    if "par" in columns:
+    if "par" in columns and holdings:
         export.holding_columns = dict(columns)
     out: list[Holding] = []
     for number, cells in rows:
@@ -562,18 +1070,47 @@ def holding_rows(raw: bytes, sheet: str, export: Export) -> list[Holding]:
         if not any(cell.text for cell in cells):
             export.empty_rows.setdefault(sheet, []).append(number)
             continue
-        out.append(_holding(sheet, number, cells, columns))
+        texts = {key: cells[i].text for key, i in columns.items() if i < len(cells)}
+        if row_kind(texts, next(cell.text for cell in cells if cell.text)) != "position":
+            export.left_out.setdefault(sheet, []).append(number)
+            continue
+        out.append(_holding(sheet, number, cells, columns, spans))
     return out
 
 
 def read_export(files: Mapping[str, bytes]) -> Export:
+    with _within():
+        return _read_export(files)
+
+
+# The parts the export has one of; a second file holding one is a layout finding (constraints may
+# come from two files, which are compared).
+SINGLE: Mapping[str, str] = {
+    "mandate": "mandate",
+    "exposure": "exposure report",
+    "holdings": "holdings",
+}
+
+
+def _read_export(files: Mapping[str, bytes]) -> Export:
     export = Export()
-    for part in parts(files):
+    found, export.refused = _parts(files)
+    read: dict[str, Part] = {}  # role -> the part last read
+    for part in found:
         export.roles[part.label] = part.role
         if part.role == "market":
-            export.market = holding_rows(files[part.file], part.sheet or "", export)
+            export.market = holding_rows(files[part.file], part.sheet or "", export, holdings=False)
             continue
-        export.files.setdefault(part.role, part.label)
+        if part.role in SINGLE and (before := read.get(part.role)) is not None:
+            export.repeated.setdefault(part.role, [before.label]).append(part.label)
+            if part.role == "holdings":  # the rows read replace the earlier file's
+                for counted in (export.empty_rows, export.left_out):
+                    counted.pop(before.sheet or CSV_HOLDINGS, None)
+        read[part.role] = part
+        if part.role == "constraints":
+            export.files.setdefault(part.role, part.label)
+        else:  # findings name the file whose rows are read: the last
+            export.files[part.role] = part.label
         rows = [(number, list(row)) for number, row in part.rows]
         if part.role == "mandate":
             export.mandate = rows
@@ -582,9 +1119,12 @@ def read_export(files: Mapping[str, bytes]) -> Export:
             export.constraints.append((part.label, rows, header))
         elif part.role == "exposure":
             export.sections = sections(rows)
+        elif part.sheet is None:
+            export.book = part.file
+            export.holdings = csv_holding_rows(part, export)
         else:
             export.book = part.file
-            export.holdings = holding_rows(files[part.file], part.sheet or "", export)
+            export.holdings = holding_rows(files[part.file], part.sheet, export)
     return export
 
 
@@ -598,7 +1138,11 @@ def read_export(files: Mapping[str, bytes]) -> Export:
 PRIORITY: Mapping[str, int] = {
     "breach": 0,
     **dict.fromkeys(
-        ("par", "nav", "count", "share", "absent", "metric", "missing", "layout", "column"), 1
+        (
+            *("par", "nav", "count", "share", "absent", "metric", "missing", "layout", "column"),
+            *("repeated", "refused", "maturity"),
+        ),
+        1,
     ),
     **dict.fromkeys(("total", "capital", "headroom", "status", "plausible", "differs"), 2),
     **dict.fromkeys(("stale", "future"), 4),
@@ -669,6 +1213,24 @@ def render(issue: Issue) -> str:
 # --- Typed holdings ------------------------------------------------------------------------------
 
 _NUMERIC = ("par", "bid", "ask", "margin", "ytm", "dm", "change_1m", "change_ytd", "size")
+# The unit a column is stated in; a figure in the other of % and bps is converted exactly, and a
+# figure in any other unit (or with a bound) is unreadable. Other columns take no unit.
+_COLUMN_UNIT = {"margin": "bps", "dm": "bps", "ytm": "%"}
+
+
+def _in_column_unit(key: str, found: Quantity) -> Decimal | None:
+    """The figure in the unit of column `key` (1% = 100 bps), or None when its unit or a bound
+    makes it unreadable there."""
+    if found.operator:
+        return None
+    wanted = _COLUMN_UNIT.get(key, "")
+    if found.unit in ("", wanted):
+        return found.value
+    if wanted == "bps" and found.unit == "%":
+        return found.value.scaleb(2, EXACT)
+    if wanted == "%" and found.unit == "bps":
+        return found.value.scaleb(-2, EXACT)
+    return None
 
 
 @dataclass
@@ -692,10 +1254,11 @@ def type_rows(rows: Sequence[Holding]) -> dict[str, Tally]:
                 tally.tokens.setdefault(key, []).append(holding.row)
                 continue
             found = quantity(text)
-            if found is None or found.approximate:
+            value = None if found is None or found.approximate else _in_column_unit(key, found)
+            if value is None:
                 tally.unreadable.setdefault(key, []).append(holding.row)
             else:
-                holding.numbers[key] = found.value
+                holding.numbers[key] = value
         cell = holding.cells.get("maturity")
         if cell is not None and cell.text and not TOKEN.match(cell.text):
             holding.maturity = read_date(cell)
@@ -771,6 +1334,17 @@ def _weighted(rows: Iterable[tuple[Decimal, Decimal]]) -> Decimal | None:
     return EXACT.divide(sum((EXACT.multiply(w, v) for w, v in pairs), Decimal(0)), weight)
 
 
+def _identified(text: str) -> bool:
+    """An identifier cell that holds a value: not empty, an error token or a not-applicable mark."""
+    return cell_kind(text) == "value"
+
+
+def _unnamed(text: str) -> bool:
+    """An empty cell, a vendor error token (`#N/A N/A`) or a not-applicable marker (`N/A`, `-`):
+    it names nothing."""
+    return cell_kind(text) != "value"
+
+
 def recompute(rows: Sequence[Holding]) -> Recomputed:
     out = Recomputed(sheet=rows[0].sheet if rows else "Holdings")
     priced: list[tuple[Decimal, Decimal]] = []
@@ -782,23 +1356,29 @@ def recompute(rows: Sequence[Holding]) -> Recomputed:
         out.positions += 1
         out.par = EXACT.add(out.par, par)
         key = folded(holding.text.get("borrower", ""))
-        out.names.setdefault(key, holding.text.get("borrower", ""))
-        out.borrowers.setdefault(key, []).append(holding)
-        if holding.text.get("ticker"):
+        if not _unnamed(holding.text.get("borrower", "")):
+            out.names.setdefault(key, holding.text.get("borrower", ""))
+            out.borrowers.setdefault(key, []).append(holding)
+        if _identified(holding.text.get("ticker", "")):
             out.tickers.add(holding.text["ticker"])
-            out.tickers_of.setdefault(key, set()).add(holding.text["ticker"].upper())
+            if not _unnamed(holding.text.get("borrower", "")):
+                out.tickers_of.setdefault(key, set()).add(holding.text["ticker"].upper())
         sector = holding.text.get("sector", "")
+        named = not _unnamed(sector)
         price = mid(holding)
         if price is None:
             out.unpriced.append(holding)
-            out.sectors.setdefault(sector, Decimal(0))
+            if named:
+                out.sectors.setdefault(sector, Decimal(0))
             continue
         value = EXACT.divide(EXACT.multiply(par, price), HUNDRED)
         priced.append((par, price))
         out.priced_par = EXACT.add(out.priced_par, par)
         out.value = EXACT.add(out.value, value)
-        out.sectors[sector] = EXACT.add(out.sectors.get(sector, Decimal(0)), value)
-        out.issuer_value[key] = EXACT.add(out.issuer_value.get(key, Decimal(0)), value)
+        if named:
+            out.sectors[sector] = EXACT.add(out.sectors.get(sector, Decimal(0)), value)
+        if not _unnamed(holding.text.get("borrower", "")):
+            out.issuer_value[key] = EXACT.add(out.issuer_value.get(key, Decimal(0)), value)
         if lien(holding) == "second":
             out.second_lien = EXACT.add(out.second_lien, value)
     out.price = _weighted(priced)
@@ -969,13 +1549,17 @@ def _figi_findings(file: str, sheet: str, rows: Sequence[Holding], findings: Fin
         findings.add(file, sheet, "FIGI", problem, "figi")
     used: dict[str, list[Holding]] = {}
     for holding in rows:
-        if holding.text.get("figi"):
+        if _identified(holding.text.get("figi", "")):
             used.setdefault(holding.text["figi"], []).append(holding)
     for figi, held in used.items():
         if len(held) < 2:
             continue
         loans = {folded(h.text.get("loan", "")) for h in held}
-        borrowers = {folded(h.text.get("borrower", "")) for h in held}
+        borrowers = {
+            folded(h.text.get("borrower", ""))
+            for h in held
+            if not _unnamed(h.text.get("borrower", ""))
+        }
         what = (
             "different borrowers"
             if len(borrowers) > 1
@@ -991,7 +1575,7 @@ def _ticker_findings(file: str, sheet: str, rows: Sequence[Holding], findings: F
     names: dict[str, dict[str, int]] = {}
     for holding in rows:
         ticker, name = holding.text.get("ticker", ""), holding.text.get("borrower", "")
-        if ticker and name:
+        if _identified(ticker) and name and not _unnamed(name):
             names.setdefault(ticker, {}).setdefault(name, holding.row)
     for ticker, borrowers in names.items():
         if len(borrowers) > 1:
@@ -1008,7 +1592,7 @@ def _name_findings(file: str, sheet: str, rows: Sequence[Holding], findings: Fin
             problem = f"borrower name '{shown}' on row {holding.row} holds damaged characters"
             findings.add(file, sheet, "Borrower Name", problem, "name")
         ranking = holding.text.get("ranking", "")
-        if ranking and RATING_LIKE.match(ranking):
+        if cell_kind(ranking) == "value" and RATING_LIKE.match(ranking):
             problem = f"Ranking on row {holding.row} holds a rating, '{ranking}'"
             findings.add(file, sheet, "Ranking", problem, "ranking")
 
@@ -1017,15 +1601,31 @@ def rating_findings(file: str, rows: Sequence[Holding], findings: Findings) -> N
     missing: list[int] = []
     withdrawn: list[int] = []
     watch: list[int] = []
+    unread: dict[int, str] = {}
     for holding in rows:
-        parts = [part.strip() for part in _AGENCIES.split(holding.text.get("ratings", ""))]
+        text = holding.text.get("ratings", "")
+        parts = [part.strip() for part in agency_parts(text)]
         if any(TOKEN.match(part) for part in parts if part):
             missing.append(holding.row)
-        if any(part.upper() in WITHDRAWN for part in parts):
+        if any(not_rated(part) for part in parts if part):
             withdrawn.append(holding.row)
         if any("*" in part for part in parts):
             watch.append(holding.row)
+        named = [part for part in parts if part]
+        if (
+            named
+            and not any(TOKEN.match(part) or not_rated(part) for part in named)
+            and "lien" not in folded(text)  # a ranking in Ratings has its own finding
+            and rating_number(holding) is None
+        ):
+            unread[holding.row] = text.strip()
     sheet = rows[0].sheet if rows else "Holdings"
+    if unread:
+        listed = "; ".join(f"'{text}' (row {row})" for row, text in unread.items())
+        problem = (
+            f"Ratings names no rating on Moody's or S&P's scale, so it is read as unrated: {listed}"
+        )
+        findings.add(file, sheet, "Ratings", problem, "token")
     if missing:
         problem = f"Ratings holds a vendor error token for an agency on {rows_named(missing)}"
         findings.add(file, sheet, "Ratings", problem, "token")
@@ -1052,6 +1652,22 @@ def lien_findings(file: str, rows: Sequence[Holding], findings: Findings) -> Non
         findings.add(file, rows[0].sheet, "Ranking", problem, "lien")
 
 
+def unnamed_findings(file: str, rows: Sequence[Holding], findings: Findings) -> None:
+    """Positions with no sector or no borrower name (empty, or a vendor error token): left out of
+    the sector and borrower counts and shares, kept in the market value, and never named."""
+    lacking = {
+        column: [h.row for h in rows if "par" in h.numbers and _unnamed(h.text.get(key, ""))]
+        for column, key in (("Index Sector", "sector"), ("Borrower", "borrower"))
+    }
+    parts = [f"{column} on {rows_named(numbers)}" for column, numbers in lacking.items() if numbers]
+    if parts:
+        problem = (
+            f"no sector or borrower name: {'; '.join(parts)}; left out of the sector and borrower "
+            "counts and shares, kept in the market value, never counted as a name"
+        )
+        findings.add(file, rows[0].sheet, "Index Sector", problem, "unnamed")
+
+
 def par_findings(file: str, rows: Sequence[Holding], findings: Findings) -> None:
     lacking = [h.row for h in rows if "par" not in h.numbers]
     if lacking:
@@ -1061,6 +1677,28 @@ def par_findings(file: str, rows: Sequence[Holding], findings: Findings) -> None
             "empty cell)"
         )
         findings.add(file, rows[0].sheet, "Holdings (par)", problem, "par_cell")
+
+
+def file_findings(export: Export, findings: Findings) -> None:
+    """A part held by two files (the last one's rows are read), and a CSV of the export that the
+    CSV reader refuses (none of it is read)."""
+    for role, labels in export.repeated.items():
+        problem = (
+            f"{count(len(labels), 'file')} hold the {SINGLE[role]}: {', '.join(labels)}; check "
+            "one export at a time"
+        )
+        findings.add(labels[-1], "layout", "files", problem, "repeated")
+    for name, error in export.refused.items():
+        problem = f"the CSV reader refuses the file ({error}), so no part of it is read"
+        findings.add(name, "layout", "file", problem, "refused")
+
+
+def left_out_notes(export: Export, findings: Findings) -> None:
+    for sheet, numbers in export.left_out.items():
+        findings.notes.append(
+            f"{sheet}: total, subtotal and note rows on {rows_named(numbers)}; not read as "
+            "positions"
+        )
 
 
 def empty_row_findings(file: str, export: Export, findings: Findings) -> None:
@@ -1333,12 +1971,17 @@ def _yield_note(found: Recomputed) -> str:
 
 
 def _life_note(shape: Profile) -> str:
+    undated = (
+        f"; it leaves out {count(len(shape.undated), 'position')} with no maturity"
+        if shape.undated
+        else ""
+    )
     if not shape.centuries or shape.life_corrected is None:
-        return ""
+        return undated
     fixed = plain(shape.life_corrected.quantize(SHOWN, context=EXACT))
     return (
         f"; with the {count(shape.centuries, 'maturity')} before 1950 read as 20xx it would be "
-        f"{fixed} yrs (not applied)"
+        f"{fixed} yrs (not applied){undated}"
     )
 
 
@@ -1474,6 +2117,12 @@ def _internal_findings(file: str, claims: Mapping[str, Claim], findings: Finding
     if price is not None and nav is not None and par is not None and par.value.value:
         ratio = share(nav.value.value, par.value.value)
         allowed = EXACT.add(price.value.half_unit, Decimal("0.0005"))
+        if nav.value.value:  # the ratio of two rounded figures: each one's relative rounding
+            relative = EXACT.add(
+                EXACT.divide(nav.value.half_unit, EXACT.abs(nav.value.value)),
+                EXACT.divide(par.value.half_unit, EXACT.abs(par.value.value)),
+            )
+            allowed = EXACT.add(allowed, EXACT.multiply(EXACT.abs(ratio), relative))
         if EXACT.abs(EXACT.subtract(price.value.value, ratio)) > allowed:
             problem = (
                 f"the weighted average price is stated as {price.text}; the stated NAV over the "
@@ -1539,13 +2188,20 @@ def _cell_text(row: Sequence[str], index: int | None) -> str:
     return row[index] if index is not None and index < len(row) else ""
 
 
-def _label_kind(label: str) -> str:
-    text = folded(label)
-    if "subtotal" in text:
-        return "subtotal"
-    if "total" in text:
-        return "total"
-    return "other" if text.startswith("other") else "row"
+def _label_kind(label: str, rank: str = "") -> str:
+    """`row` for a ranked row (an issuer, whatever its name: `Total Produce`), else `total` or
+    `subtotal` (`total_label`), `other` (`Other ...`) or `row`."""
+    if rank.strip():
+        return "row"
+    found = total_label(label)
+    if found is not None:
+        return found
+    return "other" if folded(label).startswith("other") else "row"
+
+
+def _rank(row: Sequence[str], columns: Columns) -> str:
+    """The row's first cell when the label is not in it: the rank of a ranked section."""
+    return row[0] if columns.name != 0 and row else ""
 
 
 def total_findings(file: str, section: Section, findings: Findings) -> None:
@@ -1566,7 +2222,7 @@ def _column_totals(
     silent: dict[str, list[str]] = {"row": [], "other": []}  # rows stating nothing here
     for number, row in section.rows:
         label = label_of(row, columns)
-        text, kind = _cell_text(row, index), _label_kind(label)
+        text, kind = _cell_text(row, index), _label_kind(label, _rank(row, columns))
         stated = quantity(text) if text else None
         if kind in added:
             (added[kind].append(stated) if stated is not None else silent[kind].append(label))
@@ -1710,7 +2366,7 @@ def holding_section_findings(export: Export, found: Recomputed, findings: Findin
     matched: list[str] = []
     for number, row in section.rows:
         name = label_of(row, columns)
-        if _label_kind(name) != "row" or not name:
+        if _label_kind(name, _rank(row, columns)) != "row" or not name:
             continue
         how, keys = match_issuer(name, found)
         cell = f"row {number}"
@@ -1794,8 +2450,8 @@ def sector_section_findings(export: Export, found: Recomputed, findings: Finding
         if (
             limit is not None
             and limit.operator != ">="
-            and exact > limit.value
-            and ("breach" not in folded(status))
+            and _breached(replace(limit, operator="<="), exact)
+            and not is_breach_status(status)
         ):
             problem = (
                 f"{name}: the holdings give {pct(exact)} against the limit "
@@ -1819,13 +2475,27 @@ _CONSTRAINT_COLUMNS = {
 }
 # A cell that says "not applicable" (an em or en dash, a hyphen, n/a): no figure, and no defect.
 NOT_APPLICABLE = frozenset({"—", "–", "-", "n/a", "na", "not applicable"})
+# An agency's part that gives no rating, folded: withdrawn or not rated (WR, NR), not available
+# (N/A, N/R), the words, or a not-applicable mark. Both holdings readers use this one set.
+NOT_RATED = frozenset(
+    {*(mark.casefold() for mark in WITHDRAWN | NOT_AVAILABLE), "not rated", "unrated"}
+    | NOT_APPLICABLE
+)
+
+
+def not_rated(part: str) -> bool:
+    """A Ratings cell's agency part that says the agency gives no rating (`NOT_RATED`)."""
+    return folded(part) in NOT_RATED
+
+
 _MAXIMUM = re.compile(r"\b(?:max|maximum|at most|up to|no more than)\b")
 _EXCLUDED = re.compile(r"\b(?:exclu\w*|prohibit\w*|not permitted)")
 _MINIMUM = re.compile(r"\b(?:min|minimum|at least|no less than)\b")
 _NAMED = re.compile(
-    r"\(largest:\s*(?P<name>[^)]+)\)|largest (?:issuer|sector|obligor):\s*(?P<after>.+)$"
+    r"\(largest:\s*(?P<name>[^)]+)\)|largest (?:issuer|sector|obligor):\s*(?P<after>.+)$",
+    re.IGNORECASE,
 )
-_ORDINAL = re.compile(r"\b(?P<n>\d+)(?:st|nd|rd|th) largest sector\b")
+_ORDINAL = re.compile(r"\b(?P<n>\d+)(?:st|nd|rd|th) largest sector\b", re.IGNORECASE)
 
 
 def _same_family(a: Quantity, b: Quantity) -> bool:
@@ -1833,7 +2503,9 @@ def _same_family(a: Quantity, b: Quantity) -> bool:
 
 
 def _breached(limit: Quantity, value: Decimal) -> bool:
-    return value > limit.value if limit.operator == "<=" else value < limit.value
+    if limit.operator == "<=":
+        return value >= limit.value if limit.strict else value > limit.value
+    return value <= limit.value if limit.strict else value < limit.value
 
 
 @dataclass(frozen=True)
@@ -2103,7 +2775,7 @@ def _own_arithmetic(
 ) -> None:
     where, cell = "Constraints", f"row {item.number}"
     status = item.text("status")
-    if status and _breached(limit, current.value) != ("breach" in folded(status)):
+    if status and _breached(limit, current.value) != is_breach_status(status):
         problem = (
             f"{item.label}: status {status} with current value {item.cells['current']} against "
             f"the limit {item.cells['limit']}"
@@ -2113,7 +2785,8 @@ def _own_arithmetic(
     if headroom is not None and _same_family(headroom, limit):
         room = EXACT.subtract(limit.value, current.value)
         expected = room if limit.operator == "<=" else room.copy_negate()
-        if not within(headroom, expected):
+        # The limit is a policy figure, exact; the current value is a stated, rounded measure.
+        if not within(headroom, expected, extra=current.half_unit):
             problem = (
                 f"{item.label}: headroom {item.cells['headroom']} is not the limit "
                 f"{item.cells['limit']} less the current value {item.cells['current']} "
@@ -2147,7 +2820,7 @@ def _against_holdings(
         note=goal.note,
     )
     status = item.text("status")
-    if _breached(limit, goal.value) and "breach" not in folded(status):
+    if _breached(limit, goal.value) and not is_breach_status(status):
         problem = (
             f"{item.label}: on the holdings' {_unit_text(goal)} ({goal.what}) the limit "
             f"{item.cells['limit']} is breached; the status says {status or 'none'}"
@@ -2395,6 +3068,7 @@ def validate_export(files: Mapping[str, bytes], *, run_date: date | None = None)
     holdings as the authority. Findings come most consequential first (`PRIORITY`)."""
     findings = Findings()
     export = read_export(files)
+    file_findings(export, findings)
     rows = [*export.holdings, *export.market]
     tallies = type_rows(rows)
     found = recompute(export.holdings)
@@ -2418,14 +3092,15 @@ def validate_export(files: Mapping[str, bytes], *, run_date: date | None = None)
     if "ratings" in export.sections and export.book:
         notes.append(BUCKET_RULE)
     order = sorted(export.roles.items(), key=lambda item: (ROLES.index(item[1]), item[0]))
+    order += [(name, UNREADABLE) for name in export.refused]
     return ExportReport(
         ok=not findings.issues,
         rows=found.positions,
         issues=findings.ordered(),
         files=tuple(order),
-        recomputed=recomputed_lines(found) if export.book else (),
+        recomputed=recomputed_lines(found) if export.book and not export.repeated else (),
         notes=tuple(notes),
-        table=tuple(findings.table),
+        table=() if export.repeated else tuple(findings.table),
     )
 
 
@@ -2465,6 +3140,7 @@ def _holdings_checks(
     if export.holdings:
         par_findings(file, export.holdings, findings)
         lien_findings(file, export.holdings, findings)
+        unnamed_findings(file, export.holdings, findings)
         tranche_findings(file, export.holdings, findings)
         borrower_ticker_findings(file, export.holdings, findings)
     range_findings(file, rows, found, findings)
@@ -2475,12 +3151,31 @@ def _holdings_checks(
         if sheet_rows_:
             rating_findings(file, sheet_rows_, findings)
     empty_row_findings(file, export, findings)
+    left_out_notes(export, findings)
 
 
 def validate_export_paths(paths: Sequence[Path], *, run_date: date | None = None) -> ExportReport:
     """`validate_export` on files on disk; a file that cannot be read is the one issue."""
+    if not paths:
+        issue = Issue(
+            file="(none)",
+            sheet="file",
+            cell="A1",
+            problem="no CSV or XLSX file was given, so nothing was checked",
+            fix="give the export's files, or a folder that holds them",
+        )
+        return ExportReport(ok=False, rows=0, issues=(issue,))
     files: dict[str, bytes] = {}
     for path in paths:
+        if path.name in files:
+            issue = Issue(
+                file=path.name,
+                sheet="file",
+                cell="A1",
+                problem="two files have this name, so the check cannot say which one is the export",
+                fix="keep one copy of each file (move an archive folder out of the export folder)",
+            )
+            return ExportReport(ok=False, rows=0, issues=(issue,))
         try:
             files[path.name] = path.read_bytes()
         except OSError as error:
@@ -2534,7 +3229,9 @@ YEAR_DAYS = Decimal("365.25")
 
 
 def rating_number(holding: Holding) -> int | None:
-    parts = [WATCH.sub("", p.strip()) for p in _AGENCIES.split(holding.text.get("ratings", ""))]
+    parts = [WATCH.sub("", p.strip()) for p in agency_parts(holding.text.get("ratings", ""))]
+    if len(parts) == 1:  # one rating: Moody's when it is on Moody's scale, else S&P's
+        parts = [parts[0], parts[0]]
     for scale, part in zip((MOODYS, SP), (*parts, "", ""), strict=False):
         if part in scale:
             return scale.index(part) + 1
@@ -2548,19 +3245,47 @@ def rating_bucket(holding: Holding) -> str:
     return next(name for name, worst in BUCKETS if number <= worst)
 
 
+# "Below Investment Grade", "Sub-IG", "Non-Investment Grade": the opposite of investment grade, so
+# not the IG bucket, and a range over several buckets (BB, B, CCC): no bucket.
+_NOT_IG = re.compile(r"(?<![a-z])(?:below|sub|non|not)[\s-]+(?:investment|ig(?![a-z]))")
+
+
+_WEAKER = re.compile(r"(?<![a-z])(?:below|lower|worse)(?![a-z])")
+BELOW_IG = ("BB", "B", "CCC")  # the buckets a below-investment-grade row covers
+
+
 def label_bucket(label: str) -> str | None:
-    """The bucket a report's rating row names, or None (e.g. Other) when it names none."""
+    """The bucket a report's rating row names, or None (e.g. Other) when it names none. A
+    below-investment-grade label names one only with one bucket word and no range (`CCC (below
+    IG)`); `Non-IG`, `Sub-IG (BB+ and below)` span several buckets: none of them."""
     text = folded(label)
-    for bucket, words in (
-        ("Unrated", ("unrated", "not rated", "nr")),
-        ("CCC", ("ccc", "caa")),
-        ("IG", ("ig", "investment", "baa", "bbb")),
-        ("BB", ("bb", "ba")),
-        ("B", ("b",)),
-    ):
-        if any(re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z])", text) for w in words):
-            return bucket
-    return None
+    negated = _NOT_IG.search(text) is not None
+    text = _NOT_IG.sub(" ", text)
+    hits = [
+        bucket
+        for bucket, words in (
+            ("Unrated", ("unrated", "not rated", "nr")),
+            ("CCC", ("ccc", "caa")),
+            ("IG", ("ig", "investment", "baa", "bbb")),
+            ("BB", ("bb", "ba")),
+            ("B", ("b",)),
+        )
+        if any(re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z])", text) for w in words)
+    ]
+    if negated and (len(hits) != 1 or hits[0] == "IG" or _WEAKER.search(text)):
+        return None
+    return hits[0] if hits else None
+
+
+def _row_buckets(name: str) -> tuple[str, ...]:
+    """The buckets a report's rating row covers: the one it names, or BB, B and CCC for a
+    below-investment-grade row that names none (`Non-IG`)."""
+    if _label_kind(name) != "row":
+        return ()
+    bucket = label_bucket(name)
+    if bucket is not None:
+        return (bucket,)
+    return BELOW_IG if _NOT_IG.search(folded(name)) else ()
 
 
 def corrected(when: date) -> date:
@@ -2584,6 +3309,7 @@ class Profile:
     life: Decimal | None = None
     life_corrected: Decimal | None = None
     by_maturity: list[tuple[date, date, Decimal]] = field(default_factory=list)  # given, fixed, mv
+    undated: list[tuple[int, Decimal]] = field(default_factory=list)  # priced, no maturity: row, mv
     centuries: int = 0
 
 
@@ -2597,7 +3323,8 @@ def profile(rows: Sequence[Holding], as_of: date | None) -> Profile:
         value = EXACT.divide(EXACT.multiply(par, price), HUNDRED)
         bucket = rating_bucket(holding)
         out.buckets[bucket] = EXACT.add(out.buckets.get(bucket, Decimal(0)), value)
-        out.bucket_borrowers.setdefault(bucket, set()).add(folded(holding.text["borrower"]))
+        if not _unnamed(holding.text["borrower"]):
+            out.bucket_borrowers.setdefault(bucket, set()).add(folded(holding.text["borrower"]))
         out.liens[lien(holding)] = EXACT.add(out.liens.get(lien(holding), Decimal(0)), value)
         if holding.maturity is not None:
             fixed = corrected(holding.maturity)
@@ -2605,6 +3332,8 @@ def profile(rows: Sequence[Holding], as_of: date | None) -> Profile:
             out.by_maturity.append((holding.maturity, fixed, value))
             if as_of is not None:
                 lives.append((par, years_to(holding.maturity, as_of), years_to(fixed, as_of)))
+        else:
+            out.undated.append((holding.row, value))
     out.life = _weighted((w, given) for w, given, _ in lives)
     out.life_corrected = _weighted((w, fixed) for w, _, fixed in lives)
     return out
@@ -2635,6 +3364,8 @@ def maturity_bounds(label: str) -> tuple[Decimal, Decimal] | int | None:
 def maturity_value(
     found: Profile, bounds: tuple[Decimal, Decimal] | int, as_of: date | None, fixed: bool
 ) -> Decimal | None:
+    if not found.by_maturity:
+        return None
     total = Decimal(0)
     for given, mended, value in found.by_maturity:
         when = mended if fixed else given
@@ -2693,7 +3424,7 @@ def borrower_ticker_findings(file: str, rows: Sequence[Holding], findings: Findi
     shown: dict[str, str] = {}
     for holding in rows:
         name, ticker = holding.text.get("borrower", ""), holding.text.get("ticker", "")
-        if name and ticker:
+        if name and _identified(ticker) and not _unnamed(name):
             shown.setdefault(folded(name), name)
             tickers.setdefault(folded(name), {}).setdefault(ticker, holding.row)
     for key, found in tickers.items():
@@ -2731,12 +3462,15 @@ def rating_section_findings(
     listed: set[str] = set()
     for number, row in section.rows:
         name = label_of(row, columns)
-        bucket = label_bucket(name) if _label_kind(name) == "row" else None
-        if bucket is None:
+        buckets = _row_buckets(name)
+        if not buckets:
             continue
-        listed.add(bucket)
-        borrowers = Decimal(len(shape.bucket_borrowers.get(bucket, ())))
-        value = share(shape.buckets.get(bucket, Decimal(0)), found.value)
+        listed.update(buckets)
+        held = set().union(*(shape.bucket_borrowers.get(b, set()) for b in buckets))
+        borrowers = Decimal(len(held))
+        held_value = sum((shape.buckets.get(b, Decimal(0)) for b in buckets), Decimal(0))
+        value = share(held_value, found.value)
+        bucket = ", ".join(buckets)
         for index, label, exact, how in (
             (columns.pct, "its share", value, {"marked": True, "shown": pct}),
             (columns.count, "its issuer count", borrowers, {"shown": _count}),
@@ -2748,12 +3482,17 @@ def rating_section_findings(
                 _claim_finding(file, claim, words, exact, findings, fix="share", **how)
     for bucket, value in shape.buckets.items():
         if bucket not in listed and value:
-            issuers = count(len(shape.bucket_borrowers[bucket]), "issuer")
+            issuers = count(len(shape.bucket_borrowers.get(bucket, ())), "issuer")
             problem = (
                 f"the report lists no {bucket} row; the holdings put "
                 f"{pct(share(value, found.value))} ({issuers}) there"
             )
             findings.add(file, section.title, "rows", problem, "share")
+
+
+def _comparable_bucket(row: Sequence[str], columns: Columns) -> bool:
+    name = label_of(row, columns)
+    return _label_kind(name) == "row" and maturity_bounds(name) is not None
 
 
 def maturity_section_findings(
@@ -2765,6 +3504,18 @@ def maturity_section_findings(
     if section is None or not found.value:
         return
     file, columns = export.files["exposure"], section_columns(section.header)
+    spare = sum((value for _, value in shape.undated), Decimal(0))
+    if shape.undated and any(_comparable_bucket(row, columns) for _, row in section.rows):
+        problem = (
+            "no priced holding has a maturity, so the report's maturity buckets cannot be checked"
+            if not shape.by_maturity
+            else f"the priced holdings on {rows_named([row for row, _ in shape.undated])} "
+            f"({money(spare)}) have no maturity, so each maturity bucket is checked against a "
+            "range: the dated holdings' figure up to that amount more"
+        )
+        findings.add(file, section.title, "rows", problem, "maturity")
+    if not shape.by_maturity:
+        return
     for number, row in section.rows:
         name = label_of(row, columns)
         bounds = maturity_bounds(name) if _label_kind(name) == "row" else None
@@ -2785,6 +3536,10 @@ def maturity_section_findings(
             text, stated = _stated(row, index)
             if stated is None:
                 continue
+            goal = exact
+            if spare:  # the undated holdings may fall in this bucket: any figure up to theirs
+                high = EXACT.add(exact, spare if shown is money else share(spare, found.value))
+                goal = min(max(stated.value, exact), high)
             note = (
                 f"; with the maturities before 1950 read as 20xx it would be {shown(other)} "
                 "(not applied)"
@@ -2796,7 +3551,7 @@ def maturity_section_findings(
                 file,
                 claim,
                 f"maturity bucket {name}: {label}",
-                exact,
+                goal,
                 findings,
                 fix="share",
                 marked=True,

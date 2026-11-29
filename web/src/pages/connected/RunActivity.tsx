@@ -1,52 +1,29 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { PlayCircle } from "@untitledui/icons";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/alert/Alert";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
-import { Table } from "@/components/application/table/table";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import { ProgressBar } from "@/components/base/progress-indicators/progress-indicators";
-import { StatusBadge } from "@/components/status/StatusBadge";
-import { StatusShape } from "@/components/status/shapes";
 import { Skeleton } from "@/components/gap/Skeleton";
+import { StatusShape } from "@/components/status/shapes";
 import { PageHeader } from "../../shell/PageHeader";
 import { TextLink } from "../run/TextLink";
+import { getActivity, serviceText, type Activity, type Mode } from "./api";
+import { Figure, GapNote, Tile } from "./report/overview/Tile";
 import {
-  getActivity,
-  moduleName,
-  pathwayName,
-  serviceText,
-  type Activity,
-  type EndedRun,
-  type LiveRun,
-  type ConnectedModuleState,
-} from "./api";
-import { heading } from "./layout";
-import { finishedFigure, stamp } from "./runFigures";
+  EndedRow,
+  RunGroup,
+  RunningRow,
+  runPath,
+  WaitingRow,
+  type EndedRunWithResume,
+  type LiveRunWithResume,
+} from "./runActivityParts";
+import { stamp } from "./runFigures";
+import { useCanPrepare } from "./runProgressParts";
 
 const RELOAD_MS = 5000;
-const STEP = {
-  done: "Finished",
-  running: "Running",
-  stopped: "Interrupted",
-  waiting: "Queued",
-} as const satisfies Record<ConnectedModuleState, string>;
-const ENDED = {
-  failed: "Failed",
-  capped: "Capped",
-  rejected: "Rejected",
-  interrupted: "Interrupted",
-} as const satisfies Record<EndedRun["status"], string>;
-const panel = "rounded-ds-lg border border-border-subtle bg-surface-card shadow-1";
 const RUN_LINK = 'a[href^="/run/"]';
-
-const runPath = (run: { id: string }) => `/run/${encodeURIComponent(run.id)}`;
-const fileCount = (run: LiveRun) =>
-  run.files > 0 && `${String(run.files)} source file${run.files === 1 ? "" : "s"}`;
-const texts = (...parts: (string | false)[]) =>
-  parts.filter((part): part is string => Boolean(part));
-/** Why a run is not moving, and the name warning: the card and the waiting row both say them. */
-const notes = (run: LiveRun) =>
-  texts(serviceText(run.reason), run.name_differs && "Issuer name differs from earlier runs");
 
 /**
  * The list, re-read while the page is open. A read that fails is never shown as an empty list:
@@ -79,186 +56,34 @@ function useActivity(beforeUpdate: (next: Activity) => void) {
   return { read, failed };
 }
 
-function Tally({ counts }: { counts: [string, number][] }) {
-  return (
-    <dl className="flex flex-wrap gap-x-8 gap-y-3">
-      {counts.map(([term, count]) => (
-        <div key={term}>
-          <dt className="text-sm text-text-tertiary">{term}</dt>
-          <dd className="text-2xl font-medium text-text-primary tabular-nums">{count}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-function RunIssuerLink({ run }: { run: Pick<LiveRun, "id" | "issuer_name"> }) {
-  return (
-    <TextLink href={runPath(run)} className="whitespace-normal wrap-anywhere">
-      {run.issuer_name || "Issuer not named"}
-    </TextLink>
-  );
-}
-
-function RunningCard({ run }: { run: LiveRun }) {
-  const { bar } = finishedFigure(run);
-  const line = texts(
-    run.submitted_by && `submitted by ${run.submitted_by}`,
-    run.started_at && `started ${stamp(run.started_at)}`,
-  ).join(" · ");
-  const foot = texts(fileCount(run), ...notes(run));
-  return (
-    <li className={`${panel} flex flex-col gap-4 p-5`}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-body font-semibold text-balance wrap-anywhere">
-            <RunIssuerLink run={run} />
-          </h3>
-          {line && (
-            <p className="reading-copy mt-0.5 text-small text-text-tertiary tabular-nums">{line}</p>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge color="gray">{pathwayName(run.pathway)}</Badge>
-          <StatusBadge set="Run states" state="Running" />
-          {run.stalled && (
-            <Badge color="warning" className="gap-1.5 pl-2" icon={<StatusShape shape="triangle" />}>
-              No activity in the last hour
-            </Badge>
-          )}
-        </div>
-      </div>
-      {run.modules.length > 0 && (
-        <>
-          {bar && <ProgressBar value={bar.value} max={bar.max} label={bar.label} />}
-          <ul aria-label="Modules" className="flex flex-wrap gap-1.5">
-            {run.modules.map(([code, state]) => (
-              <li key={code} className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 text-sm wrap-anywhere text-text-secondary">
-                  {moduleName(code)}
-                </span>
-                <StatusBadge set="Run states" state={STEP[state]} />
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {foot.length > 0 && (
-        <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border-subtle pt-3 text-sm text-text-secondary">
-          {foot.map((text) => (
-            <span key={text} className="min-w-0 wrap-anywhere">
-              {text}
-            </span>
-          ))}
-        </p>
-      )}
-    </li>
-  );
-}
-
-function WaitingTable({ runs, held }: { runs: LiveRun[]; held: string }) {
-  return (
-    <div className={`${panel} overflow-x-auto`}>
-      <Table aria-label="Waiting runs" size="sm">
-        <Table.Header>
-          <Table.Head id="issuer" isRowHeader label="Issuer" />
-          <Table.Head id="pathway" label="Pathway" />
-        </Table.Header>
-        <Table.Body items={runs}>
-          {(run) => (
-            <Table.Row id={run.id}>
-              <Table.Cell className="wrap-anywhere">
-                <RunIssuerLink run={run} />
-                {texts(
-                  texts(
-                    run.submitted_by && `submitted by ${run.submitted_by}`,
-                    fileCount(run),
-                  ).join(" · "),
-                  ...notes(run),
-                  !run.reason && !held && "Waiting for an available run slot.",
-                ).map((text) => (
-                  <span key={text} className="block text-caption">
-                    {text}
-                  </span>
-                ))}
-              </Table.Cell>
-              <Table.Cell>{pathwayName(run.pathway)}</Table.Cell>
-            </Table.Row>
-          )}
-        </Table.Body>
-      </Table>
-    </div>
-  );
-}
-
-function EndedTable({ runs }: { runs: EndedRun[] }) {
-  return (
-    <div className={`${panel} overflow-x-auto`}>
-      <Table aria-label="Runs that ended without a report" size="sm">
-        <Table.Header>
-          <Table.Head id="issuer" isRowHeader label="Issuer" />
-          <Table.Head id="pathway" label="Pathway" />
-          <Table.Head id="state" label="State" />
-          <Table.Head id="ended" label="Ended" />
-          <Table.Head id="reason" label="Reason" />
-        </Table.Header>
-        <Table.Body items={runs}>
-          {(run) => (
-            <Table.Row id={run.id}>
-              <Table.Cell className="wrap-anywhere">
-                <RunIssuerLink run={run} />
-              </Table.Cell>
-              <Table.Cell>{pathwayName(run.pathway)}</Table.Cell>
-              <Table.Cell>
-                <StatusBadge set="Run states" state={ENDED[run.status]} />
-              </Table.Cell>
-              <Table.Cell className="tabular-nums">
-                {run.ended_at ? stamp(run.ended_at) : "Not recorded"}
-              </Table.Cell>
-              <Table.Cell className="wrap-anywhere">{serviceText(run.reason)}</Table.Cell>
-            </Table.Row>
-          )}
-        </Table.Body>
-      </Table>
-    </div>
-  );
-}
-
-function Group({
-  title,
-  group,
-  children,
-}: {
-  title: string;
-  group: LiveRun["status"] | "ended";
-  children: ReactNode;
-}) {
-  return (
-    <section aria-label={title} data-run-group={group} className="grid min-w-0 content-start gap-3">
-      <h2 className={heading}>{title}</h2>
-      {children}
-    </section>
-  );
-}
-
+/** Nothing in flight: one sentence and the one action that changes that. */
 function Empty({ title, children }: { title: string; children: string }) {
   return (
     <EmptyState>
       <EmptyState.Header>
-        <EmptyState.FeaturedIcon />
+        <EmptyState.FeaturedIcon icon={PlayCircle} />
       </EmptyState.Header>
       <EmptyState.Content>
         <EmptyState.Title>{title}</EmptyState.Title>
         <EmptyState.Description>{children}</EmptyState.Description>
       </EmptyState.Content>
-      <EmptyState.Footer>
-        <Button href="/" color="secondary">
-          Open the library
+      <EmptyState.Footer className="flex-wrap items-center justify-center">
+        {/* Secondary, and in the top bar's own words: that bar holds the page's one primary action. */}
+        <Button href="/start" color="secondary" className="max-md:min-h-11">
+          Start run
         </Button>
+        <TextLink href="/" className="min-h-8 items-center">
+          Open the library
+        </TextLink>
       </EmptyState.Footer>
     </EmptyState>
   );
 }
+
+const unreadableText = (count: number) =>
+  count === 1
+    ? "1 run record could not be read and is not listed."
+    : `${String(count)} run records could not be read and are not listed.`;
 
 function groupForRunPath(activity: Activity, path: string) {
   const sameRun = (run: { id: string }) => runPath(run) === path;
@@ -267,245 +92,237 @@ function groupForRunPath(activity: Activity, path: string) {
   );
 }
 
-type FocusMemory = { current: { node: Element; href: string } | null };
-
-/** Remembers a focused run link that the next read moves to another group, and parks focus on the region. */
-function useRememberRunFocus(
-  contentRef: RefObject<HTMLDivElement | null>,
-  focusedRunRef: FocusMemory,
+function secondaryActionRemoved(
+  next: Activity,
+  rowPath: string,
+  group: string,
+  link: HTMLAnchorElement,
 ) {
-  return useCallback(
-    (next: Activity) => {
-      focusedRunRef.current = null;
-      const node = document.activeElement;
-      const region = contentRef.current;
-      if (!node || !region?.contains(node)) return;
-      const link =
-        node.closest<HTMLAnchorElement>(RUN_LINK) ??
-        node.closest("tr")?.querySelector<HTMLAnchorElement>(RUN_LINK);
-      const group = link?.closest<HTMLElement>("[data-run-group]")?.dataset.runGroup;
-      if (!link || !group) return;
-      if (groupForRunPath(next, link.pathname) !== group) {
-        focusedRunRef.current = { node, href: link.href };
-        // Leave the departing grid before it assigns focus to a different run.
-        region.focus({ preventScroll: true });
-      }
-    },
-    [contentRef, focusedRunRef],
+  const endedRow: EndedRunWithResume | undefined = next.ended?.find(
+    (entry) => runPath(entry) === rowPath,
   );
-}
-
-/** Once the old row is gone, puts focus on the same run's link in its new group. */
-function watchRunRemoval(region: HTMLElement, previous: { node: Element; href: string }) {
-  const restoreFocus = () => {
-    if (document.activeElement !== region) return;
-    const link = [...region.querySelectorAll<HTMLAnchorElement>(RUN_LINK)].find(
-      (entry) => entry.href === previous.href,
+  if (link.search === "?resume=1") {
+    return !endedRow || !endedRow.resumable || Boolean(endedRow.active_resume);
+  }
+  if (group === "ended" && link.pathname !== rowPath) {
+    return (
+      !endedRow ||
+      !endedRow.active_resume ||
+      runPath({ id: endedRow.active_resume }) !== link.pathname
     );
-    link?.focus();
-  };
-  let frame: number | undefined;
-  // The React Aria collection can remove the old row in a separate commit from the poll.
-  const restoreAfterRemoval = () => {
-    if (previous.node.isConnected) return;
-    observer.disconnect();
-    frame = requestAnimationFrame(restoreFocus);
-  };
-  const observer = new MutationObserver(restoreAfterRemoval);
-  if (previous.node.isConnected) observer.observe(region, { childList: true, subtree: true });
-  else restoreAfterRemoval();
-  return () => {
-    observer.disconnect();
-    if (frame !== undefined) cancelAnimationFrame(frame);
-  };
-}
-
-function useRestoreRunFocus(
-  contentRef: RefObject<HTMLDivElement | null>,
-  focusedRunRef: FocusMemory,
-  read: Activity | undefined,
-) {
-  useEffect(() => {
-    const previous = focusedRunRef.current;
-    focusedRunRef.current = null;
-    const region = contentRef.current;
-    if (!previous || !region) return;
-    return watchRunRemoval(region, previous);
-  }, [read, contentRef, focusedRunRef]);
-}
-
-function Loading() {
-  return (
-    <div role="status" aria-label="Loading run activity" className="grid gap-4 xl:grid-cols-2">
-      {[0, 1].map((key) => (
-        <div key={key} className={`${panel} p-5`}>
-          <Skeleton lines={5} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function FailedRead({ read }: { read: Activity | undefined }) {
-  return (
-    <Alert
-      tone={read ? "warning" : "error"}
-      title={read ? "Run activity could not be refreshed" : "Run activity could not be read"}
-      action={
-        <Button href="/" size="sm" color="secondary">
-          Open the library
-        </Button>
-      }
-    >
-      {read
-        ? `Showing the list from ${stamp(read.updated)}. This page retries every few seconds.`
-        : "Run status is unknown. This page retries every few seconds. Finished reports are in the library."}
-    </Alert>
-  );
-}
-
-function Unreadable({ count }: { count: number }) {
-  return (
-    <Alert tone="warning" title="Some run records could not be read">
-      {count === 1
-        ? "1 run record could not be read and is not listed."
-        : `${String(count)} run records could not be read and are not listed.`}
-    </Alert>
-  );
-}
-
-function NoRuns({ unreadable }: { unreadable: boolean }) {
-  return (
-    <Empty title={unreadable ? "No active runs listed" : "No run in progress"}>
-      {unreadable
-        ? "Other runs may be in progress if their records could not be read."
-        : "No run is running or waiting. Finished runs are in the library."}
-    </Empty>
-  );
-}
-
-/** The notices between the counts and the run lists: the library link, a failed read, held and unreadable records, the empty state. */
-function Notices({
-  read,
-  failed,
-  listed,
-}: {
-  read: Activity | undefined;
-  failed: boolean;
-  listed: number;
-}) {
-  return (
-    <>
-      {read === undefined && !failed && <Loading />}
-      {read && listed > 0 && <TextLink href="/">Finished runs are in the library</TextLink>}
-      {failed && <FailedRead read={read} />}
-      {read?.held && (
-        <Alert tone="warning" title="Held by the service">
-          <span className="wrap-anywhere">{serviceText(read.held)}</span>
-        </Alert>
-      )}
-      {read?.unreadable ? <Unreadable count={read.unreadable} /> : null}
-      {read && listed === 0 && <NoRuns unreadable={Boolean(read.unreadable)} />}
-    </>
-  );
-}
-
-function ActiveGroups({
-  running,
-  waiting,
-  held,
-}: {
-  running: LiveRun[];
-  waiting: LiveRun[];
-  held: string;
-}) {
-  return (
-    <div
-      className={
-        running.length && waiting.length ? "grid items-start gap-6 xl:grid-cols-2" : undefined
-      }
-    >
-      {running.length > 0 && (
-        <Group title="Running" group="running">
-          <ul className="grid gap-4">
-            {running.map((run) => (
-              <RunningCard key={run.id} run={run} />
-            ))}
-          </ul>
-        </Group>
-      )}
-      {waiting.length > 0 && (
-        <Group title="Waiting" group="queued">
-          <WaitingTable runs={waiting} held={held} />
-        </Group>
-      )}
-    </div>
-  );
-}
-
-function EndedGroup({ ended, total }: { ended: EndedRun[]; total: number }) {
-  return (
-    <Group title="Ended without a report" group="ended">
-      {total > ended.length && (
-        <p className="text-sm text-text-secondary">
-          {`Showing the latest ${String(ended.length)} of ${String(total)}.`}
-        </p>
-      )}
-      <EndedTable runs={ended} />
-    </Group>
-  );
+  }
+  return false;
 }
 
 /** What is running, waiting and ended without a report. A run's own page has its spend, modules and activity. */
-export function RunActivity() {
+export function RunActivity({ mode }: { mode?: Mode }) {
   useEffect(() => {
     document.title = "Run activity — Credit OS";
   }, []);
+  const canPrepare = useCanPrepare();
   const content = useRef<HTMLDivElement>(null);
-  const focusedRun = useRef<{ node: Element; href: string } | null>(null);
-  const rememberRunFocus = useRememberRunFocus(content, focusedRun);
+  const focusedRun = useRef<{ node: Element; href: string; fallbackPath?: string } | null>(null);
+  const rememberRunFocus = useCallback((next: Activity) => {
+    focusedRun.current = null;
+    const node = document.activeElement;
+    const region = content.current;
+    if (!node || !region?.contains(node)) return;
+    const link = node.closest<HTMLAnchorElement>(RUN_LINK);
+    const group = link?.closest<HTMLElement>("[data-run-group]")?.dataset.runGroup;
+    if (!link || !group) return;
+    const rowPath = link.closest<HTMLElement>("[data-run-path]")?.dataset.runPath ?? link.pathname;
+    const movedGroup = groupForRunPath(next, rowPath) !== group;
+    const actionGone = secondaryActionRemoved(next, rowPath, group, link);
+    if (movedGroup || actionGone) {
+      const fallbackPath = link.pathname !== rowPath || Boolean(link.search) ? rowPath : undefined;
+      focusedRun.current = {
+        node,
+        href: link.href,
+        ...(fallbackPath ? { fallbackPath } : {}),
+      };
+      // Leave the departing row before the list moves its run or removes its resume action.
+      region.focus({ preventScroll: true });
+    }
+  }, []);
   const { read, failed } = useActivity(rememberRunFocus);
-  useRestoreRunFocus(content, focusedRun, read);
-  const running = read?.runs.filter((run) => run.status === "running") ?? [];
-  const waiting = read?.runs.filter((run) => run.status === "queued") ?? [];
-  const ended = read?.ended ?? [];
+  useEffect(() => {
+    const previous = focusedRun.current;
+    focusedRun.current = null;
+    const region = content.current;
+    if (!previous || !region) return;
+    const restoreFocus = () => {
+      if (document.activeElement !== region) return;
+      const links = [...region.querySelectorAll<HTMLAnchorElement>(RUN_LINK)];
+      const exact = links.find((entry) => entry.href === previous.href);
+      const fallback = previous.fallbackPath
+        ? links.find((entry) => entry.pathname === previous.fallbackPath && !entry.search)
+        : undefined;
+      (exact ?? fallback)?.focus();
+    };
+    let frame: number | undefined;
+    // The old row can be removed in a separate commit from the poll.
+    const restoreAfterRemoval = () => {
+      if (previous.node.isConnected) return;
+      observer.disconnect();
+      frame = requestAnimationFrame(restoreFocus);
+    };
+    const observer = new MutationObserver(restoreAfterRemoval);
+    if (previous.node.isConnected) observer.observe(region, { childList: true, subtree: true });
+    else restoreAfterRemoval();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [read]);
+  const running: LiveRunWithResume[] = read?.runs.filter((run) => run.status === "running") ?? [];
+  const waiting: LiveRunWithResume[] = read?.runs.filter((run) => run.status === "queued") ?? [];
+  const ended: EndedRunWithResume[] = read?.ended ?? [];
   const endedTotal = Math.max(read?.ended_total ?? 0, ended.length);
+  const none = running.length + waiting.length + ended.length === 0;
   return (
     <>
       <PageHeader
         title="Run activity"
         badges={
-          read && (
-            <span className="text-caption text-text-tertiary tabular-nums">{`Updated ${stamp(read.updated)}`}</span>
-          )
+          <>
+            {mode === "synthetic" && <Badge color="gray">Synthetic test</Badge>}
+            {read && (
+              <span className="text-caption text-text-tertiary tabular-nums">{`Updated ${stamp(read.updated)}`}</span>
+            )}
+          </>
         }
-        actions={<Button href="/start">Start a run</Button>}
       />
       <div
         ref={content}
         role="region"
         aria-label="Runs"
         tabIndex={-1}
-        className="mt-6 grid min-w-0 gap-6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        className="mt-6 grid min-w-0 gap-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       >
-        {read && (
-          <Tally
-            counts={[
-              ["Running", running.length],
-              ["Waiting", waiting.length],
-              ["Ended without a report", endedTotal],
-            ]}
-          />
+        {read && !none && (
+          <dl className="flex flex-wrap items-baseline gap-x-8 gap-y-2">
+            {(
+              [
+                ["Running", running.length],
+                ["Waiting", waiting.length],
+                ["Ended without a report", endedTotal],
+              ] as const
+            ).map(([term, count]) => (
+              <div key={term} className="flex items-baseline gap-2">
+                <dt className="text-small text-text-tertiary">{term}</dt>
+                <dd>
+                  <Figure className="text-h4 font-medium">{String(count)}</Figure>
+                </dd>
+              </div>
+            ))}
+          </dl>
         )}
-        <Notices
-          read={read}
-          failed={failed}
-          listed={running.length + waiting.length + ended.length}
-        />
-        {running.length + waiting.length > 0 && (
-          <ActiveGroups running={running} waiting={waiting} held={read?.held ?? ""} />
+        {read === undefined && !failed && (
+          <div role="status" aria-label="Loading run activity" className="grid gap-4">
+            {["Running", "Ended without a report"].map((title) => (
+              <Tile key={title} span={12} label={`${title}, loading`}>
+                <Skeleton lines={4} />
+              </Tile>
+            ))}
+          </div>
         )}
-        {ended.length > 0 && <EndedGroup ended={ended} total={endedTotal} />}
+        {failed && (
+          <Alert
+            tone={read ? "warning" : "error"}
+            title={read ? "Run activity could not be refreshed" : "Run activity could not be read"}
+            action={
+              <Button href="/" size="sm" color="secondary" className="max-md:min-h-11">
+                Open the library
+              </Button>
+            }
+          >
+            {read
+              ? `Showing the list from ${stamp(read.updated)}. This page retries every few seconds.`
+              : "Run status is unknown. This page retries every few seconds. Finished reports are in the library."}
+          </Alert>
+        )}
+        {failed && read === undefined && (
+          <Tile span={12} label="Runs unknown">
+            <GapNote>Which runs are in flight, waiting or stopped is not known.</GapNote>
+          </Tile>
+        )}
+        {/* Why waiting runs wait is said with them; it is a notice only when none is listed. */}
+        {read?.held && waiting.length === 0 && (
+          <Alert tone="warning" title="Held by the service">
+            <span className="wrap-anywhere">{serviceText(read.held)}</span>
+          </Alert>
+        )}
+        {read?.unreadable ? (
+          none ? (
+            <Alert tone="warning" title="Some run records could not be read">
+              {unreadableText(read.unreadable)}
+            </Alert>
+          ) : (
+            <p role="status" className="flex items-center gap-2 text-small text-warning-text">
+              <span className="flex text-warning-mark">
+                <StatusShape shape="triangle" />
+              </span>
+              {unreadableText(read.unreadable)}
+            </p>
+          )
+        ) : null}
+        {read && none && (
+          <Empty title={read.unreadable ? "No active runs listed" : "No run in progress"}>
+            {read.unreadable
+              ? "Other runs may be in progress if their records could not be read."
+              : "No run is running or waiting. Finished runs are in the library."}
+          </Empty>
+        )}
+        {running.length > 0 && (
+          <RunGroup title="Running" group="running" count={running.length}>
+            {running.map((run) => (
+              <RunningRow key={run.id} run={run} />
+            ))}
+          </RunGroup>
+        )}
+        {ended.length > 0 && (
+          <RunGroup
+            title="Ended without a report"
+            group="ended"
+            count={endedTotal}
+            intro={
+              endedTotal > ended.length && (
+                <p className="text-small text-text-secondary">
+                  {`Showing the latest ${String(ended.length)} of ${String(endedTotal)}.`}{" "}
+                  <span>Earlier ones are not listed on this page.</span>
+                </p>
+              )
+            }
+          >
+            {ended.map((run) => (
+              <EndedRow key={run.id} run={run} canPrepare={canPrepare} />
+            ))}
+          </RunGroup>
+        )}
+        {waiting.length > 0 && (
+          <RunGroup
+            title="Waiting"
+            group="queued"
+            count={waiting.length}
+            intro={
+              read?.held && (
+                <p className="text-small text-text-secondary wrap-anywhere">
+                  <span className="font-medium text-text-primary">Held by the service.</span>{" "}
+                  {serviceText(read.held)}
+                </p>
+              )
+            }
+          >
+            {waiting.map((run) => (
+              <WaitingRow key={run.id} run={run} held={read?.held ?? ""} />
+            ))}
+          </RunGroup>
+        )}
+        {read && !none && (
+          <TextLink href="/" className="min-h-8 items-center max-[480px]:min-h-11">
+            Finished runs are in the library
+          </TextLink>
+        )}
       </div>
     </>
   );

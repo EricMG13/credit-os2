@@ -1,4 +1,4 @@
-import type { ActivityLine, Figure, ModuleStep, ModuleWord } from "../run/slice-activity";
+import type { ActivityLine, ModuleStep, ModuleWord, RunFigure } from "../run/slice-activity";
 import { moduleName, serviceText, type ConnectedRun as Run, type RunEvent } from "./api";
 
 function amount(text: string | null | undefined): { value: number; text: string } | undefined {
@@ -24,7 +24,7 @@ function usd({ text }: { text: string }) {
   return `USD ${String(cents / 100n)}.${String(cents % 100n).padStart(2, "0")}`;
 }
 
-export function spendFigure(run: Run): Figure {
+export function spendFigure(run: Run): RunFigure {
   const spent = amount(run.spent);
   if (spent === undefined)
     return {
@@ -55,7 +55,23 @@ export function spendFigure(run: Run): Figure {
   };
 }
 
-export function finishedFigure(run: Pick<Run, "modules">): Figure {
+/**
+ * The cap and the two parts of cap usage as separate figures, each the service's amount through the
+ * same rounding as `spendFigure`; null where the service gave none (the two parts only together).
+ */
+export function spendParts(run: Pick<Run, "cap" | "settled_spent" | "held">) {
+  const cap = amount(run.cap);
+  const settled = amount(run.settled_spent);
+  const held = amount(run.held);
+  const both = settled !== undefined && held !== undefined;
+  return {
+    cap: cap?.value ? usd(cap) : null,
+    settled: both ? usd(settled) : null,
+    held: both ? usd(held) : null,
+  };
+}
+
+export function finishedFigure(run: Pick<Run, "modules">): RunFigure {
   const modules = run.modules.filter(([code]) => code !== "Report");
   const max = modules.length;
   if (max === 0) return { value: null, bar: null, note: "No analytical modules listed" };
@@ -132,6 +148,18 @@ const MILESTONES = {
   model_not_published: ["Not assessable", "The financial model was unavailable for publication."],
 } as const satisfies Record<RunEvent["kind"], [ActivityLine["state"], string]>;
 
+const warnedKinds = new Set<string>();
+
+/** The milestone for an event kind, or undefined (warned once per kind) for one this build does not
+ * list, such as a newer service's: the feed skips it rather than failing the page. */
+function milestoneFor(kind: string): readonly [ActivityLine["state"], string] | undefined {
+  if (Object.hasOwn(MILESTONES, kind)) return MILESTONES[kind as RunEvent["kind"]];
+  if (!warnedKinds.has(kind)) {
+    warnedKinds.add(kind);
+    console.warn(`Run progress skips an unlisted event kind: ${kind}`);
+  }
+}
+
 export function feedLines(run: Run): ActivityLine[] {
   const lines: ActivityLine[] = [];
   if (run.claimed_at)
@@ -144,9 +172,11 @@ export function feedLines(run: Run): ActivityLine[] {
   if (run.started_at)
     lines.push({ who: "Run", time: clock(run.started_at), state: "Running", text: "Run started." });
   for (const event of run.events ?? []) {
-    const [state, text] = MILESTONES[event.kind];
+    const milestone = milestoneFor(event.kind);
+    if (!milestone) continue;
+    const [state, text] = milestone;
     lines.push({
-      who: event.module ? moduleName(event.module) : "Run",
+      who: event.module ? moduleName(event.module, run.pathway) : "Run",
       time: clock(event.at),
       state,
       text,
@@ -164,7 +194,7 @@ export function feedLines(run: Run): ActivityLine[] {
       who: "Run",
       time: clock(run.ended_at),
       state: word[run.status],
-      text: [`Run ${run.status}.`, serviceText(run.reason)].filter(Boolean).join(" "),
+      text: [`Run ${run.status}.`, serviceText(run.reason, run.pathway)].filter(Boolean).join(" "),
     });
   }
   return lines.reverse();
@@ -184,9 +214,9 @@ export function moduleWord(
 }
 
 /** The module the checks stopped the run at, in a failed run whose recorded stop was the checks':
- * of the modules its log started and has not accepted since, the earliest in plan order
- * (`run.modules`). Modules can run at once, and the run stops at the earliest failed one; the
- * others in flight are bystanders. The last started module is the fallback. A run that ended any
+ * the open module (started and not accepted since) whose drafts the record says were rejected last;
+ * where it names none, the earliest open module in plan order (`run.modules`: modules can run at
+ * once and the others in flight are bystanders), then the last started module. A run that ended any
  * other way (a model provider's call, the ruling, an interruption, a launcher that exited, a
  * failure the scheduler found after a clean exit) has none. */
 function refusedModule(run: Run) {
@@ -199,7 +229,12 @@ function refusedModule(run: Run) {
     if (event.kind === "module_accepted") accepted.set(event.module, index);
   });
   const open = (code: string) => (started.get(code) ?? -1) > (accepted.get(code) ?? -1);
+  // The module whose drafts the record says the checks rejected last is where the run stopped.
+  const rejected = (run.events ?? [])
+    .filter((event) => event.kind === "draft_rejected" && event.module && open(event.module))
+    .at(-1)?.module;
   return (
+    rejected ??
     run.modules.map(([code]) => code).find((code) => code !== "Report" && open(code)) ??
     (run.events ?? []).filter((event) => event.kind === "module_started").at(-1)?.module
   );
@@ -227,7 +262,7 @@ export function moduleSteps(
     const word = published ? "Not assessable" : moduleWord(state, live, code === refused);
     return {
       kind: "module",
-      name: moduleName(code),
+      name: moduleName(code, run.pathway),
       state: word,
       detail: word === "Not assessable" && !published ? stoppedDetail(run, code) : null,
     };

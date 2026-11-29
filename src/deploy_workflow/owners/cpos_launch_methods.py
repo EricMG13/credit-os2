@@ -2,6 +2,11 @@
 module (moved from ``cpos_launch``; the launcher re-exports every name).
 """
 
+import re
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
 from deploy_workflow.prose_checks import DATA_MODULES
 
 _SKILLS = "docs/reuse/selected-methods/skills/"
@@ -165,12 +170,319 @@ READER_LAYER = (
     # ends at the next `####` heading, so the appendix rule needs its own entry.
     _APPENDIX,
 )
-METHODS: dict[str, tuple[str, ...]] = {
-    module: (
+
+
+def _method_of(module: str, paths: tuple[str, ...], *, scoped: bool) -> tuple[str, ...]:
+    """The sections one module is sent, in order: its files (and the Confidence Score rules when
+    any of them is a selected skill's), the reader layer unless it is a data module, and its
+    register-scope section when ``scoped``."""
+    return (
         *((*paths, _SCORE) if any(p.startswith(_SKILLS) for p in paths) else paths),
         *(() if module in DATA_MODULES else READER_LAYER),
-        *((f"{REGISTER_SCOPE} § {module}",) if module in REGISTER_SCOPE_MODULES else ()),
+        *((f"{REGISTER_SCOPE} § {module}",) if scoped else ()),
     )
+
+
+METHODS: dict[str, tuple[str, ...]] = {
+    module: _method_of(module, paths, scoped=module in REGISTER_SCOPE_MODULES)
     for module, paths in _SELECTED.items()
 }
+# Owner, 2026-11-25 (ruling R12, plan C1 and C2): the method a (pathway, module) is sent in place of
+# `METHODS[module]`. Credit screening runs CP-L10 as the archived five-screen method (SKILL.md, the
+# five adaptive methods, the lite policy and the five schema references) instead of the one page
+# the deactivated short snapshot is sent. The five `*payload.schema.txt` files are not sent: they
+# are JSON Schema for the JSON payload the Markdown transport overrides, each refers to a base
+# schema that is not in this repository, and what they constrain is restated in the sent SKILL.md
+# and schema references. Every other (pathway, module) is sent `METHODS[module]`. This block, like
+# every module's, is trimmed as it is sent (see `TRIMMED_METHODS`).
+_L10 = _SKILLS + "cp-l10-financial-change-screen/"
+SCREENING = ("credit_screening", "CP-L10")  # the one (pathway, module) with a method of its own
+PATHWAY_SELECTED: dict[tuple[str, str], tuple[str, ...]] = {
+    SCREENING: (
+        _L10 + "SKILL.md",
+        *(f"{_L10}references/REF_CP-L{n}_ADAPTIVE_METHOD.md" for n in (10, 20, 23, 30, 40)),
+        _L10 + "references/CP-L10_CP_LITE_ANALYSIS_POLICY_v1.md",
+        *(f"{_L10}references/CP-L{n}_SCHEMA_REFERENCE.md" for n in (10, 20, 23, 30, 40)),
+    ),
+}
+# Each pathway method owes its module's register-scope section (`## CP-L10`: nothing cut, the 20
+# registers required).
+PATHWAY_METHODS: dict[tuple[str, str], tuple[str, ...]] = {
+    key: _method_of(key[1], paths, scoped=True) for key, paths in PATHWAY_SELECTED.items()
+}
+
+
+def pathway_method(module: str, pathway: str | None) -> tuple[str, ...] | None:
+    """The method ``pathway`` sends ``module`` instead of `METHODS[module]`; None if none."""
+    return None if pathway is None else PATHWAY_METHODS.get((pathway, module))
+
+
+def has_scope(module: str, pathway: str | None = None) -> bool:
+    """Whether ``module`` carries a register-scope section in ``pathway``: one of the ten measured
+    modules in any pathway, or a module a pathway sends its own scoped method."""
+    return module in REGISTER_SCOPE_MODULES or (
+        pathway is not None and (pathway, module) in PATHWAY_METHODS
+    )
+
+
+def methods_for(module: str, pathway: str | None = None) -> tuple[str, ...]:
+    """The sections ``module`` is sent in ``pathway``: its pathway method when there is one,
+    else `METHODS[module]` (a KeyError for a module with no method, as `METHODS[module]` raises)."""
+    found = pathway_method(module, pathway)
+    return METHODS[module] if found is None else found
+
+
 NOT_ANALYTICAL = frozenset({"CP-MODEL", "CP-8"})  # In the presets; each has its own route.
+
+# Every module's method block is sent without its repeats (owner, 2026-11-25: "apply
+# recommendations", then "add now apply to all modules";
+# docs/sweeps/2026-11-25-instruction-length/REPORT.md). The method files are unchanged: the block
+# is trimmed as it is sent. CP-4 alone had runs compared before it joined; the others joined on
+# the owner's instruction, checked offline (no register or table id lost).
+TRIMMED_METHODS = frozenset(METHODS)
+# A paragraph body shorter than this is a heading, a table rule or a one-line note.
+_REPEAT_FLOOR = 200
+# Paragraphs that only tell the model to run a helper script or to copy what one prints, which
+# `TRANSPORT_RULES` says cannot be done in this transport, and the worked example of a score the
+# head says Python computes. A paragraph that also holds a rule that still applies is not listed.
+CANNOT_APPLY = re.compile(
+    r"## Invocation fields — binding before drafting\n"
+    # the heading goes only with the script line under it: in CP-5 a live rule follows it
+    r"|## Automated QA validation\nRun `python3 \./scripts/validate_handoff\.py"
+    r"|Run `python3 \./scripts/validate_handoff\.py"
+    r"|#### Worked example\n"
+)
+COMMENT_LINE = re.compile(r"<!--.*-->")
+
+
+def _body(paragraph: str) -> str:
+    """A paragraph without its heading line: the same text sent again under a renamed heading
+    ("relocated from", "continued") is still a repeat."""
+    first, _, rest = paragraph.strip().partition("\n")
+    return rest.strip() if first.startswith("#") else paragraph.strip()
+
+
+def trim_method(method: str) -> str:
+    """A method block without its repeats: the second and later copies of a paragraph body of
+    200 characters or more are dropped, and so is each paragraph that cannot apply in this
+    transport. Nothing is reworded and no heading of a method file is touched."""
+    seen: set[str] = set()
+    kept = []
+    for paragraph in re.split(r"\n[ \t]*\n", method):
+        lines = paragraph.strip().split("\n")
+        opening = "\n".join(line for line in lines if not COMMENT_LINE.fullmatch(line.strip()))
+        if CANNOT_APPLY.match(opening + "\n"):
+            marker = COMMENT_LINE.fullmatch(lines[0].strip()) and "BEGIN" in lines[0]
+            if marker and not any("END" in line for line in lines[1:]):
+                kept.append(lines[0])  # an opening marker whose closing one is further down
+            continue
+        body = _body(paragraph)
+        if len(body) >= _REPEAT_FLOOR:
+            if body in seen:
+                continue
+            seen.add(body)
+        kept.append(paragraph)
+    return "\n\n".join(kept)
+
+
+@dataclass(frozen=True)
+class Phase:
+    parent: str
+    name: str
+    register_prefix: str
+
+
+# Keep method order, including structural priority before intercreditor control.
+PHASES = {
+    "CP-2C": Phase("CP-1A", "Sponsor and governance", "T2D."),
+    "CP-1E": Phase("CP-1D", "Adjusted debt", "T1E."),
+    "CP-2B": Phase("CP-2A", "Event and catalyst risk", "T5."),
+    "CP-2F": Phase("CP-2E", "Environmental, social and governance risks", "T2G."),
+    "CP-3A": Phase("CP-3", "Instrument priority and recovery", "T3B."),
+    "CP-3B": Phase("CP-3", "Portfolio fit", "T3C."),
+    "CP-4A": Phase("CP-4", "Covenant capacity", "T4C."),
+    "CP-4B": Phase("CP-4", "Structural priority", "T4D."),
+    "CP-4D": Phase("CP-4", "Intercreditor control", "T4F."),
+    "CP-5A": Phase("CP-5", "Cross-module audit", "T5."),
+    "CP-6A": Phase("CP-6", "Portfolio posture", "T6E."),
+}
+
+# Scoped companions extracted from the selected SKILL.md module blocks at 36c39519.
+# Whole modules still receive the original archived method.
+PHASE_STEP_FILES = {
+    "CP-1E": "src/deploy_workflow/prompts/texts/REF_CP-1E_STEPS.md",
+    "CP-4D": "src/deploy_workflow/prompts/texts/REF_CP-4D_STEPS.md",
+}
+_INLINE_PHASE_STEPS = re.compile(
+    r'^#{3,4} (CP-1E|CP-4D) method\n\n<module id="\1"[^\n]*\n.*?^</module>\n+',
+    re.MULTILINE | re.DOTALL,
+)
+
+
+# A consumer module needs the producer phase if it is in this run. The producer is
+# already present through ordinary module dependency rules or an explicit selection.
+# Consumer phases added by an earlier rule can trigger a later rule.
+DEPENDENCIES = {
+    "CP-2C": ("CP-2", "the credit scorecard"),
+    "CP-3B": ("CP-6", "Portfolio posture"),
+    "CP-3A": ("CP-3B", "Portfolio fit"),
+    "CP-4A": ("CP-4C", "the recovery assessment"),
+    "CP-4D": ("CP-4C", "the recovery assessment"),
+    "CP-4B": ("CP-4D", "Intercreditor control"),
+}
+
+# Selectors whose content belongs to a phase rather than the parent core.
+REPORT_PHASES = {
+    ("CP-3", "compensation-preference"): "CP-3A",
+    ("CP-3", "portfolio-fit"): "CP-3B",
+    ("CP-3", "recommendation-portfolio-fit"): "CP-3B",
+    ("CP-4", "capacity"): "CP-4A",
+    ("CP-4", "covenant-tests-headroom"): "CP-4A",
+}
+
+
+def complete_phases(
+    chosen: Collection[str], planned: Collection[str]
+) -> tuple[dict[str, tuple[str, ...]], dict[str, str]]:
+    """Complete scoped parents only. A whole parent already runs each phase."""
+    selected = {phase for phase in PHASES if phase in chosen}
+    parents = {PHASES[phase].parent for phase in selected}
+    added: dict[str, str] = {}
+    for phase, (consumer, label) in DEPENDENCIES.items():
+        if (
+            PHASES[phase].parent in parents
+            and phase not in selected
+            and (consumer in planned or consumer in selected)
+        ):
+            selected.add(phase)
+            added[phase] = f"Needed by {label}."
+    complete = {
+        parent: tuple(
+            phase for phase, info in PHASES.items() if info.parent == parent and phase in selected
+        )
+        for parent in planned
+        if parent in parents
+    }
+    return complete, added
+
+
+def scope_label(phases: Sequence[str]) -> str:
+    """The same reader-facing names in the handoff and the run summary."""
+    return "Analysis scope: Core analysis and " + ", ".join(PHASES[p].name for p in phases) + "."
+
+
+def phase_active(phase: str, selected: Mapping[str, tuple[str, ...]]) -> bool:
+    phases = selected.get(PHASES[phase].parent, ())
+    return not phases or phase in phases
+
+
+def method_check_enabled(module: str, phases: Mapping[str, tuple[str, ...]]) -> bool:
+    """The recovery and headroom scripts read the instrument and capacity phase tables."""
+    phase = {"CP-3": "CP-3A", "CP-4": "CP-4A"}.get(module)
+    return phase is None or phase_active(phase, phases)
+
+
+def owns_report_block(module: str, block: str, selected: Mapping[str, tuple[str, ...]]) -> bool:
+    phase = REPORT_PHASES.get((module, block))
+    return phase is None or phase_active(phase, selected)
+
+
+def register_matches(ident: str, phases: Collection[str]) -> bool:
+    return any(ident.startswith(PHASES[phase].register_prefix) for phase in phases)
+
+
+def _scope_cuts(text: str, phases: Collection[str]) -> str:
+    head, mark, tail = text.partition("do not write ")
+    cuts, stop, after = tail.partition(". Any figure")
+    if not (mark and stop):
+        return text
+    keep = [
+        entry.strip()
+        for entry in cuts.split(";")
+        if not register_matches(entry.strip().split(" ", 1)[0], phases)
+    ]
+    return head + (
+        mark + "; ".join(keep) + stop + after if keep else f"No register is cut. {after}"
+    )
+
+
+# The absorbed phase sections are headings in the selected SKILL.md. CP-4D is nested
+# in CP-4B; CP-4D's dependency keeps the containing CP-4B section in the method.
+_SECTION = re.compile(r"^(#{2,6}) Absorbed phase — (CP-[\w]+),[^\n]*\n", re.MULTILINE)
+_REGISTER_DEF = re.compile(r"^( +)- \*\*(T[\w]+\.\d+)\*\*:", re.MULTILINE)
+_REGISTER_LIST = re.compile(r"((?:\*\*)?required_register_ids(?:\*\*)?:[^\n]*\n(?: +-[^\n]*\n)*)")
+_REGISTER_ID = re.compile(r"\bT[\w]+\.\d+\b")
+
+
+def _without_sections(text: str, omitted: Collection[str]) -> str:
+    """Remove omitted embedded methods at their heading depth."""
+    for heading in reversed(list(_SECTION.finditer(text))):
+        if heading[2] not in omitted:
+            continue
+        end = re.compile(rf"^#{{1,{len(heading[1])}}} ", re.MULTILINE).search(text, heading.end())
+        text = text[: heading.start()] + (text[end.start() :] if end else "")
+    return text
+
+
+_COMPANIONS = re.compile(
+    r"^For the absorbed `(CP-[\w]+)` phase on every run:\n(?:- [^\n]*\n)*",
+    re.MULTILINE,
+)
+
+
+def _without_companions(text: str, omitted: Collection[str]) -> str:
+    return _COMPANIONS.sub(lambda m: "" if m[1] in omitted else m[0], text)
+
+
+def _without_registers(text: str, omitted: Collection[str]) -> str:
+    """Filter the merged declared lists and nested register definitions in scoped methods."""
+    for entry in reversed(list(_REGISTER_DEF.finditer(text))):
+        if not register_matches(entry[2], omitted):
+            continue
+        next_peer = re.compile(rf"^(?: {{0,{len(entry[1])}}}- |#|\S)", re.MULTILINE)
+        end = next_peer.search(text, text.find("\n", entry.end()) + 1)
+        text = text[: entry.start()] + (text[end.start() :] if end else "")
+    return _REGISTER_LIST.sub(lambda m: _filter_register_list(m[0], omitted), text)
+
+
+def _filter_register_list(block: str, omitted: Collection[str]) -> str:
+    return "".join(_filter_register_line(line, omitted) for line in block.splitlines(keepends=True))
+
+
+def _filter_register_line(line: str, omitted: Collection[str]) -> str:
+    head = re.match(r"\s*(?:- |(?:\*\*)?required_register_ids(?:\*\*)?: *)", line)
+    if head is None:
+        return line
+    parts = line[head.end() :].rstrip("\n").split("; ")
+    kept = [
+        part
+        for part in parts
+        if not ((ident := _REGISTER_ID.search(part)) and register_matches(ident[0], omitted))
+    ]
+    if kept:
+        return head[0] + "; ".join(kept) + "\n"
+    return "" if head[0].endswith("- ") else head[0].rstrip() + " none\n"
+
+
+def omitted_phases(module: str, selected: Collection[str]) -> set[str]:
+    return {
+        phase for phase, info in PHASES.items() if info.parent == module and phase not in selected
+    }
+
+
+def scope_section(
+    name: str, text: str, module: str, selected: tuple[str, ...]
+) -> tuple[str, str] | None:
+    """A method section after scope selection, or None for an omitted phase companion."""
+    omitted = omitted_phases(module, selected)
+    basename = PurePosixPath(name).name
+    if any(f"{phase}_" in basename for phase in omitted):
+        return None
+    if name.endswith(f"CPOS_REGISTER_SCOPE.md § {module}"):
+        return name, _scope_cuts(text, selected)
+    if basename == "SKILL.md":
+        text = _without_sections(text, omitted)
+        text = _INLINE_PHASE_STEPS.sub(lambda match: "" if match[1] in selected else match[0], text)
+        text = _without_registers(text, omitted)
+        text = _without_companions(text, omitted)
+    return name, text

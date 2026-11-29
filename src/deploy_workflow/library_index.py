@@ -39,6 +39,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
 
+from deploy_vii.contracts import Run
+from deploy_workflow.credit_os_chips import PATHWAY_MODULE_NAMES
 from deploy_workflow.derived import derived
 from deploy_workflow.reader_summary import TABLES, reader_tables
 
@@ -289,10 +291,38 @@ def sent_instructions(folder: Path, module: str, response: str, identity: Mappin
     return instructions
 
 
-def method_difference(block: str, module: str, headings: MethodHeadings) -> str:
-    """Which method sections differ between what was sent and what is selected today."""
+def pathway_method(
+    module: str, pathway: str, phases: tuple[str, ...] = ()
+) -> tuple[str, list[tuple[str, str]]] | None:
+    """The method block and the section headings a pathway selects for a module in place of the
+    injected one-argument lookups (plan C2: credit screening's CP-L10); None when it has none."""
+    from deploy_workflow.owners.cpos_launch import (
+        _scoped_sections,
+        method_heading,
+        method_text,
+    )
+    from deploy_workflow.owners.cpos_launch import pathway_method as selected
+
+    if not phases and selected(module, pathway) is None:
+        return None
+    sections = _scoped_sections(module, pathway, phases)
+    return method_text(module, pathway, phases), [
+        (name, method_heading(name, body)) for name, body in sections
+    ]
+
+
+def method_difference(
+    block: str,
+    module: str,
+    headings: MethodHeadings,
+    pathway: str | None = None,
+    phases: tuple[str, ...] = (),
+) -> str:
+    """Which method sections differ between what was sent and what is selected today (for
+    ``pathway``, when it selects a method of its own for the module)."""
     sent = set(_HEADING.findall(block))
-    current = headings(module)
+    own = None if pathway is None else pathway_method(module, pathway, phases)
+    current = headings(module) if own is None else own[1]
     changed = [name for name, heading in current if heading not in block]
     dropped = sorted(sent - {name for name, _ in current})
     parts = [f"{', '.join(changed)} changed"] if changed else []
@@ -304,27 +334,34 @@ def check_methodology(
     folder: Path,
     delivered: Mapping[str, Any],
     execution: Mapping[str, Any],
-    identity: Mapping[str, str],
+    run: Mapping[str, Any],
     method: tuple[MethodText, MethodHeadings],
 ) -> list[str]:
     """Refuse unless every module was answered here and has a current method. Returns what changed
     in the method block of a module since it was sent ("<module>: <detail>"); empty when none."""
-    from deploy_workflow.owners.cpos_launch import METHOD_MARK
+    from deploy_workflow.owners.cpos_launch import METHOD_MARK, without_notes
 
     method_text, method_headings = method
+    identity = run_identity(run)
+    phase_selection = (
+        Run.model_validate_json(json.dumps(run)).phase_selection if "phase_selection" in run else {}
+    )
     changes: list[str] = []
     for module, pin in delivered["handoffs"].items():
         how = execution.get(module)
         if how not in ANSWERED:
             word = EXECUTION_WORDS.get(str(how), f"recorded as {how!r}")
             raise Refused(f"{module}: {word.lower()}; its methodology is not this run's")
-        current = method_text(module)
+        phases = phase_selection.get(module, ())
+        own = pathway_method(module, identity["pathway"], phases)
+        current = method_text(module) if own is None else own[0]
         if current is None:
             raise Refused(f"{module}: no current method is selected for this module")
         text = sent_instructions(folder, module, pin["path"], identity).replace("\r\n", "\n")
         _, mark, block = text.partition(METHOD_MARK)
+        block = without_notes(block)  # first-pass reading notes follow the method, not part of it
         if not mark or block != current + "\n":
-            detail = method_difference(block, module, method_headings)
+            detail = method_difference(block, module, method_headings, identity["pathway"], phases)
             changes.append(f"{module}: {detail}")
     return changes
 
@@ -332,7 +369,9 @@ def check_methodology(
 def reader_summary(text: str) -> dict[str, Any] | None:
     """The handoff's own reader tables, verbatim; None when they are not in the expected form."""
     tables = reader_tables(text)
-    if len(tables) < 2 or tuple(tables[0][0]) != TABLES[0] or tuple(tables[1][0]) != TABLES[1]:
+    if len(tables) < 2 or not tables[0] or not tables[1]:
+        return None
+    if tuple(tables[0][0]) != TABLES[0] or tuple(tables[1][0]) != TABLES[1]:
         return None
     if len(tables[0]) != 2 or any(len(row) != 3 for row in tables[0] + tables[1]):
         return None
@@ -408,16 +447,23 @@ def link(page_dir: Path, target: Path) -> str:
     return quote(PurePosixPath(Path(os.path.relpath(target, page_dir))).as_posix(), safe="/")
 
 
-def module_titles() -> dict[str, str]:
+def module_titles(pathway: str | None = None) -> dict[str, str]:
+    """The registry's module titles, with the reader names a pathway varies (ruling R12: CP-L10 in
+    a credit screening reads "Credit screening"); for any other pathway the registry's titles."""
     from deploy_vii.registry import modules
 
-    return {module.module_id: module.title for module in modules()}
+    names = PATHWAY_MODULE_NAMES.get(pathway or "", {})
+    return {m.module_id: names.get(m.module_id, m.title) for m in modules()}
 
 
 def module_entries(
-    folder: Path, page_dir: Path, delivered: Mapping[str, Any], execution: Mapping[str, Any]
+    folder: Path,
+    page_dir: Path,
+    delivered: Mapping[str, Any],
+    execution: Mapping[str, Any],
+    pathway: str | None = None,
 ) -> list[dict[str, Any]]:
-    titles = module_titles()
+    titles = module_titles(pathway)
     entries = []
     for module, pin in delivered["handoffs"].items():
         raw = read_inside(folder, pin["path"])
@@ -468,6 +514,29 @@ def _module_set(value: object) -> set[str] | None:
     return selected if len(selected) == len(value) else None
 
 
+def _custom_scope(
+    workflow: Mapping[str, Any], required: set[str], modules: set[str], planned: set[str]
+) -> str:
+    """A custom run's scope (PR 7a, ruling C10): the analyst chose the modules, so an explicit
+    selection that is not the preset is what a custom run is. It is `standard` when every planned
+    module less CP-8 delivered and `partial` when one did not (or a test adaptation ran); a
+    selection the launcher does not write is `unverified`, as for any run."""
+    if workflow.get("selection") not in ("preset", "explicit"):
+        return "unverified"
+    if workflow.get("test_adaptations") or not (required <= modules <= planned):
+        return "partial"
+    return "standard"
+
+
+def _preset_scope(workflow: Mapping[str, Any], asked: set[str]) -> str:
+    """A preset pathway's run that delivered what it planned: `standard` when what it asked for is
+    the pathway's own modules, `partial` when not; `unverified` without the recorded preset."""
+    preset = _module_set(workflow.get("preset_requested_modules"))
+    if workflow.get("selection") != "preset" or preset is None:
+        return "unverified"
+    return "standard" if asked == preset else "partial"
+
+
 def assessment_scope(workflow: Mapping[str, Any], delivered: Mapping[str, Any]) -> str:
     """Compare the frozen submission plan and the receipts' verified handoff pins."""
     requested = _module_set(workflow["run"].get("requested_modules"))
@@ -484,12 +553,15 @@ def assessment_scope(workflow: Mapping[str, Any], delivered: Mapping[str, Any]) 
     selection = workflow.get("selection")
     planned = set(instructions)
     required = planned - comparison
-    if selection == "explicit" or not (required <= modules <= planned):
+    if workflow["run"].get("pathway") == "custom":
+        return _custom_scope(workflow, required, modules, planned)
+    if (
+        selection == "explicit"
+        or workflow.get("test_adaptations")
+        or not (required <= modules <= planned)
+    ):  # a run with a test-only adaptation is never the standard scope
         return "partial"
-    preset = _module_set(workflow.get("preset_requested_modules"))
-    if selection != "preset" or preset is None:
-        return "unverified"
-    return "standard" if requested - comparison == preset else "partial"
+    return _preset_scope(workflow, requested - comparison)
 
 
 def publication_time(completion: Mapping[str, Any]) -> str | None:
@@ -502,6 +574,22 @@ def publication_time(completion: Mapping[str, Any]) -> str | None:
         return published.astimezone(UTC).isoformat() if published.tzinfo is not None else None
     except (ValueError, OverflowError):
         return None
+
+
+_EXECUTION_MODES = frozenset(
+    {"host-session", "retained-response-replay", "synthetic", "live-provider"}
+)
+
+
+def run_execution_mode(completion: Mapping[str, Any]) -> str | None:
+    """Execution provenance recorded on a completion record, fail-closed for mixed runs."""
+    module_execution = completion.get("module_execution")
+    if isinstance(module_execution, Mapping) and any(
+        value == "host-session" for value in module_execution.values()
+    ):
+        return "host-session"
+    execution = completion.get("execution")
+    return execution if isinstance(execution, str) and execution in _EXECUTION_MODES else None
 
 
 def admit_run(
@@ -524,10 +612,13 @@ def admit_run(
     completion = report_completion(folder)
     workflow_pin = completion.get("workflow_sha256")
     delivered = verified_delivery(folder, completion)
-    same_identity(delivered["manifest"].get("run"), identity, "the delivery manifest")
-    same_identity(delivered["view"].get("run"), identity, "the delivered report")
+    for key, label in (("manifest", "the delivery manifest"), ("view", "the delivered report")):
+        delivered_run = delivered[key].get("run")
+        same_identity(delivered_run, identity, label)
+        if delivered_run.get("phase_selection", {}) != run.get("phase_selection", {}):
+            raise Refused(f"{label} names a different analysis scope")
     execution = completion["module_execution"]
-    method_changes = check_methodology(folder, delivered, execution, identity, method)
+    method_changes = check_methodology(folder, delivered, execution, run, method)
     requested = run.get("requested_modules")
     cap = completion.get("provider_cap_usd")
     record = {
@@ -537,7 +628,7 @@ def admit_run(
         "requested_modules": [m for m in requested if isinstance(m, str)]
         if isinstance(requested, list)
         else [],
-        "modules": module_entries(folder, page_dir, delivered, execution),
+        "modules": module_entries(folder, page_dir, delivered, execution, identity["pathway"]),
         "scope": text_or_none(completion.get("scope")) or "",
         "cap_usd": cap if decimal_text(cap) is not None else None,
         # Only an earlier run has a rendered report page; a later run's report is the library's.
@@ -552,6 +643,7 @@ def admit_run(
         if workflow_pin == sha256(workflow_raw)
         else "unverified",
         "publishedAt": publication_time(completion) if delivered["delivery_sha256"] else None,
+        "executionMode": run_execution_mode(completion),
         "execution": execution_record(folder),
         "method_changes": method_changes,
         "changes": changes_record(delivered, completion),

@@ -1,5 +1,6 @@
 import type { Metric, ModuleState } from "../library/slice";
 import { moduleName } from "./api";
+import { comparePeriodKeys, parsePeriod, periodKey } from "@/utils/periodOrder";
 import { exactDifference } from "./signal";
 import {
   blocked,
@@ -56,9 +57,45 @@ function isLead(entry: OutputEntry, module: string) {
   );
 }
 
+const NO_CUSTOM_LEAD = ["CP-0", "CP-DR", "CP-5", "CP-8", "CP-MODEL"];
+
+/**
+ * The modules that may lead the Overview, first choice first. A custom run (PR 7a, ruling C16)
+ * leads with CP-2, else the last module it planned that has a usable entry; the sources, the
+ * research questions, the evidence check, the comparison and the forecast lead nothing. Its plan is
+ * the manifest's request, or the order it ran when none is recorded.
+ */
+function leadModules(run: PublishedRun, order: readonly string[]) {
+  if (run.pathway === "custom") {
+    const planned = Array.isArray(run.requested) ? run.requested : order;
+    return [
+      "CP-2",
+      ...[...planned].reverse().filter((id) => id !== "CP-2" && !NO_CUSTOM_LEAD.includes(id)),
+    ];
+  }
+  return ["CP-6", "CP-2", "CP-L10", ...(run.pathway === "earnings_update" ? ["CP-1B"] : [])];
+}
+
 function catalogueFor(snapshot: Snapshot, folder: string) {
   const matches = snapshot.catalogue.real.filter((entry) => entry.id === folder);
   return matches.length === 1 ? matches[0] : undefined;
+}
+
+function retainedForecast(snapshot: Snapshot, run: PublishedRun, entries: OutputEntry[]) {
+  const replay = run.forecastReplay;
+  if (!snapshot.preview || !replay || run.publicationVerified) return undefined;
+  const selected = (module: string, digest: string) =>
+    entries.find(
+      (entry) =>
+        entry.selected &&
+        entry.output.module === module &&
+        entry.output.sha256 === digest &&
+        entry.sections.length > 0 &&
+        moduleState(entry) !== "Not assessable",
+    );
+  const forecast = selected("CP-2G", replay.forecastDigest);
+  if (!forecast || !selected("CP-1", replay.foundationDigest)) return undefined;
+  return { ...replay, handoff: forecast };
 }
 
 export function buildReportView(snapshot: Snapshot, routeKey: string, run: PublishedRun) {
@@ -70,14 +107,22 @@ export function buildReportView(snapshot: Snapshot, routeKey: string, run: Publi
     .map((id) => {
       const outputs = entries.filter((entry) => entry.output.module === id);
       const selected = outputs.find((entry) => entry.selected);
-      return { id, name: moduleName(id), state: moduleState(selected ?? outputs[0]), outputs };
+      return {
+        id,
+        name: moduleName(id, run.pathway),
+        state: moduleState(selected ?? outputs[0]),
+        outputs,
+      };
     });
-  const scope: { folder?: string } = { folder: run.folder };
+  const scope: { folder?: string; previewForecast?: ReturnType<typeof retainedForecast> } = {
+    folder: run.folder,
+    previewForecast: retainedForecast(snapshot, run, entries),
+  };
   return {
     ...scope,
     entries,
     modules,
-    lead: ["CP-6", "CP-2", "CP-L10", ...(run.pathway === "earnings_update" ? ["CP-1B"] : [])]
+    lead: leadModules(run, order)
       .map((id) => entries.find((entry) => isLead(entry, id)))
       .find((entry) => entry !== undefined),
     models: runModels(snapshot, routeKey, run),
@@ -103,44 +148,6 @@ const overviewModules = (run: PublishedRun) => moduleOrder(run).filter((id) => i
 const designated = (view: ReportView, id: string) =>
   view.entries.find((entry) => entry.selected && entry.output.module === id);
 
-/**
- * The key charts (ruling H5.4): the rows of `docs/visualisations/catalogue.csv` whose placement
- * names Overview and that are drawn as a chart, each by the module that owns it and the heading
- * it publishes the drawing under (`owners/cpos_launch_tables.py`). The catalogue's other Overview
- * rows are not drawings here: "Table/content only" rows (CP-2-V03, CP-2D-V02, CP-5-V01) and
- * CP-0-V02 are tables on their module pages, the chart index (CP-MODEL-V02) is a link to Forecast
- * and the cross-module calendar (DELIVERY-V02) is Dates to watch.
- */
-const OVERVIEW_DRAWINGS = [
-  ["CP-1A", "events", "Events: Issuer history"], // CP-1A-V01
-  ["CP-DR", "events", "Events: Research catalysts"], // CP-DR-V03
-  ["CP-2", "maps", "Map: credit-risk transmission"], // CP-2-V02
-] as const;
-
-/** The key charts the run has data for, in run order: each module's published drawings, gaps left out. */
-export function overviewCharts(view: ReportView, run: PublishedRun) {
-  return overviewModules(run).flatMap((id) => {
-    const entry = designated(view, id);
-    const wanted = OVERVIEW_DRAWINGS.filter(([module]) => module === id);
-    if (!entry || !wanted.length || entry.output.parseError || blocked(entry)) return [];
-    const headingOf = (line: unknown) =>
-      entry.sections.find(({ blocks }) =>
-        blocks.some((block) => block.type === "table" && block.line === line),
-      )?.heading;
-    const pick = (kind: "events" | "maps") =>
-      (entry.output[kind] ?? []).filter(
-        (figure) =>
-          typeof figure.gap !== "string" &&
-          wanted.some(([, of, heading]) => of === kind && headingOf(figure.table) === heading),
-      );
-    const events = pick("events");
-    const maps = pick("maps");
-    if (!events.length && !maps.length) return [];
-    const { id: output, sha256 } = entry.output;
-    return [{ id, name: moduleName(id), entry, output: { id: output, sha256, events, maps } }];
-  });
-}
-
 function passageTexts(entry: OutputEntry, heading: string) {
   return passages(entry.sections)
     .filter((section) => section.heading === heading)
@@ -148,11 +155,35 @@ function passageTexts(entry: OutputEntry, heading: string) {
     .filter((block) => block.type === "text");
 }
 
-/** One bottom line per module that ran, other than the lead; text is null where there is none to show; `referenced` marks one written but citing a source. */
+/**
+ * The modules whose bottom line can state or restate the decision: security selection,
+ * market-implied risk, evidence validation and the committee. No run records a clearance for that
+ * decision, so a summary page shows none of their bottom lines; their own pages do.
+ */
+export const DECISION_MODULES: readonly string[] = ["CP-3", "CP-3D", "CP-5", "CP-6"];
+
+/**
+ * One bottom line per module that ran, other than the lead; text is null where there is none to
+ * show; `referenced` marks one written but citing a source; `withheld` marks a decision module's,
+ * which a summary page does not show.
+ */
 export function moduleBottomLines(view: ReportView, run: PublishedRun) {
   return overviewModules(run).flatMap((id) => {
     const entry = designated(view, id);
     if (!entry || entry === view.lead) return [];
+    if (DECISION_MODULES.includes(id))
+      return [
+        {
+          id,
+          name: moduleName(id, run.pathway),
+          state: moduleState(entry),
+          entry,
+          text: null,
+          referenced: false,
+          withheld: true,
+          line: null,
+        },
+      ];
     const block = passageTexts(entry, "Bottom line").find((item) => !methodNote(item.text));
     const written = block
       ? { line: block.line, body: readParagraph(block.text).body }
@@ -167,21 +198,32 @@ export function moduleBottomLines(view: ReportView, run: PublishedRun) {
     return [
       {
         id,
-        name: moduleName(id),
+        name: moduleName(id, run.pathway),
         state: moduleState(entry),
         entry,
-        text: body && !referenced ? readerText(body) : null,
+        text: body && !referenced ? readerText(body, run.pathway) : null,
         referenced,
+        withheld: false,
         line: written?.line ?? null,
       },
     ];
   });
 }
 
+// Punctuation and case do not tell two limitations apart; a figure's decimal point, sign and
+// percent do ("3.5x" and "35x", "-5" and "5", "10.5%" and "105%" are different figures).
+// A figure's marks are kept: a decimal point or comma, a fraction or range bar, a sign, a bracket
+// or currency symbol before it, a percent after it ("3.5x" and "3,5x" and "35x", "-$5m" and "$5m",
+// "−5" and "5", "(5)" and "5", "5-10" and "510", "10.5%" and "105%" are different figures).
+// Dash variants are one sign. A mark closing a clause ("5.", "5,") is punctuation.
+const FIGURE_MARK =
+  /(?<keep>(?<=\d)[.,/](?=\d)|(?<=\d)%|(?<=\d)[-–−](?=[$£€¥]?\d)|(?<![\p{L}\p{N}])[+\-–−(](?=[$£€¥]?\d)|[$£€¥](?=\d))|[^\p{L}\p{N}\s]/gu;
 const sameLimitation = (text: string) =>
   text
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(FIGURE_MARK, (mark, keep: string | undefined) =>
+      keep ? mark.replace(/[–−]/, "-") : "",
+    )
     .replace(/\s+/g, " ")
     .trim();
 
@@ -206,12 +248,14 @@ export function runLimitations(view: ReportView, run: PublishedRun, omit: readon
       const key = sameLimitation(body);
       if (!body || methodNote(text) || seen.has(key)) return [];
       seen.add(key);
-      return [{ id, name: moduleName(id), entry, text: readerText(body), line }];
+      return [
+        { id, name: moduleName(id, run.pathway), entry, text: readerText(body, run.pathway), line },
+      ];
     });
   });
 }
 
-export type MetricKey =
+type MetricKey =
   | "liquidity"
   | "freeCashFlow"
   | "leverage"
@@ -347,16 +391,14 @@ function maturityTotal(entry: OutputEntry, date: string, run?: string): MetricBi
     "Result",
     "Source",
   ]);
-  const dateYear = Number(date.slice(0, 4));
-  const through = dateYear + 1;
+  const through = Number(date.slice(0, 4)) + 1;
+  const start = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(start.getTime())) return [];
+  start.setUTCDate(start.getUTCDate() + 1);
+  const from = start.toISOString().slice(0, 10);
   const row = namedRow(table, ({ cells }) => {
     const match = /^Maturities from (\d{4}-\d{2}-\d{2}) to end-(\d{4})$/.exec(cells[1] ?? "");
-    return (
-      !!match &&
-      Number(match[2]) === through &&
-      match[1]?.slice(0, 4) === date.slice(0, 4) &&
-      match[1] > date
-    );
+    return !!match && Number(match[2]) === through && match[1] === from;
   });
   const value = row?.cells[3];
   return value && numeric.test(value)
@@ -443,43 +485,69 @@ type Figure = CatalogueRun["metrics"][string];
 export const stated = (figure: Figure | undefined): figure is Figure & { value: string | number } =>
   figure?.value != null && figure.value !== "";
 
-/** The sort key of a Period cell, as `period_order` of `credit_os_catalogue.py`: `FY2024`,
- * `2024-09-30` or `FY2024 / 2024-09-30` (ordered by its date). The keys of one form compare as
- * text in date order; nothing for any other text, an impossible date, or a year that disagrees
- * with its date. */
-export function periodOrder(cell: string) {
-  const year = /^FY(\d{4})$/.exec(cell);
-  if (year) return `1-${year[0].slice(2)}`;
-  const dated = /^FY(\d{4}) \/ (\d{4}-\d{2}-\d{2})$/.exec(cell);
-  const date = dated?.[2] ?? cell;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || (dated && dated[1] !== date.slice(0, 4)))
-    return undefined;
-  const [y = 0, m = 0, d = 0] = date.split("-").map(Number);
-  const day = new Date(0);
-  day.setUTCFullYear(y, m - 1, d);
-  return y > 0 && day.toISOString().startsWith(date) ? `2-${date}` : undefined;
+/** Where a Period cell sits in the one period order (`periodKey`, the twin of `period_order` of
+ * `credit_os_catalogue.py`), and whether it is a reported period: an actual, a year to date or a
+ * last twelve months. A pro forma or a forecast is placed too, and is never a latest reported one. */
+export type PeriodPlace = {
+  key: readonly number[];
+  reported: boolean;
+  /** For an actual period, whether the label carries its own date (`2025-06-30`, `FY2024 /
+   * 2024-09-30`) or is fiscal-labelled (`FY2025`, `Q3 2025`, `Jun 2025`); null for another class. */
+  dated: boolean | null;
+};
+
+const REPORTED: ReadonlySet<string> = new Set(["actual", "ytd", "ltm"]);
+
+/** The place of a Period cell; nothing for a label the period rule cannot read. */
+export function periodPlace(cell: string): PeriodPlace | undefined {
+  const parsed = parsePeriod(cell);
+  const key = periodKey(cell);
+  if (!parsed || !key) return undefined;
+  const dated = parsed.periodClass === "actual" ? parsed.span === "date" : null;
+  return { key, reported: REPORTED.has(parsed.periodClass), dated };
 }
 
-/** The row of a chart table with the latest Period, chosen as `chart_rows` of
- * `credit_os_catalogue.py` chooses it (by the period, whatever the order of the rows); nothing
- * where the builder chooses none: a row whose cells do not match the headings or whose period
- * cannot be ordered, periods of mixed forms, or a period that repeats. */
-function latestRow(table: Table, at: number) {
-  const ranked: { row: Row; key: string }[] = [];
-  for (const row of table.rows) {
-    const same = row.cells.length === table.headers.length;
-    const key = same ? periodOrder(row.cells[at] ?? "") : undefined;
-    if (key === undefined) return undefined;
-    ranked.push({ row, key });
+/** Whether the actual periods among these mix dated and fiscal-labelled ones (`FY2025` beside
+ * `2025-06-30`): which is later depends on the year end, so no latest is chosen from them. */
+function mixesDatedAndFiscal(places: readonly PeriodPlace[]) {
+  const forms = new Set(places.map(({ dated }) => dated));
+  return forms.has(true) && forms.has(false);
+}
+
+/**
+ * The items in period order and the latest reported one among them, chosen as `chart_row` of
+ * `credit_os_catalogue.py` chooses it: the last in that order among the actual, year to date and
+ * last twelve months periods, whatever order the items are in, never a pro forma or forecast one.
+ * Nothing where the builder chooses none: an item with no place (a period that cannot be read, a
+ * malformed row), two items with one place, no reported period, or actual periods that mix dated
+ * and fiscal-labelled ones (`mixes_dated_and_fiscal` there). A chart still draws those in order.
+ */
+export function latestReported<T>(
+  items: readonly T[],
+  place: (item: T) => PeriodPlace | undefined,
+): { ordered: T[]; latest: T } | undefined {
+  const placed: { item: T; at: PeriodPlace }[] = [];
+  for (const item of items) {
+    const at = place(item);
+    if (!at) return undefined;
+    placed.push({ item, at });
   }
-  const keys = ranked.map(({ key }) => key);
-  if (
-    ranked.length === 0 ||
-    new Set(keys.map((key) => key[0])).size !== 1 ||
-    new Set(keys).size !== keys.length
-  )
-    return undefined;
-  return ranked.reduce((latest, item) => (item.key > latest.key ? item : latest)).row;
+  placed.sort((a, b) => comparePeriodKeys(a.at.key, b.at.key));
+  const repeats = placed.some(
+    ({ at }, index) =>
+      index > 0 && comparePeriodKeys(placed[index - 1]?.at.key ?? [], at.key) === 0,
+  );
+  const latest = placed.filter(({ at }) => at.reported).at(-1);
+  if (repeats || !latest || mixesDatedAndFiscal(placed.map(({ at }) => at))) return undefined;
+  return { ordered: placed.map(({ item }) => item), latest: latest.item };
+}
+
+/** The row of a chart table with the latest reported Period (`latestReported`); a row whose cells
+ * do not match the headings has no place. */
+function latestRow(table: Table, at: number) {
+  return latestReported(table.rows, (row) =>
+    row.cells.length === table.headers.length ? periodPlace(row.cells[at] ?? "") : undefined,
+  )?.latest;
 }
 
 /** The row of a headline figure's chart table, and that row's cell in the figure's column: the row

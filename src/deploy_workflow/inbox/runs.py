@@ -10,7 +10,7 @@ import subprocess
 import sys
 import unicodedata
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, cast, get_args
@@ -19,13 +19,14 @@ from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_workflow import platform_io
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model.configs import CONFIGS
-from deploy_workflow.owners.cpos_launch_methods import METHODS
+from deploy_workflow.owners.cpos_launch_methods import METHODS, PHASES
 from deploy_workflow.run_events import EVENTS, progress, read_events
 from deploy_workflow.run_expectations import Item
 
 log = logging.getLogger(__name__)
 
 Status = Literal["queued", "running", "finished", "failed", "capped", "rejected", "interrupted"]
+RESUMABLE_STATUSES: frozenset[Status] = frozenset({"failed", "capped", "interrupted"})
 
 _REGISTRY = "issuers.json"
 DEFAULT_MAX_TURNS = 32
@@ -73,6 +74,7 @@ class Record:
     model: str = "gpt"
     effort: str = "fast"
     submitted_by: str = ""
+    account_id: int | None = None  # authenticated submitter; absent for earlier/off-mode records
     digest: str = ""  # the approved digest of the submitted files; the move is checked against it
     prior: str = ""  # the earlier run the approval named (a run folder name or `none`); "": search
     cap: str = ""  # USD the approved summary showed (`cap_of`); "": written before per-pathway caps
@@ -80,6 +82,8 @@ class Record:
     approved_summary_limits: list[Item] | None = None
     newest_document_date: str = ""  # Optional approved override for sealed-upload recovery.
     config: str = ""  # Copilot config shown when approved. Older records predate the cutover.
+    resumed_from: str = ""  # earlier stopped run ID whose accepted modules were staged here
+    retained_modules: tuple[str, ...] = ()  # verified contiguous accepted modules carried over
 
 
 def approved_summary_limits(value: object) -> list[Item] | None:
@@ -157,18 +161,62 @@ def save(layout: Layout, record: Record) -> None:
     if not record.id or Path(record.id).name != record.id or record.id.startswith("."):
         raise ValueError(f"run ID {record.id!r} is not a plain file name")
     target = layout.state / f"{record.id}.json"
-    platform_io.write_atomic(target, json.dumps(asdict(record), indent=2), sync=True)
+    data = asdict(record)
+    if record.account_id is None:
+        data.pop("account_id")
+    elif (
+        isinstance(record.account_id, bool)
+        or not isinstance(record.account_id, int)
+        or record.account_id < 1
+    ):
+        raise ValueError("account_id must be a positive integer")
+    platform_io.write_atomic(target, json.dumps(data, indent=2), sync=True)
+
+
+def _typed(record: Record) -> None:
+    """``ValueError`` naming the first field whose value is not its declared type.
+
+    A hand-edited record must not reach ``alive`` or the clock code as a wrong type, which would
+    stop the poll loop; it lands in the unreadable path instead. ``approved_summary_limits`` is
+    checked by its own validator."""
+    kinds = {"int": int, "bool": bool, "str": str, "Status": str}
+    for field in fields(Record):
+        value, kind = getattr(record, field.name), str(field.type)
+        if kind in ("int", "bool"):  # bool is an int: neither may stand in for the other
+            good = type(value) is kinds[kind]
+        elif kind in kinds:
+            good = isinstance(value, str)
+        elif kind == "tuple[str, ...]":
+            good = isinstance(value, tuple) and all(isinstance(v, str) for v in value)
+        else:
+            continue
+        if not good:
+            raise ValueError(f"{field.name} is not a valid {kind}")
+
+
+def _names(value: object) -> tuple[object, ...]:
+    if not isinstance(value, list):
+        raise TypeError("a name list is not a list")
+    return tuple(value)
 
 
 def _load(path: Path) -> Record:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        data["files"] = tuple(data.get("files", ()))
-        data["modules"] = tuple(data.get("modules", ()))
+        data["files"] = _names(data.get("files", []))
+        data["modules"] = _names(data.get("modules", []))
+        data["retained_modules"] = _names(data.get("retained_modules", []))
         data["approved_summary_limits"] = approved_summary_limits(
             data.get("approved_summary_limits")
         )
         record = Record(**data)
+        _typed(record)
+        if record.account_id is not None and (
+            isinstance(record.account_id, bool)
+            or not isinstance(record.account_id, int)
+            or record.account_id < 1
+        ):
+            raise ValueError("account_id must be a positive integer")
         if record.status not in get_args(Status):
             raise ValueError(f"unknown status {record.status!r}")
         return record
@@ -278,13 +326,41 @@ def config_for(model: str, effort: str) -> str:
     return launch_options(model, effort)[0]
 
 
-def known_module(name: object) -> bool:
+def known_module(name: object, pathway: str = "") -> bool:
     """Whether ``name`` may stand in the launcher's ``--modules``: a method, or the forecast code.
 
     The launcher takes CP-MODEL there to mean "publish the forecast" (it makes no model call and
-    has no method of its own; cpos_launch.py, owner 2026-11-11), and the run start page puts it in
-    every list it sends. Nothing else is added: CP-8 stays what ``METHODS`` already makes it."""
-    return isinstance(name, str) and (name in METHODS or name == FORECAST_CODE)
+    has no method of its own; cpos_launch.py, owner 2026-11-11). Custom selections
+    may also pass known phase names. The planner checks that their parents were chosen."""
+    return isinstance(name, str) and (
+        name in METHODS or name == FORECAST_CODE or (pathway == "custom" and name in PHASES)
+    )
+
+
+def _check_resume_options(record: Record) -> None:
+    """Validate resume provenance and retained module names on a record."""
+    if not isinstance(record.resumed_from, str) or (
+        record.resumed_from
+        and (
+            not _PRIOR.fullmatch(record.resumed_from)
+            or record.resumed_from in (".", "..")
+            or record.resumed_from == record.id
+        )
+    ):
+        raise ValueError(f"run {record.id}: resumed_from {record.resumed_from!r} is not a run id")
+    if not isinstance(record.retained_modules, tuple) or (
+        bool(record.resumed_from) != bool(record.retained_modules)
+    ):
+        raise ValueError(
+            f"run {record.id}: retained_modules must be a tuple set together with resumed_from"
+        )
+    seen: set[str] = set()
+    for name in record.retained_modules:
+        if not isinstance(name, str) or name not in METHODS:
+            raise ValueError(f"run {record.id}: {name!r} is not a retained module")
+        if name in seen:
+            raise ValueError(f"run {record.id}: duplicate retained module {name!r}")
+        seen.add(name)
 
 
 def _check_options(record: Record) -> None:
@@ -301,13 +377,14 @@ def _check_options(record: Record) -> None:
     if record.config and record.config != config:
         raise ValueError("the recorded model configuration changed; review the run again")
     for name in record.modules:
-        if not known_module(name):
+        if not known_module(name, record.pathway):
             raise ValueError(f"run {record.id}: {name!r} is not a module")
     if not isinstance(record.prior, str) or (record.prior and not _PRIOR.fullmatch(record.prior)):
         raise ValueError(f"run {record.id}: prior {record.prior!r} is not a run folder name")
     turns = record.max_turns
     if not isinstance(turns, int) or isinstance(turns, bool) or not _TURNS[0] <= turns <= _TURNS[1]:
         raise ValueError(f"run {record.id}: max_turns {turns!r} is not a whole number 1 to 64")
+    _check_resume_options(record)
 
 
 def command(

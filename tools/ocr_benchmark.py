@@ -973,6 +973,8 @@ def run_live_benchmark(opts: LiveOptions) -> dict[str, Any]:
     refuse_deactivated(settings.run.pathway)
     asked_cap = _validate_positive_decimal("--cap", opts.cap)
     effective_cap = cpos_launch.run_cap(settings.run.pathway, asked_cap)
+    if effective_cap is None:
+        raise LaunchRefused("--cap is required for custom pathway live benchmarks")
     trial_cap = _validate_positive_decimal("--trial-cap", opts.trial_cap)
 
     completed_arms: list[Path] = []

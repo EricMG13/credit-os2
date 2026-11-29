@@ -1,26 +1,38 @@
 import dataclasses
+import hashlib
+import io
 import json
 import os
 import re
+import shutil
 import threading
+import time
+from collections import OrderedDict
 from collections.abc import Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, get_args
 
+import credit_snapshot_case as cs
 import pytest
 import update_library
+from openpyxl import load_workbook
 
 from deploy_vii.contracts import PATHWAY_CAP_USD
+from deploy_workflow import credit_snapshot, credit_snapshot_workbook, library_index
+from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.inbox import activity, runs, startup
 from deploy_workflow.inbox.layout import Layout, ensure_layout
 from deploy_workflow.inbox.scheduler import Scheduler
 from deploy_workflow.model.budget import Budget
 from deploy_workflow.run_events import EVENTS, ModuleState, append_event
+from deploy_workflow.run_start import reference_portfolio
 from deploy_workflow.run_start.service import _Server
-from react_frontend import make_server, run_activity
+from react_frontend import _app_page, deliverables, make_server, run_activity
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -45,7 +57,7 @@ def root() -> Iterator[Path]:
 
 @pytest.fixture
 def hosted(root: Path, web: Path) -> Iterator[_Server]:
-    with make_server(root, web=web, signal_url="http://localhost:8766") as server:
+    with make_server(root, web=web, environ={}) as server:
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -77,7 +89,7 @@ def test_react_page_routes_serve_the_build(hosted: _Server, web: Path) -> None:
     assert status == 200
     assert b'credit-os-backend" content="legacy"' in page
     assert b'credit-os-mode" content="live"' in page
-    assert b'credit-os-signal-url" content="http://localhost:8766/"' in page
+    assert b'<meta name="credit-os-signal" content="on">' in page  # live mode hosts Signal
     assert b"connect-src 'self'" in page
     assert b"connect-src 'none'" in (web / "index.html").read_bytes()
     assert headers["X-Frame-Options"] == "DENY"
@@ -607,7 +619,7 @@ def test_synthetic_mode_uses_the_explicit_launcher(root: Path, web: Path) -> Non
         try:
             page = request(server, "/")[1]
             assert b'credit-os-mode" content="synthetic"' in page
-            assert b'credit-os-signal-url"' not in page
+            assert b"credit-os-signal" not in page  # a proof run hosts no Signal
             expected = _form_template()
             expected["run"]["case_kind"] = "synthetic"
             expected["copilot_models"] = {
@@ -885,3 +897,643 @@ def test_copilot_preflight_rpc_failure_still_launches_offline(
     diagnostic = capsys.readouterr().err
     assert "Copilot seat could not be verified" in diagnostic
     assert "private diagnostic" not in diagnostic
+
+
+# --- The Credit Snapshot download -----------------------------------------------------------------
+
+SNAPSHOT_PATH = "/connected/deliverables/{}/credit-snapshot.xlsx"
+SHEETS = ("Snapshot", "Inputs", "Matrix", "Sources")
+
+
+def _publish_run(root: Path, folder: str, *, status: str | None = "finished") -> Layout:
+    """List `folder` in a hand-written data.js; `status` is the scheduler record's (None: none)."""
+    engine = root / "_engine"
+    library = engine / "library"
+    library.mkdir(parents=True, exist_ok=True)
+    published = {
+        "catalogue": {"real": []},
+        "workspace": {"runs": {"one": {"folder": folder, "pathway": "credit_snapshot"}}},
+        "activity": {},
+        "chips": {},
+    }
+    (library / "data.js").write_text(f"window.CREDIT_OS_DATA={json.dumps(published)};")
+    layout = Layout(root)
+    if status is not None:
+        record = runs.Record(
+            id=folder, pathway="credit_snapshot", folder=folder, status=status, claimed_at=""
+        )
+        runs.save(layout, record)
+    return layout
+
+
+def _tree(folder: Path) -> dict[str, str]:
+    return {
+        str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _no_leak(root: Path, folder: str, body: bytes, headers: Mapping[str, str]) -> None:
+    shown = body.decode("utf-8", "replace") + json.dumps(dict(headers))
+    for secret in (str(root), folder, "_engine", "CP-"):
+        assert secret not in shown
+
+
+@pytest.mark.parametrize("name", ["full", "no_scorecard"])
+def test_credit_snapshot_downloads_for_an_admitted_finished_run(
+    hosted: _Server, root: Path, name: str
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES[name])
+    folder = built.case.run_id
+    _publish_run(root, folder)
+    before = _tree(built.folder)
+    status, body, headers = request(hosted, SNAPSHOT_PATH.format(folder))
+    assert status == 200
+    assert headers["Content-Type"] == (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert headers["Content-Disposition"] == 'attachment; filename="credit-snapshot.xlsx"'
+    assert headers["Cache-Control"] == "no-store"
+    assert load_workbook(io.BytesIO(body)).sheetnames == list(cs.SHEETS)
+    assert _tree(built.folder) == before
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "no-such-run",
+        "..",
+        "%2e%2e",
+        "northbridge-2026-03-31-credit_snapshot%2F..%2Fx",
+        "no%20such%20run",
+    ],
+)
+def test_credit_snapshot_refuses_an_unknown_folder(
+    hosted: _Server, root: Path, target: str
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    _publish_run(root, folder)
+    status, body, headers = request(hosted, SNAPSHOT_PATH.format(target))
+    assert status == 404
+    assert json.loads(body)["error"] == "unknown report"
+    _no_leak(root, folder, body, headers)
+
+
+@pytest.mark.parametrize("state", ["running", "failed", "queued"])
+def test_credit_snapshot_refuses_a_run_that_is_not_finished(
+    hosted: _Server, root: Path, state: str
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    _publish_run(root, folder, status=state)
+    status, body, headers = request(hosted, SNAPSHOT_PATH.format(folder))
+    assert status == 404
+    assert json.loads(body)["error"] == "unknown report"
+    _no_leak(root, folder, body, headers)
+
+
+def test_credit_snapshot_refuses_a_tampered_handoff(hosted: _Server, root: Path) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    _publish_run(root, folder)
+    handoffs = list(built.folder.glob("requests/CP-1/*/1.response.md"))
+    assert handoffs
+    for handoff in handoffs:
+        handoff.write_bytes(handoff.read_bytes() + b"\nchanged after pinning\n")
+    status, body, headers = request(hosted, SNAPSHOT_PATH.format(folder))
+    assert status == 404
+    assert json.loads(body)["error"] == "credit snapshot unavailable"
+    _no_leak(root, folder, body, headers)
+
+
+def test_credit_snapshot_refuses_a_run_without_a_completion_record(
+    hosted: _Server, root: Path
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    _publish_run(root, folder)
+    for record in built.folder.glob("completed-*.json"):
+        record.unlink()
+    status, body, headers = request(hosted, SNAPSHOT_PATH.format(folder))
+    assert status == 404
+    assert json.loads(body)["error"] == "credit snapshot unavailable"
+    _no_leak(root, folder, body, headers)
+
+
+def test_credit_snapshot_is_refused_in_the_read_only_preview(root: Path, web: Path) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    _publish_run(root, folder, status=None)
+    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as name:
+        preview = Path(name)
+        copied = preview / "_engine" / "runs" / folder
+        copied.mkdir(parents=True)
+        shutil.copy2(built.folder / "workflow.json", copied / "workflow.json")
+        for part in ("inputs", "deliveries"):
+            shutil.copytree(built.folder / part, copied / part)
+        shutil.copytree(root / "_engine" / "library", preview / "_engine" / "library")
+        with make_server(preview, web=web, read_only=True) as server:
+            # Starting the server rebuilds data.js and drops the hand-written run: restore it, so
+            # the request reaches the missing completion record and not the unknown-report check.
+            shutil.copy2(
+                root / "_engine" / "library" / "data.js",
+                preview / "_engine" / "library" / "data.js",
+            )
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                status, body, headers = request(server, SNAPSHOT_PATH.format(folder))
+            finally:
+                server.shutdown()
+                thread.join()
+        assert status == 404
+        assert json.loads(body)["error"] == "credit snapshot unavailable"
+        _no_leak(preview, folder, body, headers)
+
+
+def test_credit_snapshot_refuses_a_run_folder_that_is_a_link(hosted: _Server, root: Path) -> None:
+    built = cs.build_case(root / "elsewhere", cs.CASES["full"])
+    folder = built.case.run_id
+    (root / "_engine" / "runs").mkdir(parents=True, exist_ok=True)
+    os.symlink(built.folder, root / "_engine" / "runs" / folder)
+    _publish_run(root, folder)
+    status, body, headers = request(hosted, SNAPSHOT_PATH.format(folder))
+    assert status == 404
+    assert json.loads(body)["error"] == "credit snapshot unavailable"
+    _no_leak(root, folder, body, headers)
+
+
+@pytest.mark.parametrize("char", ["\x01", "\x08", "\x1b", "\x1f"])
+def test_credit_snapshot_downloads_with_a_control_character_as_a_gap(
+    hosted: _Server, root: Path, char: str
+) -> None:
+    source = root / "CP-1A.md"
+    text = (
+        cs.ALL_MODULES["CP-1A"]
+        .read_text("utf-8")
+        .replace("designs and makes", f"designs{char} and makes", 1)
+    )
+    assert char in text
+    source.write_text(text, encoding="utf-8")
+    case = dataclasses.replace(
+        cs.CASES["full"], handoffs={**cs.CASES["full"].handoffs, "CP-1A": source}
+    )
+    built = cs.build_case(root / "_engine", case)
+    folder = built.case.run_id
+    _publish_run(root, folder)
+    status, body, _ = request(hosted, SNAPSHOT_PATH.format(folder))
+    assert status == 200
+    shown = [c.value for ws in load_workbook(io.BytesIO(body)) for r in ws.iter_rows() for c in r]
+    assert "text holds a control character" in shown
+
+
+def test_credit_snapshot_downloads_with_a_control_character_in_the_rv_worksheet(
+    hosted: _Server, root: Path
+) -> None:
+    source = root / cs.RV_NAME
+    source.write_bytes(
+        (cs.FIXTURES / cs.RV_NAME).read_bytes().replace(b"SYN4410021", b"SYN44\x0110021", 1)
+    )
+    case = dataclasses.replace(cs.CASES["full"], sources=((cs.RV_NAME, source),))
+    built = cs.build_case(root / "_engine", case)
+    folder = built.case.run_id
+    _publish_run(root, folder)
+    status, body, _ = request(hosted, SNAPSHOT_PATH.format(folder))
+    assert status == 200
+    shown = [c.value for ws in load_workbook(io.BytesIO(body)) for r in ws.iter_rows() for c in r]
+    assert "text holds a control character" in shown
+    assert not any(isinstance(v, str) and "10021" in v for v in shown)
+
+
+def _long_request(
+    server: _Server, path: str, timeout: float = 30
+) -> tuple[int, bytes, dict[str, str]]:
+    connection = HTTPConnection("127.0.0.1", server.server_address[1], timeout=timeout)
+    try:
+        connection.request("GET", path)
+        reply = connection.getresponse()
+        return reply.status, reply.read(), dict(reply.getheaders())
+    finally:
+        connection.close()
+
+
+def test_credit_snapshot_coalesces_concurrent_identical_requests_and_caches(
+    hosted: _Server, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    _publish_run(root, folder)
+    if hasattr(deliverables, "clear_cache"):
+        deliverables.clear_cache()
+
+    real_workbook_bytes = credit_snapshot_workbook.workbook_bytes
+    counter_lock = threading.Lock()
+    calls = 0
+
+    def counted_workbook_bytes(snapshot: credit_snapshot.Snapshot) -> bytes:
+        nonlocal calls
+        with counter_lock:
+            calls += 1
+        time.sleep(0.05)
+        return real_workbook_bytes(snapshot)
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", counted_workbook_bytes)
+
+    path = SNAPSHOT_PATH.format(folder)
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(lambda _: _long_request(hosted, path), range(10)))
+
+    assert all(status == 200 for status, _, _ in results)
+    assert calls == 1
+    bodies = [body for _, body, _ in results]
+    assert len(set(bodies)) == 1
+    assert load_workbook(io.BytesIO(bodies[0])).sheetnames == list(cs.SHEETS)
+
+    seq_status, seq_body, _ = request(hosted, path)
+    assert seq_status == 200
+    assert seq_body == bodies[0]
+    assert calls == 1
+
+
+def test_credit_snapshot_cache_invalidates_on_portfolio_refresh_and_refuses_tampering(
+    hosted: _Server, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    layout = _publish_run(root, folder)
+    if hasattr(deliverables, "clear_cache"):
+        deliverables.clear_cache()
+
+    real_workbook_bytes = credit_snapshot_workbook.workbook_bytes
+    counter_lock = threading.Lock()
+    calls = 0
+
+    def counted_workbook_bytes(snapshot: credit_snapshot.Snapshot) -> bytes:
+        nonlocal calls
+        with counter_lock:
+            calls += 1
+        return real_workbook_bytes(snapshot)
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", counted_workbook_bytes)
+
+    path = SNAPSHOT_PATH.format(folder)
+    status1, body1, _ = request(hosted, path)
+    assert status1 == 200
+    assert calls == 1
+
+    status2, body2, _ = request(hosted, path)
+    assert status2 == 200
+    assert body2 == body1
+    assert calls == 1
+
+    updated = dataclasses.replace(cs.clo_portfolio(), as_of=date(2026, 3, 21))
+    portfolios.Store(reference_portfolio.standing_root(layout)).save(updated)
+
+    status3, body3, _ = request(hosted, path)
+    assert status3 == 200
+    assert calls == 2
+    assert load_workbook(io.BytesIO(body3)).sheetnames == list(cs.SHEETS)
+
+    handoffs = list(built.folder.glob("requests/CP-1/*/1.response.md"))
+    assert handoffs
+    for handoff in handoffs:
+        handoff.write_bytes(handoff.read_bytes() + b"\nchanged after pinning\n")
+
+    status4, body4, _ = request(hosted, path)
+    assert status4 == 404
+    assert json.loads(body4) == {"error": "credit snapshot unavailable"}
+    assert calls == 2
+
+
+def test_credit_snapshot_singleflight_error_releases_waiters_and_lru_bounds_cache(
+    hosted: _Server, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    layout = _publish_run(root, folder)
+    if hasattr(deliverables, "clear_cache"):
+        deliverables.clear_cache()
+
+    real_workbook_bytes = credit_snapshot_workbook.workbook_bytes
+
+    def failing_workbook_bytes(_snapshot: credit_snapshot.Snapshot) -> bytes:
+        time.sleep(0.05)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", failing_workbook_bytes)
+
+    path = SNAPSHOT_PATH.format(folder)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: request(hosted, path), range(4)))
+
+    assert all(status == 500 for status, _, _ in results)
+    assert not deliverables._IN_FLIGHT
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", real_workbook_bytes)
+    ok_status, ok_body, _ = request(hosted, path)
+    assert ok_status == 200
+    assert load_workbook(io.BytesIO(ok_body)).sheetnames == list(cs.SHEETS)
+
+    deliverables.clear_cache()
+    run = credit_snapshot.load_run(
+        built.folder, [portfolios.Store(reference_portfolio.standing_root(layout))]
+    )
+    lru_calls = 0
+
+    def counted_stub(snap: credit_snapshot.Snapshot) -> bytes:
+        nonlocal lru_calls
+        lru_calls += 1
+        return f"wb-{snap.run_id}".encode()
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", counted_stub)
+    variants = [
+        dataclasses.replace(run, run_id=f"{run.run_id}-{index}")
+        for index in range(deliverables.MAX_CACHED_WORKBOOKS + 1)
+    ]
+    for index in range(deliverables.MAX_CACHED_WORKBOOKS):
+        variant = variants[index]
+        assert deliverables._cached_workbook(variant) == f"wb-{variant.run_id}".encode()
+    assert len(deliverables._CACHE) == deliverables.MAX_CACHED_WORKBOOKS
+    assert lru_calls == deliverables.MAX_CACHED_WORKBOOKS
+
+    # Hit key 0 so it moves to MRU; inserting a new key must evict key 1 (LRU), not key 0.
+    assert deliverables._cached_workbook(variants[0]) == f"wb-{variants[0].run_id}".encode()
+    assert lru_calls == deliverables.MAX_CACHED_WORKBOOKS
+    assert deliverables._cached_workbook(variants[-1]) == f"wb-{variants[-1].run_id}".encode()
+    assert len(deliverables._CACHE) == deliverables.MAX_CACHED_WORKBOOKS
+    assert lru_calls == deliverables.MAX_CACHED_WORKBOOKS + 1
+
+    assert deliverables._cached_workbook(variants[0]) == f"wb-{variants[0].run_id}".encode()
+    assert lru_calls == deliverables.MAX_CACHED_WORKBOOKS + 1
+    assert deliverables._cached_workbook(variants[1]) == f"wb-{variants[1].run_id}".encode()
+    assert lru_calls == deliverables.MAX_CACHED_WORKBOOKS + 2
+
+
+def test_credit_snapshot_downloads_with_lone_surrogate_in_portfolio_findings(
+    hosted: _Server, root: Path
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    folder = built.case.run_id
+    _publish_run(root, folder)
+    clo_path = built.stores.standing.root / "clo.json"
+    clo_data = json.loads(clo_path.read_text("utf-8"))
+    clo_data["portfolio"]["findings"] = ["note\ud800"]
+    clo_path.write_text(json.dumps(clo_data), "utf-8")
+
+    deliverables.clear_cache()
+    status, body, _ = request(hosted, SNAPSHOT_PATH.format(folder))
+    assert status == 200
+    assert load_workbook(io.BytesIO(body)).sheetnames == list(cs.SHEETS)
+
+    def digest_of(text: str) -> str:
+        hasher = hashlib.sha256()
+        deliverables._feed_digest(hasher, text)
+        return hasher.hexdigest()
+
+    assert digest_of("\ud800") != digest_of("\ud801")
+    assert digest_of("\ud800") != digest_of("\ufffd")
+
+
+def test_credit_snapshot_cache_setitem_memory_error_releases_waiters_and_clears_inflight(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _FailingCache(OrderedDict[str, bytes]):
+        def __setitem__(self, key: str, value: bytes) -> None:
+            raise MemoryError("cache full")
+
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    run = credit_snapshot.load_run(built.folder, built.stores.both())
+    deliverables.clear_cache()
+    monkeypatch.setattr(deliverables, "_CACHE", _FailingCache())
+
+    build_started = threading.Event()
+    allow_finish = threading.Event()
+    waiter_entered = threading.Event()
+    orig_wait = deliverables._wait_for_flight
+
+    def paused_workbook_bytes(_snapshot: credit_snapshot.Snapshot) -> bytes:
+        build_started.set()
+        assert allow_finish.wait(timeout=5)
+        return b"xlsx-bytes"
+
+    def spied_wait(flight: deliverables._InFlight) -> bytes:
+        waiter_entered.set()
+        return orig_wait(flight)
+
+    monkeypatch.setattr(credit_snapshot, "gather", lambda _run: "gathered")
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", paused_workbook_bytes)
+    monkeypatch.setattr(deliverables, "_wait_for_flight", spied_wait)
+
+    pool = ThreadPoolExecutor(max_workers=2)
+    flight: deliverables._InFlight | None = None
+    try:
+        leader_future = pool.submit(deliverables._cached_workbook, run)
+        assert build_started.wait(timeout=5)
+        assert len(deliverables._IN_FLIGHT) == 1
+        flight = next(iter(deliverables._IN_FLIGHT.values()))
+        waiter_future = pool.submit(deliverables._cached_workbook, run)
+        assert waiter_entered.wait(timeout=5)
+        allow_finish.set()
+
+        with pytest.raises(MemoryError, match="cache full"):
+            leader_future.result(timeout=5)
+        with pytest.raises(RuntimeError, match="credit snapshot build failed: MemoryError"):
+            waiter_future.result(timeout=5)
+    finally:
+        allow_finish.set()
+        done_before_cleanup = flight.done.is_set() if flight is not None else False
+        if flight is not None and not done_before_cleanup:
+            flight.done.set()
+        pool.shutdown(wait=True)
+
+    assert not deliverables._IN_FLIGHT
+    assert done_before_cleanup
+
+
+def test_credit_snapshot_clear_cache_generation_and_non_bytes_rejection(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    run = credit_snapshot.load_run(built.folder, built.stores.both())
+    deliverables.clear_cache()
+    monkeypatch.setattr(credit_snapshot, "gather", lambda _run: "gathered")
+
+    # 1. Generation guard: clear_cache() mid-flight keeps stale output out of _CACHE.
+    build_started = threading.Event()
+    allow_finish = threading.Event()
+
+    def paused_bytes(_snapshot: credit_snapshot.Snapshot) -> bytes:
+        build_started.set()
+        assert allow_finish.wait(timeout=5)
+        return b"stale-xlsx"
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", paused_bytes)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        stale_future = pool.submit(deliverables._cached_workbook, run)
+        assert build_started.wait(timeout=5)
+        deliverables.clear_cache()
+        assert not deliverables._IN_FLIGHT
+        allow_finish.set()
+        assert stale_future.result(timeout=5) == b"stale-xlsx"
+    assert not deliverables._CACHE
+
+    # 2. Non-bytes return fails without entering _CACHE.
+    deliverables.clear_cache()
+    none_result: Any = None
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", lambda _snap: none_result)
+    with pytest.raises(TypeError, match="workbook_bytes must return bytes"):
+        deliverables._cached_workbook(run)
+    assert not deliverables._CACHE
+    assert not deliverables._IN_FLIGHT
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_type"),
+    [
+        (library_index.Refused("stale manifest"), library_index.Refused),
+        (KeyboardInterrupt("aborted"), RuntimeError),
+    ],
+)
+def test_credit_snapshot_waiter_exception_isolation(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: BaseException,
+    expected_type: type[Exception],
+) -> None:
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    run = credit_snapshot.load_run(built.folder, built.stores.both())
+    deliverables.clear_cache()
+    monkeypatch.setattr(credit_snapshot, "gather", lambda _run: "gathered")
+
+    started = threading.Event()
+    release = threading.Event()
+    waiter_ready = threading.Barrier(3)
+    orig_wait = deliverables._wait_for_flight
+
+    def failing_bytes(_snapshot: credit_snapshot.Snapshot) -> bytes:
+        started.set()
+        assert release.wait(timeout=5)
+        raise failure
+
+    def barrier_wait(flight: deliverables._InFlight) -> bytes:
+        waiter_ready.wait(timeout=5)
+        return orig_wait(flight)
+
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", failing_bytes)
+    monkeypatch.setattr(deliverables, "_wait_for_flight", barrier_wait)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        leader_fut = pool.submit(deliverables._cached_workbook, run)
+        assert started.wait(timeout=5)
+        w1 = pool.submit(deliverables._cached_workbook, run)
+        w2 = pool.submit(deliverables._cached_workbook, run)
+        waiter_ready.wait(timeout=5)
+        release.set()
+        with pytest.raises(type(failure)):
+            leader_fut.result(timeout=5)
+        with pytest.raises(expected_type) as exc1:
+            w1.result(timeout=5)
+        with pytest.raises(expected_type) as exc2:
+            w2.result(timeout=5)
+        assert exc1.value is not exc2.value
+    assert not deliverables._IN_FLIGHT
+
+
+def test_credit_snapshot_fingerprint_canonical_and_fallback(
+    root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def digest_of(value: object) -> str:
+        hasher = hashlib.sha256()
+        deliverables._feed_digest(hasher, value)
+        return hasher.hexdigest()
+
+    assert digest_of(("a", "bc")) != digest_of(("ab", "c"))
+    assert digest_of(None) != digest_of("")
+    assert digest_of(1) != digest_of(True)
+    assert digest_of(Decimal("1.0")) != digest_of(Decimal("1.00"))
+    assert digest_of(date(2026, 3, 20)) != digest_of(datetime(2026, 3, 20, tzinfo=UTC))
+    assert digest_of((1, 2)) != digest_of([1, 2])
+    assert digest_of({1, 2}) != digest_of(frozenset({1, 2}))
+    assert digest_of({1, 2}) == digest_of({2, 1})
+    assert digest_of(-0.0) != digest_of(0.0)
+    assert digest_of(float("nan")) == digest_of(float("nan"))
+    assert digest_of({"a": 1, "b": 2}) == digest_of({"b": 2, "a": 1})
+
+    with pytest.raises(TypeError, match="unsupported fingerprint value"):
+        digest_of(object())
+
+    built = cs.build_case(root / "_engine", cs.CASES["full"])
+    run = credit_snapshot.load_run(built.folder, built.stores.both())
+    bad_exec: dict[str, Any] = {"CP-1": object()}
+    odd_run = dataclasses.replace(run, execution=bad_exec)
+    monkeypatch.setattr(credit_snapshot, "gather", lambda _run: "gathered")
+    monkeypatch.setattr(credit_snapshot_workbook, "workbook_bytes", lambda _snap: b"uncached-xlsx")
+
+    deliverables.clear_cache()
+    with caplog.at_level("WARNING", logger="react_frontend.deliverables"):
+        assert deliverables._cached_workbook(odd_run) == b"uncached-xlsx"
+    assert "credit snapshot fingerprint skipped" in caplog.text
+    assert not deliverables._CACHE
+
+
+@pytest.mark.parametrize("page", ["/start", "/runs", "/coverage"])
+def test_a_client_page_with_a_trailing_slash_is_the_same_page(page: str) -> None:
+    # The client router (ConnectedApp routeOf) accepts each with one trailing slash.
+    assert _app_page(page + "/")
+    assert not _app_page(page + "//")
+
+
+def _post(server: _Server, path: str) -> tuple[int, Any]:
+    origin = {"Origin": f"http://127.0.0.1:{server.server_address[1]}"}
+    status, body, _ = request(server, path, "POST", headers=origin, body="")
+    return status, json.loads(body) if body else None
+
+
+def test_synthetic_server_records_standing_fetch_failures_without_the_network(
+    root: Path, web: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every server holds the standing portfolios' desk; a synthetic one fetches nothing."""
+    from deploy_workflow import reference_fetch
+    from deploy_workflow.research import webfetch
+
+    signal_fetch = reference_fetch.signal_fetch  # no direct import: see tests/signal_guard.py
+
+    touched: list[str] = []
+
+    def record(name: str) -> Any:
+        def called(*args: object, **kwargs: object) -> Any:
+            touched.append(name)
+            raise AssertionError(f"{name} reached the network")
+
+        return called
+
+    monkeypatch.setattr(reference_fetch, "_system_resolve", record("reference_fetch resolver"))
+    monkeypatch.setattr(signal_fetch, "_resolve", record("signal fetch resolver"))
+    monkeypatch.setattr(webfetch, "pinned_connection", record("pinned connection"))
+    with make_server(root, web=web, launcher=("unused-by-test",), synthetic=True) as server:
+        assert server.standing.wiring is not None
+        assert server.standing.wiring.resolve is not None
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            status, listed = _post(server, "/api/reference-portfolios/ensure")
+        finally:
+            server.shutdown()
+            thread.join()
+    assert status == 200
+    entries = listed["portfolios"]
+    assert len(entries) == 3
+    fetchable = {entry["key"]: entry for entry in entries if entry["fetchable"]}
+    assert set(fetchable) == {"lvln", "jnk"}  # the loan-index and high-yield funds; CLO has no URL
+    for entry in fetchable.values():
+        assert "a synthetic run fetches nothing" in entry["failure"]["message"]
+    assert {entry["key"]: entry["failure"] for entry in entries}["clo"] is None
+    assert touched == []
+
+
+def test_live_server_refuses_a_refresh_of_a_key_with_no_file(hosted: Any) -> None:
+    assert hosted.standing.wiring is None  # live keeps the production fetching
+    status, body = _post(hosted, "/api/reference-portfolios/clo/refresh")
+    assert status == 400
+    assert "has no holdings file to fetch" in json.dumps(body)

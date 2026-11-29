@@ -3,16 +3,18 @@ routing and per-module blocks, and the report selectors. Moved from ``cpos_launc
 launcher re-exports every name.
 """
 
+import functools
 from collections.abc import Sequence
 from typing import get_args
 
 from deploy_vii.business_context import Category
 from deploy_workflow import confidence
-from deploy_workflow.credit_os_chips import MODULE_NAMES
+from deploy_workflow import cp2_scorecard as scorecard
+from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.handoff_delivery import MarkdownRoute
 from deploy_workflow.owners import cp2g, cpos_forecast
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
-from deploy_workflow.owners.cpos_cp1_statements import StatementSpec
+from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
 from deploy_workflow.owners.cpos_launch_tables import (
     MONEY,
     OwnerTable,
@@ -38,21 +40,40 @@ READER_PERSONA = (
 # checks of `prose_checks`, not the judgement.
 PROSE_PASSAGES = (
     "Reader passages. The reader is a portfolio manager or credit committee member who has not "
-    "read the source documents. After the analysis is finished, open `## Findings` with these "
+    "read the source documents. Write in active first-person plural credit-desk voice "
+    "(`We view...`, `We expect...`, `We prefer first-lien secured debt over subordinated notes`), "
+    "never faceless "
+    "third-person or passive litigator prose. Target at most 25 words per sentence, avoid chains "
+    "over 35 words, and split comma-spliced clauses into direct sentences. Never use an internal "
+    "module name as a grammatical subject (write `Liquidity covers near-term maturities...`, "
+    "never `Liquidity found...`). Never append tautological disclaimers (`X, not proof of Y`, "
+    "`not an assurance`, `does not guarantee`) in `### Bottom line` or `### Key findings`: state "
+    "material caveats once in `### Limitations`.\n"
+    "After the analysis is finished, open `## Findings` with these "
     "four sections, each exactly once, in this order, before any other `## Findings` content:\n"
-    "- `### Bottom line`: one or two paragraphs. The first sentence states this module's view "
-    "and its consequence for creditors, in at most 45 words. Start it with a word, not a figure "
-    "or a symbol. The whole Bottom line is at most 180 words.\n"
-    "- `### Key findings`: one paragraph or one list item per finding, each starting with the "
-    "judgement; give figures only where they move the view.\n"
+    "- `### Bottom line`: one or two paragraphs. Open directly with a bold declarative first "
+    "sentence (`**We view ...**`) stating this module's view and its consequence for creditors, "
+    "in at most 45 words — never insert a separate standalone headline paragraph above that first "
+    "sentence. Start it with a word, not a figure or a symbol. The whole Bottom line is at most "
+    "180 words.\n"
+    "- `### Key findings`: one bullet or paragraph per finding, each opening with a bold 5–10 "
+    "word thesis lead-in followed by 1–2 concise sentences (`- **Aftermarket pricing sustains "
+    "53% margins.** ...`); give figures only where they move the view.\n"
     "- `### Contrary evidence and what would change the view`: prose giving the strongest "
-    "evidence against the view and what would change it.\n"
+    "evidence against the view alongside explicit **Upgrade triggers** and **Downgrade triggers**. "
+    "Any numeric trigger must be grounded in the sources or `## Calculations`; where sources give "
+    "no numeric threshold, state a concrete qualitative trigger rather than inventing a number.\n"
     "- `### Limitations`: a bulleted list, one limitation per item, each saying which "
     "conclusion it changes and how. A limitation that changes no conclusion goes in the "
     "`## Gaps` table instead; if no limitation changes a conclusion, write one item naming "
     "this module: `- No limitation changes the conclusions of <plain module name>.` CP-OS "
     "refuses a limitation that any handoff accepted earlier in "
     "this run already states, so word each limitation for this module's own conclusion.\n"
+    "Style exemplar (format only, not issuer evidence):\n"
+    "**We view the credit as cushioned by contracted service revenue, leaving senior secured debt "
+    "better protected than junior notes.**\n"
+    "- **Recurring maintenance demand stabilizes cash flow.** Multi-year aftermarket contracts "
+    "support debt service through cyclical troughs without relying on discretionary asset sales.\n"
     "Everything else in `## Findings` (method sections, registers, tables, report selectors) "
     "follows `### Limitations`; registers are written as tables, and all of its content is "
     "exact. If this module is blocked, write only "
@@ -90,7 +111,7 @@ DATA_PASSAGE = (
     'is not blocked must not use the words "not assessable" in its Bottom line. Your tables '
     "follow as the main content, unchanged and exact.\n\n"
 )
-VOICE_RULES = (
+_VOICE_HEAD = (
     "- Write evidence, risk mechanism and credit implication as ordinary sentences, never as "
     "labels (no `Evidence:`, `Mechanic:` or `Implication:` lead-ins). This overrides method "
     "templates that write `Evidence:`, `Risk Mechanic:`, `Credit Implication:` or similar "
@@ -108,23 +129,34 @@ VOICE_RULES = (
     "holding that id. A paragraph that rests on none of these has no Basis line. Write the "
     "Basis line on one line, never wrapped.\n"
     "- In the reader passages give every figure its currency or unit, with at most two "
-    "decimals: `USD 1,250 million` or `GBP 1,250 million`, `$3.2bn` or `€3.2bn`, `3.1x`, `61 bp`, "
-    "`45%`, `18 months`. The accepted "
+    "decimals (eighth-point 3-decimal bond coupons such as `6.375%`, `6.000%`, `5.875%`, "
+    "`7.125%` are permitted directly in reader prose): `USD 1,250 million` or `GBP 1,250 "
+    "million`, `$3.2bn` or `€3.2bn`, `$250mm` or `€250mm`, `3.1x`, `61 bp`, `45%`, `18 months`. "
+    "The accepted "
     "units are exactly: %, x, bp, bps, basis points, percentage points, pp, times, notch(es), "
-    "day(s), week(s), month(s), quarter(s), year(s), or a currency code or symbol before the "
-    "figure; the scale words thousand, million, billion, trillion, k, m and bn are accepted "
-    "only with a currency. Any other number (a count of 100 or more, a model, section or "
-    "index number) does not belong in a reader sentence: reword it in words or put it in a "
-    "table. Never round an exact value to fit the two-decimal rule: an exact value with more "
-    "decimals stays in a table. A coupon with more than two decimals (6.375%) is named by "
-    'the note\'s maturity and rank instead ("the 2029 secured notes"). Keep a figure and its '
-    "currency on one line. Years, dates, "
+    "day(s), week(s), month(s), quarter(s), year(s), MW, GW, tonnes, bbl, bpd, stores, aircraft, "
+    "theatres, rooms, customers, countries, hotels, casinos, facilities, plants, locations, "
+    "employees, subscribers, dealerships, branches, vessels, clinics, hospitals, beds, or a "
+    "currency code or symbol before the figure; the scale words thousand, million, billion, "
+    "trillion, k, m, mm and bn are accepted only with a currency. Any other number (a count of "
+    "100 or more, a model, section or index number) does not belong in a reader sentence: reword "
+    "it in words or put it in a table. Keep a figure and its currency on one line. Years, dates, "
     "period labels (`Q3`, `FY2024`, `LTM`, `9M`) and whole counts below 100 need no unit. "
     "Write a range with the unit on both ends (`100 bp to 150 bp`). This overrides any method "
     "rule against bare figures or for `{ref|unit}` references in text fields: those belong to "
     "the JSON transport.\n"
     "- Every figure in a reader passage must also appear in the handoff's tables or "
-    "`## Calculations` with the same sign, unit and scale.\n"
+    "`## Calculations` with the same sign, unit and scale. Reader passages may use institutional "
+    "scale-equivalent shorthand (`$29.5bn`, `USD 29.5bn`, or `€29.5bn` when tables hold "
+    "`USD 29,544 million` or `EUR 29,544 million`) and coarser 1-decimal display rounding for "
+    "ratios, percentages, and decimal durations (`6.0x` "
+    "from `6.02x`, `16.3%` from `16.29%`, `3.8 years` from `3.75 years`), while full exact "
+    "figures stay in tables and `## Calculations` (never round a non-zero figure to zero).\n"
+    "- In `## Calculations`, write one clean numeric expression per row (for example `Formula` "
+    "`3,085 + 894`, `Result` `3,979`) so CP-OS can check arithmetic mechanically.\n"
+    "- Single cutoff disclosure: `CP-0` (`Intake & scope` / Source readiness) owns the single "
+    "run-level retrospective / as-of-date cutoff note; later modules do not repeat the run-level "
+    "cutoff caveat unless a specific filing gap changes that module's own conclusion.\n"
     "- In reader passages, when the documents do not state an item, say so in words; the "
     "`[Insufficient Information]` tag belongs in tables only. In sentence text write "
     '"not established" in plain words instead of the tag.\n'
@@ -138,7 +170,8 @@ VOICE_RULES = (
     "`Post-balance-sheet adjustments` table has a row for an event, state the pro forma figure "
     "beside it, with its unit and the event's date. When the table says none was found, add "
     "nothing. When Financial foundation does not state the pro forma figure, say it is not "
-    "established; never work one out yourself.\n"
+    "established; never work one out yourself. Treat its interest cover the same way, with its "
+    "`Pro forma interest and cover` table.\n"
     "- In every sentence under `## Findings`, `## Calculations` and `## Gaps`, write for the "
     "reader, not for the pipeline. Write no module code, page locator, bracket or hash, and "
     'none of these words: "handoff", "this transport", "the pack", "fact pack", "source pack", '
@@ -149,10 +182,17 @@ VOICE_RULES = (
     "forecast input sections are not sentence text.\n"
     "- Refer to another module only by its plain name from this list, never by its code or "
     "an invented name: "
-    + "; ".join(MODULE_NAMES.values())
-    + ". In a Basis item the form stays `<plain module name> (<code>)`.\n"
-    "\n"
 )
+_VOICE_TAIL = ". In a Basis item the form stays `<plain module name> (<code>)`.\n\n"
+
+
+def voice_rules(pathway: str | None = None) -> str:
+    """The voice rules sent to a module: the module-name list is the pathway's (``module_names``);
+    for a pathway with no variant name the bytes are ``VOICE_RULES``."""
+    return _VOICE_HEAD + "; ".join(module_names(pathway).values()) + _VOICE_TAIL
+
+
+VOICE_RULES = _VOICE_HEAD + "; ".join(MODULE_NAMES.values()) + _VOICE_TAIL
 # Sent only to a module that is asked for a chart table or a map (decision 11 of 2026-11-12).
 CHART_NOTE_RULE = (
     "After each `### Chart data:` table write one sentence stating the main qualification a "
@@ -273,7 +313,10 @@ CP0_BLOCK = (
     "put in order by navigation, not by readiness. The package, parse and hash checks were done "
     "by the launcher: record no result for them. When no "
     "objective is stated, the objective is the selected pathway's use case; record it in T1 and "
-    "assess readiness against it.\n\n"
+    "assess readiness against it. Single cutoff disclosure: `CP-0` (`Intake & scope`) owns the "
+    "single run-level retrospective / as-of-date cutoff note for this run; state the as-of-date "
+    "source cutoff once here so later modules do not repeat it unless a specific filing gap "
+    "changes their own conclusion.\n\n"
 )
 # CP-DR and CP-1C, when the context's peer source is CP-DR and both run (cpdr.md, "The peer pack").
 # Owner, 2026-11-10: "Cp-1c is supposed to get that information from cp-dr by default".
@@ -349,8 +392,15 @@ FORECAST_BLOCK = (
     "the reason. An amount CP-1 prints only in the other unit (for example revolver availability "
     "in millions where the statements are in thousands) is stated as missing, with the "
     "reason; do not rescale it. Where CP-1 prints the amount under more than one column, name "
-    "a column headed by a reporting period (`FY2024`, `Q3 2025`, `H1 2025` or `9M 2025`): the "
-    "Forecast page shows history only for a line named under such a header. `base_drivers` is "
+    "a column headed by a reporting period. Name every flow (revenue, EBITDA, interest, taxes, "
+    "working capital, capex) under one twelve-month column (`FY2024` or an LTM column; a "
+    "quarter or year-to-date column is refused for a flow, so state the flow missing if no "
+    "twelve-month column prints it), and make the first forecast year the year after that "
+    "column's. A fiscal year the Period table dates outside twelve months is refused as a flow "
+    "base; name an LTM column instead. A balance (debt, cash, undrawn) may be named under a "
+    "quarter-end column "
+    "(`Q3 2025`, `H1 2025` or `9M 2025`). The Forecast page shows history only for a line "
+    "named under a period header. `base_drivers` is "
     "the method's base-case driver "
     "submission (revenue_growth, ebitda_margin, capex_pct_revenue, tax_wc_pct_revenue, "
     "interest_rate, dividends, debt_repayment; each with `values` for the three forecast years, "
@@ -367,6 +417,17 @@ FORECAST_BLOCK = (
     "unchanged from one CP-2A scenario row; `rate_increase` is that row's proportional "
     "cash-interest increase, never a yield change; null when no shock was supplied; Python "
     "applies it to your downside drivers, or to the base drivers when you set none. "
+    "The reader is shown Python's computation from this block, not your tables: every downside "
+    "figure you write in a table or in prose must be the one Python computes from "
+    "`downside_shock` over those drivers, and a driver you hold flat or at another level in the "
+    "downside (cash interest held flat, for example) you state in `downside_drivers`, whose keys "
+    "are `revenue_growth`, `ebitda_margin`, `capex_pct_revenue`, `tax_wc_pct_revenue`, "
+    "`interest_rate`, `dividends` or `debt_repayment`. `downside_shock` is applied on top of "
+    "those drivers (it lowers EBITDA and raises cash interest), so a driver held flat is stated "
+    "at its level before the shock, or you set `downside_shock` to null and state the whole "
+    "downside case in `downside_drivers`; your downside rows in the cash-flow, debt and "
+    "credit-metrics tables must all be that path, and a downside net leverage that differs from "
+    "Python's is sent back. "
     "`upside_drivers` and `downside_drivers` are your own upside and downside cases: each holds "
     "only the drivers that differ from base, in the same driver form (every other driver is "
     "inherited from base), or null when you set no such case. "
@@ -467,7 +528,7 @@ CP1_CHECK_BLOCK = (
     f"exactly one of {', '.join(f'`{f}`' for f in cp1_check.PERIOD_FORMS)}; the Unit of a fixed "
     f"row is a currency code and `millions` or `thousands` ({cp1_check.UNIT_EXAMPLE}). Keep the "
     "issuer's own lines and labels and add these rows beside them, labels exact, one row each: "
-    + "; ".join(_fixed_rows(spec) for spec in cp1_check.STATEMENTS)
+    + "; ".join(_fixed_rows(spec) for spec in STATEMENTS)
     + f". A cell is {cp1_check.PLAIN}; a missing figure is never zero, and no words go beside a "
     "number. `Total Debt` is the balance-sheet carrying value, current plus long-term, net of "
     "issuance costs and discounts. `Net Cash Change`, the three activity totals and `FX Effect "
@@ -556,8 +617,15 @@ LAYER1_FORECAST_BLOCK = (
     "you normally would; add nothing for this block. A figure in prose, a basis line or the "
     "sources is not a cell. An amount your tables print only in the other unit is stated as "
     "missing, with the reason. Where your tables print the amount under more than one column, "
-    "name a column headed by a reporting period (`FY2024`, `Q3 2025`, `H1 2025` or `9M 2025`): "
-    "the Forecast page shows history only for a line named under such a header. "
+    "name a column headed by a reporting period. Name every flow (revenue, EBITDA, interest, "
+    "taxes, working capital, capex) under one twelve-month column (`FY2024` or an LTM column; "
+    "a quarter or year-to-date column is refused for a flow, so state the flow missing if no "
+    "twelve-month column prints it), and make the first forecast year the year after that "
+    "column's. A fiscal year the Period table dates outside twelve months is refused as a flow "
+    "base; name an LTM column instead. A balance (debt, cash, undrawn) may be named under a "
+    "quarter-end column "
+    "(`Q3 2025`, `H1 2025` or `9M 2025`). The Forecast page shows history only for a line "
+    "named under a period header. "
     "`base_drivers` is a run-rate base case and nothing more "
     "(revenue_growth, ebitda_margin, capex_pct_revenue, tax_wc_pct_revenue, interest_rate, "
     "dividends, debt_repayment; each with `values` for the three forecast years, `category`, "
@@ -626,7 +694,8 @@ def _none_rule(spec: OwnerTable) -> str:
         return ""
     if spec.none_text:
         return (
-            f" If no such event is stated, write one row whose Event is exactly `{spec.none_text}` "
+            f" If {spec.none_when}, write one row whose {spec.columns[0]} is exactly "
+            f"`{spec.none_text}` "
             f"(no other punctuation or wording), whose {_and_list(spec.columns[1:])} are each "
             "`\u2014`, with Reporting unit and Basis and limitation stated (say which sources "
             "were read)."
@@ -692,6 +761,17 @@ def _selector(route: MarkdownRoute | OwnerTable) -> str:
     return f"- `### {route.heading}`: {what}"
 
 
+CP2_PROSE_SCOPE_BLOCK = (
+    "CP-2 prose scope (enforced by Prose Check 11): under `## Findings`, do not write "
+    "standalone legacy textbook headings (`Porter's Five Forces`, `PEST`, `PESTEL`, `PESTLE`, "
+    "`SWOT`) or a duplicate `Overall credit view` heading at the end. This overrides "
+    '`REF_CP-2_STEPS.md` Step 13 (`"Overall, ... End with: CP-2 Completed."`): do not '
+    "repeat the overall credit view after the registers or emit `CP-2 Completed.`. Fold the "
+    "credit-relevant substance of Steps 5A–5B (competitive dynamics, supplier and buyer power, "
+    "switching costs, macro and regulatory drivers) into `### Key findings`, `### Business and "
+    "operating leverage`, and `T2.10` (`Materiality filter`). Omit Step 5C (`SWOT`), which is "
+    "redundant with `Strengths and weaknesses` and `Outlook`.\n\n"
+)
 CP3_MODE_LABELS = {
     "clo_screening": "CLO Screening",
     "single_name_rv": "Single-Name RV",
@@ -701,6 +781,15 @@ CP3_MODE_LABELS = {
 CP3_MODE_BLOCK = (
     "The user selected the execution mode {label} (source `context`, module_options.cp3_mode). "
     "Use it at Step 1; do not choose another.\n\n"
+)
+CP3_DESK_VIEW_BLOCK = (
+    "Conditional Desk View: when live market quotes or spreads are absent or incomplete, do not "
+    "end solely on `Neither wins overall`. Follow with a **Conditional Desk View** stating (1) "
+    "our fundamental capital-structure preference (for example, first-lien secured over "
+    "subordinated notes), (2) an indicative entry hurdle or relative-value condition grounded in "
+    "supplied data — or stated qualitatively when quotes are absent, never inventing unsupported "
+    "spread numbers — and (3) the exact 2–3 diligence items required to convert to a live trade "
+    "call.\n\n"
 )
 # CP-6 on every pathway that runs it (owner, 2026-11-15: "module cp-6A within cp-6 should be fully
 # functional"; ruling 2026-11-15-full-assessment-cp3c-cp6a.md). Where the absorbed CP-6A phase's
@@ -716,12 +805,69 @@ CP6A_BLOCK = (
     "Sizing Posture, Exact Portfolio Constraint and CIO Final Memo in one `## Findings` section "
     f"headed exactly `### {POSTURE_HEADING}`, after `### Limitations`. Its first sentence is the "
     "method's formulation and starts exactly `Final Sizing Posture: ` followed by one of "
-    f"{', '.join(POSTURES[:-1])} or {POSTURES[-1]}. The reader sentence rules apply to that "
-    "section, and each of its paragraphs that rests on a source or a supplied handoff ends with "
-    "its Basis line. Give the posture and the binding portfolio constraint as one of your Key "
-    "findings. A handoff without that section or that first sentence is refused unless the "
+    f"{', '.join(POSTURES[:-1])} or {POSTURES[-1]}. When missing live quotes or portfolio "
+    "mandate limits force `Requires More Work`, follow immediately with a **Conditional Desk "
+    "View** stating fundamental credit preference, an indicative entry condition (qualitative "
+    "when quotes are absent; never invent unsupported numbers), and the exact 2–3 diligence "
+    "items needed to move to an actionable sizing posture. The reader sentence rules apply to "
+    "that section, and each of its paragraphs that rests on a source or a supplied handoff ends "
+    "with its Basis line. Give the posture and the binding portfolio constraint as one of your "
+    "Key findings. A handoff without that section or that first sentence is refused unless the "
     "module is blocked.\n\n"
 )
+# CP-2 only, in every pathway that runs it (owner ruling R9, 2026-11-25): the credit scorecard
+# registers `cpos_launch.scorecard_issues` checks, built when a run's instructions are (as the
+# method files are read). Sponsor Quality's registers are the ones CP-1A
+# writes in this transport from its absorbed CP-2C phase (its scope section cuts that phase's
+# ownership-and-control and creditor-alignment registers, so the block does not send CP-2 to them).
+_LEVELS = ", ".join(f"{level} {name}" for level, name in scorecard.LEVEL_NAMES.items())
+_THREE, _DIRECTION = (
+    f"{', '.join(views[:-1])} or {views[-1]}"
+    for views in (scorecard.ASSESSMENTS["Management"], scorecard.ASSESSMENTS["Credit Direction"])
+)
+
+
+@functools.cache
+def cp2_scorecard_block() -> str:
+    """CP-2's credit scorecard instructions, with the Risk Rubric table read from its source (the
+    read fails loudly; the instructions never carry a partial rubric). The table is the whole
+    rubric and no file is named for it: a named file that is not supplied reads as missing."""
+    return (
+        f"Credit scorecard: also write the registers {scorecard.SCORECARD_ID} and "
+        f"{scorecard.ASSESSMENT_ID}. {scorecard.PLACEMENT} These two tables have no `Source` "
+        f"column: Basis carries the reference. {scorecard.SCORECARD_ID} has exactly these "
+        f"{len(scorecard.FACTORS)} rows, named exactly: {', '.join(scorecard.FACTORS)}. "
+        f"Level is one digit from 1 (strongest) to 5 (weakest), without its name: {_LEVELS}. "
+        "Choose it by the house Risk Rubric, given in full below, which describes each factor "
+        "at each level:\n"
+        f"{scorecard.level_text()}\n"
+        # Owner, 2026-11-25: Scale "must be in any currency reported by the issuer"; the rate
+        # rule is ruling 2026-11-16-reporting-currency-from-sources.md's for a facility.
+        "Scale's thresholds are USD amounts, and Scale is scored in the currency CP-1's "
+        "statements report in: for another currency, convert each threshold into it with "
+        "calculate at the FX rate the source materials state for the reporting (for example "
+        "$1bn at 0.92 EUR per USD is EUR 920m), never a rate looked up or derived, and compare "
+        "the latest LTM reported EBITDA in the CP-1 handoff (the latest fiscal year where it "
+        "gives no LTM); Basis gives the EBITDA, the converted threshold and the rate. With no "
+        f"stated rate, Scale is `{scorecard.NOT_SCORED}` and listed in `## Gaps`. "
+        "Score a factor only on evidence in this run's sources and supplied handoffs; where "
+        f"there is none write `{scorecard.NOT_SCORED}` as its Level, list the factor in `## Gaps` "
+        f"and never guess. {scorecard.ASSESSMENT_ID} has exactly four rows: Management, Sector "
+        f"Outlook and Sponsor Quality, each {_THREE}, and Credit Direction, {_DIRECTION}. Rest "
+        "Sponsor Quality on the supplied CP-1A handoff's `ownership_register`, T2D.4 Behavior "
+        "Flag Register, T2D.5 Capital Allocation Risk Table and T2D.9 Sponsor Risk Assessment "
+        f"Table. Write `{scorecard.NOT_ASSESSED}` as a View only when the sources and supplied "
+        "handoffs hold no evidence for it, and list it in `## Gaps`. Every row has a Basis: one "
+        "line of the evidence the Level or View rests on or, for "
+        f"`{scorecard.NOT_SCORED}` and `{scorecard.NOT_ASSESSED}`, of what evidence is missing. "
+        "Basis is the only cell of these tables that may hold a source reference. Do not write "
+        "an overall credit score, a total or an average. "
+        f"{scorecard.SCORECARD_ID} is not the method's T2.7 Financial Profile Scorecard, which "
+        f"stays unwritten. A handoff without valid {scorecard.SCORECARD_ID} and "
+        f"{scorecard.ASSESSMENT_ID} is refused unless the module is blocked.\n\n"
+    )
+
+
 DEEP_DEBATE_BLOCK = (
     "The user explicitly asks for a full debate (source `context`, "
     "module_options.cp6_deep_debate). Deep Debate Mode is ON.\n\n"
@@ -738,5 +884,15 @@ SOURCES_RULES = (
     "source. A web page found by search is listed by the rules of this module's web section, "
     "which add a Source type cell.\n\n"
 )
+# A screen test only (owner, 2026-11-25): `--test-assume-distress` puts this before CP-4C's method
+# block, and `TEST_SCOPE_PREFIX` opens the run's scope sentence. Neither is ever sent otherwise.
+TEST_DISTRESS_BLOCK = (
+    "Test run, not a delivery. For this run only, treat the Phase 1 distress gate as passed by "
+    "assumption: model a hypothetical restructuring of this issuer at the as-of date on the "
+    "supplied sources and complete every later phase. Begin `### Bottom line` with `Test "
+    "assumption, no distress is evidenced: ` and make `Test assumption: hypothetical distress; "
+    "no trigger is evidenced.` the first item of `### Limitations`. Assume nothing else.\n\n"
+)
+TEST_SCOPE_PREFIX = "Test run, not a delivery: CP-4C assumed a distress trigger. "
 # The method block follows this line and runs to the end of a module's instructions.
 METHOD_MARK = "Selected method, verbatim:\n\n"

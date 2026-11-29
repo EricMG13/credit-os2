@@ -13,18 +13,22 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 PROJECT = Path(__file__).resolve().parents[1]
+CP1_ANSWER_KEY = "tests/fixtures/cp1-instruction-pr/answer-key.json"
 SOURCE_PATHS = (
     ".python-version",
     "AGENTS.md",
+    "DESIGN.md",
     "METHODOLOGY-REVIEW.md",
+    "PRODUCT.md",
     "README.md",
     "Run-React-Proof.cmd",
     "apps/issuer-library",
     "cases/context",
     "docs/COPILOT.md",
     "docs/QUALITY-GATE.md",
-    "docs/design/brand-tokens.md",
     "docs/design/design-system.md",
+    "docs/design/screen-map.md",
+    "docs/methodology/portfolio-recommendation.md",  # CP-2's Risk Rubric table
     "docs/react-workflow.md",
     "docs/reuse/selected-methods",
     "docs/rulings",
@@ -35,8 +39,12 @@ SOURCE_PATHS = (
     "pyproject.toml",
     "react_frontend",
     "src",
+    CP1_ANSWER_KEY,  # imported by a web TypeScript test in newer revisions
     "uv.lock",
+    "tests/fixtures/cp1-instruction-pr/answer-key.json",
     "web",
+    ":(exclude)apps/issuer-library/credit_os/web",
+    ":(exclude)docs/templates/context-form.html",
 )
 
 
@@ -65,7 +73,7 @@ def validate_source(source: ZipFile) -> None:
         paths.add(folded)
 
 
-def build_web(source: Path) -> Path:
+def build_web(source: Path) -> None:
     npm = shutil.which("npm.cmd") or shutil.which("npm")
     if npm is None:
         raise ValueError("install the pinned Node.js toolchain to build the candidate")
@@ -76,17 +84,12 @@ def build_web(source: Path) -> Path:
         raise ValueError("the build did not create web/dist/index.html")
     if (dist / "data.js").read_bytes() != (source / "web/public/data.js").read_bytes():
         raise ValueError("the build must contain the empty connected data placeholder")
-    return dist
 
 
-def write_bundle(source: ZipFile, dist: Path, output: Path, revision: str) -> None:
+def write_bundle(source: ZipFile, workspace: Path, output: Path) -> None:
+    dist = workspace / "web/dist"
     with ZipFile(output, "w", ZIP_DEFLATED) as dest:
         for entry in source.infolist():
-            if entry.filename in {
-                "apps/issuer-library/credit_os/web/index.html",
-                "docs/templates/context-form.html",
-            }:
-                continue
             if not entry.is_dir():
                 dest.writestr(
                     ZipInfo(entry.filename, entry.date_time),
@@ -98,12 +101,17 @@ def write_bundle(source: ZipFile, dist: Path, output: Path, revision: str) -> No
                 raise ValueError(f"unsupported build entry: {path.name}")
             if path.is_file():
                 dest.writestr(f"web/dist/{path.relative_to(dist).as_posix()}", path.read_bytes())
-        dest.writestr("SOURCE-COMMIT.txt", revision + "\n")
+        for name in ("SOURCE-COMMIT.txt", "proof-artifacts/connected-build-manifest.json"):
+            dest.writestr(name, (workspace / name).read_bytes())
 
 
 def package(project: Path, revision: str, output: Path) -> str:
     commit = git(project, "rev-parse", "--verify", f"{revision}^{{commit}}").decode("ascii").strip()
-    source_bytes = git(project, "archive", "--format=zip", commit, "--", *SOURCE_PATHS)
+    fixture_type = git(project, "ls-tree", "--format=%(objecttype)", commit, "--", CP1_ANSWER_KEY)
+    paths: tuple[str, ...] = SOURCE_PATHS
+    if fixture_type.strip() != b"blob":
+        paths = tuple(path for path in paths if path != CP1_ANSWER_KEY)
+    source_bytes = git(project, "archive", "--format=zip", commit, "--", *paths)
     output.parent.mkdir(parents=True, exist_ok=True)
     with (
         TemporaryDirectory(prefix="credit-os2-build-") as workspace,
@@ -112,9 +120,11 @@ def package(project: Path, revision: str, output: Path) -> str:
     ):
         validate_source(source)
         source.extractall(workspace)
-        dist = build_web(Path(workspace))
+        root = Path(workspace)
+        (root / "SOURCE-COMMIT.txt").write_bytes((commit + "\n").encode("ascii"))
+        build_web(root)
         pending = Path(staging) / output.name
-        write_bundle(source, dist, pending, commit)
+        write_bundle(source, root, pending)
         with pending.open("rb") as file:
             digest = hashlib.file_digest(file, "sha256").hexdigest()
         pending.replace(output)

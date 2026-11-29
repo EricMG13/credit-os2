@@ -1,15 +1,17 @@
 """The shared HTTP base, driven directly through a toy service over real sockets.
 
-Scope: ``deploy_workflow.http_base`` alone. The toy service is started twice, once with each real
-service's parameters (``plain`` as the run start service sets them, ``strict`` as Signal sets
-them), so every shared check is exercised under both; a check that one service's suite alone used
-to cover is here for both. The last tests pin the parameters each real service passes.
+Scope: ``deploy_workflow.http_base`` alone. The toy service sets the parameters the run start
+service sets (the connection ceiling and a logger), so every shared check is exercised as that
+service runs it. The last test pins the parameters the run start service, the one real service on
+this base, passes.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import socket
+import socketserver
 import threading
 import time
 import urllib.parse
@@ -22,21 +24,16 @@ import pytest
 from deploy_workflow import http_base
 from deploy_workflow.http_base import Reply, refuse
 from deploy_workflow.run_start import service as run_start_service
-from deploy_workflow.signal import service as signal_service
 
 log = logging.getLogger("toy")
 LIMIT = 64  # bytes of JSON the toy accepts
 
 
 class _Plain(http_base.Server):
-    most = (64, None)
+    most = 64
 
-    def connection_limits(self) -> tuple[int, int | None]:
+    def connection_limits(self) -> int:
         return self.most
-
-
-class _Strict(_Plain):
-    most = (64, 2)
 
 
 class _PlainHandler(http_base.Handler):
@@ -61,25 +58,9 @@ class _PlainHandler(http_base.Handler):
     do_POST = do_HEAD = do_GET
 
 
-class _StrictHandler(_PlainHandler):
-    response_headers = (("Content-Security-Policy", "default-src 'none'"), ("X-Extra", "1"))
-    deadline = 30.0
-
-    def connection_deadline(self) -> float:
-        return self.deadline
-
-    def read_body(self, length: int) -> bytes:
-        try:
-            return self.rfile.read(length)
-        except OSError:
-            raise refuse(400, "the request body did not arrive") from None
-
-
 class Toy:
-    def __init__(self, kind: str) -> None:
-        self.kind = kind
-        server, handler = (_Strict, _StrictHandler) if kind == "strict" else (_Plain, _PlainHandler)
-        self.server = server(("127.0.0.1", 0), handler)
+    def __init__(self) -> None:
+        self.server = _Plain(("127.0.0.1", 0), _PlainHandler)
         self.port = self.server.server_address[1]
         self.host = f"127.0.0.1:{self.port}"
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
@@ -109,9 +90,9 @@ def parse(answer: bytes) -> tuple[int, dict[str, str], bytes]:
     return int(first.split()[1]), headers, body
 
 
-@pytest.fixture(params=["plain", "strict"])
-def toy(request: pytest.FixtureRequest) -> Iterator[Toy]:
-    made = Toy(request.param)
+@pytest.fixture
+def toy() -> Iterator[Toy]:
+    made = Toy()
     yield made
     made.server.shutdown()
     made.server.server_close()
@@ -137,14 +118,85 @@ def test_a_request_is_served_and_carries_the_fixed_headers(toy):
     assert headers["Cross-Origin-Resource-Policy"] == "same-origin"
     assert headers["Server"].strip() == "Toy"  # no Python version
     assert headers["Content-Length"] == "4"
-    assert ("X-Extra" in headers) == (toy.kind == "strict")
+
+
+def test_access_logs_keep_the_request_path_and_status_without_query_values(toy, caplog):
+    authorization_code = "test-authorization-code-746203"
+    flow_state = "test-flow-state-581924"
+    session_token = "test-session-token-184972"
+    passcode = "test-passcode-394815"
+    access_token = "test-access-token-293814"
+    callback = f"/auth/callback?code={authorization_code}&state={flow_state}"
+
+    with caplog.at_level(logging.INFO, logger=log.name):
+        assert toy.ask("GET", "/")[:1] == (200,)
+        assert error(
+            toy.ask(
+                "GET",
+                callback,
+                {
+                    "Authorization": f"Bearer {access_token}",
+                    "Cookie": f"credit_os_session={session_token}",
+                },
+            )
+        ) == (404, "not found")
+        body = f'{{"passcode":"{passcode}"}}'.encode()
+        body_headers = {
+            "Content-Length": str(len(body)),
+            "Origin": f"http://{toy.host}",
+        }
+        assert toy.ask("POST", f"/echo?state={flow_state}", body_headers, body)[0] == 200
+        assert toy.ask("TRACE", f"/trace?code={authorization_code}")[0] == 501
+        malformed = (f"GET {callback} NOT-AN-HTTP-VERSION\r\nHost: {toy.host}\r\n\r\n").encode()
+        assert parse(toy.raw(malformed))[0] == 400
+        malformed_syntax = (f"GET {callback} extra HTTP/1.1\r\nHost: {toy.host}\r\n\r\n").encode()
+        assert parse(toy.raw(malformed_syntax))[0] == 400
+        malformed_target = (
+            f"GET http://[broken?code={authorization_code} HTTP/1.1\r\nHost: {toy.host}\r\n\r\n"
+        ).encode()
+        assert parse(toy.raw(malformed_target))[0] == 400
+        assert error(toy.ask("GET", f"/boom?state={flow_state}")) == (
+            500,
+            "the service failed; see its log",
+        )
+
+    assert "GET /" in caplog.text
+    assert "200" in caplog.text
+    assert "GET /auth/callback" in caplog.text
+    assert "404" in caplog.text
+    assert "Bad request version" in caplog.text
+    assert "Bad request syntax" in caplog.text
+    assert "HTTP error response 400" in caplog.text
+    assert "501" in caplog.text
+    assert "GET /boom" in caplog.text
+    assert "secret-cause" in caplog.text
+    assert authorization_code not in caplog.text
+    assert flow_state not in caplog.text
+    assert session_token not in caplog.text
+    assert passcode not in caplog.text
+    assert access_token not in caplog.text
+    assert f"?code={authorization_code}" not in caplog.text
+    assert f"?state={flow_state}" not in caplog.text
+
+
+def test_parser_error_does_not_log_escaped_request_line_data(toy, caplog):
+    authorization_code = "test-parser-credential-716204"
+    malformed = (
+        f"GET\t/auth/callback?code={authorization_code}\textra HTTP/1.1\r\nHost: {toy.host}\r\n\r\n"
+    ).encode()
+
+    with caplog.at_level(logging.INFO, logger=log.name):
+        assert parse(toy.raw(malformed))[0] == 400
+
+    assert authorization_code not in caplog.text
+    assert "HTTP error response 400" in caplog.text
+    assert "GET /auth/callback" in caplog.text
 
 
 def test_the_headers_every_response_carries_come_in_a_fixed_order(toy):
     names = list(toy.ask("GET", "/nothing")[1])
     fixed = ["X-Content-Type-Options", "Cross-Origin-Resource-Policy"]
-    extra = ["Content-Security-Policy", "X-Extra"] if toy.kind == "strict" else []
-    assert names[-len(fixed + extra) :] == fixed + extra
+    assert names[-len(fixed) :] == fixed
 
 
 @pytest.mark.parametrize("target", ["http://evil.example/", "*", "evil.example:80", "//x"[1:2]])
@@ -300,7 +352,6 @@ def test_the_replies_http_server_writes_itself_carry_the_headers(toy, request_by
     assert got == status
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert headers["Cross-Origin-Resource-Policy"] == "same-origin"
-    assert ("Content-Security-Policy" in headers) == (toy.kind == "strict")
 
 
 def test_an_http_09_request_line_is_closed_with_no_reply(toy):
@@ -395,9 +446,13 @@ def test_a_body_that_is_not_one_json_value_is_400(toy, body):
     assert error(post(toy, body, str(len(body)))) == (400, "the request body is not valid JSON")
 
 
-def test_a_body_that_stalls_is_dropped_or_refused_by_parameter(toy, monkeypatch, caplog):
+def test_a_body_that_stalls_is_dropped_with_no_reply(toy, monkeypatch, caplog):
     monkeypatch.setattr(_PlainHandler, "timeout", 0.3)
-    head = f"POST /echo HTTP/1.1\r\nHost: {toy.host}\r\nOrigin: http://{toy.host}\r\n"
+    flow_state = "test-flow-state-581924"
+    head = (
+        f"POST /echo?state={flow_state} HTTP/1.1\r\n"
+        f"Host: {toy.host}\r\nOrigin: http://{toy.host}\r\n"
+    )
     with (
         caplog.at_level(logging.INFO, logger=log.name),
         socket.create_connection(("127.0.0.1", toy.port), timeout=10) as sock,
@@ -406,12 +461,44 @@ def test_a_body_that_stalls_is_dropped_or_refused_by_parameter(toy, monkeypatch,
         answer = b""
         while chunk := sock.recv(65536):
             answer += chunk
-    if toy.kind == "strict":
-        assert error(parse(answer)) == (400, "the request body did not arrive")
-    else:
-        assert answer == b""  # ClientGone: no reply, one info line, no error
-        assert "connection lost" in caplog.text
-        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert answer == b""  # ClientGone: no reply, one info line, no error
+    assert "connection lost" in caplog.text
+    assert "POST /echo" in caplog.text
+    assert flow_state not in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_a_failed_reply_write_logs_the_path_without_query_values(toy, monkeypatch, caplog):
+    original_write = socketserver._SocketWriter.write
+    flow_state = "test-flow-state-581924"
+
+    def fail_response(writer, data):
+        if data.startswith(b"HTTP/"):
+            raise OSError("test reply write failed")
+        return original_write(writer, data)
+
+    monkeypatch.setattr(socketserver._SocketWriter, "write", fail_response)
+    request = (
+        f"GET /?state={flow_state} HTTP/1.1\r\nHost: {toy.host}\r\nConnection: close\r\n\r\n"
+    ).encode()
+
+    with caplog.at_level(logging.INFO, logger=log.name):
+        assert toy.raw(request) == b""
+
+    assert "GET /: reply not delivered (test reply write failed)" in caplog.text
+    assert flow_state not in caplog.text
+
+
+def test_an_idle_request_timeout_keeps_its_diagnostic_category(toy, monkeypatch, caplog):
+    monkeypatch.setattr(_PlainHandler, "timeout", 0.1)
+    with (
+        caplog.at_level(logging.INFO, logger=log.name),
+        socket.create_connection(("127.0.0.1", toy.port), timeout=10) as sock,
+    ):
+        while sock.recv(65536):
+            pass
+
+    assert "request timed out" in caplog.text
 
 
 # -- connections ------------------------------------------------------------------------------
@@ -426,7 +513,7 @@ def closed(sock: socket.socket, within: float) -> bool:
 
 
 def test_connections_beyond_the_ceiling_are_closed_and_slots_are_returned(toy, monkeypatch):
-    monkeypatch.setattr(type(toy.server), "most", (2, None))
+    monkeypatch.setattr(type(toy.server), "most", 2)
     held = [socket.create_connection(("127.0.0.1", toy.port)) for _ in range(2)]
     server = cast(http_base.Server, toy.server)
     try:
@@ -444,47 +531,55 @@ def test_connections_beyond_the_ceiling_are_closed_and_slots_are_returned(toy, m
     while server.active_connections:
         assert time.monotonic() < deadline
         time.sleep(0.01)
-    assert server._per_address == {}  # nothing is left counted for the address
     assert toy.ask("GET", "/")[0] == 200
 
 
-def test_the_ceiling_per_address_applies_only_where_it_is_set(toy):
-    held = [socket.create_connection(("127.0.0.1", toy.port)) for _ in range(2)]
+def test_server_configures_listen_backlog_above_connection_ceiling(monkeypatch):
+    backlogs: list[int] = []
+    real_listen = socket.socket.listen
+
+    def record_listen(sock: socket.socket, *args: int) -> None:
+        if args:
+            backlogs.append(args[0])
+        real_listen(sock, *args)
+
+    monkeypatch.setattr(socket.socket, "listen", record_listen)
+    server = _Plain(("127.0.0.1", 0), _PlainHandler)
     try:
-        time.sleep(0.3)
-        with socket.create_connection(("127.0.0.1", toy.port)) as extra:
-            extra.sendall(f"GET / HTTP/1.1\r\nHost: {toy.host}\r\n\r\n".encode())
-            answer = extra.recv(65536)
-        assert (answer == b"") == (toy.kind == "strict")  # strict allows two per address
+        assert len(backlogs) == 1
+        assert backlogs[0] >= 128
+        assert http_base.Server.request_queue_size == 128
+        assert backlogs[0] >= run_start_service.MAX_CONNECTIONS
     finally:
-        for sock in held:
-            sock.close()
+        server.server_close()
 
 
-def test_a_trickling_connection_is_cut_only_where_a_deadline_is_set(toy, monkeypatch, caplog):
-    monkeypatch.setattr(_StrictHandler, "deadline", 0.4)
-    caplog.set_level(logging.INFO, logger=log.name)
-    with socket.create_connection(("127.0.0.1", toy.port)) as sock:
-        sock.sendall(f"GET / HTTP/1.1\r\nHost: {toy.host}\r\nX-Pad: ".encode())
-        began = time.monotonic()
-        cut = False
-        while time.monotonic() - began < 1.5 and not cut:
-            try:
-                sock.sendall(b"a")
-            except OSError:
-                cut = True
-            cut = cut or closed(sock, 0.1)
-    assert cut == (toy.kind == "strict")
-    assert ("connection deadline reached" in caplog.text) == (toy.kind == "strict")
+def test_burst_up_to_connection_ceiling_completes_without_drops(toy):
+    request = f"GET / HTTP/1.1\r\nHost: {toy.host}\r\nConnection: close\r\n\r\n".encode()
 
+    async def one_request() -> tuple[int, dict[str, str], bytes]:
+        reader, writer = await asyncio.open_connection("127.0.0.1", toy.port)
+        try:
+            writer.write(request)
+            await writer.drain()
+            raw = await reader.read()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+        return parse(raw)
 
-def test_a_served_request_cancels_its_deadline(toy, caplog):
-    caplog.set_level(logging.INFO, logger=log.name)
-    before = threading.active_count()
-    assert toy.ask("GET", "/")[0] == 200
-    time.sleep(0.2)
-    assert threading.active_count() <= before
-    assert "connection deadline reached" not in caplog.text
+    async def burst() -> list[tuple[int, dict[str, str], bytes]]:
+        return await asyncio.gather(*(one_request() for _ in range(64)))
+
+    results = asyncio.run(asyncio.wait_for(burst(), timeout=10))
+    assert len(results) == 64
+    assert all((status, body) == (200, b"page") for status, _, body in results)
+
+    server = cast(http_base.Server, toy.server)
+    deadline = time.monotonic() + 3
+    while server.active_connections:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
 
 
 # -- files ------------------------------------------------------------------------------------
@@ -542,55 +637,38 @@ def test_a_link_that_stays_inside_is_followed_and_direct_needs_the_folder_itself
     assert served(base, "top.js", direct=True)[1] == b"t"
 
 
-def test_a_listed_file_is_served_uncached_and_an_unlisted_name_is_404(tmp_path):
-    page = tmp_path / "page.css"
-    page.write_bytes(b"css")
-    reply = http_base.listed_file((page, "text/css; charset=utf-8"))
-    assert (reply.status, reply.body) == (200, b"css")
-    assert reply.headers == {"Content-Type": "text/css; charset=utf-8", "Cache-Control": "no-cache"}
-    with pytest.raises(Reply) as refusal:
-        http_base.listed_file(None)
-    assert (refusal.value.status, refusal.value.body) == (404, {"error": "not found"})
-
-
 @pytest.mark.parametrize("host", ["", "0.0.0.0", "::", "0", "0x0", "::ffff:0.0.0.0"])
 def test_every_spelling_of_every_interface_is_a_wildcard(host):
     assert http_base.wildcard(host)
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "::1", "10.1.2.3", "not an address", "a" * 300])
-def test_an_own_address_or_no_address_is_not_a_wildcard(host):
+def test_an_own_address_or_no_address_is_not_a_wildcard(host, monkeypatch):
+    # A name that is not an address goes to a name server, which answers that no such name
+    # exists: stand in for that answer, so the test asks no server (tests/conftest.py's guard).
+    lookup = socket.getaddrinfo
+
+    def resolver(name: str, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return lookup(name, None, flags=socket.AI_NUMERICHOST)
+        except socket.gaierror:
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known") from None
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolver)
     assert not http_base.wildcard(host)
 
 
-# -- what each real service passes ------------------------------------------------------------
+# -- what the real service passes --------------------------------------------------------------
 
 
 def test_the_run_start_service_passes_its_own_parameters():
     handler = run_start_service.Handler
-    assert handler.response_headers == ()  # its policies differ per route, so none is global
-    assert handler.connection_deadline is http_base.Handler.connection_deadline  # none
-    assert handler.read_body is http_base.Handler.read_body  # a lost body is ClientGone
     assert handler.logger is run_start_service.log
     limits = run_start_service._Server.connection_limits(cast(Any, None))
-    assert limits == (run_start_service.MAX_CONNECTIONS, None) == (64, None)
+    assert limits == run_start_service.MAX_CONNECTIONS == 64
     assert run_start_service.MAX_JSON == 1024 * 1024
     assert {name for name in vars(handler) if name.startswith("do_")} == {
         "do_GET",
         "do_POST",
         "do_DELETE",
     }
-
-
-def test_signal_passes_its_own_parameters():
-    handler = signal_service.Handler
-    assert dict(handler.response_headers) == {
-        "Content-Security-Policy": signal_service._POLICY,
-        "X-Frame-Options": "DENY",
-    }
-    assert handler.connection_deadline(cast(Any, None)) == 2 * signal_service.SOCKET_TIMEOUT == 120
-    assert handler.read_body is not http_base.Handler.read_body  # a lost body is a 400
-    assert handler.logger is signal_service.log
-    limits = signal_service._Server.connection_limits(cast(Any, None))
-    assert limits == (64, 16)
-    assert signal_service.MAX_JSON == 64 * 1024

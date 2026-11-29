@@ -3,6 +3,14 @@
   "note": "Original project skills paths absent at final audit; origin of disappearance not established. Hash-identical sources located read-only in cp-os and preserved here. Historical methods are evidence, not inherited authority. Run outputs and prior calculation hashes remain unchanged.",
   "files": [
     {
+      "consumed_path": "skills/cp-1d-earnings-quality/scripts/add_back_ids.py",
+      "archive_path": "docs/reuse/selected-methods/skills/cp-1d-earnings-quality/scripts/add_back_ids.py",
+      "exact_copy_found_at": null,
+      "sha256": "39e92870aa4405d48e8535234e444d3fcf8f6958ceba094469636f80ab1bccbb",
+      "source_revision": "project-written 2026-11-26 for the CP-1D Add-Back ID preservation check",
+      "use": "run by Python at acceptance (deploy_workflow.method_scripts) on CP-1D T1D.1 and T1D.2 against the CP-1 T4.17 bridge IDs"
+    },
+    {
       "consumed_path": "skills/cp-2g-forward-credit-model/SKILL.md",
       "archive_path": "docs/reuse/selected-methods/skills/cp-2g-forward-credit-model/SKILL.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-2g-forward-credit-model/SKILL.md",
@@ -388,6 +396,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/SKILL.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/SKILL.md",
       "sha256": "8ebb7d70cd46a7b4f620e9b036b1a3b29e83da175d8d8bc3f101c8100ac43e30",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -395,6 +404,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L10_CP_LITE_ANALYSIS_POLICY_v1.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/references/CP-L10_CP_LITE_ANALYSIS_POLICY_v1.md",
       "sha256": "d0db9ea2476d8d2f4356b83543d9cf71ea0d86017d8b1e291e0eabf1f02f7372",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -402,6 +412,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/REF_CP-L10_ADAPTIVE_METHOD.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/references/REF_CP-L10_ADAPTIVE_METHOD.md",
       "sha256": "0481a8aa4d7a4a4ce1e8004a6faf098d033b05a995c15dcbe1896b64b7c010bb",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -409,6 +420,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L10_SCHEMA_REFERENCE.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/references/CP-L10_SCHEMA_REFERENCE.md",
       "sha256": "046bf01ddf46c65103bfe6e601db65de5813c5b76f18c9b96612d19c05bdd58f",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -416,6 +428,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/REF_CP-L20_ADAPTIVE_METHOD.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/references/REF_CP-L20_ADAPTIVE_METHOD.md",
       "sha256": "0d9a308aaa6e4a7eb911b0a8d30b5ef6dd693038edb9e4c25af726fa0746ac7d",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -423,6 +436,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L20_SCHEMA_REFERENCE.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/references/CP-L20_SCHEMA_REFERENCE.md",
       "sha256": "1252e3a06b1831af38c18278e5aa9a825ef680c0416022954481e47e166b5eb8",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -430,6 +444,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/REF_CP-L23_ADAPTIVE_METHOD.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/references/REF_CP-L23_ADAPTIVE_METHOD.md",
       "sha256": "51e2d1bfc4f66cc4a0a8375230572f28d9c757c706fb50ab8f7b56a409c1f0d7",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -437,6 +452,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L23_SCHEMA_REFERENCE.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/references/CP-L23_SCHEMA_REFERENCE.md",
       "sha256": "9a25fee9bd063fc6c3074f08468c5d823f84be5ea965f8c083a590117e1c2b12",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -444,6 +460,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/REF_CP-L30_ADAPTIVE_METHOD.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/references/REF_CP-L30_ADAPTIVE_METHOD.md",
       "sha256": "852059fa62c41cec9c2a8164a135b1db9496c6c518339fa3c0eb0003718543a1",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -451,6 +468,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L30_SCHEMA_REFERENCE.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/references/CP-L30_SCHEMA_REFERENCE.md",
       "sha256": "5a63b25907de96567b01ac1ebb401835911e4e95c060cc8a52ef5663fa9d10a8",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -458,6 +476,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/REF_CP-L40_ADAPTIVE_METHOD.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/references/REF_CP-L40_ADAPTIVE_METHOD.md",
       "sha256": "f80e3cb4f91c8fef9c2ea83c6af385864876d8683f65d79e9895a2f1ed8e0874",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -465,6 +484,7 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-l10-financial-change-screen/references/CP-L40_SCHEMA_REFERENCE.md",
       "exact_copy_found_at": "/Users/USER/Documents/cp-os/skills/cp-l10-financial-change-screen/references/CP-L40_SCHEMA_REFERENCE.md",
       "sha256": "8f36b959e62c3bcc9484de7db83bf5c9aadee15d7fc78f41d0bd0268d684d060",
+      "source_revision": "cp-os b57a344 (HEAD; files last changed in a31f3f5; sha256 equal to the cp-os files, checked 2026-11-25)",
       "use": "Five-screen Lite analytical breadth, qualitative evidence/attention allocation and exact topic/table/owner boundaries; current project transport governs, no native acceptance inferred"
     },
     {
@@ -551,13 +571,13 @@
     {
       "consumed_path": "skills/cp-1d-earnings-quality/SKILL.md",
       "archive_path": "docs/reuse/selected-methods/skills/cp-1d-earnings-quality/SKILL.md",
-      "sha256": "56b74b7274a9f0130419efd52e4b9dfe0b8820cff8749bee762e3266980ec344",
+      "sha256": "e896bd58ed7fa05d5e13d6c702f05c1ab791aea8b2c13be274edf6a0cf1b11fc",
       "exact_copy_found_at": null,
       "edited_copy_of": "/Users/USER/Documents/cp-os/skills/cp-1d-earnings-quality/SKILL.md",
       "source_revision": "cp-os e67bf0cda2dc80d7a744bee371c4fb3c7b8b8df7 (selected files clean)",
       "use": "Selected CP-1D/absorbed CP-1E analytical duties; current project transport, orchestration, delivery and Excel-input-only rules govern.",
       "source_sha256": "9682b2da83fe7fd3288cae31fc5d1cf7f6d2daa3de2fac297637fe13d5e8e2ae",
-      "edit": "named edit: hard rule 7 added: an empty CP-1 bridge gives T1D.1-T1D.4 one `NONE` row each and Steps 5-7 still run (caos line 165), and the completion check `(one `NONE` row when the bridge is empty)` (caos line 183); no other caos hunk ported; wording from caos-databricks vendor/deploy-v (last changed 99069f83, repo HEAD dfff264); sha256 is this edited file, source_sha256 the previously archived file"
+      "edit": "named edits: project rule 7 specifies copying each CP-1 Add-Back ID unchanged into T1D.1 and T1D.2; requires `Not supplied: CP-1 bridge has no Add-Back ID` for each adjustment when an older bridge lacks the column; requires `Not supplied: CP-1 does not state an Add-Back ID for this adjustment` for a named all-gap adjustment whose ID is unavailable; and requires `Not supplied: CP-1 bridge amounts do not establish whether add-backs exist` when only gap-valued boundary rows are present. These uncertain states are not NONE. Rule 8 retains the known-empty-bridge NONE rows from caos-databricks vendor/deploy-v revision 99069f83 (repo HEAD dfff264). No other caos hunk ported; sha256 is this edited file, source_sha256 the previously archived file"
     },
     {
       "consumed_path": "skills/cp-1d-earnings-quality/references/CP-1D_SCHEMA_REFERENCE.md",
@@ -1067,10 +1087,10 @@
       "consumed_path": "skills/cp-1-canonical-data-foundation/references/REF_CP-1_STEPS.md",
       "archive_path": "docs/reuse/selected-methods/skills/cp-1-canonical-data-foundation/references/REF_CP-1_STEPS.md",
       "exact_copy_found_at": null,
-      "sha256": "2f5b9ef1650360726a0ec28badfa1a6c189c9f7949361f83562c70ae044fa7dd",
+      "sha256": "039b2e7774ac104c9499468e9bb1b1c708cd0e8991f434cebd1f1f0b58f27e5c",
       "edited_copy_of": "/Users/USER/Documents/caos-databricks/vendor/deploy-v/skills/cp-1-canonical-data-foundation/references/REF_CP-1_STEPS.md",
       "source_sha256": "e9552f0d2b128cbe27ec58cdc2360e0e67c96a9f6ec21a140854f310de201bc1",
-      "edit": "Named edits, each stated here: (a) workbook: REF_CP-1_13 Model Workbook Interface removed (registers T4.14-T4.19, tagged cp1.* tables, table-id comments, the worked skeleton, CP-MODEL readiness and the workbook-exporter sentence), and the debt rules it held are restated in step 10: debt totals use carrying values, principal and commitment are kept separately and are not substitutes, a lease liability the issuer presents on its own balance-sheet line is not added to total debt, while a lease the issuer carries inside its debt lines stays in and `Basis` names it; (b) routing: the consumer table, per-consumer readiness, canon output-assembly instruction and filename rule removed; the Downstream Readiness Matrix becomes a readiness table for the requested use (column Requested Use; T4.11 column Modules Affected); the bundle preamble and file inventory removed; (c) runbook: not applicable to this file; the per-step XML wrappers, step warnings blocks, the Workflow table and the Binding discipline trailer are removed because each step states its gate and output, the Style section is cut to one line, the Financial Statement Coverage entries line of step 4 ; step 4 item 2 gains this project's sentence on expense-block reconciliation between gross profit and operating profit and the running-text-where-a-table-is-required row of the prohibited behaviours are dropped (the Findings carry the tables the host asks for); \"a balance sheet is an instant\" is added to the statement-table paragraph (the source states it in step 13 only); step 7's \"compare to the precision the figures are printed at\" and \"correct the wrong figure rather than plug it\" are kept and reworded; \"never replace a directly reported period\" stays in step 8; step 11's \"FFO/Debt trajectory\" and step 5's \"WC inclusion\" are kept; (d) project conventions: `null` plus gap becomes `Not supplied: <reason>` or `Not calculable: <reason>`; gaps become plain-sentence lines under ## Gaps (T4.12 is no longer a table); the output sections are ### headings inside ## Findings; (e) operand tables: statement tables T4.4, T4.5, T4.6 take the heading, `Line item`, period, `Unit`, `Basis`, `Source` shape with the fixed rows, and T4.9 the heading, 13 columns and six fixed Metric Names, as the check reads them; T4.7 stays retired; (f) debt basis and EBITDA: step 9 leverage on carrying-value debt with reported EBITDA the denominator and adjusted rows beside them when stated; step 10 logs carrying against principal; T4.4 carries `EBITDA (Reported)` and, when stated, `EBITDA (Adjusted)`; wording from caos-databricks vendor/deploy-v (repo HEAD dfff264, file last changed a14f9051; Deploy V c4d2e35 is the ancestor); (g) step 13's analytical rules restated without its tagged tables, in plain prose and in the step each belongs to: cash conventions (outflows negative, cash interest and tax are cash paid, where operating-lease cost, lease principal and interest paid are classified) in step 5; the debt instruments table T4.18 with reader-worded headings and its rules in step 6; the adjusted EBITDA bridge rules in step 4 (it is the host's EBITDA bridge table); the segment schedule rules in step 4; period derivation in step 8; reconciliations in step 7; operating KPI rules in step 9; pro forma adjustments in step 8; evidence tier labels in step 1; no independent credit recommendation or unsupported normalisation in the discipline list; (h) acceptance-check rulings (owner, 2026-11-13): step 5 states that `Cash Interest Paid` is the positive amount paid while the activity totals and FX effect stay signed; step 7 refuses a difference in the three identities at the wrong figure, never plugged, and has a difference the source itself prints written as `Not supplied: <reason>` on the total it cannot support with a gap line (net income against equity stays a gap line); step 9 makes the fixed register rows' `Period` the Net debt table's Period cell and `Calculated Value` two decimal places; sha256 is this edited file, source_sha256 the byte-for-byte copy archived in the previous commit. Instruction-budget edit (2026-11-13): duplicate statements removed and wording shortened for the instruction budget, no rule removed (the balance-sheet-instant, expense-block and readiness-grouping sentences are dropped because prompts/CP-1.md, sent on every pathway, states each); sha256 is this edited file. Own-currency edit (owner ruling C1, 2026-11-13): step 9 says the six fixed register rows' `Unit` is the money unit (`US$m` for USD statements, else the statements' currency code and `m`), not `US$m`; sha256 is this edited file. Reporting-currency edit (2026-11-16; new under docs/rulings/2026-11-16-reporting-currency-from-sources.md, not copied from an earlier package): step 3 says the currency is the presentation currency the consolidated statements are printed in, a functional or other currency is recorded in T4.2 and a figure is converted only at a rate the sources state; T4.18 gains `Reporting Currency Amount` and `FX Rate` after `Currency`, with the rules that `Currency` is the ISO 4217 code of the instrument's denomination (`EUR`; PR 46 review M1, so the forecast check can read it) and its amounts are as the filing prints them (the one exception to step 3's single currency), that `Reporting Currency Amount` is its carrying value (its principal where carrying values are not disclosed) in the statements' currency and unit, as the issuer states it, else converted at the FX rate the source materials state for the reporting with the rate in `FX Rate` and its locator in the row's `Source` cell beside the instrument's own source, else `Not supplied: <reason>` with a gap line, that `FX Rate` holds the rate only (`0.875 GBP/EUR`) and is `Not applicable` unless the amount was converted (PR 46 review F4: the column was `FX Rate and Source`; a locator belongs in `Source`), and that no rate is looked up, derived or invented; annual amortisation is in the instrument's currency (was the table's currency and unit); the `Reporting Currency Amount` cells plus the financing-cost row reconcile to `Total Debt` (was the instruments); sha256 is this edited file.",
+      "edit": "Named edits, each stated here: (a) workbook: REF_CP-1_13 Model Workbook Interface removed (registers T4.14-T4.19, tagged cp1.* tables, table-id comments, the worked skeleton, CP-MODEL readiness and the workbook-exporter sentence), and the debt rules it held are restated in step 10: debt totals use carrying values, principal and commitment are kept separately and are not substitutes, a lease liability the issuer presents on its own balance-sheet line is not added to total debt, while a lease the issuer carries inside its debt lines stays in and `Basis` names it; (b) routing: the consumer table, per-consumer readiness, canon output-assembly instruction and filename rule removed; the Downstream Readiness Matrix becomes a readiness table for the requested use (column Requested Use; T4.11 column Modules Affected); the bundle preamble and file inventory removed; (c) runbook: not applicable to this file; the per-step XML wrappers, step warnings blocks, the Workflow table and the Binding discipline trailer are removed because each step states its gate and output, the Style section is cut to one line, the Financial Statement Coverage entries line of step 4 ; step 4 item 2 gains this project's sentence on expense-block reconciliation between gross profit and operating profit and the running-text-where-a-table-is-required row of the prohibited behaviours are dropped (the Findings carry the tables the host asks for); \"a balance sheet is an instant\" is added to the statement-table paragraph (the source states it in step 13 only); step 7's \"compare to the precision the figures are printed at\" and \"correct the wrong figure rather than plug it\" are kept and reworded; \"never replace a directly reported period\" stays in step 8; step 11's \"FFO/Debt trajectory\" and step 5's \"WC inclusion\" are kept; (d) project conventions: `null` plus gap becomes `Not supplied: <reason>` or `Not calculable: <reason>`; gaps become plain-sentence lines under ## Gaps (T4.12 is no longer a table); the output sections are ### headings inside ## Findings; (e) operand tables: statement tables T4.4, T4.5, T4.6 take the heading, `Line item`, period, `Unit`, `Basis`, `Source` shape with the fixed rows, and T4.9 the heading, 13 columns and six fixed Metric Names, as the check reads them; T4.7 stays retired; (f) debt basis and EBITDA: step 9 leverage on carrying-value debt with reported EBITDA the denominator and adjusted rows beside them when stated; step 10 logs carrying against principal; T4.4 carries `EBITDA (Reported)` and, when stated, `EBITDA (Adjusted)`; wording from caos-databricks vendor/deploy-v (repo HEAD dfff264, file last changed a14f9051; Deploy V c4d2e35 is the ancestor); (g) step 13's analytical rules restated without its tagged tables, in plain prose and in the step each belongs to: cash conventions (outflows negative, cash interest and tax are cash paid, where operating-lease cost, lease principal and interest paid are classified) in step 5; the debt instruments table T4.18 with reader-worded headings and its rules in step 6; the adjusted EBITDA bridge rules in step 4 (it is the host's EBITDA bridge table); the segment schedule rules in step 4; period derivation in step 8; reconciliations in step 7; operating KPI rules in step 9; pro forma adjustments in step 8; evidence tier labels in step 1; no independent credit recommendation or unsupported normalisation in the discipline list; (h) acceptance-check rulings (owner, 2026-11-13): step 5 states that `Cash Interest Paid` is the positive amount paid while the activity totals and FX effect stay signed; step 7 refuses a difference in the three identities at the wrong figure, never plugged, and has a difference the source itself prints written as `Not supplied: <reason>` on the total it cannot support with a gap line (net income against equity stays a gap line); step 9 makes the fixed register rows' `Period` the Net debt table's Period cell and `Calculated Value` two decimal places; sha256 is this edited file, source_sha256 the byte-for-byte copy archived in the previous commit. Instruction-budget edit (2026-11-13): duplicate statements removed and wording shortened for the instruction budget, no rule removed (the balance-sheet-instant, expense-block and readiness-grouping sentences are dropped because prompts/CP-1.md, sent on every pathway, states each); sha256 is this edited file. Own-currency edit (owner ruling C1, 2026-11-13): step 9 says the six fixed register rows' `Unit` is the money unit (`US$m` for USD statements, else the statements' currency code and `m`), not `US$m`; sha256 is this edited file. Reporting-currency edit (2026-11-16; new under docs/rulings/2026-11-16-reporting-currency-from-sources.md, not copied from an earlier package): step 3 says the currency is the presentation currency the consolidated statements are printed in, a functional or other currency is recorded in T4.2 and a figure is converted only at a rate the sources state; T4.18 gains `Reporting Currency Amount` and `FX Rate` after `Currency`, with the rules that `Currency` is the ISO 4217 code of the instrument's denomination (`EUR`; PR 46 review M1, so the forecast check can read it) and its amounts are as the filing prints them (the one exception to step 3's single currency), that `Reporting Currency Amount` is its carrying value (its principal where carrying values are not disclosed) in the statements' currency and unit, as the issuer states it, else converted at the FX rate the source materials state for the reporting with the rate in `FX Rate` and its locator in the row's `Source` cell beside the instrument's own source, else `Not supplied: <reason>` with a gap line, that `FX Rate` holds the rate only (`0.875 GBP/EUR`) and is `Not applicable` unless the amount was converted (PR 46 review F4: the column was `FX Rate and Source`; a locator belongs in `Source`), and that no rate is looked up, derived or invented; annual amortisation is in the instrument's currency (was the table's currency and unit); the `Reporting Currency Amount` cells plus the financing-cost row reconcile to `Total Debt` (was the instruments); sha256 is this edited file. Asset-type edit (owner, 2026-11-26, \"By governing document\"; the Credit Snapshot deliverable, docs/superpowers/specs/2026-11-25-deliverables-credit-snapshot.md): T4.18 gains `Asset type` after `Type` (`loan` for a facility under a credit agreement, `bond` for a security under an indenture, `other` for a securitisation, receivables facility, finance lease or other debt, `Not applicable` for the `Financing cost adjustment` row, `Not supplied: <reason>` when no source states the governing document), and its never-inferred-from-the-name rule names asset type with security, ranking and rate type; sha256 is this edited file.",
       "use": "CP-1 method sent to CP-OS (2026-11-13); current project instructions govern transport, scores and delivery",
       "source_revision": "caos-databricks vendor/deploy-v at repo HEAD dfff264 (file last changed a14f9051); Deploy V c4d2e35 is the ancestor"
     },
@@ -1094,8 +1114,8 @@
       "consumed_path": "docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md",
       "archive_path": "docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md",
       "exact_copy_found_at": null,
-      "sha256": "0f97542230b333ed6f5bbf8777f6361a4f1c926143119d9527433966d387db24",
-      "use": "project-written (owner, 2026-11-13, T4): one section per measured module naming the registers it does not write in this transport, each with its method id and the method's own title; sent as the last section of that module's method block (CP-0, CP-1A, CP-DR, CP-2, CP-2A, CP-2E, CP-2G, CP-3, CP-5, CP-6); not a copy of any Deploy V file",
+      "sha256": "207cf04c681d12bfde2cdf4173b5b2d59b837e30269ec98197e286e9bec52f7a",
+      "use": "project-written (owner, 2026-11-13, T4): one section per measured module naming the registers it does not write in this transport, each with its method id and the method's own title; sent as the last section of that module's method block (CP-0, CP-1A, CP-DR, CP-2, CP-2A, CP-2E, CP-2G, CP-3, CP-5, CP-6); and, for credit screening only, `## CP-L10` (owner, 2026-11-25, ruling R12): no register cut, the 20 registers TL10.1 to TL40.4 required, and where the five screens' reader tables and the registers go; not a copy of any Deploy V file",
       "note": "ruling docs/rulings/2026-11-13-appendix-and-routing-scope.md; the lists are the registers classified CUT in every inventory row of both retained Sol runs (docs/sweeps/2026-11-13-optimisation-review/appendix-inventory.md); CP-6's list no longer names T6E.4, T6E.6, T6E.7 and T6E.11 (owner, 2026-11-15, ruling docs/rulings/2026-11-15-full-assessment-cp3c-cp6a.md); CP-2E's list no longer names T2F.4 and T2F.5, the inputs of its method script check (owner, 2026-11-15: \"restore the cut tables\"; ruling docs/rulings/2026-11-15-method-script-checks.md); CP-3's list no longer names T3C.1 to T3C.3 and T3C.5 to T3C.9 (owner, 2026-11-15: \"restore the CP-3 portfolio-fit tables\"; same ruling)"
     },
     {

@@ -11,11 +11,15 @@ written here. Runs are never changed, no analysis is run, and no provider is cal
 from __future__ import annotations
 
 import argparse
+import ctypes
+import errno
 import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -25,10 +29,12 @@ HERE = Path(__file__).resolve().parent
 PACKAGED = (HERE / "src").is_dir()  # The Windows package keeps the engine's src beside this file.
 ROOT = HERE if PACKAGED else HERE.parents[1]
 
+from credit_os.source import strict_loads
 from credit_os.store import UnreadableFile, regular_chunks, workspace_store
 
+from deploy_vii.platform_io import flags, locks
 from deploy_vii.registry import plan
-from deploy_workflow.changes import DEFAULT_LEAD, LEAD_MODULE, PACK_SCHEMAS
+from deploy_workflow.changes import PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import page_verdicts
 from deploy_workflow.credit_os_catalogue import catalogue
 from deploy_workflow.credit_os_chips import chips
@@ -42,6 +48,48 @@ from deploy_workflow.library_index import (
 from deploy_workflow.run_events import read_events
 
 FILES = "/files/"
+WINDOWS_PUBLICATION_WAIT = 120.0
+WINDOWS_PUBLICATION_POLL = 0.05
+_RENAME_SWAP = 0x00000002  # macOS RENAME_SWAP (<sys/stdio.h>)
+_AT_FDCWD = -100  # Linux AT_FDCWD (<fcntl.h>)
+_RENAME_EXCHANGE = 2  # Linux RENAME_EXCHANGE (<linux/fs.h>)
+_UNSUPPORTED_EXCHANGE_ERRNOS = frozenset(
+    {errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL}
+)
+
+
+def _exchange_directories(staging: Path, target: Path) -> bool:
+    """Atomically exchange two existing directories when the OS supports it."""
+    if sys.platform != "darwin" and not sys.platform.startswith("linux"):
+        return False
+    libc = ctypes.CDLL(None, use_errno=True)
+    src = os.fsencode(staging)
+    dst = os.fsencode(target)
+    try:
+        if sys.platform == "darwin":
+            fn = libc.renamex_np
+            fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+            fn.restype = ctypes.c_int
+            rc = fn(src, dst, _RENAME_SWAP)
+        else:
+            fn = libc.renameat2
+            fn.argtypes = [
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_uint,
+            ]
+            fn.restype = ctypes.c_int
+            rc = fn(_AT_FDCWD, src, _AT_FDCWD, dst, _RENAME_EXCHANGE)
+    except AttributeError:
+        return False
+    if rc == 0:
+        return True
+    err = ctypes.get_errno()
+    if err in _UNSUPPORTED_EXCHANGE_ERRNOS:
+        return False
+    raise OSError(err, os.strerror(err), str(staging), None, str(target))
 
 
 def relative_href(href: str) -> str:
@@ -63,7 +111,13 @@ def relocate(value: Any) -> Any:
 
 def embedded_json(value: object) -> str:
     """JSON that cannot end its ``<script>`` element or open a comment inside it."""
-    return json.dumps(value, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
+    try:
+        text = json.dumps(value, ensure_ascii=True, allow_nan=False)
+    except ValueError as error:
+        raise Refused(
+            f"Not written: the page data holds a value that is not a finite number ({error})"
+        ) from error
+    return text.replace("<", "\\u003c")
 
 
 def run_events(
@@ -90,7 +144,7 @@ def run_record(run_dir: Path, folder: str, issues: list[str]) -> dict[str, Any] 
     never started) with the times its event log states. Nothing is written, and no time is made
     up: a module with no event has none."""
     try:
-        raw = json.loads(b"".join(regular_chunks(run_dir / "workflow.json", follow=False)))
+        raw = strict_loads(b"".join(regular_chunks(run_dir / "workflow.json", follow=False)))
         requested = tuple(raw["run"]["requested_modules"])
         order = plan(requested)
     except FileNotFoundError:
@@ -157,6 +211,7 @@ def committee_hold(directory: Path, delivered: dict[str, Any]) -> str | None:
             f"{delivered['folder']}/report-view.json",
             delivered["files"].get("report-view.json"),
         )
+        # Only the schema and hold strings are used. Legacy numeric fields may contain NaN.
         report = json.loads(raw)
     except (OSError, ValueError, RecursionError):
         return None
@@ -222,6 +277,10 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
         run.update(
             assessmentScope=record.get("assessmentScope"), publishedAt=record.get("publishedAt")
         )
+        if record.get("executionMode") == "host-session":
+            run["executionMode"] = "host-session"
+        else:
+            run.pop("executionMode", None)
         delivered = library.deliveries.get(folder)
         if delivered is not None and (
             holds := action_treatment(workspace / "runs" / folder, store, key, delivered)
@@ -237,16 +296,20 @@ def pack_of(workspace: Path, run: dict[str, Any]) -> tuple[dict[str, Any] | None
         return None, None
     path = pin["path"]
     try:
-        value = json.loads(read_pinned(workspace / "runs" / run["id"], path, pin["sha256"]))
+        value = strict_loads(read_pinned(workspace / "runs" / run["id"], path, pin["sha256"]))
     except Refused as error:
         return None, f"{path} could not be read ({error})"
     except ValueError:
         return None, f"{path} is not valid JSON"
     if not isinstance(value, dict):
-        return None, f"{path} is not a JSON object"
-    if value.get("schema") not in PACK_SCHEMAS:
-        return None, f"{path} has schema {value.get('schema')!r}, not one of {PACK_SCHEMAS!r}"
-    return value, None
+        problem = "is not a JSON object"
+    elif value.get("schema") not in PACK_SCHEMAS:
+        problem = f"has schema {value.get('schema')!r}, not one of {PACK_SCHEMAS!r}"
+    elif not isinstance(value.get("measures"), list):
+        problem = "must contain a measures list"
+    else:
+        return value, None
+    return None, f"{path} {problem}"
 
 
 def cp8_verdicts(
@@ -272,6 +335,34 @@ def cp8_verdicts(
         return None, f"CP-8's handoff {output['source']} is not valid UTF-8"
 
 
+def _usable(store: dict[str, Any], run: dict[str, Any], code: str) -> bool:
+    """Whether the module's designated output can lead, as the Overview's lead selector
+    judges it (`web/src/pages/connected/reportView.ts`): it has a `### Bottom line` under
+    `## Findings` (`readerPassages` takes
+    any, not only the first) and is not blocked. `blocked` reads a new-format handoff (its first
+    `###` under Findings is the Bottom line) by whether the Bottom line begins `Not assessable:`,
+    and any other by the store's own `state.established === false`."""
+    output = store["outputs"].get(run["modules"].get(code, {}).get("default"))
+    if output is None:
+        return False
+    h3: list[dict[str, Any]] = []
+    in_findings = False
+    for section in store["handoffs"].get(output["sha256"], []):
+        if section["level"] == 2:
+            if in_findings:
+                break
+            in_findings = section["heading"] == "Findings"
+        elif section["level"] == 3 and in_findings:
+            h3.append(section)
+    bottom = next((s for s in h3 if s["heading"] == "Bottom line"), None)
+    if bottom is None:
+        return False
+    if h3[0] is not bottom:
+        return output.get("state", {}).get("established") is not False
+    text = next((b for b in bottom["blocks"] if b["type"] == "text"), None)
+    return text is None or not text["text"].startswith("Not assessable:")
+
+
 def changes_data(workspace: Path, store: dict[str, Any], library: Library) -> None:
     """Carry each listed run's comparison to its store run, as ``changes``: the lead module of its
     pathway, the pack CP-8 was given (unchanged), the recorded reason CP-8 was not produced, the
@@ -288,7 +379,11 @@ def changes_data(workspace: Path, store: dict[str, Any], library: Library) -> No
         if problem:
             store["issues"].append(f"{record['id']}: {problem}")
         run["changes"] = {
-            "lead": LEAD_MODULE.get(record["pathway"], DEFAULT_LEAD),
+            "lead": lead_module(
+                record["pathway"],
+                record["requested_modules"],
+                [m["id"] for m in record["modules"] if _usable(store, run, m["id"])],
+            ),
             "first_run": record["changes"]["first_run"],
             "pack": pack,
             "note": record["changes"]["note"],
@@ -303,6 +398,8 @@ def checked_bytes(path: Path, digest: str, label: str) -> bytes:
         raw = b"".join(regular_chunks(path, follow=False))
     except UnreadableFile as error:  # a link, a FIFO or an oversize file is not a delivered handoff
         raise Refused(f"Not written: {label} is not a plain file ({error})") from error
+    except OSError as error:  # a deleted or unreadable file ends the build with a named refusal
+        raise Refused(f"Not written: {label} could not be read ({type(error).__name__})") from error
     if hashlib.sha256(raw).hexdigest() != digest:
         raise Refused(f"Not written: {label} changed during the build")
     return raw
@@ -339,12 +436,14 @@ def handoff_zip(folder: Path, workspace: Path, run: dict[str, Any], store: dict[
                 write_download(folder, folder / unquote(handoff["href"]), raw)
                 # A fixed date makes the same handoffs give the same zip.
                 archive.writestr(zipfile.ZipInfo(handoff["name"], (1980, 1, 1, 0, 0, 0)), raw)
-    recorded = json.loads(b"".join(regular_chunks(run_dir / "workflow.json", follow=False)))
-    for row in run["evidence"]["record"]["instructions"]:
-        if row["href"]:
-            path = recorded["instructions"][row["module"]]["path"]
-            raw = checked_bytes(run_dir / path, row["sha256"], f"{run['folder']}/{path}")
-            write_download(folder, folder / unquote(row["href"]), raw)
+    instructions = [row for row in run["evidence"]["record"]["instructions"] if row["href"]]
+    if not instructions:
+        return
+    recorded = strict_loads(b"".join(regular_chunks(run_dir / "workflow.json", follow=False)))
+    for row in instructions:
+        path = recorded["instructions"][row["module"]]["path"]
+        raw = checked_bytes(run_dir / path, row["sha256"], f"{run['folder']}/{path}")
+        write_download(folder, folder / unquote(row["href"]), raw)
 
 
 def handoff_zips(folder: Path, workspace: Path, store: dict[str, Any]) -> None:
@@ -406,10 +505,43 @@ def update_library(workspace: Path) -> Library:
         return publish(workspace)
 
 
+def _open_windows_publication_lock(workspace: Path) -> int:
+    marker = workspace / ".library-publishing"
+    # The Windows CRT removes this exclusive marker when its last descriptor closes.
+    temporary = flags("O_TEMPORARY")
+    if not temporary:
+        raise Refused(f"Not written: delete-on-close is unavailable for publication lock {marker}")
+    options = os.O_CREAT | os.O_EXCL | os.O_RDWR | temporary
+    deadline = time.monotonic() + WINDOWS_PUBLICATION_WAIT
+    while True:
+        try:
+            return os.open(marker, options, 0o600)
+        except FileExistsError as error:
+            if time.monotonic() >= deadline:
+                raise Refused(f"Not written: publication lock {marker} is busy") from error
+            time.sleep(WINDOWS_PUBLICATION_POLL)
+
+
 def publish(workspace: Path) -> Library:
     workspace = workspace.resolve()
     if not workspace.is_dir():
         raise Refused(f"Workspace not found: {workspace}")
+    windows = os.name == "nt"
+    descriptor = (
+        _open_windows_publication_lock(workspace)
+        if windows
+        else os.open(workspace, os.O_RDONLY | flags("O_DIRECTORY"))
+    )
+    try:
+        if not windows:
+            locks.flock(descriptor, locks.LOCK_EX)
+        # Serialize the scan as well as installation so a later writer cannot use an old scan.
+        return _publish_locked(workspace)
+    finally:
+        os.close(descriptor)
+
+
+def _publish_locked(workspace: Path) -> Library:
     target = workspace / "library"
     if target.is_symlink() or (target.exists() and not target.is_dir()):
         raise Refused(f"Not written: {target} is a link or a file, not the library folder")
@@ -424,16 +556,18 @@ def publish(workspace: Path) -> Library:
         build_into(staging, workspace, library)
         staging.chmod(0o755)  # mkdtemp makes it owner-only; the publication is shared.
         remove_folder(old)
-        had_library = target.exists()
-        if had_library:
-            target.rename(old)
-        try:
+        if target.exists():
+            if not _exchange_directories(staging, target):
+                target.rename(old)
+                try:
+                    staging.rename(target)
+                except OSError:
+                    # The previous library stays if the new one cannot be placed.
+                    old.rename(target)
+                    raise
+                remove_folder(old)
+        else:
             staging.rename(target)
-        except OSError:
-            if had_library:
-                old.rename(target)  # The previous library stays if the new one cannot be placed.
-            raise
-        remove_folder(old)
     finally:
         remove_folder(staging)
     return library

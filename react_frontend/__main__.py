@@ -2,21 +2,26 @@
 
 import argparse
 import asyncio
+import logging
+import os
 import sys
 from pathlib import Path
 
+from deploy_workflow.accounts.entra import HTTPS_REQUIRED, EntraIds, configured_https_origin
 from deploy_workflow.inbox.startup import STANDING_RULING
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
 from deploy_workflow.model.turn import ModelSpec
-
 from react_frontend import serve
+
+_LOG = logging.getLogger(__name__)
 
 
 def _seat_models() -> dict[str, frozenset[str]]:
     spec = ModelSpec("copilot-sol-medium", "copilot", "gpt-6.1-sol", "medium")
     try:
         models = asyncio.run(CopilotAdapter(spec, STANDING_RULING).seat_models())
-    except Exception:  # noqa: BLE001 - an optional runtime query must never block offline startup
+    except Exception as error:  # noqa: BLE001 - an optional runtime query must never block offline startup
+        _LOG.warning("Copilot seat query failed: %s", type(error).__name__)
         models = {}
     if not models:
         print(
@@ -30,7 +35,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True, help="the shared folder")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--signal-url", default="", help="http://<host>:<port>/ of Signal")
     parser.add_argument(
         "--copilot-preflight",
         action="store_true",
@@ -38,8 +42,18 @@ def main() -> None:
     )
     args = parser.parse_args()
     try:
+        environment = dict(os.environ)
+        ids = EntraIds.from_environment(environment)
+        https_origin = configured_https_origin(environment, ids)
+        if ids is not None and https_origin is None:
+            raise ValueError(HTTPS_REQUIRED)
         models = _seat_models() if args.copilot_preflight else {}
-        serve(args.root, port=args.port, signal_url=args.signal_url, copilot_models=models)
+        serve(
+            args.root,
+            port=args.port,
+            copilot_models=models,
+            environ=environment,
+        )
     except (OSError, ValueError) as error:
         parser.exit(2, f"{error}\n")
     except KeyboardInterrupt:

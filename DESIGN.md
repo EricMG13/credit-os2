@@ -1,0 +1,296 @@
+# Design
+
+Started 2026-11-24 (owner: redesign the frontend design language and system from scratch).
+**Status: built (2026-11-25).** Every screen in `docs/design/screen-map.md` is rebuilt in this
+language and merged on `claude/exciting-albattani-v1zoug`; what is left for the owner's own check
+is listed in `VERIFICATION.md` (2026-11-25 entry). Product, personas and the insight map are in
+`PRODUCT.md`.
+
+This file is the design authority. It replaced `docs/design/design-system.md` (v0.8) and
+`docs/design/brand-tokens.md` (removed). `design-system.md` stays as the token register only:
+twelve test files and `web/scripts/kit-chrome.mjs` parse its tables, which carry the values below.
+Where its remaining prose disagrees with this file, this file wins.
+
+## What carries over
+
+Only the logo symbol (`web/public/symbol.svg`, `src/deploy_vii/assets/brand/`). Colours, type
+families, radii, shadows, layouts, chart palette and component styling are all open.
+
+## Why the current design fails (evidence)
+
+- **One layout for every module.** `web/src/pages/connected/report/Modules.tsx` draws each of
+  25 modules in one fixed order: findings, confidence, metric grid, figures, charts,
+  limitations, records. Only CP-2A, CP-2E and CP-3 have a figure of their own.
+- **One chart for every shape.** `pages/connected/visuals/charts.tsx` picks the chart from
+  `descriptor.kind` alone; with no kind it is a trend or column chart. On CP-1, five of seven
+  charts were the same blue three-period column chart (`.impeccable/critique/2026-11-16T05-13-06Z…`).
+- **One container for every block.** Nearly every section uses the same `card` class
+  (`pages/connected/layout.tsx`), so the page has no hierarchy.
+- **Records swamp findings.** Thirteen tables follow Limitations on CP-1, about 32 screens.
+- **No continuity.** Three font systems and three token sets across the connected app, the
+  older static library and the HTML Model.
+
+## Evidence base
+
+Real module output reviewed for the information architecture (TransDigm, FY2024, as of
+2024-09-30; outdated evidence, used for shape and scope only):
+
+- `tests/fixtures/live_2026_11_15/earnings_update-CP-1-draft3-accepted.md` — a complete
+  accepted CP-1 handoff.
+- `tests/fixtures/tdg_sol_high_2026_11_13/` — CP-1 tables, CP-2G forecast JSON, CP-2A scenarios.
+- `reviews/2026-11-12-module-output-adversarial/latest-run-tdg-proof-snapshot-opus-002.md` —
+  section headings and quoted values for all 13 delivered modules of a Full run.
+- No real handoff is retained for CP-1D, CP-2D, CP-2H, CP-3C, CP-3D, CP-4C or CP-L10; their
+  screens are specified from the contract only and need proof on a real run.
+
+The mockups mix figures from these runs to exercise the layout. They are illustrations of
+form, not a delivered report.
+
+## Information architecture
+
+Unchanged at the top: Library → issuer report (Overview, Changes, Modules, Forecast, Evidence,
+Calendar) and Run start → Run activity. Changed inside:
+
+1. **Overview is the decision page.** The call (CP-6 stance, else CP-3, else CP-2), confidence
+   and evidence clearance sit in the header; the bottom line is the largest text; each finding
+   sits beside its own evidence visual; "what this run could not do" is a first-class block.
+2. **Modules are grouped by the reader's question, not listed by code.** Five stages, also the
+   run pipeline: Sources (CP-0) · Financials (CP-1, 1B, 1C, 1D, MODEL) · Credit (CP-1A, DR, 2,
+   2A, 2D, 2E, 2G, 2H) · Structure and market (CP-3, 3C, 3D, 4, 4C) · Validation and decision
+   (CP-5, 6, 8). The same pipeline component shows the live run on Run activity and the finished
+   run on the report.
+3. **Each module page leads with its own visual** (PRODUCT.md § Modules), then findings.
+   Statements, registers and calculations sit behind one disclosure per module.
+4. **Evidence keeps all machinery**; every other page has one trace control per paragraph, row
+   or figure.
+
+Module codes (CP-…) in this file and in `PRODUCT.md` are the documents' own references. The
+interface draws none, anywhere a reader sees or hears, including Evidence, the trace drawer and the
+PDF export: modules are shown by name, and a known module with no name reads "Unnamed module"
+(owner, 2026-11-25: "remove module IDs" and "remove module IDs from evidence and trace drawer
+too"). Only exact methodology codes are renamed; other "CP-…" words in module-written text
+("CP-backed") are drawn as written. Codes remain in URLs, data keys and stored file names (the
+"Recorded file hashes" list on Evidence › Record still shows `instructions/CP-*.md` as stored).
+
+## Choosing the form
+
+The form is chosen from the data's shape and the question, never from a default.
+
+| Data shape | Question | Form | Not |
+|---|---|---|---|
+| One measure, two periods | Did it move, which way | Paired figure with delta, slope or dumbbell | Column or line chart |
+| One measure, three or more periods | What is the trend | Line; columns only for flows | Three-bar column chart per measure |
+| Value against a limit | How much room | Bullet with the limit marked | Bare number |
+| Reported and adjusted, or as-reported and pro forma | What is the real level | One axis, both marks, the gap labelled | Two separate tiles |
+| Steps from A to B | What explains the difference | Waterfall | Table of add-backs alone |
+| Amounts by date | When is the cliff | Wall on a true time axis | Category columns with equal spacing |
+| Parts of a ranked whole | Who is ahead of whom | Proportional stack in rank order | Pie or donut |
+| Few cases, several measures | Which case breaks | Small multiples on one scale | One grouped chart per measure |
+| Issuer against peers | Where does it sit | Range strip with the issuer marked | Peer table alone |
+| Dated events | What is coming | Timeline on one axis | Table sorted by date |
+| Relationships | What depends on what | Node map with a table fallback | Prose |
+| Module × status | Can it run, did it run | Matrix or pipeline | Paragraph |
+| Missing, blocked, not supplied | What is not known | The designed gap state, in place | Zero, blank, or a hidden block |
+
+Rules: label the basis once (reported, as defined, pro forma); direct-label series; a figure's
+title is its plain subject ("Liquidity bridge", "Net leverage by case"), never a reading the page
+assembles; the reading is the figure's text alternative and table view; every figure has a table
+view and a trace control; a chart with fewer than three marks is a figure, not a chart; periods
+the page cannot put in time order are drawn as stated, with no connecting line, and the page says
+so.
+
+## Component sources
+
+The owner's references (2026-11-24) and what is taken from each. Everything is self-hosted to
+satisfy the content security policy.
+
+| Need | Source to adapt |
+|---|---|
+| Base controls, badges, inputs, tables, menus | Untitled UI React (already vendored under `web/src/components`), ui-sdk menu patterns |
+| Application shell | shadcnblocks application shell (inset sidebar with secondary navigation; top navigation) |
+| Stat rows, chart cards, chart groups | shadcnblocks dashboard, chart card, chart group |
+| Overview composition | React Bits Pro bento grid; shadcnblocks bento |
+| Module and run pipeline | React Bits Pro pipeline |
+| Dates and run history | shadcnblocks timeline |
+
+## Direction (owner, 2026-11-24)
+
+"B for overview and overall look and card shape and layout, but not in dark. C for modules and
+forecast + colours." Of the three candidates (A · Brief, B · Signal, C · Desk):
+
+- **Look, shell, card shape, layout: B, in a light theme.** Top-bar shell with a centred command
+  field; a 12-column bento where tile area encodes importance and each tile states one fact
+  with one visual; the module pipeline drawn as a node graph.
+- **Colour: C.** Neutral zinc ground, blue primary, plum secondary, orange signal. Owner,
+  2026-11-25: accent changed from teal to blue.
+- **Modules and Forecast: C's working patterns** inside B's shell and tile shape: a stats strip
+  divided by hairlines, tabbed chart groups, tables with inline proportional bars, small-multiple
+  strips, stepper tables, mono numerals.
+- A is not used.
+
+## Colour as signal in charts, tables and visuals (owner, 2026-11-26)
+
+Owner, verbatim: "you may use colours other blue, white and black for charts, tables and visuals.
+because colour is a signal and consider spark lines, heatmaps etc for the relevant parts on the
+mock up. this applies across the app."
+
+This lifts, for charts, tables and visuals across the app, the lines below that say no green or
+teal is left, that orange is the only signal colour, and that there is one blue everywhere. The
+interface chrome (shell, controls, links, focus) stays blue on zinc. What follows is the
+recording session's proposal (the better/worse table below has the owner's approval; the share
+of a limit used scale is defined but not built, because a share is outside Coverage's ruled
+arithmetic), first drawn in `docs/design/mockups/coverage-analytics.html`; the
+token tables and `docs/design/design-system.md` are unchanged until a build adopts it, because
+tests parse them.
+
+- **One scale per meaning, never reused.** Position in a cohort: sequential blue. Signed
+  difference: diverging, blue for a decrease through white to orange for an increase. Amount:
+  sequential amber. Share of a limit used: sequential green through amber to red.
+- **Categories** (sector, issuer, seniority): blue `#1D4ED8`, orange `#EA580C`, teal `#0F766E`,
+  purple `#7E22CE`, amber `#B45309`, rose `#BE123C`, green `#15803D`, slate `#475569`.
+- Colour is never the only signal: a glyph, word, shape or direct label carries it too. Text on a
+  tint holds 4.5:1.
+- Sparklines belong in any table cell that has a period series; heat tints in any grid of one
+  measure across two dimensions.
+- **Better and worse** (owner, 2026-11-26: asked "May colour say better or worse where a
+  measure's direction is clear?", answered "Yes, allow it"). Where the table below gives a
+  direction, a difference or a position is coloured green `#15803D` for better and red-orange
+  `#C2410C` for worse, with the word in the legend. Where it gives none, the mark is grey with its
+  up or down glyph. The table is the recording session's wording; the owner approved it on 2026-11-26
+  ("approved otherwise"). In data visuals this replaces "better is blue"; red for failures and invalid input stays `#DC2626`.
+
+| Measure | Better when |
+|---|---|
+| Total debt / EBITDA, net debt / EBITDA (positive multiples only) | lower |
+| EBITDA / cash interest | higher |
+| Undrawn committed facilities, committed resources | higher |
+| Revenue, adjusted EBITDA | higher |
+| Covenant and trigger headroom | higher |
+| Cash (owner, 2026-11-27, answering the colour session's question card: "Keep cash neutral", holding the 2026-11-16 rule that cash carries no judgement); debt maturing; yield; any measure not listed; a negative multiple | no direction: never coloured better or worse |
+
+## Tokens
+
+Light theme only. Implemented in `web/src/styles/theme.css` under the existing token names, so
+every screen takes the new values. The per-token register that tests parse is
+`docs/design/design-system.md` (tables only; its prose describes the previous design and is
+superseded by this file).
+
+| Role | Token | Value |
+|---|---|---|
+| Page ground | `surface-canvas` | `#FAFAFA` |
+| Tile surface | `surface-card` | `#FFFFFF` |
+| Well, inset surface | `surface-subtle` | `#F4F4F5` |
+| Selected, accent tint | `surface-selected`, `action-subtle` | `#EFF6FF` |
+| Inverse | `surface-inverse` | `#0A0A0A` |
+| Hairline | `border-subtle`, `border-hairline` | `#E4E4E7` |
+| Strong divider | `border-container` | `#D4D4D8` |
+| Control edge | `border-control` | `#71717A` |
+| Ink | `text-primary` | `#0A0A0A` |
+| Secondary text | `text-secondary` | `#52525B` |
+| Label text | `text-tertiary` | `#6B6B74` |
+| Disabled, connector | `text-disabled`, `connector` | `#A1A1AA` |
+| Accent, link, focus | `action`, `text-link`, `focus` | blue `#1D4ED8` |
+| Accent hover, pressed | `action-hover`, `action-pressed` | `#1E40AF`, `#1E3A8A` |
+| Accent tint edge | `action-subtle-hover` | `#DBEAFE` |
+| Focus on dark | `focus-inverse` | `#93C5FD` |
+| Gap edge, gap text | `border-gap`, `gap-text` | `#8E8E96`, `#52525B` |
+
+Blue scale (`brand-50` to `brand-950`): `#EFF6FF`, `#DBEAFE`, `#BFDBFE`, `#93C5FD`, `#60A5FA`,
+`#3B82F6`, `#2563EB`, `#1D4ED8`, `#1E40AF`, `#1E3A8A`, `#172554`. The accent, link and focus
+colour is step 700, hover 800, pressed 900, the tint 50. Owner, 2026-11-25: accent changed from
+teal to blue; no step was adjusted from the starting scale.
+
+| Status | Text | Fill | Edge | Mark | Used for |
+|---|---|---|---|---|---|
+| Success | `#1E40AF` | `#EFF6FF` | `#BFDBFE` | `#1D4ED8` | Delivered, better |
+| Warning (signal) | `#9A3412` | `#FFF7ED` | `#FED7AA` | `#EA580C` | Worse, pro forma, blocked, not tested |
+| Error | `#991B1B` | `#FEF2F2` | `#FECACA` | `#DC2626` | A failed run, an invalid field, or a limit the service will refuse at run start; hover `#7F1D1D` |
+| Info | `#334155` | `#E9EEF4` | `#CBD5E1` | `#475569` | Notes, the counter-argument surface |
+
+| Chart series | Value | Use |
+|---|---|---|
+| 1 | `#1D4ED8` | Primary (current period, secured): the accent blue |
+| 2 | `#341B55` | Secondary: plum |
+| 3 | `#8E8E96` | Prior period |
+| 4 | `#EA580C` | Signal: worse, pro forma, shortfall |
+| 5 | `#6D4BB5` | Fifth series: violet, the lighter relation of series 2; long-dashed (12 4) |
+| 6 | `#4F93F7` | Sixth series: light blue, the lighter relation of series 1 |
+| Other | `#71717A` | Remainder |
+
+Series 1 is the accent itself (6.70:1 on white). The first three series each reach 3:1 on white
+and stay 2:1 apart in greyscale (`chart-lightness.test.ts`): 2.19 between 1 and 2, 2.06 between
+1 and 3, 4.51 between 2 and 3. That fixes series 2 at a relative luminance of 0.028 or less.
+Decisions the blue accent forced (2026-11-25):
+
+- **Info is slate, not blue.** A navy-blue Info would read as the accent, so notes and the
+  counter-argument surface are a cool grey with dark slate text. Its fill is a step deeper than
+  the accent tint and the well, so the surface is told apart by lightness as well as hue.
+- **Series 2 is plum, not navy.** Navy beside a blue primary differs in lightness only. Plum
+  differs in hue from blue (1) and from grey (3). Series 5 and 6 are the lighter relations of 2
+  and 1, as steel blue and light teal were before. Series 4 and 5 and series 5 and 6 differ in
+  lightness as well as hue (1.78 and 2.06); series 3 and 4 are unchanged and differ mainly in hue
+  (1.09). Series 1 and 5 are close in lightness, so a chart that draws both relies on the dash,
+  marker and direct label. No green or teal is left; orange is the only signal colour.
+- **Success and the accent are the same blue**, as they were the same teal: the Success shape
+  (a filled circle) and its word carry the meaning.
+- **One blue everywhere** (owner, 2026-11-25: "change the green used throughout to blue" and
+  "change those greens to blue too"): the HTML Model, the Signal page and the Teams card
+  positives use the same blue as the app. Chart series 5 is long-dashed (12 4).
+
+Label text is `#6B6B74`, not the mockups' `#71717A`, to hold 4.5:1
+on the well surface. Tooltip supporting text is `#D4D4D8`.
+
+- "Better" is blue with the word (owner, 2026-11-25); "worse" is orange with the word, and only where the direction
+  is established (no better or worse for a negative leverage multiple). Signal colour never
+  appears without a word or icon. Red is kept for failures, invalid input and a refusal at run
+  start, never for a finding.
+- **Gaps:** a gap is one of two forms (owner, 2026-11-25): a figure-sized hatched note in a titled
+  tile, with at most one link to Evidence, or a line-sized hatched swatch with the sentence. A gap says only what the page
+  checked ("This page could not read the rating history.") or the module's own reason as written.
+  Reader words only: no "handoff", register, id or file name outside Evidence. A lead does not
+  say "the module" (it is drawn on that module's own page); elsewhere "module" is the reader's
+  word for a part of the report, as on the Modules page. A module-written word ("n.m.", "—") is
+  drawn as written; a written dash is not a missing value.
+- **Type:** Geist 400/500/600 for text and headings; Geist Mono 400/500 with tabular numerals for
+  figures, codes and axis labels. Ramp (size / line): display 44/48, h1 32/38, h2 24/30,
+  h3 20/28, h4 18/26, lead 18/28, body 15/24, small 14/22, caption 12/16, metric 36/40,
+  mono 13/20. Overview headline figures are h1 mono; only the bottom line is metric or display
+  size (owner, 2026-11-25).
+- **Figures:** every figure head reads title, Figure | Table switch, trace control last; a tile's
+  caption sits under its title, never above it. A page longer than three screens names its parts
+  once under its title (owner, 2026-11-25).
+- **Money units** (owner, 2026-11-26; `docs/rulings/2026-11-26-money-unit-symbols.md`): a money
+  unit is drawn as the currency's en-US symbol, `$m`, `£m`, `€m`, `CA$m`, `¥m`, or its code where
+  it has none (`CHFm`); a figure reads `$1,250m`, `CHF 300m` (a figure the page keeps as written
+  keeps its digits ungrouped). Only where text is drawn (`moneyUnits.ts`): stored units stay
+  `USD millions` / `US$m`. Module prose ("All amounts USD millions unless stated"), Evidence and the
+  trace drawer keep the written unit; the Model page keeps `US$m`.
+- **Shape:** 12-column grid, 16 px gap. Radius: tile 20 (`radius-lg`), 12 (`radius-md`), wells and
+  controls 8 (`radius-sm`), chips 6 (`radius-xs`). One-pixel hairlines. Cards carry no shadow
+  (`shadow-1` is empty); floating menus and tooltips use `shadow-2`.
+- **Shell:** one top bar — symbol, product name, areas — over the page. The current area has the
+  blue accent tint and an underline. Start run is the one primary action, in the top bar on every
+  screen except Run start and a read-only preview (owner, 2026-11-25).
+- **Motion** (owner, 2026-11-25): Motion is for live run state only: a slow dash along the path
+  into a running module (and along delivered edges on a finished report), and a pulse on the
+  Running mark. Under reduced motion nothing moves: the path is a solid accent line, the running
+  node keeps a doubled accent outline, and the page states when the service last answered.
+- **Trace control:** one icon button, the same everywhere, per paragraph, row or figure: 32 px.
+  Every other control is at least 32 px wide and tall.
+- **Desktop only** (owner, 2026-11-25: "no phone screen related work, app is only desktop"):
+  supported widths are 1024 px and wider, checked at 1024, 1280 and 1440. The earlier phone rules
+  (a 44 px touch area, the `max-[480px]` styles, the 390 and 768 widths) are superseded; phone
+  styles already in code are left in place and not maintained.
+
+## Migration
+
+The current system is pinned by tests and gates that the implementation change must update
+together: `web/src/styles/theme.css` and `theme.test.ts`; `chart-lightness.test.ts`;
+`web/scripts/classes.mjs` and `kit-chrome.mjs`; the `*.designReference.test.tsx`,
+`*.design.test.tsx` and `*finalAudit*.test.tsx` files; `tests/test_brand_tokens.py` for the
+HTML Model. A presentation change needs a fidelity check recorded in VERIFICATION.md.
+
+A screen is checked in a real browser before it is reported done:
+`docs/design/preview/check-render.cjs` renders it with `--widths 1440,1280,1024` and fails on
+sideways scroll, unnamed scroll boxes, cut text, small targets, text under 12 px and overlapping
+chart labels (`docs/design/preview/README.md`). It does not replace looking at the screenshots.

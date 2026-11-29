@@ -9,11 +9,17 @@ from decimal import Decimal
 
 from deploy_vii.contracts import Citation
 from deploy_vii.expense_composition import opex_composition
-from deploy_vii.facility_fx import FacilityNormalization, normalize_facilities
+from deploy_vii.facility_fx import (
+    FacilityNormalization,
+    _conflict_scope,
+    _same_date,
+    normalize_facilities,
+)
 from deploy_vii.financial_contracts import (
     ACCOUNT_IDS,
     FacilityObservation,
     FinancialBook,
+    FinancialPeriod,
     FinancialReview,
     Observation,
 )
@@ -43,12 +49,23 @@ def _ref(value: Observation | None) -> SourceRef | None:
     )
 
 
+def _is_conflicted(
+    conflicted: set[tuple[str, tuple[date | str, str | None]]], key: str, period: FinancialPeriod
+) -> bool:
+    """A reported conflict reaches every same-date row, pro forma included; a pro forma conflict
+    reaches only its own row."""
+    return (key, _conflict_scope(period)) in conflicted or (
+        key,
+        (_same_date(period), None),
+    ) in conflicted
+
+
 def _accounts(book: FinancialBook) -> tuple[AccountRow, ...]:
     accounts = effective_accounts(book)
     supplied = {(row.metric_id, row.period_id): row.value for row in accounts}
     periods = {period.period_id: period for period in book.periods}
     conflicted = {
-        (row.metric_id, periods[row.period_id].end_date)
+        (row.metric_id, _conflict_scope(periods[row.period_id]))
         for row in accounts
         if row.metric_id in BALANCE_METRICS and row.value.status == "conflicting"
     }
@@ -74,7 +91,7 @@ def _accounts(book: FinancialBook) -> tuple[AccountRow, ...]:
                 # statement normalization register records this extra convention;
                 # standard outflows remain normalized by the existing kernel.
                 value = value.copy_abs().copy_negate()
-            if (metric, period.end_date) in conflicted:
+            if _is_conflicted(conflicted, metric, period):
                 value = None
             status = "VERIFIED" if value is not None else "PARTIAL"
             if metric == "cogs" and period.expense_presentation == "by_nature":
@@ -86,7 +103,9 @@ def _accounts(book: FinancialBook) -> tuple[AccountRow, ...]:
                     if value is not None and value.copy_abs().copy_negate() != calculation.value:
                         raise ValueError("OPEX disagrees with source expense composition")
                     value, status = calculation.value, "CALCULATED"
-            result.append(AccountRow(metric, period.period_id, value, status, _ref(observation), calculation))
+            result.append(
+                AccountRow(metric, period.period_id, value, status, _ref(observation), calculation)
+            )
     return tuple(result)
 
 
@@ -111,7 +130,7 @@ def _facilities(book: FinancialBook) -> tuple[FacilityRow, ...]:
     templates.update({row.facility_id: row for row in book.facilities if row.issued_on})
     periods = {period.period_id: period for period in book.periods}
     conflicted = {
-        (row.facility_id, periods[row.period_id].end_date)
+        (row.facility_id, _conflict_scope(periods[row.period_id]))
         for row in book.facilities
         if row.carrying_value.status == "conflicting"
     }
@@ -126,7 +145,7 @@ def _facilities(book: FinancialBook) -> tuple[FacilityRow, ...]:
                 value = normalized[facility_id, period.period_id, "carrying_value"]
                 carrying = value.amount
                 source = SourceRef(value.normalization_id, CONVERTED, str(carrying))
-            if (facility_id, period.end_date) in conflicted:
+            if _is_conflicted(conflicted, facility_id, period):
                 carrying = None
             elif supplied_row is None and facility_issued_after(book, facility_id, period.end_date):
                 carrying = Decimal(0)

@@ -28,6 +28,7 @@ from typing import NamedTuple
 from deploy_vii.model._cells import beyond_rounding, half_unit
 from deploy_workflow.credit_os_catalogue import period_order
 from deploy_workflow.handoff_delivery import heading_of, plain
+from deploy_workflow.method_scripts import register_table
 from deploy_workflow.model_handoff_delivery import BOLD_LABEL
 from deploy_workflow.owners.cpos_cp1_statements import (
     _SEPARATOR,
@@ -43,16 +44,23 @@ from deploy_workflow.owners.cpos_cp1_statements import (
     _money_of,
     _statement,
     _table,
-    _unseparated,
     money_unit,
 )
-from deploy_workflow.owners.cpos_periods import _date, period_of
+from deploy_workflow.owners.cpos_periods import (
+    PERIOD_HEADER,
+    _blocks,
+    _date,
+    period_dates,
+    period_label,
+    period_of,
+)
 
-# `money_unit` moved to `cpos_cp1_statements` (below the forecast); importers keep this name.
-__all__ = ["money_unit"]
+# `money_unit` moved to `cpos_cp1_statements` (below the forecast) and `PERIOD_HEADER` to
+# `cpos_periods` (the forecast reads the Period table too); importers keep these names.
+__all__ = ["PERIOD_HEADER", "money_unit"]
 
-_NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?", re.ASCII)
-_TWO_PLACES = re.compile(r"-?\d[\d,]*\.\d{2}", re.ASCII)
+_NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", re.ASCII)
+_TWO_PLACES = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}", re.ASCII)
 _PERIOD_HEADER = re.compile(r"FY\d{4}|Q[1-4] \d{4}|H1 \d{4}|9M \d{4}", re.ASCII)
 _FISCAL = re.compile(r"(FY\d{4})(?: / (\d{4}-\d{2}-\d{2}))?", re.ASCII)
 _FY_HEADER = re.compile(r"FY\d{4}", re.ASCII)
@@ -92,7 +100,6 @@ RECON_HEADING = "Debt principal to carrying value"
 RECON_COLUMNS = ("Contractual principal", "Reconciling items", "Carrying value")
 RECON_HEADER = ["Period", *RECON_COLUMNS, "Reporting unit", "Basis and limitation"]
 PERIOD_TABLE = "Period table"
-PERIOD_HEADER = ["Period", "Start", "End"]
 NET_DEBT_HEADING = "Net debt data"
 NET_DEBT_COLUMNS = ("Gross debt", "Cash", "Net debt")
 LADDER_HEADING = "Chart data: debt maturities"
@@ -168,19 +175,6 @@ def _sum(values: Sequence[Decimal]) -> Decimal:
 
 
 # --- the table reader ----------------------------------------------------------------------
-
-
-def _blocks(lines: list[str]) -> list[list[list[str]]]:
-    """Every table of the lines, whatever its heading, as rows of cells (separator dropped)."""
-    found: list[list[list[str]]] = []
-    current: list[list[str]] = []
-    for line in [*lines, ""]:
-        if line.startswith("|"):
-            current.append(_cells(line))
-        elif current:
-            found.append(_unseparated(current))
-            current = []
-    return found
 
 
 def _title(line: str) -> str:
@@ -305,6 +299,8 @@ class Periods:
     twice: tuple[str, ...]
     dated_ends: frozenset[date] = frozenset()  # every `End` of the table, whatever its label
     undated: tuple[str, ...] = ()  # labels whose Start and End are both `Not supplied:` gaps
+    # each period dated twice under several labels: its label and the printed labels naming it
+    alike: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def fiscal(self, cell: str) -> str | None:
         """The statement column (`FY2024`) a Period cell names: by its label (`FY2024`,
@@ -356,7 +352,24 @@ def _periods(lines: list[str]) -> Periods:
         tuple(k for k, v in seen.items() if len(v) > 1),
         frozenset(end for spans in seen.values() for _, end in spans),
         tuple(k for k in gapped if k not in seen),
+        _alike(lines, seen),
     )
+
+
+def _alike(
+    lines: list[str], seen: dict[str, set[tuple[date, date]]]
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Each period the forecast's reading (`period_dates`, keyed by `period_of`) finds dated twice
+    under two or more printed labels (`FY2024`, `FY2024 recast`), with those labels; one label
+    dated twice is `twice`."""
+    groups = []
+    for label in period_dates(_blocks(lines))[1]:
+        names = tuple(
+            k for k in seen if (p := period_of(k)) is not None and period_label(p) == label
+        )
+        if len(names) > 1:
+            groups.append((label, names))
+    return tuple(groups)
 
 
 def _records(
@@ -419,6 +432,25 @@ def _register(
         year = periods.fiscal(cells["Period"]) or (nd and periods.fiscal(nd["Period"])) or None
         regs.append(Reg(_METRIC[row[0]], cells, nd, year))
     return regs, issues
+
+
+def register_numerator(text: str, name: str) -> tuple[str, Decimal] | None:
+    """The (Period, Numerator Value) of the register row `name` for the latest Period (the one
+    ordering rule, `period_order`), or None where the register states no row of that name, no row
+    whose Period can be placed, or a numerator that is not a plain number. The reading of the
+    register itself (absent, misheaded or malformed) is reported by `cp1_issues`, not here."""
+    lines = _findings(text)
+    regs, _ = _register(lines, [], _periods(lines))
+    ranked = [
+        (order, r)
+        for r in regs or []
+        if r.metric.name == name and (order := period_order(r.period))
+    ]
+    if not ranked:
+        return None
+    latest = max(ranked, key=lambda pair: pair[0])[1]
+    value = _stated(latest.cells["Numerator Value"])
+    return None if value is None else (latest.period, value)
 
 
 def _find(regs: list[Reg], name: str, period: str, periods: Periods) -> Reg | None:
@@ -596,6 +628,11 @@ def _period_issues(
         f"`{PERIOD_TABLE}` dates `{label}` twice, with different dates; write one row for it."
         for label in periods.twice
     ]
+    issues += [
+        f"`{PERIOD_TABLE}` rows {', '.join(f'`{n}`' for n in names)} date one period, {label}, "
+        "with different dates; write one row for it."
+        for label, names in periods.alike
+    ]
     headers = dict.fromkeys(
         p for found in statements if found for p in found.periods if _PERIOD_HEADER.fullmatch(p)
     )
@@ -736,6 +773,8 @@ def _statement_cells(found: Statement) -> list[str]:
 
 
 def _orderable(period: str) -> bool:
+    """Whether a register row's Period is one the ordering rule can place (a fiscal year, a date,
+    an interim, LTM, pro forma or forecast label) or a statement period header."""
     return period_order(period) is not None or period_of(period) is not None
 
 
@@ -1099,7 +1138,8 @@ def _adds_up(
 ) -> str | None:
     """Parts (and the optional rows when stated) must add to the total, to half a unit of the
     finest printed place among them."""
-    labels = [*parts, *(o for o in optional if _stated(found.cell(o, at)) is not None)]
+    present = [o for o in optional if found.cell(o, at) is not None]
+    labels = [*parts, *present]
     figures = [_stated(found.cell(label, at)) for label in labels]
     held = _stated(found.cell(total, at))
     if held is None or any(f is None for f in figures):
@@ -1230,7 +1270,64 @@ def _reconciliation(
 # --- the check -----------------------------------------------------------------------------
 
 
-def cp1_issues(text: str) -> tuple[str, ...]:
+def asset_type_columns(headers: Sequence[str]) -> tuple[int, ...]:
+    return tuple(
+        at
+        for at, header in enumerate(headers)
+        if " ".join(plain(header).casefold().split()) == "asset type"
+    )
+
+
+def stated_asset_type(text: str, *, instrument: str = "") -> str | None:
+    if _financing_adjustment(instrument):
+        return None
+    kind = plain(text).strip().casefold()
+    return kind if kind in {"loan", "bond", "other"} else None
+
+
+def _asset_type_issues(lines: list[str], *, required: bool) -> list[str]:
+    register = register_table("\n".join(lines), "T4.18", raw_cells=True)
+    if isinstance(register, str):
+        no_register = register.startswith("the handoff has no ")
+        return [] if no_register or not required else [f"T4.18: {register}."]
+    headers, rows = register
+    columns = asset_type_columns(headers)
+    if not columns and not required:  # Inspecting a historical handoff permits the old shape.
+        return []
+    if len(columns) != 1:
+        return ["T4.18 Asset type must appear in exactly one column."]
+    names = {plain(header).strip().casefold(): index for index, header in enumerate(headers)}
+    instrument = names.get("instrument", names.get("facility_name", 0))
+    issues = []
+    for row in rows:
+        name = row[instrument]
+        value = row[columns[0]]
+        if _valid_asset_type(name, value):
+            continue
+        requirement = (
+            "must be `Not applicable`"
+            if _financing_adjustment(name)
+            else "must be `loan`, `bond`, `other`, or `Not supplied: <reason>`"
+        )
+        issues.append(f"T4.18 Asset type for `{name}` {requirement}.")
+    return issues
+
+
+def _financing_adjustment(name: str) -> bool:
+    return " ".join(plain(name).casefold().split()) == "financing cost adjustment"
+
+
+def _valid_asset_type(name: str, value: str) -> bool:
+    stated = plain(value).strip()
+    if _financing_adjustment(name):
+        return stated.casefold() == "not applicable"
+    gap, _, reason = stated.partition(":")
+    return stated_asset_type(stated) is not None or (
+        gap.casefold() == "not supplied" and reason.strip().casefold() not in {"", "<reason>"}
+    )
+
+
+def cp1_issues(text: str, *, require_asset_type: bool = False) -> tuple[str, ...]:
     """Each way CP-1's statement tables, calculation register and debt reconciliation fail the
     method's own arithmetic and completeness, one sentence each, for the rejection path."""
     lines = _findings(text)
@@ -1268,5 +1365,6 @@ def cp1_issues(text: str) -> tuple[str, ...]:
         lambda: _statement_sums(balance, BALANCE_RULES),
         lambda: _statement_sums(flow, CASH_RULES),
         lambda: _reconciliation(lines, net_debt, periods),
+        lambda: _asset_type_issues(lines, required=require_asset_type),
     ]
     return tuple(dict.fromkeys(issue for step in steps for issue in step()))

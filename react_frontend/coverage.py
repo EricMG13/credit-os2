@@ -14,6 +14,7 @@ from credit_os.handoff_fields import (  # type: ignore[import-untyped, unused-ig
     STATED_GAP,
 )
 
+from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from react_frontend.library_cards import _blocked, _bottom_line, _designated_output
 
@@ -29,6 +30,7 @@ SUMMARY_FIELDS = (
 _REPORTED = {adjusted: reported for reported, adjusted in ADJUSTED_TWIN.items()}
 _NO_GAP = re.compile(r"(?:none|no gaps?)\b", re.IGNORECASE)
 _SLUG = re.compile(r"[^a-z0-9]+")
+_BULLET_LEAD = re.compile(r"^[-*] ")
 
 
 @cache
@@ -45,6 +47,12 @@ def _method() -> tuple[dict[str, tuple[str, ...]], dict[str, str], dict[str, str
     )
 
 
+@cache
+def _pathway_titles(pathway: str | None) -> dict[str, str]:
+    """Module titles for a pathway, falling back to registry titles when pathway is unset."""
+    return pathway_module_titles(pathway) if pathway else _method()[2]
+
+
 def columns() -> list[dict[str, str]]:
     """The fixed columns: the Full credit assessment's analytical modules, in plan order."""
     requested, _, titles = _method()
@@ -55,12 +63,18 @@ def columns() -> list[dict[str, str]]:
     ]
 
 
-def _stated_gaps(output: dict[str, Any], sections: list[dict[str, Any]]) -> int:
+def _stated_gaps(
+    output: dict[str, Any],
+    sections: list[dict[str, Any]],
+    tables: dict[object, dict[str, Any]] | None = None,
+) -> int:
     """What the handoff itself states as missing: chart tables written as `Not supplied:`, single
     `Not supplied:` chart cells, and the entries of its `## Gaps` section."""
     count = len(output.get("chartGaps") or [])
-    for chart in output.get("charts") or []:
-        table = _table(sections, chart.get("table"))
+    charts = output.get("charts") or []
+    table_map = (_table_index(sections) if tables is None else tables) if charts else {}
+    for chart in charts:
+        table = table_map.get(chart.get("table"))
         rows = table["rows"] if table is not None else []
         count += sum(
             bool(STATED_GAP.match(row["cells"][at])) for row in rows for at in chart["columns"]
@@ -109,6 +123,16 @@ def _slug(*parts: str) -> str:
     return "/".join(_SLUG.sub("-", part.casefold()).strip("-") for part in parts)
 
 
+def _table_index(sections: list[dict[str, Any]]) -> dict[object, dict[str, Any]]:
+    """Index table blocks by line number, keeping the first match for duplicate lines."""
+    tables: dict[object, dict[str, Any]] = {}
+    for section in sections:
+        for block in section["blocks"]:
+            if block["type"] == "table":
+                tables.setdefault(block["line"], block)
+    return tables
+
+
 def _table(sections: list[dict[str, Any]], line: object) -> dict[str, Any] | None:
     for section in sections:
         for block in section["blocks"]:
@@ -131,6 +155,8 @@ def _chart_facts(
     """One (field, fact) per stated cell of a typed chart table's numeric columns."""
     headers = table["headers"]
     periods = headers[0] == "Period"
+    # A row table's own Direction column ("Passes below", ...) is carried for headroom.
+    direction = headers.index("Direction") if not periods and "Direction" in headers else None
     found = []
     for row in table["rows"]:
         cells = row["cells"]
@@ -158,8 +184,13 @@ def _chart_facts(
                 "basis": cells[-1],
                 "line": row["line"],
             }
+            quoted = chart.get("quoted")
+            if isinstance(quoted, int):
+                fact["quoteDate"] = cells[quoted]
             if measure != headers[at]:
                 fact["heading"] = headers[at]
+            if direction is not None and cells[direction]:
+                fact["direction"] = cells[direction]
             found.append((field, fact))
     return found
 
@@ -205,7 +236,7 @@ def _passage(block: dict[str, Any]) -> dict[str, Any]:
     """A paragraph or list item without its marker, its `Basis:` line kept apart."""
     lines = block["text"].split("\n")
     basis = lines.pop()[7:] if lines[-1].startswith("Basis: ") else None
-    text = re.sub(r"^[-*] ", "", " ".join(lines).strip())
+    text = _BULLET_LEAD.sub("", " ".join(lines).strip())
     fact = {"period": None, "row": None, "text": text, "at": None, "line": block["line"]}
     return fact if basis is None else {**fact, "basis": basis}
 
@@ -256,15 +287,20 @@ def _section_facts(
 
 
 def _output_facts(
-    code: str, output: dict[str, Any], sections: list[dict[str, Any]]
+    code: str,
+    output: dict[str, Any],
+    sections: list[dict[str, Any]],
+    tables: dict[object, dict[str, Any]] | None = None,
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     # An earlier-format handoff states its call in the Reader summary tables.
     if output.get("summary"):
         found = _summary_facts(code, output["summary"])
     else:
         found = _section_facts(code, output, sections)
-    for chart in output.get("charts") or []:
-        table = _table(sections, chart.get("table"))
+    charts = output.get("charts") or []
+    table_map = (_table_index(sections) if tables is None else tables) if charts else {}
+    for chart in charts:
+        table = table_map.get(chart.get("table"))
         # A bridge's steps are the module's own names, not a measure shared across issuers.
         if table is not None and chart.get("kind") != "waterfall":
             found.extend(_chart_facts(code, chart, table))
@@ -273,22 +309,29 @@ def _output_facts(
     return [(field, {**fact, **where}) for field, fact in found]
 
 
-def _run_entry(
-    workspace: dict[str, Any], key: str, record: dict[str, Any], listed: dict[str, Any]
-) -> tuple[dict[str, Any], list[tuple[dict[str, Any], dict[str, Any]]]]:
-    _, pathway_titles, module_titles = _method()
-    fixed = [column["code"] for column in columns()]
-    cells, facts, other = {}, [], []
+def _run_cells(
+    workspace: dict[str, Any],
+    key: str,
+    record: dict[str, Any],
+    listed: dict[str, Any],
+    fixed_columns: tuple[tuple[str, ...], frozenset[str]],
+) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]]]:
+    _, pathway_titles, _ = _method()
+    pathway = record.get("pathway") or None
+    # The reader names a pathway varies (ruling R12); the registry's titles for any other run.
+    module_titles = _pathway_titles(pathway)
+    fixed, fixed_set = fixed_columns
+    cells: dict[str, Any] = {}
+    other: list[dict[str, Any]] = []
+    assessed_outputs: list[tuple[str, dict[str, Any]]] = []
     for code in dict.fromkeys([*fixed, *record.get("modules", {})]):
         cell, output = _cell(workspace, record, key, code)
-        if code in fixed:
+        if code in fixed_set:
             cells[code] = cell
-        elif code not in NO_COLUMN and output is not None:
+        elif code not in NO_COLUMN and (output is not None or cell["state"] == "unreadable"):
             other.append({"code": code, "title": module_titles.get(code, code), **cell})
         if output is not None and cell["state"] == "assessed":
-            sections = workspace.get("handoffs", {}).get(output["sha256"], [])
-            facts.extend(_output_facts(code, output, sections))
-    pathway = record.get("pathway") or None
+            assessed_outputs.append((code, output))
     entry = {
         "key": key,
         "folder": record["folder"],
@@ -298,7 +341,27 @@ def _run_entry(
         "cells": cells,
         "other": other,
     }
-    return entry, facts
+    return entry, assessed_outputs
+
+
+def _run_facts(
+    workspace: dict[str, Any],
+    assessed_outputs: list[tuple[str, dict[str, Any]]],
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    handoffs = workspace.get("handoffs", {})
+    facts: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for code, output in assessed_outputs:
+        sections = handoffs.get(output["sha256"], [])
+        facts.extend(_output_facts(code, output, sections))
+    return facts
+
+
+def _run_entry(
+    workspace: dict[str, Any], key: str, record: dict[str, Any], listed: dict[str, Any]
+) -> tuple[dict[str, Any], list[tuple[dict[str, Any], dict[str, Any]]]]:
+    fixed = tuple(column["code"] for column in columns())
+    entry, assessed_outputs = _run_cells(workspace, key, record, listed, (fixed, frozenset(fixed)))
+    return entry, _run_facts(workspace, assessed_outputs)
 
 
 def _order(issuer: dict[str, Any]) -> None:
@@ -321,13 +384,16 @@ def coverage(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
     by_folder = {
         record.get("folder"): (key, record) for key, record in workspace.get("runs", {}).items()
     }
+    cols = columns()
+    fixed = tuple(column["code"] for column in cols)
+    fixed_columns = (fixed, frozenset(fixed))
     issuers: dict[str, dict[str, Any]] = {}
-    found: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+    assessed: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for catalogued in snapshot["catalogue"].get("real", []):  # The catalogue's order.
         if catalogued["id"] not in by_folder:
             continue
         key, record = by_folder[catalogued["id"]]
-        entry, found[key] = _run_entry(workspace, key, record, catalogued)
+        entry, assessed[key] = _run_cells(workspace, key, record, catalogued, fixed_columns)
         issuer_key = str(record.get("issuerKey") or record["folder"])
         issuer = issuers.setdefault(
             issuer_key,
@@ -344,11 +410,11 @@ def coverage(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
     for issuer in issuers.values():
         _order(issuer)
         newest = issuer["runs"][0]["key"]  # The page reads facts of each issuer's newest run only.
-        for field, fact in found[newest]:
+        for field, fact in _run_facts(workspace, assessed[newest]):
             fields.setdefault(field["id"], field)
             facts.append({"field": field["id"], "issuer": issuer["key"], "run": newest, **fact})
     return {
-        "columns": columns(),
+        "columns": cols,
         "issuers": sorted(issuers.values(), key=lambda item: str(item["name"]).casefold()),
         "fields": list(fields.values()),
         "facts": facts,

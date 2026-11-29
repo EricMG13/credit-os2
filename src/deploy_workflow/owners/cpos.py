@@ -38,7 +38,7 @@ from deploy_vii.registry import dependencies, plan
 from deploy_vii.render import render
 from deploy_workflow import (
     method_scripts,
-    method_scripts_completeness,  # noqa: F401 - registers the shared check
+    method_scripts_completeness,
     platform_io,
 )
 from deploy_workflow.changes import (
@@ -108,8 +108,10 @@ class HandoffPlan(Contract):
     prior: PriorRun | None = Field(default=None, exclude_if=lambda v: v is None)
     changes_note: str | None = Field(default=None, exclude_if=lambda v: v is None)
     # How the run's modules were chosen: the pathway's preset or an explicit `--modules` list.
-    # Only a preset run is a comparison base (`deploy_workflow.changes.find_prior`); an older
-    # manifest records neither and is left unchanged.
+    # Only a preset run is a comparison base (`deploy_workflow.changes.find_prior`), except that a
+    # custom run is the base of a custom run of the same completed modules. A custom run records
+    # `explicit` unless it names no modules or exactly the pathway's preset ones, which record
+    # `preset`; an older manifest records neither and is left unchanged.
     selection: Literal["preset", "explicit"] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
@@ -117,6 +119,9 @@ class HandoffPlan(Contract):
     preset_requested_modules: tuple[str, ...] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    # Test-only changes to the instructions (`cpos_launch --test-assume-distress`); recorded so a
+    # run that carries one is never mistaken for a delivery. Omitted when empty.
+    test_adaptations: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
     execution: Literal["host-session", "retained-response-replay", "synthetic", "live-provider"]
     max_attempts: int = Field(default=2, ge=1, le=3)
     provider_cap_usd: Decimal = Field(default=Decimal(0), ge=0, allow_inf_nan=False)
@@ -276,7 +281,12 @@ def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> Non
     """Beside an attempt's review, every check the module's method scripts made on its response
     (agreed, disagreed or not checked, with the reason), for the library's Evidence page; nothing
     for a module without one. Kept like a review: a recheck that differs is kept beside it."""
-    record = method_scripts.record(task.module_id, response, task.handoffs)
+    if task.module_id in task.run.phase_selection:
+        record = method_scripts_completeness.scoped_record(
+            task.module_id, response, task.handoffs, task.run.phase_selection
+        )
+    else:
+        record = method_scripts.record(task.module_id, response, task.handoffs, task.run.pathway)
     if record is not None:
         _retain_review(path, json.dumps(record, sort_keys=True, indent=2).encode())
 
@@ -1295,7 +1305,11 @@ def live_adapter_for(
     from deploy_workflow.model.turn import ModelSpec
 
     spec = ModelSpec(selected.config_id, selected.provider, selected.model, selected.effort)
-    return CopilotAdapter(spec, ruling, environ=environ, rulings_root=rulings_root)
+    # a run opens its sessions on the long-context tier where the price covers it; Signal
+    # builds its adapter without it and stays on the default tier
+    return CopilotAdapter(
+        spec, ruling, environ=environ, rulings_root=rulings_root, long_context=True
+    )
 
 
 def with_notes(error: BaseException) -> str:
@@ -1326,17 +1340,27 @@ def _release(
 WEB_SEARCH_GRANT = "web-search"
 
 
-def web_search_ruled(ruling: Path | None, rulings_root: Path | None = None) -> bool:
-    """Whether ``ruling`` lists ``web-search`` among its configs."""
+def grant_ruled(grant: str, ruling: Path | None, rulings_root: Path | None = None) -> bool:
+    """Whether ``ruling`` lists ``grant`` among its configs."""
     from deploy_workflow.model.adapter import LivePauseInForce, check_ruling
 
     if ruling is None:
         return False
     try:
-        check_ruling(WEB_SEARCH_GRANT, ruling, rulings_root=rulings_root)
+        check_ruling(grant, ruling, rulings_root=rulings_root)
     except LivePauseInForce:
         return False
     return True
+
+
+def web_search_ruled(ruling: Path | None, rulings_root: Path | None = None) -> bool:
+    """Whether ``ruling`` lists ``web-search`` among its configs."""
+    return grant_ruled(WEB_SEARCH_GRANT, ruling, rulings_root)
+
+
+# The token that lets a hand-run launch assume CP-4C's distress trigger, for a screen test only
+# (owner, 2026-11-25; `cpos_launch --test-assume-distress`).
+TEST_DISTRESS_GRANT = "test-assume-distress"
 
 
 def web_search_run(config: str, ruling: Path | None, rulings_root: Path | None = None) -> bool:
@@ -1360,7 +1384,6 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     config: str = "sol-medium",
     rulings_root: Path | None = None,
     effort_by_module: Mapping[str, str] | None = None,
-    on_notice: Callable[[str], None] | None = None,
     web_lookup: str = "default",
     web_hosts: Sequence[str] = (),
     lookup_cutoff: date | None = None,
@@ -1415,7 +1438,6 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
             events=directory,
             web_search=web_search_run(config, ruling, rulings_root),
             effort_by_module=effort_by_module,
-            notice=on_notice,
             web_lookup=lookup,
             web_hosts=web_hosts,
             lookup_cutoff=lookup_cutoff,

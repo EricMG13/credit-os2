@@ -24,9 +24,11 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   analytical breadth; later projects supply corrections and additions, as well as
   documented scope reductions. Neither the oldest package nor the newest project
   is an automatic authority for every module. Record the selected source revision.
-- Excel is an input format for analysis only. Do not generate Excel workbooks
-  or treat workbook export as a deliverable/completion requirement. Reuse the
-  existing HTML Model, chart and calculation-JSON outputs as parts of the issuer report.
+- Excel is an input format for analysis. Exactly one generated workbook is permitted: the Credit
+  Snapshot deliverable, with its Model sheet
+  (`docs/rulings/2026-11-25-deliverables-and-recommendations.md`). Do not generate any other
+  Excel workbook or treat workbook export as a completion requirement. Reuse the
+  existing HTML Model, chart and calculation-JSON outputs as parts of the issuer report. (checked: tests/test_repo_rules.py)
 - The reader is a portfolio manager or credit committee member who has not read the source
   documents. Voice standard (`docs/rulings/2026-11-11-reader-and-issuer-report.md`): every prose
   module writes bottom line, key findings, contrary evidence and what would change the view, and
@@ -35,11 +37,14 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   narrative sentences. The issuer library draws them only on its Evidence page and trace drawer
   (source references, file names, hashes, ids, registers, gap ledgers, run codes); every other page shows
   findings and one trace control per paragraph, row or figure, and text written for another module is
-  drawn nowhere.
+  drawn nowhere. The exception is the Deliverables page, which is tiles only (a file download, or
+  a purpose report opened in the print dialog) and shows no contents of the files.
 - Analytical modules own analysis and inter-module Markdown communication.
   Markdown handoffs are intermediate artifacts, not completion of the user task.
 - CP-8 runs last in a run with an earlier listed run of the same issuer and pathway and compares
-  the two: values, periods, assumptions, conclusions, sources and limitations. Its handoff is
+  the two: values, periods, assumptions, conclusions, sources and limitations. A custom run is
+  compared only with an earlier custom run of the same issuer and the same completed modules; a
+  preset run is never the base of a custom run, nor the reverse. Its handoff is
   shown in the issuer library's Changes page.
   It explains material changes and unresolved differences. The imported investment
   decision post-mortem/calibration task is superseded; it is not an input gate.
@@ -52,10 +57,20 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
 - Preserve values, periods, units, source references, limitations and analytical
   conclusions across that boundary. Delivery adds no analysis: it only selects and
   orders module-written passages, every number and qualification exact. Missing
-  handoff content remains an explicit gap or a targeted repair request.
+  handoff content remains an explicit gap or a targeted repair request. One exception
+  (`docs/rulings/2026-11-25-deliverables-and-recommendations.md`): a proposed recommendation
+  derived by ruled arithmetic from module-written scores through the owner-approved table,
+  always labelled proposed until the analyst confirms. A second exception
+  (`docs/rulings/2026-11-26-coverage-analytics.md`): the Coverage page may draw five kinds of
+  ruled arithmetic on module-written figures and the run's RV book (difference, cohort
+  statistics, distance from the cohort median, sum, selection), each labelled computed and
+  shown with the figures it used. Drawing a money unit as its currency symbol (`$m` for
+  `USD millions`, `docs/rulings/2026-11-26-money-unit-symbols.md`) changes its notation, not
+  the unit.
 - Completion requires the issuer library's Overview, Changes, Modules, Forecast and Evidence
   pages for the run populated from its actual module handoffs and checked against
-  them, not just successful handoff generation. The HTML Model, charts and calculation
+  them, not just successful handoff generation. Once the Deliverables page is built,
+  completion also requires that page (tiles only, no contents shown), not any workbook export. The HTML Model, charts and calculation
   JSON are parts of that issuer report; the separately delivered HTML report is retired.
   CP-OS owns this end-to-end completion condition, including delivery.
 - A presentation change needs a fidelity check, recorded in VERIFICATION.md with its scope.
@@ -66,13 +81,20 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
 - A live/model success requires actual retained model responses and downstream
   consumption. Synthetic regressions and deterministic retained-data reports must
   be labeled with their actual scope.
-- No credential files. Provider keys may come only from the launching environment.
+- No credential files (checked: tests/test_repo_rules.py). Provider keys may come only from the launching environment.
+  Salted hashes of the owner-set registration passcodes in the account store are not
+  credential files; no plain-text passcode, client secret or sign-in token is stored
+  (`docs/rulings/2026-11-25-registration-passcodes.md`).
   Paid execution is a separate, explicit action after offline readiness. For the run
   start page (`deploy_workflow.run_start`) the explicit action is an analyst choosing Submit
   on a summary they approved, under the standing ruling
-  `docs/rulings/2026-11-11-run-start-submit.md` and the pathway's cap per run: Lite USD 15,
-  Full 25, Deep 40, the five purpose pathways 20 (owner, 2026-11-15;
-  `docs/rulings/2026-11-15-pathway-tiers-and-caps.md`). The build itself does not run providers.
+  `docs/rulings/2026-11-11-run-start-submit.md` and the pathway's cap per run: Lite USD 20,
+  Full 30, Deep 50, the five purpose pathways 20 (owner, 2026-11-25;
+  `docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md`, amending
+  `docs/rulings/2026-11-15-pathway-tiers-and-caps.md`), Credit Screening 10 (owner, 2026-11-25;
+  `docs/rulings/2026-11-25-deliverables-and-recommendations.md`); Custom selection: the sum of its
+  modules' estimates plus one call's hold, rounded up to the whole dollar, at most USD 50 (owner,
+  2026-11-26; `docs/rulings/2026-11-26-custom-routing.md`). The build itself does not run providers. (checked: tests/test_repo_rules.py)
 - Run confidence-review after code changes: enumerate doubts, trace their causes,
   test adversarial cases and repair confirmed defects before completion.
 - Run rewrite-tournament in post-edit mode for nontrivial changed functions,
@@ -84,5 +106,57 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
 - While working, run fast targeted tests only (each run within a few minutes; `timeout 300`).
   The full suite, slow tests included, runs weekly (Sunday 01:00 UTC) in GitHub Actions
   (docs/QUALITY-GATE.md); a failure there not in tests/known-failures.txt is new.
-- Keep one concise verification record. VERIFICATION.md stays under 1,000 lines; trim its oldest entries (git history keeps them). No review/brief/lease proliferation.
+- Keep one concise verification record. VERIFICATION.md stays under 1,000 lines (checked: tests/test_repo_rules.py); trim its oldest entries (git history keeps them). No review/brief/lease proliferation.
 - Never mutate predecessor repositories or historical live run directories.
+
+## Credit OS2 development coordinator
+
+Use `/dev <outcome>` where the client exposes the project command. The Codex project skill is
+`$credit-os2-dev`. “Start the development loop” is the portable entry. Derive the repository,
+current base, intended outcome, applicable rulings and analyst-visible acceptance examples
+before proposing work. Research and explanation requests stay read-only.
+
+Follow the [development coordinator specification](docs/superpowers/specs/2026-11-27-dev-coordinator.md).
+Before dispatching writers, present the exact spec and plan for approval together with the delivery
+slices, ceiling, permitted model routes and owner merge authority. Apply these rules to ongoing
+approved work at its next decision or verification boundary. Preserve its existing scope and
+authorization. Keep one coordinator and use the existing answer keys, reviewers and fix limits.
+
+Use stable decision IDs in milestone updates. Show owner decisions first, reversible choices
+already applied second and verified progress third. Accept explanations and redirects by ID.
+Continue unaffected work. Reject a late result for a superseded decision. Escalate changes to
+financial meaning, permissions, ceilings, exhausted recovery and merge promptly.
+
+Complete analyst-visible work with the application running in a real browser on the candidate
+revision. Assert the visible behavior against independently specified examples and apply
+Impeccable to that rendered state. Include backend changes that affect the display. Missing
+browser or critique evidence leaves completion pending. Review and merge evidence must identify
+the tested candidate and base. The owner authorizes the merge.
+
+Record confirmed finding and repair evidence, resolved model/effort, scope, time and available
+cost against the existing run. Treat unknown or mixed causation as ungraded for route changes.
+Apply only model routes within approved bounds and qualified for that client and environment.
+
+Use subscription access for development workers and reviewers. Use Astra at medium effort on
+Codex, Fable at medium effort on Claude, and the `GEMINI.md` Gemini model ladder on Antigravity
+when those clients are selected. If the approved subscription route cannot be verified or has no
+capacity, queue that work and report the reason.
+
+### Launching workers from a Codex chat
+
+Launch writers, reviewers, and verifiers with the native subagent control in the coordinating
+Codex chat. Keep that chat as their parent so their messages, tool activity and captured evidence
+appear on its Sub-agents page. State this launch mode in the approval card and record the assigned
+agent and attempt ID in the run ledger.
+
+Use the approved subscription model and effort. Record requested settings separately from observed
+settings. An unverifiable route stays ungraded for model trials. If the native client cannot support
+an approved route or verification requirement, report the gap and queue the affected work. Use a
+separate worker session only when the owner explicitly accepts that its activity will appear through
+ledger updates and retained artifacts.
+
+Apply the launch rule to the next assignment in an ongoing chat. Keep its existing approval,
+scope, and evidence. Reconcile returned work from separate sessions in the same ledger.
+
+For shared-ledger setup, the Claude hook binding, dashboard access, and recovery commands, use
+[Running the coordinator locally](docs/superpowers/specs/2026-11-27-dev-coordinator.md#running-the-coordinator-locally).

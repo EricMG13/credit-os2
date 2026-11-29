@@ -79,7 +79,7 @@ describe("reader data fidelity", () => {
     expect(foundationMetrics(input, date)).toMatchObject([
       {
         key: "liquidity",
-        metric: { label: "Total liquidity at period end", value: { text: "US$0m" } },
+        metric: { label: "Total liquidity at period end", value: { text: "$0m" } },
         line: 12,
       },
     ]);
@@ -157,7 +157,7 @@ describe("reader data fidelity", () => {
     expect(foundationMetrics(foundation([schedule, ledger]), dated)).toMatchObject([
       {
         key: "maturities",
-        metric: { label: "Maturities from 2026-07-01 to end-2027", value: { text: "US$0m" } },
+        metric: { label: "Maturities from 2026-07-01 to end-2027", value: { text: "$0m" } },
         line: 46,
       },
     ]);
@@ -290,13 +290,183 @@ describe("reader data fidelity", () => {
       {
         label: "Net debt",
         value: "3",
-        note: "C14 · 5 − 2 · calculation C11",
-        children: [{ label: "Debt", value: "5", note: "C11 · 2 + 3 · filing.txt, page 1" }],
+        note: "C14 · Inputs: 5 − 2 · Source: calculation C11",
+        children: [
+          { label: "Debt", value: "5", note: "C11 · Inputs: 2 + 3 · Source: filing.txt, page 1" },
+        ],
       },
     ]);
     expect(calculationNodes(foundation([calculations, calculations]), "calculation C14")).toEqual(
       [],
     );
+  });
+
+  it("reads calculation tables with variable headers and preserves each calculation field", () => {
+    const forward = table(
+      "Calculations",
+      [
+        "ID",
+        "Period, perimeter and unit",
+        "Exact operands and calculation",
+        "Result and limits",
+        "Source",
+      ],
+      [
+        [
+          "C07",
+          "FY2025–FY2027 case ratios, group USD million over USD million",
+          "Gross = C06 closing debt divided by case EBITDA. Net = (closing debt less closing cash) divided by EBITDA.",
+          "T2H.6 uses the same denominators. Missing dated usable cash or runway denominator is not converted to zero.",
+          "TDG_2024-09-30_10-K.jsonl, page 71; calculation C06",
+        ],
+        [
+          "C06",
+          "FY2025 balance continuity",
+          "Debt closing = opening debt − C03 repayment",
+          "Debt closes at 24,306",
+          "TDG_2024-09-30_10-K.jsonl, page 63",
+        ],
+      ],
+      50,
+    );
+    const forwardEntry = foundation([forward]);
+    forwardEntry.output.module = "CP-2G";
+    expect(calculationNodes(forwardEntry, "calculation C07")).toMatchObject([
+      {
+        label: "C07",
+        value:
+          "T2H.6 uses the same denominators. Missing dated usable cash or runway denominator is not converted to zero.",
+        note: "C07 · Period, perimeter and unit: FY2025–FY2027 case ratios, group USD million over USD million · Exact operands and calculation: Gross = C06 closing debt divided by case EBITDA. Net = (closing debt less closing cash) divided by EBITDA. · Source: TDG_2024-09-30_10-K.jsonl, page 71; calculation C06",
+        children: [
+          {
+            label: "C06",
+            value: "Debt closes at 24,306",
+            note: "C06 · Period, perimeter and unit: FY2025 balance continuity · Exact operands and calculation: Debt closing = opening debt − C03 repayment · Source: TDG_2024-09-30_10-K.jsonl, page 63",
+          },
+        ],
+      },
+    ]);
+
+    const payout = table(
+      "Calculations",
+      [
+        "ID",
+        "Period, quantity and unit",
+        "Operation and exact operands",
+        "Result and boundary",
+        "Source",
+      ],
+      [
+        [
+          "C03",
+          "2024-10-18 payout only, USD million",
+          "4216 + 132 = 4348; 4348 − 3000",
+          "Payout in excess of issuance: USD 1,348m. No later purchases added.",
+          "TDG_2024-09-30_10-K.jsonl, pages 54–56",
+        ],
+      ],
+      70,
+    );
+    expect(calculationNodes(foundation([payout]), "calculation C03")).toMatchObject([
+      {
+        label: "C03",
+        value: "Payout in excess of issuance: USD 1,348m. No later purchases added.",
+        note: "C03 · Period, quantity and unit: 2024-10-18 payout only, USD million · Operation and exact operands: 4216 + 132 = 4348; 4348 − 3000 · Source: TDG_2024-09-30_10-K.jsonl, pages 54–56",
+      },
+    ]);
+
+    const peer = table(
+      "Calculations",
+      [
+        "ID",
+        "Period, perimeter and quantity",
+        "Exact operands and operation",
+        "Result",
+        "Source",
+        "Limitation",
+      ],
+      [
+        [
+          "C04",
+          "2024-09-30 retrospective valuation, USD million over USD million to points",
+          "Fair value / face × 100; term aggregate 8694/8702",
+          "Aggregate 99.91 points",
+          "TDG_2024-09-30_10-K.jsonl, page 145",
+          "Rounded disclosure inputs; not clean prices, yields, or evidence for a price-target curve.",
+        ],
+      ],
+      90,
+    );
+    expect(calculationNodes(foundation([peer]), "calculation C04")).toMatchObject([
+      {
+        label: "C04",
+        value: "Aggregate 99.91 points",
+        note: "C04 · Period, perimeter and quantity: 2024-09-30 retrospective valuation, USD million over USD million to points · Exact operands and operation: Fair value / face × 100; term aggregate 8694/8702 · Source: TDG_2024-09-30_10-K.jsonl, page 145 · Limitation: Rounded disclosure inputs; not clean prices, yields, or evidence for a price-target curve.",
+      },
+    ]);
+  });
+
+  it("rejects calculation tables with an ambiguous ID or without explicit calculation operands", () => {
+    const ambiguous = table(
+      "Calculations",
+      ["ID", "ID", "Calculation", "Inputs", "Result", "Source"],
+      [["C06", "C06", "Debt", "2 + 3", "5", "filing.txt, page 1"]],
+      50,
+    );
+    const unrelated = table(
+      "Calculations",
+      ["ID", "Period", "Result", "Source"],
+      [["C06", "FY2025", "5", "filing.txt, page 1"]],
+      60,
+    );
+    const labelOnly = table(
+      "Calculations",
+      ["ID", "Calculation", "Result", "Source"],
+      [["C06", "Debt", "5", "filing.txt, page 1"]],
+      65,
+    );
+    const ambiguousOperation = table(
+      "Calculations",
+      ["ID", "Calculation", "Inputs", "Operation", "Result", "Source"],
+      [["C07", "Debt", "2 + 3", "2 + 3", "5", "filing.txt, page 1"]],
+      70,
+    );
+    const legacy = table(
+      "Calculations",
+      ["ID", "Calculation", "Inputs", "Result", "Source"],
+      [["C08", "Debt", "2 + 3", "5", "filing.txt, page 1"]],
+      80,
+    );
+    const revised = table(
+      "Calculations",
+      ["ID", "Period and unit", "Operation and operands", "Result", "Source"],
+      [["C08", "FY2025, USD million", "", "5", "filing.txt, page 1"]],
+      90,
+    );
+    expect(
+      calculationNodes(
+        foundation([ambiguous, unrelated, labelOnly, ambiguousOperation, legacy, revised]),
+        "calculation C06; calculation C07; calculation C08; calculation C09",
+      ),
+    ).toEqual([]);
+  });
+
+  it("keeps a stated zero result distinct from a missing calculation ID", () => {
+    const zero = table(
+      "Calculations",
+      ["ID", "Period and quantity", "Operation and operands", "Result", "Source"],
+      [["C10", "FY2025, USD million", "2 − 2", "0", "filing.txt, page 1"]],
+      50,
+    );
+    const entry = foundation([zero]);
+    expect(calculationNodes(entry, "calculation C10")).toMatchObject([
+      {
+        label: "C10",
+        value: "0",
+        note: "C10 · Period and quantity: FY2025, USD million · Operation and operands: 2 − 2 · Source: filing.txt, page 1",
+      },
+    ]);
+    expect(calculationNodes(entry, "calculation C11")).toEqual([]);
   });
 
   it("keeps driver-only downside, missing and zero distinct on forecast paths", () => {
@@ -517,7 +687,11 @@ describe("what the overview carries for every module", () => {
     ...(bottom === undefined ? [] : [passage("Bottom line", 10, [bottom])]),
     ...(limits ? [passage("Limitations", 20, limits)] : []),
   ];
-  function overviewFixture(specs: Record<string, Spec>, steps: string[] | null) {
+  function overviewFixture(
+    specs: Record<string, Spec>,
+    steps: string[] | null,
+    extra: Partial<PublishedRun> = {},
+  ) {
     const outputs: Record<string, unknown> = {};
     const handoffs: Record<string, Section[]> = {};
     const modules: PublishedRun["modules"] = {};
@@ -564,6 +738,7 @@ describe("what the overview carries for every module", () => {
       pathway: "credit_snapshot",
       modules,
       record: steps && { steps: steps.map((module) => ({ module })) },
+      ...extra,
     } as unknown as PublishedRun;
     const snapshot = {
       catalogue: { real: [] },
@@ -704,6 +879,150 @@ describe("what the overview carries for every module", () => {
     ]);
   });
 
+  it("keeps limitations whose figures differ only in a decimal point, sign or percent", () => {
+    const { run, view } = overviewFixture(
+      {
+        "CP-1": {
+          limits: [
+            "Leverage of 3.5x excludes leases.",
+            "Margin of -5 is untested.",
+            "Cost is 10.5%.",
+          ],
+        },
+        "CP-3": {
+          limits: [
+            "Leverage of 35x excludes leases.",
+            "Margin of 5 is untested.",
+            "Cost is 105%.",
+            "leverage of 3.5x excludes leases",
+          ],
+        },
+      },
+      ["CP-1", "CP-3"],
+    );
+    expect(runLimitations(view, run).map((row) => [row.id, row.text])).toEqual([
+      ["CP-1", "Leverage of 3.5x excludes leases."],
+      ["CP-1", "Margin of -5 is untested."],
+      ["CP-1", "Cost is 10.5%."],
+      ["CP-3", "Leverage of 35x excludes leases."],
+      ["CP-3", "Margin of 5 is untested."],
+      ["CP-3", "Cost is 105%."],
+    ]);
+  });
+
+  it("keeps limitations whose figures differ in a currency, sign, bracket, range or decimal comma", () => {
+    const { run, view } = overviewFixture(
+      {
+        "CP-1": {
+          limits: [
+            "Loss of -$5m is untested.",
+            "Margin of \u22125 is untested.",
+            "Cost of (5) is untested.",
+            "Range of 5-10 is untested.",
+            "Leverage of 3,5x excludes leases.",
+            "Leverage of 3.5x excludes leases.",
+          ],
+        },
+        "CP-3": {
+          limits: [
+            "Loss of $5m is untested.",
+            "Margin of 5 is untested.",
+            "Cost of 5 is untested.",
+            "Range of 510 is untested.",
+            "Leverage of 35x excludes leases.",
+            "leverage of 3.5x excludes leases",
+          ],
+        },
+      },
+      ["CP-1", "CP-3"],
+    );
+    expect(runLimitations(view, run).map((row) => [row.id, row.text])).toEqual([
+      ["CP-1", "Loss of -$5m is untested."],
+      ["CP-1", "Margin of \u22125 is untested."],
+      ["CP-1", "Cost of (5) is untested."],
+      ["CP-1", "Range of 5-10 is untested."],
+      ["CP-1", "Leverage of 3,5x excludes leases."],
+      ["CP-1", "Leverage of 3.5x excludes leases."],
+      ["CP-3", "Loss of $5m is untested."],
+      ["CP-3", "Margin of 5 is untested."],
+      ["CP-3", "Cost of 5 is untested."],
+      ["CP-3", "Range of 510 is untested."],
+      ["CP-3", "Leverage of 35x excludes leases."],
+    ]);
+  });
+
+  it("matches only the window that starts the day after the period end", () => {
+    const schedule = table(
+      "Chart data: debt maturities",
+      ["Period", "Debt maturing", "Reporting unit"],
+      [["2027", "640", "US$m"]],
+      30,
+    );
+    const both = table(
+      "Calculations",
+      ["ID", "Calculation", "Inputs", "Result", "Source"],
+      [
+        ["C1", "Maturities from 2027-01-01 to end-2027", "", "500", ""],
+        ["C2", "Maturities from 2026-07-01 to end-2027", "", "640", ""],
+      ],
+      40,
+    );
+    const only = table(
+      "Calculations",
+      ["ID", "Calculation", "Inputs", "Result", "Source"],
+      [["C1", "Maturities from 2027-01-01 to end-2027", "", "500", ""]],
+      40,
+    );
+    const mid = {
+      id: "first",
+      issuer: "A",
+      name: "A",
+      title: "",
+      date: "2026-07-01",
+      period: "",
+      sector: "",
+      metrics: { cash: { value: 0, unit: "US$m", period: "2026-06-30" } },
+    } satisfies CatalogueRun;
+    expect(foundationMetrics(foundation([schedule, both]), mid)).toMatchObject([
+      { key: "maturities", metric: { value: { text: "$640m" } } },
+    ]);
+    expect(foundationMetrics(foundation([schedule, only]), mid)).toEqual([]);
+  });
+
+  it("draws the maturities tile for a 31 December period end", () => {
+    const schedule = table(
+      "Chart data: debt maturities",
+      ["Period", "Debt maturing", "Reporting unit"],
+      [["2027", "640", "US$m"]],
+      30,
+    );
+    const ledger = table(
+      "Calculations",
+      ["ID", "Calculation", "Inputs", "Result", "Source"],
+      [
+        ["C1", "Maturities from 2026-01-01 to end-2027", "", "900", ""],
+        ["C2", "Maturities from 2027-01-01 to end-2027", "", "640", ""],
+      ],
+      40,
+    );
+    const dec = {
+      id: "first",
+      issuer: "A",
+      name: "A",
+      title: "",
+      date: "2027-01-01",
+      period: "",
+      sector: "",
+      metrics: { cash: { value: 0, unit: "US$m", period: "2026-12-31" } },
+    } satisfies CatalogueRun;
+    expect(foundationMetrics(foundation([schedule, ledger]), dec)).toMatchObject([
+      {
+        key: "maturities",
+        metric: { label: "Maturities from 2027-01-01 to end-2027", value: { text: "$640m" } },
+      },
+    ]);
+  });
+
   it("skips a method note that opens the Bottom line passage", () => {
     const { run, view } = overviewFixture(
       {
@@ -718,6 +1037,60 @@ describe("what the overview carries for every module", () => {
     expect(row?.referenced).toBe(false);
   });
 
+  describe("the lead of a custom run (PR 7a, ruling C16)", () => {
+    const custom = (specs: Record<string, Spec>, requested: string[] | null) =>
+      overviewFixture(specs, null, { pathway: "custom", requested });
+    const ok = (text: string) => ({ bottom: text });
+
+    it("leads Covenant Capacity with Legal & covenants", () => {
+      const { view } = custom(
+        { "CP-0": ok("Sources read."), "CP-1": ok("Base built."), "CP-4": ok("Headroom is thin.") },
+        ["CP-0", "CP-1", "CP-4", "CP-8"],
+      );
+      expect(view.lead?.output.module).toBe("CP-4");
+    });
+
+    it("leads Governance and ESG with the last planned module, else the one before it", () => {
+      const requested = ["CP-0", "CP-1", "CP-1A", "CP-2E"];
+      const both = { "CP-1": ok("Base."), "CP-1A": ok("Governance."), "CP-2E": ok("Hedged.") };
+      expect(custom(both, requested).view.lead?.output.module).toBe("CP-2E");
+      const blocked = { ...both, "CP-2E": ok("Not assessable: no rates supplied.") };
+      expect(custom(blocked, requested).view.lead?.output.module).toBe("CP-1A");
+    });
+
+    it("leads with CP-2 whenever it delivered a usable entry, over a later committee module", () => {
+      const { view } = custom(
+        { "CP-1": ok("Base."), "CP-2": ok("Credit is stable."), "CP-6": ok("Committee view.") },
+        ["CP-0", "CP-1", "CP-2", "CP-6"],
+      );
+      expect(view.lead?.output.module).toBe("CP-2");
+    });
+
+    it("never leads with CP-0, CP-DR, CP-5 or CP-8", () => {
+      const { view } = custom(
+        { "CP-0": ok("Sources."), "CP-DR": ok("Questions."), "CP-5": ok("Evidence.") },
+        ["CP-0", "CP-DR", "CP-5", "CP-8"],
+      );
+      expect(view.lead).toBeUndefined();
+    });
+
+    it("reads the run's own module order when no request is recorded", () => {
+      const { view } = custom({ "CP-1": ok("Base."), "CP-4": ok("Headroom.") }, null);
+      expect(view.lead?.output.module).toBe("CP-4");
+      const ran = overviewFixture({ "CP-1": ok("Base."), "CP-2": ok("Credit.") }, null, {
+        pathway: "custom",
+      });
+      expect(ran.view.lead?.output.module).toBe("CP-2");
+    });
+
+    it("keeps a preset pathway's lead whatever request the run records", () => {
+      const { view } = overviewFixture({ "CP-2": ok("Credit."), "CP-4": ok("Headroom.") }, null, {
+        requested: ["CP-0", "CP-4"],
+      });
+      expect(view.lead?.output.module).toBe("CP-2");
+    });
+  });
+
   it("reads a summary through readParagraph, so a trailing citation is not drawn", () => {
     const { run, view } = overviewFixture(
       {
@@ -725,15 +1098,28 @@ describe("what the overview carries for every module", () => {
           summary: "Leverage is high [CP-1 p. 4].",
           summaryLimit: "Unaudited. 【12†L5-L9】",
         },
-        "CP-3": { summary: "Bonds are cheap 【12†L5-L9】." },
+        "CP-4": { summary: "Covenants are loose 【12†L5-L9】." },
       },
       null,
     );
     expect(moduleBottomLines(view, run).map((row) => row.text)).toEqual([
       "Leverage is high.",
-      "Bonds are cheap.",
+      "Covenants are loose.",
     ]);
     expect(runLimitations(view, run).map((row) => row.text)).toEqual(["Unaudited."]);
+  });
+
+  it("withholds the bottom line of a module that can state the decision, and says it is withheld", () => {
+    const { run, view } = overviewFixture(
+      { "CP-1": { summary: "Leverage is high." }, "CP-3": { summary: "Prefer the 2030 notes." } },
+      null,
+    );
+    expect(
+      moduleBottomLines(view, run).map(({ id, text, withheld }) => ({ id, text, withheld })),
+    ).toEqual([
+      { id: "CP-1", text: "Leverage is high.", withheld: false },
+      { id: "CP-3", text: null, withheld: true },
+    ]);
   });
 
   it("takes the summary's limitation only from a module with no Limitations passage, once, and not from a blocked one", () => {
@@ -792,7 +1178,8 @@ describe("what the overview carries for every module", () => {
 });
 
 // docs/rulings/2026-11-16-reporting-currency-from-sources.md: the run's currency is CP-1's money
-// unit (`US$m` for USD, otherwise the code and `m`). Every expected string here is written by hand.
+// unit (stored `US$m` for USD; shown as `$m`, in general the currency's symbol or else its code, then
+// `m`). Every expected string here is written by hand.
 describe("overview tiles in the run's own reporting currency", () => {
   const halfYears = table(
     "Period table",
@@ -865,13 +1252,13 @@ describe("overview tiles in the run's own reporting currency", () => {
 
   it("shows a GBP run's tiles in pounds and carries GBPm into the year change", () => {
     expect(tiles(oneUnit("GBPm"), "GBPm")).toEqual([
-      ["liquidity", "GBP 1,250m"],
-      ["freeCashFlow", "GBP 95.5m"],
+      ["liquidity", "£1,250m"],
+      ["freeCashFlow", "£95.5m"],
       ["leverage", "3.8x"],
       ["interestCover", "2.7x"],
-      ["netDebt", "GBP 2,875m"],
-      ["principal", "GBP 3,400m"],
-      ["maturities", "GBP 640m"],
+      ["netDebt", "£2,875m"],
+      ["principal", "£3,400m"],
+      ["maturities", "£640m"],
     ]);
     const [liquidity] = foundationMetrics(foundation(oneUnit("GBPm")), catalogueIn("GBPm"));
     expect(liquidity?.metric.yearChange).toEqual({
@@ -902,9 +1289,9 @@ describe("overview tiles in the run's own reporting currency", () => {
       chips: {},
     };
     render(createElement(MetricGrid, { records, entryIndex: -1, snapshot, folder: "first" }));
-    expect(screen.getByText("GBP 1,250m")).toBeInTheDocument();
-    expect(screen.getByText("+GBP 150m vs H1 2025")).toBeInTheDocument();
-    expect(screen.getByText("GBP 3,400m")).toBeInTheDocument();
+    expect(screen.getByText("£1,250m")).toBeInTheDocument();
+    expect(screen.getByText("+£150m vs H1 2025")).toBeInTheDocument();
+    expect(screen.getByText("£3,400m")).toBeInTheDocument();
     expect(screen.queryByText(/\$/)).toBeNull();
   });
 
@@ -914,11 +1301,11 @@ describe("overview tiles in the run's own reporting currency", () => {
       "US$m",
     ]);
     expect(tiles(mixed, "GBPm")).toEqual([
-      ["liquidity", "GBP 1,250m"],
+      ["liquidity", "£1,250m"],
       ["leverage", "3.8x"],
       ["interestCover", "2.7x"],
-      ["netDebt", "GBP 2,875m"],
-      ["principal", "GBP 3,400m"],
+      ["netDebt", "£2,875m"],
+      ["principal", "£3,400m"],
     ]);
     const unstated = sections({ liquidity: "GBPm", fcf: "EURm", netDebt: "GBPm" }, "GBPm", [
       "GBPm",
@@ -927,8 +1314,8 @@ describe("overview tiles in the run's own reporting currency", () => {
     expect(tiles(unstated)).toEqual([
       ["leverage", "3.8x"],
       ["interestCover", "2.7x"],
-      ["principal", "GBP 3,400m"],
-      ["maturities", "GBP 640m"],
+      ["principal", "£3,400m"],
+      ["maturities", "£640m"],
     ]);
   });
 
@@ -941,30 +1328,30 @@ describe("overview tiles in the run's own reporting currency", () => {
 
   it("reads each table's own unit when the cash figure records no money unit", () => {
     expect(tiles(oneUnit("US$m"), "USD millions")).toEqual([
-      ["liquidity", "US$1,250m"],
-      ["freeCashFlow", "US$95.5m"],
+      ["liquidity", "$1,250m"],
+      ["freeCashFlow", "$95.5m"],
       ["leverage", "3.8x"],
       ["interestCover", "2.7x"],
-      ["netDebt", "US$2,875m"],
-      ["principal", "US$3,400m"],
-      ["maturities", "US$640m"],
+      ["netDebt", "$2,875m"],
+      ["principal", "$3,400m"],
+      ["maturities", "$640m"],
     ]);
   });
 
   it("keeps a USD run's tiles exactly as before", () => {
     expect(tiles(oneUnit("US$m"), "US$m")).toEqual([
-      ["liquidity", "US$1,250m"],
-      ["freeCashFlow", "US$95.5m"],
+      ["liquidity", "$1,250m"],
+      ["freeCashFlow", "$95.5m"],
       ["leverage", "3.8x"],
       ["interestCover", "2.7x"],
-      ["netDebt", "US$2,875m"],
-      ["principal", "US$3,400m"],
-      ["maturities", "US$640m"],
+      ["netDebt", "$2,875m"],
+      ["principal", "$3,400m"],
+      ["maturities", "$640m"],
     ]);
     const [liquidity] = foundationMetrics(foundation(oneUnit("US$m")), catalogueIn("US$m"));
     expect(liquidity?.metric).toEqual({
       label: "Total liquidity at period end",
-      value: { kind: "value", at: null, text: "US$1,250m" },
+      value: { kind: "value", at: null, text: "$1,250m" },
       note: "2026-06-30",
       trace: null,
       yearChange: { key: "liquidity", change: "150", unit: "US$m", prior: "H1 2025" },

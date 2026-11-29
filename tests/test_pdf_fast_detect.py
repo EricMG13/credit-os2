@@ -222,7 +222,7 @@ def test_pdf_cover_pages_extracts_at_most_limit_and_does_not_cache(
 ) -> None:
     streams = [_text_stream(f"Page {i} text") for i in range(1, 21)]
     raw = _make_pdf(streams)
-    key = (hashlib.sha256(raw).hexdigest(), False)
+    key = (hashlib.sha256(raw).hexdigest(), False, False)
     with handoff._PAGE_TEXT_LOCK:
         handoff._PAGE_TEXT.pop(key, None)
 
@@ -248,7 +248,7 @@ def test_pdf_cover_pages_scans_past_blank_leading_pages_to_first_non_empty(
 ) -> None:
     streams = [b"", b"", b"", b"", b""] + [_text_stream(f"Page {i} text") for i in range(6, 21)]
     raw = _make_pdf(streams)
-    key = (hashlib.sha256(raw).hexdigest(), False)
+    key = (hashlib.sha256(raw).hexdigest(), False, False)
     with handoff._PAGE_TEXT_LOCK:
         handoff._PAGE_TEXT.pop(key, None)
 
@@ -293,7 +293,7 @@ def test_pdf_cover_pages_uses_existing_page_text_cache_without_reparsing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     raw = _make_pdf([_text_stream(f"Page {i}") for i in range(1, 6)])
-    key = (hashlib.sha256(raw).hexdigest(), False)
+    key = (hashlib.sha256(raw).hexdigest(), False, False)
     cached_pages = ("", "", "", "", "Cached page 5")
     with handoff._PAGE_TEXT_LOCK:
         handoff._PAGE_TEXT[key] = cached_pages
@@ -322,7 +322,7 @@ def test_read_documents_matches_prepare_without_full_pdf_extraction(
         [_text_stream("FORM 10-K\nFor the fiscal year ended September 30, 2024")]
         + [_text_stream(f"Body page {i}") for i in range(2, 16)]
     )
-    key = (hashlib.sha256(raw).hexdigest(), False)
+    key = (hashlib.sha256(raw).hexdigest(), False, False)
     with handoff._PAGE_TEXT_LOCK:
         handoff._PAGE_TEXT.pop(key, None)
 

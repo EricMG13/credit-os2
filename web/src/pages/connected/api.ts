@@ -33,6 +33,18 @@ export type Context = {
     prior_case: boolean;
   };
 };
+export type RunAccess = { can_prepare: boolean; analyst_name: string | null };
+const PRIVATE_RUN_CONTEXT_FIELDS = new Set([
+  "account",
+  "account_id",
+  "accountId",
+  "copilot_models",
+  "profile_id",
+  "profile_type",
+  "profileType",
+  "role",
+  "run_access",
+]);
 
 export type DocumentRecord = {
   source: string;
@@ -72,9 +84,33 @@ export type ReadinessItem = {
   counted?: boolean;
   inherited_from?: string[];
 };
+/**
+ * A custom run's estimate as the service computes it (`run_start.submissions._custom_estimate`):
+ * each module's figure to the cent, the sum, the hold and the cap the run launches at.
+ */
+export type CustomEstimate = {
+  rows: {
+    module: string;
+    name: string;
+    usd: string;
+    measured: boolean;
+    /** Why the launcher added the module; null for one the analyst chose. */
+    added: string | null;
+    modules_page_only: boolean;
+    /** Selected phases, in the method order the launcher will send. */
+    phases?: { name: string; added: string | null }[];
+  }[];
+  sum: string;
+  hold: string;
+  cap: string;
+  label: string;
+};
 export type Summary = Reading & {
   digest: string;
+  /** A preset's table cap; a custom run's is the launcher's own, equal to `estimate.cap`. */
   cap: string;
+  /** Present for a custom run only. */
+  estimate?: CustomEstimate;
   modules: string[];
   items: ReadinessItem[];
   omitted: string[];
@@ -92,6 +128,66 @@ export type Summary = Reading & {
   prior?: { id: string; as_of: string; pathway: string } | null;
   model: string;
   effort: string;
+  /** Server-authoritative analyst name for a signed-in summary; absent in off mode. */
+  submitted_by?: string;
+  /** The comparison portfolio this summary covers; absent when the run has none. */
+  reference_portfolio?: ReferencePortfolio;
+};
+/**
+ * A comparison portfolio as the service read it: a reference portfolio the analyst supplies for
+ * one run, beside the standing three. It is not the fund's Portfolio workbook and not a document
+ * the run reads.
+ */
+export type ReferencePortfolio = {
+  name: string;
+  /** The date the files state; null when they state none. */
+  as_of: string | null;
+  positions: number;
+  /** Positions with no price or market value. */
+  unpriced: number;
+  limits: number;
+  /** The fields the holdings supplied and did not, in the service's words. */
+  found: string[];
+  not_found: string[];
+  findings: string[];
+};
+type ReferenceReading = {
+  name: string;
+  holds: string;
+  files: string[];
+  portfolio: ReferencePortfolio | null;
+  /** Why the files are not a portfolio, as a sentence; "" when they are, or there are none. */
+  error: string;
+};
+/**
+ * A standing reference portfolio as the service holds it: the CLO portfolio and the two index
+ * funds every report is read against. `key` names it in requests and is never shown.
+ */
+export type StandingPortfolio = {
+  key: string;
+  name: string;
+  /** The stored set's date, time stored and positions; null when none is stored. */
+  as_of: string | null;
+  stored_at: string | null;
+  positions: number | null;
+  /** The last fetch that failed since the stored set was stored, as a sentence. */
+  failure: { message: string; at: string } | null;
+  /** Why the stored set cannot be read, as a sentence. */
+  error: string | null;
+  /** The service fetches this portfolio's holdings file (the two index funds). */
+  fetchable: boolean;
+};
+export type StandingListing = { portfolios: StandingPortfolio[] };
+/** What one "fetch latest" did; `as_of` is the stored set's after it, `file_as_of` the file's. */
+export type StandingFetch = {
+  outcome: "stored" | "kept" | "failed";
+  as_of: string | null;
+  file_as_of: string | null;
+  /** A sentence when the file was kept out, the fetch failed, or a stored file is stale. */
+  message: string | null;
+  /** The columns the fetched file has that the stored set's had not, and the reverse. */
+  columns_gained: string[];
+  columns_lost: string[];
 };
 
 // Held to `deploy_workflow.inbox.runs.Status` and `deploy_workflow.run_events.ModuleState` by
@@ -200,7 +296,11 @@ export class RequestError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit, allowWarning = false): Promise<T> {
+export async function request<T>(
+  path: string,
+  init?: RequestInit,
+  allowWarning = false,
+): Promise<T> {
   const response = await fetch(path, { cache: "no-store", ...init });
   const body: unknown = await response.json().catch(() => null);
   if (
@@ -222,7 +322,7 @@ async function request<T>(path: string, init?: RequestInit, allowWarning = false
   return body as T;
 }
 
-function postJson(payload: unknown): RequestInit {
+export function postJson(payload: unknown): RequestInit {
   return {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -232,17 +332,43 @@ function postJson(payload: unknown): RequestInit {
 
 const submission = (id: string) => `/api/submissions/${encodeURIComponent(id)}`;
 
-export async function getContext(signal: AbortSignal) {
+function readRunAccess(value: unknown): RunAccess {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new RequestError("Run access could not be read.", 502);
+  const access = value as Record<string, unknown>;
+  if (
+    typeof access.can_prepare !== "boolean" ||
+    !(access.analyst_name === null || typeof access.analyst_name === "string") ||
+    (typeof access.analyst_name === "string" && access.analyst_name.trim() === "")
+  ) {
+    throw new RequestError("Run access could not be read.", 502);
+  }
+  return { can_prepare: access.can_prepare, analyst_name: access.analyst_name };
+}
+
+/** Keeps auth and run-option projections out of the issuer context submitted for analysis. */
+export function issuerContext(value: Context): Context {
+  return Object.fromEntries(
+    Object.entries(value).filter(([key]) => !PRIVATE_RUN_CONTEXT_FIELDS.has(key)),
+  ) as Context;
+}
+
+export async function getContext(signal: AbortSignal, signIn = false) {
   const {
     submission_caps_usd: amounts,
     copilot_models: copilotModels,
-    ...template
+    run_access: access,
+    ...receivedTemplate
   } = await request<
     Context & {
       submission_caps_usd?: Record<string, string>;
       copilot_models?: Record<string, string[]>;
+      run_access?: unknown;
     }
   >("/connected/context", { signal });
+  const template = Object.fromEntries(
+    Object.entries(receivedTemplate).filter(([key]) => !PRIVATE_RUN_CONTEXT_FIELDS.has(key)),
+  ) as Context;
   const caps = Object.fromEntries(
     Object.entries(amounts ?? {}).filter(
       ([pathway, amount]) =>
@@ -253,7 +379,12 @@ export async function getContext(signal: AbortSignal) {
         Number(amount) > 0,
     ),
   );
-  return { template, copilotModels, caps };
+  return {
+    template,
+    copilotModels,
+    caps,
+    ...(signIn ? { runAccess: readRunAccess(access) } : {}),
+  };
 }
 export const createSubmission = () =>
   request<{ id: string }>("/api/submissions", { method: "POST" });
@@ -272,9 +403,50 @@ export const getLatestIssuerRun = (issuer: string) =>
   request<{ latest_run: string; runs: number; latest_as_of: string; issuer_name?: string }>(
     `/api/issuers/${encodeURIComponent(issuer)}`,
   );
-export const carryDocuments = (id: string, run: string) =>
-  request<{ carried: string[]; kept: string[] }>(`${submission(id)}/carry`, postJson({ run }));
+/** Copies the earlier run's files; `leaveOut` names files not to copy (sent only when not empty).
+ * `same_content` maps an earlier file the service did not copy to the upload with its bytes. */
+export const carryDocuments = (id: string, run: string, leaveOut: string[] = []) =>
+  request<{ carried: string[]; kept: string[]; same_content?: Record<string, string> }>(
+    `${submission(id)}/carry`,
+    postJson(leaveOut.length > 0 ? { run, leave_out: leaveOut } : { run }),
+  );
 export const getReading = (id: string) => request<Reading>(`${submission(id)}/reading`);
+const referencePortfolio = (id: string) => `${submission(id)}/reference-portfolio`;
+export const uploadReferenceFile = (id: string, file: File) =>
+  request<{ name: string }>(
+    `${referencePortfolio(id)}/files?name=${encodeURIComponent(file.name)}`,
+    { method: "POST", body: file },
+  );
+/** Names the uploaded comparison portfolio; the answer says what was read, or why it was not. */
+export const nameReferencePortfolio = (id: string, name: string, holds: string) =>
+  request<ReferenceReading>(referencePortfolio(id), postJson({ name, holds }), true);
+export const removeReferencePortfolio = (id: string) =>
+  request<{ removed: boolean }>(referencePortfolio(id), { method: "DELETE" });
+/** The standing portfolios' own routes: never part of a run's requests or its answers. */
+const STANDING_PORTFOLIOS = "/api/reference-portfolios";
+const standingPortfolio = (key: string) => `${STANDING_PORTFOLIOS}/${encodeURIComponent(key)}`;
+export const getStandingPortfolios = (signal?: AbortSignal) =>
+  request<StandingListing>(STANDING_PORTFOLIOS, { signal });
+/** Fetches each index fund's holdings that has never been fetched; answers the listing. */
+export const ensureStandingPortfolios = () =>
+  request<StandingListing>(`${STANDING_PORTFOLIOS}/ensure`, { method: "POST" });
+/** One fetch of an index fund's holdings; answers what it did and the listing after it. */
+export const refreshStandingPortfolio = (key: string) =>
+  request<StandingFetch & StandingListing>(`${standingPortfolio(key)}/refresh`, {
+    method: "POST",
+  });
+export const clearStandingFiles = (key: string) =>
+  request<{ cleared: boolean }>(`${standingPortfolio(key)}/files`, { method: "DELETE" });
+export const uploadStandingFile = (key: string, file: File) =>
+  request<{ name: string }>(
+    `${standingPortfolio(key)}/files?name=${encodeURIComponent(file.name)}`,
+    { method: "POST", body: file },
+  );
+/** Reads the files sent for a standing portfolio and stores them as its holdings. */
+export const storeStandingFiles = (key: string) =>
+  request<StandingListing & { portfolio: ReferencePortfolio }>(standingPortfolio(key), {
+    method: "POST",
+  });
 function postShownCap(payload: unknown, shownCap: string): RequestInit {
   return {
     method: "POST",
@@ -307,7 +479,9 @@ export function issuerSlug(name: string) {
 export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[] }>> = {
   lite_credit_assessment: {
     label: "Lite credit assessment",
-    modules: ["CP-0", "CP-1", "CP-1A", "CP-2", "CP-2A"],
+    // Owner, 2026-11-25: every credit assessment runs all of layer 1 (CP-1, 1A, 1B, 1C, 1D), and
+    // Lite runs CP-DR too, so CP-1C has its public peers.
+    modules: ["CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A"],
   },
   credit_snapshot: {
     label: "Full credit assessment",
@@ -316,7 +490,10 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
       "CP-1",
       "CP-MODEL",
       "CP-1A",
+      "CP-1B",
       "CP-DR",
+      "CP-1C",
+      "CP-1D",
       "CP-2",
       "CP-2A",
       "CP-2D",
@@ -417,6 +594,17 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
     label: "Portfolio Decision",
     modules: ["CP-0", "CP-1", "CP-MODEL", "CP-DR", "CP-2", "CP-2E", "CP-3", "CP-5", "CP-6"],
   },
+  custom: {
+    label: "Custom selection",
+    // Owner, 2026-11-26: the modules a run names are the analyst's list; the preset is the least
+    // the contract holds (CP-0 and CP-1). The launcher completes the list.
+    modules: ["CP-0", "CP-1"],
+  },
+  credit_screening: {
+    label: "Credit screening",
+    // A screen, not an assessment (owner, 2026-11-25; PR 6): CP-L10 names where a full one is needed.
+    modules: ["CP-0", "CP-1", "CP-DR", "CP-L10"],
+  },
 };
 /** `CP-MODEL` publishes the forecast and makes no model call: it is sent, never drawn as a module. */
 export const FORECAST_CODE = "CP-MODEL";
@@ -452,17 +640,72 @@ const MODULE_NAMES: Readonly<Record<string, string>> = {
   "CP-3C": "Refinancing & LME",
   "CP-3D": "Market-implied risk",
   "CP-4C": "Recovery & fulcrum",
+  "CP-2C": "Sponsor and governance",
+  "CP-1E": "Adjusted debt",
+  "CP-2B": "Event and catalyst risk",
+  "CP-2F": "Environmental, social and governance risks",
+  "CP-3A": "Instrument priority and recovery",
+  "CP-3B": "Portfolio fit",
+  "CP-4A": "Covenant capacity",
+  "CP-4B": "Structural priority",
+  "CP-4D": "Intercreditor control",
+  "CP-5A": "Cross-module audit",
+  "CP-6A": "Portfolio posture",
   "CP-L10": "Short credit snapshot",
   "CP-MODEL": "Cash flow model",
 };
 
-export function moduleName(id: string) {
-  return (Object.hasOwn(MODULE_NAMES, id) ? MODULE_NAMES[id] : undefined) ?? id;
+/** A module's name in one pathway where it differs from the default (ruling C6). */
+const PATHWAY_MODULE_NAMES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  credit_screening: { "CP-L10": "Credit screening" },
+};
+
+/** What a reader sees for a methodology module the page has no name for: never its code. */
+export const UNNAMED_MODULE = "Unnamed module";
+
+/**
+ * The methodology's module ids and aliases that have no reader name here
+ * (src/deploy_vii/methodology.json); with `MODULE_NAMES` they are every module code there is.
+ */
+const UNNAMED_CODES: ReadonlySet<string> = new Set([
+  ...["CP-MEMO", "CP-OS", "CP-PARSE", "CP-L20", "CP-L23", "CP-L30", "CP-L40"],
+]);
+
+/**
+ * A methodology module code's reader name, the unnamed wording for one that has none, or null for
+ * anything that is not a methodology code (an issuer's "CP-10", commercial paper's "CP-BACKSTOP").
+ * `pathway` is the run's pathway: a module the pathway names differently reads by that name.
+ */
+export function moduleCodeName(code: string, pathway?: string | null): string | null {
+  const named =
+    pathway && Object.hasOwn(PATHWAY_MODULE_NAMES, pathway)
+      ? PATHWAY_MODULE_NAMES[pathway]?.[code]
+      : undefined;
+  if (named) return named;
+  if (Object.hasOwn(MODULE_NAMES, code)) return MODULE_NAMES[code] ?? null;
+  return UNNAMED_CODES.has(code) ? UNNAMED_MODULE : null;
 }
 
-/** Replaces each whole module code the page knows with the module's name; others stay. */
-export function serviceText(text: string) {
-  return text.replace(/\bCP-[A-Z0-9]+\b/g, (code) => moduleName(code));
+/**
+ * The reader's name for a module id held in a module field (never for free text: `serviceText`).
+ * A code is never returned: an id shaped as one that the page cannot name reads as unnamed. So does
+ * an empty id. An id that is no code ("Report") stays as written. `pathway` is the run's pathway,
+ * where a run's modules are named.
+ */
+export function moduleName(id: string, pathway?: string | null) {
+  return moduleCodeName(id, pathway) ?? (/^(?:CP-[A-Z0-9]+|\s*)$/.test(id) ? UNNAMED_MODULE : id);
+}
+
+/**
+ * Replaces each whole, exact methodology module code in written text with the module's name. Any
+ * other "CP-…" word (commercial paper's "CP-backed", a case named "CP-10") is the writer's own and
+ * stays as written.
+ */
+export function serviceText(text: string, pathway?: string | null) {
+  return text.replace(
+    /(?<![\w-])CP-[A-Z0-9]+(?![\w-])/g,
+    (code) => moduleCodeName(code, pathway) ?? code,
+  );
 }
 
 /** The changes line without the launcher's "changes:" label or the service's `(not used: <run>: <why>)` note, which names a run id. */

@@ -9,18 +9,25 @@ findings are written by hand, with the arithmetic in the comment beside each. Of
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 
 import pytest
+from openpyxl import load_workbook
 from test_cpos_launch import context_file, issuer_folder
 
+from deploy_vii.contracts import Span
 from deploy_vii.inputs import portfolio_export as pe
 from deploy_vii.inputs.__main__ import main as self_check
+from deploy_vii.inputs.csv_text import CsvDecodeError, decode_csv_text
 from deploy_vii.inputs.portfolio_export import Quantity, quantity, validate_export
 from deploy_workflow.owners.cpos_launch import _readiness, prepare
 from tools import synthetic_portfolio_exports as synth
+from tools import synthetic_reference_portfolios as pack
 
 RUN_DATE = date(2025, 3, 31)
 REPORT = synth.EXPOSURE
@@ -1294,3 +1301,1144 @@ def test_not_applicable_cells_and_info_rows_are_not_defects():
     report = validate_export(synth.files(synth.clean()), run_date=RUN_DATE)
     # C-13 has headroom "—" and C-14 is Info only with breach type and headroom "—".
     assert report.ok
+
+
+# --- The holdings as a CSV file ------------------------------------------------------------------
+
+
+def test_the_owners_pack_header_gives_each_field_its_own_column():
+    # Columns counted from 0: Ticker 0, Borrower Name 1, Index Sector 2, Sub Sector 3, Loan Name
+    # 4, FIGI 5, Ranking 6, Ratings 7, Size 8, Margin 9, Maturity 10, Bid 11, Ask 12, Δ 1M 13,
+    # Δ YTD 14, Mid YTM 15, Mid 3Y DM 16, Holdings 17, Position ID 18, Currency 19, Mid Price
+    # (per 100 par) 20, Mid Market Value 21, Share of Priced MV 22, Rating Bucket 23, Lien 24.
+    header = [pe.Cell(text) for text in pack.PACK_HEADER]
+    assert pe.holdings_header([(1, header)]) == (
+        1,
+        {
+            "ticker": 0,
+            "borrower": 1,
+            "sector": 2,  # Index Sector, not Sub Sector
+            "loan": 4,
+            "figi": 5,
+            "ranking": 6,  # not Lien
+            "ratings": 7,  # not Rating Bucket
+            "margin": 9,
+            "maturity": 10,
+            "bid": 11,
+            "ask": 12,
+            "ytm": 15,
+            "dm": 16,  # Mid 3Y DM
+            "size": 8,
+            "change_1m": 13,
+            "change_ytd": 14,
+            "par": 17,  # Holdings, not Position ID or Mid Price (per 100 par)
+        },
+    )
+
+
+def test_a_pack_of_three_csv_files_is_recognised_with_its_holdings():
+    files = pack.pack_files()
+    assert pe.recognise(files) == {
+        pack.PACK_CONSTRAINTS: "constraints",
+        pack.PACK_HOLDINGS: "holdings",
+        pack.PACK_MANDATE: "mandate",
+    }
+    assert [(part.file, part.sheet, part.role) for part in pe.parts(files)] == [
+        (pack.PACK_CONSTRAINTS, None, "constraints"),
+        (pack.PACK_HOLDINGS, None, "holdings"),
+        (pack.PACK_MANDATE, None, "mandate"),
+    ]
+
+
+def test_a_holdings_csv_is_read_as_the_holdings_sheet_is():
+    export = pe.read_export(pack.pack_files())
+    assert export.book == pack.PACK_HOLDINGS
+    assert [holding.row for holding in export.holdings] == [2, 3, 4, 5, 6, 7, 8]
+    assert {holding.sheet for holding in export.holdings} == {"Holdings"}
+    pe.type_rows(export.holdings)
+    second, elm, fern = export.holdings[1], export.holdings[5], export.holdings[6]
+    assert second.text["ratings"] == "B2 / B"
+    assert second.text["sector"] == "Software"
+    assert second.numbers["par"] == Decimal("1234567.89")
+    assert export.holdings[0].numbers["par"] == Decimal("2000000.00")  # written 2,000,000.00
+    assert second.numbers["dm"] == Decimal(400)
+    assert second.maturity == date(2030, 1, 31)
+    assert "bid" not in elm.numbers  # #N/A N/A: missing
+    assert elm.numbers["par"] == Decimal(750000)
+    assert fern.numbers["par"] == Decimal(0)  # 0 is zero
+    assert fern.numbers["bid"] == Decimal(0)
+
+
+def test_the_clean_export_with_its_holdings_as_a_csv_file_passes_with_the_same_figures():
+    report = validate_export(synth.csv_files(synth.clean()), run_date=RUN_DATE)
+    # Mandate, two constraints files, exposure report and the holdings CSV; a CSV has no Market
+    # Data sheet. The holdings' figures are those of the workbook (the first test of this file).
+    assert report.lines() == ("OK: 5 parts, 7 holdings",)
+    assert [role for _, role in report.files] == [
+        *("mandate", "constraints", "constraints", "exposure", "holdings")
+    ]
+    assert report.recomputed[:4] == (
+        "positions with a par: 7; par 100,000,000",
+        "market value at mid of the 7 priced positions: 100,000,000",
+        "borrowers: 6; tickers: 6; sectors: 3",
+        "largest borrower: Aster Fictional Co, 29.80% of market value",
+    )
+
+
+def test_a_holdings_csv_has_the_holdings_sheets_findings_under_its_own_file_name():
+    spec = synth.broken("identifiers")
+    found = [
+        (i.file, i.sheet, i.cell, i.problem)
+        for i in validate_export(synth.csv_files(spec), run_date=RUN_DATE).issues
+    ]
+    assert (
+        synth.HOLDINGS_CSV,
+        "Holdings",
+        "rows",
+        "rows below the header with only empty cells: 3 (rows 9, 10, 11)",
+    ) in found
+    assert {file for file, *_ in found} == {synth.HOLDINGS_CSV}
+
+
+def test_the_self_check_no_longer_calls_a_holdings_csv_unrecognised(tmp_path):
+    for name, raw in pack.pack_files().items():
+        (tmp_path / name).write_bytes(raw)
+    report = pe.validate_export_paths(sorted(tmp_path.iterdir()), run_date=date(2026, 11, 1))
+    assert not [i for i in report.issues if i.problem.startswith("not recognised")]
+    # Par 2,000,000 + 1,234,567.89 + 500,000 + 1,000,000 + 500,000 + 750,000 + 0; at mid the
+    # second loan is 1,234,567.89 x 0.98 = 1,209,876.53 and the unpriced 750,000 is left out.
+    assert report.recomputed[:2] == (
+        "positions with a par: 7; par 5,984,567.89",
+        "market value at mid of the 6 priced positions: 5,209,876.53",
+    )
+    assert report.rows == 7
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # A borrower and a par only in a data row: the first row is the header.
+        [["Note", "Value", "a", "b", "c"], ["Borrower Name", "Holdings", "x", "y", "z"]],
+        # A header with a borrower but no par column.
+        [["Ticker", "Borrower Name", "Index Sector", "Bid", "Ask"], ["A", "B", "C", "1", "2"]],
+        # Fewer than five header cells.
+        [["Borrower Name", "Holdings"], ["Aster Fictional Co", "1"]],
+    ],
+)
+def test_a_csv_is_the_holdings_only_by_its_first_rows_borrower_and_par_columns(rows):
+    assert not pe.is_holdings(rows)
+    assert pe.recognise({"other.csv": pack.csv_bytes(rows)}) == {}
+
+
+def test_a_mandate_constraints_or_exposure_csv_keeps_its_role():
+    # The exposure report's holdings section has an Issuer and a `# Positions` column; it stays
+    # the exposure report.
+    roles = pe.recognise(synth.csv_files(synth.clean()))
+    assert roles == {
+        synth.MANDATE: "mandate",
+        synth.CONSTRAINTS: "constraints",
+        synth.FIT_CONSTRAINTS: "constraints",
+        synth.EXPOSURE: "exposure",
+        synth.HOLDINGS_CSV: "holdings",
+    }
+
+
+def test_a_percent_cell_of_a_workbook_is_marked_so_its_fraction_is_not_read_as_a_percentage():
+    rows = pe.sheet_rows(pack.workbook_bytes(pack.BONDS), "Portfolio Holdings")
+    assert rows is not None
+    by_number = dict(rows)
+    assert by_number[4][0] == pe.Cell("0.625", numeric=True, percent_format=True)
+    assert by_number[4][5] == pe.Cell("5000000", numeric=True)
+    assert by_number[2][1].date_format
+    assert not by_number[2][1].percent_format
+
+
+# --- Reading a workbook: once, narrow rows, its date system, its formulas ------------------------
+
+
+def _counted(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Each full parse of a workbook (`xlsx_content`) adds one to the list."""
+    calls: list[int] = []
+    parse = pe.xlsx_content
+
+    def counting(raw: bytes) -> object:
+        calls.append(1)
+        return parse(raw)
+
+    monkeypatch.setattr(pe, "xlsx_content", counting)
+    return calls
+
+
+def test_an_export_with_one_workbook_parses_it_once(monkeypatch):
+    calls = _counted(monkeypatch)
+    export = pe.read_export(synth.files(synth.clean()))
+    assert len(export.holdings) == 7
+    assert len(calls) == 1  # the holdings workbook; the other parts are CSV files
+    calls.clear()
+    assert validate_export(synth.files(synth.clean()), run_date=RUN_DATE).ok
+    assert len(calls) == 1
+    calls.clear()
+    pe.recognise(synth.files(synth.clean()))
+    assert len(calls) == 1
+
+
+def test_outside_a_reading_each_call_parses_again_and_inside_one_it_does_not(monkeypatch):
+    raw = synth.files(synth.clean())[BOOK]
+    calls = _counted(monkeypatch)
+    pe.workbook_sheets(raw)
+    pe.sheet_rows(raw, "Holdings")
+    assert len(calls) == 2
+    calls.clear()
+    with pe.reading():
+        pe.workbook_sheets(raw)
+        assert pe.sheet_rows(raw, "Holdings") == pe.sheet_rows(raw, "Holdings")
+        pe.far_cells(raw, "Holdings")
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("exact_first", [False, True])
+def test_exact_sheet_reads_keep_distinct_titles_and_share_the_resolved_cache(
+    monkeypatch: pytest.MonkeyPatch, *, exact_first: bool
+) -> None:
+    """Mocked workbook for Northbridge Holdings plc, 2026-03-31, synthetic quotes."""
+    first = {(1, 1): Span(locator="sheet:Loan%20quotes!A1", text="97.25")}
+    later = {(1, 1): Span(locator="sheet:Loan%20%20quotes!A1", text="98.50")}
+    raw = b"synthetic quote workbook"
+    parses: list[bytes] = []
+    layouts: list[str] = []
+    layout = pe._layout
+
+    def parse(raw: bytes) -> pe.Book:
+        parses.append(raw)
+        return pe.Book({"Loan quotes": first, "Loan  quotes": later, "Empty": {}})
+
+    def layout_counted(
+        sheet: Mapping[tuple[int, int], Span], date1904: bool, cached: bool
+    ) -> tuple[pe.Rows, int]:
+        layouts.append(sheet[1, 1].text if sheet else "empty")
+        return layout(sheet, date1904, cached)
+
+    monkeypatch.setattr(pe, "_parse_book", parse)
+    monkeypatch.setattr(pe, "_layout", layout_counted)
+
+    with pe.reading():
+        assert pe.workbook_sheets(raw) == ("Loan quotes", "Loan  quotes", "Empty")
+        if exact_first:
+            assert pe.sheet_rows(raw, "Loan  quotes", exact=True) == [(1, [pe.Cell("98.50")])]
+        assert pe.sheet_rows(raw, "  LOAN   QUOTES ") == [(1, [pe.Cell("97.25")])]
+        assert pe.sheet_rows(raw, "Loan  quotes") == [(1, [pe.Cell("97.25")])]
+        assert pe.sheet_rows(raw, "Loan quotes", exact=True) == [(1, [pe.Cell("97.25")])]
+        assert pe.sheet_rows(raw, "Loan  quotes", exact=True) == [(1, [pe.Cell("98.50")])]
+        assert pe.sheet_rows(raw, "Loan   quotes", exact=True) is None
+        assert pe.sheet_rows(raw, "LOAN QUOTES", exact=True) is None
+        assert pe.sheet_rows(raw, "Empty", exact=True) == []
+        assert pe.far_cells(raw, "loan quotes") == 0
+
+    assert parses == [raw]
+    assert sorted(layouts) == ["97.25", "98.50", "empty"]
+
+
+SHEET = "xl/worksheets/sheet1.xml"
+
+
+def _text_cell(ref: str, text: str) -> str:
+    return f'<c r="{ref}" t="inlineStr"><is><t>{text}</t></is></c>'
+
+
+def _far(rows: int) -> bytes:
+    """A header in A1:C1, one more cell in XFD1 (column 16,384) and `rows` rows under it."""
+    lines: list[list[object] | None] = [["Name", "Weight", "Market Value"]]
+    lines += [[f"Name {n}", 1, 10] for n in range(rows)]
+    raw = pack.book_bytes([("holdings", lines)])
+    return pack.edited(
+        raw, SHEET, {'</row><row r="2"': _text_cell("XFD1", "x") + '</row><row r="2"'}
+    )
+
+
+def test_a_cell_far_to_the_right_of_its_row_is_left_out_so_rows_stay_narrow():
+    raw = _far(80)
+    rows = pe.sheet_rows(raw, "holdings")
+    assert rows is not None
+    assert len(rows) == 81
+    # Row 1 is A1:C1; XFD1 is 16,381 empty columns past C1, more than `FAR_COLUMNS` (100).
+    assert max(len(cells) for _, cells in rows) == 3
+    assert [cell.text for cell in rows[0][1]] == ["Name", "Weight", "Market Value"]
+    assert pe.far_cells(raw, "holdings") == 1
+    assert pe.FAR_COLUMNS == 100
+
+
+def test_a_row_is_as_long_as_its_own_last_cell():
+    raw = pack.book_bytes([("s", [["a", "b", "c", "d"], ["e"], None, [None, None, "f"]])])
+    rows = pe.sheet_rows(raw, "s")
+    assert [(number, [cell.text for cell in cells]) for number, cells in rows or []] == [
+        (1, ["a", "b", "c", "d"]),
+        (2, ["e"]),
+        (4, ["", "", "f"]),
+    ]
+    assert pe.far_cells(raw, "s") == 0
+
+
+def test_a_cell_100_empty_columns_past_the_one_before_is_kept_and_101_is_not():
+    # A1, then a cell with 100 empty columns between (column 102, CX), then one with 101 (CY2).
+    raw = pack.book_bytes([("s", [["a"], ["b"]])])
+    raw = pack.edited(
+        raw,
+        SHEET,
+        {
+            '</row><row r="2"': _text_cell("CX1", "near") + '</row><row r="2"',
+            "</row></sheetData>": _text_cell("CY2", "far") + "</row></sheetData>",
+        },
+    )
+    rows = dict(pe.sheet_rows(raw, "s") or [])
+    assert (len(rows[1]), rows[1][101].text) == (102, "near")
+    assert len(rows[2]) == 1
+    assert pe.far_cells(raw, "s") == 1
+
+
+def test_a_1904_workbooks_date_cells_count_from_1904():
+    # openpyxl writes 24 November 2026 as 44,888 days after 1 January 1904 (46,350 after
+    # 30 December 1899 in the 1900 system, 1,462 days more).
+    lines: list[list[object] | None] = [["As of Date", date(2026, 11, 24)]]
+    for date1904, serial in ((True, "44888"), (False, "46350")):
+        raw = pack.book_bytes([("s", lines)], date1904=date1904)
+        [(_, [_, cell])] = pe.sheet_rows(raw, "s") or []
+        assert (cell.text, cell.date_format, cell.date1904) == (serial, True, date1904)
+        assert pe.read_date(cell) == date(2026, 11, 24)
+
+
+# A2 holds `=B2*2` with the stored value 400, A3 `=B3*2` with none, A4 a text formula.
+FORMULAS = {
+    '<c r="A2" t="n"><v>1</v></c>': '<c r="A2"><f>B2*2</f><v>400</v></c>',
+    '<c r="A3" t="n"><v>1</v></c>': '<c r="A3"><f>B3*2</f></c>',
+    '<c r="A4" t="n"><v>1</v></c>': '<c r="A4" t="str"><f>B4&amp;""</f><v>Aster Co</v></c>',
+}
+
+
+def test_a_formula_cell_is_its_stored_value_in_a_reading_that_asks_for_it():
+    lines: list[list[object] | None] = [["Head"], [1, 200], [1, 300], [1, "Aster"]]
+    raw = pack.edited(pack.book_bytes([("s", lines)]), SHEET, FORMULAS)
+    with pe.reading(cached_formulas=True):
+        rows = dict(pe.sheet_rows(raw, "s") or [])
+    assert rows[2][0] == pe.Cell("400", numeric=True, formula=True)
+    assert rows[3][0] == pe.Cell("", formula=True)  # no stored value: blank
+    assert rows[4][0] == pe.Cell("Aster Co", formula=True)
+    # The export's own check reads a formula cell as before: its formula and stored value, which
+    # no figure reads.
+    plain = dict(pe.sheet_rows(raw, "s") or [])
+    assert plain[2][0].text == "Formula: B2*2\nStored cache: 400"
+    assert plain[3][0].text == "Formula: B3*2\nStored cache: [absent]"
+
+
+# --- Holdings columns: the whole header first, then whole words ----------------------------------
+
+
+def _columns(header: list[str]) -> dict[str, int] | None:
+    found = pe.holdings_header([(1, [pe.Cell(text) for text in header])])
+    return None if found is None else found[1]
+
+
+def test_a_rating_bucket_column_before_the_ratings_does_not_take_the_ratings():
+    header = [h for h in pack.PACK_HEADER if h != "Rating Bucket"]
+    header.insert(header.index("Ratings"), "Rating Bucket")
+    columns = _columns(header)
+    assert columns is not None
+    assert (header[columns["ratings"]], columns["ratings"]) == ("Ratings", 8)
+
+
+def test_a_price_per_100_par_or_a_position_id_is_never_the_par():
+    header = ["Ticker", "Borrower Name", "Index Sector", "Mid Price (per 100 par)", "Par", "Bid"]
+    assert _columns(header) == {"ticker": 0, "borrower": 1, "sector": 2, "par": 4, "bid": 5}
+    # With no par column but the price and a position id: no par, so not a holdings table.
+    header = ["Ticker", "Borrower Name", "Index Sector", "Mid Price (per 100 par)", "Position ID"]
+    assert "par" not in (_columns(header) or {})
+    assert not pe.is_holdings([header, ["A", "B", "C", "100", "P-1"]])
+
+
+def test_words_are_matched_whole_so_an_admin_agent_is_not_a_discount_margin():
+    header = ["Borrower Name", "Admin Agent", "Index Sector", "Holdings", "Mid 3Y DM", "Margin"]
+    assert _columns(header) == {"borrower": 0, "sector": 2, "par": 3, "dm": 4, "margin": 5}
+    # Nor is a `Midyield` a yield, a `Bidder` a bid or a `Tasker` an ask.
+    header = ["Borrower Name", "Midyield", "Bidder", "Tasker", "Holdings"]
+    assert _columns(header) == {"borrower": 0, "par": 4}
+
+
+# --- A holdings CSV is part of an export only beside a mandate or constraints file ---------------
+
+
+def test_a_lone_holdings_csv_is_not_a_portfolio_export():
+    files = pack.pack_files()
+    lone = {pack.PACK_HOLDINGS: files[pack.PACK_HOLDINGS]}
+    assert pe.parts(lone) == []
+    assert pe.recognise(lone) == {}
+    report = validate_export(lone, run_date=RUN_DATE)
+    assert (report.files, report.rows) == ((), 0)
+    # Beside the constraints alone, or the mandate alone, it is the export's holdings.
+    for other in (pack.PACK_CONSTRAINTS, pack.PACK_MANDATE):
+        pair = {**lone, other: files[other]}
+        assert pe.recognise(pair)[pack.PACK_HOLDINGS] == "holdings"
+
+
+def test_a_holdings_csv_beside_only_an_exposure_report_is_not_the_holdings():
+    files = synth.csv_files(synth.clean())
+    pair = {name: files[name] for name in (synth.EXPOSURE, synth.HOLDINGS_CSV)}
+    assert pe.recognise(pair) == {synth.EXPOSURE: "exposure"}
+
+
+# --- Percent cells, unnamed sectors, strict limits (S10-1-1, S10-1-5, S10-1-4) -------------------
+
+
+@pytest.mark.parametrize("sector", ["", "#N/A N/A"])
+def test_a_holding_without_a_sector_is_no_sector_and_keeps_its_value(sector):
+    def recomputed(spec):
+        export = pe.read_export(synth.files(spec))
+        pe.type_rows(export.holdings)
+        return pe.recompute(export.holdings)
+
+    base = recomputed(synth.clean())
+    spec = synth.clean()
+    for holding in spec.holdings:
+        if holding[0] == "FERN":
+            holding[2] = sector
+    found = recomputed(spec)
+    assert len(found.sectors) == len(base.sectors) == 3
+    assert found.value == base.value
+    report = validate_export(synth.files(spec), run_date=date(2025, 3, 31))
+    assert not [i for i in report.issues if "number of sectors" in i.problem]
+    named = [i.problem for i in report.issues if "no sector or borrower name" in i.problem]
+    assert len(named) == 1 and "Index Sector on row" in named[0]
+
+
+# --- A cell keeps its percent format, unit and operator -------------------------------------------
+
+YIELD_LINE = "par-weighted yield to maturity, values outside -10% to 100% left out: 8.61%"
+
+
+def _percent_yields(files: dict[str, bytes], code: str) -> dict[str, bytes]:
+    book = load_workbook(io.BytesIO(files[synth.HOLDINGS]))
+    column = synth.HOLDING_HEADER.index("Mid YTM") + 1
+    for (cell,) in book["Holdings"].iter_rows(min_row=2, min_col=column, max_col=column):
+        cell.value = cell.value / 100
+        cell.number_format = code
+    out = io.BytesIO()
+    book.save(out)
+    return {**files, synth.HOLDINGS: out.getvalue()}
+
+
+@pytest.mark.parametrize("code", ["0.00%", "#,##0.00%;[Red]-#,##0.00%"])
+def test_a_percent_formatted_yield_is_read_as_percent(code):
+    files = _percent_yields(synth.files(synth.clean()), code)
+    report = validate_export(files, run_date=RUN_DATE)
+    assert YIELD_LINE in report.recomputed
+    assert report.ok
+
+
+def test_percent_formatted_sector_shares_and_limits_reconcile():
+    files = synth.workbook_files(synth.clean())
+    book = load_workbook(io.BytesIO(files[synth.BOOK]))
+    changed = 0
+    for row in book["Exposure Report"].iter_rows():
+        if row[0].value in ("Software", "Healthcare") and str(row[1].value).endswith("%"):
+            row[1].value = float(str(row[1].value).rstrip("%")) / 100
+            row[1].number_format = "0.00%"
+            row[3].value = 0.40
+            row[3].number_format = "0.0%"
+            changed += 1
+    assert changed == 2
+    out = io.BytesIO()
+    book.save(out)
+    report = validate_export({synth.BOOK: out.getvalue()}, run_date=synth.AS_OF)
+    assert not any("a breach" in issue.problem for issue in report.issues)
+    assert [pe.render(issue) for issue in report.issues] == []
+    assert report.ok
+
+
+def test_margins_written_with_a_percent_sign_are_converted_to_bps():
+    spec = synth.clean()
+    at = synth.HOLDING_HEADER.index("Margin")
+    for row in spec.holdings:
+        row[at] = f"{row[at] / 100:.2f}%"
+    report = validate_export(synth.csv_files(spec), run_date=RUN_DATE)
+    assert "par-weighted margin: 361.25 bps" in report.recomputed
+    assert report.ok
+
+
+def test_a_bid_written_as_a_bound_is_unreadable_and_not_used():
+    spec = synth.clean()
+    bid = synth.HOLDING_HEADER.index("Bid")
+    spec.holdings[0][bid] = "<99.5"
+    report = validate_export(synth.csv_files(spec), run_date=RUN_DATE)
+    assert not report.ok
+    assert any(
+        "Bid cannot be read as a number or date with its unit on row 2" in issue.problem
+        for issue in report.issues
+    )
+    assert "positions with no price: 1, par 20,000,000" in report.recomputed
+    export = pe.read_export(synth.csv_files(spec))
+    pe.type_rows(export.holdings)
+    assert "bid" not in export.holdings[0].numbers
+
+
+@pytest.mark.parametrize(("column", "text"), [("Mid YTM", "8 x"), ("Bid", "99.5%")])
+def test_a_cell_in_a_unit_the_column_does_not_take_is_unreadable(column, text):
+    spec = synth.clean()
+    spec.holdings[0][synth.HOLDING_HEADER.index(column)] = text
+    export = pe.read_export(synth.csv_files(spec))
+    tallies = pe.type_rows(export.holdings)
+    key = {"Mid YTM": "ytm", "Bid": "bid"}[column]
+    assert tallies["Holdings"].unreadable[key] == [2]
+    assert key not in export.holdings[0].numbers
+
+
+def test_a_yield_in_bps_is_converted_to_percent():
+    spec = synth.clean()
+    spec.holdings[0][synth.HOLDING_HEADER.index("Mid YTM")] = "800 bps"
+    export = pe.read_export(synth.csv_files(spec))
+    pe.type_rows(export.holdings)
+    assert export.holdings[0].numbers["ytm"] == Decimal(8)
+
+
+@pytest.mark.parametrize(
+    ("stored", "code", "shown"),
+    [
+        ("0.397", "0.00%", "39.70%"),
+        ("0.4", "0.0%", "40.0%"),
+        ("0.08615", "0.00%", "8.615%"),
+        ("0.35100000000000003", "0.00%", "35.10%"),
+        ("1", "0%", "100%"),
+        ("0.0861", "builtin:10", "8.61%"),
+        ("0.5", "builtin:9", "50%"),
+        ("Formula: =A1\nStored cache: x", "0.00%", "Formula: =A1\nStored cache: x"),
+        ("NaN", "0.00%", "NaN"),
+        ("0", "0.00%", "0.00%"),
+        ("8.61E-2", "0.00%", "8.61%"),
+        ("1E+2000", "0.00%", "1E+2000"),
+        ("1E+9998", "0.00%", "1E+9998"),
+        ("1E-20000", "0.00%", "1E-20000"),
+        ("1_000", "0.00%", "1_000"),
+        (" 0.5", "0.00%", " 0.5"),
+    ],
+)
+def test_percent_text_scales_exactly_and_shows_the_formats_places(stored, code, shown):
+    assert pe.percent_text(stored, code) == shown
+
+
+def test_a_strict_limit_is_breached_at_its_own_value():
+    strict = quantity("< 35.1% NAV")
+    assert strict is not None and strict.strict and strict.operator == "<="
+    assert pe._breached(strict, Decimal("35.1"))
+    assert not pe._breached(strict, Decimal("35.0"))
+    loose = quantity("≤ 35.1% NAV")
+    assert loose is not None and not pe._breached(loose, Decimal("35.1"))
+    floor = quantity("> 5%")
+    assert floor is not None and pe._breached(floor, Decimal(5))
+
+
+# --- Third round: percent holdings cells, vendor-token tickers, unspaced ratings (S10-2-*) -------
+
+
+def _percent_holdings_report():
+    import io
+
+    from openpyxl import load_workbook
+
+    ((name, raw),) = synth.workbook_files(synth.clean()).items()
+    book = load_workbook(io.BytesIO(raw))
+    sheet = book["Holdings"]
+    column = [cell.value for cell in sheet[1]].index("Mid YTM") + 1
+    for row in range(2, sheet.max_row + 1):
+        cell = sheet.cell(row, column)
+        if isinstance(cell.value, int | float):
+            cell.value, cell.number_format = cell.value / 100, "0.00%"
+    out = io.BytesIO()
+    book.save(out)
+    return validate_export({name: out.getvalue()}, run_date=date(2025, 3, 31))
+
+
+def test_a_percent_cell_on_the_holdings_sheet_is_read_as_the_percentage_it_shows():
+    report = _percent_holdings_report()
+    assert report.ok, [i.problem for i in report.issues]
+    ((name, raw),) = synth.workbook_files(synth.clean()).items()
+    control = validate_export({name: raw}, run_date=date(2025, 3, 31))
+    yields = [line for line in report.recomputed if "yield" in line.lower()]
+    assert yields and yields == [line for line in control.recomputed if "yield" in line.lower()]
+    assert "8.61%" in yields[0]
+
+
+def test_a_holdings_percent_cell_keeps_its_stored_fraction_in_cells():
+    ytm = pe.Cell("0.08612", numeric=True, percent_format=True)
+    when = pe.Cell("45747", numeric=True, date_format=True)
+    holding = pe._holding("Holdings", 2, [ytm, when], {"ytm": 0, "maturity": 1})
+    assert holding.text["ytm"] == "8.612%"
+    assert holding.cells["ytm"].text == "0.08612"
+    assert holding.text["maturity"] == "45747"
+
+
+def test_a_vendor_token_borrower_names_no_borrower_under_a_ticker():
+    def found(borrower):
+        spec = synth.clean()
+        spec.holdings[0][1] = borrower
+        report = validate_export(synth.files(spec), run_date=date(2025, 3, 31))
+        return [i.problem for i in report.issues if "ticker ASTR names" in i.problem]
+
+    assert found("#N/A N/A") == found("") == []
+    rows = [
+        pe.Holding(2, "Holdings", {"ticker": "T", "borrower": "#N/A N/A"}, {}),
+        pe.Holding(3, "Holdings", {"ticker": "U", "borrower": "#N/A N/A"}, {}),
+        pe.Holding(4, "Holdings", {"ticker": "U", "borrower": "Real Co"}, {}),
+    ]
+    findings = pe.Findings()
+    pe.borrower_ticker_findings("f.xlsx", rows, findings)
+    assert not findings.issues
+
+
+@pytest.mark.parametrize(
+    ("unspaced", "spaced"),
+    [("B2/B", "B2 / B"), ("Caa1/CCC+", "Caa1 / CCC+"), ("Ba3 /BB-", "Ba3 / BB-")],
+)
+def test_an_unspaced_agency_slash_buckets_like_the_spaced_rating(unspaced, spaced):
+    def holding(text):
+        return pe.Holding(2, "Holdings", {"ratings": text}, {})
+
+    assert pe.rating_number(holding(unspaced)) == pe.rating_number(holding(spaced)) is not None
+    assert pe.rating_bucket(holding(unspaced)) == pe.rating_bucket(holding(spaced)) != "Unrated"
+
+
+def test_a_vendor_token_rating_is_not_split_at_its_slash():
+    holding = pe.Holding(2, "Holdings", {"ratings": "#N/A N/A"}, {})
+    assert pe.rating_number(holding) is None
+
+
+def test_a_rating_cell_that_names_no_rating_is_a_finding_not_silently_unrated():
+    def issues(ratings):
+        spec = synth.clean()
+        spec.holdings[0][7] = ratings
+        report = validate_export(synth.files(spec), run_date=date(2025, 3, 31))
+        return [
+            i.problem for i in report.issues if "Ratings" in i.problem and "rating" in i.problem
+        ]
+
+    bad = issues("XYZ")
+    assert len(bad) == 1 and "XYZ" in bad[0]
+    assert not [p for p in issues("NR") if "XYZ" in p]
+    assert not [p for p in issues("B2/B") if "names no rating" in p]
+
+
+# --- Fourth round: tokens beside an unspaced slash, one S&P rating, 17-digit doubles (S10-3-*) ---
+
+
+@pytest.mark.parametrize(
+    ("text", "parts"),
+    [
+        ("B1/#N/A N/A", ["B1", "#N/A N/A"]),
+        ("#N/A N/A/B+", ["#N/A N/A", "B+"]),
+        ("B1 /#N/A N/A", ["B1", "#N/A N/A"]),
+        ("B1 / #N/A N/A", ["B1", "#N/A N/A"]),
+        ("#N/A Field Not Applicable/B", ["#N/A Field Not Applicable", "B"]),
+        ("#N/A", ["#N/A"]),
+        ("#N/A N/A", ["#N/A N/A"]),
+        ("#DIV/0!", ["#DIV/0!"]),
+        ("#DIV/0!/B", ["#DIV/0!", "B"]),
+        ("B2/B", ["B2", "B"]),
+        ("Ba3 /BB-", ["Ba3", "BB-"]),
+    ],
+)
+def test_a_vendor_token_is_one_agency_part_beside_any_slash(text, parts):
+    assert [part.strip() for part in pe.agency_parts(text)] == parts
+
+
+@pytest.mark.parametrize("dune", ["B1/#N/A N/A", "#N/A N/A/B+", "B1 /#N/A N/A"])
+def test_an_unspaced_rating_beside_a_vendor_token_keeps_the_other_agency(dune):
+    # Dune Sample Corp (25.00 %) is B1 / B+: Moody's B1 (index 14) or S&P B+ (index 14), bucket B,
+    # so the only finding is the token one the spaced spelling `B1 / #N/A N/A` gives (row 6).
+    spec = synth.clean()
+    for holding in spec.holdings:
+        holding[7] = holding[7].replace(" / ", "/")
+        if holding[0] == "DUNE":
+            holding[7] = dune
+    report = validate_export(synth.files(spec), run_date=date(2025, 3, 31))
+    assert [i.problem for i in report.issues] == [
+        "Ratings holds a vendor error token for an agency on row 6"
+    ]
+    assert pe.rating_bucket(pe.Holding(6, "Holdings", {"ratings": dune}, {})) == "B"
+
+
+def test_a_rating_cell_of_one_sp_rating_is_read_on_sps_scale():
+    # Birch Imaginary Inc's Ba3 / BB- written BB- alone: S&P index 13, bucket BB; the buckets stay
+    # the clean export's, so the export passes.
+    def holding(text):
+        return pe.Holding(2, "Holdings", {"ratings": text}, {})
+
+    assert pe.rating_number(holding("BB-")) == 13
+    assert pe.rating_number(holding("Ba3")) == 13
+    assert pe.rating_number(holding("C")) == 21  # on both scales: Moody's first
+    spec = synth.clean()
+    for row in spec.holdings:
+        if row[0] == "BRCH":
+            row[7] = "BB-"
+    report = validate_export(synth.files(spec), run_date=date(2025, 3, 31))
+    assert report.ok, [i.problem for i in report.issues]
+
+
+# --- Fifth round: plain not-available markers in Ratings, Sector and Borrower (S10-4-*) --------
+
+
+@pytest.mark.parametrize(
+    ("text", "bucket"),
+    [
+        ("N/A", "Unrated"),
+        ("N/A / N/A", "Unrated"),
+        ("N/A/N/A", "Unrated"),
+        ("N/A / B+", "B"),  # no Moody's rating; S&P B+ is index 14, bucket B (14-16)
+        ("n/a / B+", "B"),
+        ("N/R / B+", "B"),
+    ],
+)
+def test_a_plain_not_available_marker_is_one_agency_part_that_gives_no_rating(text, bucket):
+    assert pe.rating_bucket(pe.Holding(6, "Holdings", {"ratings": text}, {})) == bucket
+
+
+@pytest.mark.parametrize("dune", ["N/A / N/A", "N/A", "N/A/N/A"])
+def test_an_unrated_loan_written_n_a_gives_what_nr_nr_gives(dune):
+    # Dune Sample Corp (25.00 % of the 100.0m) unrated breaches C-09 (unrated <= 5.0 % NAV), as
+    # the control spelling NR / NR does; no line may put it in IG.
+    def problems(ratings):
+        spec = synth.clean()
+        for holding in spec.holdings:
+            if holding[0] == "DUNE":
+                holding[7] = ratings
+        return [i.problem for i in validate_export(synth.files(spec), run_date=RUN_DATE).issues]
+
+    control = problems("NR / NR")
+    assert any(p.startswith("C-09: on the holdings' 25.00% (unrated)") for p in control)
+    assert problems(dune) == control
+
+
+@pytest.mark.parametrize("dune", ["N/A / B+", "n/a / B+", "N/R / B+"])
+def test_an_sp_only_rating_beside_a_not_available_marker_names_a_rating(dune):
+    # Dune's B1 / B+ written with no Moody's: S&P B+ keeps bucket B, so the export passes.
+    spec = synth.clean()
+    for holding in spec.holdings:
+        if holding[0] == "DUNE":
+            holding[7] = dune
+    report = validate_export(synth.files(spec), run_date=RUN_DATE)
+    assert not [i.problem for i in report.issues if "names no rating" in i.problem]
+    assert report.ok, [i.problem for i in report.issues]
+
+
+@pytest.mark.parametrize(
+    ("column", "tickers", "marker"),
+    [
+        (2, ("FERN",), "N/A"),
+        (2, ("FERN",), "n/a"),
+        (2, ("FERN",), "-"),
+        (2, ("FERN",), "—"),
+        (1, ("BRCH", "FERN"), "N/A"),
+        (1, ("BRCH", "FERN"), "-"),
+    ],
+)
+def test_a_not_applicable_sector_or_borrower_names_nothing_as_an_empty_cell_does(
+    column, tickers, marker
+):
+    def problems(text):
+        spec = synth.clean()
+        for holding in spec.holdings:
+            if holding[0] in tickers:
+                holding[column] = text
+        return [i.problem for i in validate_export(synth.files(spec), run_date=RUN_DATE).issues]
+
+    control = problems("")
+    assert any(p.startswith("no sector or borrower name") for p in control)
+    assert problems(marker) == control
+
+
+# The seven positions' figures, worked by hand from `POSITIONS`: par 20.0m + 10.0m + 15.0m +
+# 10.0m + 25.0m + 10.0m + 10.0m = 100,000,000; market value at mid 100,000,000; six borrowers.
+SEVEN = (
+    "positions with a par: 7; par 100,000,000",
+    "market value at mid of the 7 priced positions: 100,000,000",
+    "borrowers: 6; tickers: 6; sectors: 3",
+    "largest borrower: Aster Fictional Co, 29.80% of market value",
+)
+
+
+@pytest.mark.parametrize(
+    ("column", "label", "priced"), [(1, "Total", False), (0, "Grand Total", True)]
+)
+def test_a_totals_row_at_the_foot_of_the_holdings_is_not_a_position(column, label, priced):
+    spec = synth.clean()
+    total: list[object] = [""] * len(spec.holdings[0])
+    total[column] = label
+    total[-1] = 100_000_000  # the sum of the seven pars
+    if priced:
+        total[11], total[12] = 99.75, 100.25
+    spec.holdings.append(total)
+    report = validate_export(synth.files(spec), run_date=RUN_DATE)
+    assert report.rows == 7
+    assert all(line in report.recomputed for line in SEVEN)
+    assert report.ok, [i.problem for i in report.issues]  # a left-out total is no defect
+    rows = len(synth.clean().holdings) + 2  # the header on row 1, then the seven positions
+    assert f"Holdings: total, subtotal and note rows on row {rows}; not read as positions" in (
+        report.notes
+    )
+
+
+def test_the_note_row_rule_is_one_shared_by_both_holdings_readers():
+    import deploy_workflow.reference_portfolios as rp
+
+    assert not hasattr(rp, "_is_note")
+    assert pe.row_kind({"borrower": "Grand Total"}, "Grand Total") == "total"
+    assert pe.row_kind({"borrower": "Source: Bloomberg L.P."}, "Source: Bloomberg L.P.") == "note"
+    assert pe.row_kind({"borrower": "Aster Fictional Co"}, "ASTR") == "position"
+
+
+OTHER_REPORT = "SYNTHETIC CP-6A Exposure Report 2025-02.csv"
+
+
+def _concentration() -> dict[str, bytes]:
+    spec = synth.clean()
+    synth.BROKEN["concentration"](spec)  # Aster stated 35.00 %; the holdings give 29.80 %
+    return synth.files(spec)
+
+
+def test_two_exposure_reports_are_one_layout_finding_naming_both():
+    clean, broken = synth.files(synth.clean()), _concentration()
+    report = validate_export({**clean, OTHER_REPORT: broken[REPORT]}, run_date=RUN_DATE)
+    assert not report.ok
+    problem = (
+        f"2 files hold the exposure report: {OTHER_REPORT}, {REPORT}; check one export at a time"
+    )
+    assert [(i.sheet, i.problem) for i in report.issues if "hold the" in i.problem] == [
+        ("layout", problem)
+    ]
+
+
+def test_a_finding_names_the_file_whose_rows_were_read():
+    clean, broken = synth.files(synth.clean()), _concentration()
+    report = validate_export({**broken, OTHER_REPORT: clean[REPORT]}, run_date=RUN_DATE)
+    assert {i.file for i in report.issues if "35.00%" in i.problem} == {REPORT}
+
+
+def test_an_archive_copy_beside_the_current_export_fails_the_check():
+    clean = synth.files(synth.clean())
+    files = {**_concentration(), **{f"archive/{name}": raw for name, raw in clean.items()}}
+    report = validate_export(files, run_date=RUN_DATE)
+    assert not report.ok
+    assert sorted(i.problem.split(":")[0] for i in report.issues if "hold the" in i.problem) == [
+        "2 files hold the exposure report",
+        "2 files hold the holdings",
+        "2 files hold the mandate",
+    ]
+
+
+LONG_FIELD = ("id,note\n1," + "word " * 30_000 + "\n").encode()  # one 150,000-character field
+
+
+def test_a_csv_the_reader_refuses_that_is_no_export_file_is_skipped():
+    assert pe.recognise({"lender notes.csv": LONG_FIELD}) == {}
+    files = {**synth.files(synth.clean()), "lender notes.csv": LONG_FIELD}
+    assert validate_export(files, run_date=RUN_DATE).ok
+
+
+def test_a_refused_csv_named_as_an_export_file_is_one_layout_finding():
+    name = "SYNTHETIC CP-6A Exposure Report.csv"
+    assert pe.recognise({name: LONG_FIELD}) == {}
+    report = validate_export({**synth.files(synth.clean()), name: LONG_FIELD}, run_date=RUN_DATE)
+    assert not report.ok
+    refused = [i for i in report.issues if i.file == name and i.sheet == "layout"]
+    assert len(refused) == 1
+    assert "field larger than field limit (131072)" in refused[0].problem
+
+
+def test_a_refused_csv_whose_first_row_is_an_export_header_is_one_layout_finding():
+    raw = b"Section,Field,Value\n" + LONG_FIELD
+    report = validate_export({"notes.csv": raw}, run_date=RUN_DATE)
+    assert [(i.file, i.sheet) for i in report.issues] == [("notes.csv", "layout")]
+
+
+@pytest.mark.parametrize("dune", ["Not Rated", "Unrated", "NR", "not rated", "-", "—", "NA"])
+def test_a_not_rated_word_or_mark_reads_as_no_rating_as_nr_does(dune):
+    def problems(ratings):
+        spec = synth.clean()
+        for holding in spec.holdings:
+            if holding[0] == "DUNE":
+                holding[7] = ratings
+        return [i.problem for i in validate_export(synth.files(spec), run_date=RUN_DATE).issues]
+
+    control = problems("NR")
+    assert any(p.startswith("C-09: on the holdings' 25.00% (unrated)") for p in control)
+    assert sorted(problems(dune)) == sorted(control)
+    assert any("names no rating" in p for p in problems("XYZ"))
+
+
+# --- One cell and one row classifier for both holdings readers (S10 round 7) ----------------------
+
+_SPARSE = ("Rossini S.à r.l.", "Lottomatica s.p.a.", "Total Produce plc", "Total S.A.")
+_NAMES = (*_SPARSE, "TotalEnergies SE", "Notes Co", "Sum Holdings", "Totals Ltd")
+_PRICES = "Prices are indicative and subject to change."
+
+
+@pytest.mark.parametrize(
+    ("texts", "first", "expected"),
+    [
+        *(({"borrower": name}, name, "position") for name in _NAMES),
+        ({"borrower": "Bank of America Corp."}, "Bank of America Corp.", "position"),
+        ({"ticker": "SUM", "loan": "FERN TL"}, "SUM", "position"),  # a loan name: a position
+        ({"borrower": "Total"}, "Total", "total"),
+        ({"borrower": "Total:"}, "Total:", "total"),
+        ({"ticker": "Grand Total"}, "Grand Total", "total"),
+        ({"sector": "Software Total"}, "Software Total", "total"),
+        ({"borrower": "Total Portfolio"}, "Total Portfolio", "total"),
+        ({"borrower": "Total (USD)"}, "Total (USD)", "total"),
+        ({"borrower": "Sub-total"}, "Sub-total", "total"),
+        ({"borrower": "Sum"}, "Sum", "total"),
+        ({"borrower": "Source: Bloomberg L.P."}, "Source: Bloomberg L.P.", "note"),
+        ({"borrower": _PRICES}, _PRICES, "note"),
+    ],
+)
+def test_a_holdings_row_is_a_position_a_total_or_a_note_by_one_rule(texts, first, expected):
+    assert pe.row_kind(texts, first) == expected
+
+
+@pytest.mark.parametrize(
+    ("label", "rank", "expected"),
+    [
+        ("Top 10 Total", "", "total"),
+        ("Top 20 Subtotal", "", "subtotal"),
+        ("TotalEnergies", "", "row"),
+        ("Total Produce", "4", "row"),  # a ranked row is an issuer, whatever its name
+    ],
+)
+def test_an_exposure_label_is_a_total_only_as_a_whole_word_on_an_unranked_row(
+    label, rank, expected
+):
+    assert pe._label_kind(label, rank) == expected
+
+
+_KEYED = ("positions with a par: 7; par 100,000,000", "borrowers: 6; tickers: 6; sectors: 3")
+
+
+def _fern_renamed(name: str, short: str | None = None) -> synth.Spec:
+    """The clean export with Fern Placeholder SA renamed everywhere (and its short name, `Fern`, in
+    the exposure report when `short` is given)."""
+    spec = synth.clean()
+    for rows in (spec.mandate, spec.constraints, spec.fit_constraints, spec.exposure):
+        for row in rows:
+            for i, value in enumerate(row):
+                if isinstance(value, str) and "Fern Placeholder SA" in value:
+                    row[i] = value.replace("Fern Placeholder SA", name)
+                elif short is not None and value == "Fern":
+                    row[i] = short
+    for row in spec.holdings:
+        if row[1] == "Fern Placeholder SA":
+            row[1] = name
+    return spec
+
+
+@pytest.mark.parametrize("name", ["Rossini S.à r.l.", "Lottomatica s.p.a."])
+def test_a_borrower_with_a_lower_case_legal_form_is_a_position(name):
+    report = validate_export(synth.files(_fern_renamed(name)), run_date=RUN_DATE)
+    assert (report.ok, report.rows) == (True, 7)  # 20 + 10 + 15 + 10 + 25 + 10 + 10 = 100.0m
+    assert all(line in report.recomputed for line in _KEYED)
+
+
+_TOTAL_NAMED = [("Total Produce", "Total Produce plc"), ("TotalEnergies", "TotalEnergies SE")]
+
+
+@pytest.mark.parametrize(("short", "name"), _TOTAL_NAMED)
+def test_an_issuer_named_total_in_the_top_10_is_no_total_row(short, name):
+    report = validate_export(synth.files(_fern_renamed(name, short)), run_date=RUN_DATE)
+    assert report.ok, [i.problem for i in report.issues]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # Excel's Data > Subtotal: Software 20 + 10 + 10 = 40m, Chemicals 15 + 10 = 25m,
+        # Healthcare 25 + 10 = 35m, Grand Total 100m, each in the sector column with its par.
+        ((2, "Software Total", 40_000_000), (2, "Chemicals Total", 25_000_000),
+         (2, "Healthcare Total", 35_000_000), (2, "Grand Total", 100_000_000)),
+        ((1, "Total Portfolio", 100_000_000),),
+        ((1, "Total (USD)", 100_000_000),),
+    ],
+)  # fmt: skip
+def test_a_labelled_totals_row_is_left_out_of_the_holdings(rows):
+    spec = synth.clean()
+    for column, label, par in rows:
+        row: list[object] = [""] * len(spec.holdings[0])
+        row[column], row[-1] = label, par
+        spec.holdings.append(row)
+    report = validate_export(synth.files(spec), run_date=RUN_DATE)
+    assert report.rows == 7
+    assert all(line in report.recomputed for line in _KEYED)
+
+
+def test_an_unnamed_position_whose_ticker_is_sum_is_kept_with_one_finding():
+    spec = synth.clean()
+    for row in spec.holdings:
+        if row[1] == "Fern Placeholder SA":
+            row[0], row[1] = "SUM", ""
+    report = validate_export(synth.files(spec), run_date=RUN_DATE)
+    assert report.rows == 7  # row 8 keeps FERN TL, its FIGI and its 10.0m par
+    assert "positions with a par: 7; par 100,000,000" in report.recomputed
+    assert len([i for i in report.issues if "Borrower on row 8" in i.problem]) == 1
+
+
+def _cr(raw: bytes) -> bytes:
+    return raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r")
+
+
+@pytest.mark.parametrize("name", ["CP-6A Monthly Report 2025-03.csv", REPORT])
+def test_a_csv_with_carriage_return_line_endings_reads_as_with_line_feeds(name):
+    files = synth.files(synth.broken("concentration"))
+    files[name] = _cr(files.pop(REPORT))
+    report = validate_export(files, run_date=RUN_DATE)
+    largest = [i.problem for i in report.issues if "largest issuer's share" in i.problem]
+    assert not report.ok
+    assert largest and "35.00%" in largest[0]  # stated 35.00 %; the holdings give 29.8 / 100
+    assert not [i for i in report.issues if "refuses the file" in i.problem]
+
+
+def test_a_carriage_return_issuer_csv_named_exposure_is_no_export():
+    raw = _cr(b"Currency,Exposure (USD m),Hedged\nEUR,120,Yes\nGBP,45,No\n")
+    assert pe.recognise({"Interest rate exposure.csv": raw}) == {}
+
+
+def test_two_holdings_files_send_no_figures_of_what_the_holdings_give():
+    current = synth.clean()
+    current.holdings[4][-1] = 35_000_000  # Dune 25.0m -> 35.0m: this month's par 110.0m
+    archived = {f"archive/{name}": raw for name, raw in synth.files(synth.clean()).items()}
+    report = validate_export({**synth.files(current), **archived}, run_date=RUN_DATE)
+    assert any("hold the holdings" in i.problem for i in report.issues)
+    assert (report.ok, report.recomputed, report.table) == (False, (), ())
+
+
+def test_a_refused_issuer_csv_whose_name_holds_holdings_is_no_export():
+    raw = 'Line item,FY2023,FY2024,Note\nRevenue,100,110,\nEBITDA,20,22,"' + "x" * 150_000 + '"\n'
+    assert pe.recognise({"Ardagh Holdings FY2024 financials.csv": raw.encode()}) == {}
+
+
+def test_a_windows_1252_export_reads_as_its_utf_8_copy():
+    def saved(encoding: str) -> dict[str, bytes]:
+        return {
+            name: raw.decode("utf-8")
+            .replace("≤", "<=")
+            .replace("≥", ">=")
+            .replace("Δ", "Chg")
+            .encode(encoding)
+            if name.endswith(".csv")
+            else raw
+            for name, raw in synth.files(synth.clean()).items()
+        }
+
+    utf8, ansi = (validate_export(saved(e), run_date=RUN_DATE) for e in ("utf-8", "cp1252"))
+    assert (utf8.ok, [i.problem for i in utf8.issues]) == (True, [])
+    assert (ansi.ok, [i.problem for i in ansi.issues]) == (True, [])  # 0x97 is the em dash
+
+
+def test_the_csv_decoder_reads_utf_8_then_windows_1252_and_refuses_the_rest():
+    assert decode_csv_text("\ufeffa,é".encode()) == "\ufeffa,é"  # a BOM is the caller's to strip
+    assert decode_csv_text("caf\u00e9 \u2014".encode("cp1252")) == "café —"
+    for raw in (b"caf\x81", b"a\x8d\x8f\x90\x9d"):  # the five bytes cp1252 leaves undefined
+        with pytest.raises(CsvDecodeError):
+            decode_csv_text(raw)
+    assert issubclass(CsvDecodeError, ValueError)
+
+
+def test_csv_rows_read_a_bom_and_refuse_a_file_that_is_neither_utf_8_nor_windows_1252():
+    assert pe.csv_rows("\ufeffa,b\n".encode()) == [["a", "b"]]
+    assert pe.csv_rows(b"a,caf\xe9\n") == [["a", "café"]]
+    with pytest.raises(CsvDecodeError):
+        pe.csv_rows(b"a,b\x81\n")
+
+
+def test_an_export_csv_with_undecodable_bytes_is_refused_and_any_other_csv_is_skipped():
+    files = synth.files(synth.clean())
+    mandate = "SYNTHETIC CP-6A Mandate File.csv"
+    files[mandate] += b"\nBad,\x81\n"  # 0x81 is undefined in Windows-1252
+    report = validate_export(files, run_date=RUN_DATE)
+    assert any(i.file == mandate and "refuses the file" in i.problem for i in report.issues)
+    assert pe.recognise(files)[mandate] == pe.UNREADABLE
+    other = {"Interest rate notes.csv": b"Line item,FY2024\nRevenue,\x81\n"}
+    assert pe.recognise(other) == {}
+
+
+def test_a_ranking_written_n_a_holds_no_rating():
+    def problems(ranking: str) -> list[str]:
+        spec = synth.clean()
+        for holding in spec.holdings:
+            if holding[0] == "DUNE":
+                holding[6] = ranking
+        return [i.problem for i in validate_export(synth.files(spec), run_date=RUN_DATE).issues]
+
+    assert "Ranking on row 6 holds a rating, 'B2 / B'" in problems("B2 / B")
+    found = problems("N/A")
+    assert any(p.startswith("Ranking states no lien") and "row 6" in p for p in found)
+    assert not [p for p in found if "holds a rating" in p]
+
+
+def test_the_self_check_refuses_no_files_and_a_repeated_file_name(tmp_path):
+    none = pe.validate_export_paths([], run_date=RUN_DATE)
+    assert not none.ok
+    assert "nothing was checked" in none.issues[0].problem
+    for folder in ("current", "archive"):
+        (tmp_path / folder).mkdir()
+        for name, raw in synth.files(synth.clean()).items():
+            (tmp_path / folder / name).write_bytes(raw)
+    paths = sorted(tmp_path.rglob("*.*"))
+    report = pe.validate_export_paths(paths, run_date=RUN_DATE)
+    assert not report.ok
+    assert "two files have this name" in report.issues[0].problem
+
+
+def test_a_numeric_date_that_reads_two_ways_is_unread():
+    assert pe.text_date("05/03/2025") is None
+    assert pe.text_date("03/31/2025") == date(2025, 3, 31)  # only month first
+    assert pe.text_date("31/03/2025") == date(2025, 3, 31)  # only day first
+    assert pe.text_date("12/12/2025") == date(2025, 12, 12)  # the same either way
+
+
+@pytest.mark.parametrize(
+    ("code", "places"),
+    [
+        ("0.00%", 2),
+        ("0.0%", 1),
+        ("0%", 0),
+        ("#,##0.00%", 2),
+        ("0.00%;[Red]-0.00%", 2),
+        ('"x"0.00%', 2),
+        ("[Red]0.0%", 1),
+        ("0.0_)%", 1),
+        ("0.0_0%", 1),
+        ("0.00E+00%", 2),
+        ("0.0 0%", 2),
+        ("builtin:9", 0),
+        ("builtin:10", 2),
+    ],
+)
+def test_format_places_counts_every_digit_placeholder_after_the_point(code, places):
+    assert pe._format_places(code) == places
+
+
+def test_a_percent_cell_stored_beyond_a_double_does_not_break_the_check():
+    files = synth.workbook_files(synth.clean())
+    book = load_workbook(io.BytesIO(files[synth.BOOK]))
+    done = 0
+    for row in book["Exposure Report"].iter_rows():
+        if row[0].value == "Software" and str(row[1].value).endswith("%"):
+            row[1].value = 0.123456
+            row[1].number_format = "0.00%"
+            done += 1
+    assert done == 1
+    raw = io.BytesIO()
+    book.save(raw)
+    out = io.BytesIO()
+    with zipfile.ZipFile(raw) as src, zipfile.ZipFile(out, "w") as dst:
+        for item in src.infolist():
+            data = src.read(item.filename)
+            if item.filename.startswith("xl/worksheets/") and b"<v>0.123456</v>" in data:
+                data = data.replace(b"<v>0.123456</v>", b"<v>1E+2000</v>", 1)
+                done += 1
+            dst.writestr(item, data)
+    assert done == 2
+    report = validate_export({synth.BOOK: out.getvalue()}, run_date=synth.AS_OF)
+    assert report.files

@@ -11,6 +11,8 @@ without it.
 
 ## Files (path here relative to apps/issuer-library/credit_os; source path relative to Final-workflow-PY apps/issuer-library; sha256 of the source file)
 
+Note: the `web/*` static page parts previously copied here were retired in favour of the connected React frontend under `web/`, leaving `catalog.json` and `store.py` active (`source.py`, `evidence.py`, `cashflow.py`, and `handoff_fields.py` hold the active reader modules split out of `store.py`).
+
 | File | Source | sha256 at source | Identical now |
 | --- | --- | --- | --- |
 | `catalog.json` | `engine/catalog.json` | `246632c321c6bd9b54119295b1b336a7826fec9ae8c34eae882574be85ff36a2` | NO, edited (see Task 7) |
@@ -284,3 +286,10 @@ The delivered report is retired from the library, so the copied report pages and
 | `web/components.js` | `runSteps` takes the step state `stopped` (word "interrupted"; labelled mark `stopped`, the warning tone and `triangle-alert`, word "Interrupted"); `RUN_MARKS` gains it | `run_events.progress` ends the running module when the run stops; it read "running" for good |
 | `web/screen.css` | `.step.stopped` amber in the compact bar, neutral on the labelled card (`.steps-l`), `GrayText` under forced colours | the stopped segment reads apart from done and running |
 | `web/components.test.cjs` | A `runSteps` test for the stopped step, compact and labelled | covers the above |
+
+Accent changed from teal to blue (owner, 2026-11-25):
+
+| File | Change | Why |
+| --- | --- | --- |
+| `web/screen.css` | `--green` `#0f8048` to `#1d4ed8`; `--series-2` `#1eff8f` and `--series-2-ln` `#0f8048` to `#341b55` | the status green follows the web register's Success mark, the second series its chart slot 2 (`docs/design/design-system.md`) |
+| `web/static.test.cjs` | the three expected token values | covers the above |

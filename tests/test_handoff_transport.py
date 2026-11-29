@@ -2,14 +2,15 @@
 
 import hashlib
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from deploy_workflow.model.handoff import HandoffExecutor, ModuleTools
+from deploy_vii.inputs.csv_text import CsvDecodeError
+from deploy_workflow.model.handoff import HandoffExecutor, ModuleTools, _pages, _read_pages
 from deploy_workflow.model.handoff_transport import (
     MAX_CHUNK_BYTES,
     MAX_HEADING_CHARS,
@@ -189,9 +190,54 @@ def test_compact_prompt_guard_stops_accumulated_requests_with_headroom(tmp_path)
         loop._guard_compact_request(task, oversized)
 
 
+def test_d08_opus_compact_prompt_guard_and_estimate_use_2_39_bytes_per_token(tmp_path) -> None:
+    class OfflineOpus:
+        config_id = "copilot-opus-medium"
+        ruling = Path("test-ruling")
+
+    loop = HandoffExecutor(
+        tmp_path / "opus-guard",
+        adapter=OfflineOpus(),
+        cap_usd=Decimal(1),
+        check=lambda *_: (),
+        events=tmp_path / "opus-guard",
+    )
+    # 400,000 bytes passes under 3.85 (103,897 <= 144,000); refuses at 2.39 (167,365 > 144,000).
+    with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
+        loop._guard_compact_request(_CP3, _request_of_bytes(400_000))
+    # Exact boundary for 144,000 input limit at 2.39: floor(144,000 * 2.39) = 344,160 bytes.
+    loop._guard_compact_request(_CP3, _request_of_bytes(344_160))
+    with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
+        loop._guard_compact_request(_CP3, _request_of_bytes(344_161))
+
+    # compact_prompt_estimated records ceil(prompt_bytes / 2.39) for copilot-opus-medium.
+    opus_run = tmp_path / "opus-run"
+
+    class OpusAdapter(Adapter):
+        config_id = "copilot-opus-medium"
+        ruling = Path("synthetic")
+
+    reply = replace(
+        turn(ToolCall("w", "write_handoff", {"markdown": GOOD.decode()})),
+        billed_usd=Decimal("0.01"),
+    )
+    run_loop = HandoffExecutor(
+        opus_run, adapter=OpusAdapter(reply), cap_usd=Decimal(10), check=check, events=opus_run
+    )
+    current = replace(task(), module_id="CP-3", handoffs={"CP-1": b"## Findings\nRevenue 100.\n"})
+    assert run_loop(current) == GOOD
+    (invocation,) = opus_run.glob("modules/*/invocation.json")
+    (estimate,) = (
+        event
+        for event in read_events(opus_run / EVENTS)
+        if event["event"] == "compact_prompt_estimated"
+    )
+    assert estimate["estimated_input_tokens"] == (invocation.stat().st_size * 100 + 238) // 239
+
+
 def test_oversized_compact_repair_stops_before_reserving_or_sending(tmp_path) -> None:
     adapter = Adapter()
-    adapter.config_id = "copilot-sol-medium"
+    adapter.config_id = "copilot-opus-medium"
     repair = replace(task(), module_id="CP-5", attempt=2, draft=b"x" * 400_000)
     loop = HandoffExecutor(
         tmp_path, adapter=adapter, cap_usd=Decimal(10), check=check, events=tmp_path
@@ -202,6 +248,122 @@ def test_oversized_compact_repair_stops_before_reserving_or_sending(tmp_path) ->
     (stop,) = read_events(tmp_path / EVENTS)
     assert stop["event"] == "compact_prompt_stopped" and stop["module"] == "CP-5"
     assert stop["estimated_input_tokens"] > stop["input_limit"] == 100_000
+
+
+# A configuration the price covers at the long tier is stopped where its hold would be: the
+# input bound ceil(bytes / 3) + 4096 over 1,050,000 tokens, so 3 * (1,050,000 - 4096) bytes pass
+# and one more does not. The sizes are worked by hand; the request's own JSON is measured with
+# the standard library.
+_HOLD_BYTES = 3 * (1_050_000 - 4096)
+
+
+def _request_of_bytes(total: int) -> TurnRequest:
+    def size(pad: int) -> int:
+        req = TurnRequest((Message("user", "x" * pad),), (), 16_000, "medium")
+        return len(json.dumps(asdict(req), separators=(",", ":")).encode())
+
+    pad = total - size(0)
+    assert pad > 0 and size(pad) == total
+    return TurnRequest((Message("user", "x" * pad),), (), 16_000, "medium")
+
+
+def _sol_loop(tmp_path: Path, budget: int | None = None) -> HandoffExecutor:
+    """A copilot-sol-medium executor whose adapter answers ``long_tier_budget`` with ``budget``
+    (None: no confirmed long tier)."""
+
+    class OfflineCopilot:
+        config_id = "copilot-sol-medium"
+        ruling = Path("test-ruling")
+
+        def long_tier_budget(self, invocation_digest: str) -> int | None:
+            return budget
+
+    return HandoffExecutor(
+        tmp_path, adapter=OfflineCopilot(), cap_usd=Decimal(1), check=lambda *_: (), events=tmp_path
+    )
+
+
+_CP3 = SimpleNamespace(module_id="CP-3")
+
+
+def test_x1_a_covered_seed_of_150k_tokens_is_stopped_on_every_tier(tmp_path) -> None:
+    # 150,000 estimated tokens at 3.85 bytes each: the seed has no tier yet, so the old limits hold
+    request = _request_of_bytes(150_000 * 385 // 100)
+    for name, budget in (("none", None), ("long", 922_000)):
+        loop = _sol_loop(tmp_path / name, budget)
+        with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
+            loop._seed_request(_CP3, list(request.messages), request.tools, "medium")
+        assert not (tmp_path / name / "modules").exists()
+        (stop,) = read_events(tmp_path / name / EVENTS)
+        assert stop["event"] == "compact_prompt_stopped" and stop["input_limit"] == 100_000
+
+
+def test_x1_a_later_turn_on_a_confirmed_long_tier_passes_150k_tokens(tmp_path) -> None:
+    request = _request_of_bytes(150_000 * 385 // 100)
+    loop = _sol_loop(tmp_path, 922_000)
+    loop._guard_compact_request(_CP3, request, digest="d" * 64)
+    assert not (tmp_path / EVENTS).exists()
+
+
+def test_x1_a_later_turn_not_confirmed_is_stopped_at_150k_tokens(tmp_path) -> None:
+    request = _request_of_bytes(150_000 * 385 // 100)
+    loop = _sol_loop(tmp_path)
+    with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
+        loop._guard_compact_request(_CP3, request, digest="d" * 64)
+    (stop,) = read_events(tmp_path / EVENTS)
+    # 160,000 combined less the 16,000 output
+    assert stop["input_limit"] == 144_000 and stop["combined_limit"] == 160_000
+
+
+def test_x2_opus_keeps_the_compact_limits(tmp_path) -> None:
+    class OfflineOpus:
+        config_id = "copilot-opus-medium"
+        ruling = Path("test-ruling")
+
+    loop = HandoffExecutor(
+        tmp_path, adapter=OfflineOpus(), cap_usd=Decimal(1), check=lambda *_: (), events=tmp_path
+    )
+    request = _request_of_bytes(165_000 * 385 // 100)  # over 160,000 less the 16,000 output
+    with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
+        loop._guard_compact_request(SimpleNamespace(module_id="CP-3"), request)
+    (stop,) = read_events(tmp_path / EVENTS)
+    assert stop["event"] == "compact_prompt_stopped" and stop["combined_limit"] == 160_000
+
+
+def test_x3_a_confirmed_long_turn_over_the_hold_bound_is_stopped(tmp_path) -> None:
+    loop = _sol_loop(tmp_path, 1_050_000)
+    request = _request_of_bytes(_HOLD_BYTES + 1)
+    with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
+        loop._guard_compact_request(_CP3, request, digest="d" * 64)
+    (stop,) = read_events(tmp_path / EVENTS)
+    assert stop["event"] == "compact_prompt_stopped" and stop["module"] == "CP-3"
+    assert stop["input_limit"] == 1_050_000
+    # F3: the combined limit is the hold bound plus the output, not the bound alone
+    assert stop["combined_limit"] == 1_050_000 + 16_000
+
+
+def test_x4_a_confirmed_long_turn_exactly_at_the_hold_bound_is_not_stopped(tmp_path) -> None:
+    loop = _sol_loop(tmp_path, 1_050_000)
+    loop._guard_compact_request(_CP3, _request_of_bytes(_HOLD_BYTES), digest="d" * 64)
+    assert not (tmp_path / EVENTS).exists()
+
+
+def test_h1_a_confirmed_long_turn_over_the_long_budget_is_stopped(tmp_path) -> None:
+    # B = 500,000 tokens: 1,925,000 bytes pass the estimate, one more does not
+    loop = _sol_loop(tmp_path, 500_000)
+    loop._guard_compact_request(_CP3, _request_of_bytes(1_925_000), digest="d" * 64)
+    with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
+        loop._guard_compact_request(_CP3, _request_of_bytes(1_925_001), digest="d" * 64)
+    (stop,) = read_events(tmp_path / EVENTS)
+    assert stop["input_limit"] == 500_000
+
+
+def test_f3_the_stop_text_names_the_hold_bound(tmp_path) -> None:
+    loop = _sol_loop(tmp_path, 1_050_000)
+    request = _request_of_bytes(_HOLD_BYTES + 1)
+    with pytest.raises(ValueError, match="hold bound") as raised:
+        loop._guard_compact_request(_CP3, request, digest="d" * 64)
+    assert "1,066,000" in str(raised.value) and "serialized-byte estimate" not in str(raised.value)
 
 
 def test_read_result_is_exact_or_withheld_as_a_whole(tmp_path) -> None:
@@ -278,3 +440,31 @@ def test_compact_exchange_refuses_credentials_that_span_the_chunk_boundary(tmp_p
     with pytest.raises(ValueError, match="upstream handoff contains credential-like content"):
         loop(current)
     assert adapter.requests == []
+
+
+def test_a_csv_source_reads_as_windows_1252_when_it_is_not_utf_8_and_a_text_file_does_not() -> None:
+    raw = "Name,Note\nCaf\u00e9,\u201cquoted\u201d\n".encode("cp1252")
+    assert _read_pages("export.csv", raw) == ["Name,Note\nCafé,\u201cquoted\u201d\n"]
+    assert _read_pages("EXPORT.CSV", raw) == _read_pages("export.csv", raw)
+    with pytest.raises(UnicodeDecodeError):
+        _read_pages("export.txt", raw)  # only a CSV is read as Windows-1252
+    with pytest.raises(CsvDecodeError):
+        _read_pages("export.csv", b"a,b\x81\n")
+
+
+def test_the_page_cache_keeps_a_csv_read_apart_from_a_text_read_of_the_same_bytes() -> None:
+    raw = "Caf\u00e9,1\n".encode("cp1252")
+    assert _pages("same-bytes.csv", raw) == ["Café,1\n"]
+    with pytest.raises(UnicodeDecodeError):
+        _pages("same-bytes.txt", raw)
+    with pytest.raises(UnicodeDecodeError):
+        _pages("other-bytes.txt", raw + b" ")  # a text read first, then the CSV
+    assert _pages("other-bytes.csv", raw + b" ") == ["Café,1\n "]
+
+
+def test_a_utf_8_csv_source_keeps_its_page_text_and_its_byte_order_mark() -> None:
+    text = "\ufeffBorrower,Par\n" + "".join(f"Fern {n:04d} S.\u00e0 r.l.,{n}\n" for n in range(900))
+    pages = _read_pages("holdings.csv", text.encode())
+    assert pages == [text[i : i + 12000] for i in range(0, len(text), 12000)]
+    assert len(pages) == 2 and pages[0].startswith("\ufeffBorrower")
+    assert _pages("holdings.csv", text.encode()) == pages

@@ -19,14 +19,13 @@ import re
 import shutil
 import subprocess
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
 import test_cpos_launch as launched
-from test_library_page_browser import chrome, visit
+from browser_helper import chrome
 
 from deploy_workflow.inbox import runs as inbox_runs
 from react_frontend import make_server
@@ -49,32 +48,33 @@ FILING_NO_RATE = (
 RATE_LOCATOR = "AR note 3, p.97"
 
 T418_HEAD = (
-    "| Instrument | Type | Carrying Value | Principal | Drawn | Commitment | Security | Ranking | "
-    "Currency | Reporting Currency Amount | FX Rate | Coupon or Margin | Rate Type | "
-    "Reference Rate | Spread (bps) | Floor (bps) | Maturity | Annual Amortisation | Source |"
+    "| Instrument | Type | Asset type | Carrying Value | Principal | Drawn | Commitment "
+    "| Security | Ranking | Currency | Reporting Currency Amount | FX Rate | Coupon or Margin "
+    "| Rate Type | Reference Rate | Spread (bps) | Floor (bps) | Maturity | Annual Amortisation "
+    "| Source |"
 )
 NA = "Not applicable"
 # Three facilities of one issuer reporting in {code}: its own; a EUR one whose filing states the
 # {code} amount (900 EUR = 600 {code}); a USD one converted at the stated rate (125 x 0.80 = 100).
 OWN_ROW = (
-    "| {code} term loan | Term loan | 700 | 700 | 700 | 700 | Secured | Senior | {code} | 700 "
-    f"| {NA} | 6.00% | Fixed | {NA} | {NA} | {NA} | 2030-06-30 | 0 | AR p.86 |"
+    "| {code} term loan | Term loan | loan | 700 | 700 | 700 | 700 | Secured | Senior | {code} "
+    f"| 700 | {NA} | 6.00% | Fixed | {NA} | {NA} | {NA} | 2030-06-30 | 0 | AR p.86 |"
 )
 EUR_ROW = (
-    "| EUR notes | Notes | 900 | 900 | 900 | 900 | Unsecured | Senior | EUR | 600 "
+    "| EUR notes | Notes | bond | 900 | 900 | 900 | 900 | Unsecured | Senior | EUR | 600 "
     f"| {NA} | 5.00% | Fixed | {NA} | {NA} | {NA} | 2031-06-30 | 0 "
     "| AR p.87; {code} amount AR p.88 |"
 )
 USD_ROW_RATE = (
-    "| Dollar notes | Notes | 125 | 125 | 125 | 125 | Unsecured | Senior | USD | 100 "
+    "| Dollar notes | Notes | bond | 125 | 125 | 125 | 125 | Unsecured | Senior | USD | 100 "
     f"| 0.80 {{code}}/USD | 7.00% | Fixed | {NA} | {NA} | {NA} | 2032-06-30 | 0 "
     f"| AR p.89; rate {RATE_LOCATOR} |"
 )
 NO_AMOUNT = "Not supplied: the filing states no {code} amount and the sources state no rate"
 USD_ROW_NO_RATE = (
-    f"| Dollar notes | Notes | 125 | 125 | 125 | 125 | Unsecured | Senior | USD | {NO_AMOUNT} "
-    f"| Not supplied: no rate is stated | 7.00% | Fixed | {NA} | {NA} | {NA} | 2032-06-30 | 0 "
-    "| AR p.89 |"
+    "| Dollar notes | Notes | bond | 125 | 125 | 125 | 125 | Unsecured | Senior | USD "
+    f"| {NO_AMOUNT} | Not supplied: no rate is stated | 7.00% | Fixed | {NA} | {NA} | {NA} "
+    "| 2032-06-30 | 0 | AR p.89 |"
 )
 # The total that depends on the Dollar notes: contractual principal in the reporting currency
 # (700 + 600 + 100 = 1,400 when the rate is stated; otherwise it cannot be calculated).
@@ -125,7 +125,7 @@ def cp1_answer(text: str, code: str, *, rate_stated: bool) -> str:
     unit = f"{code}m"
     usd_row = USD_ROW_RATE if rate_stated else USD_ROW_NO_RATE
     rows = "\n".join(row.format(code=code) for row in (OWN_ROW, EUR_ROW, usd_row))
-    t418 = f"### T4.18 Debt instruments\n\n{T418_HEAD}\n{'| --- ' * 19}|\n{rows}\n\n"
+    t418 = f"### T4.18 Debt instruments\n\n{T418_HEAD}\n{'| --- ' * 20}|\n{rows}\n\n"
     text = once(text, STUB, FINANCIALS.format(unit=unit))
     text = once(text, "| debt | 600 |", "| debt | 1400 |")
     # The maturity schedule must add to the principal (the launcher's tie): 500 + 150 + 750 = 1,400.
@@ -141,15 +141,20 @@ def cp1_answer(text: str, code: str, *, rate_stated: bool) -> str:
 
 
 def forecast_block(code: str) -> str:
-    base = {k: {"amount": v, "reason": None} for k, v in launched.BASE.items()}
-    base["debt"] = {"amount": "1400", "reason": None}
+    base = {
+        k: {"amount": v, "reason": None, "row": k, "period": "FY2025"}
+        for k, v in launched.BASE.items()
+    }
+    base["debt"] = {"amount": "1400", "reason": None, "row": "debt", "period": "FY2025"}
     facility = {k: v.format(code=code) if isinstance(v, str) else v for k, v in FACILITY.items()}
-    return launched.forecast_block(currency=code, scale=1, base=base, facilities=[facility])
+    return launched.forecast_block(
+        currency=code, scale=1, base=base, years=launched.AFTER_FY2025, facilities=[facility]
+    )
 
 
 class Built:
-    """One launched run: its folders, what the launcher printed and the pages read from both
-    libraries (the connected report and the static library)."""
+    """One launched run: its folders, what the launcher printed and the pages read from the
+    connected React report."""
 
     def __init__(self, out: Path, workspace: Path, printed: tuple[str, str]):
         self.out, self.workspace = out, workspace
@@ -157,7 +162,6 @@ class Built:
         (receipt,) = (out / "deliveries").glob("*/delivery.json")
         self.delivery = receipt.parent
         self.pages: dict[str, str] = {}
-        self.static: dict[str, str] = {}
 
     def delivered(self, name: str) -> str:
         return (self.delivery / name).read_text(encoding="utf-8")
@@ -173,25 +177,23 @@ def plain(dom: str) -> str:
     return " ".join(html.unescape(stripped).split())
 
 
-def static_pages(workspace: Path) -> dict[str, str]:
-    """The static library's pages (`library/index.html`, opened from disk)."""
-    routes = {
-        "Overview": "#W-Overview/overview",
-        "Changes": "#W-Changes/changes",
-        "CP-1": "#CP-1",
-        "CP-2D": "#CP-2D",
-        "CP-2G": "#CP-2G",
-        "Forecast": "#W-Forecast/none",
-        "Evidence": "#W-Evidence/sources",
+def read_pages(base: str, routes: dict[str, str], ready: str) -> dict[str, str]:
+    """Read every route with one Chrome process and wait for the run to render."""
+    request = {
+        "chrome": chrome(),
+        "routes": {name: base + route for name, route in routes.items()},
+        "ready": ready,
     }
-    index = workspace / "library/index.html"
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        shown = pool.map(lambda route: visit(index, f"{route}?c={RUN}"), routes.values())
-        pages = {}
-        for name, (dom, console) in zip(routes, shown, strict=True):
-            assert console == [], (name, console)
-            pages[name] = plain(dom)
-    return pages
+    captured = subprocess.run(
+        ["node", str(ROOT / "web/scripts/reporting-currency-pages.mjs")],
+        input=json.dumps(request),
+        capture_output=True,
+        text=True,
+        timeout=80,
+        check=False,
+    )
+    assert captured.returncode == 0, captured.stderr
+    return {name: plain(dom) for name, dom in json.loads(captured.stdout).items()}
 
 
 def react_pages(workspace: Path, trace: str) -> dict[str, str]:
@@ -215,6 +217,10 @@ def _react_pages(workspace: Path, service: Path, trace: str) -> dict[str, str]:
         "Evidence": "#evidence",
         "Trace": f"#evidence/{trace}",
         **{code: f"#modules/{code}" for code in ("CP-1", "CP-2D", "CP-3C", "CP-4C", "CP-2G")},
+        # The module's statements and registers sit behind its records disclosure; the address
+        # opens it, so the debt-principal table is read where a reader finds it.
+        "CP-1 records": "#modules/CP-1/records",
+        "CP-1 principal": "#modules/CP-1/records/Debt%20principal%20to%20carrying%20value",
     }
     with make_server(service, web=dist, read_only=True) as server:
         worker = threading.Thread(target=server.serve_forever)
@@ -229,28 +235,7 @@ def _react_pages(workspace: Path, service: Path, trace: str) -> dict[str, str]:
             )
             inbox_runs.save(server.scheduler.layout, record)
             base = f"http://127.0.0.1:{server.server_address[1]}/report/{RUN}"
-            binary = chrome()
-
-            def dump(route: str) -> str:
-                done = subprocess.run(
-                    [
-                        binary,
-                        "--headless=new",
-                        "--disable-gpu",
-                        "--window-size=1280,900",
-                        "--virtual-time-budget=15000",
-                        "--dump-dom",
-                        base + route,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
-                    check=True,
-                )
-                return plain(done.stdout)
-
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                return dict(zip(routes, pool.map(dump, routes.values()), strict=True))
+            return read_pages(base, routes, "#report-title")
         finally:
             server.shutdown()
             worker.join()
@@ -290,7 +275,6 @@ def build(code: str, rate_stated: bool, provider_fixture, tmp_path_factory, caps
     sha = hashlib.sha256(cp1.read_bytes()).hexdigest()
     trace = f"{RUN}%2Fdeliveries%2F{built.delivery.name}%2FCP-1.md~{sha}-{line}"
     built.pages = react_pages(tmp_path, trace)
-    built.static = static_pages(tmp_path)
     _BUILT[key] = built
     return built
 
@@ -310,37 +294,58 @@ def gbp_no_rate(provider, tmp_path_factory, capsys) -> Built:
     return build("GBP", False, provider, tmp_path_factory, capsys)
 
 
-# What the pages must show, each worked by hand from the synthetic text above through the
-# formatter's forms (`£1,250m`, `CHF 1,250m`; PR 44's tests pin the same forms).
+# What the pages must show, each worked by hand from the synthetic text above. Under
+# `docs/rulings/2026-11-26-money-unit-symbols.md`, reader pages draw GBP as `£` (`£2,250m`, `£m`)
+# and CHF (no single-character symbol) with its ISO code (`CHF 2,250m`, `CHFm`), while stored
+# values (`forecast_exact.json`, `data.js`, static library) keep `GBP millions`/`GBPm`; none may
+# show a dollar sign.
 SHOWN = {
     "GBP": {
-        "liquidity": "Total liquidity at period end £1,250m +£150m vs FY2023",
-        "cash flow": "Free cash flow (operating cash flow less capex), twelve months £95.5m "
-        "+£15.5m vs FY2023",
-        "net debt": "Net debt at period end £1,125m -£75m vs FY2023",
-        "principal": "Contractual principal £1,400m FY2024",
+        "overview": (
+            "Revenue £2,250m Better FY2024 Synthetic. from £2,100m in FY2023 (+£150m)",
+            "Cash £275m FY2024 Synthetic. from £300m in FY2023 (-£25m)",
+        ),
+        "net debt": "Earnings against debt and leverage · £m",
+        "records": "Unit: £m Metric FY2023 FY2024 Sources "
+        "Total liquidity at period end 1100 1250 "
+        "Free cash flow (operating cash flow less capex), twelve months 80 95.5 "
+        "Net debt at period end 1200 1125",
+        "principal": "Reporting unit: £m Period Contractual principal Reconciling items "
+        "Carrying value Basis and limitation Sources FY2024 1400 0 1400",
         "unit": "GBP millions",
+        "drawn unit": "£m",
+        "forecast unit": "£m",
     },
     "CHF": {
-        "liquidity": "Total liquidity at period end CHF 1,250m +CHF 150m vs FY2023",
-        "cash flow": "Free cash flow (operating cash flow less capex), twelve months CHF 95.5m "
-        "+CHF 15.5m vs FY2023",
-        "net debt": "Net debt at period end CHF 1,125m -CHF 75m vs FY2023",
-        "principal": "Contractual principal CHF 1,400m FY2024",
+        "overview": (
+            "Revenue CHF 2,250m Better FY2024 Synthetic. from CHF 2,100m in FY2023 (+CHF 150m)",
+            "Cash CHF 275m FY2024 Synthetic. from CHF 300m in FY2023 (-CHF 25m)",
+        ),
+        "net debt": "Earnings against debt and leverage · CHFm",
+        "records": "Unit: CHFm Metric FY2023 FY2024 Sources "
+        "Total liquidity at period end 1100 1250 "
+        "Free cash flow (operating cash flow less capex), twelve months 80 95.5 "
+        "Net debt at period end 1200 1125",
+        "principal": "Reporting unit: CHFm Period Contractual principal Reconciling items "
+        "Carrying value Basis and limitation Sources FY2024 1400 0 1400",
         "unit": "CHF millions",
+        "drawn unit": "CHFm",
+        "forecast unit": "CHFm",
     },
 }
-# The forecast the model's inputs state, worked by hand (revenue 1,000 growing 5%, 4%, 3%; margin
-# 30%, 31%, 32%; interest 700 x 6% on the term loan plus 700 x 6% on the remainder = 84 a year;
-# taxes and working capital 10% and capex 4% of revenue; distributions 20; no scheduled repayment).
+# The Financial foundation figure that carries net debt, in every currency: net, cash, gross debt.
+NET_DEBT = "FY2024 Net 1,125 · cash 275 · gross debt 1,400"
+# The forecast the model's inputs state, worked by hand (LTM FY2025 base plus FY2026E–FY2028E:
+# revenue 1,000 growing 5%, 4%, 3%; margin 30%, 31%, 32%; interest 700 x 6% on the term loan plus
+# 700 x 6% on the remainder = 84 a year; taxes and working capital 10% and capex 4% of revenue;
+# distributions 20; no scheduled repayment).
+# The grid opens on LTM FY2025 plus FY2026E–FY2028E totals; interest is under All rows.
 FORECAST_ROWS = (
-    "Interest 84 84 84",
-    "Model cash from operations 126 145 163",
-    "Cash proxy (not issuer free cash flow) 84 102 118",
-    "Closing cash 164 246 344",
-    "Closing debt 1,400 1,400 1,400",
-    "Accessible liquidity 214 296 394",
-    "Base case 84.00 101.64 118.46 Downside shock 12.60 25.54 38.07",
+    "Model cash from operations 234 126 145 163",
+    "Cash proxy (not issuer free cash flow) 194 84 102 118",
+    "Closing cash 100 164 246 344",
+    "Closing debt 1,400 1,400 1,400 1,400",
+    "Accessible liquidity 150 214 296 394",
 )
 OWNER_ROWS = {  # each module's money tables, as the canned answers write them
     "CP-2D.md": (
@@ -356,11 +361,13 @@ OWNER_ROWS = {  # each module's money tables, as the canned answers write them
         "| Value not distributed | 700 | {unit} |",
     ),
 }
-OWNER_PAGES = {
-    "CP-2D": "Liquidity bridge Chart Table Liquidity bridge 900 120 -450 570",
-    "CP-3C": "Refinancing need Chart Table Refinancing need n.a. 500 1,250 300",
-    "CP-4C": "Value allocation — scenario 1 Chart Table Value allocation — scenario 1 "
-    "2,000 -100 -1,080 -120 700",
+OWNER_PAGES = {  # each lead's figure, as written; the unit is checked beside it
+    "CP-2D": "Opening accessible liquidity 900 Free cash flow 120 Debt repayment -450 "
+    "Closing accessible liquidity 570",
+    "CP-3C": "FY2026 500 300 FY2027 1,250 Committed resources, FY2027 Not supplied "
+    "No commitment is stated",
+    "CP-4C": "Enterprise value 2,000 Restructuring costs -100 Senior secured distribution -1,080 "
+    "Unsecured distribution -120 Value not distributed 700",
 }
 
 
@@ -387,18 +394,32 @@ def run_in(code: str, built: Built) -> None:
     assert loan["name"] == f"{code} term loan"
     assert Decimal(loan["years"][0]["interest"]) == Decimal(42)
     assert Decimal(exact["unallocated_debt"]["amount"]) == Decimal(700)
+    years = {case: exact["outputs"][case]["years"] for case in ("REFERENCE", "DOWNSIDE")}
+    assert [Decimal(y["interest"]["amount"]) for y in years["REFERENCE"]] == [Decimal(84)] * 3
+    # The downside case is EBITDA x 0.8 and interest x 1.1 on the same paths: cash proxy
+    # 252 - 92.4 - 105 - 42 = 12.6 in FY2026E, then 25.536 and 38.07216.
+    assert [Decimal(y["fcf"]["amount"]) for y in years["DOWNSIDE"]] == [
+        Decimal("12.6"),
+        Decimal("25.536"),
+        Decimal("38.07216"),
+    ]
     pages = built.pages
-    assert shown["liquidity"] in pages["Overview"] and shown["cash flow"] in pages["Overview"]
-    assert shown["net debt"] in pages["Modules"] and shown["principal"] in pages["Modules"]
-    assert shown["net debt"] in pages["CP-1"]
+    assert all(figure in pages["Overview"] for figure in shown["overview"])
+    for name in ("Modules", "CP-1"):
+        assert shown["net debt"] in pages[name] and NET_DEBT in pages[name], name
+    assert shown["records"] in pages["CP-1 records"]
+    assert shown["principal"] in pages["CP-1 principal"]
     for module, text in OWNER_PAGES.items():
-        assert text in pages[module] and unit in pages[module], module
-    assert shown["unit"] in pages["Forecast"]
+        assert text in pages[module] and shown["drawn unit"] in pages[module], module
+    assert f"Units {shown['drawn unit']}" in pages["Forecast"]
     assert all(row in pages["Forecast"] for row in FORECAST_ROWS)
-    assert f"Base case 118.46 Cash proxy · FY2027E · {shown['unit']}" in pages["Forecast"]
-    for name in ("Overview", "Modules", "Forecast", "CP-1", "CP-2D", "CP-3C", "CP-4C"):
+    assert f"Cash proxy, Base case · {shown['forecast unit']} 118 FY2028E" in pages["Forecast"]
+    # Net leverage at FY2028E as drawn: base (1,400 - 344) / 359.92 = 2.93x; downside, closing
+    # cash 116.21 after three years of 20 distributions, (1,400 - 116.21) / 287.94 = 4.46x.
+    assert "2.93x Base case" in pages["Forecast"] and "4.46x Downside shock" in pages["Forecast"]
+    names = ("Overview", "Modules", "Forecast", "CP-1", "CP-1 records", "CP-1 principal")
+    for name in (*names, "CP-2D", "CP-3C", "CP-4C"):
         assert "US$" not in pages[name] and "$" not in pages[name].replace("US$", ""), name
-    assert unit in built.static["CP-1"] and unit in built.static["CP-2D"], "static library"
 
 
 @pytest.mark.browser
@@ -426,20 +447,44 @@ def test_p3_delivery_and_the_library_carry_and_draw_the_not_calculable_total_the
     )
     delivered = gbp_no_rate.delivered("CP-1.md")
     assert cells in delivered and row in delivered
-    page = gbp_no_rate.pages["CP-1"]
-    assert f"FY2024 {reason} Not supplied: synthetic 1400 GBPm" in page
-    assert "Contractual principal £" not in page and "Contractual principal" in page
+    page = gbp_no_rate.pages["CP-1 principal"]
+    assert (
+        f"Reporting unit: £m Period Contractual principal Reconciling items Carrying value "
+        f"Basis and limitation Sources FY2024 {reason} Not supplied: synthetic 1400" in page
+    )
     # Neither a zero nor a partial total (700 + 600 = 1,300, or 700 or 600 alone) stands in.
-    files = [p.read_text(encoding="utf-8") for p in gbp_no_rate.delivery.glob("*") if p.is_file()]
-    assert not any(re.search(r"\b1,?300\b", text) for text in files)
-    assert not any(re.search(r"£\s?(?:0|1,300|700|600)m", t) for t in gbp_no_rate.pages.values())
-    assert "Contractual principal £1,400m FY2024" in gbp.pages["CP-1"]  # with the rate: calculated
+    # The Forecast model's LTM FY2025 base net debt is 1,400 debt - 100 cash = 1,300 (present in
+    # both the rate and no-rate runs); no other delivered file or rendered page may contain 1,300.
+    non_calc_files = [
+        p.read_text(encoding="utf-8")
+        for p in gbp_no_rate.delivery.glob("*")
+        if p.is_file() and p.name != "calculation.json"
+    ]
+    assert not any(re.search(r"\b1,?300\b", text) for text in non_calc_files)
+    calc_without_ltm_net_debt = re.sub(
+        r'"net_debt":\s*\{\s*"amount":\s*"1300",\s*"reason":\s*null\s*\}',
+        "",
+        gbp_no_rate.delivered("calculation.json"),
+    )
+    assert not re.search(r"\b1,?300\b", calc_without_ltm_net_debt)
+    partial = r"(?:£\s?|GBP )(?:0|1,300|700|600)m\b"
+    assert not any(re.search(partial, t) for t in gbp_no_rate.pages.values())
+    # The pages print bare figures too; a bare 1,300 outside Forecast's LTM net-debt row would be
+    # the partial contractual-principal total.
+    for name, text in gbp_no_rate.pages.items():
+        checked = (
+            text.replace("Net debt (all modelled cash deducted) 1,300 1,236 1,154 1,056", "")
+            if name == "Forecast"
+            else text
+        )
+        assert not re.search(r"\b1,?300\b", checked), name
+    assert SHOWN["GBP"]["principal"] in gbp.pages["CP-1 principal"]  # with the rate: calculated
 
 
 @pytest.mark.browser
 def test_p4_the_rate_locator_is_drawn_only_on_evidence(gbp):
     assert RATE_LOCATOR in gbp.pages["Trace"] and "0.80 GBP/USD" in gbp.pages["Trace"]
-    for name, text in {**gbp.pages, **gbp.static}.items():
+    for name, text in gbp.pages.items():
         if name != "Trace":
             assert RATE_LOCATOR not in text and "p.97" not in text, name
 
@@ -453,8 +498,11 @@ ALLOWED = (
     (r"(?<=\| )USD(?= \| 100 \|)", "the Dollar notes' `Currency` cell (table text)"),
     (r'(?<=")USD(?=", "100", )', "its `Currency` cell (library data)"),
     (r"(?<=Senior )USD(?= 100 )", "the Dollar notes' `Currency` cell (page text)"),
-    (r"(?<=Currency )USD(?= Reporting Currency Amount 100)", "its `Currency` cell (static page)"),
-    (r'(?<="field": "c7",\n {10}"amount": null,\n {10}"text": ")USD', "its `Currency` cell (view)"),
+    (
+        r"(?<=Currency — )USD(?= Reporting Currency Amount — 100)",
+        "its `Currency` cell (the Evidence trace's field list)",
+    ),
+    (r'(?<="field": "c8",\n {10}"amount": null,\n {10}"text": ")USD', "its `Currency` cell (view)"),
     # `chart_unit` is the money class's tag in the delivery request (`HandoffRoute.chart_unit`,
     # "x" | "US$m" | "%"), the same for every run whatever its currency. It is a scale and
     # decimals class, not a unit: no displayed value reads it. Renaming it is parked (final review
@@ -482,7 +530,6 @@ def us_dollar_hits(built: Built) -> list[str]:
     del data["workspace"]["visuals"]
     texts["library data.js"] = json.dumps(data, ensure_ascii=False)
     texts.update({f"connected page {name}": text for name, text in built.pages.items()})
-    texts.update({f"static page {name}": text for name, text in built.static.items()})
     return [
         f"{name}: ...{text[max(0, m.start() - 60) : m.end() + 40]}..."
         for name, raw in texts.items()

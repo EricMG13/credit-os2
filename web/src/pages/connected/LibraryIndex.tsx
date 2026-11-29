@@ -1,58 +1,32 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type Dispatch,
-  type ReactNode,
-  type SetStateAction,
-} from "react";
-import { ArrowRight, BookOpen01, FileSearch02 } from "@untitledui/icons";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { ArrowUp, BookOpen01, SearchLg } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { Callout } from "@/components/alert/Alert";
-import { StatusBadge } from "@/components/status/StatusBadge";
-import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/button-group";
 import { PageHeader } from "../../shell/PageHeader";
-import { TextLink } from "../run/TextLink";
-import { card, field, heading, label } from "./layout";
-import {
-  containsReference,
-  getLibraryIndex,
-  readerText,
-  getSnapshot,
-  outputEntries,
-  evidenceHref,
-  evidenceToken,
-  resolveEvidenceLocation,
-  reportPath,
-  runPathway,
-  type CatalogueRun,
-  publishedRunForFolder,
-  type Snapshot,
-  type LibraryIndex,
-} from "./publishedReport";
-import { HeadlineFigures } from "./HeadlineFigures";
+import { card } from "./layout";
+import { useCanStart } from "./startAction";
+import { getLibraryIndex, type LibraryIndex } from "./publishedReport";
 import { isUnreachable } from "./useResource";
-import { asOfDate } from "./runFigures";
-import { buildReportView, headlineSources } from "./reportView";
-import { traceForLine } from "./ReportContent";
-import { plainText, richParts } from "./richText";
+import { ChipGroup } from "@/components/kit/Chip";
 import {
-  isIssuerAssessment,
-  issuerGroups,
-  issuerPassageBody,
-  leadIdentity,
-  publishedLead,
-  relatedIssuerReports,
-  reportDate,
-  scopeLabel,
-  selectIssuerEntry,
-} from "./issuerEntry";
+  groupIssuers,
+  libraryChoices,
+  matchesQuery,
+  RUN_STATES,
+  sectorSlots,
+  type IssuerGroup,
+  type SectorSlot,
+} from "./libraryRows/group";
+import { figureChange, figureName } from "./libraryRows/FigureMark";
+import { Legend, type LegendColour, type LegendEntry } from "./report/leads/kit/marks/Legend";
+import { BETTER, WORSE } from "./visuals/signal/scales";
+import { FIGURE_KEYS, IssuerRow, ROW_COLUMNS } from "./libraryRows/IssuerRow";
+import { stated } from "./reportView";
 
-type LibraryFilters = { query: string; sector: string; pathway: string; layout: "cards" | "list" };
+type LibraryFilters = { query: string; sector: string; pathway: string; state: string };
 
 function filtersFromAddress(): LibraryFilters {
   const query = new URLSearchParams(window.location.search);
@@ -60,253 +34,62 @@ function filtersFromAddress(): LibraryFilters {
     query: query.get("q") ?? "",
     sector: query.get("sector") ?? "all",
     pathway: query.get("pathway") ?? "all",
-    layout: query.get("layout") === "list" ? "list" : "cards",
+    state: query.get("state") ?? "all",
   };
 }
 
-type CardFinding = { body: string; href: string };
-
-function LinkedFinding({ body, href }: CardFinding) {
-  return (
-    <div className="flex items-start justify-between gap-3">
-      <p className="reading-copy min-w-0 text-body text-text-secondary">
-        {richParts(body, readerText)}
-      </p>
-      <Button
-        href={href}
-        aria-label="Sources for this credit view"
-        color="tertiary"
-        size="sm"
-        iconLeading={FileSearch02}
-      >
-        View sources
-      </Button>
-    </div>
-  );
-}
-
-function metricIdentity(metric: CatalogueRun["metrics"][string] | undefined) {
-  const { value = null, unit = null, period = null } = metric ?? {};
-  return JSON.stringify([value, unit, period]);
-}
-
-const cardFindings = new Map<string, Promise<CardFinding | null>>();
-
-type CardRun = LibraryIndex["workspace"]["runs"][string];
-
-/** One publication of one run: a republished folder or date is a different card. */
-const cardKey = (run: CardRun, date: string) =>
-  JSON.stringify([
-    run.folder,
-    date,
-    run.pathway,
-    run.issuerKey,
-    run.publishedAt ?? null,
-    run.lead?.sha256 ?? null,
-  ]);
-
-/** Test seam: the cache is module state. */
-export function resetCardFindings() {
-  cardFindings.clear();
-}
-
-/** One download per publication while it is in flight or has a finding; no finding is asked again. */
-function cachedCardFinding(run: CardRun, date: string) {
-  const key = cardKey(run, date);
-  const cached = cardFindings.get(key);
-  if (cached) return cached;
-  const pending = specialistCardFinding(run, date, new AbortController().signal);
-  cardFindings.set(key, pending);
-  const evict = () => {
-    if (cardFindings.get(key) === pending) cardFindings.delete(key);
-  };
-  pending.then((finding) => {
-    if (!finding) evict();
-  }, evict);
-  return pending;
-}
-
-async function specialistCardFinding(
-  run: LibraryIndex["workspace"]["runs"][string],
-  date: string,
-  signal: AbortSignal,
-): Promise<CardFinding | null> {
-  const snapshot = await getSnapshot(signal, run.folder);
-  if (snapshot?.reportFolder !== run.folder) return null;
-  const admitted = publishedRunForFolder(snapshot.workspace.runs, run.folder);
-  if (!admitted) return null;
-  const [key, selected] = admitted;
-  if (
-    selected.asOf !== date ||
-    selected.pathway !== run.pathway ||
-    selected.issuerKey !== run.issuerKey
-  )
-    return null;
-  const { reportSpecialistOverview } = await import("./export/reportExport");
-  const finding = reportSpecialistOverview(buildReportView(snapshot, key, selected), selected, key)
-    ?.findings[0];
-  return finding
-    ? {
-        body: finding.body,
-        href: evidenceHref(run.folder, evidenceToken({ output: finding.owner }, finding.line)),
-      }
-    : null;
-}
-
-function SpecialistCardFinding({
-  run,
-  date,
-  unavailable,
-}: {
-  run: LibraryIndex["workspace"]["runs"][string];
-  date: string;
-  unavailable: ReactNode;
-}) {
-  const root = useRef<HTMLDivElement>(null);
-  const [finding, setFinding] = useState<CardFinding | null>();
-  useEffect(() => {
-    const target = root.current;
-    if (!target) return;
-    const controller = new AbortController();
-    const load = async () => {
-      const result = await cachedCardFinding(run, date).catch(() => null);
-      if (!controller.signal.aborted) setFinding(result);
-    };
-    const observer =
-      typeof IntersectionObserver === "undefined"
-        ? null
-        : new IntersectionObserver((entries) => {
-            if (!entries.some(({ isIntersecting }) => isIntersecting)) return;
-            observer?.disconnect();
-            void load();
-          });
-    if (observer) observer.observe(target);
-    else void load();
-    return () => {
-      observer?.disconnect();
-      controller.abort();
-    };
-  }, [date, run]);
-  return (
-    <div ref={root} className="min-h-px">
-      {finding === null ? unavailable : finding && <LinkedFinding {...finding} />}
-    </div>
-  );
-}
-
-function CreditView({
-  run,
-  date,
-  showUnavailableFinding,
-}: {
-  run: LibraryIndex["workspace"]["runs"][string] | undefined;
-  date: string;
-  showUnavailableFinding: boolean;
-}) {
-  const unavailable = showUnavailableFinding ? (
-    <p className="text-sm text-text-secondary">
-      A verified finding is unavailable for this report.
-    </p>
-  ) : null;
-  if (
-    run?.publicationVerified === true &&
-    (run.pathway === "relative_value" || run.pathway === "portfolio_decision")
-  )
+/** Whether a row draws a tint or an arrow-only cell, which the tint legend explains. */
+function drawsChange({ newest }: IssuerGroup) {
+  return FIGURE_KEYS.some((key) => {
+    const change = figureChange(key, newest.metrics[key]);
     return (
-      <SpecialistCardFinding
-        key={cardKey(run, date)}
-        run={run}
-        date={date}
-        unavailable={unavailable}
-      />
+      change !== undefined &&
+      (change.kind === "better" ||
+        change.kind === "worse" ||
+        change.sign === 1 ||
+        change.sign === -1)
     );
-  const lead = leadIdentity(run);
-  if (!run || !lead) return unavailable;
-  const href = `${reportPath(run.folder)}#evidence/${encodeURIComponent(lead.output)}~${lead.sha256}-${String(lead.line)}`;
-  const body = issuerPassageBody(lead.text);
-  if (containsReference(plainText(body)))
-    return <TextLink href={href}>Read this credit view in Evidence</TextLink>;
-  if (!publishedLead(run)) return unavailable;
-  return <LinkedFinding body={body} href={href} />;
+  });
 }
 
-function catalogueMetric(snapshot: Snapshot, id: string, key: string) {
-  const matches = snapshot.catalogue.real.filter((item) => item.id === id);
-  return matches.length === 1 ? matches[0]?.metrics[key] : undefined;
-}
-
-function resolveFigureSource(snapshot: Snapshot, catalogue: CatalogueRun, key: string) {
-  const match = publishedRunForFolder(snapshot.workspace.runs, catalogue.id);
-  if (!match) return null;
-  const [routeKey, run] = match;
-  const entries = outputEntries(snapshot, run, routeKey);
-  const foundations = entries.filter((entry) => entry.selected && entry.output.module === "CP-1");
-  if (foundations.length !== 1) return null;
-  const source = headlineSources(foundations[0], catalogue, run.folder)[key];
-  return source ? { entries, source, folder: run.folder } : null;
-}
-
-async function figureSource(catalogue: CatalogueRun, key: string, signal: AbortSignal) {
-  const snapshot = await getSnapshot(signal, catalogue.id);
-  if (!snapshot) return null;
-  if (
-    metricIdentity(catalogueMetric(snapshot, catalogue.id, key)) !==
-    metricIdentity(catalogue.metrics[key])
-  )
-    return null;
-  const result = resolveFigureSource(snapshot, catalogue, key);
-  if (!result) return null;
-  const { entries, source, folder } = result;
-  const prefix = evidenceHref(folder, "");
-  if (!source.href.startsWith(prefix)) return null;
-  const location = resolveEvidenceLocation(entries, source.href.slice(prefix.length));
-  if (!location || location.line === undefined) return null;
-  const trace = traceForLine(snapshot, location.entry, location.index, location.line);
-  return trace ? { trace, href: source.href } : null;
-}
-function LibraryFilter({
-  name,
-  choices,
-  value,
-  onChange,
-}: {
-  name: string;
-  choices: string[];
-  value: string;
-  onChange: (value: string) => void;
-}) {
+function TintSwatch({ colour }: { colour: string }) {
   return (
-    <label className={`${label} max-w-64`}>
-      {name}
-      <select
-        aria-label={name}
-        value={value}
-        onChange={(event) => {
-          onChange(event.currentTarget.value);
-        }}
-        className={field}
-      >
-        <option value="all">All</option>
-        {value !== "all" && !choices.includes(value) && (
-          <option value={value}>{value} (unavailable)</option>
-        )}
-        {choices.map((choice) => (
-          <option key={choice} value={choice}>
-            {choice}
-          </option>
-        ))}
-      </select>
-    </label>
+    <span
+      aria-hidden="true"
+      style={{ backgroundColor: colour }}
+      className="size-3 rounded-ds-xs border border-border-hairline"
+    />
   );
 }
 
-function AssessmentDate({ date }: { date: string }) {
-  return reportDate(date) ? (
-    <time className="tabular-nums" dateTime={date}>
-      {asOfDate(date)}
-    </time>
-  ) : (
-    "As-of date unavailable"
+/** A sector slot as the legend names its colour. */
+const CATEGORY = {
+  3: "category-3",
+  4: "category-4",
+  5: "category-5",
+  6: "category-6",
+  8: "category-8",
+} as const satisfies Record<SectorSlot, LegendColour>;
+
+/** What a tinted cell and a grey arrow mean, in words beside each swatch. */
+function TintLegend() {
+  return (
+    <div role="group" aria-label="Tint colours">
+      <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-text-secondary">
+        <li className="inline-flex items-center gap-1.5">
+          <TintSwatch colour={BETTER[1]} />
+          <span>Green: better</span>
+        </li>
+        <li className="inline-flex items-center gap-1.5">
+          <TintSwatch colour={WORSE[1]} />
+          <span>Orange: worse</span>
+        </li>
+        <li className="inline-flex items-center gap-1.5">
+          <ArrowUp aria-hidden="true" className="size-3 flex-none text-text-secondary" />
+          <span>Grey arrow: no better or worse is drawn</span>
+        </li>
+      </ul>
+    </div>
   );
 }
 
@@ -319,250 +102,148 @@ function MatchRuns({
   filters: LibraryFilters;
   setFilters: Dispatch<SetStateAction<LibraryFilters>>;
 }) {
-  const { layout } = filters;
   const search = useRef<HTMLInputElement>(null);
-  const groups = issuerGroups(snapshot);
-  const items = [...groups.values()].flat();
-  const sectors = [
-    ...new Set(items.map(({ catalogue }) => catalogue.sector).filter(Boolean)),
-  ].sort();
-  const pathways = [
-    ...new Set(
-      items
-        .map(({ run, catalogue }) => runPathway(run ?? { pathway: null }, catalogue))
-        .filter(Boolean),
-    ),
-  ].sort();
-  const query = filters.query.trim().toLowerCase();
-  const cards = [...groups].flatMap(([key, entries]) => {
-    const pathwayFiltered = filters.pathway !== "all";
-    const candidates = pathwayFiltered
-      ? entries.filter(
-          ({ run, catalogue }) =>
-            runPathway(run ?? { pathway: null }, catalogue) === filters.pathway,
-        )
-      : entries;
-    const selected = selectIssuerEntry(candidates, pathwayFiltered);
-    if (!selected) return [];
-    const { catalogue } = selected;
-    const matches = candidates.some(({ catalogue: item }) =>
-      [item.name, item.issuer, item.title, item.sector, item.period, item.date].some((value) =>
-        value.toLowerCase().includes(query),
-      ),
+  // A pathway filter changes which run stands for each issuer, so the groups follow it.
+  const groups = groupIssuers(snapshot, filters.pathway);
+  const { sectors, pathways } = libraryChoices(snapshot);
+  const states = RUN_STATES.filter((state) => groups.some((group) => group.state === state));
+  const rows = groups.filter(
+    (group) =>
+      matchesQuery(group, filters.query) &&
+      (filters.sector === "all" || group.newest.sector === filters.sector) &&
+      (filters.state === "all" || group.state === filters.state),
+  );
+  // The column header carries the qualified label when every row that states the figure shares it.
+  const stating = rows.filter((group) => stated(group.newest.metrics.coverage));
+  const coverageName = figureName(
+    "coverage",
+    "Interest cover",
+    stating[0]?.newest.metrics.coverage,
+  );
+  const coverageInHeader =
+    coverageName !== "Interest cover" &&
+    stating.every(
+      (group) =>
+        figureName("coverage", "Interest cover", group.newest.metrics.coverage) === coverageName,
     );
-    if (!matches || (filters.sector !== "all" && catalogue.sector !== filters.sector)) return [];
-    return [
-      {
-        key,
-        entries,
-        selected,
-        assessmentUnavailable: !pathwayFiltered && !isIssuerAssessment(selected.run),
-      },
-    ];
-  });
+  const slots = sectorSlots(snapshot);
+  const shownSectors = new Set(rows.map((group) => group.newest.sector).filter(Boolean));
+  const sectorLegend: LegendEntry[] = [...slots]
+    .filter(([sector]) => shownSectors.has(sector))
+    .map(([sector, slot]) => ({
+      kind: "dot",
+      tone: CATEGORY[slot],
+      text: sector,
+    }));
+  const tinted = rows.some(drawsChange);
+  const choose = (change: Partial<LibraryFilters>) => {
+    setFilters((previous) => ({ ...previous, ...change }));
+  };
   return (
     <div className="grid min-w-0 gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-end gap-3">
-          <label className={`${label} w-full max-w-md sm:min-w-40 sm:flex-1`}>
-            Search issuers
-            <input
-              ref={search}
-              type="search"
-              value={filters.query}
-              onChange={(event) => {
-                const query = event.currentTarget.value;
-                setFilters((previous) => ({ ...previous, query }));
-              }}
-              className={field}
-            />
-          </label>
-          <LibraryFilter
-            name="Sector"
+      <label className="relative block max-w-2xl">
+        <span className="sr-only">Search issuers</span>
+        <SearchLg
+          aria-hidden
+          className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-text-tertiary"
+        />
+        <input
+          ref={search}
+          type="search"
+          aria-label="Search issuers"
+          placeholder="Search issuers, sectors, dates"
+          value={filters.query}
+          onChange={(event) => {
+            choose({ query: event.currentTarget.value });
+          }}
+          className="h-10 w-full rounded-ds-md border border-border-control bg-surface-canvas pr-3 pl-9 text-body text-text-primary placeholder:text-text-tertiary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[480px]:min-h-11"
+        />
+      </label>
+      {/* A group with nothing to choose filters nothing, so it is not drawn. */}
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        {(sectors.length > 0 || filters.sector !== "all") && (
+          <ChipGroup
+            label="Sector"
             choices={sectors}
             value={filters.sector}
             onChange={(sector) => {
-              setFilters((previous) => ({ ...previous, sector }));
+              choose({ sector });
             }}
           />
-          <LibraryFilter
-            name="Pathway"
+        )}
+        {(pathways.length > 0 || filters.pathway !== "all") && (
+          <ChipGroup
+            label="Pathway"
             choices={pathways}
             value={filters.pathway}
             onChange={(pathway) => {
-              setFilters((previous) => ({ ...previous, pathway }));
+              choose({ pathway });
             }}
           />
-        </div>
-        <ButtonGroup
-          aria-label="Layout"
-          size="sm"
-          disallowEmptySelection
-          selectedKeys={[layout]}
-          onSelectionChange={(keys) => {
-            const [key] = keys;
-            if (key === "cards" || key === "list")
-              setFilters((previous) => ({ ...previous, layout: key }));
-          }}
-        >
-          <ButtonGroupItem id="cards">Cards</ButtonGroupItem>
-          <ButtonGroupItem id="list">List</ButtonGroupItem>
-        </ButtonGroup>
+        )}
+        {(states.length > 0 || filters.state !== "all") && (
+          <ChipGroup
+            label="State"
+            choices={states}
+            value={filters.state}
+            onChange={(state) => {
+              choose({ state });
+            }}
+          />
+        )}
       </div>
-      {cards.length === 0 ? (
+      {(sectorLegend.length > 0 || tinted) && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+          {sectorLegend.length > 0 && (
+            <div role="group" aria-label="Sector colours">
+              <Legend items={sectorLegend} />
+            </div>
+          )}
+          {tinted && <TintLegend />}
+        </div>
+      )}
+      {rows.length === 0 ? (
         <div className={`${card} items-start`}>
           <p role="status">No issuers match these filters.</p>
           <Button
             color="secondary"
             onPress={() => {
-              setFilters((previous) => ({ ...previous, query: "", sector: "all", pathway: "all" }));
+              choose({ query: "", sector: "all", pathway: "all", state: "all" });
               search.current?.focus();
             }}
           >
             Clear filters
           </Button>
         </div>
-      ) : layout === "cards" ? (
-        <ul className="grid gap-4 lg:grid-cols-2">
-          {cards.map(({ key, entries, selected, assessmentUnavailable }) => {
-            const { catalogue, run } = selected;
-            const related = relatedIssuerReports(entries, selected);
-            const count = entries.filter(({ run: entry }) => entry).length;
-            return (
-              <li key={key} className={card}>
-                <header className="grid min-w-0 gap-1 wrap-anywhere">
-                  <h3 className={heading}>{catalogue.name}</h3>
-                  {(catalogue.ticker || catalogue.sector) && (
-                    <p className="text-sm text-text-secondary">
-                      {[catalogue.ticker, catalogue.sector].filter(Boolean).join(" · ")}
-                    </p>
-                  )}
-                  {snapshot.preview && run ? (
-                    <Badge color="brand">Test preview</Badge>
-                  ) : run ? (
-                    <StatusBadge set="Module state" state="Delivered" />
-                  ) : (
-                    <Badge color="gray">No report published</Badge>
-                  )}
-                </header>
-                <div className="grid gap-1 text-sm text-text-secondary">
-                  <p>
-                    {runPathway(run ?? { pathway: null }, catalogue)} ·{" "}
-                    <AssessmentDate date={catalogue.date} />
-                  </p>
-                  {catalogue.period && catalogue.period !== catalogue.date && (
-                    <p>Financial period {catalogue.period}</p>
-                  )}
-                  {run && <p>{scopeLabel(run)}</p>}
-                  {assessmentUnavailable && <p>A verified issuer assessment is unavailable.</p>}
-                </div>
-                <CreditView
-                  run={run}
-                  date={catalogue.date}
-                  showUnavailableFinding={!assessmentUnavailable}
-                />
-                <HeadlineFigures
-                  key={catalogue.id}
-                  catalogue={catalogue}
-                  requestSource={
-                    run ? (key, signal) => figureSource(catalogue, key, signal) : undefined
-                  }
-                />
-                {run ? (
-                  <div className="mt-auto flex flex-wrap items-center gap-3">
-                    <Button
-                      href={reportPath(run.folder)}
-                      color="secondary"
-                      iconTrailing={ArrowRight}
-                    >
-                      Open report
-                    </Button>
-                    <TextLink
-                      href={`${reportPath(run.folder)}#history`}
-                    >{`${String(count)} ${count === 1 ? "run" : "runs"}`}</TextLink>
-                  </div>
-                ) : (
-                  <p className="text-sm text-text-secondary">
-                    No run report was published for this entry.
-                  </p>
-                )}
-                {related.length > 0 && (
-                  <ul className="grid gap-2 text-sm">
-                    {related.map(
-                      ({ catalogue: other, run: record, timing }) =>
-                        record && (
-                          <li key={other.id}>
-                            <span className="text-text-secondary">{timing} · </span>
-                            <TextLink
-                              href={reportPath(record.folder)}
-                            >{`${runPathway(record, other)} · ${reportDate(other.date) ? asOfDate(other.date) : "As-of date unavailable"}`}</TextLink>
-                          </li>
-                        ),
-                    )}
-                  </ul>
-                )}
-              </li>
-            );
-          })}
-        </ul>
       ) : (
-        <div className="overflow-x-auto rounded-ds-md border border-border-hairline bg-surface-card">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-border-hairline text-text-secondary">
-                <th className="p-3">Issuer</th>
-                <th className="p-3">Sector</th>
-                <th className="p-3">Pathway</th>
-                <th className="p-3">As of</th>
-                <th className="p-3">Report</th>
-              </tr>
-            </thead>
-            <tbody>
-              {cards.map(
-                ({ key, selected: { catalogue, run }, entries, assessmentUnavailable }) => (
-                  <tr key={key} className="border-b border-border-hairline last:border-0">
-                    <th scope="row" className="p-3 font-semibold wrap-anywhere">
-                      {catalogue.name}
-                    </th>
-                    <td className="p-3 wrap-anywhere">{catalogue.sector || "—"}</td>
-                    <td className="p-3 wrap-anywhere">
-                      {runPathway(run ?? { pathway: null }, catalogue)}
-                      {run && <p className="text-text-secondary">{scopeLabel(run)}</p>}
-                      {assessmentUnavailable && (
-                        <p className="text-text-secondary">
-                          A verified issuer assessment is unavailable.
-                        </p>
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <AssessmentDate date={catalogue.date} />
-                    </td>
-                    <td className="p-3">
-                      {run ? (
-                        <div className="grid gap-1">
-                          <TextLink href={reportPath(run.folder)}>Open report</TextLink>
-                          <TextLink href={`${reportPath(run.folder)}#history`}>
-                            Report history
-                          </TextLink>
-                          {relatedIssuerReports(entries, { catalogue, run }).map(
-                            ({ catalogue: other, run: record, timing }) =>
-                              record && (
-                                <TextLink
-                                  key={other.id}
-                                  href={reportPath(record.folder)}
-                                >{`${timing} · ${runPathway(record, other)} · ${reportDate(other.date) ? asOfDate(other.date) : "As-of date unavailable"}`}</TextLink>
-                              ),
-                          )}
-                        </div>
-                      ) : (
-                        "Not published"
-                      )}
-                    </td>
-                  </tr>
-                ),
-              )}
-            </tbody>
-          </table>
+        <div className="grid gap-2">
+          <div
+            aria-hidden="true"
+            className={`hidden gap-x-4 px-5 text-caption text-text-tertiary xl:grid ${ROW_COLUMNS}`}
+          >
+            <span className="pl-9">Issuer</span>
+            <span>Decision</span>
+            <span className="px-2">Net leverage</span>
+            <span className="px-2">{coverageInHeader ? coverageName : "Interest cover"}</span>
+            <span className="px-2">Liquidity (cash)</span>
+            <span>Run</span>
+            <span>Next event</span>
+          </div>
+          <h2 className="sr-only">Issuers</h2>
+          <ul aria-label="Issuers" className="grid gap-2">
+            {rows.map((group) => (
+              <IssuerRow
+                key={group.key}
+                group={group}
+                coverageInHeader={coverageInHeader}
+                sectorSlot={slots.get(group.newest.sector)}
+              />
+            ))}
+          </ul>
+          <p className="reading-copy max-w-3xl text-caption text-text-tertiary">
+            Decision: the Library shows a committee decision only with a recorded clearance. A
+            report’s Committee decision page shows what the module wrote.
+          </p>
         </div>
       )}
     </div>
@@ -620,18 +301,19 @@ function EmptyLibrary({ readOnly }: { readOnly: boolean }) {
         <EmptyState.Title>No reports yet</EmptyState.Title>
         <EmptyState.Description>
           Reports appear here after they’re published.
+          {readOnly ? "" : " Start a run to publish the first."}
         </EmptyState.Description>
       </EmptyState.Content>
       {!readOnly && (
         <EmptyState.Footer>
-          <Button href="/start" color="secondary">
-            Start a run
-          </Button>
+          <Button href="/start">Start a run</Button>
         </EmptyState.Footer>
       )}
     </EmptyState>
   );
 }
+
+export { resetCardFindings } from "./libraryRows/CreditView";
 
 export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
   const { value, problem, retry } = useLibrary();
@@ -645,24 +327,21 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
       q: filters.query,
       sector: filters.sector,
       pathway: filters.pathway,
-      layout: filters.layout,
+      state: filters.state,
     };
+    address.searchParams.delete("layout");
     for (const [key, value] of Object.entries(values)) {
-      if (!value || value === "all" || (key === "layout" && value === "cards"))
-        address.searchParams.delete(key);
+      if (!value || value === "all") address.searchParams.delete(key);
       else address.searchParams.set(key, value);
     }
     window.history.replaceState(window.history.state, "", address);
   }, [filters]);
   // No index and an index with no report are one state; with nothing to filter, no filter is shown.
-  const canStart = !readOnly && !value?.preview;
+  const canStart = useCanStart(readOnly, Boolean(value?.preview));
   const empty = value === null || value?.catalogue.real.length === 0;
   return (
     <>
-      <PageHeader
-        title="Library"
-        actions={canStart && !empty && <Button href="/start">Start a run</Button>}
-      />
+      <PageHeader title="Library" />
       <section className="mt-6 grid gap-4">
         {problem && (
           <Alert
@@ -678,10 +357,19 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
           </Alert>
         )}
         {value === undefined && !problem && (
-          <div role="status" aria-label="Loading reports" className="grid gap-4 lg:grid-cols-2">
-            {[0, 1].map((key) => (
-              <div className={card} key={key}>
-                <Skeleton lines={5} />
+          <div role="status" aria-label="Loading reports" className="grid gap-2">
+            {[0, 1, 2].map((key) => (
+              <div
+                key={key}
+                className={`grid gap-4 rounded-ds-lg border border-border-subtle bg-surface-card p-4 sm:p-5 ${ROW_COLUMNS}`}
+              >
+                <Skeleton lines={3} />
+                <div className="h-6 rounded-ds-xs bg-surface-subtle" />
+                {[0, 1, 2].map((cell) => (
+                  <div key={cell} className="h-16 rounded-ds-sm bg-surface-subtle" />
+                ))}
+                <div className="h-6 rounded-ds-xs bg-surface-subtle" />
+                <div className="h-6 rounded-ds-xs bg-surface-subtle" />
               </div>
             ))}
           </div>

@@ -14,7 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from library_fixtures import make_run, method
+from library_fixtures import make_custom_run, make_run, method
 from test_cpos_launch import (
     AS_OF,
     ISSUER,
@@ -203,6 +203,14 @@ def test_a_run_launched_with_an_explicit_module_subset_is_not_a_comparison_base(
     assert skipped == ["subset: it was launched with an explicit module subset"]
 
 
+def test_a_run_with_test_adaptations_is_not_a_comparison_base(tmp_path):
+    make_run(tmp_path, "flagged", as_of="2024-12-31", test_adaptations=("test-assume-distress",))
+    make_run(tmp_path, "normal", as_of="2024-11-30")
+    skipped: list[str] = []
+    assert chosen(tmp_path, skipped) == "normal"  # though the flagged run is the later one
+    assert skipped == ["flagged: it was launched with a test adaptation (test-assume-distress)"]
+
+
 def test_an_older_run_without_a_recorded_selection_is_a_base_only_with_the_leading_module(tmp_path):
     make_run(tmp_path, "old", as_of="2024-12-31", selection=None)  # ran CP-0 and CP-1 only
     skipped: list[str] = []
@@ -217,6 +225,7 @@ def test_an_older_run_without_a_recorded_selection_is_a_base_only_with_the_leadi
         ("covenant_refinancing", "CP-2"),
         ("earnings_update", "CP-1B"),
         ("short_snapshot", "CP-L10"),
+        ("credit_screening", "CP-L10"),
     ],
 )
 def test_the_lead_module_of_each_pathway_decides_an_older_run(pathway, lead):
@@ -230,6 +239,173 @@ def test_the_lead_module_of_each_pathway_decides_an_older_run(pathway, lead):
     assert _not_a_base({"selection": "preset"}, run, ("CP-0",), me) is None
     assert _not_a_base({"selection": "explicit"}, run, (lead,), me) is not None
     assert "not understood" in (_not_a_base({"selection": "all"}, run, (lead,), me) or "")
+
+
+# --- a custom run's comparison base (PR 7a, owner 2026-11-26) -------------------------------------
+# Synthetic folders built as the launcher records a custom run (`make_custom_run`): pathway
+# `custom`, selection `explicit`, the completed modules, CP-8 appended when it compared.
+
+PLANNED = ("CP-0", "CP-1", "CP-2")
+
+
+def custom_prior(workspace, planned=PLANNED, skipped=None, *, pathway="custom", **me):
+    found = find_prior(
+        workspace,
+        folder="cur",
+        issuer_id="nbg",
+        **{**ME, **me},
+        pathway=pathway,
+        as_of="2025-03-31",
+        method=method(),
+        planned=planned,
+        skipped=skipped,
+    )
+    return None if found is None else found[0].folder
+
+
+def test_a_custom_run_is_compared_with_an_earlier_custom_run_of_the_same_completed_modules(
+    tmp_path,
+):
+    make_custom_run(tmp_path, "same", PLANNED, as_of="2024-12-31")
+    found = find_prior(
+        tmp_path,
+        folder="cur",
+        issuer_id="nbg",
+        **ME,
+        pathway="custom",
+        as_of="2025-03-31",
+        method=method(),
+        planned=PLANNED,
+    )
+    assert found is not None
+    prior, handoffs = found
+    assert (prior.folder, prior.selection, prior.modules) == ("same", "explicit", PLANNED)
+    assert sorted(handoffs) == sorted(PLANNED)
+
+
+def test_cp8_and_cp_model_on_either_side_do_not_change_the_list_compared(tmp_path):
+    # The earlier run compared (CP-8 delivered); this run's list ends with CP-8 (ruling C19).
+    make_custom_run(tmp_path, "compared", (*PLANNED, "CP-8"), as_of="2024-12-31")
+    assert custom_prior(tmp_path, (*PLANNED, "CP-8", "CP-MODEL")) == "compared"
+    assert custom_prior(tmp_path, ("CP-2", "CP-1", "CP-0")) == "compared"  # order is not compared
+
+
+def test_a_custom_run_is_not_compared_with_a_run_of_other_completed_modules(tmp_path):
+    make_custom_run(tmp_path, "smaller", ("CP-0", "CP-1"), as_of="2024-12-31")
+    make_custom_run(tmp_path, "larger", (*PLANNED, "CP-8"), as_of="2024-12-01")
+    skipped: list[str] = []
+    assert custom_prior(tmp_path, ("CP-0", "CP-1", "CP-2", "CP-8"), skipped) == "larger"
+    assert skipped == [
+        "smaller: it did not complete Fundamental credit, which this run plans",
+    ]
+    skipped = []
+    assert custom_prior(tmp_path, ("CP-0", "CP-1"), skipped) == "smaller"
+    assert skipped == [
+        "larger: it also completed Fundamental credit, which this run does not plan",
+    ]
+
+
+def test_a_run_that_did_not_complete_a_module_is_not_a_base_for_the_full_list(tmp_path):
+    # Planned CP-0, CP-1, CP-2, delivered CP-0 and CP-1 only: its delivered list is the smaller one.
+    make_custom_run(tmp_path, "short", ("CP-0", "CP-1"), as_of="2024-12-31")
+    skipped: list[str] = []
+    assert custom_prior(tmp_path, PLANNED, skipped) is None
+    assert skipped == ["short: it did not complete Fundamental credit, which this run plans"]
+
+
+def test_a_custom_run_is_not_compared_across_issuer_name_case_kind_or_a_test_adaptation(tmp_path):
+    make_custom_run(tmp_path, "private", PLANNED, as_of="2024-12-01", case_kind="private")
+    make_custom_run(tmp_path, "renamed", PLANNED, as_of="2024-12-02", issuer_name="Other plc")
+    make_custom_run(
+        tmp_path, "flagged", PLANNED, as_of="2024-12-03", test_adaptations=("test-assume-distress",)
+    )
+    skipped: list[str] = []
+    assert custom_prior(tmp_path, PLANNED, skipped) is None
+    assert skipped == [
+        "flagged: it was launched with a test adaptation (test-assume-distress)",
+        "private: its case kind is 'private', not 'public'",
+        "renamed: its issuer name is 'Other plc', not 'Northbridge Synthetic Group'",
+    ]
+
+
+def test_a_custom_run_never_takes_a_preset_run_and_a_preset_run_never_takes_a_custom_run(tmp_path):
+    for pathway in ("deep_credit_assessment", "credit_snapshot"):
+        workspace = tmp_path / pathway
+        make_run(workspace, "preset", as_of="2024-12-31", pathway=pathway, modules=PLANNED)
+        assert custom_prior(workspace) is None
+        make_custom_run(workspace, "custom-run", PLANNED, as_of="2024-12-30")
+        assert custom_prior(workspace) == "custom-run"
+        assert custom_prior(workspace, pathway=pathway) == "preset"
+        # The preset's own search never sees the custom run, whatever its modules.
+        only_custom = tmp_path / f"only-custom-{pathway}"
+        make_custom_run(only_custom, "custom-run", PLANNED, as_of="2024-12-30")
+        assert custom_prior(only_custom, pathway=pathway) is None
+
+
+def test_a_custom_run_without_its_planned_list_is_refused_not_guessed():
+    with pytest.raises(ValueError, match="planned modules"):
+        custom_prior(Path("/nonexistent-workspace"), None)
+
+
+def test_a_custom_runs_manifest_selection_must_be_one_the_launcher_writes(tmp_path):
+    me = {"issuer_name": "A", "case_kind": "public", "pathway": "custom"}
+    run = {"issuer_name": "a", "case_kind": "public"}
+    delivered = ("CP-0", "CP-1")
+    for selection in ("explicit", "preset"):
+        assert _not_a_base({"selection": selection}, run, delivered, me, planned=delivered) is None
+    assert "not understood" in (
+        _not_a_base({"selection": "all"}, run, delivered, me, planned=delivered) or ""
+    )
+    assert "records no module selection" in (
+        _not_a_base({}, run, delivered, me, planned=delivered) or ""
+    )
+
+
+def test_the_preset_rules_are_unchanged_by_a_planned_list():
+    me = {"issuer_name": "A", "case_kind": "public", "pathway": "credit_snapshot"}
+    run = {"issuer_name": "a", "case_kind": "public"}
+    assert _not_a_base({"selection": "explicit"}, run, ("CP-2",), me, planned=("CP-2",)) is not None
+
+
+CP2_COMPLETED = ("CP-0", "CP-1", "CP-1A", "CP-2")  # what the registry completes CP-2 to
+
+
+def custom_prepare(tmp_path, chosen):
+    return prepare(
+        context_file(tmp_path, "custom"),
+        issuer_folder(tmp_path),
+        tmp_path / "ws/runs/cur",
+        config="copilot-sol-medium",
+        cap=None,
+        modules=chosen,
+    )
+
+
+def test_the_launcher_plans_cp8_for_a_custom_run_after_an_earlier_one_of_the_same_modules(tmp_path):
+    make_custom_run(tmp_path / "ws", "prior-1", CP2_COMPLETED, as_of="2024-12-31")
+    prepared = custom_prepare(tmp_path, ["CP-2"])
+    assert prepared.plan.run.requested_modules == (*CP2_COMPLETED, "CP-8")
+    assert prepared.ordered[-1] == "CP-8"
+    assert prepared.plan.prior is not None and prepared.plan.prior.folder == "prior-1"
+    assert prepared.plan.prior.selection == "explicit"
+    assert json.loads(prepared.manifest.read_text())["selection"] == "explicit"
+
+
+def test_the_launcher_leaves_cp8_out_when_the_earlier_custom_run_had_other_modules(tmp_path):
+    make_custom_run(tmp_path / "ws", "prior-1", PLANNED, as_of="2024-12-31")
+    prepared = custom_prepare(tmp_path, ["CP-2"])
+    assert "CP-8" not in prepared.ordered
+    assert prepared.plan.prior is None
+    assert prepared.plan.changes_note is not None
+    assert "prior-1: it did not complete Business & governance, which this run plans" in (
+        prepared.plan.changes_note
+    )
+
+
+def test_a_custom_run_never_takes_an_earlier_preset_run_in_the_launcher(tmp_path):
+    make_run(tmp_path / "ws", "prior-1", as_of="2024-12-31", pathway="deep_credit_assessment")
+    prepared = custom_prepare(tmp_path, ["CP-2"])
+    assert prepared.plan.prior is None and "CP-8" not in prepared.ordered
 
 
 def test_a_prior_handoff_that_is_not_utf8_means_no_cp8_and_the_reason_is_recorded(
@@ -367,14 +543,117 @@ def test_a_lite_run_with_an_earlier_lite_run_plans_cp8_last(tmp_path):
     assert first.ordered == LITE_MODULES
 
 
-@pytest.mark.browser
-def test_a_second_lite_run_runs_cp8_last_and_the_changes_page_shows_the_comparison(
-    tmp_path, provider, capsys
-):
-    """Synthetic: the real launcher, checker, delivery and library over a prior lite run. It
-    proves the wiring of CP-8 after the five lite modules, not analytical quality."""
-    from test_library_page_browser import visit
+# The modules a Lite and a Full run delivered before CP-1B, CP-1C and CP-1D joined both presets and
+# CP-DR joined Lite (owner, 2026-11-25; docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways
+# .md). Written by hand from the presets as they stood; CP-MODEL delivers no handoff.
+ADDED_SINCE = {
+    "lite_credit_assessment": ["CP-1B", "CP-1C", "CP-1D", "CP-DR"],
+    "credit_snapshot": ["CP-1B", "CP-1C", "CP-1D"],
+}
+EARLIER_PRESET_RUNS = {
+    "lite_credit_assessment": ("CP-0", "CP-1", "CP-1A", "CP-2", "CP-2A"),
+    "credit_snapshot": (
+        *("CP-0", "CP-1", "CP-1A", "CP-DR", "CP-4", "CP-2", "CP-2A", "CP-2E", "CP-2D", "CP-2G"),
+        *("CP-3C", "CP-3", "CP-5", "CP-6"),
+    ),
+}
 
+
+@pytest.mark.parametrize("pathway", sorted(EARLIER_PRESET_RUNS))
+def test_a_run_made_before_layer_1_joined_is_the_base_and_the_added_modules_are_new(
+    tmp_path, monkeypatch, pathway
+):
+    """An earlier preset run with the smaller module set is still compared with: CP-8 is planned,
+    the pack states the added modules as run now and not before, nothing as dropped, and the
+    checker takes `New` with the cause `Method change` for each (both runs are preset runs)."""
+    import library_fixtures
+
+    from deploy_workflow.changes_check import _analysis_issues
+
+    earlier = EARLIER_PRESET_RUNS[pathway]
+    for module in set(earlier) - set(library_fixtures.METHOD):  # the fixture's stand-in methods
+        stand_in = f"=== methods/{module}.md sha256 {{h}} ===\n# {module} method\nAssess."
+        monkeypatch.setitem(library_fixtures.METHOD, module, stand_in)
+    workspace = tmp_path / "ws"
+    held = {"pathway": pathway, "modules": earlier, "selection": "preset"}
+    make_run(workspace, PRIOR_ID, as_of="2024-12-31", **held)
+    context, folder = snapshot_context(tmp_path, pathway)
+    prepared = prepare(context, folder, workspace / "runs/cur", config="sol-medium", cap="15")
+    assert prepared.prior is not None
+    assert (prepared.prior.folder, prepared.prior.selection) == (PRIOR_ID, "preset")
+    assert prepared.prior.modules == earlier
+    assert prepared.ordered == (*PATHWAY_MODULES[pathway], "CP-8")
+    assert prepared.plan.selection == "preset"
+    pack = build_pack(
+        prepared.prior,
+        {m: handoff(m, f"{m} earlier view.") for m in earlier},
+        {m: handoff(m, f"{m} current view.") for m in PATHWAY_MODULES[pathway]},
+        as_of=AS_OF,
+        pathway=pathway,
+        selection=prepared.plan.selection,
+    )
+    assert (pack["prior"]["selection"], pack["current"]["selection"]) == ("preset", "preset")
+    ran = {m["module"]: (m["ran_prior"], m["ran_current"]) for m in pack["modules"]}
+    assert sorted(m for m, state in ran.items() if state == (False, True)) == ADDED_SINCE[pathway]
+    assert all(state == (True, True) for m, state in ran.items() if m in earlier)
+    assert set(ran) == set(PATHWAY_MODULES[pathway])
+    new = set(ADDED_SINCE[pathway])
+
+    def rows(cause: str) -> list[list[str]]:
+        return [
+            [f"Module ({m})", "New", cause, "The pathway's module set changed between the runs."]
+            if m in new
+            else [f"Module ({m})", "Unchanged", "None", "No material change."]
+            for m in ran
+        ]
+
+    assert _analysis_issues(rows("Method change"), pack) == []
+    refused = _analysis_issues(rows("New source"), pack)
+    assert len(refused) == len(new) and all("write the Cause `Method change`" in i for i in refused)
+
+
+def test_a_pair_of_custom_runs_with_equal_lists_needs_no_cause_beyond_the_checkers_own(tmp_path):
+    """Both runs record `explicit` (a custom run always does), so neither the preset rule (`Method
+    change` for a module that ran once) nor the unrecorded rule applies; with equal lists no module
+    is New or Not run this time, so every row is judged as for any pair (ruling of PR 7a)."""
+    from deploy_workflow.changes_check import _analysis_issues
+
+    make_custom_run(tmp_path / "ws", PRIOR_ID, PLANNED, as_of="2024-12-31")
+    found = find_prior(
+        tmp_path / "ws",
+        folder="cur",
+        issuer_id="nbg",
+        **ME,
+        pathway="custom",
+        as_of="2025-03-31",
+        method=method(),
+        planned=PLANNED,
+    )
+    assert found is not None
+    prior, handoffs = found
+    pack = build_pack(
+        prior,
+        {m: handoff(m, f"{m} earlier view.") for m in handoffs},
+        {m: handoff(m, f"{m} current view.") for m in PLANNED},
+        as_of=AS_OF,
+        pathway="custom",
+        selection="explicit",
+    )
+    assert (pack["prior"]["selection"], pack["current"]["selection"]) == ("explicit", "explicit")
+    assert all(m["ran_prior"] and m["ran_current"] for m in pack["modules"])
+    rows = [
+        [f"Module ({m['module']})", "Unchanged", "None", "No material change."]
+        for m in pack["modules"]
+    ]
+    assert _analysis_issues(rows, pack) == []
+    # A cause the analyst writes for a module that changed is judged by the ordinary rule.
+    changed = [[rows[0][0], "Strengthened", "New source", "A new filing."], *rows[1:]]
+    assert _analysis_issues(changed, pack) == []
+
+
+def test_a_second_lite_run_runs_cp8_last_and_publishes_the_comparison(tmp_path, provider, capsys):
+    """Synthetic: the real launcher, checker, delivery and library over a prior lite run. It
+    proves the wiring of CP-8 after the lite modules, not analytical quality."""
     workspace = tmp_path / "ws"
     make_run(
         workspace,
@@ -405,11 +684,13 @@ def test_a_second_lite_run_runs_cp8_last_and_the_changes_page_shows_the_comparis
     assert completed["changes"].startswith(
         "changes: CP-8 compares with the lite_credit_assessment run"
     )
-    dom, console = visit(workspace / "library/index.html", "#W-Changes/changes?c=cur")
-    text = " ".join(re.sub(r"(?s)<(script|style)\b.*?</\1>|<[^>]+>", " ", dom).split())
-    assert console == []
-    assert "Lite credit assessment" in text and "Since 31 December 2024" in text
-    assert re.search(r"\b(undefined|NaN|null|\[object Object\])\b", text) is None
+    raw = (workspace / "library/data.js").read_text(encoding="utf-8")
+    data = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    published = data["workspace"]["runs"]["cur"]
+    assert published["pathway"] == "lite_credit_assessment"
+    assert published["changes"]["pack"]["prior"]["as_of"] == "2024-12-31"
+    assert published["changes"]["problem"] is None
+    assert published["changes"]["verdicts"] is not None
 
 
 def two_priors(tmp_path):
@@ -548,7 +829,7 @@ def test_cp8_is_left_out_with_a_note_when_its_first_request_would_not_fit_the_ca
     )
     assert not [n for n in prepared.plan.sources if n.startswith("prior/")]
     # With a cap that holds it, CP-8 is planned.
-    big = prepare(context, folder, workspace / "runs/cur2", config="opus-medium", cap="10")
+    big = prepare(context, folder, workspace / "runs/cur2", config="opus-medium", cap="20")
     assert big.ordered[-1] == "CP-8"
     assert big.hold > Decimal(4)
 
@@ -756,7 +1037,7 @@ def _prior():
     "pathway",
     [
         *("relative_value", "distressed_restructuring", "portfolio_decision", "short_snapshot"),
-        *("earnings_update", "covenant_refinancing"),
+        *("earnings_update", "covenant_refinancing", "credit_screening"),
     ],
 )
 def test_a_pack_built_from_the_cp1_handoff_of_each_formerly_unasked_pathway_states_measures(
@@ -3005,6 +3286,46 @@ def test_the_post_balance_sheet_table_leaves_the_changes_pack_unchanged(table, w
     assert found["net_debt"]["unit"] == "US$m"
 
 
+_BRIDGE_5 = (
+    "### Chart data: EBITDA bridge\n\n"
+    "| Step | Amount | Add-Back ID | Reporting unit | Basis and limitation |\n"
+    "| --- | --- | --- | --- | --- |\n"
+    "| Reported EBITDA | 3813 | Not applicable | US$m | Reported. |\n"
+    "| Add-backs | 360 | AB-1 | US$m | One add-back. |\n"
+    "| Adjusted EBITDA | 4173 | Not applicable | US$m | Adjusted. |\n\n"
+)
+_PRO_FORMA = (
+    "### Pro forma interest and cover\n\n"
+    "| As of | Pro forma interest | Interest measure | EBITDA | Pro forma interest cover "
+    "| Reporting unit | Basis and limitation |\n| --- | --- | --- | --- | --- | --- | --- |\n"
+    "| 2025-02-05 | 110 | cash interest | 500 | 4.55 | US$m | Reported EBITDA; stated. |\n\n"
+)
+
+
+@pytest.mark.parametrize("where", ["after", "before"])
+def test_the_five_column_bridge_and_the_pro_forma_table_leave_the_changes_pack_unchanged(where):
+    """The pack reads net debt and the chart tables it names, neither the bridge (with or without
+    its Add-Back ID column) nor the pro forma table: the pack is equal with and without them."""
+
+    def cp1(gross: str, cash: str, net: str, period: str, extra: bool) -> str:
+        nd = netdebt(gross, cash, net, period)
+        if not extra:
+            return "## Findings\n\n" + nd
+        both = _BRIDGE_5 + _PRO_FORMA
+        return "## Findings\n\n" + (nd + both if where == "after" else both + nd)
+
+    base = pair_pack(
+        cp1("1500", "300", "1200", "FY2023", False), cp1("1400", "275", "1125", "FY2024", False)
+    )
+    got = pair_pack(
+        cp1("1500", "300", "1200", "FY2023", True), cp1("1400", "275", "1125", "FY2024", True)
+    )
+    assert got == base
+    found = measures_of(got)
+    assert not any("pro_forma" in key or "ebitda" in key for key in found)
+    assert found["net_debt"]["current"]["value"] == "1125"
+
+
 # --- a withheld difference without a unit is refused too (owner, 2026-11-12: "Yes, fix both") ---
 # A whole number below 100 without a unit is a count everywhere but here: for the withheld-
 # difference rule only, a bare number equal in magnitude to a withheld size is refused (same
@@ -4504,3 +4825,63 @@ def test_two_runs_on_the_adjusted_names_compare_as_one_measure():
         "yes",
         "-0.54",
     )
+
+
+def test_the_custom_lead_exclusion_list_is_the_same_in_python_and_the_report_view():
+    """The list is written in `changes.py` and `reportView.ts` (ruling C16); each
+    comment names the other. `react_frontend/library_cards.py` `DECISION_MODULES` is another
+    list (the decision modules the card never leads with), so it is not bound here."""
+    from deploy_workflow.changes import NOT_A_CUSTOM_LEAD
+
+    def listed(path: str, name: str) -> frozenset[str]:
+        text = (ROOT / path).read_text(encoding="utf-8")
+        found = re.search(rf"const {name}\s*=\s*\[([^\]]*)\]", text)
+        assert found, f"{name} not found in {path}"
+        return frozenset(re.findall(r"CP-[0-9A-Z]+", found.group(1)))
+
+    view = listed("web/src/pages/connected/reportView.ts", "NO_CUSTOM_LEAD")
+    assert NOT_A_CUSTOM_LEAD
+    assert view == NOT_A_CUSTOM_LEAD
+
+
+def test_scoped_custom_comparison_requires_same_effective_phases(tmp_path):
+    """Northbridge Synthetic Group, 2025-03-31. Choose the same scope over newer runs."""
+    modules = ("CP-0", "CP-1", "CP-4")
+    scope = {"CP-4": ("CP-4B", "CP-4D")}
+    make_custom_run(tmp_path / "ws", "whole", modules, as_of="2025-02-28")
+    make_custom_run(
+        tmp_path / "ws",
+        "different",
+        modules,
+        as_of="2025-01-31",
+        phase_selection={"CP-4": ("CP-4B",)},
+    )
+    make_custom_run(
+        tmp_path / "ws", "same-scope", modules, as_of="2024-12-31", phase_selection=scope
+    )
+    current = custom_prepare(tmp_path, ["CP-4", "CP-4D"])
+    assert current.plan.prior is not None and current.plan.prior.folder == "same-scope"
+    assert current.ordered[-1] == "CP-8"
+    assert current.plan.run.phase_selection == scope
+    assert current.plan.changes_note is not None
+    assert "whole: its analysis scope differs" in current.plan.changes_note
+    assert "different: its analysis scope differs" in current.plan.changes_note
+
+
+def test_scoped_comparison_refuses_workflow_scope_that_differs_from_delivery(tmp_path):
+    """Northbridge Synthetic Group, 2025-03-31. A restored workflow disagrees with its delivery."""
+    prior = make_custom_run(
+        tmp_path / "ws",
+        "different-delivery",
+        ("CP-0", "CP-1", "CP-4"),
+        as_of="2025-02-28",
+        phase_selection={"CP-4": ("CP-4B",)},
+    )
+    path = prior / "workflow.json"
+    workflow = json.loads(path.read_text())
+    workflow["run"]["phase_selection"] = {"CP-4": ["CP-4B", "CP-4D"]}
+    path.write_text(json.dumps(workflow))
+
+    current = custom_prepare(tmp_path, ["CP-4", "CP-4D"])
+    assert current.plan.prior is None
+    assert "CP-8" not in current.ordered

@@ -1,4 +1,5 @@
 import { type MockInstance } from "vitest";
+import type { DocumentRecord } from "../api";
 import {
   comparisonCaveat,
   copilotEfforts,
@@ -8,6 +9,7 @@ import {
   issuerIdFor,
   issuerIdRefusal,
   issuerKey,
+  nameKey,
   lookupSentence,
   refusalLines,
   refusalProblems,
@@ -409,7 +411,9 @@ describe("low batch", () => {
   it("L6 replaces any flag token left in a line, never a dash or a quoted value", () => {
     const [high = ""] = refusalLines("--high-modules names modules outside this run: CP-9");
     expect(high).not.toMatch(/(?<![\w-])--[a-z]/);
-    expect(high).toContain("CP-9");
+    // The line keeps what it names, but never as a module code: one with no name reads as unnamed.
+    expect(high).toContain("Unnamed module");
+    expect(high).not.toMatch(/CP-/);
     const [live = ""] = refusalLines("--live needs --ruling docs/x.md");
     expect(live).not.toMatch(/(?<![\w-])--[a-z]/);
     expect(live).toContain("this setting");
@@ -419,6 +423,16 @@ describe("low batch", () => {
     expect(warn).not.toHaveBeenCalled();
     const [inner = ""] = refusalLines("run.as_of: use --force here");
     expect(inner).toBe("Issuer and case date · As-of date: use this setting here");
+  });
+  it("L7 names every module id in a module flag's refusal and leaves another flag's value as written", () => {
+    expect(refusalLines("--modules: no launchable method for CP-9, CP-1")).toEqual([
+      "Requested modules: no launchable method for Unnamed module, Financial foundation",
+    ]);
+    // "CP-9" here is the name of a run folder the analyst typed, not a module id.
+    expect(refusalLines("--prior: 'CP-9' is neither `none` nor the name of a run folder")).toEqual([
+      "'CP-9' is neither `none` nor the name of a run folder",
+    ]);
+    warn.mockClear();
   });
 });
 
@@ -447,6 +461,8 @@ describe("refusalProblems: each problem with the control that sets its path", ()
   it.each([
     ["identity.issuer_name: is required.", "issuer_name"],
     ["run.cutoff: must not be after the as-of date.", "cutoff"],
+    ["run.current_period: is required.", "current_period"],
+    ["run.prior_period: must be before the current period.", "prior_period"],
     ["attachments.legal_documents: is required.", "legal_documents"],
     ["deal_terms[0].size_m: is required.", "deal_terms"],
     ["quotes[1].price: must be a number.", "quotes"],
@@ -469,7 +485,7 @@ describe("refusalProblems: each problem with the control that sets its path", ()
   });
 
   it("gives no control to a problem whose control the pathway does not draw", () => {
-    const lite = ["CP-0", "CP-1", "CP-1A", "CP-2", "CP-2A"];
+    const lite = ["CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A"];
     expect(
       refusalProblems("module_options.cp3_mode: is required.", lite)[0]?.field,
     ).toBeUndefined();
@@ -678,14 +694,32 @@ describe("issuerIdRefusal", () => {
   });
 });
 
-it("strips only converted ingest suffixes in storedName", () => {
-  const doc = (source: string) => ({
-    source,
-    kind: "lender_presentation",
+describe("storedName and nameKey", () => {
+  const stored = (source: string) => storedName({ source } as DocumentRecord);
+  it("undoes the ingest suffix of every converted type, in any case", () => {
+    expect(stored("x.docx.jsonl")).toBe("x.docx");
+    expect(stored("X.DOCX.JSONL")).toBe("X.DOCX");
+    expect(stored("deck.pptx.jsonl")).toBe("deck.pptx");
+    expect(stored("DECK.PPTX.JSONL")).toBe("DECK.PPTX");
+    expect(stored("a.htm.jsonl")).toBe("a.htm");
+    expect(stored("a.html.jsonl")).toBe("a.html");
   });
-  expect(storedName(doc("deck.pptx.jsonl"))).toBe("deck.pptx");
-  expect(storedName(doc("memo.docx.jsonl"))).toBe("memo.docx");
-  expect(storedName(doc("filing.html.jsonl"))).toBe("filing.html");
-  expect(storedName(doc("notes.jsonl"))).toBe("notes.jsonl");
-  expect(storedName(doc("annual.pdf"))).toBe("annual.pdf");
+  it("leaves names that are not converted sources alone", () => {
+    expect(stored("a.jsonl")).toBe("a.jsonl");
+    expect(stored("a.txt.jsonl")).toBe("a.txt.jsonl");
+    expect(stored("a.pdf")).toBe("a.pdf");
+  });
+  it("folds case and Unicode form into one key", () => {
+    expect(nameKey("Annual.txt")).toBe(nameKey("annual.txt"));
+    expect(nameKey("cafe\u0301.txt")).toBe(nameKey("caf\u00e9.txt"));
+  });
+  it("folds as the service's casefold does for sharp s", () => {
+    expect(nameKey("Straße.txt")).toBe(nameKey("STRASSE.txt"));
+    expect(nameKey("straße.txt")).toBe(nameKey("Strasse.txt"));
+    expect(nameKey("STRAẞE.txt")).toBe(nameKey("Strasse.txt"));
+  });
+  it("keeps dotless i apart from i, as casefold does", () => {
+    expect(nameKey("Yıllık.pdf")).not.toBe(nameKey("Yillik.pdf"));
+    expect(nameKey("YILLIK.pdf")).toBe(nameKey("yillik.pdf"));
+  });
 });

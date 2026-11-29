@@ -29,16 +29,20 @@ from deploy_vii.contracts import (
     TableRow,
     View,
 )
-from deploy_vii.model._cells import CONTEXT, calc
+from deploy_vii.model._cells import CONTEXT, calc, no_negative_zero
 from deploy_vii.model.frame import Cell, SourceRef
 from deploy_vii.model.metrics import _ratio
 from deploy_vii.model.periods import LTM_DAYS
+from deploy_vii.markdown_comments import inline_comments as _inline_comments
 from deploy_vii.render import render
+from deploy_vii.period_order import order_periods
 from deploy_vii.report_view import (
     FactCoord,
+    Figure,
     ReportView,
     _ChartPoint,
     _figure_of_points,
+    _figure_with_note,
     build,
     pathways,
 )
@@ -55,6 +59,7 @@ from deploy_workflow.handoff_delivery import (
     names_issuer,
     physical_lines,
     plain,
+    refuse_structural_tail,
     table,
     table_row,
 )
@@ -180,34 +185,15 @@ FENCE_LINE = re.compile(r"[ \t]*(?:`{3,}|~{3,})")
 HEADING_START = re.compile(r" {0,3}(#{1,6})(?:[ \t]|$)")
 
 
-def _inline_comments(line: str) -> tuple[str, bool]:
-    """`line` without its complete HTML comments, and whether one is still open at its end.
-    Code spans are blanked before looking for `<!--`; `<!-->` and `<!--->` are whole comments."""
-    kept = ""
-    while True:
-        masked = CODE_SPAN.sub(lambda m: "x" * len(m[0]), line)
-        opener = masked.find("<!--")
-        if opener < 0:
-            return kept + line, False
-        if masked.startswith(">", opener + 4):
-            end = opener + 5
-        elif masked.startswith("->", opener + 4):
-            end = opener + 6
-        elif (closer := masked.find("-->", opener + 4)) >= 0:
-            end = closer + 3
-        else:
-            return kept + line[:opener], True
-        kept, line = kept + line[:opener], line[end:]
-
-
 def _shown(lines: list[str], source: str) -> list[str]:
     """The lines as a Markdown viewer shows them: comments removed, fenced code blanked. Lines
     are not removed, so numbers hold. A comment never closed would hide the rest: refused."""
     shown, fenced, opened = [], False, False
-    for line in lines:
+    for number, line in enumerate(lines, 1):
         if opened:
             end = line.find("-->")
             text, opened = ("", True) if end < 0 else _inline_comments(line[end + 3 :])
+            refuse_structural_tail(text, number, source)
             shown.append(text)
             continue
         found = HEADING_START.match(line)
@@ -367,7 +353,9 @@ class _AnnualReader:
             )
         if not SOURCE_NUMBER.fullmatch(lexeme):
             raise ValueError(f"model_number: unsupported source spelling {lexeme}")
-        value = Decimal(lexeme.replace(",", "").replace("(", "-").replace(")", ""))
+        value = no_negative_zero(
+            Decimal(lexeme.replace(",", "").replace("(", "-").replace(")", ""))
+        )
         if not value.is_finite():
             raise ValueError("model_number: nonfinite input")
         return Cell(value, basis="REPORTED", sources=(ref,))
@@ -521,7 +509,7 @@ def _secured_register(reader: _AnnualReader, anchor: str) -> _Register:
             source_id="annual", source_sha256=reader.spec.sha256, locator=locator, quote=quote
         )
         ref = SourceRef("annual", locator, carrying.group(0))
-        amount = Decimal(carrying.group(1).replace(",", ""))
+        amount = no_negative_zero(Decimal(carrying.group(1).replace(",", "")))
         parts.append((Cell(amount, basis="REPORTED", sources=(ref,)), 1))
         named.add(low)
     if repeated is not None:
@@ -627,7 +615,7 @@ def _quarter_cell(number: int, cells: list[str], column: int, source: str = "qua
         return Cell(None, "NOT_STATED", note="Source missing/dash retained, never zero")
     if not SOURCE_NUMBER.fullmatch(lexeme):
         raise ValueError(f"model_number: unsupported source spelling {lexeme}")
-    value = Decimal(lexeme.replace(",", "").replace("(", "-").replace(")", ""))
+    value = no_negative_zero(Decimal(lexeme.replace(",", "").replace("(", "-").replace(")", "")))
     return Cell(value, basis="REPORTED", sources=(SourceRef(source, f"line {number}", lexeme),))
 
 
@@ -736,7 +724,11 @@ def _annual_adjusted(lines: list[str], year: str) -> Cell:
     while top > 0 and table_row(lines[top - 1]) is not None:
         top -= 1
     headers, rows = table([(i + 1, lines[i]) for i in range(top, len(lines))])
-    found = next(r for r in rows if _plain(r[2][0]) == wanted)
+    found = next((r for r in rows if _plain(r[2][0]) == wanted), None)
+    if found is None:  # the one row is the table's header line, so it has no value row
+        return Cell(
+            None, "WINDOW_MISSING", note="fiscal-year Adj EBITDA As Defined is not in one row"
+        )
     if year not in headers:
         return Cell(None, "WINDOW_MISSING", note=f"{year} is not a column of that annual table")
     return _quarter_cell(found[0], found[2], headers.index(year), "annual")
@@ -837,7 +829,7 @@ def _quarter_cells(
     return result
 
 
-# The line under a table header, exactly as the reader applies it (unstripped).
+# The row under a table header, as `table_row` returns it (indent and trailing space removed).
 TABLE_SEPARATOR = re.compile(r"\|[ :|\-]+\|")
 
 
@@ -874,11 +866,8 @@ def _literal_tables(
             heading = plain(found[1]) or DEFAULT_TABLE_TITLE
         elif BOLD_LABEL.fullmatch(lines[i].strip()):
             heading = plain(lines[i].strip())
-        if not (
-            lines[i].startswith("|")
-            and i + 1 < len(lines)
-            and TABLE_SEPARATOR.fullmatch(lines[i + 1])
-        ):
+        under = table_row(lines[i + 1]) if i + 1 < len(lines) else None
+        if table_row(lines[i]) is None or under is None or not TABLE_SEPARATOR.fullmatch(under):
             i += 1
             continue
         headers, rows = table([(j + 1, lines[j]) for j in range(i, len(lines))])
@@ -1061,13 +1050,94 @@ def _table_specs(
     return specs + [("derived", present, "company-profile")] * bool(present)
 
 
+# (figure, title, ((series name, history row key), ...)) of the Model's charts.
+MODEL_FIGURES: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "M1",
+        "Operating and issuer earnings bases",
+        (
+            ("Operating EBIT plus D&A", "operating_ebitda"),
+            ("Issuer ordinary EBITDA", "issuer_ordinary_ebitda"),
+            ("Issuer As Defined", "issuer_as_defined"),
+        ),
+    ),
+    (
+        "M2",
+        "Reported operating cash and capex proxy",
+        (("Reported CFO", "cfo"), ("CFO less gross cash capex", "cfo_less_capex")),
+    ),
+    ("M3", "OPEX below gross profit", (("S&A plus IS amortization", "opex_magnitude"),)),
+)
+# What M1 to M3 draw. `_AnnualReader.validate` admits only `FY<year>` historical durations that
+# do not overlap, so the layout cannot carry an LTM or pro forma column and none is drawn.
+MODEL_FIGURE_SUMMARY = (
+    "Every selected fiscal year, oldest first. This Model carries annual periods only: no "
+    "year-to-date, LTM or pro forma column. Distinct definitions and missing observations "
+    "retained."
+)
+
+
+def _chart_periods(periods: tuple[str, ...]) -> tuple[str, ...]:
+    """The Model's period columns in the one period order (`deploy_vii.period_order`): fiscal
+    years oldest first, then any LTM and pro forma column. A label the rule cannot place is
+    refused, never drawn out of order."""
+    ordered, unplaced = order_periods(periods, str)
+    if unplaced:
+        raise ValueError("model_period: cannot order for the charts: " + ", ".join(unplaced))
+    return ordered
+
+
+def _model_figures(
+    module: ModuleView, refs: Mapping[tuple[str, str], tuple[str, ...]], periods: tuple[str, ...]
+) -> tuple[Figure, ...]:
+    """M1 to M3: each series' `history` fact of every period column, in period order. Each
+    table twin's note is `MODEL_FIGURE_SUMMARY`: the shell draws that note under the chart, where
+    it draws a figure's summary only for a figure set beside a table."""
+    shown = _chart_periods(periods)
+    return tuple(
+        _figure_with_note(
+            _figure_of_points(
+                "financials-credit-metrics",
+                module,
+                refs,
+                fig_id=figid,
+                title=title,
+                kind="line",
+                unit_class="amount",
+                unit="USDm",
+                series=tuple(name for name, _ in series),
+                points=tuple(
+                    _ChartPoint(name, period, f"history.{key}.{period}")
+                    for name, key in series
+                    for period in shown
+                ),
+                placement="above",
+                summary=MODEL_FIGURE_SUMMARY,
+            ),
+            MODEL_FIGURE_SUMMARY,
+        )
+        for figid, title, series in MODEL_FIGURES
+    )
+
+
+def _names_run_issuer(key: str, text: str, run: Run, aliases: tuple[str, ...]) -> bool:
+    """Whether the handoff names the run's issuer (or an alias): a quarter/forecast title, else
+    anywhere. An empty declared file has no title and names nobody."""
+    if key not in {"quarter", "forecast"}:
+        return names_issuer(text, (run.issuer_name, *aliases))
+    lines = physical_lines(text)
+    return bool(lines) and names_issuer(lines[0], (run.issuer_name, *aliases, run.issuer_id))
+
+
 def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 statements at base)
     run: Run,
     inputs: Mapping[str, HandoffInput],
     raw_inputs: Mapping[str, bytes],
     layout: ModelDelivery,
+    aliases: tuple[str, ...] = (),
 ) -> ModelPublication:
-    """Render a current source-bound Model; no providers, journals or output writes."""
+    """Render a current source-bound Model; no providers, journals or output writes. `aliases`
+    are the layout's other names for the issuer, as `require_issuer` accepts them."""
     if set(inputs) != set(raw_inputs) or not {"annual", "current_synthesis"} <= set(inputs):
         raise ValueError("model_inputs: annual and current synthesis are required")
     if set(inputs) - {"annual", "current_synthesis", "quarter", "forecast", "forecast_exact"}:
@@ -1098,11 +1168,7 @@ def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 
         text = raw.decode("utf-8")
         # A quarter/forecast handoff declares its issuer in the title; the others may name it
         # anywhere. A name counts only as whole words.
-        declared = key in {"quarter", "forecast"}
-        if not names_issuer(
-            physical_lines(text)[0] if declared else text,
-            (run.issuer_name, run.issuer_id) if declared else (run.issuer_name,),
-        ):
+        if not _names_run_issuer(key, text, run, aliases):
             raise ValueError(f"model_issuer: {key}")
         source, raw_facts, raw_tables, raw_bindings = _literal_tables(key, raw, spec.sha256)
         sources.append(source)
@@ -1256,47 +1322,7 @@ def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 
         for item in report.index.facts
         if item.coord.fact_id is not None
     }
-    figures = []
-    for figid, title, series in (
-        (
-            "M1",
-            "Operating and issuer earnings bases",
-            (
-                ("Operating EBIT plus D&A", "operating_ebitda"),
-                ("Issuer ordinary EBITDA", "issuer_ordinary_ebitda"),
-                ("Issuer As Defined", "issuer_as_defined"),
-            ),
-        ),
-        (
-            "M2",
-            "Reported operating cash and capex proxy",
-            (("Reported CFO", "cfo"), ("CFO less gross cash capex", "cfo_less_capex")),
-        ),
-        ("M3", "OPEX below gross profit", (("S&A plus IS amortization", "opex_magnitude"),)),
-    ):
-        figures.append(
-            _figure_of_points(
-                "financials-credit-metrics",
-                module,
-                refs,
-                fig_id=figid,
-                title=title,
-                kind="line",
-                unit_class="amount",
-                unit="USDm",
-                series=tuple(name for name, _ in series),
-                points=tuple(
-                    _ChartPoint(name, p, f"history.{key}.{p}")
-                    for name, key in series
-                    for p in cells
-                ),
-                placement="above",
-                summary=(
-                    "Selected annual history; distinct definitions and missing observations "
-                    "retained."
-                ),
-            )
-        )
+    figures = _model_figures(module, refs, tuple(cells))
     blocks = tuple(
         b.model_copy(
             update={
@@ -1307,7 +1333,7 @@ def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 
                 "kind": b.kind if b.block_id == "financials-credit-metrics" else "dense",
                 "full_analysis_route": "CP-MODEL",
                 "width": "full",
-                "figures": tuple(figures) if b.block_id == "financials-credit-metrics" else (),
+                "figures": figures if b.block_id == "financials-credit-metrics" else (),
                 "state": "populated",
             }
         )

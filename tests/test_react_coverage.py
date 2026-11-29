@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -114,7 +115,7 @@ def _snapshot() -> dict[str, Any]:
         ),
         _output("CP-6", "a1", "4" * 64, state={"established": False}),
         _output("CP-5", "a1", "5" * 64, parseError="Malformed table at line 3"),
-        _output("CP-1B", "a1", "6" * 64),
+        _output("CP-2H", "a1", "6" * 64),  # a Deep module, outside Full's columns
         _output("CP-1", "b1", "7" * 64),
     ]
     handoffs = {
@@ -172,10 +173,11 @@ def test_nothing_published_is_none() -> None:
     assert coverage.coverage(None) is None
 
 
-def test_the_fixed_columns_are_the_full_assessments_fourteen_analytical_modules() -> None:
+def test_the_fixed_columns_are_the_full_assessments_seventeen_analytical_modules() -> None:
+    # Full's preset less the Model, as the 2026-11-25 ruling lists it (CP-1B, CP-1C, CP-1D added).
     assert [c["code"] for c in coverage.columns()] == [
-        "CP-0", "CP-1", "CP-1A", "CP-DR", "CP-2", "CP-2A", "CP-2D",
-        "CP-2E", "CP-2G", "CP-4", "CP-3C", "CP-3", "CP-5", "CP-6",
+        "CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A",
+        "CP-2D", "CP-2E", "CP-2G", "CP-4", "CP-3C", "CP-3", "CP-5", "CP-6",
     ]  # fmt: skip
     assert coverage.columns()[1] == {"code": "CP-1", "title": "Canonical data foundation"}
 
@@ -200,15 +202,18 @@ def test_cells_say_their_state_from_the_runs_own_plan_and_never_guess() -> None:
     assert alpha["cells"]["CP-5"] == {"state": "unreadable"}
     assert alpha["cells"]["CP-0"] == {"state": "no-handoff"}  # asked for, none published
     assert alpha["cells"]["CP-3"] == {"state": "not-in-pathway"}  # this run did not ask for it
+    # A Full run planned before 2026-11-25 did not ask for the three added layer 1 modules.
+    for added in ("CP-1B", "CP-1C", "CP-1D"):
+        assert alpha["cells"][added] == {"state": "not-in-pathway"}
     assert alpha["other"] == [
-        {"code": "CP-1B", "title": "Earnings delta", "state": "assessed", "gaps": 0}
+        {"code": "CP-2H", "title": "Ratings migration trigger", "state": "assessed", "gaps": 0}
     ]
     beta = page["issuers"][1]["runs"][0]
     assert beta["cells"]["CP-1"] == {"state": "assessed", "gaps": 0}
     # No recorded plan: nothing is said about what the run asked for.
     assert beta["cells"]["CP-0"] == {"state": "plan-unknown"}
     assert beta["cells"]["CP-2"] == {"state": "plan-unknown"}
-    assert len(alpha["cells"]) == len(beta["cells"]) == 14
+    assert len(alpha["cells"]) == len(beta["cells"]) == 17
 
 
 def test_figures_keep_their_text_period_unit_and_basis_and_missing_is_not_zero() -> None:
@@ -243,6 +248,61 @@ def test_figures_keep_their_text_period_unit_and_basis_and_missing_is_not_zero()
         "series": "period",
     }
     assert fields["cp-4/covenant-headroom/current"]["series"] == "row"
+
+
+def test_market_yield_fact_projects_its_written_quote_date_separately_from_run_as_of(
+    tmp_path: Path,
+) -> None:
+    raw = (
+        "# CP-3D\n\n"
+        "### Chart data: yield against maturity\n\n"
+        "| Instrument | Maturity date | Yield | Spread | Quote date | Source class | "
+        "Reporting unit "
+        "| Basis and limitation |\n"
+        "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+        "| Senior note 2030 | 2030-06-15 | 6.40 | Not supplied: no benchmark | 2025-02-14 "
+        "| Dealer indication | % | Indicative only. |\n"
+    )
+    path = tmp_path / "market.md"
+    path.write_text(raw, encoding="utf-8")
+    snapshot = _retained_at(path, "CP-3D")
+    page = coverage.coverage(snapshot)
+    assert page is not None
+    [fact] = [
+        item for item in page["facts"] if item["field"] == "cp-3d/yield-against-maturity/yield"
+    ]
+    assert fact["text"] == "6.40"
+    assert fact["quoteDate"] == "2025-02-14"
+    assert page["issuers"][0]["runs"][0]["asOf"] == "2025-03-31"
+
+
+def test_a_row_fact_carries_the_tables_direction_and_a_period_fact_carries_none() -> None:
+    snapshot = _snapshot()
+    table = copy.deepcopy(HEADROOM)
+    table["rows"].append(
+        {
+            "line": 33,
+            "cells": ["Interest cover", "2.0", "2.4", "0.4x", "Passes at or above", "x", "Basis."],
+        }
+    )
+    table["rows"].append(
+        {"line": 34, "cells": ["Gearing", "3.0", "2.0", "1.0x", "", "x", "Basis."]}
+    )
+    snapshot["workspace"]["handoffs"]["3" * 64][0]["blocks"] = [table]
+    page = coverage.coverage(snapshot)
+    assert page is not None
+    current = {f["row"]: f for f in page["facts"] if f["field"] == "cp-4/covenant-headroom/current"}
+    assert current["Net leverage"]["direction"] == "Passes below"
+    assert current["Interest cover"]["direction"] == "Passes at or above"
+    assert "direction" not in current["Gearing"]  # an empty cell states no direction
+    assert all(
+        "direction" not in f for f in page["facts"] if f["field"].startswith("cp-1/leverage/")
+    )
+    table["rows"][0]["cells"][4] = "Passes at or below"
+    again = coverage.coverage(snapshot)
+    assert again is not None
+    first = next(f for f in again["facts"] if f["field"] == "cp-4/covenant-headroom/threshold")
+    assert first["direction"] == "Passes at or below"
 
 
 def test_the_reader_summary_is_carried_as_the_module_wrote_it() -> None:
@@ -442,3 +502,136 @@ def test_runs_sharing_a_date_keep_catalogue_order_and_only_the_newest_sends_fact
         ("old", 0),
     ]
     assert {fact["run"] for fact in page["facts"]} == {"a1"}
+
+
+def test_cp_l10_reads_by_the_runs_pathway_and_other_runs_keep_the_registry_title() -> None:
+    snapshot = _snapshot()
+    workspace = snapshot["workspace"]
+    for key, pathway in (("a1", "credit_screening"), ("b1", "short_snapshot")):
+        output = _output("CP-L10", key, "8" * 64 if key == "a1" else "9" * 64)
+        workspace["outputs"][output["id"]] = output
+        workspace["runs"][key]["pathway"] = pathway
+        workspace["runs"][key]["modules"]["CP-L10"] = {
+            "outputs": [output["id"]],
+            "default": output["id"],
+        }
+    page = coverage.coverage(snapshot)
+    assert page is not None
+    titles = {
+        run["key"]: {o["code"]: o["title"] for o in run["other"]}
+        for issuer in page["issuers"]
+        for run in issuer["runs"]
+    }
+    assert titles["a1"]["CP-L10"] == "Credit screening"
+    assert titles["b1"]["CP-L10"] == "Short credit snapshot"
+
+
+def test_coverage_extracts_facts_only_for_each_issuers_newest_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_specs = [
+        ("a-2025", "alpha", "Alpha plc", "Aerospace", "2025-12-31"),
+        ("b-2025", "beta", "Beta SA", None, "2025-06-30"),
+        ("a-2024", "alpha", "Alpha plc", "Aerospace", "2024-12-31"),
+        ("a-2026", "alpha", "Alpha plc", "Aerospace", "2026-12-31"),
+        ("b-2026", "beta", "Beta SA", None, "2026-06-30"),
+    ]
+    outputs: list[dict[str, Any]] = []
+    runs_map: dict[str, dict[str, Any]] = {}
+    handoffs: dict[str, list[dict[str, Any]]] = {}
+    catalogue_real: list[dict[str, str]] = []
+    for key, issuer_key, name, sector, as_of in run_specs:
+        cp1 = _output(
+            "CP-1",
+            key,
+            f"1{key}".ljust(64, "0"),
+            charts=[{"title": "Leverage", "table": 20, "unit": "x", "columns": [1, 2]}],
+        )
+        cp2 = _output("CP-2", key, f"2{key}".ljust(64, "0"), summary=SUMMARY)
+        outputs.extend((cp1, cp2))
+        handoffs[cp1["sha256"]] = [
+            {"heading": "Chart data: leverage", "level": 3, "line": 19, "blocks": [LEVERAGE]}
+        ]
+        handoffs[cp2["sha256"]] = []
+        runs_map[key] = {
+            "folder": f"folder-{key}",
+            "issuerKey": issuer_key,
+            "pathway": "credit_snapshot",
+            "requested": ["CP-1", "CP-2"],
+            "sector": sector,
+            "modules": {
+                "CP-1": {"outputs": [cp1["id"]], "default": cp1["id"]},
+                "CP-2": {"outputs": [cp2["id"]], "default": cp2["id"]},
+            },
+        }
+        catalogue_real.append({"id": f"folder-{key}", "name": name, "date": as_of})
+
+    snapshot: dict[str, Any] = {
+        "catalogue": {"real": catalogue_real},
+        "workspace": {
+            "runs": runs_map,
+            "outputs": {o["id"]: o for o in outputs},
+            "handoffs": handoffs,
+        },
+    }
+
+    calls: list[tuple[str, str]] = []
+    original = coverage._output_facts
+
+    def spy(
+        code: str,
+        output: dict[str, Any],
+        sections: list[dict[str, Any]],
+        *args: Any,
+        **kwargs: Any,
+    ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        calls.append((code, str(output["run"])))
+        return original(code, output, sections, *args, **kwargs)
+
+    monkeypatch.setattr(coverage, "_output_facts", spy)
+    page = coverage.coverage(snapshot)
+    assert page is not None
+
+    assert page["columns"] == coverage.columns()
+    assert [(i["key"], [r["key"] for r in i["runs"]]) for i in page["issuers"]] == [
+        ("alpha", ["a-2026", "a-2025", "a-2024"]),
+        ("beta", ["b-2026", "b-2025"]),
+    ]
+    for issuer in page["issuers"]:
+        for run in issuer["runs"]:
+            assert run["cells"]["CP-1"] == {"state": "assessed", "gaps": 1}
+            assert run["cells"]["CP-2"] == {"state": "assessed", "gaps": 0}
+
+    assert [f["id"] for f in page["fields"]] == [
+        "cp-1/leverage/total-debt-ebitda",
+        "cp-1/leverage/net-debt-ebitda",
+        "cp-2/reader-summary/bottomline",
+        "cp-2/reader-summary/confidence",
+        "cp-2/reader-summary/limitation",
+        "cp-2/reader-summary/finding",
+    ]
+    assert len(page["facts"]) == 16
+    assert [(f["issuer"], f["run"], f["field"], f["text"]) for f in page["facts"]] == [
+        ("alpha", "a-2026", "cp-1/leverage/total-debt-ebitda", "5.1"),
+        ("alpha", "a-2026", "cp-1/leverage/net-debt-ebitda", "4.6"),
+        ("alpha", "a-2026", "cp-1/leverage/total-debt-ebitda", "4.8"),
+        ("alpha", "a-2026", "cp-1/leverage/net-debt-ebitda", "Not supplied: cash not stated"),
+        ("alpha", "a-2026", "cp-2/reader-summary/bottomline", "Leverage is falling."),
+        ("alpha", "a-2026", "cp-2/reader-summary/confidence", "Medium"),
+        ("alpha", "a-2026", "cp-2/reader-summary/limitation", "One year of data."),
+        ("alpha", "a-2026", "cp-2/reader-summary/finding", "Cash covers 2026."),
+        ("beta", "b-2026", "cp-1/leverage/total-debt-ebitda", "5.1"),
+        ("beta", "b-2026", "cp-1/leverage/net-debt-ebitda", "4.6"),
+        ("beta", "b-2026", "cp-1/leverage/total-debt-ebitda", "4.8"),
+        ("beta", "b-2026", "cp-1/leverage/net-debt-ebitda", "Not supplied: cash not stated"),
+        ("beta", "b-2026", "cp-2/reader-summary/bottomline", "Leverage is falling."),
+        ("beta", "b-2026", "cp-2/reader-summary/confidence", "Medium"),
+        ("beta", "b-2026", "cp-2/reader-summary/limitation", "One year of data."),
+        ("beta", "b-2026", "cp-2/reader-summary/finding", "Cash covers 2026."),
+    ]
+    assert calls == [
+        ("CP-1", "a-2026"),
+        ("CP-2", "a-2026"),
+        ("CP-1", "b-2026"),
+        ("CP-2", "b-2026"),
+    ]

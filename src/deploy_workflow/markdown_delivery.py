@@ -30,6 +30,8 @@ from deploy_vii.contracts import (
     View,
 )
 from deploy_vii.display import UnitClass
+from deploy_vii.model._cells import no_negative_zero
+from deploy_vii.period_order import order_periods
 from deploy_vii.registry import modules
 from deploy_vii.report_view import (
     Block,
@@ -41,6 +43,7 @@ from deploy_vii.report_view import (
     _call,
     _ChartPoint,
     _figure_of_points,
+    _figure_with_note,
     _prose_lines,
     _refs_by_fact,
     _Slot,
@@ -57,11 +60,13 @@ from deploy_workflow.handoff_delivery import (
     MarkdownRoute,
     heading_of,
     hide_comments,
+    hide_fenced,
     is_gap,
     names_issuer,
     physical_lines,
     plain,
     section,
+    table_row,
 )
 
 CHART_UNITS: dict[str, UnitClass] = {"x": "multiple", "US$m": "amount", "%": "percent"}
@@ -86,6 +91,13 @@ STRIP_FIGURES = {
 
 
 LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]")
+# A complete `<!-- ... -->` span on one line; inline code spans are matched first and kept.
+COMMENT_SPAN = re.compile(r"(`+).+?\1|<!--.*?-->")
+
+
+def visible(line: str) -> str:
+    """The line without its complete HTML comment spans (inline code is left as written)."""
+    return COMMENT_SPAN.sub(lambda m: m[0] if m[0][0] == "`" else "", line)
 
 
 @dataclass(frozen=True)
@@ -97,8 +109,9 @@ class _Paragraph:
 
     @property
     def text(self) -> str:
-        text = " ".join(line.strip() for _, line in self.lines)
-        return text if self.code else plain(text)
+        if self.code:
+            return " ".join(line.strip() for _, line in self.lines)
+        return plain(" ".join(" ".join(visible(line).split()) for _, line in self.lines))
 
 
 @dataclass(frozen=True)
@@ -166,14 +179,14 @@ def _prose_groups(lines: list[str], in_table: set[int]) -> list[_ProseGroup]:
             parents.append((level, text))
             key = number
             titles[key] = (text, " > ".join(t for lv, t in parents if lv > 1) or text)
-        elif not line.strip() or line.startswith("<!--") or number in in_table:
+        elif not visible(line).strip() or number in in_table:
             close()
         elif line.startswith("|"):
             close()
             pending = [(number, line)]
             close()
         else:
-            if LIST_ITEM.match(line):
+            if LIST_ITEM.match(visible(line)):
                 close()
             pending.append((number, line))
     close()
@@ -239,6 +252,9 @@ def gap_limitations(raw: str) -> tuple[str, ...]:
         if not stripped or heading_of(stripped) is not None:
             close()
         else:
+            if LIST_ITEM.match(text):
+                close()  # Each list item is its own limitation, without its marker.
+                stripped = LIST_ITEM.sub("", text, count=1).strip()
             paragraph.append(stripped)
     close()
     return tuple(found)
@@ -260,16 +276,18 @@ def _literal_view(
     digest = hashlib.sha256(raw).hexdigest()
     source, facts, tables, _ = _literal_tables(module_id, raw, digest)
     lines = hide_comments(physical_lines(raw.decode("utf-8")), module_id)
-    headings = [(n, found[1]) for n, line in enumerate(lines, 1) if (found := heading_of(line))]
+    shown = hide_fenced(lines)  # A `#` line inside a fence is code, not a heading.
+    headings = [(n, found[1]) for n, line in enumerate(shown, 1) if (found := heading_of(line))]
     metadata: dict[str, tuple[str, str]] = {}
     fact_map = {f.fact_id: f for f in facts}
     section_of: dict[str, int] = {}
     for i, table in enumerate(tables):
         first = fact_map[table.rows[0].fact_ids[0]].citations[0]
         number = int(first.locator.split()[-1])
-        section_of[table.table_id], heading = next(
-            (n, title) for n, title in reversed(headings) if n < number
-        )
+        owner = next(((n, title) for n, title in reversed(headings) if n < number), None)
+        if owner is None:
+            raise ValueError(f"{module_id}: the table at line {number} is before the first heading")
+        section_of[table.table_id], heading = owner
         tables[i] = table.model_copy(
             update={"title": heading + " — " + (table.row_header or "Table")}
         )
@@ -331,7 +349,9 @@ def _literal_view(
         )
         metadata[table_id] = (heading, "prose")
         owner_line[table_id] = group.line
-    descriptor = next(m for m in modules() if m.module_id == module_id)
+    descriptor = next((m for m in modules() if m.module_id == module_id), None)
+    if descriptor is None:
+        raise ValueError(f"{module_id}: not a module in the registry")
     return (
         ModuleView(
             module_id=module_id,
@@ -518,36 +538,44 @@ def _token_decimals(token: str, chart_unit: str | None) -> int:
     return min(6, max(0, written - 2) if chart_unit == "%" else written)
 
 
-YEAR = re.compile(r"(?<![0-9])([0-9]{4})(?:-([0-9]{2})-[0-9]{2})?(?![0-9])")
-PART = re.compile(r"(?<![A-Za-z])([QH])([1-4])(?![0-9])")
+_OPEN_BUCKET = re.compile(r"\bthereafter\b", re.IGNORECASE)
 
 
-def _period_key(label: str) -> tuple[str, int, int] | None:
-    """(granularity, year, part) of a period label: `FY2024` ("year", 2024, 0), `Q3 2024`
-    ("Q", 2024, 3), `H1 2024` ("H", 2024, 1), `2024-09-30` ("date", 2024, 9); None without a
-    year."""
-    year = YEAR.search(label)
-    if year is None:
-        return None
-    if year[2]:
-        return ("date", int(year[1]), int(year[2]))
-    part = PART.search(label)
-    return (part[1], int(year[1]), int(part[2])) if part else ("year", int(year[1]), 0)
+def _categories_in_order(
+    points: tuple[_ChartPoint, ...],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(the points' categories in the one period order, those of them it cannot place).
+
+    `deploy_vii.period_order` decides: oldest fiscal year to latest, then YTD, LTM, pro forma and
+    forecasts; a category it cannot read as a period keeps its authored place after the others.
+    """
+    return order_periods(tuple(dict.fromkeys(p.category for p in points)), str)
 
 
 def _chronological(points: tuple[_ChartPoint, ...]) -> tuple[_ChartPoint, ...]:
-    """Oldest period first, so time reads left to right whatever order the table was written in.
+    """The points with their categories in period order, whatever order the table was written in.
 
-    Only the order of the points changes, never a value or label. The authored order stays unless
-    every category has a key, all of one granularity, and no two categories share one: a label
-    without a year, `Jun 2024` beside `Dec 2024`, or `FY2024` beside `Q1 2024` cannot be placed.
+    Only the order of the points changes, never a value or label, and no point is dropped; within
+    a category the authored order stays. Called only for a chart route's period (or maturity
+    year) categories; `_undated_note` states the categories that could not be placed.
     """
-    keys = {p.category: _period_key(p.category) for p in points}
-    known = {category: key for category, key in keys.items() if key is not None}
-    granularities = {key[0] for key in known.values()}
-    if len(known) < len(keys) or len(set(known.values())) < len(known) or len(granularities) > 1:
-        return points
-    return tuple(sorted(points, key=lambda p: known[p.category]))
+    place = {category: i for i, category in enumerate(_categories_in_order(points)[0])}
+    return tuple(sorted(points, key=lambda p: place[p.category]))
+
+
+def _undated_note(points: tuple[_ChartPoint, ...]) -> str:
+    """The sentence a figure owes for categories drawn outside the period order (`_strip_figure`
+    states it under the chart, less the leading space); empty when every category was placed. A
+    maturity ladder's open bucket (any category with the word `thereafter`: `Thereafter`,
+    `2027 and thereafter`) is rightly last and is not such a gap."""
+    unplaced = [c for c in _categories_in_order(points)[1] if not _OPEN_BUCKET.search(c)]
+    if not unplaced:
+        return ""
+    return (
+        " Drawn last, in the order written, because no period could be read from the label: "
+        + ", ".join(unplaced)
+        + "."
+    )
 
 
 def _is_money(route: MarkdownRoute) -> bool:
@@ -615,6 +643,42 @@ def _unitless(figure: Figure) -> Figure:
     twin = figure.chart.table_twin.model_copy(update={"scale": None})
     chart = figure.chart.model_copy(update={"unit": None, "table_twin": twin})
     return figure.model_copy(update={"chart": chart})
+
+
+type _StripSpec = tuple[str, str, str, tuple[str, ...], tuple[_ChartPoint, ...], UnitClass]
+
+
+def _strip_figure(
+    block_id: str,
+    module: ModuleView,
+    refs: Mapping[tuple[str, str], tuple[str, ...]],
+    fig_id: str,
+    spec: _StripSpec,
+) -> Figure:
+    """One figure of a chart strip from its (module, title, unit, series, points, unit class).
+
+    The table twin's note carries `_undated_note`: the shell draws that note under the chart,
+    where it draws the summary only for a figure set beside a table."""
+    _, title, unit, series, points, unit_class = spec
+    figure = _figure_of_points(
+        block_id,
+        module,
+        refs,
+        fig_id=fig_id,
+        title=title,
+        kind="grouped" if fig_id in {"S.4", "RV.1"} else "line",
+        unit_class=unit_class,
+        unit=unit or NO_UNIT,
+        series=series,
+        points=points,
+        placement="above",
+        summary=(
+            "Exact selected handoff/Model observations. Dates, definitions and "
+            "limitations remain in the source evidence; gaps are not zero."
+        ),
+    )
+    figure = _figure_with_note(figure, _undated_note(points).strip())
+    return figure if unit else _unitless(figure)
 
 
 def _headed_route(
@@ -698,7 +762,9 @@ def _numeric_observations(
                             "markdown_chart: selected value must be an exact finite number "
                             "or explicit gap"
                         )
-                    amount = Decimal(token.replace(",", "").replace("(", "-").replace(")", ""))
+                    amount = no_negative_zero(
+                        Decimal(token.replace(",", "").replace("(", "-").replace(")", ""))
+                    )
             series, category = (
                 (row.label, column)
                 if route.orientation == "period-columns"
@@ -872,10 +938,14 @@ def _headings_with_content(raw: str, name: str) -> list[tuple[int, str, bool, bo
     run: list[str] = []
     from deploy_workflow.model_handoff_delivery import TABLE_SEPARATOR
 
+    def separator(text: str) -> bool:
+        row = table_row(text)
+        return row is not None and TABLE_SEPARATOR.fullmatch(row) is not None
+
     def flush() -> None:
         nonlocal run
         if current is not None and run:
-            is_table = any(TABLE_SEPARATOR.fullmatch(nxt) for nxt in run[1:])
+            is_table = any(separator(nxt) for nxt in run[1:])
             text, prose, tabular = found.get(current[0], (current[1], False, False))
             found[current[0]] = (text, prose or not is_table, tabular or is_table)
         run = []
@@ -884,7 +954,7 @@ def _headings_with_content(raw: str, name: str) -> list[tuple[int, str, bool, bo
         head = heading_of(line)
         if fenced and head and head[0] == 2:
             fenced = False
-        if not fenced and line.startswith("|"):
+        if not fenced and table_row(line) is not None:
             run.append(line)
             continue
         flush()
@@ -893,7 +963,7 @@ def _headings_with_content(raw: str, name: str) -> list[tuple[int, str, bool, bo
         elif not fenced and head:
             current = (number, head[1]) if head[0] >= 2 else None
             continue
-        elif not line.strip() or (not fenced and line.startswith("<!--")):
+        elif not (line if fenced else visible(line)).strip():
             continue
         if current is not None:
             text, _, tabular = found.get(current[0], (current[1], False, False))
@@ -1008,6 +1078,7 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
             inputs,
             {k: (base / v.path).read_bytes() for k, v in inputs.items()},
             request.model,
+            layout.issuer_aliases,
         )
         module_views.append(publication.module)
         sources.extend(publication.sources)
@@ -1026,9 +1097,7 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
     used: set[tuple[str, str]] = set()
     source_of: dict[tuple[str, str], str] = {}  # typed chart copy -> its source table
     yield_charts: dict[str, tuple[str, tuple[str, ...], tuple[_ChartPoint, ...]]] = {}
-    strip_charts: dict[
-        str, dict[str, tuple[str, str, str, tuple[str, ...], tuple[_ChartPoint, ...], UnitClass]]
-    ] = {}
+    strip_charts: dict[str, dict[str, _StripSpec]] = {}
     for planned in layout.routes:
         module = next(m for m in module_views if m.module_id == planned.module_id)
         route = _headed_route(planned, module, metadata[module.module_id])
@@ -1154,8 +1223,6 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         BindingMap(module_id=module_id, entries=tuple(items))
         for module_id, items in entries.items()
     )
-    if issues := validate_bindings(view, maps):
-        raise ValueError("markdown_bindings: " + "; ".join(issues))
     pathway = preset.model_copy(
         update={
             "blocks": layout.blocks,
@@ -1164,6 +1231,8 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
             "question": layout.question or preset.question,
         }
     )
+    if issues := validate_bindings(view, maps, pathway=pathway):
+        raise ValueError("markdown_bindings: " + "; ".join(issues))
     passports, index = build_index(view)
     refs = _refs_by_fact(index)
     blocks = []
@@ -1185,27 +1254,16 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
                         "markdown_chart: supply every requested strip figure, "
                         "preserving explicit gaps"
                     )
-                figures = []
-                for fig_id in STRIP_FIGURES[block_id]:
-                    module_id, title, unit, series, points, unit_class = specs[fig_id]
-                    figure = _figure_of_points(
+                figures = [
+                    _strip_figure(
                         block_id,
-                        next(m for m in module_views if m.module_id == module_id),
+                        next(m for m in module_views if m.module_id == specs[fig_id][0]),
                         refs,
-                        fig_id=fig_id,
-                        title=title,
-                        kind="grouped" if fig_id in {"S.4", "RV.1"} else "line",
-                        unit_class=unit_class,
-                        unit=unit or NO_UNIT,
-                        series=series,
-                        points=points,
-                        placement="above",
-                        summary=(
-                            "Exact selected handoff/Model observations. Dates, definitions and "
-                            "limitations remain in the source evidence; gaps are not zero."
-                        ),
+                        fig_id,
+                        specs[fig_id],
                     )
-                    figures.append(figure if unit else _unitless(figure))
+                    for fig_id in STRIP_FIGURES[block_id]
+                ]
                 blocks.append(
                     Block(
                         block_id=block_id,

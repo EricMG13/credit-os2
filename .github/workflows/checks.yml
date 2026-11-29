@@ -35,7 +35,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --test apps/issuer-library/credit_os/web/reader.test.cjs apps/issuer-library/credit_os/web/static.test.cjs apps/issuer-library/credit_os/web/calendar.test.cjs apps/issuer-library/credit_os/web/changes.test.cjs src/deploy_workflow/signal/web/render.test.cjs
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # Signal's tests check every snapshot with the real React reader (bundled by web's esbuild);
+      # under CI=true they fail, not skip, when it is missing.
+      - run: npm --prefix web ci
       - name: pytest (known failures deselected)
         run: |
           deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
@@ -44,6 +48,7 @@ jobs:
             tests/test_library_index.py tests/test_update_library.py \
             tests/test_issuer_library_packaging.py tests/test_reader_summary.py \
             tests/test_credit_os_catalogue.py tests/test_credit_os_store.py \
+            tests/test_repo_rules.py tests/test_gemini_hooks.py tests/test_dev_*.py \
             tests/test_cpos_launch.py tests/test_cpos_facilities.py tests/test_cpos_periods.py \
             tests/test_cpos_scale.py tests/model \
             tests/test_credit_os_chips.py tests/test_quality_gate.py tests/test_work_pc_delta.py \
@@ -55,16 +60,85 @@ jobs:
             tests/test_context_module_options.py \
             tests/test_handoff_loop.py tests/test_handoff_transport.py \
             tests/test_deploy_vii_context.py \
-            tests/test_library_reader_refs.py \
             tests/test_changes.py tests/test_citation_markers.py \
+            tests/test_calc_checks.py tests/test_credit_screening_pathway.py \
             tests/test_web_search_scope.py tests/test_prose_checks.py \
             tests/test_confidence.py tests/test_method_scripts.py \
             tests/test_method_scripts_rest.py tests/test_cpos_register_scope.py \
             tests/test_http_base.py tests/test_methodology_selection.py \
             tests/test_portfolio_workbook.py tests/test_portfolio_export.py \
+            tests/test_reference_portfolios.py tests/test_reference_fetch.py \
             tests/test_pathway_tiers.py \
             tests/test_react_*.py proof/test_launcher.py \
-            tests/test_publication_reuse.py tests/test_cpos_parallel.py
+            tests/test_signal_*.py \
+            tests/test_accounts_*.py \
+            tests/test_auth_*.py \
+            tests/test_publication_reuse.py tests/test_cpos_parallel.py \
+            tests/test_account_disable_and_preparation_policy.py \
+            tests/test_balance_movement_quantity.py \
+            tests/test_bindings_effective_pathway.py \
+            tests/test_budget_marker_atomic.py \
+            tests/test_changes_reading.py \
+            tests/test_chart_series_review.py \
+            tests/test_citation_chips_and_fidelity.py \
+            tests/test_copilot_credits_status.py \
+            tests/test_cpos_cp1_check_review.py \
+            tests/test_cpos_first_exchange_hold.py \
+            tests/test_cpos_forecast_debt_repayment_limit.py \
+            tests/test_cpos_forecast_review.py \
+            tests/test_cpos_forecast_withholding_on_acceptance.py \
+            tests/test_cpos_launch_review.py \
+            tests/test_cpos_launch_tables.py \
+            tests/test_cpos_reader_run_pages.py \
+            tests/test_credit_snapshot_reading.py \
+            tests/test_credit_snapshot_workbook_captions.py \
+            tests/test_credit_snapshot_workbook_cells.py \
+            tests/test_credit_snapshot_workbook_units.py \
+            tests/test_execution_bounded_issues.py \
+            tests/test_facility_fx_undated.py \
+            tests/test_financial_adapter_pf.py \
+            tests/test_financial_reconciliation_pf.py \
+            tests/test_handoff_comment_sheets_errors.py \
+            tests/test_handoff_dispatch_logging.py \
+            tests/test_handoff_list_sources_latest.py \
+            tests/test_handoff_workbook_pages.py \
+            tests/test_http_base_logging.py \
+            tests/test_inbox_runs_record_types.py \
+            tests/test_inbox_scheduler_record_files.py \
+            tests/test_library_nonfinite_run_files.py \
+            tests/test_library_publication_round_three.py \
+            tests/test_library_tooling_review.py \
+            tests/test_library_unreadable_workflow.py \
+            tests/test_loop_helpers_bad_arguments.py \
+            tests/test_markdown_delivery_literal.py \
+            tests/test_method_scripts_checks.py \
+            tests/test_method_scripts_completeness_columns.py \
+            tests/test_method_scripts_cp2_triggers.py \
+            tests/test_method_scripts_ev_copy.py \
+            tests/test_method_scripts_recovery.py \
+            tests/test_model_handoff_delivery_readers.py \
+            tests/test_pdf_reading_order_fallback.py \
+            tests/test_period_reconciliation_pf.py \
+            tests/test_portfolio_export_review.py \
+            tests/test_pricing_bytes_per_token.py \
+            tests/test_prompts_fence_edges.py \
+            tests/test_prose_charts_review.py \
+            tests/test_providers_usage_merge.py \
+            tests/test_recommendation_qualifiers.py \
+            tests/test_redact_escapes.py \
+            tests/test_reference_portfolios_reading.py \
+            tests/test_report_passport_kind.py \
+            tests/test_report_view_effective_pathway.py \
+            tests/test_report_view_review.py \
+            tests/test_research_intake_empty_items.py \
+            tests/test_research_weblookup_review.py \
+            tests/test_run_expectations_documents.py \
+            tests/test_run_start_submissions_walk_errors.py \
+            tests/test_source_text_extraction.py \
+            tests/test_statement_extract_labels.py \
+            tests/test_statement_history_undated.py \
+            tests/test_transport_connect_not_sent.py \
+            tests/test_cp3_ev_metric_unit.py
 
   web:
     name: connected application (lint, types, tests, build)
@@ -72,6 +146,19 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: identify changes that can affect the rendered application
+        id: browser
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- web src react_frontend apps proof prompts pyproject.toml uv.lock .github/workflows/checks.yml; then
+            echo "connected=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- tools/dev_dashboard.py tools/dev_dashboard tools/dev_ledger.py web/scripts/dev-dashboard-proof.mjs .github/workflows/checks.yml; then
+            echo "dashboard=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -82,7 +169,62 @@ jobs:
       - run: npm --prefix web run format:check
       - run: npm --prefix web run typecheck
       - run: npm --prefix web run unused
+      - name: dead code, unused files and duplicate exports (Fallow, pinned)
+        run: npx --yes fallow@3.8.1 dead-code --root web
       - run: npm --prefix web run duplication
       - run: npm --prefix web test
       - run: npm --prefix web run build
       - run: npm --prefix web run test:scripts
+
+      - uses: astral-sh/setup-uv@v5
+        if: steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true'
+        with:
+          version: "0.12.5"
+      - name: prepare locked Python and browser dependencies
+        if: steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true'
+        run: |
+          uv sync --frozen --group dev
+          if ! command -v google-chrome || ! command -v microsoft-edge; then
+            (cd web && node_modules/.bin/playwright install --with-deps chrome msedge)
+          fi
+      - name: run the connected workflow in live Chrome and Edge
+        if: steps.browser.outputs.connected == 'true'
+        run: npm --prefix web run proof:connected
+      - name: run the development dashboard in live Chrome and Edge
+        if: steps.browser.outputs.dashboard == 'true'
+        run: |
+          mkdir -p proof-artifacts/dev-dashboard
+          CREDIT_OS2_DASHBOARD_PROOF=proof-artifacts/dev-dashboard node web/scripts/dev-dashboard-proof.mjs
+      - name: retain synthetic browser results
+        if: always() && (steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true')
+        uses: actions/upload-artifact@v4
+        with:
+          name: connected-browser-proof-${{ github.sha }}
+          path: |
+            proof-artifacts/run-*/*.json
+            proof-artifacts/run-*/*.png
+            proof-artifacts/dev-dashboard
+          if-no-files-found: warn
+          retention-days: 7
+
+  secrets:
+    name: gitleaks over tracked files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: install gitleaks 8.30.1 (pinned, checksum verified)
+        run: |
+          dir=$(mktemp -d)
+          curl -fsSL --retry 3 --retry-all-errors -o "$dir/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $dir/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks
+          sudo install -m 0755 "$dir/gitleaks" /usr/local/bin/gitleaks
+      - run: bash tools/gitleaks_tracked.sh
+      - name: gitleaks over the PR's commits (a secret added then removed)
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          BASE: ${{ github.base_ref }}
+        run: bash tools/gitleaks_pr_history.sh

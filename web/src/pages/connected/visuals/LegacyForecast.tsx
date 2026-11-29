@@ -1,5 +1,7 @@
 import { type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { readerReason } from "../report/overview/reason";
+import { drawnReason } from "./drawnQualifications";
 import { ForecastTable } from "./ForecastTable";
 import { PathChart } from "@/components/chart/PathChart";
 import { ChartTable } from "@/components/chart/ChartTable";
@@ -10,7 +12,10 @@ import { amount, items, record, stringsIn, ticks, word } from "./visualData";
 import type { ForecastSource } from "../report/ForecastRecord";
 import {
   analyzeScenarioPeriods,
-  isDatedForecastPeriod,
+  historyNotes,
+  historyOf,
+  isForecastPeriod,
+  periodsInOrder,
   scenarioComparisonNotice,
   scenarioGroupLabels,
   type ScenarioPeriodObservation,
@@ -148,7 +153,13 @@ function SelectedForecastTable({
   );
 }
 
-const FORECAST_LINES = ["Revenue", "Adj EBITDA", "Closing cash", "Closing debt"];
+/** The lines charted; a line is read under any of its labels (published models name EBITDA "Adj EBITDA" or "EBITDA"). */
+const FORECAST_LINES: string[][] = [
+  ["Revenue"],
+  ["Adj EBITDA", "EBITDA"],
+  ["Closing cash"],
+  ["Closing debt"],
+];
 
 const axisNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
 const smallAxisNumber = new Intl.NumberFormat("en-US", {
@@ -215,16 +226,16 @@ const NOT_PUBLISHED = "Not published";
 
 function displayForecastCell(cell: Record<string, unknown>) {
   const display = word(cell.display);
-  const reason = word(cell.reason);
+  const reason = drawnReason(word(cell.reason));
   return reason ? `${display} ${reason}` : display || null;
 }
 
-function singleForecastRow(grid: Grid, label: string) {
-  const matches = grid.rows.filter((entry) => entry.label === label);
+function singleForecastRow(grid: Grid, labels: string[]) {
+  const matches = grid.rows.filter((entry) => labels.includes(entry.label));
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-export function ForecastTrends({
+function ForecastTrends({
   grid,
   units,
   source,
@@ -241,7 +252,7 @@ export function ForecastTrends({
 }) {
   const note = unitLabel(units) || undefined;
   const forecastColumns = grid.columns.flatMap((column, index) =>
-    isDatedForecastPeriod(column.label)
+    isForecastPeriod(column.label)
       ? [
           {
             ...column,
@@ -273,20 +284,21 @@ export function ForecastTrends({
   if (comparing && analysis.noSharedPeriod) return status;
   const periods = comparing
     ? analysis.periods.map(({ period }) => period)
-    : [
+    : periodsInOrder([
         ...new Set(
           analysis.uniqueObservations
             .filter(({ group }) => groups.includes(group))
             .map(({ period }) => period),
         ),
-      ].sort();
+      ]);
   if (periods.length < 2 || groups.length === 0 || groups.length > 6) return null;
   return (
     <div className="grid gap-8">
       {status}
-      {FORECAST_LINES.map((label) => {
-        const row = singleForecastRow(grid, label);
+      {FORECAST_LINES.map((labels) => {
+        const row = singleForecastRow(grid, labels);
         if (!row) return null;
+        const label = row.label;
         const perCase = groups.map((group) => {
           const cells = periods.map((period) => {
             const matches = analysis.uniqueObservations.filter(
@@ -297,12 +309,30 @@ export function ForecastTrends({
           });
           return { name: nameOf(group), cells };
         });
+        const forecast = perCase.flatMap(({ cells }) => cells.map(exactValue));
+        if (forecast.filter((value) => value !== null).length < 2) return null;
+        // The row's reported and pro forma figures lead every case's line: the same in each.
+        // A figure under a label the rule cannot place is given too: the chart draws it last.
+        const { history, unplaced, gaps } = historyOf(
+          grid.columns.map((column, at) => {
+            const cell = row.cells[at];
+            return {
+              period: column.label,
+              display: word(cell?.display),
+              value: exactValue(cell),
+              reason: word(cell?.reason),
+              cell,
+            };
+          }),
+        );
         const series = perCase.map(({ name, cells }) => ({
           name,
-          values: cells.map((cell) => (cell?.status === "value" ? amount(word(cell.exact)) : null)),
+          values: [
+            ...history.map(({ value }) => value),
+            ...cells.map(exactValue),
+            ...unplaced.map(({ value }) => value),
+          ],
         }));
-        const values = series.flatMap((entry) => entry.values);
-        if (values.filter((value) => value !== null).length < 2) return null;
         return (
           <TrendChart
             title={label}
@@ -313,19 +343,43 @@ export function ForecastTrends({
               periods,
             })}
             key={label}
-            periods={periods}
+            periods={[
+              ...history.map(({ period }) => period),
+              ...periods,
+              ...unplaced.map(({ period }) => period),
+            ]}
             series={series}
-            yTicks={forecastTicks(values)}
-            note={note}
+            yTicks={forecastTicks(series.flatMap((entry) => entry.values))}
+            note={historyCaption(note, history.length, groups.length, historyNotes(gaps))}
             table={perCase.map(({ name, cells }) => ({
               name,
-              cells: cells.map((cell) => (cell ? displayForecastCell(cell) : NOT_PUBLISHED)),
+              cells: [
+                ...history.map(({ cell }) => (cell ? displayForecastCell(cell) : null)),
+                ...cells.map((cell) => (cell ? displayForecastCell(cell) : NOT_PUBLISHED)),
+                ...unplaced.map(({ cell }) => (cell ? displayForecastCell(cell) : null)),
+              ],
             }))}
           />
         );
       })}
     </div>
   );
+}
+
+const exactValue = (cell: Record<string, unknown> | undefined) =>
+  cell?.status === "value" ? amount(word(cell.exact)) : null;
+
+/** A forecast line chart's caption: its units, what the periods before the forecast are, and what
+ * the row publishes there that is not drawn. */
+function historyCaption(units: string | undefined, drawn: number, cases: number, gaps: string[]) {
+  const before =
+    drawn === 0
+      ? []
+      : [
+          `Periods before the forecast are reported or pro forma figures${cases > 1 ? ", the same in every case" : ""}.`,
+        ];
+  const parts = [...(units ? [units] : []), ...before, ...gaps];
+  return parts.length ? parts.join(" · ") : undefined;
 }
 
 const CASH_PROXY = "Cash proxy (not issuer free cash flow)";
@@ -348,7 +402,7 @@ function cashProxyObservations(grid: Grid, other: Grid | null) {
     if (row)
       source.columns.forEach((column, index) => {
         const cell = row.cells[index];
-        if (isDatedForecastPeriod(column.label)) {
+        if (isForecastPeriod(column.label)) {
           observations.push({
             period: column.label,
             group: column.group,
@@ -389,10 +443,7 @@ function cashProxyCaseRows(observations: CashProxyObservation[], names: CaseName
       const name = names.get(group) ?? group;
       const placeholder = entries.find(({ placeholder: isPlaceholder }) => isPlaceholder);
       const dated = entries.filter(({ placeholder: isPlaceholder }) => !isPlaceholder);
-      const latestPeriod = dated
-        .map(({ period }) => period)
-        .sort()
-        .at(-1);
+      const latestPeriod = periodsInOrder(dated.map(({ period }) => period)).at(-1);
       const latest = latestPeriod ? dated.filter(({ period }) => period === latestPeriod) : [];
       const duplicate = latest.length > 1;
       // A placeholder column is not a period: such a case records no period or dates.
@@ -411,7 +462,7 @@ function cashProxyCaseRows(observations: CashProxyObservation[], names: CaseName
             : null,
         reason: duplicate
           ? `More than one published observation uses ${latestPeriod ?? "the same period"}; no single value is shown.`
-          : word(selected?.cell?.reason) || undefined,
+          : drawnReason(word(selected?.cell?.reason)) || undefined,
         duplicate,
       };
     });
@@ -430,13 +481,13 @@ export function cashProxyCases(grid: Grid, other: Grid | null, names: CaseNames)
   );
   const singleGroup = groups.length === 1 ? groups[0] : undefined;
   const periods = singleGroup
-    ? [
+    ? periodsInOrder([
         ...new Set(
           analysis.uniqueObservations
             .filter(({ group }) => group === singleGroup)
             .map(({ period }) => period),
         ),
-      ].sort()
+      ])
     : analysis.periods.map(({ period }) => period);
   const validGroups = groups.length <= COMPARED_CASES;
   const series = validGroups
@@ -483,9 +534,11 @@ function cashProxySeries(
     cells: matching.map((cell, index) => {
       const value = values[index];
       if (!cell) return NOT_PUBLISHED;
-      return typeof value === "number" ? twoPlaces.format(value) : word(cell.reason) || null;
+      return typeof value === "number"
+        ? twoPlaces.format(value)
+        : drawnReason(word(cell.reason)) || null;
     }),
-    reasons: matching.map((cell) => word(cell?.reason)),
+    reasons: matching.map((cell) => drawnReason(word(cell?.reason))),
   };
 }
 
@@ -525,6 +578,54 @@ function scopePassages(passages: string[]) {
   );
 }
 
+function basePassages(cashflow: Record<string, unknown>) {
+  return scopePassages(stringsIn(cashflow.notes).filter((note) => note.startsWith("Base case is")));
+}
+
+function limitPassages(cashflow: Record<string, unknown>) {
+  return scopePassages(
+    stringsIn(cashflow.limits).filter((limit) =>
+      /unreviewed|not analytical review|base period|base interest|not comparable|not modelled|standalone|perimeter|machine input.*zero/i.test(
+        limit,
+      ),
+    ),
+  );
+}
+
+/**
+ * The scope qualifications the Forecast page lists: the base case's own notes, then every limit the
+ * model records, in its order, each with the recorded text its trace opens. A limit's words go
+ * through the reader rule; a limit that carries a reference has no words here (null).
+ */
+export function scopeQualifications(model: unknown) {
+  const cashflow = record(record(model).cashflow);
+  // A limit is a line-level ledger entry when it is tied to a statement line: the record carries no
+  // line id, so an entry whose text starts with a row label of the model's own statement, exactly,
+  // then a colon. Those are drawn only in the Evidence record; no word decides it.
+  const rowLabels = new Set(
+    [gridOf(cashflow), gridOf(cashflow.other)].flatMap((grid) =>
+      grid ? grid.rows.map(({ label }) => label) : [],
+    ),
+  );
+  const lineLevel = (limit: string) => {
+    const at = limit.indexOf(":");
+    return at > 0 && rowLabels.has(limit.slice(0, at).trim());
+  };
+  const recorded = [...new Set(stringsIn(cashflow.limits))];
+  return {
+    base: basePassages(cashflow),
+    limits: recorded
+      .filter((limit) => !lineLevel(limit))
+      .map((limit) => ({ recorded: limit, text: readerReason(limit) })),
+    lineLevel: recorded.filter(lineLevel).length,
+  };
+}
+
+/** The base-case qualifications `ForecastScope` promotes, as the reader sees them. */
+export function baseQualifications(model: unknown) {
+  return basePassages(record(record(model).cashflow)).map(({ text }) => text);
+}
+
 export function ForecastScope({
   model,
   source,
@@ -535,16 +636,8 @@ export function ForecastScope({
   children?: (shownQualifications: string[]) => ReactNode;
 }) {
   const cashflow = record(record(model).cashflow);
-  const base = scopePassages(
-    stringsIn(cashflow.notes).filter((note) => note.startsWith("Base case is")),
-  );
-  const limits = scopePassages(
-    stringsIn(cashflow.limits).filter((limit) =>
-      /unreviewed|not analytical review|base period|base interest|not comparable|not modelled|standalone|perimeter|machine input.*zero/i.test(
-        limit,
-      ),
-    ),
-  );
+  const base = basePassages(cashflow);
+  const limits = limitPassages(cashflow);
   function qualification({ text, recorded }: ReturnType<typeof scopePassages>[number]) {
     return (
       <div
@@ -561,14 +654,16 @@ export function ForecastScope({
       {base.map(qualification)}
       {children?.(base.map(({ text }) => text))}
       <section className="min-w-0 wrap-anywhere" aria-label="Model scope and basis">
-        <details className="rounded-ds-md border border-border-hairline bg-surface-subtle px-4 py-3">
-          <summary className="cursor-pointer font-semibold">Model scope and basis</summary>
+        <details className="border-t border-border-hairline pt-3">
+          <summary className="cursor-pointer text-small font-medium text-text-primary">
+            Model scope and basis
+          </summary>
           <div className="mt-3 grid gap-3">
             {limits.map(qualification)}
             {!limits.length && !base.length && (
               <p>No qualifications are available in this summary.</p>
             )}
-            <Button href="#evidence/record" color="link-gray" size="sm" className="w-fit">
+            <Button href="#evidence/record/notes" color="link-gray" size="sm" className="w-fit">
               Full model notes and limitations
             </Button>
           </div>
@@ -702,7 +797,7 @@ function cashProxyOutput(
   const comparison = (
     <div className="grid min-w-0 gap-2">
       <p className="text-small text-text-secondary">
-        Cash proxy values ({word(raw.units) || "units not recorded"}).
+        Cash proxy values ({unitLabel(word(raw.units)) || "units not recorded"}).
       </p>
       <ChartTable caption="Scenario comparison" head={head} rows={rows} endHeading={endHeading} />
     </div>
@@ -713,7 +808,7 @@ function cashProxyOutput(
     selectedCase,
     source,
     sourceFor,
-    units: word(raw.units),
+    units: unitLabel(word(raw.units)),
     table: { head, rows, endHeading },
     unified,
   });
@@ -1017,7 +1112,7 @@ export function LegacyForecast({
         </>
       )}
       {evidenceOnlyQualifications && (
-        <a className="text-secondary underline" href="#evidence/record">
+        <a className="text-secondary underline" href="#evidence/record/notes">
           Model notes and limitations
         </a>
       )}

@@ -7,6 +7,7 @@ import os
 import shutil
 from pathlib import Path
 
+import library_fixtures
 import pytest
 import test_cpos_launch as launch_tests
 from library_fixtures import (
@@ -21,6 +22,7 @@ from library_fixtures import (
 
 from deploy_workflow import library_index
 from deploy_workflow.library_index import build_library, current_method
+from deploy_workflow.owners import cpos_launch
 
 ROOT = Path(__file__).resolve().parents[1]
 provider = launch_tests.provider
@@ -470,3 +472,189 @@ def test_a_run_cpos_completed_with_a_fake_provider_is_listed(tmp_path, monkeypat
     library = build_library(tmp_path / "ws", tmp_path / "ws/library", current_method())
     assert library.excluded == []
     assert [r["method_changes"] for r in library.runs] == [[f"CP-1: {names[0]} no longer selected"]]
+
+
+def _run_that_was_sent(tmp_path, monkeypatch, pathway: str, sent_for: str | None):
+    """A run of ``pathway`` whose CP-L10 was sent the method ``sent_for`` selects (None: today's
+    one-page method) and every other module today's; listed against the launcher's own methods."""
+
+    def sent(module: str, version: str = "") -> str:
+        text = cpos_launch.method_text(module, sent_for if module == "CP-L10" else None)
+        return text
+
+    monkeypatch.setattr(library_fixtures, "method_block", sent)
+    make_run(tmp_path, "run-a", pathway=pathway, modules=("CP-0", "CP-1", "CP-L10"))
+    library = build_library(tmp_path, tmp_path / "library", current_method())
+    assert library.excluded == []
+    (run,) = library.runs
+    return run["method_changes"]
+
+
+def test_a_credit_screening_run_sent_the_five_screen_method_is_not_marked_changed(
+    tmp_path, monkeypatch
+):
+    changes = _run_that_was_sent(tmp_path, monkeypatch, "credit_screening", "credit_screening")
+    assert changes == []
+
+
+def test_a_credit_screening_run_sent_the_one_page_method_is_marked_changed(tmp_path, monkeypatch):
+    (change,) = _run_that_was_sent(tmp_path, monkeypatch, "credit_screening", None)
+    assert change.startswith("CP-L10: ")
+    assert "cp-l10-financial-change-screen/SKILL.md" in change
+
+
+def test_a_short_snapshot_run_is_judged_on_the_one_page_method_as_before(tmp_path, monkeypatch):
+    assert _run_that_was_sent(tmp_path, monkeypatch, "short_snapshot", None) == []
+
+
+def test_a_short_snapshot_run_sent_the_five_screen_method_is_marked_changed(tmp_path, monkeypatch):
+    (change,) = _run_that_was_sent(tmp_path, monkeypatch, "short_snapshot", "credit_screening")
+    assert change.startswith("CP-L10: ")
+
+
+# --- a custom run in the library (PR 7a, owner 2026-11-26) ----------------------------------------
+# Synthetic: `make_custom_run` writes the folder as the launcher records a custom run; no model ran.
+
+CUSTOM = ("CP-0", "CP-1", "CP-4")
+
+
+def custom_scope(delivered: list[str], requested: list[str], *, selection: str | None = "explicit"):
+    run = {"pathway": "custom", "requested_modules": requested}
+    verified = {
+        "manifest": {"run": run},
+        "handoffs": dict.fromkeys(delivered),
+        "delivery_sha256": "verified",
+    }
+    workflow = {
+        "run": run,
+        "selection": selection,
+        "instructions": dict.fromkeys(requested),
+        "preset_requested_modules": ["CP-0", "CP-1"],
+    }
+    return library_index.assessment_scope(workflow, verified)
+
+
+@pytest.mark.parametrize(
+    ("delivered", "requested", "scope"),
+    [
+        (["CP-0", "CP-1", "CP-4"], ["CP-0", "CP-1", "CP-4"], "standard"),
+        (["CP-0", "CP-1", "CP-4"], ["CP-0", "CP-1", "CP-4", "CP-8"], "standard"),  # no CP-8 yet
+        (["CP-0", "CP-1", "CP-4", "CP-8"], ["CP-0", "CP-1", "CP-4", "CP-8"], "standard"),
+        (["CP-0", "CP-1"], ["CP-0", "CP-1", "CP-4", "CP-8"], "partial"),  # CP-4 did not deliver
+        (["CP-0", "CP-1", "CP-8"], ["CP-0", "CP-1", "CP-4", "CP-8"], "partial"),
+        (["CP-8"], ["CP-8"], "partial"),
+    ],
+)
+def test_a_custom_runs_scope_is_standard_when_every_planned_module_delivered(
+    delivered, requested, scope
+):
+    assert custom_scope(delivered, requested) == scope
+
+
+def test_a_custom_run_is_not_unverified_for_being_custom():
+    # Its selection is `explicit` and its modules are not the pathway preset's, which marks a preset
+    # pathway's run partial or unverified; for a custom run those two facts are what it is.
+    assert custom_scope(["CP-0", "CP-1", "CP-4"], ["CP-0", "CP-1", "CP-4"]) == "standard"
+    assert custom_scope(["CP-0", "CP-1", "CP-4"], ["CP-0", "CP-1", "CP-4"], selection="preset") == (
+        "standard"
+    )
+    # What still makes any run unverified: no recorded selection, or none the launcher writes.
+    assert custom_scope(["CP-0"], ["CP-0"], selection=None) == "unverified"
+    assert custom_scope(["CP-0"], ["CP-0"], selection="all") == "unverified"
+
+
+def test_a_custom_run_with_a_test_adaptation_is_never_standard():
+    run = {"pathway": "custom", "requested_modules": ["CP-0", "CP-1"]}
+    verified = {
+        "manifest": {"run": run},
+        "handoffs": dict.fromkeys(["CP-0", "CP-1"]),
+        "delivery_sha256": "verified",
+    }
+    workflow = {
+        "run": run,
+        "selection": "explicit",
+        "instructions": dict.fromkeys(["CP-0", "CP-1"]),
+        "test_adaptations": ["test-assume-distress"],
+    }
+    assert library_index.assessment_scope(workflow, verified) == "partial"
+
+
+def test_a_listed_custom_run_is_standard_and_is_not_marked_changed_for_being_custom(tmp_path):
+    directory = library_fixtures.make_custom_run(tmp_path, "custom-run", CUSTOM, report_page=False)
+    digest = sha((directory / "workflow.json").read_bytes())
+    rewrite_completion(directory, lambda record: record.update(workflow_sha256=digest))
+    library = listed(tmp_path)
+    assert library.excluded == []
+    (run,) = library.runs
+    assert (run["pathway"], run["assessmentScope"], run["method_changes"]) == (
+        "custom",
+        "standard",
+        [],
+    )
+    assert run["requested_modules"] == list(CUSTOM)
+
+
+def test_a_custom_run_is_sent_the_methods_deep_is_sent():
+    """Critique L2: `check_methodology` gives a pathway with no method of its own the shared
+    methods, so a custom run's modules are checked against the ones Deep's are."""
+    from deploy_vii.contracts import PATHWAY_MODULES
+
+    for module in PATHWAY_MODULES["deep_credit_assessment"]:
+        assert cpos_launch.pathway_method(module, "custom") is None
+        assert cpos_launch.pathway_method(module, "deep_credit_assessment") is None
+
+
+def test_a_scoped_custom_run_on_todays_method_is_not_marked_changed(tmp_path, monkeypatch):
+    """Northbridge Synthetic Group, 2025-03-31. The sent structural scope is current."""
+    phases = ("CP-4B",)
+
+    def sent(module: str, version: str = "") -> str:
+        return cpos_launch.method_text(module, "custom", phases if module == "CP-4" else ())
+
+    monkeypatch.setattr(library_fixtures, "method_block", sent)
+    library_fixtures.make_custom_run(tmp_path, "scope", CUSTOM, phase_selection={"CP-4": phases})
+    library = build_library(tmp_path, tmp_path / "library")
+    assert library.excluded == []
+    assert library.runs[0]["method_changes"] == []
+
+
+@pytest.mark.parametrize(
+    ("completion", "expected"),
+    [
+        (
+            {"execution": "host-session", "module_execution": {"CP-0": "host-session"}},
+            "host-session",
+        ),
+        (
+            {
+                "execution": "live-provider",
+                "module_execution": {"CP-0": "live-provider", "CP-1": "host-session"},
+            },
+            "host-session",
+        ),
+        (
+            {"execution": "live-provider", "module_execution": {"CP-0": "live-provider"}},
+            "live-provider",
+        ),
+        ({"execution": "retained-response-replay"}, "retained-response-replay"),
+        ({"execution": "synthetic"}, "synthetic"),
+        ({"execution": "unknown"}, None),
+        ({"execution": 123, "module_execution": ["host-session"]}, None),
+        ({}, None),
+    ],
+)
+def test_run_execution_mode_is_fail_closed_for_host_sessions(completion, expected):
+    assert library_index.run_execution_mode(completion) == expected
+
+
+def test_admit_run_records_execution_mode_for_host_and_live_runs(tmp_path):
+    make_run(tmp_path, "live-run", execution="live-provider")
+    host = make_run(tmp_path, "host-run", execution="host-session")
+    rewrite_completion(host, lambda r: r.update(execution="host-session"))
+    mixed = make_run(tmp_path, "mixed-run", modules=("CP-0", "CP-1"), execution="live-provider")
+    rewrite_completion(mixed, lambda r: r["module_execution"].update({"CP-1": "host-session"}))
+
+    runs = {r["id"]: r for r in listed(tmp_path).runs}
+    assert runs["live-run"]["executionMode"] == "live-provider"
+    assert runs["host-run"]["executionMode"] == "host-session"
+    assert runs["mixed-run"]["executionMode"] == "host-session"

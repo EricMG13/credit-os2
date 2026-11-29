@@ -1,4 +1,3 @@
-import { ArrowRight } from "@untitledui/icons";
 import {
   memo,
   useCallback,
@@ -11,74 +10,74 @@ import {
   type RefObject,
 } from "react";
 import { Alert } from "@/components/alert/Alert";
-import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import { StatusBadge } from "@/components/status/StatusBadge";
-import { RunTabLink } from "@/pages/library/parts/RunFrame";
+import { Segmented } from "@/components/kit/Segmented";
 import { SourcesSwitch, useSourcesOn } from "@/pages/library/parts/SourcesSwitch";
-import { PageHeader } from "../../shell/PageHeader";
-import { TextLink } from "../run/TextLink";
+import { cx } from "@/utils/cx";
 import { Callout } from "@/components/alert/Alert";
-import { Breadcrumb, card, heading } from "./layout";
+import { card, heading } from "./layout";
 import {
   comparisonForRun,
   comparisonRows,
-  evidencePath,
   getSnapshot,
   outputEntries,
   publishedRunForFolder,
-  reportPath,
   runLabels,
   runPathway,
   runTiming,
+  unitLabel,
   type CatalogueRun,
   type OutputEntry,
   type PublishedRun,
   type Snapshot,
 } from "./publishedReport";
 import { ReportEvidence } from "./report/Evidence";
-import { getRun, moduleName, RequestError, type Mode, type ConnectedRun } from "./api";
-import { LegacyVisuals } from "./visuals";
-import {
-  buildReportView,
-  foundationMetrics,
-  headlineSources,
-  moduleBottomLines,
-  moduleOrder,
-  overviewCharts,
-  runLimitations,
-  type MetricKey,
-  type ReportView,
-} from "./reportView";
-
-const TILE_KEYS: readonly MetricKey[] = ["liquidity", "freeCashFlow", "leverage", "maturities"];
-import { Calendar, buildCalendar, upcomingCalendarRows } from "./report/Calendar";
+import { getRun, moduleName, PATHWAYS, RequestError, type Mode, type ConnectedRun } from "./api";
+import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
+import { asOfDate } from "./runFigures";
+import { reportDate } from "./issuerEntry";
+import { Calendar, buildCalendar } from "./report/Calendar";
 import { ReportChanges, ComparisonTable } from "./report/Changes";
 import { Forecast } from "./report/Forecast";
-import { IdentityBand } from "./report/IdentityBand";
-import { MetricGrid } from "./report/MetricGrid";
+import { RunHistory } from "./report/History";
+import { DifferingRating, RatingChip, reportIdentity } from "./report/IdentityBand";
+import { ANCHOR } from "./report/ModuleFrame";
 import { Modules } from "./report/Modules";
-import { ModuleBottomLines, RunLimitations } from "./report/OverviewModules";
 import { PublishedTraceProvider } from "./report/PublishedTrace";
 import { PortfolioBasisProvider } from "./report/PortfolioBasis";
+import { CallRow } from "./report/overview/CallRow";
+import { DatesRow } from "./report/overview/DatesRow";
+import { FigureRow } from "./report/overview/FigureRow";
+import { JudgementRow } from "./report/overview/JudgementRow";
+import { LimitsRow } from "./report/overview/LimitsRow";
+import { PipelineRow } from "./report/overview/PipelineRow";
+import { StressRow } from "./report/overview/StressRow";
+import { StructureRow } from "./report/overview/StructureRow";
+import { Bento } from "./report/overview/Tile";
+import { overviewView, retainedPreviewLead } from "./report/overview/decision";
 import { useResource } from "./useResource";
-import { HeadlineFigures } from "./HeadlineFigures";
-import { IssuerFrontPage } from "./report/IssuerFrontPage";
-import { buildIssuerFrontPage } from "./report/frontPage";
-import { scopeLabel } from "./issuerEntry";
-import { ExportMenu, ReportExportPreview } from "./export/ReportExportPreview";
-import { exportRoute, reportExports, reportSpecialistOverview } from "./export/reportExport";
+import { ReportExportPreview } from "./export/ReportExportPreview";
+import {
+  exportHref,
+  exportRoute,
+  previewQualification,
+  reportExports,
+} from "./export/reportExport";
 
+/**
+ * The report's sections in the section control's order. History is reached from the issuer crumb and the
+ * header's "Earlier runs" link. */
 const tabs = [
-  ["history", "History"],
   ["overview", "Overview"],
   ["changes", "Changes"],
   ["modules", "Modules"],
   ["forecast", "Forecast"],
   ["evidence", "Evidence"],
+  ["deliverables", "Deliverables"],
+  ["calendar", "Calendar"],
 ] as const;
 type ReportTab = (typeof tabs)[number][0];
-type Tab = ReportTab | "calendar";
+type Tab = ReportTab | "history";
 
 function listenHash(fn: () => void) {
   window.addEventListener("hashchange", fn);
@@ -90,9 +89,26 @@ function listenHash(fn: () => void) {
 const readHash = () => window.location.hash;
 const tabHref = (tab: ReportTab) => `#${tab}`;
 
-function readerPageName(tab: Tab, parts: string[]) {
+function openPurposePrint(id: ReportExports["options"][number]["id"]) {
+  const currentState: unknown = window.history.state;
+  const state =
+    typeof currentState === "object" && currentState !== null && !Array.isArray(currentState)
+      ? currentState
+      : {};
+  window.history.replaceState({ ...state, reportDeliverableFocusId: id }, "", window.location.href);
+  const oldURL = window.location.href;
+  window.history.pushState(
+    { reportExportFrom: "#deliverables", reportPrintOnReady: true },
+    "",
+    exportHref(id),
+  );
+  window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL: window.location.href }));
+}
+
+function readerPageName(tab: Tab, parts: string[], pathway?: string | null) {
   if (tab === "calendar") return "Issuer calendar";
-  if (tab === "modules" && parts[0] && parts[0] !== "CP-8") return moduleName(parts[0]);
+  if (tab === "history") return "Runs";
+  if (tab === "modules" && parts[0] && parts[0] !== "CP-8") return moduleName(parts[0], pathway);
   if (tab === "evidence" && parts[0]) {
     const names: Record<string, string> = {
       summary: "Summary",
@@ -150,13 +166,13 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
     if (previous !== null) left.current.set(previous, offset.current);
     const main = root.current?.closest("main");
     const back = left.current.get(id);
-    const section = {
-      "#overview/limitations": "overview-limitations",
-      "#overview/key-charts": "overview-key-charts",
-      "#overview/dates": "overview-dates",
-      "#forecast": "forecast-report-nav",
-      "#forecast/run-charts": "forecast-run-charts",
-    }[hash];
+    const section =
+      {
+        "#overview/limitations": "overview-limitations",
+        "#overview/dates": "overview-dates",
+        "#forecast": "forecast-report-nav",
+        "#forecast/run-charts": "forecast-run-charts",
+      }[hash] ?? (namesRecords(hash) ? ANCHOR.records : undefined);
     const target = section && document.getElementById(section);
     if (target && back === undefined) {
       target.focus({ preventScroll: true });
@@ -168,305 +184,69 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
   }, [hash, ready, root]);
 }
 
+/** The report's sections as one segmented control; the current section carries the accent tint and a dot. */
 function ReportNav({ tab, modules }: { tab: Tab; modules: number }) {
-  return (
-    <nav
-      id={tab === "forecast" ? "forecast-report-nav" : undefined}
-      // This landmark receives focus when opening Forecast.
-      tabIndex={tab === "forecast" ? -1 : undefined}
-      aria-label="Report sections"
-      className="flex scroll-mt-3 flex-wrap gap-3 border-b border-border-hairline"
-    >
-      {tabs.map(([key, title]) => (
-        <RunTabLink
-          key={key}
-          href={tabHref(key)}
-          label={title}
-          current={tab === key || (tab === "calendar" && key === "overview")}
-          count={key === "modules" ? String(modules) : undefined}
-          accessibleLabel={key === "modules" ? `Modules ${String(modules)}` : undefined}
-        />
-      ))}
-    </nav>
-  );
-}
-
-/** Use compact history metadata when the scoped snapshot only retains the row's summary. */
-function runDetails(snapshot: Snapshot, key: string, run: PublishedRun) {
-  if (run.history)
-    return {
-      modules: run.history.modules.map(moduleName),
-      labels: [
-        ...(run.history.earlierFormat ? ["Earlier format"] : []),
-        ...(run.history.earlierMethods ? ["Earlier methods"] : []),
-      ],
-    };
-  if (!Object.hasOwn(run, "modules")) return null;
-  const modules = moduleOrder(run).filter((id) => run.modules[id]?.outputs.length);
-  return {
-    modules: modules.map(moduleName),
-    labels: runLabels(outputEntries(snapshot, run, key), run),
-  };
-}
-
-function modulesRun(details: ReturnType<typeof runDetails>) {
-  if (details) {
-    const count = details.modules.length;
-    if (count === 0) return "0 modules run";
-    return `${String(count)} ${count === 1 ? "module" : "modules"} run: ${details.modules.join(", ")}`;
-  }
-  return "The module list is unavailable for this run.";
-}
-
-function HistoryRow({
-  record,
-  catalogue,
-  details,
-}: {
-  record: PublishedRun;
-  catalogue: CatalogueRun | undefined;
-  details: ReturnType<typeof runDetails>;
-}) {
-  return (
-    <li className="flex flex-wrap items-center justify-between gap-4 border-t border-border-hairline pt-3">
-      <div className="grid gap-1">
-        <p className="font-semibold">{runPathway(record, catalogue) || "Credit report"}</p>
-        <p className="text-sm text-text-secondary">{runTiming(record)}</p>
-        <p className="text-sm text-text-secondary">{scopeLabel(record)}</p>
-        <p className="text-sm text-text-secondary">{modulesRun(details)}</p>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <StatusBadge set="Run states" state="Finished" />
-        {details?.labels.map((label) => (
-          <Badge key={label}>{label}</Badge>
-        ))}
-        <TextLink href={`${reportPath(record.folder)}#overview`}>Open overview</TextLink>
-        <TextLink href={`${reportPath(record.folder)}#changes`}>What changed</TextLink>
-      </div>
-    </li>
-  );
-}
-
-/** One row per published run of the issuer, newest first; every run listed here is finished. */
-function RunHistory({ snapshot, run }: { snapshot: Snapshot; run: PublishedRun }) {
-  const records = Object.entries(snapshot.workspace.runs).filter(
-    ([key, record]) =>
-      publishedRunForFolder(snapshot.workspace.runs, record.folder)?.[0] === key &&
-      (record === run || Boolean(run.issuerKey && record.issuerKey === run.issuerKey)),
-  );
-  const byFolder = new Map(snapshot.catalogue.real.map((item) => [item.id, item]));
-  return (
-    <section className={card}>
-      <h2 className={heading}>Report history</h2>
-      <ul className="grid gap-3">
-        {records
-          .sort(([, a], [, b]) => (b.asOf ?? "").localeCompare(a.asOf ?? ""))
-          .map(([key, record]) => (
-            <HistoryRow
-              key={key}
-              record={record}
-              catalogue={byFolder.get(record.folder)}
-              details={runDetails(snapshot, key, record)}
-            />
-          ))}
-      </ul>
-    </section>
-  );
-}
-
-/** The key charts, repeated from the modules that own them, and the way to every chart of the run. */
-function KeyCharts({
-  run,
-  charts,
-}: {
-  run: PublishedRun;
-  charts: ReturnType<typeof overviewCharts>;
-}) {
-  return (
-    <section className="grid min-w-0 gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="overview-key-charts" tabIndex={-1} className={heading}>
-          Key charts
-        </h2>
-        <Button href="#forecast/run-charts" color="link-gray" size="sm" iconTrailing={ArrowRight}>
-          Chart index
-        </Button>
-      </div>
-      {charts.length ? (
-        charts.map(({ id, name, entry, output }) => (
-          <div key={id} className="grid min-w-0 gap-2">
-            <Button
-              className="w-fit"
-              href={`#modules/${encodeURIComponent(id)}`}
-              color="link-gray"
-              size="sm"
-              iconTrailing={ArrowRight}
-            >
-              {name}
-            </Button>
-            <LegacyVisuals
-              output={output}
-              sections={entry.sections}
-              evidenceHref={(line) => evidencePath(run.folder, entry, line)}
-              cards
-              headingLevel="h3"
-            />
-          </div>
-        ))
+  const segments = tabs.map(([key, title]) => ({
+    key,
+    href: tabHref(key),
+    accessibleLabel: key === "modules" ? `Modules ${String(modules)}` : undefined,
+    label:
+      key === "modules" ? (
+        <>
+          {title}
+          <span className="font-mono text-caption font-normal tabular-nums">{modules}</span>
+        </>
       ) : (
-        <p className={card}>No key charts are available for this run.</p>
-      )}
-    </section>
+        title
+      ),
+  }));
+  return (
+    // Opening Forecast moves focus to the section control, so the wrapper takes the target id.
+    <div
+      id={tab === "forecast" ? "forecast-report-nav" : undefined}
+      tabIndex={tab === "forecast" ? -1 : undefined}
+      className="max-w-full scroll-mt-3 outline-none"
+    >
+      <Segmented label="Report sections" segments={segments} current={tab} />
+    </div>
   );
 }
 
+/**
+ * The decision page: the tile rows on one 12-column bento in the mockup's order, rank as area.
+ * Row 1 the call; 2 the headline figures; 3 the judgement; 4 structure; 5 stress; 6 what the run
+ * could not do; 7 the pipeline and each module's bottom line; 8 dates to watch.
+ */
 function Overview({
   snapshot,
   run,
   view,
-  routeKey,
-  hasCalendar,
 }: {
   snapshot: Snapshot;
   run: PublishedRun;
   view: ReportView;
-  routeKey: string;
-  hasCalendar: boolean;
 }) {
-  const frontPage = buildIssuerFrontPage(view, run);
-  const specialist = reportSpecialistOverview(view, run, routeKey);
-  const actionModules = ["CP-3", "CP-3D", "CP-5", "CP-6"];
-  // A limitation of a module whose decision is held can restate that decision, so it stays on the
-  // module's own page.
-  const heldModules: string[] = (frontPage?.actions ?? []).flatMap(({ held, module }) =>
-    held ? [module] : [],
-  );
-  const limitations = runLimitations(view, run, heldModules).filter(
-    ({ id, line }) =>
-      !frontPage?.limitations.some(
-        (limitation) => limitation.owner.module === id && limitation.line === line,
-      ),
-  );
-  const leftOut = runLimitations(view, run).filter(
-    ({ id, text }) => heldModules.includes(id) && !limitations.some((row) => row.text === text),
-  );
-  const calendar = buildCalendar(view.entries, run.folder);
-  const watchRows = upcomingCalendarRows(calendar.rows, run.asOf);
-  const keyCharts = overviewCharts(view, run);
-  const ownFigures = (frontPage?.figures.length ?? 0) > 0;
-  const foundation = view.entries.find((entry) => entry.selected && entry.output.module === "CP-1");
-  const metrics = foundation
-    ? foundationMetrics(foundation, view.catalogue).filter(({ key }) => TILE_KEYS.includes(key))
-    : [];
-  const figures = metrics.length ? (
-    <MetricGrid
-      records={metrics}
-      snapshot={snapshot}
-      folder={run.folder}
-      entry={foundation}
-      entryIndex={foundation ? view.entries.indexOf(foundation) : -1}
-    />
-  ) : (
-    <HeadlineFigures
-      catalogue={view.catalogue}
-      sources={headlineSources(foundation, view.catalogue, run.folder)}
-    />
-  );
+  // The Overview's lead is the run's published credit view, never a decision module's passage.
+  const reading = useMemo(() => overviewView(view, run), [view, run]);
+  const previewLead = retainedPreviewLead(reading, run, Boolean(snapshot.preview));
+  const pipelineView = previewLead ? { ...reading, lead: previewLead } : reading;
+  const props = { snapshot, run, view: reading };
   return (
-    <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-display text-h2 text-balance">Overview</h2>
-        {hasCalendar && (
-          <Button color="tertiary" size="sm" href="#calendar">
-            Issuer calendar
-          </Button>
-        )}
-      </div>
-      <nav aria-label="Overview sections" className="flex flex-wrap items-center gap-4 text-sm">
-        <TextLink href="#overview/limitations">Limitations</TextLink>
-        {(!frontPage || ownFigures || keyCharts.length > 0) && (
-          <TextLink href="#overview/key-charts">Key charts</TextLink>
-        )}
-        {calendar.rows.length > 0 && <TextLink href="#overview/dates">Dates to watch</TextLink>}
-      </nav>
-      {frontPage ? (
-        <IssuerFrontPage page={frontPage} specialist={specialist} />
-      ) : (
-        <>
-          <p className={card}>
-            A verified credit view is unavailable for this run. Its published handoffs are available
-            under Modules.
-          </p>
-          {figures}
-        </>
-      )}
-      <ModuleBottomLines
-        run={run}
-        rows={moduleBottomLines(view, run).filter(
-          ({ id }) => id !== frontPage?.lead?.owner.module && !actionModules.includes(id),
-        )}
-      />
-      <RunLimitations
-        run={run}
-        rows={limitations}
-        elsewhere={[...new Set(leftOut.map(({ name }) => name))]}
-      />
-      {(!frontPage || (!ownFigures && keyCharts.length > 0)) && (
-        <KeyCharts run={run} charts={keyCharts} />
-      )}
-      {calendar.rows.length > 0 && (
-        <section className={`${card} grid gap-3`}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id="overview-dates" tabIndex={-1} className={heading}>
-              Dates to watch
-            </h2>
-            <Button href="#calendar" color="link-gray" size="sm" iconTrailing={ArrowRight}>
-              Open issuer calendar
-            </Button>
-          </div>
-          {watchRows === null ? (
-            <p className="text-sm text-text-secondary" role="status">
-              This run needs a valid as-of date to identify upcoming events.
-            </p>
-          ) : watchRows.length === 0 ? (
-            <p className="text-sm text-text-secondary" role="status">
-              No recorded event dates fall on or after this run’s as-of date.
-            </p>
-          ) : (
-            <ul className="grid gap-2">
-              {watchRows.slice(0, 5).map((event, index) => (
-                <li
-                  key={`${event.href}-${String(index)}`}
-                  className="flex flex-wrap items-baseline justify-between gap-2 border-t border-border-hairline pt-2"
-                >
-                  <div>
-                    <p className="font-semibold">{event.cells[3] || "Dated event"}</p>
-                    <p className="text-sm text-text-secondary">
-                      {event.owner}
-                      {event.cells[6] ? ` · ${event.cells[6]}` : ""}
-                    </p>
-                    {event.cells[4] && (
-                      <p className="text-sm text-text-secondary">{event.cells[4]}</p>
-                    )}
-                    {event.timingWithinRecordedPeriod && (
-                      <p className="text-sm text-text-secondary">
-                        Timing falls within the recorded period; the exact date is unresolved.
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3 text-sm">
-                    <span>{event.cells[0]}</span>
-                    <Button href={event.href} color="link-gray" size="sm">
-                      Evidence
-                    </Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-    </>
+    <section aria-labelledby="overview-title" className="min-w-0">
+      <h2 id="overview-title" className="sr-only">
+        Overview
+      </h2>
+      <Bento>
+        <CallRow {...props} retainedPreview={Boolean(snapshot.preview)} />
+        <FigureRow {...props} />
+        <JudgementRow {...props} />
+        <StructureRow {...props} />
+        <StressRow {...props} />
+        <LimitsRow {...props} />
+        <PipelineRow {...props} view={pipelineView} />
+        <DatesRow {...props} />
+      </Bento>
+    </section>
   );
 }
 
@@ -501,6 +281,8 @@ const ReportPage = memo(function ReportPage({
   tab,
   mode,
   catalogue,
+  issuer,
+  exports,
 }: {
   snapshot: Snapshot;
   run: PublishedRun;
@@ -509,19 +291,29 @@ const ReportPage = memo(function ReportPage({
   catalogue: CatalogueRun | undefined;
   tab: Tab;
   mode: Mode;
+  issuer: string;
+  exports: ReportExports;
 }) {
   const view = useMemo(() => buildReportView(snapshot, routeKey, run), [snapshot, routeKey, run]);
-  const calendar =
-    tab === "overview" || tab === "calendar" ? buildCalendar(view.entries, run.folder) : null;
+  useEffect(() => {
+    if (tab !== "deliverables") return;
+    const state: unknown = window.history.state;
+    if (
+      typeof state !== "object" ||
+      state === null ||
+      !("reportDeliverableFocusId" in state) ||
+      typeof state.reportDeliverableFocusId !== "string"
+    )
+      return;
+    [...document.querySelectorAll<HTMLButtonElement>("button[data-deliverable-id]")]
+      .find((button) => button.dataset.deliverableId === state.reportDeliverableFocusId)
+      ?.focus();
+  }, [tab]);
+  const labels = runLabels(outputEntries(snapshot, run, routeKey), run);
+  const calendar = tab === "calendar" ? buildCalendar(view.entries, run.folder, run.pathway) : null;
   const change = comparisonForRun(run, snapshot.workspace.runs);
-  const hasIssuerBrief =
-    tab === "overview" &&
-    run.publicationVerified === true &&
-    ["credit_snapshot", "lite_credit_assessment", "deep_credit_assessment"].includes(
-      run.pathway ?? "",
-    );
   return (
-    <div className="mt-4 grid min-w-0 gap-5">
+    <div className="grid min-w-0 gap-6">
       <PortfolioBasisProvider
         folder={run.folder}
         enabled={(tab === "forecast" || tab === "modules") && hasPortfolioCharts(view.entries)}
@@ -530,23 +322,29 @@ const ReportPage = memo(function ReportPage({
           route={JSON.stringify([routeKey, tab, parts])}
           snapshot={snapshot}
           folder={run.folder}
+          pathway={run.pathway}
           entries={view.entries}
         >
-          {!hasIssuerBrief && (
-            <IdentityBand catalogue={catalogue} entries={view.entries} folder={run.folder} />
-          )}
-          <ReportNav tab={tab} modules={view.modules.length} />
-          {tab === "history" && <RunHistory snapshot={snapshot} run={run} />}
-          {tab === "overview" && (
-            <Overview
-              snapshot={snapshot}
-              run={run}
-              view={view}
-              routeKey={routeKey}
-              hasCalendar={Boolean(calendar?.rows.length || calendar?.gaps.length)}
-            />
-          )}
-          {tab === "calendar" && calendar && <Calendar calendar={calendar} />}
+          <ReportHeader
+            issuer={issuer}
+            run={run}
+            catalogue={catalogue}
+            view={view}
+            tab={tab}
+            facts={{ mode, preview: Boolean(snapshot.preview), labels }}
+            utilities={
+              <ReportUtilities
+                id={run.folder}
+                preview={Boolean(snapshot.preview)}
+                evidence={tab === "evidence"}
+                deliverables={tab === "deliverables"}
+                history={tab === "history"}
+              />
+            }
+          />
+          {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
+          {tab === "overview" && <Overview snapshot={snapshot} run={run} view={view} />}
+          {tab === "calendar" && calendar && <Calendar calendar={calendar} asOf={run.asOf} />}
           {tab === "changes" && (
             <ReportChanges snapshot={snapshot} run={run} entries={view.entries} change={change} />
           )}
@@ -556,7 +354,7 @@ const ReportPage = memo(function ReportPage({
               run={run}
               view={view}
               module={parts[0]}
-              output={parts[1]}
+              {...moduleAddress(parts.slice(1))}
             />
           )}
           {tab === "forecast" && (
@@ -578,105 +376,345 @@ const ReportPage = memo(function ReportPage({
               comparison={<ComparisonMeasures change={change} />}
             />
           )}
+          {tab === "deliverables" && (
+            <Deliverables
+              folder={run.folder}
+              exports={exports}
+              workbookAvailable={
+                !snapshot.preview &&
+                snapshot.reportFolder === run.folder &&
+                run.publicationVerified === true
+              }
+            />
+          )}
         </PublishedTraceProvider>
       </PortfolioBasisProvider>
     </div>
   );
 });
 
-function ReaderBadges({
-  run,
-  catalogue,
-  preview,
-  mode,
-  labels,
+function Deliverables({
+  folder,
+  exports,
+  workbookAvailable,
 }: {
-  run: PublishedRun;
-  catalogue?: CatalogueRun;
-  preview?: Snapshot["preview"];
-  mode: Mode;
-  labels: string[];
+  folder: string;
+  exports: ReportExports;
+  workbookAvailable: boolean;
 }) {
+  const printOptions = exports.options;
+  const empty = !workbookAvailable && printOptions.length === 0;
   return (
-    <>
-      <Badge>{runTiming(run)}</Badge>
-      <Badge>{runPathway(run, catalogue)}</Badge>
-      {run.publicationVerified === true && catalogue?.ticker && <Badge>{catalogue.ticker}</Badge>}
-      {run.publicationVerified === true &&
-        catalogue?.period &&
-        catalogue.period !== run.period &&
-        catalogue.period !== run.asOf && <Badge>Financial period {catalogue.period}</Badge>}
-      {preview ? (
-        <Badge color="brand">Test preview</Badge>
-      ) : (
-        <>
-          <StatusBadge set="Run states" state="Finished" />
-          {mode === "synthetic" && <Badge color="brand">Synthetic test</Badge>}
-        </>
+    <section aria-labelledby="deliverables-title" className="grid min-w-0 gap-4">
+      <h2 id="deliverables-title" className="font-display text-h2 font-semibold text-text-primary">
+        Deliverables
+      </h2>
+      {empty && (
+        <div className="rounded-ds-lg border border-border-subtle bg-surface-card p-5">
+          <p className="font-medium text-text-primary">
+            No deliverables are available for this run.
+          </p>
+          <p className="mt-1 text-small text-text-secondary">
+            {exports.reason || "A verified report is required before report exports are available."}
+          </p>
+        </div>
       )}
-      {labels.map((label) => (
-        <Badge key={label}>{label}</Badge>
-      ))}
-    </>
+      <ul className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
+        {workbookAvailable && (
+          <li className="min-w-0">
+            <a
+              className="group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
+              href={`/connected/deliverables/${encodeURIComponent(folder)}/credit-snapshot.xlsx`}
+            >
+              <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
+                Credit Snapshot
+              </span>
+              <span className="text-small font-semibold text-action">
+                Download Excel workbook · XLSX
+              </span>
+            </a>
+          </li>
+        )}
+        {printOptions.map(({ id, name }) => (
+          <li key={id} className="min-w-0">
+            <button
+              type="button"
+              data-deliverable-id={id}
+              onClick={() => {
+                openPurposePrint(id);
+              }}
+              className="group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 text-left shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
+            >
+              <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
+                {name}
+              </span>
+              <span className="text-small font-semibold text-action">Open print dialog</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
-function ReaderHeader({
+/** A quiet fact chip; a long fact wraps inside it rather than widening the page. */
+const CHIP =
+  "flex min-h-6 max-w-full flex-wrap items-center gap-x-1 rounded-ds-full border px-2.5 py-0.5 text-caption wrap-anywhere";
+const QUIET = "border-border-hairline bg-surface-card text-text-secondary";
+const TEST = "border-action-subtle-hover bg-surface-selected font-medium text-text-link";
+const HOST = "border-warning-edge bg-warning-fill font-medium text-warning-text";
+const HOST_LABEL = "Host session · no independent QA";
+const HOST_TITLE =
+  "Produced in a host session: deterministic prose and arithmetic checks ran, without independent model-provider QA.";
+const CRUMB =
+  "inline-flex min-h-8 items-center rounded-ds-xs outline-focus-ring hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11";
+
+/** Library / issuer (its runs) / the page; the last crumb is the page itself. */
+function Crumbs({ issuer, current }: { issuer: string | null; current: string }) {
+  const after = "before:mr-2 before:text-text-disabled before:content-['/']";
+  return (
+    <nav aria-label="Breadcrumb" className="min-w-0">
+      <ol className="flex min-w-0 flex-wrap items-center gap-x-2 text-small text-text-tertiary">
+        <li>
+          <a href="/" className={CRUMB}>
+            Library
+          </a>
+        </li>
+        {issuer && (
+          <li className={cx("flex min-w-0 items-center", after)}>
+            <a href="#history" className={cx(CRUMB, "min-w-0 wrap-anywhere")}>
+              {issuer}
+            </a>
+          </li>
+        )}
+        <li
+          aria-current="page"
+          className={cx("flex min-w-0 items-center text-text-primary", after)}
+        >
+          {current}
+        </li>
+      </ol>
+    </nav>
+  );
+}
+
+/**
+ * Quiet links beside the breadcrumb: the issuer's earlier runs, this run's progress record and the
+ * source-icon highlight. The
+ * highlight is the page's shared state, so switching it redraws this part only, not the open tab.
+ */
+function ReportUtilities({
+  id,
+  preview,
+  evidence,
+  deliverables,
+  history,
+}: {
+  id: string;
+  preview: boolean;
+  evidence: boolean;
+  deliverables: boolean;
+  /** The Runs page is open: its own link is not offered on it. */
+  history: boolean;
+}) {
+  const [sources, setSources] = useSourcesOn();
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      {!evidence && !deliverables && (
+        <SourcesSwitch isSelected={sources} onChange={setSources} label="Highlight source icons" />
+      )}
+      {!history && (
+        <Button
+          className="min-h-8 max-[480px]:min-h-11"
+          color="link-gray"
+          size="sm"
+          href="#history"
+        >
+          Earlier runs
+        </Button>
+      )}
+      {!preview && (
+        <Button
+          className="min-h-8 max-[480px]:min-h-11"
+          color="link-gray"
+          size="sm"
+          href={`/run/${encodeURIComponent(id)}`}
+        >
+          Run progress
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The run's facts as quiet chips: pathway, as-of date and period, unit, ratings, test state, labels. */
+function FactChips({
   run,
   catalogue,
-  preview,
-  mode,
-  id,
-  labels,
-  sources,
-  setSources,
-  evidence,
-  issuer,
-  exportAction,
+  ratings,
+  facts,
+  deliverables = false,
 }: {
-  run: PublishedRun | null;
-  catalogue?: CatalogueRun;
-  preview?: Snapshot["preview"];
-  mode: Mode;
-  id: string;
-  labels: string[];
-  sources: boolean;
-  setSources: (selected: boolean) => void;
-  evidence: boolean;
-  issuer: string | null;
-  exportAction: ReactNode;
+  run: PublishedRun;
+  catalogue: CatalogueRun | undefined;
+  ratings: ReturnType<typeof reportIdentity>["ratings"];
+  facts: { mode: Mode; preview: boolean; labels: string[] };
+  deliverables?: boolean;
 }) {
-  if (!run) return <PageHeader title={issuer ? `${issuer} report` : "Credit report"} />;
+  const hostSession = run.executionMode === "host-session";
+  if (deliverables) {
+    const route =
+      run.pathway && Object.hasOwn(PATHWAYS, run.pathway) ? PATHWAYS[run.pathway]?.label : "";
+    const asOf = run.asOf ?? "";
+    const date = reportDate(asOf) ? `As of ${asOfDate(asOf)}` : "";
+    const test = facts.preview
+      ? "Test preview"
+      : facts.mode === "synthetic"
+        ? "Synthetic test"
+        : "";
+    const partial = run.publicationVerified === true && run.assessmentScope === "partial";
+    return (
+      <ul aria-label="Run facts" className="flex flex-wrap items-center gap-2">
+        {test && <li className={cx(CHIP, TEST)}>{test}</li>}
+        {hostSession && (
+          <li className={cx(CHIP, HOST)} title={HOST_TITLE}>
+            {HOST_LABEL}
+          </li>
+        )}
+        {partial && <li className={cx(CHIP, QUIET)}>Partial assessment</li>}
+        {[route, date].filter(Boolean).map((fact) => (
+          <li key={fact} className={cx(CHIP, QUIET)}>
+            {fact}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  const unit = runMoneyUnit(catalogue);
+  // A verified publication also names the ticker, and the financial period where it is not the
+  // run's own period or as-of date.
+  const verified = run.publicationVerified === true;
+  const period = catalogue?.period;
+  const plain = [
+    runPathway(run, catalogue),
+    runTiming(run),
+    verified && catalogue?.ticker ? catalogue.ticker : "",
+    verified && period && period !== run.period && period !== run.asOf
+      ? `Financial period ${period}`
+      : "",
+    unit ? unitLabel(unit) : "",
+  ];
+  const test = facts.preview ? "Test preview" : facts.mode === "synthetic" ? "Synthetic test" : "";
+  // A run of a chosen list of modules is not the pathway's whole assessment: the header says so,
+  // in the words the run history uses.
+  const partial = verified && run.assessmentScope === "partial" ? "Partial assessment" : "";
   return (
-    <PageHeader
-      title={catalogue?.name || run.issuerHeading || run.issuer}
-      badges={
-        <ReaderBadges
-          run={run}
-          catalogue={catalogue}
-          preview={preview}
-          mode={mode}
-          labels={labels}
-        />
-      }
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          {exportAction}
-          {!evidence && (
-            <SourcesSwitch
-              isSelected={sources}
-              onChange={setSources}
-              label="Highlight source icons"
-            />
-          )}
-          {!preview && (
-            <Button color="tertiary" href={`/run/${encodeURIComponent(id)}`}>
-              Run progress
-            </Button>
+    <ul aria-label="Run facts" className="flex flex-wrap items-center gap-2">
+      {/* A test run says so first, on the same line as the facts it qualifies. */}
+      {test && <li className={cx(CHIP, TEST)}>{test}</li>}
+      {hostSession && (
+        <li className={cx(CHIP, HOST)} title={HOST_TITLE}>
+          {HOST_LABEL}
+        </li>
+      )}
+      {[...plain.slice(0, 1), partial, ...plain.slice(1)].filter(Boolean).map((fact, index) => (
+        <li key={`fact-${String(index)}`} className={cx(CHIP, QUIET)}>
+          {fact}
+        </li>
+      ))}
+      {ratings.map((rating, index) => (
+        <RatingChip key={`rating-${String(index)}`} rating={rating} className={cx(CHIP, QUIET)} />
+      ))}
+      {facts.labels.map((label, index) => (
+        <li key={`label-${String(index)}`} className={cx(CHIP, QUIET)}>
+          {label}
+        </li>
+      ))}
+      {ratings.length > 0 ? (
+        // The note follows the chips on their line; it is their source, not a row of its own.
+        <li className="text-caption text-text-tertiary">Ratings entered at run start</li>
+      ) : (
+        <li className={cx(CHIP, QUIET)}>Ratings not entered</li>
+      )}
+    </ul>
+  );
+}
+
+/**
+ * The report header on every report page: breadcrumb, the issuer's name large with its sector
+ * line, the run's facts as quiet chips, and the section control to the right.
+ */
+function ReportHeader({
+  issuer,
+  run,
+  catalogue,
+  view,
+  tab,
+  facts,
+  utilities,
+}: {
+  issuer: string;
+  run: PublishedRun;
+  catalogue: CatalogueRun | undefined;
+  view: ReportView;
+  tab: Tab;
+  facts: { mode: Mode; preview: boolean; labels: string[] };
+  utilities: ReactNode;
+}) {
+  const { sector, ratings, differing } = reportIdentity(catalogue, view.entries);
+  return (
+    // Reading order is breadcrumb, name, facts, sections, then the quiet utilities; at desktop
+    // the grid lifts the utilities to the breadcrumb's row and the sections beside the name.
+    <section
+      aria-labelledby="report-title"
+      className="grid min-w-0 grid-cols-1 gap-x-8 gap-y-2.5 lg:grid-cols-[minmax(0,1fr)_auto]"
+    >
+      <div className="min-w-0 lg:col-start-1 lg:row-start-1">
+        {/* The last crumb names the open section; the pathway is the first fact chip. */}
+        <Crumbs issuer={issuer} current={tabs.find(([name]) => name === tab)?.[1] ?? "Runs"} />
+      </div>
+      <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+        <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
+          <h1
+            id="report-title"
+            className="font-display text-h1 font-semibold tracking-tight text-balance wrap-anywhere text-text-primary"
+          >
+            {issuer}
+          </h1>
+          {tab !== "deliverables" && sector && (
+            <p className="text-small text-text-secondary">{sector}</p>
           )}
         </div>
-      }
-    />
+      </div>
+      {/* The facts take the header's full width under the name and the sections, so they hold
+          one line at 1024 px instead of wrapping in the column the section control leaves. */}
+      <div className="flex min-w-0 flex-col gap-2.5 lg:col-span-2 lg:row-start-3">
+        <FactChips
+          run={run}
+          catalogue={catalogue}
+          ratings={ratings}
+          facts={facts}
+          deliverables={tab === "deliverables"}
+        />
+        {tab !== "deliverables" && <DifferingRating differing={differing} />}
+      </div>
+      <div className="mt-2.5 min-w-0 lg:col-start-2 lg:row-start-2 lg:mt-0 lg:self-end">
+        <ReportNav tab={tab} modules={view.modules.length} />
+      </div>
+      <div className="min-w-0 lg:col-start-2 lg:row-start-1 lg:justify-self-end">{utilities}</div>
+    </section>
+  );
+}
+
+/** The header of an address with no published run: the way back and what was asked for. */
+function PlainHeader({ issuer }: { issuer: string | null }) {
+  return (
+    <div className="flex flex-col gap-2.5">
+      <Crumbs issuer={null} current={issuer || "Report"} />
+      <h1 className="font-display text-h1 font-semibold tracking-tight text-balance wrap-anywhere text-text-primary">
+        {issuer ? `${issuer} report` : "Credit report"}
+      </h1>
+    </div>
   );
 }
 
@@ -801,23 +839,28 @@ function ReaderStatus({
   found,
   id,
   retry,
+  hidePreviewReason = false,
 }: {
   loaded: Loaded | undefined;
   found: boolean;
   id: string;
   retry: () => void;
+  hidePreviewReason?: boolean;
 }) {
   if (loaded === undefined)
     return (
       <div role="status" className="mt-6 grid gap-5 text-text-secondary">
         <p>Loading report…</p>
-        <div aria-hidden="true" className="grid gap-5">
-          <div className="h-10 w-3/4 rounded-ds-md bg-surface-subtle" />
-          <div className="h-40 rounded-ds-lg bg-surface-subtle" />
-          <div className="grid grid-cols-3 gap-3">
-            {[0, 1, 2].map((at) => (
-              <div key={at} className="h-24 rounded-ds-md bg-surface-subtle" />
-            ))}
+        {/* The page's own shape: the name and facts, then the first row's 8 + 4 tiles. */}
+        <div aria-hidden="true" className="grid gap-4">
+          <div className="h-10 w-1/2 rounded-ds-md bg-surface-subtle" />
+          <div className="h-6 w-1/3 rounded-ds-sm bg-surface-subtle" />
+          <div className="mt-2 grid grid-cols-12 gap-4">
+            <div className="col-span-8 h-72 rounded-ds-lg bg-surface-subtle" />
+            <div className="col-span-4 grid gap-4">
+              <div className="rounded-ds-lg bg-surface-subtle" />
+              <div className="rounded-ds-lg bg-surface-subtle" />
+            </div>
           </div>
         </div>
       </div>
@@ -825,7 +868,7 @@ function ReaderStatus({
   if (!("snapshot" in loaded)) return <ReportUnavailable loaded={loaded} id={id} retry={retry} />;
   return (
     <>
-      {loaded.snapshot?.preview?.reason && (
+      {!hidePreviewReason && loaded.snapshot?.preview?.reason && (
         <div className="mt-4">
           <Callout title="Test preview">{loaded.snapshot.preview.reason}</Callout>
         </div>
@@ -844,9 +887,34 @@ export function ReportReader({ id, mode }: { id: string; mode: Mode }) {
   return <ReportReaderPage key={attempt} id={id} mode={mode} retry={retry} />;
 }
 
+/** A module address after its code: an output index, then `records` and a table title, each optional. */
+function moduleAddress(rest: string[]) {
+  const at = rest.indexOf("records");
+  const output = at === 0 ? undefined : rest[0];
+  if (at === -1) return { output, records: false };
+  return { output, records: true, table: tableTitle(rest[at + 1]) };
+}
+
+/** True when the address is a module's and names its records. */
+function namesRecords(hash: string) {
+  const { tab, parts } = reportRoute(hash);
+  return tab === "modules" && moduleAddress(parts.slice(1)).records;
+}
+
+/** A table title from the address; an escape that is not UTF-8 names no table. */
+function tableTitle(named: string | undefined) {
+  if (!named) return undefined;
+  try {
+    return decodeURIComponent(named);
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+    return undefined;
+  }
+}
+
 function reportRoute(hash: string): { tab: Tab; parts: string[] } {
   const [route, ...parts] = hash.slice(1).split("/");
-  if (route === "calendar") return { tab: route, parts };
+  if (route === "history") return { tab: route, parts };
   if (route === "modules" && parts[0] === "CP-8") return { tab: "changes", parts };
   return { tab: tabs.find(([name]) => name === route)?.[0] ?? "overview", parts };
 }
@@ -857,9 +925,7 @@ function reportPublication(loaded: Loaded | undefined, id: string) {
   const matches = value?.catalogue.real.filter((entry) => entry.id === id);
   const catalogue = matches?.length === 1 ? matches[0] : undefined;
   const run = found?.[1] ?? null;
-  const labels =
-    value && found ? runLabels(outputEntries(value, found[1], found[0]), found[1]) : [];
-  return { value, found, run, catalogue, issuer: reportIssuer(run, catalogue, loaded), labels };
+  return { value, found, run, catalogue, issuer: reportIssuer(run, catalogue, loaded) };
 }
 
 function reportIssuer(
@@ -886,6 +952,8 @@ function useReportTitle(issuer: string | null, page: string) {
   }, [issuer, page]);
 }
 
+type ReportExports = ReturnType<typeof reportExports>;
+
 function useReportExport(value: Snapshot | null | undefined, id: string, mode: Mode, hash: string) {
   const exportId = exportRoute(hash);
   const exports = useMemo(() => reportExports(value, id, mode), [value, id, mode]);
@@ -903,42 +971,59 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
   const resource = useResource(load);
   const loaded: Loaded | undefined =
     resource.value ?? (resource.error ? { failure: "failed" } : undefined);
-  const [sources, setSources] = useSourcesOn();
+  const [sources] = useSourcesOn();
   const hash = useSyncExternalStore(listenHash, readHash);
   const { tab, parts } = useMemo(() => reportRoute(hash), [hash]);
-  const { value, found, run, catalogue, issuer, labels } = reportPublication(loaded, id);
+  const { value, found, run, catalogue, issuer } = reportPublication(loaded, id);
   const root = useRef<HTMLDivElement>(null);
   useReportPlace(root, hash, Boolean(run));
   const { exportId, exports, preview } = useReportExport(value, id, mode, hash);
   const readyPreview = preview?.state === "ready" ? preview : null;
-  const reportPage = run ? readerPageName(tab, parts) : "Credit report";
+  const historyState: unknown = window.history.state;
+  const autoPrint =
+    exportId !== undefined &&
+    typeof historyState === "object" &&
+    historyState !== null &&
+    "reportPrintOnReady" in historyState &&
+    historyState.reportPrintOnReady === true;
+  const reportPage = run ? readerPageName(tab, parts, run.pathway) : "Credit report";
   const page = exportId === undefined ? reportPage : (readyPreview?.name ?? "PDF preview");
   useReportTitle(exportId === undefined ? issuer : (readyPreview?.document.issuer ?? null), page);
   if (exportId !== undefined)
     return (
       <div ref={root}>
-        <ReportExportPreview key={exportId ?? "unsupported"} report={preview}>
-          <ReaderStatus loaded={loaded} found={Boolean(found)} id={id} retry={retry} />
+        <ReportExportPreview key={exportId ?? "unsupported"} report={preview} autoPrint={autoPrint}>
+          <ReaderStatus
+            loaded={loaded}
+            found={Boolean(found)}
+            id={id}
+            retry={retry}
+            hidePreviewReason
+          />
         </ReportExportPreview>
       </div>
     );
   return (
-    <div ref={root} className="mx-auto w-full max-w-[96rem]" data-sources={sources ? "on" : "off"}>
-      <Breadcrumb>{issuer || "Report"}</Breadcrumb>
-      <ReaderHeader
-        run={run}
-        catalogue={catalogue}
-        preview={value?.preview}
-        mode={mode}
+    <div
+      ref={root}
+      className="mx-auto grid w-full max-w-[96rem] min-w-0 gap-6"
+      data-sources={sources ? "on" : "off"}
+    >
+      {!run && <PlainHeader issuer={issuer} />}
+      <ReaderStatus
+        loaded={loaded}
+        found={Boolean(found)}
         id={id}
-        labels={labels}
-        sources={sources}
-        setSources={setSources}
-        evidence={tab === "evidence"}
-        issuer={issuer}
-        exportAction={run && <ExportMenu options={exports.options} reason={exports.reason} />}
+        retry={retry}
+        hidePreviewReason={
+          tab === "deliverables" &&
+          !previewQualification(
+            value?.preview?.reason ?? "",
+            [id, found?.[0] ?? ""],
+            run?.pathway ?? null,
+          )
+        }
       />
-      <ReaderStatus loaded={loaded} found={Boolean(found)} id={id} retry={retry} />
       {value && found && (
         <ReportPage
           snapshot={value}
@@ -948,6 +1033,8 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
           tab={tab}
           mode={mode}
           catalogue={catalogue}
+          issuer={issuer ?? found[1].issuer}
+          exports={exports}
         />
       )}
     </div>

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Iterator
 from typing import Any
 
 from credit_os.handoff_fields import reader_fields, report_fields
 from credit_os.source import structured
+
+from deploy_workflow.changes import custom_lead_order
 
 _METHOD_NOTE = re.compile(
     r"^(?:Module status|Two method texts)\b|^Confidence is \d|qa_status|committee_status"
@@ -35,6 +38,21 @@ _NAMED_GAP = re.compile(
     re.IGNORECASE,
 )
 _QUANTITY = re.compile(r"(?:^|[,;:=]|\b(?:is|equals?))\s*\d+(?:\.\d+)?x\s*$", re.IGNORECASE)
+_REF_LEAD = re.compile(r"\b(?:see|at|on|as)\s*$", re.IGNORECASE)
+_DIGIT_END = re.compile(r"\d\s*$")
+_LETTER_END = re.compile(rf"{_LETTER}\s*$")
+_FRONT_PAGE = re.compile(r"\bfront\s+$", re.IGNORECASE)
+_GAP_REF = re.compile(r"\(G\d+\)", re.IGNORECASE)
+_EQUALS_AFTER = re.compile(r"\s*(?:=|equals?\b)", re.IGNORECASE)
+_BULLET_LEAD = re.compile(r"^[-*] ")
+_PUNCTUATION = r"[.!?][\"')”’]*"
+_PUNCT_AFTER = re.compile(rf"^(?:\s*$|{_PUNCTUATION}(?:\s|$))")
+_PUNCT_BEFORE = re.compile(rf"{_PUNCTUATION}\s?$")
+_WS_OR_END = re.compile(r"\s|$")
+_CITATION_TOKEN = re.compile(r"CP-[A-Z0-9]+|\bpp?\.|\bpages?\b|\b[A-Z]\d{1,3}\b|†|^【")
+_CITATION_ITEM = re.compile(r" ?(\[[^\]]*\]|【[^】]*】)")
+_CITATION_CLUSTER = re.compile(r"(?: ?(?:\[[^\]]*\]|【[^】]*】))+")
+_SKILL_WORD = re.compile(r"\bSKILL\b")
 
 
 def _bottom_line(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -64,14 +82,13 @@ def _finding_paragraphs(sections: list[dict[str, Any]], heading: str) -> Iterato
 def _page_reference(text: str, match: re.Match[str]) -> bool:
     before, after = text[: match.start()], text[match.end() :]
     marker = match[1].lower()
-    if re.search(r"\b(?:see|at|on|as)\s*$", before, re.IGNORECASE):
+    if _REF_LEAD.search(before):
         return True
     if marker == "pp" and (
-        re.search(r"\d\s*$", before)
-        or (re.search(rf"{_LETTER}\s*$", before) and _DURATION.match(after))
+        _DIGIT_END.search(before) or (_LETTER_END.search(before) and _DURATION.match(after))
     ):
         return False
-    return not (marker == "page" and re.search(r"\bfront\s+$", before, re.IGNORECASE))
+    return not (marker == "page" and _FRONT_PAGE.search(before))
 
 
 def _contains_reference(text: str) -> bool:
@@ -79,12 +96,10 @@ def _contains_reference(text: str) -> bool:
         _page_reference(text, m) for m in _PAGE.finditer(text)
     ):
         return True
-    for gap in re.finditer(r"\(G\d+\)", text, re.IGNORECASE):
+    for gap in _GAP_REF.finditer(text):
         before, after = text[: gap.start()], text[gap.end() :]
         if not (
-            _NAMED_GAP.search(before)
-            or _QUANTITY.search(before)
-            or re.match(r"\s*(?:=|equals?\b)", after, re.IGNORECASE)
+            _NAMED_GAP.search(before) or _QUANTITY.search(before) or _EQUALS_AFTER.match(after)
         ):
             return True
     return False
@@ -93,41 +108,41 @@ def _contains_reference(text: str) -> bool:
 def _reader_body(text: str) -> str:
     """Strip the Basis line and the reader's trailing legacy citation clusters."""
     body, count = _BASIS.subn("", text)
-    words = re.sub(r"^[-*] ", "", " ".join(body.splitlines())).strip()
+    words = _BULLET_LEAD.sub("", " ".join(body.splitlines())).strip()
     if count:
         return words
 
     def cluster(match: re.Match[str]) -> str:
         before, after = words[: match.start()], words[match.end() :]
-        punctuation = r"[.!?][\"')”’]*"
         if not (
-            re.match(rf"^(?:\s*$|{punctuation}(?:\s|$))", after)
-            or (re.search(rf"{punctuation}\s?$", before) and re.match(r"\s|$", after))
+            _PUNCT_AFTER.match(after) or (_PUNCT_BEFORE.search(before) and _WS_OR_END.match(after))
         ):
             return match[0]
 
         def citation(item: re.Match[str]) -> str:
             return (
-                ""
-                if re.search(r"CP-[A-Z0-9]+|\bpp?\.|\bpages?\b|\b[A-Z]\d{1,3}\b|†|^【", item[1])
-                or _contains_reference(item[1])
-                else item[0]
+                "" if _CITATION_TOKEN.search(item[1]) or _contains_reference(item[1]) else item[0]
             )
 
-        return re.sub(r" ?(\[[^\]]*\]|【[^】]*】)", citation, match[0])
+        return _CITATION_ITEM.sub(citation, match[0])
 
-    return re.sub(r"(?: ?(?:\[[^\]]*\]|【[^】]*】))+", cluster, words)
+    return _CITATION_CLUSTER.sub(cluster, words)
 
 
-def _reader_visible(paragraph: dict[str, Any]) -> bool:
-    text = paragraph["text"].strip()
-    body = _reader_body(text).replace("**", "").replace("`", "")
+@functools.lru_cache(maxsize=2048)
+def _reader_visible_text(text: str) -> bool:
+    stripped = text.strip()
+    body = _reader_body(stripped).replace("**", "").replace("`", "")
     return bool(
         body.strip()
         and not _METHOD_NOTE.search(body)
-        and not re.search(r"\bSKILL\b", text)
+        and not _SKILL_WORD.search(stripped)
         and not _contains_reference(body)
     )
+
+
+def _reader_visible(paragraph: dict[str, Any]) -> bool:
+    return _reader_visible_text(paragraph["text"])
 
 
 def _designated_output(
@@ -193,6 +208,24 @@ def _candidate(
     }
 
 
+# The card's lead is never a decision module's passage (`issuerEntry.leadIdentity`), so a custom
+# run's lead order (ruling C16) loses these two; CP-6 still leads its Overview (`reportView.ts`).
+DECISION_MODULES = frozenset({"CP-3", "CP-6"})
+
+
+def _custom_candidates(record: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    """A custom run's lead candidates: CP-2 (either heading), else the planned modules in reverse
+    planned order (the run's recorded request; its module order when none is recorded)."""
+    asked = record.get("requested")
+    planned = asked if isinstance(asked, list) else list(record.get("modules", {}))
+    order = [code for code in custom_lead_order(planned) if code not in DECISION_MODULES]
+    return (
+        ("CP-2", "Bottom line"),
+        ("CP-2", "Credit view"),
+        *((c, "Bottom line") for c in order[1:]),
+    )
+
+
 def lead_summary(
     workspace: dict[str, Any], record: dict[str, Any], key: str
 ) -> dict[str, Any] | None:
@@ -216,7 +249,10 @@ def lead_summary(
         "distressed_restructuring": (("CP-2A", "Distress gate"), ("CP-2A", "Bottom line")),
         "portfolio_decision": (),
         "short_snapshot": (("CP-L10", "Bottom line"),),
+        "credit_screening": (("CP-L10", "Bottom line"),),
     }.get(record.get("pathway", ""), (("CP-2", "Bottom line"), ("CP-2", "Credit view")))
+    if record.get("pathway") == "custom":
+        candidates = _custom_candidates(record)
     return next(
         (
             summary

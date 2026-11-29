@@ -5,12 +5,16 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import re
+import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import SplitResult, parse_qs, quote, unquote
+from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
 from pypdf.errors import PyPdfError
@@ -20,6 +24,7 @@ from deploy_workflow import http_base
 from deploy_workflow.library_index import Refused, read_inside
 from deploy_workflow.model.handoff import _pages
 
+_LOG = logging.getLogger(__name__)
 PREFIX = "/connected/sources/"
 ADDRESS = re.compile(r"/connected/sources/([^/]+)/([0-9a-f]{64})/([^/]+)")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -103,8 +108,15 @@ def _source(root: Path, folder: str, name: str, digest: str, *, pages: bool = Tr
             IndexError,
             BadZipFile,
             PyPdfError,
+            ParseError,  # a workbook part that is not well-formed XML
+            zlib.error,  # a corrupt compressed stream
+            EOFError,  # truncated compressed data
+            RuntimeError,  # zipfile: an encrypted member (NotImplementedError is a subclass)
         ) as error:
             problem = f"source pages unavailable: {type(error).__name__}"
+            _LOG.warning(
+                "source pages unavailable for %s: %s: %s", name, type(error).__name__, error
+            )
     return Source(name, digest, raw, page_map, problem)
 
 
@@ -145,6 +157,37 @@ def _earlier_handoff_format(sections: list[dict[str, Any]]) -> bool:
     return True
 
 
+def _call_start(receipt: object) -> tuple[datetime, int | None] | None:
+    if not isinstance(receipt, dict) or not isinstance(receipt.get("started"), str):
+        return None
+    try:
+        started = datetime.fromisoformat(receipt["started"])
+        if started.tzinfo is None:
+            return None
+        attempt = receipt.get("attempt")
+        return started.astimezone(UTC), attempt if type(attempt) is int else None
+    except (OverflowError, ValueError):
+        return None
+
+
+def _first_model_call(run: dict[str, Any]) -> dict[str, str | int | None] | None:
+    """An issuer history summary carries only the first receipt's time and attempt."""
+    evidence = run.get("evidence")
+    record = evidence.get("record") if isinstance(evidence, dict) else None
+    calls = record.get("calls") if isinstance(record, dict) else None
+    if not isinstance(calls, list):
+        return None
+    earliest = min(
+        (start for raw in calls if (start := _call_start(raw)) is not None),
+        key=lambda start: start[0],
+        default=None,
+    )
+    if earliest is None:
+        return None
+    started, attempt = earliest
+    return {"started": started.isoformat(), "attempt": attempt}
+
+
 def _history_details(
     workspace: dict[str, Any], run_key: str, run: dict[str, Any]
 ) -> dict[str, Any]:
@@ -160,10 +203,12 @@ def _history_details(
         and output.get("module") == code
         and (not output.get("run") or output["run"] == run_key)
     )
+    first_call = _first_model_call(run)
     return {
         "modules": [code for code in order if modules.get(code, {}).get("outputs")],
         "earlierFormat": earlier_format,
         "earlierMethods": bool(run.get("methodChanges")),
+        **({"firstModelCall": first_call} if first_call is not None else {}),
     }
 
 

@@ -11,6 +11,7 @@ from typing import Any
 from credit_os.source import (
     valid_date,
 )
+from deploy_vii.period_order import ParsedPeriod, PeriodClass, order_periods, parse_period
 
 READER_TABLES = [
     ["Bottom line", "Confidence", "Main limitation"],
@@ -20,6 +21,10 @@ CHART_PREFIX = "Chart data: "
 CHART_LAST_COLUMNS = ["Reporting unit", "Basis and limitation"]
 CHART_FIRST_COLUMNS = ("Period", "Step")  # Periods are columns over time; steps are a bridge.
 STEP_HEADERS = ["Step", "Amount", *CHART_LAST_COLUMNS]
+# CP-1's EBITDA bridge also carries an Add-Back ID column after Amount; the old header is read too.
+# The id is a label, never a value: the amount stays column 1 alone.
+BRIDGE_HEADING = "Chart data: EBITDA bridge"
+BRIDGE_HEADERS = ["Step", "Amount", "Add-Back ID", *CHART_LAST_COLUMNS]
 DIRECTIONS = ("Passes below", "Passes at or below", "Passes above", "Passes at or above")
 # Row tables the launcher asks for (cpos_launch.py OWNER_TABLES with `columns`): the exact leading
 # header, the drawn kind with its column roles, the numeric columns and the columns of fixed words.
@@ -152,6 +157,19 @@ def _bridge_amounts(table: dict[str, Any]) -> list[decimal.Decimal] | None:
     return values if sum(values[:-1], decimal.Decimal(0)) == values[-1] else None
 
 
+def _is_step_table(heading: str, headers: list[str]) -> bool:
+    """A step table: the one step header, or CP-1's bridge under its heading with the id column."""
+    return headers == STEP_HEADERS or (heading == BRIDGE_HEADING and headers == BRIDGE_HEADERS)
+
+
+def _value_columns(heading: str, headers: list[str]) -> range:
+    """The columns holding values: the bridge's Amount alone, else every column between the first
+    and the last two."""
+    if heading == BRIDGE_HEADING and headers == BRIDGE_HEADERS:
+        return range(1, 2)
+    return range(1, len(headers) - 2)
+
+
 def _gap_reasons(cells: list[str]) -> str:
     """Each distinct reason of `Not supplied: <reason>` cells, once, in the order stated."""
     return "; ".join(dict.fromkeys(c.partition(":")[2].strip() for c in cells))
@@ -164,7 +182,7 @@ def _chart_gap(section: dict[str, Any]) -> dict[str, Any] | None:
         return None
     table = tables[0]
     headers, rows = table["headers"], [r["cells"] for r in table["rows"]]
-    step = headers == STEP_HEADERS
+    step = _is_step_table(section["heading"], headers)
     known = tuple(headers[:-2]) in {leading for leading, *_ in ROW_CHARTS}
     if not (step or known) or headers[-2:] != CHART_LAST_COLUMNS:
         return None
@@ -260,26 +278,116 @@ def _period_cells_ok(section: dict[str, Any], table: dict[str, Any]) -> bool:
     )
     heading = section["heading"]
     if fixed and (heading in MONEY_HEADINGS or heading.startswith(ALLOCATION_HEADING)):
-        stated = {
-            r["cells"][-2]
+        values = [
+            (r["cells"][-2], r["cells"][c])
             for r in table["rows"]
-            for c in r["cells"][1:-2]
-            if not STATED_GAP.match(c)
-        }
+            for c in _value_columns(heading, table["headers"])
+        ]
+        stated = {unit for unit, c in values if not STATED_GAP.match(c)}
         return (
             len(stated) <= 1
             and all(map(MONEY_UNIT.fullmatch, stated))
-            and all(
-                STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c)
-                for r in table["rows"]
-                for c in r["cells"][1:-2]
-            )
+            and all(STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c) for _, c in values)
         )
     return not fixed or all(
         STATED_GAP.match(c) or (PLAIN_AMOUNT.fullmatch(c) and r["cells"][-2] == "US$m")
         for r in table["rows"]
-        for c in r["cells"][1:-2]
+        for c in (r["cells"][i] for i in _value_columns(heading, table["headers"]))
     )
+
+
+def _period_rows(table: dict[str, Any]) -> dict[str, list[int]]:
+    """The order a Period table's rows are drawn in (the one rule, deploy_vii.period_order): every
+    row once. `unplaced` names the rows whose Period the rule cannot read: they are drawn last, as
+    written, and the page says so."""
+    rows = table["rows"]
+    ordered, gaps = order_periods(range(len(rows)), lambda at: str(rows[at]["cells"][0]))
+    return {"rows": list(ordered), **({"unplaced": list(gaps)} if gaps else {})}
+
+
+REPORTED_CLASSES = (PeriodClass.ACTUAL, PeriodClass.YTD, PeriodClass.LTM)
+
+
+def period_columns(headers: list[str]) -> dict[str, Any] | None:
+    """The columns after the first whose header the rule reads as a period: `order` (rule order),
+    `reported` (those not pro forma or forecast) and `latest` (the latest reported one, or None);
+    None when no header is a period. The page draws these and neither classes nor orders a period.
+    """
+    parsed = {
+        at: period
+        for at in range(1, len(headers))
+        if (period := parse_period(headers[at])) is not None
+    }
+    if not parsed:
+        return None
+    order, _ = order_periods(list(parsed), lambda at: headers[at])
+    reported = [at for at in order if parsed[at].period_class in REPORTED_CLASSES]
+    return {"order": list(order), "reported": reported, "latest": _latest(reported, parsed)}
+
+
+def _latest(reported: list[int], parsed: dict[int, ParsedPeriod]) -> int | None:
+    """The last reported column in rule order. None when there is none, and when the actual-class
+    columns mix dated labels with fiscal ones (`2025-06-30` beside `FY2025`): which is later
+    depends on the year end, so no column is presented as the latest."""
+    dated = {
+        parsed[at].span == "date"
+        for at in reported
+        if parsed[at].period_class is PeriodClass.ACTUAL
+    }
+    return reported[-1] if reported and len(dated) < 2 else None
+
+
+def _path_row(label: str) -> tuple[str, str] | None:
+    """`<path> / <period>` as (path, period): the period is the longest ` / ` suffix the rule
+    reads (`Base / FY2025 / 2025-09-30` is path `Base`), else the text after the last ` / `.
+    None for a label with no ` / `."""
+    parts = label.split(" / ")
+    for at in range(1, len(parts)):
+        period = " / ".join(parts[at:])
+        if parse_period(period) is not None:
+            return " / ".join(parts[:at]), period
+    return (" / ".join(parts[:-1]), parts[-1]) if len(parts) > 1 else None
+
+
+def path_series(table: dict[str, Any]) -> dict[str, Any]:
+    """A path table (`<path> / <period>` in the first column) as its periods in rule order and,
+    for each path as first written, the row of each period (None where it has none). A period
+    the rule cannot read is kept last, as written. A row whose label has no ` / ` is not a path
+    row and is not drawn; ValueError when no row is one, or two name one path and period."""
+    cells: dict[tuple[str, str], int] = {}
+    for at, row in enumerate(table["rows"]):
+        named = _path_row(str(row["cells"][0]))
+        if named in cells:
+            raise ValueError(f"path row {at + 1} names the path and period of an earlier row")
+        if named is not None:
+            cells[named] = at
+    if not cells:
+        raise ValueError("no row names a path and its period")
+    periods, _ = order_periods(list(dict.fromkeys(period for _, period in cells)), str)
+    return {
+        "periods": list(periods),
+        "series": [
+            {"name": name, "rows": [cells.get((name, period)) for period in periods]}
+            for name in dict.fromkeys(name for name, _ in cells)
+        ],
+    }
+
+
+def visual_periods(visual: dict[str, Any], table: dict[str, Any]) -> dict[str, Any] | None:
+    """Where a paired or bar visual is over periods, the axis they lie on and their order by the
+    rule: two or more value columns that are all periods, else category rows that all are."""
+    if visual.get("kind") not in ("paired", "bars"):
+        return None
+    columns = visual.get("columns") or []
+    if len(columns) > 1 and all(parse_period(table["headers"][c]) is not None for c in columns):
+        ordered, _ = order_periods(columns, lambda c: str(table["headers"][c]))
+        return {"axis": "columns", "order": list(ordered)}
+    rows = visual.get("rows") or list(range(len(table["rows"])))
+    labels = {at: str(table["rows"][at]["cells"][0]) for at in rows}
+    if not labels or any(parse_period(label) is None for label in labels.values()):
+        return None
+    ordered, _ = order_periods(rows, labels.__getitem__)
+    return {"axis": "rows", "order": list(ordered)}
 
 
 def _chart_table(section: dict[str, Any]) -> dict[str, Any] | None:
@@ -307,16 +415,23 @@ def _chart_table(section: dict[str, Any]) -> dict[str, Any] | None:
         or not _period_cells_ok(section, table)
     ):
         return None
-    valued = [r for r in table["rows"] if any(PLAIN_AMOUNT.fullmatch(c) for c in r["cells"][1:-2])]
+    value_columns = _value_columns(section["heading"], headers)
+    valued = [
+        r
+        for r in table["rows"]
+        if any(PLAIN_AMOUNT.fullmatch(r["cells"][i]) for i in value_columns)
+    ]
     chart = {
         **_chart_head(section, table),
         "unit": (valued or table["rows"])[0]["cells"][-2],
-        "columns": list(range(1, len(headers) - 2)),
+        "columns": list(value_columns),
     }
     if headers[0] == "Step":
-        if headers != STEP_HEADERS or _bridge_amounts(table) is None:
+        if not _is_step_table(section["heading"], headers) or _bridge_amounts(table) is None:
             return None
         chart |= {"kind": "waterfall", "amount": 1}
+    else:
+        chart |= _period_rows(table)
     return chart
 
 

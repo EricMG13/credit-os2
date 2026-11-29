@@ -20,31 +20,54 @@ import threading
 import time
 import unicodedata
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
-from pathlib import Path, PurePath
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+from pathlib import Path, PurePath, PurePosixPath
+from types import MappingProxyType
 from typing import Any, BinaryIO, NotRequired, TypedDict, cast
 
-from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
+from deploy_vii.registry import dependencies, plan as plan_modules
+from deploy_workflow import changes, method_scripts
+from deploy_workflow import sector_rv_refresh as srv
+from deploy_workflow.accounts.analyst_names import (
+    ANALYST_NAME_RULE,
+    SUBMITTER_AT_MOST,
+    is_analyst_name,
+)
+from deploy_workflow.changes import PACK_NAME, PRIOR_PREFIX, pack_builder
 from deploy_workflow.context import load_context
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.filing import safe_name
 from deploy_workflow.inbox.layout import MAX_ISSUER_ID, Layout
 from deploy_workflow.inbox.runs import EFFORTS, MODELS, approved_summary_limits, config_for
 from deploy_workflow.inbox.startup import STANDING_RULING
-from deploy_workflow.model.handoff import settled_web_lookup
+from deploy_workflow.model import budget, run_lock
+from deploy_workflow.model.handoff import (
+    settled_web_lookup,
+    web_lookup_offered,
+    web_search_offered,
+    web_source_issues,
+)
+from deploy_workflow.owners import cpos, cpos_custom, cpos_launch
 from deploy_workflow.owners.cpos import web_search_run
 from deploy_workflow.owners.cpos_launch import (
+    BALANCED_HIGH_MODULES,
     NO_PRIOR,
     LaunchRefused,
+    Prepared,
     _lookup_lines,
+    checker,
     prepare,
     read_documents,
     refuse_deactivated,
     web_search_on,
 )
 from deploy_workflow.platform_io import regular_open
+from deploy_workflow.research import weblookup
+from deploy_workflow.research.contracts import ResearchError
 from deploy_workflow.run_expectations import Item
 
 MAX_FILE = 50 * 1024 * 1024
@@ -62,22 +85,23 @@ MAX_STORE = 5 * 1024**3
 _MAX_DEPTH = 8
 _CHUNK = 1024 * 1024
 _ID = re.compile(r"[0-9a-f]{32}")
+_RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
 _DRIVE = re.compile(r"[A-Za-z]:")
 _CONTEXT_NAME = "context.json"
+# Beside ``files``, never in it: the submission's comparison portfolio (``reference_portfolio``),
+# which is not a source document. Its bytes count toward the store's ceiling.
+REFERENCE_FOLDER = "reference_portfolio"
 _MODULES_AT_MOST = 40
 _MODULE_NAME_AT_MOST = 12
 _TURNS = (1, 64)
 _LEVELS = ("basic", "standard", "advanced")
-_SUBMITTER_AT_MOST = 80
-_INITIALS_AT_MOST = 2
-ANALYST_NAME_RULE = (
-    "Enter your name as your first name and initial, for example Eric G, "
-    "or two initials, for example Eric MG."
-)
+_SUBMITTER_AT_MOST = SUBMITTER_AT_MOST
 _KEYS = {"context", "modules", "max_turns", "level", "submitted_by", "model", "effort"}
 _NEWEST_DOCUMENT_DATE = "newest_document_date"
 DEFAULT_MODEL, DEFAULT_EFFORT = "gpt", "balanced"  # the only pair below the Advanced level
 _ADVANCED = "advanced"
+CUSTOM: PathwayId = "custom"
+ESTIMATE_LABEL = "Estimated from earlier runs"
 _CHANGED = "the documents changed while the summary was being made; open the summary again"
 
 log = logging.getLogger(__name__)
@@ -96,6 +120,42 @@ class Refused(ValueError):
     """The upload or request cannot be accepted; the message says why."""
 
 
+class NotFound(Refused):
+    """The named run does not exist."""
+
+
+def _valid_run_id(run_id: object) -> bool:
+    return isinstance(run_id, str) and bool(_RUN_ID.fullmatch(run_id)) and run_id not in (".", "..")
+
+
+def _require_run_id(run_id: object) -> str:
+    if not _valid_run_id(run_id):
+        raise Refused("unknown run")
+    return cast(str, run_id)
+
+
+def _sha256_bytes(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _read_regular_bytes(path: Path) -> bytes:
+    with open_regular(path) as handle:
+        return handle.read()
+
+
+def _walk_regular_tree(root: Path, label: str = "folder") -> dict[str, int]:
+    if root.is_symlink() or not root.is_dir():
+        raise Refused(f"{label} is not a plain folder")
+    return _stored(root, strict=True, any_error=True)
+
+
+def authorized_answers(answers: object, actor: RunActor | None) -> object:
+    """Replace a client name for an actor, leaving malformed input to normal validation."""
+    if actor is None or not isinstance(answers, dict):
+        return answers
+    return {**answers, "submitted_by": actor.analyst_name}
+
+
 class Answers(TypedDict):
     context: dict[str, Any]  # a context/1 object, as the page's build() makes it
     modules: list[str]  # [] = the pathway's modules
@@ -107,6 +167,24 @@ class Answers(TypedDict):
     newest_document_date: NotRequired[str]  # The analyst's override, when supplied.
 
 
+@dataclass(frozen=True)
+class RunActor:
+    """The authenticated account and the server-selected name approving one run."""
+
+    account_id: int
+    analyst_name: str
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.account_id, bool)
+            or not isinstance(self.account_id, int)
+            or self.account_id < 1
+        ):
+            raise ValueError("a run actor needs a positive account id")
+        if len(self.analyst_name) > _SUBMITTER_AT_MOST or not is_analyst_name(self.analyst_name):
+            raise ValueError("a run actor needs a valid analyst name")
+
+
 def _validate_newest_document_date(value: object) -> None:
     if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
         try:
@@ -115,6 +193,31 @@ def _validate_newest_document_date(value: object) -> None:
         except ValueError:
             pass
     raise Refused("Date of your newest file must be a valid date in YYYY-MM-DD form.")
+
+
+def _validate_custom(answers: dict[str, Any]) -> None:
+    """A custom run is offered at the Advanced level and estimated from GPT runs only (owner,
+    2026-11-26); the launcher refuses any other config as well (`cpos_launch.CUSTOM_CONFIGS`)."""
+    run = answers["context"].get("run")
+    if not isinstance(run, dict) or run.get("pathway") != CUSTOM:
+        return
+    if answers["level"] != _ADVANCED:
+        raise Refused("Custom selection is offered at the Advanced level.")
+    if answers["model"] != DEFAULT_MODEL:
+        raise Refused("A custom selection is estimated from GPT runs only; choose GPT.")
+
+
+def custom_cap_ok(cap: object) -> bool:
+    """Whether ``cap`` is a custom run's cap as the launcher issues it: whole USD from 1 to the
+    pathway's ceiling, written without a sign, a zero in front or a decimal point."""
+    return (
+        isinstance(cap, str)
+        and cap.isascii()
+        and len(cap) <= len(str(int(PATHWAY_CAP_USD[CUSTOM])))
+        and cap.isdigit()
+        and cap == str(int(cap))
+        and 1 <= int(cap) <= int(PATHWAY_CAP_USD[CUSTOM])
+    )
 
 
 def validated(answers: object) -> Answers:
@@ -143,6 +246,7 @@ def validated(answers: object) -> Answers:
         config_for(answers["model"], answers["effort"])
     except ValueError:
         raise Refused("the selected model does not offer that reasoning effort") from None
+    _validate_custom(answers)
     chosen = (answers["model"], answers["effort"]) != (DEFAULT_MODEL, DEFAULT_EFFORT)
     if chosen and answers["level"] != _ADVANCED:
         raise Refused("the model and effort can be changed only at the Advanced level")
@@ -150,21 +254,6 @@ def validated(answers: object) -> Answers:
     if not isinstance(by, str) or len(by) > _SUBMITTER_AT_MOST or not is_analyst_name(by):
         raise Refused(ANALYST_NAME_RULE)
     return answers  # type: ignore[return-value]
-
-
-def is_analyst_name(text: str) -> bool:
-    """Whether ``text`` is a first name, one space, then one or two capital initials: ``Eric G``,
-    or ``Eric MG`` where two analysts would otherwise read the same (owner, 2026-11-16). The
-    first name is letters, with single hyphens or apostrophes (straight or curly) inside it. The
-    start page's own check is the same rule (web/src/pages/connected/start/analystName.ts)."""
-    first, space, initials = text.partition(" ")
-    pieces = first.replace("'", "-").replace("\u2019", "-").split("-")
-    return (
-        bool(space)
-        and all(piece.isalpha() for piece in pieces)
-        and 1 <= len(initials) <= _INITIALS_AT_MOST
-        and all(letter.isalpha() and letter.isupper() for letter in initials)
-    )
 
 
 def _open_folders(layout: Layout) -> list[Path]:
@@ -248,10 +337,18 @@ def files_folder(layout: Layout, sid: str) -> Path:
     return _active(_folder(layout, sid))
 
 
-def seal(layout: Layout, sid: str) -> Path:
-    """Freeze the uploads: ``files`` becomes ``sealed`` and no upload or removal is accepted."""
+def seal(layout: Layout, sid: str, actor: RunActor | None = None) -> Path:
+    """Freeze uploads after checking signed approval identity under the upload lock."""
     folder = _folder(layout, sid)
     with _LOCK:
+        if actor is not None:
+            approval = issued_approval(layout, sid)
+            if not approval.digest:
+                raise Refused(NO_SUMMARY_ISSUED)
+            if (approval.actor_id, approval.actor_name) != (actor.account_id, actor.analyst_name):
+                raise Refused(
+                    "this summary was approved by another account or name; review the summary again"
+                )
         if _is_sealed(folder):
             return folder / "sealed"
         if _PENDING.get(sid):
@@ -275,8 +372,10 @@ _SUFFIX_AT_MOST = 10
 _HASH_CHARS = 8
 
 
-def _kept_suffix(original: str) -> str:
-    """``safe_name`` of the last part, with its suffix kept and made unique when it is cut.
+def _kept_suffix(original: str, *, folder: bool = False) -> str:
+    """``safe_name`` of a part, with its suffix kept and made unique when it is cut.
+
+    A folder part has no suffix to keep (``folder``); it is only made unique.
 
     ``safe_name`` cuts at 80 characters and so removes ``.pdf``, which the launcher needs, and
     gives two long names with one beginning one stored name. A name that would be cut becomes
@@ -285,8 +384,8 @@ def _kept_suffix(original: str) -> str:
     full = safe_name(original, limit=10**6)
     if len(full) <= _NAME_AT_MOST:
         return full
-    suffix = safe_name(PurePath(original).suffix, limit=10**6)
-    if not suffix.startswith(".") or len(suffix) > _SUFFIX_AT_MOST:
+    suffix = "" if folder else safe_name(PurePath(original).suffix, limit=10**6)
+    if folder or not suffix.startswith(".") or len(suffix) > _SUFFIX_AT_MOST:
         suffix = ""
     tag = hashlib.sha256(original.encode("utf-8")).hexdigest()[:_HASH_CHARS]
     room = _NAME_AT_MOST - len(suffix) - len(tag) - 1
@@ -309,11 +408,26 @@ def _parts(name: str) -> list[str]:
     for part in raw:
         if part.strip() in ("", ".", ".."):
             raise Refused(f"{name!r} has an empty, '.' or '..' part")
-    parts = [safe_name(part) for part in raw]
-    parts[-1] = _kept_suffix(raw[-1])
+    parts = [_kept_suffix(part, folder=True) for part in raw[:-1]]
+    parts.append(_kept_suffix(raw[-1]))
     if len(parts) == 1 and parts[0].casefold() == _CONTEXT_NAME:
         raise Refused("context.json is made from the answers, not uploaded")
     return parts
+
+
+def _legacy_folders(folder: Path, name: str, parts: list[str]) -> list[str]:
+    """``parts`` with each hashed folder part put back to its 80-character cut form when that
+    folder is already stored and the hashed one is not (a run stored before folders were hashed
+    keeps the cut form; a re-upload of the same document belongs in it)."""
+    root = folder / "files"
+    here = root
+    out = list(parts)
+    for i, raw in enumerate(re.split(r"[/\\]", name)[:-1]):
+        cut = safe_name(raw)
+        if out[i] != cut and not (here / out[i]).exists() and (here / cut).is_dir():
+            out[i] = cut
+        here = here / out[i]
+    return out
 
 
 def _stored(root: Path, *, strict: bool = False, any_error: bool = False) -> dict[str, int]:
@@ -326,14 +440,15 @@ def _stored(root: Path, *, strict: bool = False, any_error: bool = False) -> dic
     found: dict[str, int] = {}
 
     def unreadable(error: OSError) -> None:
-        # Only a folder that exists but cannot be read is refused; one that vanished (a seal
-        # renamed it) is left to the callers' own retry, as before.
-        if not any_error and not isinstance(error, PermissionError):
+        # Only a folder that vanished (a seal renamed it) is forgiven, left to the callers' own
+        # retry; any other error (EIO, ESTALE, ELOOP, not a directory, no permission) is refused.
+        if not any_error and isinstance(error, FileNotFoundError):
             return
         try:
             shown = Path(error.filename).relative_to(root).as_posix() if error.filename else ""
         except ValueError:
             shown = ""
+        shown = "" if shown == "." else shown
         shown = shown or "a folder"
         raise Refused(f"{shown!r} cannot be read")
 
@@ -378,6 +493,23 @@ def _refuse_links(root: Path, parts: list[str]) -> None:
             return
 
 
+def _reference_bytes(folder: Path) -> int:
+    """The bytes of a submission's comparison portfolio files; 0 when it has none."""
+    root = folder / REFERENCE_FOLDER
+    return 0 if root.is_symlink() or not root.is_dir() else sum(_stored(root).values())
+
+
+def _refuse_fold_clash(stored: str, others: Collection[str]) -> None:
+    """``Refused`` when ``stored`` is a different name from one already stored or in flight that
+    the disk compares as the same (case, normalisation): the second would replace the first."""
+    key = _folded(stored)
+    for other in others:
+        if other != stored and _folded(other) == key:
+            raise Refused(
+                f"{stored!r} is the same file name as {other!r} on a disk that folds case"
+            )
+
+
 def _reserve(layout: Layout, folder: Path, sid: str, stored: str, length: int) -> str:
     """Check the limits against what is stored and in flight; record the reservation."""
     tmp = f".part-{uuid.uuid4().hex}"
@@ -387,6 +519,7 @@ def _reserve(layout: Layout, folder: Path, sid: str, stored: str, length: int) -
         _refuse_links(root, parts)
         existing = _stored(root)
         own = _PENDING.get(sid, {})
+        _refuse_fold_clash(stored, [*existing, *(name for name, _ in own.values())])
         count = len(set(existing) - {stored}) + len(own) + 1
         total = sum(v for k, v in existing.items() if k != stored)
         total += sum(size for _, size in own.values()) + length
@@ -398,6 +531,7 @@ def _reserve(layout: Layout, folder: Path, sid: str, stored: str, length: int) -
             size for other, held in _PENDING.items() if other != sid for _, size in held.values()
         )
         for other in _open_folders(layout):
+            store += _reference_bytes(other)
             if other != folder and not (other / "files").is_symlink():
                 store += sum(_stored(other / "files").values())
         if store > MAX_STORE:
@@ -454,7 +588,7 @@ def add_file(layout: Layout, sid: str, name: str, body: BinaryIO, length: int) -
     folder = _folder(layout, sid)
     if _is_sealed(folder):
         raise Refused("this submission has been submitted")
-    parts = _parts(name)
+    parts = _legacy_folders(folder, name, _parts(name))
     if not isinstance(length, int) or isinstance(length, bool) or length < 0:
         raise Refused("the upload has no valid length")
     if length > MAX_FILE:
@@ -541,9 +675,13 @@ def open_regular(path: Path, size: int | None = None) -> _Carried:
         raise
 
 
-def _fold(name: str) -> str:
+def _folded(stored: str) -> str:
     """A stored name as a case- and normalisation-insensitive disk sees it."""
-    return unicodedata.normalize("NFC", "/".join(_parts(name))).casefold()
+    return unicodedata.normalize("NFC", stored).casefold()
+
+
+def _fold(name: str) -> str:
+    return _folded("/".join(_parts(name)))
 
 
 def _check_carry(root: Path, sid: str, wanted: dict[str, int]) -> tuple[list[str], list[str]]:
@@ -589,16 +727,79 @@ def _roll_back(layout: Layout, sid: str, made: list[tuple[str, int]]) -> None:
             log.warning("carry %s: could not remove %s (%s)", sid, stored, error)
 
 
-def carry(layout: Layout, sid: str, source: Path) -> dict[str, list[str]]:
+def _without_left_out(wanted: dict[str, int], leave_out: Collection[str]) -> dict[str, int]:
+    """``wanted`` less the files named in ``leave_out`` (compared in folded form, as the disk
+    compares them); ``Refused`` for a name that is not one of the earlier run's files."""
+    folds = {_fold(name): name for name in wanted}
+    gone: set[str] = set()
+    for given in leave_out:
+        key = _fold(given)
+        if key not in folds:
+            raise Refused(f"{given!r} is not a file of the earlier run")
+        gone.add(folds[key])
+    return {name: size for name, size in wanted.items() if name not in gone}
+
+
+def _digest(path: Path, size: int) -> str:
+    """SHA-256 of a regular file of ``size`` bytes (``Refused`` when it is not one)."""
+    sha = hashlib.sha256()
+    with open_regular(path, size) as handle:
+        while chunk := handle.read(1 << 20):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def _same_content(
+    source: Path, root: Path, wanted: dict[str, int], held: dict[str, int]
+) -> dict[str, str]:
+    """Earlier file (stored form) -> stored name of a file already in the draft with the same
+    bytes under another name. Only pairs of equal size are hashed, and the caller holds no lock.
+    A stored file that cannot be read is logged and not compared."""
+    held_keys = {_fold(name) for name in held}
+    found: dict[str, str] = {}
+    digests: dict[str, str | None] = {}
+    for name in sorted(wanted):
+        if _fold(name) in held_keys:
+            continue  # same name: the carry keeps the stored file
+        twins = [other for other in sorted(held) if held[other] == wanted[name]]
+        if not twins:
+            continue
+        mine = _digest(source / name, wanted[name])
+        for other in twins:
+            if other not in digests:
+                try:
+                    digests[other] = _digest(root.joinpath(*other.split("/")), held[other])
+                except Refused as error:
+                    log.warning("carry: %s was not compared (%s)", other, error)
+                    digests[other] = None
+            if digests[other] == mine:
+                found["/".join(_parts(name))] = other
+                break
+    return found
+
+
+def carry(
+    layout: Layout, sid: str, source: Path, leave_out: Collection[str] = ()
+) -> dict[str, Any]:
     """Copy each file under ``source`` (but its context.json) into the submission.
 
-    A name already stored is kept, never replaced, and is reported as kept. Nothing is copied when
-    a link is found or a limit would be passed; a copy that fails part-way removes the files this
-    call created. Returns the names carried and the names kept, each sorted."""
+    ``leave_out`` names earlier files not to copy (``Refused`` for an unknown name); they and the
+    files not copied below do not count toward the limits. A name already stored is kept, never
+    replaced, and is reported as kept. An earlier file with the same bytes as a file already in
+    the draft under another name is not copied: ``same_content`` ({earlier name: stored name},
+    present only when not empty) reports it. Only uploads made before the carry are compared.
+    Nothing is copied when a link is found or a limit would be passed; a copy that fails
+    part-way removes the files this call created. Returns the names carried and the names kept,
+    each sorted."""
     folder = _folder(layout, sid)
     if source.is_symlink() or not source.is_dir():
         raise Refused("the earlier run's files are not a plain folder")
-    wanted = listing(source)
+    wanted = _without_left_out(listing(source), leave_out)
+    with _LOCK:
+        stored_root = _usable_root(folder)
+        held = _stored(stored_root)
+    same = _same_content(source, stored_root, wanted, held)
+    wanted = {name: size for name, size in wanted.items() if "/".join(_parts(name)) not in same}
     with _LOCK:
         root = _usable_root(folder)
         names, kept = _check_carry(root, sid, wanted)
@@ -623,7 +824,13 @@ def carry(layout: Layout, sid: str, source: Path) -> dict[str, list[str]]:
     except BaseException:
         _roll_back(layout, sid, made)
         raise
-    return {"carried": sorted(stored for stored, _ in made), "kept": sorted(set(kept))}
+    result: dict[str, Any] = {
+        "carried": sorted(stored for stored, _ in made),
+        "kept": sorted(set(kept)),
+    }
+    if same:
+        result["same_content"] = same
+    return result
 
 
 def reading(layout: Layout, sid: str) -> dict[str, Any]:
@@ -702,15 +909,19 @@ def refuse_filed_elsewhere(layout: Layout, answers: Answers) -> None:
     )
 
 
+def document_names(root: Path) -> list[str]:
+    """The sorted relative names of the source documents the digest covers under ``root``: every
+    stored file but the scheduler-written context.json. A link is a ``Refused``."""
+    return sorted(rel for rel in _stored(root, strict=True) if rel != _CONTEXT_NAME)
+
+
 def folder_digest(root: Path, answers: Answers) -> str:
     """Bind the current launch settings and source bytes in an upload or queued folder."""
     run = answers["context"].get("run")
     pathway = run.get("pathway") if isinstance(run, dict) else None
     cap = PATHWAY_CAP_USD.get(cast(PathwayId, pathway)) if isinstance(pathway, str) else None
     files = []
-    for rel in sorted(_stored(root, strict=True)):
-        if rel == _CONTEXT_NAME:  # made from the answers (the scheduler writes it); never uploaded
-            continue
+    for rel in document_names(root):  # context.json is made from the answers, never uploaded
         sha = hashlib.sha256()
         with (root / rel).open("rb") as stream:
             while chunk := stream.read(_CHUNK):
@@ -739,6 +950,13 @@ def bound(value: str, prior: str) -> str:
     if not prior:
         return value
     return hashlib.sha256(f"{value}\nprior={prior}".encode()).hexdigest()
+
+
+def bound_cap(value: str, cap: str) -> str:
+    """``value`` (a digest) with a custom run's issued cap folded in: its cap is computed by the
+    launcher, so no table holds it and the approval must carry it (PR 7a). Only a custom run's
+    digest is folded; every preset's is exactly what it was."""
+    return hashlib.sha256(f"{value}\ncap={cap}".encode()).hexdigest()
 
 
 def digest(layout: Layout, sid: str, answers: Answers) -> str:
@@ -800,6 +1018,7 @@ def issued(layout: Layout, sid: str) -> str:
     return issued_approval(layout, sid).digest
 
 
+NO_SUMMARY_ISSUED = "review the summary again; no summary was issued for this run"
 _CAP_LINE = "cap="
 _LIMITS_LINE = "limits="
 
@@ -810,6 +1029,8 @@ class IssuedApproval:
     prior: str
     cap: str
     encoded_limits: str | None
+    actor_id: int | None = None
+    actor_name: str | None = None
 
     def limits(self) -> list[Item] | None:
         if self.encoded_limits is None:
@@ -823,12 +1044,40 @@ class IssuedApproval:
             ) from error
 
 
-def issued_approval(layout: Layout, sid: str) -> IssuedApproval:
-    """Read the current approval from one atomic version of the issued file."""
-    lines = _issued_lines(layout, sid)
+def _parse_actor_identity(lines: list[str]) -> tuple[int | None, str | None]:
+    identity_error = "approved summary identity could not be read; review the summary again"
+    account_lines = [line.removeprefix("account=") for line in lines if line.startswith("account=")]
+    name_lines = [line.removeprefix("name=") for line in lines if line.startswith("name=")]
+    actor_id: int | None = None
+    actor_name: str | None = None
+    if len(account_lines) > 1 or len(name_lines) > 1:
+        raise Refused(identity_error)
+    if account_lines:
+        raw_id = account_lines[0]
+        if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 19:
+            raise Refused(identity_error)
+        actor_id = int(raw_id)
+        if not 1 <= actor_id <= 2**63 - 1:
+            raise Refused(identity_error)
+    if name_lines:
+        try:
+            actor_name = bytes.fromhex(name_lines[0]).decode("utf-8")
+        except (ValueError, UnicodeError) as error:
+            raise Refused(identity_error) from error
+        if len(actor_name) > SUBMITTER_AT_MOST or not is_analyst_name(actor_name):
+            raise Refused(identity_error)
+    if (actor_id is None) != (actor_name is None):
+        raise Refused(identity_error)
+    return actor_id, actor_name
+
+
+def _parse_issued_lines(lines: list[str]) -> IssuedApproval:
+    # Line 2 is a run folder name from `Scheduler._new_id` (digits and hyphens, never `account=`
+    # or `name=`); tests/test_auth_scheduler_actor.py pins that format.
     prior = (
         lines[1] if len(lines) > 1 and not lines[1].startswith((_CAP_LINE, _LIMITS_LINE)) else ""
     )
+    actor_id, actor_name = _parse_actor_identity(lines)
     return IssuedApproval(
         digest=lines[0] if lines else "",
         prior=prior,
@@ -836,7 +1085,14 @@ def issued_approval(layout: Layout, sid: str) -> IssuedApproval:
         encoded_limits=next(
             (x.removeprefix(_LIMITS_LINE) for x in lines[1:] if x.startswith(_LIMITS_LINE)), None
         ),
+        actor_id=actor_id,
+        actor_name=actor_name,
     )
+
+
+def issued_approval(layout: Layout, sid: str) -> IssuedApproval:
+    """Read the current approval from one atomic version of the issued file."""
+    return _parse_issued_lines(_issued_lines(layout, sid))
 
 
 def issued_prior(layout: Layout, sid: str) -> str:
@@ -856,7 +1112,37 @@ def issued_summary_limits(layout: Layout, sid: str) -> list[Item] | None:
     return issued_approval(layout, sid).limits()
 
 
-def _record_issued(layout: Layout, sid: str, result: dict[str, Any]) -> None:
+def _issued_text(
+    digest_value: str,
+    prior: str,
+    cap: str,
+    limits: list[Item] | None,
+    actor: RunActor | None,
+) -> str:
+    encoded = json.dumps(approved_summary_limits(limits), ensure_ascii=False).encode("utf-8").hex()
+    lines = (
+        digest_value,
+        prior,
+        _CAP_LINE + cap if cap else "",
+        _LIMITS_LINE + encoded,
+        f"account={actor.account_id}" if actor else "",
+        f"name={actor.analyst_name.encode('utf-8').hex()}" if actor else "",
+    )
+    return "".join(f"{x}\n" for x in lines if x)
+
+
+def _write_issued_file(path: Path, temp_prefix: str, text: str) -> None:
+    temp = path.parent / f"{temp_prefix}{uuid.uuid4().hex}"
+    try:
+        temp.write_text(text, encoding="ascii")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _record_issued(
+    layout: Layout, sid: str, result: dict[str, Any], actor: RunActor | None = None
+) -> None:
     """Replace the submission's issued digest (and the earlier run and the cap the summary showed)
     with ``value`` (none when empty), under the lock."""
     folder = _folder(layout, sid)
@@ -867,24 +1153,22 @@ def _record_issued(layout: Layout, sid: str, result: dict[str, Any]) -> None:
         for item in result.get("items", [])
         if item["outcome"] in ("will_refuse", "gap", "limited", "check")
     ]
-    encoded = json.dumps(approved_summary_limits(limits), ensure_ascii=False).encode("utf-8").hex()
+    text = _issued_text(value, prior, cap, limits, actor)
     with _LOCK:
         if not folder.is_dir():  # the scheduler's release removed it after the check above
             raise Refused("unknown submission")
+        if actor is not None and (_is_sealed(folder) or not (folder / "files").is_dir()):
+            raise Refused("the submission is being submitted; review it again")
         path = folder / _ISSUED
         if not value:
             path.unlink(missing_ok=True)
             return
-        temp = folder / f".issued-{uuid.uuid4().hex}"
-        try:
-            lines = (value, prior, _CAP_LINE + cap if cap else "", _LIMITS_LINE + encoded)
-            temp.write_text("".join(f"{x}\n" for x in lines if x), encoding="ascii")
-            os.replace(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
+        _write_issued_file(path, ".issued-", text)
 
 
-def summary(layout: Layout, sid: str, answers: Answers) -> dict[str, Any]:
+def summary(
+    layout: Layout, sid: str, answers: object, actor: RunActor | None = None
+) -> dict[str, Any]:
     """The launcher's own forecast for these files and answers, with the digest to approve.
 
     The forecast is for the config the answers' model and effort launch with (``runs.config_for``)
@@ -896,11 +1180,21 @@ def summary(layout: Layout, sid: str, answers: Answers) -> dict[str, Any]:
     returns an error. The context is written to a temporary folder and the run folder is another
     one; both are under the state folder, never in the files, and both are removed. A refusal
     comes back as ``error`` with no digest, and so does a change to the documents while the
-    forecast was being made."""
-    result = _summarise(layout, sid, answers)
+    forecast was being made.
+
+    A submission's comparison portfolio (``reference_portfolio``, optional and never a source
+    document) is bound in last: the answer then shows it as ``reference_portfolio`` and the digest
+    covers it; one that cannot be read is an ``error`` until it is replaced or removed."""
+    # Imported here: that module is built on this one's uploads.
+    from deploy_workflow.run_start import reference_portfolio
+
+    answers = authorized_answers(answers, actor)
+    result = reference_portfolio.bind(layout, sid, _summarise(layout, sid, answers))
+    if actor is not None and result.get("digest"):
+        result["submitted_by"] = actor.analyst_name
     digest_issued = result.get("digest", "")
     try:
-        _record_issued(layout, sid, result)
+        _record_issued(layout, sid, result, actor)
     except Refused:
         if digest_issued:  # a digest was made for a submission that is not there: not possible
             raise
@@ -935,7 +1229,45 @@ def _document_date_limits(
     ]
 
 
-def _summarise(layout: Layout, sid: str, answers: Answers) -> dict[str, Any]:
+def _high_modules(answers: Answers) -> tuple[str, ...]:
+    """The modules the launch sends at high effort when it adds ``--balanced`` (`runs.command`);
+    on a config whose own effort is high the launcher sends all of them, so none are named."""
+    return (
+        BALANCED_HIGH_MODULES if runs.launch_options(answers["model"], answers["effort"])[1] else ()
+    )
+
+
+def _custom_estimate(prepared: Prepared) -> tuple[str, dict[str, Any]]:
+    """A custom run's issued cap and the estimate the page shows: each module's figure to the
+    cent, the sum, the hold and the cap, from the launcher's own estimate."""
+    estimate = prepared.estimate
+    if estimate is None:  # not reachable: `prepare` estimates every custom run
+        raise Refused("the launcher gave no estimate for this custom selection")
+    return str(estimate.cap), {
+        "rows": [
+            {
+                "module": row.module,
+                "name": row.name,
+                "usd": f"{row.figure:.2f}",
+                "measured": row.measured,
+                "added": row.added,
+                "modules_page_only": row.modules_page_only,
+                **(
+                    {"phases": [{"name": name, "added": added} for name, added in row.phases]}
+                    if row.phases
+                    else {}
+                ),
+            }
+            for row in estimate.rows
+        ],
+        "sum": f"{estimate.total:.2f}",
+        "hold": f"{estimate.hold:.2f}",
+        "cap": str(estimate.cap),
+        "label": ESTIMATE_LABEL,
+    }
+
+
+def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
     try:
         answers = validated(answers)
         config = config_for(answers["model"], answers["effort"])
@@ -955,7 +1287,9 @@ def _summarise(layout: Layout, sid: str, answers: Answers) -> dict[str, Any]:
                 run = load_context(context_bytes(answers))
                 refuse_deactivated(run.run.pathway)
                 refuse_filed_elsewhere(layout, answers)
-                cap = PATHWAY_CAP_USD[run.run.pathway]
+                custom = run.run.pathway == CUSTOM
+                # A custom run's cap is the launcher's own computed one, shown after `prepare`.
+                cap: Decimal | None = None if custom else PATHWAY_CAP_USD[run.run.pathway]
                 if len(run.identity.issuer_id) > MAX_ISSUER_ID:
                     raise Refused(
                         f"issuer_id is {len(run.identity.issuer_id)} characters; "
@@ -973,6 +1307,9 @@ def _summarise(layout: Layout, sid: str, answers: Answers) -> dict[str, Any]:
                         config=config,
                         cap=cap,
                         modules=answers["modules"] or None,
+                        # What the launch will send at high effort: the launcher's own set
+                        # (--balanced), so the summary and the launch compute one cap.
+                        high_modules=_high_modules(answers) if custom else (),
                         web_search=web_search_run(config, STANDING_RULING),
                         # The summary prepares in a temporary folder, so it names where the
                         # earlier runs are: the launcher's own `_engine` folder.
@@ -989,8 +1326,10 @@ def _summarise(layout: Layout, sid: str, answers: Answers) -> dict[str, Any]:
             # What CP-8 compares with is part of the approval: the run named here is the one the
             # launcher is told to use (`--prior`), and it is folded into the digest.
             chosen = prepared.prior.folder if prepared.prior is not None else NO_PRIOR
+            issued_cap_text, shown_estimate = _custom_estimate(prepared) if custom else ("", None)
+            approved = bound(after, chosen)
             return {
-                "digest": bound(after, chosen),
+                "digest": bound_cap(approved, issued_cap_text) if custom else approved,
                 "prior_choice": chosen,
                 "prior": None
                 if prepared.prior is None
@@ -1035,14 +1374,35 @@ def _summarise(layout: Layout, sid: str, answers: Answers) -> dict[str, Any]:
                 ),
                 "model": answers["model"],
                 "effort": answers["effort"],
-                "cap": str(cap),
+                "cap": issued_cap_text if custom else str(cap),
+                **({"estimate": shown_estimate} if shown_estimate is not None else {}),
             }
         finally:
             _remove(work)
 
 
+def _sweep_state_entry(entry: Path, now: float) -> None:
+    if entry.is_symlink():
+        return
+    if entry.name.startswith("summary-") and entry.is_dir():
+        if now - entry.stat().st_mtime >= STALE_SECONDS:
+            _remove(entry)
+    elif (
+        entry.name.startswith(".resume-")
+        and entry.name.endswith(".issued")
+        and entry.is_file()
+        and now - entry.lstat().st_mtime >= STALE_SECONDS
+    ):
+        try:
+            entry.unlink(missing_ok=True)
+        except OSError as error:
+            # Documented fail-open: logged, and the next sweep retries.
+            log.warning("could not remove stale %s (%s); the sweep will try again", entry, error)
+
+
 def sweep(layout: Layout, now: float, keep: Collection[str] = ()) -> None:
-    """Delete each ``uploads/<id>`` and ``state/summary-*`` not modified for ``STALE_SECONDS``.
+    """Delete each ``uploads/<id>``, ``state/summary-*``, and stale ``.resume-*.issued`` not
+    modified for ``STALE_SECONDS``.
 
     A submission with an upload in flight, or whose id is in ``keep`` (one the scheduler still
     holds a queued record for), is kept. Other entries are left."""
@@ -1057,6 +1417,1267 @@ def sweep(layout: Layout, now: float, keep: Collection[str] = ()) -> None:
                     _remove(entry)
     if layout.state.is_dir():
         for entry in layout.state.iterdir():
-            leftover = entry.name.startswith("summary-") and entry.is_dir()
-            if leftover and not entry.is_symlink() and now - entry.stat().st_mtime >= STALE_SECONDS:
-                _remove(entry)
+            _sweep_state_entry(entry, now)
+
+
+@dataclass(frozen=True)
+class AcceptedHandoff:
+    module_id: str
+    fingerprint: str
+    folder: Path
+    request_sha256: str
+    response_sha256: str
+    review_sha256: str
+    compaction_sha256: str
+    method_checks_sha256: str
+
+
+@dataclass(frozen=True)
+class ResumePlan:
+    source_record: runs.Record
+    context_bytes: bytes
+    source_files: tuple[tuple[str, str], ...]
+    ordered: tuple[str, ...]
+    accepted: tuple[AcceptedHandoff, ...]
+    remaining: tuple[str, ...]
+    prior_choice: str
+    prior_info: dict[str, str] | None
+    config: str
+    cap: Decimal
+    cap_ceiling: Decimal
+    previous_cap: Decimal
+    hold: Decimal
+    estimated_remaining: Decimal | None
+    estimate_note: str
+    previous_spent: Decimal | None
+    previous_unsettled: Decimal | None
+    live_web_files: tuple[tuple[str, str], ...]
+    reference_portfolio_files: tuple[tuple[str, str], ...]
+    approved_summary_limits: list[Item]
+    web_lookup: bool
+    web_search: bool
+    digest: str
+    prior_handoffs: tuple[tuple[str, str], ...] = ()
+
+
+def _fp_dir_accepted_fast(fp_dir: Path) -> bool:
+    try:
+        req = json.loads(_read_regular_bytes(fp_dir / "1.request.json"))
+        resp = _read_regular_bytes(fp_dir / "1.response.md")
+        review = json.loads(_read_regular_bytes(fp_dir / "1.review.json"))
+    except (OSError, ValueError, TypeError):
+        return False
+    return (
+        isinstance(req, dict)
+        and req.get("retained_response_sha256") is None
+        and isinstance(review, dict)
+        and review.get("issues") == []
+        and review.get("response_sha256") == _sha256_bytes(resp)
+    )
+
+
+def _first_planned_module(run_dir: Path, manifest: dict[str, Any] | None) -> str | None:
+    workflow = (
+        manifest
+        if manifest is not None
+        else json.loads(_read_regular_bytes(run_dir / "workflow.json"))
+    )
+    if not isinstance(workflow, dict):
+        return None
+    run_meta = workflow.get("run")
+    if not isinstance(run_meta, dict):
+        return None
+    requested = run_meta.get("requested_modules")
+    if not isinstance(requested, list) or not all(isinstance(m, str) for m in requested):
+        return None
+    planned = tuple(m for m in plan_modules(tuple(requested)) if m != runs.FORECAST_CODE)
+    return planned[0] if planned else None
+
+
+def can_resume_fast(
+    layout: Layout,
+    record: runs.Record,
+    *,
+    manifest: dict[str, Any] | None = None,
+    states: Mapping[str, str] | None = None,
+) -> bool:
+    """Strictly O(1), read-only check whether ``record`` has at least one reusable first module."""
+    try:
+        if record.status not in runs.RESUMABLE_STATUSES or not _valid_run_id(record.id):
+            return False
+        refuse_deactivated(record.pathway)
+        runs.cap_of(record)
+        drop = layout.drops / record.id
+        run_dir = layout.runs / record.id
+        if (
+            drop.is_symlink()
+            or not drop.is_dir()
+            or run_dir.is_symlink()
+            or not run_dir.is_dir()
+            or any(run_dir.glob("completed-*.json"))
+            or os.path.lexists(run_dir / srv.RECEIPT_FILENAME)
+        ):
+            return False
+        with open_regular(drop / _CONTEXT_NAME):
+            pass
+        with open_regular(run_dir / "workflow.json"):
+            pass
+        first = _first_planned_module(run_dir, manifest)
+        req_root = run_dir / "requests"
+        req_dir = req_root / (first or "")
+        if (
+            not first
+            or (states is not None and states.get(first) != "done")
+            or req_root.is_symlink()
+            or not req_root.is_dir()
+            or req_dir.is_symlink()
+            or not req_dir.is_dir()
+        ):
+            return False
+        return any(
+            _fp_dir_accepted_fast(fp_dir)
+            for fp_dir in req_dir.iterdir()
+            if not fp_dir.is_symlink() and fp_dir.is_dir()
+        )
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
+def _load_resumable_record(
+    layout: Layout,
+    run_id: str,
+    *,
+    copilot_models: Mapping[str, frozenset[str]] | None,
+    active_pids_checked: bool,
+) -> tuple[runs.Record, str, bool]:
+    _require_run_id(run_id)
+    record_path = layout.state / f"{run_id}.json"
+    if not os.path.lexists(record_path):
+        raise NotFound("unknown run")
+    if record_path.is_symlink():
+        raise Refused("unknown run")
+    with open_regular(record_path):
+        pass
+    try:
+        old_record = runs._load(record_path)
+    except ValueError as err:
+        raise Refused("this run's record could not be read") from err
+    if old_record.status not in runs.RESUMABLE_STATUSES:
+        raise Refused("Only a stopped, capped, or interrupted run can be resumed.")
+    if not active_pids_checked and old_record.pid > 0 and runs.alive(old_record.pid):
+        raise Refused("This run's process is still running.")
+    try:
+        runs._check_options(old_record)
+        refuse_deactivated(old_record.pathway)
+        runs.cap_of(old_record)
+        config, balanced = runs.launch_options(old_record.model, old_record.effort)
+    except ValueError as err:
+        raise Refused(str(err)) from err
+    if not old_record.config and copilot_models is not None:
+        raise Refused(
+            "This run predates Copilot routing and cannot be resumed; "
+            "start a new run from these files instead."
+        )
+    if old_record.effort not in runs.available_choices(copilot_models).get(old_record.model, ()):
+        raise Refused("This model and effort are unavailable on the Copilot seat.")
+    return old_record, config, balanced
+
+
+def _hash_drop_sources(drop: Path) -> tuple[tuple[str, str], ...]:
+    stored = _walk_regular_tree(drop, "run drop")
+    return tuple(
+        (rel, _digest(drop / PurePosixPath(rel), stored[rel]))
+        for rel in sorted(stored)
+        if rel != _CONTEXT_NAME
+    )
+
+
+def _hash_regular_dir(root: Path, label: str) -> tuple[tuple[str, str], ...]:
+    stored = _walk_regular_tree(root, label)
+    return tuple((rel, _digest(root / PurePosixPath(rel), stored[rel])) for rel in sorted(stored))
+
+
+def _inspect_drop_sources(
+    layout: Layout, drop: Path, old_record: runs.Record, old_plan: cpos.HandoffPlan
+) -> tuple[bytes, tuple[tuple[str, str], ...]]:
+    context_raw = _read_regular_bytes(drop / _CONTEXT_NAME)
+    try:
+        ctx = load_context(context_raw)
+        ctx_obj = json.loads(context_raw.decode("utf-8"))
+    except (ValueError, UnicodeError) as err:
+        raise Refused("The earlier run's context.json could not be read.") from err
+    if not isinstance(ctx_obj, dict) or ctx.run.pathway != old_record.pathway:
+        raise Refused("The earlier run's context.json does not match its run record.")
+    refuse_filed_elsewhere(layout, cast(Answers, {"context": ctx_obj}))
+    source_files = _hash_drop_sources(drop)
+    xlsx_sources = {
+        rel: _read_regular_bytes(drop / PurePosixPath(rel))
+        for rel, _ in source_files
+        if rel.lower().endswith(".xlsx")
+    }
+    if xlsx_sources:
+        try:
+            inspection = srv.inspect_sources(
+                xlsx_sources, case_kind=old_plan.run.case_kind, refresh_configured=True
+            )
+        except ValueError as err:
+            raise Refused(str(err)) from err
+        if any(book.has_bloomberg_formulas for book in inspection.workbooks):
+            raise Refused(
+                "This run includes a Bloomberg-formula Sector RV workbook, which cannot be "
+                "resumed; start a new run from these files instead."
+            )
+    return context_raw, source_files
+
+
+def _verify_plan_parity(old_plan: cpos.HandoffPlan, prepared: Prepared) -> None:
+    same = (
+        prepared.plan.run == old_plan.run
+        and prepared.plan.publish_forecast == old_plan.publish_forecast
+        and prepared.plan.selection == old_plan.selection
+        and prepared.plan.prior == old_plan.prior
+        and {k: v.sha256 for k, v in prepared.plan.sources.items()}
+        == {k: v.sha256 for k, v in old_plan.sources.items()}
+        and {k: v.sha256 for k, v in prepared.plan.instructions.items()}
+        == {k: v.sha256 for k, v in old_plan.instructions.items()}
+    )
+    if not same:
+        raise Refused(
+            "The run's source files, prior run, or instructions have changed since it ran; "
+            "start a new run from these files instead."
+        )
+
+
+def _verify_live_state(
+    old_run_dir: Path, prepared: Prepared, config: str, run_id: str
+) -> tuple[str, bool, Decimal | None, Decimal | None]:
+    live_dir = old_run_dir / "live"
+    if live_dir.is_symlink() or (live_dir / "web").is_symlink():
+        raise Refused("The earlier run's live state contains a symbolic link.")
+    if os.path.lexists(live_dir) and not live_dir.is_dir():
+        raise Refused("The earlier run's live state is not a folder.")
+    expected_web_lookup = settled_web_lookup(
+        "default", prepared.ordered, prepared.plan.run.case_kind, None
+    )
+    expected_web_search = web_search_on(prepared, config, STANDING_RULING)
+    loop_path = live_dir / "loop.json"
+    if os.path.lexists(loop_path):
+        try:
+            loop_data = json.loads(_read_regular_bytes(loop_path).decode("utf-8"))
+        except (ValueError, UnicodeError) as err:
+            raise Refused("The earlier run's live loop.json could not be read.") from err
+        if not isinstance(loop_data, dict):
+            raise Refused("The earlier run's live loop.json is invalid.")
+        recorded_lookup = "on" if loop_data.get("web_lookup") is True else "off"
+        if (
+            loop_data.get("config") != config
+            or loop_data.get("execution") != "live-provider"
+            or recorded_lookup != expected_web_lookup
+        ):
+            raise Refused(
+                "The earlier run's configuration or web lookup setting changed; "
+                "start a new run from these files instead."
+            )
+    previous_spent: Decimal | None = None
+    previous_unsettled: Decimal | None = None
+    if live_dir.is_dir():
+        try:
+            snaps = budget.read_reservation_snapshot(live_dir)
+            settled = budget.exact_sum(
+                m.settled_usd
+                for m in snaps
+                if m.status in ("settled", "overrun") and m.settled_usd is not None
+            )
+            previous_unsettled = budget.exact_sum(
+                m.usd for m in snaps if m.status in ("unknown", None)
+            )
+            previous_spent = budget.exact_sum((settled, previous_unsettled))
+        except (budget.BudgetError, OSError) as err:
+            if isinstance(err, budget.BudgetError) and "symbolic link" in str(err):
+                raise Refused("The earlier run's live state contains a symbolic link.") from err
+            # Documented fail-open: historical spend is display-only on the resume summary.
+            log.warning("resume %s: budget markers unreadable (%s)", run_id, err)
+    return expected_web_lookup, expected_web_search, previous_spent, previous_unsettled
+
+
+def _read_web_dir_hashes(web_dir: Path) -> tuple[dict[str, str], bytes] | None:
+    if not web_dir.is_dir():
+        return None
+    web_files: dict[str, str] = {}
+    index_raw = b""
+    for entry in web_dir.iterdir():
+        if entry.is_symlink():
+            raise Refused("The earlier run's web artifacts contain a symbolic link.")
+        if entry.is_dir() or not entry.is_file():
+            return None
+        raw = _read_regular_bytes(entry)
+        web_files[entry.name] = _sha256_bytes(raw)
+        if entry.name == "index.jsonl":
+            index_raw = raw
+    if "index.jsonl" not in web_files or not index_raw.endswith(b"\n"):
+        return None
+    return web_files, index_raw
+
+
+def _verify_live_web_folder(live_dir: Path) -> tuple[tuple[str, str], ...] | None:
+    web_dir = live_dir / "web"
+    if web_dir.is_symlink():
+        raise Refused("The earlier run's web artifacts contain a symbolic link.")
+    if not os.path.lexists(web_dir):
+        return ()
+    scanned = _read_web_dir_hashes(web_dir)
+    if scanned is None:
+        return None
+    web_files, _ = scanned
+    try:
+        rows = weblookup.retained_rows(live_dir)
+    except (ResearchError, OSError, ValueError):
+        return None
+    expected_bodies = {
+        weblookup._body_name(row.sha256, row.content_type): row.sha256 for row in rows
+    }
+    if set(web_files) != {"index.jsonl", *expected_bodies} or any(
+        web_files.get(name) != sha for name, sha in expected_bodies.items()
+    ):
+        return None
+    return tuple(sorted(web_files.items()))
+
+
+def _verify_cpdr_web(
+    live_dir: Path,
+    resp_bytes: bytes,
+    expected_web_lookup: str,
+    expected_web_search: bool,
+    case_kind: str,
+) -> tuple[bool, tuple[tuple[str, str], ...]]:
+    if not web_lookup_offered(expected_web_lookup, "CP-DR", case_kind):
+        return True, ()
+    live_web_files = _verify_live_web_folder(live_dir)
+    if live_web_files is None:
+        return False, ()
+    try:
+        known = weblookup.known_pages(live_dir)
+    except (ResearchError, OSError):
+        return False, ()
+    text = resp_bytes.decode("utf-8")
+    hosted = web_search_offered(expected_web_search, "CP-DR", case_kind)
+    if web_source_issues(text) or weblookup.web_handoff_issues(text, known, hosted_search=hosted):
+        return False, ()
+    return True, live_web_files
+
+
+def _optional_artifact_sha(fp_dir: Path, filename: str) -> str:
+    path = fp_dir / filename
+    if path.is_symlink():
+        raise Refused("The earlier run's request artifacts contain a symbolic link.")
+    if not os.path.lexists(path):
+        return ""
+    return _sha256_bytes(_read_regular_bytes(path))
+
+
+def _read_accepted_fp(
+    fp_dir: Path, expected_req: bytes
+) -> tuple[bytes, bytes, bytes, str, str] | None:
+    req_path = fp_dir / "1.request.json"
+    resp_path = fp_dir / "1.response.md"
+    review_path = fp_dir / "1.review.json"
+    for path in (req_path, resp_path, review_path):
+        if path.is_symlink():
+            raise Refused("The earlier run's request artifacts contain a symbolic link.")
+    if not all(os.path.lexists(path) for path in (req_path, resp_path, review_path)):
+        return None
+    req_bytes = _read_regular_bytes(req_path)
+    resp_bytes = _read_regular_bytes(resp_path)
+    review_bytes = _read_regular_bytes(review_path)
+    if req_bytes != expected_req:
+        return None
+    try:
+        review = json.loads(review_bytes.decode("utf-8"))
+    except (ValueError, UnicodeError):
+        return None
+    if (
+        not isinstance(review, dict)
+        or review.get("issues") != []
+        or review.get("response_sha256") != _sha256_bytes(resp_bytes)
+    ):
+        return None
+    compaction_sha = _optional_artifact_sha(fp_dir, f"1{cpos.COMPACTION_NOTE}")
+    method_checks_sha = _optional_artifact_sha(fp_dir, f"1{method_scripts.RECORD_SUFFIX}")
+    return req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha
+
+
+def _module_task_inputs(
+    prepared: Prepared,
+    module_id: str,
+    pinned: tuple[Mapping[str, bytes], Mapping[str, bytes]],
+    accepted_bytes: Mapping[str, bytes],
+    producers: Mapping[str, set[str]],
+) -> tuple[dict[str, bytes], dict[str, bytes], str, bytes] | None:
+    sources, instructions = pinned
+    supplied = {m: accepted_bytes[m] for m in prepared.ordered if m in producers[module_id]}
+    if module_id != "CP-8":
+        task_sources = {k: v for k, v in sources.items() if not k.startswith(PRIOR_PREFIX)}
+    else:
+        if prepared.plan.prior is None:
+            return None
+        try:
+            pack = pack_builder(
+                prepared.plan.prior,
+                prepared.plan.run.as_of.isoformat(),
+                prepared.plan.run.pathway,
+                prepared.plan.selection,
+            )(sources, supplied)
+        except (ValueError, ArithmeticError):
+            return None
+        task_sources = {**sources, PACK_NAME: pack}
+    inputs: dict[str, object] = {
+        "run": prepared.plan.run.model_dump(mode="json"),
+        "module_id": module_id,
+        "instructions": instructions[module_id].decode("utf-8"),
+        "sources": {k: _sha256_bytes(v) for k, v in task_sources.items()},
+        "handoffs": {k: _sha256_bytes(v) for k, v in supplied.items()},
+        "retained_response_sha256": None,
+    }
+    fp = cpos.request_fingerprint(inputs)
+    expected_req = json.dumps(
+        {**inputs, "attempt": 1, "feedback": ()}, sort_keys=True, indent=2
+    ).encode()
+    return task_sources, supplied, fp, expected_req
+
+
+def _collect_accepted_prefix(
+    old_run_dir: Path,
+    prepared: Prepared,
+    expected_web_lookup: str,
+    expected_web_search: bool,
+) -> tuple[list[AcceptedHandoff], tuple[tuple[str, str], ...]]:
+    sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
+    instructions = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.instructions)
+    producers = dependencies(prepared.ordered)
+    check_fn = checker(prepared.layout)
+    req_root = old_run_dir / "requests"
+    if req_root.is_symlink():
+        raise Refused("The earlier run's request artifacts contain a symbolic link.")
+    accepted_bytes: dict[str, bytes] = {}
+    accepted_list: list[AcceptedHandoff] = []
+    verified_live_web: tuple[tuple[str, str], ...] = ()
+    for module_id in prepared.ordered:
+        built = _module_task_inputs(
+            prepared, module_id, (sources, instructions), accepted_bytes, producers
+        )
+        if built is None:
+            break
+        task_sources, supplied, fp, expected_req = built
+        mod_dir = req_root / module_id
+        fp_dir = mod_dir / fp
+        if mod_dir.is_symlink() or fp_dir.is_symlink():
+            raise Refused("The earlier run's request artifacts contain a symbolic link.")
+        if not fp_dir.is_dir():
+            break
+        loaded = _read_accepted_fp(fp_dir, expected_req)
+        if loaded is None:
+            break
+        req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha = loaded
+        task = cpos.HandoffTask(
+            prepared.plan.run,
+            module_id,
+            instructions[module_id],
+            MappingProxyType(task_sources),
+            MappingProxyType(supplied),
+            1,
+            (),
+            accepted=MappingProxyType(dict(accepted_bytes)),
+        )
+        if cpos._checked_handoff(task, resp_bytes, check_fn):
+            break
+        if module_id == "CP-DR":
+            web_ok, verified_live_web = _verify_cpdr_web(
+                old_run_dir / "live",
+                resp_bytes,
+                expected_web_lookup,
+                expected_web_search,
+                prepared.plan.run.case_kind,
+            )
+            if not web_ok:
+                break
+        accepted_list.append(
+            AcceptedHandoff(
+                module_id=module_id,
+                fingerprint=fp,
+                folder=fp_dir,
+                request_sha256=_sha256_bytes(req_bytes),
+                response_sha256=_sha256_bytes(resp_bytes),
+                review_sha256=_sha256_bytes(review_bytes),
+                compaction_sha256=compaction_sha,
+                method_checks_sha256=method_checks_sha,
+            )
+        )
+        accepted_bytes[module_id] = resp_bytes
+    if not accepted_list:
+        raise Refused(
+            "No accepted modules from this run can be reused; "
+            "start a new run from these files instead."
+        )
+    return accepted_list, verified_live_web
+
+
+def _estimate_remaining(
+    old_record: runs.Record,
+    ordered: tuple[str, ...],
+    remaining: tuple[str, ...],
+    balanced: bool,
+) -> Decimal | None:
+    if old_record.model != DEFAULT_MODEL or not all(m in MODULE_ESTIMATE_USD for m in remaining):
+        return None
+    if not remaining:
+        return Decimal("0.00")
+    high_set = (
+        set(ordered)
+        if old_record.effort == "high"
+        else (set(BALANCED_HIGH_MODULES) if balanced else set())
+    )
+    fan_in = dependencies(ordered)
+    total = Decimal("0.00")
+    for module_id in remaining:
+        figures = MODULE_ESTIMATE_USD[module_id]
+        figure = figures.high if module_id in high_set else figures.medium
+        if module_id == "CP-5":
+            figure = figure * len(fan_in[module_id]) / cpos_custom.CP5_MEASURED_HANDOFFS
+        elif module_id == "CP-8":
+            figure = figure * len(fan_in[module_id]) / cpos_custom.CP8_MEASURED_HANDOFFS
+        total += figure.quantize(cpos_custom.CENT, rounding=ROUND_HALF_UP)
+    return total
+
+
+def _compute_resume_budget(
+    old_record: runs.Record,
+    prepared: Prepared,
+    remaining: tuple[str, ...],
+    balanced: bool,
+    cap_ceiling: Decimal,
+) -> tuple[Decimal | None, Decimal, str]:
+    estimated_remaining = _estimate_remaining(old_record, prepared.ordered, remaining, balanced)
+    if old_record.pathway == CUSTOM:
+        if prepared.estimate is None:
+            raise Refused("the launcher gave no estimate for this custom selection")
+        fresh_cap = Decimal(prepared.estimate.cap)
+        if fresh_cap > cap_ceiling:
+            raise Refused(
+                "The custom selection's spending cap now exceeds the earlier run's cap; "
+                "start a new run from these files instead."
+            )
+        return (
+            estimated_remaining,
+            fresh_cap,
+            (
+                "Custom selections keep their computed spending cap; already-accepted modules are "
+                "skipped without charging."
+            ),
+        )
+    if estimated_remaining is not None:
+        raw_cap = Decimal(
+            int((estimated_remaining + prepared.hold).to_integral_value(ROUND_CEILING))
+        )
+        fresh_cap = min(cap_ceiling, raw_cap)
+        if fresh_cap < prepared.hold:
+            fresh_cap = cap_ceiling
+        note = (
+            "Delivery only: all analytical modules are already accepted and will be skipped "
+            "without model calls."
+            if not remaining
+            else ""
+        )
+        return estimated_remaining, fresh_cap, note
+    note = (
+        "Per-module USD estimates are measured for GPT runs only; this resume uses the "
+        "pathway's spending cap ceiling."
+        if old_record.model != DEFAULT_MODEL
+        else "One or more remaining modules are not in the measured estimate table; "
+        "this resume uses the spending cap ceiling."
+    )
+    return None, cap_ceiling, note
+
+
+@dataclass(frozen=True)
+class _ResumeDigestInput:
+    """Canonical inputs bound into the staged resume digest."""
+
+    resumed_from: str
+    context_sha256: str
+    source_files: tuple[tuple[str, str], ...]
+    modules: tuple[str, ...]
+    max_turns: int
+    model: str
+    effort: str
+    config: str
+    prior_choice: str
+    cap: str
+    newest_document_date: str
+    accepted_tuples: tuple[tuple[str, str, str, str, str, str, str], ...]
+    live_web_files: tuple[tuple[str, str], ...]
+    reference_portfolio_files: tuple[tuple[str, str], ...]
+    prior_handoffs: tuple[tuple[str, str], ...] = ()
+
+
+def _resume_digest(data: _ResumeDigestInput) -> str:
+    payload: dict[str, Any] = {
+        "kind": "resume/1",
+        "resumed_from": data.resumed_from,
+        "context": data.context_sha256,
+        "files": [[rel, sha] for rel, sha in sorted(data.source_files)],
+        "modules": list(data.modules),
+        "max_turns": data.max_turns,
+        "model": data.model,
+        "effort": data.effort,
+        "config": data.config,
+        "prior": data.prior_choice,
+        "prior_handoffs": [[name, sha] for name, sha in sorted(data.prior_handoffs)],
+        "cap": data.cap,
+        "retained_modules": [item[0] for item in data.accepted_tuples],
+        "accepted_handoffs": [list(item) for item in data.accepted_tuples],
+        "live_web": [[name, sha] for name, sha in sorted(data.live_web_files)],
+        "reference_portfolio": [[rel, sha] for rel, sha in sorted(data.reference_portfolio_files)],
+    }
+    if data.newest_document_date:
+        payload["newest_document_date"] = data.newest_document_date
+    text = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    return _sha256_bytes(text.encode("ascii"))
+
+
+def _ref_portfolio_files(layout: Layout, run_id: str) -> tuple[tuple[str, str], ...]:
+    base = layout.engine / "reference_portfolios"
+    runs_dir = base / "runs"
+    ref_dir = runs_dir / run_id
+    for folder in (base, runs_dir, ref_dir):
+        if folder.is_symlink():
+            raise Refused("The earlier run's reference portfolio contains a symbolic link.")
+    if not os.path.lexists(ref_dir):
+        return ()
+    return _hash_regular_dir(ref_dir, "reference portfolio")
+
+
+def _resume_limits(old_record: runs.Record, prepared: Prepared) -> list[Item]:
+    date_answers = cast(
+        Answers,
+        {"newest_document_date": old_record.newest_document_date}
+        if old_record.newest_document_date
+        else {},
+    )
+    items = [
+        *prepared.expectations,
+        *_document_date_limits(
+            date_answers, prepared.plan.run.as_of.isoformat(), prepared.documents
+        ),
+    ]
+    return [item for item in items if item["outcome"] in ("will_refuse", "gap", "limited", "check")]
+
+
+def _read_old_plan(old_run_dir: Path) -> cpos.HandoffPlan:
+    workflow_path = old_run_dir / "workflow.json"
+    if workflow_path.is_symlink():
+        raise Refused("The earlier run's workflow.json is a symbolic link.")
+    try:
+        old_plan = cpos.HandoffPlan.model_validate_json(_read_regular_bytes(workflow_path))
+    except (ValueError, Refused) as err:
+        raise Refused("The earlier run's workflow.json could not be read.") from err
+    if (
+        old_plan.execution != "live-provider"
+        or old_plan.max_attempts != 1
+        or old_plan.test_adaptations != ()
+        or old_plan.retained_handoffs
+    ):
+        raise Refused("This run cannot be resumed.")
+    return old_plan
+
+
+def _prepare_resume_candidate(
+    layout: Layout,
+    work: Path,
+    drop: Path,
+    old_record: runs.Record,
+) -> tuple[Prepared, str, bool, Decimal, Decimal]:
+    try:
+        config, balanced = runs.launch_options(old_record.model, old_record.effort)
+        previous_cap = runs.cap_of(old_record)
+        cap_ceiling = min(previous_cap, PATHWAY_CAP_USD[cast(PathwayId, old_record.pathway)])
+    except (ValueError, KeyError) as err:
+        raise Refused(str(err)) from err
+    high_modules = BALANCED_HIGH_MODULES if balanced else ()
+    custom = old_record.pathway == CUSTOM
+    old_plan = _read_old_plan(layout.runs / old_record.id)
+    prior_arg = old_plan.prior.folder if old_plan.prior is not None else NO_PRIOR
+    try:
+        prepared = prepare(
+            drop / _CONTEXT_NAME,
+            drop,
+            work / "run",
+            config=config,
+            cap=None if custom else cap_ceiling,
+            modules=old_record.modules or None,
+            high_modules=high_modules if custom else (),
+            web_search=web_search_run(config, STANDING_RULING),
+            workspace=layout.engine,
+            prior=prior_arg,
+            refresh_rv=False,
+        )
+    except (LaunchRefused, ValueError) as err:
+        raise Refused(_without_path(str(err), drop)) from err
+    _verify_plan_parity(old_plan, prepared)
+    return prepared, config, balanced, cap_ceiling, previous_cap
+
+
+def _build_resume_plan(
+    layout: Layout,
+    old_record: runs.Record,
+    context_raw: bytes,
+    source_files: tuple[tuple[str, str], ...],
+    work: Path,
+) -> ResumePlan:
+    old_run_dir = layout.runs / old_record.id
+    drop = layout.drops / old_record.id
+    prepared, config, balanced, cap_ceiling, previous_cap = _prepare_resume_candidate(
+        layout, work, drop, old_record
+    )
+    exp_lookup, exp_search, prev_spent, prev_unsettled = _verify_live_state(
+        old_run_dir, prepared, config, old_record.id
+    )
+    accepted_list, live_web_files = _collect_accepted_prefix(
+        old_run_dir, prepared, exp_lookup, exp_search
+    )
+    remaining = prepared.ordered[len(accepted_list) :]
+    est_rem, fresh_cap, est_note = _compute_resume_budget(
+        old_record, prepared, remaining, balanced, cap_ceiling
+    )
+    ref_files = _ref_portfolio_files(layout, old_record.id)
+    if (
+        _hash_drop_sources(drop) != source_files
+        or _read_regular_bytes(drop / _CONTEXT_NAME) != context_raw
+    ):
+        raise Refused(_CHANGED)
+    accepted_tuples = tuple(
+        (
+            h.module_id,
+            h.fingerprint,
+            h.request_sha256,
+            h.response_sha256,
+            h.review_sha256,
+            h.compaction_sha256,
+            h.method_checks_sha256,
+        )
+        for h in accepted_list
+    )
+    prior_choice = prepared.prior.folder if prepared.prior is not None else NO_PRIOR
+    prior_handoffs = tuple(
+        sorted(
+            (k, v.sha256) for k, v in prepared.plan.sources.items() if k.startswith(PRIOR_PREFIX)
+        )
+    )
+    prior_info = (
+        None
+        if prepared.prior is None
+        else {
+            "id": prepared.prior.folder,
+            "as_of": prepared.prior.as_of,
+            "pathway": prepared.prior.pathway,
+        }
+    )
+    digest_value = _resume_digest(
+        _ResumeDigestInput(
+            resumed_from=old_record.id,
+            context_sha256=_sha256_bytes(context_raw),
+            source_files=source_files,
+            modules=old_record.modules,
+            max_turns=old_record.max_turns,
+            model=old_record.model,
+            effort=old_record.effort,
+            config=config,
+            prior_choice=prior_choice,
+            cap=str(fresh_cap),
+            newest_document_date=old_record.newest_document_date,
+            accepted_tuples=accepted_tuples,
+            live_web_files=live_web_files,
+            reference_portfolio_files=ref_files,
+            prior_handoffs=prior_handoffs,
+        )
+    )
+    return ResumePlan(
+        source_record=old_record,
+        context_bytes=context_raw,
+        source_files=source_files,
+        ordered=prepared.ordered,
+        accepted=tuple(accepted_list),
+        remaining=remaining,
+        prior_choice=prior_choice,
+        prior_info=prior_info,
+        config=config,
+        cap=fresh_cap,
+        cap_ceiling=cap_ceiling,
+        previous_cap=previous_cap,
+        hold=prepared.hold,
+        estimated_remaining=est_rem,
+        estimate_note=est_note,
+        previous_spent=prev_spent,
+        previous_unsettled=prev_unsettled,
+        live_web_files=live_web_files,
+        reference_portfolio_files=ref_files,
+        approved_summary_limits=_resume_limits(old_record, prepared),
+        web_lookup=exp_lookup == "on",
+        web_search=exp_search,
+        digest=digest_value,
+        prior_handoffs=prior_handoffs,
+    )
+
+
+def inspect_resume(
+    layout: Layout,
+    run_id: str,
+    *,
+    actor: RunActor | None = None,
+    copilot_models: Mapping[str, frozenset[str]] | None = None,
+    active_pids_checked: bool = False,
+) -> ResumePlan:
+    """Verify and plan resuming a stopped run into a fresh run folder without mutating the old
+    run directory."""
+    del actor  # reserved for caller context; actor identity is bound in resume_preview
+    with _SUMMARY_LOCK:
+        old_record, _, _ = _load_resumable_record(
+            layout, run_id, copilot_models=copilot_models, active_pids_checked=active_pids_checked
+        )
+        drop = layout.drops / run_id
+        old_run_dir = layout.runs / run_id
+        if (
+            drop.is_symlink()
+            or not drop.is_dir()
+            or old_run_dir.is_symlink()
+            or not old_run_dir.is_dir()
+        ):
+            raise Refused("The earlier run's source or run folder is missing.")
+        try:
+            lock_cm = run_lock._single_writer(old_run_dir)
+            lock_cm.__enter__()
+        except run_lock.RunDirBusy as err:
+            raise Refused("This run is still active and cannot be resumed yet.") from err
+        except OSError as err:
+            raise Refused("The earlier run folder could not be locked for resume.") from err
+        try:
+            if any(old_run_dir.glob("completed-*.json")):
+                raise Refused("This run already completed; open its report or start a new run.")
+            if os.path.lexists(old_run_dir / srv.RECEIPT_FILENAME):
+                raise Refused(
+                    "This run used a refreshed Bloomberg Sector RV workbook and cannot be "
+                    "resumed; start a new run from these files instead."
+                )
+            old_plan = _read_old_plan(old_run_dir)
+            context_raw, source_files = _inspect_drop_sources(layout, drop, old_record, old_plan)
+            layout.state.mkdir(parents=True, exist_ok=True)
+            work = Path(tempfile.mkdtemp(prefix="summary-", dir=layout.state))
+            try:
+                return _build_resume_plan(layout, old_record, context_raw, source_files, work)
+            finally:
+                _remove(work)
+        finally:
+            lock_cm.__exit__(None, None, None)
+
+
+def _resume_actor_tag(actor: RunActor | None) -> str:
+    return f"a{actor.account_id}" if actor is not None else "local"
+
+
+def _resume_issued_path(layout: Layout, run_id: str, actor: RunActor | None) -> Path:
+    _require_run_id(run_id)
+    return layout.state / f".resume-{run_id}-{_resume_actor_tag(actor)}.issued"
+
+
+def _write_resume_issued(
+    layout: Layout, run_id: str, plan: ResumePlan, actor: RunActor | None
+) -> None:
+    layout.state.mkdir(parents=True, exist_ok=True)
+    path = _resume_issued_path(layout, run_id, actor)
+    text = _issued_text(
+        plan.digest, plan.prior_choice, str(plan.cap), plan.approved_summary_limits, actor
+    )
+    _write_issued_file(path, f".resume-{run_id}-{_resume_actor_tag(actor)}.tmp-", text)
+
+
+def resume_preview(
+    layout: Layout,
+    run_id: str,
+    *,
+    actor: RunActor | None = None,
+    copilot_models: Mapping[str, frozenset[str]] | None = None,
+    active_pids_checked: bool = False,
+) -> dict[str, Any]:
+    """Inspect a stopped run, persist a per-actor resume approval, and return its summary."""
+    plan = inspect_resume(
+        layout,
+        run_id,
+        actor=actor,
+        copilot_models=copilot_models,
+        active_pids_checked=active_pids_checked,
+    )
+    _write_resume_issued(layout, run_id, plan, actor)
+    rec = plan.source_record
+    submitted_by = (
+        actor.analyst_name
+        if actor is not None
+        else (rec.submitted_by if is_analyst_name(rec.submitted_by) else "")
+    )
+    return {
+        "run_id": rec.id,
+        "issuer_id": rec.issuer_id,
+        "issuer_name": rec.issuer_name,
+        "as_of": rec.as_of,
+        "pathway": rec.pathway,
+        "model": rec.model,
+        "effort": rec.effort,
+        "status": rec.status,
+        "reason": rec.reason,
+        "accepted_modules": [h.module_id for h in plan.accepted],
+        "remaining_modules": list(plan.remaining),
+        "ordered_modules": list(plan.ordered),
+        "cap": str(plan.cap),
+        "cap_ceiling": str(plan.cap_ceiling),
+        "previous_cap": str(plan.previous_cap),
+        "hold": f"{plan.hold:.2f}",
+        "estimated_remaining": (
+            None if plan.estimated_remaining is None else f"{plan.estimated_remaining:.2f}"
+        ),
+        "estimate_note": plan.estimate_note,
+        "previous_spent": None if plan.previous_spent is None else f"{plan.previous_spent:.2f}",
+        "previous_unsettled": (
+            None if plan.previous_unsettled is None else f"{plan.previous_unsettled:.2f}"
+        ),
+        "prior": plan.prior_info,
+        "prior_choice": plan.prior_choice,
+        "web_lookup": plan.web_lookup,
+        "web_search": plan.web_search,
+        "actor_locked": actor is not None,
+        "submitted_by": submitted_by,
+        "digest": plan.digest,
+    }
+
+
+def issued_resume_approval(
+    layout: Layout, run_id: str, actor: RunActor | None = None
+) -> IssuedApproval:
+    """Read the per-actor issued resume approval for ``run_id``."""
+    path = _resume_issued_path(layout, run_id, actor)
+    if path.is_symlink() or not os.path.lexists(path):
+        return _parse_issued_lines([])
+    lines = _read_regular_bytes(path).decode("ascii", errors="replace").split()
+    return _parse_issued_lines(lines)
+
+
+def clear_resume_approval(layout: Layout, run_id: str, actor: RunActor | None = None) -> None:
+    """Remove the per-actor issued resume approval for ``run_id``."""
+    _resume_issued_path(layout, run_id, actor).unlink(missing_ok=True)
+
+
+def _require_plain_dir(path: Path, label: str) -> None:
+    if path.is_symlink() or not path.is_dir():
+        raise Refused(f"{label} is missing or a symbolic link")
+
+
+def _copy_verified(src: Path, dst: Path, expected_sha: str) -> None:
+    if src.is_symlink():
+        raise Refused(f"{src.name!r} is a symbolic link")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    raw = _read_regular_bytes(src)
+    if _sha256_bytes(raw) != expected_sha:
+        raise Refused(f"{src.name!r} changed while staging the resumed run")
+    with dst.open("xb") as out:
+        out.write(raw)
+
+
+def _stage_accepted_handoffs(run_stage: Path, accepted: tuple[AcceptedHandoff, ...]) -> None:
+    for handoff in accepted:
+        _require_plain_dir(handoff.folder.parent, f"module folder {handoff.module_id}")
+        _require_plain_dir(handoff.folder, f"handoff folder {handoff.module_id}")
+        dst_fp = run_stage / "requests" / handoff.module_id / handoff.fingerprint
+        files = [
+            ("1.request.json", handoff.request_sha256),
+            ("1.response.md", handoff.response_sha256),
+            ("1.review.json", handoff.review_sha256),
+        ]
+        if handoff.compaction_sha256:
+            files.append((f"1{cpos.COMPACTION_NOTE}", handoff.compaction_sha256))
+        if handoff.method_checks_sha256:
+            files.append((f"1{method_scripts.RECORD_SUFFIX}", handoff.method_checks_sha256))
+        for name, sha in files:
+            _refuse_links(handoff.folder, [name])
+            _copy_verified(handoff.folder / name, dst_fp / name, sha)
+
+
+def _unlink_or_rmtree(path: Path) -> None:
+    if not os.path.lexists(path):
+        return
+    try:
+        if path.is_symlink() or not path.is_dir():
+            path.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(path)
+    except OSError as error:
+        log.warning("resume cleanup: could not remove %s (%s)", path, error)
+
+
+def cleanup_staged_resume(layout: Layout, new_id: str, *, include_ref: bool = True) -> None:
+    """Remove all staged folders for ``new_id`` on rollback."""
+    _require_run_id(new_id)
+    targets = [layout.drops / new_id, layout.runs / new_id]
+    if include_ref:
+        targets.append(layout.engine / "reference_portfolios" / "runs" / new_id)
+    for target in targets:
+        _unlink_or_rmtree(target)
+
+
+@dataclass(frozen=True)
+class _StageTargets:
+    """Staging folder paths for each resume tree."""
+
+    drop_stage: Path
+    run_stage: Path
+    ref_stage: Path | None
+
+
+def _copy_resume_trees(
+    layout: Layout,
+    plan: ResumePlan,
+    old_id: str,
+    targets: _StageTargets,
+) -> None:
+    targets.drop_stage.mkdir(parents=True)
+    old_drop = layout.drops / old_id
+    _require_plain_dir(old_drop, "earlier drop folder")
+    _refuse_links(old_drop, [_CONTEXT_NAME])
+    _copy_verified(
+        old_drop / _CONTEXT_NAME,
+        targets.drop_stage / _CONTEXT_NAME,
+        _sha256_bytes(plan.context_bytes),
+    )
+    for rel, sha in plan.source_files:
+        _refuse_links(old_drop, rel.split("/"))
+        _copy_verified(old_drop / PurePosixPath(rel), targets.drop_stage / PurePosixPath(rel), sha)
+    old_run = layout.runs / old_id
+    _require_plain_dir(old_run, "earlier run folder")
+    _require_plain_dir(old_run / "requests", "earlier requests folder")
+    targets.run_stage.mkdir(parents=True)
+    _stage_accepted_handoffs(targets.run_stage, plan.accepted)
+    if plan.live_web_files:
+        old_live = old_run / "live"
+        old_web = old_live / "web"
+        _require_plain_dir(old_live, "earlier live folder")
+        _require_plain_dir(old_web, "earlier live/web folder")
+        new_web = targets.run_stage / "live" / "web"
+        for name, sha in plan.live_web_files:
+            _refuse_links(old_web, name.split("/"))
+            _copy_verified(old_web / name, new_web / name, sha)
+    if plan.reference_portfolio_files and targets.ref_stage is not None:
+        ref_base = layout.engine / "reference_portfolios"
+        ref_runs = ref_base / "runs"
+        old_ref = ref_runs / old_id
+        _require_plain_dir(ref_base, "reference portfolios folder")
+        _require_plain_dir(ref_runs, "reference portfolio runs folder")
+        _require_plain_dir(old_ref, "earlier reference portfolio folder")
+        targets.ref_stage.mkdir(parents=True)
+        for rel, sha in plan.reference_portfolio_files:
+            _refuse_links(old_ref, rel.split("/"))
+            _copy_verified(
+                old_ref / PurePosixPath(rel), targets.ref_stage / PurePosixPath(rel), sha
+            )
+
+
+def stage_resume_files(
+    layout: Layout, plan: ResumePlan, new_id: str
+) -> tuple[Path, Path, Path | None]:
+    """Atomically stage verified source, handoff, live/web, and reference portfolio files."""
+    _require_run_id(new_id)
+    old_id = _require_run_id(plan.source_record.id)
+    ref_base = layout.engine / "reference_portfolios"
+    ref_runs = ref_base / "runs"
+    for check in (layout.engine, layout.drops, layout.runs, ref_base, ref_runs):
+        if check.is_symlink():
+            raise Refused("target storage contains a symbolic link")
+    drop_final = layout.drops / new_id
+    run_final = layout.runs / new_id
+    include_ref = bool(plan.reference_portfolio_files)
+    ref_final = (ref_runs / new_id) if include_ref else None
+    for final in (drop_final, run_final, ref_runs / new_id):
+        if os.path.lexists(final):
+            raise Refused(f"destination {final.name!r} already exists")
+    tag = uuid.uuid4().hex
+    drop_stage = layout.drops / f".stage-{new_id}-{tag}"
+    run_stage = layout.runs / f".stage-{new_id}-{tag}"
+    ref_stage = (ref_runs / f".stage-{new_id}-{tag}") if include_ref else None
+    try:
+        _copy_resume_trees(layout, plan, old_id, _StageTargets(drop_stage, run_stage, ref_stage))
+        os.replace(drop_stage, drop_final)
+        os.replace(run_stage, run_final)
+        if ref_stage is not None and ref_final is not None:
+            os.replace(ref_stage, ref_final)
+        return drop_final, run_final, ref_final
+    except BaseException:
+        for temp_path in (drop_stage, run_stage, ref_stage):
+            if temp_path is not None:
+                _unlink_or_rmtree(temp_path)
+        cleanup_staged_resume(layout, new_id, include_ref=include_ref)
+        raise
+
+
+def _read_staged_handoff(
+    req_root: Path, module_id: str
+) -> tuple[str, str, str, str, str, str, str]:
+    mod_dir = req_root / module_id
+    if mod_dir.is_symlink() or not mod_dir.is_dir():
+        raise Refused("staged module folder missing")
+    entries = list(mod_dir.iterdir())
+    if len(entries) != 1 or entries[0].is_symlink() or not entries[0].is_dir():
+        raise Refused("staged module must have one fingerprint folder")
+    fp_dir = entries[0]
+    required = {"1.request.json", "1.response.md", "1.review.json"}
+    compaction_name = f"1{cpos.COMPACTION_NOTE}"
+    checks_name = f"1{method_scripts.RECORD_SUFFIX}"
+    allowed = required | {compaction_name, checks_name}
+    hashes: dict[str, str] = {}
+    for item in fp_dir.iterdir():
+        if item.is_symlink() or item.is_dir() or not item.is_file() or item.name not in allowed:
+            raise Refused("unexpected entry in staged handoff folder")
+        hashes[item.name] = _sha256_bytes(_read_regular_bytes(item))
+    if not required <= hashes.keys():
+        raise Refused("missing required staged handoff file")
+    return (
+        module_id,
+        fp_dir.name,
+        hashes["1.request.json"],
+        hashes["1.response.md"],
+        hashes["1.review.json"],
+        hashes.get(compaction_name, ""),
+        hashes.get(checks_name, ""),
+    )
+
+
+def _read_staged_live_web(run_dir: Path) -> tuple[tuple[str, str], ...]:
+    live_dir = run_dir / "live"
+    if not os.path.lexists(live_dir):
+        return ()
+    _require_plain_dir(live_dir, "staged live dir")
+    live_entries = list(live_dir.iterdir())
+    if len(live_entries) != 1 or live_entries[0].name != "web":
+        raise Refused("unexpected entry in staged live folder")
+    web_dir = live_entries[0]
+    _require_plain_dir(web_dir, "staged live/web")
+    files: list[tuple[str, str]] = []
+    for entry in web_dir.iterdir():
+        if entry.is_symlink() or entry.is_dir() or not entry.is_file():
+            raise Refused("invalid entry in staged live/web")
+        files.append((entry.name, _sha256_bytes(_read_regular_bytes(entry))))
+    if not files:
+        raise Refused("staged live/web is empty")
+    return tuple(sorted(files))
+
+
+def _validate_staged_run_children(run_dir: Path) -> None:
+    run_children = {entry.name: entry for entry in run_dir.iterdir()}
+    if not run_children.keys() <= {"requests", "live"} or "requests" not in run_children:
+        raise Refused("unexpected entry in staged run folder")
+    if any(entry.is_symlink() or not entry.is_dir() for entry in run_children.values()):
+        raise Refused("invalid entry in staged run folder")
+
+
+def _staged_prior_handoffs(
+    layout: Layout, record: runs.Record, ctx: Any
+) -> tuple[tuple[str, str], ...]:
+    if record.prior == NO_PRIOR:
+        return ()
+    planned_custom: tuple[str, ...] | None = None
+    phase_selection: Mapping[str, tuple[str, ...]] | None = None
+    if record.pathway == CUSTOM:
+        requested = tuple(
+            m
+            for m in (record.modules or cpos_launch.pathway_modules(ctx))
+            if m != runs.FORECAST_CODE
+        )
+        try:
+            completion = cpos_custom.complete(requested, owned=cpos_launch.custom_owned_modules())
+        except cpos_custom.CustomRefused as err:
+            raise Refused(str(err)) from err
+        planned_custom = completion.modules
+        phase_selection = completion.phases
+    found = changes.find_prior(
+        layout.engine,
+        folder=record.id,
+        issuer_id=ctx.identity.issuer_id,
+        issuer_name=ctx.identity.issuer_name,
+        case_kind=ctx.run.case_kind,
+        pathway=ctx.run.pathway,
+        as_of=ctx.run.as_of,
+        only=record.prior,
+        planned=planned_custom,
+        phase_selection=phase_selection,
+    )
+    if found is None:
+        raise Refused("the pinned prior run is no longer available")
+    _, handoffs = found
+    return tuple(
+        sorted((f"{PRIOR_PREFIX}{m}.md", _sha256_bytes(raw)) for m, raw in handoffs.items())
+    )
+
+
+def resume_digest_for_staged(layout: Layout, record: runs.Record, drop: Path) -> str:
+    """Recompute the canonical resume digest from staged files on disk for ``record``."""
+    _require_run_id(record.id)
+    if (
+        not record.resumed_from
+        or not record.retained_modules
+        or not record.prior
+        or not record.config
+    ):
+        raise Refused("incomplete resume record")
+    runs._check_options(record)
+    refuse_deactivated(record.pathway)
+    if record.pathway == CUSTOM:
+        if not custom_cap_ok(record.cap):
+            raise Refused("invalid custom cap")
+    else:
+        if not record.cap:
+            raise Refused("missing cap")
+        runs.cap_of(record)
+    _require_plain_dir(drop, "staged drop")
+    context_raw = _read_regular_bytes(drop / _CONTEXT_NAME)
+    ctx_obj = json.loads(context_raw.decode("utf-8"))
+    ctx = load_context(context_raw)
+    if not isinstance(ctx_obj, dict) or ctx.run.pathway != record.pathway:
+        raise Refused("staged context mismatch")
+    refuse_filed_elsewhere(layout, cast(Answers, {"context": ctx_obj}))
+    source_files = _hash_drop_sources(drop)
+    run_dir = layout.runs / record.id
+    _require_plain_dir(run_dir, "staged run folder")
+    _validate_staged_run_children(run_dir)
+    req_root = run_dir / "requests"
+    _require_plain_dir(req_root, "staged requests folder")
+    listed = set(record.retained_modules)
+    for mod_entry in req_root.iterdir():
+        if mod_entry.is_symlink() or not mod_entry.is_dir() or mod_entry.name not in listed:
+            raise Refused("unexpected module in staged requests")
+    accepted_tuples = tuple(_read_staged_handoff(req_root, m) for m in record.retained_modules)
+    live_web_files = _read_staged_live_web(run_dir)
+    ref_files = _ref_portfolio_files(layout, record.id)
+    prior_handoffs = _staged_prior_handoffs(layout, record, ctx)
+    return _resume_digest(
+        _ResumeDigestInput(
+            resumed_from=record.resumed_from,
+            context_sha256=_sha256_bytes(context_raw),
+            source_files=source_files,
+            modules=record.modules,
+            max_turns=record.max_turns,
+            model=record.model,
+            effort=record.effort,
+            config=record.config,
+            prior_choice=record.prior,
+            cap=record.cap,
+            newest_document_date=record.newest_document_date,
+            accepted_tuples=accepted_tuples,
+            live_web_files=live_web_files,
+            reference_portfolio_files=ref_files,
+            prior_handoffs=prior_handoffs,
+        )
+    )

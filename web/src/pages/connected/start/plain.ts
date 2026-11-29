@@ -1,4 +1,10 @@
-import { issuerSlug, moduleName, serviceText, type DocumentRecord } from "../api";
+import {
+  issuerSlug,
+  moduleName,
+  serviceText,
+  type DocumentRecord,
+  type ReferencePortfolio,
+} from "../api";
 import { ASSUMPTIONS_TITLE, PINS } from "./assumptions";
 import { ROW_SPECS, type RowField, type RowKind } from "./rows";
 import {
@@ -76,6 +82,53 @@ export const ATTACHMENTS = {
   portfolio_workbook: "Portfolio workbook",
   prior_case: "Prior decision record",
 };
+/**
+ * The comparison portfolio: a reference portfolio the analyst supplies for one run, beside the
+ * standing three. Not the Portfolio workbook above, which is a document the run reads.
+ */
+export const COMPARISON_PORTFOLIO = "Comparison portfolio";
+export const COMPARISON_TITLE = "Compare against another portfolio (optional)";
+export const COMPARISON_EXPLANATION =
+  "The report compares this issuer with three standing portfolios: a CLO portfolio, a loan index and a high yield index. To compare it with a different portfolio as well, add that portfolio's holdings file here and give it a name. Accepted: a holdings file with its limits and mandate files (CSV or Excel), or an index holdings workbook. It is used for this run only.";
+export const COMPARISON_NAME = "Portfolio name";
+export const COMPARISON_HOLDS = "What it holds";
+export const COMPARISON_HOLDS_CHOICES = { "": "Not stated", loans: "Loans", bonds: "Bonds" };
+export const COMPARISON_NEEDS_NAME = "Give the comparison portfolio a name.";
+
+const counted = (count: number, one: string, many: string) =>
+  `${String(count)} ${count === 1 ? one : many}`;
+
+const comparisonDate = (portfolio: ReferencePortfolio) =>
+  portfolio.as_of ? `As of ${portfolio.as_of}.` : "The file does not state an as-of date.";
+
+/** What the service read from a comparison portfolio's files, one sentence per line. */
+export function comparisonFacts(portfolio: ReferencePortfolio): string[] {
+  const priced = ["Bid", "Ask", "Mid price", "Market value"].some((name) =>
+    portfolio.found.includes(name),
+  );
+  return [
+    comparisonDate(portfolio),
+    `${counted(portfolio.positions, "position", "positions")}.`,
+    portfolio.unpriced > 0
+      ? `${counted(portfolio.unpriced, "position has", "positions have")} no price.`
+      : priced
+        ? "Every position has a price."
+        : "The file has no price or market value column.",
+    portfolio.limits > 0
+      ? `${counted(portfolio.limits, "limit", "limits")} read.`
+      : "No limits were read.",
+    ...(portfolio.not_found.length
+      ? [`Not found in the file: ${portfolio.not_found.join(", ")}.`]
+      : []),
+  ];
+}
+
+/** The comparison portfolio on the review, in one line: its name, its date and its size. */
+export function comparisonLine(portfolio: ReferencePortfolio) {
+  const dated = portfolio.as_of ? `as of ${portfolio.as_of}` : "no as-of date stated";
+  return `${portfolio.name} · ${dated} · ${counted(portfolio.positions, "position", "positions")}`;
+}
+
 export const LISTED_EQUITY = "Listed equity";
 export const TICKER = "Ticker";
 export const CONTEXT_DETAILS = "Context details";
@@ -89,7 +142,20 @@ export function choiceLabel(choices: Readonly<Record<string, string>>, value: st
 
 /** The stored file name: the reader's own name for it, without the ingest suffix. */
 export function storedName({ source }: DocumentRecord) {
+  // Source of truth: `cpos_launch.CONVERTED_SUFFIXES`; change the two together.
   return source.replace(/(\.(?:html?|docx|pptx))\.jsonl$/i, "$1");
+}
+
+/**
+ * One key for a file name, folding Unicode form and case as the service does.
+ * Source of truth: `submissions._folded` (NFC, then Python `str.casefold`); JS has no casefold, so
+ * upper then lower case gives its full folds for these names ("ß" and "ss" share a key).
+ */
+export function nameKey(name: string) {
+  // Lower first (capital "ẞ" folds to "ss" only through "ß"), and leave "ı" alone: upper case would merge it with "i".
+  return name
+    .normalize("NFC")
+    .replace(/[^ı]+/gu, (part) => part.toLowerCase().toUpperCase().toLowerCase());
 }
 
 export function documentDescription(doc: DocumentRecord) {
@@ -126,7 +192,7 @@ export function lookupSentence(line: string) {
   if (allowed) {
     const [, module = "", kind = ""] = allowed;
     return serviceText(
-      `On, because this is a ${kind} case: ${module} may fetch allowlisted public pages and SEC EDGAR.${rest}`,
+      `On, because this is a ${kind} case: ${moduleName(module)} may fetch allowlisted public pages and SEC EDGAR.${rest}`,
     );
   }
   const off = /^off: (\S+) case \(default\)(?:; --web-lookup on forces it)?$/.exec(body);
@@ -377,23 +443,35 @@ const CODES = String.raw`(?:CP-[A-Z0-9]+(?: |(?=:)))+`;
 const FLAGGED = new RegExp(`^--([a-z][a-z-]*)(?: (${CODES}|[^\\s:]+))?: ([\\s\\S]*)$`);
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** A refusal of a module flag (`--modules`, `--high-modules`): every code in it is a module id. */
+const MODULE_FLAG = /^--(?:[a-z]+-)*modules(?![\w-])/;
+/** Text of a module flag's refusal with each module id as its name, an unnamed one included. */
+const moduleText = (text: string, pathway?: string | null) =>
+  text.replace(/(?<![\w-])CP-[A-Z0-9]+(?![\w-])/g, (code) => moduleName(code, pathway));
+
 /**
  * A launcher refusal (`--flag <arguments>: <message>`) without its command-line prefix, module codes
  * as names; "" when the text does not start with `--`. A prefix other than `--modules` is removed,
- * its explanation remains visible, and its raw text is retained in `console.warn`.
+ * its explanation remains visible, and its raw text is retained in `console.warn`. Only a module
+ * flag's refusal has its unnamed codes replaced; any other flag's values stay as written.
  */
-function launcherLine(error: string): string {
+function launcherLine(error: string, pathway?: string | null): string {
   if (!error.startsWith("--")) return "";
   const [, flag = "", args = "", message = ""] = FLAGGED.exec(error) ?? [];
   if (flag === "modules") {
-    const codes = args.trim().split(" ").filter(Boolean).map(moduleName);
-    const body = serviceText(message);
+    const codes = args
+      .trim()
+      .split(" ")
+      .filter(Boolean)
+      .map((code) => moduleName(code, pathway));
+    const body = moduleText(message, pathway);
     return codes.length
       ? `The modules chosen (${codes.join(", ")}): ${body}`
       : `Requested modules: ${body}`;
   }
   console.warn(`Launcher flag prefix removed; its explanation is shown to the analyst: ${error}`);
-  return capital(serviceText(flag ? message : error.replace(/^--[a-z][a-z-]*\s*/, "")));
+  const body = flag ? message : error.replace(/^--[a-z][a-z-]*\s*/, "");
+  return capital(MODULE_FLAG.test(error) ? moduleText(body, pathway) : serviceText(body, pathway));
 }
 
 /**
@@ -402,14 +480,16 @@ function launcherLine(error: string): string {
  * in the service's refusal form is returned unchanged. A problem the labels cannot fully name is
  * still shown in plain words (a documented fail-open), and its raw text goes to `console.warn`.
  */
-export function refusalLines(error: string): string[] {
-  return splitRefusal(error).map(({ line }) => withoutFlags(line));
+export function refusalLines(error: string, pathway?: string | null): string[] {
+  return splitRefusal(error, pathway).map(({ line }) => withoutFlags(line));
 }
 
 /** The screen controls a refusal can be shown on: each carries `data-field` with this key. */
 type ControlKey =
   | "issuer_name"
   | "cutoff"
+  | "current_period"
+  | "prior_period"
   | "legal_documents"
   | "deal_terms"
   | "quotes"
@@ -426,6 +506,8 @@ const CONTROL_ROOTS =
 const CONTROL_PATHS: Readonly<Record<string, ControlKey>> = {
   "identity.issuer_name": "issuer_name",
   "run.cutoff": "cutoff",
+  "run.current_period": "current_period",
+  "run.prior_period": "prior_period",
   "attachments.legal_documents": "legal_documents",
 };
 
@@ -498,8 +580,11 @@ function withoutFlags(line: string) {
 }
 
 /** The problems of a refusal, each with its path ("" when the problem has none). */
-function splitRefusal(error: string): { path: string; line: string; text: string }[] {
-  const launcher = launcherLine(error);
+function splitRefusal(
+  error: string,
+  pathway?: string | null,
+): { path: string; line: string; text: string }[] {
+  const launcher = launcherLine(error, pathway);
   if (launcher) return [{ path: "", line: launcher, text: launcher }];
   if (!PROBLEM.test(error)) return [{ path: "", line: error, text: error }];
   return error.split(new RegExp(`; (?=${PATH}: )`)).map((problem) => {

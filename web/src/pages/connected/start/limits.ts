@@ -1,4 +1,5 @@
 import { drawnModules, type ReadinessItem } from "../api";
+import { PHASES } from "./customSelection";
 
 type LimitOutcome = "will_refuse" | "gap" | "limited" | "check";
 export type LimitGroup = {
@@ -139,17 +140,25 @@ export function leaveOut(
   requested: readonly string[],
   modules: readonly string[],
 ): string[] | null {
-  if (group.outcome !== "will_refuse" || group.causes.some((cause) => cause.scope === "run")) {
+  const refusingCauses = group.causes.filter((cause) => cause.outcome === "will_refuse");
+  if (group.outcome !== "will_refuse" || refusingCauses.some((cause) => cause.scope === "run")) {
     return null;
   }
   const refusing = new Set(
-    [...group.causes, ...group.consequences.filter((item) => item.outcome === "will_refuse")].map(
-      (item) => item.scope,
-    ),
+    [...group.causes, ...group.consequences]
+      .filter((item) => item.outcome === "will_refuse")
+      .map((item) => item.scope),
   );
   const selected = modules.length ? modules : requested;
   const chosen = requested.filter((code) => selected.includes(code));
   const kept = chosen.filter((code) => !refusing.has(code));
+  const keptPhases = kept.flatMap((code) =>
+    (PHASES[code] ?? []).filter(({ id }) => selected.includes(id)).map(({ id }) => id),
+  );
+  const result = kept.flatMap((code) => [
+    code,
+    ...(PHASES[code] ?? []).filter(({ id }) => keptPhases.includes(id)).map(({ id }) => id),
+  ]);
   // The forecast is sent but is not a module: a list holding only it is never offered.
-  return drawnModules(kept).length > 0 && kept.length < chosen.length ? kept : null;
+  return drawnModules(kept).length > 0 && kept.length < chosen.length ? result : null;
 }

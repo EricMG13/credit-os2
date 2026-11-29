@@ -72,9 +72,10 @@ class Service:
     watcher: Scheduler
     server: ThreadingHTTPServer
     root: Path
-    # The cap the page displays (Full's USD 25), sent as the page sends it with a summary or
-    # submit; None leaves the header out, as a page loaded before the per-pathway caps did.
-    shown_cap: str | None = "25"
+    # The cap the page displays (Full's USD 30 since 2026-11-25), sent as the page sends it with
+    # a summary or submit; None leaves the header out, as a page loaded before the per-pathway
+    # caps did.
+    shown_cap: str | None = "30"
 
     @property
     def host(self) -> str:
@@ -267,23 +268,23 @@ def test_a_body_without_content_length_is_refused(svc):
 def test_a_page_that_does_not_show_the_pathways_cap_is_told_to_reload(svc):
     """Ruling 2026-11-15-pathway-tiers-and-caps: the approved summary is the paid action, so a tab
     opened before the caps changed (it shows USD 20 and sends no cap, or another figure) gets no
-    summary and starts no run. Full's cap is USD 25."""
+    summary and starts no run. Full's cap is USD 30 (owner, 2026-11-25)."""
     sid = svc.new()
     svc.call("POST", f"/api/submissions/{sid}/files?name=a.txt", b"Net sales were 100.")
     answers = answers_for()
-    stale = "this page is out of date: it does not show this pathway's cap of USD 25"
-    for svc.shown_cap in (None, "20", "40", "25.0", ""):
+    stale = "this page is out of date: it does not show this pathway's cap of USD 30"
+    for svc.shown_cap in (None, "20", "25", "50", "30.0", ""):
         reply = svc.call("POST", f"/api/submissions/{sid}/summary", answers)
         assert reply.status == 400 and stale in reply.json()["error"], svc.shown_cap
-    svc.shown_cap = "25"
+    svc.shown_cap = "30"
     good = svc.call("POST", f"/api/submissions/{sid}/summary", answers)
-    assert good.status == 200 and good.json()["cap"] == "25"
+    assert good.status == 200 and good.json()["cap"] == "30"
     body = {"answers": answers, "digest": good.json()["digest"]}
     for svc.shown_cap in (None, "20"):
         reply = svc.call("POST", f"/api/submissions/{sid}/submit", body)
         assert reply.status == 400 and stale in reply.json()["error"], svc.shown_cap
     assert load_all(layout(svc.root)) == []  # nothing was queued
-    svc.shown_cap = "25"
+    svc.shown_cap = "30"
     assert svc.call("POST", f"/api/submissions/{sid}/submit", body).status == 200
 
 
@@ -1014,77 +1015,6 @@ def test_the_retired_form_route_is_not_served(svc):
     assert svc.call("GET", "/").status == 404
 
 
-@pytest.mark.parametrize(
-    "url",
-    [
-        "javascript:alert(1)",
-        "http://a/b",
-        "http://u@a:1/",
-        "http://u:p@a:1/",
-        "https://a:1/",
-        'http://a:1/"><script>',
-        "http://a/",
-        "http://a:0/",
-        "http://a:99999/",
-        "http://a:1/?x",
-        "http://a:1/#x",
-        "http://a:1/ ",
-        "http://a b:1/",
-        "http://a:1/'",
-        "http://a:1/<",
-        "http://é:1/",
-        "HTTP://a:1/",
-        "http://[::1]:1/",
-        "http://[vF.example]:8766/",
-        "",
-    ],
-)
-def test_a_signal_url_that_is_not_a_plain_http_host_and_port_is_refused(root, capsys, url):
-    assert service.main(["--root", str(root), "--port", "0", "--signal-url", url]) == 2
-    assert "--signal-url" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("raw", ["javascript:alert(1)", "data:text/html,x", "http://[::1]:1/"])
-def test_make_server_refuses_a_signal_url_before_binding(raw, monkeypatch):
-    opened: list[object] = []
-    monkeypatch.setattr(service, "_Server", lambda *args: opened.append(args))
-    with pytest.raises(ValueError, match="--signal-url"):
-        service.make_server(Path("unused"), "127.0.0.1", 0, signal_url=raw)
-    assert opened == []  # no socket was asked for
-
-
-def test_an_accepted_signal_url_reaches_the_server_normalised_through_main(
-    root, fake_env, monkeypatch
-):
-    fake_env({"sleep": 30})
-    real, seen = service.make_server, []
-
-    def capture(scheduler: Any, host: str, port: int, signal_url: str = "") -> Any:
-        seen.append(signal_url)
-        return real(scheduler, host, port, signal_url)
-
-    def interrupt(_scheduler: Any) -> None:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(service, "make_server", capture)
-    monkeypatch.setattr(service, "_loop", interrupt)
-    argv = ["--root", str(root), "--port", "0", "--signal-url", "http://A:1"]
-    assert service.main(argv) == 0
-    assert seen == ["http://a:1/"]
-
-
-@pytest.mark.parametrize(
-    ("given", "stored"),
-    [
-        ("http://a:1", "http://a:1/"),
-        ("http://Box.example:8766/", "http://box.example:8766/"),
-        ("http://10.0.0.5:65535/", "http://10.0.0.5:65535/"),
-    ],
-)
-def test_an_accepted_signal_url_is_stored_normalised(given, stored):
-    assert service.signal_link(given) == stored
-
-
 def test_a_run_beside_an_unreadable_record_resolves_and_its_own_bad_record_is_refused(svc):
     sid = svc.new()
     svc.upload(sid, "a.txt", b"Net sales were 100.")
@@ -1119,3 +1049,18 @@ def test_a_eur_context_reviewed_on_the_service_has_no_item_about_us_dollars(svc)
     text = json.dumps(summary)
     assert "USD millions" not in text and "US$" not in text
     assert "in USD" not in text and "not USD" not in text
+
+
+def test_a_carry_leave_out_is_applied_and_a_bad_one_is_400(svc, fake_env):
+    run = _finished_run(svc, fake_env, b"Net sales were 100.")
+    sid = svc.new()
+    for bad in ({"run": run, "leave_out": "notes/a.txt"}, {"run": run, "leave_out": [3]}):
+        assert svc.call("POST", f"/api/submissions/{sid}/carry", bad).status == 400
+    unknown = svc.call("POST", f"/api/submissions/{sid}/carry", {"run": run, "leave_out": ["x"]})
+    assert unknown.status == 400
+    assert not any(submissions.files_folder(layout(svc.root), sid).iterdir())
+    left = svc.call(
+        "POST", f"/api/submissions/{sid}/carry", {"run": run, "leave_out": ["NOTES/a.txt"]}
+    )
+    assert left.status == 200 and left.json() == {"carried": [], "kept": []}
+    assert not any(submissions.files_folder(layout(svc.root), sid).iterdir())

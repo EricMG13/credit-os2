@@ -30,8 +30,9 @@ from deploy_vii.preparation import xlsx_content
 # The pathways whose run start page asks for the workbook (owner, 2026-11-15: "yes, wire in the
 # portfolio workbook."). Elsewhere a workbook is an ordinary source and nothing here applies. The
 # deep credit assessment runs CP-0, CP-3 and CP-6 as the full one does, so it asks too (ruling
-# 2026-11-15-pathway-tiers-and-caps).
-PATHWAYS = frozenset({"credit_snapshot", "deep_credit_assessment", "portfolio_decision"})
+# 2026-11-15-pathway-tiers-and-caps). A custom run is sent each module's request as Deep sends it,
+# so CP-0, CP-3 and CP-6 are told of the workbook there too (owner, 2026-11-26).
+PATHWAYS = frozenset({"credit_snapshot", "deep_credit_assessment", "portfolio_decision", "custom"})
 TOLD = ("CP-0", "CP-3", "CP-6")
 # A source is a portfolio workbook when at least two of the template's required sheets are named in
 # it, so one misnamed sheet is still found (and reported by the checks).
@@ -152,10 +153,10 @@ def printable(text: str) -> str:
 _A1 = re.compile(r"[A-Z]+[0-9]+(?::[A-Z]+[0-9]+)?")
 
 
-def finding_text(issue: Issue) -> str:
+def finding_text(issue: Issue, *, export: bool = False) -> str:
     """One finding on one line: a workbook's sheet and cell, or an export's file, part and row,
-    then what is wrong."""
-    if _A1.fullmatch(issue.cell):
+    then what is wrong. An export finding always names its file, whatever its cell looks like."""
+    if not export and _A1.fullmatch(issue.cell):
         return printable(f"{issue.sheet}!{issue.cell}: {issue.problem}")
     return printable(f"{issue.file}, {issue.sheet}, {issue.cell}: {issue.problem}")
 
@@ -168,7 +169,7 @@ def _result(book: Workbook) -> str:
     if book.report.ok:
         return f"{'The export' if book.export else f'`{book.source}`'} passes every check.\n"
     issues = book.report.issues
-    lines = [f"- {finding_text(issue)}" for issue in issues[:LISTED_AT_MOST]]
+    lines = [f"- {finding_text(issue, export=book.export)}" for issue in issues[:LISTED_AT_MOST]]
     if len(issues) > LISTED_AT_MOST:
         lines.append(f"- and {len(issues) - LISTED_AT_MOST} more findings, not listed here.")
     what = "The export" if book.export else f"`{book.source}`"

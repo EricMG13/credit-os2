@@ -25,9 +25,10 @@ KEY_ENV_NAMES = (
 )
 # A key may follow "_" or any other non-key character, or a %XX escape (URL-encoded text); only a
 # preceding letter or digit marks the "sk-" (or a GitHub "ghp_"-style or "github_pat_" prefix) as
-# the tail of a longer word such as "risk-".
+# the tail of a longer word such as "risk-". A JSON/Python escape that ends in a letter or digit
+# (\n, \t, \xNN, \uXXXX, \UXXXXXXXX) is not a word: a key after it is a key.
 KEY_PATTERN = re.compile(
-    r"(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2}))(sk-(or|ant|proj)-[A-Za-z0-9_-]{6,}|sk-[A-Za-z0-9_-]{20,}"
+    r"(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2})|(?<=\\[nrtbf])|(?<=\\u[0-9A-Fa-f]{4})|(?<=\\x[0-9A-Fa-f]{2})|(?<=\\U[0-9A-Fa-f]{8}))(sk-(or|ant|proj)-[A-Za-z0-9_-]{6,}|sk-[A-Za-z0-9_-]{20,}"
     r"|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})"
 )
 _KEY_PATTERN_BYTES = re.compile(KEY_PATTERN.pattern.encode("ascii"))
@@ -35,14 +36,17 @@ _KEY_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-%"
 _NAME = r"[^\s\\/:*?\"'<>|(),;]"  # one character of a path segment
 # A home directory: "/home/<user>", "/var/home/<user>", "/Users/<user>", "/root", and on Windows
 # "<drive>:\Users\<user>", a UNC share's "\\host\share\Users\<user>" or WSL's
-# "/mnt/<drive>/Users/<user>", in either slash, repr-escaped or not. A Windows user name may hold
-# spaces when a backslash or a closing quote follows it ("C:\Users\Jane Doe\AppData",
-# "'C:\Users\Jane Doe'"). A path inside a longer name or a URL's host part
-# ("example.com/home/x") is not one; "file:///home/<user>" is. A closing "." is the sentence's.
+# "/mnt/<drive>/Users/<user>", macOS's "/System/Volumes/Data/Users/<user>" and a home on another
+# volume ("/Volumes/<name>/Users/<user>"), in either slash, repr-escaped or not. A user name may
+# hold spaces when a backslash, a closing quote or (inside a longer path) a slash follows it
+# ("C:\Users\Jane Doe\AppData", "'C:\Users\Jane Doe'", "/Users/Jane Doe/proj/a.py"). A path
+# inside a longer name or a URL's host part ("example.com/home/x") is not one;
+# "file:///home/<user>" is. A closing "." is the sentence's.
 _HOME_PATH = re.compile(
-    r"(?<![\w.-])(?:(?:[A-Za-z]:|\\\\[^\s\\/]+[\\/]+[^\s\\/]+|/mnt/[A-Za-z])[\\/]+|[\\/])"
+    r"(?<![\w.-])(?:(?:[A-Za-z]:|\\\\[^\s\\/]+[\\/]+[^\s\\/]+|/mnt/[A-Za-z]"
+    r"|/System/Volumes/Data|/Volumes/[^\s\\/]+)[\\/]+|[\\/])"
     rf"(?:(?i:users|home|var[\\/]+home)[\\/]+"
-    rf"(?:{_NAME}+(?: {_NAME}+)*(?=[\\'\"])|{_NAME}+(?<!\.))"
+    rf"(?:{_NAME}+(?: {_NAME}+)*(?=[\\'\"])|{_NAME}+(?: {_NAME}+)+(?=/)|{_NAME}+(?<!\.))"
     rf"|root(?!{_NAME}))"
 )
 

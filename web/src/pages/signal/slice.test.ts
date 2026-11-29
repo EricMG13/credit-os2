@@ -30,10 +30,24 @@ describe("readSlice", () => {
         "no-sources",
         "nothing-followed",
         "ai-capped",
+        "issuers",
       ]);
       expect(result.data.scenes[0].snapshot.viewer.name).toBe("Mara L");
       expect(result.data.scenes[3]?.snapshot.viewer.name).toBeNull();
     }
+  });
+
+  it("accepts the additive authenticated profile type and keeps older snapshots readable", () => {
+    for (const profileType of ["reader", "analyst", "admin"] as const) {
+      const result = readSlice(withScene(["snapshot", "viewer", "profileType"], profileType));
+      expect(result.kind).toBe("ok");
+      if (result.kind === "ok") {
+        expect(result.data.scenes[2]?.snapshot.viewer.profileType).toBe(profileType);
+      }
+    }
+    const old = readSlice(withScene(["snapshot", "viewer", "profileType"], undefined));
+    expect(old.kind).toBe("ok");
+    if (old.kind === "ok") expect(old.data.scenes[2]?.snapshot.viewer.profileType).toBeUndefined();
   });
 
   it("holds no AI digest card in the scene where AI is off (ruling 21), and one where it is on", () => {
@@ -82,6 +96,12 @@ describe("readSlice", () => {
       ["snapshot", "viewer", "role"],
       "admin",
       "scenes[2].snapshot.viewer.role: expected reader or writer",
+    ],
+    [
+      "a viewer profile type outside the three",
+      ["snapshot", "viewer", "profileType"],
+      "owner",
+      'scenes[2].snapshot.viewer.profileType: expected "reader", "analyst" or "admin"',
     ],
     [
       "a feed error outside the three",
@@ -268,10 +288,10 @@ describe("readSlice", () => {
       "scenes[2].snapshot.feed.stories[0].strength.marks: expected 1, 2 or 3",
     ],
     [
-      "a story kind outside the four",
+      "a story kind outside the six",
       ["snapshot", "feed", "stories", 0, "kind"],
       "regulatory",
-      "scenes[2].snapshot.feed.stories[0].kind: expected regulator, news, ratings or research",
+      "scenes[2].snapshot.feed.stories[0].kind: expected regulator, news, ratings, research, filing or market",
     ],
     [
       "a story whose time is missing",

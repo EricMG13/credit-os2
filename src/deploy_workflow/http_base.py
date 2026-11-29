@@ -1,27 +1,22 @@
-"""The hardened ``http.server`` base shared by the run start service and Signal.
+"""The hardened ``http.server`` base of the run start service, and through it of the React
+application's server, which hosts Signal.
 
-Both services have no login and may be reachable from other machines, so every request is hostile
+The service has no login and may be reachable from other machines, so every request is hostile
 input. The rules are specified in the module docstring of ``run_start/service.py``; this module is
 their one implementation. Plain ``http.server``; no framework.
 
-What is the same for both services lives here: the server with its connection ceiling, the reply
-type, the checks every request passes before any body byte is read (``Handler.serve_request``, in
-this order: the target is a path, ``Host``, ``Sec-Fetch-Site``, ``Origin``, no
-``Transfer-Encoding``; an HTTP/0.9 request line is closed with no reply before them), the
-``Content-Length`` and JSON body rules, the headers every response carries, the fixed 500, and
-the two ways a file is served.
+What every service on this base shares lives here: the server with its connection ceiling, the
+reply type, the checks every request passes before any body byte is read
+(``Handler.serve_request``, in this order: the target is a path, ``Host``, ``Sec-Fetch-Site``,
+``Origin``, no ``Transfer-Encoding``; an HTTP/0.9 request line is closed with no reply before
+them), the ``Content-Length`` and JSON body rules, the headers every response carries, the fixed
+500, and the way a file is served (``contained_file``).
 
-What differs between the services is a named parameter, never a branch on which service it is:
+What a service may set differently is a named parameter, never a branch on which service it is.
+The run start service sets the two that are left; the application built on it inherits them:
 
 ``Server.connection_limits``
-    ``(most connections, most per remote address or None)``, read for every connection.
-``Handler.response_headers``
-    Headers on every response after ``nosniff`` and ``Cross-Origin-Resource-Policy``, the replies
-    ``http.server`` writes itself (501, 400, 414) included.
-``Handler.connection_deadline``
-    Seconds after accept at which the connection is shut down however it trickles, or None.
-``Handler.read_body``
-    What a body whose connection fails becomes: ``ClientGone`` (no reply) unless overridden.
+    The most connections open at once, read for every connection.
 ``Handler.logger``
     The service's own logger.
 
@@ -57,7 +52,7 @@ __all__ = [
     "Server",
     "contained_file",
     "hosts",
-    "listed_file",
+    "json_value",
     "read_regular",
     "refuse",
     "wildcard",
@@ -70,6 +65,19 @@ FAILED = "the service failed; see its log"
 WILDCARD_MESSAGE = (
     "--host: pass this machine's own address, not 0.0.0.0 (no Host header would match)"
 )
+
+
+# What ``BaseHTTPRequestHandler`` does to the text it logs: C0, DEL and C1 characters and the
+# backslash are written as escapes, so a request cannot forge a log line or drive the terminal.
+_ESCAPES = {
+    **{code: f"\\x{code:02x}" for code in (*range(0x20), *range(0x7F, 0xA0))},
+    ord("\\"): "\\\\",
+}
+
+
+def printable(text: str) -> str:
+    """``text`` with control characters (C0, DEL, C1) and backslashes escaped for a log line."""
+    return text.translate(_ESCAPES)
 
 
 class ClientGone(Exception):
@@ -104,56 +112,49 @@ class Server(ThreadingHTTPServer):
     """A server bound to ``address`` as given, answering only to that host and its bound port."""
 
     daemon_threads = True
+    # Raise TCP listen backlog from stdlib's default of 5 so concurrent bursts up to
+    # MAX_CONNECTIONS = 64 do not overflow the kernel accept queue on macOS.
+    request_queue_size = 128
     allowed_hosts: frozenset[str]
     advertised_port: int
+    origin_scheme = "http"
 
     def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler]) -> None:
         self.active_connections = 0
-        self._per_address: dict[str, int] = {}
         self._count = threading.Lock()
         super().__init__(address, handler)
         self.advertised_port = self.server_address[1]
         self.allowed_hosts = hosts(address[0], self.advertised_port)
 
-    def connection_limits(self) -> tuple[int, int | None]:
-        """``(most connections open, most of them from one remote address or None)``."""
+    def connection_limits(self) -> int:
+        """The most connections open at once."""
         raise NotImplementedError
 
     def verify_request(self, request: Any, client_address: Any) -> bool:
-        most, most_per_address = self.connection_limits()
+        most = self.connection_limits()
         with self._count:
-            address = str(client_address[0])
-            held = self._per_address.get(address, 0)
-            if self.active_connections >= most or (
-                most_per_address is not None and held >= most_per_address
-            ):
+            if self.active_connections >= most:
                 return False  # closed by the server loop with no handler thread
             self.active_connections += 1
-            self._per_address[address] = held + 1
         return True
 
-    def _release(self, client_address: Any) -> None:
-        address = str(client_address[0])
+    def _release(self) -> None:
         with self._count:
             self.active_connections -= 1
-            if self._per_address[address] <= 1:
-                del self._per_address[address]
-            else:
-                self._per_address[address] -= 1
 
     def process_request(self, request: Any, client_address: Any) -> None:
         try:
             super().process_request(request, client_address)
         except BaseException:
             # the handler thread never ran (the OS refused it), so it cannot release
-            self._release(client_address)
+            self._release()
             raise
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._release(client_address)
+            self._release()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -165,41 +166,75 @@ class Handler(BaseHTTPRequestHandler):
 
     sys_version = ""
     logger: logging.Logger = log
-    response_headers: tuple[tuple[str, str], ...] = ()
-    _deadline: threading.Timer | None = None
-
-    def connection_deadline(self) -> float | None:
-        """Seconds after accept at which the connection is shut down, or None for no deadline."""
-        return None
-
-    def setup(self) -> None:
-        super().setup()
-        seconds = self.connection_deadline()
-        if seconds is None:
-            return
-        # The absolute limit on this connection: the socket timeout is per read and a trickling
-        # client never reaches it, so a timer shuts the socket down that long after accept.
-        self._deadline = threading.Timer(
-            seconds, self._expire, args=(self.connection, self.client_address[0], self.logger)
-        )
-        self._deadline.daemon = True
-        self._deadline.start()
-
-    @staticmethod
-    def _expire(connection: socket.socket, client: str, logger: logging.Logger) -> None:
-        try:
-            connection.shutdown(socket.SHUT_RDWR)
-        except OSError:  # already closed by the handler or the peer: nothing left to cut
-            return
-        logger.info("%s connection deadline reached", client)
-
-    def finish(self) -> None:
-        if self._deadline is not None:
-            self._deadline.cancel()
-        super().finish()
 
     def log_message(self, format: str, *args: Any) -> None:
-        self.logger.info("%s %s", self.address_string(), format % args)
+        method, path = self._safe_request_metadata()
+        self.logger.info("%s %s %s", self.address_string(), method, path)
+
+    def log_request(self, code: Any = "-", size: Any = "-") -> None:
+        """Log status and parsed request fields without formatting the raw request line."""
+        method, path = self._safe_request_metadata()
+        status = getattr(code, "value", code)
+        self.logger.info('%s "%s %s" %s %s', self.address_string(), method, path, status, size)
+
+    def log_error(self, format: str, *args: Any) -> None:
+        """Log an error category and status without formatting untrusted parser details."""
+        method, path = self._safe_request_metadata()
+        safe_request = f"{method} {path}".strip()
+        if format == "code %d, message %s" and len(args) >= 2:
+            status, detail = args[:2]
+            category = self._safe_error_category(detail)
+            diagnostic = f"HTTP error response {status} ({category})"
+        elif format == "Request timed out: %r":
+            diagnostic = "request timed out"
+        else:
+            diagnostic = "request processing error"
+        if safe_request:
+            self.logger.info("%s %s: %s", self.address_string(), safe_request, diagnostic)
+        else:
+            self.logger.info("%s: %s", self.address_string(), diagnostic)
+
+    def _safe_request_metadata(self) -> tuple[str, str]:
+        """Use parsed method/path or a query-stripped fallback for parser failures."""
+        method = getattr(self, "command", None)
+        path = getattr(self, "path", None)
+        if isinstance(method, str) and isinstance(path, str):
+            return printable(method), printable(self._safe_request_target(path))
+
+        request_line = getattr(self, "requestline", "")
+        words = request_line.split(maxsplit=2)
+        if len(words) >= 2:
+            return printable(words[0]), printable(self._safe_request_target(words[1]))
+        return "", ""
+
+    @staticmethod
+    def _safe_request_target(target: str) -> str:
+        """The request-target path without query or fragment, even when its syntax is invalid."""
+        if not target.startswith("/"):
+            return "<non-path target>"
+        return target.split("?", 1)[0].split("#", 1)[0]
+
+    @staticmethod
+    def _safe_error_category(detail: Any) -> str:
+        """A fixed parser/error category, without any request-derived detail."""
+        categories = (
+            "Bad request version",
+            "Bad request syntax",
+            "Bad HTTP/0.9 request type",
+            "Invalid HTTP version",
+            "Unsupported method",
+            "Line too long",
+            "Too many headers",
+        )
+        if isinstance(detail, str):
+            for category in categories:
+                if detail.startswith(category):
+                    return category
+        return "request rejected"
+
+    def _safe_path(self) -> str:
+        """The current request path for service logs, without query or fragment values."""
+        return self._safe_request_metadata()[1]
 
     def serve_request(self, route: Callable[[urllib.parse.SplitResult], Reply | None]) -> None:
         """Check the request, then send what ``route`` returns or raises; None is a 404."""
@@ -223,28 +258,40 @@ class Handler(BaseHTTPRequestHandler):
             # A client that reset or stalled mid-body is not a service failure: one info line. Only
             # the reading of the request body raises this; the same errors met anywhere else (a
             # timeout on the shared folder) fall to the 500 below.
-            self.logger.info("%s %s: connection lost (%s)", self.command, self.path, gone)
+            self.logger.info(
+                "%s %s: connection lost (%s)",
+                printable(self.command),
+                self._safe_path(),
+                printable(str(gone)),
+            )
             self.close_connection = True
         except Exception:
             # The only catch-all, documented: whatever a handler raises becomes a 500 with fixed
             # text. The traceback goes to the log; neither it, the exception text nor any
             # environment value (the provider key) reaches the client. KeyboardInterrupt and
             # SystemExit (BaseException) are not caught.
-            self.logger.exception("%s %s", self.command, self.path)
+            self.logger.exception("%s %s", printable(self.command), self._safe_path())
             self.send_reply(refuse(500, FAILED))
 
     def check_origin(self) -> None:
         service = cast(Server, self.server)
         found = self.headers.get_all("Host") or []
-        if len(found) != 1 or found[0] not in service.allowed_hosts:
+        if len(found) != 1:
+            raise refuse(403, "this address is not the one the service was started on")
+        host = found[0].lower() if service.origin_scheme == "https" else found[0]
+        if host not in service.allowed_hosts:
             raise refuse(403, "this address is not the one the service was started on")
         site = self.headers.get_all("Sec-Fetch-Site")
         if site is not None and site not in (["same-origin"], ["none"]) and not self.navigation():
             raise refuse(403, "the request came from another site")
         origins = self.headers.get_all("Origin") or []
-        acceptable = [f"http://{found[0]}"]
-        if service.advertised_port == 80 and found[0].endswith(":80"):
-            acceptable.append(f"http://{found[0][:-3]}")  # browsers leave the default port out
+        acceptable = [f"{service.origin_scheme}://{host}"]
+        default_port = 443 if service.origin_scheme == "https" else 80
+        suffix = f":{default_port}"
+        if service.advertised_port == default_port and host.endswith(suffix):
+            acceptable.append(
+                f"{service.origin_scheme}://{host[: -len(suffix)]}"
+            )  # browsers leave the default port out
         if (self.command != "GET" or origins) and not (
             len(origins) == 1 and origins[0] in acceptable
         ):
@@ -263,8 +310,6 @@ class Handler(BaseHTTPRequestHandler):
         # them.
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        for name, value in self.response_headers:
-            self.send_header(name, value)
         super().end_headers()
 
     def send_reply(self, reply: Reply) -> None:
@@ -275,14 +320,21 @@ class Handler(BaseHTTPRequestHandler):
             headers = {"Content-Type": JSON, "Cache-Control": "no-store", **reply.headers}
         try:
             self.send_response(reply.status)
-            self.send_header("Content-Length", str(len(data)))
+            bodyless = 100 <= reply.status < 200 or reply.status == 204
+            if not bodyless:
+                self.send_header("Content-Length", str(len(data)))
             for name, value in headers.items():
                 self.send_header(name, value)
             self.end_headers()
-            if self.command != "HEAD":
+            if self.command != "HEAD" and not bodyless:
                 self.wfile.write(data)
         except OSError as error:  # the peer went away or stalled: nothing more can be said to it
-            self.logger.info("%s %s: reply not delivered (%s)", self.command, self.path, error)
+            self.logger.info(
+                "%s %s: reply not delivered (%s)",
+                printable(self.command),
+                self._safe_path(),
+                printable(str(error)),
+            )
 
     def content_length(self) -> int:
         """``Content-Length`` as a number; 411 when absent, 400 when it is no length."""
@@ -294,22 +346,27 @@ class Handler(BaseHTTPRequestHandler):
             raise refuse(400, "Content-Length is not a length")
         return int(text)
 
-    def read_body(self, length: int) -> bytes:
-        """Up to ``length`` body bytes; a connection that fails meanwhile raises ``ClientGone``."""
-        return Body(self.rfile).read(length)
-
-    def json_body(self, limit: int) -> Any:
-        """The body as one JSON value of at most ``limit`` bytes; 411, 413 or 400 otherwise."""
+    def sized_body(self, limit: int) -> bytes:
+        """The whole body, of at most ``limit`` bytes; 411, 413 or 400 otherwise."""
         length = self.content_length()
         if length > limit:
             raise refuse(413, f"a request body is at most {limit // 1024} KiB")
-        data = self.read_body(length)
+        data = Body(self.rfile).read(length)  # a connection that fails meanwhile is ClientGone
         if len(data) != length:
             raise refuse(400, "the request body ended early")
-        try:
-            return json.loads(data.decode("utf-8"))
-        except (ValueError, RecursionError):  # bad UTF-8, bad JSON, or nesting past the parser
-            raise refuse(400, "the request body is not valid JSON") from None
+        return data
+
+    def json_body(self, limit: int) -> Any:
+        """The body as one JSON value of at most ``limit`` bytes; 411, 413 or 400 otherwise."""
+        return json_value(self.sized_body(limit))
+
+
+def json_value(data: bytes) -> Any:
+    """``data`` as the one JSON value it spells in UTF-8; 400 otherwise."""
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):  # bad UTF-8, bad JSON, or nesting past the parser
+        raise refuse(400, "the request body is not valid JSON") from None
 
 
 def contained_file(
@@ -364,17 +421,6 @@ def read_regular(
         return None
     with os.fdopen(fd, "rb") as handle:  # the handle owns the descriptor now
         return handle.read() if limit is None else handle.read(limit)
-
-
-def listed_file(entry: tuple[Path, str] | None) -> Reply:
-    """The reply serving an allowlist entry ``(file, type)``; 404 for None (a name not listed).
-
-    The caller compares the request path with its allowlist's names; no path is joined here."""
-    if entry is None:
-        raise refuse(404, "not found")
-    return Reply(
-        200, entry[0].read_bytes(), {"Content-Type": entry[1], "Cache-Control": "no-cache"}
-    )
 
 
 def wildcard(host: str) -> bool:

@@ -27,9 +27,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, cast
 
-from deploy_vii.contracts import PATHWAY_CAP_USD
+from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+from deploy_workflow.accounts.analyst_names import (
+    ANALYST_NAME_RULE,
+    SUBMITTER_AT_MOST,
+    is_analyst_name,
+)
 from deploy_workflow.context import load_context
 from deploy_workflow.credit_os_catalogue import summary_fields
 from deploy_workflow.inbox import activity, filing, layout, runs, startup
@@ -37,8 +42,9 @@ from deploy_workflow.inbox.runs import Record
 from deploy_workflow.inbox.startup import StartupRefused
 from deploy_workflow.inbox.teams import Config as TeamsConfig
 from deploy_workflow.inbox.teams import Notifier
-from deploy_workflow.owners import cpos_launch
-from deploy_workflow.run_start import submissions
+from deploy_workflow.model import run_lock
+from deploy_workflow.owners import cpos_custom, cpos_launch
+from deploy_workflow.run_start import reference_portfolio, submissions
 from deploy_workflow.run_start.submissions import Answers
 
 __all__ = ["MAX_QUEUED", "Scheduler", "Settings", "StartupRefused"]
@@ -188,11 +194,11 @@ class Scheduler:
         self._fail_unchecked()
 
     def _fail_unchecked(self) -> None:
-        """A queued record with no ``submission`` was queued by the old folder watcher. Only a run
-        started by Submit on an approved summary may start (ruling 2026-11-11): fail it, with the
-        reason, rather than leave it waiting (and counted against the queue limit) for ever."""
+        """A queued record with no ``submission`` and no ``resumed_from`` was queued by the old
+        folder watcher. Only a run started by Submit on an approved summary (or Resume) may start
+        (ruling 2026-11-11): fail it, with the reason, rather than leave it waiting for ever."""
         for record in self._with_status("queued"):
-            if not record.submission:
+            if not record.submission and not record.resumed_from:
                 with self._guard(f"run {record.id}"):
                     self._fail(record, _OLD_WATCHER)
 
@@ -273,8 +279,16 @@ class Scheduler:
         os.rename(sealed, self.layout.drops / record.id)
         submissions.release(self.layout, record.submission)
 
-    def _approval_digest(self, record: Record, folder: Path) -> str:
-        """Recreate the approved digest from the queued settings and current sources."""
+    @staticmethod
+    def _cap_is_approved(record: Record) -> bool:
+        """Whether the record's cap is one its pathway allows. A custom run's cap is the one its
+        summary issued (the digest binds it, so an edited cap fails the comparison); every preset's
+        is the table's."""
+        if record.pathway == submissions.CUSTOM:
+            return submissions.custom_cap_ok(record.cap)
+        return record.cap == str(PATHWAY_CAP_USD[cast(PathwayId, record.pathway)])
+
+    def _submission_approval_digest(self, record: Record, folder: Path) -> str:
         try:
             context = folder / "context.json"
             if folder.is_symlink() or context.is_symlink():
@@ -293,18 +307,322 @@ class Scheduler:
             answers = submissions.validated(saved)
             if record.config:
                 pathway = load_context(submissions.context_bytes(answers)).run.pathway
-                if pathway != record.pathway or record.cap != str(PATHWAY_CAP_USD[pathway]):
+                if pathway != record.pathway or not self._cap_is_approved(record):
                     return ""
             submissions.refuse_filed_elsewhere(self.layout, answers)
-            return submissions.bound(submissions.folder_digest(folder, answers), record.prior)
+            value = submissions.bound(submissions.folder_digest(folder, answers), record.prior)
+            if record.pathway == submissions.CUSTOM:
+                return submissions.bound_cap(value, record.cap)
+            return value
         except (OSError, ValueError, TypeError):
+            return ""
+
+    def _approval_digest(self, record: Record, folder: Path) -> str:
+        """Recreate the approved digest from the queued settings and current sources."""
+        if not record.resumed_from:
+            return self._submission_approval_digest(record, folder)
+        try:
+            return submissions.resume_digest_for_staged(self.layout, record, folder)
+        except (OSError, ValueError, TypeError, submissions.Refused):
             return ""
 
     def model_available(self, model: str, effort: str) -> bool:
         """Whether the verified launch seat offers this intake model and effort."""
         return effort in self.model_choices.get(model, ())
 
-    def submit(self, sid: str, answers: Answers, approved_digest: str) -> Record:
+    def record_of_submission(self, sid: str) -> Record | None:
+        """The run already taken for this submission, or None."""
+        with self.lock:
+            return next((r for r in self._records.values() if r.submission == sid), None)
+
+    def _accepted_submission(self, sid: str, actor: submissions.RunActor | None) -> Record | None:
+        """Return the one prior run unless this signed account is not its owner."""
+        record = next((item for item in self._records.values() if item.submission == sid), None)
+        if (
+            record is not None
+            and actor is not None
+            and record.account_id is not None
+            and record.account_id != actor.account_id
+        ):
+            raise submissions.Refused("this submission was already accepted by another account")
+        return record
+
+    def issue_summary(
+        self,
+        sid: str,
+        answers: Answers,
+        actor: submissions.RunActor | None = None,
+    ) -> dict[str, Any]:
+        """Issue an approved summary; acceptance synchronizes against sealing the draft."""
+        return submissions.summary(self.layout, sid, answers, actor)
+
+    def _is_run_alive(self, record: Record) -> bool:
+        """Check whether ``record`` still has a live launcher process without reaping ``Popen``."""
+        if child := self._children.get(record.id):
+            return child.poll() is None
+        pid = record.pid or self._pid_from_file(record)
+        return pid > 0 and runs.alive(pid)
+
+    def _finished_resume_for(self, run_id: str) -> Record | None:
+        return next(
+            (
+                item
+                for item in self._records.values()
+                if item.resumed_from == run_id and item.status == "finished"
+            ),
+            None,
+        )
+
+    def _accepted_resume(
+        self, run_id: str, approved_digest: str, actor: submissions.RunActor | None
+    ) -> Record | None:
+        matches = [
+            item
+            for item in self._records.values()
+            if item.resumed_from == run_id and item.digest == approved_digest
+        ]
+        if not matches:
+            return None
+        record = max(matches, key=lambda item: item.id)
+        if (
+            actor is not None
+            and record.account_id is not None
+            and record.account_id != actor.account_id
+        ):
+            raise submissions.Refused("this resume was already approved by another account")
+        return record
+
+    def record_of_resume(
+        self,
+        run_id: str,
+        approved_digest: str,
+        actor: submissions.RunActor | None = None,
+    ) -> Record | None:
+        """Return the resumed run matching ``(run_id, approved_digest)``, or None."""
+        with self.lock:
+            return self._accepted_resume(run_id, approved_digest, actor)
+
+    def _check_resume_preconditions(self, run_id: str, *, for_preview: bool) -> Record:
+        record = self._records.get(run_id)
+        if record is None:
+            raise submissions.NotFound("unknown run")
+        if self._is_run_alive(record):
+            raise submissions.Refused("This run's process is still running.")
+        if record.status not in runs.RESUMABLE_STATUSES:
+            raise submissions.Refused("Only a stopped, capped, or interrupted run can be resumed.")
+        if any(
+            r.resumed_from == run_id and r.status in ("queued", "running")
+            for r in self._records.values()
+        ):
+            message = (
+                f"Run {run_id} is already being resumed."
+                if for_preview
+                else "A resumed run for this stopped run is already queued or running."
+            )
+            raise submissions.Refused(message)
+        if self._finished_resume_for(run_id) is not None:
+            raise submissions.Refused(
+                "This stopped run has already been resumed to a finished report."
+            )
+        return record
+
+    def issue_resume_preview(
+        self,
+        run_id: str,
+        actor: submissions.RunActor | None = None,
+    ) -> dict[str, Any]:
+        """Inspect ``run_id`` and persist a per-actor resume approval outside ``self.lock``."""
+        submissions._require_run_id(run_id)
+        with self.lock:
+            self._check_resume_preconditions(run_id, for_preview=True)
+        return submissions.resume_preview(
+            self.layout,
+            run_id,
+            actor=actor,
+            copilot_models=self.settings.copilot_models,
+            active_pids_checked=True,
+        )
+
+    @staticmethod
+    def _resume_approver(
+        actor: submissions.RunActor | None, submitted_by: str
+    ) -> tuple[str, int | None]:
+        if actor is not None:
+            return actor.analyst_name, actor.account_id
+        if (
+            not isinstance(submitted_by, str)
+            or len(submitted_by) > SUBMITTER_AT_MOST
+            or not is_analyst_name(submitted_by)
+        ):
+            raise submissions.Refused(ANALYST_NAME_RULE)
+        return submitted_by, None
+
+    def _fresh_resume_approval(
+        self,
+        run_id: str,
+        approved_digest: str,
+        actor: submissions.RunActor | None,
+        expected_cap: str | None = None,
+    ) -> submissions.IssuedApproval | None:
+        approval = submissions.issued_resume_approval(self.layout, run_id, actor)
+        if not approval.digest:
+            return None
+        if actor is not None:
+            if (approval.actor_id, approval.actor_name) != (actor.account_id, actor.analyst_name):
+                raise submissions.Refused(
+                    "this summary was approved by another account or name; review the summary again"
+                )
+        elif approval.actor_id is not None:
+            raise submissions.Refused(
+                "this summary was approved by another account; review the summary again"
+            )
+        if approval.digest != approved_digest or (
+            expected_cap is not None and approval.cap != expected_cap
+        ):
+            raise submissions.Refused(
+                "The stopped run changed after preview; review the resume summary again."
+            )
+        return approval
+
+    def _prepare_resume_under_lock(
+        self,
+        run_id: str,
+        approved_digest: str,
+        actor: submissions.RunActor | None,
+        *,
+        expected_cap: str | None = None,
+    ) -> tuple[bool, Record]:
+        """Return ``(True, existing)`` on idempotent replay or ``(False, old)`` when ready."""
+        fresh = self._fresh_resume_approval(
+            run_id, approved_digest, actor, expected_cap=expected_cap
+        )
+        if fresh is None:
+            if existing := self._accepted_resume(run_id, approved_digest, actor):
+                return True, existing
+            raise submissions.Refused(submissions.NO_SUMMARY_ISSUED)
+        old = self._check_resume_preconditions(run_id, for_preview=False)
+        if len(self._with_status("queued")) >= MAX_QUEUED:
+            raise submissions.Refused("too many runs are waiting; try again later")
+        return False, old
+
+    def _build_resumed_record(
+        self,
+        new_id: str,
+        old: Record,
+        plan: submissions.ResumePlan,
+        approver: str,
+        account_id: int | None,
+    ) -> Record:
+        return Record(
+            new_id,
+            old.pathway,
+            old.folder,
+            "queued",
+            self._utc(self.now()),
+            issuer_id=old.issuer_id,
+            issuer_name=old.issuer_name,
+            as_of=old.as_of,
+            files=tuple(rel for rel, _ in plan.source_files),
+            prepared=True,
+            submission="",
+            modules=old.modules,
+            max_turns=old.max_turns,
+            level=old.level,
+            model=old.model,
+            effort=old.effort,
+            config=plan.config,
+            submitted_by=approver,
+            account_id=account_id,
+            digest=plan.digest,
+            prior=plan.prior_choice,
+            cap=str(plan.cap),
+            approved_summary_limits=plan.approved_summary_limits,
+            newest_document_date=old.newest_document_date,
+            resumed_from=old.id,
+            retained_modules=tuple(h.module_id for h in plan.accepted),
+        )
+
+    def _stage_resume_under_lock(
+        self, run_id: str, plan: submissions.ResumePlan, new_id: str
+    ) -> None:
+        old_run_dir = self.layout.runs / run_id
+        if old_run_dir.is_symlink() or not old_run_dir.is_dir():
+            raise submissions.Refused("The earlier run folder is missing or invalid.")
+        try:
+            lock_cm = run_lock._single_writer(old_run_dir)
+            lock_cm.__enter__()
+        except run_lock.RunDirBusy as err:
+            raise submissions.Refused(
+                "This run is still active and cannot be resumed yet."
+            ) from err
+        except OSError as err:
+            raise submissions.Refused(
+                "The earlier run folder could not be locked for resume."
+            ) from err
+        try:
+            submissions.stage_resume_files(self.layout, plan, new_id)
+        finally:
+            lock_cm.__exit__(None, None, None)
+
+    def resume(
+        self,
+        run_id: str,
+        approved_digest: str,
+        *,
+        actor: submissions.RunActor | None = None,
+        submitted_by: str = "",
+    ) -> Record:
+        """Stage accepted modules from ``run_id`` into a fresh queued run and return its record."""
+        submissions._require_run_id(run_id)
+        if not isinstance(approved_digest, str) or not approved_digest:
+            raise submissions.Refused(submissions.NO_SUMMARY_ISSUED)
+        approver, account_id = self._resume_approver(actor, submitted_by)
+        with self.lock:
+            is_replay, existing = self._prepare_resume_under_lock(run_id, approved_digest, actor)
+            if is_replay:
+                return existing
+        plan = submissions.inspect_resume(
+            self.layout,
+            run_id,
+            actor=actor,
+            copilot_models=self.settings.copilot_models,
+            active_pids_checked=True,
+        )
+        if plan.digest != approved_digest:
+            raise submissions.Refused(
+                "The stopped run changed after preview; review the resume summary again."
+            )
+        with self.lock:
+            is_replay, old = self._prepare_resume_under_lock(
+                run_id, approved_digest, actor, expected_cap=str(plan.cap)
+            )
+            if is_replay:
+                return old
+            if not self.model_available(old.model, old.effort):
+                raise submissions.Refused(
+                    "This model and effort are unavailable on the Copilot seat."
+                )
+            new_id = self._new_id()
+            self._stage_resume_under_lock(run_id, plan, new_id)
+            record = self._build_resumed_record(new_id, old, plan, approver, account_id)
+            try:
+                self._put(record)
+            except BaseException:
+                submissions.cleanup_staged_resume(
+                    self.layout, new_id, include_ref=bool(plan.reference_portfolio_files)
+                )
+                raise
+            submissions.clear_resume_approval(self.layout, run_id, actor)
+            return record
+
+    def submit(
+        self,
+        sid: str,
+        answers: object,
+        approved_digest: str,
+        *,
+        actor: submissions.RunActor | None = None,
+    ) -> Record:
         """Start one run for an approved submission. Repeating a submission returns its record.
 
         ``Refused`` if the answers are not valid, the pathway is deactivated (the short credit
@@ -314,12 +632,11 @@ class Scheduler:
         and only then is the sealed folder renamed, so an interruption between them is finished
         by the next poll against the digest the record keeps."""
         with self.lock:
-            answers = submissions.validated(answers)
+            answers = submissions.validated(submissions.authorized_answers(answers, actor))
             if not isinstance(sid, str) or not _SID.fullmatch(sid):
                 raise submissions.Refused("unknown submission")
-            for record in self._records.values():
-                if record.submission == sid:
-                    return record
+            if record := self._accepted_submission(sid, actor):
+                return record
             if not self.model_available(answers["model"], answers["effort"]):
                 raise submissions.Refused(
                     "This model and effort are unavailable on the Copilot seat."
@@ -330,13 +647,22 @@ class Scheduler:
             except ValueError as refusal:
                 raise submissions.Refused(str(refusal)) from refusal
             for name in answers["modules"]:
-                if not runs.known_module(name):
+                if not runs.known_module(name, run.pathway):
                     raise submissions.Refused(f"unknown module {name}")
+            if run.pathway == submissions.CUSTOM:
+                # The launcher's own completion text, as the summary showed it: a list it refuses
+                # was never issued a digest, so the approval check below would only say "changed".
+                try:
+                    cpos_custom.complete(
+                        answers["modules"], owned=cpos_launch.custom_owned_modules()
+                    )
+                except cpos_custom.CustomRefused as refused:
+                    raise submissions.Refused(str(refused)) from refused
             if len(self._with_status("queued")) >= MAX_QUEUED:
                 raise submissions.Refused("too many runs are waiting; try again later")
-            sealed = submissions.seal(self.layout, sid)
+            sealed = submissions.seal(self.layout, sid, actor)
             try:
-                record = self._record_for(sid, answers, approved_digest, sealed)
+                record = self._record_for(sid, answers, approved_digest, sealed, actor)
             except BaseException:
                 submissions.unseal(self.layout, sid)
                 raise
@@ -344,22 +670,53 @@ class Scheduler:
             submissions.release(self.layout, sid)
             return record
 
-    def _record_for(self, sid: str, answers: Answers, approved_digest: str, sealed: Path) -> Record:
+    def _record_for(
+        self,
+        sid: str,
+        answers: Answers,
+        approved_digest: str,
+        sealed: Path,
+        actor: submissions.RunActor | None = None,
+    ) -> Record:
         """Check the sealed files against the issued approval, write ``context.json`` into them
         and save the queued record. Nothing has moved when this raises."""
-        # context.json is made here from the answers; a left-over one (an earlier cut-short
-        # attempt) is ours, since an upload may not carry that name.
-        (sealed / "context.json").unlink(missing_ok=True)
         approval = submissions.issued_approval(self.layout, sid)
+        if actor is not None:
+            if not approval.digest:
+                raise submissions.Refused(submissions.NO_SUMMARY_ISSUED)
+            if (approval.actor_id, approval.actor_name) != (actor.account_id, actor.analyst_name):
+                raise submissions.Refused(
+                    "this summary was approved by another account or name; review the summary again"
+                )
+        elif approval.actor_id is not None:
+            raise submissions.Refused(
+                "this summary was approved by another account; review the summary again"
+            )
+        # context.json is made here from the answers; a left-over one (an earlier cut-short
+        # attempt) is ours, since an upload may not carry that name. Verify actor consent first.
+        (sealed / "context.json").unlink(missing_ok=True)
         current = submissions.bound(submissions.digest(self.layout, sid, answers), approval.prior)
-        if not approved_digest or not (approved_digest == approval.digest == current):
+        context = answers["context"]
+        custom = context["run"]["pathway"] == submissions.CUSTOM
+        if custom:
+            # The cap the launcher computed and the summary issued: bound into the approval.
+            if not submissions.custom_cap_ok(approval.cap):
+                raise submissions.Refused(
+                    "the run's cap is not the one the summary showed; review the summary again"
+                )
+            current = submissions.bound_cap(current, approval.cap)
+        # The approval also covers the comparison portfolio, when one was supplied. The record
+        # keeps the documents' digest (``current``), which the launch re-checks against the drop;
+        # the portfolio never goes to the drop.
+        compared = reference_portfolio.held(self.layout, sid)
+        approved = reference_portfolio.folded(current, compared)
+        if not approved_digest or not (approved_digest == approval.digest == approved):
             raise submissions.Refused(
                 "the documents or answers changed after approval; review the summary again"
             )
-        context = answers["context"]
         # The cap the approved summary showed is the run's; a table changed since (or a summary
         # made before per-pathway caps, which records none) needs a new summary.
-        cap = str(PATHWAY_CAP_USD[context["run"]["pathway"]])
+        cap = approval.cap if custom else str(PATHWAY_CAP_USD[context["run"]["pathway"]])
         if approval.cap != cap:
             raise submissions.Refused(
                 f"the run's cap is now USD {cap}, not the one the summary showed; review the "
@@ -375,6 +732,7 @@ class Scheduler:
             issuer_id=context["identity"]["issuer_id"],
             issuer_name=context["identity"]["issuer_name"],
             as_of=context["run"]["as_of"],
+            files=tuple(submissions.document_names(sealed)),
             prepared=True,  # a submission arrives already checked
             submission=sid,
             modules=tuple(answers["modules"]),
@@ -384,13 +742,16 @@ class Scheduler:
             effort=answers["effort"],
             config=runs.config_for(answers["model"], answers["effort"]),
             submitted_by=answers["submitted_by"],
+            account_id=actor.account_id if actor is not None else None,
             digest=current,
             prior=approval.prior,
             cap=cap,
             approved_summary_limits=approval.limits(),
             newest_document_date=answers.get("newest_document_date", ""),
         )
-        self._put(record)
+        submitted = self.now().astimezone(UTC)
+        with reference_portfolio.kept_for_run(self.layout, record.id, compared, submitted):
+            self._put(record)
         return record
 
     # -- shared helpers ---------------------------------------------------------------------
@@ -572,6 +933,7 @@ class Scheduler:
                 self.layout.runs / name,
                 self.layout.logs / f"{name}.log",
                 self.layout.state / f"{name}.json",  # taken whether or not the record is readable
+                self.layout.engine / "reference_portfolios" / "runs" / name,
             )
             if name not in self._records and not any(os.path.lexists(p) for p in taken):
                 return name
@@ -620,16 +982,20 @@ class Scheduler:
                 today += self._launch(record)
 
     def _launch_approval_problem(self, record: Record) -> str:
-        if not record.submission or not record.digest:
+        if (not record.submission and not record.resumed_from) or not record.digest:
             return _OLD_WATCHER
-        if not record.config and self.settings.copilot_models is not None:
+        if (not record.config and self.settings.copilot_models is not None) or (
+            record.resumed_from and not record.config
+        ):
             return "This approval predates Copilot routing. Open a new draft and review it."
         return ""
 
     def _drop_approval_problem(self, record: Record, drop: Path, context: Path) -> str:
         if context.is_symlink() or not context.is_file():
             return _NO_CONTEXT.format(record.id)
-        if record.config and self._approval_digest(record, drop) != record.digest:
+        if (record.config or record.resumed_from) and self._approval_digest(
+            record, drop
+        ) != record.digest:
             return _CHANGED
         return ""
 
@@ -639,7 +1005,7 @@ class Scheduler:
             self._fail(record, refusal)
             return False
         drop = self.layout.drops / record.id
-        if not os.path.lexists(drop) and self._sealed(record).is_dir():
+        if not os.path.lexists(drop) and record.submission and self._sealed(record).is_dir():
             return False  # its move is not finished yet (a failed rename): _finish_moves retries
         context = drop / "context.json"
         if refusal := self._drop_approval_problem(record, drop, context):

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { StartRun } from "../StartRun";
 import type { Context, PriorInputs, Summary } from "../api";
+import { chooseControl, controlValue, controlChoices } from "./testControls";
 
 Element.prototype.scrollIntoView = vi.fn();
 beforeEach(() => {
@@ -10,9 +11,9 @@ beforeEach(() => {
 });
 
 const caps = {
-  credit_snapshot: "25",
-  lite_credit_assessment: "15",
-  deep_credit_assessment: "40",
+  credit_snapshot: "30",
+  lite_credit_assessment: "20",
+  deep_credit_assessment: "50",
   earnings_update: "20",
   relative_value: "20",
   covenant_refinancing: "20",
@@ -29,7 +30,7 @@ const summary: Summary = {
   ignored: [],
   error: "",
   digest: "approved",
-  cap: "25",
+  cap: "30",
   modules: ["CP-0"],
   items: [],
   omitted: [],
@@ -38,7 +39,11 @@ const summary: Summary = {
   effort: "balanced",
 };
 
-function setup(overrides: Record<string, unknown> = {}, prior?: PriorInputs) {
+function setup(
+  overrides: Record<string, unknown> = {},
+  prior?: PriorInputs,
+  mode: "synthetic" | "live" = "synthetic",
+) {
   const replies: Record<string, unknown> = {
     "/connected/context": { ...context, submission_caps_usd: caps },
     "/api/submissions": { id: "draft" },
@@ -57,7 +62,7 @@ function setup(overrides: Record<string, unknown> = {}, prior?: PriorInputs) {
     return Promise.resolve(Response.json(replies[path]));
   });
   vi.stubGlobal("fetch", fetchMock);
-  render(<StartRun mode="synthetic" navigate={vi.fn()} from={prior ? "earlier" : undefined} />);
+  render(<StartRun mode={mode} navigate={vi.fn()} from={prior ? "earlier" : undefined} />);
   return fetchMock;
 }
 
@@ -123,7 +128,7 @@ describe("final audit: connected intake", () => {
     expect(screen.queryByText(/may have expired/)).toBeNull();
   });
 
-  it("J2-005 bounds content reads across overlapping selections and keeps compact digests", async () => {
+  it("J2-005 bounds content reads across overlapping selections without Web Crypto", async () => {
     const choices = [
       new File(["one"], "first.txt"),
       new File(["two"], "second.txt"),
@@ -166,8 +171,7 @@ describe("final audit: connected intake", () => {
     expect(await screen.findByText("3 documents inspected, 0 ignored.")).toBeVisible();
     expect(mostReads).toBe(1);
     expect(base64).not.toHaveBeenCalled();
-    expect(digest.mock.calls.length).toBeGreaterThanOrEqual(3);
-    expect(digest.mock.calls.every(([, bytes]) => bytes.byteLength === 3)).toBe(true);
+    expect(digest).not.toHaveBeenCalled();
   });
   it("C1-014 gives a browser tab the start page's visible title", async () => {
     setup();
@@ -202,6 +206,22 @@ describe("final audit: connected intake", () => {
       within(screen.getByRole("list", { name: "Documents added" })).getAllByRole("listitem"),
     ).toHaveLength(2);
   });
+  it("S19-1-1 compares equal-size files where the browser has no crypto.subtle", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: webcrypto.getRandomValues.bind(webcrypto) });
+    setup();
+    const input = await screen.findByLabelText("Documents");
+    fireEvent.change(input, {
+      target: {
+        files: [filing, new File(["report"], "different.txt"), new File(["filing"], "copy.txt")],
+      },
+    });
+    expect(
+      await screen.findByText("Same content as annual.txt. Remove one copy before inspection."),
+    ).toBeVisible();
+    expect(screen.queryByText(/Cannot read properties/)).toBeNull();
+    expect(screen.queryAllByText(/Same content as/)).toHaveLength(1);
+  });
+
   it("C2-012 names an oversized selected file and never adds it to the upload list", async () => {
     const fetchMock = setup();
     const input = await screen.findByLabelText("Documents");
@@ -298,12 +318,7 @@ describe("final audit: connected intake", () => {
     setup();
     await filledDocuments();
     await purpose();
-    const level = screen.getByLabelText("Run form level");
-    expect(
-      within(level)
-        .getAllByRole("option")
-        .map((option) => option.textContent),
-    ).toEqual(["Basic", "Advanced"]);
+    expect(controlChoices("Run form level")).toEqual(["Basic", "Advanced"]);
   });
 
   it.each([{ efforts: [] }, { efforts: ["high"] }, { efforts: ["xhigh"] }])(
@@ -318,9 +333,11 @@ describe("final audit: connected intake", () => {
       });
       await filledDocuments();
       await purpose();
-      fireEvent.change(screen.getByLabelText("Run form level"), { target: { value: "advanced" } });
+      chooseControl("Run form level", "advanced");
       fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
       const picker = await screen.findByLabelText("Model");
+      // The model picker is in the closed "Model and modules" section of More context.
+      fireEvent.click(screen.getByRole("heading", { level: 3, name: "Model and modules" }));
       const luna = within(picker).queryByRole("option", { name: "GPT-6 Luna" });
       if (!efforts.includes("xhigh")) {
         expect(luna).toBeNull();
@@ -365,7 +382,7 @@ describe("final audit: connected intake", () => {
     fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
     fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
     await purpose();
-    expect(screen.getByLabelText("Run form level")).toHaveValue("basic");
+    expect(controlValue("Run form level")).toBe("basic");
     fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });
@@ -383,7 +400,7 @@ describe("final audit: connected intake", () => {
     setup();
     await filledDocuments();
     await purpose();
-    fireEvent.change(screen.getByLabelText("Run form level"), { target: { value: "advanced" } });
+    chooseControl("Run form level", "advanced");
     fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
     const requested = screen.getByText("Requested modules", { exact: true }).closest("fieldset");
     if (!requested) throw new Error("Missing requested modules");
@@ -405,7 +422,7 @@ describe("final audit: connected intake", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     fireEvent.click(await screen.findByRole("checkbox", { name: /Approve: I have read/ }));
     fireEvent.click(screen.getByRole("button", { name: "Edit purpose and modules" }));
-    fireEvent.change(screen.getByLabelText("Market view"), { target: { value: "secondary" } });
+    chooseControl("Market view", "secondary");
     expect(
       screen.getByText(
         "You changed the market view, so the approval and your decisions were cleared. Decide again.",
@@ -450,9 +467,9 @@ describe("final audit: connected intake", () => {
     await filledDocuments();
     await purpose();
     for (const [title, cap] of [
-      ["Lite credit assessment", "15.00"],
-      ["Full credit assessment", "25.00"],
-      ["Deep credit assessment", "40.00"],
+      ["Lite credit assessment", "20.00"],
+      ["Full credit assessment", "30.00"],
+      ["Deep credit assessment", "50.00"],
     ] as const) {
       const choice = screen.getByRole("radio", { name: title });
       expect(
@@ -461,16 +478,31 @@ describe("final audit: connected intake", () => {
     }
   });
 
-  it("J1-003 states the synthetic proof's pathway, prior and exact file limits before review", async () => {
+  it("J1-003 names the two supported synthetic walkthroughs and their file limits before review", async () => {
     setup();
     await filledDocuments();
     await purpose();
-    expect(
-      screen.getByText(/synthetic test can complete only a first Full credit assessment/),
-    ).toBeVisible();
-    expect(screen.getByText(/northbridge-filing.txt/)).toHaveTextContent(
-      "northbridge-credit-agreement.txt",
+    const limits = screen.getByText(/^A no-cost test can complete/);
+    expect(limits).toBeVisible();
+    expect(limits).toHaveTextContent("a first Full credit assessment with northbridge-filing.txt");
+    expect(limits).toHaveTextContent(
+      "optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt",
     );
+    expect(limits).toHaveTextContent(
+      "only a first run of Structural priority within Legal & covenants for Northbridge Synthetic Group, 2025-03-31",
+    );
+    expect(limits).toHaveTextContent(
+      "Upload northbridge-filing.txt and northbridge-credit-agreement.txt for that custom run. Mark the agreement as executed.",
+    );
+    expect(limits).toHaveTextContent("Only the listed files are accepted for each walkthrough.");
+  });
+
+  it("J1-003 keeps synthetic walkthrough limits off the live Purpose step", async () => {
+    setup({}, undefined, "live");
+    await filledDocuments();
+    await purpose();
+    expect(screen.getByRole("radio", { name: "Full credit assessment" })).toBeVisible();
+    expect(screen.queryByText(/^A no-cost test can complete/)).not.toBeInTheDocument();
   });
 
   it("J2-012 reports the existing issuer runs automatically without carrying answers", async () => {

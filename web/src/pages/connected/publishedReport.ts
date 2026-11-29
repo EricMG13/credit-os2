@@ -1,15 +1,24 @@
-import { LIBRARY_ADDRESS, request, snapshotAddress } from "./ahead";
-import { moduleName, pathwayName, RequestError } from "./api";
+import { LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
+import { moduleCodeName, pathwayName, RequestError } from "./api";
 import { asOfDate } from "./runFigures";
 import { changeText } from "./signal";
 import { withUnit } from "./moneyUnits";
-export { unitLabel, withUnit } from "./moneyUnits";
+export { unitLabel, withUnit, writtenUnit } from "./moneyUnits";
 
 export type Row = { line: number; cells: string[] };
 export type Table = { type: "table"; line: number; headers: string[]; rows: Row[] };
 type Paragraph = { type: "text"; line: number; end: number; text: string };
 export type Block = Table | Paragraph | { type: "equity"; line: number; text?: string };
-export type Section = { heading: string; level: number; line: number; blocks: Block[] };
+export type Section = {
+  heading: string;
+  level: number;
+  line: number;
+  blocks: Block[];
+  /** Set by `outputEntries` (ruling M2): a credit screening CP-L10 section that is not a finding. */
+  register?: true;
+  /** Set by `outputEntries`: one of the five screens, drawn by the credit screening lead. */
+  screen?: true;
+};
 const FILE_EXTENSIONS = "jsonl?|x?html?|xml|pdf|docx?|xlsx?|xlsm|csv|tsv|pptx?|txt|md|zip";
 // A file name ahead before the next ";", ",", "|" or line end: the code belongs to a stored name.
 const FILE_AHEAD = new RegExp(String.raw`^[^;,|\n]*\.(?:${FILE_EXTENSIONS})\b`, "i");
@@ -26,9 +35,8 @@ const STANDALONE_CODES =
 // A bracketed code after text: " (CP-x)".
 const BRACKETED_CODE = / \((CP-[A-Za-z0-9]+)\)/gi;
 /** The module's name for a code in either case; a code the page does not know stays as written. */
-function nameOfCode(code: string) {
-  const name = moduleName(code.toUpperCase());
-  return name === code.toUpperCase() ? code : name;
+function nameOfCode(code: string, pathway?: string | null) {
+  return moduleCodeName(code.toUpperCase(), pathway) ?? code;
 }
 /**
  * Findings-page text: a " (CP-x)" right after that module's own name is dropped, after any other
@@ -36,16 +44,16 @@ function nameOfCode(code: string) {
  * becomes the module's name. A code inside a stored file name stays. A code in lower case ("cp-2a")
  * reads as the upper-case code does; a gap id or a run code is not a module code (`containsReference`).
  */
-export function readerText(text: string) {
+export function readerText(text: string, pathway?: string | null) {
   const bracketed = text.replace(BRACKETED_CODE, (match, code: string, at: number) => {
-    const name = nameOfCode(code);
+    const name = nameOfCode(code, pathway);
     if (name === code || FILE_AHEAD.test(text.slice(at + match.length))) return match;
     return text.slice(0, at).toLowerCase().endsWith(name.toLowerCase()) ? "" : ` (${name})`;
   });
   return bracketed.replace(STANDALONE_CODES, (run, at: number, whole: string) => {
     const kept = whole.slice(0, at).endsWith(" (") && whole[at + run.length] === ")";
     if (kept && FILE_AHEAD.test(whole.slice(at + run.length + 1))) return run;
-    return run.replace(/CP-[A-Z0-9]+/gi, nameOfCode);
+    return run.replace(/CP-[A-Z0-9]+/gi, (code) => nameOfCode(code, pathway));
   });
 }
 export const CONFIDENCE_INPUTS = "Confidence inputs";
@@ -194,12 +202,29 @@ type ActionTreatment = {
   reason: string;
 };
 
+/** A deterministic calculation of retained inputs in a read-only test preview. */
+type ForecastReplay = {
+  foundationDigest: string;
+  forecastDigest: string;
+  cashflow: unknown;
+  reconciliation: string;
+  calculationLine: number;
+};
+
 export type PublishedRun = {
-  history?: { modules: string[]; earlierFormat: boolean; earlierMethods: boolean };
+  history?: {
+    modules: string[];
+    earlierFormat: boolean;
+    earlierMethods: boolean;
+    firstModelCall?: { started: string; attempt: number | null };
+  };
   publicationVerified?: boolean;
   lead?: PublishedLead | null;
   assessmentScope?: AssessmentScope;
   publishedAt?: string | null;
+  executionMode?:
+    "host-session" | "retained-response-replay" | "synthetic" | "live-provider" | null;
+  forecastReplay?: ForecastReplay;
   actionTreatment?: Partial<Record<"CP-6" | "CP-3", ActionTreatment>>;
   folder: string;
   issuer: string;
@@ -209,6 +234,9 @@ export type PublishedRun = {
   period: string;
   asOf: string | null;
   pathway: string | null;
+  /** The modules the run asked for, as its manifest records them (a custom run's completed list,
+   * with CP-8 last when it compared); none when the manifest records none. */
+  requested?: string[] | null;
   modules: Record<string, { outputs: string[]; default: string | null }>;
   record?: {
     steps: { module: string; started?: string | null; accepted?: string | null }[];
@@ -246,6 +274,8 @@ type Metric = {
   value?: number | string | null;
   unit?: string | null;
   period?: string | null;
+  /** The heading the catalogue states the figure under, set when it is not the plain name (the adjusted twin). */
+  label?: string;
   /** The same metric one year earlier, and `current - prior` as the back end computed it. */
   prior?: { value: string; period: string };
   change?: string;
@@ -311,13 +341,13 @@ export function publishedRunForFolder<Run extends { folder: string }>(
 }
 
 export async function getLibraryIndex(signal: AbortSignal): Promise<LibraryIndex | null> {
-  const response = await request(LIBRARY_ADDRESS, signal);
+  const response = await requestAhead(LIBRARY_ADDRESS, signal);
   if (!response.ok) throw new Error("The published library could not be loaded.");
   return (await response.json()) as LibraryIndex | null;
 }
 
 export async function getSnapshot(signal: AbortSignal, folder?: string): Promise<Snapshot | null> {
-  const response = await request(snapshotAddress(folder), signal);
+  const response = await requestAhead(snapshotAddress(folder), signal);
   if (!response.ok)
     throw new RequestError("The published report could not be loaded.", response.status);
   return (await response.json()) as Snapshot | null;
@@ -335,12 +365,35 @@ export function outputEntries(
         ? [
             {
               output,
-              sections: snapshot.workspace.handoffs[output.sha256] ?? [],
+              sections: screeningSections(
+                snapshot.workspace.handoffs[output.sha256] ?? [],
+                run.pathway === "credit_screening" && moduleId === "CP-L10",
+              ),
               selected: module.default === id,
             },
           ]
         : [];
     }),
+  );
+}
+
+export const SCREEN_TITLES = [
+  "Financial change screen",
+  "Credit screen",
+  "Liquidity and forward-risk screen",
+  "Security opportunity screen",
+  "Creditor-document screen",
+] as const;
+
+/** Ruling M2: in a credit screening CP-L10 handoff, a finding other than the five screens is a register. */
+function screeningSections(sections: Section[], screening: boolean) {
+  if (!screening) return sections;
+  return classifySections(sections).map(({ section, role }) =>
+    role !== "finding" || section.level <= 2
+      ? section
+      : SCREEN_TITLES.some((t) => t === section.heading)
+        ? { ...section, screen: true as const }
+        : { ...section, register: true as const },
   );
 }
 
@@ -473,7 +526,7 @@ const isTopRole = (heading: string): heading is keyof typeof TOP_ROLE =>
   Object.hasOwn(TOP_ROLE, heading);
 const DRAWING = /^(Chart data|Map|Events): /;
 
-function sectionRole(chain: string[]) {
+function sectionRole(chain: string[], afterAppendix = false) {
   const first = chain[0] ?? "";
   const own = chain.at(-1) ?? "";
   if (chain.some((heading) => HIDDEN.test(heading))) return "hidden";
@@ -483,6 +536,7 @@ function sectionRole(chain: string[]) {
   if (DRAWING.test(own)) return "drawing";
   if (
     own === "Reader summary" ||
+    afterAppendix ||
     chain.some((heading) => /^Analytical appendix/.test(heading)) ||
     REGISTERS.test(own)
   )
@@ -493,12 +547,28 @@ function sectionRole(chain: string[]) {
 // Match RBOT's heading-chain routing, including hidden descendants.
 export function classifySections(sections: Section[]) {
   const stack: Section[] = [];
+  // Real handoffs write each appendix register as a sibling heading after the appendix heading
+  // (synthetic ones nest them); every table section after it at that level, until the next
+  // top-level section, is part of the registers.
+  let appendixLevel = 0;
+  // A section after the appendix heading that holds module prose and no table is a reader
+  // conclusion (an overall view, a decision), not a register; it stays a finding.
+  const readerProse = ({ blocks }: Section) =>
+    blocks.some((block) => block.type === "text" && !/^Basis:/.test(block.text.trim())) &&
+    !blocks.some((block) => block.type === "table");
   return sections.map((section) => {
     while ((stack.at(-1)?.level ?? 0) >= section.level) stack.pop();
     stack.push(section);
+    if (section.level <= 2 || section.level < appendixLevel) appendixLevel = 0;
+    if (/^Analytical appendix/.test(section.heading)) appendixLevel = section.level;
     return {
       section,
-      role: sectionRole(stack.filter((item) => item.level >= 2).map((item) => item.heading)),
+      role: section.register
+        ? "registers"
+        : sectionRole(
+            stack.filter((item) => item.level >= 2).map((item) => item.heading),
+            appendixLevel > 0 && !readerProse(section),
+          ),
     };
   });
 }
@@ -576,11 +646,28 @@ export function methodNote(text: string) {
   );
 }
 
+// A bracket that is only evidence ids: the marker letters C, D, E, G, K, R, S followed by digits,
+// widened to dotted and lettered ids ([E3.2], [E3a], [E1234]), plus dotted T register ids ([T4.4a],
+// [T2E.3.r03]). Items may be joined by , ; / dashes, "and" or "or", and led by "see". Period,
+// scenario and capital tokens (Q, H, FY, CY, P, an undotted T, CET1, AT1) are not markers and stay in
+// prose; an item followed by a year ("[S1 2025]") is not an id list at all. A scenario id [S02]
+// cannot be told from a source id [S12], so it moves to the basis with them.
+const MARKER_ITEM = String.raw`(?:[CDEGKRS]\d+(?:\.[A-Za-z]?\d+)*[A-Za-z]?|T[A-Z0-9]{0,5}\.\d+(?:\.[A-Za-z]?\d+)*[A-Za-z]?)`;
+const MARKER_JOIN = String.raw`(?:\s*[,;/–-]\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)`;
+const MARKER_BRACKET = new RegExp(
+  String.raw`^\[\s*(?:see\s+)?${MARKER_ITEM}(?:${MARKER_JOIN}${MARKER_ITEM})*\s*\]$`,
+);
+// "[see T2DS.6]" stays in the sentence: the overview reason reader rejects a "see"-cited register id
+// (report/overview/reason.test.tsx), so it is not moved to the basis here.
+const SEE_REGISTER = /^\[\s*see\s+[^\]]*\bT[A-Z0-9]{0,5}\.\d/;
+
 export function readParagraph(text: string) {
   const lines = text.split("\n");
-  const last = lines.at(-1) ?? "";
-  const basis = last.startsWith("Basis: ") ? last.slice(7) : null;
-  if (basis !== null) lines.pop();
+  let lastContent = lines.length - 1;
+  while (lastContent >= 0 && !lines[lastContent]?.trim()) lastContent -= 1;
+  const match = lines[lastContent]?.match(/^ {0,3}Basis:\s?(.*)$/);
+  const basis = match?.[1] ?? null;
+  if (basis !== null) lines.splice(lastContent);
   const body = lines
     .join(" ")
     .replace(/^[-*] /, "")
@@ -598,7 +685,8 @@ export function readParagraph(text: string) {
       if (!endsSentence) return cluster;
       return cluster.replace(/ ?(\[[^\]]*\]|【[^】]*】)/g, (item: string, citation: string) => {
         if (
-          !/CP-[A-Z0-9]+|\bpp?\.|\bpages?\b|\b[A-Z]\d{1,3}\b|†|^【/.test(citation) &&
+          !/CP-[A-Z0-9]+|\bpp?\.|\bpages?\b|†|^【/.test(citation) &&
+          !(MARKER_BRACKET.test(citation) && !SEE_REGISTER.test(citation)) &&
           !containsReference(citation)
         )
           return item;
@@ -629,6 +717,10 @@ const REGISTER_ID = /\bCP-[A-Z0-9]+-(?:GAP|MON|FACT|CALC|EVID|SRC|ASSUMPTION)-[A
 // name (`readerText`, D-13 part 2), so it is not held back.
 const GAP_ID = /∅\s*\[?G\d+\b/;
 const RUN_CODE = /\b\d{8}-\d{6}-\d{2}\b/;
+// A register, calculation or scenario id written inside a sentence ("CP-1C T4.10 EV/EBITDA",
+// "(calculation R9)", "the Downside scenario S02"): machinery, drawn only in Evidence.
+const REGISTER_CODE_IN_TEXT =
+  /\bCP-[A-Z0-9]+ T[A-Z0-9]{0,4}\.\d+(?:\.\d+)?\b|\bcalculations? R\d+\b|\bscenario S\d{2}\b/;
 
 function contextualMatch(
   text: string,
@@ -659,7 +751,8 @@ function parenthesizedGap(text: string) {
 // count/duration phrase after it can continue a percentage-point quantity. Duration modifiers
 // have no word-count limit, but punctuation ends that phrase; bare/parenthesized locators
 // have no preceding quantity. Explicit locator cues take precedence. Word fragments, S&P and
-// p.p. are excluded at the token boundary; "front page 2025" is a headline, not a locator.
+// p.p. are excluded at the token boundary; a capital letter run straight into digits (P50, P90) is a
+// percentile or a label, not a locator (a lowercase "p12" still is one); "front page 2025" is a headline, not a locator.
 function pageCitation(text: string) {
   return contextualMatch(
     text,
@@ -667,6 +760,7 @@ function pageCitation(text: string) {
     (match, before, after) => {
       const marker = match[1]?.toLowerCase();
       if (match[2] || /\b(?:see|at|on|as)\s*$/i.test(before)) return true;
+      if (/^[a-z]+\d/i.test(match[0]) && match[1] !== marker) return false;
       if (marker === "pp") {
         if (/\d\s*$/.test(before)) return false;
         if (
@@ -680,6 +774,36 @@ function pageCitation(text: string) {
   );
 }
 
+/**
+ * What a cell says besides its sources: its sentences that cite none, in order. A cell that holds a
+ * limitation and then a file reference keeps the limitation; the reference alone goes to Evidence.
+ * Empty when every sentence cites.
+ */
+export function withoutReferences(text: string) {
+  return text
+    .split(/(?<=[.!?])(?<!\bpp?\.)\s+(?=[A-Z])/u)
+    .filter((sentence) => !containsReference(sentence))
+    .join(" ")
+    .trim();
+}
+
+/**
+ * A gap reason the store joined from several cells ("a; b; a; c"): each clause once, in the order
+ * written, compared without regard to case. Nothing else is changed.
+ */
+export function eachClauseOnce(reason: string) {
+  const seen = new Set<string>();
+  return reason
+    .split(/;\s+/u)
+    .filter((clause) => {
+      const key = clause.trim().toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .join("; ");
+}
+
 export function containsReference(text: string) {
   return (
     FILE_REFERENCE.test(text) ||
@@ -688,26 +812,47 @@ export function containsReference(text: string) {
     REGISTER_ID.test(text) ||
     GAP_ID.test(text) ||
     parenthesizedGap(text) ||
+    REGISTER_CODE_IN_TEXT.test(text) ||
     pageCitation(text) ||
     RUN_CODE.test(text)
   );
 }
 
+// A column is hidden only when written for another module (a consumer, a next or downstream module,
+// downstream use); a module's own analysis, such as its escalation consequence, is drawn. "Downstream
+// module affected" is the module's own when every cell states an effect "Within this analysis".
 const INTERMODULE =
-  /^(?:supplied handoff|use in this module|effect on this module|consumer|downstream module|receiving module|responsible module|command|required consumer action|escalation consequence|next commands?|next modules?|downstream consumers?|downstream modules? affected|downstream handoff impact|downstream owners|affected consumers|affected modules|downstream_use|consumer_module_id)$|^consequence for cp-/;
+  /^(?:supplied handoff|use in this module|effect on this module|consumer|downstream module|receiving module|responsible module|command|required consumer action|next commands?|next modules?|downstream consumers?|downstream handoff impact|downstream owners|affected consumers|affected modules|downstream use|consumer module id)$|^consequence for cp-/;
+// "Evidence" and "Source / Limitation" columns carry either source references or the module's
+// own qualification; with rows to judge, they are hidden only when the cells are references.
+const MIXED_COLUMN = /^(?:evidence|sources?\s*\/\s*limitation)$/;
 const SOURCE_COLUMN =
-  /\bid$|^linked pathway row$|^(?:(?:sources?|evidence)(?:\s*\/\s*(?:clause|limitation)|\s+(?:trace|locator|register|document|file|sha|hash|page|reference|ref|link)s?)?|sha256|source document name|source and basis|basis and source|source\(s\)|source row\/section\/quote|sha256 hash|where found)$|\b(?:hash(?:es)?|sha|sha256|locators?|citations?|file ?names?)\b/;
+  /\bids?$|^linked pathway row$|^(?:(?:sources?|evidence)(?:\s*\/\s*(?:clause|limitation)|\s+(?:trace|locator|register|document|file|sha|hash|page|reference|ref|link)s?)?|sha256|source document name|source and basis|basis and source|source\(s\)|source row\/section\/quote|sha256 hash|where found)$|\b(?:hash(?:es)?|sha|sha256|locators?|citations?|file ?names?)\b/;
 
 export function displayColumns(headers: string[], evidence: boolean, rows: Row[] = []) {
   return headers.flatMap((text, index) => {
-    const header = text.trim().toLowerCase().replaceAll("-", " ").replace(/\s+/g, " ");
+    const header = text.trim().toLowerCase().replaceAll(/[-_]/g, " ").replace(/\s+/g, " ");
     if (INTERMODULE.test(header)) return [];
     const populated = rows.map((row) => row.cells[index]?.trim() ?? "").filter(Boolean);
+    if (
+      /^downstream modules? affected$/.test(header) &&
+      !(populated.length && populated.every((cell) => /^within this analysis\b/i.test(cell)))
+    )
+      return [];
     const ambiguousId =
       /^(?:references?|ref\.?|code)$/.test(header) &&
       populated.length > 0 &&
       populated.filter(containsReference).length * 2 >= populated.length;
-    return evidence || (!SOURCE_COLUMN.test(header) && !ambiguousId) ? [index] : [];
+    // "Evidence" is the module's own text only beside a separate Source column; alone it names
+    // the source.
+    const separateSource = headers.some((other) => /^sources?$/i.test(other.trim()));
+    const mixed =
+      MIXED_COLUMN.test(header) &&
+      (header !== "evidence" || separateSource) &&
+      populated.length > 0 &&
+      populated.filter(containsReference).length * 2 < populated.length;
+    if (evidence || mixed) return [index];
+    return !SOURCE_COLUMN.test(header) && !ambiguousId ? [index] : [];
   });
 }
 

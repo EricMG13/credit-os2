@@ -3,8 +3,9 @@
 The process holds the provider key and can start paid runs (each at its pathway's cap,
 ``PATHWAY_CAP_USD``), has no login and is reachable from other machines, so every request is
 hostile input. Plain ``http.server``; no framework. The rules below that are not about one route
-are implemented once, in ``deploy_workflow.http_base``, which Signal's service shares; this
-docstring is their specification. Every request is checked before any body byte is read:
+are implemented once, in ``deploy_workflow.http_base``; this docstring is their specification.
+The React application's server (``react_frontend``) is this one with its own routes added, Signal's
+among them, so they pass the same checks. Every request is checked before any body byte is read:
 
 * ``Host`` must be exactly ``<host>:<port>`` as started (and ``localhost:<port>`` when the host is
   ``127.0.0.1``); otherwise 403. On port 80 the port may be left out of ``Host`` and ``Origin``.
@@ -76,12 +77,86 @@ failure is 500 ``{"error": "the service failed; see its log"}`` (its cause goes 
     200 ``prior.inputs``: the earlier run's context (dates blank), file names and sizes (never file
     content), level, modules and turns; ``error`` (relative names only) when the folder's listing
     was refused. 404 for an unknown run.
+``GET /api/runs/<run id>/resume``
+    200: the resume preview for a stopped, capped or interrupted run with at least one accepted
+    module (accepted and remaining modules, remaining estimate, hold, cap, prior,
+    ``actor_locked``, ``submitted_by`` and the resume ``digest`` to approve), and records the
+    per-actor issued approval. 404 for an unknown run; 400 when the run cannot be resumed.
+``POST /api/runs/<run id>/resume``
+    Header ``X-Shown-Cap: <USD>``: the resume cap the page displays; 400 when absent or not the
+    issued resume cap. Body ``{"approved": true, "digest": "<digest>", "submitted_by": "<name>"}``.
+    200 ``{"run", "status", "resumed_from", "retained_modules", "cap"}``. Repeating it with the
+    same ``digest`` returns the same run.
 ``GET /api/issuers/<issuer id>`` (``[a-z0-9-]{1,40}``)
     200 ``prior.issuer``: ``{"runs", "latest_as_of", "latest_run", "issuer_name"}``.
 ``POST /api/submissions/<id>/carry``
-    Body ``{"run": "<run id>"}``. 200 ``{"carried": [...], "kept": [...]}``: the run's stored
-    files copied into the submission, a name already held kept. 404 for an unknown run or
+    Body ``{"run": "<run id>", "leave_out": ["<file name>", ...]}`` (``leave_out`` may be left
+    out: none). 200 ``{"carried": [...], "kept": [...]}``: the run's stored files copied into the
+    submission, a name already held kept. A ``leave_out`` name (compared as the disk compares
+    names) is not copied and does not count toward the file and size limits; a name that is not
+    one of the run's files is a 400. An earlier file with the same bytes as a file already in the
+    submission under another name is not copied and is reported as ``"same_content": {"<earlier
+    name>": "<stored name>"}`` (the key is present only then); an upload made after the carry is
+    not compared. 404 for an unknown run or
     submission; 400 for a bad body, a run with no stored documents or any other refusal.
+``POST /api/submissions/<id>/reference-portfolio/files?name=<percent-encoded UTF-8 file name>``
+    One file of the submission's comparison portfolio (``reference_portfolio``): a reference
+    portfolio the analyst supplies for this run, optional in every pathway and never a source
+    document (it is not in ``reading``, ``documents`` or the run's files). The body is the file's
+    raw bytes, a .csv or .xlsx file of at most ``reference_portfolio.MAX_FILE`` bytes, at most
+    ``reference_portfolio.MAX_FILES`` files; the name has no folder. 200 ``{"name": "<stored
+    name>"}``; a name already stored is replaced. 400 for a bad name, a limit or a submission
+    already submitted.
+``DELETE /api/submissions/<id>/reference-portfolio/files?name=<file name>``
+    No body. 200 ``{"name": "<name>"}``; 400 when it is not stored.
+``POST /api/submissions/<id>/reference-portfolio``
+    Body ``{"name": "<the analyst's name for the portfolio>", "holds": "loans" | "bonds" | ""}``
+    (``holds`` may be left out: not stated). The name is trimmed, at most 80 printable characters;
+    400 otherwise. 200: the reading below.
+``GET /api/submissions/<id>/reference-portfolio``
+    200 ``{"name", "holds", "files": [<stored names>], "portfolio", "error"}``. ``portfolio`` is
+    null with no file, or when the files cannot be read as a portfolio, and then ``error`` is a
+    sentence for a reader (the rest of the submission stays usable); otherwise ``{"name", "kind":
+    "custom", "as_of": "YYYY-MM-DD" | null, "positions", "unpriced", "limits", "found",
+    "not_found", "findings"}``: the counts of positions, of positions with no price and of limits,
+    the fields the holdings supplied and did not, and the reader's findings. While a portfolio
+    file is stored the summary carries the same object as ``reference_portfolio`` and its digest
+    covers the name, ``holds`` and each file; a portfolio that cannot be read makes the summary an
+    ``error`` until it is replaced or removed. Submit stores the approved portfolio for the run.
+``DELETE /api/submissions/<id>/reference-portfolio``
+    No body. 200 ``{"removed": true}``: the files and the name are gone (none is not an error).
+``GET /api/reference-portfolios``
+    The standing reference portfolios (``standing_portfolios``), read from their store alone: it
+    never fetches. 200 ``{"portfolios": [{"key", "name", "kind", "as_of", "stored_at",
+    "positions", "failure", "error", "fetchable"}, ...]}``, one per standing key (``clo``,
+    ``lvln``, ``jnk``): ``as_of`` (YYYY-MM-DD), ``stored_at`` (ISO time, UTC) and ``positions``
+    are the stored set's, null with none; ``failure`` is ``{"message", "at"}`` of the last failed
+    fetch since that set was stored, or null; ``error`` says why a stored file cannot be read
+    (without the key: it is shown on the portfolio's own line), or null; ``fetchable`` is whether
+    the service fetches the key's file (the two funds).
+``POST /api/reference-portfolios/<key>/refresh``
+    No body. The analyst's "fetch latest": one fetch of the key's holdings file. 200 ``{"key",
+    "name", "outcome": "stored" | "kept" | "failed", "as_of", "stored_at", "file_as_of",
+    "message", "columns_gained", "columns_lost", "portfolios"}``: the set in the store after the
+    fetch, the date the fetched file states, a sentence for a reader on ``kept`` and ``failed``,
+    the columns (in a reader's words) the file has and the previous set's had not and the
+    reverse, and the listing after the fetch. A failure leaves the previous set as it was. 400
+    for a key with no file to fetch (nothing is fetched), 404 for a key that is not a standing
+    one, 409 while that key is being fetched or replaced.
+``POST /api/reference-portfolios/ensure``
+    No body. Fetches each fetchable key with no stored set and no recorded failure (a key being
+    fetched is skipped), then 200: the listing. After a failure only ``refresh`` fetches again.
+``POST /api/reference-portfolios/<key>/files?name=<percent-encoded UTF-8 file name>``
+    One file of a set the analyst supplies for a standing key, staged under the comparison
+    portfolio's rules and limits. 200 ``{"name": "<stored name>"}``.
+``DELETE /api/reference-portfolios/<key>/files``
+    No body. 200 ``{"cleared": true}``: every staged file of the key is removed.
+``POST /api/reference-portfolios/<key>``
+    No body. Reads the staged files as the key's set and stores it, replacing the one before;
+    the staged files are removed whatever the outcome. 200 ``{"portfolio": {...}, "portfolios":
+    [...]}``: what was read (the comparison portfolio's ``portfolio`` shape) and the listing. 400
+    with a sentence for a reader, the stored set kept, when nothing is staged or the files are
+    not a dated portfolio; 409 while the key is being fetched or replaced.
 ``GET /library/downloads/<path>``
     A read-only file under ``_engine/library/downloads``. The final path (``index.html``
     appended for a folder) must be a regular file inside that folder. Other legacy static-library
@@ -102,6 +177,7 @@ wildcard address (``0.0.0.0``, ``::``, or any spelling that resolves to one) can
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import logging
 import re
 import sys
@@ -110,6 +186,7 @@ import time
 import urllib.parse
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from decimal import Decimal
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, BinaryIO, cast
@@ -119,8 +196,9 @@ from deploy_workflow import http_base
 from deploy_workflow.http_base import Body, Reply, refuse
 from deploy_workflow.inbox import activity, runs, teams
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.inbox.plain_reason import served_reason
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
-from deploy_workflow.run_start import prior, submissions
+from deploy_workflow.run_start import prior, reference_portfolio, standing_portfolios, submissions
 from deploy_workflow.run_start.submissions import Answers
 
 __all__ = ["Handler", "main", "make_server"]
@@ -141,9 +219,14 @@ _LIBRARY_POLICY = "connect-src 'none'; form-action 'none'; frame-ancestors 'self
 _UNKNOWN = "unknown submission"  # the text submissions raises for an id it does not hold
 _UNKNOWN_RUN = "unknown run"  # the text prior raises for a run id with no record
 _SUBMISSION = re.compile(r"/api/submissions/([^/]+)/(files|reading|summary|submit|carry)")
+_REFERENCE = re.compile(r"/api/submissions/([^/]+)/reference-portfolio(/files)?")
+PREPARATION_DENIAL = "only an Analyst or Admin can prepare or submit a run"
+PREPARERS = frozenset({"analyst", "admin"})
+_STANDING = re.compile(r"/api/reference-portfolios(?:/([a-z0-9_-]{1,64})(/refresh|/files)?)?")
 _RUN_ID = r"[0-9A-Za-z._-]{1,80}"
 _RUN = re.compile(rf"/api/runs/({_RUN_ID})")
 _RUN_INPUTS = re.compile(rf"/api/runs/({_RUN_ID})/inputs")
+_RUN_RESUME = re.compile(rf"/api/runs/({_RUN_ID})/resume")
 _ISSUER = re.compile(r"/api/issuers/([a-z0-9-]{1,40})")
 _NO_FILES = "that run has no stored documents"
 _RUN_FIELDS = (
@@ -160,15 +243,46 @@ _RUN_FIELDS = (
     "stalled",
 )
 _DOWNLOADS = "/library/downloads/"
+_OFFICE_REFUSAL = "Use the authenticated application for office access. Run Start is local only."
 SHOWN_CAP_HEADER = "X-Shown-Cap"  # the cap the page displays, sent with summary and submit
-_HOSTNAME = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
+
+
+def requires_preparer(method: str, path: str) -> bool:
+    """Whether this exact run-start route requires an Analyst or Admin."""
+    if method == "POST" and path == "/api/submissions":
+        return True
+    if found := _SUBMISSION.fullmatch(path):
+        action = found[2]
+        return (method, action) in {
+            ("GET", "reading"),
+            ("POST", "files"),
+            ("DELETE", "files"),
+            ("POST", "summary"),
+            ("POST", "submit"),
+            ("POST", "carry"),
+        }
+    if reference := _REFERENCE.fullmatch(path):
+        files = reference[2] == "/files"
+        return (method, files) in {
+            ("GET", False),
+            ("POST", False),
+            ("POST", True),
+            ("DELETE", False),
+            ("DELETE", True),
+        }
+    if (standing := _STANDING.fullmatch(path)) and standing[1]:
+        return method == "POST" or (method == "DELETE" and standing[2] == "/files")
+    if _RUN_RESUME.fullmatch(path):
+        return method in ("GET", "POST")
+    return False
 
 
 class _Server(http_base.Server):
     scheduler: Scheduler
+    standing: standing_portfolios.Desk  # the standing portfolios' locks and fetch wiring
 
-    def connection_limits(self) -> tuple[int, int | None]:
-        return MAX_CONNECTIONS, None  # no ceiling per remote address
+    def connection_limits(self) -> int:
+        return MAX_CONNECTIONS
 
 
 class Handler(http_base.Handler):
@@ -177,6 +291,10 @@ class Handler(http_base.Handler):
     logger = log
 
     # -- plumbing ---------------------------------------------------------------------------
+
+    def run_actor(self) -> submissions.RunActor | None:
+        """An authenticated app may supply an actor; the standalone service remains unbound."""
+        return None
 
     @property
     def _service(self) -> _Server:
@@ -208,19 +326,37 @@ class Handler(http_base.Handler):
             raise refuse(400, "the request needs exactly one name")
         return names[0]
 
-    def _require_shown_cap(self, answers: Any) -> None:
+    def _require_shown_cap(self, answers: Any, sid: str | None = None) -> None:
         """Refuse a summary or submit whose page did not show the pathway's cap.
 
         The page sends the cap it displays in the ``X-Shown-Cap`` header (ruling
         2026-11-15-pathway-tiers-and-caps): the approved summary is the paid action, so what the
         analyst saw must be what is enforced. A page loaded before a cap changed sends none or
         another figure. Answers with no known pathway, or a deactivated one, are left to the
-        summary's and Submit's own refusals."""
+        summary's and Submit's own refusals.
+
+        A custom run's cap is computed by the launcher, so a summary request shows the ceiling (the
+        page has no computed cap yet) and a submit (``sid`` given) shows the cap the latest summary
+        issued; a submit with no issued cap shows none and is refused."""
         try:
             pathway = answers["context"]["run"]["pathway"]
-            cap = None if pathway in DEACTIVATED_PATHWAYS else PATHWAY_CAP_USD.get(pathway)
+            cap: Decimal | str | None = (
+                None if pathway in DEACTIVATED_PATHWAYS else PATHWAY_CAP_USD.get(pathway)
+            )
         except (KeyError, TypeError):
             return
+        if pathway == submissions.CUSTOM and sid is not None:
+            # A repeated submit (a lost reply) finds its run already taken and the issued file
+            # released: it must show that run's cap, and `submit` then returns the record.
+            taken = self._service.scheduler.record_of_submission(sid)
+            cap_text = (
+                taken.cap
+                if taken is not None
+                else self._guarded(lambda: submissions.issued_cap(self._layout, sid))
+            )
+            if not cap_text:
+                raise refuse(400, submissions.NO_SUMMARY_ISSUED)
+            cap = cap_text
         if cap is not None and self.headers.get_all(SHOWN_CAP_HEADER) != [str(cap)]:
             raise refuse(
                 400,
@@ -242,15 +378,23 @@ class Handler(http_base.Handler):
             raise refuse(404, "not found")
         if path == "/activity.js":
             raise self._file(self._layout.engine, "activity.js", direct=True)
+        if path == "/api/reference-portfolios":
+            raise Reply(200, standing_portfolios.listing(self._layout))
         found = _SUBMISSION.fullmatch(path)
         if found and found[2] == "reading":
             raise Reply(200, self._guarded(lambda: submissions.reading(self._layout, found[1])))
+        reference = _REFERENCE.fullmatch(path)
+        if reference and not reference[2]:
+            sid = reference[1]
+            raise Reply(200, self._guarded(lambda: reference_portfolio.reading(self._layout, sid)))
         inputs = _RUN_INPUTS.fullmatch(path)
         if inputs:
             raise Reply(200, self._guarded(lambda: prior.inputs(self._layout, inputs[1])))
         issuer = _ISSUER.fullmatch(path)
         if issuer:
             raise Reply(200, prior.issuer(self._layout, issuer[1]))
+        if resume := _RUN_RESUME.fullmatch(path):
+            raise Reply(200, self._resume_preview(resume[1]))
         run = _RUN.fullmatch(path)
         if run:
             raise Reply(200, self._run(run[1]))
@@ -258,6 +402,12 @@ class Handler(http_base.Handler):
     def _post(self, url: urllib.parse.SplitResult) -> None:
         if url.path == "/api/submissions":
             raise Reply(200, {"id": self._guarded(lambda: submissions.new(self._layout))})
+        if reference := _REFERENCE.fullmatch(url.path):
+            self._post_reference(reference[1], url.query if reference[2] else None)
+        if (standing := _STANDING.fullmatch(url.path)) and standing[1]:
+            self._post_standing(standing[1], standing[2], url.query)
+        if resume := _RUN_RESUME.fullmatch(url.path):
+            self._resume(resume[1], self._json_body())
         found = _SUBMISSION.fullmatch(url.path)
         if not found:
             return
@@ -270,12 +420,69 @@ class Handler(http_base.Handler):
             raise Reply(200, self._guarded(lambda: self._summary(sid, answers)))
         if action == "submit":
             body = self._json_body()
-            self._require_shown_cap(body.get("answers") if isinstance(body, dict) else None)
+            self._require_shown_cap(body.get("answers") if isinstance(body, dict) else None, sid)
             self._submit(sid, body)
         if action == "carry":
             self._carry(sid, self._json_body())
 
+    def _post_reference(self, sid: str, query: str | None) -> None:
+        """A comparison portfolio file (``query`` holds its name), or its name and what it holds."""
+        if query is not None:
+            name, length = self._name(query), self.content_length()
+            body = cast(BinaryIO, Body(self.rfile))
+            stored = self._guarded(
+                lambda: reference_portfolio.add_file(self._layout, sid, name, body, length)
+            )
+            raise Reply(200, {"name": stored})
+        given = self._json_body()
+        if not isinstance(given, dict):
+            raise refuse(400, "the request needs the portfolio's name")
+        raise Reply(
+            200,
+            self._guarded(
+                lambda: reference_portfolio.name_it(
+                    self._layout, sid, given.get("name"), given.get("holds", "")
+                )
+            ),
+        )
+
+    def _post_standing(self, key: str, tail: str | None, query: str) -> None:
+        """A standing portfolio's action: the first fetches, a fetch, a staged file or the read.
+        Times are the scheduler's clock in UTC, as Submit stamps a run's own portfolio."""
+        layout, desk = self._layout, self._service.standing
+        now = self._service.scheduler.now().astimezone(UTC)
+        if key == "ensure" and tail is None:
+            listed = self._guarded(lambda: standing_portfolios.ensure_absent(layout, desk, now))
+            raise Reply(200, listed)
+        if tail == "/refresh":
+            done = self._guarded(lambda: standing_portfolios.refresh(layout, desk, key, now))
+            raise Reply(200, done)
+        if tail == "/files":
+            name, length = self._name(query), self.content_length()
+            body = cast(BinaryIO, Body(self.rfile))
+            stored = self._guarded(
+                lambda: standing_portfolios.add_file(layout, key, name, body, length)
+            )
+            raise Reply(200, {"name": stored})
+        read = self._guarded(lambda: standing_portfolios.supply(layout, desk, key, now))
+        raise Reply(200, read)
+
+    def _delete_reference(self, sid: str, query: str | None) -> None:
+        if query is None:
+            self._guarded(lambda: reference_portfolio.remove(self._layout, sid))
+            raise Reply(200, {"removed": True})
+        name = self._name(query)
+        self._guarded(lambda: reference_portfolio.remove_file(self._layout, sid, name))
+        raise Reply(200, {"name": name})
+
     def _delete(self, url: urllib.parse.SplitResult) -> None:
+        if reference := _REFERENCE.fullmatch(url.path):
+            self._delete_reference(reference[1], url.query if reference[2] else None)
+        standing = _STANDING.fullmatch(url.path)
+        if standing and standing[1] and standing[2] == "/files":
+            key = standing[1]
+            self._guarded(lambda: standing_portfolios.clear(self._layout, key))
+            raise Reply(200, {"cleared": True})
         found = _SUBMISSION.fullmatch(url.path)
         if found and found[2] == "files":
             name = self._name(url.query)
@@ -283,11 +490,18 @@ class Handler(http_base.Handler):
             raise Reply(200, {"name": name})
 
     def _guarded(self, action: Any) -> Any:
-        """The result of ``action``; a ``Refused`` becomes its 400 (404 for an unknown id)."""
+        """The result of ``action``; a ``Refused`` becomes its 400 (404 for an unknown id or
+        standing portfolio), a standing portfolio that is busy a 409."""
         try:
             return action()
+        except standing_portfolios.Busy as busy:
+            raise refuse(409, str(busy)) from None
         except submissions.Refused as refusal:
-            missing = str(refusal) in (_UNKNOWN, _UNKNOWN_RUN)
+            missing = isinstance(refusal, submissions.NotFound) or str(refusal) in (
+                _UNKNOWN,
+                _UNKNOWN_RUN,
+                standing_portfolios.UNKNOWN,
+            )
             raise refuse(404 if missing else 400, str(refusal)) from None
 
     def _upload(self, sid: str, name: str) -> None:
@@ -303,17 +517,21 @@ class Handler(http_base.Handler):
         run = body.get("run") if isinstance(body, dict) else None
         if not isinstance(run, str) or not re.fullmatch(_RUN_ID, run):
             raise refuse(400, "the request needs the id of an earlier run")
+        leave_out = body.get("leave_out", [])
+        if not isinstance(leave_out, list) or not all(isinstance(n, str) for n in leave_out):
+            raise refuse(400, "leave_out must be a list of file names")
 
-        def copy() -> dict[str, list[str]]:
+        def copy() -> dict[str, Any]:
             _, folder = prior.source(self._layout, run)
             if folder is None:
                 raise submissions.Refused(_NO_FILES)
-            return submissions.carry(self._layout, sid, folder)
+            return submissions.carry(self._layout, sid, folder, leave_out)
 
         raise Reply(200, self._guarded(copy))
 
     def _summary(self, sid: str, answers: Any) -> dict[str, Any]:
-        result = submissions.summary(self._layout, sid, answers)
+        actor = self.run_actor()
+        result = self._service.scheduler.issue_summary(sid, answers, actor)
         if result.get("digest"):
             result["copilot_verified"] = self._service.scheduler.model_available(
                 result["model"], result["effort"]
@@ -323,14 +541,81 @@ class Handler(http_base.Handler):
     def _submit(self, sid: str, body: Any) -> None:
         if not isinstance(body, dict) or not isinstance(body.get("digest"), str):
             raise refuse(400, "the request needs the answers and the digest of the summary")
+        actor = self.run_actor()
         record = self._guarded(
             lambda: self._service.scheduler.submit(
                 sid,
                 cast(Answers, body.get("answers")),
                 body["digest"],  # checked by submit
+                actor=actor,
             )
         )
         raise Reply(200, {"run": record.id, "status": record.status})
+
+    def _require_resume_shown_cap(
+        self, run_id: str, digest: str, actor: submissions.RunActor | None
+    ) -> None:
+        """Refuse a resume whose page did not show the issued resume spending cap."""
+        approval = self._guarded(
+            lambda: submissions.issued_resume_approval(self._layout, run_id, actor)
+        )
+        if approval.digest and approval.cap:
+            expected_cap = approval.cap
+        else:
+            taken = self._guarded(
+                lambda: self._service.scheduler.record_of_resume(run_id, digest, actor)
+            )
+            if taken is None:
+                raise refuse(400, submissions.NO_SUMMARY_ISSUED)
+            expected_cap = taken.cap
+        if self.headers.get_all(SHOWN_CAP_HEADER) != [expected_cap]:
+            raise refuse(
+                400,
+                f"this page is out of date: it does not show the resume spending cap of USD "
+                f"{expected_cap}. Review the resume summary again.",
+            )
+
+    def _resume_preview(self, run_id: str) -> dict[str, Any]:
+        sites = self.headers.get_all("Sec-Fetch-Site") or []
+        if any(site.strip().lower() not in ("", "same-origin", "none") for site in sites):
+            raise refuse(403, "cross-site request refused")
+        preview = cast(
+            dict[str, Any],
+            self._guarded(
+                lambda: self._service.scheduler.issue_resume_preview(run_id, self.run_actor())
+            ),
+        )
+        if isinstance(preview.get("reason"), str):
+            preview["reason"] = served_reason(self._layout, preview["reason"])
+        return preview
+
+    def _resume(self, run_id: str, body: Any) -> None:
+        if not isinstance(body, dict) or body.get("approved") is not True:
+            raise refuse(400, "the request needs explicit approval and the resume preview digest")
+        digest = body.get("digest")
+        submitted_by = body.get("submitted_by", "")
+        if not isinstance(digest, str) or not digest or not isinstance(submitted_by, str):
+            raise refuse(400, "the request needs explicit approval and the resume preview digest")
+        actor = self.run_actor()
+        self._require_resume_shown_cap(run_id, digest, actor)
+        record = self._guarded(
+            lambda: self._service.scheduler.resume(
+                run_id,
+                digest,
+                actor=actor,
+                submitted_by=submitted_by,
+            )
+        )
+        raise Reply(
+            200,
+            {
+                "run": record.id,
+                "status": record.status,
+                "resumed_from": record.resumed_from,
+                "retained_modules": list(record.retained_modules),
+                "cap": record.cap,
+            },
+        )
 
     def _run(self, run_id: str) -> dict[str, Any]:
         records, unreadable = runs.load_readable(self._layout)
@@ -341,8 +626,10 @@ class Handler(http_base.Handler):
             raise refuse(404, "unknown run")
         shown = activity.snapshot(self._layout, [record], now=datetime.now(UTC))["runs"][0]
         # A run with no folder yet has no events: every module waits.
-        shown.setdefault("modules", activity.module_states(record.pathway, []))
+        shown.setdefault("modules", activity.module_states(record.pathway, [], record.modules))
         answer = {key: shown[key] for key in _RUN_FIELDS if key in shown}
+        if isinstance(answer.get("reason"), str):  # the stored text keeps the server's paths
+            answer["reason"] = served_reason(self._layout, answer["reason"])
         if record.status == "finished":
             answer["library_report"] = self._library_report(record.id)
         return answer
@@ -351,47 +638,34 @@ class Handler(http_base.Handler):
         """The connected report route for this finished run."""
         return f"/report/{urllib.parse.quote(run_id, safe='')}"
 
-    def _file(self, base: Path, relative: str, *, direct: bool) -> Reply:
+    def _file(
+        self,
+        base: Path,
+        relative: str,
+        *,
+        direct: bool,
+        cache_control: str | None = "no-store",
+    ) -> Reply:
         """A library file's reply: its page may not call this API and is framed only by itself."""
         headers = {"Content-Security-Policy": _LIBRARY_POLICY, "X-Frame-Options": "SAMEORIGIN"}
+        if cache_control is not None:
+            headers["Cache-Control"] = cache_control
         return http_base.contained_file(base, relative, direct=direct, headers=headers, logger=log)
 
 
-def signal_link(url: str) -> str:
-    """The normalised ``http://<host>:<port>/`` of a Signal address; ValueError otherwise."""
-    if not url.isascii() or not url.isprintable() or any(c in " \"'<>[]" for c in url):
-        raise ValueError("--signal-url: printable ASCII without spaces or quotes")
-    parts = urllib.parse.urlsplit(url)
-    host = parts.hostname or ""
-    try:
-        port = parts.port
-    except ValueError:
-        port = None
-    if (
-        not url.startswith("http://")
-        or not _HOSTNAME.fullmatch(host)
-        or port is None
-        or not 1 <= port <= 65535
-        or parts.path not in ("", "/")
-        or parts.query
-        or parts.fragment
-        or "@" in parts.netloc
-        or url.endswith(("?", "#"))
-    ):
-        raise ValueError("--signal-url: pass http://<host>:<port>/ (no path, query or login)")
-    return f"http://{host}:{port}/"
-
-
-def make_server(
-    scheduler: Scheduler, host: str, port: int, signal_url: str = ""
-) -> ThreadingHTTPServer:
-    """A server bound to ``host:port`` (port 0 picks one); not yet serving.
-
-    ``signal_url`` remains validated for callers that expose a Signal link in their own UI."""
-    if signal_url:
-        signal_link(signal_url)
+def make_server(scheduler: Scheduler, host: str, port: int) -> ThreadingHTTPServer:
+    """A server bound to ``host:port`` (port 0 picks one); not yet serving."""
+    if http_base.wildcard(host):
+        raise ValueError(http_base.WILDCARD_MESSAGE)
+    if host not in ("127.0.0.1", "localhost"):
+        raise ValueError(_OFFICE_REFUSAL)
     server = _Server((host, port), Handler)
+    bound = ipaddress.ip_address(str(server.server_address[0]).partition("%")[0])
+    if not bound.is_loopback:
+        server.server_close()
+        raise ValueError(_OFFICE_REFUSAL)
     server.scheduler = scheduler
+    server.standing = standing_portfolios.Desk()
     return server
 
 
@@ -403,7 +677,6 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--max-running", type=int, default=defaults.max_running)
     parser.add_argument("--max-per-day", type=int, default=defaults.max_per_day)
-    parser.add_argument("--signal-url", help="http://<host>:<port>/ of Signal: adds a rail link")
     return parser
 
 
@@ -420,6 +693,8 @@ def _refusal(args: argparse.Namespace) -> str | None:
         return "--max-running and --max-per-day must be at least 1"
     if http_base.wildcard(args.host):
         return http_base.WILDCARD_MESSAGE
+    if args.host not in ("127.0.0.1", "localhost"):
+        return _OFFICE_REFUSAL
     return None
 
 
@@ -428,11 +703,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     refusal = _refusal(args)
     if refusal:
         print(refusal, file=sys.stderr)
-        return 2
-    try:
-        signal_url = "" if args.signal_url is None else signal_link(args.signal_url)
-    except ValueError as error:
-        print(error, file=sys.stderr)
         return 2
     try:
         settings = Settings(
@@ -446,7 +716,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(error, file=sys.stderr)
         return 2
     try:
-        server = make_server(scheduler, args.host, args.port, signal_url)
+        server = make_server(scheduler, "127.0.0.1", args.port)
     except (OSError, OverflowError) as error:  # the address is taken or is not one
         scheduler.close()
         print(f"cannot listen on {args.host}:{args.port}: {error}", file=sys.stderr)

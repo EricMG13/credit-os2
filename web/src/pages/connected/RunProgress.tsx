@@ -2,13 +2,11 @@ import { useEffect, useState } from "react";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
-import { Card } from "@/components/card/Card";
+import { Pipeline, PipelineKey } from "@/components/pipeline";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageHeader } from "../../shell/PageHeader";
-import { ModuleSteps } from "../run/activity/ModuleSteps";
 import { Feed } from "../run/activity/Feed";
-import { Summary } from "../run/activity/Summary";
 import { TextLink } from "../run/TextLink";
 import {
   getReport,
@@ -19,10 +17,25 @@ import {
   RequestError,
   serviceText,
   type Mode,
-  type ConnectedRun,
   type RunStatus,
 } from "./api";
 import { Breadcrumb } from "./layout";
+import { Bento, Figure, GapNote, Tile, Well } from "./report/overview/Tile";
+import {
+  HEADER_BLOCK,
+  HEADER_GRID,
+  ElapsedLine,
+  pipelineStages,
+  ResumeApprovalModal,
+  ResumedNotice,
+  SPEND_BLOCK,
+  SpendBlock,
+  stoppedAt,
+  useCanPrepare,
+  type ResumeAccepted,
+  type RunWithResume,
+} from "./runProgressParts";
+import { Meter } from "./runMeter";
 import {
   asOfDate,
   elapsedFigure,
@@ -30,6 +43,7 @@ import {
   finishedFigure,
   moduleSteps,
   spendFigure,
+  spendParts,
 } from "./runFigures";
 import { isUnreachable } from "./useResource";
 
@@ -52,6 +66,17 @@ const REPORT_WAIT_MS = 10_000;
 type Problem = "missing" | "unreachable" | "failed";
 /** A finished run's report: not there yet, there, not there after the wait, or unreadable. */
 type ReportState = "pending" | "ready" | "absent" | "unreachable" | "failed";
+
+/** A reason as a sentence: the service's words, closed with a full stop where it left none. */
+function sentence(text: string) {
+  const trimmed = text.trim();
+  return /[.!?…]$/u.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+/** The clock time of a service timestamp ("11:46:38"); nothing for any other text. */
+function clockOf(at: string | null | undefined) {
+  return at && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/u.test(at) ? at.slice(11, 19) : undefined;
+}
 
 function problemOf(failure: unknown): Problem {
   if (failure instanceof RequestError && failure.status === 404) return "missing";
@@ -94,80 +119,40 @@ const REPORT_PROBLEMS = {
   },
 } as const;
 
-type Sinks = {
-  setRun: (run: ConnectedRun) => void;
-  setProblem: (problem: Problem | undefined) => void;
-  setReport: (state: ReportState) => void;
-  setNotAssessable: (update: (current: string[]) => string[]) => void;
-};
-
-/** Polls the run (and, once finished, its report) until it settles; returns the stop function. */
-function startPolling(id: string, rechecks: number, sinks: Sinks): () => void {
-  const { setRun, setProblem, setReport, setNotAssessable } = sinks;
-  const controller = new AbortController();
-  const { signal } = controller;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  // Pressing "Check for report" asks once and is answered at once; only the first look waits.
-  let finishedAt: number | undefined = rechecks > 0 ? 0 : undefined;
-  const cancelled = () => signal.aborted;
-  const waitOver = () => Date.now() - (finishedAt ?? Date.now()) >= REPORT_WAIT_MS;
-  function schedule() {
-    if (!cancelled())
-      timer = setTimeout(() => {
-        void poll();
-      }, POLL_MS);
-  }
-  async function reportState(giveUp: boolean): Promise<ReportState> {
-    try {
-      const publication = await getReport(id, signal);
-      if (!cancelled())
-        setNotAssessable((current) => [
-          ...new Set([...current, ...(publication.not_assessable ?? [])]),
-        ]);
-      return "ready";
-    } catch (failure) {
-      if (isPendingReport(failure)) return giveUp ? "absent" : "pending";
-      return isUnreachable(failure) ? "unreachable" : "failed";
-    }
-  }
-  async function finishedLook() {
-    finishedAt ??= Date.now();
-    // Decided once per look: the same answer chooses the state and whether to look again.
-    const giveUp = waitOver();
-    const state = await reportState(giveUp);
-    if (cancelled()) return;
-    setReport(state);
-    if (state !== "ready" && state !== "absent" && !giveUp) schedule();
-  }
-  async function poll() {
-    try {
-      const next = await getRun(id, signal);
-      if (cancelled()) return;
-      setRun(next);
-      setNotAssessable(() =>
-        (next.module_outputs ?? [])
-          .filter((output) => output.assessment === "not-assessable")
-          .map((output) => output.module),
-      );
-      setProblem(undefined);
-      if (next.status === "queued" || next.status === "running") schedule();
-      else if (next.status === "finished") await finishedLook();
-    } catch (failure) {
-      if (cancelled()) return;
-      const found = problemOf(failure);
-      setProblem(found);
-      if (found !== "missing") schedule();
-    }
-  }
-  void poll();
-  return () => {
-    controller.abort();
-    clearTimeout(timer);
-  };
-}
-
-function useRunPolling(id: string) {
-  const [run, setRun] = useState<ConnectedRun>();
+export function RunProgress({
+  id,
+  mode,
+  initialResume,
+  onNavigate,
+}: {
+  id: string;
+  mode: Mode;
+  initialResume?: boolean;
+  onNavigate?: (path: string) => void;
+}) {
+  const [run, setRun] = useState<RunWithResume>();
+  const canPrepare = useCanPrepare();
+  const wantsResume =
+    initialResume ??
+    (typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("resume") === "1");
+  const navigate =
+    onNavigate ??
+    ((path: string) => {
+      window.location.assign(path);
+    });
+  const [dismissedForId, setDismissedForId] = useState<string | null>(null);
+  const [manualOpenForId, setManualOpenForId] = useState<string | null>(null);
+  const autoOpen = Boolean(
+    wantsResume && canPrepare && run?.resumable && !run.active_resume && dismissedForId !== id,
+  );
+  const resumeOpen = manualOpenForId === id || autoOpen;
+  // The state leads the tab's title: a run left in a background tab says there whether it landed.
+  const issuer = run?.issuer_name;
+  const state = run ? WORDS[run.status] : undefined;
+  useEffect(() => {
+    document.title = `${state ? `${state} · ` : ""}${issuer || "Run progress"}${issuer ? " run" : ""} — Credit OS`;
+  }, [issuer, state]);
   // Reading the run and reading its report fail apart, so one poll never clears the other's
   // alert: an alert that is removed and inserted again is announced again.
   const [problem, setProblem] = useState<Problem>();
@@ -176,10 +161,69 @@ function useRunPolling(id: string) {
   // Counts of presses of "Try again" (the run) and "Check for report" (the report); each restarts the poll.
   const [retries, setRetries] = useState(0);
   const [rechecks, setRechecks] = useState(0);
-  useEffect(
-    () => startPolling(id, rechecks, { setRun, setProblem, setReport, setNotAssessable }),
-    [id, retries, rechecks],
-  );
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Pressing "Check for report" asks once and is answered at once; only the first look waits.
+    let finishedAt: number | undefined = rechecks > 0 ? 0 : undefined;
+    const cancelled = () => signal.aborted;
+    const waitOver = () => Date.now() - (finishedAt ?? Date.now()) >= REPORT_WAIT_MS;
+    function schedule() {
+      if (!cancelled())
+        timer = setTimeout(() => {
+          void poll();
+        }, POLL_MS);
+    }
+    async function reportState(giveUp: boolean): Promise<ReportState> {
+      try {
+        const publication = await getReport(id, signal);
+        if (!cancelled())
+          setNotAssessable((current) => [
+            ...new Set([...current, ...(publication.not_assessable ?? [])]),
+          ]);
+        return "ready";
+      } catch (failure) {
+        if (isPendingReport(failure)) return giveUp ? "absent" : "pending";
+        return isUnreachable(failure) ? "unreachable" : "failed";
+      }
+    }
+    async function poll() {
+      try {
+        const next = await getRun(id, signal);
+        if (cancelled()) return;
+        setRun(next);
+        setNotAssessable(
+          (next.module_outputs ?? [])
+            .filter((output) => output.assessment === "not-assessable")
+            .map((output) => output.module),
+        );
+        setProblem(undefined);
+        if (next.status === "queued" || next.status === "running") {
+          schedule();
+        } else if (next.status === "finished") {
+          finishedAt ??= Date.now();
+          // Decided once per look: the same answer chooses the state and whether to look again.
+          const giveUp = waitOver();
+          const state = await reportState(giveUp);
+          if (cancelled()) return;
+          setReport(state);
+          if (state !== "ready" && state !== "absent" && !giveUp) schedule();
+        }
+      } catch (failure) {
+        if (cancelled()) return;
+        const found = problemOf(failure);
+        setProblem(found);
+        if (found !== "missing") schedule();
+      }
+    }
+    void poll();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [id, retries, rechecks]);
+
   // The alert stays until the new answer arrives, so the button that was pressed keeps its place.
   const tryAgain = () => {
     setRetries((count) => count + 1);
@@ -187,11 +231,12 @@ function useRunPolling(id: string) {
   const checkAgain = () => {
     setRechecks((count) => count + 1);
   };
-  return { run, problem, report, notAssessable, tryAgain, checkAgain };
-}
-
-function assessmentGapsOf(run: ConnectedRun | undefined, notAssessable: string[]): string[] {
-  return (
+  const restartable = run && RESTARTABLE.includes(run.status);
+  const live = run?.status === "queued" || run?.status === "running";
+  const lines = run ? feedLines(run) : [];
+  // The report's own row is its delivery, not a module: `moduleName` keeps its name as written.
+  const steps = run ? moduleSteps(run, live, notAssessable) : [];
+  const assessmentGaps =
     run?.modules
       .filter(
         ([code, state]) =>
@@ -202,203 +247,32 @@ function assessmentGapsOf(run: ConnectedRun | undefined, notAssessable: string[]
             (output) => output.module === code && output.assessment !== null,
           ),
       )
-      .map(([code]) => moduleName(code)) ?? []
-  );
-}
-
-function RunBadges({ run, mode }: { run: ConnectedRun; mode: Mode }) {
-  return (
-    <>
-      <span role="status">
-        <StatusBadge set="Run states" state={WORDS[run.status]} />
-      </span>
-      <Badge color="brand">{pathwayName(run.pathway)}</Badge>
-      {mode === "synthetic" && <Badge color="gray">Synthetic test</Badge>}
-      {run.as_of && (
-        <Badge color="gray">
-          <span>
-            As of{" "}
-            <time className="tabular-nums" dateTime={run.as_of}>
-              {asOfDate(run.as_of)}
-            </time>
-          </span>
-        </Badge>
-      )}
-    </>
-  );
-}
-
-function RunProblemAlert({
-  problem,
-  onRetry,
-}: {
-  problem: Problem | undefined;
-  onRetry: () => void;
-}) {
+      .map(([code]) => moduleName(code, run.pathway)) ?? [];
   const runProblem = problem && RUN_PROBLEMS[problem];
-  if (!runProblem) return null;
-  return (
-    <div className="mt-6">
-      <Alert
-        tone={runProblem.tone}
-        title={runProblem.title}
-        action={
-          problem === "missing" ? (
-            <TextLink href="/runs">Back to Run activity</TextLink>
-          ) : (
-            <Button size="sm" color="secondary" onPress={onRetry}>
-              Try again
-            </Button>
-          )
-        }
-      >
-        {runProblem.text}
-      </Alert>
-    </div>
-  );
-}
-
-function RunNotices({
-  run,
-  live,
-  report,
-  onCheckAgain,
-}: {
-  run: ConnectedRun;
-  live: boolean;
-  report: ReportState;
-  onCheckAgain: () => void;
-}) {
   const reportProblem =
-    run.status === "finished" && report !== "pending" && report !== "ready"
+    run?.status === "finished" && report !== "pending" && report !== "ready"
       ? REPORT_PROBLEMS[report]
       : undefined;
-  return (
-    <>
-      {run.reason && (
-        <Alert
-          tone={run.status === "capped" ? "warning" : "error"}
-          title="Why this run ended without a report"
-        >
-          <span className="wrap-anywhere">{serviceText(run.reason)}</span>
-        </Alert>
-      )}
-      {live && run.held_reason && (
-        <Alert tone="warning" title="Held by the service">
-          <span className="wrap-anywhere">{serviceText(run.held_reason)}</span>
-        </Alert>
-      )}
-      {run.status === "queued" && !run.held_reason && !run.reason && (
-        <p className="reading-copy text-body text-text-secondary">
-          Waiting for an available run slot.
-        </p>
-      )}
-      {run.stalled && (
-        <p className="reading-copy text-body text-text-secondary">
-          No activity has been recorded in the last hour.
-        </p>
-      )}
-      {run.status === "finished" && report === "pending" && (
-        <p role="status" className="reading-copy text-body text-text-secondary">
-          Waiting for the report to become available…
-        </p>
-      )}
-      {reportProblem && (
-        <Alert
-          tone={reportProblem.tone}
-          title={reportProblem.title}
-          action={
-            <Button size="sm" color="secondary" onPress={onCheckAgain}>
-              Check for report
-            </Button>
-          }
-        >
-          {reportProblem.text}
-        </Alert>
-      )}
-    </>
+  const mayRestart = restartable || report === "ready" || report === "absent";
+  const restartNote = (
+    <span id="run-restart-note">
+      Review the inputs in a new draft. The new run has its own spending cap.
+    </span>
   );
-}
-
-function ActivityCard({ run }: { run: ConnectedRun }) {
-  const lines = feedLines(run);
-  return (
-    <Card title="Activity">
-      {run.events === null && (
-        <p className="pb-3 text-sm text-text-secondary">The activity log is unavailable.</p>
-      )}
-      {lines.length > 0 ? (
-        <Feed lines={lines} />
-      ) : (
-        run.events !== null && (
-          <p className="text-sm text-text-secondary">No activity recorded yet.</p>
-        )
-      )}
-    </Card>
-  );
-}
-
-function RunActivity({
-  run,
-  report,
-  notAssessable,
-  onCheckAgain,
-}: {
-  run: ConnectedRun;
-  report: ReportState;
-  notAssessable: string[];
-  onCheckAgain: () => void;
-}) {
-  const live = run.status === "queued" || run.status === "running";
-  const assessmentGaps = assessmentGapsOf(run, notAssessable);
-  return (
-    <section aria-label="Run activity" className="mt-6 grid gap-6">
-      <RunNotices run={run} live={live} report={report} onCheckAgain={onCheckAgain} />
-      <Summary
-        spendCaption="Cap usage"
-        run={{
-          spend: spendFigure(run),
-          finished: finishedFigure(run),
-          elapsed: elapsedFigure(run),
-        }}
-      />
-      <div className="grid min-w-0 items-start gap-6 xl:grid-cols-2">
-        <Card title="Modules and report delivery">
-          <ModuleSteps live={live} steps={moduleSteps(run, live, notAssessable)} />
-          {assessmentGaps.length > 0 && (
-            <p className="mt-4 text-sm text-text-secondary">
-              No assessment status is recorded for {assessmentGaps.join(", ")}.
-            </p>
-          )}
-        </Card>
-        <ActivityCard run={run} />
-      </div>
-    </section>
-  );
-}
-
-function RunSkeleton() {
-  return (
-    <div role="status" aria-label="Loading run progress" className="mt-6 grid gap-6">
-      <Skeleton lines={2} />
-      <div className="grid gap-6 xl:grid-cols-2">
-        {[0, 1].map((key) => (
-          <Card key={key}>
-            <Skeleton lines={7} />
-          </Card>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function RunProgress({ id, mode }: { id: string; mode: Mode }) {
-  const { run, problem, report, notAssessable, tryAgain, checkAgain } = useRunPolling(id);
-  useEffect(() => {
-    document.title = `${run?.issuer_name || "Run progress"}${run?.issuer_name ? " run" : ""} — Credit OS`;
-  }, [run?.issuer_name]);
-  const restartable = run && RESTARTABLE.includes(run.status);
-  const offerInputs = restartable || report === "ready" || report === "absent";
+  const stopped = restartable ? stoppedAt(steps) : undefined;
+  const finished = run ? finishedFigure(run) : undefined;
+  // Only the module the checks stopped a failed run at carries a detail: the graph marks it as the failure.
+  const stages = run
+    ? pipelineStages(run.modules, steps).map((stage) => ({
+        ...stage,
+        nodes: stage.nodes.map((node) =>
+          run.status === "failed" && node.detail !== undefined ? { ...node, stopped: true } : node,
+        ),
+      }))
+    : [];
+  // A key of one entry explains nothing the run's own state badge does not.
+  const keyed = new Set(steps.map((step) => step.state)).size > 1;
+  const checked = live ? clockOf(run.observed_at) : undefined;
   return (
     <>
       <Breadcrumb href="/runs" root="Run activity">
@@ -406,39 +280,330 @@ export function RunProgress({ id, mode }: { id: string; mode: Mode }) {
       </Breadcrumb>
       <PageHeader
         title={run?.issuer_name || "Run"}
-        badges={run && <RunBadges run={run} mode={mode} />}
-        actions={
+        badges={
           <>
-            {report === "ready" && (
-              <Button href={`/report/${encodeURIComponent(id)}`}>Open report</Button>
+            {run && (
+              <>
+                <span role="status">
+                  <StatusBadge set="Run states" state={WORDS[run.status]} live />
+                </span>
+                <Badge color="brand">{pathwayName(run.pathway)}</Badge>
+                {run.resumed_from && <Badge color="brand">Resumed</Badge>}
+              </>
             )}
-            {offerInputs && (
-              <Button
-                color="secondary"
-                href={`/start?from=${encodeURIComponent(id)}`}
-                aria-describedby="run-restart-note"
-              >
-                Use this run’s inputs
-              </Button>
+            {mode === "synthetic" && <Badge color="gray">Synthetic test</Badge>}
+            {run?.as_of && (
+              <Badge color="gray">
+                <span>
+                  As of{" "}
+                  <time className="tabular-nums" dateTime={run.as_of}>
+                    {asOfDate(run.as_of)}
+                  </time>
+                </span>
+              </Badge>
             )}
           </>
         }
+        actions={
+          <div className="flex flex-col gap-1.5 lg:items-end">
+            <div className="flex flex-wrap items-start gap-3">
+              {report === "ready" && (
+                <Button href={`/report/${encodeURIComponent(id)}`} className="max-md:min-h-11">
+                  Open report
+                </Button>
+              )}
+              {mayRestart && !restartable && (
+                <Button
+                  color="secondary"
+                  href={`/start?from=${encodeURIComponent(id)}`}
+                  aria-describedby="run-restart-note"
+                  className="max-md:min-h-11"
+                >
+                  Use this run’s inputs
+                </Button>
+              )}
+            </div>
+            {/* The second button's footnote, under it: never the page's opening sentence. */}
+            {mayRestart && !restartable && (
+              <p className="text-caption text-text-tertiary">{restartNote}</p>
+            )}
+          </div>
+        }
       />
-      {offerInputs && (
-        <p id="run-restart-note" className="reading-copy mt-3 text-body text-text-secondary">
-          Review the inputs in a new draft. The new run has its own spending cap.
-        </p>
+      {runProblem && (
+        <div className="mt-4">
+          <Alert
+            tone={runProblem.tone}
+            title={runProblem.title}
+            action={
+              problem === "missing" ? (
+                <TextLink href="/runs" className="min-h-8 items-center max-[480px]:min-h-11">
+                  Back to Run activity
+                </TextLink>
+              ) : (
+                <Button size="sm" color="secondary" onPress={tryAgain} className="max-md:min-h-11">
+                  Try again
+                </Button>
+              )
+            }
+          >
+            {runProblem.text}
+          </Alert>
+        </div>
       )}
-      <RunProblemAlert problem={problem} onRetry={tryAgain} />
       {run ? (
-        <RunActivity
-          run={run}
-          report={report}
-          notAssessable={notAssessable}
-          onCheckAgain={checkAgain}
+        <section aria-label="Run activity" className="mt-3 grid gap-3">
+          {stopped ? (
+            <Alert
+              tone={run.status === "capped" ? "warning" : "error"}
+              title="Why this run ended without a report"
+              action={
+                <div className="flex flex-col gap-2">
+                  {run.active_resume ? (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <Button
+                        size="sm"
+                        color="primary"
+                        href={`/run/${encodeURIComponent(run.active_resume)}`}
+                        className="max-md:min-h-11"
+                      >
+                        Open resumed run
+                      </Button>
+                      <span className="text-small text-text-primary">
+                        A resumed run for these files is already in progress.
+                      </span>
+                    </div>
+                  ) : (
+                    run.resumable &&
+                    canPrepare && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <Button
+                          size="sm"
+                          color="primary"
+                          onPress={() => {
+                            setManualOpenForId(id);
+                          }}
+                          aria-describedby="run-resume-note"
+                          className="max-md:min-h-11"
+                        >
+                          Resume stopped run
+                        </Button>
+                        <span id="run-resume-note" className="text-small text-text-primary">
+                          Continue on the same source files and skip already-accepted modules
+                          without re-paying.
+                        </span>
+                      </div>
+                    )
+                  )}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <Button
+                      size="sm"
+                      color="secondary"
+                      href={`/start?from=${encodeURIComponent(id)}`}
+                      aria-describedby="run-restart-note"
+                      className="max-md:min-h-11"
+                    >
+                      Use this run’s inputs
+                    </Button>
+                    <span className="text-small text-text-primary">{restartNote}</span>
+                  </div>
+                </div>
+              }
+            >
+              {/* Why, then where, each on its own line; what to do is the notice's action. */}
+              <p className="wrap-anywhere">
+                {run.reason
+                  ? sentence(serviceText(run.reason, run.pathway))
+                  : "The run record gives no reason."}
+              </p>
+              <p className="mt-1 wrap-anywhere text-text-primary">
+                {stopped.names.length > 0
+                  ? `Where it stopped: ${stopped.names.join(", ")}.${stopped.detail ? ` ${stopped.detail}` : ""}`
+                  : "Where it stopped: the run record does not say."}
+              </p>
+            </Alert>
+          ) : (
+            run.reason && (
+              <Alert tone="error" title="Why this run ended without a report">
+                <span className="wrap-anywhere">{serviceText(run.reason, run.pathway)}</span>
+              </Alert>
+            )
+          )}
+          {live && run.held_reason && (
+            <Alert tone="warning" title="Held by the service">
+              <span className="wrap-anywhere">{serviceText(run.held_reason, run.pathway)}</span>
+            </Alert>
+          )}
+          {run.status === "queued" && !run.held_reason && !run.reason && (
+            <p className="reading-copy text-body text-text-secondary">
+              Waiting for an available run slot.
+            </p>
+          )}
+          {run.stalled && (
+            <p className="reading-copy text-body text-text-secondary">
+              No activity has been recorded in the last hour.
+            </p>
+          )}
+          {run.status === "finished" && report === "pending" && (
+            <p role="status" className="reading-copy text-body text-text-secondary">
+              Waiting for the report to become available…
+            </p>
+          )}
+          {reportProblem && (
+            <Alert
+              tone={reportProblem.tone}
+              title={reportProblem.title}
+              action={
+                <Button
+                  size="sm"
+                  color="secondary"
+                  onPress={checkAgain}
+                  className="max-md:min-h-11"
+                >
+                  Check for report
+                </Button>
+              }
+            >
+              {reportProblem.text}
+            </Alert>
+          )}
+          {run.resumed_from && (
+            <ResumedNotice
+              resumedFrom={run.resumed_from}
+              retainedModules={run.retained_modules ?? []}
+              pathway={run.pathway}
+            />
+          )}
+          <Bento>
+            <Tile span={12} label="Pipeline" className="gap-2 p-3 sm:p-4">
+              <div className={HEADER_GRID}>
+                <SpendBlock spend={spendFigure(run)} parts={spendParts(run)} />
+                <div className={HEADER_BLOCK}>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                    <h2 className="text-h4 font-medium text-text-primary">Module pipeline</h2>
+                    {keyed && <PipelineKey stages={stages} />}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    {finished?.bar ? (
+                      <div className="flex min-w-[16rem] flex-1 items-center gap-3">
+                        <Meter
+                          value={finished.bar.value}
+                          max={finished.bar.max}
+                          name="Modules finished"
+                          valueText={finished.bar.label}
+                        />
+                        <p className="flex-none text-small text-text-secondary">
+                          <Figure className="font-medium">{finished.value}</Figure> modules
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-small text-text-tertiary">{finished?.note}</p>
+                    )}
+                    {run.status === "queued" && !run.started_at ? (
+                      <p className="text-small text-text-secondary">Not started</p>
+                    ) : (
+                      <ElapsedLine elapsed={elapsedFigure(run)} />
+                    )}
+                    {/* The page's heartbeat: the time of the service's latest answer, as it gave it. */}
+                    {checked && (
+                      <p className="text-small text-text-tertiary">
+                        Checked{" "}
+                        <time className="font-mono tabular-nums" dateTime={run.observed_at}>
+                          {checked}
+                        </time>{" "}
+                        UTC
+                      </p>
+                    )}
+                  </div>
+                  {assessmentGaps.length > 0 && (
+                    <p className="text-caption text-text-secondary">
+                      No assessment status is recorded for {assessmentGaps.join(", ")}.
+                    </p>
+                  )}
+                </div>
+              </div>
+              {stages.length > 0 && (
+                <Well className="border border-border-hairline p-3">
+                  <Pipeline
+                    label="Modules in this run"
+                    stages={stages}
+                    flow={live ? "running" : "none"}
+                    stageLevel={3}
+                    legend={false}
+                  />
+                </Well>
+              )}
+            </Tile>
+            <Tile span={12} label="Activity" className="gap-2 p-3 sm:p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <h2 className="text-h4 font-medium text-text-primary">What just happened</h2>
+                {lines.length > 0 && (
+                  <p className="text-caption text-text-tertiary">Newest first · times in UTC</p>
+                )}
+              </div>
+              {run.events === null && (
+                <p className="text-small text-text-secondary">The activity log is unavailable.</p>
+              )}
+              {lines.length > 0 ? (
+                <Feed lines={lines} compact />
+              ) : (
+                run.events !== null && (
+                  <p className="text-small text-text-secondary">No activity recorded yet.</p>
+                )
+              )}
+            </Tile>
+          </Bento>
+        </section>
+      ) : problem === "missing" ? null : (
+        <div
+          role="status"
+          aria-label={problem ? "Run progress unknown" : "Loading run progress"}
+          className="mt-4"
+        >
+          <Bento>
+            <Tile span={12} label="Pipeline, loading" className="gap-2 p-3 sm:p-4">
+              <div className={HEADER_GRID}>
+                <section aria-label="Spend, loading" className={SPEND_BLOCK}>
+                  <Well className="border border-border-hairline p-3">
+                    {problem ? <GapNote>Spend is not known.</GapNote> : <Skeleton lines={3} />}
+                  </Well>
+                </section>
+                {/* A run that cannot be read is not loading: no skeleton beside its gaps. */}
+                {!problem && (
+                  <div className={HEADER_BLOCK}>
+                    <Skeleton lines={2} />
+                  </div>
+                )}
+              </div>
+              <Well className="border border-border-hairline p-3">
+                {problem ? (
+                  <GapNote>Progress is not known while this run cannot be read.</GapNote>
+                ) : (
+                  <Skeleton lines={7} />
+                )}
+              </Well>
+            </Tile>
+            <Tile span={12} label="Activity, loading" className="gap-2 p-3 sm:p-4">
+              {problem ? <GapNote>No activity is known.</GapNote> : <Skeleton lines={3} />}
+            </Tile>
+          </Bento>
+        </div>
+      )}
+      {run && (
+        <ResumeApprovalModal
+          open={resumeOpen}
+          runId={id}
+          pathway={run.pathway}
+          onClose={() => {
+            setManualOpenForId(null);
+            setDismissedForId(id);
+          }}
+          onApproved={(accepted: ResumeAccepted) => {
+            setManualOpenForId(null);
+            setDismissedForId(id);
+            navigate(`/run/${encodeURIComponent(accepted.run)}`);
+          }}
         />
-      ) : (
-        !problem && <RunSkeleton />
       )}
     </>
   );

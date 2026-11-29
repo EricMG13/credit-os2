@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 from types import MappingProxyType
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, NamedTuple, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -43,6 +43,8 @@ PathwayId = Literal[
     "short_snapshot",
     "lite_credit_assessment",
     "deep_credit_assessment",
+    "credit_screening",
+    "custom",
 ]
 # Requested module set per Pathway (decision 0009). Required producers are added when a view
 # or plan is built (registry.dependencies), so these list the modules the Front Page asks for.
@@ -52,10 +54,12 @@ PathwayId = Literal[
 # without CP-MODEL (ruling 2026-11-13).
 _PRESETS: dict[PathwayId, tuple[str, ...]] = {
     # Owner, 2026-11-15: CP-3C is part of the full credit assessment; it requires CP-2D (ruling
-    # 2026-11-15-full-assessment-cp3c-cp6a).
+    # 2026-11-15-full-assessment-cp3c-cp6a). Owner, 2026-11-25: "all credit assessment pathways
+    # (lite, full and deep) should include all layer 1 modules": CP-1B, CP-1C and CP-1D join, in
+    # Deep's order (docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md).
     "credit_snapshot": (
-        *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-DR", "CP-2", "CP-2A", "CP-2D", "CP-2E"),
-        *("CP-2G", "CP-4", "CP-3C", "CP-3", "CP-5", "CP-6"),
+        *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2"),
+        *("CP-2A", "CP-2D", "CP-2E", "CP-2G", "CP-4", "CP-3C", "CP-3", "CP-5", "CP-6"),
     ),
     # Owner, 2026-11-16: "Cp-1a should run most of the time. It describes the issuer." and "Add it
     # to Earnings Update" (docs/rulings/2026-11-16-earnings-update-cp1a.md).
@@ -81,10 +85,18 @@ _PRESETS: dict[PathwayId, tuple[str, ...]] = {
     "short_snapshot": ("CP-0", "CP-1", "CP-L10"),
     # The lite credit assessment: the credit snapshot's CP-1, CP-1A and CP-2 sections plus CP-2A's
     # two downside blocks. No CP-MODEL, so no forecast is published; the chart strip and credit
-    # metrics blocks are routed to CP-1 (ruling 2026-11-13).
-    "lite_credit_assessment": ("CP-0", "CP-1", "CP-1A", "CP-2", "CP-2A"),
+    # metrics blocks are routed to CP-1 (ruling 2026-11-13). Owner, 2026-11-25: the other layer 1
+    # modules, CP-1B, CP-1C and CP-1D, join, and "lite runs cp-dr too, user only provides comps if
+    # they want to at launcher": CP-DR joins, so CP-1C reads its peer pack as in Full and Deep when
+    # the peer source is CP-DR's public peers, the default; with another peer source CP-DR still
+    # runs and no pack is requested (ruling 2026-11-25-layer-1-in-all-assessment-pathways). Still
+    # no CP-2E.
+    "lite_credit_assessment": (
+        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A"),
+    ),
     # Owner, 2026-11-15: "Deep = all" (ruling 2026-11-15-pathway-tiers-and-caps): the full credit
-    # assessment plus every specialist module, in the registry's planned order. CP-1C and CP-DR
+    # assessment plus the specialist modules it does not run (CP-2H, CP-3D and CP-4C since
+    # 2026-11-25), in the registry's planned order. CP-1C and CP-DR
     # come before CP-2 and CP-3, so CP-3 reads CP-1C's peer multiples; CP-2H waits for CP-2G,
     # CP-3D for CP-2H, CP-3C for CP-2D and CP-4C for CP-4, CP-2G, CP-2A and CP-3C.
     "deep_credit_assessment": (
@@ -92,24 +104,84 @@ _PRESETS: dict[PathwayId, tuple[str, ...]] = {
         *("CP-4", "CP-2A", "CP-2E", "CP-2D", "CP-2G", "CP-2H", "CP-3D", "CP-3C", "CP-4C"),
         *("CP-3", "CP-5", "CP-6"),
     ),
+    # Owner, 2026-11-25 (ruling R12): the credit screening, a screen and not an issuer assessment:
+    # CP-0 and CP-1 read the issuer, CP-DR adds public data, and CP-L10 writes the five screens
+    # (the archived combined five-screen method) and names where a full assessment is needed.
+    "credit_screening": ("CP-0", "CP-1", "CP-DR", "CP-L10"),
+    # Owner, 2026-11-26: custom routing with whole modules. The contract needs at least one module;
+    # a custom run's modules are the analyst's explicit list, completed by the launcher.
+    "custom": ("CP-0", "CP-1"),
 }
 PATHWAY_MODULES: Mapping[PathwayId, tuple[str, ...]] = MappingProxyType(_PRESETS)
 # The provider cap per run folder, USD, by pathway: the one table the run start page, its summary,
 # the service's launches and the launcher's default read (owner, 2026-11-15: "restructure the
 # pathways: Deep max $40, Full $25 and Lite $15"; the five purpose pathways keep the USD 20 of
-# ruling 2026-11-11-run-start-submit). Ruling 2026-11-15-pathway-tiers-and-caps.
+# ruling 2026-11-11-run-start-submit). Ruling 2026-11-15-pathway-tiers-and-caps. Owner, 2026-11-25:
+# "raise cap to 20/30/50": Lite USD 20, Full 30, Deep 50; the others stay at USD 20 (ruling
+# 2026-11-25-layer-1-in-all-assessment-pathways); the credit screening's USD 10 is ruled in
+# 2026-11-25-deliverables-and-recommendations.
 _CAPS_USD: dict[PathwayId, Decimal] = {
-    "lite_credit_assessment": Decimal(15),
-    "credit_snapshot": Decimal(25),
-    "deep_credit_assessment": Decimal(40),
+    "lite_credit_assessment": Decimal(20),
+    "credit_snapshot": Decimal(30),
+    "deep_credit_assessment": Decimal(50),
     "earnings_update": Decimal(20),
     "relative_value": Decimal(20),
     "covenant_refinancing": Decimal(20),
     "distressed_restructuring": Decimal(20),
     "portfolio_decision": Decimal(20),
     "short_snapshot": Decimal(20),
+    "credit_screening": Decimal(10),
+    # Owner, 2026-11-26: "Approve the cap", on "measured spend plus one hold, at most USD 50": the
+    # ceiling. A custom run always launches at its computed cap (never above this one).
+    "custom": Decimal(50),
 }
 PATHWAY_CAP_USD: Mapping[PathwayId, Decimal] = MappingProxyType(_CAPS_USD)
+
+
+class ModuleEstimate(NamedTuple):
+    """What one module costs on GPT Sol, USD, at medium and at high effort, and whether the figure
+    was measured on a run (else it stands in for a module no run has measured)."""
+
+    medium: Decimal
+    high: Decimal
+    measured: bool
+
+
+# The per-module estimate of a custom run's spend (owner, 2026-11-26: "measured spend plus one
+# hold, at most USD 50"), the figures of "Estimated spend against the caps" in
+# docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md. Data only: if the owner supplies
+# other figures this table changes and nothing else. CP-5 is scaled by the handoffs it reads (ten in
+# the measured runs) and CP-8 likewise (twelve); that arithmetic is in `owners.cpos_custom`.
+# CP-MODEL makes no model call, and CP-L10, CP-MEMO and CP-OS are not offered, so none is listed.
+_MODULE_ESTIMATE_USD: dict[str, ModuleEstimate] = {
+    # Ruling :147-151: measured, two 13 November Full runs on gpt-6.1-sol, medium / high.
+    "CP-0": ModuleEstimate(Decimal("0.29"), Decimal("0.43"), measured=True),
+    "CP-1": ModuleEstimate(Decimal("0.42"), Decimal("0.63"), measured=True),
+    "CP-1A": ModuleEstimate(Decimal("0.55"), Decimal("0.66"), measured=True),
+    "CP-DR": ModuleEstimate(Decimal("0.28"), Decimal("0.44"), measured=True),
+    "CP-4": ModuleEstimate(Decimal("0.37"), Decimal("0.37"), measured=True),
+    "CP-2": ModuleEstimate(Decimal("0.44"), Decimal("0.61"), measured=True),
+    "CP-2A": ModuleEstimate(Decimal("0.62"), Decimal("0.80"), measured=True),
+    "CP-2E": ModuleEstimate(Decimal("0.66"), Decimal("0.80"), measured=True),
+    "CP-2G": ModuleEstimate(Decimal("0.41"), Decimal("0.77"), measured=True),
+    "CP-3": ModuleEstimate(Decimal("0.80"), Decimal("0.97"), measured=True),
+    "CP-5": ModuleEstimate(Decimal("2.26"), Decimal("2.80"), measured=True),
+    "CP-6": ModuleEstimate(Decimal("0.73"), Decimal("0.99"), measured=True),
+    "CP-8": ModuleEstimate(Decimal("0.79"), Decimal("1.08"), measured=True),
+    # Ruling :152-155: CP-1B, CP-1C, CP-1D, the 10 November all-module run at medium; at high CP-1B
+    # and CP-1C are 1.32 times, CP-1D the one high draft measured.
+    "CP-1B": ModuleEstimate(Decimal("0.52"), Decimal("0.69"), measured=True),
+    "CP-1C": ModuleEstimate(Decimal("0.35"), Decimal("0.46"), measured=True),
+    "CP-1D": ModuleEstimate(Decimal("0.53"), Decimal("0.94"), measured=True),
+    # Ruling :156-157: CP-2D and CP-3C, not yet run on current texts: "the mean measured analyst
+    # module". Marked not measured, with every other offered module below (no figure exists).
+    "CP-2D": ModuleEstimate(Decimal("0.51"), Decimal("0.67"), measured=False),
+    "CP-3C": ModuleEstimate(Decimal("0.51"), Decimal("0.67"), measured=False),
+    "CP-2H": ModuleEstimate(Decimal("0.51"), Decimal("0.67"), measured=False),
+    "CP-3D": ModuleEstimate(Decimal("0.51"), Decimal("0.67"), measured=False),
+    "CP-4C": ModuleEstimate(Decimal("0.51"), Decimal("0.67"), measured=False),
+}
+MODULE_ESTIMATE_USD: Mapping[str, ModuleEstimate] = MappingProxyType(_MODULE_ESTIMATE_USD)
 # Pathways that no longer take a new run. Their presets stay wired so retained runs still read and
 # their instructions still build; only the launch entry points refuse
 # (``cpos_launch.refuse_deactivated``).
@@ -137,6 +209,11 @@ class Run(Contract):
     requested_modules: tuple[str, ...] = Field(
         min_length=1,
         default_factory=lambda data: PATHWAY_MODULES[data.get("pathway", "credit_snapshot")],
+    )
+
+    # Effective custom phases by parent. A missing parent uses the whole module.
+    phase_selection: dict[str, tuple[str, ...]] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
     )
 
 

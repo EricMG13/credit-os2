@@ -44,21 +44,22 @@ SESSION_ERROR = "session.error"
 COMPACTION_START = "session.compaction_start"
 COMPACTION_COMPLETE = "session.compaction_complete"
 
-# The runtime's context limit per model, in tokens: the ``tokenLimit`` its own events report,
-# 272000 for gpt-6.1-sol. Read from the raw bodies of the four retained runs
+# The default tier's context limit per model, in tokens: the ``tokenLimit`` the runtime's own
+# events report, 272000 for gpt-6.1-sol. Read from the raw bodies of the four retained runs
 # (tdg-full-copilot-sol-001, -sol-001-resume, -sol-high-001, -sol-high-001-resume, live/raw/*.json,
 # e.g. c6f6170f864287194550faf5980d1383667cd20cdb6fbb97092ed689dc36e1e2-1.json): all 521 files
-# carry "tokenLimit":272000 and no other value. Only a model whose limit has been read from the
-# runtime is listed: for any other the first-prompt check is silent.
+# carry "tokenLimit":272000 and no other value, in sessions opened before the long tier was
+# requested. The adapter falls back to this limit when a session is not on the long tier.
 TOKEN_LIMITS: Mapping[str, int] = MappingProxyType({"gpt-6.1-sol": 272_000})
-# The SDK's default for background compaction (copilot/session.py ``InfiniteSessionConfig``,
-# github_copilot_sdk 1.0.28): the runtime starts summarising at this share of the limit.
-COMPACTION_SHARE = Decimal("0.80")
 # An ESTIMATE of request bytes per token, from the retained high-effort run's first requests
 # (tdg-full-copilot-sol-high-001-resume: ``modules/<digest>/0.request.json`` bytes over the call's
 # ``input_tokens``): 3.73 to 4.50 over 15 modules, 3.85 to 3.93 for the four largest (CP-3, CP-5,
 # CP-6, CP-8). The lower figure is used so that the estimate does not understate a large prompt.
 BYTES_PER_TOKEN_ESTIMATE = Decimal("3.85")
+# Copilot Opus / Claude Opus prompt byte-to-token estimate: cases/pilot-fixes/limits.json pilot
+# measurement 2.394-2.545 bytes/token and owner ruling D-08 (2026-11-28). Used for context guards,
+# read caps, and prompt sizing estimates only; money holds remain conservative at 1 byte/token.
+OPUS_BYTES_PER_TOKEN_ESTIMATE = Decimal("2.39")
 
 # Both vocabularies: OpenAI's words and Anthropic's, whichever the runtime passes through.
 _FINISH: Mapping[str, StopReason] = {
@@ -84,7 +85,10 @@ def event_record(event: Any) -> dict[str, Any]:
 
 def _billed_usd(data: Mapping[str, Any]) -> Decimal | None:
     """The charge from ``copilotUsage.totalNanoAiu``, exact; None when absent, negative,
-    non-integer-valued or non-numeric. The experimental ``cost`` field is ignored."""
+    non-integer-valued or non-numeric, or when ``aiCreditsStatus`` is present and not
+    ``complete`` (the figure is then not the charge). The experimental ``cost`` field is ignored."""
+    if data.get("aiCreditsStatus", "complete") != "complete":
+        return None
     usage = data.get("copilotUsage")
     raw = usage.get("totalNanoAiu") if isinstance(usage, dict) else None
     if isinstance(raw, bool) or not isinstance(raw, int | Decimal):
@@ -225,19 +229,26 @@ def parse_events(
     return Turn("".join(contents), calls, usage, stop, model, rid, 200, billed)
 
 
-def prompt_tokens_estimate(prompt_bytes: int) -> int:
-    """An estimate of the tokens in ``prompt_bytes`` of request (``BYTES_PER_TOKEN_ESTIMATE``)."""
-    return math.ceil(Decimal(prompt_bytes) / BYTES_PER_TOKEN_ESTIMATE)
+def bytes_per_token_estimate(model_or_config: str | None = None) -> Decimal:
+    """Estimated request bytes per token: ``OPUS_BYTES_PER_TOKEN_ESTIMATE`` (2.39) for Copilot
+    Opus configs (``copilot-opus-*``) and Claude Opus model names (``claude-opus-*``), else
+    ``BYTES_PER_TOKEN_ESTIMATE`` (3.85). Direct Anthropic ``opus-*`` configs stay at default."""
+    if model_or_config is not None:
+        normalized = model_or_config.strip().lower()
+        if normalized.startswith(("copilot-opus-", "claude-opus-")):
+            return OPUS_BYTES_PER_TOKEN_ESTIMATE
+    return BYTES_PER_TOKEN_ESTIMATE
 
 
-def near_limit(model: str, prompt_tokens: int, output_tokens: int) -> int | None:
-    """The model's token limit when ``prompt_tokens`` plus the ``output_tokens`` budget passes the
-    share of it at which the runtime starts to summarise; None when it does not, or when the
-    model's limit is not known."""
-    limit = TOKEN_LIMITS.get(model)
-    if limit is None or prompt_tokens + output_tokens <= limit * COMPACTION_SHARE:
-        return None
-    return limit
+def prompt_tokens_estimate(prompt_bytes: int, model_or_config: str | None = None) -> int:
+    """An estimate of the tokens in ``prompt_bytes`` of request for ``model_or_config``."""
+    return math.ceil(Decimal(prompt_bytes) / bytes_per_token_estimate(model_or_config))
+
+
+def prompt_bytes_within(tokens: int, model_or_config: str | None = None) -> int:
+    """The largest request bytes whose estimate is at most ``tokens``: floor(tokens x ratio),
+    the inverse of ``prompt_tokens_estimate`` (what the adapter's guard admits)."""
+    return math.floor(Decimal(tokens) * bytes_per_token_estimate(model_or_config))
 
 
 def _opt_int(data: Mapping[str, Any], key: str) -> int | None:
@@ -249,9 +260,7 @@ def _compaction_usd(data: Mapping[str, Any]) -> Decimal | None:
     """The summariser's charge, by the rule the route uses for a call (``_billed_usd``). A
     subtotal the runtime marks ``partial`` or ``unavailable`` is not a charge: None."""
     used = data.get("compactionTokensUsed")
-    if not isinstance(used, dict) or used.get("aiCreditsStatus", "complete") != "complete":
-        return None
-    return _billed_usd(used)
+    return _billed_usd(used) if isinstance(used, dict) else None
 
 
 def _compaction(kind: str, data: Mapping[str, Any]) -> Compaction | None:

@@ -174,9 +174,10 @@ def _plain(cell: str) -> str:
     return re.sub(r"[*`]", "", cell).strip()
 
 
-def _cells(line: str) -> list[str]:
+def _cells(line: str, *, plain: bool = True) -> list[str]:
     body = line.strip().removeprefix("|").removesuffix("|")
-    return [_plain(c) for c in re.split(r"(?<!\\)\|", body)]
+    cells = [c.strip() for c in re.split(r"(?<!\\)\|", body)]
+    return [_plain(c) for c in cells] if plain else cells
 
 
 def _unfenced(text: str) -> list[str]:
@@ -198,37 +199,52 @@ def _register_start(ident: str) -> re.Pattern[str]:
     return re.compile(rf"^(?:{heading}|{tag})")
 
 
-def _table_after(lines: list[str], start: int, name: str) -> Table | str:
+def _table_after(
+    lines: list[str], start: int, name: str, *, raw_cells: bool = False
+) -> Table | str:
     """The first pipe table after line ``start`` and before the next heading."""
     at = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("|")), None)
     if at is None or any(_HEADING.match(line) for line in lines[start + 1 : at]):
         return f"{name} has no table"
-    header = _cells(lines[at])
-    if at + 1 >= len(lines) or not all(_SEPARATOR.fullmatch(c) for c in _cells(lines[at + 1])):
+    header = _cells(lines[at], plain=not raw_cells)
+    separator = _cells(lines[at + 1], plain=not raw_cells) if at + 1 < len(lines) else []
+    if not separator or not all(_SEPARATOR.fullmatch(c) for c in separator):
         return f"{name}'s table has no separator row under its header"
     rows: list[list[str]] = []
     for line in lines[at + 2 :]:
         if not line.lstrip().startswith("|"):
             break
-        rows.append(_cells(line))
+        rows.append(_cells(line, plain=not raw_cells))
         if len(rows[-1]) != len(header):
             return f"{name}'s table has a row of {len(rows[-1])} cells under {len(header)} columns"
     return header, rows
 
 
-def register_table(text: str, ident: str) -> Table | str:
+def _one_start_each(lines: list[str], starts: list[int]) -> list[int]:
+    """A register's heading and its `<!-- table-id: ... -->` tag, with no table or other heading
+    between them, are one start (the heading's); a start after a table or a heading is another."""
+    kept: list[int] = []
+    for at in starts:
+        between = lines[kept[-1] + 1 : at] if kept else []
+        if kept and not any(_HEADING.match(x) or x.lstrip().startswith("|") for x in between):
+            continue
+        kept.append(at)
+    return kept
+
+
+def register_table(text: str, ident: str, *, raw_cells: bool = False) -> Table | str:
     """The table of the register ``ident`` (a method id such as `T2E.5`), or why it is not read."""
     lines = _unfenced(text)
     pattern = _register_start(ident)
-    found = [i for i, line in enumerate(lines) if pattern.match(line)]
+    found = _one_start_each(lines, [i for i, line in enumerate(lines) if pattern.match(line)])
     if not found:
         return f"the handoff has no {ident} register"
     if len(found) > 1:
         return f"the handoff has {len(found)} {ident} registers"
-    return _table_after(lines, found[0], ident)
+    return _table_after(lines, found[0], ident, raw_cells=raw_cells)
 
 
-def heading_table(text: str, heading: str) -> Table | str:
+def heading_table(text: str, heading: str, *, raw_cells: bool = False) -> Table | str:
     """The table under the `###` (or deeper) heading named exactly ``heading``, or why not."""
     lines = _unfenced(text)
     want = heading.casefold()
@@ -236,7 +252,7 @@ def heading_table(text: str, heading: str) -> Table | str:
     if len(found) != 1:
         count = "no" if not found else str(len(found))
         return f"the handoff has {count} `### {heading}` table{'s' if found else ''}"
-    return _table_after(lines, found[0], f"`### {heading}`")
+    return _table_after(lines, found[0], f"`### {heading}`", raw_cells=raw_cells)
 
 
 def _heading_name(line: str) -> str | None:
@@ -286,11 +302,20 @@ GAP_WORDS = (
 )
 
 
+# A null word followed by its explanation: `N/A (zero base)`, `n/a: no sales`, `not applicable - x`.
+_NULL_EXPLAINED = re.compile(r"(?:n/a|na|not applicable)\s*(?:[:(,;\-—–])")
+
+
 def blank(cell: str, tables: types.ModuleType) -> bool:
     """A cell that states no figure: the transport's `Not supplied: <reason>`, the method's
-    `[Insufficient Information]` and the script's own null words. Never a zero."""
+    `[Insufficient Information]` and the script's own null words, bare or with their explanation
+    (`N/A (zero base)`). Never a zero."""
     text = _plain(cell).casefold()
-    return text.startswith(GAP_WORDS) or bool(tables.is_null(text))
+    return (
+        text.startswith(GAP_WORDS)
+        or bool(tables.is_null(text))
+        or _NULL_EXPLAINED.match(text) is not None
+    )
 
 
 NOT_MEANINGFUL = ("not calculable", "not meaningful", "n.m.", "n/m", "nm", "n.c.")
@@ -757,6 +782,7 @@ class _Funding:
     stated: dict[str, str]  # result line -> its Amount cell as written
     unit: str
     halves: dict[str, float]  # `cash`, `fcf`, `instrument:<name>`, `facility:<name>` rounding
+    unread: tuple[str, ...] = ()  # a committed facility's cells the liquidity needs and lacks
 
 
 def _value(cell: str, tables: types.ModuleType, suffix: str = "") -> float | None:
@@ -807,6 +833,27 @@ def _facility(
     }
 
 
+def _expires_inside(years: float | None, horizon: float | None) -> bool:
+    """Whether a facility's read Years fall below the Horizon (the script leaves it out)."""
+    return years is not None and horizon is not None and years < horizon
+
+
+def _unread_cells(
+    facilities: list[dict[str, Any]], horizon: float | None = None
+) -> tuple[str, ...]:
+    """The cells of each committed facility that the liquidity total needs and the table does not
+    state (the script would drop the facility, so the reduced total is not the model's). A facility
+    whose read Years are below the Horizon is not in the totals; its blank cells change nothing."""
+    needed = (("commitment", "Amount"), ("drawn", "Drawn"), ("years_to_expiry", "Years"))
+    return tuple(
+        f"`Facility: {f['facility']}` {column}"
+        for f in facilities
+        if f["committed"] and not _expires_inside(f["years_to_expiry"], horizon)
+        for key, column in needed
+        if f[key] is None
+    )
+
+
 def _instruments(text: str, scale: str, tables: types.ModuleType) -> list[dict[str, Any]]:
     table = register_table(text, "T3D.2")
     cols = table if isinstance(table, str) else _columns(table, WALL_COLUMNS, "T3D.2")
@@ -848,23 +895,26 @@ def _read_funding(text: str, tables: types.ModuleType) -> _Funding:
         row = rows.get(_label(line))
         return None if row is None else _value(row[cols[column]], tables, suffix)
 
+    facilities = [
+        _facility(k.split(":", 1)[1], r, cols, tables)
+        for k, r in rows.items()
+        if k.startswith("facility:")
+    ]
+    horizon = single("Horizon", "Years", "year")
     payload = {
-        "horizon_years": single("Horizon", "Years", "year"),
+        "horizon_years": horizon,
         "currency": currency,
         "cash": single("Cash", "Amount"),
         "forecast_fcf": single("Forecast free cash flow", "Amount"),
-        "facilities": [
-            _facility(k.split(":", 1)[1], r, cols, tables)
-            for k, r in rows.items()
-            if k.startswith("facility:")
-        ],
+        "facilities": facilities,
         "instruments": _instruments(text, scale, tables),
     }
     stated = {
         line: rows[_label(line)][cols["Amount"]] for line in FUNDING_RESULTS if _label(line) in rows
     }
     halves = _funding_halves(text, rows, cols, tables)
-    return _Funding(payload, stated, f"{currency} {scale}", halves)
+    unread = _unread_cells(facilities, horizon)
+    return _Funding(payload, stated, f"{currency} {scale}", halves, unread)
 
 
 def _cell_half(cell: str | None, tables: types.ModuleType) -> float:
@@ -922,6 +972,15 @@ def _cp3c(text: str, loaded: Loaded, _upstream: Upstream) -> list[Outcome]:
     return [_funding_line(line, funding, view, loaded.tables) for line in FUNDING_RESULTS]
 
 
+def _foreign_due_currencies(funding: _Funding, view: dict[str, Any]) -> list[str]:
+    """The currencies, as read or as written, of the instruments due inside the horizon that
+    differ from the funding table's own."""
+    own = funding.payload["currency"]
+    due = view["maturity_wall"].get("due_within_horizon", [])
+    foreign = {r.get("currency") for r in due if r.get("currency") != own}
+    return [c or "no stated currency" for c in sorted({str(c).strip() for c in foreign})]
+
+
 def _funding_line(
     line: str, funding: _Funding, view: dict[str, Any], tables: types.ModuleType
 ) -> Outcome:
@@ -930,9 +989,21 @@ def _funding_line(
     stated = funding.stated.get(line)
     if stated is None or blank(stated, tables):
         return where("not checked", stated=stated, reason=f"the handoff states no {line} figure")
+    if funding.unread and line != "Maturities due":
+        reason = f"the table states no {', '.join(funding.unread)}; {line} cannot be recomputed"
+        return where("not checked", stated=stated, reason=reason)
     recomputed = view[part].get(key)
     if recomputed is None:
         return where("not checked", stated=stated, reason=str(view[part].get("reason")))
+    if line == "Maturities due":
+        foreign = _foreign_due_currencies(funding, view)
+        if foreign:  # a total in another currency is never set against the stated figure
+            reason = (
+                f"maturities inside the horizon are in {', '.join(foreign)}, the "
+                f"`### {FUNDING_HEADING}` table in {funding.payload['currency']}; "
+                "convert at a disclosed rate before totalling"
+            )
+            return where("not checked", stated=stated, reason=reason)
     claim = _Claim(where, stated, recomputed, AMOUNT_STEP, funding.unit, formula)
     return _judged(replace(claim, slack=_funding_slack(line, funding, view)), tables)
 
@@ -952,7 +1023,7 @@ NOTES = {"CP-2D": CP2D_NOTE, "CP-3C": CP3C_NOTE}
 # when the check has nothing to read for the module. `method_scripts_completeness` reads the
 # launcher's method lists, so it sits in the orchestration layer and registers itself when the
 # launcher or CP-OS imports it (`.importlinter`), not from here.
-Shared = Callable[[str, str], list[Outcome]]
+Shared = Callable[[str, str, str | None], list[Outcome]]
 SHARED_CHECKS: dict[str, Shared] = {}
 
 
@@ -980,12 +1051,13 @@ def run(module: str, text: str, upstream: Upstream | None = None) -> tuple[Outco
     return _guarded(module, path, lambda: check(text, _loaded(path), upstream or {}))
 
 
-def shared(module: str, text: str) -> tuple[Outcome, ...]:
+def shared(module: str, text: str, pathway: str | None = None) -> tuple[Outcome, ...]:
     """Every shared check's outcomes on this handoff (`completeness_check.py`), guarded as
-    `run`'s."""
+    `run`'s. ``pathway`` is the run's: a module sent its own method in one pathway only is
+    checked against that method there."""
     out: list[Outcome] = []
     for path, check in SHARED_CHECKS.items():
-        out += _guarded(module, path, partial(check, module, text))
+        out += _guarded(module, path, partial(check, module, text, pathway))
     return tuple(out)
 
 
@@ -1026,9 +1098,9 @@ def issues(module: str, text: str, upstream: Upstream | None = None) -> tuple[st
     return tuple(issue(o) for o in run(module, text, upstream) if o.status in SENT_BACK)
 
 
-def shared_issues(module: str, text: str) -> tuple[str, ...]:
+def shared_issues(module: str, text: str, pathway: str | None = None) -> tuple[str, ...]:
     """The shared checks' acceptance issues (a required register's declared column absent)."""
-    return tuple(issue(o) for o in shared(module, text) if o.status in SENT_BACK)
+    return tuple(issue(o) for o in shared(module, text, pathway) if o.status in SENT_BACK)
 
 
 def upstream_texts(handoffs: Mapping[str, bytes]) -> dict[str, str]:
@@ -1058,13 +1130,19 @@ def blocked(text: str) -> bool:
 
 
 def record(
-    module: str, raw: bytes, upstream: Mapping[str, bytes] | None = None
+    module: str,
+    raw: bytes,
+    upstream: Mapping[str, bytes] | None = None,
+    pathway: str | None = None,
 ) -> dict[str, Any] | None:
     """Every check's outcome for one response, for the run's files; None when no check applies to
-    the module."""
+    the module (in ``pathway``)."""
     try:
         text = raw.decode("utf-8")
-        outcomes = (*run(module, text, upstream_texts(upstream or {})), *shared(module, text))
+        outcomes = (
+            *run(module, text, upstream_texts(upstream or {})),
+            *shared(module, text, pathway),
+        )
     except UnicodeDecodeError:
         if module not in CHECKS:
             return None
@@ -1087,6 +1165,7 @@ from deploy_workflow import (  # noqa: F401
     method_scripts_cp1,
     method_scripts_cp1b,
     method_scripts_cp1c,
+    method_scripts_cp1d,
     method_scripts_cp2e,
     method_scripts_cp2g,
     method_scripts_cp2h,

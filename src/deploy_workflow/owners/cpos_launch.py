@@ -21,11 +21,12 @@ import re
 import sys
 import tempfile
 import textwrap
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from deploy_vii.contracts import (
@@ -36,13 +37,15 @@ from deploy_vii.contracts import (
     PathwayId,
     Run,
 )
-from deploy_vii.registry import dependencies, modules, plan
+from deploy_vii.registry import modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
     method_scripts,
-    method_scripts_completeness,  # noqa: F401 - registers the shared check
+    method_scripts_completeness,
     platform_io,
 )
+from deploy_workflow import sector_rv_refresh as srv
+from deploy_workflow.calc_checks import calc_issues
 from deploy_workflow.changes import (
     DELIVERED_WHOLE,
     PACK_NAME,
@@ -56,6 +59,8 @@ from deploy_workflow.changes import (
 )
 from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
+from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
+from deploy_workflow.cp2_scorecard import scorecard_faults
 from deploy_workflow.credit_os_chips import MODULE_NAMES
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_delivery import (
@@ -64,6 +69,7 @@ from deploy_workflow.handoff_delivery import (
     HandoffInput,
     MarkdownLayout,
     MarkdownRoute,
+    section,
     table_faults,
 )
 from deploy_workflow.html_text import convert_html
@@ -73,7 +79,6 @@ from deploy_workflow.markdown_delivery import (
     markdown_files,
     require_issuer,
 )
-from deploy_workflow.model import copilot as copilot_route
 from deploy_workflow.model.adapter import (
     COPILOT_GH_LOGIN_VARIABLE,
     COPILOT_RUNTIME_VARIABLE,
@@ -84,20 +89,19 @@ from deploy_workflow.model.adapter import (
 from deploy_workflow.model.budget import Budget
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.model.handoff import (
-    COMPACT_HANDOFF_MODULES,
     WEB_LOOKUP_MODULES,
     WEB_SEARCH_CALLS_PER_TURN,
     WEB_SEARCH_CASE_KINDS,
     WEB_SEARCH_MODULE,
     Check,
     _pages,
+    first_handoff_reservation,
     pdf_cover_pages,
     recorded_web_lookup,
     settled_web_lookup,
     web_lookup_offered,
     web_search_offered,
 )
-from deploy_workflow.model.handoff_transport import compact_index
 from deploy_workflow.model.pricing import (
     ContextTooLong,
     handoff_reservation_usd,
@@ -106,14 +110,23 @@ from deploy_workflow.model.pricing import (
     web_search_usd,
 )
 from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
-from deploy_workflow.owners import cpos_forecast
+from deploy_workflow.owners import (
+    cp2g,
+    cpos_custom,
+    cpos_forecast,
+    cpos_launch_methods,
+    cpos_periods,
+    cpos_reader,
+)
 from deploy_workflow.owners.cpos import (
-    _require_live_route,
     MAX_MODULE_WIDTH,
     MODULE_WIDTH,
+    TEST_DISTRESS_GRANT,
     WEB_SEARCH_GRANT,
     HandoffPlan,
     HandoffTask,
+    _require_live_route,
+    grant_ruled,
     run_live_handoffs,
     web_search_ruled,
     web_search_run,
@@ -128,6 +141,12 @@ from deploy_workflow.owners.cpos_launch_methods import (
     NOT_ANALYTICAL,
     REGISTER_SCOPE,
     REGISTER_SCOPE_MODULES,
+    SCREENING,
+    TRIMMED_METHODS,
+    has_scope,
+    methods_for,
+    pathway_method,
+    trim_method,
 )
 from deploy_workflow.owners.cpos_launch_prompts import (
     APPENDIX_HEADING_NOTE,
@@ -135,6 +154,8 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CONFIDENCE_RULE,
     CP0_BLOCK,
     CP1_CHECK_BLOCK,
+    CP2_PROSE_SCOPE_BLOCK,
+    CP3_DESK_VIEW_BLOCK,
     CP3_MODE_BLOCK,
     CP3_MODE_LABELS,
     CP6A_BLOCK,
@@ -158,12 +179,16 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     ROUTING_RULES,
     SOURCES_RULES,
     STRESS_BLOCK,
+    TEST_DISTRESS_BLOCK,
+    TEST_SCOPE_PREFIX,
     TRANSPORT_RULES,
     UPSTREAM_SCOPE_NOTE,
     VOICE_RULES,
     _and_list,
     _none_rule,
     _selector,
+    cp2_scorecard_block,
+    voice_rules,
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
 from deploy_workflow.owners.cpos_launch_tables import (
@@ -182,13 +207,16 @@ from deploy_workflow.owners.cpos_launch_tables import (
     NO_MONEY,
     OWNER_TABLES,
     POST_BS,
+    PRO_FORMA,
     OwnerTable,
     _chart_header,
     _chart_route,
     _net_debt_issues,
     _owner_tables,
+    _pro_forma_issues,
     chart_issues,
 )
+from deploy_workflow.owners.cpos_reader import without_notes
 from deploy_workflow.portfolio_workbook import NOT_COLLECTED, PortfolioCheck
 from deploy_workflow.portfolio_workbook import check as portfolio_check
 from deploy_workflow.portfolio_workbook import instructions as portfolio_instructions
@@ -201,6 +229,7 @@ from deploy_workflow.prose_checks import (
     findings_sentences,
     key_figures_issues,
     prose_issues,
+    screen_table_issues,
 )
 from deploy_workflow.research.intake import effective_cutoff
 from deploy_workflow.research.weblookup import USER_AGENT_ENV, bare_host_problem, usable_user_agent
@@ -224,6 +253,8 @@ __all__ = [
     "CONFIDENCE_RULE",
     "CP0_BLOCK",
     "CP1_CHECK_BLOCK",
+    "CP2_PROSE_SCOPE_BLOCK",
+    "CP3_DESK_VIEW_BLOCK",
     "CP3_MODE_BLOCK",
     "CP3_MODE_LABELS",
     "CP6A_BLOCK",
@@ -258,6 +289,7 @@ __all__ = [
     "POST_BS",
     "PRESENCE_RULE",
     "PROSE_PASSAGES",
+    "PRO_FORMA",
     "READER_PERSONA",
     "REGISTER_SCOPE",
     "REGISTER_SCOPE_MODULES",
@@ -278,12 +310,21 @@ __all__ = [
     "_none_rule",
     "_owner_tables",
     "_print_review",
+    "_pro_forma_issues",
     "_review_lines",
     "_selector",
     "chart_issues",
+    "cp2_scorecard_block",
+    "has_scope",
+    "methods_for",
+    "pathway_method",
+    "without_notes",
 ]
 
 ROOT = Path(__file__).resolve().parents[3]
+LAYER_1_RULING = "docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md"
+CREDIT_SCREENING_CAP_RULING = "docs/rulings/2026-11-25-deliverables-and-recommendations.md"
+CUSTOM_CAP_RULING = "docs/rulings/2026-11-26-custom-routing.md"
 HTML_SUFFIXES = frozenset({".htm", ".html"})
 # Converted to text pages, pinned as ``<name>.jsonl``: HTML filings, Word documents and decks.
 CONVERTED_SUFFIXES = HTML_SUFFIXES | {".docx", ".pptx"}
@@ -349,6 +390,31 @@ BLOCK_OWNERS: dict[str, tuple[str, ...]] = {
 }
 # CP-8 owns this section and compares two completed deliveries; a single run has nothing to compare.
 SECOND_RUN_ONLY = "what-changed"
+# A custom run is priced from GPT runs only (owner, 2026-11-26): the two configs the run start
+# service launches GPT with, whose per-call hold the estimate is computed with.
+CUSTOM_CONFIGS = ("copilot-sol-medium", "copilot-sol-high")
+NOT_GPT = "A custom selection is estimated from GPT runs only; choose GPT."
+
+
+def custom_owned_modules() -> frozenset[str]:
+    """The modules that own a block of the custom composition, as `_layout` reads a block's owners.
+    A module outside it owns no report section of its own."""
+    preset = next(p for p in pathways() if p.id == "custom")
+    return frozenset(
+        module
+        for block_id in preset.blocks
+        for module in BLOCK_OWNERS.get(block_id, _spec_of(block_id).producers)
+    )
+
+
+def sent_at_high(
+    config: str, high_modules: Sequence[str], ordered: Sequence[str]
+) -> frozenset[str]:
+    """The planned modules the live run sends at high effort: all of them on a config whose own
+    effort is high, else the named ones (`main`'s ``--balanced`` and ``--high-modules``)."""
+    if CONFIGS[config].effort == "high":
+        return frozenset(ordered)
+    return frozenset(m for m in high_modules if m in ordered)
 
 
 class LaunchRefused(ValueError):
@@ -378,6 +444,8 @@ class Prepared:
     prior: PriorRun | None = None  # The earlier run CP-8 compares with, when one is listed.
     changes: str = ""  # The one line the run records about that comparison.
     portfolio: PortfolioCheck = NOT_COLLECTED  # The portfolio workbook found and its checks.
+    estimate: cpos_custom.Estimate | None = None  # A custom run's estimate and cap; else None.
+    sector_rv: srv.SectorRvCheck = srv.NOT_APPLICABLE  # Sector RV Bloomberg check/refresh.
 
     @property
     def omitted_titles(self) -> tuple[str, ...]:
@@ -527,6 +595,188 @@ def _portfolio_files(pinned: Mapping[str, HandoffInput], folder: Path) -> dict[s
     return found
 
 
+def _verify_resume_snapshot(directory: Path, receipt: srv.RefreshReceipt) -> bytes:
+    if receipt.snapshot_sha256 is None:
+        raise LaunchRefused(
+            f"--out {directory}: {srv.RECEIPT_FILENAME} has refreshed status without "
+            f"snapshot_sha256 for {receipt.source_name}"
+        )
+    snap_path = directory / "inputs" / receipt.snapshot_sha256
+    if snap_path.is_symlink() or not snap_path.is_file():
+        raise LaunchRefused(
+            f"--out {directory}: pinned Sector RV snapshot for {receipt.source_name} is missing"
+        )
+    snap_bytes = snap_path.read_bytes()
+    if _sha(snap_bytes) != receipt.snapshot_sha256:
+        raise LaunchRefused(
+            f"--out {directory}: pinned Sector RV snapshot for {receipt.source_name} was "
+            "tampered with (sha256 mismatch)"
+        )
+    return snap_bytes
+
+
+def _verify_resume_receipt(
+    directory: Path,
+    receipt: srv.RefreshReceipt,
+    book: srv.InspectedWorkbook,
+    *,
+    refresh_rv: bool,
+) -> bytes | None:
+    if receipt.original_sha256 != book.original_sha256:
+        raise LaunchRefused(
+            f"--out {directory}: Sector RV source {book.source_name} changed since this run started"
+        )
+    if receipt.status == "refreshed":
+        return _verify_resume_snapshot(directory, receipt)
+    if receipt.status == "not_applicable" and book.has_bloomberg_formulas and refresh_rv:
+        raise LaunchRefused(
+            f"--out {directory}: run folder was prepared offline without refreshing "
+            f"formula-bearing Sector RV workbook {receipt.source_name}; choose a new --out"
+        )
+    if receipt.status == "replay_fixture" and book.has_bloomberg_formulas:
+        raise LaunchRefused(
+            f"--out {directory}: {srv.RECEIPT_FILENAME} marks formula-bearing "
+            f"{receipt.source_name} as replay_fixture"
+        )
+    return None
+
+
+def _resume_sector_rv(
+    directory: Path, inspection: srv.SectorRvInspection, *, refresh_rv: bool
+) -> srv.SectorRvCheck:
+    receipt_path = directory / srv.RECEIPT_FILENAME
+    if not (receipt_path.exists() or receipt_path.is_symlink()):
+        if not inspection.workbooks:
+            return srv.NOT_APPLICABLE
+        if refresh_rv and any(book.has_bloomberg_formulas for book in inspection.workbooks):
+            raise LaunchRefused(
+                f"--out {directory}: run folder was prepared offline without a "
+                f"{srv.RECEIPT_FILENAME} receipt for formula-bearing Sector RV workbook; "
+                "choose a new --out"
+            )
+        return inspection.as_check()
+    try:
+        case_kind, configured, receipts = srv.load_receipt_document(receipt_path)
+    except (ValueError, TypeError) as error:
+        raise LaunchRefused(f"--out {directory}: invalid {srv.RECEIPT_FILENAME}: {error}") from None
+    by_name = {book.source_name: book for book in inspection.workbooks}
+    snapshots: dict[str, bytes] = {}
+    seen: set[str] = set()
+    for receipt in receipts:
+        if receipt.source_name in seen:
+            raise LaunchRefused(
+                f"--out {directory}: duplicate entry for {receipt.source_name} in "
+                f"{srv.RECEIPT_FILENAME}"
+            )
+        seen.add(receipt.source_name)
+        book = by_name.get(receipt.source_name)
+        if book is None:
+            raise LaunchRefused(
+                f"--out {directory}: {srv.RECEIPT_FILENAME} names {receipt.source_name}, which is "
+                "not a Sector RV workbook in the source folder"
+            )
+        if (
+            snap_bytes := _verify_resume_receipt(directory, receipt, book, refresh_rv=refresh_rv)
+        ) is not None:
+            snapshots[receipt.source_name] = snap_bytes
+    if seen != set(by_name):
+        raise LaunchRefused(
+            f"--out {directory}: {srv.RECEIPT_FILENAME} is missing Sector RV workbooks from the "
+            "source folder"
+        )
+    if not receipts:
+        return srv.NOT_APPLICABLE
+    return srv.SectorRvCheck(
+        workbooks=receipts,
+        snapshots=MappingProxyType(snapshots),
+        case_kind=case_kind,
+        refresh_configured=configured,
+    )
+
+
+def _sector_rv_check(  # noqa: PLR0913 - explicit run and refresher inputs
+    directory: Path,
+    held: HandoffPlan | None,
+    table_sources: Mapping[str, bytes],
+    run: Run,
+    *,
+    refresh_rv: bool,
+    rv_refresher: srv.SectorRvRefresher | None,
+    rv_cache: list[srv.SectorRvCheck] | None = None,
+) -> srv.SectorRvCheck:
+    if rv_cache:
+        return rv_cache[0]
+    xlsx_sources = {
+        name: raw for name, raw in table_sources.items() if name.lower().endswith(".xlsx")
+    }
+    should_refresh = refresh_rv and (run.case_kind != "synthetic" or rv_refresher is not None)
+    try:
+        if held is not None:
+            configured = srv.is_refresh_configured(os.environ)
+            inspection = srv.inspect_sources(
+                xlsx_sources, case_kind=run.case_kind, refresh_configured=configured
+            )
+            result = _resume_sector_rv(directory, inspection, refresh_rv=should_refresh)
+        elif should_refresh:
+            result = srv.prepare_sources(
+                xlsx_sources,
+                run_id=run.run_id,
+                as_of=run.as_of.isoformat(),
+                case_kind=run.case_kind,
+                refresher=rv_refresher,
+            )
+        else:
+            configured = (
+                srv.is_refresh_configured(os.environ)
+                if rv_refresher is None
+                else not srv.is_unconfigured(rv_refresher)
+            )
+            result = srv.inspect_sources(
+                xlsx_sources, case_kind=run.case_kind, refresh_configured=configured
+            ).as_check()
+    except ValueError as error:
+        if isinstance(error, LaunchRefused):
+            raise
+        raise LaunchRefused(f"--sources: invalid Sector RV workbook: {error}") from None
+    if rv_cache is not None:
+        rv_cache.append(result)
+    return result
+
+
+def _apply_sector_rv(
+    pinned: dict[str, HandoffInput],
+    covers: dict[str, Cover],
+    sector_rv: srv.SectorRvCheck,
+) -> dict[str, bytes]:
+    staged: dict[str, bytes] = {}
+    for receipt in sector_rv.workbooks:
+        if receipt.status == "refreshed" and receipt.snapshot_sha256 is not None:
+            snap_bytes = sector_rv.snapshots[receipt.source_name]
+            rel_path = f"inputs/{receipt.snapshot_sha256}"
+            pinned[receipt.source_name] = HandoffInput(
+                path=rel_path, sha256=receipt.snapshot_sha256
+            )
+            staged[rel_path] = snap_bytes
+            covers[receipt.source_name] = (
+                receipt.source_name,
+                tuple(_pages(receipt.source_name, snap_bytes)[:FIRST_PAGES]),
+            )
+        elif receipt.status == "failed":
+            pinned.pop(receipt.source_name, None)
+            covers.pop(receipt.source_name, None)
+    if not pinned:
+        failed_reasons = "; ".join(
+            f"{r.source_name}: {r.reason or 'refresh failed'}"
+            for r in sector_rv.workbooks
+            if r.status == "failed"
+        )
+        raise LaunchRefused(
+            f"Sector RV Bloomberg refresh failed ({failed_reasons}) and no other issuer source "
+            "remains"
+        )
+    return staged
+
+
 def read_documents(folder: Path) -> Reading:
     """What the launcher makes of each file in ``folder``, before any context exists.
 
@@ -568,7 +818,12 @@ def _layout(
     gated = no_legal_documents(context)
     for block_id in preset.blocks:
         spec = _spec_of(block_id)
-        present = [m for m in BLOCK_OWNERS.get(block_id, spec.producers) if m in ordered]
+        present = [
+            m
+            for m in BLOCK_OWNERS.get(block_id, spec.producers)
+            if m in ordered
+            and cpos_launch_methods.owns_report_block(m, block_id, run.phase_selection)
+        ]
         if gated and "CP-4" in present[:-1]:
             present.remove("CP-4")
         owner = next(iter(present), None)
@@ -606,6 +861,11 @@ def _layout(
             if "CP-2G" in ordered
             else LAYER1_FORECAST_SCOPE
         )
+        + (
+            " " + " ".join(cpos_launch_methods.scope_label(p) for p in run.phase_selection.values())
+            if run.phase_selection
+            else ""
+        )
         + f" Sections not produced: {', '.join(omitted) or 'none'}."
         + (DELIVERED_WHOLE if "CP-8" in ordered else "")
     )
@@ -620,13 +880,15 @@ def _layout(
     return layout, tuple(omitted)
 
 
-def method_sections(module: str) -> list[tuple[str, str]]:
-    """The selected method a module is sent, as (name, text) sections in instruction order.
+def method_sections(module: str, pathway: str | None = None) -> list[tuple[str, str]]:
+    """The selected method a module is sent, as (name, text) sections in instruction order. In a
+    pathway that has its own method for the module (`PATHWAY_METHODS`) that is the method;
+    otherwise it is `METHODS[module]`.
 
     Each section is written into the instructions under a ``=== name sha256 hex ===`` heading, so
     a run's retained instructions record exactly which method it ran.
     """
-    return [(name, _method_file(name)) for name in METHODS[module]]
+    return [(name, _method_file(name)) for name in methods_for(module, pathway)]
 
 
 def _method_file(name: str) -> str:
@@ -649,17 +911,50 @@ def method_heading(name: str, text: str) -> str:
     return f"=== {name} sha256 {_sha(text.encode())} ==="
 
 
-def method_text(module: str) -> str:
-    """The method block exactly as a module's instructions carry it."""
-    return "\n\n".join(
-        f"{method_heading(name, text)}\n{text}" for name, text in method_sections(module)
+def method_text(module: str, pathway: str | None = None, phases: tuple[str, ...] = ()) -> str:
+    """The method block exactly as a module's instructions carry it: each selected section under
+    a heading that names it and the sha256 of its whole text, and, for a module in
+    `TRIMMED_METHODS`, without the block's repeats (`trim_method`)."""
+    block = "\n\n".join(
+        f"{method_heading(name, text)}\n{text}"
+        for name, text in _scoped_sections(module, pathway, phases)
     )
+    return trim_method(block) if module in TRIMMED_METHODS else block
 
 
-def register_scope(module: str) -> str:
+def _sections(module: str, pathway: str | None) -> list[tuple[str, str]]:
+    """`method_sections` in its one-argument form unless a pathway is named, so a caller (or a test
+    stand-in) that knows only the module is called as before."""
+    if pathway_method(module, pathway) is None:
+        return method_sections(module)
+    return method_sections(module, pathway)
+
+
+def _scoped_sections(
+    module: str, pathway: str | None, phases: tuple[str, ...]
+) -> list[tuple[str, str]]:
+    sections = _sections(module, pathway)
+    if not phases:
+        return sections
+    scoped = [
+        part
+        for name, text in sections
+        if (part := cpos_launch_methods.scope_section(name, text, module, phases)) is not None
+    ]
+    steps = [
+        (path, _method_file(path))
+        for phase in phases
+        if (path := cpos_launch_methods.PHASE_STEP_FILES.get(phase)) is not None
+    ]
+    at = next((i for i, (name, _) in enumerate(scoped) if name == _SCORE), len(scoped))
+    scoped[at:at] = steps
+    return scoped
+
+
+def register_scope(module: str, pathway: str | None = None, phases: tuple[str, ...] = ()) -> str:
     """The registers a module's scope section says not to write, as the section names them
-    (`<id> <title>; <id> <title>`)."""
-    section = dict(method_sections(module))[f"{REGISTER_SCOPE} § {module}"]
+    (`<id> <title>; <id> <title>`); empty when the section cuts none."""
+    section = dict(_scoped_sections(module, pathway, phases))[f"{REGISTER_SCOPE} § {module}"]
     return section.partition("do not write ")[2].partition(". Any figure")[0]
 
 
@@ -704,17 +999,22 @@ def _listed_ids(lines: list[str]) -> list[str]:
 
 
 @functools.cache
-def required_registers(module: str) -> tuple[str, ...]:
+def required_registers(
+    module: str, pathway: str | None = None, phases: tuple[str, ...] = ()
+) -> tuple[str, ...]:
     """The registers a module's handoff must carry: the method's `required_register_ids` (CP-0:
     less what CP0_BLOCK says the launcher did), less the module's scope section and the routing
-    registers. Derived from the method text the module is sent; empty outside the ten modules."""
-    if module not in REGISTER_SCOPE_MODULES:
+    registers. Derived from the method text the module is sent in ``pathway``; empty outside the
+    ten modules and the modules a pathway sends its own scoped method (`PATHWAY_METHODS`)."""
+    scoped = has_scope(module, pathway)
+    if not (scoped or phases):
         return ()
     listed: list[str] = []
-    for name, text in method_sections(module):
+    for name, text in _scoped_sections(module, pathway, phases):
         if not name.startswith(REGISTER_SCOPE):
             listed += _listed_ids(text.split("\n"))
-    out = {part.strip().split(" ")[0] for part in register_scope(module).split(";")}
+    cuts = register_scope(module, pathway, phases) if scoped else ""
+    out = {part.strip().split(" ")[0] for part in cuts.split(";")}
     if module == "CP-0":
         launcher = re.search(r"Do not write the registers ([^.]*)\.", CP0_BLOCK)
         if launcher is None:
@@ -747,16 +1047,39 @@ def _has_register(text: str, ident: str) -> bool:
     return any(re.search(p, text, re.MULTILINE) for p in (tag, heading))
 
 
-def register_issues(module: str, text: str) -> tuple[str, ...]:
+def register_issues(
+    module: str, text: str, pathway: str | None = None, phases: tuple[str, ...] = ()
+) -> tuple[str, ...]:
     """One issue naming every in-scope required register the handoff lacks; none for a module
-    outside the ten or one blocked at its gate. A register's body is not judged."""
-    required = required_registers(module)
+    outside the ten (and a pathway's own scoped method) or one blocked at its gate. A register's
+    body is not judged. A scoped output cannot add an omitted phase register."""
+    required = (
+        required_registers(module, pathway, phases)
+        if phases
+        else required_registers(module, pathway)
+    )
+    outside = _outside_phase_registers(module, text, phases)
     if not required or _blocked_at_gate(text):
-        return ()
+        return outside
     missing = [i for i in required if not _has_register(text, i)]
     if not missing:
+        return outside
+    return (_MISSING_REGISTERS.format(ids=", ".join(missing), first=missing[0]), *outside)
+
+
+def _outside_phase_registers(module: str, text: str, phases: tuple[str, ...]) -> tuple[str, ...]:
+    """An unticked phase's table is analytically outside the approved scope."""
+    omitted = cpos_launch_methods.omitted_phases(module, phases) if phases else set()
+    if not omitted:
         return ()
-    return (_MISSING_REGISTERS.format(ids=", ".join(missing), first=missing[0]),)
+    declared = next((m.table_ids for m in modules() if m.module_id == module), ())
+    prose = "\n".join(method_scripts._unfenced(text))
+    outside = [
+        ident
+        for ident in declared
+        if cpos_launch_methods.register_matches(ident, omitted) and _has_register(prose, ident)
+    ]
+    return (f"Registers outside this analysis scope: {', '.join(outside)}.",) if outside else ()
 
 
 _POSTURE = re.compile(rf"Final Sizing Posture: (?:{'|'.join(map(re.escape, POSTURES))})(?![\w-])")
@@ -785,14 +1108,46 @@ def posture_issues(module: str, text: str) -> tuple[str, ...]:
     return ()
 
 
-def upstream_scope_note(ordered: Sequence[str]) -> str:
+def screen_issues(module: str, text: str, pathway: str | None) -> tuple[str, ...]:
+    """CP-L10's five reader tables in a credit screening (`SCREEN_TITLES`, header `SCREEN_HEADER`);
+    none for any other module or pathway, or a module blocked at its gate."""
+    if (pathway, module) != SCREENING or _blocked_at_gate(text):
+        return ()
+    return screen_table_issues(text)
+
+
+def scorecard_issues(module: str, text: str) -> tuple[str, ...]:
+    """CP-2's credit scorecard (`cp2_scorecard_block`): one issue listing every fault of its
+    T2.13 and T2.14 registers, a missing register included, and how to head them. None for any
+    other module or a blocked CP-2."""
+    if module != "CP-2" or _blocked_at_gate(text):
+        return ()
+    faults = scorecard_faults(text)
+    if not faults:
+        return ()
+    return (f"Credit scorecard registers: {' '.join(faults)} {SCORECARD_PLACEMENT}",)
+
+
+def upstream_scope_note(
+    ordered: Sequence[str], phase_selection: Mapping[str, tuple[str, ...]] | None = None
+) -> str:
     """What CP-5 is told about the handoffs it audits: the registers each module of the run planned
     before it was told not to write. Empty when the run has no CP-5 or none of them has a scope
     section."""
     if "CP-5" not in ordered:
         return ""
     upstream = ordered[: ordered.index("CP-5")]
-    lines = [f"- {m}: {register_scope(m)}." for m in upstream if m in REGISTER_SCOPE_MODULES]
+    lines = [
+        f"- {m}: {cut}."
+        for m in upstream
+        if m in REGISTER_SCOPE_MODULES
+        if (cut := register_scope(m, phases=(phase_selection or {}).get(m, ())))
+    ]
+    lines += [
+        f"- {m}: {cpos_launch_methods.scope_label(phases)} Work outside this scope is not expected."
+        for m, phases in (phase_selection or {}).items()
+        if m in upstream
+    ]
     return UPSTREAM_SCOPE_NOTE.format(lines="\n".join(lines)) if lines else ""
 
 
@@ -809,7 +1164,9 @@ def _instructions(
     # is written once, as the passage, or the section would repeat and delivery would refuse it.
     named = [r.heading for r in asked if r.heading in READER_HEADINGS]
     asked = [r for r in asked if r.heading not in named]
-    selectors = "\n".join(_selector(r) for r in (*asked, *_owner_tables(module, routes)))
+    phases = run.phase_selection.get(module, ())
+    owed = _owner_tables(module, routes, run.pathway, phases)
+    selectors = "\n".join(_selector(r) for r in (*asked, *owed))
     if named:
         selectors += (
             f"\n- {', '.join(f'`### {h}`' for h in named)}: the reader passage of that name is "
@@ -818,7 +1175,19 @@ def _instructions(
         )
     first, shared, rest = selectors.partition(EDGE_RULES)
     selectors = first + shared + rest.replace(EDGE_RULES, "")
-    method = method_text(module)
+    methods = methods_for(module, run.pathway)
+    method = (
+        method_text(module, run.pathway, phases) if phases else method_text(module, run.pathway)
+    )
+    scope = (
+        f"Custom method scope: {', '.join(phases)} with the parent core. These sections alone "
+        "define the analytical work, even where legacy text refers to every phase. Do not "
+        "perform or write registers for any omitted phase. Same run only: use this run's parent "
+        "core and supplied handoffs. In `## Request`, include this standalone line exactly:\n"
+        f"{cpos_launch_methods.scope_label(phases)}\n\n"
+        if phases
+        else ""
+    )
     return (
         f"# {module} for {run.issuer_name} ({run.issuer_id}), as of {run.as_of}\n\n"
         f"Pathway: {run.pathway}. Run the complete selected method below on this issuer's supplied "
@@ -834,7 +1203,8 @@ def _instructions(
         "source locators and limitations. Absent evidence stays an explicit gap.\n\n"
         + TRANSPORT_RULES
         + ROUTING_RULES
-        + (PRESENCE_RULE if module in REGISTER_SCOPE_MODULES else "")
+        + scope
+        + (PRESENCE_RULE if phases or has_scope(module, run.pathway) else "")
         + "A handoff is rejected unless it does all of this:\n"
         f"- name {run.issuer_name} in `## Request`, and state the as-of date {run.as_of} there;\n"
         "- list each issuer source it relied on in `## Sources`, naming the exact file and its "
@@ -843,11 +1213,11 @@ def _instructions(
         + SOURCES_RULES
         + READER_PERSONA
         + (DATA_PASSAGE if module in DATA_MODULES else PROSE_PASSAGES)
-        + (APPENDIX_HEADING_NOTE if _APPENDIX in METHODS[module] else "")
-        + VOICE_RULES
+        + (APPENDIX_HEADING_NOTE if _APPENDIX in methods else "")
+        + voice_rules(run.pathway)
         + (CHART_NOTE_RULE if "### Chart data:" in selectors else "")
         + (MAP_TEXT_RULE if "### Map:" in selectors else "")
-        + (CONFIDENCE_RULE if _SCORE in METHODS[module] else "")
+        + (CONFIDENCE_RULE if _SCORE in methods else "")
         + (
             "Report selectors, each exactly once inside `## Findings`, using these exact "
             f"headings. They place content in the report and are not analytical completion:\n"
@@ -861,9 +1231,10 @@ def _instructions(
 
 def pathway_modules(settings: RunContext) -> tuple[str, ...]:
     """A pathway's analytical modules: its preset less the modules that have their own route.
-    Owner, 2026-11-11: CP-DR and CP-2E are in every preset except ``short_snapshot`` and
-    ``lite_credit_assessment``, which have neither (CP-1C needs CP-DR's peers), so the
-    context's peer source no longer adds a module. Explicit --modules are run as given."""
+    Owner, 2026-11-11: CP-DR and CP-2E are in every preset except ``short_snapshot``, which has
+    neither, and ``lite_credit_assessment``, which has CP-DR (owner, 2026-11-25: "lite runs cp-dr
+    too") and no CP-2E, so the context's peer source no longer adds a module. Owner, 2026-11-25
+    (R12): ``credit_screening`` has CP-DR and no CP-2E. Explicit --modules are run as given."""
     return tuple(m for m in PATHWAY_MODULES[settings.run.pathway] if m not in NOT_ANALYTICAL)
 
 
@@ -926,6 +1297,8 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
     pathway: str,
     as_of: str,
     choice: str | None = None,
+    planned: Sequence[str] | None = None,
+    phase_selection: Mapping[str, tuple[str, ...]] | None = None,
 ) -> tuple[PriorRun | None, str | None, dict[str, bytes]]:
     """The earlier run CP-8 compares with, the line recorded about it, and the pinned copies of its
     handoffs to write (source name -> bytes).
@@ -933,7 +1306,8 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
     ``choice`` is the approval's: ``NO_PRIOR`` ("first run"), the folder name of the run it named,
     or None (a launch from the command line, which searches). A named run is used exactly, if it is
     still listed and passes the same tests as a searched one; otherwise the run proceeds without
-    CP-8 and says so.
+    CP-8 and says so. ``planned`` is this run's planned modules (the completed list, which holds no
+    CP-8): a custom run is compared only with an earlier custom run that completed the same ones.
 
     ``held`` is the manifest the run folder already holds: it keeps what that manifest records, so
     a newer completed run appearing since cannot change it and get the relaunch refused; the copies
@@ -964,6 +1338,8 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
         as_of=as_of,
         only=choice,
         skipped=skipped,
+        planned=planned,
+        phase_selection=phase_selection,
     )
     why = f" (not used: {'; '.join(skipped)})" if skipped else ""
     if found is None:
@@ -977,6 +1353,47 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
     )
 
 
+def _complete_custom(config: str, requested: Sequence[str]) -> cpos_custom.Completion:
+    """A custom selection completed by the registry's rules (`cpos_custom.complete`). Done before
+    the earlier run is looked for, so that it can be found for the planned list. Refused: a config
+    other than the GPT ones the estimate is priced on, and what cannot be completed."""
+    if config not in CUSTOM_CONFIGS:
+        raise LaunchRefused(NOT_GPT)
+    try:
+        return cpos_custom.complete(requested, owned=custom_owned_modules())
+    except cpos_custom.CustomRefused as refused:
+        raise LaunchRefused(f"--modules: {refused}") from None
+
+
+def _custom_estimate(
+    completion: cpos_custom.Completion | None,
+    *,
+    compared: bool,
+    high: frozenset[str],
+    hold: Decimal,
+) -> cpos_custom.Estimate | None:
+    """A custom run's estimate and cap; None for a preset pathway."""
+    if completion is None:
+        return None
+    return cpos_custom.estimate(completion, compared=compared, high=high, hold=hold)
+
+
+def _provider_cap(cap: Decimal | str | None, estimate: cpos_custom.Estimate | None) -> Decimal:
+    """The cap the run's request records. A custom run launches at exactly its computed cap: none
+    asked gives it and any other is refused, lower included (a cap below it could not cover the
+    estimate, and the summary the analyst approved named this one). A preset takes the cap asked."""
+    if estimate is None:
+        if cap is None:
+            raise LaunchRefused("--cap: this pathway's run needs a cap")
+        return Decimal(cap)
+    computed = Decimal(estimate.cap)
+    if cap is not None and Decimal(cap) != computed:
+        raise LaunchRefused(
+            f"--cap {cap}: this custom selection's cap is USD {computed}; review the summary again"
+        )
+    return computed
+
+
 def _cap_differs(held: HandoffPlan | None, request: HandoffPlan) -> str:
     """Why a run folder's request differs, when its cap is the cause: a folder started at another
     cap (the USD 20 before per-pathway caps) resumes only at that cap, never at a higher one."""
@@ -985,6 +1402,34 @@ def _cap_differs(held: HandoffPlan | None, request: HandoffPlan) -> str:
     return (
         f" (the folder was started at a cap of USD {held.provider_cap_usd}, not USD "
         f"{request.provider_cap_usd}; resume it with --cap {held.provider_cap_usd})"
+    )
+
+
+def _custom_resume_advice(
+    held: HandoffPlan | None,
+    request: HandoffPlan,
+    cap_for: Callable[[frozenset[str]], int],
+    config: str,
+    ordered: Sequence[str],
+) -> str:
+    """Why a custom run folder's request differs when its cap is the cause: the effort flags it
+    was started with. A custom run's cap follows from them and never from ``--cap``, so the advice
+    names the flags: none, ``--balanced``, or the ``--high-modules`` it was given. ``cap_for`` is
+    the cap the estimate gives for the modules sent at high effort."""
+    if held is None or held.provider_cap_usd == request.provider_cap_usd:
+        return ""
+    options = (
+        (sent_at_high(config, (), ordered), "without --balanced or --high-modules"),
+        (sent_at_high(config, BALANCED_HIGH_MODULES, ordered), "with --balanced"),
+    )
+    advice = "with the --high-modules it was started with"
+    for high, words in options:
+        if Decimal(cap_for(high)) == held.provider_cap_usd:
+            advice = words
+            break
+    return (
+        f" (the folder was started at a cap of USD {held.provider_cap_usd}, which the effort "
+        f"flags it was started with give, not USD {request.provider_cap_usd}; resume it {advice})"
     )
 
 
@@ -1014,17 +1459,39 @@ def _cp8_request_bytes(
     return instructions + inlined + REQUEST_ALLOWANCE
 
 
+def _with_test_scope(
+    layout: MarkdownLayout, ordered: tuple[str, ...], *, assumed: bool
+) -> MarkdownLayout:
+    """``layout``, its scope opened by `TEST_SCOPE_PREFIX` when CP-4C is told to assume distress."""
+    if not assumed:
+        return layout
+    if "CP-4C" not in ordered:
+        raise LaunchRefused(
+            f"--test-assume-distress: CP-4C is not in this run ({' '.join(ordered)})"
+        )
+    return layout.model_copy(update={"scope": TEST_SCOPE_PREFIX + layout.scope})
+
+
+# The screen-test changes `prepare` accepts; each needs its own grant on a ruling (`main`).
+TEST_ADAPTATIONS = (TEST_DISTRESS_GRANT,)
+
+
 def prepare(  # noqa: PLR0913 - one keyword per run setting
     context: Path,
     sources: Path,
     out: Path | None,
     *,
     config: str,
-    cap: Decimal | str,
+    cap: Decimal | str | None,
     modules: Sequence[str] | None = None,
     web_search: bool = False,
     workspace: Path | None = None,
     prior: str | None = None,
+    test_adaptations: Sequence[str] = (),
+    reading_notes: Path | None = None,
+    high_modules: Sequence[str] = (),
+    refresh_rv: bool = False,
+    rv_refresher: srv.SectorRvRefresher | None = None,
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -1040,9 +1507,21 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
 
     ``web_search`` is whether the run's ruling lists ``web-search``: the research module's calls
     then hold the search fee too, as the live loop holds it, so the cap is checked against the
-    same hold."""
+    same hold.
+
+    ``test_adaptations`` names screen-test-only changes to the instructions (`TEST_ADAPTATIONS`);
+    it is empty for every delivery run, and then nothing about the run differs.
+
+    A custom run (``cap`` None, or exactly its computed cap) is completed by the registry's rules
+    (`cpos_custom.complete`), priced with the modules in ``high_modules`` at high effort (all of
+    them on a config whose own effort is high), and launched at the cap that estimate gives; any
+    other cap is refused. A preset pathway ignores ``high_modules`` and needs ``cap``."""
+    if unknown := [t for t in test_adaptations if t not in TEST_ADAPTATIONS]:
+        raise LaunchRefused(f"test adaptation {', '.join(unknown)}: not one of {TEST_ADAPTATIONS}")
     if prior is not None and prior != NO_PRIOR and not _RUN_NAME.fullmatch(prior):
         raise LaunchRefused(f"--prior: {prior!r} is neither `none` nor the name of a run folder")
+
+    rv_cache: list[srv.SectorRvCheck] = []
 
     def attempt(left_out: str | None) -> Prepared:
         return _prepare(
@@ -1056,6 +1535,12 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             workspace=workspace,
             choice=prior,
             left_out=left_out,
+            test_adaptations=tuple(test_adaptations),
+            reading_notes=reading_notes,
+            high_modules=tuple(high_modules),
+            refresh_rv=refresh_rv,
+            rv_refresher=rv_refresher,
+            _rv_cache=rv_cache,
         )
 
     try:
@@ -1064,18 +1549,75 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
         return attempt(unfit.note)
 
 
+def _add_reading_notes(
+    texts: dict[str, bytes],
+    folder: Path | None,
+    pinned: Mapping[str, HandoffInput],
+    documents: Sequence[Mapping[str, Any]],
+) -> None:
+    """Put each module's first-pass reading notes after its instructions, where group D of the
+    instruction-length trial placed them (`cpos_reader`). Nothing when no folder is named; a
+    named folder that is missing, or gives no module notes, refuses (it would be off unseen)."""
+    if folder is None:
+        return
+    if not folder.is_dir():
+        raise LaunchRefused(f"--reading-notes: {folder} is not a folder")
+    shas = {name: spec.sha256 for name, spec in pinned.items()}
+    given = False
+    for module in texts:
+        if module not in cpos_reader.READERS:
+            continue
+        try:
+            block = cpos_reader.notes_block(
+                module, folder, shas, cpos_reader.reader_documents(module, documents)
+            )
+        except cpos_reader.NotesRefused as refused:
+            raise LaunchRefused(f"--reading-notes: {refused}") from None
+        texts[module] += block.encode()
+        given = given or bool(block)
+    if not given:
+        raise LaunchRefused(f"--reading-notes: {folder} holds no notes for any module of this run")
+
+
+def _write_prepared_files(  # noqa: PLR0913 - explicit staged file groups
+    directory: Path,
+    manifest: Path,
+    raw: bytes,
+    *,
+    converted: Mapping[str, bytes],
+    earlier: Mapping[str, bytes],
+    staged_rv: Mapping[str, bytes],
+    texts: Mapping[str, bytes],
+    held: HandoffPlan | None,
+    sector_rv: srv.SectorRvCheck,
+) -> None:
+    for relative, content in (*converted.items(), *earlier.items(), *staged_rv.items()):
+        _put(directory / relative, content)
+    for module, text in texts.items():
+        _put(directory / "instructions" / f"{module}.md", text)
+    if held is None and sector_rv.workbooks:
+        _put(directory / srv.RECEIPT_FILENAME, srv.receipt_json_bytes(sector_rv))
+    _put(manifest, raw)
+
+
 def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per setting
     context: Path,
     sources: Path,
     out: Path | None,
     *,
     config: str,
-    cap: Decimal | str,
+    cap: Decimal | str | None,
     modules: Sequence[str] | None,
     web_search: bool,
     workspace: Path | None,
     choice: str | None,
     left_out: str | None,
+    test_adaptations: tuple[str, ...],
+    reading_notes: Path | None = None,
+    high_modules: tuple[str, ...] = (),
+    refresh_rv: bool = False,
+    rv_refresher: srv.SectorRvRefresher | None = None,
+    _rv_cache: list[srv.SectorRvCheck] | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
     fit the cap."""
@@ -1084,9 +1626,15 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     raw_context = context_path.read_bytes()
     settings = load_context(raw_context)
     chosen = tuple(modules) if modules else tuple(PATHWAY_MODULES[settings.run.pathway])
-    # CP-MODEL means "publish the forecast" (owner, 2026-11-11); it makes no model call.
-    model_wanted = "CP-MODEL" in chosen
+    # CP-MODEL means "publish the forecast" (owner, 2026-11-11); it makes no model call. A custom
+    # run always plans it (owner, 2026-11-26), so CP-1 gets Deep's period block and the forecast is
+    # published whether or not the request names it.
+    custom = settings.run.pathway == "custom"
+    model_wanted = "CP-MODEL" in chosen or custom
     requested = tuple(m for m in (modules or pathway_modules(settings)) if m != "CP-MODEL")
+    completion = _complete_custom(config, requested) if custom else None
+    requested = requested if completion is None else completion.modules
+    phase_selection = {} if completion is None else completion.phases
     if "CP-8" in requested:
         raise LaunchRefused(
             "--modules: CP-8 is planned automatically when an earlier run of this issuer and "
@@ -1107,6 +1655,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         pathway=settings.run.pathway,
         as_of=settings.run.as_of,
         choice=choice,
+        planned=requested,
+        phase_selection=phase_selection,
     )
     if left_out is not None:
         prior, note, earlier = None, left_out, {}
@@ -1135,20 +1685,34 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         case_kind=settings.run.case_kind,
         pathway=settings.run.pathway,
         requested_modules=requested,
+        phase_selection=phase_selection,
     )
     pinned, converted, ignored, covers = _issuer_files(folder, context_path, directory)
     if clash := [name for name in pinned if name.startswith(PRIOR_PREFIX)]:
         raise LaunchRefused(
             f"--sources: {', '.join(clash)} would be taken for an earlier run's handoff; rename it"
         )
+    table_sources = _portfolio_files(pinned, folder)
     portfolio = portfolio_check(
-        _portfolio_files(pinned, folder),
+        table_sources,
         pathway=settings.run.pathway,
         declared=settings.attachments.portfolio_workbook,
         run_date=run.as_of,
     )
+    sector_rv = _sector_rv_check(
+        directory,
+        held,
+        table_sources,
+        run,
+        refresh_rv=refresh_rv,
+        rv_refresher=rv_refresher,
+        rv_cache=_rv_cache,
+    )
+    staged_rv = _apply_sector_rv(pinned, covers, sector_rv)
     forecast = "CP-1" in ordered and (model_wanted or "CP-2G" in ordered)
     layout, omitted = _layout(run, ordered, config, forecast=forecast, context=settings)
+    assumed = TEST_DISTRESS_GRANT in test_adaptations
+    layout = _with_test_scope(layout, ordered, assumed=assumed)
     texts = {m: _instructions(run, m, layout.routes, context=settings) for m in ordered}
     options = settings.module_options
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
@@ -1161,7 +1725,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-1", CP1_CHECK_BLOCK, True),
         ("CP-1", LAYER1_FORECAST_BLOCK, forecast and "CP-2G" not in ordered),
         ("CP-0", CP0_BLOCK, True),
-        ("CP-5", upstream_scope_note(ordered), True),
+        ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
+        ("CP-5", upstream_scope_note(ordered, phase_selection), True),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
         ("CP-1C", PEER_READER_BLOCK, peer_pack),
@@ -1172,13 +1737,25 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             else "",
             bool(options.cp3_mode),
         ),
+        ("CP-3", CP3_DESK_VIEW_BLOCK, True),
+        ("CP-2", CP2_PROSE_SCOPE_BLOCK, True),
+        ("CP-2", cp2_scorecard_block() if "CP-2" in texts else "", "CP-2" in texts),
         ("CP-6", CP6A_BLOCK, True),
         ("CP-6", DEEP_DEBATE_BLOCK, options.cp6_deep_debate),
-        *((m, note, True) for m, note in method_scripts.NOTES.items()),
+        *(
+            (m, note, cpos_launch_methods.method_check_enabled(m, phase_selection))
+            for m, note in method_scripts.NOTES.items()
+        ),
         *(
             (told, text, bool(text))
             for told in ("CP-0", "CP-3", "CP-6")
+            if told != "CP-3" or cpos_launch_methods.phase_active("CP-3B", phase_selection)
             for text in (portfolio_instructions(portfolio, told, run.as_of),)
+        ),
+        *(
+            (told, text, bool(text))
+            for told in srv.TOLD
+            for text in (srv.instructions(sector_rv, told),)
         ),
         (
             "CP-8",
@@ -1190,6 +1767,42 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             head, mark, method = texts[module].partition(METHOD_MARK.encode())
             texts[module] = head + block.encode() + mark + method
     guesses, documents = _documents(covers)
+    _add_reading_notes(texts, reading_notes, pinned, documents)
+    own_sources = {
+        **pinned,
+        CONTEXT_SOURCE_ID: HandoffInput(
+            path=os.path.relpath(context_path, directory), sha256=_sha(raw_context)
+        ),
+    }
+    high = sent_at_high(config, high_modules, ordered)
+    # CP-0 can be sized now. Keep the instruction-based estimate for later modules, whose
+    # upstream handoffs are not yet available. The executor prices every request before sending.
+    later_hold = max(
+        request_reservation_usd(price_of(config), len(text) + 4096, output_limit(config))
+        + (
+            web_search_usd(WEB_SEARCH_CALLS_PER_TURN)
+            if web_search_offered(web_search, module, settings.run.case_kind)
+            else 0
+        )
+        for module, text in texts.items()
+        if module != "CP-8"
+    )
+    first_hold = first_handoff_reservation(
+        run,
+        texts["CP-0"],
+        {name: spec.sha256 for name, spec in own_sources.items()},
+        config=config,
+        max_output=output_limit(config),
+        effort="high" if "CP-0" in high else CONFIGS[config].effort,
+    )
+    hold = max(later_hold, first_hold)
+    estimate = _custom_estimate(
+        completion,
+        compared=prior is not None,
+        high=high,
+        hold=hold,
+    )
+    provider_cap = _provider_cap(cap, estimate)
     items = expectations(
         ordered,
         tuple(guesses.values()),
@@ -1197,14 +1810,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         edges_for(ordered),
         omitted=omitted,
         portfolio=portfolio,
+        sector_rv=sector_rv,
     )
     request = HandoffPlan(
         run=run,
         sources={
-            **pinned,
-            CONTEXT_SOURCE_ID: HandoffInput(
-                path=os.path.relpath(context_path, directory), sha256=_sha(raw_context)
-            ),
+            **own_sources,
             **{
                 name: HandoffInput(path=path, sha256=_sha(earlier[name]))
                 for name, path in (prior_sources(prior) if prior is not None else {}).items()
@@ -1219,26 +1830,17 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         prior=prior,
         changes_note=note,
         selection=selection,
+        test_adaptations=test_adaptations,
         preset_requested_modules=pathway_modules(settings)
         if held is None
         else held.preset_requested_modules,
         execution="live-provider",
         max_attempts=1,
-        provider_cap_usd=Decimal(cap),
-    )
-    # The loop's own bound for the first call of the largest module; later calls hold more.
-    hold = max(
-        request_reservation_usd(price_of(config), len(text) + 4096, output_limit(config))
-        + (
-            web_search_usd(WEB_SEARCH_CALLS_PER_TURN)
-            if web_search_offered(web_search, module, settings.run.case_kind)
-            else 0
-        )
-        for module, text in texts.items()
-        if module != "CP-8"
+        provider_cap_usd=provider_cap,
     )
     if request.provider_cap_usd < hold:
         raise LaunchRefused(f"--cap {cap}: one {config} call holds up to USD {hold:.2f}")
+    estimate_hold = hold
     if prior is not None:
         hold = max(
             hold,
@@ -1247,15 +1849,35 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     raw = request.model_dump_json(indent=2).encode()
     manifest = directory / "workflow.json"
     if manifest.exists() and manifest.read_bytes() != raw:
-        raise LaunchRefused(
-            f"--out {directory}: holds a different request{_cap_differs(held, request)}; "
-            "choose a new --out"
+        cap_advice = (
+            _custom_resume_advice(
+                held,
+                request,
+                lambda high: (
+                    cpos_custom.estimate(
+                        completion, compared=prior is not None, high=high, hold=estimate_hold
+                    ).cap
+                ),
+                config,
+                ordered,
+            )
+            if completion is not None
+            else _cap_differs(held, request)
         )
-    for relative, content in (*converted.items(), *earlier.items()):
-        _put(directory / relative, content)
-    for module, text in texts.items():
-        _put(directory / "instructions" / f"{module}.md", text)
-    _put(manifest, raw)
+        raise LaunchRefused(
+            f"--out {directory}: holds a different request{cap_advice}; choose a new --out"
+        )
+    _write_prepared_files(
+        directory,
+        manifest,
+        raw,
+        converted=converted,
+        earlier=earlier,
+        staged_rv=staged_rv,
+        texts=texts,
+        held=held,
+        sector_rv=sector_rv,
+    )
     return Prepared(
         directory,
         manifest,
@@ -1270,6 +1892,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         prior,
         note or "",
         portfolio,
+        estimate,
+        sector_rv,
     )
 
 
@@ -1295,17 +1919,30 @@ def without_for(ordered: Sequence[str], items: Sequence[Item]) -> dict[str, list
 
 
 def _owned_issues(
-    module: str, routes: Sequence[MarkdownRoute], text: str, cp1: bytes | None = None
+    module: str,
+    routes: Sequence[MarkdownRoute],
+    text: str,
+    cp1: bytes | None = None,
+    run: Run | None = None,
 ) -> list[str]:
     """The tables a module is asked for beside its report routes, checked; for CP-1 also the net
     debt table's arithmetic. A money table states CP-1's money unit: CP-1's own handoff is `text`,
     any other module's is `cp1` (its CP-1 handoff; none means no money unit, `NO_MONEY`)."""
     source = text if module == "CP-1" else cp1.decode("utf-8") if cp1 is not None else None
     money = money_unit(source) if source is not None else None
-    issues = [
-        i for owned in _owner_tables(module, routes) for i in chart_issues(text, owned, money=money)
-    ]
-    return [*issues, *_net_debt_issues(text), *_cp1_issues(text)] if module == "CP-1" else issues
+    issues: list[str] = []
+    pathway = run.pathway if run is not None else None
+    phases = run.phase_selection.get(module, ()) if run is not None else ()
+    for owned in _owner_tables(module, routes, pathway, phases):
+        found = chart_issues(text, owned, money=money)
+        issues += found
+        if owned is PRO_FORMA and not found:  # CP-1's own rows check, after the shape check
+            issues += _pro_forma_issues(text)
+    return (
+        [*issues, *_net_debt_issues(text), *_cp1_issues(text, require_asset_type=True)]
+        if module == "CP-1"
+        else issues
+    )
 
 
 _FRONT_SCORE_KEY = re.compile(r"(confidence_score|confidence_band|qa_status)\s*:")
@@ -1368,6 +2005,7 @@ def checker(layout: MarkdownLayout) -> Check:
             issues.append("List each issuer source relied on with its exact name and sha256.")
         issues += prose_issues(text, {m: v.decode("utf-8") for m, v in task.accepted.items()})
         issues += figure_issues(text)
+        issues += calc_issues(text)
         issues += _front_matter_score_issues(text)
         if task.module_id == "CP-L10":
             issues += _key_figure_issues(task, text)
@@ -1408,15 +2046,46 @@ def checker(layout: MarkdownLayout) -> Check:
         for route in routes:
             if route.kind == "chart":
                 issues += chart_issues(text, route, money=money_unit(text))
-        issues += _owned_issues(task.module_id, routes, text, task.handoffs.get("CP-1"))
-        issues += register_issues(task.module_id, text)
+        issues += _owned_issues(task.module_id, routes, text, task.handoffs.get("CP-1"), task.run)
         issues += posture_issues(task.module_id, text)
-        upstream = method_scripts.upstream_texts(task.handoffs)  # a copied figure is compared
-        issues += method_scripts.issues(task.module_id, text, upstream)
-        issues += method_scripts.shared_issues(task.module_id, text)  # `completeness_check.py`
+        issues += screen_issues(task.module_id, text, task.run.pathway)
+        issues += scorecard_issues(task.module_id, text)
+        issues += _method_issues(task, text)
         return (*issues, *_forecast_issues(task, text))
 
     return check
+
+
+def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    phases = task.run.phase_selection.get(task.module_id, ())
+    issues = list(register_issues(task.module_id, text, task.run.pathway, phases))
+    if phases:
+        label = cpos_launch_methods.scope_label(phases)
+        if not _has_scope_line(text, label):
+            issues.append(f"Include this line in ## Request: {label}")
+    if cpos_launch_methods.method_check_enabled(task.module_id, task.run.phase_selection):
+        upstream = method_scripts.upstream_texts(task.handoffs)
+        issues += method_scripts.issues(task.module_id, text, upstream)
+    return (*issues, *_shared_method_issues(task, text, phases))
+
+
+def _has_scope_line(text: str, label: str) -> bool:
+    try:
+        return any(line == label for _, line in section(text.splitlines(), "Request", (2,)))
+    except ValueError:
+        return False
+
+
+def _shared_method_issues(task: HandoffTask, text: str, phases: tuple[str, ...]) -> tuple[str, ...]:
+    if not phases:
+        return method_scripts.shared_issues(task.module_id, text, task.run.pathway)
+    return tuple(
+        method_scripts.issue(outcome)
+        for outcome in method_scripts_completeness.scoped_outcomes(
+            task.module_id, text, task.run.pathway, phases
+        )
+        if outcome.status in method_scripts.SENT_BACK
+    )
 
 
 def _key_figure_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
@@ -1447,6 +2116,43 @@ _BOTH_KEY_OPERAND = re.compile(
 _UNNAMED_AT_SCALE = re.compile(r"^[\w-]+: a block at scale 1000 must name the row and period")
 
 
+_NAME_THE_CELLS = (
+    "Name the row and the period or column of each base operand; if you cannot, set every "
+    "driver's values to [null, null, null] and say why in scope_limits."
+)
+
+
+def _unnamed_flow_issues(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
+    """The repair line when a flow operand states an amount and names no row, period or column.
+    Acceptance only. `parse` and `model_files` are unchanged, so delivery reads a retained block
+    as before; resume re-checks a retained CP-2G through acceptance (`cpos._handoff`), so one
+    that names no cell is refused there (`cpos_retained_rejected`), fail-closed."""
+    if all(
+        inputs.base[key].amount is None
+        or inputs.base[key].row
+        or inputs.base[key].period
+        or inputs.base[key].column
+        for key in cpos_forecast.FLOWS
+    ):
+        return ()
+    return (f"Forecast inputs: CP-2G: a block {cpos_forecast.UNNAMED_FLOW}. {_NAME_THE_CELLS}",)
+
+
+def _reported_year_issues(
+    task: HandoffTask, inputs: cpos_forecast.ForecastInputs
+) -> tuple[str, ...]:
+    """A forecast whose first year CP-1 already reports is sent back (owner items 9, amended
+    ruling): the year meets the condition under which the history leaves it out and prints
+    `IN_FORECAST` (`cpos_periods.reported_forecast_years`). Acceptance only: `parse` and
+    `model_files` are unchanged, so delivery reads a retained block as before."""
+    reported = cpos_periods.reported_forecast_years(task.handoffs["CP-1"].decode("utf-8"), inputs)
+    if not reported:
+        return ()
+    last = int(reported[-1].removeprefix("FY"))
+    advice = f"start the forecast after it (from FY{last + 1})."
+    return (f"Forecast inputs: CP-1 reports {reported[-1]}; {advice}",)
+
+
 def _forecast_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     """Live run tdg-forecast-004 (2026-11-10): a forecast block delivery cannot parse is sent
     back for repair here, not dropped after payment. Declining (all null) stays the method's call
@@ -1474,10 +2180,7 @@ def _forecast_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
             advice = f"State either `period` or `column` for {who}, not both."
             return (f"Forecast inputs: {stem}. {advice}",)
         if _UNNAMED_AT_SCALE.match(message):
-            fix = "Name the row and the period or column of each base operand; if you cannot, "
-            advice = (
-                f"{fix}set every driver's values to [null, null, null] and say why in scope_limits."
-            )
+            advice = _NAME_THE_CELLS
         elif _FACILITY_REFUSAL.match(message):
             fallback = "write `facilities` as null and keep the drivers."
             advice = f"Correct the facilities; if you cannot, {fallback}"
@@ -1485,7 +2188,15 @@ def _forecast_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
             fix = "Correct the block; if you cannot, set every driver's values to "
             advice = f"{fix}[null, null, null] and say why in scope_limits."
         return (f"Forecast inputs: {stem}. {advice}",)
-    return (*_unstated_currency(inputs), *_shock_issues(task, inputs))
+    return (
+        _unnamed_flow_issues(inputs)
+        or _reported_year_issues(task, inputs)
+        or (
+            *_unstated_currency(inputs),
+            *_shock_issues(task, inputs),
+            *_downside_issues(task, text, inputs),
+        )
+    )
 
 
 # A Share as cp2g writes one: 0, 1, 0.d to 0.dddd or 1.0 to 1.0000, and nothing numeric after it
@@ -1600,6 +2311,105 @@ def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tu
     return (issue,)
 
 
+_STATED_MULTIPLE = re.compile(r"(\d+(?:\.(\d+))?)\s*x?")
+_ANNUAL_PERIOD = re.compile(r"(?i)(?:fy\s*)?(\d{4})e?")
+
+
+def _computed_downside(task: HandoffTask, text: str) -> dict[int, Decimal]:
+    """Python's downside net leverage by fiscal year, from the block it computes the forecast
+    from (`cpos_forecast.model_files`), as delivery will publish it. The shock case when the
+    block states a shock, else the downside-drivers case; empty when it states neither."""
+    files = cpos_forecast.model_files(task.handoffs["CP-1"], text.encode("utf-8"))
+    outputs = json.loads(files["forecast_exact.json"])["outputs"]
+    case = next((name for name in ("DOWNSIDE", "DOWNSIDE_DRIVERS") if name in outputs), None)
+    if case is None:
+        return {}
+    years = outputs[case]["years"]
+    return {
+        year["year"]: Decimal(year["net_leverage"]["amount"])
+        for year in years
+        if year["net_leverage"]["amount"] is not None
+    }
+
+
+def _stated_downside(text: str) -> dict[int, str]:
+    """The net-leverage figure of each annual Downside row of table T2H.6 as printed (`6.66x`),
+    read as the method-script check reads that register (`method_scripts.register_table`,
+    `column`). Empty, so nothing is checked, when the table, a column or a cell is not read."""
+    table = method_scripts.register_table(text, "T2H.6")
+    if isinstance(table, str):
+        return {}
+    try:
+        period = method_scripts.column(table, "period", "T2H.6")[0]
+        case = method_scripts.column(table, "case", "T2H.6")[0]
+        leverage = method_scripts.column(table, "gross/net leverage", "T2H.6")[0]
+    except method_scripts._NotChecked:
+        return {}
+    stated: dict[int, str] = {}
+    for row in table[1]:
+        parts = row[leverage].split("/")
+        label = _ANNUAL_PERIOD.fullmatch(row[period].strip())
+        if row[case].strip().casefold() == "downside" and label and len(parts) == 2:
+            net = _STATED_MULTIPLE.fullmatch(parts[1].strip())
+            if net:
+                stated[int(label[1])] = net[0].strip()
+    return stated
+
+
+def _downside_issues(
+    task: HandoffTask, text: str, inputs: cpos_forecast.ForecastInputs
+) -> tuple[str, ...]:
+    """The reader is shown Python's downside, so the module's downside net leverage in T2H.6 must
+    be Python's, to one unit in the last place stated. Live replay
+    of TDG (2026-11-25): the module held cash interest flat in its tables but stated only
+    `downside_shock`, and its 6.66x stood beside Python's 6.8089x. Documented fail-open, logged at
+    WARNING: nothing is raised for a blocked module, for a block without a downside case, or when
+    Python cannot read table T2H.6's period, case and net-leverage cells (no guess). An analyst
+    overpayment also skips this comparison. CP-OS records the reason and withholds the forecast
+    during delivery."""
+    if inputs.downside_shock is None and inputs.downside_drivers is None:
+        return ()
+    if method_scripts.blocked(text):
+        return ()
+    stated = _stated_downside(text)
+    if not stated:
+        log.warning("downside net leverage not checked against Python's: T2H.6 is not read")
+        return ()
+    try:
+        computed = _computed_downside(task, text)
+    except cp2g.AnalystDebtOverpayment as error:
+        log.warning("downside net leverage not checked against Python's: %s", error)
+        return ()
+    differing = []
+    for year, printed in stated.items():
+        python = computed.get(year)
+        if python is None:
+            continue
+        figure = printed.rstrip("x ")
+        places = len(figure.split(".")[1]) if "." in figure else 0
+        # One unit in the last stated place, as the method-script checks allow (`compare`).
+        if not method_scripts.compare((float(figure), places), float(python), 0.0)[0]:
+            exact = python.quantize(Decimal("0.0001"))
+            differing.append(f"FY{year} {figure}x against {exact}x")
+    if not differing:
+        return ()
+    issue = (
+        "Forecast inputs: the downside net leverage in the credit metrics table (T2H.6) differs "
+        f"from the one Python computes from your block: {', '.join(differing)}. The reader is "
+        "shown Python's figures, so the downside rows of T2H.4, T2H.5 and T2H.6 must all follow "
+        "the path Python computes; restating T2H.6 alone is sent back again. `downside_shock` is "
+        "applied on top of `downside_drivers`: it lowers EBITDA by `ebitda_decline` and raises "
+        "cash interest by `rate_increase`. To hold cash interest flat, state "
+        "`downside_drivers.interest_rate` before the shock (each year's flat interest divided by "
+        "that year's opening debt and by 1 + `rate_increase`), or set `downside_shock` to null "
+        "and state the whole downside case in `downside_drivers` (its `ebitda_margin` and "
+        "`interest_rate`); then restate the downside rows of T2H.4, T2H.5 and T2H.6 from "
+        "Python's computation. If you cannot, set `downside_shock` and `downside_drivers` to "
+        "null and remove the downside rows."
+    )
+    return (issue,)
+
+
 def _unstated_currency(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
     """Reading a block without `currency` stays USD (blocks that predate the field); a block
     written now that states `scale` says which currency its statements are printed in."""
@@ -1619,19 +2429,28 @@ def _cap(text: str) -> Decimal:
     return value
 
 
-def run_cap(pathway: PathwayId, asked: Decimal | None) -> Decimal:
+def run_cap(pathway: PathwayId, asked: Decimal | None) -> Decimal | None:
     """The cap a launch runs at: the pathway's (`PATHWAY_CAP_USD`), or a lower one asked for.
+    A custom run has no fixed cap: none asked gives None (the launcher computes it from the
+    estimate, `_provider_cap`), and the table's USD 50 is only the ceiling of what may be asked.
 
     Owner, 2026-11-15: "Hard cap per pathway". Every launch ends here (the run start service
     passes `--cap` too), so a cap above the pathway's is refused whoever asks; the pathway is the
     context's, which is what runs."""
     ceiling = PATHWAY_CAP_USD[pathway]
     if asked is None:
-        return ceiling
+        return None if pathway == "custom" else ceiling
     if asked > ceiling:
+        ruling = {"credit_screening": CREDIT_SCREENING_CAP_RULING, "custom": CUSTOM_CAP_RULING}.get(
+            pathway, LAYER_1_RULING
+        )
+        advice = (
+            "the cap is computed from the chosen modules, so leave --cap out"
+            if pathway == "custom"
+            else "a lower cap is allowed"
+        )
         raise LaunchRefused(
-            f"--cap {asked}: above the {pathway} cap of USD {ceiling} "
-            "(docs/rulings/2026-11-15-pathway-tiers-and-caps.md); a lower cap is allowed"
+            f"--cap {asked}: above the {pathway} cap of USD {ceiling} ({ruling}); {advice}"
         )
     return asked
 
@@ -1702,63 +2521,26 @@ def _lookup_lines(
     return (head, *refused)
 
 
-def _first_prompt_bytes(
-    module: str, instructions: int, upstream: Sequence[str], earlier: Mapping[str, bytes]
-) -> int:
-    if module not in COMPACT_HANDOFF_MODULES:
-        return _cp8_request_bytes(instructions, upstream, earlier)
-    handoffs = {
-        name: earlier[path] for name in upstream if (path := f"{PRIOR_PREFIX}{name}.md") in earlier
-    }
-    indexed_size = len(dump_json(compact_index(handoffs)).encode()) if handoffs else 0
-    return instructions + REQUEST_ALLOWANCE + indexed_size
-
-
-def _first_prompt_lines(prepared: Prepared, config: str) -> tuple[str, ...]:
-    """Readiness warnings, GitHub Copilot configs only: each module whose first prompt, estimated
-    in tokens, plus the output budget passes the advisory share of the known route limit.
-    The actual request is checked before it is sent.
-
-    What can be estimated before the run: the instructions (exact) and the request's fixed part
-    (`REQUEST_ALLOWANCE`). The handoffs a module is sent do not exist yet; where an earlier run
-    of the issuer is pinned (CP-8's comparison) its handoffs stand in for them, otherwise they are
-    left out and the estimate is a floor. `HandoffExecutor` checks each module again, on its real
-    first prompt, before its first call (event ``first_prompt_near_limit``)."""
-    chosen = CONFIGS[config]
-    if chosen.provider != "copilot" or chosen.model not in copilot_route.TOKEN_LIMITS:
+def _estimate_lines(estimate: cpos_custom.Estimate | None) -> tuple[str, ...]:
+    """A custom run's estimate: its sum, hold and cap, then a line per module with its figure, the
+    reason the launcher added it, and whether it owns no report section of its own."""
+    if estimate is None:
         return ()
-    earlier = {
-        name: (prepared.directory / pin.path).read_bytes()
-        for name, pin in prepared.plan.sources.items()
-        if name.startswith(PRIOR_PREFIX)
-    }
-    producers = dependencies(prepared.ordered)
-    lines: list[str] = []
-    unsized = False
-    for module in prepared.ordered:
-        sent = [m for m in prepared.ordered if m in producers[module] and m != "CP-8"]
-        instructions = (prepared.directory / prepared.plan.instructions[module].path).stat()
-        tokens = copilot_route.prompt_tokens_estimate(
-            _first_prompt_bytes(module, instructions.st_size, sent, earlier)
-        )
-        basis = "instructions only"
-        if sent and earlier:
-            basis = "handoffs sized from the earlier run's"
-        unsized = unsized or bool(sent and not earlier)
-        limit = copilot_route.near_limit(chosen.model, tokens, output_limit(config))
-        if limit is not None:
-            share = int(copilot_route.COMPACTION_SHARE * 100)
-            lines.append(
-                f"Context:  {module}: first prompt about {tokens:,} tokens ({basis}) plus "
-                f"{output_limit(config):,} output is over {share}% of the {limit:,}-token limit; "
-                "the adapter checks the seat's limit before sending."
-            )
-    if unsized:
-        lines.append(
-            "Context:  handoffs not written yet are not counted; each module's first prompt is "
-            "checked again before its first call (event first_prompt_near_limit)"
-        )
-    return tuple(lines)
+    margin = " " * 10
+    return (
+        (
+            f"Estimate: USD {estimate.total} for {len(estimate.rows)} modules, hold USD "
+            f"{estimate.hold}, cap USD {estimate.cap}"
+        ),
+        *(
+            f"{margin}{row.module:<6} {row.name:<24} {row.figure:>5}"
+            f"{' high' if row.high else ''}"
+            f"{' (not measured)' if not row.measured else ''}"
+            f"{' (No report section of its own)' if row.modules_page_only else ''}"
+            f"{f' - {row.added}' if row.added else ''}"
+            for row in estimate.rows
+        ),
+    )
 
 
 def _readiness(
@@ -1777,10 +2559,12 @@ def _readiness(
             f"Run:      {run.run_id}",
             f"Model:    {config} = {selected.provider} {selected.model}, effort {selected.effort}",
             f"Cap:      USD {prepared.plan.provider_cap_usd} (hold per call: {prepared.hold:.2f})",
+            *_estimate_lines(prepared.estimate),
             f"Modules:  {', '.join(prepared.ordered)}",
             f"Sources:  {', '.join(names)}",
             f"Ignored:  {', '.join(prepared.ignored) or 'none'}",
             *portfolio_lines(prepared.portfolio),
+            *srv.readiness_lines(prepared.sector_rv),
             f"Report:   {', '.join(prepared.layout.blocks)}",
             f"Omitted:  {', '.join(prepared.omitted) or 'none'}",
             f"Changes:  {prepared.changes.removeprefix('changes: ') or 'not recorded'}",
@@ -1793,7 +2577,6 @@ def _readiness(
                 os.environ,
                 recorded_web_lookup(prepared.directory / "live" / "loop.json"),
             ),
-            *_first_prompt_lines(prepared, config),
         )
     )
 
@@ -1857,7 +2640,18 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-turns", type=int, default=32, help="model turns per module")
     parser.add_argument("--out", type=Path, help="run folder; default runs/<run id>")
     parser.add_argument("--live", action="store_true", help="make paid provider calls")
+    parser.add_argument(
+        "--reading-notes",
+        type=Path,
+        help="folder of first-pass reading notes (<module>/<source>.notes.md); off when absent",
+    )
     parser.add_argument("--ruling", type=Path, help="docs/rulings/<file>.md naming this config")
+    parser.add_argument(
+        "--test-assume-distress",
+        action="store_true",
+        help="SCREEN TEST ONLY: tell CP-4C to assume a distress trigger; needs a --ruling that "
+        f"lists {TEST_DISTRESS_GRANT}; never from the run start service",
+    )
     parser.add_argument(
         "--prior",
         help="the earlier run to compare with: its run folder name, or `none` for a first run "
@@ -2008,6 +2802,23 @@ def _check_cli_route(config: str, live: bool, ruling: Path | None) -> None:
         raise LaunchRefused(f"--live needs {COPILOT_RUNTIME_VARIABLE} to name an existing file")
 
 
+def _test_adaptations(args: argparse.Namespace, *, allow_live: bool) -> tuple[str, ...]:
+    """The screen-test changes this launch asks for, after the checks that let it have them.
+
+    Refused unless a ruling lists the grant; refused in the run start service's environment and in
+    a launcher that cannot go live. No environment variable can turn one on."""
+    if not args.test_assume_distress:
+        return ()
+    if os.environ.get("DEPLOY_WORKFLOW_PID_FILE") or not allow_live:
+        raise LaunchRefused("--test-assume-distress: not available from the run start service")
+    if not grant_ruled(TEST_DISTRESS_GRANT, args.ruling):
+        raise LaunchRefused(
+            f"--test-assume-distress needs --ruling docs/rulings/<file>.md listing "
+            f"{TEST_DISTRESS_GRANT}"
+        )
+    return (TEST_DISTRESS_GRANT,)
+
+
 def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     try:  # first: a run that cannot be tracked must not start
         _record_own_pid()
@@ -2019,6 +2830,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
         if args.live and not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
         _check_cli_route(args.config, args.live, args.ruling)
+        adaptations = _test_adaptations(args, allow_live=allow_live)
         width = module_width(args.parallel_modules, os.environ)
         if args.balanced and args.high_modules:
             raise LaunchRefused("--balanced and --high-modules cannot be combined")
@@ -2039,6 +2851,10 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             modules=args.modules,
             web_search=web_search_run(args.config, args.ruling),
             prior=args.prior,
+            test_adaptations=adaptations,
+            reading_notes=args.reading_notes,
+            high_modules=BALANCED_HIGH_MODULES if args.balanced else tuple(args.high_modules),
+            refresh_rv=bool(args.live),
         )
         efforts = (
             _high_efforts(
@@ -2085,7 +2901,6 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             on_handoff=lambda task, _: print(f"Accepted: {task.module_id}", flush=True),
             config=args.config,
             effort_by_module=efforts,
-            on_notice=lambda line: print(line, flush=True),
             web_lookup=lookup,
             web_hosts=tuple(args.web_host),
             lookup_cutoff=effective_cutoff(prepared.plan.run.as_of, context.run.cutoff),

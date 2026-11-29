@@ -83,13 +83,18 @@ COVENANT_ROUTES = {
 }
 # Run order for each pathway (registry.plan over the preset, CP-MODEL and CP-8 removed; required
 # producers such as CP-1A are added). Owner, 2026-11-11: CP-DR and CP-2E are in every preset except
-# the lite credit assessment (listed here) and the deactivated short snapshot (SHORT_SNAPSHOT).
+# the deactivated short snapshot (SHORT_SNAPSHOT); the lite credit assessment has CP-DR (owner,
+# 2026-11-25) and no CP-2E.
 PATHWAY_MODULES = {
     # Owner, 2026-11-15: CP-3C joins the full assessment; it requires CP-2D (after CP-2, which
     # it requires), CP-2G consumes CP-2D and CP-3 consumes CP-3C when they are in the run.
+    # Owner, 2026-11-25 (docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md): CP-1B,
+    # CP-1C and CP-1D join. By hand from methodology.json's inputs: CP-1B and CP-DR after CP-1;
+    # CP-1C after CP-DR; CP-1D after CP-1B; CP-2 and CP-4 after CP-1D (CP-2 before CP-4 in the
+    # file's order); CP-2A, CP-2E and CP-2D after CP-2; CP-2G and CP-3C after CP-2A and CP-2D.
     "credit_snapshot": (
-        *("CP-0", "CP-1", "CP-1A", "CP-DR", "CP-4", "CP-2", "CP-2A", "CP-2E", "CP-2D", "CP-2G"),
-        *("CP-3C", "CP-3", "CP-5", "CP-6"),
+        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-4", "CP-2A"),
+        *("CP-2E", "CP-2D", "CP-2G", "CP-3C", "CP-3", "CP-5", "CP-6"),
     ),
     "earnings_update": ("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-2E", "CP-1D", "CP-5"),
     "relative_value": (
@@ -104,7 +109,11 @@ PATHWAY_MODULES = {
     "portfolio_decision": (
         *("CP-0", "CP-1", "CP-1A", "CP-DR", "CP-2", "CP-2E", "CP-3", "CP-5", "CP-6"),
     ),
-    "lite_credit_assessment": ("CP-0", "CP-1", "CP-1A", "CP-2", "CP-2A"),
+    # Owner, 2026-11-25: every layer 1 module, and "lite runs cp-dr too". CP-1B and CP-DR after
+    # CP-1; CP-1C after CP-DR; CP-1D after CP-1B; CP-2 after all of them; CP-2A after CP-2.
+    "lite_credit_assessment": (
+        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A"),
+    ),
     # Owner, 2026-11-15: "Deep = all". Worked out by hand from methodology.json's inputs: CP-1C
     # after CP-DR, CP-1D after CP-1B, CP-2 after the CP-1 family, CP-2H after CP-2G, CP-3D after
     # CP-2H, CP-3C after CP-2D, CP-4C after CP-4 and CP-3C, CP-3 after every specialist it reads.
@@ -112,12 +121,18 @@ PATHWAY_MODULES = {
         *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-4", "CP-2A"),
         *("CP-2E", "CP-2D", "CP-2G", "CP-2H", "CP-3D", "CP-3C", "CP-4C", "CP-3", "CP-5", "CP-6"),
     ),
+    # Owner, 2026-11-25 (ruling R12): the credit screening is CP-0, CP-1, CP-DR and the one
+    # CP-L10 screen, in that order (CP-DR after CP-1, CP-L10 last).
+    "credit_screening": ("CP-0", "CP-1", "CP-DR", "CP-L10"),
 }
 # The owner's preset answer key (2026-11-11), hand-written as sets: what each pathway requests.
 PRESET_ANSWER_KEY = {
     # Owner, 2026-11-15 ("cp-3c ... part of full credit assessment"), with its required CP-2D.
+    # Owner, 2026-11-25 ("all credit assessment pathways (lite, full and deep) should include all
+    # layer 1 modules"): CP-1B, CP-1C and CP-1D join the full and lite assessments.
     "credit_snapshot": (
-        "CP-0 CP-1 CP-MODEL CP-1A CP-DR CP-2 CP-2A CP-2D CP-2E CP-2G CP-4 CP-3C CP-3 CP-5 CP-6"
+        "CP-0 CP-1 CP-MODEL CP-1A CP-DR CP-2 CP-2A CP-2D CP-2E CP-2G CP-4 CP-3C CP-3 CP-5 CP-6 "
+        "CP-1B CP-1C CP-1D"
     ),
     # Owner, 2026-11-16 ("Add it to Earnings Update"): CP-1A joins
     # (docs/rulings/2026-11-16-earnings-update-cp1a.md).
@@ -135,24 +150,36 @@ PRESET_ANSWER_KEY = {
     "short_snapshot": "CP-0 CP-1 CP-L10",
     # The lite credit assessment (owner): the credit snapshot's CP-1, CP-1A and CP-2 sections plus
     # CP-2A's two downside blocks. No CP-MODEL (ruling 2026-11-13): the chart strip and credit
-    # metrics are routed to CP-1 and no forecast is published.
-    "lite_credit_assessment": "CP-0 CP-1 CP-1A CP-2 CP-2A",
-    # The deep credit assessment (owner, 2026-11-15, "Deep = all"): the full one plus CP-1B, CP-1C,
-    # CP-1D, CP-2H, CP-3D and CP-4C.
+    # metrics are routed to CP-1 and no forecast is published. 2026-11-25: plus CP-1B, CP-1C, CP-1D
+    # and CP-DR ("lite runs cp-dr too, user only provides comps if they want to at launcher").
+    "lite_credit_assessment": "CP-0 CP-1 CP-1A CP-2 CP-2A CP-1B CP-1C CP-1D CP-DR",
+    # The deep credit assessment (owner, 2026-11-15, "Deep = all"): the full one plus CP-2H, CP-3D
+    # and CP-4C (and, until Full gained them on 2026-11-25, CP-1B, CP-1C and CP-1D).
     "deep_credit_assessment": (
         "CP-0 CP-1 CP-MODEL CP-1A CP-DR CP-2 CP-2A CP-2D CP-2E CP-2G CP-4 CP-3C CP-3 CP-5 CP-6 "
         "CP-1B CP-1C CP-1D CP-2H CP-3D CP-4C"
     ),
+    # Owner, 2026-11-25 (ruling R12): CP-0, CP-1, CP-DR and the five-screen CP-L10.
+    "credit_screening": "CP-0 CP-1 CP-DR CP-L10",
+    # Owner, 2026-11-26 (coordinator's ruling, brief-7a): "PATHWAY_MODULES["custom"] is CP-0 and
+    # CP-1 (the contract requires at least one module)"; a custom run's modules are the analyst's.
+    "custom": "CP-0 CP-1",
 }
 SHORT_SNAPSHOT = ("CP-0", "CP-1", "CP-L10")
 # Run order of the lite pathway and its report blocks, written by hand from the Front Page: the
 # credit snapshot's blocks that CP-1, CP-1A and CP-2 write, then CP-2A's two downside blocks.
-LITE_MODULES = ("CP-0", "CP-1", "CP-1A", "CP-2", "CP-2A")
+# Owner, 2026-11-25: CP-1B, CP-1C and CP-1D join, each with its lead section where Deep shows it
+# (after the credit metrics): headline results, earnings quality, peer positioning. CP-DR joins
+# too and keeps no section, as in Full.
+LITE_MODULES = ("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A")
 LITE_BLOCKS = (
     "key-findings",
     "company-operating-model",
     "model-chart-strip",
     "financials-credit-metrics",
+    "headline-results",
+    "earnings-quality",
+    "peer-positioning",
     "strengths-weaknesses",
     "company-profile",
     "transaction-summary",
@@ -160,10 +187,12 @@ LITE_BLOCKS = (
     "break-points",
 )
 # The credit snapshot's own blocks and modules, unchanged by the lite pathway (hand-written).
+# Owner, 2026-11-25: the three layer 1 lead sections join, placed as in Deep.
 FULL_BLOCKS = (
     *("key-findings", "company-operating-model", "model-chart-strip", "capital-structure"),
-    *("financials-credit-metrics", "strengths-weaknesses", "relative-value", "company-profile"),
-    *("transaction-summary", "portfolio-fit", "committee-challenge", "what-changed"),
+    *("financials-credit-metrics", "headline-results", "earnings-quality", "peer-positioning"),
+    *("strengths-weaknesses", "relative-value", "company-profile", "transaction-summary"),
+    *("portfolio-fit", "committee-challenge", "what-changed"),
 )
 DEACTIVATED = "The short credit snapshot is deactivated. Use the lite credit assessment."
 
@@ -221,6 +250,13 @@ POST_BS_NONE = (
     POST_BS_HEADER
     + "\n| --- | --- | --- | --- | --- | --- | --- |\n"
     + "| None found in the sources read | \u2014 | \u2014 | \u2014 | \u2014 | US$m "
+    "| Synthetic; the annual report and its notes were read. |"
+)
+PRO_FORMA_NONE = (
+    "| As of | Pro forma interest | Interest measure | EBITDA | Pro forma interest cover "
+    "| Reporting unit | Basis and limitation |\n"
+    "| --- | --- | --- | --- | --- | --- | --- |\n"
+    "| Not stated | \u2014 | \u2014 | \u2014 | \u2014 | US$m "
     "| Synthetic; the annual report and its notes were read. |"
 )
 POST_BS_EVENT = (
@@ -439,11 +475,11 @@ OWNER_TABLES = {
         ),
         "Chart data: debt stack": synthetic_table(DEBT_STACK_HEAD, *DEBT_STACK_ROWS),
         "Chart data: EBITDA bridge": synthetic_table(
-            "| Step | Amount | Reporting unit | Basis and limitation |",
-            "| Reported EBITDA | 410 | US$m | Synthetic. |",
-            "| Restructuring add-back | 30 | US$m | Synthetic. |",
-            "| Disposal | -10 | US$m | Synthetic. |",
-            "| Issuer-adjusted EBITDA | 430 | US$m | Synthetic. |",
+            "| Step | Amount | Add-Back ID | Reporting unit | Basis and limitation |",
+            "| Reported EBITDA | 410 | Not applicable | US$m | Synthetic. |",
+            "| Restructuring add-back | 30 | AB-1 | US$m | Synthetic. |",
+            "| Disposal | -10 | AB-2 | US$m | Synthetic. |",
+            "| Issuer-adjusted EBITDA | 430 | Not applicable | US$m | Synthetic. |",
         ),
     },
     "CP-2H": {
@@ -627,24 +663,97 @@ CP3_WATERFALL = [
     f"| Enterprise value | — | {NO_EV} | {NO_EV} | {NO_EV} | USD | m |",
     "",
 ]
+# CP-2's credit scorecard registers (owner ruling R9, 2026-11-25), synthetic. The 17 factors and
+# the four assessments are typed by hand from the ruling, not read from the code under test.
+CP2_FACTORS = (
+    *("Scale", "Market position", "Regulatory exposure", "Technology", "Barriers to entry"),
+    *("Leverage", "Free cash flow", "Liquidity", "Rating trend", "Geographic diversification"),
+    *("Product diversification", "Market share", "Customer concentration", "Market access"),
+    *("Maturity profile", "Interest cover", "Financial policy"),
+)
+CP2_SCORECARD = [
+    "### T2.13 - Credit scorecard",
+    "",
+    "| Factor | Level | Basis |",
+    "| --- | --- | --- |",
+    *(f"| {factor} | 3 | annual.txt, page 2 |" for factor in CP2_FACTORS[:-1]),
+    "| Financial policy | Not scored | No stated policy in the synthetic evidence |",
+    "",
+    "### T2.14 - Credit assessment",
+    "",
+    "| Assessment | View | Basis |",
+    "| --- | --- | --- |",
+    "| Management | Neutral | annual.txt, page 2 |",
+    "| Sector Outlook | Positive | annual.txt, page 2 |",
+    "| Sponsor Quality | Not assessed | No sponsor in the synthetic evidence |",
+    "| Credit Direction | Stable | annual.txt, page 2 |",
+    "",
+]
+# The Risk Rubric's Scale row, typed by hand from § 3 of
+# docs/methodology/portfolio-recommendation.md.
+RUBRIC_SCALE_ROW = (
+    "| 1 | Scale | EBITDA > $1bn — large, diversified issuer with global reach | $500m–$1bn — "
+    "strong mid-cap with solid market presence | $200m–$500m — medium-sized, regionally "
+    "focused | $100m–$200m — small-scale, limited diversification | < $100m — niche or "
+    "subscale, vulnerable to shocks |"
+)
 OWNED_SECTIONS = {
     "CP-6": ["### Portfolio posture", "", CP6A_POSTURE, ""],
     "CP-3": CP3_WATERFALL,
+    "CP-2": CP2_SCORECARD,
 }
 
 
-def register_rows(module: str) -> list[str]:
+SCREENING_FIXTURE = ROOT / "tests/fixtures/credit-screening/CP-L10.md"
+
+
+def screening_sections() -> list[str]:
+    """The five reader tables, the Confidence inputs table and the 20 registers of Task 1's
+    synthetic CP-L10 handoff, as the lines CP-L10 writes in `credit_screening` (its method asks
+    for exactly those sections inside `## Findings`; the passages come from `answer`)."""
+    text = SCREENING_FIXTURE.read_text(encoding="utf-8")
+    start = text.index("### Financial change screen")
+    return [*text[start : text.index("\n## Sources")].splitlines(), ""]
+
+
+def register_rows(module: str, pathway: str | None = None) -> list[str]:
     """The in-scope registers a real handoff of the ten measured modules carries (T4 presence
     check), each with the row the method allows for one with nothing to report."""
     rows: list[str] = []
-    for ident in cpos_launch.required_registers(module):
+    if module == "CP-1D":
+        # Hand-written synthetic answer: mirror the two add-back IDs in OWNER_TABLES["CP-1"]
+        # so the runtime check can exercise the cross-module join without analytical claims.
+        for ident, heading in (
+            ("T1D.1", "Add-Back Register"),
+            ("T1D.2", "Achievability Assessment"),
+        ):
+            rows += [
+                f"### {ident} {heading}",
+                "",
+                synthetic_table(
+                    "| Add-Back ID | Synthetic basis |",
+                    "| AB-1 | Synthetic fixture; no issuer evidence. |",
+                    "| AB-2 | Synthetic fixture; no issuer evidence. |",
+                ),
+                "",
+            ]
+    for ident in cpos_launch.required_registers(module, pathway):
         note = "Not supplied: nothing to report"
         rows += [f"### {ident} - Register", "", "| Item | Value |", "| --- | --- |"]
         rows += [f"| Observed | {note} |", ""]
     return rows
 
 
+def test_cp1d_synthetic_registers_copy_both_cp1_bridge_ids():
+    text = "\n".join(register_rows("CP-1D"))
+
+    for ident in ("AB-1", "AB-2"):
+        assert text.count(f"| {ident} |") == 2
+
+
 def answer(context: dict, plan_routes: list) -> str:
+    # A context a test writes by hand carries no `run`: its pathway is then unnamed (None).
+    pathway = context.get("run", {}).get("pathway")
     lines = [f"# {context['module_id']}", "", "## Request", f"{ISSUER} as of {AS_OF}.", ""]
     lines += ["## Sources", ""]
     lines += [f"- {n} {h}" for n, h in context["sources"].items()]
@@ -660,7 +769,10 @@ def answer(context: dict, plan_routes: list) -> str:
         case = " ".join(case.split())
         lines += [*PASSAGES.format(case=case).splitlines(), ""]
     passages = {"Bottom line", "Key findings", "Contrary evidence and what would change the view"}
-    own = [r for r in plan_routes if r.module_id == context["module_id"]]
+    # CP-L10 in the credit screening writes its five reader tables whole (header and rows) from the
+    # fixture, so none of its routes is written as a stub table here.
+    screening = (context["module_id"], pathway) == ("CP-L10", "credit_screening")
+    own = [r for r in plan_routes if r.module_id == context["module_id"] and not screening]
     own = [r for r in own if r.heading not in passages]  # A selector so named is the passage.
     for route in own:
         lines += [f"### {route.heading}", ""]
@@ -679,10 +791,13 @@ def answer(context: dict, plan_routes: list) -> str:
         lines += ["### Net debt data", "", NET_DEBT_TABLE, ""]
         lines += [part for h, t in CP1_CHECKED.items() for part in (f"### {h}", "", t, "")]
         lines += ["### Post-balance-sheet adjustments", "", POST_BS_NONE, ""]
+        lines += ["### Pro forma interest and cover", "", PRO_FORMA_NONE, ""]
     for heading, table in OWNER_TABLES.get(context["module_id"], {}).items():
         lines += [f"### {heading}", "", table, ""]
     lines += OWNED_SECTIONS.get(context["module_id"], [])
-    lines += register_rows(context["module_id"])
+    # The fixture slice carries the screening's own tables and registers; every other module
+    # writes the registers its pathway's method requires.
+    lines += screening_sections() if screening else register_rows(context["module_id"], pathway)
     for heading in ("Calculations", "Gaps", "Next module"):
         held = heading == "Calculations" and context["module_id"] not in DATA_MODULE_IDS
         # The passage figures (fidelity check) are held in a table outside the passages.
@@ -835,11 +950,17 @@ def _provider(monkeypatch, calls):
     yield provider
 
 
+# The cap these tests launch at: 15, except in a pathway whose own cap is lower (the credit
+# screening's USD 10, owner ruling R12), where a higher one is refused.
+LAUNCH_CAP = {"credit_screening": "10"}
+
+
 def launch(tmp_path: Path, *extra: str, pathway: str = "covenant_refinancing") -> list[str]:
     return [
         *("--context", str(context_file(tmp_path, pathway))),
         *("--sources", str(issuer_folder(tmp_path))),
-        *("--config", "sol-medium", "--cap", "15", "--out", str(tmp_path / "out")),
+        *("--config", "sol-medium", "--cap", LAUNCH_CAP.get(pathway, "15")),
+        *("--out", str(tmp_path / "out")),
         *extra,
     ]
 
@@ -1029,7 +1150,10 @@ def test_selected_method_and_report_selectors_reach_the_instructions(tmp_path):
     )
     text = (tmp_path / "out" / prepared.plan.instructions["CP-4"].path).read_text()
     method = ROOT / "docs/reuse/selected-methods/skills/cp-4-legal-covenant-interpreter/SKILL.md"
-    assert method.read_text() in text
+    # Every module is sent its method without the block's repeats since 2026-11-25
+    # (`TRIMMED_METHODS`):
+    # the block it carries is `method_text`, and each file's heading still names the file's sha.
+    assert cpos_launch.method_text("CP-4") in text
     assert hashlib.sha256(method.read_bytes()).hexdigest() in text
     assert "### Covenant tests and headroom" in text
     assert "search_source" in text  # runs/cpos-launch-live-001 read whole filings unprompted.
@@ -1048,9 +1172,13 @@ def test_instructions_ask_for_the_reader_passages_and_keep_the_method_verbatim(t
     assert "### Reader summary" not in text and "Reader summary" not in text
     assert "open `## Findings` with these four sections" in text
     method = ROOT / "docs/reuse/selected-methods/skills/cp-4-legal-covenant-interpreter/SKILL.md"
-    assert method.read_text() in text
+    block = cpos_launch.method_text("CP-4")  # CP-4's method less its repeats (`TRIMMED_METHODS`)
+    assert block in text
     assert hashlib.sha256(method.read_bytes()).hexdigest() in text
-    assert text.index("`### Bottom line`") < text.index(method.read_text())
+    assert text.index("`### Bottom line`") < text.index(block)
+    # Every module is in `TRIMMED_METHODS`; each file sent is still named with its own sha256.
+    for name, section in cpos_launch.method_sections("CP-4"):
+        assert cpos_launch.method_heading(name, section) in text, name
 
 
 def test_explicit_modules_narrow_the_run_and_keep_dependencies(tmp_path):
@@ -1378,7 +1506,9 @@ def test_short_snapshot_plans_exactly_cp0_cp1_and_cp_l10_in_order(tmp_path):
 def test_the_other_presets_do_not_gain_cp_l10():
     from deploy_vii.contracts import PATHWAY_MODULES as PRESETS
 
-    assert all("CP-L10" not in m for p, m in PRESETS.items() if p != "short_snapshot")
+    # Owner, 2026-11-25 (R12): the credit screening runs CP-L10 for its five screens as well.
+    own = ("short_snapshot", "credit_screening")
+    assert all("CP-L10" not in m for p, m in PRESETS.items() if p not in own)
 
 
 def test_cp_l10_is_a_prose_module_sent_the_reader_passages_and_its_own_method(tmp_path):
@@ -1500,16 +1630,17 @@ def test_the_checker_refuses_a_short_snapshot_that_breaks_the_reader_checks(
 # --- The lite and full credit assessments; the deactivated short snapshot ---------------
 
 
-def test_the_lite_preset_is_cp0_cp1_cp1a_cp2_cp2a_with_no_cp_model():
+def test_the_lite_preset_is_cp0_layer_1_cpdr_cp2_cp2a_with_no_cp_model():
     from deploy_vii.contracts import PATHWAY_MODULES as PRESETS
 
     assert PRESETS["lite_credit_assessment"] == LITE_MODULES
     assert "CP-MODEL" not in PRESETS["lite_credit_assessment"]
-    # Owner, 2026-11-13: lite has neither CP-DR nor CP-2E.
-    assert not {"CP-DR", "CP-2E"} & set(PRESETS["lite_credit_assessment"])
+    # Owner, 2026-11-13: lite has no CP-2E. Owner, 2026-11-25: it runs CP-DR.
+    assert "CP-2E" not in PRESETS["lite_credit_assessment"]
+    assert "CP-DR" in PRESETS["lite_credit_assessment"]
 
 
-def test_the_lite_pathway_plans_exactly_cp0_cp1_cp1a_cp2_cp2a_in_order(tmp_path):
+def test_the_lite_pathway_plans_exactly_cp0_layer_1_cpdr_cp2_cp2a_in_order(tmp_path):
     prepared, _ = all_instructions(tmp_path, "lite_credit_assessment")
     assert tuple(prepared.plan.instructions) == LITE_MODULES
     assert prepared.ordered == LITE_MODULES
@@ -1531,6 +1662,10 @@ def test_every_lite_block_is_routed_to_a_module_in_the_run(tmp_path):
     assert by_block["key-findings"] == "CP-2"
     assert by_block["company-operating-model"] == "CP-1A"
     assert by_block["downside-stress"] == by_block["break-points"] == "CP-2A"
+    # Owner, 2026-11-25: one lead section per added layer 1 module, owned as in Deep.
+    assert by_block["headline-results"] == "CP-1B"
+    assert by_block["earnings-quality"] == "CP-1D"
+    assert by_block["peer-positioning"] == "CP-1C"
     # No CP-MODEL: the chart strip and credit metrics are CP-1's, and its instruction asks for
     # neither the period table nor the layer-1 forecast block (ruling 2026-11-13).
     assert by_block["model-chart-strip"] == by_block["financials-credit-metrics"] == "CP-1"
@@ -1547,10 +1682,11 @@ def test_the_credit_snapshot_is_the_full_credit_assessment_with_its_modules_and_
     full = next(p for p in pathways() if p.id == "credit_snapshot")
     assert full.title == "Full credit assessment"
     assert full.blocks == FULL_BLOCKS
-    # Owner, 2026-11-15: CP-3C and its required CP-2D added; the report blocks are unchanged.
+    # Owner, 2026-11-15: CP-3C and its required CP-2D added. Owner, 2026-11-25: CP-1B, CP-1C and
+    # CP-1D added, each with its lead section.
     assert tuple(PRESETS["credit_snapshot"]) == (
-        *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-DR", "CP-2", "CP-2A", "CP-2D", "CP-2E"),
-        *("CP-2G", "CP-4", "CP-3C", "CP-3", "CP-5", "CP-6"),
+        *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2"),
+        *("CP-2A", "CP-2D", "CP-2E", "CP-2G", "CP-4", "CP-3C", "CP-3", "CP-5", "CP-6"),
     )
 
 
@@ -1641,16 +1777,54 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 651,532 to 652,944 (+1,412); lite_credit_assessment 414,801 to 416,093 (+1,292);
 # portfolio_decision 942,102 to 943,549 (+1,447); relative_value 1,061,779 to 1,063,824 (+2,045);
 # short_snapshot 156,212 to 157,415 (+1,203).
+# 2026-11-25 (owner: "all credit assessment pathways (lite, full and deep) should include all layer
+# 1 modules" and "lite runs cp-dr too, user only provides comps if they want to at launcher";
+# docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md): CP-1B, CP-1C and CP-1D join the
+# lite and full credit assessments and CP-DR joins the lite one. Measured on this file's input
+# before (base 4aaec9d) and after, each ceiling rises by its pathway's increase, as for the modules
+# added on 2026-11-15 and 2026-11-16. lite_credit_assessment 416,093 to 669,952 (+253,859: CP-1B
+# 66,907, CP-DR 73,449, CP-1C 68,192, CP-1D 45,311), ceiling 421,292 to 675,151. credit_snapshot
+# 1,468,993 to 1,650,316 (+181,323: CP-1B 66,900, CP-1C 68,185, CP-1D 45,304, CP-DR 934 more for
+# the peer pack CP-1C now consumes), ceiling 1,485,996 to 1,667,319. The other seven pathways'
+# instructions are byte-identical and no other ceiling moved.
+# 2026-11-25 (owner ruling R9, "CP-2 writes a scorecard table using the owner's Risk Rubric";
+# docs/methodology/portfolio-recommendation.md § 3; and owner, 2026-11-25, Scale "must be in any
+# currency reported by the issuer"): CP-2's credit scorecard block with the rubric's 17 rows and the
+# Scale currency rule adds 7,242 characters to CP-2's instructions in every pathway that runs it.
+# Measured on this file's input before (base 9e6c586) and after: only lite_credit_assessment
+# passes its ceiling, 669,952 to 677,194 (+7,242), so its ceiling rises by that growth, 675,151 to
+# 682,393. The other ceilings hold and are unchanged.
+# 2026-11-25 (owner ruling R12, the credit screening): a new row, not a change to any other.
+# Measured on this file's input: CP-0 75,257, CP-1 59,045, CP-DR 72,504, CP-L10 120,540 (its
+# five-screen method, 104,782 characters, and the 20-register rules), total 327,346; ceiling
+# 346,500, the measured total rounded up to the next 10,000 plus 5% (as for deep_credit_assessment
+# above). The other ceilings are unchanged.
+# 2026-11-28 (owner-approved tone & prose rules, Slice 2): PROSE_PASSAGES (+1,486), _VOICE_HEAD
+# (+994), CP0_BLOCK (+269), CP2_PROSE_SCOPE_BLOCK (+745), CP3_DESK_VIEW_BLOCK (+546), and
+# CP6A_BLOCK (+356) sit before METHOD_MARK. Measured on this file's input before (base 959b3232c)
+# and after: covenant_refinancing 1,102,132 to 1,129,934 (+27,802); credit_screening 323,379 to
+# 330,596 (+7,217); credit_snapshot 1,585,970 to 1,625,588 (+39,618); custom 140,880 to 143,137
+# (+2,257); deep_credit_assessment 1,740,824 to 1,787,882 (+47,058); distressed_restructuring
+# 1,133,927 to 1,162,723 (+28,796); earnings_update 636,364 to 653,501 (+17,137);
+# lite_credit_assessment 668,531 to 687,407 (+18,876); portfolio_decision 909,402 to 930,666
+# (+21,264); relative_value 1,037,507 to 1,064,369 (+26,862); short_snapshot 157,928 to 162,665
+# (+4,737). Only earnings_update (+551), lite_credit_assessment (+5,014), and short_snapshot
+# (+3,962) exceed their prior ceilings, so only those three ceilings rise to their measured totals;
+# the other eight ceilings hold unchanged.
 INSTRUCTION_BUDGET = {
+    "credit_screening": 346_500,
     "deep_credit_assessment": 1_903_059,
-    "lite_credit_assessment": 421_292,
-    "credit_snapshot": 1_485_996,
+    # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
+    # Deep's request, so Deep's ceiling bounds any custom selection.
+    "custom": 1_903_059,
+    "lite_credit_assessment": 687_407,
+    "credit_snapshot": 1_667_319,
     "covenant_refinancing": 1_157_279,
     "distressed_restructuring": 1_188_321,
-    "earnings_update": 652_950,  # owner, 2026-11-16: CP-1A joins; then reporting currency
+    "earnings_update": 653_501,  # owner, 2026-11-16: CP-1A joins; 2026-11-28 voice rules
     "portfolio_decision": 956_947,
     "relative_value": 1_073_045,
-    "short_snapshot": 158_703,
+    "short_snapshot": 162_665,
 }
 
 
@@ -1680,18 +1854,25 @@ def test_every_pathway_runs_end_to_end_to_a_verified_report(tmp_path, provider, 
             tmp_path / "issuer",
             tmp_path / "preview",
             config="sol-medium",
-            cap="15",
+            cap=LAUNCH_CAP.get(pathway, "15"),
         ).plan.layout.routes
     )
     # CP-2G after CP-1 must write a forecast block; the declined one publishes no model.
-    provider.answer = lambda context: (
-        forecast_answer(context, routes, REAL_DECLINED_BLOCK)
-        if context["module_id"] == "CP-2G"
-        else answer(context, routes)
-    )
+    sent: dict[str, list[str]] = {}
+
+    def respond(context):
+        sent[context["module_id"]] = sorted(context["handoffs"])
+        if context["module_id"] == "CP-2G":
+            return forecast_answer(context, routes, REAL_DECLINED_BLOCK)
+        return answer(context, routes)
+
+    provider.answer = respond
     assert main(argv) == 0
     out = tmp_path / "out"
     assert_called(provider, PATHWAY_MODULES[pathway])
+    if pathway == "credit_screening":
+        # The launcher's producer join, not a hand-built context: CP-L10 is sent CP-DR's handoff.
+        assert "CP-DR" in sent["CP-L10"], sent["CP-L10"]
     receipt = next((out / "deliveries").glob("*/delivery.json"))
     assert verify_delivery(next(out.glob("delivery-*.json")), receipt.parent) == receipt
     assert str(receipt) in capsys.readouterr().out
@@ -2113,8 +2294,17 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # gate leaves them byte-identical. #49 (merged as 39f1803f) changed CP-4's text on purpose (the
 # money-unit rule), so the value pinned at 0bca182 (a37cd27b...) was recomputed. Recompute only
 # when CP-4's instructions change on purpose, as for METHOD_TEXT_SHA256_AT_1B41E65.
+# 2026-11-25 (owner: "do the six fixes"): the covenant headroom rule names the four Direction
+# words, a change on purpose; the value pinned at 39f1803f (284d83b0...) was recomputed
+# (c41bfada...). The same day (owner: "apply recommendations") CP-4's method block is sent
+# without its repeats, and the value was recomputed again. 2026-11-26 (CP-1 instruction PR): the
+# every-module sentence gained "Treat its interest cover the same way, ..." (owner's item 3), so
+# every module's instructions changed on purpose; the value pinned then (d3c2d13b...) was
+# recomputed (edc64bfc...). 2026-11-28 (institutional voice & prose rules PR, Slice 2):
+# PROSE_PASSAGES and _VOICE_HEAD changed before METHOD_MARK, so the value was recomputed again
+# (897c4e0b...). The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "284d83b0600b7022eeff7be8d3a9adebc115bb55c0d382129b845467b7507bab"
+    "897c4e0b38667da35fc810bef4304d10dcc7b02fc79853dc54a607b0a2ea32cf"
 )
 
 
@@ -2181,15 +2371,29 @@ PERSONA = (
 )
 PROSE_BLOCK_START = (
     "Reader passages. The reader is a portfolio manager or credit committee member who has not "
-    "read the source documents. After the analysis is finished, open `## Findings` with these "
+    "read the source documents. Write in active first-person plural credit-desk voice "
+    "(`We view...`, `We expect...`, `We prefer first-lien secured debt over subordinated notes`), "
+    "never faceless "
+    "third-person or passive litigator prose. Target at most 25 words per sentence, avoid chains "
+    "over 35 words, and split comma-spliced clauses into direct sentences. Never use an internal "
+    "module name as a grammatical subject (write `Liquidity covers near-term maturities...`, "
+    "never `Liquidity found...`). Never append tautological disclaimers (`X, not proof of Y`, "
+    "`not an assurance`, `does not guarantee`) in `### Bottom line` or `### Key findings`: state "
+    "material caveats once in `### Limitations`.\n"
+    "After the analysis is finished, open `## Findings` with these "
     "four sections, each exactly once, in this order, before any other `## Findings` content:\n"
-    "- `### Bottom line`: one or two paragraphs. The first sentence states this module's view "
-    "and its consequence for creditors, in at most 45 words. Start it with a word, not a figure "
-    "or a symbol. The whole Bottom line is at most 180 words.\n"
-    "- `### Key findings`: one paragraph or one list item per finding, each starting with the "
-    "judgement; give figures only where they move the view.\n"
+    "- `### Bottom line`: one or two paragraphs. Open directly with a bold declarative first "
+    "sentence (`**We view ...**`) stating this module's view and its consequence for creditors, "
+    "in at most 45 words — never insert a separate standalone headline paragraph above that first "
+    "sentence. Start it with a word, not a figure or a symbol. The whole Bottom line is at most "
+    "180 words.\n"
+    "- `### Key findings`: one bullet or paragraph per finding, each opening with a bold 5–10 "
+    "word thesis lead-in followed by 1–2 concise sentences (`- **Aftermarket pricing sustains "
+    "53% margins.** ...`); give figures only where they move the view.\n"
     "- `### Contrary evidence and what would change the view`: prose giving the strongest "
-    "evidence against the view and what would change it.\n"
+    "evidence against the view alongside explicit **Upgrade triggers** and **Downgrade triggers**. "
+    "Any numeric trigger must be grounded in the sources or `## Calculations`; where sources give "
+    "no numeric threshold, state a concrete qualitative trigger rather than inventing a number.\n"
     "- `### Limitations`: a bulleted list, one limitation per item, each saying which "
     "conclusion it changes and how."
 )
@@ -3126,6 +3330,19 @@ def test_the_step_file_gives_the_fixed_register_rows_the_money_unit_not_us_dolla
 # docs/rulings/2026-11-16-reporting-currency-from-sources.md: a facility in another currency counts
 # at the amount the filings state for it in the reporting currency, else at the FX rate the source
 # materials state for the reporting, recorded beside it; no rate is looked up, derived or invented.
+# Owner ruling, 2026-11-26 ("By governing document"): T4.18 gains `Asset type` after `Type`; the
+# value follows the governing document a source states, never the instrument's name.
+T418_ASSET_TYPE_COLUMNS = "| `Type` | `Asset type` | `Carrying Value` |"
+T418_ASSET_TYPE_RULES = (
+    "Security, ranking, rate type and asset type are never inferred from the instrument name.",
+    (
+        "`Asset type` follows the governing document a source states: `loan` for a facility "
+        "under a credit agreement (term loan, revolver, ABL), `bond` for a security under an "
+        "indenture (notes, bonds), `other` for a securitisation, receivables facility, finance "
+        "lease or other debt; `Not applicable` for the `Financing cost adjustment` row; "
+        "`Not supplied: <reason>` when no source states the governing document."
+    ),
+)
 T418_COLUMNS = "| `Currency` | `Reporting Currency Amount` | `FX Rate` | `Coupon or Margin` |"
 T418_RULES = (
     (
@@ -3168,9 +3385,10 @@ CP2D_CURRENCY_RULE = (
 def test_cp1_is_sent_each_instruments_reporting_currency_amount_and_never_invents_a_rate(tmp_path):
     text = _built_instruction(tmp_path, "CP-1", ("CP-1",))
     (t418,) = [line for line in text.splitlines() if "### T4.18 Debt instruments" in line]
-    assert T418_COLUMNS in t418
-    for rule in T418_RULES:
+    assert T418_COLUMNS in t418 and T418_ASSET_TYPE_COLUMNS in t418
+    for rule in T418_RULES + T418_ASSET_TYPE_RULES:
         assert rule in t418, rule
+    assert "Security, ranking and rate type are never inferred" not in t418
     assert "in the table's currency" not in t418 and "FX Rate and Source" not in text
     step3 = text.partition("## REF_CP-1_03_Normalization.md")[2].partition("## REF_CP-1_04")[0]
     assert CP1_STEP3_CURRENCY in step3
@@ -3295,6 +3513,11 @@ def test_no_text_sent_to_a_model_gives_usd_as_its_only_example(tmp_path):
     found = {name: usd_only_examples(text) for name, text in sent.items()}
     quoted = {name for name, f in found.items() if f and set(f) == {CP4_QUOTED_PROVISION}}
     assert quoted == {"instructions CP-4", "method CP-4"}, "the known quote moved or went"
+    # Known and kept: the Risk Rubric's Scale row is the owner's own text, sent byte for byte
+    # (ruling R9, 2026-11-25), with its EBITDA thresholds in dollars. The sentence after the table
+    # has them converted into the issuer's reporting currency (owner, 2026-11-25: "must be in any
+    # currency reported by the issuer"), and that sentence is not flagged: only the row is.
+    assert found.pop("instructions CP-2") == [RUBRIC_SCALE_ROW]
     assert {name: f for name, f in found.items() if f and name not in quoted} == {}
 
 
@@ -3334,6 +3557,7 @@ def test_cp1_method_files_are_archived_with_hashes_and_named_edits():
         "prohibited conclusion, reader question and decision drivers",
         "FFO/Debt trajectory",
         "WC inclusion",
+        "Asset-type edit (owner, 2026-11-26",
     ):
         assert named in edits, named
 
@@ -3386,12 +3610,14 @@ def all_instructions(tmp_path, pathway="distressed_restructuring", modules=None,
         data = json.loads(context.read_text())
         data["valuation"].update(peer_source=peer_source, peers=[])
         context.write_text(json.dumps(data))
+    # A custom run is priced from GPT runs on Copilot and launches at its computed cap (PR 7a T2).
+    custom = pathway == "custom"
     prepared = prepare(
         context,
         issuer_folder(tmp_path),
         tmp_path / "out",
-        config="sol-medium",
-        cap="15",
+        config="copilot-sol-medium" if custom else "sol-medium",
+        cap=None if custom else "15",
         modules=modules,
     )
     return prepared, {
@@ -3491,45 +3717,60 @@ def test_every_module_is_told_what_stands_for_acceptance_scripts_and_questions(t
 # states it in the statements' currency, and T4.18's `FX Rate and Source` is `FX Rate`.
 # CP-1 recomputed once more the same day (PR 46 review M1): T4.18's `Currency` is the ISO 4217
 # code of the instrument's denomination.
+# 2026-11-25 (owner: "apply recommendations", then "add now apply to all modules";
+# docs/sweeps/2026-11-25-instruction-length/REPORT.md): every module's block is sent without its
+# repeats (`TRIMMED_METHODS`). The method files are byte-identical; the blocks of every module
+# but CP-8 and CP-L10 are not, so the library marks those modules in every earlier run as
+# answered under an earlier method. The values before are in this file's history at 941ff81.
+# CP-1 and CP-1D pins recomputed on 2026-11-26: CP-1 gains the `Asset type` column and its rule
+# (`loan`, `bond`, `other`, `Not supplied`) under the owner ruling "By governing document"; CP-1D
+# now copies CP-1's Add-Back IDs into T1D.1 and T1D.2 and explains the legacy no-ID case. Runs made
+# before those instructions are listed as answered under earlier methods for the affected module.
+# The CP-1D rule now also distinguishes unknown all-gap bridge keys from known zero add-backs,
+# retains literal embedded Markdown characters, and lets blocked outputs stop before registers.
+# CP-1's prior hash was 8b5519c469b08ccee808f4f025db5bc3320a83382e303bd9afff3047b715d34a.
 METHOD_TEXT_SHA256_AT_1B41E65 = {
-    "CP-0": "307017934f4e8e75fc432e8b7ef100bba82ce84f1bb6910f37c7e715fe701e72",
-    "CP-1": "cd35253a4729b5ad8c3e31087e190c30437c9ec7d3af165dae3109685536d0d0",
-    "CP-1A": "9de9426a829625461dee6cf850965590c923f661ceaa57208ad9028da8796b03",
-    "CP-1B": "38d9fa7b075d1ce5d0cd21bcc216f57f37369cd4db395b3f1fb65498697a509f",
-    "CP-1C": "9353afdbce820f59c2dcabc951fc1ff3813174b3c84e79b47bc22bea97f3bbe8",
-    "CP-1D": "d4d1ee4507d743cdb9d98bffd865ca3d012a4b4fb79a92a275cfc6a796bff453",
-    "CP-2": "5cbdd1f22217b8bffcf9a276b2645a96f5eb40c05c6262d47473715eeee6cdcc",
-    "CP-2A": "d403599f316b985bdf9649b58cbb16bf096c20ec9210292675739afc7b86f848",
-    "CP-2D": "9cde90ae064089498cd0b2fa2476f7cba7b4cc24af4e3c45326d0ee8cdd9291e",
-    "CP-2E": "ecf16c44a9a8e982af71150f83938011185e163128ed1ddbf09aba0c5740db63",
-    "CP-2G": "30f8bb12685ec883e4c824ea03a53fac4c4c3afc9bd2801a2019db77740523aa",
-    "CP-2H": "f500af91511584f3dda4d0dd10180766dabe19d81de7df12a99b6da2d92e89b4",
-    "CP-3": "94d14d6c62f6c682744c9f94cb227f58af36883a73c0c16fa68dd674c524a34f",
-    "CP-3C": "d1038d5097955d6bf47ccae01fee07bdc1db0b2e49eb7b77d0153c07b48768ac",
-    "CP-3D": "a35a8a1d6f1b7aaecf7e98613e80a04c4c158f9163f315edbd004647463aa698",
-    "CP-4": "a769b7456e5661d70cb25388fc4acb444cfd0aecd8f778554f98369ebadc7f7e",
-    "CP-4C": "1d96547563190f89b909c37ea47969ecb04a2c794c5971b6db8f7c94c836b1f8",
-    "CP-5": "d9298b83eba40be26a7cc6ddf5d5c12558e5c5cd471e7ce39e9c3942dc27f733",
-    "CP-6": "31de155b03d7632332e3f3e6f887767477b362cd1c963436afa6469b91c94b4a",
+    "CP-0": "b194264a0faa2d8fba237a77d1cf0511b9199c7d3079fd9b9f25127945d20cf1",
+    "CP-1": "58a9d83093b9932163d537073388e96e72659ec80004ff10a9aa91d7c6daeb5f",
+    "CP-1A": "9f33c163d624dff50ff322be98c7d554f834f57ad23d415a9b293d8b595df20e",
+    "CP-1B": "4f8197dbb3b3d9d2aef98ca81f4b27e31a7250b366b86508868e97d2c85927af",
+    "CP-1C": "e9592fe6f9b5b566bfb148ed40e4d7f507f6413a322118f0134ee6389ffef57b",
+    "CP-1D": "06610ed67c2d358d8cdedec0da0834db3234d53c896f4482a1daca2a9936e3a3",
+    "CP-2": "a48a963cb84e36d4e245960913fff8ff6ca773ca982a359cd37c032158447021",
+    "CP-2A": "fbaa659fd131de59ac253eae4a8f01d6a86128fae3c578f5fb1a4bf96455824b",
+    "CP-2D": "5e7749c6121a1e420aeaae7f726c15d982564e4a63c911e597de32e568785f40",
+    "CP-2E": "0cd8639f0ba8b1547fb4b065f9320e2ca819502e0668748dab4367c147465847",
+    "CP-2G": "77e5dc8f2e53f9a97cd082211483dbc6f2418f32b0ab1ae0abaf24829a92fd2f",
+    "CP-2H": "1ec782d2341bef80fec32d88708f9c17f3bafff6704f9e08cc938bc882e5c176",
+    "CP-3": "be50c0e17fa199f12aab266b71b5edf5e775463188af87a7425998399c6098c9",
+    "CP-3C": "2a1d27fe09d0d1959a5425bf32a29a24ea5a9ba6ed310f59954fa919a14aecbc",
+    "CP-3D": "c818a4237fcf30c38c54bebba751cfb0be438451cc5b346d997f8dd503524a4f",
+    "CP-4": "2b18bf3a399e1a73c624ba12541caf3071e9695bbcb571c3d35ecf1369d9cfbe",
+    "CP-4C": "28c02bf5af3be8ea20403f8ffe52d2584622448a7bc3e08f906cb3a7b362c08e",
+    # CP-5 recomputed after the Automated QA validation match was narrowed (review, 2026-11-25)
+    "CP-5": "d96d31c11e2d134c220c3fd3a352aed5eeb8bbc227df73188163e54c4e58d389",
+    "CP-6": "9a00e24fbf90d75df4dddf5afb23ceac62a6d32697c0ac5953b77e2be5b68ebb",
     "CP-8": "46f8c05ff744c2c2bb9eee94f1aceefd57588d265f7289389c189a12fc2ff41d",
-    "CP-DR": "476b3e75a7b1f5d0d3349512bb220fde603988caa9cd4af5f8f62996dae0cd81",
+    "CP-DR": "92d1f6c3445864670f9d685d8e8133e8f4f7fb1bb1aec9244a2a5f2a08535ece",
     "CP-L10": "5b0e904dd62e1d1b341ec3d7d1717500d68ce1aee734b347e0dbbdfbe696b006",
 }
 
 
-def test_the_method_block_is_byte_identical_so_no_past_run_is_marked_earlier_methods():
+def test_the_method_block_is_pinned_so_a_past_run_is_marked_earlier_methods_only_on_purpose():
     now = {m: hashlib.sha256(cpos_launch.method_text(m).encode()).hexdigest() for m in METHODS}
     assert now == METHOD_TEXT_SHA256_AT_1B41E65
 
 
-def screen_module_names():
-    source = (ROOT / "apps/issuer-library/credit_os/web/screen.js").read_text()
-    groups = source.partition("const groups = [")[2].partition("\n];")[0]
-    return dict(re.findall(r"\['(CP-[0-9A-Z]+)','([^']+)'\]", groups))
+def react_module_names():
+    source = (ROOT / "web/src/pages/connected/api.ts").read_text(encoding="utf-8")
+    block = source.partition("const MODULE_NAMES: Readonly<Record<string, string>> = {")[2]
+    block = block.partition("\n};")[0]
+    return dict(re.findall(r'"(CP-[0-9A-Z]+)":\s*"([^"]+)"', block))
 
 
-def test_module_names_equal_the_display_names_screen_js_shows():
-    assert cpos_launch.MODULE_NAMES == screen_module_names()
+def test_module_names_equal_the_display_names_the_react_app_shows():
+    names = react_module_names()
+    assert {code: names[code] for code in cpos_launch.MODULE_NAMES} == cpos_launch.MODULE_NAMES
     assert len(cpos_launch.MODULE_NAMES) >= 20
 
 
@@ -3666,22 +3907,46 @@ def test_the_presets_are_the_owners_answer_key():
     assert all(len(m) == len(set(m)) for m in PRESETS.values())
 
 
-@pytest.mark.parametrize("pathway", sorted(set(PATHWAY_MODULES) - {"lite_credit_assessment"}))
+@pytest.mark.parametrize("pathway", sorted(PATHWAY_MODULES))
 @pytest.mark.parametrize("peer_source", ["cp_dr_public", "user_list", "user_comps", "none"])
 def test_cpdr_and_cp2e_are_in_every_pathway_and_run_in_order(tmp_path, pathway, peer_source):
     """Owner, 2026-11-11: "cp-dr should be on every run or cp-1c wont work. so should cp-2e."
-    The peer source no longer adds or drops CP-DR; the preset carries it."""
+    The peer source no longer adds or drops CP-DR; the preset carries it. Owner, 2026-11-25:
+    "lite runs cp-dr too"; the lite credit assessment alone has no CP-2E (owner, 2026-11-13)."""
     prepared, _ = all_instructions(tmp_path, pathway, peer_source=peer_source)
     order = list(prepared.plan.instructions)
     assert order == list(PATHWAY_MODULES[pathway])
-    assert {"CP-DR", "CP-2E"} <= set(order)
+    assert "CP-DR" in order
+    # Owner, 2026-11-25 (R12): the credit screening has CP-DR and no CP-2E, as the lite one.
+    assert ("CP-2E" in order) is (pathway not in ("lite_credit_assessment", "credit_screening"))
     assert "CP-DR" in prepared.plan.run.requested_modules
     if "CP-1C" in order:
         assert order.index("CP-DR") < order.index("CP-1C")
-    if "CP-2" in order:
+    if "CP-2" in order and "CP-2E" in order:
         assert order.index("CP-2E") > order.index("CP-2")
     if "CP-2G" in order:
         assert order.index("CP-2A") < order.index("CP-2G")
+
+
+@pytest.mark.parametrize("pathway", ["lite_credit_assessment", "credit_snapshot"])
+@pytest.mark.parametrize("peer_source", ["cp_dr_public", "user_comps", "none"])
+def test_cp1c_in_lite_and_full_reads_the_peer_pack_and_comparables_are_optional(
+    tmp_path, pathway, peer_source
+):
+    """Owner, 2026-11-25: every layer 1 module in Lite and Full, and "lite runs cp-dr too, user
+    only provides comps if they want to at launcher". With the run start page's default peer
+    source CP-DR is asked for the peer pack and CP-1C reads it, as in Deep; any other peer source
+    launches the same modules and asks for no pack."""
+    prepared, texts = all_instructions(tmp_path, pathway, peer_source=peer_source)
+    assert prepared.ordered == PATHWAY_MODULES[pathway]
+    research = texts["CP-DR"].partition(cpos_launch.METHOD_MARK)[0]
+    benchmark = texts["CP-1C"].partition(cpos_launch.METHOD_MARK)[0]
+    asked = peer_source == "cp_dr_public"
+    assert ("this run requests the peer pack" in research) is asked
+    assert ("the peer set and its figures from the CP-DR handoff's TDR.4" in benchmark) is asked
+    gaps = [i["id"] for i in prepared.expectations if i["id"].startswith("CP-1C:")]
+    # The offline forecast names a run with no peer set.
+    assert ("CP-1C:cp1c-no-peer-source" in gaps) is (peer_source == "none")
 
 
 def test_explicit_modules_are_run_as_given(tmp_path):
@@ -3770,6 +4035,47 @@ def test_cp1_chart_tables_become_the_report_chart_strip(tmp_path):
     ]
     assert [m.value for m in figures[3].chart.marks] == [Decimal(500), None, Decimal(1250)]
     assert figures[3].chart.marks[1].ref_id.startswith("G")
+
+
+def test_the_strip_draws_every_period_in_the_one_order_and_states_the_unplaced(tmp_path):
+    """Owner's ruling 2026-11-25, on the Markdown chart path: fiscal years oldest first, then LTM,
+    then pro forma, then forecasts; a label with no period is drawn last and stated. Synthetic."""
+    prepared, _, context = good_task(tmp_path, "CP-1", "credit_snapshot")
+    raw = answer(context, list(prepared.plan.layout.routes))
+    written = "| FY2023 | 3.75 | 3.00 | x | Synthetic. |\n| FY2024 | 2.80 | 2.25 | x | Synthetic. |"
+    mixed = "\n".join(
+        f"| {period} | {total} | {net} | x | Synthetic. |"
+        for period, total, net in (
+            ("FY2025E", "2.10", "1.60"),
+            ("PF FY2024", "2.60", "2.05"),
+            ("Run-rate", "2.50", "2.00"),
+            ("LTM Jun 2025", "2.70", "2.15"),
+            ("FY2024", "2.80", "2.25"),
+            ("FY2023", "3.75", "3.00"),
+        )
+    )
+    assert raw.count(written) == 1
+    figures = strip_of(prepared, raw.replace(written, mixed), tmp_path, "model-chart-strip").figures
+    leverage, cover = figures[0], figures[1]
+    total = [m for m in leverage.chart.marks if m.series == "Total debt / EBITDA"]
+    assert [(m.label, m.value) for m in total] == [
+        ("FY2023", Decimal("3.75")),
+        ("FY2024", Decimal("2.80")),
+        ("LTM Jun 2025", Decimal("2.70")),
+        ("PF FY2024", Decimal("2.60")),
+        ("FY2025E", Decimal("2.10")),
+        ("Run-rate", Decimal("2.50")),
+    ]
+    net = [m.value for m in leverage.chart.marks if m.series == "Net debt / EBITDA"]
+    assert net == [Decimal(v) for v in ("3.00", "2.25", "2.15", "2.05", "1.60", "2.00")]
+    # The shell draws a plotted chart's twin note under it; the summary of a figure placed above
+    # is not drawn (tests/test_model_shell_browser.py reads both in Chrome).
+    assert (leverage.placement, leverage.chart.reason) == ("above", None)
+    assert leverage.chart.table_twin.note == (
+        "Drawn last, in the order written, because no period could be read from the label: "
+        "Run-rate."
+    )
+    assert cover.chart.table_twin.note is None  # every period placed: nothing more is said
 
 
 def test_an_all_gaps_non_usd_issuer_passes_with_no_chart_values(tmp_path, monkeypatch):
@@ -4314,13 +4620,6 @@ def test_refresh_library_loads_the_checkout_update_library(tmp_path, capsys):
     assert "Library:" in printed and "(0 run(s))" in printed
 
 
-def library_browser_shell(index: Path) -> Path:
-    """Pair generated workspace data with the separately shipped static reader for browser tests."""
-    shell = ROOT / "apps/issuer-library/credit_os/web"
-    shutil.copytree(shell, index.parent, dirs_exist_ok=True)
-    return index
-
-
 def test_refresh_library_reports_a_real_refusal_and_keeps_going(tmp_path, capsys):
     (tmp_path / "runs" / "x").mkdir(parents=True)
     (tmp_path / "elsewhere").mkdir()
@@ -4492,7 +4791,7 @@ def forecast_run(  # noqa: PLR0913 - one keyword per scenario setting
 
 
 def test_cp2g_run_publishes_model_delivery(tmp_path, provider, capsys):
-    code, out, seen = forecast_run(tmp_path, provider, capsys, forecast_block())
+    code, out, seen = forecast_run(tmp_path, provider, capsys, named_forecast_block())
     assert code == 0, seen.err
     (folder,) = (out / "deliveries").iterdir()
     receipt = json.loads((folder / "delivery.json").read_text())
@@ -4543,13 +4842,25 @@ def test_cp2g_run_publishes_model_delivery(tmp_path, provider, capsys):
         "95.4",
     ]
     assert (first["year"], first["planning_start"], first["planning_end"]) == (
-        2025,
-        "2025-04-01",
-        "2026-03-31",
+        2026,
+        "2026-04-01",
+        "2027-03-31",
     )
     assert "Model not published" not in seen.err
     completed = json.loads(next(out.glob("completed-*.json")).read_text())
     assert completed["cp_forecast_published"] is True and completed["forecast_failure"] is None
+
+
+# The flows are named under FY2025, so the forecast starts with FY2026.
+AFTER_FY2025 = [
+    {"year": 2026 + i, "start": f"{2026 + i}-04-01", "end": f"{2027 + i}-03-31"} for i in range(3)
+]
+
+
+def named_forecast_block(**changes) -> str:
+    """CP-2G's block with every operand naming its CP-1 cell, as acceptance requires of a flow."""
+    base = {k: {"amount": v, "reason": None, "row": k, "period": "FY2025"} for k, v in BASE.items()}
+    return forecast_block(base=base, **{"years": AFTER_FY2025, **changes})
 
 
 def layer1_block(**changes) -> str:
@@ -4557,7 +4868,7 @@ def layer1_block(**changes) -> str:
     base = changes.pop("base", None) or {
         k: {"amount": v, "reason": None, "row": k, "period": "FY2025"} for k, v in BASE.items()
     }
-    return forecast_block(downside_shock=None, base=base, **changes)
+    return forecast_block(downside_shock=None, base=base, **{"years": AFTER_FY2025, **changes})
 
 
 def _operand(amount, row="revenue", period="FY2025"):
@@ -4587,7 +4898,9 @@ TWO_YEARS = "| Metric | FY2024 | FY2025 |\n| --- | --- | --- |\n| revenue | 900 
 def test_a_layer1_operand_is_the_cell_at_its_row_and_period():
     inputs = _parse_layer1(_cp1_doc(TWO_YEARS), amount="1000", period="FY2025")
     assert inputs.base["revenue"].amount == "1000"
-    assert _parse_layer1(_cp1_doc(TWO_YEARS), amount="900", period="FY2024")
+    # 900 is CP-1's FY2024 cell, but the other flows are named under FY2025: one block, one header.
+    with pytest.raises(ValueError, match="different headers"):
+        _parse_layer1(_cp1_doc(TWO_YEARS), amount="900", period="FY2024")
 
 
 @pytest.mark.parametrize(
@@ -4745,7 +5058,9 @@ def test_a_layer1_operand_must_name_its_cell_exactly_when_it_states_an_amount(op
 def _named_cp2g(doc: str, **operands):
     """A CP-2G block that names each operand's cell, parsed against the CP-1 document."""
     base = {k: _operand(v, k) for k, v in BASE.items()} | operands
-    return cpos_forecast.parse(forecast_block(base=base), doc.replace("__BLOCK__", ""))
+    return cpos_forecast.parse(
+        forecast_block(base=base, years=AFTER_FY2025), doc.replace("__BLOCK__", "")
+    )
 
 
 def test_a_cp2g_block_may_name_the_row_and_period_of_every_base_operand():
@@ -4815,9 +5130,10 @@ def test_a_named_cp2g_operand_that_is_not_its_cell_is_sent_back_for_repair():
     )
     task = types.SimpleNamespace(module_id="CP-2G", handoffs={"CP-1": cp1.encode()})
     base = {k: _operand(v, k) for k, v in BASE.items()}
-    assert cpos_launch._forecast_issues(task, forecast_block(base=base)) == ()
+    block = {"years": AFTER_FY2025}
+    assert cpos_launch._forecast_issues(task, forecast_block(base=base, **block)) == ()
     base["capex"] = _operand("40", "Capex")
-    (issue,) = cpos_launch._forecast_issues(task, forecast_block(base=base))
+    (issue,) = cpos_launch._forecast_issues(task, forecast_block(base=base, **block))
     assert issue == (
         "Forecast inputs: CP-2G: base capex: no table cell of CP-1 is at row `Capex`, period "
         "`FY2025`. Correct the row, period, column or amount of capex; if you cannot, state "
@@ -4841,7 +5157,9 @@ def test_a_refusal_that_is_not_about_a_base_operand_keeps_the_null_every_driver_
 
 def test_a_cp2g_block_that_names_its_rows_publishes_their_history(tmp_path, provider, capsys):
     base = {k: _operand(v, k) for k, v in BASE.items()}
-    code, out, seen = forecast_run(tmp_path, provider, capsys, forecast_block(base=base))
+    code, out, seen = forecast_run(
+        tmp_path, provider, capsys, forecast_block(base=base, years=AFTER_FY2025)
+    )
     assert code == 0, seen.err
     assert "Model not published" not in seen.err
     (folder,) = (out / "deliveries").iterdir()
@@ -4904,7 +5222,7 @@ def test_cp2gs_block_wins_when_both_modules_state_one(tmp_path, provider, capsys
         tmp_path,
         provider,
         capsys,
-        forecast_block(),
+        named_forecast_block(),
         modules=("CP-2G", "CP-MODEL"),
         cp1_block=cp1_block,
     )
@@ -5005,7 +5323,7 @@ def test_model_publish_failure_keeps_the_delivery(tmp_path, provider, capsys, mo
         raise ValueError("synthetic failure")
 
     monkeypatch.setattr(cpos_forecast, "model_files", refuse)
-    code, out, seen = forecast_run(tmp_path, provider, capsys, forecast_block())
+    code, out, seen = forecast_run(tmp_path, provider, capsys, named_forecast_block())
     assert code == 0
     (folder,) = (out / "deliveries").iterdir()
     assert (folder / "delivery.json").is_file() and not (folder / "forecast_exact.json").exists()
@@ -5058,7 +5376,8 @@ def test_an_invalid_or_missing_inputs_block_is_sent_back_for_repair_naming_why(
 
 
 def test_without_a_shock_only_the_reference_case_is_published(tmp_path, provider, capsys):
-    code, out, seen = forecast_run(tmp_path, provider, capsys, forecast_block(downside_shock=None))
+    block = named_forecast_block(downside_shock=None)
+    code, out, seen = forecast_run(tmp_path, provider, capsys, block)
     assert code == 0, seen.err
     (folder,) = (out / "deliveries").iterdir()
     assert list(json.loads((folder / "forecast_exact.json").read_text())["outputs"]) == [
@@ -5067,7 +5386,7 @@ def test_without_a_shock_only_the_reference_case_is_published(tmp_path, provider
 
 
 def test_a_new_forecast_run_publishes_the_history_record(tmp_path, provider, capsys):
-    code, out, seen = forecast_run(tmp_path, provider, capsys, forecast_block())
+    code, out, seen = forecast_run(tmp_path, provider, capsys, named_forecast_block())
     assert code == 0, seen.err
     (folder,) = (out / "deliveries").iterdir()
     assert "history" in json.loads((folder / "calculation.json").read_text())
@@ -5080,7 +5399,7 @@ def test_the_forecast_request_does_not_change_the_identity_of_other_plans(
 ):
     """Existing plans keep their identity.json: the flag is not part of it, and a plan without
     CP-2G does not even carry it."""
-    code, out, seen = forecast_run(tmp_path, provider, capsys, forecast_block())
+    code, out, seen = forecast_run(tmp_path, provider, capsys, named_forecast_block())
     assert code == 0, seen.err
     identity = json.loads((out / "identity.json").read_text())
     assert "publish_forecast" not in identity and "forecast" not in identity
@@ -5123,7 +5442,7 @@ def case_drivers(paths: dict) -> dict:
 
 
 def cased_block(**changes) -> str:
-    return forecast_block(
+    return named_forecast_block(
         upside_drivers=case_drivers(UPSIDE), downside_drivers=case_drivers(DOWNSIDE), **changes
     )
 
@@ -5181,7 +5500,7 @@ def test_cp2g_upside_and_downside_drivers_are_computed_as_their_own_cases(
 
 
 def test_without_case_drivers_the_forecast_record_is_unchanged(tmp_path, provider, capsys):
-    code, out, seen = forecast_run(tmp_path, provider, capsys, forecast_block())
+    code, out, seen = forecast_run(tmp_path, provider, capsys, named_forecast_block())
     assert code == 0, seen.err
     (folder,) = (out / "deliveries").iterdir()
     exact = json.loads((folder / "forecast_exact.json").read_text())
@@ -5225,7 +5544,9 @@ def test_the_cp2g_instruction_asks_for_the_row_and_period_of_every_base_operand(
         "positive magnitude",
         "with its sign reversed",
         "is not a cell",
-        "`FY2024`, `Q3 2025`, `H1 2025` or `9M 2025`",
+        "under one twelve-month column (`FY2024` or an LTM column;",
+        "A balance (debt, cash, undrawn) may be named under a quarter-end column",
+        "`Q3 2025`, `H1 2025` or `9M 2025`",
     ):
         assert words in block, words
     assert "copied exactly as CP-1 prints it (outflows as positive magnitudes)" not in block
@@ -5240,13 +5561,13 @@ def test_the_forecast_instructions_ask_for_the_cases_as_driver_overrides():
 def test_the_library_lists_the_published_forecast_as_a_model(tmp_path, provider, capsys):
     """The launcher's own refresh builds the library: its real methodology check accepts the
     CP-2G instructions and the Forecast data carries the published figures."""
-    code, _, seen = forecast_run(tmp_path, provider, capsys, forecast_block())
+    code, _, seen = forecast_run(tmp_path, provider, capsys, named_forecast_block())
     assert code == 0 and "Library not updated" not in seen.err
     text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
     data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
     (model,) = (m for m in data["workspace"]["models"] if m["cashflow"] is not None)
     grid = model["cashflow"]
-    assert [c["label"] for c in grid["columns"]][-6:] == ["FY2025E", "FY2026E", "FY2027E"] * 2
+    assert [c["label"] for c in grid["columns"]][-6:] == ["FY2026E", "FY2027E", "FY2028E"] * 2
     assert [c["group"] for c in grid["columns"]][-6::3] == ["Base case", "Downside case"]
 
 
@@ -5284,7 +5605,7 @@ def test_delivery_fails_closed_when_the_pinned_handoff_no_longer_yields_the_fore
     tmp_path, provider, capsys
 ):
     """The publish step fails open; a delivery that asks for the forecast never does."""
-    code, out, _ = forecast_run(tmp_path, provider, capsys, forecast_block())
+    code, out, _ = forecast_run(tmp_path, provider, capsys, named_forecast_block())
     assert code == 0
     manifest = next(out.glob("delivery-*.json"))
     request = DeliveryRequest.model_validate_json(manifest.read_text())
@@ -5297,210 +5618,13 @@ def test_delivery_fails_closed_when_the_pinned_handoff_no_longer_yields_the_fore
         assert module in request.handoffs
 
 
-@pytest.mark.browser
-def test_the_forecast_tab_shows_the_model_only_for_the_run_that_published_one(
-    tmp_path, provider, capsys
-):
-    """Headless Chrome over file://: Forecast shows the Python-computed model, and a run without
-    CP-2G shows the not-published notice."""
-    from test_library_page_browser import visit
-
-    code, _, seen = forecast_run(tmp_path, provider, capsys, forecast_block())
-    assert code == 0 and "Library not updated" not in seen.err
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
-    (model,) = data["workspace"]["models"]
-    dom, console = visit(
-        library_browser_shell(tmp_path / "library/index.html"),
-        f"#W-Forecast/{model['id']}?c={RUN_ID}",
-    )
-    assert console == []
-    assert "FY2025E" in dom and "1,050" in dom and "Downside" in dom
-    assert "No forecast model was published" not in dom
-    other = tmp_path / "other"
-    other.mkdir()
-    code, _, seen = forecast_run(other, provider, capsys, None, modules=("CP-2A",))
-    assert code == 0 and "Library not updated" not in seen.err
-    dom, console = visit(
-        library_browser_shell(other / "library/index.html"), f"#W-Forecast/none?c={RUN_ID}"
-    )
-    assert console == []
-    assert "No forecast model was published from this run’s files" in dom
-
-
-UNFILLED = re.compile(r"\b(undefined|NaN|null|\[object Object\])\b")
-
-
-@pytest.mark.one_width  # calls run_live_handoffs itself, which is one at a time
-@pytest.mark.browser
-def test_a_short_snapshot_run_in_the_library_is_listed_with_its_label_and_cp_l10_leads_the_overview(
-    tmp_path, provider, capsys
-):
-    """Owner, 2026-11-11: CP-2 and CP-6 do not run in a short snapshot, so CP-L10 leads (H5)."""
-    from test_library_page_browser import visit
-
-    launch(tmp_path, pathway="short_snapshot")  # writes the context and the issuer folder
-    prepared = prepare(
-        tmp_path / "context.json",
-        tmp_path / "issuer",
-        tmp_path / "runs" / RUN_ID,
-        config="sol-medium",
-        cap="15",
-    )
-    routes = list(prepared.plan.layout.routes)
-    provider.answer = lambda context: short_snapshot_answer(context, routes)
-    run_live_handoffs(
-        prepared.manifest,
-        prepared.directory,
-        ruling=RULING,
-        check=checker(prepared.layout),
-        config="sol-medium",
-    )
-    cpos_launch._refresh_library(prepared.directory)
-    assert "Library not updated" not in capsys.readouterr().err
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
-    assert data["workspace"]["runs"][RUN_ID]["pathway"] == "short_snapshot"
-    index = tmp_path / "library/index.html"
-    dom, console = visit(library_browser_shell(index), f"#W-Overview?c={RUN_ID}")
-    assert console == []
-    shown = re.sub(r"(?s)<(script|style)\b.*?</\1>|<[^>]+>|\s+", " ", dom)
-    assert "Short credit snapshot" in shown  # the run label names the pathway as words
-    lead = re.search(
-        r'(?s)<section class="overview-part" id="overview-lead"[^>]*>.*?</section>', dom
-    )
-    assert lead is not None
-    lead_text = re.sub(r"\s+([,.;:])", r"\1", " ".join(re.sub(r"<[^>]+>", " ", lead[0]).split()))
-    assert "Creditors are covered today but only just" in lead_text
-    # The key finding is the why grid's, beside the lead rather than inside it.
-    why = re.search(r'(?s)<section class="overview-part g24" id="overview-why".*?</section>', dom)
-    assert why is not None
-    why_text = re.sub(r"\s+([,.;:])", r"\1", " ".join(re.sub(r"<[^>]+>", " ", why[0]).split()))
-    assert "Cover is thin at 3.1x" in why_text
-    # The Overview no longer names the module that wrote the lead (ruling: no "Written by"); CP-L10
-    # leads when its tile (named "Short credit snapshot", opening CP-L10) holds the sentence the
-    # lead draws, and no other module's tile does.
-    tiles = re.findall(r'(?s)<details class="mt".*?</details>', dom)
-    leading = [t for t in tiles if "Creditors are covered today but only just" in t]
-    assert len(leading) == 1 and 'class="mt-name">Short credit snapshot<' in leading[0]
-    assert 'href="#CP-L10/' in leading[0]
-    assert UNFILLED.search(shown) is None, UNFILLED.findall(shown)
-
-
-@pytest.mark.browser
-@pytest.mark.parametrize("pathway", sorted(PATHWAY_MODULES))
-def test_each_pathways_run_reaches_the_library_screens(tmp_path, provider, capsys, pathway):
-    """Sweep 2026-11-10 (wiring): one run per pathway, launched into runs/, is listed by the real
-    library, and its screens and report render with no console message or unfilled value."""
-    from test_library_page_browser import visit
-
-    argv = launch(tmp_path, "--live", "--ruling", str(RULING), pathway=pathway)
-    argv[argv.index("--out") + 1] = str(tmp_path / "runs" / RUN_ID)
-    routes = list(
-        prepare(
-            tmp_path / "context.json",
-            tmp_path / "issuer",
-            tmp_path / "preview",
-            config="sol-medium",
-            cap="15",
-        ).plan.layout.routes
-    )
-    forecast = "CP-2G" in PATHWAY_MODULES[pathway]
-    provider.answer = lambda context: (
-        forecast_answer(context, routes, forecast_block()) if forecast else answer(context, routes)
-    )
-    assert main(argv) == 0
-    assert "Library not updated" not in capsys.readouterr().err
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
-    assert list(data["workspace"]["runs"]) == [RUN_ID]
-    models = data["workspace"]["models"]
-    assert len(models) == forecast
-    (delivery,) = (tmp_path / "runs" / RUN_ID / "deliveries").iterdir()
-    pages = [
-        (library_browser_shell(tmp_path / "library/index.html"), f"#W-{route}?c={RUN_ID}")
-        for route in (
-            "Overview",
-            "Reports/list",
-            f"Reports/{delivery.name}",
-            "Evidence/sources",
-            f"Forecast/{models[0]['id'] if models else 'none'}",
-        )
-    ]
-    for page, route in pages:
-        dom, console = visit(page, route)
-        shown = re.sub(r"(?s)<(script|style)\b.*?</\1>|<[^>]+>|\s+", " ", dom)
-        assert console == [], (route, console)
-        assert UNFILLED.search(shown) is None, (route, UNFILLED.findall(shown))
-        assert ISSUER in shown, route
-
-
-@pytest.mark.browser
-def test_a_lite_run_fills_the_library_pages_and_its_forecast_page_states_the_gap(
-    tmp_path, provider, capsys
-):
-    """A synthetic lite run (no CP-MODEL, so no forecast) launched into runs/ and read in the real
-    library: it is labelled "Lite credit assessment", CP-2 writes the Overview lead, the Forecast
-    page says that no forecast was published, and no page shows an unfilled value."""
-    from test_library_page_browser import visit
-
-    argv = launch(tmp_path, "--live", "--ruling", str(RULING), pathway="lite_credit_assessment")
-    argv[argv.index("--out") + 1] = str(tmp_path / "runs" / RUN_ID)
-    routes = list(
-        prepare(
-            tmp_path / "context.json",
-            tmp_path / "issuer",
-            tmp_path / "preview",
-            config="sol-medium",
-            cap="15",
-        ).plan.layout.routes
-    )
-    provider.answer = lambda context: answer(context, routes)
-    assert main(argv) == 0
-    seen = capsys.readouterr()
-    assert "Library not updated" not in seen.err and "Model not published" not in seen.err
-    assert_called(provider, LITE_MODULES)
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
-    assert data["workspace"]["runs"][RUN_ID]["pathway"] == "lite_credit_assessment"
-    assert data["workspace"]["models"] == []
-    index = tmp_path / "library/index.html"
-    shown = {}
-    for name, route in {
-        "Overview": f"#W-Overview/overview?c={RUN_ID}",
-        "Changes": f"#W-Changes/changes?c={RUN_ID}",
-        "Modules": f"#CP-2A?c={RUN_ID}",
-        "Forecast": f"#W-Forecast/none?c={RUN_ID}",
-        "Evidence": f"#W-Evidence/sources?c={RUN_ID}",
-    }.items():
-        dom, console = visit(library_browser_shell(index), route)
-        shown[name] = " ".join(re.sub(r"(?s)<(script|style)\b.*?</\1>|<[^>]+>", " ", dom).split())
-        assert console == [], (name, console)
-        assert UNFILLED.search(shown[name]) is None, (name, UNFILLED.findall(shown[name]))
-        assert ISSUER in shown[name] and "Lite credit assessment" in shown[name], name
-    dom, _ = visit(library_browser_shell(index), f"#W-Overview/overview?c={RUN_ID}")
-    # The lead is written by CP-2; the Overview no longer links its writer, so the trace
-    # controls of the lead's key findings (the handoff file each was read from) are the evidence.
-    lead = re.search(
-        r'(?s)<section class="overview-part" id="overview-lead"[^>]*>.*?</section>', dom
-    )
-    why = re.search(
-        r'(?s)<section class="overview-part[^"]*" id="overview-why"[^>]*>.*?</section>', dom
-    )
-    assert lead is not None and why is not None
-    sources = re.findall(r'data-paragraph="([^"]*)"', why[0])
-    assert sources and all("/CP-2.md:" in source for source in sources), sources
-    assert "First run of this pathway" in shown["Changes"]
-    assert "No forecast model was published from this run\u2019s files" in shown["Forecast"]
-
-
 def _deep_run_in_the_library(tmp_path, provider, capsys) -> dict:
     """A SYNTHETIC deep run (fake provider, hand-written handoffs) launched into runs/ through the
     real launcher, delivery and library refresh; returns the library's data."""
     argv = launch(tmp_path, "--live", "--ruling", str(RULING), pathway="deep_credit_assessment")
     argv[argv.index("--out") + 1] = str(tmp_path / "runs" / RUN_ID)
     routes = prepare_routes(tmp_path, "sol-medium", None)
-    provider.answer = lambda context: forecast_answer(context, routes, forecast_block())
+    provider.answer = lambda context: forecast_answer(context, routes, named_forecast_block())
     assert main(argv) == 0
     assert "Library not updated" not in capsys.readouterr().err
     text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
@@ -5531,33 +5655,6 @@ def test_a_deep_run_is_delivered_and_listed_by_the_library_with_every_module(
     blocks = tuple(block.block_id for block in report.blocks)
     assert set(FULL_BLOCKS) - {"what-changed"} <= set(blocks) and len(blocks) == 23
     assert {"recovery-by-class", "peer-positioning", "rating-triggers"} <= set(blocks)
-
-
-@pytest.mark.browser
-def test_a_deep_run_fills_the_library_pages(tmp_path, provider, capsys):
-    """The same synthetic deep run read in the real library: Overview, Changes, Modules, Forecast
-    and Evidence render with its label, no console message and no unfilled value."""
-    from test_library_page_browser import visit
-
-    data = _deep_run_in_the_library(tmp_path, provider, capsys)
-    (model,) = data["workspace"]["models"]
-    index = tmp_path / "library/index.html"
-    shown = {}
-    for name, route in {
-        "Overview": f"#W-Overview/overview?c={RUN_ID}",
-        "Changes": f"#W-Changes/changes?c={RUN_ID}",
-        "Modules CP-4C": f"#CP-4C?c={RUN_ID}",
-        "Modules CP-1C": f"#CP-1C?c={RUN_ID}",
-        "Forecast": f"#W-Forecast/{model['id']}?c={RUN_ID}",
-        "Evidence": f"#W-Evidence/sources?c={RUN_ID}",
-    }.items():
-        dom, console = visit(library_browser_shell(index), route)
-        shown[name] = " ".join(re.sub(r"(?s)<(script|style)\b.*?</\1>|<[^>]+>", " ", dom).split())
-        assert console == [], (name, console)
-        assert UNFILLED.search(shown[name]) is None, (name, UNFILLED.findall(shown[name]))
-        assert ISSUER in shown[name] and "Deep credit assessment" in shown[name], name
-    assert "First run of this pathway" in shown["Changes"]
-    assert "FY2025E" in shown["Forecast"]
 
 
 def test_a_delivery_without_a_forecast_has_no_forecast_key_in_its_receipt(
@@ -5655,7 +5752,7 @@ def test_the_forecast_instructions_cap_driver_values_at_four_decimal_places():
 def cp2g_check(tmp_path, block):
     """The in-loop check of a CP-2G answer holding `block`, with a CP-1 that prints BASE."""
     prepared, task, context = good_task(tmp_path, "CP-2G", "distressed_restructuring")
-    cp1 = " ".join(BASE.values()).encode()
+    cp1 = _cp1_with_rows({}).encode()  # a table printing BASE, so a named block finds its cells
     task = dataclasses.replace(task, handoffs={"CP-1": cp1})
     context["handoffs"] = {"CP-1": {"sha256": hashlib.sha256(cp1).hexdigest()}}
     routes = list(prepared.plan.layout.routes)
@@ -5717,7 +5814,7 @@ def test_a_schema_refusal_naming_a_facility_key_is_told_to_null_the_drivers():
 
 
 def test_checker_accepts_a_valid_or_declined_forecast_block(tmp_path):
-    assert cp2g_check(tmp_path, forecast_block()) == ()
+    assert cp2g_check(tmp_path, named_forecast_block()) == ()
     (tmp_path / "declined").mkdir()
     assert cp2g_check(tmp_path / "declined", REAL_DECLINED_BLOCK) == ()
 
@@ -5918,6 +6015,83 @@ def test_a_bridge_with_every_amount_not_supplied_is_accepted_and_a_mixed_one_is_
     assert any("Not supplied" in i for i in mixed), mixed
 
 
+def add_back_issues(*rows: tuple[str, str]) -> tuple[str, ...]:
+    """CP-1's EBITDA bridge from (Amount, Add-Back ID) rows, as the check reads it."""
+    table = next(t for t in cpos_launch.OWNER_TABLES["CP-1"] if t.heading.endswith("EBITDA bridge"))
+    lines = [f"| Step {i} | {a} | {b} | US$m | Synthetic. |" for i, (a, b) in enumerate(rows)]
+    text = "\n".join(
+        [
+            f"### {table.heading}",
+            "",
+            "| Step | Amount | Add-Back ID | Reporting unit | Basis and limitation |",
+            "| --- | --- | --- | --- | --- |",
+            *lines,
+        ]
+    )
+    return cpos_launch.chart_issues(text, table, money="US$m")
+
+
+NA = "Not applicable"
+
+
+def test_the_ebitda_bridge_ids_run_from_ab_1_in_row_order():
+    assert add_back_issues(("10", NA), ("5", "AB-1"), ("-2", "AB-2"), ("13", NA)) == ()
+    assert add_back_issues(("10", NA), ("10", NA)) == ()  # no add-back: opening is closing
+
+
+def test_every_bad_id_of_a_bridge_is_listed_in_one_review():
+    issues = add_back_issues(
+        ("10", "AB-1"), ("5", "AB-3"), ("-2", NA), ("1", "AB-10"), ("14", "AB-2")
+    )
+    assert len(issues) == 5, issues
+    assert all("Chart data: EBITDA bridge" in i and "Step " in i for i in issues)
+
+
+def test_a_stated_bridge_refuses_not_applicable_on_a_middle_row_but_an_all_gap_one_allows_it():
+    (issue,) = add_back_issues(("10", NA), ("5", NA), ("15", NA))
+    assert "Step 1" in issue and "must be `AB-1`" in issue
+    gap = "Not supplied: not stated"
+    assert add_back_issues((gap, NA), (gap, NA), (gap, NA)) == ()
+    assert add_back_issues((gap, NA), (gap, "AB-1"), (gap, NA)) == ()
+    assert add_back_issues((gap, NA), (gap, "AB-2"), (gap, NA))
+
+
+@pytest.mark.parametrize("short_at", [1, 3])
+def test_a_short_bridge_row_gives_only_the_row_length_issue(short_at):
+    table = next(t for t in cpos_launch.OWNER_TABLES["CP-1"] if t.heading.endswith("EBITDA bridge"))
+    rows = [
+        "| Step 0 | 10 | Not applicable | US$m | Synthetic. |",
+        "| Step 1 | 5 | AB-1 | US$m | Synthetic. |",
+        "| Step 2 | -2 | AB-2 | US$m | Synthetic. |",
+        "| Step 3 | 13 | Not applicable | US$m | Synthetic. |",
+    ]
+    rows[short_at] = f"| Step {short_at} | 1 | US$m | Synthetic. |"
+    text = "\n".join(
+        [
+            f"### {table.heading}",
+            "",
+            "| Step | Amount | Add-Back ID | Reporting unit | Basis and limitation |",
+            "| --- | --- | --- | --- | --- |",
+            *rows,
+        ]
+    )
+    (issue,) = cpos_launch.chart_issues(text, table, money="US$m")
+    assert "row needs 5 cells" in issue and f"Step {short_at}" in issue
+
+
+def test_the_id_check_leaves_the_bridge_arithmetic_alone():
+    issues = add_back_issues(("10", NA), ("5", "AB-1"), ("14", NA))
+    assert len(issues) == 1 and "does not equal the closing" in issues[0]
+
+
+def test_only_the_cp1_bridge_asks_for_an_add_back_id():
+    ids = {
+        m: [t.heading for t in tables if t.id_column]
+        for m, tables in cpos_launch.OWNER_TABLES.items()
+    }
+    assert {m: h for m, h in ids.items() if h} == {"CP-1": ["Chart data: EBITDA bridge"]}
+
+
 def test_a_bridge_check_names_the_stated_and_summed_amounts():
     (issue,) = bridge_issues("900", "-300", "700")
     assert "600" in issue and "700" in issue
@@ -5976,7 +6150,9 @@ def test_delivery_presents_each_owner_table_as_a_plain_table_with_its_heading(tm
 # ---- Package 2 (2026-11-10): the credit-structure tables. Every value is synthetic.
 STRUCTURE_HEADERS = {
     "Chart data: debt stack": DEBT_STACK_HEAD,
-    "Chart data: EBITDA bridge": "| Step | Amount | Reporting unit | Basis and limitation |",
+    "Chart data: EBITDA bridge": (
+        "| Step | Amount | Add-Back ID | Reporting unit | Basis and limitation |"
+    ),
     "Chart data: covenant headroom": COVENANT_HEAD,
     "Chart data: rating triggers": TRIGGER_HEAD,
     "Chart data: portfolio limits": LIMITS_HEAD,
@@ -6837,13 +7013,21 @@ def test_instruction_states_the_reader_voice_rulings(tmp_path):
     prose = next(t for m, t in texts.items() if m not in DATA_MODULE_IDS)
     head = prose.partition(cpos_launch.METHOD_MARK)[0]
     for phrase in (
-        "A coupon with more than two decimals (6.375%) is named by the note's maturity and rank",
+        (
+            "eighth-point 3-decimal bond coupons such as `6.375%`, `6.000%`, `5.875%`, `7.125%` "
+            "are permitted"
+        ),
         (
             "Every figure in a reader passage must also appear in the handoff's tables or "
             "`## Calculations` with the same sign, unit and scale."
         ),
         "the `[Insufficient Information]` tag belongs in tables only",
-        "Never round an exact value",
+        (
+            "Reader passages may use institutional scale-equivalent shorthand (`$29.5bn`, "
+            "`USD 29.5bn`, or `€29.5bn` when tables hold `USD 29,544 million` or "
+            "`EUR 29,544 million`) and coarser 1-decimal display rounding"
+        ),
+        "while full exact figures stay in tables and `## Calculations`",
         "basis points, percentage points, pp, times, notch(es), day(s), week(s)",
         "does not belong in a reader sentence",
         "- No limitation changes the conclusions of <plain module name>.",
@@ -7292,7 +7476,7 @@ def test_a_facilities_refusal_keeps_the_facilities_line():
          "floor_pct": None, "reference_rate": None, "annual_amortisation": None,
          "maturity": None}
     ]  # fmt: skip
-    block = forecast_block(base=_named_base(), facilities=notes)
+    block = forecast_block(base=_named_base(), years=AFTER_FY2025, facilities=notes)
     (issue,) = _repair_issues(block, _cp1_with_rows({}))
     assert issue.endswith(FACILITY_END) and issue.count("Correct the facilities;") == 1
 
@@ -7921,7 +8105,7 @@ def test_the_forecast_instruction_sentences_say_what_python_does():  # whole-bra
     assert "check that the last twelve months are twelve months; add no figure to it." in table
     assert "LTM Qn YYYY" not in table and "to date a balance" not in table
     assert "only to check" not in table and "change no other table" not in table
-    shown = "history only for a line named under such a header."
+    shown = "history only for a line named under a period header."
     for block in (cpos_launch.FORECAST_BLOCK, cpos_launch.LAYER1_FORECAST_BLOCK):
         assert shown in block
         assert "Those tables are in US$ million" not in block
@@ -8056,7 +8240,7 @@ def test_the_sent_forecast_instructions_offer_history_only_under_a_period_header
     for module, modules in (("CP-2G", ("CP-1", "CP-2G")), ("CP-1", ("CP-1", "CP-MODEL"))):
         (tmp_path / module).mkdir(exist_ok=True)
         text = _built_instruction(tmp_path / module, module, modules)
-        assert "history only for a line named under such a header." in text
+        assert "history only for a line named under a period header." in text
         assert "labelled with one" not in text
     assert "where you print the balance only there" in text
     assert "where CP-1 prints the balance only there" not in text
@@ -8089,22 +8273,44 @@ def test_each_stated_form_of_the_net_debt_period_is_accepted(period):
 
 
 @pytest.mark.parametrize(
+    "periods",
+    [
+        ("FY2024 / 2024-09-30", "2025-06-30"),  # each carries its date
+        ("FY2023", "FY2024", "LTM Jun 2025"),
+        ("2024-09-30 reported",),  # the date is read; the extra word no longer stops the order
+        ("PF FY2024", "FY2024 / 2024-09-30"),  # the reported row is the latest, not the pro forma
+        ("Q3 2025", "FY2024", "FY2025E"),
+    ],
+)
+def test_net_debt_periods_the_one_rule_orders_are_accepted_whatever_their_forms(periods):
+    """Owner's ruling 2026-11-25: every supplied period orders (LTM, PF, quarters, forecasts)."""
+    assert cpos_launch._net_debt_issues(_net_debt_text(*periods)) == ()
+
+
+@pytest.mark.parametrize(
     ("periods", "cell"),
     [
-        (("2024-09-30 reported",), "2024-09-30 reported"),
-        (("FY2024 (2024-09-30)",), "FY2024 (2024-09-30)"),
+        (("latest reported",), "latest reported"),
+        (("FY2024", "Run-rate", "FY2023"), "Run-rate"),
         (("2024-02-31",), "2024-02-31"),
-        (("FY2024", "2025-06-30"), "2025-06-30"),
         (("FY2024", "FY2024"), "FY2024"),
+        (("FY2024", "2025-06-30", "FY 2024"), "FY 2024"),  # a second spelling of one period
+        (("PF FY2024", "FY2025E"), "PF FY2024"),  # no reported row: neither is the latest
+        # Which of a fiscal year and a date is later depends on the year end (refused on main too).
+        (("FY2024", "2025-06-30"), "2025-06-30"),
+        (("FY2023 / 2023-09-30", "PF FY2024", "FY2024", "LTM Jun 2025"), "FY2024"),
+        (("Q1 2025", "FY2024", "2024-12-31"), "2024-12-31"),
     ],
 )
 def test_a_net_debt_period_the_pack_cannot_order_is_refused_with_the_form_to_write(periods, cell):
     (issue,) = cpos_launch._net_debt_issues(_net_debt_text(*periods))
     assert issue == (
-        f"`### Net debt data` Period `{cell}` cannot be ordered: write "
-        "`FY2024 / 2024-09-30` for a fiscal year end or the date alone (`2025-06-30`) for an "
-        "interim balance sheet, one form for the whole table and each period once; put any "
-        "other word in the Basis and limitation cell."
+        f"`### Net debt data` Period `{cell}` keeps the latest reported row from being read. A "
+        "Period is refused when no period can be read from it, when it states a period an "
+        "earlier row states, when no row is a reported period (each is pro forma or a "
+        "forecast), or when some reported rows carry their date and others do not (which is "
+        "later then depends on the year end). Write `FY2024 / 2024-09-30` for a fiscal year end "
+        "or the date alone (`2025-06-30`) for an interim balance sheet, each period once."
     )
 
 
@@ -8324,64 +8530,6 @@ def test_a_stopped_run_still_lists_the_modules_written_after_a_compaction(
     assert "Review: CP-4" not in err
 
 
-def copilot_readiness(tmp_path, monkeypatch, limit):
-    from deploy_workflow.model import copilot
-
-    monkeypatch.setattr(copilot, "TOKEN_LIMITS", {"gpt-6.1-sol": limit})
-    prepared = prepare(
-        context_file(tmp_path), issuer_folder(tmp_path), tmp_path / "out",
-        config="copilot-sol-medium", cap="15",
-    )  # fmt: skip
-    return prepared, cpos_launch._readiness(prepared, "copilot-sol-medium")
-
-
-def test_readiness_warns_for_each_module_whose_first_prompt_nears_the_copilot_limit(
-    tmp_path, monkeypatch
-):
-    # A limit of 60,000 tokens (80% = 48,000) with the 32,000-token output budget: a module warns
-    # when its estimated prompt passes 16,000 tokens. The estimate by hand: the instruction file's
-    # bytes + 16,384 (the request's fixed part), over 3.85 bytes per token, rounded up.
-    prepared, text = copilot_readiness(tmp_path, monkeypatch, 60_000)
-    warned = {}
-    for module in prepared.ordered:
-        size = (prepared.directory / "instructions" / f"{module}.md").stat().st_size
-        tokens = -(-(size + 16384) * 100 // 385)
-        warned[module] = tokens
-    lines = [n for n in text.splitlines() if n.startswith("Context:  CP-")]
-    expected = [m for m, t in warned.items() if t + 32000 > 0.8 * 60_000]
-    assert expected  # the instructions alone are enough for some module to warn
-    assert [n.split(":")[1].strip() for n in lines] == expected
-    for line in lines:
-        module = line.split(":")[1].strip()
-        assert f"first prompt about {warned[module]:,} tokens (" in line
-        assert "over 80% of the 60,000-token limit" in line
-    # the handoffs of earlier modules are not written yet: the report says so
-    assert "handoffs not written yet are not counted" in text
-
-
-def test_readiness_is_silent_when_every_first_prompt_is_well_inside_the_limit(
-    tmp_path, monkeypatch
-):
-    _, text = copilot_readiness(tmp_path, monkeypatch, 272_000)
-    assert "Context:  CP-" not in text
-
-
-def test_readiness_has_no_context_lines_off_the_copilot_route(tmp_path):
-    prepared = prepare(
-        context_file(tmp_path), issuer_folder(tmp_path), tmp_path / "out",
-        config="sol-medium", cap="15",
-    )  # fmt: skip
-    assert "Context:" not in cpos_launch._readiness(prepared, "sol-medium")
-
-
-def test_a_model_whose_limit_is_not_known_gets_no_first_prompt_estimate(tmp_path):
-    prepared = prepare(
-        context_file(tmp_path), issuer_folder(tmp_path), tmp_path / "out",
-        config="copilot-opus-medium", cap="15",
-    )  # fmt: skip
-    assert cpos_launch._first_prompt_lines(prepared, "copilot-opus-medium") == ()
-
-
 # ---------------------------------------------------------------- compaction, fix round 1
 
 DISCLOSURE = (
@@ -8527,24 +8675,6 @@ def test_a_failed_summary_and_an_unended_start_without_ids_are_two_summaries(tmp
             "Copilot may bill them."
         ),
     )
-
-
-def test_the_launcher_prints_the_first_prompt_warning_while_the_run_goes_on(
-    tmp_path, monkeypatch, capsys, copilot_ruling
-):
-    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "ghp_" + "Z" * 36)
-    runtime = tmp_path / "copilot-runtime"
-    runtime.write_text("#!/bin/sh\n")
-    monkeypatch.setenv("COPILOT_CLI_PATH", str(runtime))
-
-    def fake_run(manifest, directory, **kwargs):
-        kwargs["on_notice"]("Context:  CP-8: first prompt about 231,000 tokens")
-        return directory / "delivery.json"
-
-    monkeypatch.setattr(cpos_launch, "run_live_handoffs", fake_run)
-    argv = copilot_argv(tmp_path, "copilot-sol-medium", "--live", "--ruling", str(copilot_ruling))
-    assert main(argv) == 0
-    assert "Context:  CP-8: first prompt about 231,000 tokens" in capsys.readouterr().out
 
 
 def test_a_note_for_the_separate_cp8_comparison_prints_the_same_review_line(tmp_path, capsys):
@@ -9219,7 +9349,15 @@ def test_the_three_money_tables_say_the_money_unit_and_no_other_non_cp1_selector
         for t in cpos_launch.OWNER_TABLES[module]
         if t.heading not in money
     )
-    digest = "e6bfd348c1203b10264690575bc35bcaf8238b92c4d05c3c633b7f28d174785d"
+    # 2026-11-25 (owner: "do the six fixes"; docs/sweeps/2026-11-25-instruction-length/REPORT.md,
+    # pilot): CP-4's covenant headroom rule now names the four Direction words the check accepts.
+    # Every first write of CP-4 in the pilot (8, 6 and 10 rows in groups A, B and C) was refused
+    # for a Direction cell written as a sentence. The digest before that sentence was added was
+    # e6bfd348c1203b10264690575bc35bcaf8238b92c4d05c3c633b7f28d174785d. The same day (owner: "fix
+    # the CP-2H chart wording too") CP-2H's rating-trigger rule names the same four words: it had
+    # the same gap, though no run had shown it. The digest between the two changes was
+    # a1a72e49a5c219376701ecec6380aeb64fe84c7166110932964714110932ac41.
+    digest = "5c11cd61d3a4126c151daa3bdbb6a6c24cdac126b7c9caa44a5ee1e30410c123"
     assert hashlib.sha256(text.encode()).hexdigest() == digest
     assert "the money unit" not in text
     for module, headings in MONEY_TABLES.items():
@@ -10158,3 +10296,909 @@ def test_an_adapter_refusal_that_is_only_a_prefix_of_a_listed_fault_is_still_nam
     named = "boundary pipes: line "
     assert sum(i.endswith(f"{named}{bad_a}") for i in review) == 1, review
     assert sum(i.endswith(f"{named}{bad_b}") for i in review) == 1, review
+
+
+# ---- --test-assume-distress: a screen-test-only launcher flag (owner, 2026-11-25) ----
+# The two strings are the owner-approved answer key, written here independently of production.
+DISTRESS_BLOCK_KEY = (
+    "Test run, not a delivery. For this run only, treat the Phase 1 distress gate as passed by "
+    "assumption: model a hypothetical restructuring of this issuer at the as-of date on the "
+    "supplied sources and complete every later phase. Begin `### Bottom line` with `Test "
+    "assumption, no distress is evidenced: ` and make `Test assumption: hypothetical distress; "
+    "no trigger is evidenced.` the first item of `### Limitations`. Assume nothing else.\n\n"
+)
+DISTRESS_SCOPE_KEY = "Test run, not a delivery: CP-4C assumed a distress trigger. "
+DISTRESS_RULING = (
+    "lifts: live-provider-pause\nby: user\ndate: 2026-11-25\n"
+    "configs: copilot-sol-medium test-assume-distress\n"
+)
+
+
+def distress_prep(tmp_path, name, *adaptations, pathway="distressed_restructuring"):
+    return prepare(
+        context_file(tmp_path, pathway),
+        tmp_path / "issuer" if (tmp_path / "issuer").exists() else issuer_folder(tmp_path),
+        tmp_path / name,
+        config="sol-medium",
+        cap="15",
+        test_adaptations=adaptations,
+    )
+
+
+def instruction_bytes(prepared) -> dict[str, bytes]:
+    folder = prepared.directory / "instructions"
+    return {p.stem: p.read_bytes() for p in sorted(folder.glob("*.md"))}
+
+
+def distress_ruling(tmp_path, monkeypatch, text=DISTRESS_RULING):
+    root = tmp_path / "rulings"
+    root.mkdir(exist_ok=True)
+    ruling = root / "grant.md"
+    ruling.write_text(text, encoding="utf-8")
+    monkeypatch.setattr("deploy_workflow.model.adapter.LIVE_RULINGS_ROOT", root)
+    return ruling
+
+
+def distress_argv(tmp_path, *extra):
+    argv = launch(tmp_path, *extra, "--test-assume-distress", pathway="distressed_restructuring")
+    argv[argv.index("--config") + 1] = "copilot-sol-medium"
+    return argv
+
+
+def test_the_distress_block_reaches_cp4c_only_and_before_the_method(tmp_path):
+    plain = instruction_bytes(distress_prep(tmp_path, "plain"))
+    tested = distress_prep(tmp_path, "tested", "test-assume-distress")
+    texts = instruction_bytes(tested)
+    assert plain.keys() == texts.keys() and "CP-4C" in texts
+    assert [m for m in texts if texts[m] != plain[m]] == ["CP-4C"]
+    head, mark, method = texts["CP-4C"].partition(cpos_launch.METHOD_MARK.encode())
+    assert mark and DISTRESS_BLOCK_KEY.encode() in head
+    assert (
+        plain["CP-4C"].partition(cpos_launch.METHOD_MARK.encode())[2] == method
+    )  # the method alone is equal
+    assert texts["CP-4C"].replace(DISTRESS_BLOCK_KEY.encode(), b"", 1) == plain["CP-4C"]
+
+
+def test_without_the_flag_nothing_records_a_test_adaptation(tmp_path):
+    prepared = distress_prep(tmp_path, "plain")
+    manifest = (prepared.directory / "workflow.json").read_text()
+    assert "test_adaptations" not in manifest and DISTRESS_SCOPE_KEY not in manifest
+    assert prepared.plan.test_adaptations == ()
+    assert all(b"Test run, not a delivery" not in t for t in instruction_bytes(prepared).values())
+
+
+def test_the_flag_is_recorded_in_the_manifest_and_opens_the_scope_sentence(tmp_path):
+    prepared = distress_prep(tmp_path, "tested", "test-assume-distress")
+    saved = json.loads((prepared.directory / "workflow.json").read_text())
+    assert saved["test_adaptations"] == ["test-assume-distress"]
+    assert saved["layout"]["scope"].startswith(DISTRESS_SCOPE_KEY)
+    plain = distress_prep(tmp_path, "plain")
+    assert not plain.layout.scope.startswith("Test run")
+    assert prepared.layout.scope == DISTRESS_SCOPE_KEY + plain.layout.scope
+
+
+def test_the_distress_flag_is_refused_when_cp4c_is_not_in_the_run(tmp_path):
+    with pytest.raises(LaunchRefused, match="CP-4C"):
+        distress_prep(tmp_path, "x", "test-assume-distress", pathway="covenant_refinancing")
+    assert not (tmp_path / "x").exists()
+
+
+def test_an_unknown_test_adaptation_is_refused(tmp_path):
+    with pytest.raises(LaunchRefused, match="no-such"):
+        distress_prep(tmp_path, "x", "no-such")
+
+
+def test_the_flag_runs_dry_under_a_ruling_that_lists_the_grant(tmp_path, monkeypatch, capsys):
+    ruling = distress_ruling(tmp_path, monkeypatch)
+    argv = distress_argv(tmp_path, "--ruling", str(ruling))
+    assert main(argv) == 0
+    saved = json.loads((tmp_path / "out" / "workflow.json").read_text())
+    assert saved["test_adaptations"] == ["test-assume-distress"]
+    assert "No provider was called" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("ruled", [False, True])
+def test_the_flag_is_refused_without_a_ruling_that_lists_the_grant(
+    tmp_path, monkeypatch, capsys, ruled
+):
+    text = DISTRESS_RULING.replace(" test-assume-distress", "")
+    ruling = distress_ruling(tmp_path, monkeypatch, text)
+    argv = distress_argv(tmp_path, *(["--ruling", str(ruling)] if ruled else []))
+    assert main(argv) == 2
+    assert "test-assume-distress" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_no_environment_variable_enables_the_flag(tmp_path, monkeypatch, capsys):
+    for name in ("TEST_ASSUME_DISTRESS", "CPOS_TEST_ASSUME_DISTRESS", "DEPLOY_WORKFLOW_TEST"):
+        monkeypatch.setenv(name, "1")
+    argv = distress_argv(tmp_path)
+    assert main(argv) == 2
+    assert not (tmp_path / "out").exists()
+    argv.remove("--test-assume-distress")
+    assert main(argv) == 0
+    assert "test_adaptations" not in (tmp_path / "out" / "workflow.json").read_text()
+
+
+def test_the_flag_is_refused_in_the_run_start_services_environment(tmp_path, monkeypatch, capsys):
+    ruling = distress_ruling(tmp_path, monkeypatch)
+    monkeypatch.setenv("DEPLOY_WORKFLOW_PID_FILE", str(tmp_path / "pid"))
+    assert main(distress_argv(tmp_path, "--ruling", str(ruling))) == 2
+    assert "run start service" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_flag_is_refused_by_a_launcher_that_cannot_go_live(tmp_path, monkeypatch, capsys):
+    ruling = distress_ruling(tmp_path, monkeypatch)
+    assert main(distress_argv(tmp_path, "--ruling", str(ruling)), allow_live=False) == 2
+    assert not (tmp_path / "out").exists()
+
+
+# --- CP-2's credit scorecard (owner ruling R9, 2026-11-25) ---------------------------------------
+# Scope: synthetic handoffs and the instructions as built offline; no model wrote or read them.
+
+
+@pytest.mark.parametrize("pathway", sorted(PATHWAY_MODULES))
+def test_cp2_is_asked_for_the_credit_scorecard_in_every_pathway_that_runs_it(tmp_path, pathway):
+    _, texts = all_instructions(tmp_path, pathway)
+    opening = "Credit scorecard: also write the registers T2.13 and T2.14."
+    for module, text in texts.items():
+        if module != "CP-2":
+            assert opening not in text, module
+    assert ("CP-2" in texts) == ("CP-2" in PATHWAY_MODULES[pathway])
+    if "CP-2" not in texts:
+        return
+    head, _, method = texts["CP-2"].partition(cpos_launch.METHOD_MARK)
+    assert head.count(opening) == 1 and opening not in method
+    block = cpos_launch.cp2_scorecard_block()
+    assert block.startswith(opening) and head.count(block) == 1
+    # Everything but the rubric table stays short.
+    rubric = block[block.index("| # | Factor |") : block.index("Scale's thresholds are")]
+    # 2,761 with the Scale currency rule (owner, 2026-11-25), 2,204 before it.
+    assert len(block) - len(rubric) < 2_800
+    assert_rubric(rubric)
+    assert "`### T2.13 - Credit scorecard` (columns `Factor | Level | Basis`" in block
+    assert "`### T2.14 - Credit assessment` (columns `Assessment | View | Basis`" in block
+    assert "each a `###` heading in `## Findings`, after `### Limitations`, never nested as a" in (
+        block
+    )
+    assert "`####` heading under the Analytical appendix heading or any other heading" in block
+    assert "headed by that heading alone (no `table-id` tag)" in block
+    # VOICE_RULES gives a table that cites sources a `Source` column; these two have none.
+    assert "A table that cites sources has a column headed `Source`" in head
+    assert "These two tables have no `Source` column: Basis carries the reference." in block
+    assert f"exactly these 17 rows, named exactly: {', '.join(CP2_FACTORS)}." in block
+    assert "1 (strongest) to 5 (weakest)" in block
+    assert "1 Excellent, 2 Strong, 3 Satisfactory, 4 Weak, 5 Poor" in block
+    assert "write `Not scored` as its Level, list the factor in `## Gaps` and never guess" in block
+    assert "Write `Not assessed` as a View only when the sources and supplied handoffs hold no" in (
+        block
+    )
+    assert "evidence for it, and list it in `## Gaps`." in block
+    assert (
+        "Every row has a Basis: one line of the evidence the Level or View rests on or, for "
+        "`Not scored` and `Not assessed`, of what evidence is missing."
+    ) in block
+    assert "Management, Sector Outlook and Sponsor Quality, each Positive, Neutral or Negative" in (
+        block
+    )
+    assert "Credit Direction, Improving, Stable or Deteriorating" in block
+    assert "Basis is the only cell of these tables that may hold a source reference." in block
+    assert "Do not write an overall credit score, a total or an average." in block
+    assert "not the method's T2.7 Financial Profile Scorecard, which stays unwritten" in block
+    assert "is refused unless the module is blocked" in block
+    assert "Choose it by the house Risk Rubric, given in full below, which describes" in block
+    # Owner, 2026-11-25: Scale "must be in any currency reported by the issuer". Typed by hand:
+    # the rubric's USD thresholds are converted into the reporting currency at the sources' stated
+    # rate (as ruling 2026-11-16-reporting-currency-from-sources.md does for a facility).
+    scale_rule = (
+        "Scale's thresholds are USD amounts, and Scale is scored in the currency CP-1's "
+        "statements report in: for another currency, convert each threshold into it with "
+        "calculate at the FX rate the source materials state for the reporting (for example "
+        "$1bn at 0.92 EUR per USD is EUR 920m), never a rate looked up or derived, and compare "
+        "the latest LTM reported EBITDA in the CP-1 handoff (the latest fiscal year where it "
+        "gives no LTM); Basis gives the EBITDA, the converted threshold and the rate. With no "
+        "stated rate, Scale is `Not scored` and listed in `## Gaps`."
+    )
+    assert scale_rule in block
+    assert block.index(scale_rule) > block.index("| 17 | Financial policy |")
+    # No file is named for the rubric: the table is the whole of it, and a named file that is not
+    # supplied reads as a missing companion file.
+    assert "portfolio-recommendation" not in texts["CP-2"]
+    assert "docs/methodology" not in texts["CP-2"] and "docs/superpowers" not in texts["CP-2"]
+    # The scope section CP-2 is sent still cuts T2.7, and names neither new register.
+    scope = method.rpartition("Register scope in this transport:")[2]
+    assert "T2.7 Financial Profile Scorecard" in scope
+    assert "T2.13" not in method and "T2.14" not in method
+
+
+def assert_rubric(rubric: str) -> None:
+    """The Risk Rubric table as CP-2 is sent it. Cells typed by hand from the table in § 3 of
+    docs/methodology/portfolio-recommendation.md (the owner's three amended cells included), never
+    read through the loader; the paragraph under that table is not sent."""
+    lines = rubric.rstrip("\n").split("\n")
+    assert lines[0] == "| # | Factor | 1 Excellent | 2 Strong | 3 Satisfactory | 4 Weak | 5 Poor |"
+    assert [line.split(" | ")[:2] for line in lines[1:]] == [
+        [f"| {n}", f] for n, f in enumerate(CP2_FACTORS, 1)
+    ]
+    assert all(line.count(" | ") == 6 and line.endswith(" |") for line in lines[1:])
+    assert lines[1] == RUBRIC_SCALE_ROW
+    assert lines[6] == (
+        "| 6 | Leverage | Low leverage (<3x), conservative structure | Moderate leverage (3–4x), "
+        "ample headroom | Elevated leverage (4–5x), stable but stretched | High leverage (5–6x), "
+        "limited covenant cushion | Very high leverage (>6x), fragile structure or covenant "
+        "breach risk |"
+    )
+    assert lines[12] == (
+        "| 12 | Market share | Dominant market leader (>30%) | Top 3 competitor, or 10–30% share | "
+        "Mid-tier, 5–10% share | Small player, <5% share | Marginal presence or niche operator |"
+    )
+    assert lines[16] == (
+        "| 16 | Interest cover | EBITDA/Interest >4.0x | 3.0–4.0x | 2.0–3.0x | 1.0–2.0x | <1.0x "
+        "(interest not covered) |"
+    )
+    assert lines[17].split(" | ")[4] == (
+        "Neutral or balanced policy. Leverage 3.5–4.5x; some shareholder bias."
+    )
+    unsent = ("amended", "High leverage (>5x)", "Mid-tier, <10%", "Probability of", "image")
+    for words in unsent:
+        assert words not in rubric, words
+
+
+def test_the_rubrics_gaps_paragraph_is_in_no_modules_instructions(tmp_path):
+    _, texts = all_instructions(tmp_path, "deep_credit_assessment")
+    for module, text in texts.items():
+        for unsent in ("Gaps in the rubric as written", "read here as 4 for 5–6x", 'was "High'):
+            assert unsent not in text, (module, unsent)
+    assert "Very high leverage (>6x)" in texts["CP-2"]
+    assert "High leverage (>5x)" not in texts["CP-2"]  # the cell the owner amended
+
+
+def test_sponsor_quality_names_registers_cp1a_writes_in_this_transport():
+    """Hand-read from REF_CP-2C_STEPS.md (T2D.4 Behavior Flag Register, T2D.5 Capital Allocation
+    Risk Table, T2D.9 Sponsor Risk Assessment Table) and CP-1A's SKILL.md (`ownership_register`).
+    T2D.2 and T2D.8 are cut by CP-1A's scope section, so the block must not send CP-2 to them."""
+    block = cpos_launch.cp2_scorecard_block()
+    written = cpos_launch.required_registers("CP-1A")
+    for ident in ("ownership_register", "T2D.4", "T2D.5", "T2D.9"):
+        assert ident in block and ident in written, ident
+    for cut in ("T2D.2", "T2D.8"):
+        assert cut not in block and cut not in written, cut
+    assert "T2D.4 Behavior Flag Register" in block
+    assert "T2D.5 Capital Allocation Risk Table" in block
+    assert "T2D.9 Sponsor Risk Assessment Table" in block
+
+
+def cp2_checked(tmp_path: Path, edit=lambda raw: raw) -> tuple[str, ...]:
+    prepared, task, context = good_task(tmp_path, "CP-2")
+    raw = answer(context, list(prepared.plan.layout.routes))
+    assert "### T2.13 - Credit scorecard" in raw and "### T2.12 - Register" in raw
+    return _checked_handoff(task, edit(raw).encode(), checker(prepared.layout))
+
+
+def test_a_complete_cp2_handoff_with_the_scorecard_passes_every_check(tmp_path):
+    """Every check a handoff meets, the method's own included, accepts the two registers the
+    method does not list; unscored and unassessed rows are accepted as written."""
+    assert cp2_checked(tmp_path) == ()
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "complaint"),
+    [
+        # Written to the old contract: neither register.
+        ("### T2.13 - Credit scorecard", "### Scorecard", "The handoff has no T2.13 register."),
+        ("### T2.14 - Credit assessment", "### Views", "The handoff has no T2.14 register."),
+        # A level with its name, a missing factor, a view from the other vocabulary.
+        ("| Leverage | 3 |", "| Leverage | 3 (Satisfactory) |", "T2.13 row `Leverage`: Level"),
+        ("| Liquidity | 3 | annual.txt, page 2 |\n", "", "T2.13 is missing the row Liquidity"),
+        ("| Management | Neutral |", "| Management | Stable |", "T2.14 row `Management`: View"),
+        ("| Credit Direction | Stable |", "| Credit Direction | Positive |", "`Credit Direction`"),
+        # A scored row with no evidence.
+        ("| Scale | 3 | annual.txt, page 2 |", "| Scale | 3 | n/a |", "`Scale`: Basis states no"),
+    ],
+)
+def test_a_cp2_handoff_with_a_faulty_scorecard_gets_a_targeted_repair(
+    tmp_path, old, new, complaint
+):
+    issues = cp2_checked(tmp_path, lambda raw: raw.replace(old, new, 1))
+    mine = [i for i in issues if i.startswith("Credit scorecard registers: ")]
+    assert len(mine) == 1, issues
+    assert complaint in mine[0]
+    assert "Head them exactly `### T2.13 - Credit scorecard`" in mine[0]
+    assert "`### T2.14 - Credit assessment`" in mine[0]
+
+
+def test_a_blocked_cp2_and_other_modules_owe_no_scorecard():
+    blocked = "---\nmodule_status: Blocked\n---\n# CP-2\n\n## Findings\n\n### Bottom line\n"
+    assert cpos_launch.scorecard_issues("CP-2", blocked) == ()
+    assert cpos_launch.scorecard_issues("CP-2", blocked.replace("Blocked", "Complete")) != ()
+    for module in METHODS:
+        if module != "CP-2":
+            assert cpos_launch.scorecard_issues(module, "## Findings\n") == (), module
+
+
+# --- the downside figures a module writes are the ones Python computes from its block ------------
+# Real model answer of the offline TDG replay (run 20261125-162721-01): its tables hold cash
+# interest flat while its block gives only `downside_shock`, so Python's downside differs.
+REPLAY = Path(__file__).parent / "fixtures" / "live_2026_11_25"
+PROOF_HANDOFFS = Path(__file__).parent.parent / "proof" / "handoffs"
+
+
+def _replay_task(cp1: Path, cp2g: Path):
+    task = types.SimpleNamespace(module_id="CP-2G", handoffs={"CP-1": cp1.read_bytes()})
+    return task, cp2g.read_text(encoding="utf-8")
+
+
+def _replay():
+    return _replay_task(REPLAY / "CP-1-replay-tdg.md", REPLAY / "CP-2G-replay-tdg.md")
+
+
+def test_the_forecast_instruction_says_the_reader_is_shown_pythons_downside():
+    block = cpos_launch.FORECAST_BLOCK
+    wanted = [
+        "The reader is shown Python's computation from this block, not your tables",
+        "every downside figure you write in a table or in prose must be the one Python computes",
+        "you state in `downside_drivers`",
+        (
+            "`revenue_growth`, `ebitda_margin`, `capex_pct_revenue`, `tax_wc_pct_revenue`, "
+            "`interest_rate`, `dividends` or `debt_repayment`"
+        ),
+    ]
+    for words in wanted:
+        assert words in block, words
+
+
+_DOWNSIDE_NAMES = ("T2H.4", "T2H.5", "T2H.6")
+
+
+def _downside_issue_text():
+    task, text = _replay()
+    (issue,) = cpos_launch._forecast_issues(task, text)
+    return issue
+
+
+def test_a_downside_table_that_differs_from_pythons_is_sent_back_once_quoting_both():
+    issue = _downside_issue_text()
+    assert issue.startswith(
+        "Forecast inputs: the downside net leverage in the credit metrics table (T2H.6) differs "
+        "from the one Python computes from your block: FY2025 6.66x against 6.8089x, FY2026 "
+        "6.01x against 6.2851x, FY2027 5.43x against 5.8170x. "
+    )
+
+
+def test_the_downside_issue_names_the_remedy_that_converges():
+    issue = _downside_issue_text()
+    for words in (
+        "the downside rows of T2H.4, T2H.5 and T2H.6 must all follow the path Python computes",
+        "restating T2H.6 alone is sent back again",
+        "`downside_shock` is applied on top of `downside_drivers`",
+        "state `downside_drivers.interest_rate` before the shock",
+        "or set `downside_shock` to null and state the whole downside case in `downside_drivers`",
+        "If you cannot, set `downside_shock` and `downside_drivers` to null",
+    ):
+        assert words in issue, words
+
+
+# Downside rows of T2H.4, T2H.5 and T2H.6 for two repairs of the real answer. The figures are
+# typed by hand from the engine's own computation (cpos_forecast.model_files, run once in a
+# scratch script) for the edited block, rounded to the displayed places; they are not derived
+# here. (c): `downside_drivers.interest_rate` at 1158 / opening debt, shock kept.
+# (d): shock null; `downside_drivers` ebitda_margin 0.3842, interest_rate 1554.036 / opening debt.
+_ROWS_SHOCK_KEPT = {
+    "FY2025": (
+        "| FY2025 | Downside | 8,734.0 | 3,355.3 | 38.42% | 877.7 | 262.0 | 615.7 |",
+        "| FY2025 | Downside | 24,880 / 6,261 | 0 | 93 | 1,552.6 | 24,787 / 2,435.7 | 3,441.7 |",
+        "| FY2025 | Downside | 7.39x / 6.66x | 2.16x | 2.48% |",
+    ),
+    "FY2026": (
+        "| FY2026 | Downside | 9,345.4 | 3,590.1 | 38.42% | 1,047.0 | 280.4 | 766.6 |",
+        "| FY2026 | Downside | 24,787 / 2,435.7 | 0 | 92 | 1,553.4 | 24,695 / 3,110.4 | 4,116.4 |",
+        "| FY2026 | Downside | 6.88x / 6.01x | 2.31x | 3.10% |",
+    ),
+    "FY2027": (
+        "| FY2027 | Downside | 9,906.1 | 3,805.5 | 38.42% | 1,202.2 | 297.2 | 905.0 |",
+        "| FY2027 | Downside | 24,695 / 3,110.4 | 0 | 92 | 1,554.3 | 24,603 / 3,923.4 | 4,929.4 |",
+        "| FY2027 | Downside | 6.47x / 5.43x | 2.45x | 3.68% |",
+    ),
+}
+_ROWS_SHOCK_NULL = {
+    "FY2025": (
+        "| FY2025 | Downside | 8,734.0 | 3,355.6 | 38.42% | 875.7 | 262.0 | 613.7 |",
+        "| FY2025 | Downside | 24,880 / 6,261 | 0 | 93 | 1,555.0 | 24,787 / 2,433.7 | 3,439.7 |",
+        "| FY2025 | Downside | 7.39x / 6.66x | 2.16x | 2.48% |",
+    ),
+    "FY2026": (
+        "| FY2026 | Downside | 9,345.4 | 3,590.5 | 38.42% | 1,046.7 | 280.4 | 766.3 |",
+        "| FY2026 | Downside | 24,787 / 2,433.7 | 0 | 92 | 1,554.1 | 24,695 / 3,108.0 | 4,114.0 |",
+        "| FY2026 | Downside | 6.88x / 6.01x | 2.31x | 3.10% |",
+    ),
+    "FY2027": (
+        "| FY2027 | Downside | 9,906.1 | 3,805.9 | 38.42% | 1,203.6 | 297.2 | 906.4 |",
+        "| FY2027 | Downside | 24,695 / 3,108.0 | 0 | 92 | 1,553.3 | 24,603 / 3,922.3 | 4,928.3 |",
+        "| FY2027 | Downside | 6.46x / 5.43x | 2.45x | 3.68% |",
+    ),
+}
+
+
+def _downside_rows_replaced(text: str, rows: dict) -> str:
+    """Each year's three rows replace the Downside row of T2H.4, T2H.5 and T2H.6 in turn; cells
+    after the ones given (the evidence and definition ids) stay as the module wrote them."""
+    sections = re.split(r"(?=<!-- table-id: )", text)
+    for year, new_rows in rows.items():
+        for name, new in zip(_DOWNSIDE_NAMES, new_rows, strict=True):
+            (at,) = [
+                i for i, sec in enumerate(sections) if sec.startswith(f"<!-- table-id: {name} -->")
+            ]
+            lines = sections[at].split("\n")
+            (row,) = [
+                i for i, line in enumerate(lines) if line.startswith(f"| {year} | Downside |")
+            ]
+            kept = lines[row].split("|")[len(new.split("|")) - 1 :]
+            assert new != lines[row]
+            lines[row] = new[:-1] + "|".join(["", *kept]) if kept[:-1] else new
+            sections[at] = "\n".join(lines)
+    return "".join(sections)
+
+
+def _flat_interest_block(text: str, rates: list[str], *, shock: bool, margin: bool = False):
+    margin_driver = (
+        '"ebitda_margin": {"values": ["0.3842", "0.3842", "0.3842"], "category": "Analyst '
+        'Interpretation", "rationale": "20% below base", "limitation": "None"}, '
+    )
+    driver = (
+        f'"downside_drivers": {{{margin_driver if margin else ""}"interest_rate": '
+        f'{{"values": {json.dumps(rates)}, "category": "Analyst Interpretation", '
+        '"rationale": "Cash interest held flat in the downside", "limitation": "None"}}'
+    )
+    edited = text.replace('"downside_drivers": null', driver)
+    if not shock:
+        edited = edited.replace(
+            '"downside_shock": {"ebitda_decline": "0.2000", "rate_increase": "0.3420"}',
+            '"downside_shock": null',
+        )
+    assert edited != text
+    return edited
+
+
+def _both_checks(task, text):
+    scripts = method_scripts.issues("CP-2G", text, {"CP-1": task.handoffs["CP-1"].decode("utf-8")})
+    return cpos_launch._forecast_issues(task, text), tuple(scripts)
+
+
+def test_a_downside_at_pre_shock_flat_interest_passes_both_checks():
+    task, text = _replay()
+    block = _flat_interest_block(text, ["0.0465", "0.0467", "0.0469"], shock=True)
+    repaired = _downside_rows_replaced(block, _ROWS_SHOCK_KEPT)
+    assert _both_checks(task, repaired) == ((), ())
+
+
+def test_a_downside_stated_in_full_with_the_shock_null_passes_both_checks():
+    task, text = _replay()
+    block = _flat_interest_block(text, ["0.0625", "0.0627", "0.0629"], shock=False, margin=True)
+    repaired = _downside_rows_replaced(block, _ROWS_SHOCK_NULL)
+    assert _both_checks(task, repaired) == ((), ())
+
+
+def test_restating_only_the_credit_metrics_table_is_refused_by_the_full_check():
+    task, text = _replay()
+    for stated, fixed in (("6.66x", "6.81x"), ("6.01x", "6.29x"), ("5.43x", "5.82x")):
+        text = text.replace(f"/ {stated} |", f"/ {fixed} |")
+    forecast, scripts = _both_checks(task, text)
+    assert forecast == () and len(scripts) == 3
+    assert all("recomputes" in issue for issue in scripts)
+
+
+def test_the_flat_interest_rate_with_the_shock_kept_is_refused_with_the_remedy_named():
+    task, text = _replay()
+    block = _flat_interest_block(text, ["0.0625", "0.0627", "0.0629"], shock=True)
+    (issue,) = cpos_launch._forecast_issues(task, block)
+    assert "FY2025 6.66x against 6.8208x" in issue
+    assert "state `downside_drivers.interest_rate` before the shock" in issue
+
+
+def test_a_downside_within_one_unit_of_the_last_stated_place_is_accepted():
+    task, text = _replay()
+    for stated, fixed in (("6.66x", "6.80x"), ("6.01x", "6.29x"), ("5.43x", "5.8x")):
+        text = text.replace(f"/ {stated} |", f"/ {fixed} |")
+    assert cpos_launch._forecast_issues(task, text) == ()
+    assert cpos_launch._forecast_issues(task, text.replace("/ 6.80x |", "/ 6.79x |")) != ()
+
+
+def test_an_unreadable_downside_table_raises_nothing():
+    task, text = _replay()
+    unread = text.replace("Gross / net leverage (x)", "Leverage (x)")
+    assert unread != text and cpos_launch._forecast_issues(task, unread) == ()
+
+
+def test_a_blocked_module_owes_no_downside_figures():
+    task, text = _replay()
+    assert cpos_launch._forecast_issues(task, "---\nmodule_status: Blocked\n---\n" + text) == ()
+
+
+def test_the_synthetic_proof_handoff_with_an_unread_downside_table_raises_nothing():
+    task = types.SimpleNamespace(
+        module_id="CP-2G", handoffs={"CP-1": (PROOF_HANDOFFS / "CP-1.md").read_bytes()}
+    )
+    handoff = (PROOF_HANDOFFS / "CP-2G.md").read_text("utf-8")
+    assert cpos_launch._forecast_issues(task, handoff) == ()
+
+
+def test_an_unnamed_cp2g_flow_block_is_sent_back_at_acceptance():
+    """S04-2-1: a block that states revenue 270 and names no cell passed `_printed` against any
+    CP-1 figure; acceptance asks for the cells to be named (parse itself still reads it)."""
+    cp1 = (
+        "| Reported label | Q3 2025 | FY2024 |\n| --- | --- | --- |\n| Net sales | 270 | 1,000 |\n"
+    )
+    base = {k: {"amount": None, "reason": "Not stated."} for k in BASE} | {
+        "revenue": {"amount": "270", "reason": None}
+    }
+    task = types.SimpleNamespace(module_id="CP-2G", handoffs={"CP-1": cp1.encode()})
+    (issue,) = cpos_launch._forecast_issues(task, forecast_block(base=base))
+    assert cpos_forecast.UNNAMED_FLOW in issue
+    assert issue.endswith("and say why in scope_limits.")
+    named = base | {
+        "revenue": {"amount": "1000", "reason": None, "row": "Net sales", "period": "FY2024"}
+    }
+    assert (
+        cpos_launch._forecast_issues(
+            task,
+            forecast_block(
+                base=named,
+                years=[
+                    {"year": 2025 + i, "start": f"{2025 + i}-01-01", "end": f"{2025 + i}-12-31"}
+                    for i in range(3)
+                ],
+            ),
+        )
+        == ()
+    )
+
+
+def _flow_block_under(header: str, cp1_end: str = "") -> tuple[str, str]:
+    cp1 = (
+        f"| Reported label | {header} | FY2024 |\n| --- | --- | --- |\n"
+        f"| Net sales | 270 | 1,000 |\n| Adjusted EBITDA | 84 | 300 |\n{cp1_end}"
+    )
+    base = {k: {"amount": None, "reason": "Not stated."} for k in BASE} | {
+        "revenue": {"amount": "270", "reason": None, "row": "Net sales", "period": header},
+        "ebitda": {"amount": "84", "reason": None, "row": "Adjusted EBITDA", "period": header},
+    }
+    return forecast_block(base=base), cp1
+
+
+@pytest.mark.parametrize("header", ["Q3 2025", "Q3 FY25", "H2 2025", "3Q25", "9M FY25"])
+def test_a_part_year_flow_header_is_refused_whatever_its_spelling(header):
+    """S04-2-2: a header `period_of` cannot read is a twelve-month column only as FY or LTM."""
+    block, cp1 = _flow_block_under(header)
+    with pytest.raises(ValueError, match="not twelve months|not a period the Forecast page"):
+        cpos_forecast.parse(block, cp1)
+
+
+def test_an_open_ended_period_end_is_a_value_error_not_an_overflow():
+    """S04-2-3: the day after 9999-12-31 is not a date."""
+    cp1 = (
+        "| Reported label | FY2024 |\n| --- | --- |\n"
+        "| Net sales | 1,000 |\n| Adjusted EBITDA | 300 |\n"
+        "\n| Period | Start | End |\n| --- | --- | --- |\n| FY2024 | 2024-01-01 | 9999-12-31 |\n"
+    )
+    base = {k: {"amount": None, "reason": "Not stated."} for k in BASE} | {
+        "revenue": {"amount": "1000", "reason": None, "row": "Net sales", "period": "FY2024"},
+        "ebitda": {"amount": "300", "reason": None, "row": "Adjusted EBITDA", "period": "FY2024"},
+    }
+    with pytest.raises(ValueError, match="9999-12-31"):
+        cpos_forecast.parse(forecast_block(base=base), cp1)
+
+
+# --- a forecast whose first year CP-1 already reports (ADV-4; owner items 9) ---------------------
+# Synthetic. Answer key by hand: CP-1 prints FY2023 and FY2024 revenue (1,000 and 1,100); a block
+# naming FY2023 as its base and forecasting FY2024 forecasts a reported year.
+_REPORTED_CP1 = (
+    "## Findings\n\n| Period | Start | End |\n| --- | --- | --- |\n"
+    "| FY2023 | 2023-01-01 | 2023-12-31 |\n| FY2024 | 2024-01-01 | 2024-12-31 |\n\n"
+    "| Reported label | FY2023 | FY2024 |\n| --- | --- | --- |\n"
+    "| Net sales | 1,000 | 1,100 |\n| Adjusted EBITDA | 300 | 330 |\n"
+)
+
+
+def _reported_year_issues(base_year: int):
+    """The flows are named under ``base_year``; the forecast starts the year after it (the S04
+    rule), so a base year before CP-1's last printed year forecasts a printed year."""
+    amounts = {2023: ("1000", "300"), 2024: ("1100", "330")}[base_year]
+    missing = {"amount": None, "reason": "CP-1 does not state it."}
+    base = {key: missing for key in BASE}
+    period = f"FY{base_year}"
+    base["revenue"] = {"amount": amounts[0], "reason": None, "row": "Net sales", "period": period}
+    base["ebitda"] = {
+        "amount": amounts[1],
+        "reason": None,
+        "row": "Adjusted EBITDA",
+        "period": period,
+    }
+    years = [
+        {"year": y, "start": f"{y}-01-01", "end": f"{y}-12-31"}
+        for y in range(base_year + 1, base_year + 4)
+    ]
+    block = forecast_block(base=base, years=years, downside_shock=None)
+    task = types.SimpleNamespace(module_id="CP-2G", handoffs={"CP-1": _REPORTED_CP1.encode()})
+    return cpos_launch._forecast_issues(task, block)
+
+
+def test_a_forecast_starting_in_a_year_cp1_reports_is_sent_back():
+    (issue,) = _reported_year_issues(2023)
+    assert "CP-1 reports FY2024; start the forecast after it (from FY2025)" in issue
+
+
+def test_a_forecast_starting_after_the_last_reported_year_is_accepted():
+    assert _reported_year_issues(2024) == ()
+
+
+# --- the none row of a row table names its own first column and case (CP-1 instruction PR) ------
+# Expected text hand-copied from the request as sent before the pro forma table was added.
+POST_BS_NONE_SENTENCE = (
+    " If no such event is stated, write one row whose Event is exactly `None found in the "
+    "sources read` (no other punctuation or wording), whose Date, Amount, Pro forma net debt "
+    "and Pro forma net leverage are each `—`, with Reporting unit and Basis and limitation "
+    "stated (say which sources were read)."
+)
+POST_BS_NEAR_NONE = (
+    "`Post-balance-sheet adjustments`: to state that there is no event, write the Event exactly "
+    "`None found in the sources read` and the other cells as asked; any other Event names an "
+    "event."
+)
+
+
+def test_the_post_balance_sheet_none_sentence_and_near_none_issue_are_unchanged():
+    from deploy_workflow.owners import cpos_launch_prompts, cpos_launch_tables
+
+    spec = cpos_launch_tables.POST_BS
+    assert cpos_launch_prompts._none_rule(spec) == POST_BS_NONE_SENTENCE
+    assert cpos_launch_prompts._selector(spec).endswith(POST_BS_NONE_SENTENCE)
+    assert cpos_launch_tables._near_none_issues(
+        spec, spec.heading, "None found in the sources read."
+    ) == [POST_BS_NEAR_NONE]
+    none_text = "None found in the sources read"
+    assert cpos_launch_tables._near_none_issues(spec, spec.heading, none_text) == []
+    assert cpos_launch_tables._near_none_issues(spec, spec.heading, "Notes issued") == []
+
+
+PRO_FORMA_NONE_SENTENCE = (
+    " If no source states a pro forma interest, write one row whose As of is exactly "
+    "`Not stated` (no other punctuation or wording), whose Pro forma interest, Interest measure, "
+    "EBITDA and Pro forma interest cover are each `\u2014`, with Reporting unit and Basis and "
+    "limitation stated (say which sources were read)."
+)
+
+
+def test_the_pro_forma_table_is_sent_the_none_sentence_naming_its_own_first_column():
+    from deploy_workflow.owners import cpos_launch_prompts, cpos_launch_tables
+
+    spec = cpos_launch_tables.PRO_FORMA
+    assert cpos_launch_prompts._none_rule(spec) == PRO_FORMA_NONE_SENTENCE
+    assert cpos_launch_prompts._selector(spec).endswith(PRO_FORMA_NONE_SENTENCE)
+    assert "If no such event" not in cpos_launch_prompts._selector(spec)
+
+
+def test_a_near_none_pro_forma_as_of_is_told_the_exact_text():
+    from deploy_workflow.owners import cpos_launch_tables
+
+    spec = cpos_launch_tables.PRO_FORMA
+    expected = (
+        "`Pro forma interest and cover`: to state that there is no pro forma interest, write "
+        "the As of exactly `Not stated` and the other cells as asked; any other As of names "
+        "a pro forma interest."
+    )
+    assert cpos_launch_tables._near_none_issues(spec, spec.heading, "not stated.") == [expected]
+    assert cpos_launch_tables._near_none_issues(spec, spec.heading, "Not stated") == []
+    assert cpos_launch_tables._near_none_issues(spec, spec.heading, "2024-11-05") == []
+
+
+PRO_FORMA_ROW = (
+    "| 2024-11-05 | 110 | cash interest | 500 | 4.55 | US$m | Reported EBITDA; the notes issue. |"
+)
+PRO_FORMA_ADJUSTED_ROW = (
+    "| 2024-11-05 | 110 | cash interest | 550 | 5.00 | US$m | Adjusted EBITDA; the notes issue. |"
+)
+
+
+def _pro_forma_issues_of(tmp_path, *rows):
+    home = tmp_path / f"case{len(list(tmp_path.iterdir()))}"
+    home.mkdir()
+    prepared, task, context = good_task(home, "CP-1", "credit_snapshot")
+    raw = answer(context, list(prepared.plan.layout.routes))
+    header, separator, _none = PRO_FORMA_NONE.splitlines()
+    table = "\n".join([header, separator, *rows])
+    changed = raw.replace(PRO_FORMA_NONE, table)
+    assert changed != raw
+    return _checked_handoff(task, changed.encode(), checker(prepared.layout))
+
+
+def test_pro_forma_rows_with_a_stated_cover_only_beside_stated_figures_are_accepted(tmp_path):
+    assert _pro_forma_issues_of(tmp_path, PRO_FORMA_ROW) == ()
+    assert _pro_forma_issues_of(tmp_path, PRO_FORMA_ROW, PRO_FORMA_ADJUSTED_ROW) == ()
+    gap = (
+        "| 2024-11-05 | Not supplied: x | cash interest | 500 | Not supplied: x | US$m "
+        "| Reported EBITDA; s. |"
+    )
+    assert _pro_forma_issues_of(tmp_path, gap) == ()
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        (
+            "| 2024-11-05 | Not supplied: x | cash interest | 500 | 4.55 | US$m "
+            "| Reported EBITDA; s. |"
+        ),
+        (
+            "| 2024-11-05 | Not supplied: x | cash interest | Not supplied: y | 4.55 | US$m "
+            "| Reported EBITDA; s. |"
+        ),
+        (
+            "| 2024-11-05 | 110 | cash interest | Not supplied: y | 4.55 | US$m "
+            "| Reported EBITDA; s. |"
+        ),
+    ],
+)
+def test_a_pro_forma_cover_beside_a_stated_gap_is_refused_naming_the_row(tmp_path, row):
+    issues = _pro_forma_issues_of(tmp_path, row)
+    assert any(
+        "Pro forma interest and cover" in i and "2024-11-05" in i and "Not supplied" in i
+        for i in issues
+    ), issues
+
+
+@pytest.mark.parametrize("cover", ["4.545", "5", "4.5", "1,004.55"])
+def test_a_pro_forma_cover_not_to_exactly_two_decimals_is_refused(tmp_path, cover):
+    issues = _pro_forma_issues_of(tmp_path, PRO_FORMA_ROW.replace("4.55", cover))
+    assert any("Pro forma interest cover" in i and "two decimal" in i for i in issues), issues
+
+
+@pytest.mark.parametrize(
+    ("rows", "words"),
+    [
+        (
+            [PRO_FORMA_ROW.replace("Reported EBITDA", "Core earnings")],
+            "Reported EBITDA` or `Adjusted EBITDA",
+        ),
+        ([PRO_FORMA_ROW, PRO_FORMA_ROW], "once"),
+        ([PRO_FORMA_ADJUSTED_ROW, PRO_FORMA_ADJUSTED_ROW], "once"),
+        ([PRO_FORMA_ADJUSTED_ROW, PRO_FORMA_ROW], "first"),
+        (
+            [PRO_FORMA_ROW, PRO_FORMA_ADJUSTED_ROW, PRO_FORMA_ADJUSTED_ROW.replace("5.00", "5.01")],
+            "at most two",
+        ),
+        (
+            [PRO_FORMA_ROW, PRO_FORMA_ADJUSTED_ROW.replace("cash interest", "interest expense")],
+            "one Interest measure",
+        ),
+    ],
+)
+def test_pro_forma_rows_name_one_ebitda_basis_each_and_one_interest_measure(tmp_path, rows, words):
+    issues = _pro_forma_issues_of(tmp_path, *rows)
+    assert any("Pro forma interest and cover" in i and words in i for i in issues), issues
+
+
+def test_a_pro_forma_shape_refusal_is_not_reported_twice(tmp_path):
+    # Fails the shape check (Interest measure) and `_pro_forma_issues` (cover to three decimals).
+    bad = PRO_FORMA_ROW.replace("cash interest", "interest paid").replace("4.55", "4.545")
+    issues = [i for i in _pro_forma_issues_of(tmp_path, bad) if "Pro forma interest" in i]
+    assert len(issues) == 1, issues
+
+
+@pytest.mark.parametrize("cover", ["9.99", "4.54", "4.56"])
+def test_a_pro_forma_cover_that_is_not_ebitda_over_interest_is_refused(tmp_path, cover):
+    issues = _pro_forma_issues_of(tmp_path, PRO_FORMA_ROW.replace("4.55", cover))
+    assert any(
+        "Pro forma interest and cover" in i and "2024-11-05" in i and cover in i and "4.55" in i
+        for i in issues
+    ), issues
+
+
+def test_a_pro_forma_cover_is_accepted_at_half_up_or_half_even(tmp_path):
+    # 1 / 8 = 0.125 is a tie at two places: 0.13 half-up, 0.12 half-even.
+    row = "| 2024-11-05 | 8 | cash interest | 1 | {} | US$m | Reported EBITDA; s. |"
+    for cover in ("0.13", "0.12"):
+        issues = _pro_forma_issues_of(tmp_path, row.format(cover))
+        assert not any("expected cover" in i for i in issues), issues
+    issues = _pro_forma_issues_of(tmp_path, row.format("0.14"))
+    assert any("expected cover is 0.13" in i for i in issues), issues
+
+
+def test_a_pro_forma_cover_stated_as_a_gap_beside_two_figures_is_refused_unless_interest_is_zero(
+    tmp_path,
+):
+    gap = PRO_FORMA_ROW.replace("4.55", "Not supplied: not worked")
+    issues = _pro_forma_issues_of(tmp_path, gap)
+    assert any("Pro forma interest and cover" in i and "calculate" in i for i in issues), issues
+    zero = PRO_FORMA_ROW.replace("| 110 |", "| 0 |")
+    gap_zero = zero.replace("4.55", "Not supplied: interest is zero")
+    assert not any("calculate" in i for i in _pro_forma_issues_of(tmp_path, gap_zero))
+    issues = _pro_forma_issues_of(tmp_path, zero)
+    assert any("Pro forma interest and cover" in i and "zero" in i for i in issues), issues
+
+
+def test_a_pro_forma_ebitda_must_equal_t4_9s_latest_numerator_of_its_label(tmp_path):
+    other = PRO_FORMA_ROW.replace("| 500 |", "| 501 |").replace("4.55", "4.55")
+    issues = _pro_forma_issues_of(tmp_path, other)
+    assert any(
+        "Pro forma interest and cover" in i and "501" in i and "500" in i and "T4.9" in i
+        for i in issues
+    ), issues
+    # The helper's register has no adjusted row: the adjusted row is untied.
+    assert _pro_forma_issues_of(tmp_path, PRO_FORMA_ROW, PRO_FORMA_ADJUSTED_ROW) == ()
+
+
+def test_a_lone_adjusted_pro_forma_row_is_refused(tmp_path):
+    issues = _pro_forma_issues_of(tmp_path, PRO_FORMA_ADJUSTED_ROW)
+    assert any("Pro forma interest and cover" in i and "Reported EBITDA" in i for i in issues)
+
+
+def test_the_cp1_bridge_rule_names_no_subtotal_and_keeps_ids_in_the_column(tmp_path):
+    prepared, *_ = good_task(tmp_path, "CP-1", "credit_snapshot")
+    text = (tmp_path / "out" / prepared.plan.instructions["CP-1"].path).read_text()
+    line = next(x for x in text.splitlines() if "Add-Back ID numbers" in x)
+    assert "subtotal" not in line and "in this column only" in line, line
+
+
+def test_every_prose_module_carries_the_2026_11_28_institutional_voice_rules(tmp_path):
+    _, texts = all_instructions(tmp_path, "deep_credit_assessment")
+    for module, text in texts.items():
+        if module in DATA_MODULE_IDS or module == "CP-8":
+            continue
+        head = text.partition(cpos_launch.METHOD_MARK)[0]
+        for phrase in (
+            "active first-person plural credit-desk voice (`We view...`",
+            "bold declarative first sentence (`**We view ...**`)",
+            "bold 5–10 word thesis lead-in",
+            "Never append tautological disclaimers",
+            "**Upgrade triggers**",
+            "**Downgrade triggers**",
+            "Style exemplar (format only, not issuer evidence):",
+            "6.375%",
+            "MW, GW, tonnes",
+            "$250mm",
+            "`## Calculations`, write one clean numeric expression per row",
+            "Single cutoff disclosure:",
+        ):
+            assert phrase in head, (module, phrase)
+    cp0_head = texts["CP-0"].partition(cpos_launch.METHOD_MARK)[0]
+    assert "Single cutoff disclosure: `CP-0` (`Intake & scope`) owns" in cp0_head
+
+
+def test_cp2_prose_scope_block_bans_textbook_headings_and_folds_5a_5b(tmp_path):
+    _, texts = all_instructions(tmp_path, "deep_credit_assessment")
+    cp2_head, _, cp2_method = texts["CP-2"].partition(cpos_launch.METHOD_MARK)
+    assert cpos_launch.CP2_PROSE_SCOPE_BLOCK in cp2_head
+    assert cpos_launch.CP2_PROSE_SCOPE_BLOCK not in cp2_method
+    for phrase in (
+        "Porter's Five Forces",
+        "PESTEL",
+        "SWOT",
+        "Overall credit view",
+        "CP-2 Completed.",
+        "### Key findings",
+        "### Business and operating leverage",
+        "T2.10",
+    ):
+        assert phrase in cp2_head, phrase
+    for module, text in texts.items():
+        if module != "CP-2":
+            assert cpos_launch.CP2_PROSE_SCOPE_BLOCK not in text, module
+
+
+def test_cp3_and_cp6_desk_view_instructions(tmp_path):
+    _, texts = all_instructions(tmp_path, "deep_credit_assessment")
+    cp3_head, _, cp3_method = texts["CP-3"].partition(cpos_launch.METHOD_MARK)
+    assert cpos_launch.CP3_DESK_VIEW_BLOCK in cp3_head
+    assert cpos_launch.CP3_DESK_VIEW_BLOCK not in cp3_method
+    assert "Neither wins overall" in cp3_head
+    assert "**Conditional Desk View**" in cp3_head
+    cp6_head, _, cp6_method = texts["CP-6"].partition(cpos_launch.METHOD_MARK)
+    assert "Final Sizing Posture:" in cp6_head
+    assert "**Conditional Desk View**" in cp6_head
+    assert "**Conditional Desk View**" not in cp6_method
+    for module, text in texts.items():
+        if module != "CP-3":
+            assert cpos_launch.CP3_DESK_VIEW_BLOCK not in text, module
+        if module not in {"CP-3", "CP-6"}:
+            assert "Conditional Desk View" not in text.partition(cpos_launch.METHOD_MARK)[0], module

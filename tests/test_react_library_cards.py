@@ -8,11 +8,14 @@ from typing import Any
 import pytest
 
 from deploy_workflow.inbox.layout import Layout
-from react_frontend import _library_index
+from react_frontend import _library_index, library_cards
 
 
 def publication(
-    tmp_path: Any, candidates: list[tuple[str, str]], pathway: str = "credit_snapshot"
+    tmp_path: Any,
+    candidates: list[tuple[str, str]],
+    pathway: str = "credit_snapshot",
+    requested: list[str] | None = None,
 ) -> Layout:
     layout = Layout(tmp_path)
     workspace: dict[str, Any] = {"runs": {}, "outputs": {}, "handoffs": {}}
@@ -52,6 +55,7 @@ def publication(
         "pathway": pathway,
         "publicationVerified": True,
         "modules": modules,
+        **({} if requested is None else {"requested": requested}),
     }
     snapshot = {"catalogue": {"real": []}, "workspace": workspace, "chips": {}, "activity": {}}
     library = layout.engine / "library"
@@ -87,6 +91,11 @@ def test_card_lead_keeps_exact_paragraph_basis_and_source_identity(tmp_path: Any
         ),
         ([("CP-L10", "Snapshot view."), ("CP-2", "Credit view.")], "short_snapshot", "CP-L10"),
         ([("CP-1B", "Earnings view.")], "earnings_update", "CP-1B"),
+        (
+            [("CP-L10", "Screening view."), ("CP-2", "Credit view.")],
+            "credit_screening",
+            "CP-L10",
+        ),
     ],
 )
 def test_card_lead_uses_the_pathways_verified_analytical_owner(
@@ -97,6 +106,57 @@ def test_card_lead_uses_the_pathways_verified_analytical_owner(
 ) -> None:
     reply = _library_index(publication(tmp_path, candidates, pathway))
     assert reply.body["workspace"]["runs"]["case-key"]["lead"]["module"] == expected
+
+
+@pytest.mark.parametrize(
+    ("requested", "candidates", "expected"),
+    [
+        # Covenant Capacity: the last planned module with a usable Bottom line.
+        (["CP-0", "CP-1", "CP-4", "CP-8"], [("CP-1", "Base."), ("CP-4", "Covenant view.")], "CP-4"),
+        # Governance and ESG: CP-2E is last in planned order; CP-1A leads when CP-2E has none.
+        (
+            ["CP-0", "CP-1", "CP-1A", "CP-2E"],
+            [("CP-1A", "Business view."), ("CP-2E", "Rates view.")],
+            "CP-2E",
+        ),
+        (["CP-0", "CP-1", "CP-1A", "CP-2E"], [("CP-1A", "Business view.")], "CP-1A"),
+        (
+            ["CP-0", "CP-1", "CP-1A", "CP-2E"],
+            [("CP-2E", "Not assessable: no inputs."), ("CP-1A", "Business view.")],
+            "CP-1A",
+        ),
+        # CP-2 leads whenever it delivered a usable entry.
+        (
+            ["CP-0", "CP-1", "CP-1A", "CP-2", "CP-3", "CP-5", "CP-6"],
+            [("CP-6", "Committee view."), ("CP-2", "Credit view.")],
+            "CP-2",
+        ),
+        # CP-0 and CP-5 never lead; a decision module's passage is never a card's lead.
+        (
+            ["CP-0", "CP-1", "CP-5", "CP-6"],
+            [
+                ("CP-0", "Sources."),
+                ("CP-1", "Base."),
+                ("CP-5", "Evidence."),
+                ("CP-6", "Committee."),
+            ],
+            "CP-1",
+        ),
+    ],
+)
+def test_card_lead_of_a_custom_run_is_cp2_else_the_last_planned_module_with_a_usable_view(
+    tmp_path: Any, requested: list[str], candidates: list[tuple[str, str]], expected: str
+) -> None:
+    layout = publication(tmp_path, candidates, "custom", requested)
+    assert (
+        _library_index(layout).body["workspace"]["runs"]["case-key"]["lead"]["module"] == expected
+    )
+
+
+def test_card_lead_of_a_custom_run_with_only_excluded_modules_is_none(tmp_path: Any) -> None:
+    held = [("CP-0", "Sources."), ("CP-5", "Evidence."), ("CP-6", "Committee view.")]
+    layout = publication(tmp_path, held, "custom", ["CP-0", "CP-5", "CP-6"])
+    assert _library_index(layout).body["workspace"]["runs"]["case-key"]["lead"] is None
 
 
 def test_earnings_output_does_not_lead_another_pathway(tmp_path: Any) -> None:
@@ -168,3 +228,30 @@ def test_blocked_metadata_follows_the_readers_first_nonempty_level_three_rule(
     assert "not_assessable" not in _report_entries(snapshot)["case"]
     snapshot["workspace"]["outputs"]["case/CP-6.md"]["state"] = {"established": False}
     assert _report_entries(snapshot)["case"]["not_assessable"] == ["CP-6"]
+
+
+def test_reader_visible_uses_bounded_pure_string_cache_without_changing_rules() -> None:
+    cache_fn = library_cards._reader_visible_text
+    assert hasattr(cache_fn, "cache_info")
+    assert cache_fn.cache_info().maxsize == 2048
+    cache_fn.cache_clear()
+
+    cases = [
+        ("Leverage is stable at 3.2x.", True),
+        ("Debt is USD 3,105m; cover is 2.67x.\nBasis: filing.txt, p. 2.", True),
+        ("Leverage is stable at 3.2x. [CP-1, p. 2]", True),
+        ("Module status: skipped due to missing inputs.", False),
+        ("Run SKILL check before accepting output.", False),
+        ("Cash flow is missing (G1) across Q4.", False),
+        ("2.5x (G1) remains well above the covenant floor.", True),
+        ("Debt schedule reported on p. 14.", False),
+        ("Coverage improved over 4 pp year-on-year.", True),
+        ("Summary appears on the front page.", True),
+    ]
+    for _ in range(2):
+        for text, expected in cases:
+            assert library_cards._reader_visible({"text": text}) is expected
+
+    info = cache_fn.cache_info()
+    assert info.misses == len(cases)
+    assert info.hits >= len(cases)

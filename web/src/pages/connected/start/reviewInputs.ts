@@ -60,21 +60,22 @@ export function chosen(choices: Readonly<Record<string, string>>, value: string 
 }
 
 /** A box's value: an option by its label, a focus module by its name, anything else as given. */
-function boxValue(item: RowField, row: Row): string {
+function boxValue(item: RowField, row: Row, pathway?: string | null): string {
   const value = row[item.key];
   if (item.key === "focus_module")
-    return typeof value === "string" && value ? moduleName(value) : ANY_FOCUS;
+    return typeof value === "string" && value ? moduleName(value, pathway) : ANY_FOCUS;
   return item.options?.find(([option]) => option === value)?.[1] ?? given(value);
 }
 
-const factsOf = (fields: readonly RowField[], row: Row): Fact[] =>
-  fields.map((item) => [item.label, boxValue(item, row)]);
+const factsOf = (fields: readonly RowField[], row: Row, pathway?: string | null): Fact[] =>
+  fields.map((item) => [item.label, boxValue(item, row, pathway)]);
 
 /** A row section: each row by its title and number, with each box `drawn` keeps. */
 function rowSection(
   kind: RowKind,
   raw: unknown,
   drawn: (item: RowField, row: Row) => boolean = () => true,
+  pathway?: string | null,
 ): InputGroup {
   const spec = ROW_SPECS[kind];
   const rows = Array.isArray(raw) ? raw.map((row) => record(row) ?? {}) : [];
@@ -86,6 +87,7 @@ function rowSection(
       facts: factsOf(
         spec.fields.filter((item) => drawn(item, row)),
         row,
+        pathway,
       ),
       groups: [],
     })),
@@ -143,6 +145,7 @@ export function contextDetails(context: Context): InputGroup {
         kind,
         context[kind],
         (item, row) => primary || !item.primaryOnly || !isBlank(row[item.key]),
+        context.run.pathway,
       ),
     ),
   };
@@ -155,8 +158,25 @@ const partGroup = (title: string, fields: readonly RowField[], raw: unknown): In
 });
 
 /**
+ * The parts of the valuation the chosen basis does not use, with only the values they still
+ * carry (the form sends their defaults, such as an EBITDA basis of LTM, whatever the basis).
+ */
+function unusedParts(sent: Row, basis: string): InputGroup[] {
+  const parts = [
+    basis !== "issuer_trading" &&
+      partGroup(PART_TITLES.issuer_market, MARKET_FIELDS, sent.issuer_market),
+    basis !== "user_multiple" &&
+      partGroup(PART_TITLES.user_multiple, MULTIPLE_FIELDS, sent.user_multiple),
+  ].filter((group) => group !== false);
+  return parts
+    .map((group) => ({ ...group, facts: group.facts.filter(([, value]) => value !== NOT_GIVEN) }))
+    .filter((group) => group.facts.length > 0);
+}
+
+/**
  * Valuation and peers as sent: its two choices, then each part they use (the service refuses a
- * filled part they do not use). Not sent, it reads as not given where the page offers it.
+ * filled part they do not use), then what the parts it does not use still carry, so every value
+ * sent is drawn. Not sent, it reads as not given where the page offers it.
  */
 export function valuationInputs({ valuation }: Context, offered: boolean): InputGroup | undefined {
   const sent = record(valuation);
@@ -171,6 +191,9 @@ export function valuationInputs({ valuation }: Context, offered: boolean): Input
     basis === "user_multiple" &&
       partGroup(PART_TITLES.user_multiple, MULTIPLE_FIELDS, sent.user_multiple),
   ].filter((group) => group !== false);
+  const unused = unusedParts(sent, basis);
+  if (unused.length)
+    groups.push({ title: "Also sent, not used by this basis", facts: [], groups: unused });
   return { title: VALUATION_TITLE, facts: factsOf([PEER_SOURCE_FIELD, BASIS_FIELD], sent), groups };
 }
 

@@ -11,12 +11,15 @@ as-of date on or before this run's, excluding this run's own folder. A run is a 
 when its manifest records `selection: "preset"` (the pathway's own modules) and is not when it
 records `"explicit"` (a `--modules` subset); an older run that records neither is a base only if
 it delivered the pathway's lead module (`LEAD_MODULE`: CP-2, CP-1B for an earnings update, CP-L10
-for a short snapshot). A candidate that fails a test is never used and the reason is returned in
-`skipped`. The latest is chosen by (as-of date, first model-call start, folder name). None means
-no CP-8: the run records "first run of this pathway". The prior run's folder is read, never
-written. `prepare` copies its delivered handoffs into the run folder as `prior/<module>.md` and
-pins them as sources; a resume reuses those pins. A chosen run with a handoff that is not valid
-UTF-8 is not compared (reason in `skipped`).
+for a short snapshot or a credit screening). A custom run (PR 7a) is the exception: its modules are
+the analyst's choice, so an earlier custom run is its base only when it completed the same modules
+less CP-8 and CP-MODEL, with the same effective phases. The base always has the same pathway.
+A candidate that fails a test is never used and the
+reason is returned in `skipped`. The latest is chosen by (as-of date, first model-call start,
+folder name). None means no CP-8: the run records "first run of this pathway". The prior run's
+folder is read, never written. `prepare` copies its delivered handoffs into the run folder as
+`prior/<module>.md` and pins them as sources; a resume reuses those pins. A chosen run with a
+handoff that is not valid UTF-8 is not compared (reason in `skipped`).
 
 The pack (`build_pack`) is computed before CP-8 is called, given to CP-8 as the source
 `changes.json` and published unchanged in the delivery as `changes.json`. Schema
@@ -79,7 +82,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -90,10 +93,16 @@ from pydantic import Field
 from deploy_vii.contracts import Contract, Identifier
 from deploy_workflow.credit_os_catalogue import (
     CHART_PREFIX,
+    MixedPeriodForms,
     chart_row,
-    definition_key as _definition_key,
+    is_reported,
+    mixes_dated_and_fiscal,
     period_order,
 )
+from deploy_workflow.credit_os_catalogue import (
+    definition_key as _definition_key,
+)
+from deploy_workflow.credit_os_chips import MODULE_NAMES
 from deploy_workflow.library_index import (
     MethodHeadings,
     MethodText,
@@ -149,8 +158,32 @@ NET_DEBT_CONVENTION = (
 )
 # The module a pathway's run is built around; an older run that did not record whether its
 # modules were the preset's or a subset is a comparison base only if it delivered this one.
-LEAD_MODULE = {"earnings_update": "CP-1B", "short_snapshot": "CP-L10"}
+LEAD_MODULE = {
+    "earnings_update": "CP-1B",
+    "short_snapshot": "CP-L10",
+    "credit_screening": "CP-L10",
+}
 DEFAULT_LEAD = "CP-2"
+# A custom run's lead (PR 7a, ruling C16): CP-2 if it delivered, else the planned modules in reverse
+# order, except these (the sources, the research questions, the evidence check, the comparison and
+# the forecast owner lead nothing). The same rule is in reportView.ts.
+NOT_A_CUSTOM_LEAD = frozenset({"CP-0", "CP-DR", "CP-5", "CP-8", "CP-MODEL"})
+# What a custom run's CP-8 compares: the completed modules, less the comparison and the forecast.
+COMPARED_AWAY = frozenset({"CP-8", "CP-MODEL"})
+
+
+def custom_lead_order(planned: Sequence[str]) -> tuple[str, ...]:
+    """The modules that may lead a custom run, first choice first."""
+    rest = (m for m in reversed(planned) if m != "CP-2" and m not in NOT_A_CUSTOM_LEAD)
+    return ("CP-2", *rest)
+
+
+def lead_module(pathway: str, planned: Sequence[str], delivered: Collection[str]) -> str | None:
+    """The module the Changes page leads with for a run: the pathway's fixed lead, or for a custom
+    run the first of `custom_lead_order` it delivered (None when it delivered none of them)."""
+    if pathway != "custom":
+        return LEAD_MODULE.get(pathway, DEFAULT_LEAD)
+    return next((m for m in custom_lead_order(planned) if m in delivered), None)
 
 
 class PriorRun(Contract):
@@ -180,27 +213,76 @@ def _fold(name: str) -> str:
     return " ".join(name.casefold().split())
 
 
+def _launched_narrowed(workflow: Mapping[str, Any]) -> str | None:
+    """Why a run's launch was not the pathway's plain preset (a test adaptation, an explicit
+    module subset), or None."""
+    adaptations = workflow.get("test_adaptations")
+    if adaptations:
+        return f"it was launched with a test adaptation ({', '.join(map(str, adaptations))})"
+    if workflow.get("selection") == "explicit":
+        return "it was launched with an explicit module subset"
+    return None
+
+
+def _names(modules: Collection[str]) -> str:
+    return ", ".join(MODULE_NAMES.get(m, m) for m in sorted(modules))
+
+
+def _custom_not_a_base(
+    workflow: Mapping[str, Any], delivered: Sequence[str], planned: Sequence[str] | None
+) -> str | None:
+    """Why an earlier custom run is not the base of this custom run: a test adaptation, a module
+    selection the launcher does not write, or completed modules that are not the planned ones.
+    An explicit module subset is what a custom run is, so it does not disqualify."""
+    if planned is None:
+        raise ValueError("a custom run is compared by its planned modules; none were given")
+    selection = workflow.get("selection")
+    ran, plans = set(delivered) - COMPARED_AWAY, set(planned) - COMPARED_AWAY
+    if adaptations := workflow.get("test_adaptations"):
+        return f"it was launched with a test adaptation ({', '.join(map(str, adaptations))})"
+    if selection not in ("preset", "explicit"):
+        return (
+            "it records no module selection"
+            if selection is None
+            else f"its module selection {selection!r} is not understood"
+        )
+    if missed := plans - ran:
+        return f"it did not complete {_names(missed)}, which this run plans"
+    if extra := ran - plans:
+        return f"it also completed {_names(extra)}, which this run does not plan"
+    return None
+
+
+def _unrecorded_selection(selection: object, delivered: Sequence[str], pathway: str) -> str | None:
+    """Why a run whose manifest records no module selection, or one this code does not know, is
+    not a base (the `preset` selection is one: it needs nothing more)."""
+    if selection == "preset":
+        return None
+    if selection is not None:
+        return f"its module selection {selection!r} is not understood"
+    lead = LEAD_MODULE.get(pathway, DEFAULT_LEAD)
+    return None if lead in delivered else f"it records no module selection and did not run {lead}"
+
+
 def _not_a_base(
     workflow: Mapping[str, Any],
     run: Mapping[str, Any],
     delivered: Sequence[str],
     me: Mapping[str, str],
+    *,
+    planned: Sequence[str] | None = None,
 ) -> str | None:
-    """Why a run of the same issuer and pathway is not a comparison base, or None when it is."""
+    """Why a run of the same issuer and pathway is not a comparison base, or None when it is.
+    ``planned`` is this run's planned modules, which a custom run's comparison needs."""
     if _fold(str(run.get("issuer_name", ""))) != _fold(me["issuer_name"]):
         return f"its issuer name is {run.get('issuer_name')!r}, not {me['issuer_name']!r}"
     if run.get("case_kind") != me["case_kind"]:
         return f"its case kind is {run.get('case_kind')!r}, not {me['case_kind']!r}"
-    selection = workflow.get("selection")
-    if selection == "explicit":
-        return "it was launched with an explicit module subset"
-    if selection is None:
-        lead = LEAD_MODULE.get(me["pathway"], DEFAULT_LEAD)
-        if lead not in delivered:
-            return f"it records no module selection and did not run {lead}"
-    elif selection != "preset":
-        return f"its module selection {selection!r} is not understood"
-    return None
+    if me["pathway"] == "custom":
+        return _custom_not_a_base(workflow, delivered, planned)
+    if (narrowed := _launched_narrowed(workflow)) is not None:
+        return narrowed
+    return _unrecorded_selection(workflow.get("selection"), delivered, me["pathway"])
 
 
 def find_prior(  # noqa: PLR0913 - the identity of the run and the library's method record
@@ -215,6 +297,8 @@ def find_prior(  # noqa: PLR0913 - the identity of the run and the library's met
     method: tuple[MethodText, MethodHeadings] | None = None,
     only: str | None = None,
     skipped: list[str] | None = None,
+    planned: Sequence[str] | None = None,
+    phase_selection: Mapping[str, tuple[str, ...]] | None = None,
 ) -> tuple[PriorRun, dict[str, bytes]] | None:
     """The prior run (the rule in this module's docstring) and its delivered handoffs, or None.
 
@@ -223,12 +307,17 @@ def find_prior(  # noqa: PLR0913 - the identity of the run and the library's met
     listed, so it is logged at debug level only. A run of the same issuer and pathway that is not
     a comparison base, or whose delivered handoff cannot be read, is never used, and the reason is
     appended to ``skipped`` (one line per run) and logged once. ``only`` limits the candidates to
-    the run folder of that name."""
+    the run folder of that name. A custom run is compared only with an earlier custom run whose
+    completed modules are its ``planned`` ones (required for ``custom``; CP-8 and CP-MODEL ignored)
+    and whose effective phases match ``phase_selection``."""
+    if pathway == "custom" and planned is None:
+        raise ValueError("a custom run is compared by its planned modules; none were given")
     method = method or current_method()
     runs = workspace / "runs"
     reasons = skipped if skipped is not None else []
     me = {"issuer_name": issuer_name, "case_kind": case_kind, "pathway": pathway}
     found: list[tuple[tuple[str, str, str], dict[str, Any], Mapping[str, Any], Any]] = []
+    target_phases = {parent: list(phases) for parent, phases in (phase_selection or {}).items()}
     for name in sorted(os.listdir(runs)) if runs.is_dir() else []:
         path = runs / name
         if name == folder or name.startswith(".") or path.is_symlink() or not path.is_dir():
@@ -249,7 +338,19 @@ def find_prior(  # noqa: PLR0913 - the identity of the run and the library's met
                 continue
             deliveries: dict[str, dict[str, Any]] = {}
             record = admit_run(path, workspace / "library", method, deliveries)
-            why = _not_a_base(workflow, run, tuple(deliveries[name]["handoffs"]), me)
+            why = _not_a_base(
+                workflow,
+                run,
+                tuple(deliveries[name]["handoffs"]),
+                me,
+                planned=planned,
+            )
+            if (
+                why is None
+                and pathway == "custom"
+                and deliveries[name]["manifest"]["run"].get("phase_selection", {}) != target_phases
+            ):
+                why = "its analysis scope differs"
         except Refused as refusal:
             log.debug("earlier run %s is not listed: %s", name, refusal)
             continue
@@ -411,8 +512,9 @@ def _heading(chart: str) -> str:
 
 def _followed(lines: list[str], chart: str, period: str, text: str | None) -> str | None:
     """The definition a basis cell points to, or None. A basis that says `identical definition` or
-    `same measure` points to the basis of the table's row for the period before; that is followed,
-    and only that. A pointer by calculation ID (`C01-C04`) is not followed: the calculation table
+    `same measure` points to the basis of the table's row for the period before (the last row
+    before it in the ordering rule's order, whatever the rows' forms); that is followed, and only
+    that. A pointer by calculation ID (`C01-C04`) is not followed: the calculation table
     is another section of the handoff, and the text is then left as written."""
     if text is None or POINTER.search(text) is None:
         return None
@@ -450,8 +552,10 @@ def _held(row: Mapping[str, str], column: str) -> str | None:
 def _chart_observation(lines: list[str], chart: str, column: str) -> Reading:
     try:
         found = chart_row(lines, chart, prefix="" if chart == NET_DEBT_TABLE else CHART_PREFIX)
-    except ValueError:  # Periods that cannot be ordered: never guess which row is the latest.
-        return "has periods in its table that cannot be ordered"
+    except MixedPeriodForms:  # Which is later depends on the year end: never a guess.
+        return "mixes dated and fiscal-labelled periods in its table, so the latest is not chosen"
+    except ValueError:  # Unplaceable or repeated periods, or no reported one: never a guess.
+        return "has periods in its table that cannot be ordered, or no reported period"
     if found is None:
         return None
     row = found[0]
@@ -470,10 +574,27 @@ def _chart_observation(lines: list[str], chart: str, column: str) -> Reading:
     )
 
 
+def _latest_reported_column(header: Sequence[str]) -> int | str:
+    """The index of the header's latest reported period column, or the reason there is none."""
+    columns = [
+        (key, i) for i, cell in enumerate(header) if i and (key := period_order(cell)) is not None
+    ]
+    if not columns or len({key for key, _ in columns}) != len(columns):
+        return "has periods in its row that cannot be ordered"
+    reported = [item for item in columns if is_reported(item[0])]
+    if not reported:
+        return "has only pro forma or forecast periods in its row"
+    if mixes_dated_and_fiscal(header[i] for _, i in columns):
+        return "mixes dated and fiscal-labelled periods in its row, so the latest is not chosen"
+    return max(reported)[1]
+
+
 def _row_observation(text: str, labels: Sequence[str]) -> Reading:
-    """The latest-period cell of the one table row labelled `labels`. None when no such row exists;
-    a reason when more than one does, when its periods cannot be ordered, or when no unit is
-    stated (a trailing `(unit)` in the label or a `Reporting unit` column)."""
+    """The latest reported cell of the one table row labelled `labels`: the last period column in
+    rule order among the actual, YTD and LTM classes, never a pro forma or forecast column. None
+    when no such row exists; a reason when more than one does, when no header cell is a period or
+    two have one key, when no period column is a reported one, or when no unit is stated (a
+    trailing `(unit)` in the label or a `Reporting unit` column)."""
     matches = [
         (table[0], row)
         for table in _tables(text)
@@ -486,10 +607,9 @@ def _row_observation(text: str, labels: Sequence[str]) -> Reading:
     if len(matches) != 1:
         return "states it in more than one row"
     header, row = matches[0]
-    columns = [(period_order(cell), i) for i, cell in enumerate(header) if i and period_order(cell)]
-    if not columns or len({key[0] for key, _ in columns if key}) != 1:
-        return "has periods in its row that cannot be ordered"
-    _, at = max(columns, key=lambda item: item[0] or ())
+    at = _latest_reported_column(header)
+    if isinstance(at, str):
+        return at
     held = dict(zip(header, row, strict=True))
     unit = re.search(r"\(([^)]+)\)\s*$", row[0].replace("*", ""))
     stated = (unit[1].strip() if unit else None) or held.get("Reporting unit") or None
@@ -530,10 +650,11 @@ _PERIOD = re.compile(r"FY(\d{4})(?: / (\d{4}-\d{2}-\d{2}))?")
 
 
 def same_period(a: str, b: str) -> bool:
-    """Whether two periods are one. A period is `FY2024`, `FY2024 / 2024-09-30` or `2024-09-30`
-    (what `period_order` and `chart_row` let through); any other text stands for itself in the date
-    place. If both sides have one, they are the same only if equal; otherwise only the same fiscal
-    year is the same period."""
+    """Whether two periods are one. `FY2024` and `FY2024 / 2024-09-30` are read as a fiscal year
+    and its date; any other text (`2024-09-30`, `LTM Jun 2025`, `PF FY2024`) stands for itself in
+    the date place. If both sides have one, they are the same only if equal; otherwise only the
+    same fiscal year is the same period. This compares identity only; `period_order` is what
+    orders periods."""
 
     def split(period: str) -> tuple[str | None, str | None]:
         found = _PERIOD.fullmatch(period.strip())
@@ -654,8 +775,8 @@ def _net_debt_change(by_key: Mapping[str, Mapping[str, Any]]) -> tuple[dict[str,
 
 def _maturities(text: str) -> tuple[str | None, dict[str, str | None]] | None:
     """(unit, period -> value) of the table directly under the CP-1 debt maturities chart heading;
-    None when the heading or that table is absent, has no unit or mixes units, or repeats a
-    period."""
+    None when the heading or that table is absent, has no unit or mixes units (white space aside),
+    has a row of another width than its header, or repeats a period."""
     lines = text.replace("\r\n", "\n").split("\n")
     try:
         start = lines.index(f"### Chart data: {MATURITIES}")
@@ -674,10 +795,12 @@ def _maturities(text: str) -> tuple[str | None, dict[str, str | None]] | None:
     ):
         return None
     header = rows[0]
-    body = [dict(zip(header, row, strict=False)) for row in rows[2:] if len(row) == len(header)]
-    units = {row["Reporting unit"] for row in body}
+    if any(len(row) != len(header) for row in rows[2:]):
+        return None  # a row that does not fit the header is not read as a gap
+    body = [dict(zip(header, row, strict=True)) for row in rows[2:]]
+    units = {" ".join(row["Reporting unit"].split()) for row in body}
     periods = [row["Period"] for row in body]
-    if len(units) != 1 or len(set(periods)) != len(periods):
+    if len(units) != 1 or "" in units or len(set(periods)) != len(periods):
         return None
     return units.pop(), {row["Period"]: number(row["Debt maturing"]) for row in body}
 
@@ -688,6 +811,7 @@ def _maturity_profile(prior_text: str, current_text: str) -> tuple[dict[str, Any
         return None, "a run has no debt maturities table with one unit"
     if before[0] != after[0]:
         return None, "the maturity tables are in different units"
+    # Rule order; a bucket the rule cannot place (`Thereafter`) sorts after every class (0-4).
     periods = sorted(set(before[1]) | set(after[1]), key=lambda p: (period_order(p) or (9,), p))
     rows = []
     for period in periods:
@@ -813,7 +937,7 @@ def build_pack(  # noqa: PLR0913 - the two runs' texts and the current run's ide
     else:
         pack["maturity_profile"] = profile
     pack["omitted"] = omitted
-    titles = module_titles()
+    titles = module_titles(pathway)
     ids = list(dict.fromkeys((*now, *before)))
     pack["modules"] = [
         {

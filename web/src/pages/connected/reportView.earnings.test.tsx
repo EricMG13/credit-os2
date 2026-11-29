@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportReader } from "./ReportLibrary";
 import { buildReportView } from "./reportView";
@@ -96,6 +96,16 @@ it("labels the published earnings lead and renders its conclusion once", async (
   };
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(snapshot)));
   render(<ReportReader id="earnings" mode="synthetic" />);
-  expect(await screen.findByText("Earnings view")).toBeVisible();
+  const call = await screen.findByRole("region", { name: "The call" });
+  expect(
+    within(call).getByRole("heading", { level: 3, name: "The call · Earnings changes" }),
+  ).toBeVisible();
+  // Attributed by the tile's heading; the module is reached through its pipeline node.
+  expect(
+    screen
+      .getAllByRole("link", { name: /^Earnings changes/ })
+      .map((link) => link.getAttribute("href")),
+  ).toContain("#modules/CP-1B");
   expect(screen.getAllByText("Published earnings conclusion.")).toHaveLength(1);
+  expect(within(call).getByText("Published earnings conclusion.")).toBeVisible();
 });

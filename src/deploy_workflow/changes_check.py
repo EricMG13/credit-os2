@@ -71,7 +71,7 @@ from deploy_workflow.changes import decimal, number
 from deploy_workflow.credit_os_chips import (
     BASIS_COMPARISON,
     BASIS_EARLIER_RUN,
-    MODULE_NAMES,
+    module_names,
 )
 
 ISSUER = "What changed: the issuer"
@@ -109,20 +109,31 @@ _CODES = (
 # `XEUR437`, `ABC123` are identifiers).
 _FIGURE = re.compile(
     rf"(?:(?<![\w.])|(?<=(?<![\w.])(?:{_CODES})))"
-    r"(?:(?:19|20)\d{2}(?=,(?!\d{3}(?!\d)))|\d[\d,]*(?:\.\d+)?)"
+    r"(?:(?:19|20)\d{2}(?=,(?!\d{3}(?!\d)))"
+    r"|(?:\d{1,3}(?:,\d{3})+(?!\d)|\d{1,2}(?:,\d{2})+,\d{3}(?!\d)|\d+)(?:\.\d+)?|\.\d+)"
 )
 _MONTH = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?"
     r"|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?"
 )
-# Dates, period labels and a month count of 1M to 12M are not figures. A year is none either when a
-# month name or a period marker stands before it (`September 2024`, `FY 2024`, `Q3 2024`, `fiscal
-# 2024`); any other 19xx/20xx number is read by `_is_year`. An ISO date (`2024-09-30`) is exempt as
-# a whole, also after such a marker (`Q3 2024-09-30`).
+# Dates and period labels are not figures (a month count of 1M to 12M is masked beside it, see
+# `_MONTH_COUNT`). A year is none either when a month name or a period marker stands before it
+# (`September 2024`, `FY 2024`, `Q3 2024`, `fiscal 2024`); any other 19xx/20xx number is read by
+# `_is_year`. An ISO date (`2024-09-30`) is exempt as a whole, also after such a
+# marker (`Q3 2024-09-30`).
 _EXEMPT = re.compile(
     rf"\b(?:(?:FY|CY|LTM|[QH][1-4])\s?|(?i:fiscal\s+|{_MONTH}\s+))(?:19|20)\d{{2}}\b(?![.,]\d|-\d)"
-    r"|\d{4}-\d{2}(?:-\d{2}|(?!\d))|\b(?:FY|CY)\d{2,4}E?\b|\b[QH][1-4]\b|\bLTM\b|\b(?:[1-9]|1[0-2])M\b"
+    r"|\d{4}-\d{2}(?:-\d{2}|(?!\d))|\b(?:FY|CY)\d{2,4}E?\b|\b[QH][1-4]\b|\bLTM\b"
 )
+# A month count (`9M`), not the end of a decimal (`7.5M`); after a currency it is an amount in
+# millions (`US$7M`, `USD 7M`, `$ 7M`, `USD -7M`, `USD (7M)`: `_MONEY_BEFORE`, used for month counts
+# only). A count directly before a benchmark-rate name (`3M LIBOR`, `1MSOFR`) is a tenor and stays
+# exempt even after a currency (`_TENOR`).
+_MONTH_COUNT = re.compile(r"(?<![\d.])\b(?:[1-9]|1[0-2])M\b")
+_TENOR = re.compile(
+    r"(?<![\d.])\b(?:[1-9]|1[0-2])M\s?(?=(?i:LIBOR|SOFR|EURIBOR|SONIA|[E€]STR|TONA|BBSW|CDOR)\b)"
+)
+_MONEY_BEFORE = re.compile(rf"(?:[$€£¥]|\b(?:{_CODES}))\s?[-+−]?\s?\(?\s?$")
 _YEAR_TOKEN = re.compile(r"(?:19|20)\d{2}")
 # A unit ends its word: no letter, digit or `&` after it, and no hyphen or slash and a letter
 # (`m&a`, `k-shaped`, `m/m`, `millionaires` are words, not units).
@@ -156,10 +167,11 @@ _UP = r"rose|rise|risen|rises|increased?|increases|grew|grown|up|higher|gained|a
 _DOWN = r"fell|fall|fallen|falls|decreased?|decreases|declined?|dropped|down|lower|reduced|shrank"
 _DIRECTION = re.compile(rf"\b(?:(?P<up>{_UP})|(?P<down>{_DOWN}))\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.;:!?]\s")
-# A figure written as a difference: after `by` or a direction word (ends at the first digit).
+# A figure written as a difference: after `by` or a direction word, with an optional sign or opening
+# bracket, up to its first digit or leading dot (the text must end there).
 _AS_DIFFERENCE = re.compile(
     rf"\b(?:by|{_UP}|{_DOWN})\s+(?:by\s+)?(?:about\s+|roughly\s+|nearly\s+)?"
-    r"(?:[-+−]\s?)?\(?\s?\d$",
+    r"(?:[-+−]\s?)?\(?\s?[\d.]$",
     re.IGNORECASE,
 )
 
@@ -195,17 +207,28 @@ def _is_year(masked: str, match: re.Match[str], *, header: bool) -> bool:
 
 def _figures(cell: str, *, counts: bool = True, header: bool = False) -> list[Figure]:
     """The figures of a cell. A number is not one if it is part of a date, a period label or a year
-    (`_EXEMPT`, `_is_year`); with `counts` False a whole number below 100 is a count and not a
-    figure unless it carries a unit or a currency. A minus (`-` or U+2212, not inside a word or
-    number) or enclosing brackets make the figure negative. `header`: the cell is of a table header
-    row."""
+    (`_EXEMPT`, `_is_year`), nor a month count or benchmark tenor (`_MONTH_COUNT`, `_TENOR`); with
+    `counts` False a whole number below 100 is a count and not a figure unless it carries a unit
+    or a currency. A minus (`-` or U+2212, not inside a word or number) or enclosing brackets
+    make the figure negative. `header`: the cell is of a table header row."""
     masked = _EXEMPT.sub(lambda m: " " * len(m[0]), cell)
+    masked = _TENOR.sub(lambda m: " " * len(m[0]), masked)
+    amounts: set[int] = set()  # where a `7M` after a currency starts: an amount, so a figure
+
+    def _month_count(m: re.Match[str]) -> str:
+        if _MONEY_BEFORE.search(masked, 0, m.start()):
+            amounts.add(m.start())
+            return m[0]
+        return " " * len(m[0])
+
+    masked = _MONTH_COUNT.sub(_month_count, masked)
     found = []
     for match in _FIGURE.finditer(masked):
         token = match[0]
         small = "." not in token and "," not in token and int(token) < COUNT_BELOW
         united = _UNITED.match(masked, match.end())
-        currency = _CURRENCY.search(masked[max(0, match.start() - 4) : match.start()])
+        before_text = masked[max(0, match.start() - 8) : match.start()]
+        currency = _CURRENCY.search(before_text[-4:]) or match.start() in amounts
         if _is_year(masked, match, header=header) or (
             not counts and small and not united and not currency
         ):
@@ -379,6 +402,7 @@ def _direction_issues(text: str, differences: set[Decimal], where: str) -> list[
     the difference; a sign written after a direction word is refused (write the size and the
     word)."""
     issues = []
+    text = _DATE.sub(_blanks, text)
     for figure in _figures(text, counts=False):
         lead = text[max(0, figure.start - 60) : figure.start]
         if not _AS_DIFFERENCE.search(lead + text[figure.start : figure.start + 1]):
@@ -507,7 +531,7 @@ def _fact_row_issues(
     sizes = {abs(d) for d in differences if d != 0}
     issues = []
     for index in (0, 1, 2, 4):
-        cell = row[index]
+        cell = _DATE.sub(_blanks, row[index])
         for figure in dict.fromkeys(f.size for f in _figures(cell, counts=False)):
             if figure in sizes and figure not in own:
                 issues.append(
@@ -870,7 +894,8 @@ def _withheld_sizes(
             continue
         if measure["key"] in exempt or abs(difference) in own:
             continue
-        if abs(difference) not in {abs(v) for v in _measure_values(measure) - {difference}}:
+        values = (_signed((measure[side] or {}).get("value")) for side in ("prior", "current"))
+        if abs(difference) not in {abs(v) for v in _present(list(values))}:
             found[abs(difference)] = measure["label"]
     return found
 
@@ -1039,9 +1064,10 @@ def _passage_issues(
     return issues
 
 
-# ponytail: the name `MODULE_NAMES` lists for the code (the list the launcher sends the model) is
-# accepted outright. Any other wording is the model's own (handoffs written before the list was
-# sent), so only what cannot be a name is refused (a path, a comma list, a run or page word).
+# ponytail: the name `module_names(pathway)` lists for the code (the list the launcher sends the
+# model) is accepted outright. Any other wording is the model's own (handoffs written before the
+# list was sent), so only what cannot be a name is refused (a path, a comma list, a run or page
+# word).
 # Another module's name for the code (`Deep research (CP-2A)`) is accepted: a known limit.
 _NOT_A_NAME = re.compile(r"[/,]|\b(?:earlier run|run comparison|page)\b", re.IGNORECASE)
 
@@ -1055,11 +1081,11 @@ def _three_forms(item: str) -> str:
     )
 
 
-def _name_issue(item: str, code: str, name: str, earlier: bool) -> str | None:
+def _name_issue(item: str, code: str, name: str, earlier: bool, pathway: str) -> str | None:
     """Why the name before `(<code>)` is refused, or None: the listed name for the code is accepted
     outright; any other wording only when it cannot be something else (see `_NOT_A_NAME`). A refusal
     names the item to write when the code has a listed name."""
-    listed = MODULE_NAMES.get(code)
+    listed = module_names(pathway).get(code)
     if _plain(name) == listed or not _NOT_A_NAME.search(name):
         return None
     issue = _three_forms(item)
@@ -1068,7 +1094,9 @@ def _name_issue(item: str, code: str, name: str, earlier: bool) -> str | None:
     return f"{issue} For `{code}` write `{listed} ({code}){', earlier run' if earlier else ''}`."
 
 
-def _basis_item_issue(item: str, ran: Mapping[str, tuple[bool, bool]]) -> str | None:
+def _basis_item_issue(
+    item: str, ran: Mapping[str, tuple[bool, bool]], pathway: str = ""
+) -> str | None:
     """Why a Basis item is refused, or None: `Run comparison`, `<plain module name> (<code>)` for a
     handoff of this run, or the same with `, earlier run` for a handoff of the earlier run."""
     if item == BASIS_COMPARISON:
@@ -1079,7 +1107,7 @@ def _basis_item_issue(item: str, ran: Mapping[str, tuple[bool, bool]]) -> str | 
         return _three_forms(item)
     code = found["code"]
     name = found.string.removesuffix(", earlier run").removesuffix(f" ({code})")
-    if issue := _name_issue(item, code, name, earlier is not None):
+    if issue := _name_issue(item, code, name, earlier is not None, pathway):
         return issue
     both = ran.get(code, (False, False))
     if both[0 if earlier else 1]:
@@ -1103,7 +1131,8 @@ def _basis_issues(lines: Sequence[str], pack: Mapping[str, Any]) -> list[str]:
         if line.strip().startswith("Basis: ")
         for item in line.strip().removeprefix("Basis: ").removesuffix(".").split("; ")
     )
-    return [issue for item in items if (issue := _basis_item_issue(item, ran))]
+    pathway = str(pack.get("current", {}).get("pathway", ""))
+    return [issue for item in items if (issue := _basis_item_issue(item, ran, pathway))]
 
 
 def _held_sizes(texts: Sequence[str]) -> frozenset[Decimal]:

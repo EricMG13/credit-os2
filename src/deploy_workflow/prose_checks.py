@@ -89,13 +89,23 @@ def _visible(lines: list[tuple[int, str]]) -> list[_Visible]:
     return out
 
 
+def _physical_lines(text: str) -> list[str]:
+    """The text's lines split on newlines only, as `handoff_delivery.physical_lines` does (the
+    layer contract bars importing it here): `str.splitlines()` also splits on form feed, vertical
+    tab, U+0085, U+001C to U+001E, U+2028 and U+2029, which no reader's "line N" counts."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not lines[-1]:
+        lines.pop()
+    return lines
+
+
 def _sections(text: str, h2_titles: tuple[str, ...], lead_in: bool) -> tuple[list[_Section], bool]:
     """Every H3 section under the H2s named, and whether `## Findings` was seen. With `lead_in`
     the text between an H2 and its first H3 is a section too, titled as the H2."""
     sections: list[_Section] = []
     found = inside = False
     current: _Section | None = None
-    for line in _visible(list(enumerate(text.splitlines(), 1))):
+    for line in _visible(list(enumerate(_physical_lines(text), 1))):
         heading = None if line.skipped else HEADING.fullmatch(line.text)
         if heading is not None and len(heading[1]) <= 3:
             current = None
@@ -471,7 +481,7 @@ def _tables(text: str) -> list[list[list[str]]]:
     """Pipe tables outside fences, each as rows of cells."""
     rows: list[str | None] = []
     fenced = False
-    for line in text.splitlines():
+    for line in _physical_lines(text):
         if line.lstrip().startswith(FENCE):
             fenced = not fenced
             rows.append(None)
@@ -742,14 +752,21 @@ FIGURE = re.compile(
 _UNITS = (
     r"basis points|percentage points|bps|bp|pp|times|notches|notch|days|day|weeks|week"
     r"|months|month|quarters|quarter|years|year|x"
+    r"|mwh|gwh|mw|gw|kw|tonnes?|tons?|bbls?|bpd|boepd|stores?|aircraft|theatres?|theaters?"
+    r"|screens?|rooms?|customers?|countries|country|hotels?|casinos?|facilities|facility"
+    r"|plants?|locations?|sites?|employees?|subscribers?|dealerships?|branches|branch"
+    r"|vessels?|clinics?|hospitals?|beds?"
 )
+_EIGHTH_DECIMALS = frozenset({".000", ".125", ".250", ".375", ".500", ".625", ".750", ".875"})
 AFTER = re.compile(
-    rf"\s?(?:(?P<scale>(?i:thousand|million|billion|trillion|bn)|[km])(?![A-Za-z])"
+    rf"\s?(?:(?P<scale>(?i:thousand|million|billion|trillion|bn|mm)|[km])(?![A-Za-z])"
     rf"|(?P<unit>%|(?i:{_UNITS})(?![A-Za-z])))"
 )
 CURRENCY_BEFORE = re.compile(r"(?:(?<![A-Za-z])(?P<code>[A-Z]{3})\s+|[$€£¥]\s?)\Z")
 FIGURE_ADVICE = {
-    "decimals": "round to at most two decimals.",
+    "decimals": (
+        "round to at most two decimals (eighth-point bond coupons such as 6.375% are permitted)."
+    ),
     "scale": "put a currency (`USD`, `GBP` or a symbol) before a scaled amount, or reword a count.",
     "unit": (
         "a number with no unit does not belong in a reader sentence: reword it in words or move "
@@ -767,7 +784,11 @@ def _figure_problem(masked: str, found: re.Match[str]) -> tuple[str, str] | None
         return None
     quoted = masked[found.start() : found.end() + (after.end() if after else 0)]
     if found["dec"] and len(found["dec"]) > 3:
-        return "decimals", quoted
+        eighth_coupon = (
+            after is not None and after["unit"] == "%" and found["dec"] in _EIGHTH_DECIMALS
+        )
+        if not eighth_coupon:
+            return "decimals", quoted
     before = CURRENCY_BEFORE.search(masked[: found.start()].rstrip("(-−–+"))
     currency = before is not None and (before["code"] is None or before["code"] in ISO_4217)
     if after is not None and after["scale"]:
@@ -824,6 +845,45 @@ def _check_provider_markers(text: str) -> list[str]:
     ]
 
 
+_LEGACY_HEADING_PATTERNS = (
+    re.compile(r"\b(?:porter['’]?s\s+)?five\s+forces\b", re.IGNORECASE),
+    re.compile(r"\b(?:PESTEL|PESTLE)\b", re.IGNORECASE),
+    re.compile(r"\bPEST\b"),
+    re.compile(r"\bPEST\s+(?:analysis|framework|scan|factors)\b", re.IGNORECASE),
+    re.compile(r"\bSWOT\b", re.IGNORECASE),
+    re.compile(
+        r"^(?:(?:step\s+)?\d+[a-z]?(?:\s*[-—–.:)]\s*|\s+))?overall\s+credit\s+view\b",
+        re.IGNORECASE,
+    ),
+)
+_LEGACY_HEADING_ADVICE = (
+    "replace legacy textbook or Step 13 headings with analytical prose under "
+    "`### Key findings`, `### Business and operating leverage`, or `### Bottom line`."
+)
+
+
+def _check_legacy_headings(text: str) -> list[str]:
+    """Check 11: refuse legacy textbook headings at H3+ under `## Findings` outside fences and
+    HTML comments."""
+    issues: list[str] = []
+    inside = False
+    for line in _visible(list(enumerate(_physical_lines(text), 1))):
+        heading = None if line.skipped else HEADING.fullmatch(line.text)
+        if heading is None:
+            continue
+        if len(heading[1]) <= 2:
+            inside = len(heading[1]) == 2 and heading[2] == "Findings"
+            continue
+        if not inside:
+            continue
+        title = re.sub(r"[*_`]", "", heading[2]).strip()
+        if any(pattern.search(title) for pattern in _LEGACY_HEADING_PATTERNS):
+            issues.append(
+                _issue(11, "no legacy textbook heading", line.number, title, _LEGACY_HEADING_ADVICE)
+            )
+    return issues
+
+
 def prose_issues(text: str, accepted: Mapping[str, str] = {}) -> tuple[str, ...]:
     """Every H6 failure in this handoff; `accepted` (module -> Markdown) feeds check 7 only.
     Checks 2-5 and 10 read the sentence text of every section the Modules page shows (decision 7
@@ -847,6 +907,7 @@ def prose_issues(text: str, accepted: Mapping[str, str] = {}) -> tuple[str, ...]
         + _check_figures(passages)
         + _check_provider_markers(text)
         + _check_pipeline_wording(shown)
+        + _check_legacy_headings(text)
     )
 
 
@@ -896,10 +957,26 @@ class _Figure(NamedTuple):
     unit: str | None
     shown: str
     currency: str | None = None  # USD, EUR or GBP when written before or inside the figure
+    raw_places: int = 0
+    inferred_scale: str | None = None
+    inferred_unit: str | None = None
+    duration: str | None = None
 
 
 _CURRENCY_CODES = {"us$": "USD", "usd": "USD", "$": "USD", "eur": "EUR", "€": "EUR", "£": "GBP"}
-_CURRENCY_WORD = re.compile(r"US\$|USD|\$|EUR|€|GBP|£", re.IGNORECASE)
+# A prefixed dollar (`A$`, `HK$`, `USD$`) is a figure's currency as written, but its key is its ISO
+# code, so `A$250 million` and `AUD 250 million` are one currency (notation, not a loss).
+_DOLLAR_CODES = {
+    "USD$": "USD",
+    "A$": "AUD",
+    "C$": "CAD",
+    "HK$": "HKD",
+    "NZ$": "NZD",
+    "S$": "SGD",
+    "R$": "BRL",
+    "MX$": "MXN",
+}
+_CURRENCY_WORD = re.compile(r"US\$|USD|(?-i:[A-Z]{1,3}\$)|\$|EUR|€|GBP|£", re.IGNORECASE)
 
 
 def _currency(found: re.Match[str], base: str) -> str | None:
@@ -930,7 +1007,19 @@ _REFERENCE = re.compile(
     r"\b(?:notes?|pages?|pp?\.|rows?|items?|steps?|sections?|tables?)\s*$", re.IGNORECASE
 )
 _YEAR = re.compile(r"(?:19|20)\d\d")
-_CURRENCY_BEFORE = re.compile(r"(?:US\$|USD|\$|EUR|€|GBP|£)\s?$", re.IGNORECASE)
+# ISO 4217 codes that are also English words (`TOP 10 lenders`, `TRY 5 times`): never read as a
+# currency, so a change of case or wording around them is not a lost value.
+_WORD_CODES = frozenset(
+    {"ALL", "AMD", "ANG", "BAM", "BOB", "COP", "CUP", "GEL", "MAD", "MOP", "PEN", "RUB", "SOS"}
+    | {"TOP", "TRY"}
+)
+# An ISO 4217 code counts only in capitals and right before the figure (`ALL lenders agreed 250
+# million` has none); a prefixed dollar is written as `A$`.
+_CURRENCY_BEFORE = re.compile(
+    r"(?:US\$|USD|\$|EUR|€|GBP|£"
+    rf"|(?-i:(?<![A-Za-z])(?:[A-Z]{{1,3}}\$|{'|'.join(sorted(ISO_4217 - _WORD_CODES))})))\s?$",
+    re.IGNORECASE,
+)
 _PERIOD_BEFORE = re.compile(
     r"\b(?:FY|CY|LTM|YTD|Q[1-4]|H[12]|[1-4]Q|[12]H|years?|yr)\s?$", re.IGNORECASE
 )
@@ -958,6 +1047,8 @@ def _is_amount_alone(found: re.Match[str], base: str) -> bool:
     end = found.start("minus") if found["minus"] else found.start("n")
     currency = _ends_at(_CURRENCY_BEFORE, base, end)
     end = currency.start() if currency else end
+    if currency and not found["minus"] and end > 0 and base[end - 1] in "-\u2212":
+        end -= 1
     unit = found["u1"] or found["u2"] or currency or "." in found["n"] or "," in found["n"]
     return (end == 0 or base[end - 1].isspace() or base[end - 1] in "|(:") and bool(
         unit or len(found["n"].lstrip("0")) >= 3
@@ -979,7 +1070,9 @@ def _is_real_figure(found: re.Match[str], base: str, labels: list[tuple[int, int
     )
 
 
-def _is_note_on(found: re.Match[str], before: re.Match[str]) -> bool:
+def _is_note_on(
+    found: re.Match[str], before: re.Match[str], *, before_negative: bool = False
+) -> bool:
     """A bracketed figure that is a ratio (`%` or `x`), or, with no unit change, either the figure
     before it rounded to FEWER decimal places, or the same number to the same places with
     thousands separators the figure before it lacks (`9432.72 (9,432.72)`). `100 (100)` is
@@ -989,7 +1082,7 @@ def _is_note_on(found: re.Match[str], before: re.Match[str]) -> bool:
         return True
     if unit not in (None, _unit(before["u1"] or before["u2"])):
         return False
-    if before["minus"]:  # `-1,291.272 (1,291.27)`: an unsigned bracket is not a rounding of it
+    if before["minus"] or before_negative:  # `-1,291.272 (1,291.27)` or `-$29,544.52 (29,544.5)`
         return False
     original, written = before["n"], found["n"]
     places = len(written.partition(".")[2])
@@ -1011,10 +1104,47 @@ def _is_note_on(found: re.Match[str], before: re.Match[str]) -> bool:
         )
 
 
-def _figures(text: str, passage: bool = False, amounts_only: bool = False) -> list[_Figure]:
-    """Figures of `text`. On the passage side dates and period labels are not figures (as in
-    check 8); held text is read unmasked, so a year held only in a date still matches.
-    `amounts_only` keeps just the figures `_is_real_figure` accepts."""
+_GLUED_BEFORE = re.compile(r"(?<![^\W\d])")  # not directly after a letter or underscore
+_UNIT_SUFFIX = re.compile(r"(?i:x|mm|m|bn|b|bps|bp|pct|k)(?![A-Za-z])")
+_ORDINAL_SUFFIX = re.compile(r"(?i:st|nd|rd|th)(?![A-Za-z])")
+
+
+def _is_label_number(found: re.Match[str], base: str) -> bool:
+    """A number check 8 does not read as a figure: an integer with no unit that is an ordinal
+    (`2nd`), has a letter glued before it (`A2`, `2Q24`) or hyphen-joined to a letter either side
+    (`B-1`, `10-K`, `12-month`). A decimal, a unit (`10.5x`, `987mm`, `5%`) or a currency code or
+    symbol right before it keeps it a figure (`USD1,250`)."""
+    start, end = found.start("n"), found.end("n")
+    tail = base[end:]
+    if (
+        "." in found["n"]
+        or AFTER.match(tail)
+        or _UNIT_SUFFIX.match(tail)
+        or _ends_at(_CURRENCY_BEFORE, base, found.start("minus") if found["minus"] else start)
+    ):
+        return False
+    return bool(
+        _ORDINAL_SUFFIX.match(tail)
+        or _GLUED_BEFORE.match(base, start) is None
+        or re.search(r"[A-Za-z]-\Z", base[max(start - 2, 0) : start])
+        or tail.startswith("-")
+        and tail[1:2].isalpha()
+    )
+
+
+_DURATION_AFTER = re.compile(
+    r"[ \t]*(?P<dur>years?|months?|quarters?|weeks?|days?)(?![A-Za-z-])",
+    re.IGNORECASE,
+)
+
+
+def _figures_with_spans(
+    text: str, passage: bool = False, amounts_only: bool = False
+) -> list[tuple[_Figure, int, int]]:
+    """Figures of `text` with each number token's `(start, end)` span in `CODE.sub(" ", text)`.
+    On the passage side dates and period labels are not figures (as in check 8); held text is read
+    unmasked, so a year held only in a date still matches. `amounts_only` keeps just the figures
+    `_is_real_figure` accepts."""
     base = CODE.sub(" ", text)
     spans = [m.span() for pattern in (DATE, PERIOD_WORD) for m in pattern.finditer(base)]
     masked = base
@@ -1022,54 +1152,413 @@ def _figures(text: str, passage: bool = False, amounts_only: bool = False) -> li
         masked = PERIOD_WORD.sub(
             lambda m: " " * len(m[0]), DATE.sub(lambda m: " " * len(m[0]), base)
         )
-    figures: list[_Figure] = []
+    figures: list[tuple[_Figure, int, int]] = []
     before: re.Match[str] | None = None
+    before_minus_curr: bool = False
     for found in NUMBER.finditer(masked):
-        bracketed = bool(found["open"] and found["close"] and not found["minus"])
+        curr_before = (
+            _ends_at(_CURRENCY_BEFORE, base, found.start("n"))
+            if not (found["minus"] or found["open"])
+            else None
+        )
+        curr_pos = curr_before.start() if curr_before is not None else -1
+        minus_curr = (
+            curr_pos > 0
+            and base[curr_pos - 1] in "-\u2212"
+            and (curr_pos < 2 or not (base[curr_pos - 2].isalnum() or base[curr_pos - 2] in "_)"))
+        )
+        bracketed_curr = (
+            not minus_curr and curr_pos > 0 and base[curr_pos - 1] == "(" and bool(found["close"])
+        )
+        bracketed = bool(
+            (found["open"] or bracketed_curr) and found["close"] and not found["minus"]
+        )
         # A bracketed figure right after a real figure annotates it when it is a ratio or a
         # rounding of it: 3,395 (51.6%). Any other bracketed figure is an accounting negative.
         annotation = (
             bracketed
             and before is not None
-            and base[before.end() : found.start()].strip(" \t") == ""
+            and base[before.end() : (curr_pos - 1 if bracketed_curr else found.start())].strip(
+                " \t"
+            )
+            == ""
             and _is_real_figure(before, base, spans)
-            and _is_note_on(found, before)
+            and _is_note_on(found, before, before_negative=before_minus_curr)
         )
         before = found
-        if amounts_only and not _is_real_figure(found, base, spans):
+        before_minus_curr = minus_curr
+        if (amounts_only and not _is_real_figure(found, base, spans)) or (
+            passage and _is_label_number(found, masked)
+        ):
             continue
         number = found["n"].replace(",", "")  # a comma in a figure is a thousands separator
-        figures.append(
-            _Figure(
-                number.rstrip("0").rstrip(".") if "." in number else number,
-                bool(found["minus"] or (bracketed and not annotation)),
-                bracketed and not annotation,
-                _unit(found["u1"] or found["u2"]),
-                found[0].strip(),
-                _currency(found, base),
+        raw_places = len(number.partition(".")[2])
+        unit = _unit(found["u1"] or found["u2"])
+        duration: str | None = None
+        if raw_places > 0 and unit is None:
+            dur_match = _DURATION_AFTER.match(masked, found.end())
+            if dur_match is not None:
+                duration = dur_match["dur"].casefold().rstrip("s")
+        if minus_curr or bracketed_curr:
+            shown_start = (
+                curr_pos - 2
+                if minus_curr and found["close"] and curr_pos >= 2 and base[curr_pos - 2] == "("
+                else curr_pos - 1
             )
+            shown = base[shown_start : found.end()].strip()
+        else:
+            shown = found[0].strip()
+        fig = _Figure(
+            number.rstrip("0").rstrip(".") if "." in number else number,
+            bool(found["minus"] or minus_curr or (bracketed and not annotation)),
+            bracketed and not annotation,
+            unit,
+            shown,
+            _currency(found, base),
+            raw_places,
+            duration=duration,
         )
+        figures.append((fig, found.start("n"), found.end("n")))
     return figures
 
 
-def _fidelity_problem(figure: _Figure, held: list[_Figure]) -> str | None:
+def _figures(text: str, passage: bool = False, amounts_only: bool = False) -> list[_Figure]:
+    """Figures of `text`. On the passage side dates and period labels are not figures (as in
+    check 8); held text is read unmasked, so a year held only in a date still matches.
+    `amounts_only` keeps just the figures `_is_real_figure` accepts."""
+    return [
+        fig for fig, _, _ in _figures_with_spans(text, passage=passage, amounts_only=amounts_only)
+    ]
+
+
+_SCALE_EXP = {"k": 3, "m": 6, "b": 9, "t": 12}
+_ROUNDABLE_UNITS = frozenset({"%", "x", "bp", "pp"})
+
+_UNIT_TOKEN_WORDS = (
+    (re.compile(r"%"), "%"),
+    (re.compile(r"(?<![A-Za-z-])per ?cent(?![A-Za-z-])", re.IGNORECASE), "%"),
+    (re.compile(r"(?<![A-Za-z-])percent(?![A-Za-z-])", re.IGNORECASE), "%"),
+    (re.compile(r"(?<![A-Za-z-])times(?![A-Za-z-])", re.IGNORECASE), "x"),
+    (re.compile(r"(?<![A-Za-z-])multiples?(?![A-Za-z-])", re.IGNORECASE), "x"),
+    (re.compile(r"(?<![A-Za-z-])(?:basis points?|bps?)(?![A-Za-z-])", re.IGNORECASE), "bp"),
+    (re.compile(r"(?<![A-Za-z-])(?:percentage points?|pp)(?![A-Za-z-])", re.IGNORECASE), "pp"),
+    (re.compile(r"(?<![A-Za-z-])years?(?![A-Za-z-])", re.IGNORECASE), "year"),
+    (re.compile(r"(?<![A-Za-z-])months?(?![A-Za-z-])", re.IGNORECASE), "month"),
+    (re.compile(r"(?<![A-Za-z-])quarters?(?![A-Za-z-])", re.IGNORECASE), "quarter"),
+    (re.compile(r"(?<![A-Za-z-])weeks?(?![A-Za-z-])", re.IGNORECASE), "week"),
+    (re.compile(r"(?<![A-Za-z-])days?(?![A-Za-z-])", re.IGNORECASE), "day"),
+)
+_STANDALONE_X = re.compile(r"(?<![A-Za-z$€£¥-])x(?![A-Za-z-])", re.IGNORECASE)
+_SCALE_WORD_PAT = re.compile(
+    r"(?<![A-Za-z-])(?P<s>thousands?|millions?|billions?|trillions?|bn|mm)(?![A-Za-z-])",
+    re.IGNORECASE,
+)
+_CURRENCY_SCALE_PAT = re.compile(
+    r"(?:(?P<sym>US\$|[A-Z]{1,3}\$|[$€£¥])|(?<![A-Za-z])(?P<code>[A-Z]{3}))"
+    r"\s*(?P<s>(?i:mm|bn|k|m))(?![A-Za-z-])"
+)
+
+
+def _find_unit_tokens(text: str) -> set[str]:
+    units = {canonical for pattern, canonical in _UNIT_TOKEN_WORDS if pattern.search(text)}
+    for found in _STANDALONE_X.finditer(text):
+        if _ends_at(_CURRENCY_BEFORE, text, found.start()) is None:
+            units.add("x")
+    return units
+
+
+def _find_scale_tokens(text: str) -> set[str]:
+    scales = {SCALES[m["s"].casefold()] for m in _SCALE_WORD_PAT.finditer(text)}
+    for found in _CURRENCY_SCALE_PAT.finditer(text):
+        code = found["code"]
+        if code is None or code in ISO_4217:
+            scales.add(SCALES[found["s"].casefold()])
+    return scales
+
+
+def _declared_scale(text: str) -> str | None:
+    scales = _find_scale_tokens(text)
+    if len(scales) != 1 or _find_unit_tokens(text):
+        return None
+    return next(iter(scales))
+
+
+def _declared_unit(text: str) -> str | None:
+    units = _find_unit_tokens(text)
+    if len(units) != 1 or _find_scale_tokens(text):
+        return None
+    return next(iter(units))
+
+
+def _is_unit_header(header: str) -> bool:
+    folded = header.casefold().strip()
+    return (
+        folded in {"unit", "units", "scale", "period and unit"}
+        or folded.startswith(("unit ", "unit/"))
+        or folded.endswith(" unit")
+    )
+
+
+def _raw_cells(row: str) -> list[str]:
+    inner = row.strip()[1:]
+    inner = inner[:-1] if inner.endswith("|") and not inner.endswith("\\|") else inner
+    return re.split(r"(?<!\\)\|", inner)
+
+
+def _row_unit_override(line: str, unit_cols: list[int]) -> tuple[bool, str | None, str | None]:
+    if not unit_cols:
+        return False, None, None
+    cells = _cells(line)
+    parts = [cells[i] for i in unit_cols if i < len(cells) and cells[i].strip()]
+    if not parts:
+        return False, None, None
+    joined = " ".join(parts)
+    return True, _declared_scale(joined), _declared_unit(joined)
+
+
+_NON_VALUE_HEADERS = frozenset(
+    {
+        "id",
+        "measure",
+        "metric",
+        "item",
+        "line item",
+        "description",
+        "notes",
+        "note",
+        "source",
+        "sources",
+        "basis",
+        "period",
+        "date",
+        "dates",
+        "year",
+        "years",
+        "filing",
+        "document",
+        "label",
+        "calculation",
+        "category",
+        "driver",
+        "factor",
+        "topic",
+        "status",
+        "comment",
+        "comments",
+    }
+)
+_NON_VALUE_SUFFIXES = (" id", " date", " source", " period")
+
+
+def _is_non_value_header(header: str) -> bool:
+    folded = header.casefold().strip()
+    return folded in _NON_VALUE_HEADERS or folded.endswith(_NON_VALUE_SUFFIXES)
+
+
+def _is_bare_year(fig: _Figure) -> bool:
+    return (
+        fig.currency is None
+        and _YEAR.fullmatch(fig.number) is not None
+        and "," not in fig.shown
+        and "." not in fig.shown
+        and "." not in fig.number
+    )
+
+
+def _is_pure_numeric_cell(cell_text: str, fig: _Figure, fig_count: int) -> bool:
+    if fig_count != 1:
+        return False
+    stripped = cell_text.strip().strip("`* ")
+    return stripped == fig.shown or stripped.lstrip("+").strip() == fig.shown
+
+
+def _attach_inferred(cell_text: str, scale: str | None, unit: str | None) -> list[_Figure]:
+    items = _figures_with_spans(cell_text)
+    if scale is None and unit is None:
+        return [fig for fig, _, _ in items]
+    base = CODE.sub(" ", cell_text)
+    spans = [m.span() for pattern in (DATE, PERIOD_WORD) for m in pattern.finditer(base)]
+    count = len(items)
+    out: list[_Figure] = []
+    for fig, start, end in items:
+        blocked = (
+            fig.unit is not None
+            or fig.duration is not None
+            or any(a < end and start < b for a, b in spans)
+            or bool(_ends_at(_REFERENCE, base, start) or _ends_at(_PERIOD_BEFORE, base, start))
+            or (_is_bare_year(fig) and not _is_pure_numeric_cell(cell_text, fig, count))
+        )
+        out.append(fig if blocked else fig._replace(inferred_scale=scale, inferred_unit=unit))
+    return out
+
+
+def _table_block_figures(block: list[str]) -> list[_Figure]:
+    rows = [_cells(line) for line in block]
+    if len(rows) < 3 or not rows[1] or not all(re.fullmatch(r":?-+:?", c) for c in rows[1]):
+        return _figures("\n".join(block))
+    headers = rows[0]
+    unit_cols = [i for i, h in enumerate(headers) if _is_unit_header(h)]
+    non_value_cols = {i for i, h in enumerate(headers) if i in unit_cols or _is_non_value_header(h)}
+    col_scales = [_declared_scale(h) for h in headers]
+    col_units = [_declared_unit(h) for h in headers]
+    figures = _figures(block[0])
+    for line in block[2:]:
+        has_row_unit, row_scale, row_unit = _row_unit_override(line, unit_cols)
+        for idx, cell_text in enumerate(_raw_cells(line)):
+            if idx in non_value_cols:
+                scale, unit_inferred = None, None
+            elif has_row_unit:
+                scale, unit_inferred = row_scale, row_unit
+            elif idx < len(headers):
+                scale, unit_inferred = col_scales[idx], col_units[idx]
+            else:
+                scale, unit_inferred = None, None
+            figures.extend(_attach_inferred(cell_text, scale, unit_inferred))
+    return figures
+
+
+def _held_figures(outside: list[str]) -> list[_Figure]:
+    """Held figures from lines outside reader passages, attaching table-declared scale and unit
+    to bare figures in valid GFM tables (row Unit cell overrides column header without fallback)."""
+    figures: list[_Figure] = []
+    block: list[str] = []
+    plain: list[str] = []
+    fenced = False
+
+    def flush_plain() -> None:
+        if plain:
+            figures.extend(_figures("\n".join(plain)))
+            plain.clear()
+
+    def flush_block() -> None:
+        if block:
+            figures.extend(_table_block_figures(block))
+            block.clear()
+
+    for line in outside:
+        if line.lstrip().startswith(FENCE):
+            flush_block()
+            fenced = not fenced
+            plain.append(line)
+            continue
+        if not fenced and line.lstrip().startswith("|"):
+            flush_plain()
+            block.append(line)
+        else:
+            flush_block()
+            plain.append(line)
+    flush_plain()
+    flush_block()
+    return figures
+
+
+def _sign_ok(figure: _Figure, held_fig: _Figure) -> bool:
+    """A figure the handoff writes with a minus may be narrated as its magnitude; one written in
+    parentheses, or a minus the handoff does not write, may not."""
+    return held_fig.negative == figure.negative or (
+        held_fig.negative and not held_fig.bracketed and not figure.negative
+    )
+
+
+def _effective_unit(figure: _Figure) -> str | None:
+    if figure.unit is not None:
+        return figure.unit
+    return figure.inferred_scale or figure.inferred_unit or figure.duration
+
+
+def _exact_match(figure: _Figure, same: list[_Figure]) -> bool:
+    fig_unit = _effective_unit(figure)
+    return any(
+        _sign_ok(figure, h)
+        and (_effective_unit(h) == fig_unit or _effective_unit(h) is None or fig_unit is None)
+        for h in same
+    )
+
+
+def _matches_quantized(exact: Decimal, written: Decimal, places: int, size: int) -> bool:
+    with localcontext(Context(prec=size, Emax=max(size, 999))):
+        exponent = Decimal(1).scaleb(-places)
+        return written in (
+            exact.quantize(exponent, ROUND_HALF_UP),
+            exact.quantize(exponent, ROUND_HALF_EVEN),
+        )
+
+
+def _scale_rounding_match(figure: _Figure, held_fig: _Figure) -> bool:
+    if figure.unit not in _SCALE_EXP or not _sign_ok(figure, held_fig):
+        return False
+    h_scale = held_fig.unit if held_fig.unit in _SCALE_EXP else held_fig.inferred_scale
+    if h_scale not in _SCALE_EXP:
+        return False
+    fig_val, held_val = Decimal(figure.number), Decimal(held_fig.number)
+    if held_val != 0 and fig_val == 0:
+        return False
+    shift = _SCALE_EXP[h_scale] - _SCALE_EXP[figure.unit]
+    h_step_exp = _SCALE_EXP[h_scale] - held_fig.raw_places
+    fig_step_exp = _SCALE_EXP[figure.unit] - figure.raw_places
+    size = len(held_fig.number) + abs(shift) + figure.raw_places + 8
+    with localcontext(Context(prec=size, Emax=max(size, 999))):
+        exact = held_val.scaleb(shift)
+        if fig_val == exact:
+            return True
+        if fig_step_exp < h_step_exp:
+            return False
+        exponent = Decimal(1).scaleb(-figure.raw_places)
+        return fig_val in (
+            exact.quantize(exponent, ROUND_HALF_UP),
+            exact.quantize(exponent, ROUND_HALF_EVEN),
+        )
+
+
+def _display_rounding_match(figure: _Figure, held_fig: _Figure) -> bool:
+    if not _sign_ok(figure, held_fig) or figure.raw_places >= held_fig.raw_places:
+        return False
+    if held_fig.inferred_scale is not None:
+        return False
+    if figure.unit in _ROUNDABLE_UNITS:
+        unit_ok = held_fig.duration is None and (
+            held_fig.unit == figure.unit
+            or (held_fig.unit is None and held_fig.inferred_unit in (figure.unit, None))
+        )
+    elif figure.unit is None and figure.duration is not None:
+        unit_ok = held_fig.unit is None and (
+            held_fig.duration == figure.duration
+            or (held_fig.duration is None and held_fig.inferred_unit in (figure.duration, None))
+        )
+    else:
+        return False
+    if not unit_ok:
+        return False
+    fig_val, held_val = Decimal(figure.number), Decimal(held_fig.number)
+    if held_val != 0 and fig_val == 0:
+        return False
+    size = len(held_fig.number) + figure.raw_places + 8
+    return _matches_quantized(held_val, fig_val, figure.raw_places, size)
+
+
+def _rounding_match(figure: _Figure, held: list[_Figure]) -> bool:
+    if figure.unit in _SCALE_EXP:
+        return any(_scale_rounding_match(figure, h) for h in held)
+    return any(_display_rounding_match(figure, h) for h in held)
+
+
+def _fidelity_problem(
+    figure: _Figure, held: list[_Figure], *, allow_rounding: bool = False
+) -> str | None:
     """Why a passage figure is not held in the handoff, or None: 12.3% is not (12.3)%, 4.1x is
-    not 4.1%, 250 thousand is not 250 million; a number matches only as a whole number."""
+    not 4.1%, 250 thousand is not 250 million; when `allow_rounding` is True, coarser display
+    rounding and scale-equivalent currency shorthand match."""
     same = [h for h in held if h.number == figure.number]
     where = "elsewhere in the handoff (tables, calculations or other findings)"
+    if _exact_match(figure, same):
+        return None
+    if allow_rounding and _rounding_match(figure, held):
+        return None
     if not same:
         return (
             f'"{figure.shown}" does not appear {where}, with the same sign, unit and scale: add '
             "it there or remove it from the passage."
         )
-    # A figure the handoff writes with a minus may be narrated as its magnitude ("fell 5%");
-    # one written in parentheses, or a minus the handoff does not write, may not.
-    if any(
-        (h.negative == figure.negative or (h.negative and not h.bracketed and not figure.negative))
-        and (h.unit == figure.unit or None in (h.unit, figure.unit))
-        for h in same
-    ):
-        return None
     written = ", ".join(dict.fromkeys(h.shown for h in same[:3]))
     return (
         f'"{figure.shown}" does not match the handoff, which writes it as {written}: keep the '
@@ -1078,7 +1567,11 @@ def _fidelity_problem(figure: _Figure, held: list[_Figure]) -> str | None:
 
 
 def _figure_key(figure: _Figure) -> tuple[str, bool, str | None, str | None]:
-    return figure.number, figure.negative, figure.unit, figure.currency
+    written = figure.currency or ""
+    code = _DOLLAR_CODES.get(written, figure.currency)
+    if code == written and len(written) == 4 and written.endswith("$") and written[:3].isalpha():
+        code = written[:3]  # An ISO code before the dollar sign (`CAD$`) is that code.
+    return figure.number, figure.negative, figure.unit, code
 
 
 def _is_percent_of(figure: _Figure, held: list[_Figure]) -> bool:
@@ -1181,12 +1674,12 @@ def lost_values(previous: str, new: str, named: Sequence[str] = ()) -> list[dict
     quotes = [_issue_quotes(issue) for issue in named]
     twins: dict[str, set[str]] = {}
     twin_figures: dict[str, list[_Figure]] = {}
-    for line in new.splitlines():
+    for line in _physical_lines(new):
         twins.setdefault(_shape(line), set()).update(_tokens(line))
         twin_figures.setdefault(_shape(line), []).extend(_figures(line))
     lost: list[dict[str, str | int]] = []
     seen: set[object] = set()
-    for number, line in enumerate(previous.splitlines(), 1):
+    for number, line in enumerate(_physical_lines(previous), 1):
         # only numbers the repair brought onto the line can be a correction of it
         nearby = twins.get(_shape(line), set()) - set(_tokens(line))
         for key, shown, token, figure in _tracked(line):
@@ -1210,21 +1703,26 @@ KEY_FIGURES_HEADING = "### Key figures"
 KEY_FIGURES_HEADER = ["Measure", "Value", "Period", "Source"]
 
 
-def key_figures_issues(text: str, cp1: str) -> tuple[str, ...]:
-    """CP-L10's Key figures: exactly one table with the columns `Measure | Value | Period |
-    Source`, and every figure of a Value cell held in the CP-1 handoff with the same sign, unit
-    and scale (the sign must match exactly; a unit CP-1 carries only in a column header is not
-    matched). It proves the figure exists in CP-1, not that it is the right measure or period."""
-    lines = text.splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip() == KEY_FIGURES_HEADING), None)
-    if start is None:
-        return ()  # the report selector check names a missing section
+def _tables_under(lines: list[str], start: int) -> list[list[list[str]]]:
+    """The tables in the rows after line `start` up to the next heading."""
     section: list[str] = []
     for line in lines[start + 1 :]:
         if re.match(r"#{1,6}\s", line):
             break
         section.append(line)
-    tables = _tables("\n".join(section))
+    return _tables("\n".join(section))
+
+
+def key_figures_issues(text: str, cp1: str) -> tuple[str, ...]:
+    """CP-L10's Key figures: exactly one table with the columns `Measure | Value | Period |
+    Source`, and every figure of a Value cell held in the CP-1 handoff with the same sign, unit
+    and scale (the sign must match exactly; a unit CP-1 carries only in a column header is not
+    matched). It proves the figure exists in CP-1, not that it is the right measure or period."""
+    lines = _physical_lines(text)
+    start = next((i for i, line in enumerate(lines) if line.strip() == KEY_FIGURES_HEADING), None)
+    if start is None:
+        return ()  # the report selector check names a missing section
+    tables = _tables_under(lines, start)
     if not tables or any(t[0] != KEY_FIGURES_HEADER for t in tables):
         header = "`| Measure | Value | Period | Source |`"
         return (f"Key figures: the table header must be exactly {header}.",)
@@ -1245,6 +1743,41 @@ def key_figures_issues(text: str, cp1: str) -> tuple[str, ...]:
     return tuple(issues)
 
 
+# Owner, 2026-11-25 (ruling R12, plan C4): the five reader tables CP-L10 writes in a credit
+# screening, one per screen, under the titles of the method's own front tables.
+SCREEN_TITLES = (
+    "Financial change screen",
+    "Credit screen",
+    "Liquidity and forward-risk screen",
+    "Security opportunity screen",
+    "Creditor-document screen",
+)
+SCREEN_HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
+
+
+def screen_table_issues(text: str) -> tuple[str, ...]:
+    """Each screen's reader table: written under its own `### <title>` heading with exactly the
+    header `Topic | Finding | Materiality | Evidence | Next step`. One issue per screen that has no
+    such heading, no table under it, more than one table, or another header. Rows are not judged:
+    a register with few rows is noted, never refused (ruling 2026-11-15-method-script-checks)."""
+    lines = _physical_lines(text)
+    header = "`| " + " | ".join(SCREEN_HEADER) + " |`"
+    issues = []
+    for title in SCREEN_TITLES:
+        start = next((i for i, line in enumerate(lines) if line.strip() == f"### {title}"), None)
+        if start is None:
+            issues.append(f"`### {title}` is missing: write that screen's reader table under it.")
+            continue
+        tables = _tables_under(lines, start)
+        if not tables:
+            issues.append(f"`### {title}` has no table: write the screen's reader table under it.")
+        elif any(t[0] != SCREEN_HEADER for t in tables):
+            issues.append(f"`### {title}`: the table header must be exactly {header}.")
+        elif len(tables) > 1:
+            issues.append(f"`### {title}`: write exactly one table under the heading.")
+    return tuple(issues)
+
+
 FORECAST_HEADING = "### Forecast inputs (machine-readable)"
 
 
@@ -1253,7 +1786,7 @@ def _forecast_block_lines(text: str) -> set[int]:
     and limit text is the module's input to a calculation, not a table, so it holds no figure."""
     lines: set[int] = set()
     inside = False
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(_physical_lines(text), 1):
         if line.strip() == FORECAST_HEADING:
             inside = True
         elif inside and re.match(r"#{1,6}\s", line):
@@ -1348,8 +1881,8 @@ def figure_issues(text: str) -> tuple[str, ...]:
     passages = _pooled(_findings_sections(text) or [])
     inside = {number for body in passages.values() for number, _ in body}
     inside |= _forecast_block_lines(text)
-    outside = [line for number, line in enumerate(text.splitlines(), 1) if number not in inside]
-    held = _figures("\n".join(map(_stated, outside)))
+    outside = [line for number, line in enumerate(_physical_lines(text), 1) if number not in inside]
+    held = _held_figures([_stated(line) for line in outside])
     noted = _figures("\n".join(outside))  # with the notes, to name a figure held only in one
     lines = sorted(
         (line for body in passages.values() for line in _sentence_lines(body) if line.text.strip()),
@@ -1358,7 +1891,7 @@ def figure_issues(text: str) -> tuple[str, ...]:
     issues = []
     for line in lines:
         for figure in dict.fromkeys(_figures(line.text, passage=True)):
-            problem = _fidelity_problem(figure, held)
+            problem = _fidelity_problem(figure, held, allow_rounding=True)
             only_noted = all(h.number != figure.number for h in held)
             if problem is not None and only_noted and _fidelity_problem(figure, noted) is None:
                 problem = _NOTE_ONLY.format(figure.shown)
