@@ -210,6 +210,7 @@ SOCKET_TIMEOUT = 60  # seconds a connection may stall; a stalled upload cannot h
 # Each connection holds a thread for up to SOCKET_TIMEOUT. The service is used by a few colleagues,
 # so 64 is far above real use and low enough that idle sockets cannot exhaust threads or memory.
 MAX_CONNECTIONS = 64
+MAX_CONNECTIONS_PER_ADDRESS = 16
 _POLICY = (
     "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
     "font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; "
@@ -284,11 +285,19 @@ class _Server(http_base.Server):
     def connection_limits(self) -> int:
         return MAX_CONNECTIONS
 
+    def per_address_limit(self) -> int | None:
+        if self.origin_scheme == "https":
+            return None  # behind an office HTTPS reverse proxy every peer shares loopback
+        return MAX_CONNECTIONS_PER_ADDRESS
+
 
 class Handler(http_base.Handler):
     timeout = SOCKET_TIMEOUT
     server_version = "RunStart"
     logger = log
+
+    def connection_deadline(self) -> float | None:
+        return float(2 * SOCKET_TIMEOUT)
 
     # -- plumbing ---------------------------------------------------------------------------
 

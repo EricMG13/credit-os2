@@ -15,8 +15,10 @@ import ctypes
 import errno
 import hashlib
 import json
+import logging
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -323,11 +325,13 @@ def cp8_verdicts(
     if default is None:
         return None, None
     output = store["outputs"][default]
+    run_dir = workspace / "runs" / run["folder"]
     label = f"{run['folder']}/{output['source']}"
     try:
-        raw = checked_bytes(
-            workspace / "runs" / run["folder"] / output["source"], output["sha256"], label
-        )
+        _check_contained_path(workspace, workspace / "runs", "runs")
+        _check_contained_path(workspace / "runs", run_dir, run["folder"])
+        _check_contained_path(run_dir, run_dir / output["source"], label)
+        raw = checked_bytes(run_dir / output["source"], output["sha256"], label)
         return page_verdicts(raw.decode("utf-8"), pack), None
     except Refused as error:
         return None, f"CP-8's handoff {output['source']} could not be read ({error})"
@@ -392,14 +396,45 @@ def changes_data(workspace: Path, store: dict[str, Any], library: Library) -> No
         }
 
 
-def checked_bytes(path: Path, digest: str, label: str) -> bytes:
-    """The bytes of a run file, refused when they no longer have the hash the store holds."""
+def _check_contained_path(base: Path, target: Path, label: str) -> None:
+    """Refuse ``target`` when it leaves ``base`` or traverses any symlink/junction below it."""
+    if target.is_absolute() and not base.is_absolute():
+        raise Refused(f"Not written: {label} is outside {base}")
     try:
-        raw = b"".join(regular_chunks(path, follow=False))
+        rel = target.relative_to(base)
+    except ValueError as error:
+        raise Refused(f"Not written: {label} is outside {base}") from error
+    if ".." in rel.parts:
+        raise Refused(f"Not written: {label} is outside {base}")
+    current = base
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink() or current.is_junction():
+            raise Refused(f"Not written: {label} is not a plain file (a link)")
+    try:
+        resolved_target = target.resolve()
+        resolved_base = base.resolve()
+    except (OSError, ValueError) as error:
+        raise Refused(f"Not written: {label} is outside {base}") from error
+    if not resolved_target.is_relative_to(resolved_base):
+        raise Refused(f"Not written: {label} is outside {base}")
+
+
+def _read_regular_bytes(path: Path, label: str) -> bytes:
+    """Read ``path`` without following links, raising ``Refused`` on unreadable files."""
+    try:
+        return b"".join(regular_chunks(path, follow=False))
     except UnreadableFile as error:  # a link, a FIFO or an oversize file is not a delivered handoff
         raise Refused(f"Not written: {label} is not a plain file ({error})") from error
     except OSError as error:  # a deleted or unreadable file ends the build with a named refusal
         raise Refused(f"Not written: {label} could not be read ({type(error).__name__})") from error
+
+
+def checked_bytes(path: Path, digest: str, label: str, *, root: Path | None = None) -> bytes:
+    """The bytes of a run file, refused when they no longer have the hash the store holds."""
+    if root is not None:
+        _check_contained_path(root, path, label)
+    raw = _read_regular_bytes(path, label)
     if hashlib.sha256(raw).hexdigest() != digest:
         raise Refused(f"Not written: {label} changed during the build")
     return raw
@@ -420,6 +455,8 @@ def handoff_zip(folder: Path, workspace: Path, run: dict[str, Any], store: dict[
     inside the library folder, so it opens from disk and when the library is served. A file that no
     longer has the bytes the store hashed is refused, not written."""
     run_dir = workspace / "runs" / run["folder"]
+    _check_contained_path(workspace, workspace / "runs", "runs")
+    _check_contained_path(workspace / "runs", run_dir, run["folder"])
     if run["evidence"]["zip"]:
         target = folder / unquote(run["evidence"]["zip"])
         if folder.resolve() not in target.resolve().parents:
@@ -428,21 +465,26 @@ def handoff_zip(folder: Path, workspace: Path, run: dict[str, Any], store: dict[
         with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
             for handoff in run["evidence"]["handoffs"]:
                 output = store["outputs"][run["modules"][handoff["module"]]["default"]]
-                raw = checked_bytes(
-                    run_dir / output["source"],
-                    output["sha256"],
-                    f"{run['folder']}/{output['source']}",
-                )
+                source_path = run_dir / output["source"]
+                label = f"{run['folder']}/{output['source']}"
+                _check_contained_path(run_dir, source_path, label)
+                raw = checked_bytes(source_path, output["sha256"], label)
                 write_download(folder, folder / unquote(handoff["href"]), raw)
                 # A fixed date makes the same handoffs give the same zip.
                 archive.writestr(zipfile.ZipInfo(handoff["name"], (1980, 1, 1, 0, 0, 0)), raw)
     instructions = [row for row in run["evidence"]["record"]["instructions"] if row["href"]]
     if not instructions:
         return
-    recorded = strict_loads(b"".join(regular_chunks(run_dir / "workflow.json", follow=False)))
+    workflow_path = run_dir / "workflow.json"
+    workflow_label = f"{run['folder']}/workflow.json"
+    _check_contained_path(run_dir, workflow_path, workflow_label)
+    recorded = strict_loads(_read_regular_bytes(workflow_path, workflow_label))
     for row in instructions:
         path = recorded["instructions"][row["module"]]["path"]
-        raw = checked_bytes(run_dir / path, row["sha256"], f"{run['folder']}/{path}")
+        inst_path = run_dir / path
+        label = f"{run['folder']}/{path}"
+        _check_contained_path(run_dir, inst_path, label)
+        raw = checked_bytes(inst_path, row["sha256"], label)
         write_download(folder, folder / unquote(row["href"]), raw)
 
 
@@ -483,13 +525,19 @@ def build_into(folder: Path, workspace: Path, library: Library) -> None:
 
 
 def remove_folder(folder: Path) -> None:
-    """Remove a leftover build folder; a failure is reported on stderr, not hidden."""
-
-    def report(function: Any, path: str, error: BaseException) -> None:
-        print(f"Could not remove {path}: {error}", file=sys.stderr)
-
-    if folder.exists():
-        shutil.rmtree(folder, onexc=report)
+    """Remove a leftover build folder, link or stray file; failures propagate."""
+    try:
+        st = os.lstat(folder)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(st.st_mode):
+        folder.unlink()
+    elif folder.is_junction():
+        os.rmdir(folder)
+    elif not stat.S_ISDIR(st.st_mode):
+        folder.unlink()
+    else:
+        shutil.rmtree(folder)
 
 
 def update_library(workspace: Path) -> Library:
@@ -530,7 +578,7 @@ def publish(workspace: Path) -> Library:
     descriptor = (
         _open_windows_publication_lock(workspace)
         if windows
-        else os.open(workspace, os.O_RDONLY | flags("O_DIRECTORY"))
+        else os.open(workspace, os.O_RDONLY | flags("O_DIRECTORY", "O_NOFOLLOW"))
     )
     try:
         if not windows:
@@ -543,7 +591,7 @@ def publish(workspace: Path) -> Library:
 
 def _publish_locked(workspace: Path) -> Library:
     target = workspace / "library"
-    if target.is_symlink() or (target.exists() and not target.is_dir()):
+    if target.is_symlink() or target.is_junction() or (target.exists() and not target.is_dir()):
         raise Refused(f"Not written: {target} is a link or a file, not the library folder")
     old = workspace / ".library-old"
     # A process can exit after moving the current publication aside but before installing its
@@ -552,6 +600,7 @@ def _publish_locked(workspace: Path) -> Library:
         old.rename(target)
     library = build_library(workspace, target)
     staging = Path(tempfile.mkdtemp(dir=workspace, prefix=".library-new-"))
+    succeeded = False
     try:
         build_into(staging, workspace, library)
         staging.chmod(0o755)  # mkdtemp makes it owner-only; the publication is shared.
@@ -568,8 +617,17 @@ def _publish_locked(workspace: Path) -> Library:
                 remove_folder(old)
         else:
             staging.rename(target)
+        succeeded = True
     finally:
-        remove_folder(staging)
+        if succeeded:
+            remove_folder(staging)
+        else:
+            try:
+                remove_folder(staging)
+            except OSError as error:
+                logging.getLogger(__name__).warning(
+                    "Could not remove staging %s: %s", staging, error
+                )
     return library
 
 

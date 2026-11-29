@@ -4,6 +4,7 @@ Part of the library's store (`credit_os.store`, which re-exports every name here
 """
 
 import datetime
+import errno
 import hashlib
 import json
 import math
@@ -255,6 +256,10 @@ def regular_chunks(
         descriptor = os.open(path, flags)
     except ValueError as error:  # An embedded NUL.
         raise UnreadableFile("an invalid path") from error
+    except OSError as error:
+        if not follow and error.errno == errno.ELOOP:
+            raise UnreadableFile("a link") from error
+        raise
     try:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):
@@ -274,9 +279,9 @@ def regular_chunks(
             yield chunk
 
 
-def sha256(path: Path) -> str:
+def sha256(path: Path, *, follow: bool = False) -> str:
     digest = hashlib.sha256()
-    for chunk in regular_chunks(path):
+    for chunk in regular_chunks(path, follow=follow):
         digest.update(chunk)
     return digest.hexdigest()
 

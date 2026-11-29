@@ -1092,16 +1092,23 @@ def source_location(root: Path, path: Any) -> Path | None:
     """The file a model source names, only if it is runs/<folder>/<file> inside root."""
     if not isinstance(path, str) or "\\" in path or ":" in path:
         return None
-    parts = PurePosixPath(path).parts
-    if len(parts) < 3 or parts[0] != "runs" or PurePosixPath(path).is_absolute():
+    posix = PurePosixPath(path)
+    parts = posix.parts
+    if len(parts) < 3 or parts[0] != "runs" or posix.is_absolute() or ".." in parts:
         return None
-    if ".." in parts:
-        return None
+    candidate = root / Path(*parts)
     try:
-        resolved = (root / path).resolve()
+        current = root
+        for part in parts[:-1]:
+            current = current / part
+            if current.is_symlink() or current.is_junction():
+                return None
+        if candidate.is_symlink() or candidate.is_junction():
+            return candidate
+        runs_root = (root / "runs").resolve()
+        return candidate if candidate.resolve().is_relative_to(runs_root) else None
     except (ValueError, OSError):  # An embedded NUL or an unresolvable path is an invalid source.
         return None
-    return resolved if resolved.is_relative_to(root.resolve()) else None
 
 
 def model_sources(

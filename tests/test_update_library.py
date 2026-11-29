@@ -1102,3 +1102,178 @@ def test_exchange_directories_propagates_unexpected_os_error(tmp_path, monkeypat
     with pytest.raises(OSError) as exc_info:
         update_library._exchange_directories(staging, target)
     assert exc_info.value.errno == errno.EACCES
+
+
+def test_remove_folder_handles_symlinks_files_and_propagates_errors(tmp_path):
+    broken = tmp_path / "broken"
+    broken.symlink_to(tmp_path / "does-not-exist")
+    update_library.remove_folder(broken)
+    assert not broken.is_symlink()
+
+    external = tmp_path / "external"
+    external.mkdir()
+    keep = external / "keep.txt"
+    keep.write_text("precious", encoding="utf-8")
+    valid_link = tmp_path / "valid-link"
+    valid_link.symlink_to(external)
+    update_library.remove_folder(valid_link)
+    assert not valid_link.is_symlink()
+    assert external.is_dir() and keep.read_text(encoding="utf-8") == "precious"
+
+    stray = tmp_path / "stray-file"
+    stray.write_bytes(b"hello")
+    update_library.remove_folder(stray)
+    assert not stray.exists()
+
+    locked_parent = tmp_path / "locked-parent"
+    locked_parent.mkdir()
+    victim = locked_parent / "victim"
+    victim.mkdir()
+    (victim / "child.txt").write_bytes(b"x")
+    locked_parent.chmod(0o555)
+    try:
+        with pytest.raises(OSError):
+            update_library.remove_folder(victim)
+    finally:
+        locked_parent.chmod(0o755)
+
+
+@pytest.mark.parametrize("broken", [True, False])
+def test_update_library_cleans_symlinked_library_old_without_touching_target(tmp_path, broken):
+    make_run(tmp_path, "run-a")
+    external = tmp_path / "external-old"
+    if not broken:
+        external.mkdir()
+        (external / "keep.txt").write_text("safe", encoding="utf-8")
+    old = tmp_path / ".library-old"
+    old.symlink_to(external)
+
+    library = update_library.update_library(tmp_path)
+
+    assert [r["id"] for r in library.runs] == ["run-a"]
+    assert (tmp_path / "library/data.js").is_file()
+    assert not old.is_symlink()
+    if not broken:
+        assert (external / "keep.txt").read_text(encoding="utf-8") == "safe"
+
+
+def test_update_library_refuses_intermediate_symlink_in_instruction_path(tmp_path):
+    run_dir = make_run(tmp_path, "run-a")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "CP-0.md"
+    secret.write_bytes(b"outside instruction\n")
+    digest = hashlib.sha256(b"outside instruction\n").hexdigest()
+    (run_dir / "instructions/sub").symlink_to(outside)
+    workflow = json.loads((run_dir / "workflow.json").read_text(encoding="utf-8"))
+    workflow["instructions"]["CP-0"] = {"path": "instructions/sub/CP-0.md", "sha256": digest}
+    (run_dir / "workflow.json").write_text(json.dumps(workflow), encoding="utf-8")
+
+    with pytest.raises(Refused, match="not a plain file"):
+        update_library.update_library(tmp_path)
+
+
+def test_handoff_zip_refuses_intermediate_symlink_in_output_source(tmp_path):
+    run_dir = make_run(tmp_path, "run-a")
+    outside = tmp_path / "outside-delivery"
+    outside.mkdir()
+    payload = b"outside handoff\n"
+    (outside / "CP-0.md").write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+    (run_dir / "deliveries/linked").symlink_to(outside)
+
+    folder = tmp_path / "staging"
+    folder.mkdir()
+    run = {
+        "folder": "run-a",
+        "modules": {"CP-0": {"default": "out-0"}},
+        "evidence": {
+            "zip": "downloads/run-a/handoffs.zip",
+            "handoffs": [
+                {
+                    "module": "CP-0",
+                    "name": "CP-0.md",
+                    "href": "downloads/run-a/CP-0.md",
+                }
+            ],
+            "record": {"instructions": []},
+        },
+    }
+    store = {"outputs": {"out-0": {"source": "deliveries/linked/CP-0.md", "sha256": digest}}}
+    with pytest.raises(Refused, match="not a plain file"):
+        update_library.handoff_zip(folder, tmp_path, run, store)
+
+
+def test_update_library_preserves_prior_refusal_when_staging_cleanup_fails(
+    tmp_path, monkeypatch, caplog
+):
+    make_run(tmp_path, "run-a")
+    created_ro: list[Path] = []
+
+    def failing_build_into(folder: Path, workspace: Path, library: object) -> None:
+        locked = folder / "ro"
+        locked.mkdir()
+        (locked / "f.txt").write_text("x", encoding="utf-8")
+        locked.chmod(0o555)
+        created_ro.append(locked)
+        raise Refused("original refusal from build_into")
+
+    monkeypatch.setattr(update_library, "build_into", failing_build_into)
+    try:
+        with (
+            caplog.at_level("WARNING", logger=update_library.__name__),
+            pytest.raises(Refused, match="original refusal from build_into"),
+        ):
+            update_library.update_library(tmp_path)
+        assert "Could not remove staging" in caplog.text
+    finally:
+        for locked in created_ro:
+            if locked.exists():
+                locked.chmod(0o755)
+
+
+def test_cp8_verdicts_refuses_symlinked_runs_root_and_run_dir(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    payload = b"## Findings\n### Bottom line\nOutside CP-8\n"
+    (outside / "CP-8.md").write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs/run-a").symlink_to(outside)
+
+    store = {"outputs": {"out-8": {"source": "CP-8.md", "sha256": digest}}}
+    run = {"folder": "run-a", "modules": {"CP-8": {"default": "out-8"}}}
+    pack = {"modules": [], "measures": {}}
+
+    verdicts, problem = update_library.cp8_verdicts(tmp_path, store, run, pack)
+    assert verdicts is None and problem is not None
+
+    ws2 = tmp_path / "ws2"
+    ws2.mkdir()
+    (ws2 / "runs").symlink_to(tmp_path / "runs")
+    verdicts2, problem2 = update_library.cp8_verdicts(ws2, store, run, pack)
+    assert verdicts2 is None and problem2 is not None
+
+
+def test_handoff_zip_refuses_symlinked_runs_root_and_missing_workflow(tmp_path):
+    run_dir = make_run(tmp_path, "run-a")
+    folder = tmp_path / "staging"
+    folder.mkdir()
+    run = {
+        "folder": "run-a",
+        "modules": {},
+        "evidence": {
+            "zip": None,
+            "handoffs": [],
+            "record": {"instructions": [{"module": "CP-0", "href": "downloads/run-a/i.md"}]},
+        },
+    }
+    (run_dir / "workflow.json").unlink()
+    with pytest.raises(Refused, match="workflow.json could not be read"):
+        update_library.handoff_zip(folder, tmp_path, run, {"outputs": {}})
+
+    ws2 = tmp_path / "ws2"
+    ws2.mkdir()
+    (ws2 / "runs").symlink_to(tmp_path / "runs")
+    with pytest.raises(Refused, match="not a plain file"):
+        update_library.handoff_zip(folder, ws2, run, {"outputs": {}})
