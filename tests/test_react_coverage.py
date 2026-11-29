@@ -524,3 +524,114 @@ def test_cp_l10_reads_by_the_runs_pathway_and_other_runs_keep_the_registry_title
     }
     assert titles["a1"]["CP-L10"] == "Credit screening"
     assert titles["b1"]["CP-L10"] == "Short credit snapshot"
+
+
+def test_coverage_extracts_facts_only_for_each_issuers_newest_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_specs = [
+        ("a-2025", "alpha", "Alpha plc", "Aerospace", "2025-12-31"),
+        ("b-2025", "beta", "Beta SA", None, "2025-06-30"),
+        ("a-2024", "alpha", "Alpha plc", "Aerospace", "2024-12-31"),
+        ("a-2026", "alpha", "Alpha plc", "Aerospace", "2026-12-31"),
+        ("b-2026", "beta", "Beta SA", None, "2026-06-30"),
+    ]
+    outputs: list[dict[str, Any]] = []
+    runs_map: dict[str, dict[str, Any]] = {}
+    handoffs: dict[str, list[dict[str, Any]]] = {}
+    catalogue_real: list[dict[str, str]] = []
+    for key, issuer_key, name, sector, as_of in run_specs:
+        cp1 = _output(
+            "CP-1",
+            key,
+            f"1{key}".ljust(64, "0"),
+            charts=[{"title": "Leverage", "table": 20, "unit": "x", "columns": [1, 2]}],
+        )
+        cp2 = _output("CP-2", key, f"2{key}".ljust(64, "0"), summary=SUMMARY)
+        outputs.extend((cp1, cp2))
+        handoffs[cp1["sha256"]] = [
+            {"heading": "Chart data: leverage", "level": 3, "line": 19, "blocks": [LEVERAGE]}
+        ]
+        handoffs[cp2["sha256"]] = []
+        runs_map[key] = {
+            "folder": f"folder-{key}",
+            "issuerKey": issuer_key,
+            "pathway": "credit_snapshot",
+            "requested": ["CP-1", "CP-2"],
+            "sector": sector,
+            "modules": {
+                "CP-1": {"outputs": [cp1["id"]], "default": cp1["id"]},
+                "CP-2": {"outputs": [cp2["id"]], "default": cp2["id"]},
+            },
+        }
+        catalogue_real.append({"id": f"folder-{key}", "name": name, "date": as_of})
+
+    snapshot: dict[str, Any] = {
+        "catalogue": {"real": catalogue_real},
+        "workspace": {
+            "runs": runs_map,
+            "outputs": {o["id"]: o for o in outputs},
+            "handoffs": handoffs,
+        },
+    }
+
+    calls: list[tuple[str, str]] = []
+    original = coverage._output_facts
+
+    def spy(
+        code: str,
+        output: dict[str, Any],
+        sections: list[dict[str, Any]],
+        *args: Any,
+        **kwargs: Any,
+    ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        calls.append((code, str(output["run"])))
+        return original(code, output, sections, *args, **kwargs)
+
+    monkeypatch.setattr(coverage, "_output_facts", spy)
+    page = coverage.coverage(snapshot)
+    assert page is not None
+
+    assert page["columns"] == coverage.columns()
+    assert [(i["key"], [r["key"] for r in i["runs"]]) for i in page["issuers"]] == [
+        ("alpha", ["a-2026", "a-2025", "a-2024"]),
+        ("beta", ["b-2026", "b-2025"]),
+    ]
+    for issuer in page["issuers"]:
+        for run in issuer["runs"]:
+            assert run["cells"]["CP-1"] == {"state": "assessed", "gaps": 1}
+            assert run["cells"]["CP-2"] == {"state": "assessed", "gaps": 0}
+
+    assert [f["id"] for f in page["fields"]] == [
+        "cp-1/leverage/total-debt-ebitda",
+        "cp-1/leverage/net-debt-ebitda",
+        "cp-2/reader-summary/bottomline",
+        "cp-2/reader-summary/confidence",
+        "cp-2/reader-summary/limitation",
+        "cp-2/reader-summary/finding",
+    ]
+    assert len(page["facts"]) == 16
+    assert [(f["issuer"], f["run"], f["field"], f["text"]) for f in page["facts"]] == [
+        ("alpha", "a-2026", "cp-1/leverage/total-debt-ebitda", "5.1"),
+        ("alpha", "a-2026", "cp-1/leverage/net-debt-ebitda", "4.6"),
+        ("alpha", "a-2026", "cp-1/leverage/total-debt-ebitda", "4.8"),
+        ("alpha", "a-2026", "cp-1/leverage/net-debt-ebitda", "Not supplied: cash not stated"),
+        ("alpha", "a-2026", "cp-2/reader-summary/bottomline", "Leverage is falling."),
+        ("alpha", "a-2026", "cp-2/reader-summary/confidence", "Medium"),
+        ("alpha", "a-2026", "cp-2/reader-summary/limitation", "One year of data."),
+        ("alpha", "a-2026", "cp-2/reader-summary/finding", "Cash covers 2026."),
+        ("beta", "b-2026", "cp-1/leverage/total-debt-ebitda", "5.1"),
+        ("beta", "b-2026", "cp-1/leverage/net-debt-ebitda", "4.6"),
+        ("beta", "b-2026", "cp-1/leverage/total-debt-ebitda", "4.8"),
+        ("beta", "b-2026", "cp-1/leverage/net-debt-ebitda", "Not supplied: cash not stated"),
+        ("beta", "b-2026", "cp-2/reader-summary/bottomline", "Leverage is falling."),
+        ("beta", "b-2026", "cp-2/reader-summary/confidence", "Medium"),
+        ("beta", "b-2026", "cp-2/reader-summary/limitation", "One year of data."),
+        ("beta", "b-2026", "cp-2/reader-summary/finding", "Cash covers 2026."),
+    ]
+    assert calls == [
+        ("CP-1", "a-2026"),
+        ("CP-2", "a-2026"),
+        ("CP-1", "b-2026"),
+        ("CP-2", "b-2026"),
+    ]
