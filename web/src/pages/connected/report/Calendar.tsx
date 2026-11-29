@@ -14,7 +14,13 @@ import {
   type Table,
 } from "../publishedReport";
 import { EventAxis } from "../visuals/EventAxis";
-import { EVENT_HEADERS, eventRecords, recordedRange, type EventRecord } from "../visuals/EventLane";
+import {
+  EVENT_HEADERS,
+  EVENT_LANES,
+  eventRecords,
+  recordedRange,
+  type EventRecord,
+} from "../visuals/EventLane";
 import { asOfDate } from "../runFigures";
 import { publishedTables, word } from "../visuals/visualData";
 import { Bento, GapNote, Tile, Well } from "./overview/Tile";
@@ -249,6 +255,21 @@ function isHistoricalStatus(status: string) {
   return status === "Historical" || status.startsWith("Historical — ");
 }
 
+const ROUTINE_FILING_SIGNATURE =
+  /\b(?:10-[KQ]|20-F|8-K)\b.*\bsignatures?\b|\bsignatures?\b.*\b(?:10-[KQ]|20-F|8-K)\b|\b(?:routine\s+)?(?:filing|10-[KQ])\s+signatures?\b|\badministrative\s+filing\b|\bsignature\s+page\b|\b(?:10-[KQ]|filing)\s+certifications?\b/iu;
+
+function isRoutineFilingSignature(row: CalendarRow) {
+  return (
+    ROUTINE_FILING_SIGNATURE.test(row.cells[3] ?? "") ||
+    ROUTINE_FILING_SIGNATURE.test(row.cells[6] ?? "")
+  );
+}
+
+function statusLane(status: string | undefined) {
+  if (!status) return undefined;
+  return EVENT_LANES.find((lane) => status === lane || status.startsWith(`${lane} — `));
+}
+
 function EventSource({ href, name }: { href: string; name: string }) {
   return (
     <PublishedSource href={href} name={name} linkLabel={`Source for ${name}`}>
@@ -276,14 +297,21 @@ const CELL = cx(
 );
 
 function DateCell({ cells }: { cells: string[] }) {
+  const published = cells[2];
   return (
     <td data-label="Date" className={CELL}>
       <span className="min-w-0">
-        <span className="font-mono tabular-nums">{cells[0] || <Missing />}</span>{" "}
+        <span className="cs-num font-mono whitespace-nowrap tabular-nums">
+          {cells[0] || <Missing />}
+        </span>{" "}
         <span className="text-text-tertiary">{cells[1]}</span>
         <span className="text-caption text-text-tertiary">
           {" · Published "}
-          <span>{cells[2] || <Missing />}</span>
+          <span
+            className={published && /^\d/.test(published) ? "cs-num whitespace-nowrap" : undefined}
+          >
+            {published || <Missing />}
+          </span>
         </span>
       </span>
     </td>
@@ -300,7 +328,7 @@ function EventsTable({ rows, rowId }: { rows: CalendarRow[]; rowId: (index: numb
             <th
               key={heading}
               scope="col"
-              className="px-3 py-2 text-left font-medium whitespace-nowrap text-text-tertiary"
+              className="sticky top-[var(--cs-topbar-h)] z-10 bg-[var(--cs-surface-muted)] px-3 py-2 text-left font-medium whitespace-nowrap text-text-tertiary"
             >
               {heading}
             </th>
@@ -308,35 +336,45 @@ function EventsTable({ rows, rowId }: { rows: CalendarRow[]; rowId: (index: numb
         </tr>
       </thead>
       <tbody className={STACK}>
-        {rows.map(({ cells, owner, href }, index) => (
-          <tr
-            key={index}
-            id={rowId(index)}
-            tabIndex={-1}
-            className="group/trace relative border-b border-border-hairline outline-hidden focus:ring-2 focus:ring-focus focus:ring-inset max-[800px]:block max-[800px]:px-3 max-[800px]:py-3"
-          >
-            <th
-              scope="row"
-              data-label="Event"
-              className={cx(CELL, "font-medium max-[800px]:text-body")}
+        {rows.map(({ cells, owner, href }, index) => {
+          const status = cells[4];
+          const relevance = cells[6];
+          return (
+            <tr
+              key={index}
+              id={rowId(index)}
+              tabIndex={-1}
+              className="group/trace relative border-b border-border-hairline outline-hidden focus:ring-2 focus:ring-focus focus:ring-inset max-[800px]:block max-[800px]:px-3 max-[800px]:py-3"
             >
-              {eventName(cells)}
-            </th>
-            <DateCell cells={cells} />
-            {[
-              ["Status", cells[4]],
-              ["Credit relevance", cells[6]],
-              ["Module", owner],
-            ].map(([label, value]) => (
-              <td key={label} data-label={label} className={CELL}>
-                <span className="min-w-0">{value || <Missing />}</span>
+              <th
+                scope="row"
+                data-label="Event"
+                className={cx(CELL, "font-medium max-[800px]:text-body")}
+              >
+                {eventName(cells)}
+              </th>
+              <DateCell cells={cells} />
+              <td data-label="Status" className={CELL}>
+                {status ? (
+                  <span className="cs-cal-status" data-lane={statusLane(status)}>
+                    {status}
+                  </span>
+                ) : (
+                  <Missing />
+                )}
               </td>
-            ))}
-            <td data-label="Evidence trace" className={CELL}>
-              <EventSource href={href} name={`${eventName(cells)} · ${owner}`} />
-            </td>
-          </tr>
-        ))}
+              <td data-label="Credit relevance" className={CELL}>
+                {relevance ? <span className="cs-cal-kind">{relevance}</span> : <Missing />}
+              </td>
+              <td data-label="Module" className={CELL}>
+                <span className="min-w-0">{owner || <Missing />}</span>
+              </td>
+              <td data-label="Evidence trace" className={CELL}>
+                <EventSource href={href} name={`${eventName(cells)} · ${owner}`} />
+              </td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );
@@ -456,7 +494,11 @@ function UnplacedTable({ owner, events }: { owner: string; events: UnplacedEvent
               {values.map((value, at) => (
                 <KitTable.Cell
                   key={at}
-                  className={at === 0 || at === 2 ? "tabular-nums" : undefined}
+                  className={
+                    at === 0 || at === 2
+                      ? cx("cs-num tabular-nums", /^\d/.test(value) && "whitespace-nowrap")
+                      : undefined
+                  }
                 >
                   {value}
                 </KitTable.Cell>
@@ -512,20 +554,45 @@ export function Calendar({
   calendar: ReturnType<typeof buildCalendar>;
   asOf?: string | null;
 }) {
+  const [hideRoutineSignatures, setHideRoutineSignatures] = useState(false);
+  const visibleRows = hideRoutineSignatures
+    ? calendar.rows.filter((row) => !isRoutineFilingSignature(row))
+    : calendar.rows;
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-x-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h2 className="font-display text-h3 text-text-primary">Issuer calendar</h2>
-        <a
-          href="#overview"
-          className="inline-flex min-h-8 items-center rounded-ds-sm text-small text-text-secondary underline underline-offset-4 hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11"
-        >
-          Overview
-        </a>
+        <div className="flex flex-wrap items-center gap-4">
+          {calendar.rows.length > 0 && (
+            <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-ds-sm px-1 text-small text-text-secondary select-none">
+              <input
+                type="checkbox"
+                checked={hideRoutineSignatures}
+                onChange={(event) => {
+                  setHideRoutineSignatures(event.currentTarget.checked);
+                }}
+                className="size-4 rounded-ds-xs border border-border-control accent-[var(--cs-accent)]"
+              />
+              <span>Hide routine filing signatures</span>
+            </label>
+          )}
+          <a
+            href="#overview"
+            className="inline-flex min-h-8 items-center rounded-ds-sm text-small text-text-secondary underline underline-offset-4 hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11"
+          >
+            Overview
+          </a>
+        </div>
       </div>
       <Bento>
-        {calendar.rows.length ? (
-          <CalendarFigure rows={calendar.rows} asOf={asOf} />
+        {visibleRows.length ? (
+          <CalendarFigure rows={visibleRows} asOf={asOf} />
+        ) : calendar.rows.length ? (
+          <Tile span={12} label="Dated events" title="Dated events">
+            <p role="status" className="text-small text-text-secondary">
+              All dated events are hidden by the routine filing signatures filter.
+            </p>
+          </Tile>
         ) : (
           <Tile span={12} label="Dated events" tone="gap">
             <GapNote>{emptySentence(calendar)}</GapNote>

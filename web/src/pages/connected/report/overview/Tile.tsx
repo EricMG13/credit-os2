@@ -19,7 +19,7 @@ const TONES = {
 
 /** The 12-column bento the Overview is laid on; a tile's span is its rank. */
 export function Bento({ children }: { children: ReactNode }) {
-  return <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">{children}</div>;
+  return <div className="cs-bento grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">{children}</div>;
 }
 
 /** The small tile head: the 14 px (ramp `small`) heading and, at its right, a quiet caption and the trace. */
@@ -91,8 +91,9 @@ export function Tile({
       id={id}
       tabIndex={id === undefined ? undefined : -1}
       aria-label={label}
+      data-tone={tone}
       className={cx(
-        "flex min-w-0 flex-col gap-4 rounded-ds-lg border p-5 sm:p-6",
+        "cs-report-tile flex min-w-0 flex-col gap-4 rounded-ds-lg border p-5 sm:p-6",
         id !== undefined &&
           "outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2",
         SPANS[span],
@@ -140,7 +141,7 @@ export function GapNote({ className, children }: { className?: string; children:
   return (
     <div
       className={cx(
-        "gap-hatch flex min-h-24 items-center justify-center rounded-ds-sm border border-dashed border-border-gap p-4 text-center text-small text-gap-text",
+        "cs-report-gap-note gap-hatch flex min-h-24 items-center justify-center rounded-ds-sm border border-dashed border-border-gap p-4 text-center text-small text-gap-text",
         className,
       )}
     >
@@ -156,7 +157,12 @@ export function GapNote({ className, children }: { className?: string; children:
  */
 export function GapSentence({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <p className={cx("flex min-w-0 items-start gap-2 text-small text-gap-text", className)}>
+    <p
+      className={cx(
+        "cs-report-gap-sentence flex min-w-0 items-start gap-2 text-small text-gap-text",
+        className,
+      )}
+    >
       <span
         aria-hidden="true"
         className="gap-hatch mt-0.5 size-4 flex-none rounded-ds-xs border border-dashed border-border-gap"
@@ -169,6 +175,8 @@ export function GapSentence({ className, children }: { className?: string; child
 /** A figure in mono, tabular numerals. */
 export function Figure({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <span className={cx("font-mono text-text-primary tabular-nums", className)}>{children}</span>
+    <span className={cx("cs-num font-mono text-text-primary tabular-nums", className)}>
+      {children}
+    </span>
   );
 }

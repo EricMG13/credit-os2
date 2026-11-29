@@ -73,36 +73,38 @@ export function ComparisonTable({
   // the row already has its one trace control, so each cell is drawn without its references.
   const drawn = evidence ? rows : rows.map((cells) => cells.map(readerCell));
   return (
-    <PublishedTable
-      evidence
-      pathway={pathway}
-      rowSource={
-        source &&
-        ((line, label) => {
-          const href = source(label, line);
-          return (
-            href && (
-              <PublishedSource href={href} name={label}>
-                Comparison row
-              </PublishedSource>
-            )
-          );
-        })
-      }
-      table={{
-        type: "table",
-        line: 0,
-        headers: [
-          "Measure",
-          "Earlier",
-          "Current",
-          "Difference",
-          "Comparability",
-          "Analysis change",
-        ],
-        rows: drawn.map((cells, line) => ({ cells, line })),
-      }}
-    />
+    <div className="cs-comparison-table min-w-0">
+      <PublishedTable
+        evidence
+        pathway={pathway}
+        rowSource={
+          source &&
+          ((line, label) => {
+            const href = source(label, line);
+            return (
+              href && (
+                <PublishedSource href={href} name={label}>
+                  Comparison row
+                </PublishedSource>
+              )
+            );
+          })
+        }
+        table={{
+          type: "table",
+          line: 0,
+          headers: [
+            "Measure",
+            "Earlier",
+            "Current",
+            "Difference",
+            "Comparability",
+            "Analysis change",
+          ],
+          rows: drawn.map((cells, line) => ({ cells, line })),
+        }}
+      />
+    </div>
   );
 }
 
@@ -197,11 +199,11 @@ function ComparedDates({ change }: { change: PublishedChanges }) {
   if (!prior?.as_of || !current?.as_of) return null;
   return (
     <p className="flex flex-wrap items-center gap-2 text-small text-text-secondary">
-      <span className="rounded-ds-xs bg-surface-subtle px-2 py-1">
+      <span className="cs-num rounded-ds-xs bg-surface-subtle px-2 py-1 whitespace-nowrap">
         Earlier run, as of {asOfDate(prior.as_of)}
       </span>
       <ArrowRight aria-hidden="true" className="size-4 text-text-tertiary" />
-      <span className="rounded-ds-xs bg-surface-selected px-2 py-1 text-text-link">
+      <span className="cs-num rounded-ds-xs bg-surface-selected px-2 py-1 whitespace-nowrap text-text-link">
         This run, as of {asOfDate(current.as_of)}
       </span>
     </p>

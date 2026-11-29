@@ -283,4 +283,44 @@ describe("report wayfinding", () => {
     view.unmount();
     expect(document.title).toBe("Credit OS");
   });
+
+  it("renders report routes inside CleanShell and registers report tabs in CommandPalette", async () => {
+    useSnapshot();
+    open("#overview");
+    await screen.findByRole("navigation", { name: "Report sections" });
+    expect(document.querySelector(".cs-root")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    const palette = screen.getByRole("dialog", { name: "Command palette" });
+    const options = within(palette).getAllByRole("option");
+    for (const name of [
+      "Overview",
+      "Changes",
+      "Modules",
+      "Forecast",
+      "Evidence",
+      "Deliverables",
+      "Calendar",
+      "Runs",
+    ]) {
+      expect(options.some((opt) => within(opt).queryByText(name) !== null)).toBe(true);
+    }
+  });
+
+  it("calls window.scrollTo(0, 0) on tab switch inside CleanShell (non-scrolling .cs-main)", async () => {
+    const scrollTo = vi.fn();
+    vi.stubGlobal("scrollTo", scrollTo);
+    useSnapshot();
+    open("#overview");
+    await screen.findByRole("navigation", { name: "Report sections" });
+    const main = screen.getByRole("main");
+    expect(main).toHaveClass("cs-main");
+    expect(main).not.toHaveClass("overflow-y-auto");
+    scrollTo.mockClear();
+    act(() => {
+      window.location.hash = "#changes";
+    });
+    await waitFor(() => {
+      expect(scrollTo).toHaveBeenCalledWith(0, 0);
+    });
+  });
 });

@@ -20,7 +20,7 @@ const metricLabels = [
   ["cash", "Cash"],
 ] as const;
 
-const tile = `${TRACE_HOST} rounded-ds-md border border-border-hairline bg-surface-card p-4 lg:row-span-2 lg:grid lg:grid-rows-subgrid lg:gap-y-0`;
+const tile = `${TRACE_HOST} cs-headline-tile rounded-ds-md border border-border-hairline bg-surface-card p-4 lg:row-span-2 lg:grid lg:grid-rows-subgrid lg:gap-y-0`;
 /** The label leaves room for the control at the tile's top right. */
 const label = (traceable: boolean) => `text-sm text-text-secondary${traceable ? " pr-9" : ""}`;
 
@@ -197,7 +197,7 @@ export function HeadlineFigures({
             <div className={tile} key={name}>
               <dt className={label(Boolean(source || load))}>{name}</dt>
               <dd className="mt-1">
-                <div className="font-display text-h3 whitespace-nowrap tabular-nums">
+                <div className="cs-num font-display text-h3 whitespace-nowrap tabular-nums">
                   {withUnit(figure.value, figure.unit)}
                 </div>
                 {figure.prior && figure.change != null && (
