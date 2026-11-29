@@ -52,8 +52,10 @@ def _account_payload(account: store.Account) -> dict[str, object]:
     }
 
 
-def _account_reply(account: store.Account) -> http_base.Reply:
-    return http_base.Reply(200, {"account": _account_payload(account)})
+def _account_reply(
+    account: store.Account, *, headers: dict[str, str] | None = None
+) -> http_base.Reply:
+    return http_base.Reply(200, {"account": _account_payload(account)}, headers)
 
 
 def _cookie_value(headers: list[str], name: str, pattern: re.Pattern[str]) -> str | None:
@@ -565,16 +567,17 @@ class AuthRoutes:
     def _passcode(
         self, handler: http_base.Handler, account: store.Account | None
     ) -> http_base.Reply:
+        cookie_name = auth_gate.session_cookie_name(handler)
         token = auth_gate.session_token(
             handler.headers.get_all("Cookie") or [],
-            name=auth_gate.session_cookie_name(handler),
+            name=cookie_name,
         )
         if account is None or token is None:
             return http_base.refuse(401, "sign in first")
         passcode = self._passcode_value(handler)
         db = store.open_db(self._config.accounts_dir, create=False)
         try:
-            attempt = registration.redeem_passcode(
+            attempt, new_token = registration.redeem_passcode_and_rotate(
                 db, token, passcode=passcode, now=datetime.now(UTC)
             )
             refreshed = store.account_by_id(db, account.id)
@@ -584,7 +587,21 @@ class AuthRoutes:
                 return http_base.refuse(403, "wrong passcode")
             if attempt == "locked":
                 return http_base.refuse(429, "locked")
-            return _account_reply(refreshed)
+            if new_token is None:
+                return http_base.refuse(401, "sign in first")
+            return _account_reply(
+                refreshed,
+                headers={
+                    "Set-Cookie": _cookie(
+                        name=cookie_name,
+                        value=new_token,
+                        path="/",
+                        max_age=int(sessions.SESSION_LENGTH.total_seconds()),
+                        secure=_is_secure(handler),
+                    ),
+                    **_security_headers(),
+                },
+            )
         finally:
             db.close()
 

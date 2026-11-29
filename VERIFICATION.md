@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-29 — Phase 3 Slice 3A-2 (Auth Passcode Session Rotation, Unconfigured `serve(sign_in=True)` Guard, Coverage `_blocked` & `_stated_gaps`)
+
+- Base `origin/main` (`71e13372e`), branch `fix/phase-3a2-auth-cards-coverage` (findings `M-33`, `M-29`, `M-30`).
+- Scope: `sessions.py` + `registration.py` + `auth_routes.py` (atomic `redeem_passcode_and_rotate` under single `write_transaction`, old `token_hash` deleted + fresh 12h token minted + rotated `Set-Cookie` on `200`, unchanged session/no cookie on `401`/`403`/`429`, updated raw-HTTP auth & HTTPS `__Host-` proxy tests to verify rotation & old-token revocation), `react_frontend/__init__.py` (guard `serve(..., sign_in=True)` with `auth_config is None` before `signal_host.running` while keeping gate-only `make_server` tests valid), `library_cards.py` (`_blocked` checks `state.declared == "Blocked"` / `state.established is False` before `Bottom line`; `_candidate` `state=None`-safe), `coverage.py` (anchored possessive ReDoS-safe `_NO_GAP`, multi-line/`Basis:` `_is_no_gap_text`, placeholder/source-column `_is_no_gap_row`).
+- Gates: `uv run python tools/quality_gate.py --base origin/main` exit 0 (`0` findings), `uv run lint-imports` exit 0 (`4 kept`), `256 passed` across 13 auth/coverage/cards/publication suites, `19 passed` in `test_repo_rules.py`, all 3 adversary probes exit 0 (8-thread DB & 6-thread HTTP rotation race, zero `SignalHost.recover`/`Loop.run_once` before `ValueError`, `< 0.4 ms` ReDoS), `0` net added suppressions, `<= 800` changed lines.
+- Reviews & Ledger: `mx-precise` PASS (`H=0/M=0/L=0`), `mx-adversary` Round 1 FAIL (`2M/1L`) → `mx-feature` Fix Round 1 → `mx-adversary` Round 1 Re-Review PASS (`H=0/M=0/L=0`), `confidence-review` & `rewrite-tournament` clean, fresh whole-branch `mx-architect` `adversarial-reviewer` PASS (`H=0/M=0`). Ledger: `agent=mx-feature model=flash fix-rounds=1 gates-first-pass=y`.
+- Not verified: Full weekly pytest suite, live browser Entra OIDC UI flow, frontend (`web/`) suites (no web files touched), GitNexus (index-only failed on invalid UTF-8 at 85%).
+
 ## 2026-11-29 — Phase 3 Slice 3A-1 (Library Publication, `sha256` Default, HTTP Deadlines/Per-IP & IPv6)
 
 - Base `origin/main` (`71e13372e`), branch `fix/phase-3a1-server-library-network` (findings `M-15`, `M-16`, `M-17`, `M-19`; `M-18` verified already resolved on `origin/main` via `_fetch_key`, `285 passed`).
@@ -951,11 +959,3 @@ then 5; the narrow layout and the controls listed below.
 - Gates at `a62df0de`, reported by the PR's controller: `tools/quality_gate.py`, `lint-imports`, and `tests/test_cp2_scorecard.py`, `tests/test_reference_portfolios.py`, `tests/test_quality_gate.py` (359 tests): exit 0. Mutation (`mutmut` 3.8.1): 971 mutants, 942 killed, 29 survivors justified as equivalent or reason-text only.
 - Reviews: three task reviews, a calculation audit (arithmetic correct by hand; 1 High and 6 Medium in limit-row matching, fixed) and the whole-branch review (1 High, 2 Medium, fixed in one wave, re-review approved). The limit code took four fix rounds and a fix wave; the fourth round and the sector-name fix were allowed by the owner. A limit row the code cannot tie to the issuer that the file shows breached, or shows nothing readable on, is "not read" and counted on the result, never a silent "does not apply".
 - Not verified: limit wording outside the closed word lists (such rows come out "not read"); any real constraints or holdings file; units (levels are taken in basis points, conversion is PR 4's); the 29 surviving mutants' equivalence by a second tool; the reason wording with a reader. Parked for the owner: with two equally attractive instruments the limit check rests on the first listed.
-
-## 2026-11-25 — Prose rules to checks: repo-rules tests and gitleaks in CI (branch `claude/prose-to-checks`)
-
-- Scope: `tests/test_repo_rules.py` (14 tests, fast-tests job) checks `VERIFICATION.md` < 1000 lines, `AGENTS.md`/`CLAUDE.md` ≤ 200, no tracked credential files, no `.superpowers/` tracked, no provider secrets in workflows, the two tracked `.xlsx` inputs, and at most one allowed workbook writer in `src/`/`apps/` (none today). Answer keys hand-written; reviewer probe `task1_workbook_import_forms.py` exit 0.
-- `secrets` job: gitleaks 8.30.1 (SHA-256 pinned) over tracked files, archives to depth 2, inline allows ignored; on PRs also every commit in `origin/<base>..HEAD`, failing closed when that range cannot be resolved (adversary probes exit 0); local run exit 0; planted fake key exit 1; same key under an allowlisted path exit 0 (accepted blind spot: `docs/work-pc/`, `docs/audit/2026-11-16-final/`, 43 digest findings, none a credential).
-- Oldest entries (2026-11-16, 42 lines with the separator) trimmed; git history keeps them.
-- CI on ubuntu-latest: fast-tests and the `secrets` job (tree and PR-history steps) passed on PR 95. Pre-merge fixes: download retry, `secrets.GITHUB_TOKEN`/`needs.secrets` and credential-name false positives (tests first).
-- Not verified: the curl retry path; rewrite-tournament skipped (test-only and sub-15-line scripts).

@@ -635,3 +635,197 @@ def test_coverage_extracts_facts_only_for_each_issuers_newest_run(
         ("CP-1", "b-2026"),
         ("CP-2", "b-2026"),
     ]
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"declared": "Blocked"},
+        {"declared": "Blocked", "established": None},
+        {"declared": "Blocked", "established": True},
+        {"established": False},
+    ],
+)
+def test_declared_blocked_or_unestablished_output_is_not_assessable_and_yields_no_facts(
+    state: dict[str, Any],
+) -> None:
+    snapshot = _snapshot()
+    cp2 = snapshot["workspace"]["outputs"]["a1/CP-2.md"]
+    cp2["state"] = state
+    cp2_sections = [
+        {"heading": "Findings", "level": 2, "line": 1, "blocks": []},
+        {
+            "heading": "Bottom line",
+            "level": 3,
+            "line": 2,
+            "blocks": [{"type": "text", "line": 3, "end": 4, "text": "Revenue grew 5%."}],
+        },
+    ]
+    snapshot["workspace"]["handoffs"][cp2["sha256"]] = cp2_sections
+    page = coverage.coverage(snapshot)
+    assert page is not None
+    alpha = page["issuers"][0]["runs"][0]
+    assert alpha["cells"]["CP-2"] == {"state": "not-assessable"}
+    assert [f for f in page["facts"] if f["field"].startswith("cp-2/")] == []
+
+
+@pytest.mark.parametrize(
+    ("blocks", "expected_gaps"),
+    [
+        (
+            [
+                {
+                    "type": "text",
+                    "line": 2,
+                    "end": 2,
+                    "text": "None of the leases were provided in FY2024.",
+                }
+            ],
+            1,
+        ),
+        (
+            [
+                {
+                    "type": "text",
+                    "line": 2,
+                    "end": 2,
+                    "text": "No gaps in EBITDA, but lease footnote is missing.",
+                }
+            ],
+            1,
+        ),
+        ([{"type": "text", "line": 2, "end": 2, "text": "None."}], 0),
+        ([{"type": "text", "line": 2, "end": 2, "text": "- None identified."}], 0),
+        ([{"type": "text", "line": 2, "end": 2, "text": "No gaps."}], 0),
+        ([{"type": "text", "line": 2, "end": 2, "text": "N/A."}], 0),
+        ([{"type": "text", "line": 2, "end": 2, "text": "—"}], 0),
+        (
+            [
+                {
+                    "type": "table",
+                    "line": 2,
+                    "headers": ["Item", "Note"],
+                    "rows": [{"line": 4, "cells": ["None", "—"]}],
+                }
+            ],
+            0,
+        ),
+        (
+            [
+                {
+                    "type": "table",
+                    "line": 2,
+                    "headers": ["Item", "Note"],
+                    "rows": [{"line": 4, "cells": ["N/A", ""]}],
+                }
+            ],
+            0,
+        ),
+        (
+            [
+                {
+                    "type": "table",
+                    "line": 2,
+                    "headers": ["Item", "Note"],
+                    "rows": [{"line": 4, "cells": ["Lease schedule", "None provided"]}],
+                }
+            ],
+            1,
+        ),
+        (
+            [
+                {
+                    "type": "text",
+                    "line": 2,
+                    "end": 3,
+                    "text": "None identified.\nBasis: Source readiness (CP-0)",
+                }
+            ],
+            0,
+        ),
+        (
+            [
+                {
+                    "type": "text",
+                    "line": 2,
+                    "end": 3,
+                    "text": "- None identified.\nBasis: filing.pdf, page 2",
+                }
+            ],
+            0,
+        ),
+        (
+            [
+                {
+                    "type": "text",
+                    "line": 2,
+                    "end": 2,
+                    "text": "Basis: Source readiness (CP-0)",
+                }
+            ],
+            0,
+        ),
+        ([{"type": "text", "line": 2, "end": 3, "text": "* None.\n* None."}], 0),
+        (
+            [
+                {
+                    "type": "text",
+                    "line": 2,
+                    "end": 3,
+                    "text": "None identified.\nNo material gaps noted.",
+                }
+            ],
+            0,
+        ),
+        ([{"type": "text", "line": 2, "end": 2, "text": "N.A."}], 0),
+        ([{"type": "text", "line": 2, "end": 2, "text": "Nil."}], 0),
+        ([{"type": "text", "line": 2, "end": 2, "text": "None;"}], 0),
+        ([{"type": "text", "line": 2, "end": 2, "text": "None — no gaps identified."}], 0),
+        ([{"type": "text", "line": 2, "end": 2, "text": "**None.**"}], 0),
+        (
+            [
+                {
+                    "type": "table",
+                    "line": 2,
+                    "headers": ["Gap", "Source"],
+                    "rows": [{"line": 4, "cells": ["None identified", "Source readiness (CP-0)"]}],
+                }
+            ],
+            0,
+        ),
+        (
+            [
+                {
+                    "type": "text",
+                    "line": 2,
+                    "end": 3,
+                    "text": "None of the leases were provided\nin FY2024.",
+                }
+            ],
+            1,
+        ),
+        (
+            [
+                {
+                    "type": "text",
+                    "line": 2,
+                    "end": 3,
+                    "text": "- None identified.\n- Lease schedule missing.",
+                }
+            ],
+            1,
+        ),
+    ],
+)
+def test_stated_gaps_distinguishes_substantive_gaps_from_no_gap_placeholders(
+    blocks: list[dict[str, Any]], expected_gaps: int
+) -> None:
+    snapshot = _snapshot()
+    cp2 = snapshot["workspace"]["outputs"]["a1/CP-2.md"]
+    snapshot["workspace"]["handoffs"][cp2["sha256"]] = [
+        {"heading": "Gaps", "level": 2, "line": 1, "blocks": blocks}
+    ]
+    page = coverage.coverage(snapshot)
+    assert page is not None
+    alpha = page["issuers"][0]["runs"][0]
+    assert alpha["cells"]["CP-2"] == {"state": "assessed", "gaps": expected_gaps}

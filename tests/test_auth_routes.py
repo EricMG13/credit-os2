@@ -612,6 +612,21 @@ def test_wrong_verified_identity_claims_are_denied_without_registration(
     _assert_no_auth_material(caplog, provider, accounts_dir, ())
 
 
+def _redeem_and_rotate(browser: Browser, cookie: str, passcode: str, expected_role: str) -> str:
+    status, body, headers = browser.request(
+        "POST",
+        "/auth/passcode",
+        cookie=cookie,
+        body=json.dumps({"passcode": passcode}).encode(),
+    )
+    assert status == 200
+    assert json.loads(body)["account"]["profile_type"] == expected_role
+    rotated = _session_token(headers)
+    assert f"credit_os_session={rotated}" != cookie
+    assert browser.request("GET", "/signal/api/me", cookie=cookie)[0] == 401
+    return rotated
+
+
 def test_unauthenticated_passcode_does_not_count_then_admin_promotion_and_signout(
     app: tuple[
         Browser,
@@ -626,14 +641,9 @@ def test_unauthenticated_passcode_does_not_count_then_admin_promotion_and_signou
     browser, provider, accounts_dir, _, _, _ = app
     caplog.set_level(logging.DEBUG)
     unauthenticated = json.dumps({"passcode": ADMIN_PASSCODE}).encode()
-    status, body, _ = browser.request("POST", "/auth/passcode", body=unauthenticated)
-    assert (status, json.loads(body)) == (401, {"error": "sign in first"})
-    status, body, _ = browser.request(
-        "POST",
-        "/auth/passcode?unexpected=credential",
-        body=unauthenticated,
-    )
-    assert (status, json.loads(body)) == (401, {"error": "sign in first"})
+    for path in ("/auth/passcode", "/auth/passcode?unexpected=credential"):
+        status, body, _ = browser.request("POST", path, body=unauthenticated)
+        assert (status, json.loads(body)) == (401, {"error": "sign in first"})
     db = store.open_db(accounts_dir)
     try:
         assert db.execute("SELECT count(*) FROM registration_attempts").fetchone()[0] == 0
@@ -659,27 +669,24 @@ def test_unauthenticated_passcode_does_not_count_then_admin_promotion_and_signou
         403,
         {"error": "only a writer can propose a source"},
     )
+    rotated_tokens: list[str] = []
     for passcode in (ADMIN_PASSCODE, ANALYST_PASSCODE):
-        status, body, _ = browser.request(
-            "POST",
-            "/auth/passcode",
-            cookie=session_cookie,
-            body=json.dumps({"passcode": passcode}).encode(),
-        )
-        assert status == 200
-        assert json.loads(body)["account"]["profile_type"] == "admin"
+        next_token = _redeem_and_rotate(browser, session_cookie, passcode, "admin")
+        rotated_tokens.append(next_token)
+        session_cookie = f"credit_os_session={next_token}"
     status, body, _ = browser.request("GET", "/signal/api/me", cookie=session_cookie)
     assert (status, json.loads(body)) == (200, {"name": "A. Kovac", "role": "owner"})
 
     wrong_passcode = "definitely-wrong-route-passcode"
     for expected in (403, 403, 403, 403, 403, 429):
-        status, body, _ = browser.request(
+        status, body, fail_headers = browser.request(
             "POST",
             "/auth/passcode",
             cookie=session_cookie,
             body=json.dumps({"passcode": wrong_passcode}).encode(),
         )
         assert status == expected
+        assert "Set-Cookie" not in fail_headers
         assert json.loads(body)["error"] == ("locked" if expected == 429 else "wrong passcode")
 
     status, body, headers = browser.request("POST", "/auth/sign-out", cookie=session_cookie)
@@ -702,7 +709,7 @@ def test_unauthenticated_passcode_does_not_count_then_admin_promotion_and_signou
         caplog,
         provider,
         accounts_dir,
-        (ADMIN_PASSCODE, ANALYST_PASSCODE, wrong_passcode, session_token),
+        (ADMIN_PASSCODE, ANALYST_PASSCODE, wrong_passcode, session_token, *rotated_tokens),
     )
 
 
@@ -731,7 +738,7 @@ def test_maximum_length_unicode_admin_passcode_fits_escaped_json_request(
     session = _session_token(headers)
     body = json.dumps({"passcode": maximum_passcode}).encode("utf-8")
     assert len(body) <= 16 * 1024
-    status, response_body, _ = browser.request(
+    status, response_body, promo_headers = browser.request(
         "POST",
         "/auth/passcode",
         cookie=f"credit_os_session={session}",
@@ -739,4 +746,85 @@ def test_maximum_length_unicode_admin_passcode_fits_escaped_json_request(
     )
     assert status == 200
     assert json.loads(response_body)["account"]["profile_type"] == "admin"
-    _assert_no_auth_material(caplog, provider, accounts_dir, (maximum_passcode, session))
+    rotated = _session_token(promo_headers)
+    assert rotated != session
+    old_me = browser.request("GET", "/auth/me", cookie=f"credit_os_session={session}")[1]
+    assert json.loads(old_me) == {"account": None}
+    assert browser.request("GET", "/signal/api/me", cookie=f"credit_os_session={rotated}")[0] == 200
+    _assert_no_auth_material(caplog, provider, accounts_dir, (maximum_passcode, session, rotated))
+
+
+def test_passcode_promotion_rotates_session_token_and_invalidates_prior_session(
+    app: tuple[
+        Browser,
+        LoopbackIdentityProvider,
+        Path,
+        LoopbackHttpClient,
+        list[tuple[str, str]],
+        list[str],
+    ],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import hashlib
+
+    browser, provider, accounts_dir, _, _, _ = app
+    caplog.set_level(logging.DEBUG)
+    flow_cookie, callback, _ = _begin_flow(browser, provider)
+    status, _, headers = _callback_request(browser, flow_cookie, callback)
+    assert status == 303
+    old_token = _session_token(headers)
+    old_cookie = f"credit_os_session={old_token}"
+
+    # Failed passcode must NOT rotate or delete the current session and emits no Set-Cookie.
+    wrong_status, wrong_body, wrong_headers = browser.request(
+        "POST",
+        "/auth/passcode",
+        cookie=old_cookie,
+        body=json.dumps({"passcode": "definitely-wrong-route-passcode"}).encode(),
+    )
+    assert (wrong_status, json.loads(wrong_body)) == (403, {"error": "wrong passcode"})
+    assert "Set-Cookie" not in wrong_headers
+    assert browser.request("GET", "/auth/me", cookie=old_cookie)[0] == 200
+
+    # Successful passcode promotion rotates the session cookie and invalidates the old token.
+    promo_status, promo_body, promo_headers = browser.request(
+        "POST",
+        "/auth/passcode",
+        cookie=old_cookie,
+        body=json.dumps({"passcode": ANALYST_PASSCODE}).encode(),
+    )
+    assert promo_status == 200
+    assert json.loads(promo_body)["account"]["profile_type"] == "analyst"
+    assert promo_headers["Cache-Control"] == "no-store"
+    assert promo_headers["Referrer-Policy"] == "no-referrer"
+    new_token = _session_token(promo_headers)
+    assert new_token != old_token
+    new_cookie = f"credit_os_session={new_token}"
+
+    # Old token is immediately invalidated.
+    old_me_status, old_me_body, _ = browser.request("GET", "/auth/me", cookie=old_cookie)
+    assert (old_me_status, json.loads(old_me_body)) == (200, {"account": None})
+    assert browser.request("GET", "/signal/api/me", cookie=old_cookie)[0] == 401
+
+    # New token works with the elevated role.
+    new_me_status, new_me_body, _ = browser.request("GET", "/signal/api/me", cookie=new_cookie)
+    assert (new_me_status, json.loads(new_me_body)) == (
+        200,
+        {"name": "A. Kovac", "role": "writer"},
+    )
+
+    # DB holds hash(new_token) and does NOT hold hash(old_token).
+    db = store.open_db(accounts_dir)
+    try:
+        hashes = {row["token_hash"] for row in db.execute("SELECT token_hash FROM sessions")}
+        assert hashlib.sha256(new_token.encode()).hexdigest() in hashes
+        assert hashlib.sha256(old_token.encode()).hexdigest() not in hashes
+    finally:
+        db.close()
+
+    _assert_no_auth_material(
+        caplog,
+        provider,
+        accounts_dir,
+        (ANALYST_PASSCODE, old_token, new_token),
+    )

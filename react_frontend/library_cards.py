@@ -165,6 +165,11 @@ def _designated_output(
 
 def _blocked(output: dict[str, Any], sections: list[dict[str, Any]]) -> bool:
     """The connected reader's declared-status rule, including its legacy fallback."""
+    state = output.get("state")
+    if isinstance(state, dict) and (
+        state.get("declared") == "Blocked" or state.get("established") is False
+    ):
+        return True
     parent = ""
     for section in sections:
         if section["level"] <= 2:
@@ -178,7 +183,7 @@ def _blocked(output: dict[str, Any], sections: list[dict[str, Any]]) -> bool:
                     paragraph is not None and paragraph["text"].startswith("Not assessable:")
                 )
             break
-    return output.get("state", {}).get("established") is False
+    return False
 
 
 def _candidate(
@@ -188,11 +193,7 @@ def _candidate(
     if output is None:
         return None
     sections = workspace.get("handoffs", {}).get(output["sha256"], [])
-    if (
-        output.get("parseError")
-        or output.get("state", {}).get("declared") == "Blocked"
-        or _blocked(output, sections)
-    ):
+    if output.get("parseError") or _blocked(output, sections):
         return None
     paragraph = next(
         (item for item in _finding_paragraphs(sections, heading) if _reader_visible(item)), None

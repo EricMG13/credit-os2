@@ -316,7 +316,7 @@ def test_real_sign_in_admin_mutations_and_log_secrecy(
     status, _, headers = _callback_request(browser, cookie, callback)
     assert status == 303
     session = _session_token(headers)
-    status, body, _ = browser.request(
+    status, body, promo_headers = browser.request(
         "POST",
         "/auth/passcode",
         cookie=f"{COOKIE}={session}",
@@ -324,14 +324,17 @@ def test_real_sign_in_admin_mutations_and_log_secrecy(
     )
     assert status == 200
     assert json.loads(body)["account"]["profile_type"] == "admin"
+    rotated = _session_token(promo_headers)
+    assert rotated != session
+    assert browser.request("GET", "/auth/accounts", cookie=f"{COOKIE}={session}")[0] == 401
     target, _ = create_account(accounts_dir, "Mutation Target", "reader", mint=False)
-    status, identity_body, _ = browser.request("GET", "/auth/me", cookie=f"{COOKIE}={session}")
+    status, identity_body, _ = browser.request("GET", "/auth/me", cookie=f"{COOKIE}={rotated}")
     assert status == 200
     actor_id = json.loads(identity_body)["account"]["id"]
     status, body, _ = browser.request(
         "POST",
         f"/auth/accounts/{target.id}/profile-type",
-        cookie=f"{COOKIE}={session}",
+        cookie=f"{COOKIE}={rotated}",
         body=b'{"profile_type":"analyst"}',
     )
     assert status == 200
@@ -347,7 +350,7 @@ def test_real_sign_in_admin_mutations_and_log_secrecy(
     status, body, _ = browser.request(
         "POST",
         f"/auth/accounts/{actor_id}/profile-type",
-        cookie=f"{COOKIE}={session}",
+        cookie=f"{COOKIE}={rotated}",
         body=b'{"profile_type":"reader"}',
     )
     assert status == 409
@@ -357,7 +360,7 @@ def test_real_sign_in_admin_mutations_and_log_secrecy(
         caplog,
         provider,
         accounts_dir,
-        (ADMIN_PASSCODE, ANALYST_PASSCODE, session),
+        (ADMIN_PASSCODE, ANALYST_PASSCODE, session, rotated),
     )
 
 

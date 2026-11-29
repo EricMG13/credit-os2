@@ -77,13 +77,18 @@ def test_real_loopback_admin_override_and_credential_log_proof(
     status, _, headers = _callback_request(browser, flow_cookie, callback)
     assert status == 303
     session = _session_token(headers)
-    status, _, _ = browser.request(
+    status, _, promo_headers = browser.request(
         "POST",
         "/auth/passcode",
         cookie=f"{COOKIE}={session}",
         body=json.dumps({"passcode": ADMIN_PASSCODE}).encode(),
     )
     assert status == 200
+    rotated = _session_token(promo_headers)
+    assert rotated != session
+    assert json.loads(browser.request("GET", "/auth/me", cookie=f"{COOKIE}={session}")[1]) == {
+        "account": None
+    }
     target, _ = create_account(
         accounts_dir,
         "Eric Green (example)",
@@ -100,7 +105,7 @@ def test_real_loopback_admin_override_and_credential_log_proof(
     status, _, _ = browser.request(
         "POST",
         f"/auth/accounts/{target.id}/analyst-name",
-        cookie=f"{COOKIE}={session}",
+        cookie=f"{COOKIE}={rotated}",
         body=b'{"analyst_name":"Eric MG"}',
     )
     assert status == 200
@@ -118,7 +123,7 @@ def test_real_loopback_admin_override_and_credential_log_proof(
         )
     finally:
         db.close()
-    status, body, _ = browser.request("GET", "/auth/accounts", cookie=f"{COOKIE}={session}")
+    status, body, _ = browser.request("GET", "/auth/accounts", cookie=f"{COOKIE}={rotated}")
     assert status == 200
     rows = json.loads(body)["accounts"]
     target_row = next(row for row in rows if row["id"] == target.id)
@@ -134,7 +139,7 @@ def test_real_loopback_admin_override_and_credential_log_proof(
         caplog,
         provider,
         accounts_dir,
-        (ADMIN_PASSCODE, ANALYST_PASSCODE, session),
+        (ADMIN_PASSCODE, ANALYST_PASSCODE, session, rotated),
     )
 
 

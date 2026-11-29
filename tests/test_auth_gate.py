@@ -347,6 +347,39 @@ def test_serve_passes_the_switch_through(
     assert seen["accounts_dir"] == accounts_dir
 
 
+def test_serve_sign_in_without_entra_raises_before_serving(
+    root: Path,
+    web: Path,
+    accounts_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from deploy_workflow.run_start import service
+    from deploy_workflow.signal.service import Loop
+
+    def fail_loop(_scheduler: object) -> None:
+        raise AssertionError("serve loop should not start when Entra is unconfigured")
+
+    def fail_signal_recover(_self: object) -> None:
+        raise AssertionError("SignalHost.recover should not run when Entra is unconfigured")
+
+    def fail_signal_run_once(_self: object, _now: object) -> None:
+        raise AssertionError("Loop.run_once should not run when Entra is unconfigured")
+
+    monkeypatch.setattr(service, "_loop", fail_loop)
+    monkeypatch.setattr(react_frontend.signal_host.SignalHost, "recover", fail_signal_recover)
+    monkeypatch.setattr(Loop, "run_once", fail_signal_run_once)
+    with pytest.raises(
+        ValueError,
+        match=re.escape("sign-in requires configured Entra IDs and HTTPS origin"),
+    ):
+        react_frontend.serve(root, web=web, environ={}, sign_in=True, accounts_dir=accounts_dir)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert not (root / "signal" / "signal.db").exists()
+    assert not (root / "_engine" / "logs" / "signal.log").exists()
+
+
 # fix round 1 -----------------------------------------------------------------------------------
 
 

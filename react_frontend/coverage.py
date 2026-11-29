@@ -6,6 +6,7 @@ the module's own; nothing is averaged, differenced or scored. ``at`` only sorts 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from functools import cache
 from typing import Any
 
@@ -28,7 +29,19 @@ SUMMARY_FIELDS = (
 # A CP-1 chart table may be headed with the adjusted names; they are the same measures, so the
 # adjusted heading joins its reported field and the fact keeps the heading the module wrote.
 _REPORTED = {adjusted: reported for reported, adjusted in ADJUSTED_TWIN.items()}
-_NO_GAP = re.compile(r"(?:none|no gaps?)\b", re.IGNORECASE)
+_NO_GAP_PHRASE = (
+    r"(?:"
+    r"none(?:\s++(?:identified|noted|stated|reported|found|applicable))?"
+    r"|no\s++(?:material\s++|stated\s++)?gaps?(?:\s++(?:identified|noted|stated|reported|found))?"
+    r"|nil|n/a|n\.a\.?|not\s++applicable"
+    r")"
+)
+_NO_GAP = re.compile(
+    rf"^(?:{_NO_GAP_PHRASE}(?:\s*+[—–-]\s*+{_NO_GAP_PHRASE})?|[—–-]++)[\s.;]*+$",
+    re.IGNORECASE,
+)
+_SOURCE_COLUMN = re.compile(r"source|basis|reference|citation", re.IGNORECASE)
+_BULLET_PREFIX = re.compile(r"^\s*+(?:[-*•]\s++)++")
 _SLUG = re.compile(r"[^a-z0-9]+")
 _BULLET_LEAD = re.compile(r"^[-*] ")
 
@@ -63,6 +76,32 @@ def columns() -> list[dict[str, str]]:
     ]
 
 
+def _clean_gap_line(line: str) -> str:
+    return _BULLET_PREFIX.sub("", line.strip()).strip("*_ \t")
+
+
+def _is_no_gap_text(text: str) -> bool:
+    remaining = [
+        cleaned
+        for line in text.splitlines()
+        if (cleaned := _clean_gap_line(line)) and not cleaned.casefold().startswith("basis:")
+    ]
+    return all(_NO_GAP.fullmatch(line) is not None for line in remaining)
+
+
+def _is_no_gap_row(cells: list[str], headers: Sequence[str] = ()) -> bool:
+    non_source = [
+        cell
+        for idx, cell in enumerate(cells)
+        if idx >= len(headers) or _SOURCE_COLUMN.search(headers[idx]) is None
+    ]
+    relevant = non_source if non_source else cells
+    return all(
+        not (cleaned := cell.strip("*_ \t")) or _NO_GAP.fullmatch(cleaned) is not None
+        for cell in relevant
+    )
+
+
 def _stated_gaps(
     output: dict[str, Any],
     sections: list[dict[str, Any]],
@@ -87,8 +126,9 @@ def _stated_gaps(
             continue
         for block in section["blocks"]:
             if block["type"] == "table":
-                count += len(block["rows"])
-            elif block["type"] == "text" and not _NO_GAP.match(block["text"].lstrip("-* ")):
+                headers = block.get("headers", [])
+                count += sum(not _is_no_gap_row(row["cells"], headers) for row in block["rows"])
+            elif block["type"] == "text" and not _is_no_gap_text(block["text"]):
                 count += 1
     return count
 
