@@ -26,7 +26,7 @@ const ModalOverlay = ({ side, ...props }: ModalOverlayProps) => {
       {...props}
       className={(state) =>
         cx(
-          "fixed inset-0 flex min-h-dvh w-full items-center bg-overlay/70 outline-hidden ease-[cubic-bezier(.2,0,0,1)]",
+          "fixed inset-0 z-50 flex min-h-dvh w-full items-center bg-overlay/70 outline-hidden ease-[cubic-bezier(.2,0,0,1)]",
           // The strip of overlay left on the side away from the panel.
           side === "left" ? "justify-start pr-6 md:pr-10" : "justify-end pl-6 md:pl-10",
           state.isEntering && "duration-200 animate-in fade-in",
@@ -90,6 +90,8 @@ interface SlideoutMenuProps
   side?: Side;
   /** The class name applied to the inner dialog, while `className` styles the sliding panel. */
   dialogClassName?: string;
+  /** Extra classes applied to the modal backdrop overlay. */
+  overlayClassName?: string;
   /** The dialog's accessible name, as a string or the id of the element that holds it. */
   "aria-label"?: string;
   "aria-labelledby"?: string;
@@ -98,13 +100,23 @@ interface SlideoutMenuProps
 const Menu = ({
   children,
   dialogClassName,
+  overlayClassName,
   side = "right",
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledby,
   ...props
 }: SlideoutMenuProps) => {
   return (
-    <ModalOverlay side={side} {...props}>
+    <ModalOverlay
+      side={side}
+      {...props}
+      className={(state) =>
+        cx(
+          typeof props.className === "function" ? props.className(state) : props.className,
+          overlayClassName,
+        )
+      }
+    >
       <Modal
         side={side}
         className={(state) =>
@@ -144,14 +156,25 @@ Content.displayName = "SlideoutContent";
 interface SlideoutHeaderProps extends ComponentPropsWithRef<"header"> {
   /** Handler called when the close button in the top right corner is pressed. */
   onClose?: () => void;
+  /** Extra classes applied to the close button in the top right corner. */
+  closeClassName?: string;
 }
 
-const Header = ({ className, children, onClose, ...props }: SlideoutHeaderProps) => {
+const Header = ({
+  className,
+  children,
+  onClose,
+  closeClassName,
+  ...props
+}: SlideoutHeaderProps) => {
   return (
     <header {...props} className={cx("relative z-1 w-full px-4 pt-6 md:px-6", className)}>
       {children}
       <CloseButton
-        className="absolute top-3 right-3 shrink-0 focus-visible:outline-solid"
+        className={cx(
+          "absolute top-3 right-3 shrink-0 focus-visible:outline-solid",
+          closeClassName,
+        )}
         onPress={onClose}
       />
     </header>

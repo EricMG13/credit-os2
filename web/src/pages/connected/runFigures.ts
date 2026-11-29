@@ -97,13 +97,29 @@ const CASE_DATE = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
 });
 
-/** The case date, distinct from the UTC time at which a run event happened. */
-export function asOfDate(at: string) {
+const SHORT_CASE_DATE = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+function formatCaseDate(at: string, formatter: Intl.DateTimeFormat) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(at)) return at;
   const date = new Date(`${at}T00:00:00Z`);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === at
-    ? CASE_DATE.format(date)
+    ? formatter.format(date)
     : at;
+}
+
+/** The case date, distinct from the UTC time at which a run event happened. */
+export function asOfDate(at: string) {
+  return formatCaseDate(at, CASE_DATE);
+}
+
+/** Compact month-abbreviated case date for dense bento headers and action pills. */
+export function shortAsOfDate(at: string) {
+  return formatCaseDate(at, SHORT_CASE_DATE);
 }
 
 /** "16 Nov 2026, 14:32 UTC" for the service's UTC time; any other text is returned as it is. */

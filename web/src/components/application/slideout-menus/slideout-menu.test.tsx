@@ -29,4 +29,9 @@ describe("SlideoutMenu side", () => {
     expect(modal.className).not.toContain("right-0");
     expect(overlay.className).toContain("justify-start");
   });
+
+  it("layers its overlay at z-50 above sticky z-30 headers", () => {
+    const { overlay } = open();
+    expect(overlay.className).toContain("z-50");
+  });
 });

@@ -1,14 +1,21 @@
 import { ChevronRight } from "@untitledui/icons";
+import { InlineLimitation } from "@/clean-sheet/Limitations";
 import { Missing } from "@/components/gap/Missing";
 import { GapText } from "./GapText";
 import type { TreeNode } from "../slice";
 
-function Row({ node }: { node: TreeNode }) {
+function Row({ node, cleanSheet }: { node: TreeNode; cleanSheet: boolean }) {
   return (
     <span className="flex min-w-0 flex-col text-small font-semibold text-text-primary">
       <span>
         {node.value === null ? (
-          <span className="gap-hatch rounded-ds-xs px-1 font-medium text-gap-text">
+          <span
+            className={
+              cleanSheet
+                ? "font-medium text-gap-text"
+                : "gap-hatch rounded-ds-xs px-1 font-medium text-gap-text"
+            }
+          >
             {node.label}
           </span>
         ) : (
@@ -28,12 +35,12 @@ function Row({ node }: { node: TreeNode }) {
 const ROW = "flex items-start gap-2 rounded-ds-xs px-2 py-1.5";
 
 /** A branch is a native `details`: Enter or Space on its summary opens and closes it. */
-function Branch({ node }: { node: TreeNode }) {
+function Branch({ node, cleanSheet }: { node: TreeNode; cleanSheet: boolean }) {
   if (node.children.length === 0) {
     return (
       <li className={ROW}>
         <span className="w-4 flex-none" />
-        <Row node={node} />
+        <Row node={node} cleanSheet={cleanSheet} />
       </li>
     );
   }
@@ -47,11 +54,11 @@ function Branch({ node }: { node: TreeNode }) {
             aria-hidden="true"
             className="mt-0.5 size-4 flex-none text-text-tertiary transition-transform duration-150 group-open/branch:rotate-90 motion-reduce:transition-none"
           />
-          <Row node={node} />
+          <Row node={node} cleanSheet={cleanSheet} />
         </summary>
         <ul className="ml-4 border-l border-border-hairline pl-2">
           {node.children.map((child, index) => (
-            <Branch key={`${String(index)}-${child.label}`} node={child} />
+            <Branch key={`${String(index)}-${child.label}`} node={child} cleanSheet={cleanSheet} />
           ))}
         </ul>
       </details>
@@ -60,14 +67,26 @@ function Branch({ node }: { node: TreeNode }) {
 }
 
 /** How a figure was derived, result first: the one tree the trace drawer and the Trace tab both draw. */
-export function DerivationTree({ node, label }: { node: TreeNode; label?: string }) {
+export function DerivationTree({
+  node,
+  label,
+  cleanSheet = false,
+}: {
+  node: TreeNode;
+  label?: string;
+  cleanSheet?: boolean;
+}) {
   // A root with nothing under it and nothing of its own is a derivation nobody recorded: say so.
   // (A null value is a different thing: a named figure that is missing, drawn in the row itself.)
   if (node.children.length === 0 && node.value?.trim() === "" && !node.note)
-    return <GapText>No derivation was recorded for this item.</GapText>;
+    return cleanSheet ? (
+      <InlineLimitation>No derivation was recorded for this item.</InlineLimitation>
+    ) : (
+      <GapText>No derivation was recorded for this item.</GapText>
+    );
   return (
     <ul aria-label={label}>
-      <Branch node={node} />
+      <Branch node={node} cleanSheet={cleanSheet} />
     </ul>
   );
 }

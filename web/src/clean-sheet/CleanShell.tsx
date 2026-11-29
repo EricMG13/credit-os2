@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
+import {
+  AlignJustify,
   BarChartSquare02,
   BookOpen01,
   Cube01,
@@ -7,8 +16,45 @@ import {
   SearchLg,
   Signal01,
 } from "@untitledui/icons";
-import type { Area } from "../shell/Shell";
+import type { Shell } from "../shell/Shell";
 import { CommandPalette, type PaletteDestination } from "./CommandPalette";
+
+const DENSITY_KEY = "credit-os:density";
+
+function readSavedDensity(): "comfortable" | "compact" {
+  try {
+    return window.localStorage.getItem(DENSITY_KEY) === "compact" ? "compact" : "comfortable";
+  } catch (error) {
+    // Fail open to comfortable density when storage is blocked or throws in restricted environments.
+    console.warn("Could not access localStorage for density preference", error);
+    return "comfortable";
+  }
+}
+
+function writeSavedDensity(value: "comfortable" | "compact") {
+  try {
+    window.localStorage.setItem(DENSITY_KEY, value);
+  } catch (error) {
+    // Fail open if storage quota or privacy mode rejects writes; keep in-memory toggle working.
+    console.warn("Could not access localStorage for density preference", error);
+  }
+}
+
+const QuickItemsContext = createContext<((items: readonly PaletteDestination[]) => void) | null>(
+  null,
+);
+
+/** Registers page-specific destinations (such as loaded issuers) into CleanShell's CommandPalette. */
+export function useRegisterQuickItems(items: readonly PaletteDestination[]) {
+  const register = useContext(QuickItemsContext);
+  useEffect(() => {
+    if (!register) return;
+    register(items);
+    return () => {
+      register([]);
+    };
+  }, [register, items]);
+}
 
 const NAV_ITEMS = [
   { area: "library", label: "Library", href: "/", icon: BookOpen01 },
@@ -27,15 +73,8 @@ const isPaletteShortcut = (event: globalThis.KeyboardEvent) => {
   return !(target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 };
 
-type Props = {
-  current: Area | null;
-  bleed?: boolean;
-  sections?: readonly { area: Area; href: string; label?: string }[];
-  symbol?: string;
-  action?: { href: string; label: string };
-  account?: ReactNode;
+type Props = ComponentProps<typeof Shell> & {
   quickItems?: readonly PaletteDestination[];
-  children: ReactNode;
 };
 
 /** Clean-sheet light rounded-bento top-bar shell with Cmd/Ctrl+K CommandPalette and density toggle. */
@@ -43,7 +82,8 @@ export function CleanShell(props: Props) {
   const mainRef = useRef<HTMLElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
+  const [density, setDensity] = useState<"comfortable" | "compact">(readSavedDensity);
+  const [registeredItems, setRegisteredItems] = useState<readonly PaletteDestination[]>([]);
 
   const visibleNav = props.sections
     ? NAV_ITEMS.flatMap((navItem) => {
@@ -71,6 +111,7 @@ export function CleanShell(props: Props) {
         ]
       : []),
     ...(props.quickItems ?? []),
+    ...registeredItems,
   ];
 
   useEffect(() => {
@@ -133,32 +174,36 @@ export function CleanShell(props: Props) {
             onClick={() => {
               setPaletteOpen(true);
             }}
-            aria-label="Search, open command palette"
             aria-keyshortcuts="Meta+K Control+K"
             aria-haspopup="dialog"
             aria-expanded={paletteOpen}
             className="cs-util-btn"
           >
             <SearchLg aria-hidden className="size-4 text-[var(--cs-ink-muted)]" />
-            <span>Search</span>
-            <kbd className="cs-kbd" aria-hidden>
+            <span>
+              Quick jump<span className="sr-only">, open command palette</span>
+            </span>
+            <kbd className="cs-kbd" aria-hidden="true">
               ⌘K
             </kbd>
           </button>
           <button
             type="button"
             onClick={() => {
-              setDensity((prev) => (prev === "comfortable" ? "compact" : "comfortable"));
+              setDensity((prev) => {
+                const next = prev === "comfortable" ? "compact" : "comfortable";
+                writeSavedDensity(next);
+                return next;
+              });
             }}
             aria-pressed={isCompact}
-            aria-label={isCompact ? "Compact density" : "Comfortable density"}
             className="cs-util-btn"
           >
-            <span
-              className="cs-util-dot size-[7px] rounded-full bg-[var(--cs-ink-muted)]"
+            <AlignJustify
               aria-hidden
+              className={`size-4 shrink-0 ${isCompact ? "text-[var(--cs-accent)]" : "text-[var(--cs-ink-muted)]"}`}
             />
-            <span>{isCompact ? "Compact" : "Comfortable"}</span>
+            <span>Compact</span>
           </button>
           {props.action && (
             <a href={props.action.href} className="cs-primary-cta">
@@ -174,7 +219,9 @@ export function CleanShell(props: Props) {
         tabIndex={-1}
         className={props.bleed ? "cs-main cs-main-bleed" : "cs-main"}
       >
-        {props.children}
+        <QuickItemsContext.Provider value={setRegisteredItems}>
+          {props.children}
+        </QuickItemsContext.Provider>
       </main>
       <CommandPalette
         open={paletteOpen}

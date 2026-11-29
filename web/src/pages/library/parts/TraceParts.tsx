@@ -1,3 +1,4 @@
+import { InlineLimitation } from "@/clean-sheet/Limitations";
 import { citedSourceNames } from "@/pages/connected/sourceFiles";
 import { GapNote } from "@/pages/connected/report/overview/Tile";
 import { GapText } from "./GapText";
@@ -39,12 +40,24 @@ export function basisOf(trace: Trace) {
 }
 
 /** The claim a trace supports, with the qualification the handoff attached to it. */
-export function TraceClaim({ trace }: { trace: Trace }) {
+export function TraceClaim({ trace, cleanSheet = false }: { trace: Trace; cleanSheet?: boolean }) {
+  const statement = cleanSheet
+    ? trace.statement
+        .split("\n")
+        .filter((line) => !/^Basis(?:\s+and\s+limitation)?\s+—/i.test(line.trim()))
+        .join("\n")
+    : trace.statement;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-col gap-1.5">
         <span className={CAPTION}>The claim</span>
-        <p className="reading-copy text-body wrap-anywhere text-text-primary">{trace.statement}</p>
+        <p
+          className={`reading-copy text-body wrap-anywhere ${
+            cleanSheet ? "whitespace-pre-line " : ""
+          }text-text-primary`}
+        >
+          {statement}
+        </p>
       </div>
       {trace.qualification === null ? null : (
         <div className="flex flex-col gap-1.5">
@@ -58,7 +71,13 @@ export function TraceClaim({ trace }: { trace: Trace }) {
   );
 }
 
-function Citation({ citation }: { citation: TraceCitation }) {
+function Citation({
+  citation,
+  cleanSheet = false,
+}: {
+  citation: TraceCitation;
+  cleanSheet?: boolean;
+}) {
   return (
     <li className="flex min-w-0 flex-col gap-1.5 border-t border-border-hairline pt-3 first:border-t-0 first:pt-0">
       <span className="text-small font-medium wrap-anywhere text-text-primary">
@@ -73,7 +92,11 @@ function Citation({ citation }: { citation: TraceCitation }) {
         <span className="text-small text-text-secondary">{citation.pages}</span>
       )}
       {citation.quote === null ? (
-        <GapText>No passage text was recorded for this citation.</GapText>
+        cleanSheet ? (
+          <InlineLimitation>No passage text was recorded for this citation.</InlineLimitation>
+        ) : (
+          <GapText>No passage text was recorded for this citation.</GapText>
+        )
       ) : (
         <blockquote
           role="region"
@@ -102,13 +125,23 @@ function Citation({ citation }: { citation: TraceCitation }) {
  * each holds, and says none were recorded when the list is empty; a trace that does not know its
  * citations draws the excerpt it carries, capped, and otherwise nothing.
  */
-export function TraceSourcePassage({ trace }: { trace: SourcedTrace }) {
+export function TraceSourcePassage({
+  trace,
+  cleanSheet = false,
+}: {
+  trace: SourcedTrace;
+  cleanSheet?: boolean;
+}) {
   if (trace.citations !== undefined) {
     if (trace.citations.length === 0)
       return (
         <div className="flex min-w-0 flex-col gap-1.5">
           <span className={CAPTION}>Source</span>
-          <GapNote>No source passage was recorded for this item.</GapNote>
+          {cleanSheet ? (
+            <InlineLimitation>No source passage was recorded for this item.</InlineLimitation>
+          ) : (
+            <GapNote>No source passage was recorded for this item.</GapNote>
+          )}
         </div>
       );
     return (
@@ -116,7 +149,11 @@ export function TraceSourcePassage({ trace }: { trace: SourcedTrace }) {
         <span className={CAPTION}>Source excerpt</span>
         <ul className="flex flex-col gap-3">
           {trace.citations.map((citation, index) => (
-            <Citation key={`${String(index)}-${citation.label}`} citation={citation} />
+            <Citation
+              key={`${String(index)}-${citation.label}`}
+              citation={citation}
+              cleanSheet={cleanSheet}
+            />
           ))}
         </ul>
       </div>
@@ -143,7 +180,7 @@ export function TraceSourcePassage({ trace }: { trace: SourcedTrace }) {
 }
 
 /** The basis line in words; a missing one in the gap treatment; nothing where the trace carries no basis node. */
-export function TraceBasis({ trace }: { trace: Trace }) {
+export function TraceBasis({ trace, cleanSheet = false }: { trace: Trace; cleanSheet?: boolean }) {
   const basis = basisOf(trace);
   if (basis === null) return null;
   return (
@@ -153,6 +190,8 @@ export function TraceBasis({ trace }: { trace: Trace }) {
         <p className="reading-copy text-small wrap-anywhere whitespace-pre-line text-text-secondary">
           {basis.text}
         </p>
+      ) : cleanSheet ? (
+        <InlineLimitation>{MISSING_BASIS}</InlineLimitation>
       ) : (
         <GapText>{MISSING_BASIS}</GapText>
       )}

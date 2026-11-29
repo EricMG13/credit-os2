@@ -27,20 +27,23 @@
   --cs-st-neutral: var(--color-category-8);
   --cs-cash-ink: var(--cs-ink);
   --cs-cash-surface: var(--cs-surface-well);
-  --cs-topbar-h: 56px;
-  --cs-pad-main-y: 24px;
+  --cs-topbar-h: 50px;
+  --cs-pad-main-y: 12px;
   --cs-pad-main-x: 32px;
-  --cs-pad-card: 20px;
-  --cs-gap: 14px;
+  --cs-gap: 8px;
   --cs-control-h: 34px;
 }
 :where([data-density="compact"]) {
-  --cs-topbar-h: 48px;
-  --cs-pad-main-y: 16px;
-  --cs-pad-main-x: 24px;
-  --cs-pad-card: 14px;
-  --cs-gap: 10px;
+  --cs-topbar-h: 44px;
+  --cs-pad-main-y: 8px;
+  --cs-pad-main-x: 20px;
+  --cs-gap: 6px;
   --cs-control-h: 32px;
+}
+@media (max-width: 1080px) {
+  :root {
+    --cs-pad-main-x: 16px;
+  }
 }
 .cs-root {
   @apply flex min-h-screen flex-col bg-[var(--cs-canvas)] font-[var(--font-body)] text-[var(--cs-ink)] caret-[var(--cs-accent)];
@@ -55,18 +58,30 @@
 }
 :where(.cs-root)
   :is(a, button, input, select, textarea, summary, [tabindex]):not(
-    main[tabindex="-1"]
+    main[tabindex="-1"],
+    .cs-palette-input
   ):focus-visible {
   outline: 2px solid var(--cs-accent);
   outline-offset: 2px;
 }
+:where(.cs-root) .cs-palette-input:focus-visible {
+  outline: none;
+}
+.cs-palette-search:has(.cs-palette-input:focus-visible) {
+  border-bottom-color: var(--cs-accent);
+  box-shadow: inset 0 -1px 0 0 var(--cs-accent);
+}
 @media (forced-colors: active) {
   :where(.cs-root)
     :is(a, button, input, select, textarea, summary, [tabindex]):not(
-      main[tabindex="-1"]
+      main[tabindex="-1"],
+      .cs-palette-input
     ):focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
+  }
+  .cs-palette-search:has(.cs-palette-input:focus-visible) {
+    border-bottom: 2px solid Highlight;
   }
 }
 .cs-num {
@@ -81,9 +96,6 @@
 .cs-util-btn[aria-pressed="true"] {
   @apply border-[var(--cs-accent)] bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
 }
-.cs-util-btn[aria-pressed="true"] .cs-util-dot {
-  background-color: var(--cs-accent);
-}
 .cs-limitation {
   @apply flex items-start gap-2.5 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3.5 py-2.5 text-[13px] leading-normal text-[var(--cs-ink-secondary)];
 }
@@ -97,7 +109,7 @@
   @apply mx-auto my-6 flex max-w-[480px] flex-col items-center gap-3 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] px-6 py-7 text-center shadow-[var(--cs-shadow-card)];
 }
 .cs-error {
-  @apply flex flex-col gap-1.5 rounded-[var(--cs-radius-card)] border border-[var(--color-error-edge)] bg-[var(--color-error-fill)] px-[18px] py-4 text-[var(--color-error-text)] shadow-[var(--cs-shadow-card)];
+  @apply mx-auto my-4 flex w-full max-w-[640px] flex-col gap-1.5 rounded-[var(--cs-radius-card)] border border-[var(--color-error-edge)] bg-[var(--color-error-fill)] px-[18px] py-4 text-[var(--color-error-text)] shadow-[var(--cs-shadow-card)];
 }
 /* --- Clean Shell & Command Palette (PR-B0b) --- */
 .cs-skip-link {
@@ -117,7 +129,7 @@
   }
 }
 .cs-topbar {
-  @apply sticky top-0 z-40 flex min-h-[var(--cs-topbar-h)] flex-wrap items-center justify-between gap-3 border-b border-[var(--cs-border)] bg-white/95 px-6 py-1.5 backdrop-blur-sm max-[1080px]:gap-2 max-[1080px]:px-4;
+  @apply sticky top-0 z-30 flex min-h-[var(--cs-topbar-h)] flex-wrap items-center justify-between gap-3 border-b border-[var(--cs-border)] bg-white/95 px-6 py-1.5 backdrop-blur-sm max-[1080px]:gap-2 max-[1080px]:px-4;
 }
 .cs-nav-link {
   @apply inline-flex min-h-[34px] items-center gap-[7px] rounded-[var(--cs-radius-control)] border border-transparent px-3 text-[13.5px] font-medium whitespace-nowrap text-[var(--cs-ink-secondary)] no-underline transition-colors duration-150 hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)] max-[1080px]:px-[9px] max-[1080px]:text-[13px];
@@ -162,4 +174,120 @@
 }
 .cs-palette-group {
   @apply shrink-0 rounded-[var(--cs-radius-chip)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--cs-ink-muted)];
+}
+/* --- S01 Library Bento Roster (PR-B1) --- */
+.cs-filter-bar {
+  @apply flex flex-wrap items-center gap-2 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] p-2 shadow-[var(--cs-shadow-card)];
+}
+.cs-filter-input {
+  @apply min-h-[36px] w-full rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] pr-3 pl-9 text-sm text-[var(--cs-ink)] placeholder:text-[var(--cs-ink-muted)] max-[480px]:min-h-11;
+}
+.cs-filter-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.cs-filter-select {
+  @apply min-h-[36px] max-w-[9.5rem] min-w-[4.75rem] cursor-pointer appearance-none truncate rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] py-1 pr-7 pl-2.5 text-[13px] font-medium text-[var(--cs-ink)] xl:max-w-[11rem] max-[480px]:min-h-11;
+}
+.cs-tint-swatch {
+  @apply inline-block size-3.5 rounded-[4px] border-[1.5px] border-[var(--cs-border-strong)];
+}
+.cs-tint-swatch[data-tint-swatch="better"] {
+  border-color: var(--color-better-mark);
+  background-color: rgb(236 253 245);
+}
+.cs-tint-swatch[data-tint-swatch="worse"] {
+  border-color: var(--color-worse-mark);
+  background-color: rgb(255 247 237);
+}
+.cs-bento-row {
+  @apply rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)] transition-colors duration-150 hover:border-[var(--cs-border-strong)];
+}
+.cs-bento-row-inner {
+  @apply flex flex-col;
+}
+.cs-bento-head {
+  @apply grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-b border-[var(--cs-border)] px-3 py-1.5;
+}
+.cs-quiet-link {
+  @apply inline-flex min-h-8 min-w-8 items-center text-left text-xs font-medium whitespace-normal text-[var(--cs-accent)] no-underline max-[480px]:min-h-11 max-[480px]:min-w-11;
+}
+.cs-inline-link {
+  @apply inline text-left text-xs font-medium whitespace-normal text-[var(--cs-accent)] no-underline;
+}
+.cs-quiet-link,
+.cs-inline-link,
+.cs-quiet-link [data-text],
+.cs-inline-link [data-text] {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--cs-accent) 38%, transparent);
+  text-underline-offset: 2px;
+}
+.cs-quiet-link:hover,
+.cs-inline-link:hover,
+.cs-quiet-link:hover [data-text],
+.cs-inline-link:hover [data-text] {
+  text-decoration-color: currentColor;
+}
+.cs-bento-grid {
+  gap: var(--cs-gap);
+  @apply px-3.5 py-1.5;
+}
+.cs-bento-foot {
+  @apply flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-b-[calc(var(--cs-radius-card)-1px)] border-t border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3.5 py-1 text-xs;
+}
+.cs-sector-dot {
+  @apply mr-1.5 inline-block size-2 rounded-full align-middle;
+}
+.cs-sector-dot[data-sector-slot="3"] {
+  background-color: var(--color-category-3);
+}
+.cs-sector-dot[data-sector-slot="4"] {
+  background-color: var(--color-category-4);
+}
+.cs-sector-dot[data-sector-slot="5"] {
+  background-color: var(--color-category-5);
+}
+.cs-sector-dot[data-sector-slot="6"] {
+  background-color: var(--color-category-6);
+}
+.cs-sector-dot[data-sector-slot="8"] {
+  background-color: var(--color-category-8);
+}
+.cs-figure-cell {
+  @apply relative flex min-w-0 flex-col gap-0.5 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-2.5 py-1;
+}
+.cs-figure-cell[data-metric="cash"] {
+  background-color: var(--cs-cash-surface);
+  color: var(--cs-cash-ink);
+}
+.cs-figure-cell[data-tone="better"]:not([data-metric="cash"]) {
+  border-color: rgb(167 243 208);
+  background-color: rgb(236 253 245);
+}
+.cs-figure-cell[data-tone="worse"]:not([data-metric="cash"]) {
+  border-color: rgb(254 215 170);
+  background-color: rgb(255 247 237);
+}
+.cs-report-link {
+  @apply inline-flex min-h-9 items-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--cs-accent)] px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-colors duration-150 hover:bg-[var(--cs-accent-hover)] hover:no-underline max-[480px]:min-h-11;
+}
+:where([data-density="compact"]) .cs-filter-bar {
+  padding: 6px;
+}
+:where([data-density="compact"]) .cs-bento-list {
+  gap: 4px;
+}
+:where([data-density="compact"]) .cs-bento-head {
+  padding: 4px 12px;
+}
+:where([data-density="compact"]) .cs-bento-grid {
+  padding: 4px 12px;
+}
+:where([data-density="compact"]) .cs-figure-cell {
+  padding: 2px 8px;
+  gap: 0;
+}
+:where([data-density="compact"]) .cs-bento-foot {
+  padding: 2px 12px;
 }
