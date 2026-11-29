@@ -123,27 +123,28 @@ describe("connected library and report design", () => {
     expect(await screen.findByRole("heading", { name: "Northbridge" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Southbridge" })).toBeInTheDocument();
 
-    const chip = (group: string, name: string) =>
-      fireEvent.click(
-        within(screen.getByRole("group", { name: group })).getByRole("button", { name }),
-      );
-    chip("Sector", "Retail");
-    chip("Pathway", "Lite credit assessment");
+    const choose = (group: string, name: string) =>
+      fireEvent.change(within(screen.getByRole("group", { name: group })).getByRole("combobox"), {
+        target: { value: name === "All" ? "all" : name },
+      });
+    choose("Sector", "Retail");
+    choose("Pathway", "Lite credit assessment");
     // A pathway filter picks that pathway's run for the issuer: the row opens the Lite run.
     const northRow = screen.getByRole("heading", { name: "Northbridge" }).closest("li");
     if (!northRow) throw new Error("Expected a row for the selected pathway");
-    expect(within(northRow).getByRole("link", { name: "Open report" })).toHaveAttribute(
-      "href",
-      "/report/northbridge-2025",
-    );
-    chip("Sector", "All");
-    chip("Pathway", "All");
+    expect(
+      within(northRow).getByRole("link", {
+        name: "Open Lite · 31 Oct 2025 — Northbridge, Lite credit assessment, 31 October 2025",
+      }),
+    ).toHaveAttribute("href", "/report/northbridge-2025");
+    choose("Sector", "All");
+    choose("Pathway", "All");
 
-    chip("Sector", "Industrials");
+    choose("Sector", "Industrials");
     expect(screen.queryByRole("heading", { name: "Southbridge" })).toBeNull();
-    chip("Pathway", "Lite credit assessment");
+    choose("Pathway", "Lite credit assessment");
     expect(screen.getByText(/No issuers match these filters/)).toBeInTheDocument();
-    chip("Sector", "All");
+    choose("Sector", "All");
     expect(screen.getByRole("heading", { name: "Southbridge" })).toBeInTheDocument();
 
     cleanup();
@@ -181,11 +182,9 @@ describe("connected library and report design", () => {
     useSnapshot(librarySnapshot());
     render(<ConnectedApp path="/" mode="synthetic" />);
     await screen.findByRole("heading", { name: "Northbridge" });
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Sector" })).getByRole("button", {
-        name: "Industrials",
-      }),
-    );
+    fireEvent.change(within(screen.getByRole("group", { name: "Sector" })).getByRole("combobox"), {
+      target: { value: "Industrials" },
+    });
     const search = screen.getByRole("searchbox", { name: "Search issuers" });
     fireEvent.change(search, { target: { value: "zz" } });
     fireEvent.change(search, { target: { value: "zz no match" } });

@@ -93,7 +93,7 @@ function serve(served: Served) {
 /** The Library with Acme's row opened: the credit view is in the opened row. */
 async function openRow() {
   const view = render(<ReportLibrary />);
-  fireEvent.click(await screen.findByRole("button", { name: "Show runs and detail for Acme" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Show runs and detail for Acme/ }));
   return view;
 }
 

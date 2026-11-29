@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportLibrary } from "./LibraryIndex";
 import { HeadlineFigures } from "./HeadlineFigures";
@@ -111,6 +111,14 @@ function serve(snapshot: Snapshot, source: () => Response | Promise<Response>) {
   return fetch;
 }
 
+async function openRevenueTrace(snapshot: Snapshot, source: () => Response | Promise<Response>) {
+  serve(snapshot, source);
+  render(<ReportLibrary />);
+  await screen.findByRole("heading", { name: "Acme" });
+  fireEvent.click(screen.getByRole("button", { name: /Show runs and detail for Acme/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Show sources for Revenue, Acme" }));
+}
+
 it("qualifies retained coverage and keeps the preview reason visible with the row open", async () => {
   const snapshot = fixture();
   const entry = snapshot.catalogue.real[0];
@@ -123,15 +131,15 @@ it("qualifies retained coverage and keeps the preview reason visible with the ro
   snapshot.preview = { reason: "Retained test record." };
   vi.stubGlobal("fetch", () => Promise.resolve(Response.json(snapshot)));
   render(<ReportLibrary readOnly />);
-  // Every row that states the figure shares the qualified label, so the column header carries it.
+  // Every cell is self-labelled directly inside Band 2.
   expect(
     (await screen.findAllByText("Reported EBITDA / cash interest on debt")).length,
   ).toBeGreaterThan(0);
-  expect(screen.getAllByText("Liquidity (cash)").length).toBeGreaterThan(1);
+  expect(screen.getAllByText("Liquidity (cash)").length).toBeGreaterThan(0);
   const issuers = within(screen.getByRole("list", { name: "Issuers" }));
   expect(issuers.queryByText("Delivered")).toBeNull();
   expect(issuers.getByText("Test preview")).toBeVisible();
-  expect(screen.queryByRole("link", { name: "Start a run" })).toBeNull();
+  expect(screen.queryByRole("link", { name: /^Start (?:a )?run$/ })).toBeNull();
   expect(screen.getByText("Retained test record.")).toBeVisible();
 });
 
@@ -151,30 +159,34 @@ it("J4-001 loads a scoped snapshot only when a row is opened or a figure is trac
   const drawer = await screen.findByRole("dialog", {
     name: "Sources for Chart data: revenue and EBITDA",
   });
+  expect(within(drawer).getByRole("heading", { level: 2, name: "Revenue" })).toBeVisible();
   // One scoped request served the dates and the trace.
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     "/connected/library",
     "/connected/snapshot?run=current",
   ]);
   expect(drawer).toHaveTextContent("Original filing page 2");
+  expect(drawer).toHaveTextContent("Source table row 22");
+  expect(drawer).not.toHaveTextContent(/Handoff line/i);
   expect(within(drawer).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
     "href",
     `/report/current#evidence/current%2Ffoundation~${SHA}-22`,
   );
+  fireEvent.keyDown(drawer, { key: "Escape" });
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  expect(screen.getByRole("button", { name: "Show sources for Revenue, Acme" })).toHaveFocus();
 });
 
 it("J4-001 states a missing source instead of linking a same-valued figure in another currency", async () => {
   const snapshot = fixture();
-  serve(snapshot, () => {
+  await openRevenueTrace(snapshot, () => {
     const metric = snapshot.catalogue.real[0]?.metrics.revenue;
     if (!metric) throw new Error("Missing exact revenue fixture");
     metric.unit = "GBPm";
     return Response.json(snapshot);
   });
-  render(<ReportLibrary />);
-  await screen.findByRole("heading", { name: "Acme" });
-  fireEvent.click(screen.getByRole("button", { name: /Show runs and detail for Acme/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Show sources for Revenue, Acme" }));
   expect(
     await screen.findByText(
       "The original source row for this figure is not available in this run’s published record.",
@@ -185,12 +197,7 @@ it("J4-001 states a missing source instead of linking a same-valued figure in an
 });
 
 it("J4-001 offers an honest source-load failure without drawing a trace", async () => {
-  const snapshot = fixture();
-  serve(snapshot, () => Promise.reject(new TypeError("Failed to fetch")));
-  render(<ReportLibrary />);
-  await screen.findByRole("heading", { name: "Acme" });
-  fireEvent.click(screen.getByRole("button", { name: /Show runs and detail for Acme/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Show sources for Revenue, Acme" }));
+  await openRevenueTrace(fixture(), () => Promise.reject(new TypeError("Failed to fetch")));
   expect(
     await screen.findByText(
       "Sources for this figure could not be loaded. Try its source control again.",

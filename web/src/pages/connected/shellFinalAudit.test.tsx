@@ -77,26 +77,17 @@ describe("Library batch findings", () => {
     reply(library);
     render(<ReportLibrary />);
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "North" } });
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Sector" })).getByRole("button", {
-        name: "Industrials",
-      }),
-    );
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Pathway" })).getByRole("button", {
-        name: "Full credit assessment",
-      }),
-    );
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "State" })).getByRole("button", {
-        name: "Delivered",
-      }),
-    );
+    const pick = (g: string, v: string) =>
+      fireEvent.change(within(screen.getByRole("group", { name: g })).getByRole("combobox"), {
+        target: { value: v },
+      });
+    pick("Sector", "Industrials");
+    pick("Pathway", "Full credit assessment");
+    pick("State", "Delivered");
     const query = new URLSearchParams(window.location.search);
-    expect(query.get("q")).toBe("North");
-    expect(query.get("sector")).toBe("Industrials");
-    expect(query.get("pathway")).toBe("Full credit assessment");
-    expect(query.get("state")).toBe("Delivered");
+    expect([query.get("q"), query.get("sector"), query.get("pathway"), query.get("state")]).toEqual(
+      ["North", "Industrials", "Full credit assessment", "Delivered"],
+    );
     cleanup();
     render(<ReportLibrary />);
     expect(await screen.findByRole("searchbox")).toHaveValue("North");
@@ -105,18 +96,19 @@ describe("Library batch findings", () => {
       ["Pathway", "Full credit assessment"],
       ["State", "Delivered"],
     ] as const)
-      expect(
-        within(screen.getByRole("group", { name: group })).getByRole("button", { name }),
-      ).toHaveAttribute("aria-pressed", "true");
+      expect(within(screen.getByRole("group", { name: group })).getByRole("combobox")).toHaveValue(
+        name,
+      );
   });
 
-  it("C1-022 draws the three filters as labelled chip groups under one search field", async () => {
+  it("C1-022 draws the three filters as labelled select groups under one filter bar", async () => {
     reply(library);
     render(<ReportLibrary />);
     await screen.findByRole("searchbox", { name: "Search issuers" });
     for (const name of ["Sector", "Pathway", "State"]) {
       const group = screen.getByRole("group", { name });
-      expect(within(group).getAllByRole("button").length).toBeGreaterThan(1);
+      expect(within(group).getByRole("combobox", { name })).toBeVisible();
+      expect(within(group).getAllByRole("option").length).toBeGreaterThan(1);
     }
   });
 
@@ -219,7 +211,7 @@ describe("C1-008 original card credit view", () => {
     text: "Cover is 2.67x and debt is USD 3,105m.\nBasis: filing.txt, p. 2.",
   };
 
-  it("draws the original finding with one source control to its exact published line", async () => {
+  it("draws the original finding with one source control opening TraceDrawer to its exact published line", async () => {
     reply({
       ...library,
       workspace: {
@@ -231,12 +223,17 @@ describe("C1-008 original card credit view", () => {
       await screen.findByRole("button", { name: /Show runs and detail for Northbridge/ }),
     );
     expect(await screen.findByText("Cover is 2.67x and debt is USD 3,105m.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Sources for this credit view" })).toHaveAttribute(
+    expect(document.body).not.toHaveTextContent("filing.txt");
+    expect(document.body).not.toHaveTextContent("p. 2");
+    const traceBtn = screen.getByRole("button", {
+      name: "Show sources for credit view, Northbridge (Full credit assessment, 31 March 2026)",
+    });
+    fireEvent.click(traceBtn);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
       "href",
       `/report/north-2026#evidence/north-2026%2FCP-2.md~${"a".repeat(64)}-12`,
     );
-    expect(document.body).not.toHaveTextContent("filing.txt");
-    expect(document.body).not.toHaveTextContent("p. 2");
   });
 
   it("keeps a source-bearing passage in its exact Evidence location", async () => {
@@ -291,7 +288,8 @@ describe("C1-008 original card credit view", () => {
       await screen.findByText("A verified finding is unavailable for this report."),
     ).toBeVisible();
     expect(fetch).toHaveBeenCalledWith("/connected/snapshot?run=north-2026", expect.anything());
-    expect(screen.queryByRole("link", { name: "Sources for this credit view" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Show sources for credit view/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Show sources for credit view/ })).toBeNull();
   });
 });
 

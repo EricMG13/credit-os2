@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
@@ -66,10 +68,8 @@ it("draws one sector legend and one tint legend, in words, above the list", asyn
   for (const words of ["Green: better", "Orange: worse", "Grey arrow: no better or worse is drawn"])
     expect(within(tint).getByText(words)).toBeVisible();
   const dots = document.querySelectorAll<HTMLElement>("[data-sector-dot]");
-  expect([...dots].map((dot) => dot.style.backgroundColor)).toEqual([
-    "var(--color-category-3)",
-    "var(--color-category-4)",
-  ]);
+  expect([...dots].map((dot) => dot.getAttribute("data-sector-slot"))).toEqual(["3", "4"]);
+  expect([...dots].every((dot) => (dot.getAttribute("style") ?? "") === "")).toBe(true);
 });
 
 it("keeps a sector's colour under a filter and lists only the shown rows' sectors", async () => {
@@ -148,4 +148,44 @@ it("draws no tint legend for a figure that is not stated, even with a prior and 
   render(<ConnectedApp path="/" mode="synthetic" />);
   await screen.findByRole("heading", { name: "Alpha" });
   expect(screen.queryByLabelText("Tint colours")).toBeNull();
+});
+
+it("collapses more than 6 sectors in the legend into a summary dot and uses zero inline styles", async () => {
+  const sectors = ["Auto", "Bank", "Chem", "Energy", "Food", "Media", "Retail", "Tech"];
+  serve(
+    sectors.map((sector, index) => entry(`r${String(index)}`, `Issuer ${sector}`, sector)),
+    sectors.map((_, index) => `r${String(index)}`),
+  );
+  const view = render(<ConnectedApp path="/" mode="synthetic" />);
+  const legend = await screen.findByLabelText("Sector colours");
+  const items = within(legend).getAllByRole("listitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "Auto",
+    "Bank",
+    "Chem",
+    "Energy",
+    "Food",
+    "+3 more sectors",
+  ]);
+  expect(view.container.querySelectorAll("[style]")).toHaveLength(0);
+});
+
+it("allows the filter bar to wrap at 1024px and keeps clean-sheet CSS tokens refined without raw hexes", async () => {
+  serve([entry("a", "Alpha", "Consumer Discretionary & Retail", BETTER_LEVERAGE)], ["a"]);
+  render(<ConnectedApp path="/" mode="synthetic" />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  const search = screen.getByRole("searchbox", { name: "Search issuers" });
+  expect(search.parentElement).toHaveClass("min-w-[16rem]", "max-w-full", "flex-1");
+  const css = readFileSync(
+    path.resolve(import.meta.dirname, "../../styles/clean-sheet.css"),
+    "utf8",
+  );
+  expect(css).not.toContain("#");
+  expect(css).toContain(".cs-topbar");
+  expect(css).toMatch(/\.cs-topbar\s*\{[^}]*z-30/);
+  expect(css).not.toMatch(/\.cs-filter-bar\s*\{[^}]*lg:flex-nowrap/);
+  expect(css).toContain("var(--color-better-mark)");
+  expect(css).toContain("var(--color-worse-mark)");
+  expect(css).toContain("rgb(236 253 245)");
+  expect(css).toContain("rgb(255 247 237)");
 });
