@@ -85,6 +85,7 @@ _STMT_SEARCH_TERMS = (
 )
 _STMT_EXCLUDE_MARKERS = (
     "table of contents",
+    "index to consolidated financial statements",
     "report of independent",
     "we have audited",
 )
@@ -259,7 +260,7 @@ def _run_arms_on_pdf(
 
 
 def _is_statement_candidate(lower: str) -> tuple[bool, bool, bool]:
-    if any(marker in lower for marker in _STMT_EXCLUDE_MARKERS) or "....." in lower:
+    if any(marker in lower for marker in _STMT_EXCLUDE_MARKERS):
         return False, False, False
     positions = [lower.find(term) for term in _STMT_SEARCH_TERMS if term in lower]
     if not positions or sum(ch.isdigit() for ch in lower) < 3:

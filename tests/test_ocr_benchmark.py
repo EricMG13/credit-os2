@@ -1851,6 +1851,55 @@ def test_statement_keywords_and_locate_tdg_statement_pages(tmp_path: Path) -> No
     assert score["statement_page_recall"] == 1.0
 
 
+def test_locate_tdg_statement_pages_retains_dot_leader_tables_and_excludes_index() -> None:
+    pages = [
+        (
+            "TABLE OF CONTENTS\n"
+            "Consolidated Statements of Income .............................. 106\n"
+            "Consolidated Statements of Cash Flows .......................... 109"
+        ),
+        (
+            "INDEX TO CONSOLIDATED FINANCIAL STATEMENTS\n"
+            "Consolidated Balance Sheets as of September 30, 2024 ........... 105\n"
+            "Consolidated Statements of Income .............................. 106\n"
+            "Consolidated Statements of Cash Flows .......................... 109"
+        ),
+        (
+            "Report of Independent Registered Public Accounting Firm\n"
+            "We have audited the accompanying consolidated balance sheets as of September 30, 2024 "
+            "and consolidated statements of income."
+        ),
+        (
+            "The following table sets forth a reconciliation of net income to EBITDA and EBITDA "
+            "As Defined (in millions):\nFiscal Years Ended September 30, 2024\n"
+            "Net Income ..................................................... $1,715\n"
+            "EBITDA As Defined .............................................. $4,173"
+        ),
+        (
+            "The following table sets forth a reconciliation of net cash provided by operating "
+            "activities to EBITDA (in millions):\nFiscal Years Ended September 30, 2024\n"
+            "Net cash provided by operating activities ........................ $2,045"
+        ),
+        (
+            "TRANSDIGM GROUP INCORPORATED\nCONSOLIDATED BALANCE SHEETS\n"
+            "AS OF SEPTEMBER 30, 2024 AND 2023\n(Amounts in millions)\n"
+            "Cash and cash equivalents ....................................... $6,261"
+        ),
+        (
+            "TRANSDIGM GROUP INCORPORATED\nCONSOLIDATED STATEMENTS OF INCOME\n"
+            "(Amounts in millions)\nFiscal Years Ended September 30, 2024\n"
+            "NET SALES ...................................................... $7,940"
+        ),
+        (
+            "TRANSDIGM GROUP INCORPORATED\nCONSOLIDATED STATEMENTS OF CASH FLOWS\n"
+            "(Amounts in millions)\nFiscal Years Ended September 30, 2024\n"
+            "Net income ..................................................... $1,715"
+        ),
+        "See Consolidated Statements of Income in Item 8.",
+    ]
+    assert ocr_benchmark._locate_tdg_statement_pages(pages) == [4, 5, 6, 7, 8]
+
+
 def test_compact_markdown_tables_and_docling_hybrid_no_ocr(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
