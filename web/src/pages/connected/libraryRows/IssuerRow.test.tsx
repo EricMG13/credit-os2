@@ -46,8 +46,8 @@ const METRICS: CatalogueRun["metrics"] = {
   undrawn: { value: "250", unit: "US$m", period: "FY2025" },
 };
 
-function draw(entries: CatalogueRun[], published: string[]) {
-  const [group] = groupIssuers(index(entries, published));
+function renderGroup(lib: LibraryIndex) {
+  const [group] = groupIssuers(lib);
   if (!group) throw new Error("no group");
   return render(
     <ul>
@@ -56,11 +56,15 @@ function draw(entries: CatalogueRun[], published: string[]) {
   );
 }
 
-it("draws one row for an issuer with the three figures, the decision not shown, chips and report links", () => {
+function draw(entries: CatalogueRun[], published: string[]) {
+  return renderGroup(index(entries, published));
+}
+
+it("draws one row for an issuer with the three figures, grouped status/scope, and explicit report link", () => {
   draw([run("acme-2026", "2026-03-31", { metrics: METRICS })], ["acme-2026"]);
   const row = screen.getByRole("listitem");
   expect(within(row).getByRole("heading", { name: "Acme" })).toBeVisible();
-  expect(within(row).getByText("Not shown in the Library")).toBeVisible();
+  expect(within(row).queryByText("Not shown in the Library")).toBeNull();
   expect(within(row).getAllByText("2.25x")[0]).toHaveClass("font-mono");
   expect(within(row).getByText("better")).toBeVisible();
   expect(within(row).getByText("4.19x")).toBeVisible();
@@ -71,14 +75,15 @@ it("draws one row for an issuer with the three figures, the decision not shown, 
   expect(within(row).getByText("Full credit assessment")).toBeVisible();
   expect(within(row).getByText("31 March 2026")).toBeVisible();
   expect(within(row).getByText("Delivered")).toBeVisible();
-  expect(within(row).getByRole("link", { name: "Open report" })).toHaveAttribute(
-    "href",
-    "/report/acme-2026",
-  );
-  expect(within(row).getByRole("link", { name: "Open Calendar" })).toHaveAttribute(
-    "href",
-    "/report/acme-2026#calendar",
-  );
+  expect(
+    within(row).getByRole("link", {
+      name: "Open Full · 31 Mar 2026 — Acme, Full credit assessment, 31 March 2026",
+    }),
+  ).toHaveAttribute("href", "/report/acme-2026");
+  const openCalendar = within(row).getByRole("link", { name: /^Open Calendar/ });
+  expect(openCalendar).toHaveAccessibleName("Open Calendar for Acme");
+  expect(openCalendar).toHaveAttribute("href", "/report/acme-2026#calendar");
+  expect(openCalendar).toHaveClass("cs-quiet-link");
 });
 
 it("draws a figure the catalogue does not quote as n.a. and 'Not shown here'", () => {
@@ -96,15 +101,16 @@ it("opens to every run newest first, each with its report", () => {
     ],
     ["acme-2026", "acme-2025", "acme-2024"],
   );
-  expect(screen.getByRole("link", { name: "3 runs" })).toHaveAttribute(
-    "href",
-    "/report/acme-2026#history",
-  );
-  const toggle = screen.getByRole("button", { name: "Show runs and detail for Acme" });
+  const toggle = screen.getByRole("button", { name: "3 runs, Show runs and detail for Acme" });
+  expect(toggle).toHaveClass("border-[var(--cs-border-control)]");
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(toggle).not.toHaveAttribute("aria-controls");
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const fullHistory = screen.getByRole("link", { name: /^Open full history/ });
+  expect(fullHistory).toHaveAccessibleName("Open full history for Acme");
+  expect(fullHistory).toHaveAttribute("href", "/report/acme-2026#history");
+  expect(fullHistory).toHaveClass("cs-quiet-link");
   const runs = within(screen.getByRole("region", { name: "Runs, Acme" })).getAllByRole("listitem");
   expect(runs.map((item) => item.textContent)).toEqual([
     expect.stringContaining("31 March 2026"),
@@ -124,17 +130,21 @@ it("says a run without a report has none, and offers no report or Calendar link"
   draw([run("acme-2026", "2026-03-31")], []);
   expect(screen.getByText("No report published")).toBeVisible();
   expect(screen.queryByRole("link", { name: "Acme" })).toBeNull();
-  expect(screen.queryByRole("link", { name: "Open report" })).toBeNull();
-  expect(screen.queryByRole("link", { name: "Open Calendar" })).toBeNull();
+  expect(screen.queryByRole("link", { name: /^Open / })).toBeNull();
+  expect(screen.queryByRole("link", { name: /^Open Calendar/ })).toBeNull();
   expect(screen.getByText("Needs a published report")).toBeVisible();
 });
 
-it("says once in the row that the decision is not shown, and leaves the reason to the page", () => {
+it("keeps decision limitation out of individual rows and renders explicit pathway+date attribution in expanded panels", () => {
   draw([run("acme-2026", "2026-03-31")], ["acme-2026"]);
   fireEvent.click(screen.getByRole("button", { name: /Show runs and detail/ }));
-  expect(screen.getAllByText("Not shown in the Library")).toHaveLength(1);
+  expect(screen.queryByText("Not shown in the Library")).toBeNull();
   expect(screen.queryByText(/recorded clearance/)).toBeNull();
   expect(screen.queryByRole("region", { name: "Decision, Acme" })).toBeNull();
+  const creditView = screen.getByRole("region", { name: "Credit view, Acme" });
+  const moreFigures = screen.getByRole("region", { name: "More figures, Acme" });
+  expect(within(creditView).getByText("Full credit assessment · 31 March 2026")).toBeVisible();
+  expect(within(moreFigures).getByText("Full credit assessment · 31 March 2026")).toBeVisible();
 });
 
 /** A browser that reports every watched row as in view at once. */
@@ -218,10 +228,11 @@ it("shows the next dated event in the closed row once the row is in view, readin
   const row = screen.getByRole("listitem");
   const date = await within(row).findByText("15 September 2026");
   expect(date).toHaveAttribute("datetime", "2026-09-15");
-  expect(date).toHaveClass("font-mono");
+  expect(date).toHaveClass("cs-num");
+  expect(date).not.toHaveClass("font-mono");
   expect(within(row).getByText("Notes call date")).toBeVisible();
   expect(within(row).queryByText("Term loan due")).toBeNull();
-  expect(within(row).getByRole("link", { name: "Open Calendar" })).toBeVisible();
+  expect(within(row).getByRole("link", { name: /^Open Calendar/ })).toBeVisible();
   expect(screen.getByRole("button", { name: /Show runs and detail/ })).toHaveAttribute(
     "aria-expanded",
     "false",
@@ -254,11 +265,41 @@ it("says a report with no upcoming event states none, and never a date", async (
   expect(await screen.findByText("No upcoming date stated")).toBeVisible();
 });
 
-it("does not read a report for its dates before the row is in view or opened", () => {
+it("does not read a report for its dates before the row is in view or opened, and shows explicit Next event status", async () => {
   const fetch = vi.fn(() => Promise.resolve(Response.json({})));
   vi.stubGlobal("fetch", fetch);
   draw([run("acme-2026", "2026-03-31")], ["acme-2026"]);
   expect(fetch).not.toHaveBeenCalled();
+  expect(screen.getByText("Checking dates…")).toBeVisible();
+  expect(screen.getByRole("link", { name: /^Open Calendar/ })).toBeVisible();
+
+  // Unknown dates status
+  cleanup();
+  seeEverything();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() =>
+      Promise.resolve(
+        Response.json({
+          catalogue: { real: [] },
+          workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
+          chips: {},
+        }),
+      ),
+    ),
+  );
+  draw([run("acme-2026", "2026-03-31")], ["acme-2026"]);
+  expect(await screen.findByText("Calendar dates unverified")).toBeVisible();
+
+  // Failed dates status
+  cleanup();
+  seeEverything();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.reject(new TypeError("network down"))),
+  );
+  draw([run("acme-2026", "2026-03-31")], ["acme-2026"]);
+  expect(await screen.findByText("Dates unavailable")).toBeVisible();
 });
 
 it("draws better and worse in the better and worse marks, each with its word", () => {
@@ -365,7 +406,9 @@ it("draws a round sector dot in the slot colour before the sector word, none wit
   );
   const dot = container.querySelector("[data-sector-dot]") as HTMLElement;
   expect(dot).toHaveAttribute("aria-hidden", "true");
-  expect(dot.style.backgroundColor).toBe("var(--color-category-4)");
+  expect(dot).toHaveAttribute("data-sector-slot", "4");
+  expect(dot).toHaveClass("cs-sector-dot");
+  expect(dot.getAttribute("style") ?? "").toBe("");
   expect(dot.nextSibling?.textContent).toBe("Industrial");
   expect(dot).toBeEmptyDOMElement();
   const none = groupIssuers(
