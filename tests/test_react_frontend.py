@@ -19,11 +19,14 @@ from typing import Any, get_args
 
 import credit_snapshot_case as cs
 import pytest
-import update_library
 from openpyxl import load_workbook
 
 from deploy_vii.contracts import PATHWAY_CAP_USD
-from deploy_workflow import credit_snapshot, credit_snapshot_workbook, library_index
+from deploy_workflow import (
+    credit_snapshot,
+    credit_snapshot_workbook,
+    library_index,
+)
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.inbox import activity, runs, startup
 from deploy_workflow.inbox.layout import Layout, ensure_layout

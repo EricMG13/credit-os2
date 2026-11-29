@@ -61,9 +61,9 @@ def clear_runtime(target: Path, runtime: Path, manifest: Path) -> None:
 _PYTHON = '"%~dp0engine\\runtime\\python.exe" -I -B -X utf8'
 # The embeddable Python ignores PYTHONPATH and, started with a script, does not add the script's
 # folder, so the package's two import roots are listed here (paths are relative to the runtime
-# folder): engine\src holds deploy_workflow and deploy_vii, engine holds credit_os and
-# update_library. It is the package's equivalent of a checkout's `uv sync`; `-m deploy_workflow...`
-# and the run page's launcher children need both.
+# folder): engine\src holds deploy_workflow (including credit_os and update_library) and
+# deploy_vii, and engine holds the thin top-level launcher shims. It is the package's equivalent
+# of a checkout's `uv sync`; `-m deploy_workflow...` and the run page's launcher children need both.
 PTH = "python313.zip\n.\nLib\\site-packages\n..\\src\n..\nimport site\n"
 WRAPPERS = {
     "Run workflow.cmd": [
@@ -110,21 +110,27 @@ def _copy_documents(engine: Path) -> None:
         shutil.copyfile(ROOT / name, engine / name)
 
 
+def _purge_stale_credit_os(target: Path, engine: Path) -> None:
+    stale_credit_os = engine / "credit_os"
+    if stale_credit_os.is_symlink() or stale_credit_os.is_junction():
+        raise ValueError(f"Refusing to purge package folder through a link: {stale_credit_os}")
+    if stale_credit_os.exists():
+        if not stale_credit_os.resolve().is_relative_to(target.resolve()):
+            raise ValueError(
+                f"Refusing to purge package folder outside the build: {stale_credit_os}"
+            )
+        shutil.rmtree(stale_credit_os)
+
+
 def bundle(target: Path, architecture: str | None) -> None:
     _purge_retired_outputs(target)
     engine = target / "engine"
     engine.mkdir(exist_ok=True)
     shutil.copyfile(APP / "engine/run_workflow.py", engine / "run_workflow.py")
-    # The issuer-library publisher: its update script, the Credit OS store package,
-    # and the workflow wrapper (bundled Python). The legacy static web frontend is retired.
+    # The issuer-library publisher's thin CLI shim (`Smoke-test.ps1` runs it directly;
+    # `deploy_workflow.update_library` and `deploy_workflow.credit_os` ship inside `engine/src/`).
     shutil.copyfile(APP / "update_library.py", engine / "update_library.py")
-    if (engine / "credit_os").exists():
-        shutil.rmtree(engine / "credit_os")
-    shutil.copytree(
-        APP / "credit_os",
-        engine / "credit_os",
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-    )
+    _purge_stale_credit_os(target, engine)
     for name, lines in WRAPPERS.items():
         (target / name).write_text("\n".join(lines) + "\n", encoding="ascii", newline="\r\n")
     shutil.copyfile(ROOT / "cases/context/research-minimal.json", engine / "smoke-context.json")

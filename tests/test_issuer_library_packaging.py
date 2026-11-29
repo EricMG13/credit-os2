@@ -36,7 +36,7 @@ def offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     app, root, cache = tmp_path / "repo/apps/issuer-library", tmp_path / "repo", tmp_path / "cache"
     for name in [
         *("engine/bridge.py", "engine/store.py", "engine/catalog.json", "engine/run_workflow.py"),
-        *("update_library.py", "credit_os/store.py", "credit_os/catalog.json"),
+        "update_library.py",
     ]:
         (app / name).parent.mkdir(parents=True, exist_ok=True)
         (app / name).write_text("x")
@@ -47,6 +47,10 @@ def offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     for name in ["src", "docs/reuse/selected-methods", "docs/visualisations", "prompts"]:
         (root / name).mkdir(parents=True)
         (root / name / "keep.txt").write_text("x")
+    (root / "src/deploy_workflow/credit_os").mkdir(parents=True)
+    (root / "src/deploy_workflow/credit_os/store.py").write_text("STORE = 1")
+    (root / "src/deploy_workflow/credit_os/catalog.json").write_text("{}")
+    (root / "src/deploy_workflow/update_library.py").write_text("UPDATE = 1")
     (root / "src/deploy_workflow/signal").mkdir(parents=True)
     (root / "src/deploy_workflow/signal/service.py").write_text("SERVICE = 1")
     (root / "src/deploy_workflow/inbox").mkdir(parents=True)
@@ -109,7 +113,7 @@ def test_a_re_pinned_runtime_ships_only_the_new_wheels(
     }
     assert (target / "engine/runtime/python.exe").is_file()
     # The embeddable Python ignores PYTHONPATH and the script's folder: engine/src (deploy_workflow)
-    # and engine (credit_os, update_library) must be listed. Paths are relative to the runtime.
+    # and engine (top-level launcher shims) must be listed. Paths are relative to the runtime.
     pth = (target / "engine/runtime/python313._pth").read_text().splitlines()
     assert pth == ["python313.zip", ".", "Lib\\site-packages", "..\\src", "..", "import site"]
 
@@ -168,16 +172,15 @@ def test_the_package_ships_the_static_library_and_its_windows_wrapper(
     tmp_path: Path, offline: list[str]
 ) -> None:
     target = tmp_path / "windows-amd64"
-    target.mkdir()
-    runtime.bundle(target, None)
     engine = target / "engine"
+    (engine / "credit_os").mkdir(parents=True)
+    (engine / "credit_os/store.py").write_text("STALE = 1")
+    runtime.bundle(target, None)
     assert (engine / "update_library.py").is_file() and (engine / "run_workflow.py").is_file()
-    shipped = sorted(
-        p.relative_to(engine / "credit_os").as_posix()
-        for p in (engine / "credit_os").rglob("*")
-        if p.is_file()
-    )
-    assert shipped == ["catalog.json", "store.py"]  # No retired static web frontend.
+    assert not (engine / "credit_os").exists()
+    assert (engine / "src/deploy_workflow/credit_os/store.py").is_file()
+    assert (engine / "src/deploy_workflow/credit_os/catalog.json").is_file()
+    assert (engine / "src/deploy_workflow/update_library.py").is_file()
     # store.REPO is engine/ in the package, so visual_catalogue() reads this exact path.
     assert (engine / "docs/visualisations/catalogue.csv").read_text() == "id\nV1\n"
     # The launcher reads CP-2's Risk Rubric table from this file, relative to engine/.
@@ -230,6 +233,7 @@ def test_the_package_purges_its_retired_files(tmp_path: Path, offline: list[str]
     assert not (target / "Start signal.cmd").exists()  # It started the removed `signal serve`.
     assert not (engine / "docs/templates/context-form.html").exists()
     assert not (engine / "docs/rulings/2026-11-11-run-start-submit.md").exists()
+    assert not (engine / "credit_os").exists()
 
 
 def test_bundle_refuses_to_purge_retired_files_through_a_linked_engine(tmp_path: Path) -> None:
@@ -295,20 +299,36 @@ def test_a_real_bundle_runs_the_signal_service_from_the_bundle_and_ships_no_sign
     target.mkdir()
     runtime.bundle(target, None)
     engine = target / "engine"
-    assert (engine / "credit_os" / "__init__.py").is_file()
+    assert not (engine / "credit_os").exists()
+    assert (engine / "src/deploy_workflow/credit_os/store.py").is_file()
+    assert (engine / "src/deploy_workflow/credit_os/catalog.json").is_file()
+    assert (engine / "src/deploy_workflow/update_library.py").is_file()
     # The bundled Python's path file lists engine/src and engine: with those two roots first, the
     # library, the engine and the Signal service (with its snapshot) are the bundle's own.
     probe = (
-        "import sys; sys.path[:0] = sys.argv[1:3]\n"
-        "import credit_os, update_library, deploy_workflow.signal.service as s\n"
+        "import pathlib, sys; sys.path[:0] = sys.argv[1:3]\n"
+        "import deploy_workflow.credit_os.store as c\n"
+        "import deploy_workflow.update_library as u\n"
+        "import deploy_workflow.signal.service as s\n"
         "import deploy_workflow.signal.snapshot as n\n"
-        "print(credit_os.__file__, update_library.__file__, s.__file__, n.__file__, sep='\\n')"
+        "assert u.PACKAGED is True\n"
+        "assert u.ROOT.resolve() == pathlib.Path(sys.argv[2]).resolve()\n"
+        "print(c.__file__, u.__file__, s.__file__, n.__file__, sep='\\n')"
     )
     roots = [str(engine / "src"), str(engine)]
     found = subprocess.run(
         [sys.executable, "-I", "-c", probe, *roots], capture_output=True, text=True, check=True
     ).stdout.split("\n")
-    assert all(Path(line).is_relative_to(engine) for line in found[:4]), found
+    assert all(Path(line).is_relative_to(engine / "src") for line in found[:4]), found
+    ws = tmp_path / "ws"
+    (ws / "runs").mkdir(parents=True)
+    subprocess.run(
+        [sys.executable, "-I", str(engine / "update_library.py"), "--workspace", str(ws)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert (ws / "library/data.js").is_file()
     signal = engine / "src/deploy_workflow/signal"
     assert (signal / "service.py").is_file() and not (signal / "web").exists()
     assert not list((engine / "src").rglob("*.test.cjs"))

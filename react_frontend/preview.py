@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import os
 import re
@@ -11,8 +10,9 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
-from typing import Any, Protocol, cast
+from typing import Any
 
+from deploy_workflow import update_library
 from proof import DUMMY_KEY
 from react_frontend import RUN_ID, make_server
 
@@ -59,16 +59,6 @@ def _safe_source(source: Any, module: str) -> str:
     raise ValueError("retained handoff source is outside its run or module")
 
 
-class _LibraryPublisher(Protocol):
-    """The typed surface of the installed issuer-library publisher used by a preview."""
-
-    def checked_bytes(self, path: Path, digest: str, label: str) -> bytes: ...
-
-    def handoff_zip(
-        self, folder: Path, workspace: Path, run: dict[str, Any], store: dict[str, Any]
-    ) -> None: ...
-
-
 @dataclass
 class _DownloadContext:
     folder: str
@@ -76,7 +66,6 @@ class _DownloadContext:
     run_dir: Path
     modules: dict[str, Any]
     outputs: dict[str, Any]
-    publisher: _LibraryPublisher
     names: set[str]
 
 
@@ -147,7 +136,7 @@ def _pinned_output(context: _DownloadContext, module: str) -> tuple[str, dict[st
     source_path = context.run_dir / source
     if not _plain_descendants(context.run_dir, source_path):
         raise ValueError("retained handoff source contains a link or junction")
-    context.publisher.checked_bytes(source_path, digest, f"{context.folder}/{source}")
+    update_library.checked_bytes(source_path, digest, f"{context.folder}/{source}")
     return output_id, output
 
 
@@ -156,7 +145,6 @@ def _download_context(
     key: str,
     run: dict[str, Any],
     outputs: Any,
-    publisher: _LibraryPublisher,
 ) -> tuple[_DownloadContext, dict[str, Any], list[Any]]:
     folder = run.get("folder")
     if not isinstance(key, str) or not isinstance(folder, str):
@@ -174,14 +162,13 @@ def _download_context(
         raise TypeError("retained handoff pins are invalid")
     if not isinstance(outputs, dict):
         raise TypeError("retained output pins are missing")
-    context = _DownloadContext(folder, key, run_dir, modules, outputs, publisher, set())
+    context = _DownloadContext(folder, key, run_dir, modules, outputs, set())
     return context, evidence, handoffs
 
 
 def _run_downloads(engine: Path, key: str, run: dict[str, Any], outputs: Any) -> None:
     """Validate one admitted run's handoff pins, then use the library's normal writer."""
-    publisher = cast(_LibraryPublisher, importlib.import_module("update_library"))
-    context, evidence, handoffs = _download_context(engine, key, run, outputs, publisher)
+    context, evidence, handoffs = _download_context(engine, key, run, outputs)
     if not handoffs:
         return
     if evidence.get("zip") != f"downloads/{context.folder}/handoffs.zip":
@@ -212,7 +199,7 @@ def _run_downloads(engine: Path, key: str, run: dict[str, Any], outputs: Any) ->
     downloads.mkdir(parents=True, exist_ok=True)
     for target in targets:
         _safe_download_target(downloads, target)
-    publisher.handoff_zip(library, engine, safe_run, {"outputs": selected})
+    update_library.handoff_zip(library, engine, safe_run, {"outputs": selected})
 
 
 def _restore_snapshot_downloads(root: Path, snapshot: dict[str, Any]) -> None:

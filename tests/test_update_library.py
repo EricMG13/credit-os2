@@ -22,9 +22,8 @@ from library_fixtures import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-import update_library
 
-from deploy_workflow import http_base
+from deploy_workflow import http_base, update_library
 from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.library_index import Refused
 

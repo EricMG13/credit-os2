@@ -210,7 +210,7 @@ def _load_parsers() -> _SyntheticParsers:
 
 
 def _publish_library(engine_root: Path) -> Any:
-    return importlib.import_module("update_library").publish(engine_root)
+    return importlib.import_module("deploy_workflow.update_library").publish(engine_root)
 
 
 def percentile(values: Sequence[float], pct: float) -> float:
