@@ -130,7 +130,8 @@ class AdapterReply:
 
 
 class ModelAdapter(Protocol):
-    config_id: str
+    @property
+    def config_id(self) -> str: ...
 
     @property
     def ruling(self) -> Path | None: ...
@@ -387,14 +388,16 @@ class LiveAdapter:
             ruling, rulings_root=rulings_root
         ):
             raise LivePauseInForce("direct HTTP model transport is retired; use Copilot CLI")
-        self.config_id = model.config_id
         self._ruling = Path(ruling)
-        self._rulings_root = rulings_root
         self._model = model
         self._transport = transport
         self._environ = environ  # None: os.environ, read only at the first complete
         self._clock = clock
         self._cached: tuple[str, str | None, Redactor] | None = None
+
+    @property
+    def config_id(self) -> str:
+        return self._model.config_id
 
     @property
     def ruling(self) -> Path | None:

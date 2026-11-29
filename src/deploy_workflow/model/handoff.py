@@ -1325,7 +1325,7 @@ class HandoffExecutor:
         self._gate = threading.Lock()  # guards the two below
         self._in_flight = 0  # references to the shared writer lock and ledger
         self._writer: AbstractContextManager[None] | None = None  # the folder lock they share
-        self.directory, self.adapter, self.check = directory, adapter, check
+        self.directory, self._adapter, self.check = directory, adapter, check
         self.events = events
         self.notice = (
             notice  # a plain line for the person watching the run (the launcher prints it)
@@ -1358,6 +1358,11 @@ class HandoffExecutor:
                 }
             ).encode(),
         )
+
+    @property
+    def adapter(self) -> ModelAdapter:
+        """The adapter bound to this executor; read-only so it cannot be swapped mid-run."""
+        return self._adapter
 
     def _effort(self, task: HandoffTask) -> str:
         return self.effort_by_module.get(task.module_id, self.config.effort)

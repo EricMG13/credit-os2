@@ -1958,6 +1958,8 @@ def _record_own_pid() -> None:
 
 
 def _check_cli_route(config: str, live: bool, ruling: Path | None) -> None:
+    if ruling is not None and direct_http_ruled(ruling):
+        check_ruling(config, ruling)
     if live:
         if direct_http_ruled(ruling):
             _require_live_route(config, ruling)

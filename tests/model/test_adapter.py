@@ -821,11 +821,9 @@ def test_direct_http_testing_grant_gates_https_transport_and_cpos_route(tmp_path
     assert direct_http_ruled(granted, rulings_root=root) is True
     direct = LiveAdapter(SPEC, granted, transport=https_transport, rulings_root=root)
     assert direct.ruling == granted
-    assert direct._rulings_root == root
     routed = cpos.live_adapter_for(CONFIGS["sol-medium"], granted, {}, root)
     assert isinstance(routed, LiveAdapter)
-    assert routed._rulings_root == root
-    cpos._verify_adapter_route(routed)
+    cpos._verify_adapter_route(routed, rulings_root=root)
 
     only_grant = root / "only_grant.md"
     only_grant.write_text(
@@ -834,3 +832,109 @@ def test_direct_http_testing_grant_gates_https_transport_and_cpos_route(tmp_path
     )
     with pytest.raises(LivePauseInForce, match="sol-medium"):
         LiveAdapter(SPEC, only_grant, transport=https_transport, rulings_root=root)
+
+
+def test_direct_http_route_hardening_regressions(tmp_path: Path) -> None:
+    from datetime import date
+    from hashlib import sha256
+
+    from deploy_vii.contracts import Run
+    from deploy_workflow.model.copilot_adapter import CopilotAdapter
+    from deploy_workflow.model.handoff import HandoffExecutor
+    from deploy_workflow.owners import cpos
+
+    root = tmp_path / "rulings"
+    root.mkdir()
+    ds_only = root / "ds_only.md"
+    ds_only.write_text(
+        "lifts: live-provider-pause\nby: user\ndate: 2026-11-29\n"
+        f"configs: deepseek-max {DIRECT_HTTP_TESTING_GRANT}\n",
+        encoding="utf-8",
+    )
+    sol_direct = root / "sol_direct.md"
+    sol_direct.write_text(
+        "lifts: live-provider-pause\nby: user\ndate: 2026-11-29\n"
+        f"configs: sol-medium {DIRECT_HTTP_TESTING_GRANT}\n",
+        encoding="utf-8",
+    )
+    cop_ruling = root / "cop.md"
+    cop_ruling.write_text(
+        "lifts: live-provider-pause\nby: user\ndate: 2026-11-29\nconfigs: copilot-sol-medium\n",
+        encoding="utf-8",
+    )
+
+    # 1a: _require_live_route requires BOTH direct-http-testing AND config in the ruling.
+    with pytest.raises(ValueError, match="require a Copilot configuration"):
+        cpos._require_live_route("sol-medium", ds_only, rulings_root=root)
+    with pytest.raises(ValueError, match="require a Copilot configuration"):
+        cpos._verify_live_route("sol-medium", ds_only, rulings_root=root)
+
+    # 1b: CopilotAdapter rejects non-copilot ModelSpec before checking the ruling.
+    with pytest.raises(ValueError, match="CopilotAdapter requires a Copilot configuration"):
+        CopilotAdapter(SPEC, sol_direct, environ={}, rulings_root=root)
+
+    def _attempt_set(obj: object, attr: str, value: object) -> None:
+        setattr(obj, attr, value)
+
+    # 1b & 2: config_id on LiveAdapter/CopilotAdapter and HandoffExecutor.adapter are immutable.
+    la = LiveAdapter(SPEC, sol_direct, transport=https_transport, environ={}, rulings_root=root)
+    with pytest.raises(AttributeError):
+        _attempt_set(la, "config_id", "copilot-sol-medium")
+
+    cop_spec = ModelSpec("copilot-sol-medium", "copilot", "gpt-6.1-sol", "medium")
+    ca = CopilotAdapter(cop_spec, cop_ruling, environ={}, rulings_root=root)
+    with pytest.raises(AttributeError):
+        _attempt_set(ca, "config_id", "sol-medium")
+
+    def _noop_check(_task: object, _raw: bytes) -> tuple[str, ...]:
+        return ()
+
+    ex = HandoffExecutor(tmp_path / "run/live", adapter=la, cap_usd=Decimal(25), check=_noop_check)
+    with pytest.raises(AttributeError):
+        _attempt_set(ex, "adapter", ca)
+
+    # Build a minimal live-provider manifest to test run_handoffs defenses.
+    src_bytes = b"source"
+    instr_bytes = b"instr"
+    (tmp_path / "run").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "run" / "s.md").write_bytes(src_bytes)
+    (tmp_path / "run" / "i.md").write_bytes(instr_bytes)
+    plan = cpos.HandoffPlan(
+        run=Run(
+            run_id="r1",
+            issuer_id="ex",
+            issuer_name="Example",
+            as_of=date(2025, 4, 30),
+            case_kind="synthetic",
+            pathway="credit_snapshot",
+            requested_modules=("CP-0",),
+        ),
+        sources={"s.md": cpos.HandoffInput(path="s.md", sha256=sha256(src_bytes).hexdigest())},
+        instructions={
+            "CP-0": cpos.HandoffInput(path="i.md", sha256=sha256(instr_bytes).hexdigest())
+        },
+        execution="live-provider",
+        max_attempts=1,
+        provider_cap_usd=Decimal(25),
+    )
+    manifest = tmp_path / "run" / "workflow.json"
+    manifest.write_text(plan.model_dump_json(), encoding="utf-8")
+
+    # 1b: LiveAdapter(..., rulings_root=tmp_path) is rejected by direct run_handoffs.
+    with pytest.raises(ValueError, match="require a Copilot configuration"):
+        cpos.run_handoffs(manifest, tmp_path / "run", execute=ex, check=_noop_check)
+
+    # 1b: Subclass of LiveAdapter bypassing __init__ is rejected by run_handoffs.
+    class SpoofAdapter(LiveAdapter):
+        def __init__(self) -> None:
+            self._model = cop_spec
+
+        @property
+        def ruling(self) -> Path | None:
+            return cop_ruling
+
+    ex_spoof = HandoffExecutor(
+        tmp_path / "spoof/live", adapter=SpoofAdapter(), cap_usd=Decimal(25), check=_noop_check
+    )
+    with pytest.raises(ValueError, match="cpos_execution_mode"):
+        cpos.run_handoffs(manifest, tmp_path / "spoof", execute=ex_spoof, check=_noop_check)

@@ -1599,3 +1599,101 @@ def test_direct_http_testing_opt_in_for_live_benchmark(
         )
     assert seen_configs == ["deepseek-max"]
     assert res["arms"][0]["arm"] == "pypdf-baseline"
+
+
+def test_direct_http_route_and_adapter_hardening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow.model.adapter import LiveAdapter
+    from deploy_workflow.model.copilot_adapter import CopilotAdapter
+    from deploy_workflow.model.transport import https_transport
+    from deploy_workflow.model.turn import ModelSpec
+
+    ctx_path, sources, _ = _setup_live_gate_env(tmp_path, monkeypatch)
+    granted = tmp_path / "direct_http.md"
+    granted.write_text(
+        "lifts: live-provider-pause\nby: user\ndate: 2026-11-29\n"
+        "configs: deepseek-max direct-http-testing\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="require a Copilot configuration"):
+        cpos._require_live_route("sol-medium", granted, rulings_root=tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test-fake-0123")
+    with pytest.raises((ValueError, LivePauseInForce)):
+        run_live_benchmark(
+            LiveOptions(
+                ctx_path,
+                sources,
+                "sol-medium",
+                granted,
+                tmp_path / "out_wrong_cfg",
+                arms=("pypdf-baseline",),
+            )
+        )
+
+    rulings_dir = tmp_path / "rulings_root"
+    rulings_dir.mkdir()
+    monkeypatch.setattr(adapter_mod, "LIVE_RULINGS_ROOT", rulings_dir)
+    outside_root = tmp_path / "outside_rulings"
+    outside_root.mkdir()
+    outside_ruling = outside_root / "outside.md"
+    outside_ruling.write_text(
+        "lifts: live-provider-pause\nby: user\ndate: 2026-11-29\n"
+        "configs: sol-medium direct-http-testing\n",
+        encoding="utf-8",
+    )
+    sol_spec = ModelSpec("sol-medium", "openai", "gpt-6.1-sol", "medium")
+    with pytest.raises(ValueError, match="CopilotAdapter requires a Copilot configuration"):
+        CopilotAdapter(sol_spec, outside_ruling, environ={}, rulings_root=outside_root)
+
+    def _attempt_set(obj: object, attr: str, value: object) -> None:
+        setattr(obj, attr, value)
+
+    la_outside = LiveAdapter(
+        sol_spec,
+        outside_ruling,
+        transport=https_transport,
+        environ={},
+        rulings_root=outside_root,
+    )
+    with pytest.raises(AttributeError):
+        _attempt_set(la_outside, "config_id", "copilot-sol-medium")
+
+    prepared = cpos_launch.prepare(
+        ctx_path,
+        sources,
+        tmp_path / "prep_guard",
+        config="sol-medium",
+        cap="25",
+        prior="none",
+    )
+    chk = cpos_launch.checker(prepared.layout)
+    ex_outside = handoff.HandoffExecutor(
+        tmp_path / "run_outside/live",
+        adapter=la_outside,
+        cap_usd=Decimal(25),
+        check=chk,
+    )
+    with pytest.raises(AttributeError):
+        _attempt_set(ex_outside, "adapter", la_outside)
+    with pytest.raises(ValueError, match="require a Copilot configuration"):
+        cpos.run_handoffs(
+            prepared.manifest, tmp_path / "run_outside", execute=ex_outside, check=chk
+        )
+
+    class SubAdapter(LiveAdapter):
+        def __init__(self) -> None:
+            self._model = sol_spec
+
+        @property
+        def ruling(self) -> Path | None:
+            return granted
+
+    ex_sub = handoff.HandoffExecutor(
+        tmp_path / "run_sub/live",
+        adapter=SubAdapter(),
+        cap_usd=Decimal(25),
+        check=chk,
+    )
+    with pytest.raises(ValueError, match="cpos_execution_mode"):
+        cpos.run_handoffs(prepared.manifest, tmp_path / "run_sub", execute=ex_sub, check=chk)

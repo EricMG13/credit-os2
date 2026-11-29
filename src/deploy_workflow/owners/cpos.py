@@ -967,6 +967,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     on_handoff: Callable[[HandoffTask, bytes], None] | None = None,
     events: Path | None = None,
     width: int = 1,
+    rulings_root: Path | None = None,
 ) -> Path:
     """CP-OS exchange: plan, retain, check, pass current handoffs, deliver.
 
@@ -996,23 +997,19 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     from deploy_workflow.model.copilot_adapter import CopilotAdapter
     from deploy_workflow.model.handoff import HandoffExecutor
 
-    live = isinstance(execute, HandoffExecutor) and isinstance(
-        execute.adapter, LiveAdapter | CopilotAdapter
+    live = isinstance(execute, HandoffExecutor) and (
+        type(execute.adapter) in (LiveAdapter, CopilotAdapter)
     )
     if (request.execution == "live-provider") != live:
         raise ValueError("cpos_execution_mode: live mode requires the bounded live executor")
     if live and isinstance(execute, HandoffExecutor):
-        _verify_adapter_route(execute.adapter)
-    if (
-        live
-        and isinstance(execute, HandoffExecutor)
-        and (
-            execute.budget.cap_usd != request.provider_cap_usd
-            or execute.directory.resolve() != (directory / "live").resolve()
-            or execute.check is not check
+        _verify_live_executor(
+            execute,
+            cap_usd=request.provider_cap_usd,
+            directory=directory,
+            check=check,
+            rulings_root=rulings_root,
         )
-    ):
-        raise ValueError("cpos_live_binding: executor must share this run's cap, state and checker")
     if request.execution == "live-provider" and request.layout is None:
         raise ValueError("cpos_layout: a live-provider run needs a delivery layout")
     if request.layout is None and (
@@ -1285,26 +1282,61 @@ def _module_execution(
 def _require_live_route(
     config: str, ruling: Path | None = None, *, rulings_root: Path | None = None
 ) -> None:
-    if CONFIGS[config].provider != "copilot" and not direct_http_ruled(
-        ruling, rulings_root=rulings_root
-    ):
-        raise ValueError("live CP-OS runs require a Copilot configuration")
+    if CONFIGS[config].provider != "copilot":
+        from deploy_workflow.model.adapter import LivePauseInForce, check_ruling
+
+        if ruling is None or not direct_http_ruled(ruling, rulings_root=rulings_root):
+            raise ValueError("live CP-OS runs require a Copilot configuration")
+        try:
+            check_ruling(config, ruling, rulings_root=rulings_root)
+        except LivePauseInForce:
+            raise ValueError("live CP-OS runs require a Copilot configuration") from None
 
 
 def _verify_live_route(
     config: str, ruling: Path | None = None, *, rulings_root: Path | None = None
 ) -> None:
-    if direct_http_ruled(ruling, rulings_root=rulings_root):
+    if ruling is not None and direct_http_ruled(ruling, rulings_root=rulings_root):
         _require_live_route(config, ruling, rulings_root=rulings_root)
     else:
         _require_live_route(config)
 
 
-def _verify_adapter_route(adapter: "ModelAdapter") -> None:
+def _verify_adapter_route(adapter: "ModelAdapter", *, rulings_root: Path | None = None) -> None:
     from deploy_workflow.model.adapter import LiveAdapter
+    from deploy_workflow.model.copilot_adapter import CopilotAdapter
 
-    rulings_root = adapter._rulings_root if isinstance(adapter, LiveAdapter) else None
-    _verify_live_route(adapter.config_id, adapter.ruling, rulings_root=rulings_root)
+    adapter_type = type(adapter)
+    if adapter_type is CopilotAdapter:
+        if adapter.config_id not in CONFIGS or CONFIGS[adapter.config_id].provider != "copilot":
+            raise ValueError("CopilotAdapter requires a Copilot configuration")
+        _verify_live_route(adapter.config_id, adapter.ruling, rulings_root=rulings_root)
+        return
+    if adapter_type is LiveAdapter:
+        _verify_live_route(adapter.config_id, adapter.ruling, rulings_root=rulings_root)
+        return
+    raise ValueError("cpos_execution_mode: live mode requires the bounded live executor")
+
+
+def _verify_live_executor(
+    execute: "HandoffExecutor",
+    *,
+    cap_usd: Decimal,
+    directory: Path,
+    check: Callable[[HandoffTask, bytes], tuple[str, ...]],
+    rulings_root: Path | None = None,
+) -> None:
+    if execute.adapter.config_id != execute.config.config_id:
+        raise ValueError(
+            "cpos_live_binding: executor adapter config does not match executor config"
+        )
+    _verify_adapter_route(execute.adapter, rulings_root=rulings_root)
+    if (
+        execute.budget.cap_usd != cap_usd
+        or execute.directory.resolve() != (directory / "live").resolve()
+        or execute.check is not check
+    ):
+        raise ValueError("cpos_live_binding: executor must share this run's cap, state and checker")
 
 
 def live_adapter_for(
@@ -1447,15 +1479,27 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
             lookup_cutoff=lookup_cutoff,
             lookup_runtime=Runtime(env=environment),
         )
-        result = run_handoffs(
-            manifest,
-            directory,
-            execute=executor,
-            check=check,
-            on_handoff=on_handoff,
-            events=directory,
-            width=module_width,
-        )
+        if rulings_root is None:
+            result = run_handoffs(
+                manifest,
+                directory,
+                execute=executor,
+                check=check,
+                on_handoff=on_handoff,
+                events=directory,
+                width=module_width,
+            )
+        else:
+            result = run_handoffs(
+                manifest,
+                directory,
+                execute=executor,
+                check=check,
+                on_handoff=on_handoff,
+                events=directory,
+                width=module_width,
+                rulings_root=rulings_root,
+            )
     except BaseException as stop:
         # Documented fail-open: a release failure must not mask the stop it follows; it is
         # recorded as a note on the propagating exception.
@@ -1612,23 +1656,18 @@ def run_comparison(
     from deploy_workflow.model.copilot_adapter import CopilotAdapter
     from deploy_workflow.model.handoff import HandoffExecutor
 
-    live = isinstance(execute, HandoffExecutor) and isinstance(
-        execute.adapter, LiveAdapter | CopilotAdapter
+    live = isinstance(execute, HandoffExecutor) and (
+        type(execute.adapter) in (LiveAdapter, CopilotAdapter)
     )
     if (request.execution == "live-provider") != live:
         raise ValueError("cpos_execution_mode: live mode requires the bounded live executor")
     if live and isinstance(execute, HandoffExecutor):
-        _verify_adapter_route(execute.adapter)
-    if (
-        live
-        and isinstance(execute, HandoffExecutor)
-        and (
-            execute.budget.cap_usd != request.provider_cap_usd
-            or execute.directory.resolve() != (directory / "live").resolve()
-            or execute.check is not check
+        _verify_live_executor(
+            execute,
+            cap_usd=request.provider_cap_usd,
+            directory=directory,
+            check=check,
         )
-    ):
-        raise ValueError("cpos_live_binding: executor must share this run's cap, state and checker")
     if request.run.requested_modules != ("CP-8",) or request.run.pathway != "credit_snapshot":
         raise ValueError("cp8_scope: select CP-8 deliverable comparison on the snapshot shell")
     prior_view, prior = _comparison_bundle(manifest.parent, request.prior)

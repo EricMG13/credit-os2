@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, TypedDict, Unpack, cast
 
 from deploy_workflow.model.adapter import (
     _REFLECTED_RAW,
@@ -488,6 +488,15 @@ def _home_free(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+class _AdapterOptions(TypedDict, total=False):
+    environ: Mapping[str, str] | None
+    clock: Callable[[], float]
+    rulings_root: Path | None
+    client_factory: ClientFactory
+    idle_s: float
+    overall_s: float
+
+
 class CopilotAdapter:
     """Every construction runs the R2 gate; the environment is read when ``auth`` is first read
     (executor init) or at the first ``complete``, whichever comes first."""
@@ -496,16 +505,21 @@ class CopilotAdapter:
         self,
         model: ModelSpec,
         ruling: Path,
-        *,
-        environ: Mapping[str, str] | None = None,
-        clock: Callable[[], float] = time.time,
-        rulings_root: Path | None = None,
-        client_factory: ClientFactory = real_client,
-        idle_s: float = IDLE_S,
-        overall_s: float = OVERALL_S,
+        **options: Unpack[_AdapterOptions],
     ) -> None:
+        if model.provider != "copilot":
+            raise ValueError("CopilotAdapter requires a Copilot configuration")
+        remaining = dict(options)
+        environ = cast("Mapping[str, str] | None", remaining.pop("environ", None))
+        clock = cast("Callable[[], float]", remaining.pop("clock", time.time))
+        rulings_root = cast("Path | None", remaining.pop("rulings_root", None))
+        client_factory = cast("ClientFactory", remaining.pop("client_factory", real_client))
+        idle_s = cast(float, remaining.pop("idle_s", IDLE_S))
+        overall_s = cast(float, remaining.pop("overall_s", OVERALL_S))
+        if remaining:
+            bad = ", ".join(sorted(remaining))
+            raise TypeError(f"unexpected keyword argument(s): {bad}")
         self._gate = check_live_gate(model, ruling, rulings_root=rulings_root)  # first
-        self.config_id = model.config_id
         self._ruling = Path(ruling)
         self._model = model
         self._environ = environ  # None: os.environ, read only at the first complete
@@ -521,6 +535,10 @@ class CopilotAdapter:
         self._thread: threading.Thread | None = None
         self._closed = False
         self._released = False
+
+    @property
+    def config_id(self) -> str:
+        return self._model.config_id
 
     @property
     def ruling(self) -> Path | None:
