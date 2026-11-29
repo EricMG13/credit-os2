@@ -1,18 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { declaredPaths, fillParams } from "../../../scripts/route-paths.mjs";
 import fixture from "../../../fixtures/signal.json";
-import { App } from "../../App";
-import type { LoadResult } from "../../data";
-
-const ok: LoadResult = {
-  kind: "ok",
-  data: { schema: "credit-os-data/1", issuers: [], signal: fixture.slice },
-};
-
-function show(hash: string, result: LoadResult = ok) {
-  window.location.hash = `#${hash}`;
-  return render(<App result={result} />);
-}
+import { show } from "./test-helpers";
 
 function channels() {
   return screen.getByRole("navigation", { name: "Signal" });
@@ -183,7 +172,7 @@ describe("the Signal frame", () => {
     snapshot.threads = [];
     for (const one of snapshot.feed.stories)
       Object.assign(one, { threadRef: null, commentCount: null });
-    show("/signal/main/feed/for-you", { ...ok, data: { ...ok.data, signal: copy } });
+    show("/signal/main/feed/for-you", copy);
     expect(within(channels()).getByText("No groups yet")).toBeInTheDocument();
     expect(within(channels()).queryByRole("link", { name: /Leveraged credit/ })).toBeNull();
   });
@@ -332,22 +321,17 @@ describe("the Signal frame", () => {
   );
 
   it("says the data could not be read when the slice is malformed", () => {
-    const bad: LoadResult = { kind: "ok", data: { ...ok.data, signal: { scenes: [{}] } } };
-    show("/signal/main/feed/for-you", bad);
+    show("/signal/main/feed/for-you", { scenes: [{}] });
     expect(screen.getByText("scenes[0].id: expected a string")).toBeInTheDocument();
   });
 
   it("says a slice with no scenes could not be read, with the path", () => {
-    const empty: LoadResult = { kind: "ok", data: { ...ok.data, signal: { scenes: [] } } };
-    show("/signal/main/feed/for-you", empty);
+    show("/signal/main/feed/for-you", { scenes: [] });
     expect(screen.getByText("scenes: expected at least one scene")).toBeInTheDocument();
   });
 
   it("says there is no Signal data when the slice is absent", () => {
-    show("/signal/main/feed/for-you", {
-      kind: "ok",
-      data: { schema: "credit-os-data/1", issuers: [] },
-    });
+    show("/signal/main/feed/for-you", undefined);
     expect(screen.getByText("No Signal data in this library")).toBeInTheDocument();
   });
 

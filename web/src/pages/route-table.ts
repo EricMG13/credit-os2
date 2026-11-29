@@ -3,7 +3,6 @@ import { SLICE_KEYS, type LibraryData, type SliceKey } from "../data";
 import { libraryRoutes, readSlice as readLibrary } from "./library/routes";
 import { modelRoutes, readSlice as readModel } from "./model/routes";
 import { readSlice as readRun, runRoutes } from "./run/routes";
-import { readSlice as readSignal, signalRoutes } from "./signal/routes";
 import { matchRoute } from "./route-match";
 
 export { matchRoute };
@@ -85,6 +84,6 @@ export function homeProblems(routes: readonly Route[]): string[] {
 }
 
 export const routeTable: RouteTable = {
-  routes: [...libraryRoutes, ...modelRoutes, ...runRoutes, ...signalRoutes],
-  readers: { library: readLibrary, model: readModel, run: readRun, signal: readSignal },
+  routes: [...libraryRoutes, ...modelRoutes, ...runRoutes],
+  readers: { library: readLibrary, model: readModel, run: readRun },
 };

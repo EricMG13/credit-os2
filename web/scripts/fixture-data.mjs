@@ -1,4 +1,4 @@
-// Writes the data file the library opens from disk, from the four page-group fixtures.
+// Writes the data file the library opens from disk, from the three static page-group fixtures.
 // Usage: node scripts/fixture-data.mjs <outDir> [fixturesDir]
 // A fixture is { "slice"?: <the group's slice>, "params"?: { "<route path>": [ { "<name>": "<value>" } ] } },
 // and library.json may also carry "issuers": [ { "id", "name" } ].
@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const GROUPS = ["library", "model", "run", "signal"];
+export const GROUPS = ["library", "model", "run"];
 const defaultDir = path.resolve(import.meta.dirname, "..", "fixtures");
 
 function isObject(value) {

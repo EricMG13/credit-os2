@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-29 — Phase 4C-1 retire static `#/signal` mount (`D-02`, narrow amendment to `R10`)
+
+- Base `origin/main` (`91c3d1f9f`), branch `refactor/phase-4c1-detach-static-signal` (offline only, zero paid calls; recorded `docs/rulings/2026-11-28-retire-static-signal-mount.md` with no `lifts:`/`configs:` — paid-run pause untouched).
+- Changes: moved `SIGNAL` out of static `Shell.tsx` `ITEMS` into connected-only `SIGNAL` beside `COVERAGE`; removed `"signal"` from `SLICE_KEYS` (`data.ts`, retaining optional `LibraryData.signal` for `SignalLive`), `routeTable` (`route-table.ts`), `BARE_GROUP` (`App.tsx`), `GROUPS` (`fixture-data.mjs`), and unused `readSlice` re-export (`signal/routes.tsx`); kept all 56 shared Signal components intact; decoupled Signal component tests from static `<App>` (`SignalTestHost` in `signal/test-helpers.tsx`) and migrated `live/{group-settings,own-comments}.test.tsx` off `web/fixtures/signal.json`.
+- Automated gates: `eslint --max-warnings=0`, `prettier --check`, `tsc --noEmit`, `npm audit` (0 vulns), `knip`, `jscpd` (2.64%), `build` (`0` `SignalPage`/`signalRoutes` occurrences in static `web/dist/assets/*.js`; `connected-assets/SignalLive-*.js` clean), `test:scripts` (84/84), `test:file:gates` (`open-from-disk.mjs` Chrome checks on `library`/`model`/`run`), `proof:connected` (2/2 Chrome & Edge), `fallow@3.8.1 dead-code` (0 issues), `tests/test_repo_rules.py` (19/19), and `80` Vitest suites (`1,503` tests) + `ConnectedApp.test.tsx`/`profile-refresh.test.tsx` (`229` tests) exited 0; `421` changed lines (`<= 800`), `0` added suppressions.
+- Real-browser proof (`browser` `flash`, `1440×900`): verified static `http://127.0.0.1:18795/` rail lists only `Library`/`Model`/`Run` and `#/signal` + `#/signal/main/feed/for-you` render `"Page not found"` (`0` console/page/network errors), while connected `http://127.0.0.1:18796/signal` renders `Library`/`Coverage`/`Run activity`/`Signal` and the Signal UI cleanly (`0` console/page/network errors).
+- Reviews: `mx-precise` **PASS** (`0H/0M/0L/1I`) → `confidence-review` & `rewrite-tournament` clean → fresh whole-branch `mx-architect` `adversarial-reviewer` **PASS** (`0H/0M/4L/4I`). Ledger: `agent=mx-feature model=flash fix-rounds=0 gates-first-pass=y`.
+- Not verified: Impeccable visual critique (skipped per owner session ruling 2026-11-29); full unfiltered `npm --prefix web run test` coverage aggregation; full Python suite outside `test_repo_rules.py` and `test_signal_ai_gate.py`/`test_signal_ai_ruling.py`.
+
 ## 2026-11-29 — Phase 4B Signal live frontend (`M-40`, `local: true` Entra-free UI, and offline XML upload UI)
 
 - Base `origin/main` (`239de051f`), branch `fix/phase-4b-signal-live-frontend` (offline only, zero paid calls; pre-flight confirmed PR #193 `b7278a89a` already resolved `H-11` and `M-38`; `web/connected.html` CSP `img-src 'self'` untouched).
@@ -921,58 +930,3 @@ Scope: `src/deploy_workflow/signal/` (issuers, filings, market, logos, migration
   the run start tests build the adapter over a stand-in on purpose. The Signal screens still
   carry the layout made for the previous shell; bringing them to the redesign is in progress and
   will be recorded when checked.
-
-## 2026-11-25 — Signal: React screens on the service, steps 3 to 6, four review rounds
-
-Scope: `src/deploy_workflow/signal/`, `react_frontend/signal_forward.py`, `web/src/pages/signal/`,
-the connected app's rail and `/signal` route, at `8986ebe`. Owner instructions of 2026-11-24:
-wire the React screens to the service and remove the plain page; build backend steps 3, 4, 6,
-then 5; the narrow layout and the controls listed below.
-
-- No model or provider was called and no ruling was added. Every AI test is SYNTHETIC: a fake
-  model, or the real `CopilotAdapter` class driven by its test rig's fake client. A live proof is
-  a separate paid step. `docs/rulings/` holds no Signal ruling, so the pass is off; the draft
-  for the owner is `docs/superpowers/specs/2026-11-25-signal-ai-ruling-draft.md`, outside the
-  rulings folder, with its date, cap and answer left blank (`signal ai status` on a fresh store:
-  state off, ruling missing).
-- Lead's own runs on the final state: 1,469 tests in `tests/test_signal_*.py` pass (none
-  skipped, React reader present); quality gate 0 findings in 86 changed files; `lint-imports` 3
-  contracts kept; strict mypy clean on 38 files. Web: 327 files, 5,704 tests pass; lint,
-  typecheck, format, knip, duplication and build exit 0 (run at `7f23e62`, before the last
-  backend-only pass). Forwarder, packaging and HTTP base: 300 tests pass (at `1e89eed`).
-- Contract between the two sides: every snapshot the Python tests build is read by the real
-  `readSlice` from `web/src/pages/signal/slice.ts`; `snapshot.sample.json` is generated by the
-  service and read by the web tests.
-- Real browser (Chromium, a seeded service and `react_frontend --signal-url`, 1280 and 375 px),
-  lead's run on the final build: 98 checks pass — name, save, follow, share with a note, comment,
-  reply, react, edit and remove a comment, group create, rename, delete, members, topics and
-  rules, Top order with a discussed older story first, a thread delivered without comments
-  filling when opened, real refusals shown as the service's sentences. Every request went to the
-  app's own origin.
-- Reviews: four adversarial rounds on models other than each builder's, each followed by a fix
-  pass, test first, with the reviewers' scripts rerun. Round 1 found a snapshot one writer could
-  push past the forwarder's 4 MiB cap (reproduced: 260 posts blanked every screen); the worst
-  reachable store now builds to 2.86 MB in 0.39 s. Round 3 found the ruling read once per job (39
-  digest calls after the ruling was deleted; now 1) and a month's cap drainable through digest
-  runs (now 5 paid digest calls a name and 50 a service a UTC day, 10 a pass). Round 4 found
-  nothing that spends without the four preconditions, past the cap or past the day ceiling; its
-  findings are fixed and three of its scripts rerun by the lead (store id, digest bypasses, a
-  full day blocking other digests). The fourth fix pass itself has had no independent review.
-- Presentation changes (fidelity scope: the Signal screens only; issuer library and report pages
-  untouched). Design-reference app: story cards group strength, stage, rating moves and the AI
-  line under one AI mark, "also in" on its own row; below 1024 px the channel list opens from a
-  sticky Channels button as a panel from the left; group actions in an even grid; the Sources
-  table shows four columns until 1536 px and scrolls in a labelled region when narrow; the AI
-  section's line reads "The switches show the state of each part. They cannot be changed here."
-  (owner approved, 2026-11-25); an empty Digests list says "No digests yet". Live page only:
-  writer controls enabled and wired; per-group thread rules; one In Signal switch per
-  notification event; Digests in a reader's Settings; sentences when threads or sources are left
-  out. Checked by measurement at 320, 375, 414, 768, 1024, 1280 px (no element past the right
-  edge, page region 320 to 956 px) and by looking at the screenshots.
-- Known limits, not fixed: identity is a typed name, so writer actions are open to whoever types
-  a writer's name (spec 5.2; owner powers stay on the command line); a provider rate limit counts
-  as an unknown cost and switches the pass off until `signal ai clear` (spec 5.10); whether USD
-  0.3585 bounds one exchange's bill needs a live run; marking a thread read can miss one comment
-  committed within milliseconds of the snapshot; a store made by an earlier commit of this branch
-  is refused; digests at the cap skip their period's stories; SQLite waits 30 s for a lock while
-  the forwarder gives up at 5 s; the GitHub workflow changes could not be run here.

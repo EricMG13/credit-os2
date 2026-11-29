@@ -1,22 +1,68 @@
-// Shared set-up for the Signal page and slice tests: render the app on the Signal fixture, the page
-// query, the settle wait and the fixture copy helpers. Test-only: no test's expected value lives here.
+// Shared set-up for the Signal page and slice tests: render Signal pages on the Signal fixture,
+// the page query, the settle wait and the fixture copy helpers. Test-only: no test's expected value lives here.
 import { act, render, within } from "@testing-library/react";
 import fixture from "../../../fixtures/signal.json";
-import { App } from "../../App";
-import type { LoadResult } from "../../data";
+import { useHashRoute } from "../../route";
+import { PageHeader } from "../../shell/PageHeader";
+import { Shell } from "../../shell/Shell";
+import { matchRoute } from "../route-match";
+import { SourceContext } from "../source";
+import { signalRoutes } from "./routes";
+import { readSlice } from "./slice";
 
 export type Json = { [key: string]: Json } | Json[] | string | number | boolean | null;
 export type Members = { [key: string]: Json };
 export type Scene = (typeof fixture.slice.scenes)[number];
 
-/** Renders the app at `hash` with `slice` (the fixture's own unless a test passes a changed copy). */
-export function show(hash: string, slice: unknown = fixture.slice) {
+const HOME = signalRoutes.find((route) => route.home !== undefined)?.home ?? "";
+
+/** Test-only host matching `signalRoutes` without mounting Signal in static `<App>`. */
+function SignalTestHost({ slice }: { slice: unknown }) {
+  const route = useHashRoute();
+  const trimmed = route.endsWith("/") ? route.slice(0, -1) : route;
+  const target = trimmed === "" || trimmed === "/signal" ? HOME : route;
+  const matched = matchRoute(target, signalRoutes);
+  if (matched === null) {
+    return (
+      <Shell current={null}>
+        <PageHeader title="Page not found" />
+        <p className="mt-6 text-text-secondary">No page has this address</p>
+      </Shell>
+    );
+  }
+  const parsed = readSlice(slice);
+  if (parsed.kind === "invalid") {
+    return (
+      <Shell current="signal">
+        <PageHeader title={matched.route.title} />
+        <p className="mt-6 text-text-secondary">This part of the library could not be read</p>
+        <p className="mt-2 text-text-secondary">{parsed.reason}</p>
+      </Shell>
+    );
+  }
+  return (
+    <Shell
+      current="signal"
+      bleed
+      sections={[
+        { area: "library", href: "#/" },
+        { area: "model", href: "#/model" },
+        { area: "run", href: "#/run" },
+        { area: "signal", href: "#/signal" },
+      ]}
+    >
+      <SourceContext.Provider value={{ schema: "credit-os-data/1", issuers: [], signal: slice }}>
+        {matched.route.render(matched.params)}
+      </SourceContext.Provider>
+    </Shell>
+  );
+}
+
+/** Renders the Signal host at `hash` with `slice` (the fixture's own unless a test passes a replacement). */
+export function show(hash: string, ...rest: [slice?: unknown]) {
+  const slice = rest.length > 0 ? rest[0] : fixture.slice;
   window.location.hash = `#${hash}`;
-  const result: LoadResult = {
-    kind: "ok",
-    data: { schema: "credit-os-data/1", issuers: [], signal: slice },
-  };
-  return render(<App result={result} />);
+  return render(<SignalTestHost slice={slice} />);
 }
 
 /** Queries within the Signal page itself, without the channel list beside it. */

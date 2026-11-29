@@ -9,11 +9,11 @@ const ITEMS = [
   { area: "library", label: "Library", href: "#/", icon: BookOpen01 },
   { area: "model", label: "Model", href: "#/model", icon: Cube01 },
   { area: "run", label: "Run", href: "#/run", icon: PlayCircle },
-  { area: "signal", label: "Signal", href: "#/signal", icon: Signal01 },
 ] as const;
 
-/** Coverage is a page of the connected app only: it has a bar item where `sections` names it. */
+/** Coverage and Signal are pages of the connected app only: each has a bar item where `sections` names it. */
 const COVERAGE = { area: "coverage", label: "Coverage", href: "/coverage", icon: BarChartSquare02 };
+const SIGNAL = { area: "signal", label: "Signal", href: "/signal", icon: Signal01 } as const;
 const [LIBRARY, ...AFTER_LIBRARY] = ITEMS;
 
 /**
@@ -42,7 +42,7 @@ export function Shell({
   const items =
     sections === undefined
       ? ITEMS
-      : [LIBRARY, COVERAGE, ...AFTER_LIBRARY].flatMap((item) => {
+      : [LIBRARY, COVERAGE, ...AFTER_LIBRARY, SIGNAL].flatMap((item) => {
           const section = sections.find((entry) => entry.area === item.area);
           return section
             ? [{ ...item, href: section.href, label: section.label ?? item.label }]

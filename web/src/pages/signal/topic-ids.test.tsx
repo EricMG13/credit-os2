@@ -1,10 +1,9 @@
 // A channel topic whose id is an Object.prototype name must not pass a lookup by inheritance:
 // the reader refuses it when no order is delivered, and the pages never read an inherited value.
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import fixture from "../../../fixtures/signal.json";
-import { App } from "../../App";
-import type { LoadResult } from "../../data";
 import { readSlice } from "./slice";
+import { show } from "./test-helpers";
 
 type Scene = {
   snapshot: {
@@ -45,12 +44,7 @@ describe("prototype-named topic ids", () => {
       });
     });
     it(`does not crash the topic page for "${id}"`, () => {
-      const ok: LoadResult = {
-        kind: "ok",
-        data: { schema: "credit-os-data/1", issuers: [], signal: renamed(id) },
-      };
-      window.location.hash = `#/signal/main/topic/${id}`;
-      expect(() => render(<App result={ok} />)).not.toThrow();
+      expect(() => show(`/signal/main/topic/${id}`, renamed(id))).not.toThrow();
       expect(
         screen.getByText(/could not be read|No Signal data|No such topic/),
       ).toBeInTheDocument();
@@ -58,12 +52,7 @@ describe("prototype-named topic ids", () => {
     it(`reads the order delivered for topic "${id}" and its own follow state`, () => {
       const slice = renamed(id, true);
       expect(readSlice(slice).kind).toBe("ok");
-      const ok: LoadResult = {
-        kind: "ok",
-        data: { schema: "credit-os-data/1", issuers: [], signal: slice },
-      };
-      window.location.hash = `#/signal/main/topic/${id}`;
-      render(<App result={ok} />);
+      show(`/signal/main/topic/${id}`, slice);
       expect(screen.getByRole("heading", { level: 1, name: "Shipping" })).toBeInTheDocument();
       // Shipping is followed in the fixture; Telecoms is not. Neither reads an inherited value.
       expect(screen.getByRole("button", { name: "Unfollow Shipping" })).toHaveAttribute(

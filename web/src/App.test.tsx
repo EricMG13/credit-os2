@@ -24,7 +24,6 @@ function tableOf(routes: Route[], invalid: string[] = []): RouteTable {
       library: reader("library"),
       model: reader("model"),
       run: reader("run"),
-      signal: reader("signal"),
     },
   };
 }
@@ -59,6 +58,16 @@ describe("App", () => {
     expect(screen.getByRole("navigation", { name: "Areas" })).toBeInTheDocument();
     expect(screen.queryByText("Library data is missing")).toBeNull();
   });
+
+  it.each(["#/signal", "#/signal/", "#/signal/main/feed/for-you"])(
+    "says Page not found for retired static Signal address %s",
+    (hash) => {
+      window.location.hash = hash;
+      render(<App result={okResult} />);
+      expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Signal" })).toBeNull();
+    },
+  );
 
   it.each(["/", ""])("shows the library at hash %j", (hash) => {
     window.location.hash = `#${hash}`;
@@ -119,22 +128,22 @@ describe("App", () => {
 });
 
 describe("App bare group addresses", () => {
-  const sig = stub("/signal/:space/feed/:tab", "SIG", { home: "/signal/main/feed/for-you" });
-  const table = tableOf([sig, stub("/model/x", "MODEL")]);
+  const run = stub("/run/:space/feed/:tab", "RUN", { home: "/run/main/feed/for-you" });
+  const table = tableOf([run, stub("/model/x", "MODEL")]);
 
-  it.each(["#/signal", "#/signal/"])("draws the home route at %s and marks the rail", (hash) => {
+  it.each(["#/run", "#/run/"])("draws the home route at %s and marks the rail", (hash) => {
     window.location.hash = hash;
     render(<App result={okResult} table={table} />);
-    expect(screen.getByText('SIG {"space":"main","tab":"for-you"}')).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Signal" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText('RUN {"space":"main","tab":"for-you"}')).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Run" })).toHaveAttribute("aria-current", "page");
     expect(window.location.hash).toBe(hash);
   });
 
   it("reads the slice of a bare address as the home route's group, so invalid shows", () => {
-    window.location.hash = "#/signal";
-    render(<App result={okResult} table={tableOf([sig], ["signal"])} />);
-    expect(screen.getByText("bad signal")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: "T SIG" })).toBeInTheDocument();
+    window.location.hash = "#/run";
+    render(<App result={okResult} table={tableOf([run], ["run"])} />);
+    expect(screen.getByText("bad run")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "T RUN" })).toBeInTheDocument();
   });
 
   it.each(["#", "#/", "#/library", "#/library/"])("draws the library home at %j", (hash) => {
@@ -178,20 +187,20 @@ describe("App bare group addresses", () => {
     ],
   ])("data %s", (_, result, message) => {
     it.each([
-      ["#/signal", "Signal"],
+      ["#/run", "Run"],
       ["#/", "Library"],
       ["#/library", "Library"],
     ])("bare %s says so under the home route's title, group %s current", (hash, rail) => {
       window.location.hash = hash;
       const routes = [
-        stub("/signal/main", "SIG", { home: "/signal/main", title: "Signal home" }),
+        stub("/run/main", "RUN", { home: "/run/main", title: "Run home" }),
         stub("/library/home", "LIB", { home: "/library/home", title: "Library home" }),
       ];
       render(<App result={result} table={tableOf(routes)} />);
-      const title = rail === "Signal" ? "Signal home" : "Library home";
+      const title = rail === "Run" ? "Run home" : "Library home";
       expect(screen.getByRole("heading", { level: 1, name: title })).toBeInTheDocument();
       expect(screen.getByText(message)).toBeInTheDocument();
-      expect(screen.queryByText("SIG {}")).toBeNull();
+      expect(screen.queryByText("RUN {}")).toBeNull();
       expect(screen.getAllByRole("link", { current: "page" })).toHaveLength(1);
       expect(screen.getByRole("link", { name: rail })).toHaveAttribute("aria-current", "page");
     });
@@ -210,29 +219,26 @@ describe("App bare group addresses", () => {
 });
 
 describe("App bare group addresses under the real route table", () => {
-  it.each(["#/model", "#/run", "#/signal"])(
-    "%s draws its group's home route, never a placeholder",
-    (hash) => {
-      for (const result of [
-        okResult,
-        { kind: "missing" } as const,
-        { kind: "newer", schema: "credit-os-data/2" } as const,
-      ]) {
-        window.location.hash = hash;
-        const { unmount } = render(<App result={result} />);
-        expect(screen.queryByText("Not built yet")).toBeNull();
-        expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-        unmount();
-      }
-    },
-  );
+  it.each(["#/model", "#/run"])("%s draws its group's home route, never a placeholder", (hash) => {
+    for (const result of [
+      okResult,
+      { kind: "missing" } as const,
+      { kind: "newer", schema: "credit-os-data/2" } as const,
+    ]) {
+      window.location.hash = hash;
+      const { unmount } = render(<App result={result} />);
+      expect(screen.queryByText("Not built yet")).toBeNull();
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+      unmount();
+    }
+  });
 });
 
 describe("App full-bleed pages", () => {
-  const bleed = stub("/signal/main", "BLEED", { layout: "bleed" });
+  const bleed = stub("/run/main", "BLEED", { layout: "bleed" });
 
   it("draws no h1 from App and no padding on main", () => {
-    window.location.hash = "#/signal/main";
+    window.location.hash = "#/run/main";
     render(<App result={okResult} table={tableOf([bleed])} />);
     expect(screen.getByText("BLEED {}")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
@@ -241,10 +247,10 @@ describe("App full-bleed pages", () => {
   });
 
   it("keeps the padded layout and title for an invalid slice", () => {
-    window.location.hash = "#/signal/main";
-    render(<App result={okResult} table={tableOf([bleed], ["signal"])} />);
+    window.location.hash = "#/run/main";
+    render(<App result={okResult} table={tableOf([bleed], ["run"])} />);
     expect(screen.getByRole("heading", { level: 1, name: "T BLEED" })).toBeInTheDocument();
-    expect(screen.getByText("bad signal")).toBeInTheDocument();
+    expect(screen.getByText("bad run")).toBeInTheDocument();
     expect(screen.getByRole("main").className).toMatch(/\bp-8\b/);
   });
 
@@ -252,7 +258,7 @@ describe("App full-bleed pages", () => {
     function ReadsSource() {
       return <p>{`issuers: ${String(useSource().issuers.length)}`}</p>;
     }
-    window.location.hash = "#/signal/main";
+    window.location.hash = "#/run/main";
     const route = { ...bleed, render: () => <ReadsSource /> };
     const data = {
       schema: "credit-os-data/1",
@@ -263,8 +269,8 @@ describe("App full-bleed pages", () => {
   });
 
   it("leaves a normal route with its title and padding", () => {
-    window.location.hash = "#/signal/other";
-    render(<App result={okResult} table={tableOf([stub("/signal/other", "NORMAL")])} />);
+    window.location.hash = "#/run/other";
+    render(<App result={okResult} table={tableOf([stub("/run/other", "NORMAL")])} />);
     expect(screen.getByRole("heading", { level: 1, name: "T NORMAL" })).toBeInTheDocument();
     expect(screen.getByRole("main").className).toMatch(/\bp-8\b/);
   });

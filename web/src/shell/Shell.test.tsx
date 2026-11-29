@@ -2,12 +2,12 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { PageHeader } from "./PageHeader";
 import { Shell, type Area } from "./Shell";
 
-// The four bar areas and their hashes; the kit is a page of the shell, not a bar item (Shell.kitRail.test.tsx).
+// The three static bar areas and their hashes; Coverage and Signal are connected-app areas, and
+// the kit is a page of the shell, not a bar item (Shell.kitRail.test.tsx).
 const AREAS: [Area, string, string][] = [
   ["library", "Library", "#/"],
   ["model", "Model", "#/model"],
   ["run", "Run", "#/run"],
-  ["signal", "Signal", "#/signal"],
 ];
 
 describe("Shell", () => {
@@ -91,6 +91,33 @@ describe("Shell", () => {
   it("puts the page in one main region", () => {
     render(<Shell current="kit">page body</Shell>);
     expect(screen.getByRole("main")).toHaveTextContent("page body");
+  });
+
+  it("includes Signal at /signal when connected sections name it", () => {
+    render(
+      <Shell
+        current="signal"
+        sections={[
+          { area: "library", href: "/" },
+          { area: "coverage", href: "/coverage" },
+          { area: "run", href: "/runs", label: "Run activity" },
+          { area: "signal", href: "/signal" },
+        ]}
+      >
+        content
+      </Shell>,
+    );
+    const rail = screen.getByRole("navigation", { name: "Areas" });
+    const links = within(rail).getAllByRole("link");
+    expect(links.map((a) => a.textContent)).toEqual([
+      "Library",
+      "Coverage",
+      "Run activity",
+      "Signal",
+    ]);
+    const signal = within(rail).getByRole("link", { name: "Signal" });
+    expect(signal).toHaveAttribute("href", "/signal");
+    expect(signal).toHaveAttribute("aria-current", "page");
   });
 });
 
