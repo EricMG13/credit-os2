@@ -93,7 +93,7 @@ def handoff_md(
     ("setting", "kind", "expected"),
     [
         ("default", "public", True),
-        ("default", "private", False),
+        ("default", "private", True),
         ("default", "synthetic", False),
         ("on", "public", True),
         ("on", "private", True),
@@ -1170,8 +1170,14 @@ def test_f6_the_executor_takes_only_on_or_off(tmp_path):
 
 
 def test_f7_a_fetch_url_that_quotes_the_runs_material_is_fetched_and_flagged(tmp_path):
+    """Ruling R1 (2026-11-29): leaking URLs are blocked pre-flight with 0 network calls."""
     path = "/search?q=covenant+headroom+37,481,926+lender-pack.txt"
-    net = FakeNet({(HOST, path): ok(dated("2025-05-01", "<p>No results.</p>"))})
+    net = FakeNet(
+        {
+            (HOST, path): ok(dated("2025-05-01", "<p>No results.</p>")),
+            (HOST, "/results"): ok(dated("2025-05-01", f"<p>{QUOTE} in the year.</p>")),
+        }
+    )
     lookup = make(tmp_path, net, case_hosts=frozenset({HOST}))
     folder = tmp_path / "module"
     folder.mkdir()
@@ -1185,23 +1191,23 @@ def test_f7_a_fetch_url_that_quotes_the_runs_material_is_fetched_and_flagged(tmp
         lookup=lookup,
         lookup_dir=tmp_path / "run",
     )
-    assert tools.call("fetch_page", {"url": f"https://{HOST}{path}"}).startswith("<<<WEB")
-    events = read_events(tmp_path / "events" / EVENTS)
-    flagged = [e for e in events if e["event"] == "web_url_flagged"]
-    assert len(flagged) == 1 and flagged[0]["module"] == "CP-DR"
-    assert "37,481,926" in flagged[0]["reason"] or "lender-pack" in flagged[0]["reason"]
-    assert flagged[0]["query"].startswith(f"https://{HOST}/search")
-    tools.call("fetch_page", {"url": PAGE})  # a clean url records no flag
-    assert (
-        len(
-            [
-                e
-                for e in read_events(tmp_path / "events" / EVENTS)
-                if e["event"] == "web_url_flagged"
-            ]
-        )
-        == 1
-    )
+    blocked = tools.call("fetch_page", {"url": f"https://{HOST}{path}"})
+    assert blocked.startswith("ERROR: QUERY_BLOCKED_LEAK:")
+    assert net.requests == []
+    events_path = tmp_path / "events" / EVENTS
+    events = read_events(events_path)
+    blocked_events = [e for e in events if e["event"] == "web_query_blocked"]
+    assert len(blocked_events) == 1
+    assert blocked_events[0]["module"] == "CP-DR"
+    assert blocked_events[0]["tool"] == "fetch_page"
+    assert "query_sha256" in blocked_events[0]
+    raw_events = events_path.read_text(encoding="utf-8")
+    assert "37,481,926" not in raw_events and "lender-pack" not in raw_events
+    assert "37,481,926" not in blocked and "lender-pack" not in blocked
+    clean = tools.call("fetch_page", {"url": PAGE})
+    assert clean.startswith("<<<WEB id=")
+    assert len(net.requests) == 1
+    assert len([e for e in read_events(events_path) if e["event"] == "web_query_blocked"]) == 1
 
 
 # F8 --------------------------------------------------------------------------------------------

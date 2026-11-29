@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import re
+import sqlite3
 import sys
 import threading
 import warnings
@@ -1371,6 +1372,112 @@ def web_search_run(config: str, ruling: Path | None, rulings_root: Path | None =
     return CONFIGS[config].provider == "openai" and web_search_ruled(ruling, rulings_root)
 
 
+def host_web_search_run(config: str) -> bool:
+    """Whether ``config`` uses CP-DR's host-controlled Python search path (Copilot configs)."""
+    return CONFIGS[config].provider == "copilot"
+
+
+_SIGNAL_TOKEN_RE = re.compile(r"[A-Za-z0-9]{2,}")
+
+
+def _query_signal_fts(
+    conn: sqlite3.Connection, tokens: Sequence[str], cutoff_iso: str, bounded: int
+) -> list[tuple[Any, ...]]:
+    match_expr = " ".join(f'"{tok}"' for tok in tokens)
+    sql = (
+        "SELECT s.title, src.name, s.published_at, s.link, s.summary "
+        "FROM stories_fts f "
+        "JOIN stories s ON s.id = f.rowid "
+        "JOIN sources src ON src.id = s.source_id "
+        "WHERE stories_fts MATCH ? AND date(s.published_at) <= ? "
+        "ORDER BY datetime(s.published_at) DESC, s.id DESC LIMIT ?"
+    )
+    return conn.execute(sql, (match_expr, cutoff_iso, bounded)).fetchall()
+
+
+def _query_signal_like(
+    conn: sqlite3.Connection, tokens: Sequence[str], cutoff_iso: str, bounded: int
+) -> list[tuple[Any, ...]]:
+    clauses = " AND ".join("(s.title LIKE ? OR s.summary LIKE ?)" for _ in tokens)
+    params: list[Any] = [cutoff_iso]
+    for tok in tokens:
+        pattern = f"%{tok}%"
+        params.extend((pattern, pattern))
+    params.append(bounded)
+    sql = (
+        "SELECT s.title, src.name, s.published_at, s.link, s.summary "
+        "FROM stories s "
+        "JOIN sources src ON src.id = s.source_id "
+        f"WHERE date(s.published_at) <= ? AND {clauses} "
+        "ORDER BY datetime(s.published_at) DESC, s.id DESC LIMIT ?"
+    )
+    return conn.execute(sql, params).fetchall()
+
+
+def _signal_rows_from_db(
+    db_path: Path, query: str, cutoff: date, limit: int
+) -> list[dict[str, Any]]:
+    if not db_path.is_file():
+        return []
+    tokens = _SIGNAL_TOKEN_RE.findall(query)[:6]
+    if not tokens:
+        return []
+    bounded = min(max(1, limit), 50)
+    cutoff_iso = cutoff.isoformat()
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        conn.execute("PRAGMA query_only = ON")
+        has_fts = (
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stories_fts'"
+            ).fetchone()
+            is not None
+        )
+        if has_fts:
+            try:
+                rows = _query_signal_fts(conn, tokens, cutoff_iso, bounded)
+            except sqlite3.OperationalError as exc:
+                if "no such table" not in str(exc).lower():
+                    raise
+                rows = _query_signal_like(conn, tokens, cutoff_iso, bounded)
+        else:
+            rows = _query_signal_like(conn, tokens, cutoff_iso, bounded)
+        return [
+            {
+                "title": row[0],
+                "source": row[1],
+                "published_at": row[2],
+                "link": row[3],
+                "summary": row[4],
+            }
+            for row in rows
+        ]
+    except sqlite3.Error as exc:
+        # Documented fail-open: local Signal archive is auxiliary; a busy/corrupt DB must not
+        # crash CP-DR's research loop, so we log a warning and return an empty hit list.
+        log.warning("signal_search read failed on %s: %s", db_path.name, exc)
+        return []
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def make_signal_story_search(
+    signal_root: Path | None,
+) -> Callable[[str, date, int], list[dict[str, Any]]] | None:
+    """Return a read-only SQLite story callback for ``signal_root/signal/signal.db``."""
+    if signal_root is None:
+        return None
+    db_path = signal_root / "signal" / "signal.db"
+
+    def search(query: str, cutoff: date, limit: int) -> list[dict[str, Any]]:
+        return _signal_rows_from_db(db_path, query, cutoff, limit)
+
+    return search
+
+
 def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes every run option
     manifest: Path,
     directory: Path,
@@ -1388,6 +1495,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     web_hosts: Sequence[str] = (),
     lookup_cutoff: date | None = None,
     module_width: int = 1,
+    signal_root: Path | None = None,
 ) -> Path:
     """Explicit paid entry point; callers supply an evidence/instruction checker.
 
@@ -1437,11 +1545,15 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
             max_output_tokens=max_output_tokens,
             events=directory,
             web_search=web_search_run(config, ruling, rulings_root),
+            host_web_search=host_web_search_run(config) and lookup == "on",
             effort_by_module=effort_by_module,
             web_lookup=lookup,
             web_hosts=web_hosts,
             lookup_cutoff=lookup_cutoff,
-            lookup_runtime=Runtime(env=environment),
+            lookup_runtime=Runtime(
+                env=environment,
+                signal_search=make_signal_story_search(signal_root),
+            ),
         )
         result = run_handoffs(
             manifest,

@@ -160,6 +160,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CP3_MODE_LABELS,
     CP6A_BLOCK,
     CP8_BLOCK,
+    CPDR_TWO_PASS_BLOCK,
     CURRENCY_RULE,
     DATA_PASSAGE,
     DEEP_DEBATE_BLOCK,
@@ -232,7 +233,13 @@ from deploy_workflow.prose_checks import (
     screen_table_issues,
 )
 from deploy_workflow.research.intake import effective_cutoff
-from deploy_workflow.research.weblookup import USER_AGENT_ENV, bare_host_problem, usable_user_agent
+from deploy_workflow.research.weblookup import (
+    USER_AGENT_ENV,
+    Refused,
+    bare_host_problem,
+    usable_user_agent,
+)
+from deploy_workflow.research.websearch import configured_provider, usable_search_key
 from deploy_workflow.run_expectations import (
     Item,
     edges_for,
@@ -259,6 +266,7 @@ __all__ = [
     "CP3_MODE_LABELS",
     "CP6A_BLOCK",
     "CP8_BLOCK",
+    "CPDR_TWO_PASS_BLOCK",
     "CURRENCY_CODES",
     "CURRENCY_RULE",
     "DATA_PASSAGE",
@@ -1492,6 +1500,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     high_modules: Sequence[str] = (),
     refresh_rv: bool = False,
     rv_refresher: srv.SectorRvRefresher | None = None,
+    web_lookup: str = "default",
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -1541,6 +1550,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             refresh_rv=refresh_rv,
             rv_refresher=rv_refresher,
             _rv_cache=rv_cache,
+            web_lookup=web_lookup,
         )
 
     try:
@@ -1618,6 +1628,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     refresh_rv: bool = False,
     rv_refresher: srv.SectorRvRefresher | None = None,
     _rv_cache: list[srv.SectorRvCheck] | None = None,
+    web_lookup: str = "default",
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
     fit the cap."""
@@ -1677,6 +1688,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     requested = requested or ordered
     if unknown := [m for m in ordered if m not in METHODS]:
         raise LaunchRefused(f"--modules: no launchable method for {', '.join(unknown)}")
+    recorded_lookup = recorded_web_lookup(directory / "live" / "loop.json")
+    effective_lookup = settled_web_lookup(
+        web_lookup, ordered, settings.run.case_kind, recorded_lookup
+    )
     run = Run(
         run_id=run_id,
         issuer_id=settings.identity.issuer_id,
@@ -1729,6 +1744,13 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-5", upstream_scope_note(ordered, phase_selection), True),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
+        (
+            "CP-DR",
+            CPDR_TWO_PASS_BLOCK,
+            CONFIGS[config].provider == "copilot"
+            and settings.run.case_kind in WEB_SEARCH_CASE_KINDS
+            and web_lookup_offered(effective_lookup, "CP-DR", settings.run.case_kind),
+        ),
         ("CP-1C", PEER_READER_BLOCK, peer_pack),
         (
             "CP-3",
@@ -2467,14 +2489,60 @@ def web_search_on(prepared: Prepared, config: str, ruling: Path | None) -> bool:
     )
 
 
-def _web_line(prepared: Prepared, config: str, ruling: Path | None) -> tuple[str, ...]:
+def _copilot_web_line(
+    kind: str,
+    env: Mapping[str, str] | None,
+    *,
+    web_lookup: str = "default",
+    recorded: str | None = None,
+) -> tuple[str, ...]:
+    if web_lookup == "off":
+        return ("Web:      off: web lookup is off (--web-lookup off)",)
+    if recorded == "off" and web_lookup == "default":
+        return ("Web:      off: web lookup is off (as recorded when this run folder was started)",)
+    if kind not in WEB_SEARCH_CASE_KINDS:
+        return (f"Web:      off: {kind} case",)
+    environ = os.environ if env is None else env
+    search_provider = configured_provider(environ)
+    key = usable_search_key(environ)
+    if not isinstance(search_provider, Refused) and key is not None:
+        return (
+            (
+                f"Web:      CP-DR searches via host Search API ({search_provider}), "
+                "SEC EDGAR, and public HTTPS fetch"
+            ),
+        )
+    if key is not None and isinstance(search_provider, Refused):
+        return (
+            (
+                "Web:      CP-DR uses SEC EDGAR, local Signal archive, and public HTTPS fetch "
+                "(CREDIT_OS_SEARCH_PROVIDER is unsupported)"
+            ),
+        )
+    return (
+        (
+            "Web:      CP-DR uses SEC EDGAR, local Signal archive, and public HTTPS fetch "
+            "(CREDIT_OS_SEARCH_API_KEY not set)"
+        ),
+    )
+
+
+def _web_line(
+    prepared: Prepared,
+    config: str,
+    ruling: Path | None,
+    env: Mapping[str, str] | None = None,
+    *,
+    web_lookup: str = "default",
+) -> tuple[str, ...]:
     """Whether the research module searches the web, when it runs."""
     if "CP-DR" not in prepared.ordered:
         return ()
     kind = prepared.plan.run.case_kind
     provider = CONFIGS[config].provider
     if provider == "copilot":
-        return ("Web:      off: native Copilot web search is unavailable",)
+        recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
+        return _copilot_web_line(kind, env, web_lookup=web_lookup, recorded=recorded)
     if web_search_ruled(ruling) and provider != "openai":
         return ("Web:      off: web search is offered on GPT Sol only, not on this config",)
     if web_search_ruled(ruling) and kind not in WEB_SEARCH_CASE_KINDS:
@@ -2554,6 +2622,7 @@ def _readiness(
     selected = CONFIGS[config]
     run = prepared.plan.run
     names = (n for n in prepared.plan.sources if n != CONTEXT_SOURCE_ID)
+    recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
     return "\n".join(
         (
             f"Run:      {run.run_id}",
@@ -2569,13 +2638,13 @@ def _readiness(
             f"Omitted:  {', '.join(prepared.omitted) or 'none'}",
             f"Changes:  {prepared.changes.removeprefix('changes: ') or 'not recorded'}",
             f"Manifest: {prepared.manifest}",
-            *_web_line(prepared, config, ruling),
+            *_web_line(prepared, config, ruling, os.environ, web_lookup=web_lookup),
             *_lookup_lines(
                 prepared,
                 web_lookup,
                 web_hosts,
                 os.environ,
-                recorded_web_lookup(prepared.directory / "live" / "loop.json"),
+                recorded,
             ),
         )
     )
@@ -2661,8 +2730,8 @@ def _parser() -> argparse.ArgumentParser:
         "--web-lookup",
         choices=("default", "on", "off"),
         default="default",
-        help="CP-DR's page and SEC EDGAR lookups: on for a public case by default, off otherwise; "
-        "on or off forces it",
+        help="CP-DR's page and SEC EDGAR lookups: on for public and private cases by default, "
+        "off for synthetic; on or off forces it",
     )
     parser.add_argument(
         "--web-host",
@@ -2671,6 +2740,12 @@ def _parser() -> argparse.ArgumentParser:
         type=_web_host,
         metavar="HOST",
         help="an investor-relations host of this case to add to the lookup allowlist (repeatable)",
+    )
+    parser.add_argument(
+        "--signal-root",
+        type=Path,
+        default=None,
+        help="workspace root containing signal/signal.db for read-only CP-DR story archive search",
     )
     parser.add_argument(
         "--high-modules",
@@ -2855,6 +2930,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             reading_notes=args.reading_notes,
             high_modules=BALANCED_HIGH_MODULES if args.balanced else tuple(args.high_modules),
             refresh_rv=bool(args.live),
+            web_lookup=args.web_lookup,
         )
         efforts = (
             _high_efforts(
@@ -2905,6 +2981,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             web_hosts=tuple(args.web_host),
             lookup_cutoff=effective_cutoff(prepared.plan.run.as_of, context.run.cutoff),
             module_width=width,
+            signal_root=args.signal_root,
         )
     except (ValueError, RuntimeError) as error:
         print(

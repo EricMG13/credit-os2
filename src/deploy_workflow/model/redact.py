@@ -12,6 +12,7 @@ import re
 import traceback
 from collections.abc import Iterable, Mapping
 from typing import Any, TextIO, cast
+from urllib.parse import quote, quote_plus
 
 _LOG = logging.getLogger(__name__)
 REPLACEMENT = "[redacted]"
@@ -22,6 +23,7 @@ KEY_ENV_NAMES = (
     "COPILOT_GITHUB_TOKEN",
     "GH_TOKEN",
     "GITHUB_TOKEN",
+    "CREDIT_OS_SEARCH_API_KEY",
 )
 # A key may follow "_" or any other non-key character, or a %XX escape (URL-encoded text); only a
 # preceding letter or digit marks the "sk-" (or a GitHub "ghp_"-style or "github_pat_" prefix) as
@@ -89,9 +91,26 @@ def _replace_spans[T: (str, bytes)](value: T, spans: list[tuple[int, int]], mark
     return value[:0].join(out)
 
 
+def _expand_secrets(exact_values: Iterable[str]) -> list[str]:
+    expanded: set[str] = set()
+    for raw in exact_values:
+        if not raw:
+            continue
+        bases = [raw]
+        stripped = raw.strip()
+        if stripped and stripped != raw:
+            bases.append(stripped)
+        for item in bases:
+            expanded.add(item)
+            for encoded in (quote(item, safe=""), quote_plus(item)):
+                if encoded:
+                    expanded.add(encoded)
+    return sorted(expanded, key=lambda v: (-len(v), v))
+
+
 class Redactor:
     def __init__(self, exact_values: Iterable[str] = ()) -> None:
-        self._values = sorted({v for v in exact_values if v}, key=lambda v: (-len(v), v))
+        self._values = _expand_secrets(exact_values)
         # A lookahead finds every occurrence, including ones that overlap an earlier match.
         self._exact = (
             re.compile("(?=(" + "|".join(re.escape(v) for v in self._values) + "))")
@@ -108,7 +127,7 @@ class Redactor:
 
     @classmethod
     def from_environ(cls, environ: Mapping[str, str]) -> Redactor:
-        return cls(environ[name] for name in KEY_ENV_NAMES if environ.get(name))
+        return cls(environ[name] for name in KEY_ENV_NAMES if environ.get(name, "").strip())
 
     def _spans(self, value: str) -> list[tuple[int, int]]:
         spans = [m.span() for m in KEY_PATTERN.finditer(value)]

@@ -342,10 +342,23 @@ def test_a_public_case_summary_states_that_lookup_is_on(layout, tmp_path, monkey
     assert result["lookup"][0].startswith("Lookup:   on: CP-DR may fetch allowlisted public pages")
 
 
-def test_a_private_case_summary_states_that_lookup_is_off(layout, tmp_path, monkeypatch):
+def test_a_private_case_summary_states_that_lookup_is_on(layout, tmp_path, monkeypatch):
     result, launcher = lookup_of(layout, tmp_path, "private", monkeypatch)
+    assert result["error"] == ""
     assert result["lookup"] == list(launcher)
-    assert result["lookup"] == ["Lookup:   off: private case (default); --web-lookup on forces it"]
+    assert result["lookup"][0] == (
+        "Lookup:   on: CP-DR may fetch allowlisted public pages and SEC EDGAR "
+        "(private case default)"
+    )
+
+
+def test_a_synthetic_case_summary_states_that_lookup_is_off(layout, tmp_path, monkeypatch):
+    result, launcher = lookup_of(layout, tmp_path, "synthetic", monkeypatch)
+    assert result["error"] == ""
+    assert result["lookup"] == list(launcher)
+    assert result["lookup"] == [
+        "Lookup:   off: synthetic case (default); --web-lookup on forces it"
+    ]
 
 
 def test_the_summary_names_a_missing_sec_contact_but_never_its_value(layout, tmp_path, monkeypatch):
@@ -1641,7 +1654,7 @@ def test_a_run_without_the_research_module_states_no_web_search(layout, tmp_path
     [
         (("public", {}), True),
         (("public", {"level": "advanced", "model": "claude"}), True),  # on any model
-        (("private", {}), False),
+        (("private", {}), True),
         (("synthetic", {}), False),
         (("public", {"modules": ["CP-0", "CP-1"]}), False),  # the research module left out
     ],
@@ -2139,3 +2152,153 @@ def test_same_content_hashes_outside_the_lock_and_only_equal_sizes(layout, tmp_p
     submissions.carry(layout, sid, src)
     # b.txt (7 bytes) has no equal-size upload, so it is never hashed.
     assert seen == [("a.txt", False), ("u.txt", False)]
+
+
+def _set_search_env(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str | None = None,
+    api_key: str | None = None,
+) -> None:
+    if provider is None:
+        monkeypatch.delenv("CREDIT_OS_SEARCH_PROVIDER", raising=False)
+    else:
+        monkeypatch.setenv("CREDIT_OS_SEARCH_PROVIDER", provider)
+    if api_key is None:
+        monkeypatch.delenv("CREDIT_OS_SEARCH_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("CREDIT_OS_SEARCH_API_KEY", api_key)
+
+
+def _host_search_summary(
+    layout: Layout,
+    tmp_path: Path,
+    *,
+    case_kind: str = "public",
+    modules: list[str] | None = None,
+) -> dict[str, object]:
+    sid, _ = upload_issuer(layout, tmp_path)
+    change: dict[str, object] = {} if modules is None else {"modules": modules}
+    answers = answers_for(tmp_path, **change)
+    answers["context"]["run"]["case_kind"] = case_kind  # type: ignore[index]
+    result = summary(layout, sid, answers)
+    assert result["error"] == ""
+    return result
+
+
+def test_host_search_disclosure_for_configured_brave_public_case(
+    layout: Layout, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "synthetic-brave-val"
+    _set_search_env(monkeypatch, api_key=secret)
+    result = _host_search_summary(layout, tmp_path, case_kind="public")
+    serialized = json.dumps(result)
+    assert secret not in serialized
+    text = result["copilot_search"]
+    assert isinstance(text, str)
+    assert "Brave Search" in text
+    assert "SEC EDGAR" in text
+    assert "public HTTPS pages" in text
+    assert "no uploaded document is sent" in text
+    assert "CP-DR" not in text
+    assert result["host_search"] == {
+        "provider": "brave",
+        "provider_label": "Brave Search",
+        "provider_status": "configured",
+        "case_kind": "public",
+        "destinations": ["Brave Search", "SEC EDGAR", "Public HTTPS pages"],
+        "signal_archive": False,
+    }
+
+
+def test_host_search_disclosure_for_configured_tavily_private_case_with_signal(
+    layout: Layout, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "synthetic-tavily-val"
+    _set_search_env(monkeypatch, provider="tavily", api_key=secret)
+    signal_dir = layout.root / "signal"
+    signal_dir.mkdir(parents=True, exist_ok=True)
+    (signal_dir / "signal.db").write_bytes(b"")
+    result = _host_search_summary(layout, tmp_path, case_kind="private")
+    serialized = json.dumps(result)
+    assert secret not in serialized
+    text = result["copilot_search"]
+    assert isinstance(text, str)
+    assert "Tavily Search" in text
+    assert "SEC EDGAR" in text
+    assert "public HTTPS pages" in text
+    assert "uploaded documents, file names, and private financial figures are blocked" in text
+    assert "CP-DR" not in text
+    assert result["host_search"] == {
+        "provider": "tavily",
+        "provider_label": "Tavily Search",
+        "provider_status": "configured",
+        "case_kind": "private",
+        "destinations": ["Tavily Search", "SEC EDGAR", "Public HTTPS pages"],
+        "signal_archive": True,
+    }
+
+
+@pytest.mark.parametrize("case_kind", ["public", "private"])
+def test_host_search_disclosure_when_api_key_is_unconfigured(
+    layout: Layout, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case_kind: str
+) -> None:
+    _set_search_env(monkeypatch, provider="brave", api_key=None)
+    result = _host_search_summary(layout, tmp_path, case_kind=case_kind)
+    text = result["copilot_search"]
+    assert isinstance(text, str)
+    assert text.startswith("Host web search API is not configured.")
+    assert "SEC EDGAR" in text
+    assert "public HTTPS pages" in text
+    assert "CP-DR" not in text
+    if case_kind == "private":
+        assert "blocked before any request" in text
+    else:
+        assert "no uploaded document is sent" in text
+    assert result["host_search"] == {
+        "provider": None,
+        "provider_label": None,
+        "provider_status": "unconfigured",
+        "case_kind": case_kind,
+        "destinations": ["SEC EDGAR", "Public HTTPS pages"],
+        "signal_archive": False,
+    }
+
+
+def test_host_search_disclosure_for_unsupported_provider_never_echoes_raw_value(
+    layout: Layout, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_provider = "evil-raw-provider-xyz"
+    secret = "synthetic-unsupported-val"
+    _set_search_env(monkeypatch, provider=raw_provider, api_key=secret)
+    result = _host_search_summary(layout, tmp_path, case_kind="private")
+    serialized = json.dumps(result)
+    assert raw_provider not in serialized
+    assert secret not in serialized
+    text = result["copilot_search"]
+    assert isinstance(text, str)
+    assert text.startswith("Host web search API provider is unsupported.")
+    assert "CP-DR" not in text
+    assert result["host_search"] == {
+        "provider": None,
+        "provider_label": None,
+        "provider_status": "unsupported",
+        "case_kind": "private",
+        "destinations": ["SEC EDGAR", "Public HTTPS pages"],
+        "signal_archive": False,
+    }
+
+
+def test_host_search_disclosure_omitted_for_synthetic_and_without_cpdr(
+    layout: Layout, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "syn").mkdir()
+    (tmp_path / "nodr").mkdir()
+    _set_search_env(monkeypatch, api_key="synthetic-brave-val")
+    syn = _host_search_summary(layout, tmp_path / "syn", case_kind="synthetic")
+    assert "copilot_search" not in syn
+    assert "host_search" not in syn
+    no_dr = _host_search_summary(
+        layout, tmp_path / "nodr", case_kind="public", modules=["CP-0", "CP-1"]
+    )
+    assert "copilot_search" not in no_dr
+    assert "host_search" not in no_dr

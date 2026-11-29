@@ -659,8 +659,7 @@ def test_content_types_allowed_case_insensitively(tmp_path: Path, ctype: str, ex
 def test_a_pdf_answer_is_refused_and_nothing_is_retained(tmp_path: Path) -> None:
     net = FakeNet({("www.fca.org.uk", "/a.pdf"): ok(b"%PDF-1.4 x", "application/pdf")})
     reason = refused(make(tmp_path, net).fetch_page("https://www.fca.org.uk/a.pdf"))
-    assert "application/pdf" in reason
-    assert "not allowed" in reason
+    assert "pdf_unreadable" in reason
     assert files_retained(tmp_path) == []
 
 
@@ -1058,7 +1057,7 @@ def test_the_allowlist_is_mains_list_plus_finance_yahoo_com_and_nothing_else() -
 # finance.yahoo.com (owner, 2026-11-17): what a request to it carries ---------------------------
 
 YAHOO_AGENT = "deploy-workflow-cpdr"
-YAHOO_ACCEPT = "text/html, application/xhtml+xml, text/plain, application/json"
+YAHOO_ACCEPT = "text/html, application/xhtml+xml, text/plain, application/json, application/pdf"
 
 
 def test_a_yahoo_fetch_sends_three_headers_and_never_the_sec_contact(tmp_path: Path) -> None:
@@ -1136,7 +1135,8 @@ def test_a_yahoo_request_on_the_wire_is_the_request_line_and_three_headers(
         b"GET /quote/ACME/ HTTP/1.1\r\n"
         b"Host: finance.yahoo.com\r\n"
         b"User-Agent: deploy-workflow-cpdr\r\n"
-        b"Accept: text/html, application/xhtml+xml, text/plain, application/json\r\n"
+        b"Accept: text/html, application/xhtml+xml, text/plain, application/json, "
+        b"application/pdf\r\n"
         b"\r\n"
     )
     assert [wire.sent for wire in sockets] == [request]

@@ -105,6 +105,14 @@ export type CustomEstimate = {
   cap: string;
   label: string;
 };
+export type HostSearchSummary = {
+  provider: "brave" | "tavily" | null;
+  provider_label: string | null;
+  provider_status: "configured" | "unconfigured" | "unsupported";
+  case_kind: "public" | "private";
+  destinations: string[];
+  signal_archive: boolean;
+};
 export type Summary = Reading & {
   digest: string;
   /** A preset's table cap; a custom run's is the launcher's own, equal to `estimate.cap`. */
@@ -121,8 +129,10 @@ export type Summary = Reading & {
   web_search?: boolean;
   /** The research module will have the lookup tools; absent from an older service. */
   web_lookup?: boolean;
-  /** Reader-facing native Copilot search status; absent on older services. */
+  /** Reader-facing host-controlled research external-search disclosure; absent on older services. */
   copilot_search?: string;
+  /** Structured host-controlled external-search disclosure; absent on older services. */
+  host_search?: HostSearchSummary;
   /** Seat support for the exact reviewed pair. */
   copilot_verified?: boolean;
   prior?: { id: string; as_of: string; pathway: string } | null;

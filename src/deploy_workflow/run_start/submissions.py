@@ -26,7 +26,7 @@ from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from pathlib import Path, PurePath, PurePosixPath
 from types import MappingProxyType
-from typing import Any, BinaryIO, NotRequired, TypedDict, cast
+from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
 
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
 from deploy_vii.registry import dependencies, plan as plan_modules
@@ -52,7 +52,7 @@ from deploy_workflow.model.handoff import (
     web_source_issues,
 )
 from deploy_workflow.owners import cpos, cpos_custom, cpos_launch
-from deploy_workflow.owners.cpos import web_search_run
+from deploy_workflow.owners.cpos import host_web_search_run, web_search_run
 from deploy_workflow.owners.cpos_launch import (
     BALANCED_HIGH_MODULES,
     NO_PRIOR,
@@ -68,6 +68,8 @@ from deploy_workflow.owners.cpos_launch import (
 from deploy_workflow.platform_io import regular_open
 from deploy_workflow.research import weblookup
 from deploy_workflow.research.contracts import ResearchError
+from deploy_workflow.research.weblookup import Refused as LookupRefused
+from deploy_workflow.research.websearch import configured_provider, usable_search_key
 from deploy_workflow.run_expectations import Item
 
 MAX_FILE = 50 * 1024 * 1024
@@ -165,6 +167,21 @@ class Answers(TypedDict):
     model: str  # from runs.MODELS
     effort: str  # from the selected model's offered choices
     newest_document_date: NotRequired[str]  # The analyst's override, when supplied.
+
+
+class HostSearchSummary(TypedDict):
+    provider: Literal["brave", "tavily"] | None
+    provider_label: str | None
+    provider_status: Literal["configured", "unconfigured", "unsupported"]
+    case_kind: Literal["public", "private"]
+    destinations: list[str]
+    signal_archive: bool
+
+
+_PROVIDER_LABELS: dict[str, str] = {
+    "brave": "Brave Search",
+    "tavily": "Tavily Search",
+}
 
 
 @dataclass(frozen=True)
@@ -1267,6 +1284,84 @@ def _custom_estimate(prepared: Prepared) -> tuple[str, dict[str, Any]]:
     }
 
 
+def _host_search_disclosure(
+    case_kind: str, env: Mapping[str, str], *, has_signal: bool
+) -> tuple[str, HostSearchSummary]:
+    """Build reader-facing host external-search disclosure without echoing secrets or raw values."""
+    if case_kind not in {"public", "private"}:
+        raise ValueError(f"host search disclosure requires public or private, got {case_kind!r}")
+    kind: Literal["public", "private"] = "private" if case_kind == "private" else "public"
+    boundary = (
+        "For this private case, only the issuer name and public research queries leave; "
+        "uploaded documents, file names, and private financial figures are blocked "
+        "before any request."
+        if kind == "private"
+        else "Only the issuer name and public research queries leave; no uploaded document is sent."
+    )
+    provider = configured_provider(env)
+    key = usable_search_key(env)
+    provider_name: Literal["brave", "tavily"] | None = None
+    provider_label: str | None = None
+    status: Literal["configured", "unconfigured", "unsupported"] = "unconfigured"
+    if key is not None and isinstance(provider, LookupRefused):
+        status = "unsupported"
+        headline = (
+            "Host web search API provider is unsupported. "
+            "The research module uses SEC EDGAR and public HTTPS pages."
+        )
+    elif (
+        key is not None and not isinstance(provider, LookupRefused) and provider in _PROVIDER_LABELS
+    ):
+        provider_name = cast(Literal["brave", "tavily"], provider)
+        provider_label = _PROVIDER_LABELS[provider_name]
+        status = "configured"
+        headline = (
+            f"The research module searches via host Search API ({provider_label}), "
+            "SEC EDGAR, and public HTTPS pages."
+        )
+    else:
+        headline = (
+            "Host web search API is not configured. "
+            "The research module uses SEC EDGAR and public HTTPS pages."
+        )
+    destinations = (
+        [provider_label, "SEC EDGAR", "Public HTTPS pages"]
+        if provider_label is not None
+        else ["SEC EDGAR", "Public HTTPS pages"]
+    )
+    return (
+        f"{headline} {boundary}",
+        HostSearchSummary(
+            provider=provider_name,
+            provider_label=provider_label,
+            provider_status=status,
+            case_kind=kind,
+            destinations=destinations,
+            signal_archive=has_signal,
+        ),
+    )
+
+
+def _host_search_fields(
+    layout: Layout,
+    prepared: Prepared,
+    case_kind: str,
+    config: str,
+    *,
+    web_lookup_on: bool,
+) -> dict[str, Any]:
+    if not (
+        "CP-DR" in prepared.ordered
+        and case_kind in {"public", "private"}
+        and host_web_search_run(config)
+        and web_lookup_on
+    ):
+        return {}
+    has_signal = (layout.root / "signal" / "signal.db").is_file()
+    disclosure, host_search = _host_search_disclosure(case_kind, os.environ, has_signal=has_signal)
+    return {"copilot_search": disclosure, "host_search": host_search}
+
+
 def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
     try:
         answers = validated(answers)
@@ -1328,6 +1423,10 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
             chosen = prepared.prior.folder if prepared.prior is not None else NO_PRIOR
             issued_cap_text, shown_estimate = _custom_estimate(prepared) if custom else ("", None)
             approved = bound(after, chosen)
+            web_lookup_on = (
+                settled_web_lookup("default", prepared.ordered, prepared.plan.run.case_kind, None)
+                == "on"
+            )
             return {
                 "digest": bound_cap(approved, issued_cap_text) if custom else approved,
                 "prior_choice": chosen,
@@ -1357,20 +1456,16 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                 # Whether the research module will have the lookup tools (fetch_page, the SEC
                 # tools) in that run: the launcher's own rule under the same setting, so the
                 # review can say what a lookup sends (finance.yahoo.com sees the ticker).
-                "web_lookup": settled_web_lookup(
-                    "default", prepared.ordered, prepared.plan.run.case_kind, None
-                )
-                == "on",
+                "web_lookup": web_lookup_on,
                 # Whether the research module searches the web, from the launcher's own rule
                 # (`web_search_on`, the one behind its `Web:` line), for the review to state.
                 "web_search": web_search_on(prepared, config, STANDING_RULING),
-                **(
-                    {
-                        "copilot_search": "Copilot web search is unavailable. The research module "
-                        "can use approved public lookups when available."
-                    }
-                    if "CP-DR" in prepared.ordered and run.run.case_kind in {"public", "private"}
-                    else {}
+                **_host_search_fields(
+                    layout,
+                    prepared,
+                    run.run.case_kind,
+                    config,
+                    web_lookup_on=web_lookup_on,
                 ),
                 "model": answers["model"],
                 "effort": answers["effort"],

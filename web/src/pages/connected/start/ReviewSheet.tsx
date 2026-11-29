@@ -10,6 +10,7 @@ import {
   pathwayName,
   serviceText,
   type Answers,
+  type HostSearchSummary,
   type Summary,
 } from "../api";
 import {
@@ -469,27 +470,89 @@ function LimitsToDecide({
   );
 }
 
+function HostSearchBadge({ hostSearch }: { hostSearch: HostSearchSummary }) {
+  if (hostSearch.provider_status === "configured") {
+    return (
+      <StatusBadge
+        set="Status"
+        state="Info"
+        label={`${hostSearch.provider_label ?? "Host search"} + SEC EDGAR`}
+      />
+    );
+  }
+  const label =
+    hostSearch.provider_status === "unsupported"
+      ? "Host search provider unsupported"
+      : "Host search API not configured";
+  return <StatusBadge set="Status" state="Warning" label={label} />;
+}
+
+function HostSearchDetails({
+  hostSearch,
+  copilotSearch,
+}: {
+  hostSearch: HostSearchSummary;
+  copilotSearch?: string;
+}) {
+  const localBase =
+    hostSearch.case_kind === "private"
+      ? "Uploaded documents, file names, and private figures (blocked pre-flight)"
+      : "Uploaded documents";
+  const localText = hostSearch.signal_archive
+    ? `${localBase}; local Signal story archive searched read-only`
+    : localBase;
+
+  return (
+    <div className="grid gap-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <HostSearchBadge hostSearch={hostSearch} />
+      </div>
+      <dl className="grid gap-2 text-small">
+        <div className="grid gap-0.5">
+          <dt className="text-caption text-text-tertiary">Leaves this host</dt>
+          <dd className="text-small font-medium text-text-primary">
+            {hostSearch.destinations.join(", ")}
+          </dd>
+        </div>
+        <div className="grid gap-0.5">
+          <dt className="text-caption text-text-tertiary">Stays local</dt>
+          <dd className="text-small text-text-secondary">{localText}</dd>
+        </div>
+      </dl>
+      {copilotSearch && <p className="text-caption text-text-secondary">{copilotSearch}</p>}
+    </div>
+  );
+}
+
 /**
  * What leaves the service for a run, in the service's own terms, stated before Submit: the
- * research module's search status, its web search and its Yahoo Finance lookups. When the summary
- * states none of these, the page says so as a gap; it never says that nothing leaves.
+ * research module's host external-search disclosure, its legacy web search or Yahoo Finance
+ * lookups. When the summary states none of these, the page says so as a gap; it never says that
+ * nothing leaves.
  */
 function LeavesTheBuilding({ summary }: { summary: Summary }) {
-  const status = summary.copilot_search && summary.modules.includes("CP-DR");
-  const stated = Boolean(status) || summary.web_search === true || summary.web_lookup === true;
+  const hasResearch = summary.modules.includes("CP-DR");
+  const hostSearch = hasResearch ? summary.host_search : undefined;
+  const status = Boolean(summary.copilot_search && hasResearch);
+  const stated =
+    Boolean(hostSearch) || status || summary.web_search === true || summary.web_lookup === true;
   return (
     <section aria-label="What leaves the building" className="grid min-w-0 gap-2 wrap-anywhere">
       <h3 className="text-small font-medium text-text-primary">What leaves the building</h3>
       {stated ? (
-        <Well className="grid gap-2">
-          {status && <p className="text-small text-text-secondary">{summary.copilot_search}</p>}
+        <Well className="grid gap-2.5">
+          {hostSearch ? (
+            <HostSearchDetails hostSearch={hostSearch} copilotSearch={summary.copilot_search} />
+          ) : (
+            status && <p className="text-small text-text-secondary">{summary.copilot_search}</p>
+          )}
           {summary.web_search === true && (
             <p className="text-small text-text-secondary">
               The research module will search the web. The issuer&apos;s name and the questions it
               researches go to OpenAI&apos;s search.
             </p>
           )}
-          {summary.web_lookup === true && (
+          {summary.web_lookup === true && !hostSearch && !status && (
             <p className="text-small text-text-secondary">
               The research module may read Yahoo Finance pages. Their addresses name what it looks
               up, such as the issuer&apos;s ticker, so Yahoo sees which issuer is researched; no

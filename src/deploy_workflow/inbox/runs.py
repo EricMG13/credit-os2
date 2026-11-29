@@ -415,6 +415,8 @@ def command(
         argv += ["--prior", record.prior]
     if record.max_turns != DEFAULT_MAX_TURNS:
         argv += ["--max-turns", str(record.max_turns)]
+    if (layout.root / "signal" / "signal.db").is_file():
+        argv += ["--signal-root", str(layout.root)]
     if ruling is not None:
         argv += ["--live", "--ruling", str(ruling)]
     return argv
