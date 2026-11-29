@@ -99,3 +99,67 @@
 .cs-error {
   @apply flex flex-col gap-1.5 rounded-[var(--cs-radius-card)] border border-[var(--color-error-edge)] bg-[var(--color-error-fill)] px-[18px] py-4 text-[var(--color-error-text)] shadow-[var(--cs-shadow-card)];
 }
+/* --- Clean Shell & Command Palette (PR-B0b) --- */
+.cs-skip-link {
+  @apply fixed -left-[9999px] top-2 z-[60] rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] px-3.5 py-2 text-[13px] font-semibold text-[var(--cs-ink)] no-underline shadow-[var(--cs-shadow-card)] focus:left-3;
+}
+@layer components {
+  .cs-main {
+    @apply mx-auto w-full max-w-[1440px] min-w-0 flex-1;
+    padding: var(--cs-pad-main-y) var(--cs-pad-main-x) 44px;
+  }
+  .cs-main-bleed {
+    max-width: none;
+    padding: 0;
+  }
+  :where(.cs-main):focus {
+    outline: none;
+  }
+}
+.cs-topbar {
+  @apply sticky top-0 z-40 flex min-h-[var(--cs-topbar-h)] flex-wrap items-center justify-between gap-3 border-b border-[var(--cs-border)] bg-white/95 px-6 py-1.5 backdrop-blur-sm max-[1080px]:gap-2 max-[1080px]:px-4;
+}
+.cs-nav-link {
+  @apply inline-flex min-h-[34px] items-center gap-[7px] rounded-[var(--cs-radius-control)] border border-transparent px-3 text-[13.5px] font-medium whitespace-nowrap text-[var(--cs-ink-secondary)] no-underline transition-colors duration-150 hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)] max-[1080px]:px-[9px] max-[1080px]:text-[13px];
+}
+.cs-nav-link.is-active {
+  @apply border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] font-semibold text-[var(--cs-accent)];
+}
+.cs-kbd {
+  @apply inline-flex items-center rounded-[var(--cs-radius-chip)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-1.5 py-px font-mono text-xs font-medium text-[var(--cs-ink-secondary)];
+}
+.cs-primary-cta {
+  @apply inline-flex min-h-[var(--cs-control-h)] min-w-8 items-center justify-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--cs-accent)] px-3.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-colors duration-150 hover:bg-[var(--cs-accent-hover)];
+}
+.cs-dialog {
+  margin: 72px auto auto;
+  width: min(580px, calc(100vw - 32px));
+  max-height: min(520px, calc(100vh - 120px));
+  box-shadow: var(--cs-shadow-float);
+  @apply rounded-[var(--cs-radius-card)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] p-0 text-[var(--cs-ink)];
+}
+.cs-dialog::backdrop {
+  background-color: rgb(15 23 42 / 0.36);
+  backdrop-filter: blur(2px);
+}
+.cs-palette-input {
+  @apply min-h-[34px] min-w-0 flex-1 border-none bg-transparent text-sm text-[var(--cs-ink)] outline-none placeholder:text-[var(--cs-ink-muted)];
+}
+.cs-palette-close {
+  @apply inline-flex size-8 cursor-pointer items-center justify-center rounded-[var(--cs-radius-chip)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] text-[var(--cs-ink-secondary)] hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)];
+}
+.cs-palette-list {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  @apply m-0 flex list-none flex-col gap-0.5 overflow-y-auto p-2;
+}
+.cs-palette-option {
+  @apply flex min-h-[38px] w-full items-center justify-between gap-3 rounded-[var(--cs-radius-control)] border border-transparent px-3 py-2 text-[13.5px] font-medium text-[var(--cs-ink)] no-underline transition-colors duration-150;
+}
+.cs-palette-option.is-active,
+.cs-palette-option:hover {
+  @apply bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
+}
+.cs-palette-group {
+  @apply shrink-0 rounded-[var(--cs-radius-chip)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--cs-ink-muted)];
+}

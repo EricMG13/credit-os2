@@ -60,7 +60,8 @@ describe("where the server hosts Signal", () => {
     expect(rail().getByRole("link", { name: "Signal" })).toHaveAttribute("href", "/signal");
     expect(rail().getByRole("link", { name: "Signal" })).not.toHaveAttribute("aria-current");
     expect(rail().getByRole("link", { name: "Library" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("main").className).toMatch(/\bp-4\b/);
+    expect(screen.getByRole("main")).toHaveClass("cs-main");
+    expect(screen.getByRole("main")).not.toHaveClass("cs-main-bleed");
   });
 
   it("asks ahead for the page's file only: the snapshot is read by the page", async () => {

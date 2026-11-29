@@ -1,0 +1,223 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent, RefObject } from "react";
+import { SearchLg, XClose } from "@untitledui/icons";
+
+export type PaletteDestination = {
+  id: string;
+  label: string;
+  href: string;
+  group: "Destinations" | "Actions" | "Issuers";
+  detail?: string;
+  keywords?: string;
+};
+
+const matches = (item: PaletteDestination, rawQuery: string) => {
+  const normalized = rawQuery.trim().toLowerCase();
+  if (!normalized) return true;
+  const haystack =
+    `${item.label} ${item.group} ${item.detail ?? ""} ${item.keywords ?? ""}`.toLowerCase();
+  return normalized.split(/\s+/).every((part) => haystack.includes(part));
+};
+
+const closeDialog = (
+  dialog: HTMLDialogElement | null,
+  wasOpen: { current: boolean },
+  prevFocus: { current: HTMLElement | null },
+  fallback?: HTMLElement | null,
+) => {
+  if (dialog && typeof dialog.close === "function" && dialog.open) dialog.close();
+  else dialog?.removeAttribute("open");
+  wasOpen.current = false;
+  const prev = prevFocus.current;
+  prevFocus.current = null;
+  const target = prev && prev.isConnected && !dialog?.contains(prev) ? prev : fallback;
+  if (target?.isConnected) target.focus();
+};
+
+type Props = {
+  open: boolean;
+  onClose: () => void;
+  items: readonly PaletteDestination[];
+  onSelect?: (item: PaletteDestination) => void;
+  triggerRef?: RefObject<HTMLElement | null>;
+};
+
+/** Top-layer `<dialog>` command palette with combobox/listbox ARIA and focus restoration. */
+export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: Props) {
+  const headingId = useId();
+  const listId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const prevFocus = useRef<HTMLElement | null>(null);
+  const linkRefs = useRef(new Map<string, HTMLAnchorElement>());
+  const wasOpen = useRef(false);
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    setQuery("");
+    setActiveIndex(0);
+  }
+
+  const filtered = useMemo(() => items.filter((item) => matches(item, query)), [items, query]);
+  const hasResults = filtered.length > 0;
+  const clampedIndex = hasResults ? Math.min(activeIndex, filtered.length - 1) : -1;
+  const activeItem = clampedIndex >= 0 ? filtered[clampedIndex] : undefined;
+
+  const close = useCallback(() => {
+    onClose();
+    closeDialog(dialogRef.current, wasOpen, prevFocus, triggerRef?.current);
+  }, [onClose, triggerRef]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !wasOpen.current) {
+      const activeElement = document.activeElement;
+      prevFocus.current =
+        activeElement instanceof HTMLElement && !dialog.contains(activeElement)
+          ? activeElement
+          : null;
+      wasOpen.current = true;
+      if (typeof dialog.showModal !== "function") dialog.setAttribute("open", "");
+      else if (!dialog.open) dialog.showModal();
+      inputRef.current?.focus();
+    } else if (!open && wasOpen.current) {
+      closeDialog(dialog, wasOpen, prevFocus, triggerRef?.current);
+    }
+    const handleBackdropClick = (event: MouseEvent) => {
+      if (event.target === dialog) close();
+    };
+    const handleCancel = (event: Event) => {
+      event.preventDefault();
+      close();
+    };
+    dialog.addEventListener("click", handleBackdropClick);
+    dialog.addEventListener("cancel", handleCancel);
+    return () => {
+      dialog.removeEventListener("click", handleBackdropClick);
+      dialog.removeEventListener("cancel", handleCancel);
+    };
+  }, [open, triggerRef, close]);
+
+  const activeId = activeItem?.id;
+  useEffect(() => {
+    const node = open && activeId ? linkRefs.current.get(activeId) : undefined;
+    if (typeof node?.scrollIntoView === "function") node.scrollIntoView({ block: "nearest" });
+  }, [open, activeId]);
+
+  const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    const count = filtered.length;
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && count > 0) {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : count - 1;
+      setActiveIndex((index) => (Math.min(index, count - 1) + step) % count);
+    } else if (event.key === "Enter" && activeItem) {
+      event.preventDefault();
+      if (onSelect) {
+        onSelect(activeItem);
+        close();
+      } else {
+        const link = linkRefs.current.get(activeItem.id);
+        if (link) link.click();
+        else close();
+      }
+    }
+  };
+
+  const optionId = (id: string) => `${listId}-opt-${id}`;
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={headingId}
+      aria-modal="true"
+      className="cs-dialog"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }}
+    >
+      <div className="flex max-h-[min(518px,calc(100vh-122px))] flex-col">
+        <h2 id={headingId} className="sr-only">
+          Command palette
+        </h2>
+        <div className="flex items-center gap-2.5 border-b border-[var(--cs-border)] px-3.5 py-3">
+          <SearchLg aria-hidden className="size-4 shrink-0 text-[var(--cs-ink-muted)]" />
+          <input
+            ref={inputRef}
+            type="text"
+            role="combobox"
+            aria-expanded={hasResults}
+            aria-controls={hasResults ? listId : undefined}
+            aria-activedescendant={activeItem ? optionId(activeItem.id) : undefined}
+            aria-label="Search destinations and issuers"
+            placeholder="Jump to Library, Coverage, Run activity, or issuer..."
+            value={query}
+            onChange={(event) => {
+              setQuery(event.currentTarget.value);
+              setActiveIndex(0);
+            }}
+            onKeyDown={handleInputKeyDown}
+            className="cs-palette-input"
+          />
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Close command palette"
+            className="cs-palette-close"
+          >
+            <XClose aria-hidden className="size-4 text-[var(--cs-ink-muted)]" />
+          </button>
+        </div>
+        {!hasResults ? (
+          <p
+            className="m-0 px-3.5 py-5 text-center text-[13.5px] text-[var(--cs-ink-secondary)]"
+            role="status"
+          >
+            No matching destinations.
+          </p>
+        ) : (
+          <ul id={listId} role="listbox" aria-label="Destinations" className="cs-palette-list">
+            {filtered.map((item, index) => (
+              <li key={item.id} role="presentation" className="flex">
+                <a
+                  id={optionId(item.id)}
+                  ref={(node) => {
+                    if (node) linkRefs.current.set(item.id, node);
+                    else linkRefs.current.delete(item.id);
+                  }}
+                  role="option"
+                  aria-selected={index === clampedIndex}
+                  href={item.href}
+                  onMouseEnter={() => {
+                    setActiveIndex(index);
+                  }}
+                  onClick={(event) => {
+                    if (onSelect) {
+                      event.preventDefault();
+                      onSelect(item);
+                    }
+                    close();
+                  }}
+                  className={`cs-palette-option${index === clampedIndex ? " is-active" : ""}`}
+                >
+                  <span className="flex min-w-0 flex-col">
+                    <span>{item.label}</span>
+                    {item.detail && (
+                      <span className="text-xs text-[var(--cs-ink-muted)]">{item.detail}</span>
+                    )}
+                  </span>
+                  <span className="cs-palette-group">{item.group}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </dialog>
+  );
+}
