@@ -214,9 +214,9 @@ function LedgerTile({
       span={8}
       label={alongside ? RANKED : LEDGER}
       title={alongside ? RANKED : LEDGER}
-      className="w-full self-start"
+      className="cs-mod-card w-full self-start"
     >
-      <div className="grid min-w-0 grid-cols-1 gap-6 md:grid-cols-2">
+      <div className="cs-lead-polarity grid min-w-0 grid-cols-1 gap-6 md:grid-cols-2">
         <Column title={ledger.words.strengths} items={ledger.strengths} href={href} />
         <Column title={ledger.words.weaknesses} items={ledger.weaknesses} href={href} />
       </div>

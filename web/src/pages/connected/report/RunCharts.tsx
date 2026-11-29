@@ -1,5 +1,6 @@
 import { ChevronDown } from "@untitledui/icons";
 import { memo, useState } from "react";
+import { InlineLimitation } from "@/clean-sheet/Limitations";
 import { Missing } from "@/components/gap/Missing";
 import {
   blocked,
@@ -138,7 +139,7 @@ function ChartTableView({ title, table }: { title: string; table: ReturnType<typ
       // A scrollable region must be reachable by keyboard.
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
-      className={`relative min-w-0 overflow-x-auto rounded-ds-sm ${FOCUS}`}
+      className={`cs-mod-table-wrap relative min-w-0 overflow-x-auto rounded-ds-sm ${FOCUS}`}
     >
       <table className="w-full border-collapse text-small">
         <caption className="sr-only">{title}</caption>
@@ -328,7 +329,7 @@ export const RunCharts = memo(function RunCharts({
           })}
         </div>
       ) : (
-        <p className="text-small text-text-secondary">No charts were published for this run.</p>
+        <InlineLimitation>No charts were published for this run.</InlineLimitation>
       )}
     </section>
   );

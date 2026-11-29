@@ -54,6 +54,7 @@ function LiquidityBridge({
       span={span}
       label={TITLE}
       title={TITLE}
+      className="cs-lead-liquidity"
       basis={unit ? unitLabel(unit) : undefined}
       legend={!why && <BridgeLegend fall="Uses" rises />}
       trace={<Trace href={href(table.line)} name={TITLE} />}
