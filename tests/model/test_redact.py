@@ -394,3 +394,23 @@ def test_copilot_variables_are_exact_values() -> None:
     environ = {"COPILOT_GITHUB_TOKEN": "tok-one", "GH_TOKEN": "tok-two", "GITHUB_TOKEN": "tok-3"}
     redactor = Redactor.from_environ(environ)
     assert redactor.text("tok-one tok-two tok-3") == "[redacted] [redacted] [redacted]"
+
+
+def test_from_environ_redacts_trimmed_and_url_encoded_variants() -> None:
+    key = "tvly+secret/key=12345"
+    redactor = Redactor.from_environ({"CREDIT_OS_SEARCH_API_KEY": f"  {key}\n"})
+    assert key not in redactor.text(f"Bearer {key}")
+    assert key.encode() not in redactor.bytes_(f"Bearer {key}".encode())
+    assert "tvly%2Bsecret" not in redactor.text("token=tvly%2Bsecret%2Fkey%3D12345")
+    assert "tvly%2Bsecret" not in redactor.text("token=tvly+secret%2Fkey%3D12345")
+    assert key not in repr(redactor.json_value({"auth": f"Bearer {key}"}))
+    assert key not in redactor.exception(RuntimeError(f"bad key {key}"))
+
+
+def test_whitespace_only_secret_is_ignored() -> None:
+    assert (
+        Redactor.from_environ({"CREDIT_OS_SEARCH_API_KEY": "\n", "OPENAI_API_KEY": "   "}).text(
+            "hello world\nnext + %20"
+        )
+        == "hello world\nnext + %20"
+    )

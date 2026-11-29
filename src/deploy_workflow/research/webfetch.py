@@ -139,7 +139,10 @@ def _shape(url: str) -> SplitUrl | str:
         return problem
     path = parts.path or "/"
     return SplitUrl(
-        "https", host or "", port or DEFAULT_PORT, f"{path}?{parts.query}" if parts.query else path
+        "https",
+        host or "",
+        DEFAULT_PORT if port is None else port,
+        f"{path}?{parts.query}" if parts.query else path,
     )
 
 
@@ -245,6 +248,20 @@ class _BudgetedSocket:
             self._raw.close()
 
 
+def _open_pinned_socket(target: ConnectionTarget, tls: ssl.SSLContext) -> socket.socket:
+    remaining = target.deadline - target.clock()
+    if remaining <= 0:
+        raise TimeoutError("the total time for the fetch is spent")
+    sock = socket.create_connection((target.ip, target.port), min(target.timeout, remaining))
+    try:
+        wrapped = tls.wrap_socket(sock, server_hostname=target.host)
+    except OSError:
+        sock.close()
+        raise
+    budgeted = _BudgetedSocket(wrapped, target.timeout, target.deadline, target.clock)
+    return cast(socket.socket, budgeted)
+
+
 class PinnedHTTPSConnection(http.client.HTTPSConnection):
     """An https connection to a given address that verifies the certificate for the host name.
 
@@ -270,19 +287,15 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
         self._clock = clock
 
     def connect(self) -> None:
-        remaining = self._deadline - self._clock()
-        if remaining <= 0:
-            raise TimeoutError("the total time for the fetch is spent")
-        sock = socket.create_connection(
-            (self._pinned_ip, self.port), min(self._op_timeout, remaining)
+        target = ConnectionTarget(
+            self.host,
+            self._pinned_ip,
+            self.port,
+            self._op_timeout,
+            self._deadline,
+            self._clock,
         )
-        try:
-            wrapped = self._tls.wrap_socket(sock, server_hostname=self.host)
-        except OSError:
-            sock.close()
-            raise
-        budgeted = _BudgetedSocket(wrapped, self._op_timeout, self._deadline, self._clock)
-        self.sock = cast(socket.socket, budgeted)
+        self.sock = _open_pinned_socket(target, self._tls)
 
     def request(
         self,
@@ -318,6 +331,45 @@ def pinned_connection(target: ConnectionTarget) -> ConnectionLike:
         deadline=target.deadline,
         clock=target.clock,
     )
+
+
+class _PinnedJSONPostConnection(http.client.HTTPSConnection):
+    """An https connection for bounded JSON POSTs: pinned IP/TLS, no chunked encoding."""
+
+    def __init__(self, target: ConnectionTarget, context: ssl.SSLContext) -> None:
+        super().__init__(target.host, port=target.port, timeout=target.timeout, context=context)
+        self._target = target
+        self._tls = context
+
+    def connect(self) -> None:
+        self.sock = _open_pinned_socket(self._target, self._tls)
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        body: Any = None,
+        headers: Mapping[str, Any] | None = None,
+        *,
+        encode_chunked: bool = False,
+    ) -> None:
+        """Send a POST with an explicit UTF-8 JSON bytes body; never chunked."""
+        if method != "POST" or not isinstance(body, bytes) or encode_chunked:
+            raise ValueError("JSON post requires POST with a bytes body and no chunked encoding")
+        given = headers or {}
+        self.putrequest(
+            method,
+            url,
+            skip_host=any(name.lower() == "host" for name in given),
+            skip_accept_encoding=True,
+        )
+        for name, value in given.items():
+            self.putheader(name, value)
+        self.endheaders(body)
+
+
+def _pinned_json_post_connection(target: ConnectionTarget) -> _PinnedJSONPostConnection:
+    return _PinnedJSONPostConnection(target, tls_context())
 
 
 def locate_published(headers: Mapping[str, str], body: bytes) -> tuple[date | None, str | None]:
@@ -363,6 +415,7 @@ class _Limits:
     started: float
     host_allowed: Callable[[str], bool] | None = None
     headers: Mapping[str, str] | None = None
+    host_denied: Callable[[str], bool] | None = None
 
     @property
     def deadline(self) -> float:
@@ -401,6 +454,8 @@ def _next_hop(
     allowed = limits.host_allowed or limits.manifest_hosts.__contains__
     if not allowed(nxt.host.lower()):
         raise FetchRefusal(f"redirect to host {nxt.host} refused: not a host named in the manifest")
+    if limits.host_denied is not None and limits.host_denied(nxt.host.lower()):
+        raise FetchRefusal(f"redirect to host {nxt.host} refused: host is on the web denylist")
     if nxt.port != DEFAULT_PORT and (nxt.host.lower(), nxt.port) != trace.origin:
         raise FetchRefusal(
             f"redirect to {_host_header(nxt)} refused: not the default port or a named origin"
@@ -486,6 +541,8 @@ def _exchange(
 
 def _follow(url: str, trace: _Trace, limits: _Limits) -> tuple[bytes, str | None, dict[str, str]]:
     first = check_url(url)
+    if limits.host_denied is not None and limits.host_denied(first.host.lower()):
+        raise FetchRefusal(f"host {first.host} refused: host is on the web denylist")
     trace.origin = (first.host.lower(), first.port)
     split: SplitUrl | None = first
     while split is not None:
@@ -522,10 +579,12 @@ def fetch(  # noqa: PLR0913 - the existing signature, plus two optional keywords
     clock: Callable[[], float],
     host_allowed: Callable[[str], bool] | None = None,
     headers: Mapping[str, str] | None = None,
+    host_denied: Callable[[str], bool] | None = None,
 ) -> tuple[FetchRecord, bytes | None, str | None]:
     """Fetch ``url``: the record, the retained raw body and the Content-Type value.
 
     ``host_allowed``, when given, replaces the ``manifest_hosts`` test for redirect targets;
+    ``host_denied``, when given, refuses initial or redirected hosts on the denylist;
     ``headers``, when given, replaces ``HEADERS`` for this fetch.
 
     A refusal returns a record with ``reason`` set and no body. Network failures (``OSError``,
@@ -543,6 +602,7 @@ def fetch(  # noqa: PLR0913 - the existing signature, plus two optional keywords
         clock(),
         host_allowed,
         headers,
+        host_denied,
     )
     try:
         body, media, headers = _follow(url, trace, limits)
@@ -551,7 +611,17 @@ def fetch(  # noqa: PLR0913 - the existing signature, plus two optional keywords
     except (OSError, http.client.HTTPException) as error:
         return _refused(url, trace, _failure_reason(url, error, limits))
     located, source = locate_published(headers, body)
-    record = FetchRecord(
+    return _build_record(url, trace, body, located, source), body, media
+
+
+def _build_record(
+    url: str,
+    trace: _Trace,
+    body: bytes,
+    located: date | None,
+    source: str | None,
+) -> FetchRecord:
+    return FetchRecord(
         url,
         trace.resolved_ip,
         trace.status,
@@ -563,4 +633,146 @@ def fetch(  # noqa: PLR0913 - the existing signature, plus two optional keywords
         None,
         None,
     )
-    return record, body, media
+
+
+_HOP_BY_HOP_HEADERS = frozenset(
+    {
+        "host",
+        "content-type",
+        "content-length",
+        "transfer-encoding",
+        "te",
+        "trailer",
+        "connection",
+    }
+)
+_HEADER_NAME = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+
+
+def _post_headers(
+    split: SplitUrl, payload: bytes, headers: Mapping[str, str] | None
+) -> dict[str, str]:
+    merged: dict[str, str] = {"Host": _host_header(split)}
+    for name, value in (HEADERS if headers is None else headers).items():
+        if not isinstance(name, str) or name.lower() in _HOP_BY_HOP_HEADERS:
+            continue
+        if _HEADER_NAME.fullmatch(name) is None or not isinstance(value, str):
+            raise FetchRefusal(f"invalid header {name!r}")
+        if not all(0x20 <= ord(ch) <= 0x7E for ch in value):
+            raise FetchRefusal(f"invalid header {name!r}")
+        merged[name] = value
+    merged["Content-Type"] = "application/json"
+    merged["Content-Length"] = str(len(payload))
+    return merged
+
+
+def _check_response_content_length(response: Any, url: str, body: bytes) -> None:
+    raw_headers = getattr(response, "headers", None)
+    get_all = getattr(raw_headers, "get_all", None)
+    if callable(get_all):
+        values = get_all("Content-Length") or []
+        parts = [part.strip() for item in values for part in str(item).split(",")]
+        if len(parts) > 1:
+            raise FetchRefusal("ambiguous Content-Length header")
+    declared = (response.getheader("Content-Length") or "").strip()
+    if "," in declared:
+        raise FetchRefusal("ambiguous Content-Length header")
+    if _CONTENT_LENGTH.fullmatch(declared) and int(declared) != len(body):
+        raise FetchRefusal(f"{url} body ended after {len(body)} of {declared} bytes")
+
+
+def _post_exchange(
+    url: str,
+    payload: bytes,
+    trace: _Trace,
+    limits: _Limits,
+    connector: Callable[[ConnectionTarget], Any],
+) -> tuple[bytes, str | None, dict[str, str]]:
+    split = check_url(url)
+    if split.port != DEFAULT_PORT:
+        raise FetchRefusal(f"{url} refused: non-default port {split.port} is not allowed")
+    allowed = limits.host_allowed or limits.manifest_hosts.__contains__
+    if not allowed(split.host.lower()):
+        raise FetchRefusal(f"host {split.host} refused: host is not allowed")
+    request_headers = _post_headers(split, payload, limits.headers)
+    trace.resolved_ip = resolve_public(split.host, limits.resolver)
+    target = ConnectionTarget(
+        split.host,
+        trace.resolved_ip,
+        split.port,
+        limits.connect_timeout,
+        limits.deadline,
+        limits.clock,
+    )
+    connection = connector(target)
+    try:
+        _check_time(url, limits)
+        connection.request(
+            "POST",
+            split.path_query,
+            body=payload,
+            headers=request_headers,
+        )
+        response = connection.getresponse()
+        trace.status = response.status
+        _check_time(url, limits)
+        if response.status in _REDIRECT_STATUSES or 300 <= response.status < 400:
+            raise FetchRefusal(
+                f"{url} answered redirect status {response.status}; redirects are refused on POST"
+            )
+        if response.status != 200:
+            raise FetchRefusal(f"{url} answered status {response.status}")
+        body = _read_bounded(url, response, limits)
+        _check_response_content_length(response, url, body)
+        modified = response.getheader("Last-Modified")
+        return (
+            body,
+            response.getheader("Content-Type"),
+            ({"Last-Modified": modified} if modified else {}),
+        )
+    finally:
+        connection.close()
+
+
+def post_json(  # noqa: PLR0913 - signature specified by brief
+    url: str,
+    payload: bytes,
+    *,
+    host_allowed: Callable[[str], bool],
+    resolver: Resolver,
+    connect: Callable[[ConnectionTarget], Any] | None = None,
+    cap: int,
+    connect_timeout: float = CONNECT_TIMEOUT_S,
+    total_timeout: float = TOTAL_TIMEOUT_S,
+    clock: Callable[[], float],
+    headers: Mapping[str, str] | None = None,
+) -> tuple[FetchRecord, bytes | None, str | None]:
+    """POST UTF-8 JSON ``payload`` to ``url`` with zero redirects, pinned IP/TLS, and bounded read.
+
+    Enforces HTTPS on default port 443, ``host_allowed``, no 3xx redirects, exact
+    ``Content-Type: application/json`` and ``Content-Length``, and returns
+    ``(FetchRecord, body, content_type)``. Network errors return a refused ``FetchRecord``
+    naming ``type(error).__name__`` only.
+    """
+    trace = _Trace()
+    connector = connect or _pinned_json_post_connection
+    limits = _Limits(
+        frozenset(),
+        resolver,
+        pinned_connection,
+        cap,
+        connect_timeout,
+        total_timeout,
+        clock,
+        clock(),
+        host_allowed,
+        headers,
+    )
+    try:
+        body, media, resp_headers = _post_exchange(url, payload, trace, limits, connector)
+    except (UrlRefused, FetchRefusal) as refusal:
+        return _refused(url, trace, refusal.reason)
+    except (OSError, http.client.HTTPException) as error:
+        return _refused(url, trace, _failure_reason(url, error, limits))
+    located, source = locate_published(resp_headers, body)
+    return _build_record(url, trace, body, located, source), body, media

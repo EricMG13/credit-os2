@@ -17,6 +17,7 @@ import posixpath
 import re
 import threading
 import time
+import unicodedata
 import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -28,7 +29,7 @@ from functools import partial
 from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
@@ -106,6 +107,7 @@ from deploy_workflow.research.weblookup import (
     web_frame,
     web_handoff_issues,
 )
+from deploy_workflow.research.websearch import WebSearchClient, format_search_frame
 from deploy_workflow.run_events import append_event
 from deploy_workflow.workflow import _put
 
@@ -430,7 +432,12 @@ LOOKUP_TOOLS: tuple[ToolSpec, ...] = (
     ),
 )
 LOOKUP_NAMES = frozenset(t.name for t in LOOKUP_TOOLS)
-_SEC_HOSTS = {"sec_company_search": "www.sec.gov"}  # the others read data.sec.gov
+_LOOKUP_DISPATCH_NAMES = LOOKUP_NAMES | frozenset({"sec_efts_search", "signal_search"})
+_RESEARCH_TOOL_NAMES = _LOOKUP_DISPATCH_NAMES | frozenset({"web_search"})
+_SEC_HOSTS = {
+    "sec_company_search": "www.sec.gov",
+    "sec_efts_search": "efts.sec.gov",
+}  # the others read data.sec.gov
 
 _GOVERNANCE_SCHEMA = TypeAdapter(list[GovernanceItem]).json_schema()
 TOOLS += (
@@ -789,11 +796,13 @@ class ModuleTools:
         lookup: WebLookup | None = None,
         lookup_dir: Path | None = None,
         compact_handoffs: bool = False,
+        search_client: WebSearchClient | None = None,
     ) -> None:
         self.task, self.directory, self.check = task, directory, check
         self.strip_markers = strip_markers
         self.compact_handoffs = compact_handoffs
         self.events = events
+        self.search_client = search_client
         self.sources: dict[str, dict[str, Any]] = {
             name: {"sha256": hashlib.sha256(raw).hexdigest(), "pages": _pages(name, raw)}
             for name, raw in task.sources.items()
@@ -818,14 +827,20 @@ class ModuleTools:
 
     def call(self, name: str, args: dict[str, Any]) -> str:
         result = self._dispatch(name, args)
-        if name in LOOKUP_NAMES and result.startswith("ERROR:"):
+        if name in _RESEARCH_TOOL_NAMES and result.startswith("ERROR:"):
             return _lookup_error(result)
         return result
 
     def _dispatch(self, name: str, args: dict[str, Any]) -> str:
-        if name in LOOKUP_NAMES and self.lookup is None:
+        if (name in _LOOKUP_DISPATCH_NAMES and self.lookup is None) or (
+            name == "web_search" and self.search_client is None
+        ):
             return f"ERROR: {name} is not offered to this module"
-        offered = {t.name for t in TOOLS} | (LOOKUP_NAMES if self.lookup else set())
+        offered = (
+            {t.name for t in TOOLS}
+            | (_LOOKUP_DISPATCH_NAMES if self.lookup else set())
+            | ({"web_search"} if self.search_client else set())
+        )
         if self.compact_handoffs:
             offered.add("read_handoff")
         if name not in offered:
@@ -841,7 +856,7 @@ class ModuleTools:
             log.warning("%s failed with %s: %s", name, type(exc).__name__, exc, exc_info=True)
             return f"ERROR: {type(exc).__name__}: {exc}"
         except (OSError, ResearchError) as exc:
-            if name not in LOOKUP_NAMES:
+            if name not in _RESEARCH_TOOL_NAMES:
                 raise
             # An OSError from the run's web folder names an absolute path of this machine, and a
             # damaged-index error is internal: neither may reach the model or its retained call
@@ -892,32 +907,91 @@ class ModuleTools:
     def fetch_page(self, url: str) -> str:
         if not isinstance(url, str):
             return "ERROR: url must be text"
-        self._flag_url(url)
+        if (blocked := self._block_outgoing("fetch_page", url)) is not None:
+            return blocked
         return self._web_result(self._lookup().fetch_page(url, "fetch_page"), "fetch_page", url)
 
     def sec_company_search(self, query: str) -> str:
         if not isinstance(query, str):
             return "ERROR: query must be text"
+        if (blocked := self._block_outgoing("sec_company_search", query)) is not None:
+            return blocked
         return self._web_result(self._lookup().company_search(query), "sec_company_search")
+
+    def sec_efts_search(
+        self, query: str, forms: Sequence[str] | None = None, limit: int = 10
+    ) -> str:
+        if not isinstance(query, str):
+            return "ERROR: query must be text"
+        if forms is not None and (
+            not isinstance(forms, Sequence)
+            or isinstance(forms, str | bytes)
+            or not all(isinstance(form, str) for form in forms)
+        ):
+            return "ERROR: forms must be a list of form names"
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            return "ERROR: limit must be an integer"
+        candidates = (query, *(forms or ()), *((",".join(forms),) if forms else ()))
+        for candidate in candidates:
+            if (blocked := self._block_outgoing("sec_efts_search", candidate)) is not None:
+                return blocked
+        return self._web_result(
+            self._lookup().efts_search(query, forms or (), limit), "sec_efts_search"
+        )
+
+    def signal_search(self, query: str, limit: int = 10) -> str:
+        if self.lookup is None:
+            return "ERROR: signal_search is not offered to this module"
+        if not isinstance(query, str):
+            return "ERROR: query must be text"
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            return "ERROR: limit must be an integer"
+        result = self._lookup().signal_search(query, limit)
+        if isinstance(result, Refused):
+            return f"ERROR: {result.reason}"
+        return result.summary
+
+    def web_search(self, query: str, count: int = 8) -> str:
+        if self.search_client is None:
+            return "ERROR: web_search is not offered to this module"
+        if not isinstance(query, str):
+            return "ERROR: query must be text"
+        if isinstance(count, bool) or not isinstance(count, int):
+            return "ERROR: count must be an integer"
+        if (blocked := self._block_outgoing("web_search", query)) is not None:
+            return blocked
+        result = self.search_client.search(query, count=count)
+        if isinstance(result, Refused):
+            self._web_search_event(refused=result.reason[:300])
+            return f"ERROR: {result.reason}"
+        if self.lookup is not None:
+            self.lookup.record_discovered(hit.url for hit in result.hits)
+        self._web_search_event(provider=result.provider, hits=len(result.hits))
+        return format_search_frame(result)
+
+    def _web_search_event(self, **fields: str | int) -> None:
+        if self.events is not None:
+            append_event(self.events, "web_search", module=self.task.module_id, **fields)
 
     def sec_filing_list(self, cik: str) -> str:
         if not isinstance(cik, str):
             return "ERROR: cik must be text"
+        if (blocked := self._block_outgoing("sec_filing_list", cik)) is not None:
+            return blocked
         return self._web_result(self._lookup().filing_list(cik), "sec_filing_list")
 
     def sec_concept_facts(self, cik: str, tag: str, taxonomy: str = "us-gaap") -> str:
         if not all(isinstance(v, str) for v in (cik, tag, taxonomy)):
             return "ERROR: cik, tag and taxonomy must be text"
+        for candidate in (cik, tag, taxonomy):
+            if (blocked := self._block_outgoing("sec_concept_facts", candidate)) is not None:
+                return blocked
         return self._web_result(
             self._lookup().concept_facts(cik, tag, taxonomy), "sec_concept_facts"
         )
 
-    def _flag_url(self, url: str) -> None:
-        """Record, before the page is fetched, a URL that carries what the run's own material holds
-        (a supplied file name or a figure): the hosted-search check, for an address. The fetch is
-        still made: this is detection, as it is for a hosted search query."""
-        if self.events is None:
-            return
+    def _block_outgoing(self, tool: str, text: str) -> str | None:
+        """Pre-flight leak blocker for outbound queries and URLs; never logs raw query text."""
         files = {
             name: "\n".join(s["pages"])
             for name, s in self.sources.items()
@@ -926,14 +1000,26 @@ class ModuleTools:
         other = "\n".join(
             raw.decode("utf-8", errors="replace") for raw in self.task.handoffs.values()
         )
-        for query, reason in flag_search_queries([url], files, other):
+        case_hosts = self.lookup._case_hosts if self.lookup is not None else ()
+        allowed_terms = [self.task.run.issuer_name, self.task.run.issuer_id, *case_hosts]
+        blocked = check_outgoing_query(text, files, other, allowed_terms=allowed_terms)
+        if blocked is None:
+            return None
+        category, _detail = blocked
+        if self.events is not None:
+            digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12]
             append_event(
                 self.events,
-                "web_url_flagged",
+                "web_query_blocked",
                 module=self.task.module_id,
-                query=query[:300],
-                reason=reason,
+                tool=tool,
+                category=category,
+                query_sha256=digest,
             )
+        return (
+            "ERROR: QUERY_BLOCKED_LEAK: outgoing query matched private run material "
+            f"(category: {category}); rephrase using only public names and terms."
+        )
 
     def _web_result(
         self, result: Retained | EdgarResult | Refused, tool: str, url: str = ""
@@ -1335,6 +1421,152 @@ def flag_search_queries(
         if reason is not None:
             flagged.append((query, f"possible leak: {reason}"))
     return flagged
+
+
+_FILING_STOPWORDS = frozenset(
+    {
+        "q1",
+        "q2",
+        "q3",
+        "q4",
+        "fy",
+        "ar",
+        "ir",
+        "pr",
+        "pdf",
+        "txt",
+        "csv",
+        "xls",
+        "xlsx",
+        "doc",
+        "docx",
+        "10k",
+        "10q",
+        "8k",
+        "20f",
+        "6k",
+        "annual",
+        "report",
+        "filing",
+        "press",
+        "release",
+        "financials",
+        "statements",
+        "summary",
+        "presentation",
+        "pack",
+        "data",
+    }
+)
+_ALLOWED_TOKEN = re.compile(r"[a-z0-9]{2,}")
+_STANDALONE_NUMBER = re.compile(
+    r"(?<![A-Za-z0-9.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+    r"(?=[A-Za-z]*(?![A-Za-z0-9]|\.\d))"
+)
+
+
+def _normalise_leak_text(text: str) -> str:
+    """Strip Unicode Cf format chars and apply NFKC normalization."""
+    stripped = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    return unicodedata.normalize("NFKC", stripped)
+
+
+def _is_benign_number(value: int) -> bool:
+    return 0 <= value <= 99 or 1900 <= value <= 2100
+
+
+def _canonical_figure(token: str) -> str | None:
+    raw = token.replace(",", "")
+    try:
+        with localcontext() as ctx:
+            ctx.prec = max(28, len(raw))
+            value = Decimal(raw).normalize()
+    except DecimalException:
+        return None
+    if value == value.to_integral_value():
+        integral = int(value)
+        return None if _is_benign_number(integral) else str(integral)
+    return format(value, "f")
+
+
+def _private_figures(text: str) -> set[str]:
+    """Extract canonical private numeric tokens, excluding bare years and trivial counts."""
+    tokens = _STANDALONE_NUMBER.findall(_normalise_leak_text(text))
+    candidates = [cand for tok in tokens for cand in (tok, *(tok.split(",") if "," in tok else ()))]
+    return {fig for cand in candidates if (fig := _canonical_figure(cand)) is not None}
+
+
+def _query_variants(text: str) -> tuple[str, ...]:
+    raw: list[str] = []
+    for decoder in (unquote, unquote_plus):
+        cur = text
+        raw.append(cur)
+        for _ in range(5):
+            nxt = decoder(cur)
+            if nxt == cur:
+                break
+            raw.append(nxt)
+            cur = nxt
+    return tuple(dict.fromkeys(_normalise_leak_text(v) for v in raw))
+
+
+def _filename_tokens(name: str, allowed: set[str]) -> list[str]:
+    norm = _normalise_leak_text(name).lower()
+    stem = PurePath(norm).stem
+    candidates = [norm, *([stem] if len(stem) >= 2 else []), *_ALLOWED_TOKEN.findall(stem)]
+    return [
+        tok
+        for tok in dict.fromkeys(candidates)
+        if tok not in _FILING_STOPWORDS
+        and tok not in allowed
+        and not (tok.isdigit() and _is_benign_number(int(tok)))
+    ]
+
+
+def _filename_leak(
+    variants_lower: tuple[str, ...], files: Mapping[str, str], allowed_terms: Sequence[str]
+) -> tuple[str, str] | None:
+    if not files:
+        return None
+    allowed = {
+        tok
+        for term in allowed_terms
+        for tok in _ALLOWED_TOKEN.findall(_normalise_leak_text(term).lower())
+    }
+    for name in files:
+        for token in _filename_tokens(name, allowed):
+            pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(token)}(?![A-Za-z0-9])")
+            if any(pattern.search(variant) for variant in variants_lower):
+                return "source_filename", f"matched source file token {token!r}"
+    return None
+
+
+def check_outgoing_query(
+    text: str,
+    files: Mapping[str, str],
+    other_text: str = "",
+    *,
+    allowed_terms: Sequence[str] = (),
+) -> tuple[str, str] | None:
+    """Universal pre-flight leak blocker for outbound queries and URLs.
+
+    Returns ``(category, detail)`` when ``text`` (raw, unquoted, or double-unquoted) matches a
+    private filename/stem or private numeric figure from ``files`` / ``other_text``, or ``None``.
+    """
+    variants = _query_variants(text)
+    if found := _filename_leak(tuple(v.lower() for v in variants), files, allowed_terms):
+        return found
+    variant_figs = [_private_figures(v) for v in variants]
+    allowed_figures = _private_figures(" ".join(allowed_terms))
+    targets = {fig for figs in variant_figs for fig in figs if fig not in allowed_figures}
+    if not targets:
+        return None
+    known = _private_figures(other_text).union(*(_private_figures(v) for v in files.values()))
+    known &= targets
+    for figs in variant_figs:
+        if shared := figs & known:
+            return "source_figure", f"matched source figure {min(shared)}"
+    return None
 
 
 def _searched_queries(turn: Turn) -> list[str]:
