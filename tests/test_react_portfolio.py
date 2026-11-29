@@ -215,3 +215,23 @@ def test_export_without_reported_nav_stays_in_the_source_table(
     root, table = freeze_export(published, spec)
     table["rows"][0]["cells"][1] = "0.00"
     assert attested(root, FOLDER, published[1]) is None
+
+
+def test_attested_matches_output_run_against_workspace_run_key(
+    published: tuple[Path, dict[str, Any]],
+) -> None:
+    root, snapshot = published
+    runs = snapshot["workspace"]["runs"]
+    run_key = "run-key-differs-from-folder"
+    runs[run_key] = runs.pop(FOLDER)
+    output = snapshot["workspace"]["outputs"][OUTPUT]
+    # output["run"] still equals FOLDER instead of run_key -> must be rejected
+    assert attested(root, FOLDER, snapshot) is None
+    output["run"] = run_key
+    assert attested(root, FOLDER, snapshot) == {
+        "folder": FOLDER,
+        "asOf": AS_OF,
+        "output": OUTPUT,
+        "sha256": HANDOFF,
+        "tableLines": [30],
+    }

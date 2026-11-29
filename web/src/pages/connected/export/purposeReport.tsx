@@ -10,6 +10,7 @@ import {
   type Block,
   type OutputEntry,
   type PublishedRun,
+  type Section,
   type Table,
 } from "../publishedReport";
 import { PublishedTable } from "../ReportContent";
@@ -102,6 +103,12 @@ export function purposeDocument(
   };
 }
 
+function ProseLines({ items }: { items: readonly string[] }) {
+  return items.map((body, at) => (
+    <p key={`${String(at)}-${body}`}>{richParts(body, readerText)}</p>
+  ));
+}
+
 function PurposeReport({ purpose, pathway }: { purpose: Purpose; pathway?: string | null }) {
   const { title, decision, withheld = 0, restrictions, charts, gap, passages, exhibits } = purpose;
   return (
@@ -110,14 +117,12 @@ function PurposeReport({ purpose, pathway }: { purpose: Purpose; pathway?: strin
         <h2 className="font-display text-h2">{title}</h2>
         {restrictions
           ?.filter((label) => label !== title)
-          .map((label) => (
-            <p key={label} className="font-semibold">
+          .map((label, at) => (
+            <p key={`${String(at)}-${label}`} className="font-semibold">
               {label}
             </p>
           ))}
-        {decision.map((body) => (
-          <p key={body}>{richParts(body, readerText)}</p>
-        ))}
+        <ProseLines items={decision} />
         {withheld > 0 && <p>{withheldLine(withheld)}</p>}
       </section>
       {charts}
@@ -142,9 +147,7 @@ function PurposeReport({ purpose, pathway }: { purpose: Purpose; pathway?: strin
           (bodies.length > 0 || withheld > 0) && (
             <section key={title} className="issuer-front-page-passages grid gap-2">
               <h3 className="font-display text-h4">{title}</h3>
-              {bodies.map((body) => (
-                <p key={body}>{richParts(body, readerText)}</p>
-              ))}
+              <ProseLines items={bodies} />
               {withheld > 0 && <p>{withheldLine(withheld)}</p>}
             </section>
           ),
@@ -163,6 +166,14 @@ function locatedPassage(entry: OutputEntry, line: number, body: string): Purpose
   return { owner: { id, module, sha256 }, line, body };
 }
 
+function sectionParagraphs(section: Section): { line: number; body: string }[] {
+  return section.blocks.flatMap((block) => {
+    if (block.type !== "text") return [];
+    const { body } = readParagraph(block.text);
+    return body && !methodNote(plainText(body)) ? [{ line: block.line, body }] : [];
+  });
+}
+
 /** The module's passages under the headings as written, method notes left out. */
 function writtenPassages(entry: OutputEntry, headings: readonly string[]) {
   return classifySections(entry.sections)
@@ -171,13 +182,7 @@ function writtenPassages(entry: OutputEntry, headings: readonly string[]) {
         (role === "finding" || role === "passage") && headings.includes(section.heading),
     )
     .flatMap(({ section }) =>
-      section.blocks.flatMap((block) => {
-        if (block.type !== "text") return [];
-        const { body } = readParagraph(block.text);
-        return body && !methodNote(plainText(body))
-          ? [locatedPassage(entry, block.line, body)]
-          : [];
-      }),
+      sectionParagraphs(section).map(({ line, body }) => locatedPassage(entry, line, body)),
     );
 }
 
@@ -390,9 +395,7 @@ function ownerChart(entry: OutputEntry | undefined, heading: string, safe: SafeT
         headingLevel="h3"
         print
       />
-      {notes.filter(Boolean).map((body) => (
-        <p key={body}>{richParts(body, readerText)}</p>
-      ))}
+      <ProseLines items={notes.filter(Boolean)} />
     </div>,
   ];
 }
@@ -917,11 +920,7 @@ function tableNotes(entry: OutputEntry | undefined, table: Table | undefined, sa
   const section = table && entry?.sections.find(({ blocks }) => blocks.includes(table));
   if (!section || section.blocks.filter(({ type }) => type === "table").length !== 1)
     return { notes: [], released: false };
-  const notes = section.blocks.flatMap((block) => {
-    if (block.type !== "text") return [];
-    const { body } = readParagraph(block.text);
-    return body && !methodNote(plainText(body)) ? [body] : [];
-  });
+  const notes = sectionParagraphs(section).map(({ body }) => body);
   if (!notes.every((body) => Boolean(safe(body)))) return { notes: [], released: false };
   return { notes, released: UNIT_NOTE.test(plainText(notes[0] ?? "")) };
 }
@@ -1134,9 +1133,7 @@ function PortfolioExhibit({
   return (
     <section className="grid min-w-0 gap-2">
       {chart}
-      {notes.map((body) => (
-        <p key={body}>{richParts(body, readerText)}</p>
-      ))}
+      <ProseLines items={notes} />
     </section>
   );
 }

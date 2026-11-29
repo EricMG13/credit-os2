@@ -1007,6 +1007,7 @@ def _blanks(match: re.Match[str]) -> str:
 # follows it (`thirty million`). Any other wording passes: `the gap is thirty`, `fell by thirty`,
 # `net debt is eighty lower`, `fell by one hundred and ten`, a hyphenated or marked-up form. The
 # method text tells the model to write every amount in digits; this check does not enforce it.
+# trigger: expand if Check W needs to catch unlabelled or compound worded figures in CP-8 handoffs.
 _NUMBER_WORD = (
     r"(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen"
     r"|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
@@ -1117,6 +1118,7 @@ def _passage_issues(
 # model) is accepted outright. Any other wording is the model's own (handoffs written before the
 # list was sent), so only what cannot be a name is refused (a path, a comma list, a run or page
 # word).
+# trigger: tighten once legacy handoffs without module_names are no longer compared.
 # Another module's name for the code (`Deep research (CP-2A)`) is accepted: a known limit.
 _NOT_A_NAME = re.compile(r"[/,]|\b(?:earlier run|run comparison|page)\b", re.IGNORECASE)
 

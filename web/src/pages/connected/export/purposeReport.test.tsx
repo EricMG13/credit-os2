@@ -1924,3 +1924,32 @@ it("keeps the price-trigger section with a count when its signal is reworded", (
     `What would change the view${oneWithheld}`,
   );
 });
+
+it("renders duplicate identical prose paragraphs without React duplicate-key warnings", () => {
+  const { snapshot, add } = publication("earnings_update");
+  const repeated = "Revenue remained flat across the period.";
+  add("CP-1B", [
+    context("Findings"),
+    text("Bottom line", "Revenue held steady overall."),
+    {
+      heading: "Key findings",
+      level: 3,
+      line: 14,
+      blocks: [
+        { type: "text", line: 15, end: 15, text: repeated },
+        { type: "text", line: 16, end: 16, text: repeated },
+      ],
+    },
+  ]);
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    open(snapshot, "earnings-update");
+    expect(screen.getAllByText(repeated)).toHaveLength(2);
+    const duplicateKeyWarnings = errorSpy.mock.calls.filter((args) =>
+      args.some((arg) => typeof arg === "string" && /same key/i.test(arg)),
+    );
+    expect(duplicateKeyWarnings).toEqual([]);
+  } finally {
+    errorSpy.mockRestore();
+  }
+});

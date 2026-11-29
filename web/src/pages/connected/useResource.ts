@@ -22,16 +22,34 @@ export function asSentence(text: string) {
   return /[.!?]$/.test(capitalised) ? capitalised : `${capitalised}.`;
 }
 
-export function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
-  const [value, setValue] = useState<T>();
+export function useResource<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  options?: { keepPreviousValue?: boolean },
+) {
+  const keepPreviousValue = options?.keepPreviousValue ?? false;
+  const [prevLoad, setPrevLoad] = useState(() => load);
+  const [value, setValue] = useState<T | undefined>(undefined);
   const [error, setError] = useState("");
   const [unreachable, setUnreachable] = useState(false);
   const [attempt, setAttempt] = useState(0);
+
+  const loadChanged = prevLoad !== load;
+  if (loadChanged) {
+    setPrevLoad(() => load);
+    if (!keepPreviousValue) setValue(undefined);
+    setError("");
+    setUnreachable(false);
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     load(controller.signal).then(
       (result) => {
-        if (!controller.signal.aborted) setValue(result);
+        if (!controller.signal.aborted) {
+          setValue(result);
+          setError("");
+          setUnreachable(false);
+        }
       },
       (failure: unknown) => {
         if (controller.signal.aborted) return;
@@ -43,9 +61,17 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
       controller.abort();
     };
   }, [load, attempt]);
+
   const retry = useCallback(() => {
     setError("");
+    setUnreachable(false);
     setAttempt((count) => count + 1);
   }, []);
-  return { value, error, unreachable, retry };
+
+  return {
+    value: loadChanged && !keepPreviousValue ? undefined : value,
+    error: loadChanged ? "" : error,
+    unreachable: loadChanged ? false : unreachable,
+    retry,
+  };
 }

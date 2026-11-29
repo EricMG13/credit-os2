@@ -41,6 +41,7 @@ import { Refinancing } from "./coverage/Refinancing";
 import { RankView } from "./coverage/Rank";
 import { named, STATE_WORDS } from "./coverage/shared";
 import { TrendView } from "./coverage/Trend";
+import { DECISION_MODULES } from "./reportView";
 import { useResource } from "./useResource";
 
 type View =
@@ -178,8 +179,13 @@ function Dashboard({ data: served }: { data: Data }) {
     () => new Map(data.columns.map((column) => [column.code, named(column)])),
     [data],
   );
-  const numbers = data.fields.filter((item) => item.kind === "number" && item.series !== "row");
-  const choices = data.fields.filter((item) => item.kind === "choice");
+  const numbers = data.fields.filter(
+    (item) =>
+      item.kind === "number" && item.series !== "row" && !DECISION_MODULES.includes(item.module),
+  );
+  const choices = data.fields.filter(
+    (item) => item.kind === "choice" && !DECISION_MODULES.includes(item.module),
+  );
   const { field, stated, period, low, high, boundSet, bound, waiting, shown } = selectShown(
     data,
     numbers,

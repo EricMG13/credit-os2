@@ -1,5 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { Block, OutputEntry, PublishedRun, Section, Table } from "../publishedReport";
 import { buildIssuerFrontPage } from "./frontPage";
 import { IssuerFrontPage } from "./IssuerFrontPage";
@@ -806,4 +806,26 @@ it("says in print that the cash and undrawn basis is not shown, and points to Ev
   unmount();
   render(<IssuerFrontPage page={{ ...page, liquidity }} />);
   expect(screen.getByText("The basis for these amounts is available in Evidence.")).toBeVisible();
+});
+
+it("renders duplicate figure qualification notes in print without React duplicate-key warnings", () => {
+  const { view, run } = inputs();
+  const cp1 = view.entries.find((entry) => entry.output.module === "CP-1");
+  const chartSection = cp1?.sections.find((sec) => sec.heading === "Chart data: leverage");
+  if (!chartSection) throw new Error("Expected Chart data: leverage section");
+  const repeatedNote = "Reported in USD millions.";
+  chartSection.blocks = [leverage, paragraph(15, repeatedNote), paragraph(16, repeatedNote)];
+  const page = buildIssuerFrontPage(view, run);
+  if (!page) throw new Error("Expected a front page");
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    render(<IssuerFrontPage page={page} print />);
+    expect(screen.getAllByText(repeatedNote)).toHaveLength(2);
+    const duplicateKeyWarnings = errorSpy.mock.calls.filter((args) =>
+      args.some((arg) => typeof arg === "string" && /same key/i.test(arg)),
+    );
+    expect(duplicateKeyWarnings).toEqual([]);
+  } finally {
+    errorSpy.mockRestore();
+  }
 });

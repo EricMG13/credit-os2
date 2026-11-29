@@ -347,7 +347,8 @@ def _names_currency(text: str, currency: str) -> bool:
     in lower case, so `all` and `net debt` name neither `ALL` nor `NET`.
     ponytail: presence only. A handoff that names the stated currency anywhere (a USD issuer that
     mentions a EUR tranche, block wrongly `EUR`) passes, and so does one row in another currency;
-    reading each cell's own currency refused real handoffs."""
+    reading each cell's own currency refused real handoffs.
+    trigger: switch to per-cell currency checks if multi-currency CP-1 tables mix currencies."""
     forms = [rf"(?<![A-Za-z]){currency}(?i:mm|mn|bn|m|k|000s?)?(?![A-Za-z0-9])"]
     if currency in _CURRENCY_SIGN:
         forms.append(_CURRENCY_SIGN[currency])

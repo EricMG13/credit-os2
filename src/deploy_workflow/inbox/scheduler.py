@@ -62,6 +62,7 @@ _OLD_WATCHER = (
 _NO_CONTEXT = "no context.json in _engine/drops/{}; submit it again from the run page"
 # ponytail: a run whose launcher writes its PID file after 60 s is cut short; a reused process ID
 # after a reboot reads as alive. Both are known ceilings, not handled.
+# trigger: raise or record start time if slow launchers hit the 60 s grace or PID reuse occurs.
 _PID_GRACE_SECONDS = 60
 _SID = re.compile(r"[0-9a-f]{32}")
 _CHANGED = "the submitted documents changed before the run could start"

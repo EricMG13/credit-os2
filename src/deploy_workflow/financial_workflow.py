@@ -586,7 +586,8 @@ def _opens_table(text: str, first_row: int) -> bool:
     statement whose period header comes first.
 
     ponytail: a real continuation page that repeats no period header and opens on a caption is
-    refused too (fails closed: the page is then no unit, never a wrong one)."""
+    refused too (fails closed: the page is then no unit, never a wrong one).
+    trigger: narrow if a continuation page opens on a caption without a period header."""
     head = text.split("\n")[:first_row]
     header = next((i for i, line in enumerate(head) if _PERIOD_HEADER.search(line)), len(head))
     return any(line.strip() for line in head[:header])

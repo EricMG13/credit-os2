@@ -12,7 +12,8 @@ import { AMOUNT, SECTOR, step } from "../visuals/signal/scales";
 import { abs, sum, compare, type Dec } from "./coverageMath";
 import { fraction } from "./monitorMath";
 import { MiniColumns } from "../visuals/signal/Sparkline";
-import { unitLabel, writtenUnit } from "../moneyUnits";
+import { writtenUnit } from "../moneyUnits";
+import { unitNamer } from "./boundUnit";
 import { orderPeriods } from "@/utils/periodOrder";
 
 const REFI = "cp-3c/refinancing-need/debt-maturing";
@@ -134,6 +135,7 @@ export function Refinancing({ data, issuers, selected, onSelect }: Props) {
   ];
   const [unitPick, setUnitPick] = useState("");
   const unit = units.includes(unitPick) ? unitPick : (units[0] ?? "");
+  const unitName = unitNamer(units);
   const statedPeriods = [
     ...new Set(
       input.flatMap(({ facts, resources }) =>
@@ -224,7 +226,7 @@ export function Refinancing({ data, issuers, selected, onSelect }: Props) {
           >
             {units.map((option) => (
               <option key={option} value={option}>
-                {unitLabel(option) || "No unit stated"}
+                {option === "" ? "No unit stated" : unitName(option)}
               </option>
             ))}
           </select>
@@ -254,7 +256,7 @@ export function Refinancing({ data, issuers, selected, onSelect }: Props) {
         )}
       </div>
       <h3 className="text-small font-semibold text-text-primary">
-        Debt maturing by period ({unitLabel(unit) || "no unit stated"})
+        Debt maturing by period ({unit === "" ? "no unit stated" : unitName(unit)})
       </h3>
       <div role="img" aria-label="Maturity wall, stacked by issuer" className="h-56 min-w-0">
         <ResponsiveContainer width="100%" height="100%">
