@@ -386,6 +386,23 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
       screen.getByRole("region", { name: "Portfolio single-currency maturity walls" }),
     ).toHaveTextContent("EUR book");
 
+    const usdChart = screen.getByRole("img", { name: "USD maturity wall by year" });
+    const usdCols = [...usdChart.querySelectorAll("[data-maturity-year]")];
+    expect(usdCols.length).toBeGreaterThanOrEqual(1);
+    const usdYears = usdCols.map((g) => Number(g.getAttribute("data-maturity-year")));
+    expect(usdYears).toEqual([...usdYears].sort((a, b) => a - b));
+    const usdRects = usdCols.map((g) => g.querySelector("rect"));
+    for (let i = 1; i < usdRects.length; i += 1) {
+      expect(Number(usdRects[i]?.getAttribute("x"))).toBeGreaterThan(
+        Number(usdRects[i - 1]?.getAttribute("x")),
+      );
+      const basePrev =
+        Number(usdRects[i - 1]?.getAttribute("y")) + Number(usdRects[i - 1]?.getAttribute("height"));
+      const baseCurr =
+        Number(usdRects[i]?.getAttribute("y")) + Number(usdRects[i]?.getAttribute("height"));
+      expect(baseCurr).toBeCloseTo(basePrev, 6);
+    }
+
     fireEvent.change(screen.getByLabelText("What-If trade weight percent"), {
       target: { value: "5" },
     });
@@ -465,6 +482,92 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
       target: { value: "10" },
     });
     expect(screen.getByText(/simulation clamped to 6\.0%/i)).toBeVisible();
+  });
+
+  it("renders single-currency maturity walls with ascending X-axis years, vertical bars, issuer titles, and unscheduled notes", async () => {
+    const data = makeCoverage(true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(new Response(JSON.stringify({ portfolios: [] }), { status: 200 })),
+      ),
+    );
+    const { container } = render(
+      <PortfolioCommandCenter
+        data={data}
+        issuers={data.issuers}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    const csv = makeTextFile(
+      "maturity-wall.csv",
+      [
+        "issuer,weightPct,rating,seniority,currency,maturityYear",
+        "Alpha Corp,6,BB-,1L,USD,2030",
+        "Gamma Co,3,B+,1L,USD,2027",
+        "Delta Co,1.5,B,2L,USD,",
+        "Beta Holdings,4,B+,1L,EUR,2028",
+      ].join("\n"),
+    );
+    fireEvent.change(screen.getByLabelText("Upload holdings CSV or JSON"), {
+      target: { files: [csv] },
+    });
+    expect(await screen.findByText("Uploaded file: maturity-wall.csv")).toBeVisible();
+
+    const wallsRegion = screen.getByRole("region", {
+      name: "Portfolio single-currency maturity walls",
+    });
+    expect(wallsRegion).toHaveTextContent("Unscheduled maturity: 1.5%");
+    expect(wallsRegion).toHaveTextContent("Gamma Co");
+    expect(wallsRegion).toHaveTextContent("Alpha Corp");
+
+    const usdSvg = within(wallsRegion).getByRole("img", { name: "USD maturity wall by year" });
+    const yearLabels = [...usdSvg.querySelectorAll('[data-part="year"]')].map(
+      (el) => el.textContent,
+    );
+    expect(yearLabels).toEqual(["2027", "2030"]);
+    const rect2027 = usdSvg.querySelector('[data-maturity-year="2027"] rect');
+    const rect2030 = usdSvg.querySelector('[data-maturity-year="2030"] rect');
+    expect(Number(rect2030?.getAttribute("x"))).toBeGreaterThan(
+      Number(rect2027?.getAttribute("x")),
+    );
+    expect(
+      Number(rect2030?.getAttribute("height")) / Number(rect2027?.getAttribute("height")),
+    ).toBeCloseTo(6 / 3, 6);
+    expect(rect2027?.querySelector("title")?.textContent).toBe("USD 2027: 3.0% (Gamma Co)");
+    expect(rect2030?.querySelector("title")?.textContent).toBe("USD 2030: 6.0% (Alpha Corp)");
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
+  it("enables a keyboard-focusable horizontal scroll region when maturity walls span many years", async () => {
+    const data = makeCoverage(true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(new Response(JSON.stringify({ portfolios: [] }), { status: 200 })),
+      ),
+    );
+    render(
+      <PortfolioCommandCenter
+        data={data}
+        issuers={data.issuers}
+        selected={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    const rows = Array.from({ length: 12 }, (_, idx) => `Issuer ${String(idx)},1.0,B,1L,USD,${String(2025 + idx)}`);
+    const csv = makeTextFile(
+      "many-years.csv",
+      ["issuer,weightPct,rating,seniority,currency,maturityYear", ...rows].join("\n"),
+    );
+    fireEvent.change(screen.getByLabelText("Upload holdings CSV or JSON"), {
+      target: { files: [csv] },
+    });
+    expect(await screen.findByText("Uploaded file: many-years.csv")).toBeVisible();
+    const scrollBox = screen.getByRole("region", { name: "USD maturity wall, scrolls sideways" });
+    expect(scrollBox).toHaveAttribute("tabindex", "0");
+    expect(scrollBox.className).toContain("overflow-x-auto");
   });
 
   it("wires RV Book and Portfolio tabs inside CleanShell and registers Coverage views in CommandPalette", async () => {
