@@ -1817,13 +1817,19 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # credit_snapshot 1,625,588 to 1,626,105; distressed_restructuring 1,162,723 to 1,163,240;
 # relative_value 1,064,369 to 1,064,886). Only lite_credit_assessment exceeds its prior ceiling
 # (+517), so only lite_credit_assessment rises to 687,924; the other ten ceilings hold unchanged.
+# 2026-11-29 (Task 2.2, CP-1C dual-EV, cross-checks & comparability): CP1C_NOTE adds +341
+# characters to pathways running CP-1C (deep_credit_assessment 1,788,399 to 1,788,740;
+# lite_credit_assessment 687,924 to 688,265; credit_snapshot 1,626,105 to 1,626,446;
+# distressed_restructuring 1,163,240 to 1,163,581; relative_value 1,064,886 to 1,065,227).
+# Only lite_credit_assessment exceeds its prior ceiling (+341), so only lite_credit_assessment
+# rises to 688,265; the other ten ceilings hold unchanged.
 INSTRUCTION_BUDGET = {
     "credit_screening": 346_500,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 687_924,
+    "lite_credit_assessment": 688_265,
     "credit_snapshot": 1_667_319,
     "covenant_refinancing": 1_157_279,
     "distressed_restructuring": 1_188_321,
