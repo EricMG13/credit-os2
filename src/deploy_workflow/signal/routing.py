@@ -33,6 +33,10 @@ class LoopState(Protocol):
     def shown_ai_status(self, db: sqlite3.Connection, now: datetime) -> ai_gate.Status: ...
 
 
+def _no_raw_body() -> bytes:
+    raise refuse(411, "a body needs Content-Length")
+
+
 @dataclass
 class Req:
     """What a route handler may use: its own connection, who asked, and the request's parts."""
@@ -45,6 +49,7 @@ class Req:
     loop: LoopState | None
     # The body when the request carries one, else {} (a route whose body is optional).
     optional_body: Callable[[], dict[str, Any]] = dict
+    raw_body: Callable[[], bytes] = _no_raw_body
 
     @property
     def person(self) -> identity.User:
@@ -68,6 +73,7 @@ class Incoming:
     account: Account | None  # the account already checked by the application's request gate
     body: Callable[[], dict[str, Any]]  # the required JSON object, or the transport's refusal
     optional_body: Callable[[], dict[str, Any]]  # the same, {} when the request carries none
+    raw_body: Callable[[], bytes] = _no_raw_body
 
 
 @dataclass(frozen=True)

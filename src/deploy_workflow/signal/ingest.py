@@ -21,7 +21,10 @@ from deploy_workflow.signal.store import (
     FILING,
     MARKET,
     Check,
+    Missing,
+    StoreError,
     _utc_text,
+    _write_transaction,
     add_story,
     last_check,
     prune_checks,
@@ -90,6 +93,23 @@ def _matcher(source_id: int, link: str) -> Callable[[sqlite3.Connection], None]:
     return match
 
 
+def _store_entries(
+    db: sqlite3.Connection, source_id: int, entries: list[Entry], now: datetime
+) -> tuple[int, int, int]:
+    """Store up to ENTRIES_PER_FETCH entries newest-first; return (new, folded, rest)."""
+    new, stored, folded, rest = 0, 0, 0, 0
+    for position, entry in enumerate(_newest_first(entries)):
+        if stored >= ENTRIES_PER_FETCH:
+            rest = len(entries) - position
+            break
+        # stored and matched in one transaction: a failed match leaves nothing stored to be "seen"
+        outcome = add_story(db, source_id, entry, now, on_new=_matcher(source_id, entry.link))
+        stored += outcome != "seen"
+        new += outcome == "new"
+        folded += outcome == "duplicate"
+    return new, folded, rest
+
+
 def _check_source(db: sqlite3.Connection, source: sqlite3.Row, now: datetime, plan: _Plan) -> Check:
     previous = last_check(db, source["id"])
     etag = previous["etag"] if previous else None
@@ -103,19 +123,69 @@ def _check_source(db: sqlite3.Connection, source: sqlite3.Row, now: datetime, pl
     except (FetchRefused, FeedError) as error:
         return Check(now, False, str(error), etag, modified, 0)
     logos.note_declared(db, source["id"], parsed.image)  # where its logo is fetched from
-    new, stored, rest = 0, 0, 0
-    for position, entry in enumerate(_newest_first(entries)):
-        if stored >= ENTRIES_PER_FETCH:
-            rest = len(entries) - position
-            break
-        # stored and matched in one transaction: a failed match leaves nothing stored to be "seen"
-        outcome = add_story(db, source["id"], entry, now, on_new=_matcher(source["id"], entry.link))
-        stored += outcome != "seen"
-        new += outcome == "new"
+    new, _, rest = _store_entries(db, source["id"], entries, now)
     if rest:  # no validators kept: the next pass reads the whole feed again and takes the rest
         reason = f"{new} new; up to {rest} older entries wait for the next pass"
         return Check(now, True, reason, None, None, new)
     return Check(now, True, f"{new} new", fetched.etag, fetched.modified, new)
+
+
+@dataclass(frozen=True)
+class ImportOutcome:
+    check: Check
+    new: int
+    folded: int
+    total: int
+
+
+def _validate_import_source(
+    db: sqlite3.Connection, source_id: int
+) -> tuple[sqlite3.Row, issuers.Issuer | None]:
+    row = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
+    if row is None:
+        raise Missing(f"no source with id {source_id}")
+    if row["state"] != "approved":
+        raise StoreError("only an approved source can be imported")
+    if row["kind"] == MARKET:
+        raise StoreError("market source cannot be imported from a feed file")
+    owner: issuers.Issuer | None = None
+    if row["kind"] == FILING:
+        owner = issuers.of_source(db, source_id)
+        if owner is None:
+            raise StoreError("filing source must be linked to an issuer before import")
+    return row, owner
+
+
+def import_feed_bytes(
+    db: sqlite3.Connection, source_id: int, raw: bytes, now: datetime
+) -> ImportOutcome:
+    """Import offline RSS/Atom XML bytes into an approved non-market source."""
+    if not raw:
+        raise FeedError("feed file is empty")
+    if len(raw) > fetch.MAX_BYTES:
+        raise FeedError(f"feed is larger than {fetch.MAX_BYTES} bytes")
+    _validate_import_source(db, source_id)
+    parsed = parse(raw)
+    with _write_transaction(db):
+        _, owner = _validate_import_source(db, source_id)
+        entries = (
+            [filings.story_entry(owner.name, e) for e in parsed.entries]
+            if owner is not None
+            else parsed.entries
+        )
+        logos.note_declared(db, source_id, parsed.image)
+        new, folded, rest = _store_entries(db, source_id, entries, now)
+        previous = last_check(db, source_id)
+        etag = previous["etag"] if previous else None
+        modified = previous["modified"] if previous else None
+        reason = (
+            f"{new} new (imported); up to {rest} older entries skipped"
+            if rest
+            else f"{new} new (imported)"
+        )
+        check = Check(now, True, reason, etag, modified, new)
+        record_check(db, source_id, check)
+    return ImportOutcome(check, new, folded, len(entries))
 
 
 def _newest_first(entries: list[Entry]) -> list[Entry]:

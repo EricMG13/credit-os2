@@ -7,7 +7,14 @@ import os
 import sys
 from pathlib import Path
 
-from deploy_workflow.accounts.entra import HTTPS_REQUIRED, EntraIds, configured_https_origin
+from deploy_workflow.accounts.entra import (
+    CLIENT_ENV,
+    HTTPS_REQUIRED,
+    PUBLIC_ORIGIN_ENV,
+    TENANT_ENV,
+    EntraIds,
+    configured_https_origin,
+)
 from deploy_workflow.inbox.startup import STANDING_RULING
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
 from deploy_workflow.model.turn import ModelSpec
@@ -40,9 +47,24 @@ def main() -> None:
         action="store_true",
         help="check this seat's model catalogue before serving live run options",
     )
+    parser.add_argument(
+        "--local-user",
+        help="run in loopback-only local mode signed in as this Admin display name",
+    )
+    parser.add_argument(
+        "--accounts-dir",
+        type=Path,
+        help="folder holding accounts.db (must be outside --root)",
+    )
     args = parser.parse_args()
     try:
         environment = dict(os.environ)
+        if args.local_user is not None and any(
+            key in environment for key in (TENANT_ENV, CLIENT_ENV, PUBLIC_ORIGIN_ENV)
+        ):
+            raise ValueError(
+                "local-user mode cannot be combined with Entra sign-in or HTTPS origin"
+            )
         ids = EntraIds.from_environment(environment)
         https_origin = configured_https_origin(environment, ids)
         if ids is not None and https_origin is None:
@@ -53,6 +75,8 @@ def main() -> None:
             port=args.port,
             copilot_models=models,
             environ=environment,
+            accounts_dir=args.accounts_dir,
+            local_user=args.local_user,
         )
     except (OSError, ValueError) as error:
         parser.exit(2, f"{error}\n")
