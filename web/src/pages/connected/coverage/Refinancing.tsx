@@ -207,10 +207,7 @@ export function Refinancing({ data, issuers, selected, onSelect }: Props) {
   }));
 
   return (
-    <section
-      aria-label="Refinancing"
-      className="grid min-w-0 gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-3"
-    >
+    <section aria-label="Refinancing" className="cs-cov-card grid min-w-0 gap-3">
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-small text-text-secondary">
           Currency / written unit

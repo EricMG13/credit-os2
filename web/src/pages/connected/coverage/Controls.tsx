@@ -23,7 +23,7 @@ export function Choice({
         onChange={(event) => {
           onChange(event.currentTarget.value);
         }}
-        className={`${control} max-[480px]:min-h-11`}
+        className={`${control} cs-cov-input max-[480px]:min-h-11`}
       >
         {children}
       </select>

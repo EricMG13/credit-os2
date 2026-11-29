@@ -58,7 +58,10 @@ export function Market({ data, issuers, selected, onSelect }: Props) {
       </header>
 
       <div className={tableBox}>
-        <table aria-label="Market observations" className="w-full text-left text-small">
+        <table
+          aria-label="Market observations"
+          className="cs-cov-table w-full text-left text-small"
+        >
           <thead>
             <tr className="border-b border-border-hairline text-caption">
               <th className={th}>Issuer</th>
