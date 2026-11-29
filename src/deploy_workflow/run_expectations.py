@@ -124,6 +124,8 @@ DRAFT_MARK = _rx(r"draft\b|preliminary (?:offering memorandum|prospectus)\b")
 DRAFT_ANYWHERE = _rx(r"subject to completion|not for execution")
 
 HTML_HEADER = "Visible text of "
+_FILE_HEADERS = (HTML_HEADER, "Text of ")
+_SLIDE_HEADER = re.compile(r"Slide \d+(?: \[hidden\])?")
 _CELL = re.compile(r"^[A-Z]+\d+='")  # A workbook page prints cells as A1='text'.
 _PREFIX = re.compile(
     r"^(?:L\d+: ?)?(?:ex(?:hibit)?[- ]?\d+(?:\.\d+)* )?", re.IGNORECASE
@@ -163,8 +165,10 @@ def _clean_markdown_line(line: str) -> str | None:
 
 def _lines(page: str, first: bool) -> list[str]:
     raw_lines = page.splitlines()
-    if first and raw_lines and raw_lines[0].startswith(HTML_HEADER):
+    if first and raw_lines and raw_lines[0].startswith(_FILE_HEADERS):
         raw_lines = raw_lines[1:]  # The file name is not cover text.
+    if first and raw_lines and _SLIDE_HEADER.fullmatch(raw_lines[0].strip()):
+        raw_lines = raw_lines[1:]  # The synthetic slide header is not cover text.
     lines = []
     for raw in raw_lines:
         line = _CELL.sub("", " ".join(raw.replace("\xa0", " ").split())).rstrip("'")

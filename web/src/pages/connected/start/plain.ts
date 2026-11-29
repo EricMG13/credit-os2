@@ -89,7 +89,7 @@ export function choiceLabel(choices: Readonly<Record<string, string>>, value: st
 
 /** The stored file name: the reader's own name for it, without the ingest suffix. */
 export function storedName({ source }: DocumentRecord) {
-  return source.replace(/(\.html?)\.jsonl$/i, "$1");
+  return source.replace(/(\.(?:html?|docx|pptx))\.jsonl$/i, "$1");
 }
 
 export function documentDescription(doc: DocumentRecord) {

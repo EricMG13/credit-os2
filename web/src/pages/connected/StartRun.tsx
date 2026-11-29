@@ -151,8 +151,8 @@ const PATHWAY_CARDS = Object.entries(PATHWAYS).map(([id, pathway]) => ({
   modules: `${String(drawnModules(pathway.modules).length)} base modules`,
 }));
 const FILE_SIZE_LIMIT = 50 * 1024 * 1024;
-const SOURCE_TYPES = /\.(?:pdf|htm|html|docx|txt|md|xlsx|csv|json|jsonl)$/i;
-const SOURCE_TYPE_HINT = "PDF, HTML, DOCX, TXT, Markdown, XLSX, CSV, JSON and JSONL";
+const SOURCE_TYPES = /\.(?:pdf|htm|html|docx|pptx|txt|md|xlsx|csv|json|jsonl)$/i;
+const SOURCE_TYPE_HINT = "PDF, HTML, DOCX, PPTX, TXT, Markdown, XLSX, CSV, JSON and JSONL";
 const SYNTHETIC_LIMITS =
   "The synthetic test can complete only a first Full credit assessment, with no earlier run to compare. Use northbridge-filing.txt and, optionally, northbridge-portfolio.xlsx and northbridge-credit-agreement.txt from the proof folder; no other files are accepted.";
 

@@ -11,6 +11,7 @@ import {
   lookupSentence,
   refusalLines,
   refusalProblems,
+  storedName,
 } from "./plain";
 
 it("treats an absent capability map as legacy support but an empty map as unverified", () => {
@@ -675,4 +676,16 @@ describe("issuerIdRefusal", () => {
   it("leaves any other refusal alone", () => {
     expect(issuerIdRefusal("Anything else.")).toBeUndefined();
   });
+});
+
+it("strips only converted ingest suffixes in storedName", () => {
+  const doc = (source: string) => ({
+    source,
+    kind: "lender_presentation",
+  });
+  expect(storedName(doc("deck.pptx.jsonl"))).toBe("deck.pptx");
+  expect(storedName(doc("memo.docx.jsonl"))).toBe("memo.docx");
+  expect(storedName(doc("filing.html.jsonl"))).toBe("filing.html");
+  expect(storedName(doc("notes.jsonl"))).toBe("notes.jsonl");
+  expect(storedName(doc("annual.pdf"))).toBe("annual.pdf");
 });

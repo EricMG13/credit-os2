@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import tracemalloc
 import zipfile
 from collections.abc import Sequence
+from pathlib import Path
 from typing import IO, Literal
 
 import pytest
 
 import deploy_workflow.pptx_text as pptx_mod
+from deploy_workflow.model.handoff import _pages
+from deploy_workflow.owners import cpos_launch
 from deploy_workflow.pptx_text import SlideText, pptx_slides, pptx_text
+from deploy_workflow.run_expectations import guess_kind
 
 NS_P = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
 NS_A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
@@ -1236,3 +1242,121 @@ def test_notes_lines_respects_remaining_output_char_budget(
     with pytest.raises(ValueError, match="extracted presentation text exceeds limit"):
         pptx_slides(raw_multi_notes)
     assert "ppt/notesSlides/notesSlide3.xml" not in opened_multi
+
+
+def _table_xml(rows: Sequence[Sequence[str]]) -> str:
+    row_xml = []
+    for row in rows:
+        cells = "".join(
+            f"<a:tc><a:txBody><a:bodyPr/>{_para_xml(_run_xml(cell))}</a:txBody></a:tc>"
+            for cell in row
+        )
+        row_xml.append(f'<a:tr h="100">{cells}</a:tr>')
+    return (
+        '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="tbl"/>'
+        "<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>"
+        '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">'
+        f"<a:tbl>{''.join(row_xml)}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
+    )
+
+
+def _sample_context(tmp_path: Path) -> Path:
+    ctx_path = tmp_path / "context.json"
+    sample = Path(__file__).resolve().parents[1] / "cases/cpdr-context-cutoff/context.json"
+    ctx_path.write_text(sample.read_text())
+    return ctx_path
+
+
+def test_pptx_read_documents_and_prepare_pin_one_page_per_slide(tmp_path: Path) -> None:
+    slide1 = _slide_xml(_sp_xml(_para_xml(_run_xml("Lender Presentation"))))
+    slide2 = _slide_xml(_table_xml([["Metric", "FY2025"], ["EBITDA", "120"]]))
+    slide3 = _slide_xml(_sp_xml(_para_xml(_run_xml("Confidential bridge note"))), show="0")
+    original = _build_pptx(
+        [
+            ("rId1", "slides/slide1.xml", slide1),
+            ("rId2", "slides/slide2.xml", slide2),
+            ("rId3", "slides/slide3.xml", slide3),
+        ]
+    )
+    folder = tmp_path / "issuer"
+    folder.mkdir()
+    filename = "ACME_FORM 10-K_Lender Presentation.pptx"
+    (folder / filename).write_bytes(original)
+    context_path = _sample_context(tmp_path)
+
+    reading = cpos_launch.read_documents(folder)
+    prepared = cpos_launch.prepare(
+        context_path, folder, tmp_path / "out", config="sol-medium", cap="25"
+    )
+    assert reading.ignored == ()
+    assert reading.documents == prepared.documents
+    key = f"{filename}.jsonl"
+    assert prepared.documents[0]["source"] == key
+    assert prepared.documents[0]["kind"] == "lender_presentation"
+
+    pinned = (tmp_path / "out" / prepared.plan.sources[key].path).read_bytes()
+    assert prepared.plan.sources[key].sha256 == hashlib.sha256(pinned).hexdigest()
+    rows = [json.loads(line) for line in pinned.decode("utf-8").splitlines()]
+    assert [row["page"] for row in rows] == [1, 2, 3]
+    pages = _pages(key, pinned)
+    assert pages == [row["text"] for row in rows]
+    assert f"Text of {filename}, sha256 {hashlib.sha256(original).hexdigest()}." in pages[0]
+    assert "Slide 1\nLender Presentation" in pages[0]
+    assert pages[1] == "Slide 2\nMetric | FY2025\nEBITDA | 120"
+    assert pages[2] == "Slide 3 [hidden]\nConfidential bridge note"
+
+
+def test_guess_kind_ignores_pptx_file_header_and_slide_header() -> None:
+    first_page = (
+        "Text of ACME_FORM 10-K_Lender Presentation.pptx, sha256 abc.\nSlide 1\nLender Presentation"
+    )
+    assert guess_kind("ACME_FORM 10-K_Lender Presentation.pptx", [first_page]).kind == (
+        "lender_presentation"
+    )
+    assert guess_kind("deck.pptx", ["Slide 1 [hidden]\nLender Presentation"]).kind == (
+        "lender_presentation"
+    )
+
+
+def test_pptx_with_no_extractable_text_refuses_launch(tmp_path: Path) -> None:
+    empty_slide = _slide_xml(_sp_xml(_para_xml(_run_xml("42")), ph_type="sldNum"))
+    raw = _build_pptx([("rId1", "slides/slide1.xml", empty_slide)])
+    folder = tmp_path / "issuer"
+    folder.mkdir()
+    (folder / "scanned.pptx").write_bytes(raw)
+
+    with pytest.raises(cpos_launch.LaunchRefused, match="no extractable text"):
+        cpos_launch.read_documents(folder)
+    with pytest.raises(cpos_launch.LaunchRefused, match="no extractable text"):
+        cpos_launch.prepare(
+            _sample_context(tmp_path), folder, tmp_path / "out", config="sol-medium", cap="25"
+        )
+
+
+def test_pptx_oversized_single_slide_truncates_without_splitting_pages(tmp_path: Path) -> None:
+    long_text = "A" * (cpos_launch.MAX_SLIDE_CHARS + 250)
+    slide1 = _slide_xml(_sp_xml(_para_xml(_run_xml(long_text))))
+    slide2 = _slide_xml(_sp_xml(_para_xml(_run_xml("Second slide"))))
+    original = _build_pptx(
+        [
+            ("rId1", "slides/slide1.xml", slide1),
+            ("rId2", "slides/slide2.xml", slide2),
+        ]
+    )
+    folder = tmp_path / "issuer"
+    folder.mkdir()
+    filename = "huge.pptx"
+    (folder / filename).write_bytes(original)
+
+    prepared = cpos_launch.prepare(
+        _sample_context(tmp_path), folder, tmp_path / "out", config="sol-medium", cap="25"
+    )
+    key = f"{filename}.jsonl"
+    pinned = (tmp_path / "out" / prepared.plan.sources[key].path).read_bytes()
+    rows = [json.loads(line) for line in pinned.decode("utf-8").splitlines()]
+    assert [row["page"] for row in rows] == [1, 2]
+    assert rows[0]["text"].startswith(
+        f"Text of {filename}, sha256 {hashlib.sha256(original).hexdigest()}.\nSlide 1\n"
+    )
+    assert "[Truncated: 250 chars omitted]" in rows[0]["text"]
+    assert rows[1]["text"] == "Slide 2\nSecond slide"

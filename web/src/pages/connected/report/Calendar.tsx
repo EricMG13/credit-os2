@@ -49,7 +49,7 @@ function eventDisplay(cells: string[]) {
     if (index === 3) {
       const name = text
         .replace(
-          /(?:\s+(?:per|from|in|see)\s+)?[\w.-]+\.(?:pdf|docx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:\s*,?\s*(?:p\.|page)\s*\d+(?:[-–]\d+)?)?/gi,
+          /(?:\s+(?:per|from|in|see)\s+)?[\w.-]+\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:\s*,?\s*(?:p\.|page)\s*\d+(?:[-–]\d+)?)?/gi,
           "",
         )
         .trim()

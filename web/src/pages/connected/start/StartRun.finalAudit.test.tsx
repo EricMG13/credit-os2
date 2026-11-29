@@ -228,12 +228,20 @@ describe("final audit: connected intake", () => {
     const input = await screen.findByLabelText("Documents");
     fireEvent.change(input, { target: { files: [new File(["data"], "program.exe")] } });
     expect(
-      screen.getByText(/PDF, HTML, DOCX, TXT, Markdown, XLSX, CSV, JSON and JSONL/),
+      screen.getByText(/PDF, HTML, DOCX, PPTX, TXT, Markdown, XLSX, CSV, JSON and JSONL/),
     ).toBeVisible();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "program.exe is not a document type the run reads.",
     );
     expect(screen.getByRole("button", { name: "Continue to purpose" })).toBeDisabled();
+  });
+
+  it("accepts .pptx PowerPoint decks as supported source files", async () => {
+    setup();
+    const input = await screen.findByLabelText("Documents");
+    fireEvent.change(input, { target: { files: [new File(["PK"], "lender-deck.pptx")] } });
+    await waitFor(() => expect(screen.getByText("lender-deck.pptx")).toBeVisible());
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("C2-015 checks the required analyst name before reading or leaving Documents", async () => {

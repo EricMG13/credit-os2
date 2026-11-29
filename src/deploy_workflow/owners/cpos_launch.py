@@ -194,6 +194,7 @@ from deploy_workflow.portfolio_workbook import NOT_COLLECTED, PortfolioCheck
 from deploy_workflow.portfolio_workbook import check as portfolio_check
 from deploy_workflow.portfolio_workbook import instructions as portfolio_instructions
 from deploy_workflow.portfolio_workbook import readiness_lines as portfolio_lines
+from deploy_workflow.pptx_text import pptx_slides
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
@@ -285,11 +286,24 @@ __all__ = [
 
 ROOT = Path(__file__).resolve().parents[3]
 HTML_SUFFIXES = frozenset({".htm", ".html"})
-# Converted to text pages, pinned as ``<name>.jsonl``: HTML filings and Word documents.
-CONVERTED_SUFFIXES = HTML_SUFFIXES | {".docx"}
+# Converted to text pages, pinned as ``<name>.jsonl``: HTML filings, Word documents and decks.
+CONVERTED_SUFFIXES = HTML_SUFFIXES | {".docx", ".pptx"}
 PAGE_CHARS = 3000  # cp-os's page for an HTML filing: eight pages per read is at most about 24 KB.
+MAX_SLIDE_CHARS = 32_000
 SOURCE_SUFFIXES = frozenset(
-    {".pdf", ".htm", ".html", ".docx", ".txt", ".md", ".xlsx", ".csv", ".json", ".jsonl"}
+    {
+        ".pdf",
+        ".htm",
+        ".html",
+        ".docx",
+        ".pptx",
+        ".txt",
+        ".md",
+        ".xlsx",
+        ".csv",
+        ".json",
+        ".jsonl",
+    }
 )
 FIRST_PAGES = 3  # Pages of each source kept for the offline document guess (page 1 is the cover).
 Cover = tuple[str, tuple[str, ...]]  # A source's file name and its first pages.
@@ -376,10 +390,30 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _pptx_page_rows(name: str, raw: bytes) -> bytes:
+    """A PowerPoint deck's text as one JSONL row per slide so ``page N`` matches ``Slide N``."""
+    slides = pptx_slides(raw)
+    if not any(slide.text.strip() for slide in slides):
+        return b""
+    identity = f"Text of {name}, sha256 {_sha(raw)}.\n"
+    rows: list[str] = []
+    for slide in slides:
+        header = f"Slide {slide.number} [hidden]\n" if slide.hidden else f"Slide {slide.number}\n"
+        body = slide.text
+        if len(body) > MAX_SLIDE_CHARS:
+            omitted = len(body) - MAX_SLIDE_CHARS
+            body = f"{body[:MAX_SLIDE_CHARS]}\n[Truncated: {omitted} chars omitted]"
+        prefix = identity if slide.number == 1 else ""
+        rows.append(json.dumps({"page": slide.number, "text": f"{prefix}{header}{body}"}))
+    return "\n".join(rows).encode() + b"\n"
+
+
 def _html_page_rows(name: str, raw: bytes) -> bytes:
-    """An HTML filing's or Word document's text as the page rows ``_pages`` reads, in cp-os's page
-    size and headed by the file's identity. As raw bytes a filing is mostly markup and a Word file
-    a ZIP archive. Empty when the file has no text."""
+    """An HTML filing's, Word document's or deck's text as the page rows ``_pages`` reads, in
+    cp-os's page size (or one row per slide for ``.pptx``) and headed by the file's identity.
+    Empty when the file has no text."""
+    if name.lower().endswith(".pptx"):
+        return _pptx_page_rows(name, raw)
     word = name.lower().endswith(".docx")
     text = docx_text(raw) if word else convert_html(raw).text
     if not text.strip():

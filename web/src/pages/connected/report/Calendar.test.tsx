@@ -210,3 +210,20 @@ it.each([20, 0, 22.5, 22])(
     expect(calendar.gaps[0]?.href).toContain(`~${"2".repeat(64)}-20`);
   },
 );
+
+it("strips .pptx filename references from plotted event names", () => {
+  entrySequence = 0;
+  const handoff = entry("CP-2D", [
+    "2027-06-30",
+    "day",
+    "2026-09-30",
+    "Term loan maturity per deck.pptx, p. 4",
+    "Scheduled — Contract",
+    "deck.pptx",
+    "Refinancing",
+  ]);
+  render(<Calendar calendar={buildCalendar([handoff], "current")} />);
+  const figure = within(screen.getByRole("figure", { name: "Published events" }));
+  expect(figure.getByText("Term loan maturity")).toBeInTheDocument();
+  expect(figure.queryByText(/deck\.pptx/)).toBeNull();
+});

@@ -329,7 +329,7 @@ def test_read_documents_matches_prepare_without_full_pdf_extraction(
     folder = tmp_path / "issuer"
     folder.mkdir()
     (folder / "filing.pdf").write_bytes(raw)
-    (folder / "ignored.pptx").write_bytes(b"PK")
+    (folder / "ignored.ppt").write_bytes(b"OLE2")
 
     context_path = tmp_path / "context.json"
     sample_ctx = (
