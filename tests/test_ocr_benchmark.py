@@ -250,11 +250,61 @@ def test_convert_pdf_mocked_docling_tesseract_and_errors(
     assert err4.pages == () and err4.error == "uv not found"
 
 
-def test_benchmark_non_pdf_formats_records_pptx_unsupported() -> None:
+def _make_pptx_bytes(slides: list[tuple[str, bool]]) -> bytes:
+    """Build a minimal valid .pptx archive from (text, hidden) tuples."""
+    import zipfile
+
+    ns_p = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+    ns_a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+    ns_r = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    ns_rel = 'xmlns="http://schemas.openxmlformats.org/package/2006/relationships"'
+    type_slide = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        sld_ids = "".join(
+            f'<p:sldId id="{256 + i}" r:id="rId{i + 1}"/>' for i in range(len(slides))
+        )
+        zf.writestr(
+            "ppt/presentation.xml",
+            f"<p:presentation {ns_p} {ns_r}><p:sldIdLst>{sld_ids}</p:sldIdLst></p:presentation>",
+        )
+        rels = "".join(
+            f'<Relationship Id="rId{i + 1}" Type="{type_slide}" Target="slides/slide{i + 1}.xml"/>'
+            for i in range(len(slides))
+        )
+        zf.writestr(
+            "ppt/_rels/presentation.xml.rels",
+            f"<Relationships {ns_rel}>{rels}</Relationships>",
+        )
+        for i, (text, hidden) in enumerate(slides, 1):
+            show_attr = ' show="0"' if hidden else ""
+            zf.writestr(
+                f"ppt/slides/slide{i}.xml",
+                f"<p:sld {ns_p} {ns_a} {ns_r}{show_attr}>"
+                "<p:cSld><p:spTree><p:sp>"
+                '<p:nvSpPr><p:cNvPr id="1" name="s"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+                f"<p:txBody><a:bodyPr/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody>"
+                "</p:sp></p:spTree></p:cSld></p:sld>",
+            )
+    return buf.getvalue()
+
+
+def test_benchmark_non_pdf_formats_records_pptx_supported(tmp_path: Path) -> None:
     res = benchmark_non_pdf_formats(docx_path=None, xlsx_path=None)
     assert res["docx"]["status"] == "skipped"
     assert res["xlsx"]["status"] == "skipped"
-    assert res["pptx"]["pptx_supported"] is False
+    assert res["pptx"]["status"] == "skipped"
+    assert res["pptx"]["pptx_supported"] is True
+
+    pptx_path = tmp_path / "deck.pptx"
+    pptx_path.write_bytes(_make_pptx_bytes([("Q4 Revenue $7,940M", False), ("Appendix", True)]))
+    res_with_pptx = benchmark_non_pdf_formats(docx_path=None, xlsx_path=None, pptx_path=pptx_path)
+    assert res_with_pptx["pptx"]["status"] == "ok"
+    assert res_with_pptx["pptx"]["pptx_supported"] is True
+    assert res_with_pptx["pptx"]["slide_count"] == 2
+    assert res_with_pptx["pptx"]["hidden_slides"] == 1
+    assert res_with_pptx["pptx"]["chars"] > 0
 
 
 def test_normalize_source_name() -> None:
@@ -262,6 +312,8 @@ def test_normalize_source_name() -> None:
     assert normalize_source_name("tdg_10k.htm.jsonl") == "tdg_10k.htm"
     assert normalize_source_name("filing.HTML.jsonl") == "filing.HTML"
     assert normalize_source_name("memo.docx.jsonl") == "memo.docx"
+    assert normalize_source_name("deck.pptx.jsonl") == "deck.pptx"
+    assert normalize_source_name("DECK.PPTX.jsonl") == "DECK.PPTX"
     assert normalize_source_name("notes.md") == "notes.md"
     assert normalize_source_name("plain.jsonl") == "plain.jsonl"
 
@@ -835,7 +887,7 @@ def test_rasterize_pdf_pages_and_non_pdf_and_cli_entry(
     non_pdf = benchmark_non_pdf_formats(docx_path=docx_path, xlsx_path=xlsx_path)
     assert non_pdf["docx"]["status"] == "ok" and non_pdf["docx"]["chars"] > 0
     assert non_pdf["xlsx"]["status"] == "ok" and non_pdf["xlsx"]["page_count"] >= 1
-    assert non_pdf["pptx"]["pptx_supported"] is False
+    assert non_pdf["pptx"]["pptx_supported"] is True
 
     # CLI offline & compare entry points
     off_out = tmp_path / "cli_off"
@@ -946,7 +998,7 @@ def test_pdfplumber_prose_blocks_sorts_words_before_cur_top() -> None:
     runner = (
         "import json, sys, types\n"
         "class FakeFiltered:\n"
-        "    def extract_words(self):\n"
+        "    def extract_words(self, **_kw):\n"
         "        return [\n"
         "            {'text': 'bottom', 'top': 200.0, 'bottom': 210.0, 'x0': 10.0, 'x1': 50.0},\n"
         "            {'text': 'top-left', 'top': 10.0, 'bottom': 20.0, 'x0': 10.0, 'x1': 50.0},\n"
@@ -954,12 +1006,12 @@ def test_pdfplumber_prose_blocks_sorts_words_before_cur_top() -> None:
         "        ]\n"
         "class FakeTbl:\n"
         "    bbox = (0.0, 300.0, 100.0, 350.0)\n"
-        "    def extract(self):\n"
+        "    def extract(self, **_kw):\n"
         "        return [['H1', 'H2'], ['a', 'b']]\n"
         "class FakePage:\n"
         "    def find_tables(self, *_a): return [FakeTbl()]\n"
         "    def filter(self, _p): return FakeFiltered()\n"
-        "    def extract_text(self): return ''\n"
+        "    def extract_text(self, **_kw): return ''\n"
         "class FakePDF:\n"
         "    pages = [FakePage()]\n"
         "    def __enter__(self): return self\n"
@@ -1388,7 +1440,8 @@ def test_m2_stage_live_sources_mirrors_cpos_launch_ignore_rules(
     (sources_dir / "_hidden.pdf").write_bytes(b"underscore-prefixed")
     (sources_dir / "_private").mkdir()
     (sources_dir / "_private" / "nested.pdf").write_bytes(b"nested-underscore")
-    (sources_dir / "slides.pptx").write_bytes(b"unsupported-suffix")
+    (sources_dir / "slides.pptx").write_bytes(b"valid-pptx-bytes")
+    (sources_dir / "legacy.ppt").write_bytes(b"unsupported-suffix")
 
     seen_converted: list[str] = []
 
@@ -1405,7 +1458,7 @@ def test_m2_stage_live_sources_mirrors_cpos_launch_ignore_rules(
     )
     assert sorted(
         p.relative_to(staged_base).as_posix() for p in staged_base.rglob("*") if p.is_file()
-    ) == ["valid.pdf"]
+    ) == ["slides.pptx", "valid.pdf"]
     assert seen_converted == []
 
     staged_md = ocr_benchmark._stage_live_sources(
@@ -1413,7 +1466,7 @@ def test_m2_stage_live_sources_mirrors_cpos_launch_ignore_rules(
     )
     assert sorted(
         p.relative_to(staged_md).as_posix() for p in staged_md.rglob("*") if p.is_file()
-    ) == ["valid.pdf.jsonl"]
+    ) == ["slides.pptx", "valid.pdf.jsonl"]
     assert seen_converted == ["valid.pdf"]
 
 
@@ -1697,3 +1750,167 @@ def test_direct_http_route_and_adapter_hardening(
     )
     with pytest.raises(ValueError, match="cpos_execution_mode"):
         cpos.run_handoffs(prepared.manifest, tmp_path / "run_sub", execute=ex_sub, check=chk)
+
+
+def test_caesars_golden_matches_unicode_dashes_and_curly_quotes(tmp_path: Path) -> None:
+    golden = tmp_path / "caesars_unicode.json"
+    golden.write_text(
+        json.dumps(
+            [
+                {
+                    "source_id": "czr-fy2025-10k",
+                    "locator": "page 1",
+                    "rows": [
+                        {
+                            "label": "Total stockholders\u2019 equity",
+                            "raw_values": ["\u2014", "\u2014"],
+                        },
+                        {
+                            "label": "\u201cAdjusted\u201d EBITDA",
+                            "raw_values": ["\u2013"],
+                        },
+                    ],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    pages = ['| Total stockholders\' equity | - | - |\n| "Adjusted" EBITDA | - |']
+    res = score_extraction_against_caesars_golden(pages, golden)
+    assert res["lines_total"] == 2
+    assert res["exact_page_matched_lines"] == 2
+    assert res["exact_page_recall"] == 1.0
+
+
+def test_statement_keywords_and_locate_tdg_statement_pages(tmp_path: Path) -> None:
+    pages = [
+        (
+            "Table of Contents\nConsolidated Statements of Income ..... 106\n"
+            "Consolidated Statements of Cash Flows ..... 109"
+        ),
+        (
+            "Report of Independent Registered Public Accounting Firm\n"
+            "We have audited the accompanying consolidated balance sheets as of September 30, 2024 "
+            "and consolidated statements of income."
+        ),
+        (
+            "CONSOLIDATED STATEMENTS OF INCOME\n(in millions)\nFor the fiscal year ended "
+            "September 30, 2024\nNet sales $7,940"
+        ),
+        (
+            "CONSOLIDATED STATEMENTS OF CASH FLOWS\n(in millions)\nSeptember 30, 2024\n"
+            "Operating cash flow $2,045"
+        ),
+        "RECONCILIATION OF NET INCOME TO EBITDA\n(in millions)\nSeptember 30, 2024\nEBITDA $4,173",
+        (
+            "RECONCILIATION OF NET CASH PROVIDED BY OPERATING ACTIVITIES TO EBITDA\n"
+            "(in millions)\nSeptember 30, 2024\nAdjusted EBITDA $4,173"
+        ),
+        "See Consolidated Statements of Income in Item 8.",
+    ]
+    assert ocr_benchmark._locate_tdg_statement_pages(pages) == [3, 4, 5, 6]
+
+    many_pages = [
+        f"CONSOLIDATED BALANCE SHEETS\n(in millions)\nSeptember 30, 2024\nCash ${idx}00"
+        for idx in range(1, 15)
+    ]
+    assert len(ocr_benchmark._locate_tdg_statement_pages(many_pages)) == 10
+
+    fin_gold = tmp_path / "tdg_income_gold.json"
+    fin_gold.write_text(
+        json.dumps(
+            {
+                "facts": [
+                    {
+                        "fact_id": "f-inc",
+                        "period_id": "FY2024",
+                        "status": "known",
+                        "value": 7940,
+                    },
+                    {
+                        "fact_id": "f-cf",
+                        "period_id": "FY2024",
+                        "status": "known",
+                        "value": 2045,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    score = score_extraction_against_tdg_financial_gold(
+        [
+            "Cover Page",
+            "Consolidated Statements of Income\nNet sales 7,940",
+            "Consolidated Statements of Cash Flows\nOperating cash flow 2,045",
+        ],
+        fin_gold,
+    )
+    assert score["statement_pages"] == [2, 3]
+    assert score["statement_page_matched"] == 2
+    assert score["statement_page_recall"] == 1.0
+
+
+def test_compact_markdown_tables_and_docling_hybrid_no_ocr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    padded = (
+        "# Balance Sheet\n\n"
+        "|  Line Item                  |   FY2024 |   FY2023 |\n"
+        "|:----------------------------|---------:|:--------:|\n"
+        "|  Total stockholders' equity |  -       |  -       |\n"
+        "|  Escaped \\| pipe            |  100     |  200     |\n"
+        "Prose with | pipe stays untouched.\n"
+    )
+    compacted = ocr_benchmark_converters._compact_markdown_tables(padded)
+    assert compacted == (
+        "# Balance Sheet\n\n"
+        "| Line Item | FY2024 | FY2023 |\n"
+        "| :--- | ---: | :---: |\n"
+        "| Total stockholders' equity | - | - |\n"
+        "| Escaped \\| pipe | 100 | 200 |\n"
+        "Prose with | pipe stays untouched.\n"
+    )
+
+    pdf_path = tmp_path / "doc.pdf"
+    pdf_path.write_bytes(_make_pdf_bytes(["P1"]))
+    monkeypatch.setattr(ocr_benchmark_converters.shutil, "which", lambda n: f"/usr/bin/{n}")
+    monkeypatch.setattr(
+        ocr_benchmark_converters.subprocess,
+        "run",
+        lambda cmd, **_: subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout=json.dumps({"pages": [padded], "ocr_pages": []}),
+            stderr="",
+        ),
+    )
+    res = convert_pdf(pdf_path, "docling-hybrid")
+    assert res.pages == (compacted,)
+    assert "do_ocr=is_ocr" in ocr_benchmark_converters._DOCLING_SCRIPT
+    assert "x_tolerance=1.5" in ocr_benchmark_converters._PDFPLUMBER_SCRIPT
+    assert '"text_x_tolerance": 1.5' in ocr_benchmark_converters._PDFPLUMBER_SCRIPT
+
+
+def test_offline_cli_accepts_pptx_flag(tmp_path: Path) -> None:
+    pptx_path = tmp_path / "issuer_deck.pptx"
+    pptx_path.write_bytes(_make_pptx_bytes([("Issuer Presentation $500M", False)]))
+    out_dir = tmp_path / "off_pptx"
+    rc = ocr_benchmark.main(
+        [
+            "offline",
+            "--out",
+            str(out_dir),
+            "--pptx",
+            str(pptx_path),
+            "--skip-ocr-stress",
+            "--skip-parallel-check",
+        ]
+    )
+    assert rc == 0
+    report = json.loads((out_dir / "offline_benchmark.json").read_text(encoding="utf-8"))
+    pptx_rep = report["phase2"]["non_pdf"]["pptx"]
+    assert pptx_rep["status"] == "ok"
+    assert pptx_rep["pptx_supported"] is True
+    assert pptx_rep["slide_count"] == 1
+    assert pptx_rep["chars"] > 0

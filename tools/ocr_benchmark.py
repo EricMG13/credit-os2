@@ -73,8 +73,30 @@ _TDG_10K_HTM = "TDG_2024-09-30_10-K_0001260221-24-000083_tdg-20240930.htm"
 _P2_MODULES: tuple[str, ...] = ("CP-0", "CP-1", "CP-1A", "CP-DR")
 _STMT_SEARCH_TERMS = (
     "consolidated statements of operations",
+    "consolidated statement of operations",
+    "consolidated statements of income",
+    "consolidated statement of income",
     "consolidated balance sheets",
+    "consolidated balance sheet",
+    "consolidated statements of cash flows",
+    "consolidated statement of cash flows",
+    "reconciliation of net income to ebitda",
+    "reconciliation of net cash provided by operating activities to ebitda",
 )
+_STMT_EXCLUDE_MARKERS = (
+    "table of contents",
+    "report of independent",
+    "we have audited",
+)
+_STMT_TABLE_CUES = (
+    "million",
+    "thousand",
+    "september 30",
+    "$",
+    "fiscal year",
+    "years ended",
+)
+_MAX_RASTER_STMT_PAGES = 10
 
 
 @dataclass(frozen=True)
@@ -92,6 +114,7 @@ class OfflineConfig:
     tdg_module_golden: Path | None = None
     vmo2_dir: Path | None = None
     msft_docx: Path | None = None
+    pptx: Path | None = None
     arms: tuple[str, ...] = CONVERTER_ARMS
     vmo2_limit: int = 3
     skip_ocr_stress: bool = False
@@ -235,13 +258,31 @@ def _run_arms_on_pdf(
     return by_arm, records
 
 
+def _is_statement_candidate(lower: str) -> tuple[bool, bool, bool]:
+    if any(marker in lower for marker in _STMT_EXCLUDE_MARKERS) or "....." in lower:
+        return False, False, False
+    positions = [lower.find(term) for term in _STMT_SEARCH_TERMS if term in lower]
+    if not positions or sum(ch.isdigit() for ch in lower) < 3:
+        return False, False, False
+    has_cue = any(cue in lower for cue in _STMT_TABLE_CUES)
+    near_top = min(positions) < 500
+    return True, has_cue, near_top
+
+
 def _locate_tdg_statement_pages(pages: Sequence[str]) -> list[int]:
-    matched: list[int] = []
+    preferred: list[tuple[bool, int]] = []
+    fallback: list[tuple[bool, int]] = []
     for idx, text in enumerate(pages, 1):
-        lower = text.lower()
-        if any(term in lower for term in _STMT_SEARCH_TERMS):
-            matched.append(idx)
-    return matched
+        matches, has_cue, near_top = _is_statement_candidate(text.lower())
+        if not matches:
+            continue
+        bucket = preferred if has_cue else fallback
+        bucket.append((near_top, idx))
+    chosen = preferred or fallback
+    if len(chosen) > _MAX_RASTER_STMT_PAGES:
+        top_first = sorted(chosen, key=lambda item: (not item[0], item[1]))
+        chosen = sorted(top_first[:_MAX_RASTER_STMT_PAGES], key=lambda item: item[1])
+    return [idx for _, idx in chosen]
 
 
 def _run_ocr_stress_suite(
@@ -343,7 +384,9 @@ def _run_phase2_converters(
         if cfg.vmo2_dir is not None
         else None
     )
-    phase2["non_pdf"] = benchmark_non_pdf_formats(docx_path=cfg.msft_docx, xlsx_path=xlsx_path)
+    phase2["non_pdf"] = benchmark_non_pdf_formats(
+        docx_path=cfg.msft_docx, xlsx_path=xlsx_path, pptx_path=cfg.pptx
+    )
     return phase2, tdg_results
 
 
@@ -1003,6 +1046,7 @@ def _add_offline_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
         "--tdg-module-golden",
         "--vmo2-dir",
         "--msft-docx",
+        "--pptx",
     ):
         p.add_argument(flag, type=Path, default=None)
     p.add_argument("--arms", nargs="+", choices=CONVERTER_ARMS, default=list(CONVERTER_ARMS))
@@ -1066,6 +1110,7 @@ def _offline_from_args(args: argparse.Namespace) -> OfflineConfig:
         tdg_module_golden=args.tdg_module_golden,
         vmo2_dir=args.vmo2_dir,
         msft_docx=args.msft_docx,
+        pptx=args.pptx,
         arms=tuple(args.arms),
         vmo2_limit=args.vmo2_limit,
         skip_ocr_stress=args.skip_ocr_stress,

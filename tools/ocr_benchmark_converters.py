@@ -23,7 +23,8 @@ from deploy_vii.preparation import pdf_page_text
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.model import handoff
 from deploy_workflow.model.redact import KEY_ENV_NAMES
-from deploy_workflow.owners.cpos_launch import SOURCE_SUFFIXES
+from deploy_workflow.owners import cpos_launch
+from deploy_workflow.pptx_text import pptx_slides
 
 LOGGER = logging.getLogger(__name__)
 
@@ -178,10 +179,10 @@ def _rows_to_md(rows):
 
 def _prose_blocks(page, boxes):
     if not boxes:
-        text = page.extract_text() or ""
+        text = page.extract_text(x_tolerance=1.5) or ""
         return [(0.0, text)] if text else []
     filtered = page.filter(lambda obj: not _in_boxes(obj, boxes))
-    words = filtered.extract_words()
+    words = filtered.extract_words(x_tolerance=1.5)
     if not words:
         return []
     words = sorted(words, key=lambda w: (float(w["top"]), float(w["x0"])))
@@ -202,26 +203,27 @@ def _prose_blocks(page, boxes):
 pages, blank_pages = [], []
 with pdfplumber.open(sys.argv[1]) as pdf:
     for pno, page in enumerate(pdf.pages, 1):
-        tables = page.find_tables()
+        tables = page.find_tables({"text_x_tolerance": 1.5})
         if not tables:
-            raw = page.extract_text() or ""
+            raw = page.extract_text(x_tolerance=1.5) or ""
             num_lines = sum(1 for ln in raw.splitlines() if any(ch.isdigit() for ch in ln))
             if num_lines >= 4:
                 tables = page.find_tables({
                     "vertical_strategy": "text",
                     "horizontal_strategy": "lines",
                     "snap_tolerance": 3,
+                    "text_x_tolerance": 1.5,
                 })
         blocks, boxes = [], []
         for tbl in tables:
-            rows = tbl.extract() or []
+            rows = tbl.extract(x_tolerance=1.5) or []
             max_cols = max((len(r) for r in rows), default=0)
             if len(rows) >= 2 and max_cols >= 2:
                 blocks.append((float(tbl.bbox[1]), _rows_to_md(rows)))
                 boxes.append(tuple(float(v) for v in tbl.bbox))
         prose = _prose_blocks(page, boxes)
         if not prose and not blocks:
-            fallback = page.extract_text() or ""
+            fallback = page.extract_text(x_tolerance=1.5) or ""
             combined = fallback
         else:
             merged = sorted([*prose, *blocks], key=lambda item: item[0])
@@ -239,11 +241,12 @@ from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMo
 from docling.document_converter import DocumentConverter, PdfFormatOption
 
 pdf_path, force_ocr, expected_pages = sys.argv[1], sys.argv[2], int(sys.argv[3])
-pipeline_options = PdfPipelineOptions(do_ocr=True, do_table_structure=True)
+is_ocr = (force_ocr == "1")
+pipeline_options = PdfPipelineOptions(do_ocr=is_ocr, do_table_structure=True)
 pipeline_options.table_structure_options.mode = TableFormerMode.ACCURATE
 ocr_opts = getattr(pipeline_options, "ocr_options", None)
 if ocr_opts is not None and hasattr(ocr_opts, "force_full_page_ocr"):
-    ocr_opts.force_full_page_ocr = (force_ocr == "1")
+    ocr_opts.force_full_page_ocr = is_ocr
 converter = DocumentConverter(
     format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options)}
 )
@@ -256,7 +259,7 @@ for pno in range(1, total + 1):
         pages.append(result.document.export_to_markdown(page_no=pno) or "")
     except (KeyError, IndexError, ValueError):
         pages.append("")
-ocr_pages = list(range(1, total + 1)) if force_ocr == "1" else []
+ocr_pages = list(range(1, total + 1)) if is_ocr else []
 print(json.dumps({"pages": pages, "ocr_pages": ocr_pages}))
 """.strip()
 
@@ -716,6 +719,34 @@ def _run_pdfplumber_hybrid(
     )
 
 
+_MD_DIVIDER_CELL_RE = re.compile(r"^(:?)-{3,}(:?)$")
+_MD_PIPE_SPLIT_RE = re.compile(r"(?<!\\)\|")
+
+
+def _compact_markdown_table_line(line: str) -> str:
+    stripped = line.strip()
+    if len(stripped) < 2 or not stripped.startswith("|") or not stripped.endswith("|"):
+        return line
+    if stripped.endswith("\\|"):
+        return line
+    cells = [part.strip() for part in _MD_PIPE_SPLIT_RE.split(stripped[1:-1])]
+    if all(_MD_DIVIDER_CELL_RE.fullmatch(cell) for cell in cells):
+        cells = [_MD_DIVIDER_CELL_RE.sub(r"\1---\2", cell) for cell in cells]
+    return "| " + " | ".join(cells) + " |"
+
+
+def _compact_markdown_tables(text: str) -> str:
+    """Collapse fixed-width space padding on GitHub-flavored Markdown table lines."""
+    if "|" not in text:
+        return text
+    out: list[str] = []
+    for chunk in text.splitlines(keepends=True):
+        body = chunk.rstrip("\r\n")
+        eol = chunk[len(body) :]
+        out.append(_compact_markdown_table_line(body) + eol)
+    return "".join(out)
+
+
 def _run_docling_arm(
     pdf_path: Path, arm: str, started: float, options: _ConvertOptions
 ) -> ConversionResult:
@@ -744,7 +775,7 @@ def _run_docling_arm(
     try:
         proc = _run_subprocess(cmd, options.timeout_seconds)
         payload = _parse_json_stdout(proc, arm)
-        pages = [str(page) for page in payload["pages"]]
+        pages = [_compact_markdown_tables(str(page)) for page in payload["pages"]]
         ocr_pages = tuple(int(p) for p in payload.get("ocr_pages", []))
     except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError, TypeError) as exc:
         return _error_result(arm, pdf_path, time.perf_counter() - started, str(exc))
@@ -915,8 +946,39 @@ def rasterize_pdf_pages(
     return out_pdf
 
 
-def benchmark_non_pdf_formats(*, docx_path: Path | None, xlsx_path: Path | None) -> dict[str, Any]:
-    """Benchmark non-PDF document extractors and record .pptx exclusion status."""
+def _benchmark_pptx(pptx_path: Path | None) -> dict[str, Any]:
+    pptx_supported = ".pptx" in cpos_launch.SOURCE_SUFFIXES
+    if pptx_path is not None and pptx_path.is_file() and pptx_supported:
+        started = time.perf_counter()
+        slides = pptx_slides(pptx_path.read_bytes())
+        return {
+            "status": "ok",
+            "pptx_supported": True,
+            "path": str(pptx_path),
+            "elapsed_seconds": time.perf_counter() - started,
+            "slide_count": len(slides),
+            "hidden_slides": sum(1 for slide in slides if slide.hidden),
+            "chars": sum(len(slide.text) for slide in slides),
+        }
+    return {
+        "status": "skipped",
+        "pptx_supported": pptx_supported,
+        "path": str(pptx_path) if pptx_path else None,
+        "note": (
+            ".pptx is supported via stdlib deploy_workflow.pptx_text"
+            if pptx_supported
+            else ".pptx is excluded from cpos_launch.SOURCE_SUFFIXES"
+        ),
+    }
+
+
+def benchmark_non_pdf_formats(
+    *,
+    docx_path: Path | None,
+    xlsx_path: Path | None,
+    pptx_path: Path | None = None,
+) -> dict[str, Any]:
+    """Benchmark non-PDF document extractors (.docx, .xlsx, .pptx)."""
     docx_info: dict[str, Any] = {"status": "skipped", "path": str(docx_path) if docx_path else None}
     if docx_path is not None and docx_path.is_file():
         started = time.perf_counter()
@@ -944,8 +1006,5 @@ def benchmark_non_pdf_formats(*, docx_path: Path | None, xlsx_path: Path | None)
     return {
         "docx": docx_info,
         "xlsx": xlsx_info,
-        "pptx": {
-            "pptx_supported": ".pptx" in SOURCE_SUFFIXES,
-            "note": ".pptx is currently excluded from cpos_launch.SOURCE_SUFFIXES",
-        },
+        "pptx": _benchmark_pptx(pptx_path),
     }

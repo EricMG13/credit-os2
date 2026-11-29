@@ -38,24 +38,36 @@ _MATRIX_CONFIGS: tuple[str, ...] = (
 _COMPACT_HANDOFF_STATUS = (
     f"n/a for CP-0..CP-1D (COMPACT_HANDOFF_MODULES = {sorted(COMPACT_HANDOFF_MODULES)})"
 )
-_CONVERTED_SOURCE_SUFFIXES = (".pdf.jsonl", ".htm.jsonl", ".html.jsonl", ".docx.jsonl")
+_CONVERTED_SOURCE_SUFFIXES = (
+    ".pdf.jsonl",
+    ".htm.jsonl",
+    ".html.jsonl",
+    ".docx.jsonl",
+    ".pptx.jsonl",
+)
 _TEN_K_RE = re.compile(r"(?:10[-_ ]?k|annual[-_ ]?report)", re.IGNORECASE)
 _PAGE_LOCATOR_RE = re.compile(r"(\d+)")
 _POST_CUTOFF_TOKENS = ("q1fy25", "2024-12-28", "2024_12_28")
 _STATEMENT_KEYWORDS = (
     "consolidated statements of operations",
     "consolidated statement of operations",
+    "consolidated statements of income",
+    "consolidated statement of income",
     "consolidated balance sheets",
     "consolidated balance sheet",
     "consolidated statements of cash flows",
     "consolidated statement of cash flows",
     "ebitda reconciliation",
     "reconciliation of net income",
+    "reconciliation of net income to ebitda",
+    "reconciliation of net cash provided by operating activities to ebitda",
 )
 _METHOD_STATUSES = ("agreed", "disagreed", "contradicted", "missing", "noted", "not checked")
 _ATTEMPT_STEM_RE = re.compile(r"^(\d+)$")
 _ORIG_PAGE_TAG_RE = re.compile(r"\[Original PDF page (\d+)\b")
 _NEG_PREFIX_RE = re.compile(r"(?:[-−(]\s*(?:[$€£]\s*)?|[$€£]\s*[-−(]\s*)$")
+_DASH_TRANS = str.maketrans({"\u2212": "-", "\u2013": "-", "\u2014": "-"})
+_QUOTE_TRANS = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
 
 
 @dataclass(frozen=True)
@@ -85,7 +97,7 @@ class _ParsedNumber:
 
 
 def normalize_source_name(name: str) -> str:
-    """Strip .jsonl when preceded by .pdf, .htm, .html, or .docx."""
+    """Strip .jsonl when preceded by .pdf, .htm, .html, .docx, or .pptx."""
     lower = name.lower()
     if lower.endswith(_CONVERTED_SOURCE_SUFFIXES):
         return name[:-6]
@@ -605,10 +617,10 @@ def _abs_number_regex(abs_val: Decimal) -> str:
 
 
 def _match_non_numeric(value: object, norm_text: str) -> bool:
-    needle = " ".join(str(value).lower().replace("\u2212", "-").split())
+    needle = " ".join(str(value).lower().translate(_DASH_TRANS).split())
     if not needle:
         return False
-    hay_norm = " ".join(norm_text.lower().split())
+    hay_norm = " ".join(norm_text.lower().translate(_DASH_TRANS).split())
     left_b = r"(?<![A-Za-z0-9])" if needle[0].isalnum() else ""
     right_b = r"(?![A-Za-z0-9])" if needle[-1].isalnum() else ""
     return re.search(f"{left_b}{re.escape(needle)}{right_b}", hay_norm) is not None
@@ -827,8 +839,8 @@ def _caesars_entries(golden_path: Path) -> list[dict[str, Any]]:
 
 
 def _line_matches_page(row: Mapping[str, Any], page_text: str) -> tuple[bool, int, int]:
-    label = " ".join(str(row.get("label", "")).lower().split())
-    norm_page = " ".join(page_text.lower().split())
+    label = " ".join(str(row.get("label", "")).lower().translate(_QUOTE_TRANS).split())
+    norm_page = " ".join(page_text.lower().translate(_QUOTE_TRANS).split())
     label_ok = bool(label) and (label in norm_page)
     raw_vals = row.get("raw_values") if row.get("raw_values") is not None else row.get("values")
     vals = [v for v in (raw_vals or ()) if v is not None and str(v).strip()]
