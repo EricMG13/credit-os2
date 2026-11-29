@@ -4,6 +4,7 @@ import type { ReportView } from "../reportView";
 import {
   absentText,
   cellsOf,
+  drawnCellText,
   endOf,
   fiscalYear,
   forecastMeasure,
@@ -539,4 +540,10 @@ it("says the page does not choose between two rows of a measure it names no basi
   expect(absentText(read)).toBe(
     "The model publishes 2 accessible liquidity rows; this page does not choose between them: Accessible liquidity and Accessible liquidity (incl. RCF).",
   );
+});
+
+it("strips .pptx and .jsonl source citations from forecast cells", () => {
+  expect(drawnCellText("120 (per deck.pptx, page 4)")).toBe("120");
+  expect(drawnCellText("85 (per filing.html.jsonl, page 2)")).toBe("85");
+  expect(drawnCellText("85 (filing.html.jsonl p. 2)")).toBe("85");
 });

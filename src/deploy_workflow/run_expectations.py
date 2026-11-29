@@ -158,10 +158,16 @@ DRAFT_MARK = _rx(r"draft\b|preliminary (?:offering memorandum|prospectus)\b")
 DRAFT_ANYWHERE = _rx(r"subject to completion|not for execution")
 
 HTML_HEADER = "Visible text of "
+_FILE_HEADERS = (HTML_HEADER, "Text of ")
+_SLIDE_HEADER = re.compile(r"Slide \d+(?: \[hidden\])?")
 _CELL = re.compile(r"^[A-Z]+\d+='")  # A workbook page prints cells as A1='text'.
 _PREFIX = re.compile(
     r"^(?:L\d+: ?)?(?:ex(?:hibit)?[- ]?\d+(?:\.\d+)* )?", re.IGNORECASE
 )  # captures, EDGAR
+_HTML_COMMENT = re.compile(r"(?:<!--(?:(?!-->).)*-->\s*)+")
+_MD_HEADING = re.compile(r"^#{1,6}\s+")
+_MD_EMPHASIS = re.compile(r"(\*{2,3}|_{2,3})(.+?)\1")
+_TABLE_SEP = re.compile(r":?-{1,}:?")
 MONTHS = (
     *("january", "february", "march", "april", "may", "june", "july"),
     *("august", "september", "october", "november", "december"),
@@ -175,14 +181,35 @@ _ENGLISH_DATE = _rx(rf"\b(?:ended|at) ({_MONTH}) (\d{{1,2}}), (\d{{4}})")
 _GERMAN_DATE = _rx(rf"\bzum (\d{{1,2}})\. ({'|'.join(GERMAN)}) (\d{{4}})")
 
 
+def _clean_markdown_line(line: str) -> str | None:
+    """Strip Markdown cover syntax (comments, table pipes, headings, emphasis) from one line."""
+    if _HTML_COMMENT.fullmatch(line):
+        return None
+    if len(line) >= 2 and line.startswith("|") and line.endswith("|"):
+        cells = [cell.strip() for cell in line[1:-1].split("|")]
+        if all(_TABLE_SEP.fullmatch(cell) for cell in cells if cell) and any(
+            "-" in cell for cell in cells
+        ):
+            return None
+        line = " ".join(cell for cell in cells if cell)
+    line = _MD_HEADING.sub("", line)
+    line = _MD_EMPHASIS.sub(r"\2", line)
+    return _MD_EMPHASIS.sub(r"\2", line)
+
+
 def _lines(page: str, first: bool) -> list[str]:
     raw_lines = page.splitlines()
-    if first and raw_lines and raw_lines[0].startswith(HTML_HEADER):
+    if first and raw_lines and raw_lines[0].startswith(_FILE_HEADERS):
         raw_lines = raw_lines[1:]  # The file name is not cover text.
+    if first and raw_lines and _SLIDE_HEADER.fullmatch(raw_lines[0].strip()):
+        raw_lines = raw_lines[1:]  # The synthetic slide header is not cover text.
     lines = []
     for raw in raw_lines:
         line = _CELL.sub("", " ".join(raw.replace("\xa0", " ").split())).rstrip("'")
-        line = _PREFIX.sub("", line).strip()
+        cleaned = _clean_markdown_line(line)
+        if cleaned is None:
+            continue
+        line = _PREFIX.sub("", cleaned).strip()
         if line:
             lines.append(line)
     return lines

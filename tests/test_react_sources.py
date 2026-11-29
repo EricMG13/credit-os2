@@ -198,10 +198,34 @@ def test_pdf_form_text_reaches_source_page_without_changing_original(
     assert isinstance(page.body, bytes)
     assert b"Page heading 2026" in page.body
     assert b"Revenue 4,275.5" in page.body
-    assert b"reading-order" in page.body.lower()
     original = sources.reply(urlsplit(url), layout.runs, snapshot)
     assert original.body == raw
     assert (folder / "inputs" / digest).read_bytes() == raw
+
+
+def test_pdf_form_text_pypdf_fallback_keeps_reading_order_banner(
+    published: tuple[Layout, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from deploy_vii import pdf_text
+
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda: None)
+    layout, snapshot = published
+    raw = form_pdf()
+    digest = hashlib.sha256(raw).hexdigest()
+    name = "Issuer form.pdf"
+    folder = layout.runs / FOLDER
+    (folder / "inputs" / digest).write_bytes(raw)
+    (folder / "workflow.json").write_text(json.dumps({"sources": {name: {"sha256": digest}}}))
+    record = snapshot["workspace"]["runs"]["run-key"]
+    record["evidence"]["sources"] = [{"name": name, "sha256": digest}]
+    url = f"{sources.PREFIX}{FOLDER}/{digest}/{quote(name, safe='')}"
+    page = sources.reply(urlsplit(url + "?page=1"), layout.runs, snapshot)
+    assert isinstance(page.body, bytes)
+    assert b"Page heading 2026" in page.body
+    assert b"Revenue 4,275.5" in page.body
+    assert b"reading-order" in page.body.lower()
 
 
 def test_original_sha_inventory_headers_cannot_turn_hash_into_filename(
@@ -477,3 +501,70 @@ def test_connected_source_route_and_read_only_writes(
             finally:
                 server.shutdown()
                 thread.join()
+
+
+def test_source_handles_unsupported_pdf_encryption_filters_and_missing_rev_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_vii import pdf_text
+
+    def _run_source(raw: bytes) -> sources.Source:
+        digest = hashlib.sha256(raw).hexdigest()
+        folder = "run-sec"
+        (tmp_path / folder / "inputs").mkdir(parents=True, exist_ok=True)
+        (tmp_path / folder / "inputs" / digest).write_bytes(raw)
+        (tmp_path / folder / "workflow.json").write_text(
+            json.dumps({"sources": {"doc.pdf": {"sha256": digest}}})
+        )
+        monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+        return sources._source(tmp_path, folder, "doc.pdf", digest, pages=True)
+
+    monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda: None)
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+        b"<< /Filter /BrotliDecode /Length 4 >>\nstream\nabcd\nendstream",
+    ]
+    out = bytearray(b"%PDF-1.7\n")
+    offsets = [0]
+    for idx, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out.extend(f"{idx} 0 obj\n".encode("ascii"))
+        out.extend(body)
+        out.extend(b"\nendobj\n")
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer << /Root 1 0 R /Size {len(offsets)} >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    src_brotli = _run_source(bytes(out))
+    assert src_brotli.problem is not None and "PyPdfError" in src_brotli.problem
+
+    class _DummyDoc:
+        raw = object()
+
+        def close(self) -> None:
+            return None
+
+    class _DummyMod:
+        PdfiumError = RuntimeError
+
+        @staticmethod
+        def PdfDocument(raw: bytes) -> _DummyDoc:
+            return _DummyDoc()
+
+    monkeypatch.setattr(
+        pdf_text,
+        "_load_pypdfium2",
+        lambda: (
+            _DummyMod(),
+            type("MissingRev", (), {})(),
+        ),
+    )
+    src_missing_rev = _run_source(form_pdf())
+    assert src_missing_rev.problem is not None and "ValueError" in src_missing_rev.problem

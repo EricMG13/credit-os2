@@ -96,6 +96,7 @@ from deploy_workflow.model.handoff import (
     Check,
     _pages,
     first_handoff_reservation,
+    pdf_cover_pages,
     recorded_web_lookup,
     settled_web_lookup,
     web_lookup_offered,
@@ -220,6 +221,7 @@ from deploy_workflow.portfolio_workbook import NOT_COLLECTED, PortfolioCheck
 from deploy_workflow.portfolio_workbook import check as portfolio_check
 from deploy_workflow.portfolio_workbook import instructions as portfolio_instructions
 from deploy_workflow.portfolio_workbook import readiness_lines as portfolio_lines
+from deploy_workflow.pptx_text import pptx_slides
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
@@ -324,11 +326,24 @@ LAYER_1_RULING = "docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md"
 CREDIT_SCREENING_CAP_RULING = "docs/rulings/2026-11-25-deliverables-and-recommendations.md"
 CUSTOM_CAP_RULING = "docs/rulings/2026-11-26-custom-routing.md"
 HTML_SUFFIXES = frozenset({".htm", ".html"})
-# Converted to text pages, pinned as ``<name>.jsonl``: HTML filings and Word documents.
-CONVERTED_SUFFIXES = HTML_SUFFIXES | {".docx"}
+# Converted to text pages, pinned as ``<name>.jsonl``: HTML filings, Word documents and decks.
+CONVERTED_SUFFIXES = HTML_SUFFIXES | {".docx", ".pptx"}
 PAGE_CHARS = 3000  # cp-os's page for an HTML filing: eight pages per read is at most about 24 KB.
+MAX_SLIDE_CHARS = 32_000
 SOURCE_SUFFIXES = frozenset(
-    {".pdf", ".htm", ".html", ".docx", ".txt", ".md", ".xlsx", ".csv", ".json", ".jsonl"}
+    {
+        ".pdf",
+        ".htm",
+        ".html",
+        ".docx",
+        ".pptx",
+        ".txt",
+        ".md",
+        ".xlsx",
+        ".csv",
+        ".json",
+        ".jsonl",
+    }
 )
 FIRST_PAGES = 3  # Pages of each source kept for the offline document guess (page 1 is the cover).
 Cover = tuple[str, tuple[str, ...]]  # A source's file name and its first pages.
@@ -442,10 +457,30 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _pptx_page_rows(name: str, raw: bytes) -> bytes:
+    """A PowerPoint deck's text as one JSONL row per slide so ``page N`` matches ``Slide N``."""
+    slides = pptx_slides(raw)
+    if not any(slide.text.strip() for slide in slides):
+        return b""
+    identity = f"Text of {name}, sha256 {_sha(raw)}.\n"
+    rows: list[str] = []
+    for slide in slides:
+        header = f"Slide {slide.number} [hidden]\n" if slide.hidden else f"Slide {slide.number}\n"
+        body = slide.text
+        if len(body) > MAX_SLIDE_CHARS:
+            omitted = len(body) - MAX_SLIDE_CHARS
+            body = f"{body[:MAX_SLIDE_CHARS]}\n[Truncated: {omitted} chars omitted]"
+        prefix = identity if slide.number == 1 else ""
+        rows.append(json.dumps({"page": slide.number, "text": f"{prefix}{header}{body}"}))
+    return "\n".join(rows).encode() + b"\n"
+
+
 def _html_page_rows(name: str, raw: bytes) -> bytes:
-    """An HTML filing's or Word document's text as the page rows ``_pages`` reads, in cp-os's page
-    size and headed by the file's identity. As raw bytes a filing is mostly markup and a Word file
-    a ZIP archive. Empty when the file has no text."""
+    """An HTML filing's, Word document's or deck's text as the page rows ``_pages`` reads, in
+    cp-os's page size (or one row per slide for ``.pptx``) and headed by the file's identity.
+    Empty when the file has no text."""
+    if name.lower().endswith(".pptx"):
+        return _pptx_page_rows(name, raw)
     word = name.lower().endswith(".docx")
     text = docx_text(raw) if word else convert_html(raw).text
     if not text.strip():
@@ -464,8 +499,14 @@ def _html_page_rows(name: str, raw: bytes) -> bytes:
     return "\n".join(rows).encode() + b"\n"
 
 
+def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool) -> list[str]:
+    if cover_only and not is_html and readable.startswith(b"%PDF"):
+        return pdf_cover_pages(readable, limit=FIRST_PAGES)
+    return _pages(key, readable)
+
+
 def _issuer_files(
-    folder: Path, context: Path, directory: Path
+    folder: Path, context: Path, directory: Path, *, cover_only: bool = False
 ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
     """Every readable file in ``folder``, the converted texts to write, the files left out and each
     pinned source's name and first pages (for the offline document guess). A
@@ -500,7 +541,7 @@ def _issuer_files(
         origins[key] = name
         try:
             readable = _html_page_rows(name, raw) if is_html else raw
-            pages = _pages(key, readable)
+            pages = _source_pages(key, readable, is_html=is_html, cover_only=cover_only)
         except Exception as error:  # Any parser failure refuses, naming the file.
             raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
         if not any(page.strip() for page in pages):
@@ -737,10 +778,16 @@ def _apply_sector_rv(
 
 
 def read_documents(folder: Path) -> Reading:
-    """What the launcher makes of each file in ``folder``, before any context exists. Writes
-    nothing; refuses a folder or file the launcher would refuse, with the launcher's own text."""
+    """What the launcher makes of each file in ``folder``, before any context exists.
+
+    Writes nothing; refuses a folder or file the launcher would refuse, with the launcher's own
+    text. For PDFs it checks the PDF structure and reads the cover pages (continuing to the first
+    non-empty page if leading pages are blank); full page-by-page validation runs at ``prepare()``.
+    """
     source = Path(folder).expanduser().resolve()
-    _, _, ignored, covers = _issuer_files(source, source.parent / ".no-context", source.parent)
+    _, _, ignored, covers = _issuer_files(
+        source, source.parent / ".no-context", source.parent, cover_only=True
+    )
     return Reading(_documents(covers)[1], ignored)
 
 

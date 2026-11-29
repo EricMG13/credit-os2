@@ -14,6 +14,9 @@ dependencies = [
     "issuer-library",
 ]
 
+[project.optional-dependencies]
+work-pc = ["pypdfium2==5.15.2"]
+
 [project.scripts]
 # The input self-check (src/deploy_vii/inputs/__main__.py): `uv run deploy-vii validate-input
 # portfolio <file>`.

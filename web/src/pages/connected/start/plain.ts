@@ -143,7 +143,7 @@ export function choiceLabel(choices: Readonly<Record<string, string>>, value: st
 /** The stored file name: the reader's own name for it, without the ingest suffix. */
 export function storedName({ source }: DocumentRecord) {
   // Source of truth: `cpos_launch.CONVERTED_SUFFIXES`; change the two together.
-  return source.replace(/(\.(?:html?|docx))\.jsonl$/i, "$1");
+  return source.replace(/(\.(?:html?|docx|pptx))\.jsonl$/i, "$1");
 }
 
 /**

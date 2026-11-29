@@ -35,6 +35,7 @@ from zipfile import BadZipFile, ZipFile
 
 from pydantic import TypeAdapter
 
+from deploy_vii import pdf_text
 from deploy_vii.business_context import (
     GovernanceItem,
     GovernanceScore,
@@ -46,6 +47,7 @@ from deploy_vii.inputs.csv_text import decode_csv_text
 from deploy_vii.model._cells import CONTEXT, calc
 from deploy_vii.model.frame import Cell
 from deploy_vii.model.metrics import _ratio
+from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, extract_pdf_pages, raise_pypdf_error
 from deploy_vii.preparation import NS, REL, pdf_page_text, xlsx_content, xml_part
 from deploy_vii.registry import modules, purpose
 from deploy_workflow.model.adapter import AdapterReply, ModelAdapter
@@ -613,9 +615,7 @@ def _pages(name: str, raw: bytes) -> list[str]:
 
 def _read_pages(name: str, raw: bytes) -> list[str]:
     if raw.startswith(b"%PDF"):
-        from pypdf import PdfReader
-
-        return [pdf_page_text(p)[0] for p in PdfReader(io.BytesIO(raw)).pages]
+        return extract_pdf_pages(raw)
     if _is_workbook(raw):
         return _workbook_pages(raw)
     # a CSV is read as the portfolio export check reads it (UTF-8, else Windows-1252)
@@ -628,6 +628,57 @@ def _read_pages(name: str, raw: bytes) -> list[str]:
         ):
             return [r["text"] for r in rows]
     return [text[i : i + 12000] for i in range(0, len(text), 12000)] or [""]
+
+
+def _read_pypdf_cover(raw: bytes, limit: int) -> list[str]:
+    from pypdf import PdfReader
+    from pypdf.errors import DependencyError
+
+    if len(raw) > pdf_text.MAX_PDF_BYTES:
+        raise ValueError("PDF exceeds size limit")
+    try:
+        reader = PdfReader(io.BytesIO(raw))
+        if reader.is_encrypted:
+            raise ValueError(ENCRYPTED_PDF_ERROR)
+        if len(reader.pages) > pdf_text.MAX_PDF_PAGES:
+            raise ValueError(f"PDF exceeds page limit ({pdf_text.MAX_PDF_PAGES})")
+        pages: list[str] = []
+        has_text = False
+        total_chars = 0
+        for page in reader.pages:
+            content = page.get_contents()
+            if content is not None and len(content.get_data()) > pdf_text.MAX_PDF_BYTES:
+                raise ValueError("PDF page content stream exceeds size limit")
+            text = pdf_page_text(page)[0]
+            total_chars += len(text)
+            if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
+                raise ValueError("extracted PDF text exceeds limit")
+            text = text if pdf_text.has_usable_page_text(text) else ""
+            pages.append(text)
+            has_text = has_text or bool(text.strip())
+            if len(pages) >= limit and has_text:
+                break
+        return pages
+    except (AttributeError, DependencyError, NotImplementedError) as error:
+        raise_pypdf_error(error)
+
+
+def pdf_cover_pages(raw: bytes, limit: int = 3) -> list[str]:
+    """Read leading pages of a PDF up to ``limit`` (continuing until non-blank text is found)."""
+    if limit < 1:
+        raise ValueError("limit must be at least 1")
+    key = (hashlib.sha256(raw).hexdigest(), False, False)
+    with _PAGE_TEXT_LOCK:
+        kept = _PAGE_TEXT.get(key)
+        if kept is not None:
+            _PAGE_TEXT.move_to_end(key)
+            if any(page.strip() for page in kept[:limit]):
+                return list(kept[:limit])
+            for idx in range(limit, len(kept)):
+                if kept[idx].strip():
+                    return list(kept[: idx + 1])
+            return list(kept)
+    return _read_pypdf_cover(raw, limit)
 
 
 # A hosted-search answer carries provider citation markers: U+E200 "cite" U+E202 "turn<N>view<M>"

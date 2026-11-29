@@ -10,19 +10,27 @@ import shutil
 import subprocess
 import tempfile
 import zlib
+from collections.abc import Mapping
 from contextlib import closing
 from importlib.metadata import version
 from pathlib import Path
-from typing import Literal, Self
+from typing import Any, Literal, Self
 from urllib.parse import quote
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
 from pydantic import model_validator
 from pypdf import PageObject, PdfReader
-from pypdf.errors import PyPdfError
+from pypdf.errors import DependencyError, PyPdfError
 
 from deploy_vii.contracts import Contract, Coverage, Identifier, Run, Source, Span, Text
+from deploy_vii.pdf_text import (
+    ENCRYPTED_PDF_ERROR,
+    has_usable_page_text,
+    is_pypdf_encryption_error,
+    ocr_numeric_warnings,
+    raise_pypdf_error,
+)
 
 MAX_BYTES = 50 * 1024 * 1024
 MAX_EXPANDED_BYTES = 200 * 1024 * 1024
@@ -200,20 +208,66 @@ class _Ocr:
         if not _substantive(text):
             return None, EMPTY_PAGE
         self.read_pages.append(locator)
-        return text, f"{OCR_MARK} (tesseract {self.version}); verify against the original"
+        note = f"{OCR_MARK} (tesseract {self.version}); verify against the original"
+        warnings = ocr_numeric_warnings(text)
+        if warnings:
+            LOGGER.warning(
+                "OCR numeric verification warning for %s: %s", locator, ", ".join(warnings)
+            )
+            note = f"{note}; numeric OCR warning ({', '.join(warnings)})"
+        return text, note
 
 
 def _alnum(text: str) -> int:
     return sum(char.isalnum() for char in text)
 
 
+def _deref(obj: Any) -> Any:
+    return obj.get_object() if hasattr(obj, "get_object") else obj
+
+
+def _has_form_xobject(page: PageObject) -> bool:
+    """True when page resources declare a /Form XObject (or inspection fails safe)."""
+    try:
+        get_inherited = getattr(page, "get_inherited", None)
+        resources = _deref(
+            get_inherited("/Resources") if callable(get_inherited) else page.get("/Resources")
+        )
+        if resources is None:
+            return False
+        if not isinstance(resources, Mapping):
+            return True
+        xobjects = _deref(resources.get("/XObject"))
+        if xobjects is None:
+            return False
+        if not isinstance(xobjects, Mapping):
+            return True
+        return any(
+            not isinstance(entry, Mapping) or _deref(entry.get("/Subtype")) == "/Form"
+            for entry in (_deref(value) for value in xobjects.values())
+        )
+    except (
+        AttributeError,
+        KeyError,
+        TypeError,
+        ValueError,
+        RecursionError,
+        PyPdfError,
+    ) as error:
+        LOGGER.debug("Form XObject inspection failed; assuming present: %s", error)
+        return True
+
+
 def pdf_page_text(page: PageObject) -> tuple[str, str | None]:
     """Layout text, plus reading-order text where layout mode dropped text (Form XObjects)."""
     layout = page.extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
+    if layout.strip() and not _has_form_xobject(page):
+        return layout, None
     plain = page.extract_text()
     if not layout.strip():
-        # Alphabetic text is usable without numbers. A numeric page marker still allows OCR.
-        return (plain, PLAIN_ONLY) if any(char.isalpha() for char in plain) else (layout, None)
+        # Alphabetic text or structured numeric tables are usable;
+        # a numeric page marker still allows OCR.
+        return (plain, PLAIN_ONLY) if has_usable_page_text(plain) else (layout, None)
     # Plain mode may split a number layout reads whole, so compare the amount of text, not tokens.
     if _alnum(plain) <= _alnum(layout):
         return layout, None
@@ -224,12 +278,12 @@ def pdf_content(raw: bytes) -> Extraction:
     try:
         reader = PdfReader(io.BytesIO(raw), strict=True)
         if reader.is_encrypted:
-            raise ValueError("Encrypted PDF: supply an authorized decrypted copy")
+            raise ValueError(ENCRYPTED_PDF_ERROR)
         pages = list(reader.pages)
     # pypdf meets a damaged trailer or page tree (a number where a dictionary belongs, an object
     # that is a reference to itself) with AttributeError; the document has no readable structure.
-    except AttributeError as error:
-        raise PyPdfError(f"Damaged PDF structure: {error}") from error
+    except (AttributeError, DependencyError, NotImplementedError) as error:
+        raise_pypdf_error(error)
     ocr = _Ocr(raw)
     with closing(ocr):
         return _pdf_pages(pages, ocr)
@@ -254,7 +308,19 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
             text, note = pdf_page_text(page)
         # A damaged page object (a loop of self references, a dictionary where a stream belongs)
         # makes pypdf raise PyPdfError or AttributeError; that page alone is unreadable.
-        except (PyPdfError, AttributeError, ValueError, KeyError, TypeError) as error:
+        except (
+            PyPdfError,
+            AttributeError,
+            ValueError,
+            KeyError,
+            TypeError,
+            DependencyError,
+            NotImplementedError,
+        ) as error:
+            if isinstance(error, (DependencyError, NotImplementedError)) and (
+                is_pypdf_encryption_error(error)
+            ):
+                raise ValueError(ENCRYPTED_PDF_ERROR) from error
             coverage.append(
                 Coverage(
                     locator=locator,
@@ -513,6 +579,7 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
         ValueError,
         UnicodeError,
         PyPdfError,
+        DependencyError,
         BadZipFile,
         zlib.error,
         EOFError,

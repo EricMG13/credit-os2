@@ -6966,12 +6966,12 @@ def test_read_documents_lists_a_skipped_file_and_refuses_an_empty_one(tmp_path):
     folder = tmp_path / "mixed"
     folder.mkdir()
     (folder / "a.txt").write_text("Net sales were 100.")
-    (folder / "deck.pptx").write_bytes(b"PK")
+    (folder / "deck.ppt").write_bytes(b"OLE2")
     (folder / "_notes.txt").write_text("private")
     reading = cpos_launch.read_documents(folder)
-    assert reading.ignored == ("_notes.txt", "deck.pptx")
+    assert reading.ignored == ("_notes.txt", "deck.ppt")
     assert [d["source"] for d in reading.documents] == ["a.txt"]
-    assert sorted(p.name for p in folder.iterdir()) == ["_notes.txt", "a.txt", "deck.pptx"]
+    assert sorted(p.name for p in folder.iterdir()) == ["_notes.txt", "a.txt", "deck.ppt"]
     empty = tmp_path / "empty"
     empty.mkdir()
     (empty / "blank.txt").write_text("")

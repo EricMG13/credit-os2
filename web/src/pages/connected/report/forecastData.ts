@@ -543,7 +543,7 @@ export function gapContext(gap: FundingGap) {
 
 /** A closing bracket, with the space before it: where a cell writes its citation. */
 const CLOSING_BRACKET = /\s*(?:\(([^()[\]]*)\)|\[([^()[\]]*)\])$/u;
-const FILE_NAME = /[\w\-./]+\.(?:pdf|xlsx?|xlsm|docx?|csv|html?|md|txt|json)\b/giu;
+const FILE_NAME = /[\w\-./]+\.(?:pdf|xlsx?|xlsm|docx?|pptx?|csv|html?|md|txt|jsonl?)\b/giu;
 const CUE = /^(?:see|per|cf\.|sources?:?)\s*[,;:]?\s*/iu;
 /** A gap or register marker the cited cells write undotted: "C05". Period tags ("H2") are not. */
 const GAP_MARKER = /^C\d{2,3}(?:\.\w+)*$/u;
