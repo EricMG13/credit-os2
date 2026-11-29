@@ -27,6 +27,7 @@ def _single_writer(run_dir: Path) -> Iterator[None]:
     A second run on the directory is refused (``RunDirBusy``) before it writes."""
     # ponytail: ``flock`` is advisory; a network filesystem, or a process that never takes this
     # lock, is not excluded (the ceiling of ``CallLog``'s lock too).
+    # trigger: replace with an explicit lock-file protocol if runs move to a network filesystem.
     if os.name == "nt":
         fd = os.open(run_dir / ".run.lock", os.O_RDWR | os.O_CREAT, 0o600)
     else:

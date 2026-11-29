@@ -134,8 +134,8 @@ function FrontTable({
             : (line, label) => <Source context={context} owner={owner} line={line} label={label} />
         }
       />
-      {notes?.map((note) => (
-        <p key={note}>{richParts(note, readerText)}</p>
+      {notes?.map((note, at) => (
+        <p key={`${String(at)}-${note}`}>{richParts(note, readerText)}</p>
       ))}
       {qualification && <FrontPassage context={context} item={qualification} label={title} />}
     </section>

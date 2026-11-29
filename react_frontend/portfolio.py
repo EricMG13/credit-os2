@@ -205,10 +205,12 @@ def _table_lines(
 
 def _for_run(root: Path, folder: str, snapshot: dict[str, Any]) -> Basis | None:
     workspace = snapshot["workspace"]
-    matches = [run for run in workspace["runs"].values() if run["folder"] == folder]
+    matches = [
+        (run_key, run) for run_key, run in workspace["runs"].items() if run["folder"] == folder
+    ]
     if len(matches) != 1:
         return None
-    run = matches[0]
+    run_key, run = matches[0]
     module = run["modules"].get("CP-6", {})
     selected = module.get("default")
     if not selected or selected not in module.get("outputs", []):
@@ -216,7 +218,7 @@ def _for_run(root: Path, folder: str, snapshot: dict[str, Any]) -> Basis | None:
     output = workspace["outputs"][selected]
     if (
         output.get("module") != "CP-6"
-        or output.get("run") != folder
+        or output.get("run") != run_key
         or output.get("parseError")
         or (output.get("state") or {}).get("established") is False
     ):

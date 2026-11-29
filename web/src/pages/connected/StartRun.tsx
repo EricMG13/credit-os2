@@ -142,6 +142,10 @@ function useIntakeIdentityState(
 
 function useIntakeDocumentsState(initial?: { run: string; prior: PriorInputs }) {
   const [files, setFiles] = useState<File[]>([]);
+  const filesRef = useRef<File[]>(files);
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
   const [reading, setReading] = useState<Reading>();
   const [uploaded, setUploaded] = useState(new Map<File, string>());
   const [documentsCopied, setDocumentsCopied] = useState(false);
@@ -155,6 +159,7 @@ function useIntakeDocumentsState(initial?: { run: string; prior: PriorInputs }) 
   const [analystNote, setAnalystNote] = useState("");
   return {
     files,
+    filesRef,
     setFiles,
     reading,
     setReading,
@@ -271,7 +276,9 @@ export function StartRun({
     },
     [from, profileRevision, signIn],
   );
-  const { value, error, unreachable, retry } = useResource(load);
+  const { value, error, unreachable, retry } = useResource(load, {
+    keepPreviousValue: signIn,
+  });
   const current = value?.profileRevision === profileRevision ? value : undefined;
   const writerOptions =
     current && (!signIn || current.runAccess?.can_prepare === true)
@@ -494,6 +501,7 @@ function IntakeForm({
   } = identityState;
   const {
     files,
+    filesRef,
     setFiles,
     reading,
     setReading,
@@ -772,7 +780,8 @@ function IntakeForm({
       if (stored && carried)
         setIgnoredCopies((previous) => [...new Set([...previous, carried.name])]);
       if (file) {
-        const remaining = files.filter((item) => item !== file);
+        const remaining = filesRef.current.filter((item) => item !== file);
+        filesRef.current = remaining;
         setFiles(remaining);
         selectionRevisionRef.current += 1;
         setRepeatedContent(await checkRepeatedDocuments(remaining));
@@ -804,7 +813,7 @@ function IntakeForm({
           .split("/")
           .some((part) => part.startsWith(".")),
     );
-    const names = new Set(files.map((file) => nameKey(fileName(file))));
+    const names = new Set(filesRef.current.map((file) => nameKey(fileName(file))));
     const added: File[] = [];
     const problems: string[] = [];
     for (const file of candidates) {
@@ -819,9 +828,11 @@ function IntakeForm({
         added.push(file);
       }
     }
-    setFiles((previous) => [...previous, ...added]);
+    const next = [...filesRef.current, ...added];
+    filesRef.current = next;
+    setFiles(next);
     const revision = ++selectionRevisionRef.current;
-    void checkRepeatedDocuments([...files, ...added], revision).then(
+    void checkRepeatedDocuments(next, revision).then(
       (repeated) => {
         if (revision === selectionRevisionRef.current) setRepeatedContent(repeated);
       },

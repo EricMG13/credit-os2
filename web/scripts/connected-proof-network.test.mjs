@@ -24,6 +24,9 @@ test("offline proof accepts only local resource schemes and loopback hosts", () 
     "http://192.168.1.1/",
     "wss://example.invalid/socket",
     "blob:https://example.invalid/id",
+    "blob:null/550e8400-e29b-41d4-a716-446655440000",
+    "blob:not-a-url",
+    "blob:blob:http://127.0.0.1:4321/id",
     "ftp://127.0.0.1/file",
     "file://server/share/report.html",
   ])

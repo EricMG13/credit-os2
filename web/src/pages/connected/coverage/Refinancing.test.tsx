@@ -327,3 +327,28 @@ it("orders dated maturities before unplaced labels in their written order", () =
   expect(periods.map((option) => option.textContent)).toEqual(["FY2027", "FY2031", "Thereafter", "At call"]);
   expect(screen.getByText("Periods that could not be placed are shown last in written order.")).toBeVisible();
 });
+
+it("disambiguates colliding written units in the dropdown and heading via unitNamer", () => {
+  const { data, issuers } = syntheticReply();
+  const alpha = issuerAt(issuers, 0);
+  const beta = issuerAt(issuers, 1);
+  const facts = [
+    fact(alpha, REFI, "FY2027", "100", "USD millions", 1),
+    fact(beta, REFI, "FY2027", "200", "US$m", 2),
+  ];
+  render(
+    <Refinancing
+      data={{ ...data, facts }}
+      issuers={[alpha, beta]}
+      selected={null}
+      onSelect={vi.fn()}
+    />,
+  );
+  const options = within(
+    screen.getByRole("combobox", { name: "Currency or written unit" }),
+  ).getAllByRole("option");
+  expect(options.map((option) => option.textContent)).toEqual(["USD millions", "US$m"]);
+  expect(
+    screen.getByRole("heading", { name: "Debt maturing by period (USD millions)" }),
+  ).toBeVisible();
+});

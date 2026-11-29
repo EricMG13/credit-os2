@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { StartRun } from "../StartRun";
@@ -593,5 +593,25 @@ describe("final audit: connected intake", () => {
     const row = screen.getByText("earlier-report.pdf").closest("li");
     expect(row).toHaveTextContent("Copied");
     expect(row).not.toHaveTextContent("Will be copied");
+  });
+
+  it("reads the latest selected files across back-to-back drops before re-render", async () => {
+    setup();
+    const input = await screen.findByLabelText("Documents");
+    const dropZone = input.closest("div[class*='border-dashed']");
+    if (!dropZone) throw new Error("Expected file drop zone");
+    const first = new File(["same bytes"], "first.txt");
+    const duplicateName = new File(["other bytes"], "first.txt");
+    const sameContent = new File(["same bytes"], "second.txt");
+
+    act(() => {
+      fireEvent.drop(dropZone, { dataTransfer: { files: [first] } });
+      fireEvent.drop(dropZone, { dataTransfer: { files: [duplicateName, sameContent] } });
+    });
+
+    expect(await screen.findByText("first.txt is already selected.")).toBeVisible();
+    expect(
+      await screen.findByText("Same content as first.txt. Remove one copy before inspection."),
+    ).toBeVisible();
   });
 });

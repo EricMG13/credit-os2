@@ -32,6 +32,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -308,13 +309,26 @@ def prune(root: Path, keep_days: int, today: date, dry_run: bool) -> list[str]:
     return [*report, f"{summary}, {kept}; window {keep_days} days before {today.isoformat()}"]
 
 
+def _write_text_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.tmp-")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def write_pack(root: Path, base: str, head: str) -> Path:
     changes = file_changes(root, base, head)
     commit_date = git(root, "log", "-1", "--format=%cI", head).strip()
     syncs = root / PACK_DIR / "syncs"
+    syncs.mkdir(parents=True, exist_ok=True)
     number = last_pack_number(root) + 1
     out = syncs / f"{number:03d}_{commit_date[:10]}_{base[:7]}-{head[:7]}"
-    out.mkdir(parents=True)
     sync = {
         "base": base,
         "head": head,
@@ -333,27 +347,33 @@ def write_pack(root: Path, base: str, head: str) -> Path:
         "",
     ]
     body = header + dependency_section(root, base, head) + merged_changes(root, base, head)
-    (out / "CHANGES.md").write_text("\n".join(body + file_section(changes)), encoding="utf-8")
-    # The patch is written as git printed it: text mode would turn a CRLF line's CR into a bare LF.
-    patch = subprocess.run(
-        ["git", "-c", "core.quotePath=false", "diff", "-M", "--binary", base, head, *SCOPE],
-        check=False,
-        cwd=root,
-        capture_output=True,
-    )
-    if patch.returncode:
-        raise SystemExit(f"git diff failed: {patch.stderr.decode('utf-8', 'replace').strip()}")
-    (out / "changes.patch").write_bytes(patch.stdout)
-    (out / "SYNC.json").write_text(json.dumps(sync, indent=2) + "\n", encoding="utf-8")
-    record = {
-        "head": head,
-        "head_date": commit_date,
-        "last_pack": number,
-        "files": manifest(root, head),
-    }
-    (root / PACK_DIR / "manifest.json").write_text(
-        json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    stage = Path(tempfile.mkdtemp(dir=syncs, prefix=".pack-tmp-"))
+    try:
+        (stage / "CHANGES.md").write_text("\n".join(body + file_section(changes)), encoding="utf-8")
+        # The patch is written as git printed it: text mode turns a CRLF line's CR into a bare LF.
+        patch = subprocess.run(
+            ["git", "-c", "core.quotePath=false", "diff", "-M", "--binary", base, head, *SCOPE],
+            check=False,
+            cwd=root,
+            capture_output=True,
+        )
+        if patch.returncode:
+            err = patch.stderr.decode("utf-8", "replace").strip()
+            raise SystemExit(f"git diff failed: {err}")
+        (stage / "changes.patch").write_bytes(patch.stdout)
+        (stage / "SYNC.json").write_text(json.dumps(sync, indent=2) + "\n", encoding="utf-8")
+        record = {
+            "head": head,
+            "head_date": commit_date,
+            "last_pack": number,
+            "files": manifest(root, head),
+        }
+        manifest_text = json.dumps(record, indent=1, sort_keys=True) + "\n"
+        stage.rename(out)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    _write_text_atomic(root / PACK_DIR / "manifest.json", manifest_text)
     return out
 
 
@@ -361,9 +381,15 @@ def local_files(folder: Path) -> dict[str, Path]:
     """Files under folder by posix path, without the pack folder, caches and environments."""
     found = {}
     for directory, subdirectories, names in os.walk(folder):
-        subdirectories[:] = [name for name in subdirectories if name not in SKIPPED_DIRS]
+        subdirectories[:] = [
+            name
+            for name in subdirectories
+            if name not in SKIPPED_DIRS and not Path(directory, name).is_symlink()
+        ]
         for name in names:
             path = Path(directory, name)
+            if path.is_symlink():
+                continue
             relative = path.relative_to(folder).as_posix()
             if not relative.startswith(PACK_DIR + "/"):
                 found[relative] = path
@@ -467,7 +493,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"{record} not found: pass --base-manifest (see docs/work-pc/README.md)")
         print("\n".join(plan(args.new, args.adapted, record)))
         return 0
-    report = check(args.folder, args.manifest or args.folder / PACK_DIR / "manifest.json")
+    record = args.manifest or args.folder / PACK_DIR / "manifest.json"
+    if not record.is_file():
+        parser.error(f"{record} not found: pass --manifest (see docs/work-pc/README.md)")
+    report = check(args.folder, record)
     print("\n".join(report) or "identical to the manifest: the packs cover every change")
     return 1 if report else 0
 

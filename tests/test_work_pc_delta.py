@@ -382,3 +382,54 @@ def test_the_patch_keeps_the_carriage_returns_of_a_crlf_file(tmp_path):
     head = _git(repo, "rev-parse", "HEAD")
     out = work_pc_delta.write_pack(repo, base, head)
     assert b"+b,9\r\n" in (out / "changes.patch").read_bytes()
+
+
+def test_local_files_and_check_skip_symlinks_including_broken_ones(tmp_path):
+    repo, base, head = _repo(tmp_path)
+    work_pc_delta.write_pack(repo, base, head)
+    copy = _extract(repo, head, tmp_path / "download")
+    record = repo / work_pc_delta.PACK_DIR / "manifest.json"
+    (copy / "broken-link").symlink_to(copy / "does-not-exist")
+    (copy / "valid-link").symlink_to(copy / "same.txt")
+    linked_dir = tmp_path / "outside"
+    linked_dir.mkdir()
+    (linked_dir / "secret.txt").write_text("x\n", encoding="utf-8")
+    (copy / "dir-link").symlink_to(linked_dir, target_is_directory=True)
+    assert work_pc_delta.check(copy, record) == []
+
+
+def test_write_pack_failure_leaves_no_partial_pack_or_updated_manifest(tmp_path, monkeypatch):
+    repo, base, head = _repo(tmp_path)
+    work_pc_delta.write_pack(repo, base, head)
+    record = repo / work_pc_delta.PACK_DIR / "manifest.json"
+    before_manifest = record.read_bytes()
+    syncs = repo / work_pc_delta.PACK_DIR / "syncs"
+    before_syncs = sorted(entry.name for entry in syncs.iterdir())
+    later = _commit(repo, {"same.txt": "later\n"}, "later")
+    real_run = subprocess.run
+
+    def fail_diff(cmd, *args, **kwargs):
+        if "diff" in cmd and "--binary" in cmd:
+            return subprocess.CompletedProcess(cmd, 2, b"", b"simulated diff failure")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(work_pc_delta.subprocess, "run", fail_diff)
+    try:
+        work_pc_delta.write_pack(repo, head, later)
+    except SystemExit as stopped:
+        assert "git diff failed" in str(stopped)
+    else:
+        raise AssertionError("expected write_pack to fail when git diff fails")
+    assert record.read_bytes() == before_manifest
+    assert sorted(entry.name for entry in syncs.iterdir()) == before_syncs
+
+
+def test_check_missing_manifest_exits_with_parser_error_code_2(tmp_path):
+    folder = tmp_path / "copy"
+    folder.mkdir()
+    try:
+        work_pc_delta.main(["check", str(folder)])
+    except SystemExit as stopped:
+        assert stopped.code == 2
+    else:
+        raise AssertionError("expected check with missing manifest to exit with code 2")

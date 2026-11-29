@@ -3,7 +3,12 @@ import { createServer } from "node:http";
 
 // R8: install before any page exists, so popup initial requests share the same guard.
 export function isLoopbackRequest(address) {
-  const url = new URL(address);
+  let url;
+  try {
+    url = new URL(address);
+  } catch {
+    return false;
+  }
   if (["chrome:", "edge:"].includes(url.protocol)) {
     const localPath = url.searchParams.get("path") ?? "";
     return (
@@ -17,7 +22,16 @@ export function isLoopbackRequest(address) {
       !/[\u0000-\u001f\u007f]/u.test(localPath)
     );
   }
-  if (url.protocol === "blob:") return isLoopbackRequest(url.pathname);
+  if (url.protocol === "blob:") {
+    let inner;
+    try {
+      inner = new URL(url.pathname);
+    } catch {
+      return false;
+    }
+    if (!["http:", "https:", "file:"].includes(inner.protocol)) return false;
+    return isLoopbackRequest(url.pathname);
+  }
   if (url.protocol === "file:") return url.hostname === "" || url.hostname === "localhost";
   if (["data:", "about:"].includes(url.protocol)) return true;
   if (!["http:", "https:", "ws:", "wss:"].includes(url.protocol)) return false;
