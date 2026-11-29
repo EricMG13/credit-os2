@@ -1165,7 +1165,44 @@ def test_unlabelled_pooled_t46_and_t410_rejected_when_both_t48_and_t49_hold_metr
         "|---|---|---|---|---|---|\n"
         "| none | — | — | — | Not Comparable | None |\n\n"
     )
-    assert ms.issues("CP-1C", _doc(_t48_basic() + t49_none + t46_single + t410_single)) == ()
+    doc_t48_with_none_t49 = _doc(_t48_basic() + t49_none + t46_single + t410_single)
+    assert _by_figure(doc_t48_with_none_t49)["Peer Median: EV/EBITDA"].status == "agreed"
+    assert ms.issues("CP-1C", doc_t48_with_none_t49) == ()
+
+    doc_t48_with_none_t49_bad = _doc(
+        _t48_basic() + t49_none + t46_single.replace("10.0x", "99.0x") + t410_single
+    )
+    assert _by_figure(doc_t48_with_none_t49_bad)["Peer Median: EV/EBITDA"].status == "disagreed"
+    assert any("Peer Median: EV/EBITDA" in i for i in ms.issues("CP-1C", doc_t48_with_none_t49_bad))
+
+    # Symmetric case: empty/none T4.8 placeholder + populated T4.9.
+    t48_none = (
+        "### T4.8 - Public trading comps\n\n"
+        "| Entity | EV | EV/EBITDA | Period | Comp Status |\n"
+        "|---|---|---|---|---|\n"
+        "| none | — | — | — | Not Comparable |\n\n"
+    )
+    t46_t49_single = (
+        "### T4.6 - Summary statistics\n\n"
+        "| Metric | Borrower Value | Peer Avg | Median | Min | Max | N |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| EV/EBITDA | — | Not calculable | 11.0x | 9.0x | 13.0x | 3 |\n\n"
+    )
+    t410_t49_single = (
+        "### T4.10 - Implied enterprise value\n\n"
+        "| Method | Multiple Source/Value | Borrower Metric/Period | Low | Median | High |\n"
+        "|---|---|---|---|---|---|\n"
+        "| EV/EBITDA | T4.6 | EBITDA FY2024 USD 500m | USD 4,500m | USD 5,500m | USD 6,500m |\n\n"
+    )
+    doc_t49_with_none_t48 = _doc(t48_none + _t49_basic() + t46_t49_single + t410_t49_single)
+    assert _by_figure(doc_t49_with_none_t48)["Peer Median: EV/EBITDA"].status == "agreed"
+    assert ms.issues("CP-1C", doc_t49_with_none_t48) == ()
+
+    doc_t49_with_none_t48_bad = _doc(
+        t48_none + _t49_basic() + t46_t49_single.replace("11.0x", "99.0x") + t410_t49_single
+    )
+    assert _by_figure(doc_t49_with_none_t48_bad)["Peer Median: EV/EBITDA"].status == "disagreed"
+    assert any("Peer Median: EV/EBITDA" in i for i in ms.issues("CP-1C", doc_t49_with_none_t48_bad))
 
 
 def test_col_index_matches_unit_suffixed_headers_without_false_positives():

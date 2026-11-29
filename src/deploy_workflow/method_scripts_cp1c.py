@@ -252,6 +252,10 @@ def _has_both_t48_and_t49(text: str, metric: str) -> bool:
 def _series(text: str, metric: str, register: str | None = None) -> _Series | str:
     registers = (register,) if register in ("T4.8", "T4.9") else BENCHMARKS
     found = _find_series(text, metric, registers)
+    if register is None and len(found) > 1:
+        usable = [s for s in found if any(_value(p.cell) is not None for p in s.peers)]
+        if len(usable) == 1:
+            return usable[0]
     return (
         found[0]
         if len(found) == 1
