@@ -1273,3 +1273,123 @@ def test_comparability_ignores_ap_criterion_labels_and_non_ebitda_adj_metrics():
     assert cp1c._ebitda_basis("Adjusted EBITDA", allow_bare=True) == "adjusted"
     assert cp1c._ebitda_basis("Reported EBITDA (borrower Adjusted)", allow_bare=True) == "both"
     assert cp1c._ebitda_basis("Adjusted vs Reported EBITDA", allow_bare=True) == "both"
+
+
+def test_em_dash_and_en_dash_pool_labels_normalize_and_check_t46_t410():
+    t48 = (
+        "### T4.8 - Public trading comps\n\n"
+        "| Entity | Mkt Cap | Date | EV | EV/Revenue | EV/EBITDA | Period | Metric Def "
+        "| Comp Status | Source |\n"
+        "|---|---|---|---|---|---|---|---|---|---|\n"
+        "| Peer A | 600 | 2024-12-31 | 800 | 1.6x | 8.0x | 2024-12-31 | Reported "
+        "| Comparable | S1 |\n"
+        "| Peer B | 800 | 2024-12-31 | 1,000 | 2.0x | 10.0x | 2024-12-31 | Reported "
+        "| Comparable | S1 |\n"
+        "| Peer C | 1,000 | 2024-12-31 | 1,200 | 2.4x | 12.0x | 2024-12-31 | Reported "
+        "| Comparable | S1 |\n\n"
+    )
+    t46 = (
+        "### T4.6 - Summary statistics\n\n"
+        "| Metric | Borrower Value | Peer Avg | Median | Min | Max | Q1 | Q3 | N "
+        "| Borrower Position |\n"
+        "|---|---|---|---|---|---|---|---|---|---|\n"
+        "| EV/EBITDA — Public Trading | — | Not calculable (N=3) | 10.0x | 8.0x | 12.0x "
+        "| Not calculable | Not calculable | 3 | n/a |\n"
+        "| EV/Revenue — Public Trading | — | Not calculable (N=3) | 2.0x | 1.6x | 2.4x "
+        "| Not calculable | Not calculable | 3 | n/a |\n"
+        "| TV/EBITDA — Precedent M&A | — | Not calculable (N=3) | 11.0x | 9.0x | 13.0x "
+        "| Not calculable | Not calculable | 3 | n/a |\n\n"
+    )
+    t410 = (
+        "### T4.10 - Implied enterprise value\n\n"
+        "| Method | Multiple Source/Value | Borrower Metric/Period | Low | Median | High "
+        "| Calc Status | Limitations |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+        "| EV/EBITDA — Public Trading | T4.6 | EBITDA FY2024 USD 500m "
+        "| USD 4,000m | USD 5,000m | USD 6,000m | Calculated | Indicative. |\n"
+        "| TV/EBITDA — Precedent M&A | T4.6 | EBITDA FY2024 USD 500m "
+        "| USD 4,500m | USD 5,500m | USD 6,500m | Calculated | Indicative. |\n\n"
+    )
+    doc = _doc(t48 + _t49_basic() + t46 + t410)
+    found = _by_figure(doc)
+    for row_label in (
+        "EV/EBITDA — Public Trading",
+        "EV/Revenue — Public Trading",
+        "TV/EBITDA — Precedent M&A",
+    ):
+        for stat in ("Median", "Min", "Max"):
+            assert found[f"Peer {stat}: {row_label}"].status == "agreed"
+    for row_label in ("EV/EBITDA — Public Trading", "TV/EBITDA — Precedent M&A"):
+        for case in ("Low", "Base", "High"):
+            assert found[f"Implied EV {case}: {row_label}"].status == "agreed"
+    assert ms.issues("CP-1C", doc) == ()
+
+    # En-dash (–) pool separator works identically across T4.6 and T4.10.
+    doc_en = _doc(t48 + _t49_basic() + t46.replace("—", "–") + t410.replace("—", "–"))
+    found_en = _by_figure(doc_en)
+    for stat in ("Median", "Min", "Max"):
+        assert found_en[f"Peer {stat}: EV/EBITDA – Public Trading"].status == "agreed"
+    for case in ("Low", "Base", "High"):
+        assert found_en[f"Implied EV {case}: EV/EBITDA – Public Trading"].status == "agreed"
+    assert ms.issues("CP-1C", doc_en) == ()
+
+    # Corrupting TV/EBITDA — Precedent M&A median to 99.0x disagrees and surfaces in issues().
+    doc_bad = _doc(t48 + _t49_basic() + t46.replace("| 11.0x |", "| 99.0x |") + t410)
+    assert _by_figure(doc_bad)["Peer Median: TV/EBITDA — Precedent M&A"].status == "disagreed"
+    assert any("Peer Median: TV/EBITDA — Precedent M&A" in i for i in ms.issues("CP-1C", doc_bad))
+
+    # Subset qualifiers and non-pool qualifiers like Combined remain intact.
+    assert (
+        cp1c._base_metric("EV/EBITDA — Public Trading (ex-outliers)") == "ev/ebitda (ex outliers)"
+    )
+    assert (
+        cp1c._base_metric("EV/EBITDA – Public Trading (ex-outliers)") == "ev/ebitda (ex outliers)"
+    )
+    assert cp1c._base_metric("EV/EBITDA — Combined (T4.8)") == "ev/ebitda combined"
+    assert cp1c._base_metric("EV/Rev—Public Trading") == "ev/revenue"
+    assert cp1c._base_metric("EV/Rev–Public Trading") == "ev/revenue"
+    t410_ex = t410.replace(
+        "| EV/EBITDA — Public Trading |",
+        "| EV/EBITDA — Public Trading (ex-outliers) |",
+    )
+    doc_ex = _doc(t48 + _t49_basic() + t46 + t410_ex)
+    ex_outcome = _by_figure(doc_ex)["Implied EV High: EV/EBITDA — Public Trading (ex-outliers)"]
+    assert ex_outcome.status == "not checked"
+    assert ms.issues("CP-1C", doc_ex) == ()
+
+
+def test_private_borrower_not_calculable_row_does_not_poison_t46_unit():
+    for borrower_cell in ("Not calculable: EV absent", "Not applicable", "N/A"):
+        t48 = (
+            "### T4.8 - Public trading comps\n\n"
+            "| Entity | Mkt Cap | Date | EV | EV/EBITDA | Period | Metric Def "
+            "| Comp Status | Source |\n"
+            "|---|---|---|---|---|---|---|---|---|\n"
+            f"| Borrower Co (borrower) | Not applicable | 2024-12-31 | Not calculable: private "
+            f"| {borrower_cell} | 2024-12-31 | Reported | Comparable | S1 |\n"
+            "| Peer A | 600 | 2024-12-31 | 800 | 8.0x | 2024-12-31 | Reported | Comparable "
+            "| S1 |\n"
+            "| Peer B | 800 | 2024-12-31 | 1,000 | 10.0x | 2024-12-31 | Reported | Comparable "
+            "| S1 |\n"
+            "| Peer C | 880 | 2024-12-31 | 1,100 | 11.0x | 2024-12-31 | Reported | Comparable "
+            "| S1 |\n\n"
+        )
+        t46 = (
+            "### T4.6 - Summary statistics\n\n"
+            "| Metric | Borrower Value | Peer Avg | Median | Min | Max | Q1 | Q3 | N "
+            "| Borrower Position |\n"
+            "|---|---|---|---|---|---|---|---|---|---|\n"
+            f"| EV/EBITDA — Public Trading | {borrower_cell} | Not calculable (N=3) "
+            "| 10.00x | 8.00x | 11.00x | Not calculable | Not calculable | 3 | n/a |\n\n"
+        )
+        doc = _doc(t48 + t46)
+        found = _by_figure(doc)
+        for stat in ("Median", "Min", "Max"):
+            assert found[f"Peer {stat}: EV/EBITDA — Public Trading"].status == "agreed"
+        assert ms.issues("CP-1C", doc) == ()
+
+        doc_bad = _doc(t48 + t46.replace("| 10.00x |", "| 99.00x |"))
+        assert _by_figure(doc_bad)["Peer Median: EV/EBITDA — Public Trading"].status == "disagreed"
+        assert any(
+            "Peer Median: EV/EBITDA — Public Trading" in i for i in ms.issues("CP-1C", doc_bad)
+        )

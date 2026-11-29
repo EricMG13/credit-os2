@@ -138,8 +138,9 @@ def _key(name: str) -> str:
 
 def _base_metric(cell: str) -> str:
     stripped = re.sub(r"\(\s*t4\.\d+\s*\)|\bt4\.\d+\b", " ", _plain(cell), flags=re.IGNORECASE)
-    text = re.sub(r"\(\s*\)", " ", _POOL_WORDS.sub(" ", _key(stripped)))
-    return re.sub(r"\s+", " ", text).strip()
+    keyed = _key(stripped.replace("—", " ").replace("–", " "))
+    text = re.sub(r"\(\s*\)", " ", _POOL_WORDS.sub(" ", keyed))
+    return re.sub(r"\s+", " ", text).strip(" -—–:|/")
 
 
 def _t49_alt(base: str) -> str | None:
@@ -426,7 +427,7 @@ def _statistics(
     if len(found) != 1:
         why = "no" if not found else f"{len(found)} different"
         raise core._NotChecked(f"{why} peer sets in {series.register} give T4.6's N of {stated.n}")
-    units = {p.unit for p in series.peers if not blank(p.cell, loaded.tables)}
+    units = {p.unit for p in series.peers if not _is_missing(p.cell, loaded.tables)}
     rnd = [
         0.0 if isinstance(r := figure(_strip_unit(p.cell), loaded.tables), str) else half(r[1])
         for p in series.peers
