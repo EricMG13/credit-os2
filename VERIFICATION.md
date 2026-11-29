@@ -4,6 +4,19 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-29 — Stdlib `.pptx` ingestion, OCR/PDF root-cause fixes, direct-HTTP testing opt-in, and live OpenAI `sol-medium` 3-arm TDG benchmark (`local_ocr_performance`)
+
+- Scope (`fb3c62d20..f17248a62`): stdlib streaming OOXML `.pptx` extractor (`src/deploy_workflow/pptx_text.py`, `.importlinter`), 1-page-per-slide CP-OS launcher/expectations/connected-UI `.pptx` integration (`src/deploy_workflow/owners/cpos_launch.py`, `src/deploy_workflow/run_expectations.py`, `web/src/pages/connected/{StartRun.tsx,start/plain.ts,report/Calendar.tsx}`), ruling-gated `direct-http-testing` opt-in (`src/deploy_workflow/model/{adapter.py,copilot_adapter.py,handoff.py}`, `src/deploy_workflow/owners/{cpos.py,cpos_launch.py}`), `.pptx` benchmark wiring plus four offline benchmark fixes (`tools/ocr_benchmark*.py`: `pdfplumber` `x_tolerance=1.5`, Docling `do_ocr=False` + compact Markdown tables, TDG statement/EBITDA locator retaining dot-leader tables, Unicode dash/quote scoring), and tests (`tests/test_pptx_text.py`, `tests/model/test_adapter.py`, `tests/test_ocr_benchmark.py`, `tests/test_cpos_launch.py`, `tests/test_pdf_fast_detect.py`, connected UI tests). Zero new dependencies (`pyproject.toml`/`uv.lock`/`web/package*.json` untouched); zero `# noqa`/`# type: ignore`/`eslint-disable` suppressions.
+- Root-cause investigation & post-fix offline verification: `mx-autonomous` traced Docling's 137s–206s latency to `TableFormerMode.ACCURATE` (~95% of wall time) and its +72% bloat to `tabulate(..., tablefmt="github")` space padding, Caesars's 88/100 score to unnormalized `—`/`’` (zero dropped numbers), `pdfplumber`'s TDG word-gluing to 2.50–2.59 pt gaps <= default `x_tolerance=3.0`, and Tesseract 5.5.0 OCR corruption on TDG dot-leader tables (whereas `docling-ocr` read them cleanly 1.7× faster). Post-fix offline runs confirmed: `pdfplumber-hybrid` (`x_tolerance=1.5`) extracted TDG 10-K in 11.5s with `period_end='2024-09-30'` and 23 statement pages including `p53/54/105/106/109` (was `None` / `[]`) while keeping Caesars at `100/100` (`83/83` negative signs, 22.3s); `_compact_markdown_tables` cut Docling TDG output from 921,981 to 569,772 chars (-38.2%); `_locate_tdg_statement_pages` retained `[6, 53, 54, 105, 106, 109, 110, 114, 121, 134]` on real TDG 10-K.
+- Authorized live OpenAI `sol-medium` (`gpt-6.1-sol`) 3-arm TDG benchmark (`CP-0..CP-1D`, Option-1 PDF pack with HTML 10-K removed, `--web-lookup off`, run via launching-env `OPENAI_API_KEY` under local untracked ruling `docs/rulings/2026-11-29-tdg-ocr-benchmark.md` after Copilot CLI `EricMG13` hit HTTP 402 monthly quota):
+  - `pypdf-baseline` (`~/cos-live-bench/tdg-ocr-20261129-sol-r2-baseline`): 73 calls, 3 rejected, \$3.52, 48.1m (`2,884.3s`, `CP-1` `1,536.2s`), 0 CP-1 issues, `14/30` (46.7%) in-scope `module_golden`, 134 `method_scripts` agreed (0 disagreed/contradicted).
+  - `pypdfium2-md` (`~/cos-live-bench/tdg-ocr-20261129-sol-r2-pypdfium2`): 69 calls, 5 rejected, \$2.92 (-17.1%), 31.9m (`1,914.7s`, -33.6%, `CP-1` `591.0s`), 0 CP-1 issues, `13/30` (43.3%) `module_golden`, 111 `method_scripts` agreed (0 disagreed/contradicted).
+  - `ocr-relevant-text` (`~/cos-live-bench/tdg-ocr-20261129-sol-r3-ocr-rel`): 67 calls, 3 rejected, \$2.64 (-24.9%, cache writes 411.6k vs 507.5k/544.0k), 33.2m (`1,991.6s`, -30.9%, `CP-1` `581.8s`), 0 CP-1 issues, `19/30` (63.3%) `module_golden`, 103 `method_scripts` agreed (`CP-1` 0 agreed / 5 not checked, 0 disagreed/contradicted).
+  - Caveat: `context.json` enforces `"cutoff": "2024-09-30"`, so `CP-0` inspected the 2024-11-07 signed FY2024 10-K PDF (`2–3` reads, `5–6` searches) and segregated it as post-cutoff across all 3 arms; `CP-1..CP-1D` predominantly read the pre-cutoff Q3 10-Q (`32–35` reads), so inter-arm latency/golden differences reflect both PDF intake and run-to-run LLM variance rather than heavy 10-K PDF extraction in `CP-1`.
+- Checks & reviews on `f17248a62`: `tools/quality_gate.py --base main` exited 0 (`0 finding(s) in 16 changed file(s), 9025 line(s) in scope`, `import-linter` clean); `npm --prefix web run gates` exited 0 (`326` test files / `5,581` tests passed, lint/format/typecheck/audit/unused/duplication/build/scripts/file:gates); targeted Python suites passed (`330`, `126`, `61`, `2`, `167`, `149`; 2 pre-existing `test_gate.py` failures in `tests/known-failures.txt`). Reviews: `mx-advisor` critique, `mx-precise` PASS on PPTX Tasks 1–3 and direct-HTTP opt-in, `mx-adversary` PASS on PPTX Task 1 (Round 3, amplification probes 1.06–12.74 MB) and direct-HTTP opt-in (Fix Round 1), `confidence-review` + post-edit `rewrite-tournament` (Incumbent held on `_group_chart_series` and `_pptx_page_rows`) + `ponytail-review`, and whole-branch `mx-architect` `adversarial-reviewer` PASS (`0` High, `0` Medium, `2` Low, `3` Info).
+- Presentation fidelity scope: connected UI changes add `.pptx` to intake allowlist/hint (`StartRun.tsx`), converted-suffix stripping (`plain.ts`), and filename redaction (`Calendar.tsx`); no layout, chart, or Evidence-separation changes; covered by `npm --prefix web run gates` and issuer-library `components`/`static` tests.
+- Not verified: live 10-K PDF-heavy `CP-1..CP-1D` benchmark under a post-filing cutoff (`>= 2025-01-31`), live model reading of a real issuer `.pptx` deck, full repository pytest suite, live browser Playwright upload check of `.pptx`, and re-running `docling-hybrid` end-to-end with `do_ocr=False` on full 195-page Caesars 10-K.
+
 ## 2026-11-28 — Priority 1 PDF speedups and OCR/PDF benchmark framework (`local_ocr_performance`)
 
 - Scope: Priority 1 single-pass `pdf_page_text` + inherited-`/Resources` `/Form` XObject check (`src/deploy_vii/preparation.py`), `pdf_cover_pages` (`src/deploy_workflow/model/handoff.py`), `cover_only` in `read_documents` (`src/deploy_workflow/owners/cpos_launch.py`), Markdown cover stripping (`src/deploy_workflow/run_expectations.py`), isolated multi-arm PDF converter/OCR benchmark, telemetry & golden-sheet comparator, and fail-closed gated `live` runner (`tools/ocr_benchmark_converters.py`, `tools/ocr_benchmark_compare.py`, `tools/ocr_benchmark.py`, `tests/test_pdf_fast_detect.py`, `tests/test_ocr_benchmark.py`). Zero changes to `pyproject.toml` or `uv.lock`; zero `# noqa` / `# type: ignore` suppressions; zero live provider spend.
@@ -915,50 +928,3 @@ Scope: presentation only, all under `web/`; no backend, handoff, provider or mod
 - Final source tree `e26d7fe86f3bf6d9a480aa4907c7b1dae1a5cc10`; fresh build passes all 33 upload-to-finished-report checks in each browser on macOS: Chrome 157.0.8103.78 (`20261116-035417-01`) and Edge 157.0.4341.60 (`20261116-035435-01`). Evidence: `proof-artifacts/run-9vzN45/proof.json`. This is synthetic source-snapshot proof, not a Windows or ZIP proof.
 - Fidelity scope: behavior-preserving Evidence parser and test assertions only; no layout, component, chart, number, qualification or backend edits. Native backend and pins match RBOT-HTML `256101a`; React dependencies unchanged. No providers, tournaments, Signal changes or ZIP build/publication. Windows work-PC Chrome and Edge proof remains required.
 - Trimmed the oldest verification entry to keep this record below 1,000 lines; git history retains it.
-
-## 2026-11-16 — Financial qualifications and five reading-design fixes
-
-- Forecast preserves all recorded labels, dates, units and values while placing
-  exact base-period qualifications beside uniquely matched period headers and
-  exact interest-basis qualifications in the Interest row. Ambiguous/unrecognised
-  period tokens keep a visible table-level note; no analytical relabelling.
-- Historical chart qualifications now follow their owning chart, with paragraph
-  traces distinct from table traces. Ownership requires one matching section and
-  one table; source-bearing passages point to Evidence instead of leaking references.
-- Compact model tables hide only wholly unavailable/unmodelled rows without exact
-  operands, retain zeros/unknown states, and expand every missing-data reason.
-  Entirely unavailable tables remain visible. Forecast section jumps precede scope
-  and preserve keyboard focus; Evidence's duplicate preview notice is removed.
-- Under 768px the incumbent rail becomes bottom navigation and reading width grows;
-  narrow source controls are 44px, with matching text clearance. Cash charts use a
-  keyboard-scrollable minimum plot width under 480px to separate period labels.
-  Shared line rendering was extracted without changing points/labels/styles.
-- Two Astra confidence reviews ranked (1) qualification ownership/financial fidelity,
-  (2) missing versus zero, (3) source identity, (4) responsive width/trace overlap,
-  (5) navigation/focus/admission. Repaired partial-token association, all-missing
-  empty tables and mobile case/qualification text clearance; targeted regressions
-  cover them. Reviewers report no outstanding issue in the inspected scope.
-- 177 focused tests across 15 files pass; final Forecast/table subset 10/10 passes.
-  TypeScript, changed-file ESLint/Prettier and Python quality gate pass. Fallow
-  retains five inherited findings and labels `gapRecords` as introduced; its exact
-  function is unchanged from `fbcc5ac` (SHA-256
-  `554ac0b77d38e6a36775e67ed4d9b749f1965bdc38194b16f2a1cc21baf83753`).
-  No suppressions. Newly introduced chart duplication and changed-function
-  complexity were resolved; unchanged gap parsing was not refactored for this task.
-- Fresh offline install/build; source tree
-  `01e1525e6735cf738bf1eb2591ac546b1f270894`. Chrome 157.0.8103.78 run
-  `20261116-033501-01` and Edge 157.0.4341.60 run `20261116-033518-01` each pass
-  all 33 synthetic upload-to-report checks on macOS. Added browser checks cover
-  Forecast jumps, 390px main width, 44px source targets and nonoverlapping period
-  labels. Evidence: `proof-artifacts/run-ySH02V/proof.json` (source snapshot, no ZIP).
-- Fidelity check: Astra inspected actual retained Caesars at 1728x996 and 390x844;
-  Credit OS palette/type/icon language preserved, qualifications visible locally,
-  one Evidence notice, working keyboard jumps/trace dismissal/focus restoration,
-  mobile chart scroll and separated labels. Judgement card height about 334px
-  versus the reviewed ~650px. Viewport restored and reviewer tab closed.
-- User preview opened at port 58340, actual run `20261115-114658-01`; its assets
-  exactly match the tested build. CP-1 and CP-2G downloads retain their original
-  SHA-256 identities. Preview remains read-only and retains its admission notice.
-- Backend/Python pins match RBOT-HTML `256101a`; React dependencies unchanged.
-  No providers, Signal work or tournaments. ZIP not built/published; both browsers
-  still require acceptance on the actual Windows work PC.
