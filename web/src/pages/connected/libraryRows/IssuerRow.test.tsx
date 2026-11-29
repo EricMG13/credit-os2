@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { CatalogueRun, LibraryIndex } from "../publishedReport";
+import type { CatalogueRun, LibraryIndex, LibraryRun, Snapshot } from "../publishedReport";
 import { EVENT_HEADERS } from "../visuals/EventLane";
+import { CreditView } from "./CreditView";
 import { groupIssuers } from "./group";
 import { IssuerRow } from "./IssuerRow";
+import type { LoadSnapshot } from "./rowSnapshot";
 
 afterEach(() => {
   cleanup();
@@ -421,4 +423,390 @@ it("draws a round sector dot in the slot colour before the sector word, none wit
     </ul>,
   );
   expect(container.querySelector("[data-sector-dot]")).toBeNull();
+});
+
+it("UX-3 disambiguates same-day runs without exposing folder ids", () => {
+  const [group] = groupIssuers({
+    catalogue: {
+      real: [
+        run("secret-folder-alpha", "2026-03-31", { title: "Deep credit assessment" }),
+        run("secret-folder-beta", "2026-03-31"),
+        run("secret-folder-gamma", "2026-03-31"),
+      ],
+    },
+    workspace: {
+      runs: {
+        a: { folder: "secret-folder-alpha", issuerKey: "acme", pathway: "deep_credit_assessment" },
+        b: {
+          folder: "secret-folder-beta",
+          issuerKey: "acme",
+          pathway: "credit_snapshot",
+          publishedAt: "2026-03-31T10:00:00Z",
+        },
+        c: {
+          folder: "secret-folder-gamma",
+          issuerKey: "acme",
+          pathway: "credit_snapshot",
+          publishedAt: "2026-03-31T14:30:00Z",
+        },
+      },
+    },
+  });
+  if (!group) throw new Error("no group");
+  render(
+    <ul>
+      <IssuerRow group={group} />
+    </ul>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Show runs and detail for Acme/ }));
+  const runsRegion = screen.getByRole("region", { name: "Runs, Acme" });
+  expect(within(runsRegion).getByText("Latest")).toBeVisible();
+  expect(
+    within(runsRegion).getByText("Newest available report selected by default."),
+  ).toBeVisible();
+  const links = within(within(runsRegion).getByRole("list")).getAllByRole("link");
+  expect(new Set(links.map((l) => l.textContent)).size).toBe(3);
+  expect(new Set(links.map((l) => l.getAttribute("aria-label") ?? l.textContent)).size).toBe(3);
+  expect(runsRegion.textContent).not.toMatch(/secret-folder|CP-/);
+});
+
+it("S01-A3 draws a partial specialist report with half-filled circle Partial badge instead of blue Delivered", () => {
+  renderGroup({
+    catalogue: {
+      real: [
+        run("cinder-2026", "2026-03-31", {
+          name: "Cinder",
+          issuer: "Cinder",
+          title: "Earnings Update",
+        }),
+      ],
+    },
+    workspace: {
+      runs: {
+        cinder: {
+          folder: "cinder-2026",
+          issuerKey: "cinder",
+          pathway: "earnings_update",
+          publicationVerified: true,
+          assessmentScope: "partial",
+        },
+      },
+    },
+  });
+  expect(screen.queryByText("Delivered")).toBeNull();
+  const badge = screen.getByText("Partial · Earnings Update").closest("span") as HTMLElement;
+  expect(badge.querySelector('[data-shape="half-filled circle"]')).not.toBeNull();
+  expect(screen.getByText("No standard issuer report")).toBeVisible();
+  expect(
+    screen.getByRole("link", {
+      name: "Open Earnings Update · 31 Mar 2026 — Cinder, Earnings Update, 31 March 2026",
+    }),
+  ).toHaveAttribute("href", "/report/cinder-2026");
+});
+
+it("renders primary and same-day collapsed related links with WCAG Label-in-Name, no p-0!, and UTC/ordinal disambiguation", () => {
+  const atlasLite = (folder: string, publishedAt?: string) => ({
+    folder,
+    issuerKey: "atlas",
+    pathway: "lite_credit_assessment",
+    publicationVerified: true,
+    assessmentScope: "standard" as const,
+    ...(publishedAt ? { publishedAt } : {}),
+  });
+  const atlasEntry = (id: string, date: string, title: string) =>
+    run(id, date, { name: "Atlas Components", issuer: "Atlas Components", title });
+  const { container } = renderGroup({
+    catalogue: {
+      real: [
+        atlasEntry("atlas-deep-2025", "2025-12-31", "Deep credit assessment"),
+        atlasEntry("atlas-lite-pm", "2026-03-31", "Lite credit assessment"),
+        atlasEntry("atlas-lite-am", "2026-03-31", "Lite credit assessment"),
+        atlasEntry("atlas-lite-notime", "2026-03-31", "Lite credit assessment"),
+      ],
+    },
+    workspace: {
+      runs: {
+        deep: {
+          folder: "atlas-deep-2025",
+          issuerKey: "atlas",
+          pathway: "deep_credit_assessment",
+          publicationVerified: true,
+          assessmentScope: "standard" as const,
+          lead: {
+            module: "CP-2",
+            output: "atlas-deep-2025/CP-2.md",
+            sha256: SHA,
+            line: 1,
+            text: "Stable.",
+          },
+        },
+        pm: atlasLite("atlas-lite-pm", "2026-03-31T16:45:00Z"),
+        am: atlasLite("atlas-lite-am", "2026-03-31T09:15:00Z"),
+        notime: atlasLite("atlas-lite-notime"),
+      },
+    },
+  });
+  const primary = container.querySelector(".cs-report-link") as HTMLAnchorElement;
+  expect(primary).not.toBeNull();
+  expect(primary.className).not.toContain("p-0!");
+  expect(primary).not.toHaveAttribute("aria-label");
+  expect(primary.textContent).toBe(
+    "Open Deep · 31 Dec 2025 — Atlas Components, Deep credit assessment, 31 December 2025",
+  );
+
+  const relatedList = screen.getByRole("list", { name: "Other reports, Atlas Components" });
+  const relatedLinks = within(relatedList).getAllByRole("link");
+  expect(relatedLinks).toHaveLength(3);
+  for (const link of relatedLinks) {
+    expect(link).not.toHaveAttribute("aria-label");
+    expect(link.textContent).not.toMatch(/atlas-lite|CP-/);
+  }
+  const visibleTexts = relatedLinks.map((l) => l.querySelector("[data-text]")?.textContent ?? "");
+  expect(new Set(visibleTexts).size).toBe(3);
+  expect(visibleTexts).toContain("Lite · 31 Mar 2026 (16:45 UTC)");
+  expect(visibleTexts).toContain("Lite · 31 Mar 2026 (09:15 UTC)");
+  fireEvent.click(
+    screen.getByRole("button", { name: /Show runs and detail for Atlas Components/ }),
+  );
+  expect(screen.getByText("Standard assessment selected by default.")).toBeVisible();
+});
+
+it("uses 36px (size-9) desktop targets, single-badge Column 1 metadata, and opens TraceDrawer from Credit view", async () => {
+  const { container } = renderGroup({
+    catalogue: { real: [run("acme-2026", "2026-03-31", { metrics: METRICS })] },
+    workspace: {
+      runs: {
+        acme: {
+          folder: "acme-2026",
+          issuerKey: "acme",
+          pathway: "credit_snapshot",
+          publicationVerified: true,
+          assessmentScope: "standard" as const,
+          lead: {
+            module: "CP-2",
+            output: "acme-2026/CP-2.md",
+            sha256: SHA,
+            line: 5,
+            text: "Leverage is moderate.",
+          },
+        },
+      },
+    },
+  });
+  const toggle = screen.getByRole("button", { name: /Show runs and detail for Acme/ });
+  expect(toggle).toHaveClass("min-h-9");
+  const figureTraceBtn = screen.getByRole("button", {
+    name: "Show sources for Net leverage, Acme",
+  });
+  expect(figureTraceBtn).toHaveClass("size-9");
+
+  // Column 1 renders pathway and date as quiet inline metadata, not extra grey pill badges.
+  const firstCol = container.querySelector(".cs-bento-row-inner > div") as HTMLElement;
+  const pathwayEl = within(firstCol).getByText("Full credit assessment");
+  const dateEl = within(firstCol).getByText("31 March 2026");
+  expect(pathwayEl.closest("span")?.className ?? "").not.toContain("bg-utility-gray");
+  expect(dateEl.closest("span")?.className ?? "").not.toContain("bg-utility-gray");
+
+  fireEvent.click(toggle);
+  const creditTrace = screen.getByRole("button", {
+    name: "Show sources for credit view, Acme (Full credit assessment, 31 March 2026)",
+  });
+  expect(creditTrace).toHaveClass("size-9");
+  const findingP = screen.getByText("Leverage is moderate.");
+  expect(findingP).not.toHaveClass("flex-1");
+  expect(findingP.parentElement).toHaveClass("justify-start");
+
+  fireEvent.click(creditTrace);
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Published narrative lead")).toBeVisible();
+  expect(
+    within(dialog).getByText("Open in Evidence to inspect the full passage and cited sources."),
+  ).toBeVisible();
+  expect(within(dialog).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    `/report/acme-2026#evidence/acme-2026%2FCP-2.md~${SHA}-5`,
+  );
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  expect(creditTrace).toHaveFocus();
+});
+
+it("ignores mismatched reportFolder snapshots and drops stale in-flight traces on run change", async () => {
+  let resolvePending!: (value: Snapshot | null) => void;
+  const mismatched = { ...dated([]), reportFolder: "other-2026" } as unknown as Snapshot;
+  const load = vi
+    .fn<LoadSnapshot>()
+    .mockResolvedValueOnce(mismatched)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePending = resolve;
+        }),
+    );
+  const creditRun = (folder: string): LibraryRun => ({
+    folder,
+    issuerKey: "acme",
+    pathway: "credit_snapshot",
+    publicationVerified: true,
+    lead: {
+      module: "CP-2D",
+      output: `${folder}/liquidity`,
+      sha256: SHA,
+      line: 20,
+      text: "Stable.",
+    },
+  });
+
+  const { rerender } = render(
+    <CreditView
+      run={creditRun("acme-2026")}
+      date="2026-03-31"
+      showUnavailableFinding={false}
+      load={load}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Sources for this credit view" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Published narrative lead")).toBeVisible();
+  expect(within(dialog).queryByText("Events: Dated events")).toBeNull();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Sources for this credit view" }));
+  rerender(
+    <CreditView
+      run={creditRun("acme-2027")}
+      date="2026-03-31"
+      showUnavailableFinding={false}
+      load={load}
+    />,
+  );
+  await act(async () => {
+    resolvePending({ ...dated([]), reportFolder: "acme-2026" } as unknown as Snapshot);
+    await Promise.resolve();
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("renders credit_screening CP-L10 lead as Credit screening and strips module codes with citations in CreditView drawers", async () => {
+  const citeSha = "f".repeat(64);
+  const screeningRun: LibraryRun = {
+    folder: "acme-2026",
+    issuerKey: "acme",
+    pathway: "credit_screening",
+    publicationVerified: true,
+    assessmentScope: "partial",
+    lead: {
+      module: "CP-L10",
+      output: "acme-2026/screening",
+      sha256: SHA,
+      line: 5,
+      text: "CP-L10 shows adequate cover (CP-2D) with CP-2D liquidity buffers.",
+    },
+  };
+
+  // (a) + (b): lead renders "Credit screening" and fallback drawer strips (CP-2D) / CP-2D cleanly.
+  const fallbackLoad = vi.fn<LoadSnapshot>().mockResolvedValue(null);
+  const { unmount } = render(
+    <CreditView
+      run={screeningRun}
+      date="2026-03-31"
+      showUnavailableFinding={false}
+      load={fallbackLoad}
+    />,
+  );
+  expect(
+    screen.getByText(
+      "Credit screening shows adequate cover (Liquidity) with Liquidity liquidity buffers.",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/Short credit snapshot/)).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Sources for this credit view" }));
+  const fallbackDialog = await screen.findByRole("dialog");
+  expect(fallbackDialog).toHaveTextContent(
+    "Credit screening shows adequate cover (Liquidity) with Liquidity liquidity buffers.",
+  );
+  expect(fallbackDialog.textContent).not.toMatch(/\bCP-(?:2D|L10)\b/);
+  unmount();
+
+  // (c): live snapshot drawer renders citationsAt quote & sha256 and strips bare CP-2D / CP-L10 codes.
+  const liveSnapshot = {
+    reportFolder: "acme-2026",
+    catalogue: { real: [] },
+    workspace: {
+      runs: {
+        run: {
+          folder: "acme-2026",
+          asOf: "2026-03-31",
+          pathway: "credit_screening",
+          modules: {
+            "CP-L10": { outputs: ["acme-2026/screening"], default: "acme-2026/screening" },
+          },
+        },
+      },
+      outputs: {
+        "acme-2026/screening": {
+          id: "acme-2026/screening",
+          run: "run",
+          module: "CP-L10",
+          label: "CP-L10",
+          href: "",
+          sha256: SHA,
+        },
+      },
+      handoffs: {
+        [SHA]: [
+          {
+            heading: "Bottom line (CP-2D)",
+            line: 4,
+            level: 2,
+            blocks: [
+              {
+                type: "text",
+                line: 5,
+                end: 5,
+                text: "CP-L10 and CP-2D note stable liquidity.",
+              },
+            ],
+          },
+        ],
+      },
+      models: [],
+    },
+    chips: {
+      "acme-2026/screening:5": [
+        {
+          label: "Annual report",
+          source: "filing.pdf",
+          file: "filing.pdf",
+          href: `/connected/sources/acme-2026/${citeSha}/filing.pdf`,
+          pageHref: `/connected/sources/acme-2026/${citeSha}/filing.pdf?page=12`,
+          excerpt: "Cash was $100m at year end.",
+          reason: null,
+          sha256: citeSha,
+        },
+      ],
+    },
+  } as unknown as Snapshot;
+
+  render(
+    <CreditView
+      run={screeningRun}
+      date="2026-03-31"
+      showUnavailableFinding={false}
+      load={vi.fn<LoadSnapshot>().mockResolvedValue(liveSnapshot)}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Sources for this credit view" }));
+  const liveDialog = await screen.findByRole("dialog");
+  expect(within(liveDialog).getByText("Cash was $100m at year end.")).toBeVisible();
+  expect(within(liveDialog).getByText(citeSha)).toBeVisible();
+  expect(liveDialog).toHaveTextContent("Credit screening and Liquidity note stable liquidity.");
+  expect(liveDialog).toHaveTextContent("Credit screening · Source line 5");
+  expect(liveDialog.textContent).not.toMatch(/\bCP-(?:2D|L10)\b/);
 });
