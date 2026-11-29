@@ -11,6 +11,8 @@ written here. Runs are never changed, no analysis is run, and no provider is cal
 from __future__ import annotations
 
 import argparse
+import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -48,6 +50,46 @@ from deploy_workflow.run_events import read_events
 FILES = "/files/"
 WINDOWS_PUBLICATION_WAIT = 120.0
 WINDOWS_PUBLICATION_POLL = 0.05
+_RENAME_SWAP = 0x00000002  # macOS RENAME_SWAP (<sys/stdio.h>)
+_AT_FDCWD = -100  # Linux AT_FDCWD (<fcntl.h>)
+_RENAME_EXCHANGE = 2  # Linux RENAME_EXCHANGE (<linux/fs.h>)
+_UNSUPPORTED_EXCHANGE_ERRNOS = frozenset(
+    {errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL}
+)
+
+
+def _exchange_directories(staging: Path, target: Path) -> bool:
+    """Atomically exchange two existing directories when the OS supports it."""
+    if sys.platform != "darwin" and not sys.platform.startswith("linux"):
+        return False
+    libc = ctypes.CDLL(None, use_errno=True)
+    src = os.fsencode(staging)
+    dst = os.fsencode(target)
+    try:
+        if sys.platform == "darwin":
+            fn = libc.renamex_np
+            fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+            fn.restype = ctypes.c_int
+            rc = fn(src, dst, _RENAME_SWAP)
+        else:
+            fn = libc.renameat2
+            fn.argtypes = [
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_uint,
+            ]
+            fn.restype = ctypes.c_int
+            rc = fn(_AT_FDCWD, src, _AT_FDCWD, dst, _RENAME_EXCHANGE)
+    except AttributeError:
+        return False
+    if rc == 0:
+        return True
+    err = ctypes.get_errno()
+    if err in _UNSUPPORTED_EXCHANGE_ERRNOS:
+        return False
+    raise OSError(err, os.strerror(err), str(staging), None, str(target))
 
 
 def relative_href(href: str) -> str:
@@ -514,16 +556,18 @@ def _publish_locked(workspace: Path) -> Library:
         build_into(staging, workspace, library)
         staging.chmod(0o755)  # mkdtemp makes it owner-only; the publication is shared.
         remove_folder(old)
-        had_library = target.exists()
-        if had_library:
-            target.rename(old)
-        try:
+        if target.exists():
+            if not _exchange_directories(staging, target):
+                target.rename(old)
+                try:
+                    staging.rename(target)
+                except OSError:
+                    # The previous library stays if the new one cannot be placed.
+                    old.rename(target)
+                    raise
+                remove_folder(old)
+        else:
             staging.rename(target)
-        except OSError:
-            if had_library:
-                old.rename(target)  # The previous library stays if the new one cannot be placed.
-            raise
-        remove_folder(old)
     finally:
         remove_folder(staging)
     return library

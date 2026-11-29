@@ -1,8 +1,11 @@
 """The update script: the static Credit OS library, written only to library/, from fixtures."""
 
+import errno
 import hashlib
 import json
 import re
+import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,6 +24,7 @@ from library_fixtures import (
 ROOT = Path(__file__).resolve().parents[1]
 import update_library
 
+from deploy_workflow import http_base
 from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.library_index import Refused
 
@@ -967,3 +971,134 @@ def test_an_instruction_file_deleted_during_the_build_is_refused_not_a_traceback
     (run_dir / "instructions/CP-0.md").unlink()
     with pytest.raises(Refused, match="instructions/CP-0.md could not be read"):
         update_library.update_library(tmp_path)
+
+
+def _read_data_js_status(data_js: Path) -> str:
+    raw = http_base.read_regular(data_js)
+    if raw is None:
+        return "missing"
+    try:
+        text = raw.decode("utf-8")
+        if not text.startswith(PREFIX) or not text.rstrip().endswith(";"):
+            return "parse_error"
+        json.loads(text.removeprefix(PREFIX).rstrip().removesuffix(";"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return "parse_error"
+    return "ok"
+
+
+def _supports_atomic_exchange(tmp_path: Path) -> bool:
+    if sys.platform == "darwin":
+        return True
+    if not sys.platform.startswith("linux"):
+        return False
+    probe_a, probe_b = tmp_path / ".probe-a", tmp_path / ".probe-b"
+    probe_a.mkdir()
+    probe_b.mkdir()
+    try:
+        return update_library._exchange_directories(probe_a, probe_b)
+    finally:
+        probe_a.rmdir()
+        probe_b.rmdir()
+
+
+def test_publish_swap_never_exposes_missing_library_to_concurrent_readers(tmp_path):
+    if not _supports_atomic_exchange(tmp_path):
+        pytest.skip("atomic directory exchange is not supported on this platform/filesystem")
+
+    make_run(tmp_path, "run-a")
+    update_library.update_library(tmp_path)
+    data_js = tmp_path / "library" / "data.js"
+
+    stop = threading.Event()
+    ready = threading.Barrier(5)
+    lock = threading.Lock()
+    stats = {"ok": 0, "missing": 0, "parse_error": 0}
+
+    def reader() -> None:
+        local = {"ok": 0, "missing": 0, "parse_error": 0}
+        ready.wait(timeout=5)
+        for _ in range(1000):
+            if stop.is_set():
+                break
+            local[_read_data_js_status(data_js)] += 1
+        with lock:
+            for key, count in local.items():
+                stats[key] += count
+
+    threads = [threading.Thread(target=reader) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    ready.wait(timeout=5)
+    try:
+        for _ in range(15):
+            update_library.publish(tmp_path)
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join(timeout=10)
+
+    assert stats["ok"] > 0
+    assert stats["missing"] == 0
+    assert stats["parse_error"] == 0
+    assert not (tmp_path / "library").is_symlink()
+    assert (tmp_path / "library").is_dir()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["library", "runs"]
+
+
+def test_publish_falls_back_when_atomic_exchange_is_unsupported(tmp_path, monkeypatch):
+    make_run(tmp_path, "run-a")
+    update_library.update_library(tmp_path)
+    monkeypatch.setattr(update_library, "_exchange_directories", lambda _staging, _target: False)
+
+    update_library.publish(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["library", "runs"]
+    assert data_of(tmp_path)["catalogue"]["real"][0]["id"] == "run-a"
+
+    before = tree(tmp_path / "library")
+    workspace = tmp_path.resolve()
+    real_rename = Path.rename
+
+    def fail_staging_rename(self: Path, dest: Path) -> Path:
+        if self.name.startswith(".library-new-") and dest == workspace / "library":
+            raise OSError(errno.EIO, "simulated staging rename failure")
+        return real_rename(self, dest)
+
+    monkeypatch.setattr(Path, "rename", fail_staging_rename)
+    with pytest.raises(OSError, match="simulated staging rename failure"):
+        update_library.publish(tmp_path)
+    assert tree(tmp_path / "library") == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["library", "runs"]
+
+
+def test_exchange_directories_propagates_unexpected_os_error(tmp_path, monkeypatch):
+    import ctypes
+
+    staging = tmp_path / ".library-new-test"
+    target = tmp_path / "library"
+    staging.mkdir()
+    target.mkdir()
+
+    current_errno = {"value": 0}
+
+    class FakeSym:
+        def __init__(self) -> None:
+            self.argtypes: list[object] = []
+            self.restype: object = None
+
+        def __call__(self, *_args: object) -> int:
+            return -1
+
+    fake_libc = SimpleNamespace(renamex_np=FakeSym(), renameat2=FakeSym())
+    monkeypatch.setattr(update_library.sys, "platform", "darwin")
+    monkeypatch.setattr(ctypes, "CDLL", lambda *_args, **_kwargs: fake_libc)
+    monkeypatch.setattr(ctypes, "get_errno", lambda: current_errno["value"])
+
+    for unsupported_errno in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL):
+        current_errno["value"] = unsupported_errno
+        assert update_library._exchange_directories(staging, target) is False
+
+    current_errno["value"] = errno.EACCES
+    with pytest.raises(OSError) as exc_info:
+        update_library._exchange_directories(staging, target)
+    assert exc_info.value.errno == errno.EACCES
