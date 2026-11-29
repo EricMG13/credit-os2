@@ -209,23 +209,31 @@ def lines_to_markdown(raw: str, *, max_chars: int | None = MAX_PDF_TEXT_CHARS) -
     emitted_chars = 0
     table_buf: list[tuple[str, list[str]]] = []
     table_raw_chars = 0
+    table_md_min_chars = 0
     table_width = 0
     for line in normalized.splitlines():
         cells = _split_table_cells(line)
         if cells is not None:
             raw_line = line.rstrip()
             table_buf.append((raw_line, cells))
-            table_raw_chars += (1 if out or len(table_buf) > 1 else 0) + len(raw_line)
+            sep = 1 if out or len(table_buf) > 1 else 0
+            table_raw_chars += sep + len(raw_line)
+            table_md_min_chars += sep + sum(len(cell) for cell in cells) + 3 * len(cells) + 1
+            if len(table_buf) == 2:
+                # Guaranteed Markdown separator row: "\n| --- | --- |" (>= 14 chars).
+                table_md_min_chars += 14
             table_width = max(table_width, len(cells))
-            if (
-                max_chars is not None
-                and len(table_buf) * table_width > MAX_TABLE_CELLS
-                and emitted_chars + table_raw_chars > max_chars
-            ):
+            min_table_chars = (
+                table_raw_chars
+                if len(table_buf) * table_width > MAX_TABLE_CELLS
+                else min(table_raw_chars, table_md_min_chars)
+            )
+            if max_chars is not None and emitted_chars + min_table_chars > max_chars:
                 raise ValueError("extracted PDF text exceeds limit")
         else:
             emitted_chars = _flush_table_buf(table_buf, out, emitted_chars, max_chars)
             table_raw_chars = 0
+            table_md_min_chars = 0
             table_width = 0
             emitted_chars = _append_markdown_line(out, line.rstrip(), emitted_chars, max_chars)
     _flush_table_buf(table_buf, out, emitted_chars, max_chars)
@@ -333,7 +341,7 @@ _ENCRYPTION_ERROR_TOKENS = (
     "subfilter",
     "stmf",
     "strf",
-    "eff",
+    "eff method",
     "/crypt",
 )
 
@@ -392,7 +400,7 @@ def _extract_pdfium_doc_pages(doc: _PdfDocument, pdfium_raw: _PdfiumRawModule) -
         total_chars += len(raw_text)
         if total_chars > MAX_PDF_TEXT_CHARS:
             raise ValueError("extracted PDF text exceeds limit")
-        pages.append(raw_text)
+        pages.append(raw_text if any(ch.isalpha() for ch in raw_text) else "")
     return pages
 
 

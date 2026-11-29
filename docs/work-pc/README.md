@@ -15,6 +15,7 @@ it only re-checks those places.
 | `baselines/04e7221.json` | The same for `04e7221`, the version the work PC first adapted (first sync only). |
 | `WORK-PC-PROMPT.md` | The prompt for the work PC's assistant. |
 | `WORK-PC-INIT-PROMPT.md` | First-time setup from the full audit source archive, including the approval stop, native proof and release scope. |
+| `WORK-PC-PDF-OCR.md` | Approved work-PC PDF, OCR, and `.pptx` runtime stack (`pypdfium2==5.15.2` optional extra, `pdftoppm`/`tesseract` numeric validation, optional `pdfplumber` `x_tolerance=1.5`). |
 | `audit-baseline.json` | Standalone hash baseline for the audit handoff archive. It preserves the existing numbered pack history. |
 
 Packs chain: each starts at the `head` of the one before it. `NNN` numbers them in order;

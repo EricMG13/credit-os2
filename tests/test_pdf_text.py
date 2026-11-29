@@ -911,3 +911,64 @@ def test_handoff_pdf_cover_pages_refuses_oversized_content_stream(
     monkeypatch.setattr(pdf_text, "MAX_PDF_BYTES", 50_000)
     with pytest.raises(ValueError, match="PDF page content stream exceeds size limit"):
         handoff.pdf_cover_pages(bomb_pdf, limit=3)
+
+
+def test_extract_pdf_pages_discards_non_letter_scanned_noise_after_budget_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _make_pdf([_text_stream("... ---"), _text_stream("12"), _text_stream("Revenue 100")])
+    assert extract_pdf_pages(raw, markdown=False) == ["", "", "Revenue 100"]
+    assert extract_pdf_pages(raw, markdown=True) == ["", "", "Revenue 100"]
+
+    monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", 5)
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        extract_pdf_pages(_make_pdf([_text_stream("1234567890")]))
+
+
+def test_is_pypdf_encryption_error_rejects_eff_false_positives() -> None:
+    assert (
+        pdf_text.is_pypdf_encryption_error(
+            NotImplementedError("Unsupported filter /EffectiveDecode")
+        )
+        is False
+    )
+    assert (
+        pdf_text.is_pypdf_encryption_error(NotImplementedError("Unsupported filter /CoeffFilter"))
+        is False
+    )
+    assert (
+        pdf_text.is_pypdf_encryption_error(NotImplementedError("EFF Method /Foo NOT supported!"))
+        is True
+    )
+
+
+def test_lines_to_markdown_early_in_loop_abort_and_exact_table_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orig_split = pdf_text._split_table_cells
+    for row in ("A" * 5_000 + "\t1", "A" * 5_000 + "\tB"):
+        big_table = "\n".join(row for _ in range(9_999))
+        seen = 0
+
+        def counting_split(line: str) -> list[str] | None:
+            nonlocal seen
+            seen += 1
+            return orig_split(line)
+
+        monkeypatch.setattr(pdf_text, "_split_table_cells", counting_split)
+        with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+            lines_to_markdown(big_table, max_chars=1_000)
+        assert seen < 50
+
+    monkeypatch.setattr(pdf_text, "_split_table_cells", orig_split)
+    samples = (
+        "a\t1\nb\t2",
+        "a          1\nb          2",
+        "a\tB\nc\tD",
+        "a          B\nc          D",
+    )
+    for sample in samples:
+        rendered = lines_to_markdown(sample, max_chars=None)
+        assert lines_to_markdown(sample, max_chars=len(rendered)) == rendered
+        with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+            lines_to_markdown(sample, max_chars=len(rendered) - 1)

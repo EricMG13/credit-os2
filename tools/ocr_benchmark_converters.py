@@ -19,6 +19,8 @@ from typing import Any
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
+from deploy_vii.pdf_text import _split_table_cells as _pdf_split_table_cells
+from deploy_vii.pdf_text import is_relevant_page, lines_to_markdown
 from deploy_vii.preparation import pdf_page_text
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.model import handoff
@@ -38,7 +40,6 @@ CONVERTER_ARMS: tuple[str, ...] = (
 OCR_STRESS_ARMS: tuple[str, ...] = ("tesseract-ocr", "docling-ocr")
 ALL_ARMS: tuple[str, ...] = CONVERTER_ARMS + OCR_STRESS_ARMS
 MAX_BENCHMARK_WORKERS = 4
-BLANK_PAGE_CHAR_THRESHOLD = 20
 _EXTRA_SECRET_ENV_KEYS: tuple[str, ...] = (
     "COPILOT_GITHUB_TOKEN",
     "GH_TOKEN",
@@ -49,75 +50,6 @@ _EXTRA_SECRET_ENV_KEYS: tuple[str, ...] = (
     "GEMINI_API_KEY",
 )
 _SCRUBBED_ENV_KEYS: frozenset[str] = frozenset((*KEY_ENV_NAMES, *_EXTRA_SECRET_ENV_KEYS))
-_SIGNATURE_RE = re.compile(
-    r"(?:POWER\s+OF\s+ATTORNEY|Pursuant\s+to\s+the\s+requirements\s+of\s+Section\s+(?:13|15\(d\)))",
-    re.IGNORECASE,
-)
-_EXHIBIT_INDEX_RE = re.compile(
-    r"(?:\bEXHIBIT\s+INDEX\b|\bItem\s+15\b[^a-z0-9]{0,20}Exhibits)",
-    re.IGNORECASE,
-)
-_COMPENSATION_ONLY_RE = re.compile(
-    r"(?:stock[- ]based\s+compensation|restricted\s+stock\s+units?|"
-    r"stock\s+options?\s+(?:granted|exercised|outstanding)|executive\s+compensation|"
-    r"401\(k\)\s+plan|defined\s+benefit\s+plan)",
-    re.IGNORECASE,
-)
-_FINANCIAL_OR_DEBT_PATTERNS: tuple[str, ...] = (
-    (
-        r"consolidated\s+statements?\s+of\s+(?:operations|income|earnings|comprehensive|"
-        r"cash\s+flows?|stockholders['’]?\s+equity|shareholders['’]?\s+equity|"
-        r"financial\s+position)"
-    ),
-    r"consolidated\s+balance\s+sheets?",
-    (
-        r"non-?gaap|adjusted\s+ebitda|ebitda\s+reconciliation|"
-        r"reconciliation\s+of\s+net\s+(?:income|loss)"
-    ),
-    (
-        r"segment\s+(?:results|information|data)|net\s+sales\s+by\s+segment|"
-        r"reportable\s+segments?"
-    ),
-    r"long-term\s+debt|short-term\s+debt|total\s+debt|indebtedness|debt\s+obligations?",
-    (
-        r"credit\s+(?:agreement|facilit(?:y|ies))|"
-        r"revolving\s+(?:credit|facilit(?:y|ies)|loan)|term\s+loan|"
-        r"senior\s+(?:secured\s+)?notes?|subordinated\s+notes?|convertible\s+notes?|"
-        r"indenture|maturit(?:y|ies)"
-    ),
-    (
-        r"covenant|leverage\s+ratio|interest\s+coverage|fixed\s+charge\s+coverage|"
-        r"borrowing\s+base"
-    ),
-    (
-        r"liquidity\s+and\s+capital\s+resources|guarantor\s+subsidiaries?|"
-        r"restricted\s+subsidiaries?"
-    ),
-)
-_FINANCIAL_OR_DEBT_RE = re.compile("|".join(_FINANCIAL_OR_DEBT_PATTERNS), re.IGNORECASE)
-_RELEVANT_EXTRA_PATTERNS: tuple[str, ...] = (
-    (
-        r"interest\s+rate\s+(?:swap|cap|collar)|derivative\s+instruments?|"
-        r"hedging\s+activities?"
-    ),
-    r"lease\s+obligations?|operating\s+leases?|finance\s+leases?",
-    (
-        r"acquisitions?\s+and\s+divestitures?|business\s+combinations?|"
-        r"goodwill\s+and\s+intangible"
-    ),
-    r"subsequent\s+events?|commitments\s+and\s+contingencies",
-    r"item\s+1\b[^a-z0-9]+business\b|item\s+7a?\b[^a-z0-9]+(?:management|quantitative)",
-    (
-        r"consolidated\s+financial\s+statements|net\s+(?:revenues?|sales)|"
-        r"operating\s+(?:income|loss)|interest\s+expense"
-    ),
-)
-_RELEVANT_PAGE_RE = re.compile(
-    "|".join((*_FINANCIAL_OR_DEBT_PATTERNS, *_RELEVANT_EXTRA_PATTERNS)),
-    re.IGNORECASE,
-)
-
-_NUMERIC_TOKEN_RE = re.compile(r"^[($€£]?-?[\d,]+(?:\.\d+)?%?\)?$")
 _PAGE_SUFFIX_RE = re.compile(r"-(\d+)\.png$")
 
 _PYPDFIUM2_SCRIPT = """
@@ -383,17 +315,8 @@ def _compress_page_ranges(page_numbers: Sequence[int]) -> str:
     return ", ".join(ranges)
 
 
-def _is_relevant_credit_page(text: str) -> bool:
-    if len(text.strip()) < BLANK_PAGE_CHAR_THRESHOLD:
-        return False
-    if _SIGNATURE_RE.search(text):
-        return False
-    has_fin_or_debt = bool(_FINANCIAL_OR_DEBT_RE.search(text))
-    if _EXHIBIT_INDEX_RE.search(text) and not has_fin_or_debt:
-        return False
-    if _COMPENSATION_ONLY_RE.search(text) and not has_fin_or_debt:
-        return False
-    return bool(_RELEVANT_PAGE_RE.search(text))
+def _is_relevant_page(text: str, page_number: int) -> bool:
+    return is_relevant_page(text, page_number)
 
 
 def filter_relevant_pages(
@@ -411,7 +334,7 @@ def filter_relevant_pages(
         return tuple(pages), tuple(kept_indices), 0.0
 
     for pno in range(4, total + 1):
-        if _is_relevant_credit_page(pages[pno - 1]):
+        if _is_relevant_page(pages[pno - 1], pno):
             kept_indices.append(pno)
 
     raw_chars = sum(len(page) for page in pages)
@@ -435,55 +358,12 @@ def filter_relevant_pages(
     return tuple(filtered), tuple(kept_indices), reduction_pct
 
 
-def _split_table_cells(line: str) -> list[str] | None:
-    stripped = line.strip()
-    if not stripped:
-        return None
-    parts = [part.strip() for part in re.split(r" {2,}|\t+", stripped) if part.strip()]
-    if len(parts) >= 2:
-        return parts
-    tokens = stripped.split()
-    tail_start = len(tokens)
-    while tail_start > 1 and _NUMERIC_TOKEN_RE.match(tokens[tail_start - 1]):
-        tail_start -= 1
-    tail = tokens[tail_start:]
-    if len(tail) < 2:
-        return None
-    return [" ".join(tokens[:tail_start]), *tail]
-
-
-def _format_markdown_table(rows: Sequence[Sequence[str]]) -> list[str]:
-    width = max(len(row) for row in rows)
-    formatted: list[str] = []
-    for row in rows:
-        cells = [cell.replace("|", "\\|") for cell in row]
-        cells.extend([""] * (width - len(cells)))
-        formatted.append("| " + " | ".join(cells) + " |")
-    sep = "| " + " | ".join(["---"] * width) + " |"
-    return [formatted[0], sep, *formatted[1:]]
-
-
 def _lines_to_markdown(raw: str) -> str:
-    """Reconstruct Markdown pipe tables from multi-column lines while keeping prose."""
-    out: list[str] = []
-    table_buf: list[list[str]] = []
+    """Delegate Markdown pipe table reconstruction to deploy_vii.pdf_text."""
+    return lines_to_markdown(raw, max_chars=None)
 
-    def flush_table() -> None:
-        if len(table_buf) >= 2:
-            out.extend(_format_markdown_table(table_buf))
-        elif len(table_buf) == 1:
-            out.append("  ".join(table_buf[0]))
-        table_buf.clear()
 
-    for line in raw.replace("\r\n", "\n").replace("\r", "\n").splitlines():
-        cells = _split_table_cells(line)
-        if cells is not None:
-            table_buf.append(cells)
-        else:
-            flush_table()
-            out.append(line.rstrip())
-    flush_table()
-    return "\n".join(out)
+_split_table_cells = _pdf_split_table_cells
 
 
 def _sanitized_subprocess_env() -> dict[str, str]:

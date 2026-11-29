@@ -15,7 +15,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           version: "0.12.5"
-      - run: uv sync --group dev
+      - run: uv sync --locked --group dev --extra work-pc
       - name: changed code (ruff, format, complexity, mypy)
         run: uv run python tools/quality_gate.py --checks code --base "${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}"
       - name: import direction (.importlinter, whole tree)
@@ -31,7 +31,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           version: "0.12.5"
-      - run: uv sync --group dev
+      - run: uv sync --locked --group dev --extra work-pc
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -117,9 +117,14 @@ jobs:
             tests/test_method_scripts_ev_copy.py \
             tests/test_method_scripts_recovery.py \
             tests/test_model_handoff_delivery_readers.py \
+            tests/test_ocr_benchmark.py \
+            tests/test_pdf_fast_detect.py \
+            tests/test_pdf_form_text.py \
             tests/test_pdf_reading_order_fallback.py \
+            tests/test_pdf_text.py \
             tests/test_period_reconciliation_pf.py \
             tests/test_portfolio_export_review.py \
+            tests/test_pptx_text.py \
             tests/test_pricing_bytes_per_token.py \
             tests/test_prompts_fence_edges.py \
             tests/test_prose_charts_review.py \
