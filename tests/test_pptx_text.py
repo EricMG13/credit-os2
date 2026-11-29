@@ -985,3 +985,254 @@ def test_multilvl_forward_fill_amplification_bounded_and_depth_capped(
     monkeypatch.setattr(pptx_mod, "MAX_OUTPUT_CHARS", chart_text_len + 10)
     with pytest.raises(ValueError, match="extracted presentation text exceeds limit"):
         pptx_slides(raw_cached)
+
+
+def test_multiseries_and_cat_val_multilvl_amplification_bounded() -> None:
+    lvl0 = "".join(f'<c:pt idx="{idx}"><c:v>Q{idx}</c:v></c:pt>' for idx in range(500))
+    vals = "".join(f'<c:pt idx="{idx}"><c:v>1</c:v></c:pt>' for idx in range(500))
+
+    # 1. 10 series, no <c:val>, 500 leaf pts x 38k outer label -> no cached data, bounded peak.
+    ser_no_val = "".join(
+        "<c:ser>"
+        f"<c:tx><c:v>S{s}</c:v></c:tx>"
+        "<c:cat><c:multiLvlStrRef><c:multiLvlStrCache>"
+        f"<c:lvl>{lvl0}</c:lvl>"
+        f'<c:lvl><c:pt idx="0"><c:v>{"A" * 38_000}</c:v></c:pt></c:lvl>'
+        "</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"
+        "</c:ser>"
+        for s in range(10)
+    )
+    raw_no_val = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": (
+                f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart>"
+                f"{ser_no_val}</c:barChart></c:plotArea></c:chart></c:chartSpace>"
+            ),
+        },
+        compress_type=zipfile.ZIP_DEFLATED,
+    )
+    tracemalloc.start()
+    try:
+        slides_no_val = pptx_slides(raw_no_val)
+        _cur, peak_no_val = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert slides_no_val == [SlideText(number=1, text="[Chart (no cached data)]")]
+    assert peak_no_val < pptx_mod.MAX_OUTPUT_CHARS // 2
+
+    # 2. 10 series with <c:val> (500 pts), distinct 38k-char outer labels -> rejects bounded.
+    ser_with_val = "".join(
+        "<c:ser>"
+        f"<c:tx><c:v>S{s}</c:v></c:tx>"
+        "<c:cat><c:multiLvlStrRef><c:multiLvlStrCache>"
+        f"<c:lvl>{lvl0}</c:lvl>"
+        f'<c:lvl><c:pt idx="0"><c:v>{chr(65 + s) * 38_000}</c:v></c:pt></c:lvl>'
+        "</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"
+        f"<c:val><c:numLit>{vals}</c:numLit></c:val>"
+        "</c:ser>"
+        for s in range(10)
+    )
+    raw_with_val = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": (
+                f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart>"
+                f"{ser_with_val}</c:barChart></c:plotArea></c:chart></c:chartSpace>"
+            ),
+        },
+        compress_type=zipfile.ZIP_DEFLATED,
+    )
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValueError, match="extracted presentation text exceeds limit"):
+            pptx_slides(raw_with_val)
+        _cur, peak_with_val = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak_with_val < pptx_mod.MAX_OUTPUT_CHARS // 2
+
+    # 3. 1 series, multiLvlStrCache on BOTH <c:cat> and <c:val> (500 pts x 38k) -> rejects bounded.
+    multi_z = (
+        "<c:multiLvlStrRef><c:multiLvlStrCache>"
+        f"<c:lvl>{lvl0}</c:lvl>"
+        f'<c:lvl><c:pt idx="0"><c:v>{"Z" * 38_000}</c:v></c:pt></c:lvl>'
+        "</c:multiLvlStrCache></c:multiLvlStrRef>"
+    )
+    raw_cat_val = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": (
+                f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart><c:ser>"
+                "<c:tx><c:v>S0</c:v></c:tx>"
+                f"<c:cat>{multi_z}</c:cat>"
+                f"<c:val>{multi_z}</c:val>"
+                "</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+            ),
+        },
+        compress_type=zipfile.ZIP_DEFLATED,
+    )
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValueError, match="extracted presentation text exceeds limit"):
+            pptx_slides(raw_cat_val)
+        _cur, peak_cat_val = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak_cat_val < pptx_mod.MAX_OUTPUT_CHARS // 4
+
+    # 4. 10 series, tiny shared <c:cat> + multiLvlStrCache on <c:val> (500 pts x 38k) -> bounded.
+    ser_multi_val = "".join(
+        "<c:ser>"
+        f"<c:tx><c:v>S{s}</c:v></c:tx>"
+        f"<c:cat><c:strLit>{lvl0}</c:strLit></c:cat>"
+        "<c:val><c:multiLvlStrRef><c:multiLvlStrCache>"
+        f"<c:lvl>{lvl0}</c:lvl>"
+        f'<c:lvl><c:pt idx="0"><c:v>{chr(75 + s) * 38_000}</c:v></c:pt></c:lvl>'
+        "</c:multiLvlStrCache></c:multiLvlStrRef></c:val>"
+        "</c:ser>"
+        for s in range(10)
+    )
+    raw_multi_val = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": (
+                f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart>"
+                f"{ser_multi_val}</c:barChart></c:plotArea></c:chart></c:chartSpace>"
+            ),
+        },
+        compress_type=zipfile.ZIP_DEFLATED,
+    )
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValueError, match="extracted presentation text exceeds limit"):
+            pptx_slides(raw_multi_val)
+        _cur, peak_multi_val = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak_multi_val < pptx_mod.MAX_OUTPUT_CHARS // 2
+
+    # 5. Shared identical multiLvlStrCache across 2 series (sparse vs explicit) -> one table.
+    equiv_chart = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart>"
+        "<c:ser><c:tx><c:v>S1</c:v></c:tx>"
+        "<c:cat><c:multiLvlStrRef><c:multiLvlStrCache>"
+        '<c:lvl><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:lvl>'
+        '<c:lvl><c:pt idx="0"><c:v>2024</c:v></c:pt></c:lvl>'
+        "</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"
+        '<c:val><c:numLit><c:pt idx="0"><c:v>10</c:v></c:pt>'
+        '<c:pt idx="1"><c:v>20</c:v></c:pt></c:numLit></c:val></c:ser>'
+        "<c:ser><c:tx><c:v>S2</c:v></c:tx>"
+        "<c:cat><c:multiLvlStrRef><c:multiLvlStrCache>"
+        '<c:lvl><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:lvl>'
+        '<c:lvl><c:pt idx="0"><c:v>2024</c:v></c:pt>'
+        '<c:pt idx="1"><c:v>2024</c:v></c:pt></c:lvl>'
+        "</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"
+        '<c:val><c:numLit><c:pt idx="0"><c:v>30</c:v></c:pt>'
+        '<c:pt idx="1"><c:v>40</c:v></c:pt></c:numLit></c:val></c:ser>'
+        "</c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    raw_equiv = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": equiv_chart,
+        },
+    )
+    assert pptx_slides(raw_equiv) == [
+        SlideText(
+            number=1,
+            text="[Chart]\nCategory | S1 | S2\nQ1 / 2024 | 10 | 30\nQ2 / 2024 | 20 | 40",
+        )
+    ]
+
+
+def test_notes_lines_respects_remaining_output_char_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    note_a = _slide_xml(_sp_xml(_para_xml(_run_xml("A" * 80)), ph_type="body"))
+    note_b = _slide_xml(_sp_xml(_para_xml(_run_xml("B" * 80)), ph_type="body"))
+    note_c = _slide_xml(_sp_xml(_para_xml(_run_xml("C" * 80)), ph_type="body"))
+
+    # 1. Cached notesSlide1.xml reused on Slide 2 rejects before reading Slide 2's second note.
+    raw_cached_notes = _build_pptx(
+        [
+            ("rId1", "slides/slide1.xml", _slide_xml("")),
+            ("rId2", "slides/slide2.xml", _slide_xml(_sp_xml(_para_xml(_run_xml("Slide2Pad"))))),
+        ],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_NOTES, "../notesSlides/notesSlide1.xml", None)]
+            ),
+            "ppt/slides/_rels/slide2.xml.rels": _rels_xml(
+                [
+                    ("rId1", TYPE_NOTES, "../notesSlides/notesSlide1.xml", None),
+                    ("rId2", TYPE_NOTES, "../notesSlides/notesSlide2.xml", None),
+                ]
+            ),
+            "ppt/notesSlides/notesSlide1.xml": note_a,
+            "ppt/notesSlides/notesSlide2.xml": note_b,
+        },
+    )
+    opened_cached: list[str] = []
+    orig_open = zipfile.ZipFile.open
+
+    def _track_open_cached(
+        self: zipfile.ZipFile,
+        name: str | zipfile.ZipInfo,
+        mode: Literal["r", "w"] = "r",
+    ) -> IO[bytes]:
+        opened_cached.append(name.filename if isinstance(name, zipfile.ZipInfo) else name)
+        return orig_open(self, name, mode)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", _track_open_cached)
+    monkeypatch.setattr(pptx_mod, "MAX_OUTPUT_CHARS", 140)
+    with pytest.raises(ValueError, match="extracted presentation text exceeds limit"):
+        pptx_slides(raw_cached_notes)
+    assert "ppt/notesSlides/notesSlide2.xml" not in opened_cached
+
+    # 2. Multiple notesSlide rels on one slide reject incrementally before joining "Notes:\n...".
+    raw_multi_notes = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(_sp_xml(_para_xml(_run_xml("Header")))))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [
+                    ("rId1", TYPE_NOTES, "../notesSlides/notesSlide1.xml", None),
+                    ("rId2", TYPE_NOTES, "../notesSlides/notesSlide2.xml", None),
+                    ("rId3", TYPE_NOTES, "../notesSlides/notesSlide3.xml", None),
+                ]
+            ),
+            "ppt/notesSlides/notesSlide1.xml": note_a,
+            "ppt/notesSlides/notesSlide2.xml": note_b,
+            "ppt/notesSlides/notesSlide3.xml": note_c,
+        },
+    )
+    opened_multi: list[str] = []
+
+    def _track_open_multi(
+        self: zipfile.ZipFile,
+        name: str | zipfile.ZipInfo,
+        mode: Literal["r", "w"] = "r",
+    ) -> IO[bytes]:
+        opened_multi.append(name.filename if isinstance(name, zipfile.ZipInfo) else name)
+        return orig_open(self, name, mode)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", _track_open_multi)
+    monkeypatch.setattr(pptx_mod, "MAX_OUTPUT_CHARS", 140)
+    with pytest.raises(ValueError, match="extracted presentation text exceeds limit"):
+        pptx_slides(raw_multi_notes)
+    assert "ppt/notesSlides/notesSlide3.xml" not in opened_multi
