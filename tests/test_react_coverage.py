@@ -10,9 +10,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
-from credit_os.store import handoff_parts
 
 from deploy_workflow import http_base
+from deploy_workflow.credit_os.store import handoff_parts
 from deploy_workflow.inbox.layout import Layout
 from react_frontend import _app_page, _connected_reply, coverage
 

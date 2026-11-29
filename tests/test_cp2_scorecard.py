@@ -9,9 +9,7 @@ read from the constants of the code under test.
 import re
 from pathlib import Path
 
-import library_fixtures  # noqa: F401  (puts the issuer library's `credit_os` on the path)
 import pytest
-from credit_os import store
 
 from deploy_workflow import cp2_scorecard, method_scripts
 from deploy_workflow.cp2_scorecard import (
@@ -21,6 +19,7 @@ from deploy_workflow.cp2_scorecard import (
     parse_scorecard,
     scorecard_faults,
 )
+from deploy_workflow.credit_os import store
 from deploy_workflow.owners import cpos_launch
 
 ROOT = Path(__file__).resolve().parents[1]

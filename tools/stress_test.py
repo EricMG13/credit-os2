@@ -204,8 +204,8 @@ class _SyntheticRunCtx:
 
 
 def _load_parsers() -> _SyntheticParsers:
-    src = importlib.import_module("credit_os.source")
-    hf = importlib.import_module("credit_os.handoff_fields")
+    src = importlib.import_module("deploy_workflow.credit_os.source")
+    hf = importlib.import_module("deploy_workflow.credit_os.handoff_fields")
     return _SyntheticParsers(src.structured, hf.reader_fields, hf.report_fields)
 
 

@@ -9,8 +9,7 @@ Run ONCE at 032957c, before any production change of the CP-1 instruction PR. Do
 import json
 from pathlib import Path
 
-from credit_os import store
-
+from deploy_workflow.credit_os import store
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues
 
 ROOT = Path(__file__).resolve().parents[3]

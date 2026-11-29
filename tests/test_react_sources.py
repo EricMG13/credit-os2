@@ -16,9 +16,9 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 import pytest
-from credit_os import store
 
 from deploy_workflow import http_base
+from deploy_workflow.credit_os import store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model import handoff

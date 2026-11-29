@@ -11,7 +11,6 @@ import json
 from pathlib import Path
 
 import pytest
-from credit_os import store
 from test_cpos_launch import (
     INSTRUCTION_BUDGET,
     _built_instruction,
@@ -22,6 +21,7 @@ from test_cpos_launch import (
     good_task,
 )
 
+from deploy_workflow.credit_os import store
 from deploy_workflow.owners import cpos, cpos_launch
 from deploy_workflow.owners.cpos import _checked_handoff
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues

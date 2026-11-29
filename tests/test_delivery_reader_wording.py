@@ -4,8 +4,7 @@ the code. Module-written text is not touched by any of these."""
 
 import re
 
-from credit_os import cashflow
-
+from deploy_workflow.credit_os import cashflow
 from deploy_workflow.credit_os_chips import MODULE_NAMES, basis_locators, parse_locators
 from deploy_workflow.owners import cpos_forecast
 

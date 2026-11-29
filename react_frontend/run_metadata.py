@@ -11,9 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from credit_os.source import regular_chunks
-
 from deploy_vii.registry import dependencies, plan
+from deploy_workflow.credit_os.source import regular_chunks
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.library_index import Refused, json_object, run_identity, same_identity

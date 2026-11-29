@@ -13,10 +13,10 @@ from decimal import ROUND_HALF_EVEN, Context, Decimal, Inexact, localcontext
 from pathlib import Path
 
 import pytest
-from credit_os import store
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from deploy_workflow.credit_os import store
 from deploy_workflow.owners import cpos_launch
 from deploy_workflow.owners.cpos_forecast import model_files
 

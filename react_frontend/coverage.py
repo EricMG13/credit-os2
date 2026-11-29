@@ -10,11 +10,7 @@ from collections.abc import Sequence
 from functools import cache
 from typing import Any
 
-from credit_os.handoff_fields import (  # type: ignore[import-untyped, unused-ignore]
-    PLAIN_AMOUNT,
-    STATED_GAP,
-)
-
+from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT, STATED_GAP
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from react_frontend.library_cards import _blocked, _bottom_line, _designated_output

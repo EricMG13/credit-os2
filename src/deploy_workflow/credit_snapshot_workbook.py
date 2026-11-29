@@ -47,6 +47,7 @@ from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow.cp2_scorecard import level_text
+from deploy_workflow.credit_os import cashflow as _cashflow
 from deploy_workflow.credit_os_catalogue import period_order
 from deploy_workflow.method_scripts import _register_start
 from deploy_workflow.owners.cp2g import DRIVER_LABEL, DRIVER_UNIT
@@ -54,7 +55,6 @@ from deploy_workflow.owners.cpos_periods import period_of
 from deploy_workflow.recommendation import RECOMMENDATION_NAMES
 
 _LOG = logging.getLogger(__name__)
-_cashflow = importlib.import_module("credit_os.cashflow")
 _xl = importlib.import_module("openpyxl")
 _styles = importlib.import_module("openpyxl.styles")
 _comments = importlib.import_module("openpyxl.comments")

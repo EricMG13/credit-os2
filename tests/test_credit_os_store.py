@@ -10,7 +10,7 @@ import pytest
 from library_fixtures import make_run, without_report
 
 ROOT = Path(__file__).resolve().parents[1]
-from credit_os import source, store
+from deploy_workflow.credit_os import source, store
 
 MODULES = ("CP-0", "CP-1")
 
@@ -2866,7 +2866,7 @@ def test_sha256_refuses_symlinks_by_default_and_follows_when_asked(tmp_path):
 
 @pytest.mark.parametrize("pattern_name", ["delivery-01.json", "completed-01.json"])
 def test_run_hashes_refuses_symlinked_manifest_and_records_issue(tmp_path, pattern_name):
-    from credit_os import evidence
+    from deploy_workflow.credit_os import evidence
 
     run_dir = tmp_path / "run-a"
     run_dir.mkdir()
@@ -2931,3 +2931,49 @@ def test_regular_chunks_maps_eloop_to_unreadable_file(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "open", fake_open)
     with pytest.raises(source.UnreadableFile, match="a link"):
         list(source.regular_chunks(target, follow=False))
+
+
+def test_consolidated_store_resolves_repo_root_and_catalogue():
+    import importlib
+
+    consolidated = importlib.import_module("deploy_workflow.credit_os.store")
+    assert consolidated.REPO == ROOT.resolve()
+    assert (consolidated.HERE / "catalog.json").is_file()
+    catalog = json.loads((consolidated.HERE / "catalog.json").read_text(encoding="utf-8"))
+    assert "CP-1" in catalog
+    assert consolidated.visual_catalogue()
+
+
+def test_consolidated_store_resolves_packaged_engine_root(tmp_path):
+    import importlib.util
+    import shutil
+
+    engine = tmp_path / "engine"
+    pkg_dir = engine / "src/deploy_workflow/credit_os"
+    pkg_dir.mkdir(parents=True)
+    src_dir = ROOT / "src/deploy_workflow/credit_os"
+    shutil.copy2(src_dir / "store.py", pkg_dir / "store.py")
+    shutil.copy2(src_dir / "catalog.json", pkg_dir / "catalog.json")
+    catalogue_dir = engine / "docs/visualisations"
+    catalogue_dir.mkdir(parents=True)
+    (catalogue_dir / "catalogue.csv").write_text("id,name\nPACKAGED-1,Bundle\n", encoding="utf-8")
+
+    spec = importlib.util.spec_from_file_location("_packaged_credit_os_store", pkg_dir / "store.py")
+    assert spec is not None and spec.loader is not None
+    packaged_store = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(packaged_store)
+
+    assert packaged_store.REPO == engine.resolve()
+    assert packaged_store.visual_catalogue() == [{"id": "PACKAGED-1", "name": "Bundle"}]
+
+
+@pytest.mark.parametrize(
+    "module_name",
+    ["source", "evidence", "handoff_fields", "cashflow", "store"],
+)
+def test_transitional_credit_os_aliases_preserve_module_identity(module_name):
+    import importlib
+
+    assert importlib.import_module(f"credit_os.{module_name}") is importlib.import_module(
+        f"deploy_workflow.credit_os.{module_name}"
+    )

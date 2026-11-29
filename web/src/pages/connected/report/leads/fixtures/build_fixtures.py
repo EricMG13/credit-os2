@@ -15,10 +15,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[7]
-sys.path.insert(0, str(ROOT / "apps" / "issuer-library"))
+sys.path.insert(0, str(ROOT / "src"))
 
-from credit_os.handoff_fields import reader_fields
-from credit_os.source import sections_of
+from deploy_workflow.credit_os.handoff_fields import reader_fields
+from deploy_workflow.credit_os.source import sections_of
 
 SOURCES = {
     "cp1_tdg_fy2024": (

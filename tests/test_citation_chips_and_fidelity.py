@@ -5,8 +5,8 @@ import hashlib
 import json
 
 import pytest
-from credit_os.source import parse_source
 
+from deploy_workflow.credit_os.source import parse_source
 from deploy_workflow.credit_os_chips import Pages, chips_for_output, inventory, quote_span
 from deploy_workflow.prose_checks import (
     figure_issues,

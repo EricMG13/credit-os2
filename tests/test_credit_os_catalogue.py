@@ -11,11 +11,11 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from library_fixtures import make_run, method
 
+from deploy_workflow.credit_os import store
 from deploy_workflow.credit_os_catalogue import catalogue, prior_metric
 from deploy_workflow.library_index import Library, build_library
 
 ROOT = Path(__file__).resolve().parents[1]
-from credit_os import store
 
 quotable = st.from_regex(r"-?[0-9]{1,6}(\.[0-9]{1,4})?", fullmatch=True)
 long_quotable = st.from_regex(r"-?[0-9]{1,30}(\.[0-9]{1,28})?", fullmatch=True)
