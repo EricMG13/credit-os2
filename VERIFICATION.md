@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-29 — Phase 5C-1: `M-04` `context_cites` unification into `deploy_vii`
+
+- Base `origin/main` (`91c3d1f9f`), branch `refactor/phase-5c1-context-cites-unification` (offline only; `792 <= 800` raw diff lines / `602` `-B -M`, `0` added suppressions).
+- **Changes:** Moved `src/deploy_workflow/context_cites.py` → `src/deploy_vii/context_cites.py` (generalized `_Walk`/`_members`/`value_offsets` with `arrays: Collection[str] = CITED_ARRAYS`), left zero-suppression `sys.modules` alias with explicit `__all__` at `src/deploy_workflow/context_cites.py`, deduplicated `src/deploy_vii/cp3_relative_value.py` against `deploy_vii.context` & `deploy_vii.context_cites` (`-127` lines deleted), and added parity/refusal tests in `tests/test_context_cites.py`.
+- **Gates & reviews:** `uv run lint-imports` (`4 kept, 0 broken`, `engine-imports-nothing-above` KEPT); `uv run python tools/quality_gate.py --base origin/main` (`0` findings); `uv run mypy` (`6` source files incl. `cp1c`/`cp2h`/`cp3d`, `0` errors); `uv run pytest` (`64 + 163 + 77` passed); `gitleaks git --staged` (`0` leaks); `mx-precise` Fix Round 1 compacted `tests/test_context_cites.py` (`134` lines) → scoped `mx-precise` PASS (`0H/0M/0L/0I`); fresh whole-branch `mx-architect` PASS (`0H/0M/3L/4I`). Ledger: `agent=mx-feature model=flash fix-rounds=1 gates-first-pass=n`.
+- Not verified: full weekly pytest suite (`@pytest.mark.live`/`@pytest.mark.browser`), real deeply-nested `RecursionError` without monkeypatch, and `web/` gates.
+
 ## 2026-11-29 — Phase 5B-2: Option A R17 publisher consolidation part 2 (fold `update_library.py`, drop `issuer-library` workspace pkg)
 
 - Base `0106a5b80` (stacked on Slice `5B-1`, base `origin/main` `91c3d1f9f`), branch `refactor/phase-5b2-drop-issuer-library-pkg` (offline only; `28` files, `143+ / 768-` non-move lines with `update_library.py` detected as rename, `0` added suppressions).
@@ -943,19 +950,3 @@ Scope: `src/deploy_workflow/signal/` (issuers, filings, market, logos, migration
   reader words "n.a." and service refusals naming ids; "AT&T", "3M", "GE" need a longer alias;
   stores opened by earlier commits of this branch are refused; the first live SEC, FRED and icon
   fetches are unproven; the ICE BofA series' terms are for the owner to confirm.
-
-## 2026-11-25 — Signal's AI pass ruled by the owner; merge with main
-
-- The owner approved the AI pass on 2026-11-25 ("approve AI pass") and chose a monthly cap of
-  USD 25 when asked. `docs/rulings/2026-11-25-signal-ai-pass.md` records both (configuration
-  `copilot-luna-xhigh`, `cap_usd: 25`); the draft is removed. On a fresh store `signal ai status`
-  names the ruling and still reports the pass off: no cap is set and no key is in the
-  environment, and `signal ai cap 30` is refused as above the ruled USD 25. No model was called
-  here; the live proof is still the owner's separate step. 527 AI, command-line, service and
-  digest tests pass with the ruling in place (they use their own rulings folders).
-- Main (`4aaec9d`: frontend redesign, Coverage page) is merged at `236fb83`. After it: 1,469
-  Signal tests, 190 React server tests and the whole web suite (474 files, 8,254 tests) pass.
-  The test guard against a live adapter now covers tests that import the Signal package only;
-  the run start tests build the adapter over a stand-in on purpose. The Signal screens still
-  carry the layout made for the previous shell; bringing them to the redesign is in progress and
-  will be recorded when checked.
