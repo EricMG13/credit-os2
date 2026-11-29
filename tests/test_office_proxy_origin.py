@@ -556,8 +556,8 @@ def test_https_proxy_role_gate_on_submissions(
         assert status == 403
         assert json.loads(body) == {"error": "only an Analyst or Admin can prepare or submit a run"}
 
-        # Promote to Analyst -> 200 on POST /api/submissions.
-        promo_status, _, promo_body = _request(
+        # Promote to Analyst -> rotated __Host- cookie, old token invalidated, 200 on submission.
+        promo_status, promo_headers, promo_body = _request(
             server,
             "POST",
             "/auth/passcode",
@@ -566,24 +566,46 @@ def test_https_proxy_role_gate_on_submissions(
         )
         assert promo_status == 200
         assert json.loads(promo_body)["account"]["profile_type"] == "analyst"
+        analyst_cookie = SimpleCookie(promo_headers["Set-Cookie"])["__Host-credit_os_session"]
+        assert analyst_cookie["secure"]
+        assert analyst_cookie["httponly"]
+        assert analyst_cookie["samesite"] == "Lax"
+        assert analyst_cookie["path"] == "/"
+        assert analyst_cookie["max-age"] == "43200"
+        assert analyst_cookie.value != token
+        assert _request(server, "POST", "/api/submissions", headers=headers)[0] == 401
+        analyst_headers = [
+            ("Origin", f"https://{OFFICE}"),
+            ("Cookie", f"__Host-credit_os_session={analyst_cookie.value}"),
+        ]
 
         analyst_status, _, analyst_body = _request(
-            server, "POST", "/api/submissions", headers=headers
+            server, "POST", "/api/submissions", headers=analyst_headers
         )
         assert analyst_status == 200
         assert json.loads(analyst_body)["id"]
 
-        # Promote to Admin -> 200 on POST /api/submissions.
-        admin_promo, _, admin_promo_body = _request(
+        # Promote to Admin -> rotated __Host- cookie, analyst token invalidated, 200 on submission.
+        admin_promo, admin_promo_headers, admin_promo_body = _request(
             server,
             "POST",
             "/auth/passcode",
-            headers=headers,
+            headers=analyst_headers,
             body=json.dumps({"passcode": ADMIN_PASSCODE}).encode(),
         )
         assert admin_promo == 200
         assert json.loads(admin_promo_body)["account"]["profile_type"] == "admin"
+        admin_cookie = SimpleCookie(admin_promo_headers["Set-Cookie"])["__Host-credit_os_session"]
+        assert admin_cookie["secure"]
+        assert admin_cookie.value != analyst_cookie.value
+        assert _request(server, "POST", "/api/submissions", headers=analyst_headers)[0] == 401
+        admin_headers = [
+            ("Origin", f"https://{OFFICE}"),
+            ("Cookie", f"__Host-credit_os_session={admin_cookie.value}"),
+        ]
 
-        admin_status, _, admin_body = _request(server, "POST", "/api/submissions", headers=headers)
+        admin_status, _, admin_body = _request(
+            server, "POST", "/api/submissions", headers=admin_headers
+        )
         assert admin_status == 200
         assert json.loads(admin_body)["id"]

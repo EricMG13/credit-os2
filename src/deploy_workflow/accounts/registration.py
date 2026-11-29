@@ -103,21 +103,26 @@ def register_identity(  # noqa: PLR0913
     return account
 
 
-def redeem_passcode(
-    db: sqlite3.Connection, session_token: str | None, *, passcode: str, now: datetime
-) -> Attempt | None:
-    """Count a passcode and raise profile only for a live session, under one write lock."""
+def _redeem_passcode(
+    db: sqlite3.Connection,
+    session_token: str | None,
+    *,
+    passcode: str,
+    now: datetime,
+    rotate: bool,
+) -> tuple[Attempt | None, str | None]:
     store.utc_text(now)
     current = now.astimezone(UTC)
     if not isinstance(session_token, str):
-        return None
+        return None, None
     with store.write_transaction(db):
         account = sessions.session_account(db, session_token, now=current)
         if account is None:
-            return None
+            return None, None
         result = passcodes._try_passcode_locked(
             db, account.object_id, passcode=passcode, now=current
         )
+        new_token: str | None = None
         if result in ("analyst", "admin"):
             prior_role = account.profile_type
             role = "admin" if result == "admin" or prior_role == "admin" else "analyst"
@@ -126,4 +131,22 @@ def redeem_passcode(
                     "UPDATE accounts SET profile_type=? WHERE id=? AND disabled=0",
                     (role, account.id),
                 )
-        return result
+            if rotate:
+                sessions._delete_locked(db, session_token)
+                new_token = sessions._mint_locked(db, account.id, now=current)
+        return result, new_token
+
+
+def redeem_passcode(
+    db: sqlite3.Connection, session_token: str | None, *, passcode: str, now: datetime
+) -> Attempt | None:
+    """Count a passcode and raise profile only for a live session, under one write lock."""
+    attempt, _ = _redeem_passcode(db, session_token, passcode=passcode, now=now, rotate=False)
+    return attempt
+
+
+def redeem_passcode_and_rotate(
+    db: sqlite3.Connection, session_token: str | None, *, passcode: str, now: datetime
+) -> tuple[Attempt | None, str | None]:
+    """Redeem a passcode and atomically rotate the caller's session token on promotion."""
+    return _redeem_passcode(db, session_token, passcode=passcode, now=now, rotate=True)

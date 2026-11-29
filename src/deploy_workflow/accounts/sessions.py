@@ -26,25 +26,31 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def mint_session(db: sqlite3.Connection, account_id: int, *, now: datetime) -> str:
-    """Start a session for an enabled account and return its token (never stored as is)."""
+def _mint_locked(db: sqlite3.Connection, account_id: int, *, now: datetime) -> str:
+    """Insert a new session row while the caller holds the account store write lock."""
     utc_text(now)  # rejects a naive time
     start = now.astimezone(UTC)  # add the 12 hours in UTC, not on a zoned wall clock
     created = utc_text(start)
     expires = utc_text(start + SESSION_LENGTH)
     token = secrets.token_urlsafe(32)
-    with write_transaction(db):
-        account = account_by_id(db, account_id)
-        if account is None:
-            raise Missing(f"no account {account_id}")
-        if account.disabled:
-            raise StoreError("a disabled account cannot sign in")
-        db.execute(
-            "INSERT INTO sessions(token_hash, account_id, created_at, last_used_at, expires_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (_hash(token), account_id, created, created, expires),
-        )
+    account = account_by_id(db, account_id)
+    if account is None:
+        raise Missing(f"no account {account_id}")
+    if account.disabled:
+        raise StoreError("a disabled account cannot sign in")
+    db.execute(
+        "INSERT INTO sessions(token_hash, account_id, created_at, last_used_at, expires_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (_hash(token), account_id, created, created, expires),
+    )
     return token
+
+
+def mint_session(db: sqlite3.Connection, account_id: int, *, now: datetime) -> str:
+    """Start a session for an enabled account and return its token (never stored as is)."""
+    utc_text(now)  # rejects a naive time
+    with write_transaction(db):
+        return _mint_locked(db, account_id, now=now)
 
 
 def session_account(db: sqlite3.Connection, token: str, *, now: datetime) -> Account | None:
@@ -63,9 +69,16 @@ def session_account(db: sqlite3.Connection, token: str, *, now: datetime) -> Acc
     return _account(row)
 
 
+def _delete_locked(db: sqlite3.Connection, token: str) -> None:
+    """Delete the token's session while the caller holds the account store write lock."""
+    if not TOKEN.fullmatch(token):
+        return
+    db.execute("DELETE FROM sessions WHERE token_hash=?", (_hash(token),))
+
+
 def end_session(db: sqlite3.Connection, token: str) -> None:
     """Delete the token's session, if there is one."""
     if not TOKEN.fullmatch(token):
         return
     with write_transaction(db):
-        db.execute("DELETE FROM sessions WHERE token_hash=?", (_hash(token),))
+        _delete_locked(db, token)

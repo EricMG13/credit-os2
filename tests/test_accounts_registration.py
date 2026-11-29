@@ -199,3 +199,43 @@ def test_joiner_only_name_is_a_refused_sign_in(db: sqlite3.Connection, name: str
     with pytest.raises(RegistrationDenied, match="^this account cannot sign in here$"):
         _register(db, name=name)
     assert db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
+
+
+def test_redeem_passcode_and_rotate_atomically_replaces_session_on_elevation_only(
+    db: sqlite3.Connection,
+) -> None:
+    from deploy_workflow.accounts import registration, sessions
+
+    account = _register(db)
+    set_passcode(db, "analyst", passcode=ANALYST, now=NOW)
+    set_passcode(db, "admin", passcode=ADMIN, now=NOW)
+    old_token = mint_session(db, account.id, now=NOW)
+
+    # Wrong passcode does not rotate or delete the existing session.
+    attempt, rotated = registration.redeem_passcode_and_rotate(
+        db, old_token, passcode="DefinitelyWrongPasscode9", now=NOW
+    )
+    assert (attempt, rotated) == ("wrong passcode", None)
+    assert sessions.session_account(db, old_token, now=NOW) is not None
+
+    # Valid analyst passcode deletes old_token and mints a fresh token in one transaction.
+    attempt, new_token = registration.redeem_passcode_and_rotate(
+        db, old_token, passcode=ANALYST, now=NOW
+    )
+    assert attempt == "analyst"
+    assert isinstance(new_token, str) and new_token != old_token
+    assert sessions.session_account(db, old_token, now=NOW) is None
+    elevated = sessions.session_account(db, new_token, now=NOW)
+    assert elevated is not None and elevated.profile_type == "analyst"
+    assert db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
+
+    # Lockout does not rotate or delete the active session.
+    for _ in range(5):
+        registration.redeem_passcode_and_rotate(
+            db, new_token, passcode="DefinitelyWrongPasscode9", now=NOW
+        )
+    attempt, after_lock = registration.redeem_passcode_and_rotate(
+        db, new_token, passcode=ADMIN, now=NOW
+    )
+    assert (attempt, after_lock) == ("locked", None)
+    assert sessions.session_account(db, new_token, now=NOW) is not None

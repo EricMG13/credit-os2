@@ -140,14 +140,19 @@ def _signed_json_request(
         connection.close()
 
 
-def _authorized_submission(browser: Browser, accounts_dir: Path, cookie: str) -> str:
-    promoted, body, _ = browser.request(
+def _authorized_submission(browser: Browser, accounts_dir: Path, cookie: str) -> tuple[str, str]:
+    promoted, body, promo_headers = browser.request(
         "POST",
         "/auth/passcode",
         cookie=cookie,
         body=json.dumps({"passcode": ANALYST_PASSCODE}).encode(),
     )
     assert promoted == 200 and json.loads(body)["account"]["profile_type"] == "analyst"
+    rotated_token = _session_token(promo_headers)
+    rotated_cookie = f"{COOKIE}={rotated_token}"
+    assert rotated_cookie != cookie
+    assert json.loads(browser.request("GET", "/auth/me", cookie=cookie)[1]) == {"account": None}
+    cookie = rotated_cookie
     status, body, _ = browser.request("GET", "/connected/context", cookie=cookie)
     assert status == 200
     assert json.loads(body)["run_access"] == {"can_prepare": True, "analyst_name": "Eric G"}
@@ -180,7 +185,7 @@ def _authorized_submission(browser: Browser, accounts_dir: Path, cookie: str) ->
     records = runs.load_all(Layout(_APP_ROOTS[-1]))
     assert len(records) == 1
     assert records[0].account_id == 1 and records[0].submitted_by == "Eric G"
-    return sid
+    return sid, rotated_token
 
 
 def _reader_denials(browser: Browser, cookie: str, sid: str) -> None:
@@ -218,7 +223,8 @@ def test_reader_can_open_start_context_but_all_exact_preparation_pairs_are_denie
     assert status == 200
     assert json.loads(body)["run_access"] == {"can_prepare": False, "analyst_name": None}
 
-    _authorized_submission(browser, accounts_dir, cookie)
+    _, rotated_token = _authorized_submission(browser, accounts_dir, cookie)
+    cookie = f"{COOKIE}={rotated_token}"
     status, body, _ = browser.request("POST", "/api/submissions", cookie=cookie)
     assert status == 200
     sid = json.loads(body)["id"]
@@ -252,7 +258,9 @@ def test_reader_can_open_start_context_but_all_exact_preparation_pairs_are_denie
     assert (root / "_engine" / "uploads" / sid / "issued").is_file()
     assert browser.request("GET", f"/api/submissions/{sid}/reading/", cookie=cookie)[0] == 404
     assert browser.request("GET", "/api/reference-portfolios", cookie=cookie)[0] == 200
-    _assert_no_auth_material(caplog, provider, accounts_dir, (token, ANALYST_PASSCODE))
+    _assert_no_auth_material(
+        caplog, provider, accounts_dir, (token, rotated_token, ANALYST_PASSCODE)
+    )
 
 
 def test_underivable_analyst_name_requires_admin_override(app, caplog) -> None:
@@ -260,13 +268,17 @@ def test_underivable_analyst_name_requires_admin_override(app, caplog) -> None:
     caplog.set_level("DEBUG")
     token = _reader_session(browser, provider, accounts_dir)
     cookie = f"{COOKIE}={token}"
-    status, body, _ = browser.request(
+    status, body, promo_headers = browser.request(
         "POST",
         "/auth/passcode",
         cookie=cookie,
         body=json.dumps({"passcode": ANALYST_PASSCODE}).encode(),
     )
     assert status == 200 and json.loads(body)["account"]["profile_type"] == "analyst"
+    analyst_token = _session_token(promo_headers)
+    assert analyst_token != token
+    assert json.loads(browser.request("GET", "/auth/me", cookie=cookie)[1]) == {"account": None}
+    cookie = f"{COOKIE}={analyst_token}"
     status, body, _ = browser.request("GET", "/connected/context", cookie=cookie)
     assert status == 200
     assert json.loads(body)["run_access"] == {"can_prepare": True, "analyst_name": None}
@@ -295,13 +307,17 @@ def test_underivable_analyst_name_requires_admin_override(app, caplog) -> None:
     )
     assert status == 400 and result == {"error": "an Admin must set your analyst name"}
 
-    status, body, _ = browser.request(
+    status, body, admin_headers = browser.request(
         "POST",
         "/auth/passcode",
         cookie=cookie,
         body=json.dumps({"passcode": ADMIN_PASSCODE}).encode(),
     )
     assert status == 200 and json.loads(body)["account"]["profile_type"] == "admin"
+    admin_token = _session_token(admin_headers)
+    assert admin_token != analyst_token
+    assert json.loads(browser.request("GET", "/auth/me", cookie=cookie)[1]) == {"account": None}
+    cookie = f"{COOKIE}={admin_token}"
     status, body, _ = browser.request(
         "POST",
         "/auth/accounts/1/analyst-name",
@@ -330,7 +346,7 @@ def test_underivable_analyst_name_requires_admin_override(app, caplog) -> None:
         caplog,
         provider,
         accounts_dir,
-        (token, ANALYST_PASSCODE, ADMIN_PASSCODE),
+        (token, analyst_token, admin_token, ANALYST_PASSCODE, ADMIN_PASSCODE),
     )
 
 
@@ -338,13 +354,17 @@ def test_signed_submit_with_no_summary_is_a_400_that_moves_nothing(app) -> None:
     browser, provider, accounts_dir, _, _, _ = app
     token = _reader_session(browser, provider, accounts_dir, name_parts=("Eric", "Green"))
     cookie = f"{COOKIE}={token}"
-    status, body, _ = browser.request(
+    status, body, promo_headers = browser.request(
         "POST",
         "/auth/passcode",
         cookie=cookie,
         body=json.dumps({"passcode": ANALYST_PASSCODE}).encode(),
     )
     assert status == 200
+    rotated = _session_token(promo_headers)
+    assert rotated != token
+    assert json.loads(browser.request("GET", "/auth/me", cookie=cookie)[1]) == {"account": None}
+    cookie = f"{COOKIE}={rotated}"
     status, body, _ = browser.request("POST", "/api/submissions", cookie=cookie)
     sid = json.loads(body)["id"]
     status, _, _ = browser.request(

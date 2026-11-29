@@ -255,3 +255,41 @@ def test_reader_visible_uses_bounded_pure_string_cache_without_changing_rules() 
     info = cache_fn.cache_info()
     assert info.misses == len(cases)
     assert info.hits >= len(cases)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"declared": "Blocked"},
+        {"declared": "Blocked", "established": None},
+        {"declared": "Blocked", "established": True},
+        {"established": False},
+    ],
+)
+def test_blocked_state_marks_output_blocked_even_when_bottom_line_is_not_prefixed(
+    tmp_path: Any, state: dict[str, object]
+) -> None:
+    from react_frontend.library_cards import _blocked
+
+    layout = publication(tmp_path, [("CP-2", "Revenue grew 5%.")])
+    raw = (layout.engine / "library" / "data.js").read_text(encoding="utf-8")
+    snapshot = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";"))
+    output = snapshot["workspace"]["outputs"]["case/CP-2.md"]
+    output["state"] = state
+    sections = snapshot["workspace"]["handoffs"][output["sha256"]]
+    assert _blocked(output, sections) is True
+
+
+def test_lead_summary_handles_null_state_without_attribute_error(tmp_path: Any) -> None:
+    from react_frontend.library_cards import lead_summary
+
+    layout = publication(tmp_path, [("CP-2", "Revenue grew 5%.")])
+    raw = (layout.engine / "library" / "data.js").read_text(encoding="utf-8")
+    snapshot = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";"))
+    snapshot["workspace"]["outputs"]["case/CP-2.md"]["state"] = None
+    lead = lead_summary(
+        snapshot["workspace"], snapshot["workspace"]["runs"]["case-key"], "case-key"
+    )
+    assert lead is not None
+    assert lead["module"] == "CP-2"
+    assert lead["text"] == "Revenue grew 5%."

@@ -820,27 +820,27 @@ def serve(  # noqa: PLR0913 - match the server options
         entra_ids = EntraIds.from_environment(environment)
         if entra_ids is not None and configured_https_origin(environment, entra_ids) is None:
             raise ValueError(HTTPS_REQUIRED)
-    with (
-        make_server(
-            root,
-            web=web,
-            port=port,
-            launcher=launcher,
-            synthetic=synthetic,
-            copilot_models=copilot_models,
-            environ=environment,
-            sign_in=sign_in,
-            accounts_dir=accounts_dir,
-        ) as server,
-        signal_host.running(server.signal),
-    ):
-        if not synthetic and not sign_in and server.auth_config is None:
-            print("sign-in is off", file=sys.stderr, flush=True)
-        worker = threading.Thread(target=server.serve_forever)
-        worker.start()
-        try:
-            print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)
-            service._loop(server.scheduler)
-        finally:
-            server.shutdown()
-            worker.join()
+    with make_server(
+        root,
+        web=web,
+        port=port,
+        launcher=launcher,
+        synthetic=synthetic,
+        copilot_models=copilot_models,
+        environ=environment,
+        sign_in=sign_in,
+        accounts_dir=accounts_dir,
+    ) as server:
+        if sign_in and server.auth_config is None:
+            raise ValueError("sign-in requires configured Entra IDs and HTTPS origin")
+        with signal_host.running(server.signal):
+            if not synthetic and not sign_in and server.auth_config is None:
+                print("sign-in is off", file=sys.stderr, flush=True)
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)
+                service._loop(server.scheduler)
+            finally:
+                server.shutdown()
+                worker.join()
