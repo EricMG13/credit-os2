@@ -1683,10 +1683,15 @@ def _verify_live_state(
     if live_dir.is_dir():
         try:
             snaps = budget.read_reservation_snapshot(live_dir)
-            previous_spent = budget.exact_sum(
-                m.settled_usd for m in snaps if m.settled_usd is not None
+            settled = budget.exact_sum(
+                m.settled_usd
+                for m in snaps
+                if m.status in ("settled", "overrun") and m.settled_usd is not None
             )
-            previous_unsettled = budget.exact_sum(m.usd for m in snaps if m.status is None)
+            previous_unsettled = budget.exact_sum(
+                m.usd for m in snaps if m.status in ("unknown", None)
+            )
+            previous_spent = budget.exact_sum((settled, previous_unsettled))
         except (budget.BudgetError, OSError) as err:
             if isinstance(err, budget.BudgetError) and "symbolic link" in str(err):
                 raise Refused("The earlier run's live state contains a symbolic link.") from err

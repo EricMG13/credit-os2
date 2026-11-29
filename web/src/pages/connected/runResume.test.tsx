@@ -182,15 +182,28 @@ describe("RunProgress fault-tolerant resume", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
     expect(await within(dialog).findByText("USD 20.00")).toBeVisible();
+    expect(within(dialog).getByText(/As of 31 March 2025/)).toBeVisible();
+    expect(dialog.textContent).not.toContain("2025-03-31");
     expect(within(dialog).getByText("USD 2.50")).toBeVisible();
     expect(within(dialog).getByText("USD 6.25")).toBeVisible();
     expect(within(dialog).getByText("USD 6.40")).toBeVisible();
-    expect(within(dialog).getByText("Includes USD 1.20 unsettled")).toBeVisible();
+    expect(within(dialog).getByText("Includes USD 1.20 unsettled or unknown")).toBeVisible();
 
-    expect(within(dialog).getByText("Source readiness")).toBeVisible();
+    const capLabel = within(dialog).getByText("Fresh spending cap");
+    expect(capLabel).toHaveClass("text-text-primary");
+    expect(capLabel.parentElement).toHaveClass("border-brand-200", "bg-brand-50");
+    const holdLabel = within(dialog).getByText("Single-call hold");
+    expect(holdLabel.parentElement).toHaveClass("border-border-hairline");
+
+    const skippedBadge = within(dialog).getByText("Source readiness");
+    const remainingBadge = within(dialog).getByText("Fundamental credit");
+    expect(skippedBadge).toBeVisible();
     expect(within(dialog).getByText("Financial foundation")).toBeVisible();
-    expect(within(dialog).getByText("Fundamental credit")).toBeVisible();
+    expect(remainingBadge).toBeVisible();
     expect(within(dialog).getByText("Legal & covenants")).toBeVisible();
+    expect(skippedBadge).toHaveClass("bg-utility-neutral-50");
+    expect(skippedBadge).not.toHaveClass("bg-utility-brand-50");
+    expect(remainingBadge).toHaveClass("bg-utility-brand-50");
     expect(dialog.textContent).not.toMatch(/CP-/);
 
     const submit = within(dialog).getByRole("button", { name: "Approve and resume run" });
@@ -525,13 +538,14 @@ describe("RunActivity fault-tolerant resume", () => {
     const resumableRow = (await screen.findByRole("link", { name: "Resumable Co" })).closest(
       "li",
     ) as HTMLElement;
-    expect(within(resumableRow).getByRole("link", { name: "Resume stopped run" })).toHaveAttribute(
-      "href",
-      "/run/ended-resumable?resume=1",
-    );
-    expect(
-      within(resumableRow).getByRole("link", { name: "Start new run from these files" }),
-    ).toHaveAttribute("href", "/start?from=ended-resumable");
+    const resumeLink = within(resumableRow).getByRole("link", { name: "Resume stopped run" });
+    expect(resumeLink).toHaveAttribute("href", "/run/ended-resumable?resume=1");
+    expect(resumeLink).toHaveClass("font-medium");
+    const startNewLink = within(resumableRow).getByRole("link", {
+      name: "Start new run from these files",
+    });
+    expect(startNewLink).toHaveAttribute("href", "/start?from=ended-resumable");
+    expect(startNewLink).toHaveClass("font-normal");
 
     const activeRow = screen
       .getByRole("link", { name: "Active Resume Co" })
@@ -742,5 +756,61 @@ describe("RunActivity fault-tolerant resume", () => {
     expect(screen.queryByRole("link", { name: "Open resumed run" })).toBeNull();
     const endedRegion = screen.getByRole("region", { name: "Ended without a report" });
     expect(within(endedRegion).getByRole("link", { name: "Northbridge" })).toHaveFocus();
+  });
+
+  it("remounts Open resumed run and restores focus when active_resume swaps to a different run ID", async () => {
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "Date",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+      ],
+    });
+    let pollCount = 0;
+    stubRoutes((url) => {
+      if (url === "/connected/activity") {
+        pollCount += 1;
+        const activeId = pollCount === 1 ? "resume-1" : "resume-2";
+        return Response.json(
+          makeActivity({
+            ended: [
+              makeEndedRow({
+                id: "old-1",
+                issuer_name: "Northbridge",
+                resumable: true,
+                active_resume: activeId,
+              }),
+            ],
+            ended_total: 1,
+          }),
+        );
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    });
+
+    render(<RunActivity mode="live" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    const firstLink = screen.getByRole("link", { name: "Open resumed run" });
+    expect(firstLink).toHaveAttribute("href", "/run/resume-1");
+    act(() => {
+      firstLink.focus();
+    });
+    expect(firstLink).toHaveFocus();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(32);
+    });
+    const secondLink = screen.getByRole("link", { name: "Open resumed run" });
+    expect(secondLink).toHaveAttribute("href", "/run/resume-2");
+    expect(secondLink).not.toBe(firstLink);
+    expect(screen.getByRole("link", { name: "Northbridge" })).toHaveFocus();
   });
 });

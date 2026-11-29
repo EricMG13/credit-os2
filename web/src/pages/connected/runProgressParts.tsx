@@ -19,6 +19,7 @@ import {
 import { field, label as fieldLabel } from "./layout";
 import { Figure, GapNote, Well } from "./report/overview/Tile";
 import { byStage } from "./report/stages";
+import { asOfDate } from "./runFigures";
 import { CapBandKey, CapReading, Meter } from "./runMeter";
 import { ANALYST_NAME_RULE, isAnalystName } from "./start/analystName";
 import { errorText } from "./useResource";
@@ -173,15 +174,27 @@ function BudgetStat({
   value,
   emptyLabel = "Unavailable",
   note,
+  emphasis = false,
 }: {
   term: string;
   value: string | null;
   emptyLabel?: string;
   note?: string;
+  emphasis?: boolean;
 }) {
   return (
-    <Well className="flex flex-col gap-1 border border-border-hairline p-3">
-      <p className="text-caption text-text-tertiary">{term}</p>
+    <Well
+      className={
+        emphasis
+          ? "flex flex-col gap-1 border border-brand-200 bg-brand-50 p-3"
+          : "flex flex-col gap-1 border border-border-hairline p-3"
+      }
+    >
+      <p
+        className={emphasis ? "text-caption text-text-primary" : "text-caption text-text-tertiary"}
+      >
+        {term}
+      </p>
       {value !== null ? (
         <Figure className="text-h4 font-medium">{value}</Figure>
       ) : (
@@ -202,7 +215,7 @@ function ModuleBreakdownPanel({
   title: string;
   modules: readonly string[];
   pathway: string;
-  tone: "success" | "brand";
+  tone: "gray" | "brand";
   emptyText: string;
 }) {
   return (
@@ -323,7 +336,7 @@ function ResumeModalBody({
   const formattedCap = formatUsd(plan.cap);
   const unsettled =
     plan.previous_unsettled && Number(plan.previous_unsettled) > 0
-      ? `Includes USD ${formatUsd(plan.previous_unsettled)} unsettled`
+      ? `Includes USD ${formatUsd(plan.previous_unsettled)} unsettled or unknown`
       : undefined;
 
   async function handleApprove() {
@@ -354,7 +367,7 @@ function ResumeModalBody({
         </div>
         <p className="text-small text-text-secondary">
           <span className="font-medium text-text-primary">{plan.issuer_name}</span>
-          {plan.as_of ? ` · As of ${plan.as_of}` : ""}
+          {plan.as_of ? ` · As of ${asOfDate(plan.as_of)}` : ""}
           {" · Same source files — already-accepted modules are skipped without re-paying."}
         </p>
         <p className="text-caption text-text-tertiary">
@@ -369,7 +382,7 @@ function ResumeModalBody({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <BudgetStat term="Fresh spending cap" value={`USD ${formattedCap}`} />
+        <BudgetStat term="Fresh spending cap" value={`USD ${formattedCap}`} emphasis />
         <BudgetStat term="Single-call hold" value={`USD ${formatUsd(plan.hold)}`} />
         <BudgetStat
           term="Estimated remaining"
@@ -392,7 +405,7 @@ function ResumeModalBody({
           title="Skipped (already accepted, USD 0.00)"
           modules={plan.accepted_modules}
           pathway={plan.pathway}
-          tone="success"
+          tone="gray"
           emptyText="No modules were accepted in the previous run."
         />
         <ModuleBreakdownPanel

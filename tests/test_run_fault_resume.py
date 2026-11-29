@@ -33,7 +33,7 @@ from deploy_workflow.inbox import scheduler as scheduler_module
 from deploy_workflow.inbox.layout import ensure_layout
 from deploy_workflow.inbox.runs import RESUMABLE_STATUSES, Record, load_all, load_readable, save
 from deploy_workflow.inbox.scheduler import Scheduler
-from deploy_workflow.model import run_lock
+from deploy_workflow.model import budget, run_lock
 from deploy_workflow.owners import cpos_custom, cpos_launch
 from deploy_workflow.owners.cpos_launch import update_library_at
 from deploy_workflow.run_start import reference_portfolio, service, submissions
@@ -1783,3 +1783,33 @@ def test_run_activity_full_chain_provenance_and_symlinks(root: Path) -> None:
     )
     _seed_provenance_run(lay_abs, "c-abs", resumed_from=str(outside))
     assert run_activity.reply(lay_abs, "c-abs").body["execution"] is None
+
+
+def test_resume_spend_counts_unknown_reservations_matching_run_activity(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
+    lay = layout(root)
+    live_dir = lay.runs / old.id / "live"
+    existing_snaps = budget.read_reservation_snapshot(live_dir)
+    unknown_snaps = [m for m in existing_snaps if m.status == "unknown"]
+    assert unknown_snaps
+    unknown_hold = budget.exact_sum(m.usd for m in unknown_snaps)
+    assert unknown_hold > 0
+    settled = budget.exact_sum(
+        m.settled_usd
+        for m in existing_snaps
+        if m.status in ("settled", "overrun") and m.settled_usd is not None
+    )
+
+    plan = submissions.inspect_resume(lay, old.id)
+    assert plan.previous_unsettled == unknown_hold
+    assert plan.previous_spent == budget.exact_sum((settled, unknown_hold))
+
+    usage = run_activity._usage(lay.runs / old.id)
+    assert usage["held"] is not None and Decimal(usage["held"]) == plan.previous_unsettled
+    assert usage["spent"] is not None and Decimal(usage["spent"]) == plan.previous_spent
+
+    preview = scheduler.issue_resume_preview(old.id)
+    assert preview["previous_unsettled"] == f"{unknown_hold:.2f}"
+    assert preview["previous_spent"] == f"{plan.previous_spent:.2f}"

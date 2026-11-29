@@ -222,7 +222,7 @@ export function EndedRow({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             {run.active_resume ? (
               <TextLink
-                key="active"
+                key={`active-${run.active_resume}`}
                 href={`/run/${encodeURIComponent(run.active_resume)}`}
                 className="min-h-8 items-center max-[480px]:min-h-11"
               >
@@ -239,7 +239,7 @@ export function EndedRow({
             )}
             <TextLink
               href={`/start?from=${encodeURIComponent(run.id)}`}
-              className="min-h-8 items-center text-text-secondary max-[480px]:min-h-11"
+              className="min-h-8 items-center font-normal text-text-secondary max-[480px]:min-h-11"
             >
               Start new run from these files
             </TextLink>
