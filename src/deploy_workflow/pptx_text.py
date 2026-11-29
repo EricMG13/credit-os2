@@ -43,6 +43,7 @@ MAX_XML_DEPTH = 32
 MAX_CHART_POINTS = 10_000
 MAX_CHART_SERIES = 100
 MAX_CHART_CELLS = 50_000
+MAX_MULTI_LVL_DEPTH = 16
 MAX_OUTPUT_CHARS = 20_000_000
 READ_CHUNK_BYTES = 64 * 1024
 
@@ -98,12 +99,15 @@ class _ZipBudget:
         raw_part = self._read_member_bytes(info)
         return _decode_xml(raw_part, info.filename)
 
-    def chart_lines(self, path: str) -> list[str]:
+    def chart_lines(self, path: str, *, char_limit: int | None = None) -> list[str]:
+        limit = MAX_OUTPUT_CHARS if char_limit is None else char_limit
         key = path.lower()
         cached = self._chart_cache.get(key)
         if cached is not None:
+            if _joined_char_len(cached) > limit:
+                raise ValueError("extracted presentation text exceeds limit")
             return cached
-        lines = _chart_lines(self.read_xml(path))
+        lines = _chart_lines(self.read_xml(path), char_limit=limit)
         self._chart_cache[key] = lines
         return lines
 
@@ -318,12 +322,16 @@ def _extract_slide(
     slide_root = budget.read_xml(slide_path)
     hidden = slide_root.attrib.get("show", "1").strip().lower() in {"0", "false"}
     lines = _sp_tree_lines(slide_root, _SLIDE_SKIP_PH)
-    if _joined_char_len(lines) > remaining_chars:
+    used_chars = _joined_char_len(lines)
+    if used_chars > remaining_chars:
         raise ValueError("extracted presentation text exceeds limit")
     chart_paths, notes_paths = _slide_relations(budget, slide_path)
     for chart_path in chart_paths:
-        lines.extend(budget.chart_lines(chart_path))
-        if _joined_char_len(lines) > remaining_chars:
+        sep = 1 if lines else 0
+        chart_limit = max(0, remaining_chars - used_chars - sep)
+        lines.extend(budget.chart_lines(chart_path, char_limit=chart_limit))
+        used_chars = _joined_char_len(lines)
+        if used_chars > remaining_chars:
             raise ValueError("extracted presentation text exceeds limit")
     notes_lines: list[str] = []
     for notes_path in notes_paths:
@@ -483,7 +491,22 @@ def _collect_alternate_text(alt: ET.Element, parts: list[str], depth: int) -> No
             return
 
 
-def _chart_lines(chart_root: ET.Element) -> list[str]:
+def _append_chart_row(
+    lines: list[str],
+    row: list[str],
+    emitted_chars: int,
+    char_limit: int,
+) -> int:
+    row_len = sum(len(cell) for cell in row) + 3 * max(len(row) - 1, 0)
+    next_chars = emitted_chars + 1 + row_len
+    if next_chars > char_limit:
+        raise ValueError("extracted presentation text exceeds limit")
+    lines.append(" | ".join(row))
+    return next_chars
+
+
+def _chart_lines(chart_root: ET.Element, *, char_limit: int | None = None) -> list[str]:
+    limit = MAX_OUTPUT_CHARS if char_limit is None else char_limit
     chart_el = chart_root if chart_root.tag == f"{C}chart" else chart_root.find(f"{C}chart")
     if chart_el is None:
         return []
@@ -492,9 +515,11 @@ def _chart_lines(chart_root: ET.Element) -> list[str]:
     for index, ser in enumerate(chart_el.iter(f"{C}ser"), start=1):
         if index > MAX_CHART_SERIES:
             raise ValueError("chart exceeds series limit")
-        extracted.append(_extract_series(ser, index))
+        extracted.append(_extract_series(ser, index, char_limit=limit))
     if not extracted or not any(series.values for series, _ in extracted):
         no_data = f"[Chart: {title} (no cached data)]" if title else "[Chart (no cached data)]"
+        if len(no_data) > limit:
+            raise ValueError("extracted presentation text exceeds limit")
         return [no_data]
     groups = _group_chart_series(extracted)
     group_tables = [
@@ -505,12 +530,16 @@ def _chart_lines(chart_root: ET.Element) -> list[str]:
     if total_cells > MAX_CHART_CELLS:
         raise ValueError("chart exceeds cell limit")
     header = f"[Chart: {title}]" if title else "[Chart]"
+    emitted_chars = len(header)
+    if emitted_chars > limit:
+        raise ValueError("extracted presentation text exceeds limit")
     lines = [header]
     for group, indices in group_tables:
-        lines.append(" | ".join(["Category", *(s.name for s in group.series)]))
+        header_row = ["Category", *(s.name for s in group.series)]
+        emitted_chars = _append_chart_row(lines, header_row, emitted_chars, limit)
         for idx in indices:
             row = [group.categories.get(idx, ""), *(s.values.get(idx, "") for s in group.series)]
-            lines.append(" | ".join(row))
+            emitted_chars = _append_chart_row(lines, row, emitted_chars, limit)
     return lines
 
 
@@ -552,7 +581,12 @@ def _chart_title(chart_el: ET.Element) -> str:
     return direct_v.text.strip() if direct_v is not None and direct_v.text else ""
 
 
-def _extract_series(ser: ET.Element, index: int) -> tuple[_ChartSeries, dict[int, str]]:
+def _extract_series(
+    ser: ET.Element,
+    index: int,
+    *,
+    char_limit: int,
+) -> tuple[_ChartSeries, dict[int, str]]:
     name = _series_name(ser, index)
     cat_el = ser.find(f"{C}cat")
     if cat_el is None:
@@ -560,8 +594,9 @@ def _extract_series(ser: ET.Element, index: int) -> tuple[_ChartSeries, dict[int
     val_el = ser.find(f"{C}val")
     if val_el is None:
         val_el = ser.find(f"{C}yVal")
-    return _ChartSeries(name=name, values=_extract_chart_points(val_el)), _extract_chart_points(
-        cat_el
+    return (
+        _ChartSeries(name=name, values=_extract_chart_points(val_el, char_limit=char_limit)),
+        _extract_chart_points(cat_el, char_limit=char_limit),
     )
 
 
@@ -580,7 +615,7 @@ def _series_name(ser: ET.Element, index: int) -> str:
     return " ".join(cached) if cached else f"Series {index}"
 
 
-def _extract_chart_points(container: ET.Element | None) -> dict[int, str]:
+def _extract_chart_points(container: ET.Element | None, *, char_limit: int) -> dict[int, str]:
     if container is None:
         return {}
     for path in (
@@ -594,7 +629,7 @@ def _extract_chart_points(container: ET.Element | None) -> dict[int, str]:
             return _parse_pt_cache(cache)
     multi = container.find(f"{C}multiLvlStrRef/{C}multiLvlStrCache")
     if multi is not None:
-        return _parse_multi_lvl_cache(multi)
+        return _parse_multi_lvl_cache(multi, char_limit=char_limit)
     return {}
 
 
@@ -609,22 +644,35 @@ def _parse_pt_cache(cache: ET.Element) -> dict[int, str]:
     return points
 
 
-def _parse_multi_lvl_cache(cache: ET.Element) -> dict[int, str]:
-    levels = [_parse_pt_cache(lvl) for lvl in cache.findall(f"{C}lvl")]
-    if not levels:
+def _parse_multi_lvl_cache(cache: ET.Element, *, char_limit: int) -> dict[int, str]:
+    lvl_elements = cache.findall(f"{C}lvl")
+    if len(lvl_elements) > MAX_MULTI_LVL_DEPTH:
+        raise ValueError("chart multi-level category exceeds depth limit")
+    if not lvl_elements:
         return {}
+    levels = [_parse_pt_cache(lvl) for lvl in lvl_elements]
     all_indices = sorted(set().union(*levels))
+    forward_chars = 0
     for lvl_points in levels[1:]:
         last_label = ""
         for idx in all_indices:
             if idx in lvl_points:
                 last_label = lvl_points[idx]
             elif last_label:
+                forward_chars += len(last_label)
+                if forward_chars > char_limit:
+                    raise ValueError("extracted presentation text exceeds limit")
                 lvl_points[idx] = last_label
-    return {
-        idx: " / ".join(lvl_points[idx] for lvl_points in levels if lvl_points.get(idx))
-        for idx in all_indices
-    }
+    categories: dict[int, str] = {}
+    emitted_chars = 0
+    for idx in all_indices:
+        parts = [lvl_points[idx] for lvl_points in levels if lvl_points.get(idx)]
+        label_len = sum(len(part) for part in parts) + 3 * max(len(parts) - 1, 0)
+        emitted_chars += label_len
+        if emitted_chars > char_limit:
+            raise ValueError("extracted presentation text exceeds limit")
+        categories[idx] = " / ".join(parts)
+    return categories
 
 
 def _parse_pt_idx(raw_idx: str | None) -> int:

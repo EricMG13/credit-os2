@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import tracemalloc
 import zipfile
 from collections.abc import Sequence
 from typing import IO, Literal
@@ -900,3 +901,87 @@ def test_case_insensitive_slide_rels_and_part_lookup() -> None:
             text="Main point\n[Chart]\nCategory | Series 1\nFY24 | 99\nNotes:\nNote body",
         )
     ]
+
+
+def test_multilvl_forward_fill_amplification_bounded_and_depth_capped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lvl0 = "".join(f'<c:pt idx="{idx}"><c:v>Q{idx}</c:v></c:pt>' for idx in range(1_000))
+    vals = "".join(f'<c:pt idx="{idx}"><c:v>1</c:v></c:pt>' for idx in range(1_000))
+    chart_2lvl = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart><c:ser>"
+        "<c:tx><c:v>S</c:v></c:tx>"
+        "<c:cat><c:multiLvlStrRef><c:multiLvlStrCache>"
+        f'<c:lvl>{lvl0}</c:lvl><c:lvl><c:pt idx="0"><c:v>{"Y" * 25_000}</c:v></c:pt></c:lvl>'
+        "</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"
+        f"<c:val><c:numLit>{vals}</c:numLit></c:val>"
+        "</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    raw_2lvl = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": chart_2lvl,
+        },
+        compress_type=zipfile.ZIP_DEFLATED,
+    )
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValueError, match="extracted presentation text exceeds limit"):
+            pptx_slides(raw_2lvl)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < pptx_mod.MAX_OUTPUT_CHARS // 4
+
+    too_many_lvls = "".join(
+        '<c:lvl><c:pt idx="0"><c:v>L</c:v></c:pt></c:lvl>'
+        for _ in range(pptx_mod.MAX_MULTI_LVL_DEPTH + 1)
+    )
+    chart_deep_lvl = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart><c:ser>"
+        "<c:tx><c:v>S</c:v></c:tx>"
+        f"<c:cat><c:multiLvlStrRef><c:multiLvlStrCache>{too_many_lvls}</c:multiLvlStrCache>"
+        "</c:multiLvlStrRef></c:cat>"
+        '<c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val>'
+        "</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    raw_deep = _build_pptx(
+        [("rId1", "slides/slide1.xml", _slide_xml(""))],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": _rels_xml(
+                [("rId1", TYPE_CHART, "../charts/chart1.xml", None)]
+            ),
+            "ppt/charts/chart1.xml": chart_deep_lvl,
+        },
+    )
+    with pytest.raises(ValueError, match="multi-level category exceeds depth limit"):
+        pptx_slides(raw_deep)
+
+    # Cached chart on slide 1 must still reject slide 2 when remaining budget is smaller.
+    small_chart = (
+        f"<c:chartSpace {NS_C}><c:chart><c:plotArea><c:barChart><c:ser>"
+        "<c:tx><c:v>Rev</c:v></c:tx>"
+        '<c:cat><c:strLit><c:pt idx="0"><c:v>FY24</c:v></c:pt></c:strLit></c:cat>'
+        '<c:val><c:numLit><c:pt idx="0"><c:v>100</c:v></c:pt></c:numLit></c:val>'
+        "</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"
+    )
+    slide_rels = _rels_xml([("rId1", TYPE_CHART, "../charts/chart1.xml", None)])
+    raw_cached = _build_pptx(
+        [
+            ("rId1", "slides/slide1.xml", _slide_xml("")),
+            ("rId2", "slides/slide2.xml", _slide_xml(_sp_xml(_para_xml(_run_xml("Pad"))))),
+        ],
+        extra={
+            "ppt/slides/_rels/slide1.xml.rels": slide_rels,
+            "ppt/slides/_rels/slide2.xml.rels": slide_rels,
+            "ppt/charts/chart1.xml": small_chart,
+        },
+    )
+    chart_text_len = len("[Chart]\nCategory | Rev\nFY24 | 100")
+    monkeypatch.setattr(pptx_mod, "MAX_OUTPUT_CHARS", chart_text_len + 10)
+    with pytest.raises(ValueError, match="extracted presentation text exceeds limit"):
+        pptx_slides(raw_cached)
