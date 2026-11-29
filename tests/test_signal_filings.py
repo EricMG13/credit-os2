@@ -173,6 +173,30 @@ def test_a_filing_storys_summary_keeps_the_form_type_filing_date_and_accession_n
     assert first.category == "8-K"
 
 
+def test_double_escaped_sec_atom_summary_strips_html_and_uses_filed_date():
+    body = (
+        b'<?xml version="1.0" encoding="ISO-8859-1" ?>'
+        b'<feed xmlns="http://www.w3.org/2005/Atom">'
+        b"<entry>"
+        b'<category label="form type" scheme="https://www.sec.gov/" term="8-K" />'
+        b'<link href="https://www.sec.gov/Archives/edgar/data/1702780/000170278026000077/'
+        b'0001702780-26-000077-index.htm" rel="alternate" type="text/html" />'
+        b'<summary type="html">&amp;lt;b&amp;gt;Filed:&amp;lt;/b&amp;gt; 2026-11-18'
+        b" &amp;lt;b&amp;gt;AccNo:&amp;lt;/b&amp;gt; 0001702780-26-000077"
+        b" &amp;lt;b&amp;gt;Size:&amp;lt;/b&amp;gt; 192 KB&amp;lt;br&amp;gt;"
+        b"Item 2.04: Triggering Events&amp;lt;br&amp;gt;Item 9.01: Exhibits</summary>"
+        b"<title>8-K  - Current report</title>"
+        b"<updated>2026-11-19T01:00:13+00:00</updated>"
+        b"</entry>"
+        b"</feed>"
+    )
+    shaped = filings.story_entry("Altice USA", parse_feed(body)[0])
+    assert shaped.summary == (
+        "Form 8-K, filed 2026-11-18, accession number 0001702780-26-000077."
+        " Item 2.04: Triggering Events Item 9.01: Exhibits"
+    )
+
+
 def test_a_summary_with_no_filed_line_takes_the_date_of_the_entry_and_is_cut_at_300():
     bare = filings.story_entry("Altice USA", _entry("8-K - Current report", "", "8-K"))
     assert bare.summary == "Form 8-K, filed 2026-11-24."

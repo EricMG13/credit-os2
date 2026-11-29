@@ -126,7 +126,7 @@ class Loop:
         self.market_error = self._job("market", lambda db: market.run_due(db, now, self._fetch))
 
     def _fetch(self, url: str, etag: str | None, modified: str | None) -> fetch.Fetched:
-        chosen = fetch.fetch if self.fetch_fn is None else self.fetch_fn
+        chosen = market.fetch_series if self.fetch_fn is None else self.fetch_fn
         return chosen(url, etag, modified)
 
     def ai_status(self, db: sqlite3.Connection, now: datetime) -> ai_gate.Status:

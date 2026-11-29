@@ -215,6 +215,7 @@ function OwnActions({
   isReply: boolean;
 } & Pick<ListProps, "onReply" | "own" | "onModerate">) {
   const mine = own ?? null;
+  const canSelfRemove = mine !== null && comment.canRemove === true;
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {onReply === null || isReply ? null : (
@@ -242,7 +243,7 @@ function OwnActions({
           Edit
         </button>
       )}
-      {mine === null || comment.canRemove !== true ? null : (
+      {!canSelfRemove ? null : (
         <button
           type="button"
           aria-label="Remove your comment"
@@ -254,7 +255,7 @@ function OwnActions({
           Remove
         </button>
       )}
-      {onModerate == null || comment.removed ? null : (
+      {onModerate == null || comment.removed || canSelfRemove ? null : (
         <button
           type="button"
           aria-label={`Remove comment by ${author}`}

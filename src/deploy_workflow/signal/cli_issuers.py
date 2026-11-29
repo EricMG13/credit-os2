@@ -26,10 +26,10 @@ import argparse
 import sqlite3
 from datetime import UTC, datetime
 
-from deploy_workflow.signal import cli_clean, fetch, filings, ingest, issuers, market
+from deploy_workflow.signal import cli_clean, filings, ingest, issuers, market
 from deploy_workflow.signal.store import FILING, StoreError, sources
 
-FETCH: market.Fetch = fetch.fetch  # the market post's fetch function (tests replace it)
+FETCH: market.Fetch = market.fetch_series  # the market post's fetch function (tests replace it)
 
 
 _id = cli_clean.bounded_int()

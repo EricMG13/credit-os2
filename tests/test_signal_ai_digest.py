@@ -266,3 +266,42 @@ def test_run_once_now_while_ai_is_on_is_run_by_the_loop_as_a_manual_run(db, guar
     assert row["trigger"] == "manual"
     assert digests.owned(db, "Mara L", ident).next_run_at == at("2026-11-27 07:00")  # unchanged
     assert digests.run_due(db, later, ai_digest.Writer(db, FakeModel(), guard, later)) == []  # once
+
+
+def test_system_prompt_explains_look_back_scope_and_at_least_one_point(db, guard):
+    assert all(len(line) <= 100 for line in ai_digest.SYSTEM.splitlines())
+    lower = ai_digest.SYSTEM.lower()
+    assert "look-back stories" in lower
+    assert "before the period start" in lower
+    assert "at least 1 point" in lower
+    assert "nothing material appeared" in lower
+
+    wire = source(db)
+    story(db, wire, "Only story", NOW - timedelta(hours=1))
+    ident = make(db)
+    writer = ai_digest.Writer(db, FakeModel([ok('{"points": []}')]), guard, NOW)
+    run = digests.run_now(db, "Mara L", ident, NOW, writer)
+    assert run.outcome == "skipped"
+    assert run.reason == "no issue was written: the model's result failed its check"
+
+
+def test_digest_output_limit_has_reasoning_headroom_without_changing_hold(db, guard):
+    from deploy_workflow.model import pricing
+    from deploy_workflow.signal import ai_price
+
+    wire = source(db)
+    first = story(db, wire, "Corvane closes two plants", NOW - timedelta(hours=1))
+    ident = make(db)
+    model = FakeModel([ok(points(("Lead", "Body.", [first])))])
+    run = digests.run_now(db, "Mara L", ident, NOW, ai_digest.Writer(db, model, guard, NOW))
+    assert run.outcome == "written"
+    assert ai_digest.MAX_OUTPUT >= 12000
+    price = pricing.price_of("copilot-luna-xhigh")
+    assert price.reservation_output_tokens is not None
+    assert ai_digest.MAX_OUTPUT <= price.reservation_output_tokens
+    assert model.requests[0].max_output_tokens == ai_digest.MAX_OUTPUT
+    assert ai_price.smallest_hold("copilot-luna-xhigh") == Decimal("0.3585")
+    assert ai_price.reservation_usd(
+        "copilot-luna-xhigh",
+        ai_price.Prompt("s", "u", ai_digest.MAX_OUTPUT),
+    ) == Decimal("0.3585")

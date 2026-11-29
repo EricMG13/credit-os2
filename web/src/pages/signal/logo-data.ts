@@ -2,7 +2,13 @@
 // the `data:` URL an `img` may hold. Pure: the slice reader and the live logo store both use it.
 
 /** The image types a logo may have; anything else is no logo. */
-const TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/x-icon"];
+export const LOGO_TYPES: readonly string[] = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/x-icon",
+];
 /** A logo is small: at most this many bytes once decoded. */
 export const LOGO_BYTES = 32 * 1024;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
@@ -13,7 +19,8 @@ const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$
  * decoded and at least one byte.
  */
 export function logoUrl(type: unknown, data: unknown): string | null {
-  if (typeof type !== "string" || typeof data !== "string" || !TYPES.includes(type)) return null;
+  if (typeof type !== "string" || typeof data !== "string" || !LOGO_TYPES.includes(type))
+    return null;
   // Longer than any logo's base64 can be: not read further.
   if (data === "" || data.length > Math.ceil(LOGO_BYTES / 3) * 4) return null;
   if (!BASE64.test(data)) return null;

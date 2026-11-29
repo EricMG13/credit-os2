@@ -1365,3 +1365,51 @@ def test_the_command_takes_no_signal_address(
     monkeypatch.setattr(sys, "argv", ["react_frontend", "--root", str(root), "--port", "0"])
     main.main()
     assert launched == [root]
+
+
+def test_logo_image_route_carries_single_security_headers_raw_bytes_and_no_gzip(
+    seeded: Path, web: Path
+) -> None:
+    import struct
+
+    # Build a synthetic >256-byte compressible PNG so gzip would run if _compressible allowed it.
+    ihdr = struct.pack(">II", 16, 16) + b"\x08\x06\x00\x00\x00"
+    raw_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + ihdr + b"\x00" * 300
+    db = store.open_db(seeded)
+    with db:
+        db.execute(
+            "INSERT INTO source_logos(source_id, data, media_type, url, fetched_at, note, cleared)"
+            " VALUES(1, ?, 'image/png', 'https://a.org/favicon.ico', '2026-11-13T10:00:00+00:00',"
+            " NULL, 0)",
+            (raw_png,),
+        )
+    db.close()
+
+    with authenticated_react(seeded, web) as (server, cookie):
+        status, body, headers = call(
+            server,
+            "/signal/api/logos/1/image",
+            headers={**cookie, "Accept-Encoding": "gzip"},
+        )
+        assert status == 200
+        assert body == raw_png
+        assert header(headers, "Content-Type") == "image/png"
+        assert header(headers, "Cache-Control") == "no-store"
+        assert header(headers, "X-Content-Type-Options") == "nosniff"
+        assert header(headers, "Cross-Origin-Resource-Policy") == "same-origin"
+        assert header(headers, "Content-Security-Policy") == POLICY
+        assert header(headers, "X-Frame-Options") == "DENY"
+        assert header(headers, "Content-Encoding") is None
+
+        # Unauthenticated -> 401; unknown source -> 404
+        unauth_status, unauth_body, unauth_headers = call(server, "/signal/api/logos/1/image")
+        assert (unauth_status, json.loads(unauth_body)) == (401, {"error": NEEDS_NAME})
+        assert header(unauth_headers, "Cache-Control") == "no-store"
+        assert header(unauth_headers, "Content-Security-Policy") == POLICY
+
+        miss_status, miss_body, miss_headers = call(
+            server, "/signal/api/logos/999/image", headers=cookie
+        )
+        assert (miss_status, json.loads(miss_body)) == (404, {"error": "no logo for this source"})
+        assert header(miss_headers, "Cache-Control") == "no-store"
+        assert header(miss_headers, "Content-Security-Policy") == POLICY

@@ -347,4 +347,30 @@ describe("Admin moderation", () => {
     });
     expect(writes(service)).toEqual(["DELETE /signal/api/admin/threads/1"]);
   });
+
+  it("shows only the self-remove button on an Admin's own comment when canRemove is true", async () => {
+    await openThread(
+      withOwn({}, { canRemove: true }, (snapshot) => {
+        Object.assign(snapshot.viewer, { profileType: "admin" });
+      }),
+    );
+    const ownComment = screen.getByText("I will pull the dates.").closest("li") as HTMLElement;
+    const removeButtons = within(ownComment).getAllByRole("button", { name: /^Remove/ });
+    expect(removeButtons).toHaveLength(1);
+    expect(within(ownComment).getByRole("button", { name: "Remove your comment" })).toBeVisible();
+    expect(within(ownComment).queryByRole("button", { name: /^Remove comment by / })).toBeNull();
+  });
+
+  it("shows the single moderation Remove button on an Admin's own comment when canRemove is false", async () => {
+    await openThread(
+      withOwn({}, { canRemove: false }, (snapshot) => {
+        Object.assign(snapshot.viewer, { profileType: "admin" });
+      }),
+    );
+    const ownComment = screen.getByText("I will pull the dates.").closest("li") as HTMLElement;
+    const removeButtons = within(ownComment).getAllByRole("button", { name: /^Remove/ });
+    expect(removeButtons).toHaveLength(1);
+    expect(within(ownComment).queryByRole("button", { name: "Remove your comment" })).toBeNull();
+    expect(within(ownComment).getByRole("button", { name: "Remove comment by You" })).toBeVisible();
+  });
 });

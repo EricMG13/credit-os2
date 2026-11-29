@@ -39,6 +39,7 @@ import http.client
 import ipaddress
 import re
 import socket
+import ssl
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -130,7 +131,7 @@ class _Place:
 class Wiring:
     """The connector and clock a fetch uses; the defaults are the production values."""
 
-    connect: Connector | None = None  # None: webfetch.pinned_connection
+    connect: Connector | None = None  # None: _pinned_connection
     clock: Clock = time.monotonic
 
 
@@ -349,6 +350,32 @@ def _stored(value: str | None) -> str | None:
     return value if value is not None and _VALIDATOR.fullmatch(value) else None
 
 
+def _certifi_bundle() -> str | None:
+    try:
+        import certifi
+    except ImportError:
+        return None
+    return certifi.where()
+
+
+_CERTIFI_BUNDLE: str | None = _certifi_bundle()
+
+
+def _pinned_connection(target: ConnectionTarget) -> ConnectionLike:
+    context = webfetch.tls_context()
+    if isinstance(context, ssl.SSLContext) and _CERTIFI_BUNDLE is not None:
+        context.load_verify_locations(cafile=_CERTIFI_BUNDLE)
+    return webfetch.PinnedHTTPSConnection(
+        target.host,
+        target.ip,
+        port=target.port,
+        timeout=target.timeout,
+        context=context,
+        deadline=target.deadline,
+        clock=target.clock,
+    )
+
+
 def _run[T](
     rules: Rules,
     resolve: Resolver | None,
@@ -360,7 +387,7 @@ def _run[T](
     wiring = wiring or Wiring()
     budget = _Budget(
         _resolve if resolve is None else resolve,  # looked up now, so tests can replace it
-        webfetch.pinned_connection if wiring.connect is None else wiring.connect,
+        _pinned_connection if wiring.connect is None else wiring.connect,
         wiring.clock,
         wiring.clock() + rules.total_seconds,
         rules,
@@ -387,6 +414,7 @@ def fetch(  # noqa: PLR0913 -- the address, its two validators, and keyword-only
     declared: Declared | None = None,
     limit: int = MAX_BYTES,
     accept: str = ACCEPT,
+    user_agent: str = USER_AGENT,
 ) -> Fetched:
     """Fetch url conditionally; raise FetchRefused for any broken rule, error or bad status.
     `declared` names who is asking, for its host only (``Declared``); `limit` is the body cap (at
@@ -395,8 +423,10 @@ def fetch(  # noqa: PLR0913 -- the address, its two validators, and keyword-only
         raise FetchRefused(f"the body cap is 1 to {MAX_BYTES} bytes")
     if declared is not None and not _AGENT.fullmatch(declared.agent):
         raise FetchRefused("the declared contact is not plain text")
+    if not _AGENT.fullmatch(user_agent):
+        raise FetchRefused("the user agent is not plain text")
     over = None if limit == MAX_BYTES else f"the file is larger than {limit // 1024} KiB"
-    rules = Rules(accept=accept, max_bytes=limit, over=over)
+    rules = Rules(accept=accept, user_agent=user_agent, max_bytes=limit, over=over)
     etag = _stored(etag)  # a stored value is held to what a server may send
     modified = _stored(modified)
     validators = {"If-None-Match": etag, "If-Modified-Since": modified}

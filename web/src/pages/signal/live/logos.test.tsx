@@ -1,9 +1,14 @@
 // Source logos on the live page: each source's logo is asked of the service once, drawn in the
-// source's tile when it comes, and the letters stay whenever it does not. The stand-in service
-// answers `GET /signal/api/logos/<id>`; the images' bytes are three made-up bytes, not a picture.
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+// source's tile as a same-origin image URL when it comes, and the letters stay whenever it does
+// not. The stand-in service answers `GET /signal/api/logos/<id>/image`; the images' bytes are
+// three made-up bytes, not a picture.
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { LOGO_BYTES } from "../logo-data";
+import { SignalLogosContext, type LogoStore } from "../logos";
+import { SourceLogo } from "../parts/SourceLogo";
 import { LiveLogos, LOGOS_AT_ONCE } from "./logos";
+import { readLogo, TIMEOUT_MS } from "./service";
+import { SignalLive } from "./SignalLive";
 import {
   content,
   format2With,
@@ -17,11 +22,21 @@ import {
 
 const READ = "GET /signal/api/snapshot?format=2";
 const LOGO = "GET /signal/api/logos/";
-const PNG = { type: "image/png", data: "YWJj" };
-const PNG_URL = "data:image/png;base64,YWJj";
+const PNG_BYTES = new Uint8Array([1, 2, 3]);
+const logoImagePath = (id: string, revision = 0) =>
+  `/signal/api/logos/${id}/image${revision > 0 ? `?r=${String(revision)}` : ""}`;
+const logoImageCall = (id: string, revision = 0) => `GET ${logoImagePath(id, revision)}`;
+const imageReply =
+  (body: Uint8Array | string = PNG_BYTES, type = "image/png", status = 200) =>
+  () =>
+    new Response(typeof body === "string" ? body : Uint8Array.from(body), {
+      status,
+      headers: { "Content-Type": type },
+    });
 const TOWERS = "Tessaly Telecom agrees the sale of its towers";
 const CORVANE = "Corvane Packaging to close two plants as volumes fall";
 const FILING = "Tessaly Telecom: 8-K, current report";
+const RATINGS = "Northgate Ratings downgrades Halvorsen Marine to B+";
 
 /** The service's source ids in the format-2 sample, by the name each story carries. */
 const IDS: Record<string, string> = {
@@ -52,19 +67,26 @@ const tile = (headline: string) =>
 const images = () => Array.from(document.querySelectorAll("img"));
 const logoCalls = (calls: string[]) => calls.filter((call) => call.startsWith(LOGO));
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+async function retryViaFeedAlert(service: ReturnType<typeof serve>) {
+  service.replies.set(READ, () => Promise.reject(new TypeError("Failed to fetch")));
+  await lookAgain();
+  const alert = within(content().getByRole("alert"));
+  service.replies.delete(READ);
+  fireEvent.click(alert.getByRole("button", { name: "Retry" }));
+}
 
 describe("a source with no logo", () => {
   it("asks only for the one logo the sample says the service holds", async () => {
     // The sample's store holds a logo for source 1 (Harbour Wire) and for no other.
     const service = serve(format2With());
-    service.replies.set(`${LOGO}1`, () => Response.json(PNG));
+    service.replies.set(logoImageCall("1"), imageReply());
     showLive("#/signal/main/feed/latest");
     await title("Latest");
     await waitFor(() => {
-      expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", PNG_URL);
+      expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1"));
     });
     expect(tile(FILING)).toHaveTextContent("TT");
-    expect(service.calls).toEqual([READ, `${LOGO}1`]);
+    expect(service.calls).toEqual([READ, logoImageCall("1")]);
   });
 
   it("draws letters only and asks for nothing where a snapshot says nothing of logos", async () => {
@@ -116,7 +138,7 @@ describe("a source with a logo", () => {
     const service = serve(format2With(withLogos(["1"])));
     let answer: (reply: Response) => void = () => undefined;
     service.replies.set(
-      `${LOGO}1`,
+      logoImageCall("1"),
       () =>
         new Promise<Response>((resolve) => {
           answer = resolve;
@@ -125,30 +147,35 @@ describe("a source with a logo", () => {
     showLive("#/signal/main/feed/latest");
     await title("Latest");
     await waitFor(() => {
-      expect(logoCalls(service.calls)).toEqual([`${LOGO}1`]);
+      expect(logoCalls(service.calls)).toEqual([logoImageCall("1")]);
     });
     // Waiting: the page is drawn whole, with the letters.
     expect(tile(TOWERS)).toHaveTextContent("HW");
     const before = tile(TOWERS).className;
     await act(async () => {
-      answer(Response.json(PNG));
+      answer(imageReply()());
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     const image = tile(TOWERS).querySelector("img");
-    expect(image).toHaveAttribute("src", PNG_URL);
+    expect(image).toHaveAttribute("src", logoImagePath("1"));
     expect(image).toHaveAttribute("alt", "");
     expect(tile(TOWERS)).not.toHaveTextContent("HW");
     expect(tile(TOWERS).className).toBe(before);
     // Every story of that source has it, and no other source's tile changed.
-    expect(tile(CORVANE).querySelector("img")).toHaveAttribute("src", PNG_URL);
+    expect(tile(CORVANE).querySelector("img")).toHaveAttribute("src", logoImagePath("1"));
     expect(tile(FILING)).toHaveTextContent("TT");
-    expect(images().map((one) => one.getAttribute("src"))).toEqual(images().map(() => PNG_URL));
+    expect(images().map((one) => one.getAttribute("src"))).toEqual(
+      images().map(() => logoImagePath("1")),
+    );
+    expect(images().every((one) => !(one.getAttribute("src") ?? "").startsWith("data:"))).toBe(
+      true,
+    );
   });
 
   it("is asked for once, however often the snapshot is read again and wherever the page goes", async () => {
     const service = serve(format2With(withLogos(["1", "7"])));
-    service.replies.set(`${LOGO}1`, () => Response.json(PNG));
-    service.replies.set(`${LOGO}7`, refusal(404, "no logo for this source"));
+    service.replies.set(logoImageCall("1"), imageReply());
+    service.replies.set(logoImageCall("7"), refusal(404, "no logo for this source"));
     showLive("#/signal/main/feed/latest");
     await title("Latest");
     await waitFor(() => {
@@ -165,53 +192,65 @@ describe("a source with a logo", () => {
     await lookAgain();
     expect(service.reads()).toBeGreaterThan(3);
     // One request each: the logo that came, and the one the service does not hold.
-    expect(logoCalls(service.calls).sort()).toEqual([`${LOGO}1`, `${LOGO}7`]);
-    expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", PNG_URL);
+    expect(logoCalls(service.calls).sort()).toEqual([logoImageCall("1"), logoImageCall("7")]);
+    expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1"));
     expect(tile(FILING)).toHaveTextContent("TT");
   });
 
   it.each<[string, (init: RequestInit | undefined) => Response | Promise<Response>]>([
     ["the service holds none (404)", refusal(404, "no logo for this source")],
-    ["the service fails", refusal(500, "the service failed; see its log")],
+    ["the service fails (500)", refusal(500, "the service failed; see its log")],
     ["the request fails", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["the answer is not JSON", () => new Response("<html>", { status: 200 })],
-    ["the answer is a list", () => Response.json([PNG])],
-    ["the answer is null", () => Response.json(null)],
-    ["the type is an SVG", () => Response.json({ type: "image/svg+xml", data: "YWJj" })],
-    ["the type is a page", () => Response.json({ type: "text/html", data: "YWJj" })],
-    ["there is no type", () => Response.json({ data: "YWJj" })],
-    ["the data is no base64", () => Response.json({ type: "image/png", data: "<svg onload=x>" })],
+    ["the type is an SVG", imageReply(PNG_BYTES, "image/svg+xml")],
+    ["the type is a page", imageReply("<html>", "text/html")],
+    ["there is no type", () => new Response(Uint8Array.from(PNG_BYTES), { status: 200 })],
+    ["the body is empty", imageReply(new Uint8Array(0), "image/png")],
+    ["the image is over 32 KiB", imageReply(new Uint8Array(LOGO_BYTES + 1), "image/png")],
     [
-      "the data is an address",
-      () => Response.json({ type: "image/png", data: "https://evil.example/x.png" }),
-    ],
-    ["the data is empty", () => Response.json({ type: "image/png", data: "" })],
-    [
-      "the image is over 32 KiB",
+      "Content-Length is non-numeric",
       () =>
-        Response.json({ type: "image/png", data: "A".repeat((LOGO_BYTES / 4 + 1) * 4 + 16384) }),
+        new Response(Uint8Array.from(PNG_BYTES), {
+          status: 200,
+          headers: { "Content-Type": "image/png", "Content-Length": "abc" },
+        }),
     ],
-  ])("keeps the letters when %s, and does not ask again", async (_, reply) => {
+    [
+      "Content-Length is zero",
+      () =>
+        new Response(Uint8Array.from(PNG_BYTES), {
+          status: 200,
+          headers: { "Content-Type": "image/png", "Content-Length": "0" },
+        }),
+    ],
+    [
+      "Content-Length is over 32 KiB",
+      () =>
+        new Response(Uint8Array.from(PNG_BYTES), {
+          status: 200,
+          headers: { "Content-Type": "image/png", "Content-Length": String(LOGO_BYTES + 1) },
+        }),
+    ],
+  ])("keeps the letters when %s, and does not ask again on snapshot re-read", async (_, reply) => {
     const service = serve(format2With(withLogos(["1"])));
-    service.replies.set(`${LOGO}1`, reply);
+    service.replies.set(logoImageCall("1"), reply);
     showLive("#/signal/main/feed/latest");
     await title("Latest");
     await waitFor(() => {
-      expect(logoCalls(service.calls)).toEqual([`${LOGO}1`]);
+      expect(logoCalls(service.calls)).toEqual([logoImageCall("1")]);
     });
     await settle();
     await lookAgain();
     await settle();
     expect(tile(TOWERS)).toHaveTextContent("HW");
     expect(images()).toEqual([]);
-    expect(logoCalls(service.calls)).toEqual([`${LOGO}1`]);
+    expect(logoCalls(service.calls)).toEqual([logoImageCall("1")]);
     // The feed itself is untouched: no alert, the stories as they were.
     expect(content().queryByRole("alert")).toBeNull();
   });
 
   it("goes back to the letters when the image itself cannot be drawn", async () => {
     const service = serve(format2With(withLogos(["1"])));
-    service.replies.set(`${LOGO}1`, () => Response.json(PNG));
+    service.replies.set(logoImageCall("1"), imageReply());
     showLive("#/signal/main/feed/latest");
     await title("Latest");
     await waitFor(() => {
@@ -221,52 +260,52 @@ describe("a source with a logo", () => {
     expect(tile(TOWERS).querySelector("img")).toBeNull();
     expect(tile(TOWERS)).toHaveTextContent("HW");
     // What the browser cannot draw once it cannot draw again: every tile of that source has its
-    // letters, none tries the image, and the service is not asked a second time.
+    // letters, none tries the image, and the service is not asked a second time on re-read.
     expect(tile(CORVANE).querySelector("img")).toBeNull();
     expect(tile(CORVANE)).toHaveTextContent("HW");
     await lookAgain();
     expect(images()).toEqual([]);
-    expect(logoCalls(service.calls)).toEqual([`${LOGO}1`]);
+    expect(logoCalls(service.calls)).toEqual([logoImageCall("1")]);
   });
 
   it("is drawn in the Sources table and in a thread's story too, from the one request", async () => {
     const service = serve(format2With(withLogos(["1", "4"])));
-    service.replies.set(`${LOGO}1`, () => Response.json(PNG));
-    service.replies.set(`${LOGO}4`, () => Response.json({ type: "image/x-icon", data: "YWI=" }));
+    service.replies.set(logoImageCall("1"), imageReply(PNG_BYTES, "image/png"));
+    service.replies.set(logoImageCall("4"), imageReply(PNG_BYTES, "image/x-icon"));
     showLive("#/signal/main/settings/sources");
     await title("Settings");
     const tileOf = (name: string) =>
       content().getByText(name, { selector: "b" }).previousElementSibling as HTMLElement;
     await waitFor(() => {
-      expect(tileOf("Harbour Wire").querySelector("img")).toHaveAttribute("src", PNG_URL);
+      expect(tileOf("Harbour Wire").querySelector("img")).toHaveAttribute(
+        "src",
+        logoImagePath("1"),
+      );
     });
     expect(tileOf("Northgate Ratings").querySelector("img")).toHaveAttribute(
       "src",
-      "data:image/x-icon;base64,YWI=",
+      logoImagePath("4"),
     );
     expect(tileOf("Regulatory Gazette").querySelector("img")).toBeNull();
     expect(tileOf("Regulatory Gazette").querySelector("svg")).not.toBeNull();
     await go("#/signal/main/group/1/thread/1");
     const panel = await screen.findByRole("dialog", { name: "Thread" });
     await waitFor(() => {
-      expect(panel.querySelector("article img")).toHaveAttribute("src", PNG_URL);
+      expect(panel.querySelector("article img")).toHaveAttribute("src", logoImagePath("1"));
     });
-    expect(logoCalls(service.calls).sort()).toEqual([`${LOGO}1`, `${LOGO}4`]);
+    expect(logoCalls(service.calls).sort()).toEqual([logoImageCall("1"), logoImageCall("4")]);
   });
 
-  it("never gives an image an address that is not a data: URL, whatever the service sends", async () => {
+  it("never gives an image an address that is not a same-origin logo path, whatever the service sends", async () => {
     const service = serve(format2With(withLogos(["1", "3", "4", "5", "7", "9"])));
-    service.replies.set(`${LOGO}1`, () => Response.json(PNG));
-    service.replies.set(`${LOGO}3`, () =>
+    service.replies.set(logoImageCall("1"), imageReply(PNG_BYTES, "image/png; charset=utf-8"));
+    service.replies.set(logoImageCall("3"), () =>
       Response.json({ type: "image/png", data: "YWJj", url: "https://evil.example/logo.png" }),
     );
-    service.replies.set(`${LOGO}4`, () =>
-      Response.json({ type: "https://evil.example/x.png", data: "YWJj" }),
-    );
-    service.replies.set(`${LOGO}5`, () => Response.json("https://evil.example/logo.png"));
-    service.replies.set(`${LOGO}7`, () =>
-      Response.json({ type: 'image/png" onerror="alert(1)', data: "YWJj" }),
-    );
+    service.replies.set(logoImageCall("4"), imageReply(PNG_BYTES, "image/svg+xml"));
+    service.replies.set(logoImageCall("5"), () => Response.json("https://evil.example/logo.png"));
+    service.replies.set(logoImageCall("7"), imageReply("<svg onload=x>", "text/html"));
+    service.replies.set(logoImageCall("9"), imageReply(PNG_BYTES, "application/octet-stream"));
     showLive("#/signal/main/feed/latest");
     await title("Latest");
     await waitFor(() => {
@@ -275,23 +314,195 @@ describe("a source with a logo", () => {
     await settle();
     const sources = images().map((image) => image.getAttribute("src") ?? "");
     expect(sources.length).toBeGreaterThan(0);
-    expect(sources.filter((src) => !src.startsWith("data:image/"))).toEqual([]);
-    expect(new Set(sources)).toEqual(new Set([PNG_URL]));
+    expect(sources.filter((src) => !src.startsWith("/signal/api/logos/"))).toEqual([]);
+    expect(new Set(sources)).toEqual(new Set([logoImagePath("1")]));
     expect(document.body.innerHTML).not.toContain("evil.example");
+  });
+
+  it("recovers transient 401/500 failures via Retry without refetching already-loaded logos", async () => {
+    const service = serve(format2With(withLogos(["1", "4"])));
+    service.replies.set(logoImageCall("1"), imageReply());
+    service.replies.set(logoImageCall("4"), refusal(401, "sign in again"));
+    showLive("#/signal/main/feed/latest");
+    await title("Latest");
+    await waitFor(() => {
+      expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1"));
+    });
+    await settle();
+    expect(tile(RATINGS)).toHaveTextContent("NR");
+    expect(tile(RATINGS).querySelector("img")).toBeNull();
+
+    // Flip source 4 to succeed on revision 1, trigger a snapshot failure so Retry calls actions.refresh().
+    service.replies.set(logoImageCall("4", 1), imageReply());
+    await retryViaFeedAlert(service);
+
+    await waitFor(() => {
+      expect(tile(RATINGS).querySelector("img")).toHaveAttribute("src", logoImagePath("4", 1));
+    });
+    expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1"));
+    expect(logoCalls(service.calls)).toEqual([
+      logoImageCall("1"),
+      logoImageCall("4"),
+      logoImageCall("4", 1),
+    ]);
+  });
+
+  it("recovers transient and loaded logos when profileRevision changes", async () => {
+    const service = serve(format2With(withLogos(["1", "4"])));
+    service.replies.set(logoImageCall("1"), imageReply());
+    service.replies.set(logoImageCall("4"), refusal(500, "temporary error"));
+    window.location.hash = "#/signal/main/feed/latest";
+    const view = render(<SignalLive profileRevision={0} />);
+    await title("Latest");
+    await waitFor(() => {
+      expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1"));
+    });
+    await settle();
+    expect(tile(RATINGS)).toHaveTextContent("NR");
+
+    service.replies.set(logoImageCall("1", 1), imageReply());
+    service.replies.set(logoImageCall("4", 1), imageReply());
+    view.rerender(<SignalLive profileRevision={1} />);
+
+    await waitFor(() => {
+      expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1", 1));
+      expect(tile(RATINGS).querySelector("img")).toHaveAttribute("src", logoImagePath("4", 1));
+    });
+  });
+
+  it("recovers an <img onError> broken tile after Retry and profileRevision reset", async () => {
+    const service = serve(format2With(withLogos(["1"])));
+    service.replies.set(logoImageCall("1"), imageReply());
+    service.replies.set(logoImageCall("1", 1), imageReply());
+    service.replies.set(logoImageCall("1", 2), imageReply());
+    window.location.hash = "#/signal/main/feed/latest";
+    const view = render(<SignalLive profileRevision={0} />);
+    await title("Latest");
+    await waitFor(() => {
+      expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1"));
+    });
+    fireEvent.error(tile(TOWERS).querySelector("img") as HTMLImageElement);
+    expect(tile(TOWERS).querySelector("img")).toBeNull();
+    expect(tile(TOWERS)).toHaveTextContent("HW");
+
+    // Retry recovers the broken tile on revision 1.
+    await retryViaFeedAlert(service);
+    await waitFor(() => {
+      expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1", 1));
+    });
+
+    // Break again and recover via profileRevision reset on revision 2.
+    fireEvent.error(tile(TOWERS).querySelector("img") as HTMLImageElement);
+    expect(tile(TOWERS).querySelector("img")).toBeNull();
+    view.rerender(<SignalLive profileRevision={1} />);
+    await waitFor(() => {
+      expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1", 2));
+    });
+  });
+
+  it("clears SourceLogo broken latch when url transitions through null back to the same URL", () => {
+    let url: string | null = "/signal/api/logos/1/image";
+    const listeners = new Set<() => void>();
+    const store: LogoStore = {
+      read: () => url,
+      want: () => undefined,
+      subscribe: (_id, listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      broken: () => {
+        url = null;
+        for (const listener of listeners) listener();
+      },
+    };
+    render(
+      <SignalLogosContext value={store}>
+        <SourceLogo source={{ id: "1", logo: true }} inset="p-1">
+          <span>HW</span>
+        </SourceLogo>
+      </SignalLogosContext>,
+    );
+    fireEvent.error(screen.getByRole("presentation", { hidden: true }));
+    expect(screen.queryByRole("presentation", { hidden: true })).toBeNull();
+    expect(screen.getByText("HW")).toBeInTheDocument();
+
+    act(() => {
+      url = "/signal/api/logos/1/image";
+      for (const listener of listeners) listener();
+    });
+    expect(screen.getByRole("presentation", { hidden: true })).toHaveAttribute(
+      "src",
+      "/signal/api/logos/1/image",
+    );
+  });
+
+  it("clears SourceLogo broken latch when url transitions directly to a new revision URL without null", () => {
+    let url: string | null = "/signal/api/logos/1/image";
+    const listeners = new Set<() => void>();
+    const store: LogoStore = {
+      read: () => url,
+      want: () => undefined,
+      subscribe: (_id, listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      broken: () => undefined,
+    };
+    render(
+      <SignalLogosContext value={store}>
+        <SourceLogo source={{ id: "1", logo: true }} inset="p-1">
+          <span>HW</span>
+        </SourceLogo>
+      </SignalLogosContext>,
+    );
+    fireEvent.error(screen.getByRole("presentation", { hidden: true }));
+    expect(screen.queryByRole("presentation", { hidden: true })).toBeNull();
+
+    act(() => {
+      url = "/signal/api/logos/1/image?r=1";
+      for (const listener of listeners) listener();
+    });
+    expect(screen.getByRole("presentation", { hidden: true })).toHaveAttribute(
+      "src",
+      "/signal/api/logos/1/image?r=1",
+    );
+
+    // Returning to the earlier URL without passing through null must not stay latched as broken.
+    act(() => {
+      url = "/signal/api/logos/1/image";
+      for (const listener of listeners) listener();
+    });
+    expect(screen.getByRole("presentation", { hidden: true })).toHaveAttribute(
+      "src",
+      "/signal/api/logos/1/image",
+    );
   });
 });
 
 describe("the logo store", () => {
   /** A stand-in service whose logo requests wait until answered, recording each request's signal. */
-  function waiting() {
-    const out: { id: string; signal: AbortSignal; answer: (reply: Response) => void }[] = [];
+  function waiting(rejectOnAbort = true) {
+    const out: {
+      id: string;
+      path: string;
+      signal: AbortSignal;
+      answer: (reply: Response) => void;
+    }[] = [];
     const fetch = vi.fn((path: string, init?: RequestInit) => {
       const signal = init?.signal ?? new AbortController().signal;
+      const match = /^\/signal\/api\/logos\/([^/]+)\/image/.exec(path);
+      const id = match?.[1] ?? path;
       return new Promise<Response>((resolve, reject) => {
-        out.push({ id: path.replace("/signal/api/logos/", ""), signal, answer: resolve });
-        signal.addEventListener("abort", () => {
-          reject(new DOMException("The operation was aborted.", "AbortError"));
-        });
+        out.push({ id, path, signal, answer: resolve });
+        if (rejectOnAbort) {
+          signal.addEventListener("abort", () => {
+            reject(new DOMException("The operation was aborted.", "AbortError"));
+          });
+        }
       });
     });
     vi.stubGlobal("fetch", fetch);
@@ -306,10 +517,10 @@ describe("the logo store", () => {
     for (const id of ["1", "2", "3", "4", "5", "6"]) logos.want(id);
     expect(LOGOS_AT_ONCE).toBe(4);
     expect(out.map((one) => one.id)).toEqual(["1", "2", "3", "4"]);
-    out[1]?.answer(Response.json(PNG));
+    out[1]?.answer(imageReply()());
     await turn();
     expect(out.map((one) => one.id)).toEqual(["1", "2", "3", "4", "5"]);
-    expect(logos.read("2")).toBe(PNG_URL);
+    expect(logos.read("2")).toBe(logoImagePath("2"));
     expect(logos.read("1")).toBeNull();
     out[0]?.answer(Response.json({}, { status: 404 }));
     await turn();
@@ -339,15 +550,15 @@ describe("the logo store", () => {
     logos.subscribe("2", () => heard.push("2"));
     logos.subscribe("3", () => heard.push("3"));
     for (const id of ["1", "2", "3"]) logos.want(id);
-    out[1]?.answer(Response.json(PNG));
-    out[2]?.answer(Response.json({ type: "text/html", data: "YWJj" }));
+    out[1]?.answer(imageReply()());
+    out[2]?.answer(imageReply("<html>", "text/html")());
     await turn();
     expect(heard).toEqual(["2"]);
     stop();
-    out[0]?.answer(Response.json(PNG));
+    out[0]?.answer(imageReply()());
     await turn();
     expect(heard).toEqual(["2"]);
-    expect(logos.read("1")).toBe(PNG_URL);
+    expect(logos.read("1")).toBe(logoImagePath("1"));
   });
 
   it("forgets a logo the browser could not draw, and tells its tiles", async () => {
@@ -361,9 +572,9 @@ describe("the logo store", () => {
     logos.want("1");
     logos.broken("1");
     expect(heard).toBe(0);
-    out[0]?.answer(Response.json(PNG));
+    out[0]?.answer(imageReply()());
     await turn();
-    expect([logos.read("1"), heard]).toEqual([PNG_URL, 1]);
+    expect([logos.read("1"), heard]).toEqual([logoImagePath("1"), 1]);
     logos.broken("1");
     logos.broken("1");
     expect([logos.read("1"), heard]).toEqual([null, 2]);
@@ -390,9 +601,210 @@ describe("the logo store", () => {
     await turn();
     expect(out.slice(4).map((one) => one.id)).toEqual(["5", "1", "2", "3"]);
     expect(out.slice(4).every((one) => !one.signal.aborted)).toBe(true);
-    for (const one of out.slice(4)) one.answer(Response.json(PNG));
+    for (const one of out.slice(4)) one.answer(imageReply()());
     await turn();
     expect(out.slice(8).map((one) => one.id)).toEqual(["4", "6"]);
+  });
+
+  it("drains queued and aborted requests without stalling on rapid close() -> open()", async () => {
+    const out = waiting();
+    const logos = new LiveLogos();
+    logos.open();
+    for (const id of ["1", "2", "3", "4", "5", "6"]) logos.want(id);
+    expect(out).toHaveLength(4);
+    // Re-open immediately before the aborted in-flight promises settle.
+    logos.close();
+    logos.open();
+    await turn();
+    expect(out.slice(4).map((one) => one.id)).toEqual(["5", "6", "1", "2"]);
+    for (const one of out.slice(4)) one.answer(imageReply()());
+    await turn();
+    expect(out.slice(8).map((one) => one.id)).toEqual(["3", "4"]);
+    for (const one of out.slice(8)) one.answer(imageReply()());
+    await turn();
+    for (const id of ["1", "2", "3", "4", "5", "6"]) {
+      expect(logos.read(id)).toBe(logoImagePath(id));
+    }
+  });
+
+  it("ignores stale pre-reset in-flight responses settling after reset()", async () => {
+    const out = waiting(false);
+    const logos = new LiveLogos();
+    logos.open();
+    logos.subscribe("1", () => undefined);
+    logos.want("1");
+    expect(out.map((one) => one.path)).toEqual([logoImagePath("1")]);
+
+    logos.reset();
+    await turn();
+    expect(out.map((one) => one.path)).toEqual([logoImagePath("1"), logoImagePath("1", 1)]);
+
+    // Stale pre-reset response settles with 404 after reset: must not poison generation 1.
+    out[0]?.answer(Response.json({}, { status: 404 }));
+    await turn();
+    expect(logos.read("1")).toBeNull();
+
+    // New generation response succeeds.
+    out[1]?.answer(imageReply()());
+    await turn();
+    expect(logos.read("1")).toBe(logoImagePath("1", 1));
+  });
+
+  it("classifies timeouts and 408/429 responses as transient without throwing", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn((_path: string, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        });
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const pending = readLogo("1", new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    expect(await pending).toEqual({ kind: "transient" });
+    vi.useRealTimers();
+
+    for (const status of [408, 429]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => Promise.resolve(new Response(null, { status }))),
+      );
+      expect(await readLogo("1", new AbortController().signal)).toEqual({ kind: "transient" });
+    }
+  });
+
+  it("handles full-capacity reset() at LOGOS_AT_ONCE whether opened or closed", async () => {
+    const ids = ["1", "2", "3", "4", "5"];
+    // Case 1: opened === true at full capacity (4 in flight, 1 waiting)
+    {
+      const out = waiting(false);
+      const logos = new LiveLogos();
+      logos.open();
+      for (const id of ids) {
+        logos.subscribe(id, () => undefined);
+        logos.want(id);
+      }
+      expect(out).toHaveLength(LOGOS_AT_ONCE);
+
+      logos.reset();
+      await turn();
+      // All 4 slots remain occupied by unsettled stale requests; no ?r=1 request starts yet.
+      expect(out).toHaveLength(LOGOS_AT_ONCE);
+
+      out[0]?.answer(Response.json({}, { status: 404 }));
+      out[1]?.answer(Response.json({ error: "temporary error" }, { status: 500 }));
+      out[2]?.answer(imageReply()());
+      out[3]?.answer(Response.json({}, { status: 404 }));
+      await turn();
+
+      // None of the stale responses poisoned known; 4 of the 5 re-queued listeners start at ?r=1.
+      for (const id of ids) expect(logos.read(id)).toBeNull();
+      expect(out).toHaveLength(LOGOS_AT_ONCE * 2);
+      expect(out.slice(4).map((one) => one.path)).toEqual(
+        ids.slice(0, 4).map((id) => logoImagePath(id, 1)),
+      );
+
+      out[4]?.answer(imageReply()());
+      await turn();
+      expect(out).toHaveLength(LOGOS_AT_ONCE * 2 + 1);
+      expect(out[8]?.path).toBe(logoImagePath("5", 1));
+
+      for (const one of out.slice(5)) one.answer(imageReply()());
+      await turn();
+      for (const id of ids) expect(logos.read(id)).toBe(logoImagePath(id, 1));
+    }
+
+    // Case 2: opened === false (closed while 4 requests are in flight) before reset()
+    {
+      const out = waiting(false);
+      const logos = new LiveLogos();
+      logos.open();
+      for (const id of ids) {
+        logos.subscribe(id, () => undefined);
+        logos.want(id);
+      }
+      expect(out).toHaveLength(LOGOS_AT_ONCE);
+
+      logos.close();
+      logos.reset();
+      for (const one of out) one.answer(imageReply()());
+      await turn();
+      // Nothing starts while closed, and stale responses do not populate known.
+      expect(out).toHaveLength(LOGOS_AT_ONCE);
+      for (const id of ids) expect(logos.read(id)).toBeNull();
+
+      logos.open();
+      await turn();
+      expect(out).toHaveLength(LOGOS_AT_ONCE * 2);
+      for (const one of out.slice(4)) one.answer(imageReply()());
+      await turn();
+      expect(out).toHaveLength(LOGOS_AT_ONCE * 2 + 1);
+      out[8]?.answer(imageReply()());
+      await turn();
+      for (const id of ids) expect(logos.read(id)).toBe(logoImagePath(id, 1));
+    }
+  });
+
+  it("clears the timeout and outer abort listener when readLogo settles or aborts", async () => {
+    vi.useFakeTimers();
+    const clearSpy = vi.spyOn(globalThis, "clearTimeout");
+    try {
+      // Fast settle clears timer and removes the exact abort listener.
+      {
+        const outer = new AbortController();
+        const addSpy = vi.spyOn(outer.signal, "addEventListener");
+        const removeSpy = vi.spyOn(outer.signal, "removeEventListener");
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(() => Promise.resolve(imageReply()())),
+        );
+        expect(await readLogo("1", outer.signal)).toEqual({
+          kind: "ok",
+          url: logoImagePath("1"),
+        });
+        expect(clearSpy).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(addSpy).toHaveBeenCalledTimes(1);
+        expect(removeSpy).toHaveBeenCalledTimes(1);
+        expect(addSpy.mock.calls[0]?.[0]).toBe("abort");
+        expect(removeSpy.mock.calls[0]?.[0]).toBe("abort");
+        expect(removeSpy.mock.calls[0]?.[1]).toBe(addSpy.mock.calls[0]?.[1]);
+        await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+        expect(vi.getTimerCount()).toBe(0);
+      }
+
+      // Outer abort also clears timer and removes the exact abort listener.
+      {
+        clearSpy.mockClear();
+        const outer = new AbortController();
+        const addSpy = vi.spyOn(outer.signal, "addEventListener");
+        const removeSpy = vi.spyOn(outer.signal, "removeEventListener");
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(
+            (_path: string, init?: RequestInit) =>
+              new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener("abort", () => {
+                  reject(new DOMException("The operation was aborted.", "AbortError"));
+                });
+              }),
+          ),
+        );
+        const pending = readLogo("1", outer.signal);
+        expect(vi.getTimerCount()).toBe(1);
+        outer.abort();
+        expect(await pending).toEqual({ kind: "aborted" });
+        expect(clearSpy).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(addSpy).toHaveBeenCalledTimes(1);
+        expect(removeSpy).toHaveBeenCalledTimes(1);
+        expect(removeSpy.mock.calls[0]?.[1]).toBe(addSpy.mock.calls[0]?.[1]);
+      }
+    } finally {
+      clearSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -400,7 +812,7 @@ describe("leaving the page", () => {
   it("gives up the logo requests still out", async () => {
     const service = serve(format2With(withLogos(["1"])));
     let signal: AbortSignal | undefined;
-    service.replies.set(`${LOGO}1`, (init) => {
+    service.replies.set(logoImageCall("1"), (init) => {
       signal = init?.signal ?? undefined;
       return new Promise<Response>(() => undefined);
     });
