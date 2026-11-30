@@ -114,6 +114,32 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  browser-review-evidence:
+    name: recover retained synthetic browser review evidence
+    if: github.event_name == 'pull_request' && github.head_ref == 'codex/gemini-wip-browser-proof'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: read the exact focused browser artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="$RUNNER_TEMP/connected-focused.zip"
+          gh api 'repos/EricMG13/credit-os2/actions/artifacts/15373215220/zip' > "$archive"
+          printf '%s  %s\n' 654ea38ee246b986229d67577c5133e6fd263d50d9d1b93b26c0ae7881bf1ba5 "$archive" | sha256sum --check
+          proof_dir="$RUNNER_TEMP/connected-focused"
+          unzip -q "$archive" -d "$proof_dir"
+          mapfile -t manifests < <(find "$proof_dir" -name proof.json -type f)
+          test "${#manifests[@]}" -eq 1
+          node web/scripts/emit-proof-evidence.mjs "${manifests[0]}" \
+            1dbaeb9f3f7a83110743145714387dbefc59dc84 8dc689b5a73ee0cda0a214baa9a0c74d07887816
+
   secrets:
     name: gitleaks over tracked files
     runs-on: ubuntu-latest
