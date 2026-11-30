@@ -62,7 +62,7 @@ describe("AccountControl", () => {
     expect(trigger).toHaveClass("outline-focus-ring");
     fireEvent.click(trigger);
     expect(screen.getByText("Reader profile")).toBeInTheDocument();
-    const passcode = screen.getByLabelText("Admin passcode");
+    const passcode = screen.getByLabelText("Access passcode");
     fireEvent.change(passcode, { target: { value: "actual-passcode" } });
     fireEvent.click(screen.getByRole("button", { name: "Use passcode" }));
 
@@ -106,7 +106,7 @@ describe("AccountControl", () => {
     const onProfileUpdated = vi.fn();
     render(<AccountControl navigate={vi.fn()} onProfileUpdated={onProfileUpdated} />);
     fireEvent.click(await screen.findByRole("button", { name: /Ada Analyst.*Reader/ }));
-    fireEvent.change(screen.getByLabelText("Admin passcode"), { target: { value: submitted } });
+    fireEvent.change(screen.getByLabelText("Access passcode"), { target: { value: submitted } });
     fireEvent.click(screen.getByRole("button", { name: "Use passcode" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("That passcode was not accepted.");
@@ -131,7 +131,7 @@ describe("AccountControl", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<AccountControl navigate={vi.fn()} onProfileUpdated={onProfileUpdated} />);
     fireEvent.click(await screen.findByRole("button", { name: /Ada Analyst.*Reader/ }));
-    fireEvent.change(screen.getByLabelText("Admin passcode"), {
+    fireEvent.change(screen.getByLabelText("Access passcode"), {
       target: { value: "submitted-passcode" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Use passcode" }));
@@ -187,7 +187,7 @@ describe("AccountControl", () => {
     fireEvent.click(trigger);
     expect(screen.getByText("Eric Green")).toBeInTheDocument();
     expect(screen.getByText("Admin profile · Local work-PC mode")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Admin passcode")).toBeNull();
+    expect(screen.queryByLabelText("Access passcode")).toBeNull();
     expect(screen.queryByRole("button", { name: "Use passcode" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
   });

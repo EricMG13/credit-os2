@@ -311,8 +311,9 @@ def _static_cache(path: str, relative: str, *, sign_in: bool = False) -> str | N
 def _app_page(path: str, *, signal: bool = False, sign_in: bool = False) -> bool:
     """Whether ``path`` is a page of the app; ``/signal`` only where Signal is hosted."""
     return bool(
-        path in {"/", "/index.html", "/start", "/runs", "/coverage", "/landing", "/admin"}
-        or path in {"/start/", "/runs/", "/coverage/", "/landing/", "/admin/"}
+        path in {"/", "/index.html"}
+        or path.removesuffix("/")
+        in {"/start", "/runs", "/coverage", "/landing", "/admin", "/settings", "/help"}
         or (sign_in and path in {"/workspace", "/workspace/"})
         or (signal and path in signal_host.PAGE_PATHS)
         or RUN_PAGE.fullmatch(path)
@@ -772,6 +773,33 @@ def _ensure_local_account(accounts: Path, local_user: str) -> int:
         db.close()
 
 
+def _connected_scheduler(
+    root: Path,
+    launcher: tuple[str, ...] | None,
+    copilot_models: Mapping[str, frozenset[str]] | None,
+) -> Scheduler:
+    if launcher is not None:
+        from proof import launcher_command
+        from proof.admission import submission_blocker
+
+        return Scheduler(
+            Settings(
+                root,
+                launcher=launcher,
+                poll_seconds=0.2,
+                copilot_models=None,
+                submission_blocker=submission_blocker if launcher == launcher_command() else None,
+            )
+        )
+    return Scheduler(
+        Settings(
+            root,
+            teams=teams.config_from_environment(teams.CONNECTED_PAGES),
+            copilot_models=copilot_models or {},
+        )
+    )
+
+
 @contextmanager
 def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     root: Path,
@@ -844,16 +872,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         sign_in=accounts is not None,
     )
     context = _form_template(synthetic=synthetic)
-    settings = (  # Teams cards are for real runs only: a synthetic service never posts
-        Settings(
-            root,
-            teams=teams.config_from_environment(teams.CONNECTED_PAGES),
-            copilot_models=copilot_models or {},
-        )
-        if launcher is None
-        else Settings(root, launcher=launcher, poll_seconds=0.2, copilot_models=None)
-    )
-    scheduler = Scheduler(settings)
+    scheduler = _connected_scheduler(root, launcher, copilot_models)
     context["copilot_models"] = scheduler.model_choices
     handler = _handler(dist, page, context, read_only=read_only, signal=hosted)
     handler.accounts = accounts

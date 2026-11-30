@@ -35,6 +35,8 @@ export type ConcentrationDimension =
 export type HeadroomStatus = "ok" | "warning" | "breach";
 
 export type ConcentrationEntry = {
+  /** The grouping key: an obligor's Coverage key, so same-name obligors stay separate. */
+  key: string;
   dimension: ConcentrationDimension;
   label: string;
   weightPct: number;
@@ -196,7 +198,7 @@ function sumByGroup(
   joined: readonly JoinedHolding[],
   labelFn: (row: JoinedHolding) => string,
   keyFn?: (row: JoinedHolding, label: string) => string,
-): Map<string, number> {
+): Map<string, { label: string; weightPct: number }> {
   const buckets = new Map<string, { label: string; weightPct: number }>();
   for (const row of joined) {
     const rawLabel = labelFn(row).trim() || labelFn(row);
@@ -209,11 +211,7 @@ function sumByGroup(
       buckets.set(key, { label: rawLabel, weightPct: w });
     }
   }
-  const totals = new Map<string, number>();
-  for (const bucket of buckets.values()) {
-    totals.set(bucket.label, bucket.weightPct);
-  }
-  return totals;
+  return buckets;
 }
 
 /** Computes multi-dimensional concentration exposures and mandate headroom alerts (<10% warning, >cap breach). */
@@ -223,15 +221,19 @@ export function computeConcentration(
 ): ConcentrationEntry[] {
   const pushEntries = (
     dimension: ConcentrationDimension,
-    map: Map<string, number>,
+    map: ReturnType<typeof sumByGroup>,
     capFor: (label: string) => number | null,
   ): ConcentrationEntry[] =>
     [...map.entries()]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([label, weightPct]) => {
+      .sort(
+        ([keyA, a], [keyB, b]) =>
+          b.weightPct - a.weightPct || a.label.localeCompare(b.label) || keyA.localeCompare(keyB),
+      )
+      .map(([key, { label, weightPct }]) => {
         const capPct = capFor(label);
         const validCap = capPct !== null && Number.isFinite(capPct) && capPct >= 0;
         return {
+          key,
           dimension,
           label,
           weightPct,
@@ -378,7 +380,6 @@ export function simulateWhatIfTrade(
   if (sellIndices.length === 0 || !Number.isFinite(sellBeforePct) || sellBeforePct <= 0) {
     return null;
   }
-  const sellRow = joined[sellIndices[0] as number] as JoinedHolding;
   const requested = Number.isFinite(trade.amountPct) && trade.amountPct > 0 ? trade.amountPct : 0;
   const appliedPct = Math.min(sellBeforePct, requested);
   if (!Number.isFinite(appliedPct) || appliedPct <= 0) return null;
@@ -416,21 +417,19 @@ export function simulateWhatIfTrade(
   let buyRating: string;
   let buySeniority: string;
   let buyCurrency: string;
-  let buyDisplayName: string;
   if (buyIndices.length > 0) {
     const buyTarget = afterHoldings[buyIndices[0] as number] as HoldingInput;
     buyTarget.weightPct += appliedPct;
     buyRating = buyTarget.rating;
     buySeniority = buyTarget.seniority;
     buyCurrency = buyTarget.currency;
-    buyDisplayName = matchedBuy?.name ?? buyTarget.issuer;
   } else {
     buyRating = trade.buyRating?.trim() || "Unrated";
     buySeniority = trade.buySeniority?.trim() || "Unspecified";
     buyCurrency = normalizeCurrency(trade.buyCurrency);
-    buyDisplayName = matchedBuy?.name ?? trade.buyIssuer.trim();
     afterHoldings.push({
-      issuer: buyDisplayName,
+      // The Coverage key, not the display name, so a shared name cannot re-match another obligor.
+      issuer: matchedBuy?.key ?? trade.buyIssuer.trim(),
       weightPct: appliedPct,
       rating: buyRating,
       seniority: buySeniority,
@@ -446,17 +445,10 @@ export function simulateWhatIfTrade(
 
   const obligorStatus = (
     entries: readonly ConcentrationEntry[],
-    issuerName: string,
-  ): HeadroomStatus => {
-    const targetKey = canonicalObligorKey(issuerName, data.issuers);
-    return (
-      entries.find(
-        (entry) =>
-          entry.dimension === "Single-Obligor" &&
-          canonicalObligorKey(entry.label, data.issuers) === targetKey,
-      )?.status ?? "ok"
-    );
-  };
+    targetKey: string,
+  ): HeadroomStatus =>
+    entries.find((entry) => entry.dimension === "Single-Obligor" && entry.key === targetKey)
+      ?.status ?? "ok";
 
   const sectorMapBefore = new Map(
     beforeConc.filter((e) => e.dimension === "Sector").map((e) => [normalizeKey(e.label), e]),
@@ -506,11 +498,8 @@ export function simulateWhatIfTrade(
     afterBreaches: countStatus(afterConc, "breach"),
     beforeWarnings: countStatus(beforeConc, "warning"),
     afterWarnings: countStatus(afterConc, "warning"),
-    sellObligorAfterStatus: obligorStatus(
-      afterConc,
-      sellRow.matchedIssuer?.name ?? sellRow.input.issuer,
-    ),
-    buyObligorAfterStatus: obligorStatus(afterConc, buyDisplayName),
+    sellObligorAfterStatus: obligorStatus(afterConc, sellKey),
+    buyObligorAfterStatus: obligorStatus(afterConc, buyKey),
     sectorImpacts,
   };
 }

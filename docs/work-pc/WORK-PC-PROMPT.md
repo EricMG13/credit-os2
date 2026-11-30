@@ -13,6 +13,7 @@ every edit must come from the download or from an adaptation already in my copy.
 - `<ADAPTED>`: my working copy, already adapted to this PC. This is what you update.
 
 `<DOWNLOAD>/docs/work-pc/README.md` explains the change packs and the tool used below.
+For live Sector RV inputs, follow the [Sector RV setup and acceptance checks](WORK-PC-INIT-PROMPT.md#sector-rv-on-the-work-pc) when syncing the adapted copy.
 
 ## 1. Back up and gather
 

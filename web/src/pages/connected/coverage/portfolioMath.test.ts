@@ -87,6 +87,35 @@ function sampleCoverage(): Coverage {
 }
 
 describe("portfolioMath", () => {
+  it("keeps same-name obligors separate through concentration and a trim against the cap", () => {
+    const data = sampleCoverage();
+    data.issuers = data.issuers.map((issuer) =>
+      issuer.key === "gamma" ? issuer : { ...issuer, name: "Same name" },
+    );
+    const held = parseHoldingsCsv("issuer,weightPct\nalpha,7.5\nbeta,2.5").holdings;
+    const joined = joinHoldingsWithCoverage(held, data);
+    const caps = { ...DEFAULT_MANDATE_CAPS, singleObligorMaxPct: 5 };
+    expect(
+      computeConcentration(joined, caps)
+        .filter((entry) => entry.dimension === "Single-Obligor")
+        .map((entry) => [entry.key, entry.weightPct, entry.status]),
+    ).toEqual([
+      ["alpha", 7.5, "breach"],
+      ["beta", 2.5, "ok"],
+    ]);
+    const trade = simulateWhatIfTrade(joined, data, caps, {
+      sellIssuer: "alpha",
+      buyIssuer: "gamma",
+      amountPct: 1,
+    });
+    expect(trade).toMatchObject({
+      sellAfterPct: 6.5,
+      sellObligorAfterStatus: "breach",
+      buyAfterPct: 1,
+      buyObligorAfterStatus: "ok",
+    });
+  });
+
   it("parses CSV and JSON holdings while rejecting non-finite numbers and preserving explicit 0", () => {
     const csv = parseHoldingsCsv(
       "issuer,weightPct,rating,seniority,currency,maturityYear\nAlpha Corp,4.6,B+,1L,usd,2028\nBeta Holdings,0,CCC,Unsecured,eur,\nBad Row,NaN,B,1L,USD,2027",

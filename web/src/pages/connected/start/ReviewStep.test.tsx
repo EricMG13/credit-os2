@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Answers, Summary } from "../api";
-import type { Review } from "./intake";
+import { PREFLIGHT_GUIDANCE, type Review } from "./intake";
 import { ReviewConfirmation } from "./ReviewStep";
 
 afterEach(cleanup);
@@ -45,11 +45,17 @@ const review: Review = { id: "sub-1", answers, summary, cap: "30", attachmentNam
 
 function show({
   synthetic = false,
+  modelVerified = true,
+  reviewOnly = false,
+  capText = "USD 30.00",
   accepted = new Set<string>(),
   approved = false,
   summary: changed = {},
 }: {
   synthetic?: boolean;
+  modelVerified?: boolean;
+  reviewOnly?: boolean;
+  capText?: string | null;
   accepted?: Set<string>;
   approved?: boolean;
   summary?: Partial<Summary>;
@@ -57,7 +63,8 @@ function show({
   const onApprove = vi.fn();
   render(
     <ReviewConfirmation
-      modelVerified
+      modelVerified={modelVerified}
+      reviewOnly={reviewOnly}
       idNote=""
       review={{ ...review, summary: { ...summary, ...changed } }}
       accepted={accepted}
@@ -65,8 +72,8 @@ function show({
       checksComplete={accepted.size > 0}
       error=""
       submitUncertain={false}
-      capText="USD 30.00"
-      capAvailable
+      capText={capText}
+      capAvailable={capText !== null}
       synthetic={synthetic}
       ready="2 of 4 ready · Cap USD 30.00"
       onAccept={vi.fn()}
@@ -83,6 +90,17 @@ const before = (first: Element, second: Element) =>
   Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 describe("Review and start", () => {
+  it("keeps a reviewed exploration out of Submit even with accepted limits and prior approval", () => {
+    show({
+      synthetic: true,
+      accepted: new Set(["CP-4:agreement"]),
+      approved: true,
+      summary: { synthetic_blocker: "Choose Full for a walkthrough." },
+    });
+    expect(screen.getByText("Review only. Choose Full for a walkthrough.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Submit run" })).toBeDisabled();
+  });
+
   it("draws the decision as one tile: the run, its cost, the limits, what leaves, then Submit", () => {
     show();
     const decision = screen.getByRole("region", { name: "Review and start" });
@@ -126,7 +144,7 @@ describe("Review and start", () => {
     const cost = within(decision).getByRole("region", { name: "What it will cost" });
     const figure = within(cost).getByText("USD 30.00", { selector: "span" });
     expect(figure).toHaveClass("font-mono", "tabular-nums", "text-metric");
-    expect(cost).toHaveTextContent("Spending capUSD 30.00Cap · Full credit assessment");
+    expect(cost).toHaveTextContent("Per-run spending capUSD 30.00Full credit assessment");
     const leaves = within(decision).getByRole("heading", { name: "What leaves the building" });
     const search = within(decision).getByText(/The research module will search the web\./);
     const consent = within(decision).getByRole("checkbox", {
@@ -137,7 +155,9 @@ describe("Review and start", () => {
     expect(before(leaves, search)).toBe(true);
     expect(before(search, consent)).toBe(true);
     expect(before(consent, submit)).toBe(true);
-    expect(submit).toHaveAttribute("aria-describedby", "run-submit-cost");
+    expect(submit).toHaveAccessibleDescription(
+      /Once confirmed, this run can spend up to USD 30.00/,
+    );
     expect(document.getElementById("run-submit-cost")).toHaveTextContent(
       "Once confirmed, this run can spend up to USD 30.00.",
     );
@@ -156,7 +176,7 @@ describe("Review and start", () => {
   it("draws what leaves as a gap when the service says nothing about it, never as nothing", () => {
     show({ summary: { web_search: false } });
     const leaves = screen.getByRole("region", { name: "What leaves the building" });
-    expect(leaves).toHaveTextContent("The service does not say what leaves.");
+    expect(leaves).toHaveTextContent("The service does not specify external research access.");
     expect(leaves).not.toHaveTextContent(/nothing|no data/i);
   });
 
@@ -164,6 +184,9 @@ describe("Review and start", () => {
     show();
     const consent = screen.getByRole("checkbox", { name: /^Approve:/ });
     expect(consent).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Submit,/ })).toHaveAccessibleDescription(
+      /1 decision left before you can approve/,
+    );
     expect(screen.getByText("1 decision left before you can approve.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" })).toBeDisabled();
     cleanup();
@@ -176,6 +199,36 @@ describe("Review and start", () => {
     expect(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" })).toBeEnabled();
   });
 
+  it("explains an unavailable live launch beside Submit after the summary is approved", () => {
+    show({ accepted: new Set(["CP-4:agreement"]), approved: true, modelVerified: false });
+    const submit = screen.getByRole("button", { name: /^Submit,/ });
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription(/Paid Submit needs a verified model and effort/);
+  });
+
+  it("gives review-only preflight guidance beside Submit", () => {
+    show({
+      accepted: new Set(["CP-4:agreement"]),
+      approved: true,
+      modelVerified: false,
+      reviewOnly: true,
+    });
+    const submit = screen.getByRole("button", { name: /^Submit,/ });
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription(new RegExp(PREFLIGHT_GUIDANCE.slice(0, 40)));
+    expect(screen.getAllByText(PREFLIGHT_GUIDANCE)).toHaveLength(1);
+  });
+
+  it("explains both remaining approval and an unavailable spending cap at Submit", () => {
+    show({ accepted: new Set(["CP-4:agreement"]), capText: null });
+    const submit = screen.getByRole("button", { name: /^Submit,/ });
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription(
+      /spending cap is unavailable.*Approve the summary before submitting/,
+    );
+    expect(screen.getByRole("checkbox", { name: /^Approve:/ })).toBeEnabled();
+  });
+
   it("says a synthetic test costs nothing and keeps its own Submit label", () => {
     show({ synthetic: true, accepted: new Set(["CP-4:agreement"]), approved: true });
     const decision = screen.getByRole("region", { name: "Review and start" });
@@ -184,6 +237,8 @@ describe("Review and start", () => {
     expect(cost).toHaveTextContent("USD 0.00A paid run is capped at USD 30.00");
     expect(within(decision).getByText("No-cost test", { selector: "span" })).toBeInTheDocument();
     const scope = within(decision).getByText(/A no-cost test can complete/);
+    expect(decision).toHaveTextContent("uses canned responses locally");
+    expect(decision).not.toHaveTextContent("OpenAI");
     expect(scope).toHaveTextContent("Full credit assessment");
     expect(scope).toHaveTextContent("Structural priority within Legal & covenants");
     expect(scope).toHaveTextContent("Northbridge Synthetic Group, 2025-03-31");

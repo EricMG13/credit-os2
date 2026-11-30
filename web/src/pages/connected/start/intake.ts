@@ -1,3 +1,4 @@
+import { displayDocuments } from "./documentFamilies";
 import {
   getLatestIssuerRun,
   getPriorInputs,
@@ -278,6 +279,7 @@ export type IntakeView = {
   inspected: Map<string, string>;
   ignored: Map<string, string>;
   shownDocs: DocumentRecord[];
+  sectorRv?: Reading["sector_rv"];
   read: boolean;
   inspections: number;
   attachments: Partial<Record<Attachment, string>>;
@@ -353,7 +355,7 @@ export function intakeDocuments(
   copied: boolean,
   sameContent: Record<string, string> = {},
 ) {
-  const shownDocs = reading?.documents ?? [];
+  const shownDocs = displayDocuments(reading);
   const inspected = new Map(shownDocs.map((doc) => [storedName(doc), documentDescription(doc)]));
   const ignored = new Map(
     (reading?.ignored ?? []).map((item) =>
@@ -403,6 +405,9 @@ export function intakeDocuments(
   ]);
   return { shownDocs, inspected, ignored, documentRows, fileChoices };
 }
+
+export const PREFLIGHT_GUIDANCE =
+  "You can prepare and review this run. Paid Submit needs a verified Copilot model and effort. Ask the person running Credit OS to start the service with --copilot-preflight. Refreshing or leaving Start a run discards your browser draft.";
 
 export type ReadinessRow = { label: string; met: boolean; detail?: string };
 
