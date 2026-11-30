@@ -504,7 +504,7 @@ export type PublicFilings = {
   more: number;
   rows: PublicFiling[];
 };
-type PublicDocument = {
+export type PublicDocument = {
   document: string;
   type: string;
   description: string;
