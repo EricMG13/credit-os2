@@ -6,8 +6,11 @@ the module's own; nothing is averaged, differenced or scored. ``at`` only sorts 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 from functools import cache
+from itertools import groupby
+from operator import itemgetter
 from typing import Any
 
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT, STATED_GAP
@@ -405,11 +408,18 @@ def _order(issuer: dict[str, Any]) -> None:
     cards do, and each says how many others share its date."""
     runs = issuer["runs"]
     runs.sort(key=lambda run: run["asOf"] or "", reverse=True)  # Stable: equals keep their order.
-    for run in runs:
-        run["sharedWith"] = sum(
-            other is not run and bool(run["asOf"]) and other["asOf"] == run["asOf"]
-            for other in runs
-        )
+    if len(runs) == 1:
+        runs[0]["sharedWith"] = 0
+        return
+    for date, matches in groupby(runs, key=itemgetter("asOf")):
+        if not date:
+            for run in matches:
+                run["sharedWith"] = 0
+            continue
+        peers = list(matches)
+        occurrences = Counter(map(id, peers))
+        for run in peers:
+            run["sharedWith"] = len(peers) - occurrences[id(run)]
 
 
 def coverage(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:

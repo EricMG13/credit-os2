@@ -483,6 +483,40 @@ def test_an_adjusted_heading_joins_its_reported_measure_and_keeps_its_own_words(
     assert not [f for f in page["fields"] if "adjusted-ebitda" in f["id"]]
 
 
+def test_order_limits_date_reads_and_keeps_catalogue_order_for_ties() -> None:
+    class CountReads(dict[str, Any]):
+        reads = 0
+
+        def __getitem__(self, key: str) -> Any:
+            if key == "asOf":
+                self.reads += 1
+            return super().__getitem__(key)
+
+        def get(self, key: str, default: Any = None) -> Any:
+            if key == "asOf":
+                self.reads += 1
+            return super().get(key, default)
+
+    runs = [CountReads(key=i, asOf="2026-03-31" if i % 3 else None) for i in range(24)]
+    coverage._order({"runs": runs})
+    dated = [1, 2, 4, 5, 7, 8, 10, 11, 13, 14, 16, 17, 19, 20, 22, 23]
+    undated = [0, 3, 6, 9, 12, 15, 18, 21]
+    assert [run["key"] for run in runs] == dated + undated
+    assert [run["sharedWith"] for run in runs] == [15] * 16 + [0] * 8
+    reads = sum(run.reads for run in runs)
+    assert reads <= 3 * len(runs)
+
+
+def test_order_excludes_every_reference_to_the_same_run() -> None:
+    first = {"asOf": [2026, 3, 31]}
+    second = first.copy()
+    older = {"asOf": [2025, 12, 31]}
+    runs = [first, older, second, first]
+    coverage._order({"runs": runs})
+    assert [id(run) for run in runs] == [id(first), id(second), id(first), id(older)]
+    assert [run["sharedWith"] for run in runs] == [1, 2, 1, 0]
+
+
 def test_runs_sharing_a_date_keep_catalogue_order_and_only_the_newest_sends_facts() -> None:
     snapshot = _snapshot()
     runs = snapshot["workspace"]["runs"]
