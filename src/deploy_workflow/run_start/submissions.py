@@ -850,6 +850,25 @@ def carry(
     return result
 
 
+def _rv_readiness(check: srv.SectorRvCheck) -> dict[str, Any]:
+    """Only pre-submit inspection facts; refresh receipts exist after launch."""
+    return {
+        "refresh_configured": check.refresh_configured
+        if check.workbooks
+        else srv.is_refresh_configured(os.environ),
+        "workbooks": [
+            {
+                "source_name": book.source_name,
+                "classification": "replay_fixture"
+                if book.status == "replay_fixture"
+                else "formula_bearing",
+                "observation_dates": list(book.observation_dates),
+            }
+            for book in check.workbooks
+        ],
+    }
+
+
 def reading(layout: Layout, sid: str) -> dict[str, Any]:
     """What the launcher makes of each uploaded file; its refusal comes back as ``error``."""
     with _LOCK:
@@ -864,7 +883,12 @@ def reading(layout: Layout, sid: str) -> dict[str, Any]:
         got = read_documents(root)
     except (LaunchRefused, Refused) as refusal:
         return {"documents": [], "ignored": [], "error": _without_path(str(refusal), root)}
-    return {"documents": list(got.documents), "ignored": list(got.ignored), "error": ""}
+    return {
+        "documents": list(got.documents),
+        "ignored": list(got.ignored),
+        "error": "",
+        "sector_rv": _rv_readiness(got.sector_rv),
+    }
 
 
 _DOCUMENTS = "the uploaded documents"
@@ -1444,6 +1468,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                     *_document_date_limits(answers, run.run.as_of, prepared.documents),
                 ],
                 "documents": list(prepared.documents),
+                "sector_rv": _rv_readiness(prepared.sector_rv),
                 "ignored": list(prepared.ignored),
                 "omitted": list(prepared.omitted),
                 "omitted_titles": list(prepared.omitted_titles),

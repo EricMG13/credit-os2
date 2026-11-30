@@ -2302,3 +2302,68 @@ def test_host_search_disclosure_omitted_for_synthetic_and_without_cpdr(
     )
     assert "copilot_search" not in no_dr
     assert "host_search" not in no_dr
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_sector_rv_readiness_reads_each_book_before_submit(
+    layout, tmp_path, monkeypatch, configured
+):
+    from test_sector_rv_refresh import _formula_rv_bytes, _refreshed_rv_bytes
+
+    from deploy_workflow import sector_rv_refresh as srv
+
+    if configured:
+        monkeypatch.setenv(srv.REFRESH_CMD_ENV, '["never-run-during-review"]')
+    else:
+        monkeypatch.delenv(srv.REFRESH_CMD_ENV, raising=False)
+
+    def forbid_refresh(*args, **kwargs):
+        pytest.fail("inspecting or reviewing a draft must not refresh its workbook")
+
+    monkeypatch.setattr(srv, "prepare_sources", forbid_refresh)
+    sid, _ = upload_issuer(layout, tmp_path)
+    answers = answers_for(tmp_path)
+    for result in (reading(layout, sid), summary(layout, sid, answers)):
+        assert result["error"] == ""
+        assert result["sector_rv"] == {"refresh_configured": configured, "workbooks": []}
+
+    put(layout, sid, "formula.xlsx", _formula_rv_bytes(scope_date="2025-03-30"))
+    put(layout, sid, "replay.xlsx", _refreshed_rv_bytes(as_of_cell=None))
+    expected = {
+        "refresh_configured": configured,
+        "workbooks": [
+            {
+                "source_name": "formula.xlsx",
+                "classification": "formula_bearing",
+                "observation_dates": ["2025-03-30", "2025-03-31"],
+            },
+            {
+                "source_name": "replay.xlsx",
+                "classification": "replay_fixture",
+                "observation_dates": [],
+            },
+        ],
+    }
+    for result in (reading(layout, sid), summary(layout, sid, answers)):
+        assert result["error"] == ""
+        assert result["sector_rv"] == expected
+
+
+def test_readiness_reports_a_workbook_removed_after_document_inspection(
+    layout, tmp_path, monkeypatch
+):
+    from test_sector_rv_refresh import _formula_rv_bytes
+
+    sid, _ = upload_issuer(layout, tmp_path)
+    put(layout, sid, "SYNTHETIC.xlsx", _formula_rv_bytes())
+    original = cpos_launch._portfolio_files
+
+    def remove_before_read(pins, root, suffixes):
+        (root / "SYNTHETIC.xlsx").unlink()
+        return original(pins, root, suffixes)
+
+    monkeypatch.setattr(cpos_launch, "_portfolio_files", remove_before_read)
+    result = reading(layout, sid)
+    assert "SYNTHETIC.xlsx" in result["error"]
+    assert str(layout.root) not in result["error"]
+    assert "sector_rv" not in result

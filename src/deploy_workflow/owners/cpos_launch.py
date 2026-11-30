@@ -588,6 +588,7 @@ def _issuer_files(
 class Reading:
     documents: tuple[dict[str, Any], ...]  # Each pinned source's guess, as Prepared.documents.
     ignored: tuple[str, ...]  # Names the launcher skips without reading.
+    sector_rv: srv.SectorRvCheck = srv.NOT_APPLICABLE
 
 
 def _documents(
@@ -608,13 +609,15 @@ def _documents(
     return guesses, rows
 
 
-def _portfolio_files(pinned: Mapping[str, HandoffInput], folder: Path) -> dict[str, bytes]:
+def _portfolio_files(
+    pinned: Mapping[str, HandoffInput], folder: Path, suffixes: tuple[str, ...] = (".xlsx", ".csv")
+) -> dict[str, bytes]:
     """The bytes of each pinned `.xlsx` and `.csv` source (its name is its path in the issuer
     folder), as pinned: a file changed since it was hashed refuses the launch rather than be
     checked in a state the run would not read."""
     found: dict[str, bytes] = {}
     for name, pin in pinned.items():
-        if name.lower().endswith((".xlsx", ".csv")):
+        if name.lower().endswith(suffixes):
             raw = (folder / name).read_bytes()
             if _sha(raw) != pin.sha256:
                 raise LaunchRefused(f"--sources: {name} changed while it was read; try again")
@@ -812,10 +815,18 @@ def read_documents(folder: Path) -> Reading:
     non-empty page if leading pages are blank); full page-by-page validation runs at ``prepare()``.
     """
     source = Path(folder).expanduser().resolve()
-    _, _, ignored, covers = _issuer_files(
+    pinned, _, ignored, covers = _issuer_files(
         source, source.parent / ".no-context", source.parent, cover_only=True
     )
-    return Reading(_documents(covers)[1], ignored)
+    try:
+        inspection = srv.inspect_sources(
+            _portfolio_files(pinned, source, (".xlsx",)),
+            case_kind="",
+            refresh_configured=srv.is_refresh_configured(os.environ),
+        )
+    except (OSError, ValueError) as error:
+        raise LaunchRefused(f"--sources: cannot inspect Sector RV workbook: {error}") from error
+    return Reading(_documents(covers)[1], ignored, inspection.as_check())
 
 
 HTML_MODEL_SCOPE = "The HTML Model and calculation JSON are not published by this launcher."
