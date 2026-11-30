@@ -186,6 +186,6 @@ it("allows the filter bar to wrap at 1024px and keeps clean-sheet CSS tokens ref
   expect(css).not.toMatch(/\.cs-filter-bar\s*\{[^}]*lg:flex-nowrap/);
   expect(css).toContain("var(--color-better-mark)");
   expect(css).toContain("var(--color-worse-mark)");
-  expect(css).toContain("rgb(236 253 245)");
-  expect(css).toContain("rgb(255 247 237)");
+  expect(css).toContain("var(--color-scale-better-2)");
+  expect(css).toContain("var(--color-scale-worse-2)");
 });

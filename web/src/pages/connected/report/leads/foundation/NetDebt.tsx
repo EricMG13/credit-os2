@@ -1,10 +1,10 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { cx } from "@/utils/cx";
 import { Figure, Well } from "../../overview/Tile";
 import { latestReportedItem, unplacedNotes } from "../kit/tables";
 import { FigureTile, GapTile } from "../kit/LeadFrame";
 import { GapSlot, LINE, SIZE, useFigureWidth } from "../kit/marks";
-import { Grid, HALO, HALO_CLASS, TickLabels } from "../kit/marks/parts";
+import { HALO, HALO_CLASS, XScrollFrame, YGrid } from "../kit/marks/parts";
 import { safeText } from "../kit/reader";
 import type { LeadProps } from "../types";
 import { figureGap, netDebtView, type NetDebtView, type ProForma } from "./foundationData";
@@ -30,10 +30,10 @@ import {
 
 const LABEL = "Net debt";
 
-const MARK_FILL = {
-  prior: "fill-chart-3",
-  current: "fill-chart-1",
-  proForma: "fill-category-3",
+const STRIP_MARK = {
+  prior: { r: 5, strokeWidth: 2, className: "fill-surface-card stroke-chart-3" },
+  current: { r: 6, className: "fill-chart-1" },
+  proForma: { r: 5, className: "fill-category-3" },
 } as const;
 
 const NET_FILL = {
@@ -47,40 +47,95 @@ const CASH = {
   proForma: "",
 } as const;
 
-/** One period's (or the pro forma's) row; `left` is where the plot, and its reading, start. */
-function BarRow({ bar, left }: { bar: NetBar; left: number }) {
-  const pro = bar.kind === "proForma";
+const tspans = (lines: readonly string[], x: number, y: number) =>
+  lines.map((line, at) => (
+    <tspan key={`${String(at)}-${line}`} x={x} y={y + at * LINE}>
+      {line}
+    </tspan>
+  ));
+
+function PlotFrame({
+  layout,
+  width,
+  ariaLabel,
+  strip,
+  children,
+}: {
+  layout: ReturnType<typeof barsLayout> | ReturnType<typeof stripLayout>;
+  width: number;
+  ariaLabel: string;
+  strip?: boolean;
+  children: ReactNode;
+}) {
+  const scrolls = layout.width > width + 1;
+  const { breakAt: b, plotBottom: y, from, to } = layout;
+  return (
+    <XScrollFrame
+      scrolls={scrolls}
+      label={
+        strip ? "Net debt / EBITDA figure, scrolls sideways" : "Net debt figure, scrolls sideways"
+      }
+    >
+      <svg
+        {...(strip ? { "data-strip": "" } : {})}
+        data-layout="columns"
+        viewBox={`0 0 ${String(layout.width)} ${String(layout.height)}`}
+        width={scrolls ? layout.width : "100%"}
+        role="img"
+        aria-label={ariaLabel}
+        className="block"
+      >
+        <YGrid ticks={layout.ticks} from={from} to={to} strong={0} />
+        <path
+          d={
+            b === null
+              ? `M${String(from)} ${String(y)}H${String(to)}`
+              : `M${String(from)} ${String(y)}H${String(b - 9)}M${String(b + 9)} ${String(y)}H${String(to)}`
+          }
+          fill="none"
+          className="stroke-connector"
+        />
+        {b !== null && (
+          <path
+            data-axis-break=""
+            d={`M${String(b - 8)} ${String(y + 7)} ${String(b - 1)} ${String(y - 7)}M${String(b + 1)} ${String(y + 7)} ${String(b + 8)} ${String(y - 7)}`}
+            strokeWidth="1.25"
+            fill="none"
+            className="stroke-text-tertiary"
+          />
+        )}
+        {children}
+      </svg>
+    </XScrollFrame>
+  );
+}
+
+/** One period's (or the pro forma's) column, labels and reading underneath. */
+function BarRow({ bar, layout }: { bar: NetBar; layout: ReturnType<typeof barsLayout> }) {
+  const netH = bar.net ? Math.max(bar.net.height, 1.5) : 0;
+  const netY = bar.net ? (bar.net.value < 0 ? layout.base : layout.base - netH) : layout.base;
   return (
     <g data-row={bar.label}>
-      <text
-        data-part="label"
-        x="0"
-        y={bar.top + 12}
-        fontSize={SIZE.label}
-        className="font-body font-medium fill-text-primary"
-      >
-        {bar.label}
-      </text>
       {bar.net && (
         <rect
           data-bar={bar.label}
           data-value={bar.net.value}
-          {...(pro ? { "data-pro-forma": "" } : {})}
-          x={bar.net.x}
-          y={bar.barY}
-          width={Math.max(bar.net.width, 1.5)}
-          height="16"
-          rx={Math.min(2, bar.net.width / 2)}
+          {...(bar.kind === "proForma" ? { "data-pro-forma": "" } : {})}
+          x={bar.x}
+          y={netY}
+          width={bar.width}
+          height={netH}
+          rx={Math.min(2, bar.width / 2, netH / 2)}
           className={NET_FILL[bar.kind]}
         />
       )}
       {bar.seam !== null && (
         <line
           data-seam={bar.seam}
-          x1={bar.seam}
-          x2={bar.seam}
-          y1={bar.barY}
-          y2={bar.barY + 16}
+          x1={bar.x}
+          x2={bar.x + bar.width}
+          y1={bar.seam}
+          y2={bar.seam}
           strokeWidth="2"
           className="stroke-surface-card"
         />
@@ -88,55 +143,47 @@ function BarRow({ bar, left }: { bar: NetBar; left: number }) {
       {bar.cash && (
         <rect
           data-cash={bar.label}
-          x={bar.cash.x + 0.5}
-          y={bar.barY + 0.5}
-          width={Math.max(bar.cash.width - 1, 1)}
-          height="15"
+          x={bar.x + 0.5}
+          y={bar.cash.y + 0.5}
+          width={Math.max(bar.width - 1, 1)}
+          height={Math.max(bar.cash.height - 1, 1)}
           rx="2"
           className={CASH[bar.kind]}
         />
       )}
-      {bar.netGap && (
-        <GapSlot
-          x={bar.netGap.x}
-          y={bar.barY + 1}
-          width={bar.netGap.width}
-          height={14}
-          reason={bar.netGap.reason}
-        />
-      )}
-      {bar.cashGap && (
-        <GapSlot
-          x={bar.cashGap.x}
-          y={bar.barY + 1}
-          width={bar.cashGap.width}
-          height={14}
-          reason={bar.cashGap.reason}
-        />
+      {[bar.netGap, bar.cashGap].map(
+        (gap, at) => gap && <GapSlot key={at} x={bar.x} width={bar.width} {...gap} />,
       )}
       {bar.gross !== null && (
         <line
           data-gross={bar.label}
-          x1={bar.gross}
-          x2={bar.gross}
-          y1={bar.barY - 3}
-          y2={bar.barY + 19}
+          x1={bar.x - 3}
+          x2={bar.x + bar.width + 3}
+          y1={bar.gross}
+          y2={bar.gross}
           strokeWidth="1.5"
           className="stroke-text-primary"
         />
       )}
       <text
+        data-part="label"
+        x={bar.centre}
+        y={layout.labelTop}
+        textAnchor="middle"
+        fontSize={SIZE.label}
+        className="font-body font-medium fill-text-primary"
+      >
+        {tspans(bar.labelLines, bar.centre, layout.labelTop)}
+      </text>
+      <text
         data-part="reading"
-        x={left}
-        y={bar.barY + 16 + 15}
+        x={bar.centre}
+        y={layout.readingTop}
+        textAnchor="middle"
         fontSize={SIZE.label}
         className={cx("font-body", bar.netGap ? "fill-gap-text" : "fill-text-secondary")}
       >
-        {bar.reading.map((line, at) => (
-          <tspan key={`${String(at)}-${line}`} x={left} y={bar.barY + 31 + at * LINE}>
-            {line}
-          </tspan>
-        ))}
+        {tspans(bar.reading, bar.centre, layout.readingTop)}
       </text>
     </g>
   );
@@ -147,38 +194,27 @@ function Bars({ view, proForma }: { view: NetDebtView; proForma: readonly ProFor
   const layout = barsLayout(view, proForma, width);
   return (
     <div ref={ref} className="w-full min-w-0">
-      <svg
-        viewBox={`0 0 ${String(width)} ${String(layout.height)}`}
-        width="100%"
-        role="img"
-        aria-label={barsReading(view, proForma)}
-        data-layout={layout.beside ? "wide" : "narrow"}
-        className="block"
-      >
-        <Grid
-          ticks={layout.ticks}
-          x={layout.x}
-          strong={0}
-          bands={layout.bars.map((bar) => [bar.barY - 3, bar.barY + 19] as const)}
-        />
+      <PlotFrame layout={layout} width={width} ariaLabel={barsReading(view, proForma)}>
         {layout.bars.map((bar, at) => (
-          <BarRow key={`${bar.label}-${String(at)}`} bar={bar} left={layout.left} />
+          <BarRow key={`${bar.label}-${String(at)}`} bar={bar} layout={layout} />
         ))}
-        <TickLabels ticks={layout.ticks} x={layout.x} y={layout.plotBottom + 16} width={width} />
-      </svg>
+      </PlotFrame>
     </div>
   );
 }
 
-/** One strip row: its label, its mark (or the hatched slot and the reason on a plate), its figure. */
-function StripRowMark({ row }: { row: StripRow }) {
+/** One strip column: its label, its mark (or the hatched slot), its figure. */
+function StripRowMark({ row, labelTop }: { row: StripRow; labelTop: number }) {
   const { entry } = row;
+  const valueY =
+    row.y !== null && row.value !== null ? (row.value < 0 ? row.y + 19 : row.y - 10) : 0;
   return (
     <g data-row={entry.label}>
       <text
         data-part="label"
-        x="0"
-        y={row.labelY}
+        x={row.x}
+        y={labelTop}
+        textAnchor="middle"
         fontSize={SIZE.label}
         className={cx(
           "font-body",
@@ -188,26 +224,22 @@ function StripRowMark({ row }: { row: StripRow }) {
         )}
         {...HALO}
       >
-        {row.label.map((line, at) => (
-          <tspan key={`${String(at)}-${line}`} x="0" y={row.labelY + at * LINE}>
-            {line}
-          </tspan>
-        ))}
+        {tspans(row.label, row.x, labelTop)}
       </text>
-      {row.x !== null && row.value !== null && (
+      {row.y !== null && row.value !== null && (
         <>
           <circle
             data-mark={entry.label}
             data-value={row.value}
             cx={row.x}
-            cy={row.centre}
-            r="5"
-            className={MARK_FILL[row.tone]}
+            cy={row.y}
+            {...STRIP_MARK[row.tone]}
           />
           <text
             data-part="value"
-            x={row.x + 11}
-            y={row.centre + 4}
+            x={row.x}
+            y={valueY}
+            textAnchor="middle"
             fontSize={SIZE.value}
             className={cx("fill-text-primary font-mono", HALO_CLASS)}
             {...HALO}
@@ -216,21 +248,12 @@ function StripRowMark({ row }: { row: StripRow }) {
           </text>
         </>
       )}
-      {row.gap && (
-        <GapSlot
-          x={row.gap.x}
-          y={row.gap.y}
-          width={row.gap.width}
-          height={row.gap.height}
-          reason={row.gap.reason}
-          text={row.gap.reason}
-        />
-      )}
+      {row.gap && <GapSlot {...row.gap} text={row.gap.reason} />}
     </g>
   );
 }
 
-/** The rows of net debt / EBITDA on one axis: the periods joined, then a labelled mark per adjustment. */
+/** The columns of net debt / EBITDA on one axis: the periods joined, then a labelled mark per adjustment. */
 function StripFigure({
   entries,
   width,
@@ -242,27 +265,14 @@ function StripFigure({
 }) {
   const layout = stripLayout(entries, width, unplaced);
   return (
-    <svg
-      data-strip=""
-      viewBox={`0 0 ${String(width)} ${String(layout.height)}`}
-      width="100%"
-      role="img"
-      aria-label={stripReading(entries)}
-      className="block"
-    >
-      <Grid
-        ticks={layout.ticks}
-        x={layout.x}
-        strong={null}
-        bands={[[layout.plotTop, layout.plotBottom]]}
-      />
+    <PlotFrame layout={layout} width={width} ariaLabel={stripReading(entries)} strip>
       {layout.reference && (
         <line
           data-reference=""
-          x1={layout.reference.x}
-          x2={layout.reference.x}
-          y1={layout.reference.top}
-          y2={layout.plotBottom}
+          x1={layout.reference.from}
+          x2={layout.reference.to}
+          y1={layout.reference.y}
+          y2={layout.reference.y}
           strokeWidth="1.5"
           strokeDasharray="4 3"
           className="stroke-text-tertiary"
@@ -270,24 +280,24 @@ function StripFigure({
       )}
       {layout.joins.map(({ from, to }) => {
         const [a, b] = [layout.rows[from], layout.rows[to]];
-        return a?.x != null && b?.x != null ? (
+        return a?.y != null && b?.y != null ? (
           <line
             key={`${String(from)}-${String(to)}`}
             data-join=""
             x1={a.x}
-            y1={a.centre}
+            y1={a.y}
             x2={b.x}
-            y2={b.centre}
-            strokeWidth="2"
+            y2={b.y}
+            strokeWidth="1.5"
+            strokeDasharray="3 3"
             className="stroke-chart-3"
           />
         ) : null;
       })}
       {layout.rows.map((row) => (
-        <StripRowMark key={row.entry.label} row={row} />
+        <StripRowMark key={row.entry.label} row={row} labelTop={layout.labelTop} />
       ))}
-      <TickLabels ticks={layout.ticks} x={layout.x} y={layout.plotBottom + 16} width={width} />
-    </svg>
+    </PlotFrame>
   );
 }
 

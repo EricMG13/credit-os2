@@ -5,21 +5,26 @@
 // the pill's Show is the one exception: the service's page folds the waiting stories into the list
 // it supplies, so the next ones to arrive wait behind a pill of their own.
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { ArrowUpRight, Star01 } from "@untitledui/icons";
+import { ArrowUpRight, MessageSquare01, Star01 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { useSignalActions } from "./actions";
 import { DigestCard } from "./DigestCard";
 import { FeedControls, OrderToggle, type FeedKind, type FeedOrder } from "./FeedControls";
 import { EmptyNote, FeedAlert, FeedEmpty, FeedSkeleton, type EmptyContext } from "./FeedStates";
+import { useDismissInboundIssuer, useInboundIssuer } from "./live/libraryBridge";
+import { useOpener } from "./parts/focus";
+import { FormDialog, type FormField } from "./parts/FormDialog";
 import { KindKey } from "./parts/KindDot";
-import { LIST_TILE } from "./parts/classes";
+import { LINK, LIST_TILE } from "./parts/classes";
 import { FreshnessBadge } from "./parts/FreshnessBadge";
 import { PageTitle } from "./parts/PageTitle";
 import { Pill } from "./parts/Pill";
 import { Tags } from "./parts/Tags";
+import { sceneHref } from "./SignalFrame";
 import type { SignalDigestCard, SignalFreshness, SignalScene, SignalStory } from "./slice";
 import { StoryCard, type SignalSave } from "./StoryCard";
+import { writes } from "./writes";
 
 export type FeedEntry =
   | { kind: "story"; story: SignalStory }
@@ -321,11 +326,19 @@ function useFeedFocus(revealed: boolean, olderShown: boolean) {
   return { list, title, setFocusAt };
 }
 
-function useFeedView(entries: FeedEntries, startOn: FeedOrder) {
+function useFeedView(entries: FeedEntries, startOn: FeedOrder, issuerRoom: boolean) {
   const fold = useSignalActions()?.reveal;
+  const rawInbound = useInboundIssuer();
+  const dismissInboundIssuer = useDismissInboundIssuer();
+  const inboundIssuer = issuerRoom ? null : rawInbound;
+  const [prevInbound, setPrevInbound] = useState(inboundIssuer);
   const [order, setOrder] = useState<FeedOrder>(startOn);
   const [kind, setKind] = useState<FeedKind>("all");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(inboundIssuer ?? "");
+  if (inboundIssuer !== prevInbound) {
+    setPrevInbound(inboundIssuer);
+    setQuery(inboundIssuer ?? "");
+  }
   const [revealed, setRevealed] = useState(false);
   const [olderShown, setOlderShown] = useState(false);
   const { list, title, setFocusAt } = useFeedFocus(revealed, olderShown);
@@ -346,12 +359,112 @@ function useFeedView(entries: FeedEntries, startOn: FeedOrder) {
   };
 
   return {
+    inboundIssuer,
     header: { order, setOrder },
     filter: { kind, setKind, query, setQuery, needle },
     listing: { waiting, shown, more: moreWaits(entries, rest), revealed, olderShown },
-    actions: { reveal, showOlder },
+    actions: { reveal, showOlder, dismissInboundIssuer },
     refs: { list, title },
   };
+}
+
+function QuickNoteBar({ scene }: { scene: SignalScene }) {
+  const actions = useSignalActions();
+  const opener = useOpener();
+  const [open, setOpen] = useState(false);
+  const { groups } = scene.snapshot;
+  if (actions === null || groups.length === 0) return null;
+  const groupField: FormField = {
+    key: "group",
+    kind: "choice",
+    label: "Group",
+    options: groups.map((group) => ({ id: group.id, label: group.name })),
+    value: groups[0]?.id ?? "",
+  };
+  const noteField: FormField = {
+    key: "note",
+    kind: "area",
+    label: "Research note",
+    maxLength: 4000,
+    missing: "Write a note to start the thread.",
+  };
+  return (
+    <div className="cs-sig-composer-bar mt-4 flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+      <div className="min-w-0">
+        <p className="text-small font-medium text-text-primary">Quick research note</p>
+        <p className="text-caption text-text-tertiary">Start a desk thread in a research group.</p>
+      </div>
+      <Button
+        color="secondary"
+        size="sm"
+        iconLeading={MessageSquare01}
+        onPress={() => {
+          opener.remember();
+          setOpen(true);
+        }}
+      >
+        New thread
+      </Button>
+      <FormDialog
+        open={open}
+        title="New research note"
+        intro="Starts a live thread in the selected research group."
+        fields={[groupField, noteField]}
+        action="Start thread"
+        onSend={({ text }) => {
+          const groupId = groups.find((group) => group.id === text["group"])?.id ?? groups[0]?.id;
+          if (!groupId) return Promise.resolve("Choose a research group.");
+          return actions
+            .write(writes.thread(groupId, null, (text["note"] ?? "").trim()))
+            .then((answer) => answer.refusal);
+        }}
+        onClose={() => {
+          setOpen(false);
+        }}
+        onGone={opener.restore}
+      />
+    </div>
+  );
+}
+
+function InboundIssuerBanner({
+  scene,
+  issuer,
+  onOpenRoom,
+  onClear,
+}: {
+  scene: SignalScene;
+  issuer: string;
+  onOpenRoom: () => void;
+  onClear: () => void;
+}) {
+  const channel = scene.snapshot.channels.issuers?.find(
+    (item) => item.name.toLowerCase() === issuer.toLowerCase(),
+  );
+  return (
+    <div
+      role="status"
+      className="cs-sig-filter-banner mt-4 flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-small"
+    >
+      <span>
+        Filtered from Credit OS Library: <strong className="font-semibold">{issuer}</strong>
+      </span>
+      <div className="flex flex-wrap items-center gap-3">
+        {channel === undefined ? null : (
+          <a
+            href={sceneHref(scene, `issuer/${encodeURIComponent(channel.id)}`)}
+            className={LINK}
+            onClick={onOpenRoom}
+          >
+            Open issuer room
+          </a>
+        )}
+        <Button size="sm" color="secondary" onPress={onClear}>
+          Clear filter
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 export function FeedPage({
@@ -367,6 +480,7 @@ export function FeedPage({
   error,
   empty,
   topic,
+  issuerRoom = false,
 }: {
   scene: SignalScene;
   title: string;
@@ -384,12 +498,14 @@ export function FeedPage({
   empty: EmptyContext;
   /** Set on a topic's or an issuer's view only. */
   topic: FeedTopic | null;
+  /** True on an issuer room so inbound `?issuer=` filtering and banner never render inside it. */
+  issuerRoom?: boolean;
 }) {
   // In the sample Share to group writes nothing and the sentence says so; on a service it says the story was shared.
   // It counts the shares: the live wrapper below stays on the page and each share puts a fresh
   // status node inside it, so each one is announced again.
   const [shared, setShared] = useState(0);
-  const feed = useFeedView(entries, startOn);
+  const feed = useFeedView(entries, startOn, issuerRoom);
   return (
     <>
       <FeedHeader
@@ -400,6 +516,18 @@ export function FeedPage({
         order={feed.header.order}
         onOrder={switchable ? feed.header.setOrder : null}
       />
+      {!issuerRoom && feed.inboundIssuer !== null && feed.filter.query === feed.inboundIssuer ? (
+        <InboundIssuerBanner
+          scene={scene}
+          issuer={feed.inboundIssuer}
+          onOpenRoom={feed.actions.dismissInboundIssuer}
+          onClear={() => {
+            feed.filter.setQuery("");
+            feed.actions.dismissInboundIssuer();
+          }}
+        />
+      ) : null}
+      {writer && !loading ? <QuickNoteBar scene={scene} /> : null}
       <FeedControls
         kind={feed.filter.kind}
         onKind={feed.filter.setKind}

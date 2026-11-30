@@ -40,11 +40,16 @@ function OutcomeGroup({
   });
   return (
     <section className="min-w-0">
-      <details className="group rounded-ds-md border border-border-hairline" open={open}>
+      <details
+        className="cs-mod-well group rounded-ds-md border border-border-hairline"
+        open={open}
+      >
         <summary className="flex min-h-8 cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 max-[480px]:min-h-11">
-          <CheckStatusMark status={status} glyphOnly />
-          <h4 className="text-h4 font-medium text-text-primary">
-            {status} · {count}
+          <h4 className="cs-severity-ink text-h4 font-medium text-text-primary">
+            <CheckStatusMark status={status} glyphOnly />
+            <span>
+              {status} · {count}
+            </span>
           </h4>
           {status === "not checked" && (
             <span className="text-small text-text-secondary">
@@ -124,6 +129,7 @@ export function ScriptChecks({
       label="Script checks"
       kicker="Recorded figures and registers against recorded checking scripts"
       title="Script checks"
+      className="cs-mod-card"
     >
       <p className="text-small text-text-secondary">
         A script check compares a recorded figure or register with the result of a recorded checking

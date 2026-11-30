@@ -1,0 +1,332 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { ArrowUpRight, BookOpen01 } from "@untitledui/icons";
+import { Badge } from "@/components/base/badges/badges";
+import { LIBRARY_ADDRESS } from "../../connected/ahead";
+import { pathwayName } from "../../connected/api";
+import { withUnit } from "../../connected/moneyUnits";
+import { asOfDate } from "../../connected/runFigures";
+import { FOCUS, TARGET } from "../parts/classes";
+
+type RunState = "Delivered" | "Test preview";
+
+type RawMetric = { value?: number | string | null; unit?: string | null };
+type RawCatalogueRun = {
+  id: string;
+  name: string;
+  issuer: string;
+  ticker?: string | null;
+  title: string;
+  date: string;
+  metrics: Record<string, RawMetric>;
+};
+type RawLibraryRun = {
+  folder: string;
+  issuerKey?: string | null;
+  pathway: string | null;
+  publicationVerified?: boolean;
+  assessmentScope?: string;
+  publishedAt?: string | null;
+};
+type RawLibraryIndex = {
+  catalogue: { real: RawCatalogueRun[] };
+  workspace: { runs: Record<string, RawLibraryRun> };
+  preview?: { reason: string };
+};
+
+export type LibraryIssuerSummary = {
+  name: string;
+  href: string;
+  libraryHref: string;
+  pathway: string;
+  asOf: string;
+  netLeverage: string | null;
+  coverage: string | null;
+  cash: string | null;
+  state: RunState;
+};
+
+type SignalLibraryValue = {
+  issuers: ReadonlyMap<string, LibraryIssuerSummary>;
+  inboundIssuer: string | null;
+  dismissInboundIssuer: () => void;
+};
+
+const SignalLibraryContext = createContext<SignalLibraryValue | null>(null);
+
+function normalizeKey(raw: string): string {
+  return raw
+    .normalize("NFKD")
+    .replace(/\p{Mark}/gu, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isLibraryIndex(value: unknown): value is RawLibraryIndex {
+  if (!isPlainObject(value)) return false;
+  const { catalogue, workspace } = value;
+  if (!isPlainObject(catalogue) || !Array.isArray(catalogue.real)) return false;
+  return isPlainObject(workspace) && isPlainObject(workspace.runs);
+}
+
+function metricText(figure: RawMetric | undefined) {
+  return figure?.value != null && figure.value !== "" ? withUnit(figure.value, figure.unit) : null;
+}
+
+function rankOfRun(run: RawLibraryRun): number {
+  if (run.publicationVerified === true && run.assessmentScope === "standard") {
+    if (run.pathway === "credit_snapshot" || run.pathway === "deep_credit_assessment") return 3;
+    if (run.pathway === "lite_credit_assessment") return 2;
+    if (run.pathway === "custom") return 1;
+  }
+  return 0;
+}
+
+function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssuerSummary> {
+  const runsByFolder = new Map<string, RawLibraryRun | undefined>();
+  for (const run of Object.values(index.workspace.runs)) {
+    if (isPlainObject(run) && typeof run.folder === "string") {
+      runsByFolder.set(run.folder, runsByFolder.has(run.folder) ? undefined : run);
+    }
+  }
+  const bestByKey = new Map<
+    string,
+    { catalogue: RawCatalogueRun; published: RawLibraryRun; rank: number }
+  >();
+  for (const catalogue of index.catalogue.real) {
+    const published = runsByFolder.get(catalogue.id);
+    if (!published) continue;
+    const key = published.issuerKey ? `issuer:${published.issuerKey}` : `folder:${catalogue.id}`;
+    const rank = rankOfRun(published);
+    const existing = bestByKey.get(key);
+    const better =
+      !existing ||
+      rank > existing.rank ||
+      (rank === existing.rank && catalogue.date.localeCompare(existing.catalogue.date) > 0);
+    if (better) bestByKey.set(key, { catalogue, published, rank });
+  }
+  const map = new Map<string, LibraryIssuerSummary>();
+  const state: RunState = index.preview ? "Test preview" : "Delivered";
+  const ordered = [...bestByKey.entries()].sort(
+    (a, b) => b[1].rank - a[1].rank || b[1].catalogue.date.localeCompare(a[1].catalogue.date),
+  );
+  const prepared = ordered.map(([key, { catalogue, published }]) => {
+    const summary: LibraryIssuerSummary = {
+      name: catalogue.name,
+      href: `/report/${encodeURIComponent(published.folder)}`,
+      libraryHref: `/?q=${encodeURIComponent(catalogue.name)}`,
+      pathway:
+        (published.pathway ? pathwayName(published.pathway) : catalogue.title) ||
+        "Pathway not recorded",
+      asOf: asOfDate(catalogue.date),
+      netLeverage: metricText(catalogue.metrics["net_leverage"]),
+      coverage: metricText(catalogue.metrics["coverage"]),
+      cash: metricText(catalogue.metrics["cash"]),
+      state,
+    };
+    const primary = [
+      catalogue.name,
+      catalogue.issuer,
+      published.issuerKey ?? "",
+      key.startsWith("issuer:") ? key.slice("issuer:".length) : "",
+    ];
+    return { summary, primary, ticker: catalogue.ticker ?? "" };
+  });
+  const register = (candidate: string, summary: LibraryIssuerSummary) => {
+    const normalized = normalizeKey(candidate);
+    if (normalized && !map.has(normalized)) map.set(normalized, summary);
+  };
+  for (const { summary, primary } of prepared) {
+    for (const candidate of primary) register(candidate, summary);
+  }
+  for (const { summary, ticker } of prepared) {
+    register(ticker, summary);
+  }
+  return map;
+}
+
+/** Extracts an inbound `?issuer=<name>` from either the hash route query or `window.location.search`. */
+function inboundIssuerParam(
+  hash: string,
+  search: string = typeof window === "undefined" ? "" : window.location.search,
+): string | null {
+  const queryStart = hash.indexOf("?");
+  const hashIssuer =
+    queryStart >= 0 ? new URLSearchParams(hash.slice(queryStart + 1)).get("issuer") : null;
+  const raw = hashIssuer ?? new URLSearchParams(search).get("issuer");
+  const trimmed = raw?.trim() ?? "";
+  return trimmed === "" ? null : trimmed;
+}
+
+/**
+ * Live-only provider mounted by SignalLive: fetches `/connected/library` once non-blockingly and
+ * fails open with `console.warn` if unavailable. Static App.tsx never mounts this provider.
+ */
+export function SignalLibraryProvider({ route, children }: { route: string; children: ReactNode }) {
+  const [issuers, setIssuers] = useState<ReadonlyMap<string, LibraryIssuerSummary>>(
+    () => new Map(),
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(LIBRARY_ADDRESS, { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) {
+          console.warn(
+            `Signal library bridge could not load ${LIBRARY_ADDRESS} (HTTP ${String(response.status)})`,
+          );
+          return;
+        }
+        const payload: unknown = await response.json();
+        if (controller.signal.aborted) return;
+        if (!isLibraryIndex(payload)) {
+          console.warn(`Signal library bridge received unreadable ${LIBRARY_ADDRESS} payload`);
+          return;
+        }
+        setIssuers(buildIssuerMap(payload));
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn(
+          "Signal library bridge unavailable; continuing without Library unfurls.",
+          error,
+        );
+      });
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  const [dismissedIssuer, setDismissedIssuer] = useState<string | null>(null);
+  const rawInbound = useMemo(() => inboundIssuerParam(route), [route]);
+  const inboundIssuer = rawInbound !== null && rawInbound === dismissedIssuer ? null : rawInbound;
+  const dismissInboundIssuer = useCallback(() => {
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("issuer")) {
+        url.searchParams.delete("issuer");
+        window.history.replaceState(window.history.state, "", url.toString());
+      }
+    }
+    setDismissedIssuer(rawInbound);
+  }, [rawInbound]);
+  const value = useMemo<SignalLibraryValue>(
+    () => ({ issuers, inboundIssuer, dismissInboundIssuer }),
+    [issuers, inboundIssuer, dismissInboundIssuer],
+  );
+
+  return <SignalLibraryContext value={value}>{children}</SignalLibraryContext>;
+}
+
+/** Looks up a published Library issuer by normalized name, key, or ticker; returns null when absent or static. */
+export function useLibraryIssuer(name: string): LibraryIssuerSummary | null {
+  const bridge = useContext(SignalLibraryContext);
+  if (bridge === null) return null;
+  const key = normalizeKey(name);
+  return key ? (bridge.issuers.get(key) ?? null) : null;
+}
+
+/** Returns unique matching Library issuers for a list of candidate names without violating hook rules. */
+export function useMatchingLibraryIssuers(names: readonly string[]): LibraryIssuerSummary[] {
+  const bridge = useContext(SignalLibraryContext);
+  if (bridge === null || names.length === 0) return [];
+  const seen = new Set<string>();
+  const matched: LibraryIssuerSummary[] = [];
+  for (const name of names) {
+    const key = normalizeKey(name);
+    const hit = key ? bridge.issuers.get(key) : undefined;
+    if (hit && !seen.has(hit.href)) {
+      seen.add(hit.href);
+      matched.push(hit);
+    }
+  }
+  return matched;
+}
+
+const NOOP = () => undefined;
+
+export function useInboundIssuer(): string | null {
+  return useContext(SignalLibraryContext)?.inboundIssuer ?? null;
+}
+
+export function useDismissInboundIssuer(): () => void {
+  return useContext(SignalLibraryContext)?.dismissInboundIssuer ?? NOOP;
+}
+
+const ACTION_LINK = `inline-flex items-center gap-1 rounded-ds-xs px-2 text-caption font-semibold text-text-link hover:underline ${TARGET} ${FOCUS}`;
+
+/** Compact Slack-style Credit OS Library report unfurl card; rendered only when real Library data matches. */
+export function LibraryUnfurlCard({
+  issuer,
+  pinned = false,
+}: {
+  issuer: LibraryIssuerSummary;
+  pinned?: boolean;
+}) {
+  const metrics = [
+    ["Net leverage", issuer.netLeverage],
+    ["Interest cover", issuer.coverage],
+    ["Cash", issuer.cash],
+  ] as const;
+
+  return (
+    <div
+      aria-label={`Credit OS Library report: ${issuer.name}`}
+      className="cs-sig-unfurl mt-3 px-3.5 py-2.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <BookOpen01 aria-hidden="true" className="size-4 text-text-link" />
+          <span className="cs-sig-unfurl-label">
+            {pinned ? "Pinned Library Snapshot" : "Credit OS Library"}
+          </span>
+          <span className="text-small font-semibold text-text-primary">{issuer.name}</span>
+          <Badge size="sm" color="brand">
+            {issuer.pathway}
+          </Badge>
+          {issuer.asOf ? (
+            <span className="font-mono text-caption text-text-tertiary tabular-nums">
+              As of {issuer.asOf}
+            </span>
+          ) : null}
+        </div>
+        <Badge size="sm" color={issuer.state === "Delivered" ? "brand" : "gray"}>
+          {issuer.state}
+        </Badge>
+      </div>
+      <div className="mt-2 grid grid-cols-3 gap-3 rounded-ds-sm bg-surface-card px-3 py-2">
+        {metrics.map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <div className="text-caption text-text-tertiary">{label}</div>
+            <div className="font-mono text-small font-medium text-text-primary tabular-nums">
+              {value ?? "—"}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-1.5 -ml-2 flex flex-wrap items-center gap-2">
+        <a href={issuer.href} className={ACTION_LINK}>
+          Open Credit Report
+          <ArrowUpRight aria-hidden="true" className="size-3.5" />
+        </a>
+        <a href={issuer.libraryHref} className={ACTION_LINK}>
+          View in Library
+          <ArrowUpRight aria-hidden="true" className="size-3.5" />
+        </a>
+      </div>
+    </div>
+  );
+}

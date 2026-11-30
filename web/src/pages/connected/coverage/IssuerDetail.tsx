@@ -2,7 +2,13 @@ import { useEffect, useRef } from "react";
 import { cx } from "@/utils/cx";
 import { Button } from "@/components/base/buttons/button";
 import { TextLink } from "../../run/TextLink";
-import { evidenceLink, factsOf, latestRun, type Coverage as Data, type Issuer } from "../coverageData";
+import {
+  evidenceLink,
+  factsOf,
+  latestRun,
+  type Coverage as Data,
+  type Issuer,
+} from "../coverageData";
 import { card, heading } from "../layout";
 import { DECISION_MODULES } from "../reportView";
 import { RunStates } from "./RunStates";
@@ -12,7 +18,9 @@ import { HIT, IN_EVIDENCE, moduleTitle, named, prose, reportPath, RunLine } from
 /** One issuer: every run's states by stage and what its newest run says. */
 export function IssuerDetail({ data, issuer }: { data: Data; issuer: Issuer }) {
   const newest = latestRun(issuer);
-  const titles = new Map(data.columns.map((column) => [column.code, named(column, newest?.pathway)]));
+  const titles = new Map(
+    data.columns.map((column) => [column.code, named(column, newest?.pathway)]),
+  );
   const fields = new Map(data.fields.map((item) => [item.id, item]));
   const said = newest
     ? factsOf(data, newest.key).filter(
@@ -30,16 +38,24 @@ export function IssuerDetail({ data, issuer }: { data: Data; issuer: Issuer }) {
       title.current.scrollIntoView({ block: "start" });
   }, []);
   return (
-    <section className={card} aria-label={issuer.name}>
+    <section className={`${card} cs-cov-card`} aria-label={issuer.name}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h3 ref={title} tabIndex={-1} className={cx(heading, "outline-none")}>
           {issuer.name}
         </h3>
-        {newest && <Button href={reportPath(newest.folder)}>Open newest report</Button>}
+        <div className="flex flex-wrap items-center gap-2">
+          <TextLink href={`/?q=${encodeURIComponent(issuer.name)}`} className={HIT}>
+            Open in Library
+          </TextLink>
+          {newest && <Button href={reportPath(newest.folder)}>Open newest report</Button>}
+        </div>
       </div>
       <ol aria-label={`Every run of ${issuer.name}, newest first`} className="grid gap-6">
         {issuer.runs.map((run) => (
-          <li key={run.key} className="grid gap-3 border-t border-border-hairline pt-4 first:border-t-0 first:pt-0">
+          <li
+            key={run.key}
+            className="grid gap-3 border-t border-border-hairline pt-4 first:border-t-0 first:pt-0"
+          >
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <RunLine run={run} />
               {run !== newest && (

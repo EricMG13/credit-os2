@@ -293,3 +293,48 @@ def test_lead_summary_handles_null_state_without_attribute_error(tmp_path: Any) 
     assert lead is not None
     assert lead["module"] == "CP-2"
     assert lead["text"] == "Revenue grew 5%."
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("From /Users/analyst/secret/report", False),
+        ("From \\\\fileserver\\share\\draft", False),
+        ("From C:\\work\\credit\\memo", False),
+        ("See https://internal.corp/admin/run/123", False),
+        ("See www.internal.example/filing", False),
+        ("From ../filings/draft", False),
+        ("From /archive/quarter/report", False),
+        ("From C:/work/credit/memo", False),
+        ("Debt/EBITDA was 4.20x.", True),
+        ("CP-backed liquidity remains solid.", True),
+    ],
+)
+def test_reader_visible_filters_addresses_but_keeps_cp_backed_prose(
+    text: str, expected: bool
+) -> None:
+    library_cards._reader_visible_text.cache_clear()
+    assert library_cards._reader_visible_text(text) is expected
+
+
+def test_lead_summary_and_not_assessable_handle_missing_sha256() -> None:
+    plain_workspace: dict[str, Any] = {
+        "outputs": {
+            "out1": {"module": "CP-2", "id": "out1"},
+        },
+        "handoffs": {},
+    }
+    record: dict[str, Any] = {
+        "pathway": "credit_snapshot",
+        "modules": {"CP-2": {"outputs": ["out1"], "default": "out1"}},
+    }
+    assert library_cards.lead_summary(plain_workspace, record, "case-key") is None
+
+    error_workspace: dict[str, Any] = {
+        "outputs": {
+            "out1": {"module": "CP-2", "id": "out1", "parseError": "bad"},
+        },
+        "handoffs": {},
+    }
+    assert library_cards.lead_summary(error_workspace, record, "case-key") is None
+    assert library_cards.not_assessable_modules(error_workspace, record, "case-key") == ["CP-2"]

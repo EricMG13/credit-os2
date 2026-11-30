@@ -3,6 +3,8 @@
 // connected app mounts it; the design-reference app has no service and never asks for one.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { useRegisterQuickItems } from "../../../clean-sheet/CleanShell";
+import type { PaletteDestination } from "../../../clean-sheet/CommandPalette";
 import { useHashRoute } from "../../../route";
 import { PageHeader } from "../../../shell/PageHeader";
 import { SourceContext } from "../../source";
@@ -10,6 +12,10 @@ import { SignalActionsContext, SignalAsOfContext } from "../actions";
 import { FeedSkeleton } from "../FeedStates";
 import { SignalLogosContext } from "../logos";
 import { TARGET } from "../parts/classes";
+import { sceneHref } from "../SignalFrame";
+import { readSlice } from "../slice";
+import { LIVE_SCENE } from "./hold";
+import { SignalLibraryProvider } from "./libraryBridge";
 import { LiveLogos } from "./logos";
 import { HOME_HREF, placeOf } from "./place";
 import type { Failure } from "./service";
@@ -112,6 +118,46 @@ export function SignalLive({ profileRevision = 0 }: { profileRevision?: number }
     logos.reset();
     actions.refresh();
   }, [actions, logos, profileRevision]);
+  const quickItems = useMemo<PaletteDestination[]>(() => {
+    if (source === null) return [];
+    const slice = readSlice(source.signal);
+    const scene =
+      slice.kind === "ok" ? slice.data.scenes.find((item) => item.id === LIVE_SCENE) : undefined;
+    if (scene === undefined) return [];
+    const { topics, groups, digests, issuers } = scene.snapshot.channels;
+    return [
+      ...topics.map((topic) => ({
+        id: `sig-topic-${topic.id}`,
+        label: `#${topic.name}`,
+        href: sceneHref(scene, `topic/${encodeURIComponent(topic.id)}`),
+        group: "Channels" as const,
+        detail: "Signal topic",
+        keywords: topic.keywords.join(" "),
+      })),
+      ...groups.map((group) => ({
+        id: `sig-group-${group.id}`,
+        label: group.name,
+        href: sceneHref(scene, `group/${encodeURIComponent(group.id)}`),
+        group: "Channels" as const,
+        detail: "Research group",
+      })),
+      ...digests.map((digest) => ({
+        id: `sig-digest-${digest.id}`,
+        label: digest.name,
+        href: sceneHref(scene, `digest/${encodeURIComponent(digest.id)}`),
+        group: "Channels" as const,
+        detail: "Digest",
+      })),
+      ...(issuers ?? []).map((issuer) => ({
+        id: `sig-issuer-${issuer.id}`,
+        label: issuer.name,
+        href: sceneHref(scene, `issuer/${encodeURIComponent(issuer.id)}`),
+        group: "Issuers" as const,
+        detail: "Issuer room",
+      })),
+    ];
+  }, [source]);
+  useRegisterQuickItems(quickItems);
   if (place.matched === null) return <NotFound />;
   if (source === null) {
     return failure === null ? <Loading /> : <Unread failure={failure} onRetry={actions.refresh} />;
@@ -120,9 +166,11 @@ export function SignalLive({ profileRevision = 0 }: { profileRevision?: number }
     <SignalActionsContext value={actions}>
       <SignalAsOfContext value={asOf}>
         <SignalLogosContext value={logos}>
-          <SourceContext value={source}>
-            {place.matched.route.render(place.matched.params)}
-          </SourceContext>
+          <SignalLibraryProvider route={route}>
+            <SourceContext value={source}>
+              {place.matched.route.render(place.matched.params)}
+            </SourceContext>
+          </SignalLibraryProvider>
         </SignalLogosContext>
       </SignalAsOfContext>
     </SignalActionsContext>

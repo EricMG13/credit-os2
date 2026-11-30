@@ -21,7 +21,7 @@ const READ = "GET /signal/api/snapshot?format=2";
  */
 const noLogos = (list: string[]) =>
   list.filter((call) => !call.startsWith("GET /signal/api/logos/"));
-const calls = (service: { calls: string[] }) => noLogos(service.calls);
+const calls = (service: { signalCalls: () => string[] }) => noLogos(service.signalCalls());
 const writes = (service: { writes: () => string[] }) => noLogos(service.writes());
 const FILING = "Tessaly Telecom: 8-K, current report";
 const TOWERS = "Tessaly Telecom agrees the sale of its towers";

@@ -196,18 +196,50 @@ describe("periodStrip", () => {
     // Three years apart: no comparison is named (a change is only between years one apart).
     expect(strip.comparison).toBeNull();
   });
-  it("draws a period list too long for the axis as rows, one period per row", () => {
+  it("keeps a long period list horizontal on the X-axis inside a horizontal scroll region", () => {
     const years = Array.from({ length: 14 }, (_, at) => `FY${String(2011 + at)}`);
     render(<PeriodsTile lead={leadProps(revenue(years))} />);
     const tile = screen.getByRole("region", { name: "Periods" });
-    expect(within(tile).getByRole("img").getAttribute("data-layout")).toBe("rows");
+    const svg = within(tile).getByRole("img");
+    expect(svg.getAttribute("data-layout")).toBe("axis");
+    expect(svg.getAttribute("data-layout")).not.toBe("rows");
+    const scroller = within(tile).getByRole("region", {
+      name: "Periods timeline, scrolls sideways",
+    });
+    expect(scroller).toHaveAttribute("tabindex", "0");
+    expect(Number(svg.getAttribute("width"))).toBeGreaterThan(600);
     expect(tile.querySelectorAll("[data-period]")).toHaveLength(14);
-    expect(byData(tile, "period", "FY2024")?.textContent).toBe("FY2024Latest, compared");
+    const circles = [...tile.querySelectorAll("[data-period] circle[data-mark]")];
+    const cxs = circles.map((circle) => Number(circle.getAttribute("cx")));
+    expect(cxs).toHaveLength(14);
+    for (let at = 1; at < cxs.length; at += 1) {
+      expect(cxs[at]).toBeGreaterThan(cxs[at - 1] ?? 0);
+    }
+    for (const text of tile.querySelectorAll("svg text")) {
+      expect(Number(text.getAttribute("font-size"))).toBeGreaterThanOrEqual(12);
+    }
+    const fy2024 = byData(tile, "period", "FY2024");
+    expect(fy2024?.querySelector('[data-part="label"]')?.textContent).toBe("FY2024");
+    expect(
+      [...(fy2024?.querySelectorAll('[data-part="state"] tspan') ?? [])]
+        .map((line) => line.textContent)
+        .join(" "),
+    ).toBe("Latest, compared");
   });
   it("puts non-annual periods on the axis when no period is annual", () => {
     const strip = periodStrip(revenue(["H1 2024", "H2 2024"]));
     expect(strip.axis.map((p) => p.label)).toEqual(["H1 2024", "H2 2024"]);
     expect(strip.apart).toEqual([]);
+  });
+  it("expands slot spacing above SLOT_MOST when a non-annual period label is wide", () => {
+    const longA = "Nine months ended 2024-06-29";
+    const longB = "Nine months ended 2025-06-29";
+    const tile = draw(revenue([longA, longB]));
+    const xs = [...tile.querySelectorAll('[data-period] [data-part="label"]')].map((el) =>
+      Number(el.getAttribute("x")),
+    );
+    expect(xs).toHaveLength(2);
+    expect((xs[1] ?? 0) - (xs[0] ?? 0)).toBeGreaterThan(168);
   });
   it("reads a period's state from its cells: a number wins, then gaps, then words", () => {
     expect(stateOf([readCell("Not supplied: a"), readCell("12")])).toEqual({ kind: "figures" });

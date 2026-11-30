@@ -1170,6 +1170,7 @@ from deploy_workflow import (  # noqa: F401
     method_scripts_cp2g,
     method_scripts_cp2h,
     method_scripts_cp3,
+    method_scripts_cp3d,
     method_scripts_cp4,
     method_scripts_cp4c,
 )

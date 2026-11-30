@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { CatalogueRun, LibraryIndex, LibraryRun, Snapshot } from "../publishedReport";
+import { CleanShell } from "../../../clean-sheet/CleanShell";
 import { EVENT_HEADERS } from "../visuals/EventLane";
 import { CreditView } from "./CreditView";
 import { groupIssuers } from "./group";
@@ -809,4 +810,36 @@ it("renders credit_screening CP-L10 lead as Credit screening and strips module c
   expect(liveDialog).toHaveTextContent("Credit screening and Liquidity note stable liquidity.");
   expect(liveDialog).toHaveTextContent("Credit screening · Source line 5");
   expect(liveDialog.textContent).not.toMatch(/\bCP-(?:2D|L10)\b/);
+});
+
+it("shows Discuss in Signal deep-link in expanded Runs header only when Signal is hosted", () => {
+  draw([run("acme-2026", "2026-03-31")], ["acme-2026"]);
+  fireEvent.click(screen.getByRole("button", { name: /Show runs and detail for Acme/ }));
+  expect(screen.queryByRole("link", { name: /^Discuss in Signal/ })).toBeNull();
+  cleanup();
+
+  const [group] = groupIssuers(
+    index(
+      [run("acme-2026", "2026-03-31", { name: "Acme Corp", issuer: "Acme Corp" })],
+      ["acme-2026"],
+    ),
+  );
+  if (!group) throw new Error("no group");
+  render(
+    <CleanShell
+      current="library"
+      sections={[
+        { area: "library", href: "/" },
+        { area: "signal", href: "/signal" },
+      ]}
+    >
+      <ul>
+        <IssuerRow group={group} />
+      </ul>
+    </CleanShell>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Show runs and detail for Acme Corp/ }));
+  const link = screen.getByRole("link", { name: "Discuss in Signal for Acme Corp" });
+  expect(link).toHaveAttribute("href", "/signal?issuer=Acme%20Corp");
+  expect(link).toHaveClass("cs-quiet-link");
 });

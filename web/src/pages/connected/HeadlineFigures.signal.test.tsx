@@ -169,3 +169,32 @@ it("draws no Undrawn facilities card even when the catalogue carries the figure"
   expect(screen.getByText("Net leverage")).toBeVisible();
   expect(screen.queryByText("Undrawn facilities")).toBeNull();
 });
+
+it("does not render YearChange for whitespace-only prior and renders neutral YearChange for negative net_leverage", () => {
+  render(
+    <HeadlineFigures
+      catalogue={run({
+        leverage: {
+          value: "3.0",
+          unit: "x",
+          period: "FY2026",
+          prior: { value: "  ", period: "FY2025" },
+          change: "0.5",
+        },
+        net_leverage: {
+          value: "-1.36",
+          unit: "x",
+          period: "FY2026",
+          prior: { value: "-0.50", period: "FY2025" },
+          change: "-0.86",
+        },
+      })}
+    />,
+  );
+  expect(screen.queryByText(/vs FY2025/)).not.toBeNull();
+  expect(screen.getAllByText(/vs FY2025/)).toHaveLength(1);
+  const netLevChange = screen.getByText(/-0\.86x vs FY2025/);
+  expect(netLevChange.textContent).not.toMatch(/better|worse/);
+  expect(netLevChange.querySelector("[data-shape]")).toBeNull();
+  expect(netLevChange.className).toContain("text-text-secondary");
+});

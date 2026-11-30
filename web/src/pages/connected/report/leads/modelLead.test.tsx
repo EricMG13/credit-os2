@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { entry } from "../overview/rows.fixture";
 import { leadProps } from "./fixtures/load";
+import { measuredAs } from "./lead.fixture";
 import { ModelLead } from "./modelLead";
 
 afterEach(() => {
@@ -12,18 +13,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-
-/** Measure every figure box as `width` px wide (jsdom has no layout). */
-function measuredAs(width: number) {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width } as DOMRect);
-}
 
 const cell = (display: string, exact: string | null) =>
   exact === null

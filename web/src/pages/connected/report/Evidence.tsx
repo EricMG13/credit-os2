@@ -460,7 +460,10 @@ function EvidenceNavigation({
     <>
       <h2 className="font-display text-h2">Evidence</h2>
       {search}
-      <div className="flex flex-wrap items-end justify-between gap-3" hidden={searching}>
+      <div
+        className="cs-mod-tabs flex flex-wrap items-end justify-between gap-3"
+        hidden={searching}
+      >
         <Segmented label="Evidence sections" current={tabRoute(tab)} segments={segments} />
         <label className="grid gap-1 text-small">
           Module
@@ -510,6 +513,7 @@ function EvidenceHandoff({
         line === undefined ? "Handoff evidence" : `Line ${String(line)}`
       }`}
       kicker={line === undefined ? undefined : "Where the line sits in its handoff."}
+      className="cs-mod-card"
       trace={<HandoffDownload run={run} entry={entry} />}
     >
       <EvidenceLocation snapshot={snapshot} entry={entry} line={line} pathway={run.pathway} />
@@ -580,6 +584,7 @@ function HandoffIndex({
       span={12}
       label="Handoffs"
       title="Handoffs"
+      className="cs-mod-card"
       kicker={
         <>
           Open a handoff to read it line by line.{" "}
@@ -661,7 +666,7 @@ function AssumptionRegister({
   return (
     <section
       aria-label={`Assumption register: ${model.id}`}
-      className="grid min-w-0 grid-cols-1 gap-3 rounded-ds-md border border-border-hairline p-4"
+      className="cs-mod-well grid min-w-0 grid-cols-1 gap-3 rounded-ds-md border border-border-hairline p-4"
     >
       <h4 className="text-h4 font-medium text-text-primary">{register.heading}</h4>
       <p className="wrap-anywhere">Model {model.id}</p>
@@ -672,7 +677,7 @@ function AssumptionRegister({
         aria-label={register.heading}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
-        className="min-w-0 overflow-x-auto"
+        className="cs-mod-table-wrap min-w-0 overflow-x-auto"
       >
         <table className="w-full border-collapse text-small">
           <caption className="sr-only">{register.heading}</caption>
@@ -773,14 +778,19 @@ export function ReportEvidence({
     evidence.downloads.length > 0 ? (
       <ArtifactDownloads folder={run.folder} />
     ) : (
-      <Tile span={12} label="Model and calculation files" title="Model and calculation files">
+      <Tile
+        span={12}
+        label="Model and calculation files"
+        title="Model and calculation files"
+        className="cs-mod-card"
+      >
         <p className="text-small text-text-secondary">
           No model or calculation downloads are listed for this run.
         </p>
       </Tile>
     );
   return (
-    <div className="grid min-w-0 gap-5">
+    <div className="cs-mod-frame grid min-w-0 gap-5">
       <EvidenceNavigation
         entries={entries}
         tab={tab}
@@ -854,7 +864,7 @@ export function ReportEvidence({
             />
           )}
           {tab === "Trace" && !entry && !invalidTraceAddress && (
-            <Tile span={12} label="Choose something to trace">
+            <Tile span={12} label="Choose something to trace" className="cs-mod-card">
               <p className="text-text-secondary">
                 Open a handoff below, or select the source icon beside a finding, row or figure and
                 choose Open in Evidence.

@@ -1,6 +1,48 @@
+import { vi } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot, Table } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
+import { sectionsOf } from "./markdown.fixture";
 import type { LeadProps } from "./types";
+
+/** For tests only: a lead's markdown handoff entry. */
+export function markdownHandoff(
+  module: string,
+  markdown: string,
+  output: Partial<OutputEntry["output"]> = {},
+): OutputEntry {
+  return {
+    output: {
+      module,
+      id: `run/${module}`,
+      label: module,
+      sha256: "h",
+      href: `${module}.md`,
+      ...output,
+    },
+    sections: sectionsOf(markdown),
+    selected: true,
+  };
+}
+
+/** For tests only: finds the line number of the first table under `heading` in markdown. */
+export function tableLineOf(markdown: string, heading: string) {
+  const section = sectionsOf(markdown).find((item) => item.heading === heading);
+  const block = section?.blocks.find((item) => item.type === "table");
+  if (!block) throw new Error(`no table under ${heading}`);
+  return block.line;
+}
+
+/** For tests only: measure every figure box as `width` px wide (jsdom has no layout). */
+export function measuredAs(width: number) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width } as DOMRect);
+}
 
 /** For tests only: a lead's props for one module output, with the run's other outputs and models. */
 export function leadProps(

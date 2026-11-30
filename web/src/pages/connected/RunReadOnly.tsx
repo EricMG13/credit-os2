@@ -1,6 +1,6 @@
-import { Button } from "@/components/base/buttons/button";
+import { PlayCircle } from "@untitledui/icons";
+import { CleanEmptyState, InlineLimitation } from "../../clean-sheet/Limitations";
 import { PageHeader } from "../../shell/PageHeader";
-import { GapNote } from "./report/overview/Tile";
 
 const WHY = {
   "Run activity": "Runs are not available in a read-only preview. The library and reports are.",
@@ -9,14 +9,20 @@ const WHY = {
     "This preview has no Credit OS service behind it, so it cannot start or follow a run. Library and Coverage show the saved reports.",
 } as const;
 
-/** A read-only preview holds no run records: the screen's own header and a gap that says why. */
+/** A read-only preview holds no run records: the screen's own header, empty state, and limitation. */
 export function RunReadOnly({ title }: { title: keyof typeof WHY }) {
   return (
-    <>
-      <PageHeader title={title} actions={<Button href="/">Back to Library</Button>} />
-      <div className="mt-6">
-        <GapNote>{WHY[title]}</GapNote>
-      </div>
-    </>
+    <div className="cs-ops-page">
+      <PageHeader title={title} />
+      <CleanEmptyState
+        icon={PlayCircle}
+        title="Unavailable in read-only preview"
+        description={WHY[title]}
+        action={{ label: "Back to Library", href: "/" }}
+      />
+      <InlineLimitation label="Preview scope">
+        Published issuer reports and Coverage cohort comparisons remain available in the Library.
+      </InlineLimitation>
+    </div>
   );
 }

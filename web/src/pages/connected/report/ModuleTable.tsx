@@ -26,12 +26,16 @@ const shownTitle = (title: string, pathway?: string | null) =>
 function visible(table: Table) {
   const indexes = displayColumns(table.headers, false, table.rows);
   const headers = indexes.map((index) => table.headers[index] ?? "");
+  const mapped = table.rows.map(({ cells, line }) => ({
+    line,
+    cells: indexes.map((index) => cells[index] ?? ""),
+  }));
+  const nonEmpty = mapped.filter(({ cells }) =>
+    cells.some((cell) => !/^[\s\u2014\u2013-]*$/.test(cell)),
+  );
   return {
     headers,
-    rows: table.rows.map(({ cells, line }) => ({
-      line,
-      cells: indexes.map((index) => cells[index] ?? ""),
-    })),
+    rows: nonEmpty.length > 0 ? nonEmpty : mapped,
   };
 }
 
@@ -80,7 +84,7 @@ function limitations(
               {items.map((item) => (
                 <li
                   key={item.line}
-                  className={`${TRACE_HOST} flex flex-wrap items-start gap-2 rounded-lg border border-border-hairline bg-surface-card p-2 text-sm`}
+                  className={`${TRACE_HOST} cs-mod-card flex flex-wrap items-start gap-2 rounded-lg border border-border-hairline bg-surface-card p-3 text-sm`}
                 >
                   <span className="min-w-0 flex-1 wrap-anywhere">
                     {richParts(item.text, (words) => readerText(words, pathway))}
@@ -148,22 +152,24 @@ function monitoring(
   const thresholdAt = timed ? 2 : 1;
   const detailAt = thresholdAt + 1;
   return (
-    <WatchBlock
-      block={{
-        kind: "watch",
-        title,
-        items: data.rows.map(({ cells, line }) => ({
-          indicator: cellText(cells[0], pathway),
-          threshold: cellText(cells[thresholdAt], pathway),
-          timing: timed ? (cells[1]?.toLowerCase() === "leading" ? "leading" : "lagging") : null,
-          detail: data.headers.slice(detailAt).flatMap((label, index) => {
-            const text = cellText(cells[index + detailAt], pathway);
-            return text ? [{ label: WATCH_LABELS[label] ?? label, text }] : [];
-          }),
-          trace: traceAt(line),
-        })),
-      }}
-    />
+    <div className="cs-mod-table-wrap">
+      <WatchBlock
+        block={{
+          kind: "watch",
+          title,
+          items: data.rows.map(({ cells, line }) => ({
+            indicator: cellText(cells[0], pathway),
+            threshold: cellText(cells[thresholdAt], pathway),
+            timing: timed ? (cells[1]?.toLowerCase() === "leading" ? "leading" : "lagging") : null,
+            detail: data.headers.slice(detailAt).flatMap((label, index) => {
+              const text = cellText(cells[index + detailAt], pathway);
+              return text ? [{ label: WATCH_LABELS[label] ?? label, text }] : [];
+            }),
+            trace: traceAt(line),
+          })),
+        }}
+      />
+    </div>
   );
 }
 
@@ -200,22 +206,24 @@ function statement(
   }));
   if (new Set(rows.map(({ label }) => label)).size !== rows.length) return null;
   return (
-    <StatementBlock
-      block={{
-        kind: "statement",
-        title: shownTitle(title, pathway),
-        nav: null,
-        trace: null,
-        periods,
-        basis: null,
-        rows,
-        stub: data.headers[0],
-      }}
-      traceForRow={(index) => {
-        const row = rows[index];
-        return row ? traceAt(row.line) : null;
-      }}
-    />
+    <div className="cs-mod-table-wrap">
+      <StatementBlock
+        block={{
+          kind: "statement",
+          title: shownTitle(title, pathway),
+          nav: null,
+          trace: null,
+          periods,
+          basis: null,
+          rows,
+          stub: data.headers[0],
+        }}
+        traceForRow={(index) => {
+          const row = rows[index];
+          return row ? traceAt(row.line) : null;
+        }}
+      />
+    </div>
   );
 }
 
@@ -275,39 +283,43 @@ export function typedModuleTable(
     return limitations(data, traceAt, pathway);
   if (signature === "Risk|Probability|Impact")
     return (
-      <MatrixBlock
-        block={{
-          kind: "matrix",
-          title: shownTitle(title, pathway),
-          columns: data.headers,
-          note: null,
-          trace: null,
-          rows: data.rows.map(({ cells, line }) => ({
-            risk: readerText(cells[0] ?? "", pathway),
-            probability: cells[1] ? readerText(cells[1], pathway) : null,
-            impact: cells[2] ? readerText(cells[2], pathway) : null,
-            trace: traceAt(line),
-          })),
-        }}
-      />
+      <div className="cs-mod-table-wrap">
+        <MatrixBlock
+          block={{
+            kind: "matrix",
+            title: shownTitle(title, pathway),
+            columns: data.headers,
+            note: null,
+            trace: null,
+            rows: data.rows.map(({ cells, line }) => ({
+              risk: readerText(cells[0] ?? "", pathway),
+              probability: cells[1] ? readerText(cells[1], pathway) : null,
+              impact: cells[2] ? readerText(cells[2], pathway) : null,
+              trace: traceAt(line),
+            })),
+          }}
+        />
+      </div>
     );
   if (
     signature === "Indicator|Timing|Threshold" &&
     data.rows.every(({ cells }) => /^(?:Leading|Lagging)$/i.test(cells[1] ?? ""))
   )
     return (
-      <WatchBlock
-        block={{
-          kind: "watch",
-          title: shownTitle(title, pathway),
-          items: data.rows.map(({ cells, line }) => ({
-            indicator: readerText(cells[0] ?? "", pathway),
-            timing: cells[1]?.toLowerCase() === "leading" ? "leading" : "lagging",
-            threshold: readerText(cells[2] ?? "", pathway),
-            trace: traceAt(line),
-          })),
-        }}
-      />
+      <div className="cs-mod-table-wrap">
+        <WatchBlock
+          block={{
+            kind: "watch",
+            title: shownTitle(title, pathway),
+            items: data.rows.map(({ cells, line }) => ({
+              indicator: readerText(cells[0] ?? "", pathway),
+              timing: cells[1]?.toLowerCase() === "leading" ? "leading" : "lagging",
+              threshold: readerText(cells[2] ?? "", pathway),
+              trace: traceAt(line),
+            })),
+          }}
+        />
+      </div>
     );
   return research(title, data, traceAt, pathway) ?? statement(title, data, traceAt, pathway);
 }

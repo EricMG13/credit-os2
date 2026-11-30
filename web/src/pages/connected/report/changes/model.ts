@@ -194,7 +194,15 @@ export function classifyMeasures(
     if (issuer) groups.matchedLines.add(issuer.line);
     const sign = measure.difference == null ? null : changeSign(String(measure.difference));
     const shown = delta !== "—";
-    const toned = shown && sign !== null ? tone(measure.key, String(measure.difference)) : "none";
+    const toned =
+      shown && sign !== null
+        ? tone(
+            measure.key,
+            String(measure.difference),
+            measure.current?.value,
+            measure.prior?.value,
+          )
+        : "none";
     const revision = reason.endsWith("Same-period analysis change");
     const cause: Cause = !entry
       ? { kind: "noModule" }

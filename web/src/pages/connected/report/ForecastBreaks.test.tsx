@@ -244,24 +244,54 @@ it("names the modules it looked at when neither states a funding gap", () => {
   ).toBeInTheDocument();
 });
 
-it("shows the liquidity path and the maturity schedule apart, with a trace per figure, picking no sentence", () => {
+it("shows the liquidity path and the maturity schedule apart as vertical column charts with a trace per figure", () => {
   breaks([forward]);
-  const path = within(screen.getByRole("region", { name: "Accessible liquidity, Base case" }));
+  const pathEl = screen.getByRole("region", { name: "Accessible liquidity, Base case" });
+  const path = within(pathEl);
+  const pathSvg = path.getByRole("img");
+  expect(pathSvg.getAttribute("data-layout")).toBe("columns");
+  const pathBars = [...pathSvg.querySelectorAll("rect[data-bar]")];
+  expect(pathBars.map((bar) => bar.getAttribute("data-bar"))).toEqual([
+    "FY2025E",
+    "FY2026E",
+    "FY2027E",
+  ]);
+  const pathXs = pathBars.map((bar) => Number(bar.getAttribute("x")));
+  expect(pathXs[0]).toBeLessThan(pathXs[1] ?? 0);
+  expect(pathXs[1]).toBeLessThan(pathXs[2] ?? 0);
+  expect(Number(pathBars[2]?.getAttribute("height"))).toBeGreaterThan(
+    Number(pathBars[0]?.getAttribute("height")),
+  );
   for (const [year, figure] of [
     ["FY2025E", "212"],
     ["FY2026E", "295"],
     ["FY2027E", "397"],
   ] as const) {
     expect(path.getByText(year)).toBeInTheDocument();
-    expect(path.getByText(figure)).toBeInTheDocument();
+    expect(pathEl.querySelector(`[data-period="${year}"] [data-part="value"]`)?.textContent).toBe(
+      figure,
+    );
     expect(
       path.getByRole("button", { name: `Show sources for Accessible liquidity, ${year}` }),
     ).toBeInTheDocument();
   }
-  const debt = within(screen.getByRole("region", { name: "Debt maturing" }));
+  const debtEl = screen.getByRole("region", { name: "Debt maturing" });
+  const debt = within(debtEl);
+  const debtSvg = debt.getByRole("img");
+  expect(debtSvg.getAttribute("data-layout")).toBe("columns");
+  const debtBars = [...debtSvg.querySelectorAll("rect[data-bar]")];
+  expect(debtBars.map((bar) => bar.getAttribute("data-bar"))).toEqual(["FY2026", "FY2028"]);
+  expect(Number(debtBars[0]?.getAttribute("x"))).toBeLessThan(
+    Number(debtBars[1]?.getAttribute("x")),
+  );
   expect(debt.getByText("FY2028")).toBeInTheDocument();
-  expect(debt.getByText("1,250")).toBeInTheDocument();
+  expect(debtEl.querySelector('[data-period="FY2028"] [data-part="value"]')?.textContent).toBe(
+    "1,250",
+  );
   expect(path.queryByText("1,250")).toBeNull();
+  for (const text of [...pathSvg.querySelectorAll("text"), ...debtSvg.querySelectorAll("text")]) {
+    expect(Number(text.getAttribute("font-size"))).toBeGreaterThanOrEqual(12);
+  }
   // The page says what it does and links to the model's own limitations; it quotes no sentence.
   expect(
     screen.getByText(
@@ -519,4 +549,145 @@ it("draws the refinancing module's stated zero as 0 and no bare dash as its hori
   expect(part.queryByText(/ · — · /)).toBeNull();
   const amount = part.getByText("Amount").closest("div");
   expect(amount).toHaveTextContent("Amount0");
+});
+
+it("draws negative liquidity downward from y(0), zero at height 0, gap slots, offAxis after a break, and scrolls wide series", () => {
+  const labels = Array.from({ length: 12 }, (_, at) => `FY${String(2025 + at)}E`);
+  const cells = [
+    value("-50"),
+    value("0"),
+    { status: "na", display: "n.a.", reason: "Not modelled" },
+    ...labels.slice(3).map((_, at) => value(String((at + 1) * 40))),
+  ];
+  const offAxisSchedule = {
+    years: [
+      {
+        year: 2028,
+        label: "FY2028",
+        key: "FY2028",
+        cell: { text: "1,250", value: 1250, reason: null },
+      },
+      {
+        year: 2026,
+        label: "FY2026",
+        key: "FY2026",
+        cell: { text: "500", value: 500, reason: null },
+      },
+    ],
+    offAxis: [
+      {
+        year: 0,
+        label: "Thereafter",
+        key: "Thereafter",
+        cell: { text: "2,400", value: 2400, reason: null },
+      },
+    ],
+    unit: "US$m",
+    reason: null,
+  };
+  render(
+    <WhatBreaks
+      view={view([forward])}
+      folder="current"
+      liquidity={readMeasure(
+        model(cells, labels),
+        "accessible liquidity",
+        /^Accessible liquidity\b/,
+      )}
+      group="Base case"
+      caseName="Base case"
+      schedule={offAxisSchedule}
+      source={(name) => <button type="button">{`Show sources for ${name}`}</button>}
+    />,
+  );
+  const pathEl = screen.getByRole("region", { name: "Accessible liquidity, Base case" });
+  const scroller = within(pathEl).getByRole("region", {
+    name: "Accessible liquidity figure, scrolls sideways",
+  });
+  expect(scroller).toHaveAttribute("tabindex", "0");
+  const pathSvg = within(pathEl).getByRole("img");
+  expect(Number(pathSvg.getAttribute("width"))).toBeGreaterThan(600);
+  const negBar = pathSvg.querySelector('rect[data-bar="FY2025E"]');
+  const zeroBar = pathSvg.querySelector('rect[data-bar="FY2026E"]');
+  const posBar = pathSvg.querySelector('rect[data-bar="FY2028E"]');
+  const negY = Number(negBar?.getAttribute("y"));
+  const negH = Number(negBar?.getAttribute("height"));
+  const zeroY = Number(zeroBar?.getAttribute("y"));
+  expect(negY).toBeCloseTo(zeroY, 6);
+  expect(negH).toBeGreaterThan(0);
+  expect(Number(zeroBar?.getAttribute("height"))).toBe(0);
+  expect(pathSvg.querySelector('[data-zero="FY2026E"]')).not.toBeNull();
+  const negLabelY = Number(
+    pathSvg.querySelector('[data-period="FY2025E"] [data-part="value"]')?.getAttribute("y"),
+  );
+  expect(negLabelY).toBeGreaterThan(negY + negH);
+  expect(Number(posBar?.getAttribute("y")) + Number(posBar?.getAttribute("height"))).toBeCloseTo(
+    zeroY,
+    6,
+  );
+  expect(pathSvg.querySelector('[data-gap="n.a.: Not modelled"]')).not.toBeNull();
+
+  const debtEl = screen.getByRole("region", { name: "Debt maturing" });
+  const debtSvg = within(debtEl).getByRole("img");
+  expect(debtSvg.querySelector("[data-axis-break]")).not.toBeNull();
+  const debtBars = [...debtSvg.querySelectorAll("rect[data-bar]")];
+  expect(debtBars.map((bar) => bar.getAttribute("data-bar"))).toEqual([
+    "FY2026",
+    "FY2028",
+    "Thereafter",
+  ]);
+  expect(debtBars[2]).toHaveAttribute("data-off-axis");
+  const debtXs = debtBars.map((bar) => Number(bar.getAttribute("x")));
+  expect(debtXs[0]).toBeLessThan(debtXs[1] ?? 0);
+  expect(debtXs[1]).toBeLessThan(debtXs[2] ?? 0);
+});
+
+it("preserves No value stated on blank maturity cells and avoids an inverted break line when zero sits at plotTop", () => {
+  const mixedSchedule = {
+    years: [
+      {
+        year: 2026,
+        label: "FY2026",
+        key: "FY2026",
+        cell: { text: "", value: null, reason: "No value stated" },
+      },
+      {
+        year: 2027,
+        label: "FY2027",
+        key: "FY2027",
+        cell: { text: "-500", value: -500, reason: null },
+      },
+    ],
+    offAxis: [
+      {
+        year: 0,
+        label: "Thereafter",
+        key: "Thereafter",
+        cell: { text: "-200", value: -200, reason: null },
+      },
+    ],
+    unit: "US$m",
+    reason: null,
+  };
+  render(
+    <WhatBreaks
+      view={view([forward])}
+      folder="current"
+      liquidity={readMeasure(
+        model([value("212"), value("295"), value("397")]),
+        "accessible liquidity",
+        /^Accessible liquidity\b/,
+      )}
+      group="Base case"
+      caseName="Base case"
+      schedule={mixedSchedule}
+      source={(name) => <button type="button">{`Show sources for ${name}`}</button>}
+    />,
+  );
+  const debtEl = screen.getByRole("region", { name: "Debt maturing" });
+  expect(debtEl.querySelector('[data-gap="No value stated"]')).not.toBeNull();
+  const debtSvg = within(debtEl).getByRole("img");
+  for (const line of debtSvg.querySelectorAll("line[stroke-dasharray]")) {
+    expect(Number(line.getAttribute("y2"))).toBeGreaterThanOrEqual(Number(line.getAttribute("y1")));
+  }
 });

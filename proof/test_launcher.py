@@ -267,6 +267,11 @@ def assert_exported_report(layout: Layout, run_id: str, legal: str) -> None:
     [model] = [model for model in export["workspace"]["models"] if model["cashflow"]]
     [revenue] = [row for row in model["cashflow"]["rows"] if row["label"] == "Revenue"]
     assert "1050" in [cell["exact"] for cell in revenue["cells"]]
+    [research] = [row for row in reader["evidence"]["handoffs"] if row["module"] == "CP-DR"]
+    published = (layout.engine / "library" / research["href"]).read_bytes()
+    [response] = (output / "requests").glob("CP-DR/*/1.response.md")
+    assert published == response.read_bytes()
+    assert b"### TDR.1 - Register" in published and b"### TDR.3 - Register" in published
     assert_legal_handoffs(layout, reader, legal)
 
 

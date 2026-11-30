@@ -1,5 +1,6 @@
 import { orderPeriods } from "@/utils/periodOrder";
 import { Button } from "@/components/base/buttons/button";
+import { InlineLimitation } from "@/clean-sheet/Limitations";
 import { ArrowRight } from "@untitledui/icons";
 import { useState, type ReactNode } from "react";
 import { moduleName } from "../api";
@@ -418,7 +419,7 @@ function ModelTiles({
         label="Forecast grid"
         title="Forecast grid"
         kicker="Rows by measure, columns by year · only cells the model wrote; the others are the gap cell"
-        className="lg:self-start"
+        className="cs-mod-card lg:self-start"
         trace={
           <Button
             href="#evidence/record/notes"
@@ -478,6 +479,7 @@ function ForecastReplayTile({ folder, replay }: { folder: string; replay: Replay
       label="Forecast calculation replay"
       title="Forecast calculation replay"
       kicker="Test preview from the retained financial and forecast handoffs"
+      className="cs-mod-card"
       trace={
         <PublishedSource
           href={evidencePath(folder, replay.handoff, replay.calculationLine)}
@@ -527,68 +529,72 @@ export function Forecast({
   const input = forecastInput(handoff);
   const source = forecastSources(model, input, href, selectedCase);
   return (
-    <Bento>
-      <ForecastHeader
-        run={run}
-        view={view}
-        preview={preview}
-        handoff={handoff}
-        cases={cases}
-        current={current?.name}
-        onSelect={setChosenCase}
-        basis={model ? basisItems(model, group) : []}
-        hasModel={Boolean(model)}
-        caseFigure={
-          model && caseOptions.length > 1 ? (
-            <CaseFigure
-              option={option}
-              display={caseDisplay(model, group, option?.period)}
-              notice={caseOptions[0]?.comparisonNotice}
-              shownQualifications={baseQualifications(model)}
-              source={source}
-              handoff={handoff}
-            />
-          ) : undefined
-        }
-      >
-        {!model && !replay && <GapNote>No forecast model was published for this run.</GapNote>}
-        {model && !input && (
-          <GapNote>
-            The model could not be matched to a single readable record of its inputs. Check Evidence
-            for the model and its sources.
-          </GapNote>
-        )}
-      </ForecastHeader>
-      {replay && <ForecastReplayTile folder={run.folder} replay={replay} />}
-      {model && (
-        <ModelTiles
-          model={model}
-          view={view}
+    <div className="cs-mod-frame cs-forecast-studio min-w-0">
+      <Bento>
+        <ForecastHeader
           run={run}
-          group={group}
-          caseName={current?.name ?? "the published model"}
-          selectedCase={selectedCase}
-          input={input}
+          view={view}
+          preview={preview}
           handoff={handoff}
-          href={href}
-          source={source}
-          select={
-            <PublishedModelSelect
-              models={models}
-              selected={selected}
-              setSelected={setSelected}
-              asOf={run.asOf}
-            />
+          cases={cases}
+          current={current?.name}
+          onSelect={setChosenCase}
+          basis={model ? basisItems(model, group) : []}
+          hasModel={Boolean(model)}
+          caseFigure={
+            model && caseOptions.length > 1 ? (
+              <CaseFigure
+                option={option}
+                display={caseDisplay(model, group, option?.period)}
+                notice={caseOptions[0]?.comparisonNotice}
+                shownQualifications={baseQualifications(model)}
+                source={source}
+                handoff={handoff}
+              />
+            ) : undefined
           }
-        />
-      )}
-      <div
-        id="forecast-run-charts"
-        tabIndex={-1}
-        className="min-w-0 scroll-mt-4 rounded-ds-lg border border-border-subtle bg-surface-card p-5 focus:outline-2 focus:outline-offset-2 focus:outline-focus sm:p-6 lg:col-span-12"
-      >
-        <RunCharts view={view} folder={run.folder} />
-      </div>
-    </Bento>
+        >
+          {!model && !replay && (
+            <InlineLimitation>No forecast model was published for this run.</InlineLimitation>
+          )}
+          {model && !input && (
+            <InlineLimitation tone="warning">
+              The model could not be matched to a single readable record of its inputs. Check
+              Evidence for the model and its sources.
+            </InlineLimitation>
+          )}
+        </ForecastHeader>
+        {replay && <ForecastReplayTile folder={run.folder} replay={replay} />}
+        {model && (
+          <ModelTiles
+            model={model}
+            view={view}
+            run={run}
+            group={group}
+            caseName={current?.name ?? "the published model"}
+            selectedCase={selectedCase}
+            input={input}
+            handoff={handoff}
+            href={href}
+            source={source}
+            select={
+              <PublishedModelSelect
+                models={models}
+                selected={selected}
+                setSelected={setSelected}
+                asOf={run.asOf}
+              />
+            }
+          />
+        )}
+        <div
+          id="forecast-run-charts"
+          tabIndex={-1}
+          className="cs-mod-card min-w-0 scroll-mt-4 rounded-ds-lg border border-border-subtle bg-surface-card p-5 focus:outline-2 focus:outline-offset-2 focus:outline-focus sm:p-6 lg:col-span-12"
+        >
+          <RunCharts view={view} folder={run.folder} />
+        </div>
+      </Bento>
+    </div>
   );
 }

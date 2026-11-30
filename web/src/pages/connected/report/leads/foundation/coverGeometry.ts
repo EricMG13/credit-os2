@@ -1,25 +1,17 @@
 import type { TableViewData } from "../kit/LeadFrame";
-import {
-  LINE,
-  NARROW,
-  SIZE,
-  fittingTicks,
-  niceAxis,
-  signedText,
-  textWidth,
-  wrap,
-} from "../kit/marks";
+import { gapSlotHeight, LINE, niceAxis, signedText, SIZE, textWidth, wrap } from "../kit/marks";
 import type { LegendEntry } from "../kit/marks/Legend";
 import { group } from "../kit/numbers";
 import { isReported, unplacedNotes } from "../kit/tables";
 import { cellText, handoffWords, type InterestCover } from "./foundationData";
 
-// Interest cover as a dot strip at the measured width: one row per stated period in the one period
-// order on one scale from zero, the latest reported period as the dot and the others as rings,
-// consecutive stated periods joined (a line by period). A stated gap is the hatched slot with its
-// reason in its row; words are written in place. A period the period order cannot place is drawn
-// last, not joined, and named in a note. The one change printed is the kit's (`changeBetween`),
-// between the two latest reported periods, with its better/worse from signal.ts.
+// Interest cover as a vertical plot with periods chronologically along the horizontal X-axis and
+// cover multiple along the vertical Y-axis from zero: the latest reported period as the dot and
+// the others as rings, consecutive stated periods joined (a line by period). A stated gap is a
+// hatched slot in its period column with its reason; words are written in place. A period the
+// period order cannot place is drawn last, not joined, and named in a note. The one change
+// printed is the kit's (`changeBetween`), between the two latest reported periods, with its
+// better/worse from signal.ts.
 
 /** A figure as the reader sees it: the stated number grouped, with the table's unit. */
 function coverText(text: string, unit: string) {
@@ -32,35 +24,48 @@ type Mark =
   | { kind: "gap"; reason: string }
   | { kind: "words"; text: string };
 
-type CoverRow = {
+type CoverColumn = {
   label: string;
+  labelLines: string[];
   mark: Mark;
   /** True for the latest stated number: drawn as the dot. */
   latest: boolean;
-  /** The centre line of the row's mark. */
-  y: number;
-  /** The label's baseline (above the mark when narrow). */
-  labelY: number;
-  /** The reason's or words' lines, written in the row (gap and words rows only). */
+  /** X centre of the column. */
+  x: number;
+  /** Width of the column's gap slot (gap columns only). */
+  gapWidth: number;
+  /** Height of the column's gap slot (gap columns only). */
+  gapHeight: number;
+  /** Wrapped words in the column (words columns only). */
   lines: string[];
 };
 
 export type CoverLayout = {
-  narrow: boolean;
+  layout: "columns";
+  width: number;
   height: number;
-  plotLeft: number;
-  plotRight: number;
+  plotTop: number;
   plotBottom: number;
-  rows: CoverRow[];
-  ticks: { value: number; label: string }[];
-  x: (value: number) => number;
-  /** Segments between consecutive rows that both state a number: the line by period. */
+  from: number;
+  to: number;
+  /** Y coordinate of the 0 baseline. */
+  base: number;
+  /** First baseline Y for wrapped X-axis period labels. */
+  labelTop: number;
+  columns: CoverColumn[];
+  ticks: { value: number; label: string; at: number }[];
+  y: (value: number) => number;
+  /** Segments between consecutive columns that both state a number: the line by period. */
   links: { from: [number, number]; to: [number, number] }[];
 };
 
-const PITCH = 30;
-const AFTER = 10;
-const SLOT = 16;
+const PLOT_TOP = 24;
+const PLOT_HEIGHT = 120;
+const RIGHT_PAD = 8;
+const MIN_COL = 56;
+const MAX_SLOT_WRAP = 104;
+const GAP_MIN_HEIGHT = 36;
+const GAP_MAX_WIDTH = 156;
 
 function markOf(cover: InterestCover, at: number): Mark {
   const cell = cover.values[at]?.cell;
@@ -100,72 +105,97 @@ export function coverLegend(cover: InterestCover): LegendEntry[] {
   ];
 }
 
-/** The rows' vertical layout: label above the mark when narrow, beside it when wide. */
-function layRows(
-  rows: readonly Pick<CoverRow, "label" | "mark" | "latest">[],
-  narrow: boolean,
-  plot: number,
-) {
-  let y = 6;
-  const laid = rows.map((row): CoverRow => {
-    const { mark } = row;
-    const text = mark.kind === "gap" ? mark.reason : mark.kind === "words" ? mark.text : null;
-    const lines = text === null ? [] : wrap(text, plot - 4);
-    const head = narrow ? LINE + 4 : 0;
-    const body =
-      mark.kind === "value"
-        ? PITCH - AFTER
-        : (mark.kind === "gap" ? SLOT : 0) + lines.length * LINE;
-    const centre = y + head + (mark.kind === "value" ? body / 2 : 8);
-    const placed = { ...row, y: centre, labelY: narrow ? y + 12 : centre + 4, lines };
-    y += head + Math.max(body, narrow ? 0 : PITCH - AFTER) + AFTER;
-    return placed;
-  });
-  return { rows: laid, bottom: y - AFTER + 4 };
+/** Minimum horizontal slot width a period column needs so labels, values and gaps never collide. */
+function columnNeed(label: string, mark: Mark) {
+  const valueNeed = mark.kind === "value" ? textWidth(mark.text, SIZE.value) : 0;
+  const bodyNeed =
+    mark.kind === "gap"
+      ? Math.max(88, Math.min(GAP_MAX_WIDTH, textWidth(mark.reason, SIZE.label) + 24))
+      : mark.kind === "words"
+        ? Math.min(140, Math.max(MIN_COL - 12, textWidth(mark.text, SIZE.label)))
+        : 0;
+  const labelLines = wrap(label, Math.max(MAX_SLOT_WRAP, valueNeed, bodyNeed), SIZE.label);
+  const labelNeed = Math.max(...labelLines.map((line) => textWidth(line, SIZE.label)));
+  return Math.max(MIN_COL, valueNeed + 12, bodyNeed + 12, labelNeed + 12);
 }
 
-/** Where every row, mark and tick of the strip sits at `width` px. */
+/** Where every column, mark and tick sits at `width` px (expanding `width` for X-scroll if needed). */
 export function coverLayout(cover: InterestCover, width: number): CoverLayout {
-  const narrow = width < NARROW;
   const marks = marksOf(cover);
   const lastValue = latestStated(cover, marks);
-  const texts = marks.flatMap((mark) => (mark.kind === "value" ? [mark.text] : []));
-  const room = Math.max(24, ...texts.map((text) => textWidth(text, SIZE.value))) + 14;
-  const labelWidth = Math.max(56, ...cover.values.map((value) => textWidth(value.label))) + 16;
-  const plotLeft = narrow ? 8 : labelWidth;
-  const plotRight = Math.max(plotLeft + 60, width - room);
-  const { rows, bottom } = layRows(
-    cover.values.map((value, at) => ({
-      label: value.label,
-      mark: marks[at] ?? { kind: "words", text: "" },
-      latest: at === lastValue,
-    })),
-    narrow,
-    plotRight - plotLeft,
-  );
+  const entries = cover.values.map((value, at) => ({
+    label: value.label,
+    mark: marks[at] ?? { kind: "words" as const, text: "" },
+    latest: at === lastValue,
+  }));
   const values = marks.flatMap((mark) => (mark.kind === "value" ? [mark.value] : []));
   const axis = niceAxis([0, ...values], { zero: true, suffix: /^x$/i.test(cover.unit) ? "x" : "" });
-  const x = (value: number) => axis.place(value, plotLeft, plotRight);
+  const from = Math.max(24, ...axis.ticks.map((tick) => textWidth(tick.label, SIZE.tick))) + 12;
+  const count = Math.max(1, entries.length);
+  const need = Math.max(MIN_COL, ...entries.map((entry) => columnNeed(entry.label, entry.mark)));
+  const layoutWidth = Math.max(width, Math.ceil(from + count * need + RIGHT_PAD));
+  const to = layoutWidth - RIGHT_PAD;
+  const colWidth = (to - from) / count;
+  const content = entries.map(({ mark }) => {
+    if (mark.kind === "gap") {
+      const gapWidth = Math.min(GAP_MAX_WIDTH, Math.max(40, colWidth - 8));
+      const gapHeight = gapSlotHeight(gapWidth, GAP_MIN_HEIGHT, mark.reason);
+      return { lines: [] as string[], gapWidth, gapHeight, aboveZero: gapHeight + 6 };
+    }
+    if (mark.kind === "words") {
+      const lines = wrap(mark.text, Math.max(40, colWidth - 8), SIZE.label);
+      return { lines, gapWidth: 0, gapHeight: 0, aboveZero: lines.length * LINE + 8 };
+    }
+    return { lines: [] as string[], gapWidth: 0, gapHeight: 0, aboveZero: 0 };
+  });
+  const minAboveZero = Math.max(0, ...content.map((item) => item.aboveZero));
+  const zeroRatio = axis.end / Math.max(1e-9, axis.end - axis.start);
+  const plotTop = minAboveZero > 0 && zeroRatio <= 0 ? PLOT_TOP + minAboveZero : PLOT_TOP;
+  const plotHeight =
+    minAboveZero > 0 && zeroRatio > 0
+      ? Math.max(PLOT_HEIGHT, Math.ceil(minAboveZero / zeroRatio))
+      : PLOT_HEIGHT;
+  const plotBottom = plotTop + plotHeight;
+  const y = (value: number) => axis.place(value, plotBottom, plotTop);
+  const base = y(0);
+  const hasNegative = axis.start < 0 || values.some((value) => value < 0);
+  const labelTop = plotBottom + (hasNegative ? 32 : 22);
+  const columns: CoverColumn[] = entries.map((entry, at) => {
+    const item = content[at] ?? { lines: [], gapWidth: 0, gapHeight: 0 };
+    return {
+      ...entry,
+      labelLines: wrap(entry.label, Math.max(40, colWidth - 10), SIZE.label),
+      x: from + (at + 0.5) * colWidth,
+      gapWidth: item.gapWidth,
+      gapHeight: item.gapHeight,
+      lines: item.lines,
+    };
+  });
   // A period the period order could not place is drawn last and never joined.
   const placed = (label: string) => !cover.unplaced.includes(label);
-  const links = rows.slice(1).flatMap((row, at) => {
-    const before = rows[at];
-    if (before?.mark.kind !== "value" || row.mark.kind !== "value") return [];
-    if (!placed(before.label) || !placed(row.label)) return [];
-    if (cover.separations.some(({ from, to }) => from === before.label && to === row.label))
+  const links = columns.slice(1).flatMap((col, at) => {
+    const before = columns[at];
+    if (before?.mark.kind !== "value" || col.mark.kind !== "value") return [];
+    if (!placed(before.label) || !placed(col.label)) return [];
+    if (cover.separations.some(({ from: a, to: b }) => a === before.label && b === col.label))
       return [];
-    const from: [number, number] = [x(before.mark.value), before.y];
-    return [{ from, to: [x(row.mark.value), row.y] as [number, number] }];
+    const fromPt: [number, number] = [before.x, y(before.mark.value)];
+    return [{ from: fromPt, to: [col.x, y(col.mark.value)] as [number, number] }];
   });
+  const maxLabelLines = Math.max(1, ...columns.map((col) => col.labelLines.length));
   return {
-    narrow,
-    height: bottom + 22,
-    plotLeft,
-    plotRight,
-    plotBottom: bottom,
-    rows,
-    ticks: fittingTicks(axis, plotLeft, plotRight, (text) => textWidth(text, SIZE.tick)),
-    x,
+    layout: "columns",
+    width: layoutWidth,
+    height: labelTop + (maxLabelLines - 1) * LINE + 8,
+    plotTop,
+    plotBottom,
+    from,
+    to,
+    base,
+    labelTop,
+    columns,
+    ticks: axis.ticks.map((tick) => ({ value: tick.value, label: tick.label, at: y(tick.value) })),
+    y,
     links,
   };
 }

@@ -303,7 +303,9 @@ export function Monitor({
       if (compare(value, low) < 0) low = value;
       if (compare(value, high) > 0) high = value;
     }
-    const pixelValues = values.map((value) => (value === null ? null : fraction(value, low, high).toFixed(9)));
+    const pixelValues = values.map((value) =>
+      value === null ? null : fraction(value, low, high).toFixed(9),
+    );
     const index = axis.indexOf(period);
     const prior = index > 0 ? byPeriod.get(axis[index - 1] as string) : undefined;
     const change = measure.changes.get(issuer.key) ?? null;
@@ -417,8 +419,8 @@ export function Monitor({
         selected={selected}
         period={period}
       />
-      <div className="overflow-x-auto rounded-ds-lg border border-border-subtle bg-surface-card">
-        <table aria-label="Monitor" className="w-full border-collapse text-left">
+      <div className="cs-cov-table-wrap overflow-x-auto">
+        <table aria-label="Monitor" className="cs-cov-table w-full border-collapse text-left">
           <thead>
             <tr>
               <th scope="col" rowSpan={2} className="sticky left-0 bg-surface-card px-2 py-2">

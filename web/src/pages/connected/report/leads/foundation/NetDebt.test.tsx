@@ -71,6 +71,8 @@ const adjustmentRows = (tile: HTMLElement) =>
 const marks = (tile: HTMLElement) => [...tile.querySelectorAll("[data-strip] [data-mark]")];
 const markX = (tile: HTMLElement, label: string) =>
   attr(tile.querySelector(`[data-strip] [data-mark="${label}"]`), "cx");
+const markY = (tile: HTMLElement, label: string) =>
+  attr(tile.querySelector(`[data-strip] [data-mark="${label}"]`), "cy");
 const stripLabels = (tile: HTMLElement) =>
   [...tile.querySelectorAll("[data-strip] [data-part=label]")].map((node) =>
     [...node.querySelectorAll("tspan")].map((span) => span.textContent).join(" "),
@@ -97,26 +99,29 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
     expect(attr(fy24, "data-value")).toBe(18619);
     expect(fy23?.getAttribute("class")).toContain("fill-chart-3");
     expect(fy24?.getAttribute("class")).toContain("fill-chart-1");
-    const zero = attr(fy23, "x");
-    expect(attr(fy24, "x")).toBe(zero);
-    const perUnit = attr(fy24, "width") / 18619;
-    expect(attr(fy23, "width")).toBeCloseTo(16278 * perUnit, 6);
+    expect(attr(fy23, "x")).toBeLessThan(attr(fy24, "x"));
+    const zero = attr(fy23, "y") + attr(fy23, "height");
+    expect(attr(fy24, "y") + attr(fy24, "height")).toBeCloseTo(zero, 6);
+    const perUnit = attr(fy24, "height") / 18619;
+    expect(attr(fy23, "height")).toBeCloseTo(16278 * perUnit, 6);
     // Cash starts where net debt ends and has its own stated length; gross debt is marked where stated.
     const cash = tile.querySelector('[data-cash="FY2024"]');
-    expect(attr(cash, "x") - 0.5).toBeCloseTo(zero + 18619 * perUnit, 6);
-    expect(attr(cash, "width") + 1).toBeCloseTo(6261 * perUnit, 6);
-    expect(attr(tile.querySelector('[data-gross="FY2023"]'), "x1")).toBeCloseTo(
-      zero + 19750 * perUnit,
-      6,
-    );
-    expect(attr(tile.querySelector('[data-gross="FY2024"]'), "x1")).toBeCloseTo(
-      zero + 24880 * perUnit,
+    expect(attr(cash, "y") + attr(cash, "height") + 0.5).toBeCloseTo(zero - 18619 * perUnit, 6);
+    expect(attr(cash, "height") + 1).toBeCloseTo(6261 * perUnit, 6);
+    const gross23 = tile.querySelector('[data-gross="FY2023"]');
+    expect(attr(gross23, "y1")).toBeCloseTo(zero - 19750 * perUnit, 6);
+    expect(attr(gross23, "y2")).toBeCloseTo(attr(gross23, "y1"), 6);
+    expect(attr(gross23, "x1")).toBeLessThan(attr(gross23, "x2"));
+    expect(attr(tile.querySelector('[data-gross="FY2024"]'), "y1")).toBeCloseTo(
+      zero - 24880 * perUnit,
       6,
     );
     expect(readings(tile)).toEqual([
       "Net 16,278 · cash 3,472 · gross debt 19,750",
       "Net 18,619 · cash 6,261 · gross debt 24,880",
     ]);
+    for (const t of tile.querySelectorAll("svg text"))
+      expect(Number(t.getAttribute("font-size") ?? 12)).toBeGreaterThanOrEqual(12);
   });
 
   it("with five stated pro formas draws no pro forma bar: the periods only", () => {
@@ -142,8 +147,9 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
     expect(marks(tile).map((mark) => attr(mark, "data-value"))).toEqual([
       5.17, 4.88, 4.88, 6.02, 4.97, 4.88, 4.88,
     ]);
-    // Reported marks keep the chart colours; every pro forma mark is the signal colour with its word.
-    expect(marks(tile)[0]?.getAttribute("class")).toContain("fill-chart-3");
+    // Prior periods draw as hollow rings, current as a solid dot, pro forma in the signal colour.
+    expect(marks(tile)[0]?.getAttribute("class")).toContain("stroke-chart-3");
+    expect(marks(tile)[0]?.getAttribute("class")).toContain("fill-surface-card");
     expect(marks(tile)[1]?.getAttribute("class")).toContain("fill-chart-1");
     for (const mark of marks(tile).slice(2))
       expect(mark.getAttribute("class")).toContain("fill-category-3");
@@ -158,22 +164,38 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
     ]);
   });
 
-  it("places the strip's marks proportionally on one scale and gives each its own row", () => {
+  it("places the strip's marks chronologically left-to-right with proportional Y and X-scroll for long pro formas", () => {
     const tile = draw();
-    // Hand: 5.17, 4.88, 6.02 and 4.97 on one axis: offsets from 4.88 are 0.29 (left of it? no:
-    // 5.17 is above), 1.14 and 0.09, so 0.29 : 1.14 : 0.09.
-    const unit = (markX(tile, `Pro forma · ${DIVIDEND_NAME}`) - markX(tile, "FY2024")) / 1.14;
-    expect(markX(tile, "FY2023") - markX(tile, "FY2024")).toBeCloseTo(0.29 * unit, 6);
-    expect(markX(tile, `Pro forma · ${REPURCHASES}`) - markX(tile, "FY2024")).toBeCloseTo(
+    const unit = (markY(tile, "FY2024") - markY(tile, `Pro forma · ${DIVIDEND_NAME}`)) / 1.14;
+    expect(markY(tile, "FY2024") - markY(tile, "FY2023")).toBeCloseTo(0.29 * unit, 6);
+    expect(markY(tile, "FY2024") - markY(tile, `Pro forma · ${REPURCHASES}`)).toBeCloseTo(
       0.09 * unit,
       6,
     );
-    const rows = marks(tile).map((mark) => attr(mark, "cy"));
-    for (const [at, y] of rows.entries())
-      if (at > 0) expect(y - (rows[at - 1] ?? 0)).toBeGreaterThanOrEqual(24);
-    // The wrapped row labels never overlap the next row's mark.
-    const label = tile.querySelector("[data-strip] [data-row] [data-part=label]");
-    expect(label).not.toBeNull();
+    const xs = marks(tile).map((mark) => attr(mark, "cx"));
+    expect(xs.every((x, i) => i === 0 || x > (xs[i - 1] ?? 0))).toBe(true);
+    expect(markX(tile, `Pro forma · ${SECURITISATION}`) - markX(tile, "FY2024")).toBeGreaterThan(
+      markX(tile, "FY2024") - markX(tile, "FY2023"),
+    );
+    expect(tile.querySelector("[data-strip] [data-axis-break]")).not.toBeNull();
+    expect(
+      within(tile).getByRole("region", { name: "Net debt / EBITDA figure, scrolls sideways" }),
+    ).toHaveAttribute("tabindex", "0");
+    expect(attr(tile.querySelector("svg[data-strip]"), "width")).toBeGreaterThan(600);
+    const view = netDebtView(cp1Entry());
+    if (!view) throw new Error("expected a view");
+    const narrow = stripLayout(stripEntries(view), 412);
+    expect(narrow.width).toBeGreaterThan(412);
+    const h = (r: (typeof narrow.rows)[number]) =>
+      Math.max(...r.label.map((l) => l.length * 12 * 0.6)) / 2;
+    expect(
+      narrow.rows.every((r, i) => {
+        const prev = narrow.rows[i - 1];
+        return (
+          r.x - h(r) >= (prev ? prev.x + h(prev) + 0.01 : narrow.from) && r.x + h(r) <= narrow.to
+        );
+      }),
+    ).toBe(true);
   });
 
   it("reads the strip with the name of every adjustment", () => {
@@ -270,11 +292,15 @@ describe("Net debt: one or two stated pro formas are drawn as bars", () => {
     expect(pro?.getAttribute("fill")).toBeNull();
     expect(tile.querySelector('[data-row="Pro forma"] [data-gap]')).toBeNull();
     const fy24 = bar(tile, "FY2024");
-    const perUnit = attr(fy24, "width") / 18619;
-    expect(attr(pro, "width")).toBeCloseTo(22967 * perUnit, 6);
+    const zero = attr(fy24, "y") + attr(fy24, "height");
+    const perUnit = attr(fy24, "height") / 18619;
+    expect(attr(pro, "height")).toBeCloseTo(22967 * perUnit, 6);
+    expect(attr(pro, "x")).toBeGreaterThan(attr(fy24, "x"));
+    expect(tile.querySelector("svg:not([data-strip]) [data-axis-break]")).not.toBeNull();
     const seam = tile.querySelector("[data-seam]");
     expect(seam?.getAttribute("class")).toContain("stroke-surface-card");
-    expect(attr(seam, "x1")).toBeCloseTo(attr(fy24, "x") + 18619 * perUnit, 6);
+    expect(attr(seam, "y1")).toBeCloseTo(zero - 18619 * perUnit, 6);
+    expect(attr(seam, "y2")).toBeCloseTo(attr(seam, "y1"), 6);
     expect(readings(tile)[2]).toBe(
       "Net 22,967 · Special dividend and dividend equivalent settlement · 2024-10-18 · amount 4,348",
     );
@@ -298,10 +324,12 @@ describe("Net debt: one or two stated pro formas are drawn as bars", () => {
     expect(strip.getAttribute("aria-label")).toBe(
       `Net debt / EBITDA on its own scale: FY2023 5.17x, FY2024 4.88x, pro forma ${DIVIDEND_NAME} 6.02x.`,
     );
-    expect(strip.textContent).toContain(`Pro forma · ${DIVIDEND_NAME}`);
+    expect(stripLabels(tile)).toContain(`Pro forma · ${DIVIDEND_NAME}`);
     expect(strip.querySelector("circle.fill-category-3")).not.toBeNull();
-    // FY2023 → FY2024 joined by one line; the pro forma mark is not joined to a period page-chosen.
-    expect(strip.querySelectorAll("line[data-join]")).toHaveLength(1);
+    // FY2023 → FY2024 joined by one dashed line; the pro forma mark is not joined to a period page-chosen.
+    const joins = strip.querySelectorAll("line[data-join]");
+    expect(joins).toHaveLength(1);
+    expect(joins[0]?.getAttribute("stroke-dasharray")).toBe("3 3");
   });
 
   it("draws no bar when the pro forma net debt is not a number, and a hatched mark for a leverage gap", () => {
@@ -427,20 +455,21 @@ describe("Net debt: other real handoffs and gap states", () => {
   it("draws the stated figures when they do not add up, and says nothing about it", () => {
     const tile = draw(setCell(cp1Entry(), "Net debt data", 1, "Cash", "6000"));
     const fy24 = bar(tile, "FY2024");
-    const perUnit = attr(fy24, "width") / 18619;
-    expect(attr(tile.querySelector('[data-cash="FY2024"]'), "width") + 1).toBeCloseTo(
+    const zero = attr(fy24, "y") + attr(fy24, "height");
+    const perUnit = attr(fy24, "height") / 18619;
+    expect(attr(tile.querySelector('[data-cash="FY2024"]'), "height") + 1).toBeCloseTo(
       6000 * perUnit,
       6,
     );
-    expect(attr(tile.querySelector('[data-gross="FY2024"]'), "x1")).toBeCloseTo(
-      attr(fy24, "x") + 24880 * perUnit,
+    expect(attr(tile.querySelector('[data-gross="FY2024"]'), "y1")).toBeCloseTo(
+      zero - 24880 * perUnit,
       6,
     );
     expect(readings(tile)[1]).toBe("Net 18,619 · cash 6,000 · gross debt 24,880");
     noAnalysis(tile);
   });
 
-  it("draws a stated net cash position leftward from zero, its reading from the plot's start", () => {
+  it("draws a stated net cash position downward from zero, gross cap above zero, reading clear below", () => {
     const tile = draw(
       setCell(
         setCell(cp1Entry(), "Net debt data", 1, "Net debt", "-500"),
@@ -452,17 +481,20 @@ describe("Net debt: other real handoffs and gap states", () => {
     );
     const fy24 = bar(tile, "FY2024");
     const fy23 = bar(tile, "FY2023");
-    // FY2023 starts at zero; FY2024's bar ends there, drawn to the left.
-    expect(attr(fy24, "x") + attr(fy24, "width")).toBeCloseTo(attr(fy23, "x"), 6);
-    const perUnit = attr(fy23, "width") / 16278;
-    expect(attr(fy24, "width")).toBeCloseTo(500 * perUnit, 6);
-    // Cash beyond a negative net debt is not drawn as a segment; the stated figures are written.
+    // FY2023 ends at zero; FY2024's bar starts there and drops downward.
+    const zero = attr(fy23, "y") + attr(fy23, "height");
+    expect(attr(fy24, "y")).toBeCloseTo(zero, 6);
+    const perUnit = attr(fy23, "height") / 16278;
+    expect(attr(fy24, "height")).toBeCloseTo(500 * perUnit, 6);
+    // Cash beyond a negative net debt is not drawn as a segment; gross cap remains above zero.
     expect(tile.querySelector('[data-cash="FY2024"]')).toBeNull();
+    const gross24 = tile.querySelector('[data-gross="FY2024"]');
+    expect(attr(gross24, "y1")).toBeCloseTo(zero - 24880 * perUnit, 6);
+    expect(attr(gross24, "y1")).toBeLessThan(zero);
     expect(readings(tile)[1]).toBe("Net −500 · cash 25,380 · gross debt 24,880");
-    const starts = [...tile.querySelectorAll("[data-part=reading]")].map((r) =>
-      r.getAttribute("x"),
-    );
-    expect(new Set(starts).size).toBe(1);
+    const readingYs = [...tile.querySelectorAll("[data-part=reading]")].map((r) => attr(r, "y"));
+    expect(new Set(readingYs).size).toBe(1);
+    expect(readingYs[0]).toBeGreaterThan(attr(fy24, "y") + attr(fy24, "height"));
     noAnalysis(tile);
   });
 
@@ -535,8 +567,12 @@ describe("Net debt: five scrambled periods in the one period order", () => {
       ["PF FY2024", "prior"],
       ["FY2025E", "prior"],
     ]);
-    // The hairline down the adjustment rows stands at the latest reported ratio, 4.80x.
-    expect(strip.reference?.x).toBe(strip.x(4.8));
+    expect(strip.reference?.y).toBe(strip.y(4.8));
+    const narrowBars = barsLayout(view, [], 412);
+    expect(narrowBars.width).toBeGreaterThan(412);
+    expect(
+      narrowBars.bars.every((b, i) => b.centre > (narrowBars.bars[i - 1]?.centre ?? -Infinity)),
+    ).toBe(true);
     const tile = draw(mixedPeriodsCp1());
     expect(tile.textContent).toContain(
       "FY2023, FY2024, PF FY2024, FY2025E net debtLTM Jun-2025 net debt",
@@ -598,5 +634,29 @@ describe("NetDebtTile: units and sources of stated words", () => {
         ?.textContent ?? "";
     expect(words).toContain("no later event that changes net debt is stated.");
     expect(words).not.toMatch(/10-K/);
+  });
+
+  it("adds headroom above zero in barsLayout when net debt is all net cash (<= 0) and another period has a missing net gap", () => {
+    const entry = withRows(
+      withRows(cp1Entry(), "Net debt data", [
+        [
+          "FY2023",
+          "Not supplied: missing",
+          "Not supplied: missing",
+          "Not supplied: missing",
+          "US$m",
+          "Synthetic.",
+        ],
+        ["FY2024", "n.a.", "500", "-500", "US$m", "Synthetic."],
+      ]),
+      ADJUSTMENTS,
+      [[NO_ADJUSTMENT, "—", "—", "—", "—", "US$m", "Synthetic."]],
+    );
+    const view = netDebtView(entry);
+    if (!view) throw new Error("expected a view");
+    const layout = barsLayout(view, [], 412);
+    const fy23 = layout.bars.find((b) => b.label === "FY2023");
+    expect(fy23?.netGap).not.toBeNull();
+    expect(fy23?.netGap?.y ?? -1).toBeGreaterThanOrEqual(0);
   });
 });

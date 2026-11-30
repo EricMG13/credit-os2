@@ -58,9 +58,8 @@ function draw(data: string[][], asOf?: string) {
 }
 
 /**
- * A browser window of this width. Rewritten from a mock that matched only the 640px phone query:
- * the axis now switches at 720px and the table disclosure at 641px, so queries are answered
- * from the width itself.
+ * A browser window of this width: the table disclosure switches at 641px, while the time axis
+ * stays horizontal at every width.
  */
 function mockViewport(width: number) {
   vi.stubGlobal(
@@ -256,67 +255,77 @@ const phoneRows = [
   row("2026-11-05", "day", "Review", "User reminder"),
 ];
 
-it("phone: draws the axis down the page, in date order, with no sideways plot", () => {
+const leftOf = (element: Element) => Number.parseFloat((element as HTMLElement).style.left);
+
+it("phone: keeps dates on the horizontal X-axis inside a focusable scroll region", () => {
   mockPhone(true);
   const axis = draw(phoneRows, "2026-09-20");
   const region = screen.getByTestId("event-axis");
-  expect(region).not.toHaveClass("overflow-x-auto");
-  expect(region.querySelector(".min-w-\\[720px\\]")).toBeNull();
-  expect(screen.queryByText(/Scroll the axis sideways/)).toBeNull();
-  const names = axis.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
-  expect(names).toEqual([
-    "Notes issued, 2026-01-20, day, Historical",
-    "Covenant test, 2026-09-03, day, Scheduled",
-    "Annual report, 2026-Q4, quarter, Scheduled",
-    "Sponsor exit case, 2026-10-15, day, Scenario — Conditional",
-    "Review, 2026-11-05, day, User reminder",
-  ]);
+  expect(region).toHaveClass("w-full", "min-w-0", "overflow-x-auto");
+  expect(region).toHaveAttribute("tabindex", "0");
+  expect(region).toHaveAttribute("aria-label", expect.stringMatching(/^Events on a time axis/));
+  expect(region.firstElementChild).toHaveClass("min-w-[720px]");
+  expect(screen.queryByRole("list", { name: "Events in date order" })).toBeNull();
+  const byDate = [
+    axis.getByRole("button", { name: /^Notes issued,/ }),
+    axis.getByRole("button", { name: /^Covenant test,/ }),
+    axis.getByRole("button", { name: /^Annual report,/ }),
+    axis.getByRole("button", { name: /^Sponsor exit case,/ }),
+    axis.getByRole("button", { name: /^Review,/ }),
+  ];
+  const positions = byDate.map(leftOf);
+  positions.slice(1).forEach((pos, at) => {
+    expect(pos).toBeGreaterThan(positions[at] ?? -1);
+  });
 });
 
-it("phone: each row shows the date in mono, the name and the status word", () => {
+it("phone: each mark shows the date in mono and the name with a 44px hit area", () => {
   mockPhone(true);
   const axis = draw(phoneRows);
   const button = axis.getByRole("button", { name: /Sponsor exit case/ });
   expect(button.querySelector(".font-mono")).toHaveTextContent("2026-10-15");
   expect(button).toHaveTextContent("Sponsor exit case");
-  expect(button).toHaveTextContent("Scenario — Conditional");
-  expect(button).toHaveClass("min-h-11");
+  expect(button).toHaveClass("h-11", "max-[480px]:w-11");
   expect(button).toHaveAttribute("data-event-category", "Scenario");
 });
 
-it("phone: month labels sit on the rail where the month changes", () => {
+it("phone: keeps category lanes on the horizontal axis", () => {
   mockPhone(true);
   draw(phoneRows);
-  const months = Array.from(document.querySelectorAll("[data-rail-month]")).map(
-    (element) => element.textContent,
-  );
-  expect(months).toEqual(["Jan 2026", "Sep 2026", "2026 Q4", "Oct 2026", "Nov 2026"]);
+  const lanes = screen
+    .getAllByRole("group")
+    .map((group) => group.getAttribute("aria-label") ?? "")
+    .filter((name) => name.endsWith(" lane"));
+  expect(lanes).toEqual([
+    "Historical lane",
+    "Scheduled lane",
+    "Scenario lane",
+    "User reminder lane",
+  ]);
 });
 
-it("phone: a period draws a bracket on the rail; a day does not", () => {
+it("phone: a period draws a span bar on the axis; a day draws a mark", () => {
   mockPhone(true);
   const axis = draw(phoneRows);
   const quarter = axis.getByRole("button", { name: /Annual report/ });
   expect(quarter).toHaveAttribute("data-event-shape", "span");
-  expect(document.querySelectorAll("[data-span-bracket]")).toHaveLength(1);
-  expect(document.querySelector("[data-span-bracket]")).toHaveAttribute(
-    "data-span-bracket",
-    "Annual report",
+  expect(quarter.querySelector("[data-span-bar]")).not.toBeNull();
+  expect(axis.getByRole("button", { name: /Covenant test/ })).toHaveAttribute(
+    "data-event-shape",
+    "mark",
   );
 });
 
-it("phone: the as-of rule sits between the events either side of its date", () => {
+it("phone: the as-of rule sits chronologically between the events either side of its date", () => {
   mockPhone(true);
-  draw(phoneRows, "2026-09-20");
-  const rule = document.querySelector("[data-as-of-rule='2026-09-20']");
+  const axis = draw(phoneRows, "2026-09-20");
+  const rule = document.querySelector("[data-as-of-rule='2026-09-20']") as HTMLElement;
   expect(rule).not.toBeNull();
   expect(screen.getByText("As of 20 September 2026")).toBeInTheDocument();
-  const order = Array.from(
-    screen.getByTestId("event-axis").querySelectorAll("button, [data-as-of-rule]"),
-  ).map((element) => element.getAttribute("data-as-of-rule") ?? element.getAttribute("aria-label"));
-  const at = order.indexOf("2026-09-20");
-  expect(order[at - 1]).toMatch(/^Covenant test/);
-  expect(order[at + 1]).toMatch(/^Annual report/);
+  const before = axis.getByRole("button", { name: /^Covenant test/ });
+  const after = axis.getByRole("button", { name: /^Annual report/ });
+  expect(leftOf(rule)).toBeGreaterThan(leftOf(before));
+  expect(leftOf(rule)).toBeLessThan(leftOf(after));
 });
 
 it("phone: legend toggles still hide a lane and its events", () => {
@@ -325,10 +334,10 @@ it("phone: legend toggles still hide a lane and its events", () => {
   fireEvent.click(screen.getByRole("button", { name: "User reminder, 1 event" }));
   expect(axis.queryByRole("button", { name: /Review/ })).toBeNull();
   expect(axis.getAllByRole("button")).toHaveLength(4);
-  expect(document.querySelectorAll("[data-rail-month]")).toHaveLength(4);
+  expect(screen.queryByRole("group", { name: "User reminder lane" })).toBeNull();
 });
 
-it("phone: a row opens its table row, and the axis range is still dated", () => {
+it("phone: a mark opens its table row, and the axis range is still dated", () => {
   mockPhone(true);
   const axis = draw(phoneRows);
   fireEvent.click(axis.getByRole("button", { name: /Review/ }));

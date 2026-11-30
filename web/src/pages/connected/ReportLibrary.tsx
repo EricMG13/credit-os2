@@ -9,12 +9,14 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Alert } from "@/components/alert/Alert";
+import { Callout } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { Segmented } from "@/components/kit/Segmented";
 import { SourcesSwitch, useSourcesOn } from "@/pages/library/parts/SourcesSwitch";
 import { cx } from "@/utils/cx";
-import { Callout } from "@/components/alert/Alert";
+import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
+import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
+import { CleanErrorState, InlineLimitation } from "../../clean-sheet/Limitations";
 import { card, heading } from "./layout";
 import {
   comparisonForRun,
@@ -88,6 +90,22 @@ function listenHash(fn: () => void) {
 
 const readHash = () => window.location.hash;
 const tabHref = (tab: ReportTab) => `#${tab}`;
+const EMPTY_QUICK_ITEMS: readonly PaletteDestination[] = [];
+const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
+  ...tabs.map(([key, title]) => ({
+    id: `report-${key}`,
+    label: title,
+    href: tabHref(key),
+    group: "Destinations" as const,
+  })),
+  {
+    id: "report-history",
+    label: "Runs",
+    href: "#history",
+    group: "Destinations" as const,
+    keywords: "history earlier runs",
+  },
+];
 
 function openPurposePrint(id: ReportExports["options"][number]["id"]) {
   const currentState: unknown = window.history.state;
@@ -138,9 +156,18 @@ function historyEntry() {
   return id;
 }
 
+function mainIsScrollContainer(main: HTMLElement | null | undefined): main is HTMLElement {
+  return Boolean(
+    main &&
+    (main.classList.contains("overflow-y-auto") ||
+      /^(auto|scroll)$/.test(getComputedStyle(main).overflowY)),
+  );
+}
+
 /**
- * The shell's `main` scrolls, so the browser restores nothing on its own. A new address opens its
- * page at the top; Back and Forward return to the offset the reader left in that entry.
+ * Legacy `Shell` scrolls `main` while `CleanShell` scrolls `window`, so the browser restores
+ * nothing consistently on its own. A new address opens its page at the top; Back and Forward
+ * return to the offset the reader left in that entry.
  */
 function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready: boolean) {
   const left = useRef(new Map<string, number>());
@@ -149,12 +176,14 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
   useEffect(() => {
     const main = root.current?.closest("main");
     if (!main) return;
+    const mainScrolls = mainIsScrollContainer(main);
+    const target: EventTarget = mainScrolls ? main : window;
     const follow = () => {
-      offset.current = main.scrollTop;
+      offset.current = mainScrolls ? main.scrollTop : window.scrollY;
     };
-    main.addEventListener("scroll", follow);
+    target.addEventListener("scroll", follow);
     return () => {
-      main.removeEventListener("scroll", follow);
+      target.removeEventListener("scroll", follow);
     };
   }, [root]);
   useEffect(() => {
@@ -178,8 +207,14 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: "start" });
     } else if (main && previous !== null) {
-      main.scrollTop = back ?? 0;
-      offset.current = main.scrollTop;
+      const destination = back ?? 0;
+      if (mainIsScrollContainer(main)) {
+        main.scrollTop = destination;
+        offset.current = main.scrollTop;
+      } else {
+        if (typeof window.scrollTo === "function") window.scrollTo(0, destination);
+        offset.current = destination;
+      }
     }
   }, [hash, ready, root]);
 }
@@ -194,7 +229,7 @@ function ReportNav({ tab, modules }: { tab: Tab; modules: number }) {
       key === "modules" ? (
         <>
           {title}
-          <span className="font-mono text-caption font-normal tabular-nums">{modules}</span>
+          <span className="cs-num font-mono text-caption font-normal tabular-nums">{modules}</span>
         </>
       ) : (
         title
@@ -205,9 +240,14 @@ function ReportNav({ tab, modules }: { tab: Tab; modules: number }) {
     <div
       id={tab === "forecast" ? "forecast-report-nav" : undefined}
       tabIndex={tab === "forecast" ? -1 : undefined}
-      className="max-w-full scroll-mt-3 outline-none"
+      className="max-w-full scroll-mt-[calc(var(--cs-topbar-h)+12px)] outline-none"
     >
-      <Segmented label="Report sections" segments={segments} current={tab} />
+      <Segmented
+        label="Report sections"
+        segments={segments}
+        current={tab}
+        className="cs-report-nav"
+      />
     </div>
   );
 }
@@ -410,7 +450,10 @@ function Deliverables({
         Deliverables
       </h2>
       {empty && (
-        <div className="rounded-ds-lg border border-border-subtle bg-surface-card p-5">
+        <div
+          data-tone="plain"
+          className="cs-report-tile rounded-ds-lg border border-border-subtle bg-surface-card p-5"
+        >
           <p className="font-medium text-text-primary">
             No deliverables are available for this run.
           </p>
@@ -423,7 +466,7 @@ function Deliverables({
         {workbookAvailable && (
           <li className="min-w-0">
             <a
-              className="group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
+              className="cs-deliverable-tile group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
               href={`/connected/deliverables/${encodeURIComponent(folder)}/credit-snapshot.xlsx`}
             >
               <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
@@ -443,7 +486,7 @@ function Deliverables({
               onClick={() => {
                 openPurposePrint(id);
               }}
-              className="group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 text-left shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
+              className="cs-deliverable-tile group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 text-left shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
             >
               <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
                 {name}
@@ -459,8 +502,8 @@ function Deliverables({
 
 /** A quiet fact chip; a long fact wraps inside it rather than widening the page. */
 const CHIP =
-  "flex min-h-6 max-w-full flex-wrap items-center gap-x-1 rounded-ds-full border px-2.5 py-0.5 text-caption wrap-anywhere";
-const QUIET = "border-border-hairline bg-surface-card text-text-secondary";
+  "cs-num flex min-h-6 max-w-full flex-wrap items-center gap-x-1 rounded-ds-full border px-2.5 py-0.5 text-caption wrap-anywhere";
+const QUIET = "cs-report-chip border-border-hairline bg-surface-card text-text-secondary";
 const TEST = "border-action-subtle-hover bg-surface-selected font-medium text-text-link";
 const HOST = "border-warning-edge bg-warning-fill font-medium text-warning-text";
 const HOST_LABEL = "Host session · no independent QA";
@@ -581,7 +624,7 @@ function FactChips({
             {HOST_LABEL}
           </li>
         )}
-        {partial && <li className={cx(CHIP, QUIET)}>Partial assessment</li>}
+        {partial && <li className={cx(CHIP, HOST)}>Partial assessment</li>}
         {[route, date].filter(Boolean).map((fact) => (
           <li key={fact} className={cx(CHIP, QUIET)}>
             {fact}
@@ -595,7 +638,7 @@ function FactChips({
   // run's own period or as-of date.
   const verified = run.publicationVerified === true;
   const period = catalogue?.period;
-  const plain = [
+  const [pathwayFact, ...restFacts] = [
     runPathway(run, catalogue),
     runTiming(run),
     verified && catalogue?.ticker ? catalogue.ticker : "",
@@ -617,7 +660,9 @@ function FactChips({
           {HOST_LABEL}
         </li>
       )}
-      {[...plain.slice(0, 1), partial, ...plain.slice(1)].filter(Boolean).map((fact, index) => (
+      {pathwayFact && <li className={cx(CHIP, QUIET)}>{pathwayFact}</li>}
+      {partial && <li className={cx(CHIP, HOST)}>{partial}</li>}
+      {restFacts.filter(Boolean).map((fact, index) => (
         <li key={`fact-${String(index)}`} className={cx(CHIP, QUIET)}>
           {fact}
         </li>
@@ -667,7 +712,7 @@ function ReportHeader({
     // the grid lifts the utilities to the breadcrumb's row and the sections beside the name.
     <section
       aria-labelledby="report-title"
-      className="grid min-w-0 grid-cols-1 gap-x-8 gap-y-2.5 lg:grid-cols-[minmax(0,1fr)_auto]"
+      className="cs-report-header grid min-w-0 grid-cols-1 gap-x-8 gap-y-2.5 lg:grid-cols-[minmax(0,1fr)_auto]"
     >
       <div className="min-w-0 lg:col-start-1 lg:row-start-1">
         {/* The last crumb names the open section; the pathway is the first fact chip. */}
@@ -677,7 +722,7 @@ function ReportHeader({
         <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
           <h1
             id="report-title"
-            className="font-display text-h1 font-semibold tracking-tight text-balance wrap-anywhere text-text-primary"
+            className="cs-heading font-display text-h1 font-semibold tracking-tight text-balance wrap-anywhere text-text-primary"
           >
             {issuer}
           </h1>
@@ -804,12 +849,7 @@ function ReportUnavailable({
   retry: () => void;
 }) {
   const { tone, title, text, actions } = failureNotice(loaded);
-  const action = {
-    retry: (
-      <Button key="retry" color="secondary" size="sm" onPress={retry}>
-        Try again
-      </Button>
-    ),
+  const links = {
     run: (
       <Button key="run" color="secondary" size="sm" href={`/run/${encodeURIComponent(id)}`}>
         Run progress
@@ -821,15 +861,36 @@ function ReportUnavailable({
       </Button>
     ),
   };
+  const extraActions = actions
+    .filter((name): name is "run" | "library" => name !== "retry")
+    .map((name) => links[name]);
+  if (tone === "error") {
+    return (
+      <div className="mt-6">
+        <CleanErrorState
+          title={title}
+          description={text}
+          onRetry={actions.includes("retry") ? retry : undefined}
+          actions={extraActions.length ? extraActions : undefined}
+        />
+      </div>
+    );
+  }
   return (
     <div className="mt-6">
-      <Alert
-        tone={tone}
-        title={title}
-        action={<div className="flex flex-wrap gap-3">{actions.map((name) => action[name])}</div>}
+      <InlineLimitation
+        tone={tone === "warning" ? "warning" : "scope"}
+        role="status"
+        ariaLabel={title}
       >
-        {text}
-      </Alert>
+        <div className="flex flex-col gap-1.5">
+          <strong className="font-semibold">{title}</strong>
+          <p className="m-0">{text}</p>
+          {extraActions.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-3">{extraActions}</div>
+          )}
+        </div>
+      </InlineLimitation>
     </div>
   );
 }
@@ -989,6 +1050,7 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
   const reportPage = run ? readerPageName(tab, parts, run.pathway) : "Credit report";
   const page = exportId === undefined ? reportPage : (readyPreview?.name ?? "PDF preview");
   useReportTitle(exportId === undefined ? issuer : (readyPreview?.document.issuer ?? null), page);
+  useRegisterQuickItems(run && exportId === undefined ? REPORT_QUICK_ITEMS : EMPTY_QUICK_ITEMS);
   if (exportId !== undefined)
     return (
       <div ref={root}>

@@ -141,7 +141,14 @@ export type Metric = {
   note: string;
   trace: string | null;
   /** The change against the same figure a year earlier; absent when no prior is known. */
-  yearChange?: { key: string; change: string; unit: string; prior: string };
+  yearChange?: {
+    key: string;
+    change: string;
+    unit: string;
+    prior: string;
+    current?: string;
+    priorValue?: string;
+  };
 };
 
 /** One point of For and against; `qualifier` is the label drawn as a badge. */

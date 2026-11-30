@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from "react";
 import {
   AlignJustify,
@@ -17,7 +18,7 @@ import {
   Signal01,
 } from "@untitledui/icons";
 import type { Shell } from "../shell/Shell";
-import { CommandPalette, type PaletteDestination } from "./CommandPalette";
+import { CommandPalette, safeHref, type PaletteDestination } from "./CommandPalette";
 
 const DENSITY_KEY = "credit-os:density";
 
@@ -43,6 +44,13 @@ function writeSavedDensity(value: "comfortable" | "compact") {
 const QuickItemsContext = createContext<((items: readonly PaletteDestination[]) => void) | null>(
   null,
 );
+
+const HasSignalContext = createContext(false);
+
+/** Whether the hosting CleanShell lists Signal in its top-bar navigation (`area === "signal"`). */
+export function useHasSignal(): boolean {
+  return useContext(HasSignalContext);
+}
 
 /** Registers page-specific destinations (such as loaded issuers) into CleanShell's CommandPalette. */
 export function useRegisterQuickItems(items: readonly PaletteDestination[]) {
@@ -75,6 +83,7 @@ const isPaletteShortcut = (event: globalThis.KeyboardEvent) => {
 
 type Props = ComponentProps<typeof Shell> & {
   quickItems?: readonly PaletteDestination[];
+  headerExtra?: ReactNode;
 };
 
 /** Clean-sheet light rounded-bento top-bar shell with Cmd/Ctrl+K CommandPalette and density toggle. */
@@ -93,6 +102,7 @@ export function CleanShell(props: Props) {
           : [];
       })
     : NAV_ITEMS.filter((navItem) => navItem.area !== "model");
+  const hasSignal = Boolean(props.sections?.some((entry) => entry.area === "signal"));
   const paletteItems: PaletteDestination[] = [
     ...visibleNav.map((navItem) => ({
       id: `nav-${navItem.area}`,
@@ -155,7 +165,7 @@ export function CleanShell(props: Props) {
               {visibleNav.map(({ area, label, href, icon: Icon }) => (
                 <li key={area} className="flex items-center">
                   <a
-                    href={href}
+                    href={safeHref(href)}
                     aria-current={area === props.current ? "page" : undefined}
                     className={`cs-nav-link${area === props.current ? " is-active" : ""}`}
                   >
@@ -205,8 +215,9 @@ export function CleanShell(props: Props) {
             />
             <span>Compact</span>
           </button>
+          {props.headerExtra}
           {props.action && (
-            <a href={props.action.href} className="cs-primary-cta">
+            <a href={safeHref(props.action.href)} className="cs-primary-cta">
               {props.action.label}
             </a>
           )}
@@ -219,9 +230,11 @@ export function CleanShell(props: Props) {
         tabIndex={-1}
         className={props.bleed ? "cs-main cs-main-bleed" : "cs-main"}
       >
-        <QuickItemsContext.Provider value={setRegisteredItems}>
-          {props.children}
-        </QuickItemsContext.Provider>
+        <HasSignalContext.Provider value={hasSignal}>
+          <QuickItemsContext.Provider value={setRegisteredItems}>
+            {props.children}
+          </QuickItemsContext.Provider>
+        </HasSignalContext.Provider>
       </main>
       <CommandPalette
         open={paletteOpen}

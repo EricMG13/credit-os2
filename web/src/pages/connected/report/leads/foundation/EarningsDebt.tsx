@@ -1,5 +1,4 @@
 import { cx } from "@/utils/cx";
-import { tone } from "../../../signal";
 import { Slope } from "../../overview/marks";
 import { Figure, GapNote } from "../../overview/Tile";
 import { FigureTile, GapTile } from "../kit/LeadFrame";
@@ -456,8 +455,8 @@ function Leverage({
 }) {
   const marks = leverageMarks(leverage);
   const moved = leverageChange(leverage, comparison);
-  const word = leverageWord(moved);
-  const slopeTone = moved === null ? "none" : tone("leverage", moved);
+  const word = leverageWord(leverage, moved);
+  const slopeTone = moved === null ? "none" : leverage.tone;
   const gaps = leverageGaps(leverage);
   // One stated figure is written, not drawn: a slope needs two.
   const drawn = ordered && marks.length > 1 && contiguous(leverage.values);
@@ -537,7 +536,9 @@ function legendOf(data: EarningsAgainstDebt): LegendEntry[] {
   const gap = data.measures.some((measure) =>
     measure.values.some((value) => value.cell?.kind !== "number"),
   );
-  const moved = data.leverage ? leverageWord(leverageChange(data.leverage, data.comparison)) : null;
+  const moved = data.leverage
+    ? leverageWord(data.leverage, leverageChange(data.leverage, data.comparison))
+    : null;
   return [
     ...(compared ? [{ kind: "ring" as const, tone: "prior" as const, text: compared.from }] : []),
     ...(earnings

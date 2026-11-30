@@ -1,0 +1,285 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ConnectedApp } from "../pages/connected/ConnectedApp";
+import { AdminConsole } from "./AdminConsole";
+import { LandingPage } from "./LandingPage";
+import { NotificationsBell } from "./NotificationsDrawer";
+import { OfflineRecovery, PageNotFound, SessionExpiredRecovery } from "./RecoveryStates";
+
+const SAMPLE_ACTIVITY = {
+  updated: "2026-11-28T10:00:00Z",
+  held: "",
+  ended_total: 1,
+  runs: [
+    {
+      id: "run-live-1",
+      issuer_name: "Northbridge Holdco",
+      pathway: "credit_snapshot",
+      status: "running",
+      reason: "",
+      submitted_by: "Eric G",
+      started_at: "2026-11-28T09:50:00Z",
+      name_differs: false,
+      stalled: false,
+      files: 3,
+      modules: [["CP-1", "running"]],
+    },
+  ],
+  ended: [
+    {
+      id: "run-stop-1",
+      issuer_name: "Harbour Midco",
+      pathway: "lite_credit_assessment",
+      status: "capped",
+      reason: "Reached USD 20.00 cap",
+      ended_at: "2026-11-28T09:40:00Z",
+      submitted_by: "Eric G",
+    },
+  ],
+};
+
+function stubRoutes(routes: Record<string, () => Response | Promise<Response>>) {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const path =
+      typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
+    const handler = routes[path];
+    if (!handler) return Promise.resolve(new Response(null, { status: 404 }));
+    return Promise.resolve(handler());
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("LandingPage", () => {
+  it("renders live readiness counts, capability tiles, and sign-in/start CTAs", async () => {
+    stubRoutes({
+      "/connected/library": () =>
+        Response.json({ catalogue: { real: [{ id: "a" }, { id: "b" }] } }),
+      "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+    });
+    render(<ConnectedApp path="/landing" mode="live" signIn signal />);
+    expect(
+      screen.getByRole("heading", { level: 1, name: /Governed credit analysis/ }),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute("href", "/");
+    expect(screen.getAllByRole("link", { name: "Start run" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth/start");
+    const readiness = screen.getByRole("region", { name: "Workspace readiness" });
+    expect(await within(readiness).findByText("2")).toBeVisible();
+    expect(within(readiness).getByText("Active runs").nextElementSibling).toHaveTextContent("1");
+    expect(within(readiness).getByText("Waiting in queue").nextElementSibling).toHaveTextContent(
+      "0",
+    );
+    expect(within(readiness).getByText("Recent stopped runs").nextElementSibling).toHaveTextContent(
+      "1",
+    );
+  });
+
+  it("degrades gracefully in read-only mode and logs failed reads", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    stubRoutes({
+      "/connected/library": () => Response.json({ error: "down" }, { status: 503 }),
+    });
+    render(<LandingPage readOnly signIn={false} signal={false} />);
+    expect(screen.getByText("Preview mode:")).toBeVisible();
+    expect(await screen.findByText("Unavailable")).toBeVisible();
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("hides the Sign in CTA on /landing when signIn is enabled only in synthetic mode", () => {
+    stubRoutes({
+      "/connected/library": () => Response.json({ catalogue: { real: [] } }),
+      "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+    });
+    render(<ConnectedApp path="/landing" mode="synthetic" signIn />);
+    expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
+  });
+});
+
+describe("NotificationsBell", () => {
+  it("stays hidden in read-only mode and loads /connected/activity only on open", async () => {
+    const { container } = render(<NotificationsBell readOnly signal />);
+    expect(container).toBeEmptyDOMElement();
+
+    const fetchMock = stubRoutes({
+      "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+    });
+    render(<NotificationsBell readOnly={false} signal />);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+    expect(await within(dialog).findByRole("link", { name: "Northbridge Holdco" })).toHaveAttribute(
+      "href",
+      "/run/run-live-1",
+    );
+    expect(within(dialog).getByRole("link", { name: "Harbour Midco" })).toHaveAttribute(
+      "href",
+      "/run/run-stop-1",
+    );
+    expect(within(dialog).getByRole("link", { name: /Open Signal unread feed/ })).toHaveAttribute(
+      "href",
+      "/signal",
+    );
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
+    expect(window.localStorage.getItem("credit-os:notifications-read-at")).toBe(
+      SAMPLE_ACTIVITY.updated,
+    );
+  });
+
+  it("marks items read even when activity.updated is empty", async () => {
+    stubRoutes({
+      "/connected/activity": () => Response.json({ ...SAMPLE_ACTIVITY, updated: "" }),
+    });
+    render(<NotificationsBell readOnly={false} signal={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+    await within(dialog).findByRole("link", { name: "Northbridge Holdco" });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
+    const saved = window.localStorage.getItem("credit-os:notifications-read-at");
+    expect(saved).toBeTruthy();
+    expect(Number.isNaN(Date.parse(saved ?? ""))).toBe(false);
+    expect(within(dialog).queryByLabelText("Unread")).toBeNull();
+  });
+});
+
+describe("AdminConsole", () => {
+  it("renders authoritative pathway USD caps and configured models from /connected/context", async () => {
+    stubRoutes({
+      "/connected/context": () =>
+        Response.json({
+          run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
+          identity: { issuer_name: "", issuer_id: "" },
+          copilot_models: { gpt: ["balanced", "thorough"] },
+          submission_caps_usd: {
+            lite_credit_assessment: "20",
+            credit_snapshot: "30",
+            deep_credit_assessment: "50",
+            credit_screening: "10",
+            custom: "50",
+          },
+          run_access: { can_prepare: true, analyst_name: "Eric G" },
+        }),
+    });
+    render(<ConnectedApp path="/admin" mode="live" signIn signal />);
+    expect(screen.getByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
+    const caps = screen.getByRole("region", { name: "Pathway spending caps" });
+    expect(await within(caps).findByText("USD 20.00")).toBeVisible();
+    expect(within(caps).getByText("USD 30.00")).toBeVisible();
+    expect(within(caps).getByText("USD 50.00")).toBeVisible();
+    expect(within(caps).getByText("USD 10.00")).toBeVisible();
+    expect(within(caps).getByText("<= USD 50.00")).toBeVisible();
+    expect(screen.getByText("balanced, thorough")).toBeVisible();
+    expect(screen.getByText("Allowed (Eric G)")).toBeVisible();
+  });
+
+  it("shows Status unavailable and CleanErrorState when /connected/context cannot be read", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    stubRoutes({
+      "/connected/context": () => Response.json({ error: "fail" }, { status: 500 }),
+    });
+    render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
+    expect(await screen.findByText("Runtime context could not be loaded")).toBeVisible();
+    expect(screen.getAllByText("Status unavailable")).toHaveLength(2);
+    expect(screen.queryByText("Reader only")).toBeNull();
+    expect(screen.queryByText(/Default service model routing/)).toBeNull();
+  });
+
+  it("renders /connected/context as code without literal Markdown backticks when no overrides exist", async () => {
+    stubRoutes({
+      "/connected/context": () =>
+        Response.json({
+          run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
+          identity: { issuer_name: "", issuer_id: "" },
+          copilot_models: {},
+          submission_caps_usd: {},
+          run_access: { can_prepare: false },
+        }),
+    });
+    render(<ConnectedApp path="/admin" mode="synthetic" signIn signal={false} />);
+    const models = await screen.findByRole("region", { name: "Configured providers and models" });
+    expect(await within(models).findByText("/connected/context")).toBeVisible();
+    expect(models.textContent).not.toContain("`");
+    expect(screen.getByText("Open (local mode)")).toBeVisible();
+  });
+});
+
+describe("RecoveryStates", () => {
+  it("renders PageNotFound, SessionExpiredRecovery with strict /auth/start href, and OfflineRecovery", () => {
+    const onRetry = vi.fn();
+    render(
+      <>
+        <PageNotFound readOnly={false} />
+        <SessionExpiredRecovery returnTo="/runs?filter=active" />
+        <OfflineRecovery onRetry={onRetry} />
+      </>,
+    );
+    expect(screen.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    for (const [linkName, href] of [
+      ["Open the Library", "/"],
+      ["Open Run activity", "/runs"],
+      ["Platform overview", "/landing"],
+    ] as const) {
+      expect(screen.getByRole("link", { name: new RegExp(`^${linkName}`) })).toHaveAttribute(
+        "href",
+        href,
+      );
+    }
+    const signInLink = screen.getByRole("link", { name: "Sign in again" });
+    expect(signInLink).toHaveAttribute("href", "/auth/start");
+    expect(signInLink.getAttribute("href")).not.toContain("?next=");
+    expect(screen.getByText(/After signing in, return to \/runs\?filter=active\./)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    "/\\evil.com",
+    "/\t/evil.com",
+    "//evil.example",
+    "/.//evil.com",
+    "/..//evil.com",
+    "javascript:alert(1)",
+  ])(
+    "rejects unsafe returnTo %j without mutating /auth/start or showing guidance",
+    (unsafeReturn) => {
+      render(<SessionExpiredRecovery returnTo={unsafeReturn} />);
+      const signInLink = screen.getByRole("link", { name: "Sign in again" });
+      expect(signInLink).toHaveAttribute("href", "/auth/start");
+      expect(screen.queryByText(/After signing in, return to/)).toBeNull();
+    },
+  );
+});
+
+describe("clean-sheet stylesheets", () => {
+  it("defines every --cs-* custom property referenced in clean-sheet*.css", () => {
+    const stylesDir = path.resolve(import.meta.dirname, "..", "styles");
+    const sheetFiles = readdirSync(stylesDir)
+      .filter((name) => /^clean-sheet.*\.css$/.test(name))
+      .sort();
+    expect(sheetFiles.length).toBeGreaterThan(0);
+
+    const combined = sheetFiles
+      .map((name) => readFileSync(path.join(stylesDir, name), "utf8"))
+      .join("\n");
+    const defined = new Set(Array.from(combined.matchAll(/(--cs-[a-z0-9-]+)\s*:/g), (m) => m[1]));
+    const referenced = Array.from(
+      new Set(Array.from(combined.matchAll(/var\((--cs-[a-z0-9-]+)\)/g), (m) => m[1])),
+    ).sort();
+
+    expect(referenced.length).toBeGreaterThan(0);
+    const missing = referenced.filter((token) => !defined.has(token));
+    expect(missing).toEqual([]);
+  });
+});

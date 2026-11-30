@@ -26,8 +26,8 @@
       :root {
         color-scheme: light;
         font-family: Geist, Arial, sans-serif;
-        color: #0a0a0a;
-        background: #fafafa;
+        color: rgb(15 23 42);
+        background: rgb(245 247 251);
         font-synthesis: none;
         text-rendering: optimizeLegibility;
       }
@@ -35,61 +35,97 @@
         box-sizing: border-box;
       }
       body {
-        min-width: 1024px;
         min-height: 100vh;
         margin: 0;
         display: flex;
         flex-direction: column;
+        background:
+          radial-gradient(circle at 20% 0%, rgb(239 246 255 / 0.9), transparent 46%),
+          rgb(245 247 251);
       }
       header {
-        min-height: 64px;
+        min-height: 56px;
         display: flex;
         align-items: center;
-        gap: 10px;
-        padding: 0 40px;
-        background: #fff;
-        border-bottom: 1px solid #e4e4e7;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 0 32px;
+        background: rgb(255 255 255 / 0.95);
+        border-bottom: 1px solid rgb(226 232 240);
       }
-      header img {
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .brand img {
         width: 24px;
         height: 24px;
       }
-      header span {
-        font-size: 14px;
+      .brand span {
+        font-size: 15px;
         font-weight: 600;
         letter-spacing: -0.01em;
+        color: rgb(15 23 42);
+      }
+      .env-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 10px;
+        border-radius: 9999px;
+        border: 1px solid rgb(191 219 254);
+        background: rgb(239 246 255);
+        color: rgb(29 78 216);
+        font-size: 13px;
+        font-weight: 600;
       }
       main {
         width: 100%;
         flex: 1;
         display: grid;
         place-items: center;
-        padding: 56px 40px 72px;
+        padding: 40px 24px 64px;
       }
       .card {
         width: 100%;
-        max-width: 520px;
+        max-width: 540px;
         display: grid;
-        gap: 28px;
-        padding: 40px;
-        background: #fff;
-        border: 1px solid #e4e4e7;
-        border-radius: 20px;
+        gap: 22px;
+        padding: 32px;
+        background: rgb(255 255 255);
+        border: 1px solid rgb(226 232 240);
+        border-radius: 16px;
+        box-shadow:
+          0 1px 2px rgb(15 23 42 / 0.04),
+          0 16px 40px rgb(15 23 42 / 0.06);
+      }
+      .kicker {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        color: rgb(29 78 216);
       }
       h1 {
         margin: 0;
-        font-size: 32px;
+        font-size: 30px;
         line-height: 1.2;
-        letter-spacing: -0.035em;
+        letter-spacing: -0.03em;
         font-weight: 600;
+        color: rgb(15 23 42);
+      }
+      .lead {
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.5;
+        color: rgb(71 85 105);
       }
       .reason {
         margin: 0;
         padding: 12px 14px;
-        border: 1px solid #fecaca;
-        border-radius: 8px;
-        background: #fef2f2;
-        color: #991b1b;
+        border: 1px solid rgb(254 202 202);
+        border-radius: 10px;
+        background: rgb(254 242 242);
+        color: rgb(153 27 27);
         font-size: 14px;
         line-height: 22px;
       }
@@ -97,28 +133,82 @@
         display: none;
       }
       .primary {
-        min-height: 40px;
+        min-height: 44px;
         width: 100%;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        border: 1px solid #1d4ed8;
-        border-radius: 8px;
-        background: #1d4ed8;
-        color: #fff;
+        border: 1px solid rgb(29 78 216);
+        border-radius: 10px;
+        background: rgb(29 78 216);
+        color: rgb(255 255 255);
         font-size: 14px;
         line-height: 20px;
         font-weight: 600;
         text-decoration: none;
-        transition: background-color 100ms ease;
+        transition: background-color 120ms ease;
       }
       .primary:hover {
-        background: #1e40af;
-        border-color: #1e40af;
+        background: rgb(30 64 175);
+        border-color: rgb(30 64 175);
       }
       .primary:focus-visible {
         outline: 3px solid rgb(29, 78, 216);
         outline-offset: 3px;
+      }
+      .roles {
+        display: grid;
+        gap: 10px;
+        padding-top: 16px;
+        border-top: 1px solid rgb(226 232 240);
+      }
+      .roles-title {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        color: rgb(71 85 105);
+      }
+      .role-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 8px;
+      }
+      .role-item {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid rgb(226 232 240);
+        background: rgb(248 250 252);
+        font-size: 13px;
+        line-height: 1.4;
+      }
+      .role-name {
+        font-weight: 600;
+        color: rgb(15 23 42);
+      }
+      .role-scope {
+        color: rgb(71 85 105);
+        text-align: right;
+      }
+      @media (max-width: 640px) {
+        header {
+          padding: 0 16px;
+        }
+        .card {
+          padding: 24px 20px;
+        }
+        .role-item {
+          flex-direction: column;
+          align-items: flex-start;
+        }
+        .role-scope {
+          text-align: left;
+        }
       }
       @media (prefers-reduced-motion: reduce) {
         .primary {
@@ -129,14 +219,41 @@
   </head>
   <body>
     <header>
-      <img src="/symbol.svg" alt="" width="24" height="24" />
-      <span>Credit OS</span>
+      <div class="brand">
+        <img src="/symbol.svg" alt="" width="24" height="24" />
+        <span>Credit OS</span>
+      </div>
+      <span class="env-pill">Protected Workspace</span>
     </header>
     <main>
       <section class="card" aria-labelledby="sign-in-heading">
-        <h1 id="sign-in-heading">Sign in with your work account</h1>
+        <div>
+          <p class="kicker">Single Sign-On</p>
+          <h1 id="sign-in-heading">Sign in with your work account</h1>
+        </div>
+        <p class="lead">
+          Authenticate with Microsoft Entra ID to open Credit OS publications, Coverage cohorts, and
+          governed run preparation.
+        </p>
         <p class="reason" role="alert" aria-live="assertive"><!-- sign-in-error --></p>
         <a class="primary" href="/auth/start">Continue with Microsoft</a>
+        <div class="roles">
+          <p class="roles-title">Workspace access profiles</p>
+          <ul class="role-list">
+            <li class="role-item">
+              <span class="role-name">Reader</span>
+              <span class="role-scope">Read published views and Coverage comparisons</span>
+            </li>
+            <li class="role-item">
+              <span class="role-name">Analyst</span>
+              <span class="role-scope">Prepare, review, and submit cost-capped runs</span>
+            </li>
+            <li class="role-item">
+              <span class="role-name">Admin</span>
+              <span class="role-scope">Manage elevated passcodes and runtime controls</span>
+            </li>
+          </ul>
+        </div>
       </section>
     </main>
   </body>

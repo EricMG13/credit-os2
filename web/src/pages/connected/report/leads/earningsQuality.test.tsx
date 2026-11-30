@@ -8,24 +8,13 @@ import { readBridge, readLeverage } from "./earningsQualityData";
 import { chartTitles } from "./kit/UnreadFigures";
 import { EarningsQualityLead } from "./earningsQuality";
 import { leadProps } from "./fixtures/load";
+import { measuredAs } from "./lead.fixture";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-
-/** Measure every figure box as `width` px wide (jsdom has no layout). */
-function measuredAs(width: number) {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width } as DOMRect);
-}
 
 const STEPS = ["Step", "Amount", "Reporting unit", "Basis and limitation"];
 const BRIDGE = [

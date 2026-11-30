@@ -103,14 +103,9 @@ function slotsFor(points: Point[], latest: Point, unit: string): Slot[] {
   }));
 }
 
-/** A leverage ratio below zero (EBITDA below zero, or net cash) has no better or worse direction. */
-const RATIOS = new Set(["leverage", "net_leverage"]);
-const belowZero = (point: Point | undefined) => (point?.value ?? 0) < 0;
-
 function readTone(toneKey: string, change: string | null, { latest, prior }: Timeline): MarkTone {
   if (change === null) return "none";
-  if (RATIOS.has(toneKey) && (belowZero(latest) || belowZero(prior))) return "none";
-  return tone(toneKey, change);
+  return tone(toneKey, change, latest.value, prior?.value);
 }
 
 function read(entry: OutputEntry, key: FigureKey): Reading {

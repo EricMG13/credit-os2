@@ -15,17 +15,21 @@ export function YearChange({
   change,
   unit,
   prior,
+  current,
+  priorValue,
 }: {
   metricKey: string;
   change: string;
   unit?: string | null;
   prior: string;
+  current?: string | number | null;
+  priorValue?: string | number | null;
 }) {
   const sign = changeSign(change);
-  const kind = tone(metricKey, change);
+  const kind = tone(metricKey, change, current ?? null, priorValue ?? null);
   return (
     <p
-      className={`flex min-w-0 flex-wrap items-center gap-x-1 text-sm tabular-nums ${colour[kind]}`}
+      className={`cs-num flex min-w-0 flex-wrap items-center gap-x-1 text-sm tabular-nums ${colour[kind]}`}
     >
       {sign === 1 && <ArrowUp aria-hidden className="size-4 shrink-0" />}
       {sign === -1 && <ArrowDown aria-hidden className="size-4 shrink-0" />}

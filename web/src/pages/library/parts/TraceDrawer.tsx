@@ -49,7 +49,7 @@ export function TraceDrawer({
   return (
     <SlideoutMenu
       className="max-[480px]:pl-0"
-      overlayClassName={cleanSheet ? "bg-[rgb(15_23_42/0.36)] backdrop-blur-[2px]" : undefined}
+      overlayClassName={cleanSheet ? "bg-overlay/36 backdrop-blur-[2px]" : undefined}
       isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open) onClose();

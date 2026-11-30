@@ -1,33 +1,14 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import type { OutputEntry } from "../../publishedReport";
 import { LegalLead } from "./cp4";
-import { leadProps } from "./lead.fixture";
+import { leadProps, markdownHandoff, tableLineOf } from "./lead.fixture";
 import { sectionsOf } from "./markdown.fixture";
 
 afterEach(cleanup);
 
-function handoff(markdown: string, output: Record<string, unknown> = {}): OutputEntry {
-  return {
-    output: {
-      module: "CP-4",
-      id: "run/CP-4",
-      label: "CP-4",
-      sha256: "h",
-      href: "CP-4.md",
-      ...output,
-    },
-    sections: sectionsOf(markdown),
-    selected: true,
-  };
-}
-
-function lineOf(markdown: string, heading: string) {
-  const section = sectionsOf(markdown).find((item) => item.heading === heading);
-  const block = section?.blocks.find((item) => item.type === "table");
-  if (!block) throw new Error(`no table under ${heading}`);
-  return block.line;
-}
+const handoff = (markdown: string, output: Record<string, unknown> = {}) =>
+  markdownHandoff("CP-4", markdown, output);
+const lineOf = tableLineOf;
 
 const GAP = "Not supplied: not assessable, no executed governing document available";
 const ENTITY_GAP =

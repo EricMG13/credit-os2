@@ -1,0 +1,83 @@
+/* --- Clean-Sheet Ops, Auth, Landing, Notifications, Admin & Recovery (PR-B4) --- */
+@layer components {
+  .cs-ops-page {
+    @apply flex min-w-0 flex-col gap-5;
+  }
+
+  .cs-ops-header {
+    @apply flex flex-wrap items-start justify-between gap-4 border-b border-[var(--cs-border)] pb-4;
+  }
+
+  .cs-ops-card {
+    border-radius: var(--cs-radius-card);
+    border: 1px solid var(--cs-border);
+    background-color: var(--cs-surface);
+    padding: var(--cs-pad-card);
+    box-shadow: var(--cs-shadow-card);
+  }
+
+  .cs-ops-card-soft {
+    border-radius: var(--cs-radius-card);
+    border: 1px solid var(--cs-border);
+    background-color: var(--cs-surface-muted);
+    padding: var(--cs-pad-card);
+  }
+
+  .cs-ops-card-accent {
+    border-radius: var(--cs-radius-card);
+    border: 1px solid var(--cs-accent-edge);
+    background-color: var(--cs-accent-soft);
+    padding: var(--cs-pad-card);
+  }
+
+  .cs-ops-hero {
+    border-radius: var(--cs-radius-card);
+    border: 1px solid var(--cs-accent-edge);
+    background-image: linear-gradient(
+      135deg,
+      var(--cs-accent-soft) 0%,
+      var(--cs-surface) 58%,
+      var(--cs-surface-muted) 100%
+    );
+    padding: 28px;
+    box-shadow: var(--cs-shadow-card);
+  }
+
+  .cs-ops-step {
+    border-radius: var(--cs-radius-card);
+    border: 1px solid var(--cs-border);
+    background-color: var(--cs-surface);
+    box-shadow: var(--cs-shadow-card);
+  }
+
+  .cs-ops-kpi {
+    @apply flex min-w-0 flex-col gap-1 rounded-[var(--cs-radius-control)] bg-[var(--cs-surface-muted)] px-3.5 py-3;
+  }
+
+  .cs-ops-pill {
+    @apply inline-flex items-center gap-1.5 rounded-[var(--cs-radius-pill)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--cs-ink-secondary)];
+  }
+
+  .cs-ops-pill-accent {
+    @apply border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
+  }
+
+  .cs-ops-row {
+    @apply flex min-w-0 items-start justify-between gap-3 border-t border-[var(--cs-border)] py-3 first:border-t-0 first:pt-0 last:pb-0;
+  }
+
+  .cs-ops-dest {
+    @apply flex min-h-24 items-center justify-between gap-4 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] p-5 text-[var(--cs-ink)] no-underline shadow-[var(--cs-shadow-card)] transition-colors duration-150 hover:border-[var(--cs-accent-edge)] hover:bg-[var(--cs-surface-muted)];
+  }
+
+  .cs-ops-popover {
+    border-radius: var(--cs-radius-card);
+    border: 1px solid var(--cs-border-strong);
+    background-color: var(--cs-surface);
+    box-shadow: var(--cs-shadow-float);
+  }
+
+  .cs-ops-bell-dot {
+    @apply inline-block size-2 rounded-full bg-[var(--cs-accent)];
+  }
+}

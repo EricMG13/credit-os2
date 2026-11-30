@@ -600,6 +600,7 @@ export function DownsideTile({
   const choice = (
     <Segmented
       label="Stress case to compare with the unstressed control"
+      className="cs-lead-stress"
       segments={alternatives.map((item) => ({ key: item.id, label: caseName(item) }))}
       current={selected.id}
       onSelect={setChosen}

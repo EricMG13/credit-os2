@@ -278,3 +278,23 @@ it("renders explicit $0m cash with neutral data-metric='cash' and zero inline st
   expect(cell).toHaveAttribute("data-tone", "none");
   expect(cell.getAttribute("style") ?? "").toBe("");
 });
+
+it("renders negative net_leverage with neutral data-tone='none' and no better or worse words", () => {
+  const { container } = render(
+    <FigureMark
+      name="Net leverage"
+      metricKey="net_leverage"
+      figure={{
+        value: "-1.36",
+        unit: "x",
+        period: "FY2026",
+        prior: { value: "-0.50", period: "FY2025" },
+        change: "-0.86",
+      }}
+    />,
+  );
+  const cell = container.querySelector("[data-tone]") as HTMLElement;
+  expect(cell).toHaveAttribute("data-tone", "none");
+  expect(screen.queryByText("better")).toBeNull();
+  expect(screen.queryByText("worse")).toBeNull();
+});

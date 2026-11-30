@@ -19,7 +19,7 @@ export const PHONE_TARGETS =
 
 /** The tile a list of stories, threads or issues sits on: one surface, hairlines between its rows. */
 export const LIST_TILE =
-  "divide-y divide-border-hairline rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-2 sm:px-6";
+  "divide-y divide-border-hairline rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-2 sm:px-6 cs-sig-tile";
 
 /** A date or a clock time beside text: Geist Mono with tabular numerals. A time in words ("2 h ago") stays in the text face. */
 export const FIGURE = "font-mono text-mono tabular-nums";

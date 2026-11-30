@@ -99,6 +99,14 @@ view and a trace control; a chart with fewer than three marks is a figure, not a
 the page cannot put in time order are drawn as stated, with no connecting line, and the page says
 so.
 
+- **Dates and periods always on the X-axis (owner standing rule, 2026-11-29):** Any chart displaying
+  dates or periods (maturity years, fiscal/LTM/forecast periods, dated events) MUST always place
+  those dates/periods chronologically on the horizontal X-axis (oldest on the left, matching
+  [docs/design/design-system.md](docs/design/design-system.md); never vertically on the Y-axis).
+  When a container is too narrow to fit all slots at readable label size (`>= 11.5 px`), expand the
+  SVG width and scroll horizontally inside a keyboard-focusable named `scrollRegion`
+  (`overflow-x-auto` inside a `min-w-0` parent).
+
 ## Component sources
 
 The owner's references (2026-11-24) and what is taken from each. Everything is self-hosted to
@@ -230,7 +238,7 @@ Decisions the blue accent forced (2026-11-25):
   and 1, as steel blue and light teal were before. Series 4 and 5 and series 5 and 6 differ in
   lightness as well as hue (1.78 and 2.06); series 3 and 4 are unchanged and differ mainly in hue
   (1.09). Series 1 and 5 are close in lightness, so a chart that draws both relies on the dash,
-  marker and direct label. No green or teal is left; orange is the only signal colour.
+  marker and direct label. The November 27 ruling governs colour in data visuals.
 - **Success and the accent are the same blue**, as they were the same teal: the Success shape
   (a filled circle) and its word carry the meaning.
 - **One blue everywhere** (owner, 2026-11-25: "change the green used throughout to blue" and
@@ -240,8 +248,8 @@ Decisions the blue accent forced (2026-11-25):
 Label text is `#6B6B74`, not the mockups' `#71717A`, to hold 4.5:1
 on the well surface. Tooltip supporting text is `#D4D4D8`.
 
-- "Better" is blue with the word (owner, 2026-11-25); "worse" is orange with the word, and only where the direction
-  is established (no better or worse for a negative leverage multiple). Signal colour never
+- Delivered status uses blue. Where the approved direction table establishes better or worse,
+  show the direction glyph and word with green `#15803D` for better or red-orange `#C2410C` for worse. Signal colour never
   appears without a word or icon. Red is kept for failures, invalid input and a refusal at run
   start, never for a finding.
 - **Gaps (`OD-03`, 2026-11-28):** Hatched absence boxes and `"This page could not read..."` error
