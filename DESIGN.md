@@ -11,6 +11,29 @@ This file is the design authority. It replaced `docs/design/design-system.md` (v
 twelve test files and `web/scripts/kit-chrome.mjs` parse its tables, which carry the values below.
 Where its remaining prose disagrees with this file, this file wins.
 
+## Redo review (owner, 2026-11-30)
+
+`docs/rulings/2026-11-30-redo-review.md` replaces the lines of this file listed in its table
+"What it replaces", and
+`docs/superpowers/specs/2026-11-30-redo-redesign.md` is the design in force for what it covers.
+Until each screen is rebuilt under the plan, the lines below describe what is built. In short:
+
+- **Shell:** a left panel that collapses and a slim top bar, not one top bar of areas.
+- **Form:** a donut is allowed for the parts of one whole in one period; the "Not: Pie or donut"
+  cell below stands for trends, rankings and comparisons.
+- **Notation:** periods read `FY24`, `Q3-24`, `LTM Q3-24`, `Sep-24`; figures are rounded for
+  display; changes read `YoY`, `QoQ`, `bps`. The written value is in the trace drawer.
+- **Gaps and basis:** a missing value is `–`; explanation, limitation and basis are in the source
+  pane, signalled by the icon's four states, not inline.
+- **Colour:** blue and red for qualitative opposites and, in models and Forecast, for the sign
+  of a figure; green and red for a number that moved elsewhere; a warm and a hot tint for credit
+  metrics; red on the source icon for a gap.
+- **Type and spacing:** figures in the text face with tabular numerals, not Geist Mono; the
+  spacing standard of the specification's §1.4.
+- **Motion:** one draw-in when a figure first appears, none under reduced motion, beside the
+  live-run motion below.
+- **Layout:** each module page has fixed slots whatever its handoff holds.
+
 ## What carries over
 
 Only the logo symbol (`web/public/symbol.svg`, `src/deploy_vii/assets/brand/`). Colours, type
