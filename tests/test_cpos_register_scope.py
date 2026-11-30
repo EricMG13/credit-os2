@@ -25,39 +25,54 @@ INVENTORY = ROOT / "docs/sweeps/2026-11-13-optimisation-review/appendix-inventor
 SCOPE_FILE = "docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md"
 
 # Rule R1, as literals. `ownership_register` is not here: handoff_delivery.py:488 names it.
+# Empty lists indicate explicit zero-cut scope sections (OD-01, 2026-11-28).
 CUT = {
     "CP-0": ["P5", "T3", "T5"],
-    "CP-1A": ["source_classification", "credit_translation", "T2D.2", "T2D.6", "T2D.7", "T2D.8"],
-    "CP-DR": ["TDR.1", "TDR.3"],
+    "CP-1A": ["source_classification", "credit_translation", "T2D.6", "T2D.7"],
+    "CP-DR": [],
     "CP-2": ["T2.7", "T2.11"],
-    "CP-2A": [
-        *("T2DS.3", "T2DS.5", "T2DS.7", "T2B.3", "T2B.4", "T2B.5"),
-        *("T5.1", "T5.2", "T5.3", "T5.4"),
-    ],
+    "CP-2A": ["T2DS.5", "T2DS.7", "T2B.3", "T5.1", "T5.3", "T5.4"],
     # Owner, 2026-11-15 ("restore the cut tables"): T2F.4 and T2F.5 hold the inputs and figures
     # of CP-2E's method script check (ruling 2026-11-15-method-script-checks.md).
-    "CP-2E": [
-        *("T2F.2", "T2F.8", "T2F.9"),
-    ],
+    # Owner, 2026-11-28 (OD-01): T2F.2 restored.
+    "CP-2E": ["T2F.8", "T2F.9"],
     "CP-2G": ["T2H.1", "T2H.2", "T2H.9"],
     "CP-3": [
-        *("T3.1", "T3.4", "T3.5", "T3.7", "T3.9", "T3.10"),
-        *("T3B.2", "T3B.3", "T3B.4", "T3B.5", "T3B.6", "T3B.7", "T3B.8", "T3B.10", "T3B.11"),
+        *("T3.1", "T3.4", "T3.7", "T3.9", "T3.10"),
+        *("T3B.2", "T3B.4", "T3B.5", "T3B.6", "T3B.7", "T3B.10", "T3B.11"),
     ],
     "CP-5": [
         *("T5B.4", "T5B.5", "T5B.6", "T5B.7", "T5B.8"),
-        *("T5.1", "T5.2", "T5.4", "T5.5", "T5.6", "T5.7", "T5.8", "T5.9"),
+        *("T5.2", "T5.4", "T5.5", "T5.6", "T5.7", "T5.8"),
     ],
     # Owner, 2026-11-15 ("module cp-6A within cp-6 should be fully functional"): CP-6A's registers
-    # are written and checked again, although both runs' inventory rows still classify them CUT.
-    "CP-6": ["T6A.6", "T6A.11"],
+    # are written and checked again; OD-01 (2026-11-28) restores T6A.6.
+    "CP-6": ["T6A.11"],
+    # Explicit zero-cut scope sections (owner, 2026-11-28, OD-01):
+    "CP-2H": [],
+    "CP-3C": [],
+    "CP-3D": [],
+    "CP-4": [],
+    "CP-4C": [],
 }
 RESTORED = {
-    "CP-6": ["T6E.4", "T6E.6", "T6E.7", "T6E.11"],
-    "CP-2E": ["T2F.4", "T2F.5"],
-    # Owner, 2026-11-15: "restore the CP-3 portfolio-fit tables" (CP-6A's gate names them).
-    "CP-3": [*("T3C.1", "T3C.2", "T3C.3", "T3C.5", "T3C.6", "T3C.7", "T3C.8", "T3C.9")],
+    "CP-6": ["T6E.4", "T6E.6", "T6E.7", "T6E.11", "T6A.6"],
+    "CP-2E": ["T2F.4", "T2F.5", "T2F.2"],
+    # Owner, 2026-11-15: "restore the CP-3 portfolio-fit tables" (CP-6A's gate names them);
+    # OD-01 (2026-11-28): restore T3.5, T3B.3, T3B.8.
+    "CP-3": [
+        *("T3C.1", "T3C.2", "T3C.3", "T3C.5", "T3C.6", "T3C.7", "T3C.8", "T3C.9"),
+        *("T3.5", "T3B.3", "T3B.8"),
+    ],
+    # Owner, 2026-11-28 (OD-01):
+    "CP-DR": ["TDR.1", "TDR.3"],
+    "CP-1A": ["T2D.2", "T2D.8"],
+    "CP-2A": ["T2B.4", "T2B.5", "T5.2"],
+    "CP-5": ["T5.1", "T5.9"],
 }
+# Restored in CPOS_REGISTER_SCOPE.md from CP-2A's stress-design text (not in SKILL.md's
+# required_register_ids, so verified against the scope section and inventory rather than REQUIRED).
+RESTORED_STRESS_PROSE = {"CP-2A": ["T2DS.3"]}
 # The medium run wrote four CP-1A registers under names, not ids (checked against that run's
 # `<!-- table-id: ... -->` tags: T2D.2, T2D.6, T2D.7, T2D.8).
 MEDIUM_NAMES = {
@@ -124,6 +139,8 @@ def row_id(run: str, module: str, register: str) -> str | None:
 def scope_items(module: str) -> list[tuple[str, str]]:
     """(id, name) of each register the module's scope section says not to write."""
     body = dict(cpos_launch.method_sections(module))[f"{SCOPE_FILE} § {module}"]
+    if "Register scope in this transport: no register is cut." in body:
+        return []
     listed = body.partition("do not write ")[2].partition(". Any figure")[0]
     return [tuple(item.split(" ", 1)) for item in listed.split("; ")]  # type: ignore[misc]
 
@@ -207,13 +224,14 @@ def test_cp0_no_longer_demands_t7_or_t8_or_the_registers_its_scope_cuts(every_mo
         assert gone not in block, gone
 
 
-def test_the_scope_file_has_exactly_the_ten_measured_modules_in_its_headings():
+def test_the_scope_file_names_the_fifteen_scoped_modules_and_credit_screening():
     text = (ROOT / SCOPE_FILE).read_text()
     assert re.findall(r"^## (\S+)$", text, re.MULTILINE) == [*CUT, "CP-L10"]
     assert tuple(CUT) == cpos_launch.REGISTER_SCOPE_MODULES
+    assert len(cpos_launch.REGISTER_SCOPE_MODULES) == 15
 
 
-def test_each_measured_module_carries_its_scope_section_last_and_no_other_does(every_module):
+def test_each_scoped_module_carries_its_scope_section_last(every_module):
     for module in METHODS:
         names = [name for name, _ in cpos_launch.method_sections(module)]
         mine = [n for n in names if n.startswith(SCOPE_FILE)]
@@ -230,11 +248,20 @@ def test_each_measured_module_carries_its_scope_section_last_and_no_other_does(e
 def test_the_scope_section_is_the_template_with_the_inventory_cut_list(module):
     body = dict(cpos_launch.method_sections(module))[f"{SCOPE_FILE} § {module}"]
     assert body.startswith(f"## {module}\n")
-    assert "Register scope in this transport: do not write " in body
-    assert (
-        ". Any figure, limitation or conclusion you draw from that work goes in a register you "
-        "do write, in `## Calculations` or in `## Gaps`."
-    ) in body
+    if CUT[module]:
+        assert "Register scope in this transport: do not write " in body
+        assert (
+            ". Any figure, limitation or conclusion you draw from that work goes in a register you "
+            "do write, in `## Calculations` or in `## Gaps`."
+        ) in body
+    else:
+        assert (
+            "Register scope in this transport: no register is cut. Write every register the "
+            "method's `required_register_ids` names"
+        ) in body
+        assert "do not write " not in body
+        if module == "CP-4":
+            assert "`T4C.9`" in body and "`Downstream Module`" in body
     for words in SELF_CHECK_WORDS:
         assert words in body, words
     items = scope_items(module)
@@ -242,7 +269,7 @@ def test_the_scope_section_is_the_template_with_the_inventory_cut_list(module):
     assert all(name.strip() for _, name in items), "every id is named with the method's title"
 
 
-@pytest.mark.parametrize("module", list(CUT))
+@pytest.mark.parametrize("module", [m for m, ids in CUT.items() if ids])
 def test_every_scope_id_is_cut_in_every_inventory_row_of_both_runs(module):
     rows = [r for r in inventory_rows() if r[1] == module]
     for ident in CUT[module]:
@@ -262,6 +289,17 @@ def test_the_restored_registers_were_cut_by_rule_r1_and_are_now_required(module)
         assert ident not in CUT[module]
         assert ident in cpos_launch.required_registers(module)
         assert not re.search(rf"\b{re.escape(ident)}\b", section), ident
+
+
+def test_the_restored_stress_prose_registers_are_no_longer_cut():
+    rows = inventory_rows()
+    for module, idents in RESTORED_STRESS_PROSE.items():
+        section = dict(cpos_launch.method_sections(module))[f"{SCOPE_FILE} § {module}"]
+        for ident in idents:
+            mine = {r[3] for r in rows if r[1] == module and row_id(r[0], r[1], r[2]) == ident}
+            assert mine == {"CUT"}, ident
+            assert ident not in CUT[module]
+            assert not re.search(rf"\b{re.escape(ident)}\b", section), ident
 
 
 def test_a_cp6_handoff_without_a_cp6a_register_is_refused_naming_it():
@@ -350,10 +388,12 @@ def test_no_check_reader_or_library_names_a_cut_or_routing_register():
 
 
 def test_cp5_is_told_which_upstream_registers_are_out_of_scope_and_no_other_module_is(tmp_path):
-    texts = instructions_of(tmp_path, modules=("CP-0", "CP-1", "CP-1A", "CP-2", "CP-3", "CP-5"))
+    texts = instructions_of(
+        tmp_path, modules=("CP-0", "CP-1", "CP-1A", "CP-DR", "CP-2", "CP-3", "CP-4", "CP-5")
+    )
     run_order = list(texts)
-    upstream = [m for m in run_order[: run_order.index("CP-5")] if m in CUT]
-    assert upstream  # CP-0, CP-1A, CP-2, CP-3 whatever the planner's order
+    upstream = [m for m in run_order[: run_order.index("CP-5")] if CUT.get(m)]
+    assert upstream  # CP-0, CP-1A, CP-2, CP-3 (non-empty cuts); CP-DR, CP-4 are zero-cut
     marker = cpos_launch.UPSTREAM_SCOPE_NOTE.partition("\n")[0]
     for module, text in texts.items():
         head = text.partition(cpos_launch.METHOD_MARK)[0]
@@ -364,6 +404,7 @@ def test_cp5_is_told_which_upstream_registers_are_out_of_scope_and_no_other_modu
     for module, line in listed:
         expected = "; ".join(" ".join(item) for item in scope_items(module))
         assert line.rstrip(".") == expected, module
+    assert "- CP-DR:" not in head and "- CP-4:" not in head
     assert "absence is not a finding" in head
     assert "Next module" in head
     # not a module of the run, and not upstream of CP-5: no line
@@ -408,8 +449,9 @@ def test_a_handoff_without_the_cut_registers_and_with_the_one_line_next_module_p
     assert issues == ()
 
 
-# The presence check (T4 stage B). Derived from the method text each module is sent, less its scope
-# section and the routing registers; pinned as literals so a method change shows as a diff here.
+# The presence check (T4 stage B, expanded to 15 scoped modules under OD-01). Derived from the
+# method text each module is sent, less its scope section and the routing registers; pinned as
+# literals so a method change shows as a diff here.
 REQUIRED = {
     "CP-0": ["T1", "T2", "T4", "T6", "P3"],
     "CP-1A": [
@@ -420,25 +462,51 @@ REQUIRED = {
             "ownership_register",
         ),
         *("operating_model", "events_timeline", "gaps_ledger", "conflict_log"),
-        *("T2D.1", "T2D.3", "T2D.4", "T2D.5", "T2D.9", "T2D.11"),
+        *("T2D.1", "T2D.2", "T2D.3", "T2D.4", "T2D.5", "T2D.8", "T2D.9", "T2D.11"),
     ],
-    "CP-DR": ["TDR.2", "TDR.4", "TDR.5", "TDR.6"],
+    "CP-DR": ["TDR.1", "TDR.2", "TDR.3", "TDR.4", "TDR.5", "TDR.6"],
     "CP-2": ["T2.1", "T2.10", "T2.12"],
-    "CP-2A": ["T2B.1", "T2B.2", "T2B.6", "T2B.7", "T2B.9", "T5.5", "T5.7"],
+    "CP-2A": [
+        *("T2B.1", "T2B.2", "T2B.4", "T2B.5", "T2B.6", "T2B.7", "T2B.9"),
+        *("T5.2", "T5.5", "T5.7"),
+    ],
     "CP-2E": [
-        *("T2F.1", "T2F.3", "T2F.4", "T2F.5", "T2F.6", "T2F.7"),
+        *("T2F.1", "T2F.2", "T2F.3", "T2F.4", "T2F.5", "T2F.6", "T2F.7"),
         *("T2G.1", "T2G.2", "T2G.3", "T2G.4", "T2G.5", "T2G.6", "T2G.7", "T2G.8"),
     ],
     "CP-2G": ["T2H.3", "T2H.4", "T2H.5", "T2H.6", "T2H.7", "T2H.8"],
-    # The SKILL's `required_register_ids` less the scope section's T3 and T3B ids.
+    # The SKILL's `required_register_ids` less the scope section's T3 and T3B cuts.
     "CP-3": [
-        *("T3.3", "T3.6", "T3B.1", "T3C.1", "T3C.2", "T3C.3", "T3C.4", "T3C.5", "T3C.6"),
-        *("T3C.7", "T3C.8", "T3C.9"),
+        *("T3.3", "T3.5", "T3.6", "T3B.1", "T3B.3", "T3B.8"),
+        *("T3C.1", "T3C.2", "T3C.3", "T3C.4", "T3C.5", "T3C.6", "T3C.7", "T3C.8", "T3C.9"),
     ],
-    "CP-5": ["T5B.1", "T5B.2", "T5B.3", "T5.3"],
-    # The SKILL's `required_register_ids` (T6A.4; T6A.6; T6A.7; T6A.11; T6E.4; T6E.6; T6E.7;
-    # T6E.11) less the scope section's T6A.6 and T6A.11.
-    "CP-6": ["T6A.4", "T6A.7", "T6E.4", "T6E.6", "T6E.7", "T6E.11"],
+    "CP-5": ["T5B.1", "T5B.2", "T5B.3", "T5.1", "T5.3", "T5.9"],
+    # The SKILL's `required_register_ids` less the scope section's T6A.11 cut.
+    "CP-6": ["T6A.4", "T6A.6", "T6A.7", "T6E.4", "T6E.6", "T6E.7", "T6E.11"],
+    # Zero-cut newly scoped modules (owner, 2026-11-28, OD-01):
+    "CP-2H": [
+        *("T2R.1", "T2R.2", "T2R.3", "T2R.4", "T2R.5", "T2R.6", "T2R.7", "T2R.8", "T2R.9"),
+        "T2R.10",
+    ],
+    "CP-3C": [
+        *("T3D.1", "T3D.2", "T3D.3", "T3D.4", "T3D.5", "T3D.6", "T3D.7", "T3D.8", "T3D.9"),
+        *("T3D.10", "T3D.11"),
+    ],
+    "CP-3D": [
+        *("T3E.1", "T3E.2", "T3E.3", "T3E.4", "T3E.5", "T3E.6", "T3E.7", "T3E.8", "T3E.9"),
+        "T3E.10",
+    ],
+    "CP-4": [
+        *("T4.2", "T4.3", "T4.9", "T4.10", "T4.11", "T4.12", "T4.13"),
+        *("T4D.1", "T4D.2", "T4D.3", "T4D.4", "T4D.5", "T4D.6", "T4D.7", "T4D.8"),
+        *("T4F.1", "T4F.2", "T4F.3", "T4F.4", "T4F.5", "T4F.6"),
+        *("T4C.2", "T4C.3", "T4C.4", "T4C.5", "T4C.6", "T4C.7", "T4C.8", "T4C.9"),
+        *("T4C.11", "T4C.12"),
+    ],
+    "CP-4C": [
+        *("T4E.1", "T4E.2", "T4E.3", "T4E.4", "T4E.5", "T4E.6", "T4E.7", "T4E.8", "T4E.9"),
+        "T4E.10",
+    ],
 }
 NOTHING = "| Item | Value |\n| --- | --- |\n| Observed | Not supplied: nothing to report |\n\n"
 
@@ -503,6 +571,23 @@ def test_an_id_that_is_a_prefix_of_another_does_not_count():
     assert re.search(r"T2D\.1(?![\w.])", refusal("CP-1A", text)[0])
 
 
+@pytest.mark.parametrize(
+    "decoy",
+    [
+        "The research plan references TDR.1.",
+        "```markdown\n### TDR.1 - Register\n```",
+        "<!-- internal example\n### TDR.1 - Register\n-->",
+    ],
+)
+def test_only_a_real_tdr1_register_satisfies_the_published_synthetic_handoff(decoy):
+    handoff = (ROOT / "proof/handoffs/CP-DR.md").read_text()
+    heading = "### TDR.1 - Register"
+    assert handoff.count(heading) == 1
+    assert cpos_launch.register_issues("CP-DR", handoff) == ()
+    (issue,) = cpos_launch.register_issues("CP-DR", handoff.replace(heading, decoy))
+    assert issue.startswith("Missing registers: TDR.1.")
+
+
 def test_an_id_named_only_in_prose_does_not_count():
     text = registers("CP-6", skip=("T6A.4",)) + "The T6A.4 register is discussed here.\n"
     assert "T6A.4" in refusal("CP-6", text)[0]
@@ -527,9 +612,40 @@ def test_a_status_other_than_blocked_is_not_exempt():
     assert refusal("CP-2", "Text.\nmodule_status: Blocked\n")  # outside the front matter
 
 
-@pytest.mark.parametrize("module", ["CP-4", "CP-1", "CP-1B", "CP-2D", "CP-3C", "CP-8", "CP-L10"])
-def test_modules_outside_the_ten_are_never_checked(module):
+@pytest.mark.parametrize("module", ["CP-1", "CP-1B", "CP-1C", "CP-1D", "CP-2D", "CP-8", "CP-L10"])
+def test_modules_without_general_scope_are_not_checked_without_a_pathway(module):
     assert cpos_launch.register_issues(module, "## Findings\n\nNo registers.\n") == ()
+
+
+@pytest.mark.parametrize(
+    ("module", "omitted"),
+    [
+        ("CP-DR", "TDR.1"),
+        ("CP-DR", "TDR.3"),
+        ("CP-1A", "T2D.2"),
+        ("CP-1A", "T2D.8"),
+        ("CP-2A", "T2B.4"),
+        ("CP-2A", "T5.2"),
+        ("CP-2E", "T2F.2"),
+        ("CP-3", "T3.5"),
+        ("CP-3", "T3B.3"),
+        ("CP-3", "T3B.8"),
+        ("CP-5", "T5.1"),
+        ("CP-5", "T5.9"),
+        ("CP-6", "T6A.6"),
+        ("CP-2H", "T2R.4"),
+        ("CP-3C", "T3D.2"),
+        ("CP-3D", "T3E.5"),
+        ("CP-4", "T4C.4"),
+        ("CP-4", "T4D.2"),
+        ("CP-4C", "T4E.5"),
+    ],
+)
+def test_omitting_restored_or_newly_scoped_register_fails_acceptance(module, omitted):
+    text = registers(module, skip=(omitted,))
+    (issue,) = refusal(module, text)
+    assert f"Missing registers: {omitted}." in issue
+    assert refusal(module, registers(module)) == []
 
 
 def test_the_checker_sends_a_handoff_without_its_registers_back_with_one_issue(tmp_path):
@@ -676,7 +792,7 @@ def test_the_refusal_and_the_routing_rule_say_the_heading_starts_with_the_id():
     assert "starts with its id" in refusal("CP-6", "x")[0]
 
 
-@pytest.mark.parametrize("module", ["CP-0", "CP-1A", "CP-DR", "CP-2", "CP-2A", "CP-2E", "CP-2G"])
+@pytest.mark.parametrize("module", list(REQUIRED))
 def test_a_module_with_a_scope_section_gets_the_presence_rule_once_right_after_routing(
     every_module, module
 ):
@@ -687,7 +803,7 @@ def test_a_module_with_a_scope_section_gets_the_presence_rule_once_right_after_r
     assert text[end:].startswith(cpos_launch.PRESENCE_RULE)
 
 
-@pytest.mark.parametrize("module", ["CP-1", "CP-1B", "CP-1D", "CP-L10"])
+@pytest.mark.parametrize("module", ["CP-1", "CP-1B", "CP-1C", "CP-1D", "CP-2D", "CP-L10"])
 def test_a_module_without_a_scope_section_gets_no_presence_rule(tmp_path, module):
     # CP-L10 in the credit screening is sent the five-screen method with its 20 registers, so it
     # gets the presence rule there (plan C3, owner ruling R12); the test excludes that pathway.

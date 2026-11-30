@@ -21,10 +21,11 @@ drift from the method; its matching does not run as written, because in this tra
   "map upstream or downstream dependencies ... write none of them").
 
 Only a declared column absent from the table under a required register's heading is sent back
-(status `missing`), and only for the ten modules with a presence check: no other module's handoff
-has been calibrated against it (the retained Sol runs measured the ten). Every other module's
-outcomes are recorded as `noted`. A register written only as a gap (`Not supplied: <reason>`),
-written as rows instead of columns, or not found as a table under its heading is not checked.
+(status `missing`), and only for the fifteen scoped modules with a presence check (the ten
+originally measured in Sol plus the five zero-cut scoped modules added under OD-01): no other
+module's handoff is enforced fail-closed. Every other module's outcomes are recorded as `noted`. A
+register written only as a gap (`Not supplied: <reason>`), written as rows instead of columns, or
+not found as a table under its heading is not checked.
 """
 
 import re
@@ -57,12 +58,13 @@ COMPLETENESS = SHARED + "completeness_check.py"
 # A declared column whose rows would address another module (ROUTING_RULES forbids them).
 # ROUTING_RULES: "map upstream or downstream dependencies", "keep a ... export record", "a register
 # whose rows are addressed to receiving modules": a declared column (or one part of a joined one)
-# that is one of these is never required. Checked against every declared column of the ten modules
-# (ruling, review of 2026-11-15): `Export Record` (CP-1A T2D.11), `dependency` (CP-2G T2H.8),
-# `Responsible Module` (CP-2A), the `downstream` columns. Kept: `Module Status`, CP-5's
-# audited and originating `Module` (provenance), `independence_family`.
+# that is one of these is never required. Checked against every declared column of the scoped
+# modules (ruling, review of 2026-11-15): `Export Record` (CP-1A T2D.11), `dependency`
+# (CP-2G T2H.8), `Responsible Module` (CP-2A), `after_module_id` (CP-DR TDR.1), the
+# `downstream` columns. Kept: `Module Status`, CP-5's audited and originating `Module`
+# (provenance), `independence_family`.
 ROUTING_COLUMN = re.compile(
-    r"downstream|upstream|receiving module|next module|consumer|export record|"
+    r"downstream|upstream|receiving module|next module|after[_ ]module|consumer|export record|"
     r"responsible module|^\W*dependenc(?:y|ies)\W*$",
     re.IGNORECASE,
 )

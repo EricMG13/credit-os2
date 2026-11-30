@@ -69,6 +69,9 @@ from deploy_workflow.handoff_delivery import (
     HandoffInput,
     MarkdownLayout,
     MarkdownRoute,
+    hide_comments,
+    hide_fenced,
+    physical_lines,
     section,
     table_faults,
 )
@@ -974,7 +977,7 @@ def required_registers(
     """The registers a module's handoff must carry: the method's `required_register_ids` (CP-0:
     less what CP0_BLOCK says the launcher did), less the module's scope section and the routing
     registers. Derived from the method text the module is sent in ``pathway``; empty outside the
-    ten modules and the modules a pathway sends its own scoped method (`PATHWAY_METHODS`)."""
+    fifteen scoped modules and the modules with a pathway-specific method (`PATHWAY_METHODS`)."""
     scoped = has_scope(module, pathway)
     if not (scoped or phases):
         return ()
@@ -1020,17 +1023,25 @@ def register_issues(
     module: str, text: str, pathway: str | None = None, phases: tuple[str, ...] = ()
 ) -> tuple[str, ...]:
     """One issue naming every in-scope required register the handoff lacks; none for a module
-    outside the ten (and a pathway's own scoped method) or one blocked at its gate. A register's
-    body is not judged. A scoped output cannot add an omitted phase register."""
+    outside the fifteen scoped modules (and a pathway's own scoped method) or one blocked at its
+    gate. A register's body is not judged. A scoped output cannot add an omitted phase register."""
     required = (
         required_registers(module, pathway, phases)
         if phases
         else required_registers(module, pathway)
     )
-    outside = _outside_phase_registers(module, text, phases)
+    if not (required or phases):
+        return ()
+    try:
+        # Preserve the method's explicit table-id tags while ignoring examples and hidden headings.
+        lines = hide_comments(physical_lines(text), module, strip_inline=False)
+        visible = "\n".join(hide_fenced(lines))
+    except ValueError as error:
+        return (str(error),)
+    outside = _outside_phase_registers(module, visible, phases)
     if not required or _blocked_at_gate(text):
         return outside
-    missing = [i for i in required if not _has_register(text, i)]
+    missing = [i for i in required if not _has_register(visible, i)]
     if not missing:
         return outside
     return (_MISSING_REGISTERS.format(ids=", ".join(missing), first=missing[0]), *outside)
@@ -1042,11 +1053,10 @@ def _outside_phase_registers(module: str, text: str, phases: tuple[str, ...]) ->
     if not omitted:
         return ()
     declared = next((m.table_ids for m in modules() if m.module_id == module), ())
-    prose = "\n".join(method_scripts._unfenced(text))
     outside = [
         ident
         for ident in declared
-        if cpos_launch_methods.register_matches(ident, omitted) and _has_register(prose, ident)
+        if cpos_launch_methods.register_matches(ident, omitted) and _has_register(text, ident)
     ]
     return (f"Registers outside this analysis scope: {', '.join(outside)}.",) if outside else ()
 

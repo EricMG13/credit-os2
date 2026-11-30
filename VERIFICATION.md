@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-30 — OD-01 Tier-1 register restoration
+
+- Tested implementation tree `f527c06eb10ba722982fb1d1e65f5d2d3c06dd3b` against base `7ec20130b432394e216e0f86f97cf44c09cf5da9`. The base accepted its synthetic CP-DR handoff without TDR.1 or TDR.3. This candidate identifies both omissions. With TDR.3 present, it identifies TDR.1 alone until the real TDR.1 heading is restored.
+- Confidence review reproduced a false acceptance from a fenced example and a hidden heading. Presence now uses the delivery parser's visible lines, preserving standalone table-id tags. Tests cover inline mentions, cut and routing IDs including CP-2A T2B.8 and T5.6, 15 general scoped modules, the CP-4 blocked gate, scoped phase handling and the separate CP-L10 credit-screening contract. All 160 manifest file hashes matched the archived bytes.
+- Post-edit comparison retained one shared visible-line pass for required and excluded phase registers. Per-register parsing repeated work and a separate Markdown scanner duplicated delivery rules. The launcher checker and its caller kept their interfaces.
+- Offline checks passed 870 register, method, credit-screening, scorecard and phase tests, 34 focused launch tests and 11 synthetic scheduler/publication tests. The published CP-DR evidence handoff matched its retained synthetic response byte for byte, including both restored register headings. The changed-code quality gate reported zero findings across eight files and 674 lines.
+- Connected-browser fidelity and independent review remain pending. The sandbox rejected a loopback HTTP listener with EPERM. This evidence covers synthetic handoffs and deterministic publication.
+
 ## 2026-11-29 — Weaker Modules PR 2: CP-DR Valuation Peer Pack (`TDR.6`/`TDR.7`) & `CP-1C` Dual-EV / Comparability Guards
 
 - Base `origin/main` (`b7148c7b0`), branch `feat/weaker-modules-pr2-valuation` (ledger run `weaker-modules-pr1a-2026-11-29-r2`: `task-2-1` and `task-2-2` settled & accepted; `docs/reuse/selected-methods/`, `src/deploy_workflow/method_scripts_cp3_ev.py` [deferred to PR 3 Task 3.2], `src/deploy_workflow/research/peers.py`, `src/deploy_workflow/owners/cp1c.py`, `web_allowlist.json`, `pyproject.toml`, `uv.lock`, and `web/` untouched).
