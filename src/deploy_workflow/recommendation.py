@@ -60,7 +60,7 @@ class CreditScore:
     reason: str
 
 
-def _hundredths(value: Fraction) -> str:
+def mean_hundredths(value: Fraction) -> str:
     """A value to two decimals, in exact arithmetic."""
     cents = floor(value * 100 + Fraction(1, 2))  # an exact half rounds up
     return f"{cents // 100}.{cents % 100:02d}"
@@ -97,12 +97,12 @@ def credit_score(scorecard: Scorecard) -> CreditScore:
         return CreditScore(None, scored, None, gaps, False, reason)
     mean = Fraction(sum(present), scored)
     rounded = (2 * sum(present) + scored) // (2 * scored)  # half rounds up, to the weaker level
-    reason = f"Credit Score {rounded}: mean {_hundredths(mean)} of {scored} scored factors."
+    reason = f"Credit Score {rounded}: mean {mean_hundredths(mean)} of {scored} scored factors."
     capping = [name for name in FLOOR_FACTORS if levels[name] == 5]
     floored = bool(capping) and rounded < FLOOR_LEVEL
     if floored:
         reason = (
-            f"Credit Score {FLOOR_LEVEL}: mean {_hundredths(mean)} of {scored} scored factors "
+            f"Credit Score {FLOOR_LEVEL}: mean {mean_hundredths(mean)} of {scored} scored factors "
             f"gives {rounded}, held to no better than {FLOOR_LEVEL} because "
             f"{' and '.join(capping)} {'is' if len(capping) == 1 else 'are'} scored 5."
         )

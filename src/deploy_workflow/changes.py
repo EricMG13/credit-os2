@@ -3,28 +3,22 @@
 Owner, 2026-11-11: CP-8 answers "what has changed since the last time I looked at this", in the
 run itself. Everything here is Python and reads files only; nothing calls a provider.
 
-Prior run (`find_prior`, one rule). Among the runs the issuer library lists (`library_index
-.admit_run`: completed, answered in their own run, earlier-format and earlier-methods runs
-included), those that are a comparison base and have the same issuer ID (compared without regard
-to case), pathway and case kind, an issuer name equal after case and whitespace folding, and an
-as-of date on or before this run's, excluding this run's own folder. A run is a comparison base
-when its manifest records `selection: "preset"` (the pathway's own modules) and is not when it
-records `"explicit"` (a `--modules` subset); an older run that records neither is a base only if
-it delivered the pathway's lead module (`LEAD_MODULE`: CP-2, CP-1B for an earnings update, CP-L10
-for a short snapshot or a credit screening). A custom run (PR 7a) is the exception: its modules are
-the analyst's choice, so an earlier custom run is its base only when it completed the same modules
-less CP-8 and CP-MODEL, with the same effective phases. The base always has the same pathway.
-A candidate that fails a test is never used and the
-reason is returned in `skipped`. The latest is chosen by (as-of date, first model-call start,
-folder name). None means no CP-8: the run records "first run of this pathway". The prior run's
-folder is read, never written. `prepare` copies its delivered handoffs into the run folder as
-`prior/<module>.md` and pins them as sources; a resume reuses those pins. A chosen run with a
-handoff that is not valid UTF-8 is not compared (reason in `skipped`).
+Prior runs are admitted by the issuer library before comparison. Preset and purpose pathways
+share history within issuer identity and case kind up to the current as-of date. Custom history
+matches completed modules and effective phases. Explicit narrower presets and test adaptations
+are excluded. An older preset without recorded selection must have delivered its own pathway lead.
+The newest 25 viable priors are retained in chronological order by as-of date, first model call
+and folder name. The latest supplies the immediate delta. A named folder restricts discovery.
+Unreadable priors are skipped with a reason.
 
-The pack (`build_pack`) is computed before CP-8 is called, given to CP-8 as the source
-`changes.json` and published unchanged in the delivery as `changes.json`. Schema
-`cpos-changes/3` (the library also reads `cpos-changes/2`, which lacks `selection`; every number is
-a decimal string; missing is null, never zero):
+The pack is assembled before CP-8 runs and published unchanged. A frozen historical comparison
+emits `cpos-changes/4`. Its `run_history` contains the selected priors and then the current run.
+Each summary states the pathway, completed modules, scope, lead conclusion and available CP-2
+confidence and ruled factor mean. `measure_series` and `limitations_history` follow that order.
+Observations retain their decimal scale, period, unit, definition and handoff digest. A missing
+observation has a null value and its reason. `overflow_count` counts older viable runs outside
+the window. An older plan reproduces its /3 pack. Both schemas carry the immediate comparison
+fields below. The library also reads /2, which lacks selection.
 
 - `prior`: `{run, as_of, pathway, format: "current"|"earlier", methods_changed: [text], selection}`;
   `current`: `{as_of, pathway, format, selection}`. `selection` is `"preset"` when the run's modules
@@ -78,19 +72,22 @@ a decimal string; missing is null, never zero):
 
 from __future__ import annotations
 
+import heapq
 import json
 import logging
-import os
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from datetime import date
+from decimal import MAX_PREC, Decimal, localcontext
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import Field
 
-from deploy_vii.contracts import Contract, Identifier
+from deploy_vii.contracts import Contract, Identifier, PathwayId
+from deploy_workflow import confidence as confidence_method
+from deploy_workflow.cp2_scorecard import ScorecardError, parse_scorecard
 from deploy_workflow.credit_os_catalogue import (
     CHART_PREFIX,
     MixedPeriodForms,
@@ -104,6 +101,7 @@ from deploy_workflow.credit_os_catalogue import (
 )
 from deploy_workflow.credit_os_chips import MODULE_NAMES
 from deploy_workflow.library_index import (
+    NO_ELIGIBLE_PRIOR,
     MethodHeadings,
     MethodText,
     Refused,
@@ -114,6 +112,7 @@ from deploy_workflow.library_index import (
     read_inside,
     read_pinned,
     reader_summary,
+    sha256,
 )
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from deploy_workflow.prose_checks import (
@@ -122,14 +121,17 @@ from deploy_workflow.prose_checks import (
     limitation_texts,
     normalise_limitation,
 )
+from deploy_workflow.recommendation import credit_score, mean_hundredths
 
 log = logging.getLogger(__name__)
 
 PRIOR_PREFIX = "prior/"
 PACK_NAME = "changes.json"
 PACK_SCHEMA = "cpos-changes/3"
-PACK_SCHEMAS = ("cpos-changes/2", PACK_SCHEMA)  # the shapes the library reads
-FIRST_RUN = "first run of this pathway"
+HISTORY_SCHEMA = "cpos-changes/4"
+MAX_HISTORY_RUNS = 25
+PACK_SCHEMAS = ("cpos-changes/2", PACK_SCHEMA, HISTORY_SCHEMA)  # the shapes the library reads
+FIRST_RUN = NO_ELIGIBLE_PRIOR
 DELIVERED_WHOLE = " The changes since the last run are CP-8's handoff, delivered whole."
 NO_LIMITATION = re.compile(r"no limitation changes\b", re.IGNORECASE)
 NOT_SUPPLIED = "Not supplied"
@@ -197,6 +199,14 @@ class PriorRun(Contract):
     methods_changed: tuple[str, ...]
     started_at: str | None
     modules: tuple[str, ...]
+    issuer_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    case_kind: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    phase_selection: dict[str, tuple[str, ...]] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
+    workflow_sha256: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    manifest_sha256: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    handoff_sha256: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v)
     # How the run's modules were chosen, as its manifest records it (None: not recorded).
     selection: Literal["preset", "explicit"] | None = Field(
         default=None, exclude_if=lambda v: v is None
@@ -282,10 +292,102 @@ def _not_a_base(
         return _custom_not_a_base(workflow, delivered, planned)
     if (narrowed := _launched_narrowed(workflow)) is not None:
         return narrowed
-    return _unrecorded_selection(workflow.get("selection"), delivered, me["pathway"])
+    return _unrecorded_selection(
+        workflow.get("selection"), delivered, run.get("pathway", me["pathway"])
+    )
 
 
-def find_prior(  # noqa: PLR0913 - the identity of the run and the library's method record
+PriorHandoffs = tuple[PriorRun, dict[str, bytes]]
+
+
+@dataclass(frozen=True)
+class _HistoryQuery:
+    issuer_id: str
+    issuer_name: str
+    case_kind: str
+    pathway: str
+    as_of: date
+    planned: Sequence[str] | None
+    phases: Mapping[str, tuple[str, ...]]
+
+    def includes(self, run: Mapping[str, Any]) -> bool:
+        if str(run.get("issuer_id", "")).casefold() != self.issuer_id.casefold():
+            return False
+        if run.get("pathway") not in get_args(PathwayId):
+            raise Refused("its pathway is not recognized")
+        if (run.get("pathway") == "custom") != (self.pathway == "custom"):
+            return False
+        day = run.get("as_of")
+        if not isinstance(day, str) or date.fromisoformat(day).isoformat() != day:
+            raise Refused("its as-of date is not an ISO calendar date")
+        return date.fromisoformat(day) <= self.as_of
+
+
+def _candidate(
+    path: Path, query: _HistoryQuery, method: tuple[MethodText, MethodHeadings]
+) -> PriorHandoffs | None:
+    workflow_raw = read_inside(path, "workflow.json")
+    workflow = json_object(workflow_raw, "workflow.json")
+    run = workflow.get("run")
+    if not isinstance(run, dict):
+        raise Refused("workflow.json names no run")
+    if not query.includes(run):
+        return None
+    deliveries: dict[str, dict[str, Any]] = {}
+    record = admit_run(path, path.parent.parent / "library", method, deliveries)
+    delivered = deliveries[path.name]
+    if sha256(workflow_raw) != delivered["workflow_sha256"]:
+        raise Refused("workflow.json changed during comparison discovery")
+    why = _not_a_base(
+        workflow,
+        run,
+        tuple(delivered["handoffs"]),
+        {"issuer_name": query.issuer_name, "case_kind": query.case_kind, "pathway": query.pathway},
+        planned=query.planned,
+    )
+    if why is not None:
+        raise Refused(why)
+    if query.pathway == "custom":
+        phases = {parent: list(values) for parent, values in query.phases.items()}
+        if delivered["manifest"]["run"].get("phase_selection", {}) != phases:
+            raise Refused("its analysis scope differs")
+    handoffs: dict[str, bytes] = {}
+    earlier = False
+    pins = delivered["handoffs"]
+    for module in dict.fromkeys((*record["requested_modules"], *pins)):
+        if module == "CP-8" or module not in pins:
+            continue
+        pin = pins[module]
+        raw = read_pinned(path, pin["path"], pin["sha256"])
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise Refused(f"its delivered {module} handoff is not valid UTF-8") from error
+        handoffs[module] = raw
+        earlier |= is_earlier_format(text)
+    prior = PriorRun(
+        folder=path.name,
+        issuer_id=record["issuer_id"],
+        case_kind=record["case_kind"],
+        phase_selection={
+            k: tuple(v) for k, v in delivered["manifest"]["run"].get("phase_selection", {}).items()
+        },
+        run_id=record["run_id"],
+        as_of=record["as_of"],
+        pathway=record["pathway"],
+        earlier_format=earlier,
+        methods_changed=tuple(record["method_changes"]),
+        started_at=record["execution"]["started_at"],
+        modules=tuple(handoffs),
+        selection=workflow.get("selection"),
+        manifest_sha256=delivered["manifest_sha256"],
+        workflow_sha256=delivered["workflow_sha256"],
+        handoff_sha256={m: delivered["handoffs"][m]["sha256"] for m in handoffs},
+    )
+    return prior, handoffs
+
+
+def find_viable_priors(  # noqa: PLR0913 - the identity of the run and the library's method record
     workspace: Path,
     *,
     folder: str,
@@ -299,101 +401,57 @@ def find_prior(  # noqa: PLR0913 - the identity of the run and the library's met
     skipped: list[str] | None = None,
     planned: Sequence[str] | None = None,
     phase_selection: Mapping[str, tuple[str, ...]] | None = None,
-) -> tuple[PriorRun, dict[str, bytes]] | None:
-    """The prior run (the rule in this module's docstring) and its delivered handoffs, or None.
-
-    A folder the library would not list is not a candidate: it is skipped, as the library skips
-    it. An unreadable one is logged; a refusal is the library's own record of why it is not
-    listed, so it is logged at debug level only. A run of the same issuer and pathway that is not
-    a comparison base, or whose delivered handoff cannot be read, is never used, and the reason is
-    appended to ``skipped`` (one line per run) and logged once. ``only`` limits the candidates to
-    the run folder of that name. A custom run is compared only with an earlier custom run whose
-    completed modules are its ``planned`` ones (required for ``custom``; CP-8 and CP-MODEL ignored)
-    and whose effective phases match ``phase_selection``."""
+) -> tuple[list[PriorHandoffs], int]:
+    """The newest 25 viable priors in chronological order, plus the number left out."""
     if pathway == "custom" and planned is None:
         raise ValueError("a custom run is compared by its planned modules; none were given")
     method = method or current_method()
-    runs = workspace / "runs"
-    reasons = skipped if skipped is not None else []
-    me = {"issuer_name": issuer_name, "case_kind": case_kind, "pathway": pathway}
-    found: list[tuple[tuple[str, str, str], dict[str, Any], Mapping[str, Any], Any]] = []
-    target_phases = {parent: list(phases) for parent, phases in (phase_selection or {}).items()}
-    for name in sorted(os.listdir(runs)) if runs.is_dir() else []:
-        path = runs / name
-        if name == folder or name.startswith(".") or path.is_symlink() or not path.is_dir():
-            continue
-        if only is not None and name != only:
-            continue
-        try:
-            workflow = json_object(read_inside(path, "workflow.json"), "workflow.json")
-            run = workflow.get("run")
-            if (
-                not isinstance(run, dict)
-                or not isinstance(run.get("issuer_id"), str)
-                or run["issuer_id"].casefold() != issuer_id.casefold()
-                or run.get("pathway") != pathway
-                or not isinstance(run.get("as_of"), str)
-                or run["as_of"] > as_of
-            ):
-                continue
-            deliveries: dict[str, dict[str, Any]] = {}
-            record = admit_run(path, workspace / "library", method, deliveries)
-            why = _not_a_base(
-                workflow,
-                run,
-                tuple(deliveries[name]["handoffs"]),
-                me,
-                planned=planned,
-            )
-            if (
-                why is None
-                and pathway == "custom"
-                and deliveries[name]["manifest"]["run"].get("phase_selection", {}) != target_phases
-            ):
-                why = "its analysis scope differs"
-        except Refused as refusal:
-            log.debug("earlier run %s is not listed: %s", name, refusal)
-            continue
-        except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
-            log.warning("earlier run %s is unreadable and is not compared: %r", name, error)
-            continue
-        if why is not None:
-            reasons.append(f"{name}: {why}")
-            log.warning("earlier run %s is not a comparison base: %s", name, why)
-            continue
-        started = record["execution"].get("started_at") or ""
-        found.append(
-            ((record["as_of"], started, name), record, deliveries[name], workflow.get("selection"))
-        )
-    if not found:
-        return None
-    _, record, delivered, selection = max(found, key=lambda item: item[0])
-    handoffs = {
-        module: read_pinned(runs / record["id"], pin["path"], pin["sha256"])
-        for module, pin in delivered["handoffs"].items()
-        if module != "CP-8"
-    }
-    texts = {}
-    for module, raw in handoffs.items():
-        try:
-            texts[module] = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            why = f"its delivered {module} handoff is not valid UTF-8"
-            reasons.append(f"{record['id']}: {why}")
-            log.warning("earlier run %s is not compared: %s", record["id"], why)
-            return None
-    prior = PriorRun(
-        folder=record["id"],
-        run_id=record["run_id"],
-        as_of=record["as_of"],
-        pathway=record["pathway"],
-        earlier_format=any(is_earlier_format(text) for text in texts.values()),
-        methods_changed=tuple(record["method_changes"]),
-        started_at=record["execution"].get("started_at"),
-        modules=tuple(handoffs),
-        selection=selection,
+    query = _HistoryQuery(
+        issuer_id,
+        issuer_name,
+        case_kind,
+        pathway,
+        date.fromisoformat(as_of),
+        planned,
+        phase_selection or {},
     )
-    return prior, handoffs
+    runs = workspace / "runs"
+    if not runs.is_dir():
+        return [], 0
+    found: list[tuple[tuple[str, str, str], PriorHandoffs]] = []
+    total = 0
+    for path in sorted(runs.iterdir()):
+        if (
+            path.name == folder
+            or path.name.startswith(".")
+            or path.is_symlink()
+            or not path.is_dir()
+        ):
+            continue
+        if only is not None and path.name != only:
+            continue
+        try:
+            candidate = _candidate(path, query, method)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+            log.warning("earlier run %s is not compared: %s", path.name, error)
+            if skipped is not None:
+                skipped.append(f"{path.name}: {error}")
+            continue
+        if candidate is not None:
+            prior = candidate[0]
+            total += 1
+            item = ((prior.as_of, prior.started_at or "", prior.folder), candidate)
+            if len(found) < MAX_HISTORY_RUNS:
+                heapq.heappush(found, item)
+            else:
+                heapq.heappushpop(found, item)
+    return [candidate for _, candidate in sorted(found)], total - len(found)
+
+
+def find_prior(workspace: Path, **criteria: Any) -> PriorHandoffs | None:
+    """The immediate base of a historical comparison, for preview and single-base callers."""
+    found, _ = find_viable_priors(workspace, **criteria)
+    return found[-1] if found else None
 
 
 def prior_sources(prior: PriorRun) -> dict[str, str]:
@@ -431,6 +489,8 @@ class Observation:
     period: str | None
     definition: str | None
     written: str | None = None  # the text as the table wrote it, when `definition` is resolved
+
+    cell: str | None = None  # the source cell, including any stated reason for a gap
 
     def record(self) -> dict[str, str | bool | None]:
         return {
@@ -571,6 +631,7 @@ def _chart_observation(lines: list[str], chart: str, column: str) -> Reading:
         row.get("Period") or None,
         resolved or written,
         written if resolved else None,
+        cell=row[held],
     )
 
 
@@ -621,6 +682,7 @@ def _row_observation(text: str, labels: Sequence[str]) -> Reading:
         number(row[at]),
         header[at],
         held.get("Basis and limitation") or None,
+        cell=row[at],
     )
 
 
@@ -961,10 +1023,143 @@ def pack_bytes(pack: Mapping[str, Any]) -> bytes:
     return (json.dumps(pack, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def pack_builder(
-    prior: PriorRun, as_of: str, pathway: str, selection: str | None = None
+HISTORY_LABELS = {key: column for key, _, column in CHART_MEASURES} | {
+    "free_cash_flow": "Free cash flow"
+}
+
+
+def _assessment(text: str) -> tuple[str | None, str | None, str | None]:
+    confidence = confidence_method.from_handoff(text)
+    stated: str | None
+    if isinstance(confidence, confidence_method.Score):
+        stated = f"{confidence.value} ({confidence.band})"
+    else:
+        legacy = reader_summary(text) if confidence.absent else None
+        stated = str(legacy["confidence"]) if legacy and legacy["confidence"] else None
+    try:
+        card = parse_scorecard(text)
+    except ScorecardError as error:
+        return stated, None, str(error)
+    if card is None:
+        return stated, None, None
+    score = credit_score(card)
+    if score.mean is None:
+        return stated, None, score.reason
+    return stated, mean_hundredths(score.mean), None
+
+
+def history_observations(texts: Mapping[str, str], source: Mapping[str, Any]) -> dict[str, Any]:
+    text = texts.get("CP-1")
+    seen, unread = _read(text) if text is not None else ({}, {})
+    points: dict[str, Any] = {}
+    for key, label in HISTORY_LABELS.items():
+        observation = seen.get(key, Observation(label, None, None, None, None))
+        record = observation.record()
+        reason = None
+        if observation.value is None:
+            absent = "This run has no CP-1 handoff." if text is None else "Measure not stated."
+            reason = observation.cell or unread.get(key) or absent
+        else:
+            # Remove grouping while retaining exact decimal scale and trailing zeroes.
+            record["value"] = format(decimal(observation.value), "f")
+        points[key] = {**record, "reason": reason, "source": source}
+    return points
+
+
+def _snapshot(
+    identity: dict[str, Any],
+    methods: Sequence[str],
+    handoffs: Mapping[str, bytes],
+) -> dict[str, Any]:
+    texts = {module: raw.decode("utf-8") for module, raw in handoffs.items() if module != "CP-8"}
+    hashes = {module: sha256(handoffs[module]) for module in texts}
+    bottoms = {m: _bottom_line(text) for m, text in texts.items()}
+    usable = [
+        m for m, bottom in bottoms.items() if bottom and not bottom.startswith("Not assessable:")
+    ]
+    lead = lead_module(identity["pathway"], tuple(texts), usable)
+    module = lead if lead in texts else None
+    confidence, mean, scorecard_gap = _assessment(texts.get("CP-2", ""))
+
+    def source(module: str | None) -> dict[str, str | None]:
+        return {"module": module, "sha256": hashes.get(module) if module else None}
+
+    summary = {
+        **identity,
+        "modules": list(texts),
+        "lead_module": module,
+        "bottom_line": bottoms.get(module) if module else None,
+        "confidence": confidence,
+        "scorecard_avg": mean,
+        "scorecard_gap": scorecard_gap,
+        "assessment_source": source("CP-2"),
+        "methods_changed": list(methods),
+        "format": _format(texts),
+        "source": source(module),
+    }
+    limitations = [
+        {**item, "source": source(item["module"])} for item in _limitation_refs(texts, "L")
+    ]
+    return {
+        "summary": summary,
+        "observations": history_observations(texts, source("CP-1")),
+        "limitations": limitations,
+    }
+
+
+def history_snapshot(prior: PriorRun, handoffs: Mapping[str, bytes]) -> dict[str, Any]:
+    """Extract only the frozen longitudinal inputs from a verified historical run."""
+    identity = {
+        "run": prior.folder,
+        "issuer_id": prior.issuer_id,
+        "case_kind": prior.case_kind,
+        "started_at": prior.started_at,
+        "phase_selection": {k: list(v) for k, v in prior.phase_selection.items()},
+        "as_of": prior.as_of,
+        "pathway": prior.pathway,
+        "selection": prior.selection,
+    }
+    return _snapshot(identity, prior.methods_changed, handoffs)
+
+
+def _history_fields(snapshots: Sequence[Mapping[str, Any]], overflow: int) -> dict[str, Any]:
+    if not 2 <= len(snapshots) <= MAX_HISTORY_RUNS + 1 or overflow < 0:
+        raise ValueError(
+            "history must contain 1–25 prior runs, the current run, and valid overflow"
+        )
+    summaries = [s["summary"] for s in snapshots]
+    identities = [{key: row[key] for key in ("run", "as_of", "pathway")} for row in summaries]
+    aligned = list(zip(identities, snapshots, strict=True))
+    return {
+        "schema": HISTORY_SCHEMA,
+        "run_history": summaries,
+        "overflow_count": overflow,
+        "measure_series": [
+            {
+                "key": key,
+                "label": label,
+                "points": [{**identity, **s["observations"][key]} for identity, s in aligned],
+            }
+            for key, label in HISTORY_LABELS.items()
+        ],
+        "limitations_history": [{**identity, "items": s["limitations"]} for identity, s in aligned],
+    }
+
+
+def pack_builder(  # noqa: PLR0913 - frozen run inputs and the current run's identity
+    prior: PriorRun,
+    as_of: str,
+    pathway: str,
+    selection: str | None = None,
+    *,
+    history: Sequence[Mapping[str, Any]] | None = None,
+    overflow_count: int = 0,
+    current_run: str | None = None,
+    issuer_id: str | None = None,
+    case_kind: str | None = None,
+    phase_selection: Mapping[str, Sequence[str]] | None = None,
 ) -> Callable[[Mapping[str, bytes], Mapping[str, bytes]], bytes]:
-    """`(sources, handoffs) -> pack bytes`; the earlier handoffs are the `prior/` sources."""
+    """Emit /4 from frozen history. A legacy plan with no history still reproduces its /3 pack."""
 
     def build(sources: Mapping[str, bytes], handoffs: Mapping[str, bytes]) -> bytes:
         earlier = {
@@ -972,8 +1167,11 @@ def pack_builder(
             for name, raw in sources.items()
             if name.startswith(PRIOR_PREFIX)
         }
-        return pack_bytes(
-            build_pack(
+        with localcontext() as arithmetic:
+            # Immediate differences in /4 retain the full scale of each written operand.
+            if history is not None:
+                arithmetic.prec = MAX_PREC
+            pack = build_pack(
                 prior,
                 earlier,
                 {m: raw.decode("utf-8") for m, raw in handoffs.items()},
@@ -981,7 +1179,23 @@ def pack_builder(
                 pathway=pathway,
                 selection=selection,
             )
-        )
+        if history is not None:
+            if not history or history[-1]["summary"]["run"] != prior.folder:
+                raise ValueError("the immediate comparison base must be the last frozen prior")
+            identity = {
+                "run": current_run,
+                "issuer_id": issuer_id,
+                "case_kind": case_kind,
+                "started_at": None,
+                "phase_selection": {k: list(v) for k, v in (phase_selection or {}).items()},
+                "as_of": as_of,
+                "pathway": pathway,
+                "selection": selection,
+            }
+            pack.update(
+                _history_fields([*history, _snapshot(identity, (), handoffs)], overflow_count)
+            )
+        return pack_bytes(pack)
 
     return build
 
@@ -997,6 +1211,8 @@ __all__ = [
     "describe",
     "describe_run",
     "find_prior",
+    "find_viable_priors",
+    "history_snapshot",
     "number",
     "observations",
     "pack_builder",
