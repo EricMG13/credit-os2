@@ -306,6 +306,13 @@ export function modelChoices(view: ModelView) {
   return { efforts, models, effortChoices, effort };
 }
 
+/** The pair submitted for the choices shown. Offline preparation still needs a valid preset. */
+export function selectedRunPair(view: ModelView & { level: string }) {
+  if (view.level !== "advanced") return { model: "gpt", effort: "balanced" };
+  const { efforts, effort } = modelChoices(view);
+  return { model: view.model, effort: efforts.length ? effort : view.effort };
+}
+
 export function modelSummary(
   view: ModelView & Pick<IntakeView, "turns" | "requested" | "modules">,
 ) {

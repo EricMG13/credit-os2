@@ -6,7 +6,7 @@ import { ErrorNotice, heading } from "../layout";
 import { decided, groupLimits } from "./limits";
 import { moduleNames } from "./limitWords";
 import { ReviewSheet } from "./ReviewSheet";
-import { type FormStep, SYNTHETIC_LIMITS, type Review } from "./intake";
+import { type FormStep, PREFLIGHT_GUIDANCE, SYNTHETIC_LIMITS, type Review } from "./intake";
 import { HEADING_FOCUS, focusStep } from "./fields";
 
 function ReviewApproval({
@@ -184,6 +184,7 @@ function ReviewSubmit({
 
 export function ReviewConfirmation({
   modelVerified,
+  reviewOnly = false,
   review,
   accepted,
   approved,
@@ -203,6 +204,7 @@ export function ReviewConfirmation({
   onSubmit,
 }: {
   modelVerified: boolean;
+  reviewOnly?: boolean;
   idNote: string;
   review: Review;
   accepted: Set<string>;
@@ -224,7 +226,10 @@ export function ReviewConfirmation({
   const locked = busy !== undefined || submitUncertain;
   const { groups } = groupLimits(review.summary.items);
   const undecided = groups.filter((group) => !decided(group, accepted)).length;
-  const blocker = submitBlocker(undecided, approved);
+  const walkthroughBlocker = synthetic && review.summary.synthetic_blocker;
+  const blocker = walkthroughBlocker
+    ? `Review only. ${walkthroughBlocker}`
+    : submitBlocker(undecided, approved);
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <ReviewSheet
@@ -254,9 +259,9 @@ export function ReviewConfirmation({
               <ReviewNotes synthetic={synthetic} idNote={idNote} />
               {!synthetic && !modelVerified && (
                 <p className="text-small text-text-secondary">
-                  Paid Submit is unavailable because this model and effort pair is not verified for
-                  the current Copilot CLI service. You can keep this offline review and return when
-                  a pair is available.
+                  {reviewOnly
+                    ? PREFLIGHT_GUIDANCE
+                    : "Paid Submit needs a verified model and effort. Choose a verified pair in Advanced and review the run again. Refreshing or leaving Start a run discards your browser draft."}
                 </p>
               )}
             </>
@@ -264,15 +269,15 @@ export function ReviewConfirmation({
           submit: (
             <div className="grid gap-3">
               <ReviewApproval
-                blocker={blocker}
+                blocker={undecided || synthetic || modelVerified ? blocker : ""}
                 approved={approved}
-                disabled={!checksComplete || locked}
+                disabled={!!walkthroughBlocker || !checksComplete || locked}
                 onApprove={onApprove}
               />
               <ReviewSubmit
                 modelVerified={modelVerified}
                 synthetic={synthetic}
-                checksComplete={checksComplete}
+                checksComplete={checksComplete && !walkthroughBlocker}
                 approved={approved}
                 busy={busy}
                 error={error}

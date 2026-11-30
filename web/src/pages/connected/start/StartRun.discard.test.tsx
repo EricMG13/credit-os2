@@ -81,6 +81,7 @@ it("S19-1-2 removing a carried file before the carry has run leaves it out witho
   expect(await screen.findByText("annual.txt")).toBeTruthy();
   expect(screen.getByText("Will be copied")).toBeTruthy();
   // The analyst reads a comparison portfolio first: that opens the draft, with nothing carried.
+  fireEvent.click(screen.getByText("Optional portfolios"));
   fireEvent.change(screen.getByLabelText("Portfolio name"), { target: { value: "Peer fund" } });
   fireEvent.change(screen.getByLabelText("Comparison portfolio files"), {
     target: { files: [holdings] },

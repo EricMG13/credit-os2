@@ -120,6 +120,7 @@ async function start(log: readonly Recorded[]) {
 }
 
 function choosePortfolio(name: string, files: readonly File[]) {
+  fireEvent.click(screen.getByText("Optional portfolios"));
   fireEvent.change(screen.getByLabelText("Portfolio name"), { target: { value: name } });
   fireEvent.change(screen.getByLabelText("Comparison portfolio files"), { target: { files } });
 }
@@ -245,6 +246,7 @@ describe("a run with a comparison portfolio", { timeout: 30000 }, () => {
   it("asks for a name before sending anything, and refuses a file that is not CSV or Excel", async () => {
     const log = service();
     await start(log);
+    fireEvent.click(screen.getByText("Optional portfolios"));
     fireEvent.change(screen.getByLabelText("Comparison portfolio files"), {
       target: { files: [SLIDES, HOLDINGS, HOLDINGS] },
     });
@@ -266,6 +268,9 @@ describe("a run with a comparison portfolio", { timeout: 30000 }, () => {
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     expect(await screen.findByText("Give the comparison portfolio a name.")).toHaveRole("alert");
     expect(screen.getByRole("heading", { name: "Documents", level: 2 })).toBeVisible();
+    const name = screen.getByLabelText("Portfolio name");
+    await waitFor(() => expect(name).toHaveFocus());
+    expect(name.closest("details")).toHaveAttribute("open");
     expect(log.some(({ path }) => path.endsWith("/summary"))).toBe(false);
   });
 });
