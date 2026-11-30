@@ -38,6 +38,10 @@ const DIMENSION_FILTERS: readonly ("All" | ConcentrationDimension)[] = [
 ];
 
 function fmtPct(value: number): string {
+  // Preserve small holdings that would otherwise share a true zero's label.
+  if (value !== 0 && Math.abs(value) < 0.05) {
+    return `${String(Number(value.toPrecision(12)))}%`;
+  }
   return `${value.toFixed(1)}%`;
 }
 

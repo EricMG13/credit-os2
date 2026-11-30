@@ -511,7 +511,8 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
         "Alpha Corp,6,BB-,1L,USD,2030",
         "Gamma Co,3,B+,1L,USD,2027",
         "Delta Co,1.5,B,2L,USD,",
-        "Beta Holdings,4,B+,1L,EUR,2028",
+        "Beta Holdings,0.04,B+,1L,EUR,2028",
+        "Zero Holdings,0,B+,1L,EUR,2029",
       ].join("\n"),
     );
     fireEvent.change(screen.getByLabelText("Upload holdings CSV or JSON"), {
@@ -541,6 +542,19 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
     ).toBeCloseTo(6 / 3, 6);
     expect(rect2027?.querySelector("title")?.textContent).toBe("USD 2027: 3.0% (Gamma Co)");
     expect(rect2030?.querySelector("title")?.textContent).toBe("USD 2030: 6.0% (Alpha Corp)");
+
+    const eurSvg = within(wallsRegion).getByRole("img", { name: "EUR maturity wall by year" });
+    const small = eurSvg.querySelector('[data-maturity-year="2028"]');
+    const zero = eurSvg.querySelector('[data-maturity-year="2029"]');
+    expect(small?.querySelector('[data-part="value"]')).toHaveTextContent("0.04%");
+    expect(small?.querySelector("title")).toHaveTextContent("EUR 2028: 0.04% (Beta Holdings)");
+    expect(Number(small?.querySelector("rect")?.getAttribute("height"))).toBeGreaterThan(0);
+    expect(zero?.querySelector('[data-part="value"]')).toHaveTextContent("0.0%");
+    expect(zero?.querySelector("rect")).toHaveAttribute("height", "0");
+    expect([...eurSvg.querySelectorAll('[data-part="tick"]')].map((tick) => tick.textContent)).toEqual(
+      ["0%", "0.02%", "0.04%"],
+    );
+    expect(within(wallsRegion).getByText("0.04% (Beta Holdings)", { exact: true, selector: "span" })).toBeVisible();
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 

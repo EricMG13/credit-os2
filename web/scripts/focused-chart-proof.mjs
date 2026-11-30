@@ -51,9 +51,13 @@ export async function checkChartWidths(page, chart, artifacts, channel, name, in
 export async function checkPortfolioWall(page, artifacts, channel) {
   const issuer = "Northbridge Synthetic Group";
   const years = [2029, 2027, 2028, 2032, 2030, 2031, 2036, 2033, 2035, 2034, 2037, 2038];
+  const weights = new Map([
+    [2027, 0.04],
+    [2028, 0],
+  ]);
   const csv = [
     "issuer,weightPct,rating,seniority,currency,maturityYear",
-    ...years.map((year) => `${issuer},${year === 2028 ? 0 : 1},BB,Senior,USD,${year}`),
+    ...years.map((year) => `${issuer},${weights.get(year) ?? 1},BB,Senior,USD,${year}`),
     `${issuer},1.5,BB,Senior,USD,`,
   ].join("\n");
   await page.getByLabel("Upload holdings CSV or JSON", { exact: true }).setInputFiles({
@@ -80,9 +84,15 @@ export async function checkPortfolioWall(page, artifacts, channel) {
     const zero = chart.locator('[data-maturity-year="2028"]');
     assert.equal(await zero.locator('[data-part="value"]').textContent(), "0.0%");
     assert.equal(await zero.locator("rect").getAttribute("height"), "0");
-    for (const year of [2027, 2029]) {
-      const bar = chart.locator(`[data-maturity-year="${year}"] rect`);
-      assert.equal(await bar.locator("title").textContent(), `USD ${year}: 1.0% (${issuer})`);
+    await walls.getByText(`0.04% (${issuer})`, { exact: true }).waitFor();
+    for (const [year, label] of [
+      [2027, "0.04%"],
+      [2029, "1.0%"],
+    ]) {
+      const bucket = chart.locator(`[data-maturity-year="${year}"]`);
+      const bar = bucket.locator("rect");
+      assert.equal(await bucket.locator('[data-part="value"]').textContent(), label);
+      assert.equal(await bar.locator("title").textContent(), `USD ${year}: ${label} (${issuer})`);
       const box = await bar.boundingBox();
       assert.ok(box && box.height > 0);
       assert.ok(

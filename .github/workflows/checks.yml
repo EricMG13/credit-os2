@@ -115,30 +115,49 @@ jobs:
           retention-days: 7
 
   browser-review-evidence:
-    name: recover retained synthetic browser review evidence
+    name: run focused browser verification and retain review evidence
     if: github.event_name == 'pull_request' && github.head_ref == 'codex/gemini-wip-browser-proof'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     permissions:
-      actions: read
       contents: read
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: read the exact focused browser artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.5"
+      - name: prepare locked Python and browser dependencies
         run: |
-          archive="$RUNNER_TEMP/connected-focused.zip"
-          gh api 'repos/EricMG13/credit-os2/actions/artifacts/15373215220/zip' > "$archive"
-          printf '%s  %s\n' 654ea38ee246b986229d67577c5133e6fd263d50d9d1b93b26c0ae7881bf1ba5 "$archive" | sha256sum --check
-          proof_dir="$RUNNER_TEMP/connected-focused"
-          unzip -q "$archive" -d "$proof_dir"
-          mapfile -t manifests < <(find "$proof_dir" -name proof.json -type f)
+          uv sync --frozen --group dev
+          if ! command -v google-chrome || ! command -v microsoft-edge; then
+            (cd web && node_modules/.bin/playwright install --with-deps chrome msedge)
+          fi
+      - run: npm --prefix web run proof:connected
+      - name: export candidate-bound synthetic renders
+        run: |
+          mapfile -t manifests < <(find proof-artifacts -name proof.json -type f)
           test "${#manifests[@]}" -eq 1
-          node web/scripts/emit-proof-evidence.mjs "${manifests[0]}" \
-            1dbaeb9f3f7a83110743145714387dbefc59dc84 8dc689b5a73ee0cda0a214baa9a0c74d07887816
+          node web/scripts/emit-proof-evidence.mjs "${manifests[0]}" "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
+      - name: retain synthetic browser results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: focused-connected-browser-proof-${{ github.sha }}
+          path: |
+            proof-artifacts/run-*/*.json
+            proof-artifacts/run-*/*.png
+          if-no-files-found: warn
+          retention-days: 7
 
   secrets:
     name: gitleaks over tracked files
