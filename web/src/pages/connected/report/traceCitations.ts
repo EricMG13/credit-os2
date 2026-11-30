@@ -81,8 +81,14 @@ function tableTraceNotes(
     (at) => block.headers[at]?.trim().toLowerCase() === subject?.trim().toLowerCase(),
   );
   const field = whole || matching.length !== 1 ? undefined : matching[0];
+  const writtenFirst = (at: number) =>
+    at === field || /^(?:period|reporting unit|unit)$/i.test(block.headers[at]?.trim() ?? "");
+  const fields =
+    field === undefined
+      ? retained
+      : [...retained.filter(writtenFirst), ...retained.filter((at) => !writtenFirst(at))];
   for (const { cells } of rows) {
-    for (const at of retained) {
+    for (const at of fields) {
       const label = block.headers[at] ?? "";
       const header = label.trim();
       const cell = cells[at];

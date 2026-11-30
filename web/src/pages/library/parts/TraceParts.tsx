@@ -50,11 +50,21 @@ export function localTrace(heading: string, notes: TraceNotes): SourcedTrace {
   };
 }
 
-/** The derivation without its Basis row, for a page that draws the basis line itself. */
+/** The derivation without the separate basis and the generated no-citation marker. */
 export function withoutBasis(node: TreeNode): TreeNode {
   return {
     ...node,
-    children: node.children.filter(({ label }) => label !== "Basis" && label !== MISSING_BASIS),
+    children: node.children.filter(
+      ({ label, value, note, children }) =>
+        label !== "Basis" &&
+        label !== MISSING_BASIS &&
+        !(
+          label === "no page" &&
+          value === "" &&
+          note === "the row cites no page or register" &&
+          !children.length
+        ),
+    ),
   };
 }
 

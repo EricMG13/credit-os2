@@ -128,6 +128,19 @@ it("takes the Basis row out of the derivation so the basis is drawn once", () =>
   expect(withoutBasis(withBasis).children).toEqual([]);
 });
 
+it("omits the generated no-page marker from the derivation, but not a real citation", () => {
+  const placeholder = {
+    label: "no page",
+    value: "",
+    note: "the row cites no page or register",
+    children: [],
+  };
+  const cited = { ...placeholder, note: "The source name is recorded but no page was attested." };
+  expect(withoutBasis({ ...trace().derivation, children: [placeholder, cited] }).children).toEqual([
+    cited,
+  ]);
+});
+
 it("reads the basis line from the derivation's Basis node", () => {
   expect(basisOf(trace())).toEqual({ kind: "recorded", text: "FY2024 reported, USD m" });
   render(<TraceBasis trace={trace()} />);
