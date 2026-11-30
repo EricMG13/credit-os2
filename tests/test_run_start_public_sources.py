@@ -54,6 +54,7 @@ def test_every_public_filings_route_is_for_a_preparer():
     assert service.requires_preparer("GET", "/api/public-filings/search")
     assert service.requires_preparer("GET", "/api/public-filings/filings")
     assert service.requires_preparer("GET", "/api/public-filings/documents")
+    assert service.requires_preparer("POST", "/api/submissions/" + "a" * 32 + "/public-filings")
     assert not service.requires_preparer("POST", "/api/public-filings/search")
 
 

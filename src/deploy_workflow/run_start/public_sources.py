@@ -1,9 +1,10 @@
-"""SEC filings fetched into a submission before Submit, as source files: the lookups.
+"""SEC filings fetched into a submission before Submit, as source files.
 
-Ruling: ``docs/rulings/2026-11-30-public-filings-at-run-start.md``. An Analyst or Admin asks
-whether filings can be fetched here (``status``), finds a registrant (``search``), lists its
-filings up to the run's as-of date (``filings_of``) and lists one filing's documents
-(``documents``); nothing here starts a run or calls a model.
+Ruling: ``docs/rulings/2026-11-30-public-filings-at-run-start.md``. An Analyst or Admin finds a
+registrant (``search``), lists its filings up to the run's as-of date (``filings_of``), lists one
+filing's documents (``documents``) and fetches one document into the submission (``fetch_into``).
+A fetched file is stored through ``submissions.add_file``, so the uploads' name rules, limits,
+reading and digest apply to it unchanged; nothing here starts a run or calls a model.
 
 Rules:
 - Only ``www.sec.gov`` and ``data.sec.gov`` are reached. Every address is built here; the browser
@@ -15,10 +16,13 @@ Rules:
   fetched. Every request takes Signal's one-per-second slot (``filings.claim_slot``), shared with
   Signal's own filing fetches across processes. So the feature exists only where Signal is hosted
   (the live application): elsewhere the service holds no ``Desk`` and ``status`` says why.
-- A filing filed after the as-of date is not listed.
+- A filing filed after the as-of date is neither listed nor fetched.
 - The company list, a registrant's filing list and a filing's index are kept for
   ``CACHE_SECONDS`` (at most ``CACHE_ENTRIES`` and ``CACHE_BYTES``), so choosing filings does not
-  ask the SEC again. A desk makes at most ``SLOTS`` SEC requests at once and refuses the next.
+  ask the SEC again. A desk makes at most ``SLOTS`` SEC requests at once and refuses the next. A
+  document is fetched each time it is asked for.
+- A fetched file's origin (``public_origin.Origin``) is recorded beside the submission's files
+  (``MANIFEST``). An origin is shown only while the stored file still has the fetched bytes.
 
 Default selection (ruling, rule 6): the latest annual report filed by the as-of date, each
 quarterly report filed after it, and each 8-K with item 2.02 (results) filed after it. For such
@@ -30,6 +34,8 @@ carry them are marked ``agreements``: annual and quarterly reports, and 8-Ks wit
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import logging
 import re
@@ -45,7 +51,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
+from deploy_workflow import public_origin
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.public_origin import Origin
 from deploy_workflow.research.webfetch import ConnectionLike, ConnectionTarget
+from deploy_workflow.run_start import submissions
 from deploy_workflow.run_start.submissions import Refused
 from deploy_workflow.signal import fetch, filings, store
 
@@ -53,7 +63,9 @@ __all__ = [
     "Desk",
     "Wiring",
     "documents",
+    "fetch_into",
     "filings_of",
+    "listed",
     "search",
     "status",
 ]
@@ -68,13 +80,17 @@ ARCHIVE_URL = f"https://{SEC_WWW}/Archives/edgar/data/{{cik}}/{{folder}}"
 USER_AGENT = "Mozilla/5.0 (compatible; credit-os-public-filings/1.0)"
 LIST_BYTES = 8 * 1024 * 1024
 INDEX_BYTES = 2 * 1024 * 1024
+DOCUMENT_BYTES = submissions.MAX_FILE
 LIST_SECONDS = 30
+DOCUMENT_SECONDS = 120
 CACHE_SECONDS = 600.0
 CACHE_ENTRIES = 64
 CACHE_BYTES = 64 * 1024 * 1024  # what the cache holds at most, all entries together
 SLOTS = 3  # SEC requests one desk makes at once; another is refused, never queued
 MAX_MATCHES = 20
 MAX_ROWS = 120
+MANIFEST = public_origin.SUBMISSION_FILE
+PREFIX = "SEC"  # stored names: SEC <form> <filed> [<type> ]<document>, no folder
 ANNUAL = frozenset({"10-K", "10-KT", "20-F", "40-F"})
 QUARTERLY = frozenset({"10-Q"})
 CURRENT = frozenset({"8-K", "6-K"})
@@ -115,6 +131,7 @@ _FORM = re.compile(r"[A-Za-z0-9][A-Za-z0-9 /.-]{0,19}")
 _ITEM = re.compile(r"[0-9]{1,2}\.[0-9]{2}")
 INDEX_TABLE = "Document Format Files"  # the summary of the index page's documents table
 _TEXT_LIMIT = 200
+_MANIFEST_LOCK = threading.Lock()
 
 
 def _system_clock() -> datetime:
@@ -205,6 +222,16 @@ class Document:
     type: str
     description: str
     size: int | None
+
+
+@dataclass(frozen=True)
+class Ask:
+    """What the browser asks to fetch: never an address."""
+
+    cik: str
+    accession: str
+    document: str
+    as_of: date
 
 
 def _plain(text: object, limit: int = _TEXT_LIMIT) -> str:
@@ -619,6 +646,97 @@ def documents(desk: Desk, cik: object, accession: object, as_of: date) -> dict[s
             for row in _index(desk, ten, filing)
         ],
     }
+
+
+# --- fetching one document into a submission -------------------------------------------------
+
+
+def _stored_name(filing: Filing, row: Document) -> str:
+    """``SEC <form> <filed> [<type> ]<document>``: the prefix and the form keep the files together
+    and in order; the document's own name keeps its suffix. A bare file name, never a folder: the
+    Evidence page opens and cites a supplied file only by one (``credit_os_chips.is_file_name``)."""
+    form = filing.form.replace("/", "-")
+    kind = "" if row.type == filing.form else f"{row.type.replace('/', '-')} "
+    return f"{PREFIX} {form} {filing.filed} {kind}{row.document}"
+
+
+def _open_submission(layout: Layout, sid: str) -> Path:
+    """The submission's folder, while files may still be added to it."""
+    files = submissions.files_folder(layout, sid)
+    if files.name != "files":
+        raise Refused("this submission has been submitted")
+    return files.parent
+
+
+def fetch_into(desk: Desk, layout: Layout, sid: str, ask: Ask) -> dict[str, Any]:
+    """Fetch one document of a listed filing into the submission; its stored name and origin."""
+    folder = _open_submission(layout, sid)
+    ten = _ten(ask.cik)
+    filing = _filed_by(desk, ten, _accession(ask.accession), ask.as_of)
+    row = next((item for item in _index(desk, ten, filing) if item.document == ask.document), None)
+    if row is None:
+        raise Refused("That document is not listed in the filing's index.")
+    folder_url = ARCHIVE_URL.format(cik=int(ten), folder=filing.accession.replace("-", ""))
+    url = f"{folder_url}/{row.document}"
+    media = MEDIA_BY_SUFFIX[PurePosixPath(row.document).suffix.lower()]
+    accept = ", ".join(sorted(media))
+    kind = _Kind("filing document", accept, DOCUMENT_BYTES, DOCUMENT_SECONDS, media, False, True)
+    body = _get(desk, url, kind)
+    stored = submissions.add_file(
+        layout, sid, _stored_name(filing, row), io.BytesIO(body), len(body)
+    )
+    origin = Origin(
+        name=stored,
+        sha256=hashlib.sha256(body).hexdigest(),
+        provider=public_origin.PROVIDER_SEC,
+        url=url,
+        cik=ten,
+        accession=filing.accession,
+        form=filing.form,
+        filed=filing.filed,
+        document=row.document,
+        document_type=row.type,
+        fetched_at=desk.wiring.now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+    _record(layout, sid, folder, origin)
+    return {"name": stored, "origin": origin.shown()}
+
+
+def _read_manifest(folder: Path) -> list[Origin]:
+    return public_origin.read_file(folder / MANIFEST)
+
+
+def _record(layout: Layout, sid: str, folder: Path, origin: Origin) -> None:
+    """Add ``origin`` to the submission's records (one per stored name). A record that cannot be
+    written takes its file with it, so no fetched file is held without its origin."""
+    with _MANIFEST_LOCK:
+        kept = [held for held in _read_manifest(folder) if held.name != origin.name]
+        try:
+            public_origin.write_atomic(folder / MANIFEST, public_origin.dumps([*kept, origin]))
+        except OSError as error:
+            log.warning("public filings: the origin of %s could not be recorded (%s)", sid, error)
+            submissions.remove_file(layout, sid, origin.name)
+            raise Refused(
+                "The filing was fetched but its origin could not be kept; try again."
+            ) from None
+
+
+def listed(layout: Layout, sid: str) -> list[dict[str, str]]:
+    """The fetched files the submission still holds as fetched, each with its stored name."""
+    held = public_origin.submission_records(submissions.files_folder(layout, sid))
+    return [{"name": origin.name, **origin.shown()} for origin in held]
+
+
+def ask_of(body: object) -> Ask:
+    """The fetch request's body as an ``Ask``; ``Refused`` for any other shape."""
+    if not isinstance(body, dict) or set(body) != {"cik", "accession", "document", "as_of"}:
+        raise Refused("the request needs cik, accession, document and as_of")
+    values = [body[key] for key in ("cik", "accession", "document", "as_of")]
+    if not all(isinstance(value, str) for value in values):
+        raise Refused("the request needs cik, accession, document and as_of")
+    if not _DOCUMENT.fullmatch(values[2]) or ".." in values[2]:
+        raise Refused("that is not a document name the SEC lists")
+    return Ask(values[0], values[1], values[2], as_of_date(values[3]))
 
 
 def as_of_date(text: object) -> date:

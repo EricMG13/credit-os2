@@ -12,6 +12,7 @@ provider is called. The fixtures `box`, `offline` and `served` are registered by
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import io
 import json
@@ -29,7 +30,7 @@ from typing import Any
 import pytest
 from inbox_fixtures import settings
 
-from deploy_workflow import http_base
+from deploy_workflow import http_base, public_origin
 from deploy_workflow.inbox.scheduler import Scheduler
 from deploy_workflow.research.webfetch import ConnectionTarget
 from deploy_workflow.run_start import public_sources, service, standing_portfolios
@@ -253,6 +254,22 @@ def new_submission(box: Box) -> str:
     got = call(box, "POST", "/api/submissions")
     assert got.status == 200
     return str(got.json()["id"])
+
+
+def txt_origin(name: str, body: bytes) -> public_origin.Origin:
+    return public_origin.Origin(
+        name=name,
+        sha256=hashlib.sha256(body).hexdigest(),
+        provider=public_origin.PROVIDER_SEC,
+        url="https://www.sec.gov/Archives/edgar/data/1590895/000159089526000032/ex991.txt",
+        cik=CIK,
+        accession=Q3_RESULTS,
+        form="8-K",
+        filed="2026-10-27",
+        document="ex991.txt",
+        document_type="EX-99.1",
+        fetched_at="2026-11-30T09:15:00Z",
+    )
 
 
 @dataclass

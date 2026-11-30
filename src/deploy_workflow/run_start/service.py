@@ -225,7 +225,9 @@ _POLICY = (
 _LIBRARY_POLICY = "connect-src 'none'; form-action 'none'; frame-ancestors 'self'"
 _UNKNOWN = "unknown submission"  # the text submissions raises for an id it does not hold
 _UNKNOWN_RUN = "unknown run"  # the text prior raises for a run id with no record
-_SUBMISSION = re.compile(r"/api/submissions/([^/]+)/(files|reading|summary|submit|carry)")
+_SUBMISSION = re.compile(
+    r"/api/submissions/([^/]+)/(files|reading|summary|submit|carry|public-filings)"
+)
 _REFERENCE = re.compile(r"/api/submissions/([^/]+)/reference-portfolio(/files)?")
 PREPARATION_DENIAL = "only an Analyst or Admin can prepare or submit a run"
 PREPARERS = frozenset({"analyst", "admin"})
@@ -268,6 +270,7 @@ def requires_preparer(method: str, path: str) -> bool:
             ("POST", "summary"),
             ("POST", "submit"),
             ("POST", "carry"),
+            ("POST", "public-filings"),
         }
     if reference := _REFERENCE.fullmatch(path):
         files = reference[2] == "/files"
@@ -443,6 +446,8 @@ class Handler(http_base.Handler):
             self._submit(sid, body)
         if action == "carry":
             self._carry(sid, self._json_body())
+        if action == "public-filings":
+            self._public_fetch(sid, self._json_body())
 
     def _post_reference(self, sid: str, query: str | None) -> None:
         """A comparison portfolio file (``query`` holds its name), or its name and what it holds."""
@@ -555,6 +560,7 @@ class Handler(http_base.Handler):
             result["copilot_verified"] = self._service.scheduler.model_available(
                 result["model"], result["effort"]
             )
+            result["public_sources"] = public_sources.listed(self._layout, sid)
         return result
 
     def _public_get(self, action: str, query: str) -> dict[str, Any]:
@@ -591,6 +597,15 @@ class Handler(http_base.Handler):
         if len(values) != 1:
             raise refuse(400, f"the request needs exactly one {key}")
         return values[0]
+
+    def _public_fetch(self, sid: str, body: Any) -> None:
+        """One document of a listed SEC filing, fetched into the submission."""
+        desk = self._service.public
+        if desk is None:
+            raise refuse(400, public_sources.NOT_HOSTED)
+        ask = self._guarded(lambda: public_sources.ask_of(body))
+        fetched = self._guarded(lambda: public_sources.fetch_into(desk, self._layout, sid, ask))
+        raise Reply(200, fetched)
 
     def _submit(self, sid: str, body: Any) -> None:
         if not isinstance(body, dict) or not isinstance(body.get("digest"), str):

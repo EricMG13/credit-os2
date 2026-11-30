@@ -30,7 +30,7 @@ from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
 
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
 from deploy_vii.registry import dependencies, plan as plan_modules
-from deploy_workflow import changes, method_scripts
+from deploy_workflow import changes, method_scripts, public_origin
 from deploy_workflow import sector_rv_refresh as srv
 from deploy_workflow.accounts.analyst_names import (
     ANALYST_NAME_RULE,
@@ -950,6 +950,19 @@ def refuse_filed_elsewhere(layout: Layout, answers: Answers) -> None:
     )
 
 
+def refuse_filed_after_as_of(files: Path, as_of: str) -> None:
+    """``Refused`` when a file fetched from the SEC was filed after the run's as-of date: one
+    fetched under a later date, before the analyst moved the date earlier (ruling
+    2026-11-30-public-filings-at-run-start, rule 5: such a filing is not offered)."""
+    later = [o for o in public_origin.submission_records(files) if o.filed > as_of]
+    if later:
+        named = "; ".join(f"{o.name} (filed {o.filed})" for o in later)
+        raise Refused(
+            f"Filed after the as-of date {as_of}: {named}. Remove "
+            f"{'it' if len(later) == 1 else 'them'}, or set a later as-of date."
+        )
+
+
 def document_names(root: Path) -> list[str]:
     """The sorted relative names of the source documents the digest covers under ``root``: every
     stored file but the scheduler-written context.json. A link is a ``Refused``."""
@@ -1406,6 +1419,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                 run = load_context(context_bytes(answers))
                 refuse_deactivated(run.run.pathway)
                 refuse_filed_elsewhere(layout, answers)
+                refuse_filed_after_as_of(files, run.run.as_of)
                 custom = run.run.pathway == CUSTOM
                 # A custom run's cap is the launcher's own computed one, shown after `prepare`.
                 cap: Decimal | None = None if custom else PATHWAY_CAP_USD[run.run.pathway]
