@@ -552,7 +552,7 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
                       : "accent";
                 return (
                   <div
-                    key={`${entry.dimension}-${entry.label}`}
+                    key={`${entry.dimension}-${entry.key}`}
                     className="grid gap-1.5 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] p-3"
                   >
                     <div className="flex items-center justify-between gap-2 text-small">
