@@ -23,14 +23,16 @@ import sys
 import tempfile
 import time
 import zipfile
+from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from urllib.parse import quote, unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PACKAGED = not (ROOT / "pyproject.toml").is_file()
 
+from deploy_vii.contracts import PathwayId
 from deploy_vii.platform_io import flags, locks
 from deploy_vii.registry import plan
 from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
@@ -295,12 +297,41 @@ def _history_identity(row: object) -> tuple[Any, ...] | None:
     return (row.get("run"), row.get("as_of"), row.get("pathway"))
 
 
+def _calendar_day(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def _chronological_history(history: list[dict[str, Any]], folder: str) -> bool:
+    """Priors follow the discovery key. A current run may share its immediate base's date."""
+    if not all(_calendar_day(row.get("as_of")) for row in history):
+        return False
+    seen = {folder}
+    ordered: list[tuple[str, str, str]] = []
+    for row in history[:-1]:
+        name, started = row.get("run"), row.get("started_at")
+        if not isinstance(name, str) or not name.strip() or name.startswith("."):
+            return False
+        if "/" in name or "\\" in name or name in seen:
+            return False
+        if started is not None and not isinstance(started, str):
+            return False
+        seen.add(name)
+        ordered.append((row["as_of"], started or "", name))
+    return ordered == sorted(ordered) and ordered[-1][0] <= history[-1]["as_of"]
+
+
 def _matches_listing(row: dict[str, Any], listing: dict[str, Any]) -> bool:
     issuer = row.get("issuer_id")
     return (
         isinstance(issuer, str)
         and issuer.casefold() == listing["issuer_id"].casefold()
         and row.get("case_kind") == listing.get("case_kind")
+        and row.get("pathway") in get_args(PathwayId)
         and (row.get("pathway") == "custom") == (listing["pathway"] == "custom")
     )
 
@@ -312,9 +343,20 @@ def _history_problem(pack: dict[str, Any], listing: dict[str, Any]) -> str | Non
         return "must contain the prior runs and the current run in run_history"
     if type(overflow) is not int or overflow < 0:
         return "must state a non-negative overflow_count"
-    identities = [_history_identity(row) for row in history]
     if not all(isinstance(row, dict) and _matches_listing(row, listing) for row in history):
-        return "contains runs of a different issuer or case kind"
+        return "contains runs of a different issuer, case kind or pathway scope"
+    if not _chronological_history(history, listing["id"]):
+        return "contains invalid or repeated prior runs or dates outside chronological order"
+    return _history_endpoints_problem(history, pack, listing) or _aligned_history_problem(
+        pack, [_history_identity(row) for row in history]
+    )
+
+
+def _history_endpoints_problem(
+    history: list[dict[str, Any]],
+    pack: dict[str, Any],
+    listing: dict[str, Any],
+) -> str | None:
     end, current = history[-1], pack.get("current")
     if (
         not isinstance(current, dict)
@@ -324,9 +366,9 @@ def _history_problem(pack: dict[str, Any], listing: dict[str, Any]) -> str | Non
         )
     ):
         return "names a different current run"
-    if _history_identity(pack.get("prior")) != identities[-2]:
+    if _history_identity(pack.get("prior")) != _history_identity(history[-2]):
         return "does not end its prior history at the immediate comparison base"
-    return _aligned_history_problem(pack, identities)
+    return None
 
 
 def _aligned_history_problem(

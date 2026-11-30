@@ -225,3 +225,57 @@ def test_scoped_custom_summary_uses_the_last_usable_lead_when_cp2_is_blocked():
     prior = earlier("scoped", "custom", "2025-01-01", handoffs)
     row = history_snapshot(prior, handoffs)["summary"]
     assert (row["lead_module"], row["bottom_line"]) == ("CP-1", "Cash fell.")
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "accepted"),
+    [
+        ({"as_of": "2027-12-31"}, {}, False),
+        ({}, {"as_of": "2025-04-02"}, False),
+        ({"as_of": "2025-02-01"}, {}, False),
+        ({"as_of": "20240201"}, {}, False),
+        ({"as_of": "2024-02-30"}, {}, False),
+        ({"as_of": None}, {}, False),
+        ({"run": "screen"}, {}, False),
+        ({"run": "current"}, {}, False),
+        ({"run": []}, {}, False),
+        ({"run": ""}, {}, False),
+        ({"run": "nested/path"}, {}, False),
+        ({"run": ".hidden"}, {}, False),
+        ({"pathway": "unknown"}, {}, False),
+        ({"as_of": "2025-01-01", "run": "zzz"}, {}, False),
+        (
+            {"as_of": "2025-01-01", "started_at": "2025-01-01T12:10:00Z"},
+            {"started_at": "2025-01-01T11:10:00Z"},
+            False,
+        ),
+        ({"as_of": "2025-01-01", "started_at": 1}, {}, False),
+        (
+            {"as_of": "2025-03-31", "run": "a", "pathway": "credit_screening"},
+            {"as_of": "2025-03-31", "run": "b"},
+            True,
+        ),
+        (
+            {"as_of": "2025-01-01", "run": "z", "started_at": "2025-01-01T01:00:00Z"},
+            {"run": "a", "started_at": "2025-01-01T02:00:00Z"},
+            True,
+        ),
+    ],
+)
+def test_publication_validates_chronology_even_with_aligned_figures(
+    tmp_path, first, second, accepted
+):
+    data = pack()
+    for index, fields in enumerate((first, second)):
+        data["run_history"][index].update(fields)
+        identity = {k: v for k, v in fields.items() if k in ("as_of", "run", "pathway")}
+        data["limitations_history"][index].update(identity)
+        for metric in data["measure_series"]:
+            metric["points"][index].update(identity)
+        if index == 1:
+            data["prior"].update(identity)
+    with_changes(current_run(tmp_path, "current"), pack=json.dumps(data).encode())
+    update_library.update_library(tmp_path)
+    published = changes_of(tmp_path, "current")
+    assert published["pack"] == (data if accepted else None)
+    assert bool(published["problem"]) != accepted
