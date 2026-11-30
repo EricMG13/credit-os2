@@ -1,5 +1,14 @@
+import { RememberFeedThread } from "./threadOrigin";
 // One Signal address: picks the scene, then what the frame holds.
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Alert } from "@/components/alert/Alert";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { useSource } from "../source";
@@ -490,7 +499,52 @@ function SceneView({
       saves.toggle(story.id, story.saved);
     },
   };
-  const { current, body } = pageFor({ scene, kind, params, follows, save, live: actions !== null });
+  const [origin, setOrigin] = useState<{
+    kind: SignalPageKind;
+    params: Record<string, string>;
+    href: string;
+    thread: string;
+    opener: HTMLElement;
+  } | null>(null);
+  const hash = window.location.hash;
+  if (origin && hash !== origin.thread && hash !== origin.href) setOrigin(null);
+  const group =
+    kind === "thread"
+      ? scene.snapshot.groups.find((item) => item.id === params["group"])
+      : undefined;
+  const behind = group && origin?.thread === hash ? origin : null;
+  const backgroundKind = behind?.kind ?? kind;
+  const backgroundParams = behind?.params ?? params;
+  const routeKey = JSON.stringify([backgroundKind, backgroundParams]);
+  useLayoutEffect(() => {
+    const content = document.getElementById("signal-content");
+    if (content) content.scrollTop = 0;
+  }, [routeKey]);
+  const { current, body } = pageFor({
+    scene,
+    kind: backgroundKind,
+    params: backgroundParams,
+    follows,
+    save,
+    live: actions !== null,
+  });
+  const overlay =
+    behind && group ? (
+      <ThreadPanel
+        scene={scene}
+        group={group}
+        thread={
+          scene.snapshot.threads.find(
+            (item) => item.groupId === group.id && item.id === params["thread"],
+          ) ?? null
+        }
+        writer={scene.snapshot.viewer.role === "writer"}
+        origin={behind}
+      />
+    ) : null;
+  const remember = (thread: string, opener: HTMLElement) => {
+    setOrigin({ kind, params, href: hash, thread, opener });
+  };
   // On a service the logos are the live page's own, asked of the service. With none, a scene may
   // carry sample logos of its own, and nothing is asked of anyone.
   const asked = useContext(SignalLogosContext);
@@ -510,7 +564,8 @@ function SceneView({
               <Alert tone={notice.said.refusal ? "error" : "info"} title={notice.said.text} />
             </div>
           )}
-          {body}
+          <RememberFeedThread value={remember}>{body}</RememberFeedThread>
+          {overlay}
         </SignalFrame>
       </SignalPageWriteContext>
     </SignalLogosContext>

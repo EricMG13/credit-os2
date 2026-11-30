@@ -137,6 +137,9 @@ function FilterSelect({
         >
           <option value="all">All</option>
           {missing && <option value={value}>{`${value} (unavailable)`}</option>}
+          {label === "Sector" && (
+            <option disabled>Exact match to the issuer’s reported sector</option>
+          )}
           {choices.map((choice) => (
             <option key={choice} value={choice}>
               {choice}
@@ -260,22 +263,27 @@ function MatchRuns({
             }}
           />
         )}
+        {(sectorLegend.length > 0 || tinted) && (
+          <details className="cs-library-key">
+            <summary className="cursor-pointer text-xs text-[var(--cs-ink-secondary)]">
+              Colour key
+            </summary>
+            <div className="cs-library-key-body">
+              {sectorLegend.length > 0 && (
+                <div role="group" aria-label="Sector colours">
+                  <Legend items={sectorLegend} />
+                </div>
+              )}
+              {tinted && <TintLegend />}
+            </div>
+          </details>
+        )}
         {hasFilters && (
           <button type="button" onClick={clearFilters} className="cs-util-btn">
             Clear filters
           </button>
         )}
       </div>
-      {(sectorLegend.length > 0 || tinted) && (
-        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1.5 text-xs text-[var(--cs-ink-secondary)]">
-          {sectorLegend.length > 0 && (
-            <div role="group" aria-label="Sector colours">
-              <Legend items={sectorLegend} />
-            </div>
-          )}
-          {tinted && <TintLegend />}
-        </div>
-      )}
       {rows.length === 0 ? (
         <CleanEmptyState
           title="No issuers match these filters."

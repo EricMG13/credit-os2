@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import {
   arrival,
   content,
+  format2With,
   go,
   lookAgain,
   never,
@@ -122,6 +123,24 @@ describe("arriving", () => {
 });
 
 describe("moving to another screen", () => {
+  it("returns a feed-opened thread to the filtered story and its comment link", async () => {
+    serve(format2With());
+    showLive("#/signal/main/feed/for-you");
+    await title("For you");
+    const search = content().getByPlaceholderText("Search stories");
+    fireEvent.change(search, { target: { value: "Corvane" } });
+    const opener = content().getByRole("link", { name: `Comment 4: ${CORVANE}` });
+    opener.focus();
+    fireEvent.click(opener);
+    const panel = await screen.findByRole("dialog", { name: "Thread" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Close thread" }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/signal/main/feed/for-you");
+    });
+    expect(content().getByPlaceholderText("Search stories")).toHaveValue("Corvane");
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
   it("starts it at the top, and a later read leaves the place alone", async () => {
     const service = serve();
     showLive("#/signal/main/feed/latest");

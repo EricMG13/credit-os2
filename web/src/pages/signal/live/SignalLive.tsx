@@ -1,7 +1,7 @@
 // Signal in the connected app: the Signal screens on the service's snapshot. The page sits at the
 // path /signal, edge to edge in the shell, and moves between its screens on the URL hash. Only the
 // connected app mounts it; the design-reference app has no service and never asks for one.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { useRegisterQuickItems } from "../../../clean-sheet/CleanShell";
 import type { PaletteDestination } from "../../../clean-sheet/CommandPalette";
@@ -72,17 +72,6 @@ function Unread({ failure, onRetry }: { failure: Failure; onRetry: () => void })
   );
 }
 
-/**
- * A page load would start at the top. A hash route keeps the frame, whose content region is the one
- * scroller, so another screen would open at the offset the last one was left at.
- */
-function useTopOnRoute(route: string) {
-  useLayoutEffect(() => {
-    const content = document.getElementById("signal-content");
-    if (content !== null) content.scrollTop = 0;
-  }, [route]);
-}
-
 /** The page's logos, asked of the service while the page is drawn and given up when it goes. */
 function useLogos(): LiveLogos {
   const [logos] = useState(() => new LiveLogos());
@@ -97,7 +86,6 @@ function useLogos(): LiveLogos {
 
 export function SignalLive({ profileRevision = 0 }: { profileRevision?: number }) {
   const route = useHashRoute();
-  useTopOnRoute(route);
   const logos = useLogos();
   const place = useMemo(() => placeOf(route), [route]);
   const { source, failure, actions: rawActions, asOf } = useLiveSignal(place.at, route);

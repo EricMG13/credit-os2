@@ -81,3 +81,10 @@
     @apply inline-block size-2 rounded-full bg-[var(--cs-accent)];
   }
 }
+
+@media (min-width: 1024px) {
+  .cs-ops-hero {
+    border-color: var(--cs-border);
+    background: var(--cs-surface);
+  }
+}

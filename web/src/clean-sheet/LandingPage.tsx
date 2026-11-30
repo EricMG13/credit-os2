@@ -93,7 +93,7 @@ export function LandingPage({
               <span className="inline-flex size-9 items-center justify-center rounded-[var(--cs-radius-control)] border border-[var(--cs-accent-edge)] bg-[var(--cs-surface)]">
                 <img src="/symbol.svg" alt="" width="22" height="22" className="size-[22px]" />
               </span>
-              <span className="cs-ops-pill cs-ops-pill-accent">
+              <span className="cs-ops-pill cs-ops-pill-accent lg:hidden">
                 <ShieldTick aria-hidden className="size-3.5" />
                 <span>Credit OS Platform</span>
               </span>
@@ -173,7 +173,7 @@ export function LandingPage({
                 <span className="inline-flex size-9 items-center justify-center rounded-[var(--cs-radius-control)] border border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] text-[var(--cs-accent)]">
                   <Icon aria-hidden className="size-4" />
                 </span>
-                <span className="cs-ops-pill">{tag}</span>
+                <span className="cs-ops-pill lg:hidden">{tag}</span>
               </div>
               <h2 className="text-h4 font-semibold text-[var(--cs-ink)]">{title}</h2>
               <p className="text-small text-[var(--cs-ink-secondary)]">{description}</p>

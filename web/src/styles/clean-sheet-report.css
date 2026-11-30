@@ -180,3 +180,15 @@ html[data-cs-drawer="true"] [role="dialog"] .gap-hatch {
 .cs-root .cs-report-gap-note > span {
   background-color: transparent;
 }
+
+@media (min-width: 1024px) {
+  .cs-root .cs-report-header {
+    padding: 12px 16px;
+    border-inline: 0;
+    border-top: 0;
+    border-radius: 0;
+  }
+  .cs-root .cs-report-nav a[aria-current="page"] {
+    box-shadow: inset 0 -2px var(--cs-accent);
+  }
+}

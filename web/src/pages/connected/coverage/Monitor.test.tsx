@@ -235,10 +235,11 @@ describe("Monitor", () => {
     ).toHaveTextContent("beyond the limit −1x");
   });
 
-  it("shows source-bound selected issuer values and the cohort count and median", () => {
+  it("shows source-bound selected issuer values and the cohort count and median", async () => {
     const { data, issuers } = fixture();
     render(<Monitor data={data} issuers={issuers} selected="issuer-0" onSelect={vi.fn()} />);
-    expect(screen.getByRole("region", { name: "Monitor cohort summary" })).toHaveTextContent(
+    fireEvent.click(screen.getByText(/Cohort summary and issuer detail/));
+    expect(await screen.findByRole("region", { name: "Monitor cohort summary" })).toHaveTextContent(
       "5 of 5 issuers qualify",
     );
     expect(screen.getByRole("region", { name: "Monitor cohort summary" })).toHaveTextContent(
@@ -366,7 +367,7 @@ describe("Monitor", () => {
     expect(onSelect).toHaveBeenLastCalledWith("issuer-3");
   });
 
-  it("leaves a two-issuer cohort untinted and without a quartile band", () => {
+  it("leaves a two-issuer cohort untinted and without a quartile band", async () => {
     const { data, issuers } = fixture();
     render(
       <Monitor data={data} issuers={issuers.slice(0, 2)} selected={null} onSelect={vi.fn()} />,
@@ -375,7 +376,8 @@ describe("Monitor", () => {
     expect(cell).not.toHaveStyle({ backgroundColor: BETTER[2] });
     expect(cell).not.toHaveStyle({ backgroundColor: POSITION[1] });
     expect(cell).toHaveAttribute("title", expect.stringContaining("no cohort band"));
-    expect(screen.getByRole("region", { name: "Monitor cohort summary" })).toHaveTextContent(
+    fireEvent.click(screen.getByText(/Cohort summary and issuer detail/));
+    expect(await screen.findByRole("region", { name: "Monitor cohort summary" })).toHaveTextContent(
       "2 of 2 issuers qualify",
     );
     expect(screen.getByRole("region", { name: "Monitor cohort summary" })).toHaveTextContent(
@@ -446,9 +448,14 @@ describe("Monitor", () => {
   it("draws a series whose middle point lies less than a millionth of the range from the minimum", () => {
     const { data, issuers } = fixture();
     const first = issuers[0] as Issuer;
-    const extended = { ...data, facts: [...data.facts, fact(first, fields[0][0], "FY2026", "100000005", "x", 1000)] };
+    const extended = {
+      ...data,
+      facts: [...data.facts, fact(first, fields[0][0], "FY2026", "100000005", "x", 1000)],
+    };
     render(<Monitor data={extended} issuers={issuers} selected={null} onSelect={vi.fn()} />);
-    expect(screen.getByRole("cell", { name: /Alpha plc, Total debt \/ EBITDA/ })).toHaveTextContent("100000005");
+    expect(screen.getByRole("cell", { name: /Alpha plc, Total debt \/ EBITDA/ })).toHaveTextContent(
+      "100000005",
+    );
   });
 
   it("keeps extreme finite written decimals inside the chart pixel bounds", () => {

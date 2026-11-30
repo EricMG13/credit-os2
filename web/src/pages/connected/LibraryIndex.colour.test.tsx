@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 
@@ -57,6 +57,7 @@ it("draws one sector legend and one tint legend, in words, above the list", asyn
     ["a", "b", "c"],
   );
   render(<ConnectedApp path="/" mode="synthetic" />);
+  fireEvent.click(await screen.findByText("Colour key"));
   const sectors = await screen.findByLabelText("Sector colours");
   const entries = within(sectors).getAllByRole("listitem");
   expect(entries.map((item) => item.textContent)).toEqual(["Food", "Tech"]);
@@ -76,6 +77,7 @@ it("keeps a sector's colour under a filter and lists only the shown rows' sector
   serve([entry("a", "Alpha", "Food"), entry("b", "Beta", "Tech")], ["a", "b"]);
   window.history.replaceState(null, "", "/?sector=Tech");
   render(<ConnectedApp path="/" mode="synthetic" />);
+  fireEvent.click(await screen.findByText("Colour key"));
   const sectors = await screen.findByLabelText("Sector colours");
   expect(
     within(sectors)
@@ -116,6 +118,7 @@ it("draws no tint legend for a row whose only change is not a number", async () 
 it("draws the tint legend as a group around a real list", async () => {
   serve([entry("a", "Alpha", "", BETTER_LEVERAGE)], ["a"]);
   render(<ConnectedApp path="/" mode="synthetic" />);
+  fireEvent.click(await screen.findByText("Colour key"));
   const tint = await screen.findByLabelText("Tint colours");
   expect(tint.tagName).toBe("DIV");
   expect(tint).toHaveAttribute("role", "group");
@@ -157,6 +160,7 @@ it("collapses more than 6 sectors in the legend into a summary dot and uses zero
     sectors.map((_, index) => `r${String(index)}`),
   );
   const view = render(<ConnectedApp path="/" mode="synthetic" />);
+  fireEvent.click(await screen.findByText("Colour key"));
   const legend = await screen.findByLabelText("Sector colours");
   const items = within(legend).getAllByRole("listitem");
   expect(items.map((item) => item.textContent)).toEqual([

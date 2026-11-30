@@ -1,7 +1,8 @@
+import { RememberFeedThread } from "./threadOrigin";
 // One story as the mock draws it (`.st`): a media object with the publication's monogram, then the
 // kind, source and time, the headline, the summary, and the lines the story has. A missing link, time,
 // AI line or strength is left out; nothing says "n.a." on a story (component map section 5).
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { Bookmark, MessageSquare01, Share07 } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
@@ -240,6 +241,13 @@ function WriterActions({
   scene: SignalScene;
   onShare: (from: ShareFrom) => void;
 }) {
+  const remember = useContext(RememberFeedThread);
+  const threadHref =
+    story.threadRef &&
+    sceneHref(
+      scene,
+      `group/${encodeURIComponent(story.threadRef.groupId)}/thread/${encodeURIComponent(story.threadRef.threadId)}`,
+    );
   const commentLabel = commentLabelOf(story);
   const commentBody = (
     <span className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -249,7 +257,7 @@ function WriterActions({
   );
   return (
     <>
-      {story.threadRef === null ? (
+      {threadHref === null ? (
         <Button
           size="sm"
           color="tertiary"
@@ -266,10 +274,17 @@ function WriterActions({
           size="sm"
           color="tertiary"
           iconLeading={MessageSquare01}
-          href={sceneHref(
-            scene,
-            `group/${encodeURIComponent(story.threadRef.groupId)}/thread/${encodeURIComponent(story.threadRef.threadId)}`,
-          )}
+          href={threadHref}
+          onPress={(event) => {
+            if (
+              event.target instanceof HTMLElement &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.shiftKey &&
+              !event.altKey
+            )
+              remember?.(threadHref, event.target);
+          }}
           aria-label={commentLabel}
         >
           {commentBody}
@@ -372,7 +387,12 @@ export function StoryCard(props: Props) {
         <SignalRows story={story} />
         <AboutRow story={story} scene={scene} />
         {libraryIssuers.map((issuer) => (
-          <LibraryUnfurlCard key={issuer.href} issuer={issuer} />
+          <LibraryUnfurlCard
+            key={issuer.href}
+            issuer={issuer}
+            compact={!inGroup}
+            showIssuer={story.issuers.length !== 1}
+          />
         ))}
         <ShareRows story={story} />
         <Actions

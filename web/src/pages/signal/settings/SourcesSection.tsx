@@ -149,6 +149,7 @@ export function SourcesSection({
   const actions = useSignalActions();
   const { profileType } = useSignalViewer();
   const canModerate = profileType === "admin" && page !== null;
+  const failing = sources.filter((source) => source.health === "Failing");
   const tiles = sources.some((source) => source.logo);
   return (
     <Section
@@ -158,6 +159,26 @@ export function SourcesSection({
       action={writer ? <Propose /> : undefined}
     >
       <SampleReason id={REASON_ID}>Sample data: sources cannot be proposed here.</SampleReason>
+      {failing.length > 0 && (
+        <section
+          aria-label="Failing sources"
+          className="mb-4 rounded-ds-md border border-border-subtle p-3"
+        >
+          <h3 className="text-small font-semibold">Coverage affected by failed checks</h3>
+          <ul className="mt-2 grid gap-2">
+            {failing.map((source) => (
+              <li key={source.id} className="text-small">
+                <strong>{source.name}</strong> · {source.kind}.{" "}
+                {source.reason ?? source.healthNote ?? "The latest check failed."}
+                {source.lastItem && ` Last item received ${source.lastItem}.`}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-small text-text-secondary">
+            Check the publisher for updates while the feed is incomplete.
+          </p>
+        </section>
+      )}
       {sources.length === 0 ? (
         <p className="text-small text-text-tertiary">No sources yet.</p>
       ) : (

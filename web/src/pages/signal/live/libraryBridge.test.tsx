@@ -83,6 +83,7 @@ describe("Signal <-> Library bridge", () => {
       "Credit OS Library report: Tessaly Telecom",
     );
     const first = within(tessalyUnfurls[0] as HTMLElement);
+    fireEvent.click(first.getByText("Report details"));
     expect(first.getByText("Full credit assessment")).toBeInTheDocument();
     expect(first.getByText("As of 15 November 2026")).toBeInTheDocument();
     expect(first.getByText("3.4x")).toBeInTheDocument();

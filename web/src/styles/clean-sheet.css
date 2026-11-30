@@ -296,3 +296,59 @@
 :where([data-density="compact"]) .cs-bento-foot {
   padding: 2px 12px;
 }
+
+/* Desktop work surfaces use rules for grouping and reserve elevation for overlays. */
+@media (min-width: 1024px) {
+  .cs-root {
+    --cs-shadow-card: none;
+    --cs-radius-card: 12px;
+  }
+  .cs-topbar {
+    background: var(--cs-surface);
+    backdrop-filter: none;
+  }
+  .cs-util-btn:not([aria-pressed="true"]) {
+    border-color: transparent;
+    background: transparent;
+    color: var(--cs-ink-secondary);
+  }
+  .cs-util-btn:enabled:hover {
+    background: var(--cs-surface-well);
+    color: var(--cs-ink);
+  }
+}
+
+.cs-library-action,
+.cs-library-related {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--cs-ink-secondary);
+}
+.cs-library-key {
+  position: relative;
+}
+.cs-library-key-body {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+}
+@media (min-width: 1024px) and (max-width: 1199px) {
+  .cs-topbar nav {
+    margin-left: 0;
+  }
+  .cs-topbar nav ul {
+    gap: 0;
+  }
+  .cs-nav-link {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .cs-topbar .cs-util-btn {
+    padding-inline: 6px;
+  }
+  .cs-topbar .cs-kbd {
+    display: none;
+  }
+}

@@ -7,7 +7,7 @@ import { useHasSignal } from "../../../clean-sheet/CleanShell";
 import { InlineLimitation } from "../../../clean-sheet/Limitations";
 import { TextLink, textLinkClass } from "../../run/TextLink";
 import { reportPath, runPathway, type CatalogueRun } from "../publishedReport";
-import { reportDate } from "../issuerEntry";
+import { isIssuerAssessment, reportDate } from "../issuerEntry";
 import { PublishedSource } from "../report/PublishedTrace";
 import { asOfDate, shortAsOfDate } from "../runFigures";
 import { stated } from "../reportView";
@@ -373,16 +373,68 @@ export function IssuerRow({
               )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             {published && (
-              <a href={reportPath(newest.id)} className="cs-report-link">
-                <span>
-                  {openVisible}{" "}
-                  <span className="sr-only">
-                    {`— ${newest.name}, ${reportTitle}, ${asOfDate(newest.date)}`}
+              <div className="cs-library-action">
+                {related.length > 0 && (
+                  <span>
+                    {isIssuerAssessment(published) ? "Standard assessment" : "Selected report"}
                   </span>
+                )}
+                <a href={reportPath(newest.id)} className="cs-report-link">
+                  <span>
+                    {openVisible}{" "}
+                    <span className="sr-only">
+                      {`— ${newest.name}, ${reportTitle}, ${asOfDate(newest.date)}`}
+                    </span>
+                  </span>
+                </a>
+              </div>
+            )}
+            {disambiguatedRelated.length > 0 && (
+              <div className="cs-library-related">
+                <span className="font-medium text-[var(--cs-ink-muted)]">
+                  {allNewer && related.length === 1
+                    ? "Latest report"
+                    : allNewer
+                      ? "Newer reports"
+                      : "Other reports"}
                 </span>
-              </a>
+                <ul
+                  aria-label={`Other reports, ${newest.name}`}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1"
+                >
+                  {disambiguatedRelated.map(
+                    ({ item: { catalogue, run, timing }, collides, time, dup, pos }) => {
+                      const pw = runPathway(run, catalogue) || "Credit report";
+                      const hasDate = Boolean(reportDate(catalogue.date));
+                      const qual = collides
+                        ? [time, dup ? ordinal(pos) : ""].filter(Boolean).join(", ")
+                        : "";
+                      const prefix = allNewer
+                        ? ""
+                        : `${timing === "Newer report" ? "Newer" : timing} · `;
+                      const visible = `${prefix}${shortPathway(pw)} · ${hasDate ? shortAsOfDate(catalogue.date) : "Date unavailable"}${qual ? ` (${qual})` : ""}`;
+                      const longDate = hasDate
+                        ? asOfDate(catalogue.date)
+                        : "As-of date unavailable";
+                      return (
+                        <li key={catalogue.id}>
+                          <a
+                            href={reportPath(run.folder)}
+                            className={cx(textLinkClass(), QUIET_LINK)}
+                          >
+                            <span>
+                              <span data-text>{visible}</span>
+                              <span className="sr-only">{`, ${newest.name}, ${pw}, ${longDate}`}</span>
+                            </span>
+                          </a>
+                        </li>
+                      );
+                    },
+                  )}
+                </ul>
+              </div>
             )}
             <button
               type="button"
@@ -474,42 +526,6 @@ export function IssuerRow({
             </div>
           )}
         </div>
-        {disambiguatedRelated.length > 0 && (
-          <div className="cs-bento-foot">
-            <span className="font-medium text-[var(--cs-ink-muted)]">
-              {allNewer ? "Newer reports:" : "Other reports:"}
-            </span>
-            <ul
-              aria-label={`Other reports, ${newest.name}`}
-              className="flex flex-wrap items-center gap-x-3 gap-y-1"
-            >
-              {disambiguatedRelated.map(
-                ({ item: { catalogue, run, timing }, collides, time, dup, pos }) => {
-                  const pw = runPathway(run, catalogue) || "Credit report";
-                  const hasDate = Boolean(reportDate(catalogue.date));
-                  const qual = collides
-                    ? [time, dup ? ordinal(pos) : ""].filter(Boolean).join(", ")
-                    : "";
-                  const prefix = allNewer
-                    ? ""
-                    : `${timing === "Newer report" ? "Newer" : timing} · `;
-                  const visible = `${prefix}${shortPathway(pw)} · ${hasDate ? shortAsOfDate(catalogue.date) : "Date unavailable"}${qual ? ` (${qual})` : ""}`;
-                  const longDate = hasDate ? asOfDate(catalogue.date) : "As-of date unavailable";
-                  return (
-                    <li key={catalogue.id}>
-                      <a href={reportPath(run.folder)} className={cx(textLinkClass(), QUIET_LINK)}>
-                        <span>
-                          <span data-text>{visible}</span>
-                          <span className="sr-only">{`, ${newest.name}, ${pw}, ${longDate}`}</span>
-                        </span>
-                      </a>
-                    </li>
-                  );
-                },
-              )}
-            </ul>
-          </div>
-        )}
       </div>
       {trace.notes}
       {open && (
