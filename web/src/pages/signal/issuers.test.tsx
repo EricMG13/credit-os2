@@ -358,8 +358,9 @@ describe("the market post", () => {
 
   it("shows a series' note in place of its figures", () => {
     show("/signal/issuers/feed/latest");
+    // A read failure is folded behind a disclosure that keeps the original diagnostic.
     expect(cells(/^Sample 10y:/)).toEqual([
-      "Could not be read: a sample of a series with no reading",
+      "Update unavailable · source detailsCould not be read: a sample of a series with no reading",
     ]);
     const note = within(table()).getByText(
       "Could not be read: a sample of a series with no reading",

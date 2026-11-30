@@ -525,9 +525,11 @@ describe("the new kinds on the live page", () => {
         .map((cell) => cell.textContent);
     expect(cells(/^US HY:/)).toEqual(["3.12%24 Nov", "+4 bp20 Nov", "-8 bp17 Nov", "+12 bp23 Oct"]);
     expect(cells(/^US BB:/)).toEqual([
-      "Could not be read: the CSV's header is not observation_date,BAMLH0A1HYBB",
+      "Update unavailable · source detailsCould not be read: the CSV's header is not observation_date,BAMLH0A1HYBB",
     ]);
-    expect(cells(/^UST 2y:/)).toEqual(["Could not be read: server answered HTTP 500"]);
+    expect(cells(/^UST 2y:/)).toEqual([
+      "Update unavailable · source detailsCould not be read: server answered HTTP 500",
+    ]);
     // The 10-year's own date is a day earlier than the post's, and its "week" is since 23 October.
     expect(cells(/^UST 10y:/)).toEqual([
       "4.30%23 Nov",

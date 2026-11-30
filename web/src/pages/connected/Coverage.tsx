@@ -240,6 +240,7 @@ function Dashboard({ data: served }: { data: Data }) {
   const [start] = useState(addressState);
   const [view, setView] = useState<View>(start.view);
   const [filters, setFilters] = useState<Filters>(start.filters);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [fieldId, setFieldId] = useState(start.field);
   const [periodPick, setPeriodPick] = useState("");
   const [unitPick, setUnitPick] = useState<string | null>(null);
@@ -439,7 +440,7 @@ function Dashboard({ data: served }: { data: Data }) {
       ? `${field.label} ${[low.value !== null && `≥ ${boundMark(filters.min.trim())}`, high.value !== null && `≤ ${boundMark(filters.max.trim())}`].filter(Boolean).join(", ")} · ${period}`
       : null;
   const badBounds = (["min", "max"] as const).filter((side) => readBound(filters[side]).invalid);
-  const selectedObj = data.issuers.find((item) => item.key === selectedIssuer) ?? null;
+  const selectedObj = shown.find((item) => item.key === selectedIssuer) ?? shown[0] ?? null;
   const analyticsHeading = ANALYTICS_HEADINGS[view];
   const heading = analyticsHeading
     ? analyticsHeading
@@ -539,7 +540,27 @@ function Dashboard({ data: served }: { data: Data }) {
         </p>
       </div>
 
-      <section aria-label="Filters" className="cs-cov-card grid gap-3">
+      <button
+        type="button"
+        className="cs-cov-filter-toggle"
+        aria-expanded={filtersOpen}
+        aria-controls="coverage-filter-fields"
+        onClick={() => {
+          setFiltersOpen((open) => !open);
+        }}
+      >
+        <span>{filtersOpen ? "Hide filters" : "Show filters"}</span>
+        <span className="text-caption text-text-secondary">
+          {filters.sector === "all" ? "All sectors" : filters.sector}
+          {" · "}
+          {filters.pathway === "all" ? "All pathways" : filters.pathway}
+        </span>
+      </button>
+      <section
+        id="coverage-filter-fields"
+        aria-label="Filters"
+        className="cs-cov-card cs-cov-filter-fields grid gap-3"
+      >
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           {(sectors.length > 0 || filters.sector !== "all") && (
             <ChipGroup
@@ -864,9 +885,14 @@ function Dashboard({ data: served }: { data: Data }) {
           <p className={card}>No issuers match these filters.</p>
         ) : (
           <Monitor
+            periodChoice={periodPick}
+            onPeriodChange={(value) => {
+              setPeriodPick(value);
+              setUnitPick(null);
+            }}
             data={data}
             issuers={shown}
-            selected={selectedIssuer}
+            selected={selectedObj?.key ?? null}
             onSelect={setSelectedIssuer}
           />
         )
@@ -874,42 +900,42 @@ function Dashboard({ data: served }: { data: Data }) {
         <Patterns
           data={data}
           issuers={shown}
-          selected={selectedIssuer}
+          selected={selectedObj?.key ?? null}
           onSelect={setSelectedIssuer}
         />
       ) : view === "refinancing" ? (
         <Refinancing
           data={data}
           issuers={shown}
-          selected={selectedIssuer}
+          selected={selectedObj?.key ?? null}
           onSelect={setSelectedIssuer}
         />
       ) : view === "headroom" ? (
         <Headroom
           data={data}
           issuers={shown}
-          selected={selectedIssuer}
+          selected={selectedObj?.key ?? null}
           onSelect={setSelectedIssuer}
         />
       ) : view === "market" ? (
         <Market
           data={data}
           issuers={shown}
-          selected={selectedIssuer}
+          selected={selectedObj?.key ?? null}
           onSelect={setSelectedIssuer}
         />
       ) : view === "rv-book" ? (
         <RvBookHub
           data={data}
           issuers={shown}
-          selected={selectedIssuer}
+          selected={selectedObj?.key ?? null}
           onSelect={setSelectedIssuer}
         />
       ) : view === "portfolio" ? (
         <PortfolioCommandCenter
           data={data}
           issuers={shown}
-          selected={selectedIssuer}
+          selected={selectedObj?.key ?? null}
           onSelect={setSelectedIssuer}
         />
       ) : shown.length === 0 ? (

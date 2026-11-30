@@ -58,6 +58,7 @@ function FeedHeader({
   title,
   titleRef,
   freshness,
+  sourcesHref,
   order,
   onOrder,
   topic,
@@ -65,6 +66,7 @@ function FeedHeader({
   title: string;
   titleRef: Ref<HTMLHeadingElement>;
   freshness: SignalFreshness;
+  sourcesHref: string | null;
   order: FeedOrder;
   /** Absent where the view has one order only (Latest and Saved draw no switch). */
   onOrder: ((order: FeedOrder) => void) | null;
@@ -97,7 +99,17 @@ function FeedHeader({
             Open in Library
           </Button>
         )}
-        <FreshnessBadge freshness={freshness} />
+        {freshness.failing && sourcesHref ? (
+          <a
+            href={sourcesHref}
+            className="rounded-ds-sm underline underline-offset-2"
+            title="View failing sources"
+          >
+            <FreshnessBadge freshness={freshness} />
+          </a>
+        ) : (
+          <FreshnessBadge freshness={freshness} />
+        )}
         {onOrder === null ? null : (
           <div className="ml-auto">
             <OrderToggle order={order} onOrder={onOrder} />
@@ -506,6 +518,7 @@ export function FeedPage({
   // status node inside it, so each one is announced again.
   const [shared, setShared] = useState(0);
   const feed = useFeedView(entries, startOn, issuerRoom);
+  const live = useSignalActions() !== null;
   return (
     <>
       <FeedHeader
@@ -513,6 +526,11 @@ export function FeedPage({
         titleRef={feed.refs.title}
         topic={topic}
         freshness={freshness}
+        sourcesHref={
+          writer || (live && scene.snapshot.viewer.profileType !== undefined)
+            ? sceneHref(scene, "settings/sources")
+            : null
+        }
         order={feed.header.order}
         onOrder={switchable ? feed.header.setOrder : null}
       />

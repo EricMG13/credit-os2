@@ -309,7 +309,7 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
   ];
 
   return (
-    <section aria-label="Patterns" className="grid gap-4">
+    <section aria-label="Patterns" className="grid gap-4 lg:grid-cols-1">
       <div className="flex flex-wrap items-end gap-3">
         <label className="grid gap-1 text-small text-text-secondary">
           Measure
@@ -362,7 +362,7 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
         </label>
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-2">
+      <div className="grid gap-3 lg:grid-cols-1 xl:grid-cols-2">
         <section aria-label="Level against difference" className="cs-cov-card">
           <h3 className="font-medium">
             Level against difference{" "}

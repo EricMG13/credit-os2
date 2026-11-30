@@ -98,7 +98,14 @@ function SeriesRow({
           // No value: the note says why, in the figures' place.
           <td colSpan={columns} className={`${CELL} text-small text-text-secondary`}>
             {/* Where the table scrolls, the note wraps within the part in view beside the name. */}
-            <span className="block @max-[351px]:max-w-48">{row.note}</span>
+            {row.note?.startsWith("Could not be read:") ? (
+              <details>
+                <summary className="cursor-pointer">Update unavailable · source details</summary>
+                <p>{row.note}</p>
+              </details>
+            ) : (
+              <span className="block @max-[351px]:max-w-48">{row.note}</span>
+            )}
           </td>
         ) : (
           <>
