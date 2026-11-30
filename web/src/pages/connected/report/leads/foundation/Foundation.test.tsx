@@ -21,10 +21,9 @@ import replayCp1 from "./cp1_replay_tdg.json";
 
 afterEach(cleanup);
 
-const regions = () =>
-  screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
-const spans = () =>
-  screen.getAllByRole("region").map((region) => /lg:col-span-(\d+)/.exec(region.className)?.[1]);
+const tiles = () => screen.getAllByRole("region").filter((region) => region.tagName === "SECTION");
+const regions = () => tiles().map((region) => region.getAttribute("aria-label"));
+const spans = () => tiles().map((region) => /lg:col-span-(\d+)/.exec(region.className)?.[1]);
 
 describe("the composition", () => {
   it("draws the eight tiles in rows of neighbours: 12, 7 + 5, 6 + 6, 6 + 6, then the wall across the row", () => {
