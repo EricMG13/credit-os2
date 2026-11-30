@@ -13,12 +13,13 @@ _SKILLS = "docs/reuse/selected-methods/skills/"
 _VII = "src/deploy_vii/methods/"
 # The Confidence Score rules `confidence_score.py` applies; the script cannot run in this transport.
 _SCORE = "docs/reuse/selected-methods/CANON_SHARED.md § CP_CONFIDENCE_SCORE.md"
-# Owner, 2026-11-13 (T4, ruling 2026-11-13-appendix-and-routing-scope.md): the registers a module
-# no longer writes, one `## <module>` section each, sent last in the module's method block. Only
-# the ten modules the two retained Sol runs measured have one.
+# Owner, 2026-11-13 (T4, ruling 2026-11-13-appendix-and-routing-scope.md) and 2026-11-28 (OD-01):
+# the registers a module no longer writes (or explicit zero-cut scope), one `## <module>` section
+# each, sent last in the module's method block for the fifteen scoped modules.
 REGISTER_SCOPE = "docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md"
 REGISTER_SCOPE_MODULES = (
     *("CP-0", "CP-1A", "CP-DR", "CP-2", "CP-2A", "CP-2E", "CP-2G", "CP-3", "CP-5", "CP-6"),
+    *("CP-2H", "CP-3C", "CP-3D", "CP-4", "CP-4C"),
 )
 # The method each module runs, per METHODOLOGY-REVIEW.md and what the 2026-11-05 live campaigns
 # consumed. prompts/CP-0.md and CP-1-intake.md are TDG case instructions, so they are left out.
@@ -218,8 +219,8 @@ def pathway_method(module: str, pathway: str | None) -> tuple[str, ...] | None:
 
 
 def has_scope(module: str, pathway: str | None = None) -> bool:
-    """Whether ``module`` carries a register-scope section in ``pathway``: one of the ten measured
-    modules in any pathway, or a module a pathway sends its own scoped method."""
+    """Whether ``module`` carries a register-scope section in ``pathway``: one of the fifteen
+    scoped modules in any pathway, or a module a pathway sends its own scoped method."""
     return module in REGISTER_SCOPE_MODULES or (
         pathway is not None and (pathway, module) in PATHWAY_METHODS
     )
@@ -392,6 +393,8 @@ def register_matches(ident: str, phases: Collection[str]) -> bool:
 
 
 def _scope_cuts(text: str, phases: Collection[str]) -> str:
+    if not register_matches("T4C.9", phases):
+        text = re.sub(r" \(for `T4C\.9`[^)]*\)", "", text)
     head, mark, tail = text.partition("do not write ")
     cuts, stop, after = tail.partition(". Any figure")
     if not (mark and stop):

@@ -435,7 +435,8 @@ def _validate_xlsx_bounds(raw: bytes) -> None:
         raise ValueError(f"workbook exceeds {MAX_ZIP_MEMBERS:,} ZIP members")
 
 
-def _market_index(head: Sequence[pe.Cell]) -> dict[str, int] | None:
+def market_index(head: Sequence[pe.Cell]) -> dict[str, int] | None:
+    """Index RV columns, or return None for missing required or repeated recognized headers."""
     heads = [_fold(cell.text) for cell in head]
     index: dict[str, int] = {}
     for column in MARKET_COLUMNS:
@@ -464,7 +465,7 @@ def _rv_header_rows(raw: bytes) -> dict[str, int]:
                 ((num, cells) for num, cells in rows if any(c.text.strip() for c in cells)),
                 None,
             )
-            if first is not None and _market_index(first[1]) is not None:
+            if first is not None and market_index(first[1]) is not None:
                 found[name] = first[0]
     return found
 

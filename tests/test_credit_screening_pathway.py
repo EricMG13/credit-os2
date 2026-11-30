@@ -345,15 +345,16 @@ def _prior(workspace: Path, as_of: str = "2025-03-31") -> str | None:
     return None if found is None else found[0].folder
 
 
-def test_the_prior_run_of_a_credit_screening_is_an_earlier_credit_screening(tmp_path):
+def test_credit_screening_shares_history_with_other_preset_pathways(tmp_path):
     make_run(tmp_path, "lite-1", as_of="2025-03-30", pathway="lite_credit_assessment")
     make_run(tmp_path, "short-1", as_of="2025-03-29", pathway="short_snapshot")
     make_run(tmp_path, "full-1", as_of="2025-03-28", pathway="credit_snapshot")
-    assert _prior(tmp_path) is None  # newer runs of other pathways are no base
+    assert _prior(tmp_path) == "lite-1"
     make_run(tmp_path, "screen-1", as_of="2024-12-31", pathway=PATHWAY)
-    assert _prior(tmp_path) == "screen-1"  # the older screening beats every newer other pathway
+    assert _prior(tmp_path) == "lite-1"
     make_run(tmp_path, "screen-2", as_of="2025-02-28", pathway=PATHWAY)
-    assert _prior(tmp_path) == "screen-2"
+    assert _prior(tmp_path) == "lite-1"
+    assert _prior(tmp_path, "2025-03-01") == "screen-2"
     assert _prior(tmp_path, "2025-01-31") == "screen-1"
 
 
