@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Answers, Summary } from "../api";
-import type { Review } from "./intake";
+import { PREFLIGHT_GUIDANCE, type Review } from "./intake";
 import { ReviewConfirmation } from "./ReviewStep";
 
 afterEach(cleanup);
@@ -46,6 +46,7 @@ const review: Review = { id: "sub-1", answers, summary, cap: "30", attachmentNam
 function show({
   synthetic = false,
   modelVerified = true,
+  reviewOnly = false,
   capText = "USD 30.00",
   accepted = new Set<string>(),
   approved = false,
@@ -53,6 +54,7 @@ function show({
 }: {
   synthetic?: boolean;
   modelVerified?: boolean;
+  reviewOnly?: boolean;
   capText?: string | null;
   accepted?: Set<string>;
   approved?: boolean;
@@ -62,6 +64,7 @@ function show({
   render(
     <ReviewConfirmation
       modelVerified={modelVerified}
+      reviewOnly={reviewOnly}
       idNote=""
       review={{ ...review, summary: { ...summary, ...changed } }}
       accepted={accepted}
@@ -87,6 +90,17 @@ const before = (first: Element, second: Element) =>
   Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 describe("Review and start", () => {
+  it("keeps a reviewed exploration out of Submit even with accepted limits and prior approval", () => {
+    show({
+      synthetic: true,
+      accepted: new Set(["CP-4:agreement"]),
+      approved: true,
+      summary: { synthetic_blocker: "Choose Full for a walkthrough." },
+    });
+    expect(screen.getByText("Review only. Choose Full for a walkthrough.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Submit run" })).toBeDisabled();
+  });
+
   it("draws the decision as one tile: the run, its cost, the limits, what leaves, then Submit", () => {
     show();
     const decision = screen.getByRole("region", { name: "Review and start" });
@@ -162,7 +176,7 @@ describe("Review and start", () => {
   it("draws what leaves as a gap when the service says nothing about it, never as nothing", () => {
     show({ summary: { web_search: false } });
     const leaves = screen.getByRole("region", { name: "What leaves the building" });
-    expect(leaves).toHaveTextContent("The service does not say what leaves.");
+    expect(leaves).toHaveTextContent("The service does not specify external research access.");
     expect(leaves).not.toHaveTextContent(/nothing|no data/i);
   });
 
@@ -189,7 +203,20 @@ describe("Review and start", () => {
     show({ accepted: new Set(["CP-4:agreement"]), approved: true, modelVerified: false });
     const submit = screen.getByRole("button", { name: /^Submit,/ });
     expect(submit).toBeDisabled();
-    expect(submit).toHaveAccessibleDescription(/model and effort pair is not verified/);
+    expect(submit).toHaveAccessibleDescription(/Paid Submit needs a verified model and effort/);
+  });
+
+  it("gives review-only preflight guidance beside Submit", () => {
+    show({
+      accepted: new Set(["CP-4:agreement"]),
+      approved: true,
+      modelVerified: false,
+      reviewOnly: true,
+    });
+    const submit = screen.getByRole("button", { name: /^Submit,/ });
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription(new RegExp(PREFLIGHT_GUIDANCE.slice(0, 40)));
+    expect(screen.getAllByText(PREFLIGHT_GUIDANCE)).toHaveLength(1);
   });
 
   it("explains both remaining approval and an unavailable spending cap at Submit", () => {
@@ -210,6 +237,8 @@ describe("Review and start", () => {
     expect(cost).toHaveTextContent("USD 0.00A paid run is capped at USD 30.00");
     expect(within(decision).getByText("No-cost test", { selector: "span" })).toBeInTheDocument();
     const scope = within(decision).getByText(/A no-cost test can complete/);
+    expect(decision).toHaveTextContent("uses canned responses locally");
+    expect(decision).not.toHaveTextContent("OpenAI");
     expect(scope).toHaveTextContent("Full credit assessment");
     expect(scope).toHaveTextContent("Structural priority within Legal & covenants");
     expect(scope).toHaveTextContent("Northbridge Synthetic Group, 2025-03-31");

@@ -11,19 +11,16 @@ import sys
 import tempfile
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest.mock import patch
 
 from proof import DUMMY_KEY
 
-if TYPE_CHECKING:
-    from deploy_workflow.owners.cpos_launch import Prepared
+from proof.admission import AGREEMENT, FILING, PORTFOLIO, verify_case, verify_upload
 
-FILING = Path(__file__).with_name("northbridge-filing.txt")
-PORTFOLIO = Path(__file__).with_name("northbridge-portfolio.xlsx")
-AGREEMENT = Path(__file__).with_name("northbridge-credit-agreement.txt")
+__all__ = ["AGREEMENT", "FILING", "PORTFOLIO", "verify_upload"]
+
 HANDOFFS = Path(__file__).with_name("handoffs")
-STRUCTURAL_PHASES = {"CP-4": ("CP-4B",)}
 STRUCTURAL_SCOPE = "Analysis scope: Core analysis and Structural priority."
 
 NO_DOCUMENT = "Not supplied: no executed governing document"
@@ -86,36 +83,6 @@ def capital_structure() -> str:
     return section.group().rstrip() + "\n"
 
 
-def verify_upload(sources: Path, context: Path) -> str:
-    """Bind the canned replies to exactly the synthetic filing in the scheduler drop."""
-    files = {p.relative_to(sources) for p in sources.rglob("*") if p.is_file() and p != context}
-    filing = {Path(FILING.name)}
-    optional = (PORTFOLIO, AGREEMENT)
-    allowed = {frozenset(filing | {Path(f.name) for f in chosen}) for chosen in _subsets(optional)}
-    if frozenset(files) not in allowed:
-        raise ValueError(
-            f"synthetic proof requires exactly one {FILING.name} upload and at most its "
-            "workbook and credit agreement"
-        )
-    raw = (sources / FILING.name).read_bytes()
-    if raw != FILING.read_bytes():
-        raise ValueError("uploaded filing differs from the synthetic proof fixture")
-    for fixture in optional:
-        if (
-            Path(fixture.name) in files
-            and (sources / fixture.name).read_bytes() != fixture.read_bytes()
-        ):
-            raise ValueError(f"uploaded {fixture.name} differs from the synthetic proof fixture")
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _subsets(items: tuple[Path, ...]) -> list[tuple[Path, ...]]:
-    return [
-        tuple(item for bit, item in enumerate(items) if mask >> bit & 1)
-        for mask in range(1 << len(items))
-    ]
-
-
 def reject_network(*_args: object, **_kwargs: object) -> None:
     raise RuntimeError("outbound network is disabled in the synthetic CP-OS launcher")
 
@@ -150,21 +117,6 @@ def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -
     )
 
 
-def supports_custom_case(prepared: Prepared, legal: str, source_names: set[str]) -> bool:
-    """The one scoped case whose canned reply matches its sources and approved method."""
-    run = prepared.plan.run
-    return (
-        run.pathway == "custom"
-        and run.case_kind == "synthetic"
-        and run.issuer_name == "Northbridge Synthetic Group"
-        and run.as_of.isoformat() == "2025-03-31"
-        and prepared.ordered == ("CP-0", "CP-1", "CP-4")
-        and run.phase_selection == STRUCTURAL_PHASES
-        and legal == "executed"
-        and source_names == {FILING.name, AGREEMENT.name}
-    )
-
-
 def run_engine(argv: list[str]) -> int:
     from deploy_workflow.context import load_context
     from deploy_workflow.model.adapter import AdapterReply
@@ -182,8 +134,10 @@ def run_engine(argv: list[str]) -> int:
         )
     if args.out is None or not args.no_library or not args.live:
         raise ValueError("synthetic proof requires a scheduler output and library ownership")
-    digest = verify_upload(args.sources, args.context)
     submitted_context = load_context(args.context.read_bytes())
+    digest = verify_case(
+        args.sources, args.context, submitted_context, args.modules or (), args.prior
+    )
     gated = no_legal_documents(submitted_context)
     source_digests = {FILING.name: digest}
     for fixture in (PORTFOLIO, AGREEMENT):
@@ -202,16 +156,6 @@ def run_engine(argv: list[str]) -> int:
             prior="none",
         )
     run = prepared.plan.run
-    if args.prior != "none" or (
-        run.pathway != "credit_snapshot"
-        and not supports_custom_case(
-            prepared, submitted_context.attachments.legal_documents, set(source_digests)
-        )
-    ):
-        raise ValueError(
-            "synthetic proof requires a first Credit Snapshot run or the documented "
-            "Northbridge Structural priority case"
-        )
 
     def complete(_adapter: CopilotAdapter, request: TurnRequest, **_kwargs: object) -> AdapterReply:
         context = json.loads(request.messages[1].text)

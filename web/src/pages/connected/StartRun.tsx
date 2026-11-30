@@ -24,7 +24,7 @@ import {
   type Reading,
   type Mode,
 } from "./api";
-import { fileRoles } from "./start/contextSummary";
+import { fileRoles, selectedRunPair } from "./start/contextSummary";
 import { PINS, readAssumptions, sendableAssumptions } from "./start/assumptions";
 import { checkQuestionFocus, runModules } from "./start/focus";
 import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start/rows";
@@ -947,10 +947,10 @@ function IntakeForm({
     if (legal !== "none" && !chosen("agreement"))
       throw new FieldProblem("agreement", "Choose the uploaded file that is the agreement.");
     checkEarningsPeriods();
-    const runSettings =
-      level === "advanced"
-        ? { max_turns: Number(turns), model, effort }
-        : { max_turns: 32, model: "gpt", effort: "balanced" };
+    const runSettings = {
+      max_turns: level === "advanced" ? Number(turns) : 32,
+      ...selectedRunPair({ level, run, model, effort, copilotModels }),
+    };
     const answerContext: Context = {
       ...context,
       ...details,
@@ -1160,7 +1160,14 @@ function IntakeForm({
   }
 
   async function submitReviewed() {
-    if (!review || !approved || !checksComplete || (mode === "live" && !cap)) return;
+    if (
+      !review ||
+      !approved ||
+      !checksComplete ||
+      (mode === "synthetic" && review.summary.synthetic_blocker) ||
+      (mode === "live" && !cap)
+    )
+      return;
     if (!reviewCapStands(review, caps, run.pathway)) {
       setReview(undefined);
       setAccepted(new Set());
@@ -1432,7 +1439,7 @@ function IntakeForm({
     copilotModels,
     identity,
     issuerId,
-    submittedBy: effectiveSubmittedBy,
+    submittedBy: signIn ? effectiveSubmittedBy : submittedBy,
     signedIn: signIn,
     run,
     documentRows,

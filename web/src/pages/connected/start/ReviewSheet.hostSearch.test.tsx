@@ -68,13 +68,13 @@ describe("ReviewSheet host external-search disclosure", () => {
       },
     });
     expect(within(leaves).getByText("Brave Search + SEC EDGAR")).toBeVisible();
-    expect(within(leaves).getByText("Leaves this host")).toBeVisible();
-    expect(within(leaves).getByText("Brave Search, SEC EDGAR, Public HTTPS pages")).toBeVisible();
-    expect(within(leaves).getByText("Stays local")).toBeVisible();
-    expect(within(leaves).getByText("Uploaded documents")).toBeVisible();
-    expect(
-      within(leaves).getByText(/The research module searches via host Search API \(Brave Search\)/),
-    ).toBeVisible();
+    expect(leaves).toHaveTextContent(
+      "selected text from your uploaded documents can reach the analysis model through GitHub Copilot",
+    );
+    expect(leaves).toHaveTextContent(
+      "Research destinations: Brave Search, SEC EDGAR, Public HTTPS pages",
+    );
+    expect(leaves).toHaveTextContent("Uploaded documents are excluded from research requests");
     expect(leaves).not.toHaveTextContent(/Yahoo Finance|OpenAI|CP-DR|CP-/);
   });
 
@@ -96,11 +96,13 @@ describe("ReviewSheet host external-search disclosure", () => {
       "private",
     );
     expect(within(leaves).getByText("Tavily Search + SEC EDGAR")).toBeVisible();
-    expect(
-      within(leaves).getByText(
-        "Uploaded documents, file names, and private figures (blocked pre-flight); local Signal story archive searched read-only",
-      ),
-    ).toBeVisible();
+    expect(leaves).toHaveTextContent(
+      "selected text from your uploaded documents can reach the analysis model through GitHub Copilot",
+    );
+    expect(leaves).toHaveTextContent(
+      "checks it against source file names and private figures and blocks detected matches",
+    );
+    expect(leaves).toHaveTextContent("read the local Signal archive");
     expect(leaves).not.toHaveTextContent(/Yahoo Finance|CP-DR|CP-/);
   });
 
@@ -156,7 +158,19 @@ describe("ReviewSheet host external-search disclosure", () => {
     ).toBeVisible();
     cleanup();
 
-    const empty = renderLeaves({ modules: ["CP-0"] });
-    expect(within(empty).getByText("The service does not say what leaves.")).toBeVisible();
+    const both = renderLeaves({ web_lookup: true, web_search: true });
+    expect(both).toHaveTextContent("OpenAI’s search");
+    expect(both).toHaveTextContent("Yahoo Finance");
+    cleanup();
+
+    const off = renderLeaves({ web_lookup: false, web_search: false });
+    expect(off).toHaveTextContent("External research requests are switched off");
+    expect(off).toHaveTextContent("through GitHub Copilot");
+    cleanup();
+
+    const empty = renderLeaves({ modules: ["CP-0"], web_search: true });
+    expect(empty).toHaveTextContent("through GitHub Copilot");
+    expect(empty).not.toHaveTextContent("OpenAI");
+    expect(within(empty).getByText("This run has no external research module.")).toBeVisible();
   });
 });

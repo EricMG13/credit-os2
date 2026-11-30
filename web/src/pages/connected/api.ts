@@ -135,6 +135,8 @@ export type Summary = Reading & {
   host_search?: HostSearchSummary;
   /** Seat support for the exact reviewed pair. */
   copilot_verified?: boolean;
+  /** Why this reviewed draft cannot launch in the local walkthrough service. */
+  synthetic_blocker?: string;
   prior?: { id: string; as_of: string; pathway: string } | null;
   model: string;
   effort: string;

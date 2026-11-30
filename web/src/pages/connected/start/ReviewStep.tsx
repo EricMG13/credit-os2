@@ -6,7 +6,7 @@ import { ErrorNotice, heading } from "../layout";
 import { decided, groupLimits } from "./limits";
 import { moduleNames } from "./limitWords";
 import { ReviewSheet } from "./ReviewSheet";
-import { type FormStep, SYNTHETIC_LIMITS, type Review } from "./intake";
+import { type FormStep, PREFLIGHT_GUIDANCE, SYNTHETIC_LIMITS, type Review } from "./intake";
 import { HEADING_FOCUS, focusStep } from "./fields";
 
 function ReviewApproval({
@@ -129,6 +129,7 @@ function ModeChip({ synthetic }: { synthetic: boolean }) {
 
 function ReviewSubmit({
   blocker,
+  reviewOnly,
   modelVerified,
   synthetic,
   checksComplete,
@@ -143,6 +144,7 @@ function ReviewSubmit({
 }: Pick<
   Parameters<typeof ReviewConfirmation>[0],
   | "synthetic"
+  | "reviewOnly"
   | "modelVerified"
   | "checksComplete"
   | "approved"
@@ -169,8 +171,9 @@ function ReviewSubmit({
           <SubmissionCost synthetic={synthetic} capText={capText} />
           {!synthetic && !modelVerified && (
             <span className="mt-2 block">
-              Paid Submit is unavailable because this model and effort pair is not verified for the
-              current Copilot CLI service. Return when a verified pair is available.
+              {reviewOnly
+                ? PREFLIGHT_GUIDANCE
+                : "Paid Submit needs a verified model and effort. Choose a verified pair in Advanced and review the run again. Refreshing or leaving Start a run discards your browser draft."}
             </span>
           )}
         </p>
@@ -191,6 +194,7 @@ function ReviewSubmit({
 
 export function ReviewConfirmation({
   modelVerified,
+  reviewOnly = false,
   review,
   accepted,
   approved,
@@ -210,6 +214,7 @@ export function ReviewConfirmation({
   onSubmit,
 }: {
   modelVerified: boolean;
+  reviewOnly?: boolean;
   idNote: string;
   review: Review;
   accepted: Set<string>;
@@ -231,7 +236,12 @@ export function ReviewConfirmation({
   const locked = busy !== undefined || submitUncertain;
   const { groups } = groupLimits(review.summary.items);
   const undecided = groups.filter((group) => !decided(group, accepted)).length;
-  const blocker = submitBlocker(undecided, approved);
+  const walkthroughBlocker = synthetic && review.summary.synthetic_blocker;
+  const blocker = walkthroughBlocker
+    ? `Review only. ${walkthroughBlocker}`
+    : submitBlocker(undecided, approved);
+  // An unverified paid run explains itself beside Submit; the approval blocker shows otherwise.
+  const shownBlocker = undecided || synthetic || modelVerified ? blocker : "";
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <ReviewSheet
@@ -260,16 +270,17 @@ export function ReviewConfirmation({
           submit: (
             <div className="grid gap-3">
               <ReviewApproval
-                blocker={blocker}
+                blocker={shownBlocker}
                 approved={approved}
-                disabled={!checksComplete || locked}
+                disabled={!!walkthroughBlocker || !checksComplete || locked}
                 onApprove={onApprove}
               />
               <ReviewSubmit
-                blocker={blocker}
+                blocker={shownBlocker}
+                reviewOnly={reviewOnly}
                 modelVerified={modelVerified}
                 synthetic={synthetic}
-                checksComplete={checksComplete}
+                checksComplete={checksComplete && !walkthroughBlocker}
                 approved={approved}
                 busy={busy}
                 error={error}

@@ -19,6 +19,7 @@ from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.model.adapter import KEY_VARIABLES
 from deploy_workflow.run_start import submissions
 from proof import DUMMY_KEY, launcher, launcher_command
+from proof.admission import submission_blocker
 from proof.launcher import AGREEMENT, FILING, HANDOFFS, canned_handoff, verify_upload
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -69,7 +70,12 @@ def open_offline_scheduler() -> Iterator[Scheduler]:
             if key != "COPILOT_GITHUB_TOKEN":
                 patch.delenv(key, raising=False)
         scheduler = Scheduler(
-            Settings(Path(root), launcher=launcher_command(), copilot_models=None)
+            Settings(
+                Path(root),
+                launcher=launcher_command(),
+                copilot_models=None,
+                submission_blocker=submission_blocker,
+            )
         )
         try:
             yield scheduler
@@ -136,9 +142,11 @@ def run_full_assessment(scheduler: Scheduler, legal: str, model: str, effort: st
             "submitted_by": "Proof T",
         }
     )
-    summary = submissions.summary(scheduler.layout, sid, answers)
+    summary = scheduler.issue_summary(sid, answers)
     assert not summary["error"], summary["error"]
+    assert "synthetic_blocker" not in summary
     submitted = scheduler.submit(sid, answers, summary["digest"])
+    assert scheduler.submit(sid, answers, summary["digest"]) == submitted
     return finished_run(scheduler, submitted)
 
 
@@ -184,11 +192,12 @@ def test_real_scheduler_exports_only_the_approved_structural_phase(
             "submitted_by": "Proof T",
         }
     )
-    summary = submissions.summary(layout, sid, answers)
+    summary = offline_scheduler.issue_summary(sid, answers)
     assert not summary["error"], summary["error"]
     assert summary["estimate"]["rows"][-1]["phases"] == [
         {"name": "Structural priority", "added": None}
     ]
+    assert "synthetic_blocker" not in summary
     submitted = offline_scheduler.submit(sid, answers, summary["digest"])
     record = finished_run(offline_scheduler, submitted)
     assert record.modules == ("CP-4", "CP-4B")
@@ -196,6 +205,79 @@ def test_real_scheduler_exports_only_the_approved_structural_phase(
     assert cap_of(record) == Decimal(9)
     assert_scoped_invocation(layout.runs / record.id)
     assert_scoped_report(layout, record.id)
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("lite", "exploration only"),
+        ("extra", "exactly one"),
+        ("changed", "differs"),
+        ("prior", "first run"),
+        ("whole_module", "Structural priority"),
+        ("wrong_issuer", "Structural priority"),
+        ("wrong_date", "Structural priority"),
+        ("wrong_kind", "Structural priority"),
+        ("no_agreement", "Structural priority"),
+        ("unexecuted", "Structural priority"),
+        ("extra_portfolio", "Structural priority"),
+    ],
+)
+def test_exploration_can_review_but_direct_submit_never_registers(
+    offline_scheduler: Scheduler, case: str, message: str
+) -> None:
+    layout = offline_scheduler.layout
+    data = json.loads((PROJECT / "cases/context/research-minimal.json").read_text())
+    pathways = {
+        "lite": "lite_credit_assessment",
+        "prior": "credit_snapshot",
+        "changed": "credit_snapshot",
+        "extra": "credit_snapshot",
+    }
+    data["run"].update(
+        pathway=pathways.get(case, "custom"), as_of="2025-03-31", case_kind="synthetic"
+    )
+    data["identity"].update(issuer_name="Northbridge Synthetic Group", issuer_id="northbridge")
+    data["attachments"]["legal_documents"] = "none" if case == "unexecuted" else "executed"
+    if case == "wrong_issuer":
+        data["identity"]["issuer_name"] = "Different Issuer"
+    if case == "wrong_date":
+        data["run"]["as_of"] = "2025-04-30"
+    if case == "wrong_kind":
+        data["run"]["case_kind"] = "private"
+    files = [FILING] if case == "no_agreement" else [FILING, AGREEMENT]
+    if case == "extra_portfolio":
+        files.append(launcher.PORTFOLIO)
+    sid = upload_case(offline_scheduler, *files)
+    sources = submissions.files_folder(layout, sid)
+    if case == "extra":
+        submissions.add_file(layout, sid, "notes.txt", BytesIO(b"other"), 5)
+    if case == "changed":
+        (sources / FILING.name).write_bytes(FILING.read_bytes() + b" changed")
+    if case == "prior":
+        run_full_assessment(offline_scheduler, "none", "gpt", "balanced")
+        data["identity"].update(issuer_name="Example Synthetic Group", issuer_id="example")
+        data["run"]["as_of"] = "2025-05-31"
+    existing = load_all(layout)
+    custom_modules = ["CP-4"] if case == "whole_module" else ["CP-4", "CP-4B"]
+    answers = submissions.validated(
+        {
+            "context": data,
+            "modules": [] if case in pathways else custom_modules,
+            "max_turns": 32,
+            "level": "advanced",
+            "model": "gpt",
+            "effort": "fast",
+            "submitted_by": "Proof T",
+        }
+    )
+    review = offline_scheduler.issue_summary(sid, answers)
+    assert not review["error"]
+    assert message in review["synthetic_blocker"]
+    with pytest.raises(submissions.Refused, match=message):
+        offline_scheduler.submit(sid, answers, review["digest"])
+    assert load_all(layout) == existing
+    assert submissions.files_folder(layout, sid).is_dir()
 
 
 def assert_scoped_invocation(output: Path) -> None:
