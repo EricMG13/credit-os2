@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { useForecastWidth } from "../visuals/useForecastWidth";
 import { BarCell } from "@/components/kit/BarCell";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../api";
@@ -349,25 +350,6 @@ function CovenantPart({ view, folder }: { view: ReportView; folder: string }) {
   );
 }
 
-/** The drawing's width in CSS pixels. */
-function useMeasuredWidth(fallback: number) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(fallback);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const next = Math.round(entry?.contentRect.width ?? 0);
-      if (next > 0) setWidth(Math.max(260, next));
-    });
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
-  return { ref, width };
-}
-
 const ROW = 27;
 /** A panel's title row: tall enough for the measure's trace control at its right. */
 const HEAD = 34;
@@ -412,7 +394,7 @@ function StressMultiple({
   /** Each panel's source control, in panel order. */
   traces: ReactNode[];
 }) {
-  const { ref, width } = useMeasuredWidth(400);
+  const { ref, width } = useForecastWidth(400, 260);
   const across = (width - NAMES) / panels.length >= 150 ? panels.length : 1;
   // Stacked panels leave room for whole scenario names.
   const names = across === 1 ? Math.min(168, Math.round(width * 0.4)) : NAMES;
