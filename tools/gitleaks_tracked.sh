@@ -18,7 +18,7 @@ sources="$scratch/typescript.paths"
 shopt -s nocasematch
 git ls-files -z --cached |
   while IFS= read -r -d '' path; do
-    if [ -e "$path" ]; then
+    if [[ -f "$path" || ( -L "$path" && -e "$path" ) ]]; then
       printf '%s\0' "$path"
       case "$path" in
         *.ts|*.tsx|*.cts|*.mts)
@@ -29,7 +29,7 @@ git ls-files -z --cached |
       esac
     fi
   done |
-  tar --null -T - -cf - |
+  tar --no-recursion --null -T - -cf - |
   tar -xf - -C "$scratch/tree"
 
 if [ -z "$(ls -A "$scratch/tree")" ]; then

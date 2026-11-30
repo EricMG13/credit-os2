@@ -75,3 +75,20 @@ def test_directory_pass_still_scans_nested_archives_without_typescript(tmp_path)
     )
     assert result.returncode == 1, result.stderr
     assert "nested.zip" in result.stdout and "archive-text" in result.stdout
+
+
+def test_tracked_file_replaced_by_directory_excludes_untracked_children(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitleaks.toml").write_text(
+        '[[rules]]\nid="fixture-text"\ndescription="fixture"\nregex="^FIXTURE-TEXT"\n'
+    )
+    tracked = tmp_path / "tracked.txt"
+    tracked.write_text("ordinary tracked text\n")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    tracked.unlink()
+    tracked.mkdir()
+    (tracked / "untracked.txt").write_text("FIXTURE-TEXT\n")
+    result = subprocess.run(
+        ["bash", str(SCRIPT)], cwd=tmp_path, check=False, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
