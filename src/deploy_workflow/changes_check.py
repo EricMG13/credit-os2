@@ -62,12 +62,14 @@ below 100 without a unit (a count); in a measure's Earlier and Current cells eve
 from __future__ import annotations
 
 import re
+from collections import Counter
 import unicodedata
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
 from deploy_workflow.changes import decimal, number
+from deploy_workflow.credit_os_catalogue import period_order
 from deploy_workflow.credit_os_chips import (
     BASIS_COMPARISON,
     BASIS_EARLIER_RUN,
@@ -729,16 +731,23 @@ def _unrecorded_issues(code: str, cause: str) -> list[str]:
     ]
 
 
+def _scope_issues(pack: Mapping[str, Any], code: str, cause: str) -> list[str]:
+    prior, current = pack.get("prior") or {}, pack.get("current") or {}
+    if pack.get("schema") == "cpos-changes/4" and prior.get("pathway") != current.get("pathway"):
+        if cause == "Unresolved":
+            return []
+        return [f"Analysis register, {code}: the pathway scope differs; write Unresolved."]
+    if prior.get("selection") == "preset" == current.get("selection"):
+        return _preset_issues(code, cause)
+    if "selection" in prior and prior["selection"] is None and current.get("selection") == "preset":
+        return _unrecorded_issues(code, cause)
+    return []
+
+
 def _analysis_issues(rows: list[list[str]], pack: Mapping[str, Any]) -> list[str]:
     issues = []
     ran = {m["module"]: (m["ran_prior"], m["ran_current"]) for m in pack["modules"]}
     seen = {code: len(found) for code, found in _rows_by_module(rows).items() if code in ran}
-    prior, current = pack.get("prior") or {}, pack.get("current") or {}
-    # An absent `selection` key is a pack of the earlier shape; a null is a run that predates it.
-    both_preset = prior.get("selection") == "preset" == current.get("selection")
-    unrecorded = (
-        "selection" in prior and prior["selection"] is None and current.get("selection") == "preset"
-    )
     for module, status, cause, _why in rows:
         code = _module_code(module)
         if code is None or code not in ran:
@@ -765,10 +774,7 @@ def _analysis_issues(rows: list[list[str]], pack: Mapping[str, Any]) -> list[str
                 "is `New` or `Not run this time`."
             )
         if status in ("New", "Not run this time"):
-            if both_preset:
-                issues += _preset_issues(code, cause)
-            elif unrecorded:
-                issues += _unrecorded_issues(code, cause)
+            issues += _scope_issues(pack, code, cause)
         if cause not in (*CAUSES, "None"):
             issues.append(f"Analysis register, {code}: Cause {cause!r} is not one of {CAUSES}.")
         elif cause == "Presentation" and status != "Unchanged":
@@ -894,6 +900,177 @@ def _outside_ref_issues(lines: list[str], pack: Mapping[str, Any]) -> list[str]:
     ]
 
 
+TRAJECTORY = "Cross-run trajectory & summary"
+
+
+def _trajectory_basis(row: Mapping[str, Any]) -> str:
+    return f"Cross-run trajectory ({row['as_of']}, {row['pathway']})"
+
+
+def _dated_passage_issues(lines: Sequence[str], pack: Mapping[str, Any]) -> list[str]:
+    """Validate a historical observation wherever its dated Basis appears."""
+    rows = pack["run_history"]
+    by_basis = {basis: i for i, basis in enumerate(_trajectory_citations(rows))}
+    paragraph: list[str] = []
+    boundary = False
+    issues = []
+    for raw in lines:
+        line = raw.strip()
+        if line.startswith("Basis: "):
+            items = line.removeprefix("Basis: ").removesuffix(".").split("; ")
+            selected = [by_basis[item] for item in items if item in by_basis]
+            for sentence in re.split(r"(?<=[.!?])\s+", " ".join(paragraph)):
+                if selected and all(
+                    _trajectory_paragraph([sentence], rows[i], pack, i) for i in selected
+                ):
+                    issues.append("The historical statement disagrees with its dated Basis.")
+            paragraph.clear()
+        elif not line or _HEADING.match(line):
+            boundary = True
+        else:
+            if boundary:
+                paragraph.clear()
+                boundary = False
+            paragraph.append(line)
+    return issues
+
+
+def _history_figures(pack: Mapping[str, Any]) -> set[Decimal]:
+    sizes = {
+        abs(decimal(point["value"]))
+        for series in pack.get("measure_series", [])
+        for point in series["points"]
+        if point.get("value") is not None
+    }
+    for row in pack.get("run_history", []):
+        for key in ("bottom_line", "confidence", "scorecard_avg"):
+            sizes.update(f.size for f in _figures(str(row.get(key) or "")))
+    return sizes
+
+
+def _trajectory_sections(lines: Sequence[str]) -> tuple[list[str], list[str]]:
+    """The longitudinal paragraphs have their own run-specific evidence checks."""
+    trajectory: list[str] = []
+    other: list[str] = []
+    inside = False
+    in_findings = False
+    for line in lines:
+        if line.startswith("## "):
+            in_findings = line.strip() == "## Findings"
+        if _HEADING.match(line):
+            inside = in_findings and line.strip() == f"### {TRAJECTORY}"
+        (trajectory if inside else other).append(line)
+    return trajectory, other
+
+
+def _trajectory_citations(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    scopes = [_trajectory_basis(row) for row in rows]
+    repeated = Counter(scopes)
+    seen: Counter[str] = Counter()
+    items: list[str] = []
+    for scope in scopes:
+        seen[scope] += 1
+        suffix = f", entry {seen[scope]} of {repeated[scope]}" if repeated[scope] > 1 else ""
+        items.append(scope + suffix)
+    return items
+
+
+def _observed_trend(previous: Mapping[str, Any], point: Mapping[str, Any]) -> str | None:
+    """Read direction only across distinct periods of the same stated quantity and definition."""
+    if not all(
+        previous.get(k) == point.get(k) and point.get(k) for k in ("unit", "label", "definition")
+    ):
+        return None
+    earlier = period_order(previous.get("period") or "")
+    later = period_order(point.get("period") or "")
+    if earlier is None or later is None or earlier[0] != later[0] or earlier[1:4] >= later[1:4]:
+        return None
+    if previous.get("value") is None or point.get("value") is None:
+        return None
+    before, now = decimal(previous["value"]), decimal(point["value"])
+    return "rose" if now > before else "fell" if now < before else "was unchanged"
+
+
+def _trajectory_observations(pack: Mapping[str, Any], index: int) -> tuple[set[str], set[str]]:
+    statements: set[str] = set()
+    labels: set[str] = set()
+    for series in pack["measure_series"]:
+        point = series["points"][index]
+        label = point.get("label") or series["label"]
+        labels.update((label.casefold(), series["label"].casefold()))
+        statements.add(f"{label}: {_value_cell(point)}")
+        if index and (trend := _observed_trend(series["points"][index - 1], point)):
+            statements.add(f"{label} {trend}")
+    return statements, labels
+
+
+def _metric_claim(statement: str, labels: set[str]) -> bool:
+    lower = statement.casefold()
+    if any(lower.startswith(f"{label}:") for label in labels):
+        return True
+    direction = _DIRECTION.search(statement) or re.search(r"\b(?:unchanged|flat|steady)\b", lower)
+    return bool(direction and any(re.search(rf"\b{re.escape(label)}\b", lower) for label in labels))
+
+
+def _trajectory_paragraph(
+    lines: list[str], row: Mapping[str, Any], pack: Mapping[str, Any], index: int
+) -> list[str]:
+    where = _trajectory_basis(row)
+    if not lines:
+        return [f"{where}: the dated paragraph is missing."]
+    observations, labels = _trajectory_observations(pack, index)
+    labels.update(("confidence", "scorecard average"))
+    observations.update(
+        f"{label}: {row.get(key) or 'Not stated'}"
+        for label, key in (("Confidence", "confidence"), ("Scorecard average", "scorecard_avg"))
+    )
+    quoted = str(row.get("bottom_line") or "")
+    quotations = set(re.split(r"(?<=[.!?])\s+", quoted))
+    sentences = re.split(r"(?<=[.!?])\s+", " ".join(lines))
+    issues = []
+    for sentence in sentences:
+        statement = sentence.rstrip(".")
+        if statement in observations or sentence in quotations:
+            continue
+        if _metric_claim(statement, labels):
+            issues.append(
+                f"{where}: the observation or direction differs from this run’s recorded evidence."
+            )
+        elif _figures(sentence):
+            issues.append(
+                f"{where}: a historical figure is outside this run's recorded observations."
+            )
+    return issues
+
+
+def _trajectory_issues(lines: list[str], pack: Mapping[str, Any]) -> list[str]:
+    if lines.count(f"### {TRAJECTORY}") != 1:
+        return [f"`### {TRAJECTORY}` must appear exactly once."]
+    rows = pack["run_history"]
+    citations = _trajectory_citations(rows)
+    index = 0
+    paragraph: list[str] = []
+    issues: list[str] = []
+    for raw in lines[1:]:
+        line = raw.strip()
+        if line.startswith("Basis: "):
+            if index >= len(rows):
+                return [*issues, "The trajectory contains more runs than the comparison pack."]
+            expected = citations[index]
+            if line.removeprefix("Basis: ").removesuffix(".") != expected:
+                issues.append(f"Trajectory paragraph {index + 1} needs Basis: {expected}.")
+            issues.extend(_trajectory_paragraph(paragraph, rows[index], pack, index))
+            index += 1
+            paragraph = []
+        elif line:
+            paragraph.append(line)
+    if paragraph or index != len(rows):
+        issues.append(
+            "The trajectory must cover every run in chronological order with a dated Basis."
+        )
+    return issues
+
+
 def _evidence(pack: Mapping[str, Any]) -> frozenset[Decimal]:
     """The sizes the pack itself holds: every value, and the figures of its definition texts."""
     sizes = {abs(v) for v in _pack_values(pack)}
@@ -902,7 +1079,7 @@ def _evidence(pack: Mapping[str, Any]) -> frozenset[Decimal]:
             for key in ("definition", "definition_written"):
                 text = (measure[side] or {}).get(key)
                 sizes |= {f.size for f in _figures(text)} if isinstance(text, str) else set()
-    return frozenset(sizes)
+    return frozenset(sizes | _history_figures(pack))
 
 
 def _not_held(where: str, size: Decimal) -> str:
@@ -1183,7 +1360,12 @@ def _basis_issues(lines: Sequence[str], pack: Mapping[str, Any]) -> list[str]:
         for item in line.strip().removeprefix("Basis: ").removesuffix(".").split("; ")
     )
     pathway = str(pack.get("current", {}).get("pathway", ""))
-    return [issue for item in items if (issue := _basis_item_issue(item, ran, pathway))]
+    history = set(_trajectory_citations(pack.get("run_history", [])))
+    return [
+        issue
+        for item in items
+        if item not in history and (issue := _basis_item_issue(item, ran, pathway))
+    ]
 
 
 def _held_sizes(texts: Sequence[str]) -> frozenset[Decimal]:
@@ -1226,8 +1408,14 @@ def cp8_issues(text: str, pack: Mapping[str, Any], held: Sequence[str] = ()) -> 
         for key, found in _rows_by_measure(issuer, pack).items()
         if any(_says(row, NOT_COMPARABLE) for row in found)
     )
-    issues += _basis_issues(lines, pack)
     issues += _outside_ref_issues(lines, pack)
+    if pack.get("schema") == "cpos-changes/4":
+        trajectory, lines = _trajectory_sections(lines)
+        issues.extend(_trajectory_issues(trajectory, pack))
+        issues.extend(_dated_passage_issues(lines, pack))
+        if f"### {TRAJECTORY}" in lines:
+            issues.append("The cross-run trajectory belongs in Findings.")
+    issues += _basis_issues(lines, pack)
     issues += _passage_issues(lines, pack, said_nc, sizes)
     return tuple(dict.fromkeys(issues))
 

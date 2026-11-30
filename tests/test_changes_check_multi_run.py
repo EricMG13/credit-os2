@@ -1,0 +1,209 @@
+"""Independent longitudinal CP-8 answers and causal substitutions."""
+
+from copy import deepcopy
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from test_changes import PACK, REGISTERS
+
+from deploy_workflow.changes_check import cp8_issues
+
+DATES = ("2022-12-31", "2023-12-31", "2024-12-31", "2025-03-31")
+PATHS = (
+    "lite_credit_assessment",
+    "earnings_update",
+    "full_credit_assessment",
+    "full_credit_assessment",
+)
+ROWS = [
+    {"run": f"run-{i}", "as_of": day, "pathway": path, "bottom_line": "The credit view holds."}
+    for i, (day, path) in enumerate(zip(DATES, PATHS, strict=True))
+]
+POINTS = [
+    {
+        "label": "Net debt",
+        "period": "FY2022",
+        "unit": "USD millions",
+        "value": "127.50",
+        "definition": "Net debt.",
+    },
+    {"label": "Net debt", "period": None, "unit": None, "value": None, "definition": None},
+    {
+        "label": "Net debt",
+        "period": "FY2024",
+        "unit": "USD millions",
+        "value": "0",
+        "definition": "Net debt.",
+    },
+    {
+        "label": "Net debt",
+        "period": "Q1 2025",
+        "unit": "USD millions",
+        "value": "60.00",
+        "definition": "Net debt.",
+    },
+]
+HISTORY_PACK = {
+    **PACK,
+    "schema": "cpos-changes/4",
+    "run_history": ROWS,
+    "measure_series": [{"key": "net_debt", "label": "Net debt", "points": POINTS}],
+}
+TRAJECTORY = """### Cross-run trajectory & summary
+
+The earliest assessment found elevated debt. Net debt: 127.50 USD millions (FY2022).
+Basis: Cross-run trajectory (2022-12-31, lite_credit_assessment)
+
+The earnings update provided no debt observation. Net debt: Not stated.
+Basis: Cross-run trajectory (2023-12-31, earnings_update)
+
+The full assessment recorded a balance. Net debt: 0 USD millions (FY2024).
+Basis: Cross-run trajectory (2024-12-31, full_credit_assessment)
+
+The assessment recorded a larger balance. Net debt rose. Net debt: 60.00 USD millions (Q1 2025).
+Basis: Cross-run trajectory (2025-03-31, full_credit_assessment)
+
+"""
+HANDOFF = REGISTERS.replace(
+    "### What changed: the issuer", TRAJECTORY + "### What changed: the issuer"
+)
+
+
+def test_a_dated_trajectory_with_missing_and_real_zero_passes():
+    assert cp8_issues(HANDOFF, HISTORY_PACK) == ()
+
+
+@pytest.mark.parametrize(
+    ("original", "substitution"),
+    [
+        ("Net debt: Not stated.", "Net debt: 0 USD millions (FY2023)."),
+        ("Net debt: Not stated.", "Confidence: High."),
+        ("Net debt: 127.50 USD millions", "Net debt: 127.50 CHF millions"),
+        ("Net debt: 127.50 USD millions", "Net debt: 60.00 USD millions"),
+        ("(FY2022).", "(FY2021)."),
+        ("Net debt rose.", "Net debt fell."),
+        ("Net debt rose.", "Net debt rose by 60.00 USD millions."),
+        (
+            "Basis: Cross-run trajectory (2023-12-31, earnings_update)",
+            "Basis: Cross-run trajectory (2023-12-31, full_credit_assessment)",
+        ),
+        (
+            (
+                "The earnings update provided no debt observation. Net debt: Not stated.\n"
+                "Basis: Cross-run trajectory (2023-12-31, earnings_update)"
+            ),
+            "",
+        ),
+    ],
+)
+def test_a_different_period_unit_run_or_value_is_refused(original, substitution):
+    assert original in HANDOFF
+    assert cp8_issues(HANDOFF.replace(original, substitution, 1), HISTORY_PACK)
+
+
+def test_duplicate_scope_requires_both_individual_run_references_in_order():
+    pack = deepcopy(HISTORY_PACK)
+    pack["run_history"][-1]["as_of"] = DATES[2]
+    text = HANDOFF.replace(DATES[3], DATES[2])
+    assert cp8_issues(text, pack)
+    item = "Basis: Cross-run trajectory (2024-12-31, full_credit_assessment)"
+    segments = text.split(item)
+    valid = f"{segments[0]}{item}, entry 1 of 2{segments[1]}{item}, entry 2 of 2{segments[2]}"
+    assert cp8_issues(valid, pack) == ()
+    assert cp8_issues(valid.replace(", entry 2 of 2", ", entry 1 of 2"), pack)
+
+
+@pytest.mark.parametrize("schema", ["cpos-changes/2", "cpos-changes/3"])
+def test_legacy_handoffs_still_pass_without_a_trajectory(schema):
+    assert cp8_issues(REGISTERS, {**PACK, "schema": schema}) == ()
+
+
+@given(st.decimals(min_value=-100_000, max_value=100_000, places=2))
+def test_signed_decimal_observation_requires_the_exact_recorded_cell(value):
+    pack = deepcopy(HISTORY_PACK)
+    pack["measure_series"][0]["points"][0]["value"] = str(value)
+    exact = HANDOFF.replace("127.50 USD millions", f"{value} USD millions", 1)
+    assert cp8_issues(exact, pack) == ()
+    assert cp8_issues(exact.replace(f"{value} USD millions", f"{value + 1} USD millions", 1), pack)
+
+
+@pytest.mark.parametrize(("value", "trend"), [("-1.00", "fell"), ("0.00", "was unchanged")])
+def test_adjacent_comparable_periods_support_only_the_observed_direction(value, trend):
+    pack = deepcopy(HISTORY_PACK)
+    pack["measure_series"][0]["points"][-1]["value"] = value
+    text = HANDOFF.replace("60.00 USD millions", f"{value} USD millions").replace(
+        "Net debt rose.", f"Net debt {trend}."
+    )
+    assert cp8_issues(text, pack) == ()
+    assert cp8_issues(text.replace(f"Net debt {trend}.", "Net debt rose."), pack)
+
+
+@pytest.mark.parametrize(
+    ("side", "field", "changed"),
+    [
+        (-2, "period", None),
+        (-1, "period", None),
+        (-1, "period", "FY2024"),
+        (-1, "period", "FY2020"),
+        (-1, "period", "FY2025E"),
+        (-1, "period", "Q1"),
+        (-2, "value", None),
+        (-1, "value", None),
+        (-1, "unit", "CHF millions"),
+        (-1, "definition", "Cash excluded."),
+        (-1, "label", "Adjusted net debt"),
+    ],
+)
+def test_incomparable_points_withhold_a_historical_direction(side, field, changed):
+    pack = deepcopy(HISTORY_PACK)
+    pack["measure_series"][0]["points"][side][field] = changed
+    text = HANDOFF.replace("Net debt: 0 USD millions (FY2024).", "").replace(
+        "Net debt: 60.00 USD millions (Q1 2025).", ""
+    )
+    assert cp8_issues(text, pack)
+    assert cp8_issues(text.replace("Net debt rose.", ""), pack) == ()
+
+
+def test_dated_basis_can_have_a_final_stop_and_diagnoses_an_extra_or_uncited_run():
+    stopped = HANDOFF.replace("earnings_update)\n", "earnings_update).\n")
+    assert cp8_issues(stopped, HISTORY_PACK) == ()
+    after = "Basis: Cross-run trajectory (2025-03-31, full_credit_assessment)\n"
+    extra = stopped.replace(after, after + "Duplicate text.\n" + after)
+    assert "The trajectory contains more runs than the comparison pack." in cp8_issues(
+        extra, HISTORY_PACK
+    )
+    uncited = stopped.replace(after, after + "An extra paragraph.\n")
+    assert (
+        "The trajectory must cover every run in chronological order with a dated Basis."
+        in cp8_issues(uncited, HISTORY_PACK)
+    )
+    wrong = stopped.replace("2023-12-31, earnings_update).", "2024-12-31, full_credit_assessment)")
+    assert (
+        "Trajectory paragraph 2 needs Basis: Cross-run trajectory (2023-12-31, earnings_update)."
+        in cp8_issues(wrong, HISTORY_PACK)
+    )
+
+
+def test_historical_section_requires_substance_immediately_after_its_heading():
+    text = HANDOFF.replace("summary\n\n", "summary\n")
+    assert cp8_issues(text, HISTORY_PACK) == ()
+    empty = text.replace(
+        "The earliest assessment found elevated debt. Net debt: 127.50 USD millions (FY2022).\n", ""
+    )
+    assert cp8_issues(empty, HISTORY_PACK)
+
+
+def test_cross_run_basis_in_another_passage_supports_only_its_cited_observation():
+    anchor = "## Findings\n"
+    claim = "Net debt: 127.50 USD millions (FY2022).\n"
+    cite = "Basis: Cross-run trajectory (2022-12-31, lite_credit_assessment)"
+    added = f"{anchor}\n### Bottom line\n\n{claim}{cite}\n"
+    assert cp8_issues(HANDOFF.replace(anchor, added), HISTORY_PACK) == ()
+    wrong = added.replace(cite, "Basis: Cross-run trajectory (2023-12-31, earnings_update)")
+    assert cp8_issues(HANDOFF.replace(anchor, wrong), HISTORY_PACK)
+
+
+def test_trajectory_hidden_in_nonfinding_sections_is_refused():
+    hidden = HANDOFF.replace(TRAJECTORY, "") + "\n## Sources\n" + TRAJECTORY
+    assert "The cross-run trajectory belongs in Findings." in cp8_issues(hidden, HISTORY_PACK)
