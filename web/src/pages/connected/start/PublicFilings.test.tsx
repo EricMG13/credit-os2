@@ -152,7 +152,12 @@ describe("the SEC filings panel", () => {
     const documents = await screen.findByRole("list", {
       name: "Documents of 8-K · filed 2026-05-28 · period to 2026-05-27",
     });
-    expect(documents).toHaveTextContent("EX-10.1 · d143382dex101.htmCREDIT AGREEMENTDebt document");
+    expect(documents).toHaveTextContent(
+      "EX-10.1 · d143382dex101.htmCREDIT AGREEMENTAgreement exhibit",
+    );
+    // Every EX-4 and EX-10 is an agreement exhibit, not a claim that it is debt (a real 10-K's
+    // EX-10.28 is a put-call right agreement).
+    expect(documents).not.toHaveTextContent("Debt document");
     fireEvent.click(within(documents).getByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: "Add 1 selection" }));
     await waitFor(() => {

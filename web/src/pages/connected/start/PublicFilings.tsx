@@ -48,7 +48,7 @@ function OutcomeLine({ outcome, view }: { outcome?: Outcome; view: PublicFilings
 const documentWords = (doc: PublicDocument) =>
   [
     `${doc.type} · ${doc.document}`,
-    doc.debt ? "Debt document" : "",
+    doc.debt ? "Agreement exhibit" : "",
     doc.release ? "Earnings release" : "",
   ]
     .filter(Boolean)
@@ -115,7 +115,7 @@ function FilingDocuments({
               </span>
               {doc.debt && (
                 <Badge size="sm" color="gray">
-                  Debt document
+                  Agreement exhibit
                 </Badge>
               )}
               {doc.release && (
