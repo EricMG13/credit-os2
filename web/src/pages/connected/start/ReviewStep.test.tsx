@@ -83,6 +83,17 @@ const before = (first: Element, second: Element) =>
   Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 describe("Review and start", () => {
+  it("keeps a reviewed exploration out of Submit even with accepted limits and prior approval", () => {
+    show({
+      synthetic: true,
+      accepted: new Set(["CP-4:agreement"]),
+      approved: true,
+      summary: { synthetic_blocker: "Choose Full for a walkthrough." },
+    });
+    expect(screen.getByText("Review only. Choose Full for a walkthrough.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Submit run" })).toBeDisabled();
+  });
+
   it("draws the decision as one tile: the run, its cost, the limits, what leaves, then Submit", () => {
     show();
     const decision = screen.getByRole("region", { name: "Review and start" });
@@ -156,7 +167,7 @@ describe("Review and start", () => {
   it("draws what leaves as a gap when the service says nothing about it, never as nothing", () => {
     show({ summary: { web_search: false } });
     const leaves = screen.getByRole("region", { name: "What leaves the building" });
-    expect(leaves).toHaveTextContent("The service does not say what leaves.");
+    expect(leaves).toHaveTextContent("The service does not specify external research access.");
     expect(leaves).not.toHaveTextContent(/nothing|no data/i);
   });
 
@@ -184,6 +195,8 @@ describe("Review and start", () => {
     expect(cost).toHaveTextContent("USD 0.00A paid run is capped at USD 30.00");
     expect(within(decision).getByText("No-cost test", { selector: "span" })).toBeInTheDocument();
     const scope = within(decision).getByText(/A no-cost test can complete/);
+    expect(decision).toHaveTextContent("uses canned responses locally");
+    expect(decision).not.toHaveTextContent("OpenAI");
     expect(scope).toHaveTextContent("Full credit assessment");
     expect(scope).toHaveTextContent("Structural priority within Legal & covenants");
     expect(scope).toHaveTextContent("Northbridge Synthetic Group, 2025-03-31");

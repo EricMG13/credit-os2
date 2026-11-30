@@ -496,82 +496,72 @@ function HostSearchBadge({ hostSearch }: { hostSearch: HostSearchSummary }) {
   return <StatusBadge set="Status" state="Warning" label={label} />;
 }
 
-function HostSearchDetails({
-  hostSearch,
-  copilotSearch,
-}: {
-  hostSearch: HostSearchSummary;
-  copilotSearch?: string;
-}) {
-  const localBase =
-    hostSearch.case_kind === "private"
-      ? "Uploaded documents, file names, and private figures (blocked pre-flight)"
-      : "Uploaded documents";
-  const localText = hostSearch.signal_archive
-    ? `${localBase}; local Signal story archive searched read-only`
-    : localBase;
-
+function HostSearchDetails({ hostSearch }: { hostSearch: HostSearchSummary }) {
   return (
-    <div className="grid gap-2.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <HostSearchBadge hostSearch={hostSearch} />
-      </div>
-      <dl className="grid gap-2 text-small">
-        <div className="grid gap-0.5">
-          <dt className="text-caption text-text-tertiary">Leaves this host</dt>
-          <dd className="text-small font-medium text-text-primary">
-            {hostSearch.destinations.join(", ")}
-          </dd>
-        </div>
-        <div className="grid gap-0.5">
-          <dt className="text-caption text-text-tertiary">Stays local</dt>
-          <dd className="text-small text-text-secondary">{localText}</dd>
-        </div>
-      </dl>
-      {copilotSearch && <p className="text-caption text-text-secondary">{copilotSearch}</p>}
+    <div className="grid gap-2">
+      <HostSearchBadge hostSearch={hostSearch} />
+      <p>Research destinations: {hostSearch.destinations.join(", ")}.</p>
+      <p>
+        External research requests may contain only the issuer name and public research queries.
+        {hostSearch.case_kind === "private"
+          ? " Before a query or URL is sent, the service checks it against source file names and private figures and blocks detected matches. Uploaded documents are excluded from these requests."
+          : " Uploaded documents are excluded from research requests."}
+      </p>
+      {hostSearch.signal_archive && (
+        <p>The research module can also read the local Signal archive.</p>
+      )}
     </div>
   );
 }
 
-/**
- * What leaves the service for a run, in the service's own terms, stated before Submit: the
- * research module's host external-search disclosure, its legacy web search or Yahoo Finance
- * lookups. When the summary states none of these, the page says so as a gap; it never says that
- * nothing leaves.
- */
-function LeavesTheBuilding({ summary }: { summary: Summary }) {
-  const hasResearch = summary.modules.includes("CP-DR");
-  const hostSearch = hasResearch ? summary.host_search : undefined;
-  const status = Boolean(summary.copilot_search && hasResearch);
-  const stated =
-    Boolean(hostSearch) || status || summary.web_search === true || summary.web_lookup === true;
+function ExternalResearch({ summary }: { summary: Summary }) {
+  if (!summary.modules.includes("CP-DR")) return <p>This run has no external research module.</p>;
+  if (summary.host_search) return <HostSearchDetails hostSearch={summary.host_search} />;
+  if (summary.copilot_search) return <p>{summary.copilot_search}</p>;
+  if (summary.web_search || summary.web_lookup)
+    return (
+      <>
+        {summary.web_search && (
+          <p>
+            The research module will search the web. The issuer’s name and research questions go to
+            OpenAI’s search.
+          </p>
+        )}
+        {summary.web_lookup && (
+          <p>
+            The research module may read Yahoo Finance pages. Page addresses can identify the
+            issuer’s ticker.
+          </p>
+        )}
+      </>
+    );
+  if (summary.web_lookup === false && summary.web_search === false)
+    return <p>External research requests are switched off for this run.</p>;
+  return <GapNote>The service does not specify external research access.</GapNote>;
+}
+
+function LeavesTheBuilding({ summary, synthetic }: { summary: Summary; synthetic: boolean }) {
   return (
     <section aria-label="What leaves the building" className="grid min-w-0 gap-2 wrap-anywhere">
       <h3 className="text-small font-medium text-text-primary">What leaves the building</h3>
-      {stated ? (
-        <Well className="grid gap-2.5">
-          {hostSearch ? (
-            <HostSearchDetails hostSearch={hostSearch} copilotSearch={summary.copilot_search} />
-          ) : (
-            status && <p className="text-small text-text-secondary">{summary.copilot_search}</p>
-          )}
-          {summary.web_search === true && (
-            <p className="text-small text-text-secondary">
-              The research module will search the web. The issuer&apos;s name and the questions it
-              researches go to OpenAI&apos;s search.
+      <Well className="grid gap-2 text-small text-text-secondary">
+        {synthetic ? (
+          <p>
+            This test uses canned responses locally. It sends no source text to a live analysis
+            model and makes no external research requests.
+          </p>
+        ) : (
+          <>
+            <h4 className="font-medium text-text-primary">Model analysis</h4>
+            <p>
+              When you start a paid run, selected text from your uploaded documents can reach the
+              analysis model through GitHub Copilot.
             </p>
-          )}
-          {summary.web_lookup === true && !hostSearch && !status && (
-            <p className="text-small text-text-secondary">
-              The research module may read Yahoo Finance pages. Their addresses name what it looks
-              up, such as the issuer&apos;s ticker, so Yahoo sees which issuer is researched; no
-              document is sent.
-            </p>
-          )}
-        </Well>
-      ) : (
-        <GapNote>The service does not say what leaves.</GapNote>
-      )}
+            <h4 className="font-medium text-text-primary">External research</h4>
+            <ExternalResearch summary={summary} />
+          </>
+        )}
+      </Well>
     </section>
   );
 }
@@ -707,9 +697,9 @@ export function ReviewSheet({
             layout="matrix"
           />
         </section>
-        <div className="grid min-w-0 grid-cols-1 gap-5 border-t border-border-hairline pt-4 md:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] md:gap-x-8">
+        <div className="grid min-w-0 grid-cols-1 gap-5 border-t border-border-hairline pt-4">
           <div className="flex min-w-0 flex-col gap-3">
-            <LeavesTheBuilding summary={summary} />
+            <LeavesTheBuilding summary={summary} synthetic={synthetic} />
             {decision?.notes}
           </div>
           <div className="flex min-w-0 flex-col gap-3">{decision?.submit}</div>
