@@ -1,3 +1,4 @@
+import { SectorRvBanner } from "./SectorRvBanner";
 import { useId, type ReactNode } from "react";
 import { ChevronDown } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
@@ -683,6 +684,11 @@ export function ReviewSheet({
             {decision?.cost}
           </section>
         </div>
+        <SectorRvBanner
+          readiness={summary.sector_rv}
+          liveRun={!synthetic}
+          caseKind={answers.context.run.case_kind}
+        />
         <LimitsToDecide
           items={summary.items}
           accepted={accepted}

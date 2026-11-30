@@ -54,7 +54,20 @@ export type DocumentRecord = {
   signal?: string;
 };
 type Ignored = { source: string; reason: string } | string;
-export type Reading = { error: string; documents: DocumentRecord[]; ignored: Ignored[] };
+export type SectorRvReadiness = {
+  refresh_configured: boolean;
+  workbooks: {
+    source_name: string;
+    classification: "replay_fixture" | "formula_bearing";
+    observation_dates: string[];
+  }[];
+};
+export type Reading = {
+  error: string;
+  documents: DocumentRecord[];
+  ignored: Ignored[];
+  sector_rv?: SectorRvReadiness;
+};
 export type Answers = {
   context: Context;
   modules: string[];

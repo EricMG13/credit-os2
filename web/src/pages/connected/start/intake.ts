@@ -278,6 +278,7 @@ export type IntakeView = {
   inspected: Map<string, string>;
   ignored: Map<string, string>;
   shownDocs: DocumentRecord[];
+  sectorRv?: Reading["sector_rv"];
   read: boolean;
   inspections: number;
   attachments: Partial<Record<Attachment, string>>;
