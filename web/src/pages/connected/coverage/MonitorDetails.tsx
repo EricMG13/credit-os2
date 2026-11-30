@@ -87,7 +87,7 @@ export function MonitorDetails({
       <div
         role="region"
         aria-label="Monitor cohort summary"
-        className="grid grid-cols-2 gap-2 md:grid-cols-5"
+        className="cs-cov-card grid grid-cols-2 gap-2 md:grid-cols-5"
       >
         {fields.map((field) => {
           const c = cohorts.get(field);
@@ -130,7 +130,7 @@ export function MonitorDetails({
       {selected && (
         <section
           aria-label="Selected issuer details"
-          className="grid grid-cols-2 gap-2 md:grid-cols-5"
+          className="cs-cov-card grid grid-cols-2 gap-2 md:grid-cols-5"
         >
           {fields.map((field) => {
             const c = cohorts.get(field);

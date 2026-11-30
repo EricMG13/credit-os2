@@ -253,7 +253,7 @@ function Table({
   };
 
   return (
-    <section className="rounded-ds-lg border border-border-subtle bg-surface-card p-3">
+    <section className="cs-cov-card">
       <h2 className="mb-2 font-display text-h3 text-text-primary">{title}</h2>
       <p className="mb-2 text-small text-text-secondary">
         Issuer-specific tests are shown in the order written, with each issuer’s tightest qualifying
@@ -387,10 +387,7 @@ export function Headroom(props: Props) {
         emptyGroupText="No typed rating trigger values."
         title="Rating triggers"
       />
-      <section
-        className="rounded-ds-lg border border-border-subtle bg-surface-card p-3"
-        aria-label="Base and downside cases"
-      >
+      <section className="cs-cov-card" aria-label="Base and downside cases">
         <h2 className="font-display text-h3 text-text-primary">Base and downside</h2>
         <p className="mt-2 text-small text-gap-text">
           This page could not read base and downside cases.
