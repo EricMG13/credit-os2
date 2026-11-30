@@ -158,9 +158,15 @@ PYTHONPATH=src uv run --locked python -m react_frontend --root /path/to/workflow
 ```
 
 In PowerShell, set `$env:PYTHONPATH = (Join-Path (Get-Location) 'src')` first, then run
-either command beginning with `uv`. Open the printed loopback address. This starts the local reader and offline preparation. Add `--copilot-preflight`
-to verify the deployment seat and enable paid Submit for the advertised model
-and effort choices. [Copilot setup](COPILOT.md).
+either command beginning with `uv`. Open the printed loopback address. This starts the local
+reader and offline preparation. Add `--copilot-preflight` to check which model and effort
+pairs the deployment seat supports. Preflight makes no inference call and sends no issuer
+material.
+
+With no verified pair, the launcher opens in Review only mode. To submit, start the service
+with a successful preflight, choose a verified pair and approve the review. Refreshing or
+leaving Start a run discards the browser draft. Keep the source files available to prepare
+it again. [Copilot setup](COPILOT.md).
 
 The repository's `docs/design/react-module-coverage.md` maps the report modules
 to the React components and published data.
@@ -202,12 +208,20 @@ and document combinations are outside its scope.
 
 ## Live runs and report verification
 
-RBOT-HTML maps the Claude Fast preset to `opus-medium` (Claude Opus 5.5 at medium
-effort). Set `ANTHROPIC_API_KEY` in the launching environment for this preset and
-`OPENAI_API_KEY` for the service startup check. The regular reviewed submission
-uses RBOT-HTML's pathway cap: Lite USD 15, Full USD 25, Deep USD 40, or USD 20
-for a purpose pathway. Use one issuer's financial statements for the required
-periods, cash and debt schedules, executed financing and covenant documents, and
+The connected launcher sends selected source text to its analysis model through GitHub Copilot.
+The review separately identifies the research destinations available to the run. Paid execution
+starts when the analyst approves the review, selects Submit and confirms the run.
+
+| Pathway | Spending cap (USD) |
+| --- | ---: |
+| Lite credit assessment | 20 |
+| Full credit assessment | 30 |
+| Deep credit assessment | 50 |
+| Each of the five purpose pathways | 20 |
+| Credit Screening | 10 |
+| Custom selection | Sum of selected modules’ estimates plus one call’s hold, rounded up to a whole dollar, up to 50 |
+
+Use one issuer's financial statements for the required periods, cash and debt schedules, executed financing and covenant documents, and
 dated market, peer and ratings evidence where relevant.
 
 The redesigned reader was checked separately against the retained Caesars

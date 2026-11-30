@@ -216,6 +216,9 @@ async function checkStandingRefusal(page) {
   // The answer key is src/deploy_workflow/reference_portfolios.py: the two funds have a holdings
   // address; the CLO portfolio has none, so it has no fetch button.
   const fetchable = ["High-yield bond fund (JNK)", "Loan index fund (LVLN)"];
+  const portfolios = page.locator("summary").filter({ hasText: "Optional portfolios" });
+  await portfolios.focus();
+  await portfolios.press("Enter");
   const panel = page.getByRole("region", { name: "Standing portfolios", exact: true });
   const fetchers = panel.getByRole("button", { name: /^Fetch latest holdings: /u });
   // Wait on a named fund's button, not on whichever comes first.
@@ -239,12 +242,16 @@ async function checkStandingRefusal(page) {
   const clo = panel.getByRole("listitem").filter({ hasText: "CLO portfolio" });
   await clo.waitFor();
   assert.equal(await clo.getByRole("button", { name: /^Fetch latest holdings/u }).count(), 0);
+  await portfolios.press("Space");
+  await panel.waitFor({ state: "hidden" });
 }
 
 async function uploadRunDocuments(page) {
   await page.getByLabel("Issuer name", { exact: true }).fill("Northbridge Synthetic Group");
   await page.getByLabel("As-of date", { exact: true }).fill("2025-03-31");
-  await page.getByLabel("Your name", { exact: true }).fill("Ana L");
+  const analyst = page.getByLabel("Your name", { exact: true });
+  await analyst.pressSequentially("Ana L");
+  assert.equal(await analyst.inputValue(), "Ana L");
   const files = [
     ["northbridge-filing.txt", "text/plain"],
     [

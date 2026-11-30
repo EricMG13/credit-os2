@@ -404,6 +404,9 @@ export function intakeDocuments(
   return { shownDocs, inspected, ignored, documentRows, fileChoices };
 }
 
+export const PREFLIGHT_GUIDANCE =
+  "You can prepare and review this run. Paid Submit needs a verified Copilot model and effort. Ask the person running Credit OS to start the service with --copilot-preflight. Refreshing or leaving Start a run discards your browser draft.";
+
 export type ReadinessRow = { label: string; met: boolean; detail?: string };
 
 export function readinessRows(

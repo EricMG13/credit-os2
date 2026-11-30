@@ -87,6 +87,59 @@ afterEach(() => {
 });
 
 describe("final audit: connected intake", () => {
+  it.each([
+    { models: {}, advanced: false, canSubmit: false, reviewOnly: true, effort: "balanced" },
+    {
+      models: { gpt: ["fast"] },
+      advanced: false,
+      canSubmit: false,
+      reviewOnly: false,
+      effort: "balanced",
+    },
+    {
+      models: { gpt: ["fast"] },
+      advanced: true,
+      canSubmit: true,
+      reviewOnly: false,
+      effort: "fast",
+    },
+  ])(
+    "reviews the selected pair with catalogue $models and Advanced $advanced",
+    async ({ models, advanced, canSubmit, reviewOnly, effort }) => {
+      const fetchMock = setup(
+        {
+          "/connected/context": { ...context, copilot_models: models, submission_caps_usd: caps },
+        },
+        undefined,
+        "live",
+      );
+      await filledDocuments();
+      expect(Boolean(screen.queryByRole("heading", { name: "Review only" }))).toBe(reviewOnly);
+      if (reviewOnly)
+        expect(screen.getByText(/--copilot-preflight/)).toHaveTextContent(
+          "discards your browser draft",
+        );
+      await purpose();
+      if (advanced) chooseControl("Run form level", "advanced");
+      fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+      fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+      const approve = await screen.findByRole("checkbox", { name: /^Approve:/ });
+      const body = fetchMock.mock.calls.find(([path]) => path.endsWith("/summary"))?.[1]?.body;
+      if (typeof body !== "string") throw new Error("Missing reviewed answers");
+      expect(JSON.parse(body)).toMatchObject({ effort });
+      const submit = screen.getByRole("button", { name: /Submit, spend/ });
+      expect(submit).toBeDisabled();
+      expect(approve).toBeEnabled();
+      fireEvent.click(approve);
+      if (canSubmit) {
+        expect(submit).toBeEnabled();
+      } else {
+        expect(submit).toBeDisabled();
+        expect(screen.getByText(/discards your browser draft/)).toBeVisible();
+      }
+    },
+  );
+
   it("T10 explains an unavailable draft and retries with the selected files and answers", async () => {
     const fetchMock = setup();
     await filledDocuments();
@@ -482,6 +535,16 @@ describe("final audit: connected intake", () => {
     setup();
     await filledDocuments();
     await purpose();
+    expect(
+      screen.getByRole("radio", { name: "Lite credit assessment" }).closest("[data-rac]"),
+    ).toHaveTextContent("Explore only · Review available");
+    expect(
+      screen.getByRole("radio", { name: "Full credit assessment" }).closest("[data-rac]"),
+    ).toHaveTextContent("Full walkthrough · USD 0.00");
+    expect(screen.getByText("20 base modules", { exact: true })).toBeVisible();
+    expect(
+      screen.getByRole("radio", { name: "Full credit assessment" }),
+    ).toHaveAccessibleDescription(/Full walkthrough · USD 0.00/);
     const limits = screen.getByText(/^A no-cost test can complete/);
     expect(limits).toBeVisible();
     expect(limits).toHaveTextContent("a first Full credit assessment with northbridge-filing.txt");
