@@ -198,7 +198,13 @@ from deploy_workflow.inbox import activity, runs, teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.plain_reason import served_reason
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
-from deploy_workflow.run_start import prior, reference_portfolio, standing_portfolios, submissions
+from deploy_workflow.run_start import (
+    prior,
+    public_sources,
+    reference_portfolio,
+    standing_portfolios,
+    submissions,
+)
 from deploy_workflow.run_start.submissions import Answers
 
 __all__ = ["Handler", "main", "make_server"]
@@ -229,6 +235,7 @@ _RUN = re.compile(rf"/api/runs/({_RUN_ID})")
 _RUN_INPUTS = re.compile(rf"/api/runs/({_RUN_ID})/inputs")
 _RUN_RESUME = re.compile(rf"/api/runs/({_RUN_ID})/resume")
 _ISSUER = re.compile(r"/api/issuers/([a-z0-9-]{1,40})")
+_PUBLIC = re.compile(r"/api/public-filings/(status|search)")
 _NO_FILES = "that run has no stored documents"
 _RUN_FIELDS = (
     "id",
@@ -275,12 +282,13 @@ def requires_preparer(method: str, path: str) -> bool:
         return method == "POST" or (method == "DELETE" and standing[2] == "/files")
     if _RUN_RESUME.fullmatch(path):
         return method in ("GET", "POST")
-    return False
+    return method == "GET" and _PUBLIC.fullmatch(path) is not None
 
 
 class _Server(http_base.Server):
     scheduler: Scheduler
     standing: standing_portfolios.Desk  # the standing portfolios' locks and fetch wiring
+    public: public_sources.Desk | None = None  # SEC filings: only where Signal is hosted
 
     def connection_limits(self) -> int:
         return MAX_CONNECTIONS
@@ -389,6 +397,8 @@ class Handler(http_base.Handler):
             raise self._file(self._layout.engine, "activity.js", direct=True)
         if path == "/api/reference-portfolios":
             raise Reply(200, standing_portfolios.listing(self._layout))
+        if public := _PUBLIC.fullmatch(path):
+            raise Reply(200, self._public_get(public[1], url.query))
         found = _SUBMISSION.fullmatch(path)
         if found and found[2] == "reading":
             raise Reply(200, self._guarded(lambda: submissions.reading(self._layout, found[1])))
@@ -546,6 +556,27 @@ class Handler(http_base.Handler):
                 result["model"], result["effort"]
             )
         return result
+
+    def _public_get(self, action: str, query: str) -> dict[str, Any]:
+        """A public-filings lookup: whether filings can be fetched here, or a registrant search."""
+        desk = self._service.public
+        if action == "status":
+            return public_sources.status(desk)
+        if desk is None:
+            raise refuse(400, public_sources.NOT_HOSTED)
+        text = self._query_value(query, "q")
+        return cast(dict[str, Any], self._guarded(lambda: public_sources.search(desk, text)))
+
+    def _query_value(self, query: str, key: str) -> str:
+        """The one value of ``key`` in the query string; 400 when it is absent or repeated."""
+        try:
+            found = urllib.parse.parse_qs(query, keep_blank_values=True, errors="strict")
+        except UnicodeDecodeError:
+            raise refuse(400, "the query is not valid UTF-8") from None
+        values = found.get(key, [])
+        if len(values) != 1:
+            raise refuse(400, f"the request needs exactly one {key}")
+        return values[0]
 
     def _submit(self, sid: str, body: Any) -> None:
         if not isinstance(body, dict) or not isinstance(body.get("digest"), str):
