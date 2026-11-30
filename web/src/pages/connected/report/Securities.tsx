@@ -367,7 +367,7 @@ function InstrumentGrid({ data, href }: { data: Instruments; href: EvidenceHref 
   const after = data.columns.slice(data.market + 1);
   const columns = [...before, ...(trade ? [trade] : []), ...after];
   return (
-    <div className="relative hidden min-w-0 xl:block">
+    <div className="cs-mod-table-wrap relative hidden min-w-0 overflow-x-auto xl:block">
       <table className="w-full table-fixed border-collapse text-body">
         <caption className="sr-only">Instrument decisions</caption>
         <colgroup>
@@ -443,7 +443,7 @@ function InstrumentCards({ data, href }: { data: Instruments; href: EvidenceHref
         return (
           <li
             key={item.line}
-            className="flex min-w-0 flex-col gap-2.5 rounded-ds-sm border border-border-hairline p-3"
+            className="cs-mod-well flex min-w-0 flex-col gap-2.5 rounded-ds-sm border border-border-hairline p-3"
           >
             <span className="flex items-start justify-between gap-2">
               <h4 className="min-w-0 text-small font-medium wrap-anywhere text-text-primary">
@@ -506,7 +506,7 @@ export function ValueMatrix({ table, href }: { table: Table; href: EvidenceHref 
       label={label}
       title={label}
       trace={<Trace href={href(table.line)} name={label} />}
-      className="w-full self-start"
+      className="cs-mod-card w-full self-start"
     >
       {written && <TableOrCards label={label} table={written} />}
     </Tile>
@@ -564,7 +564,7 @@ export function PeerLevels({
       label={label}
       title={label}
       trace={<Trace href={href(peers.table.line)} name={label} />}
-      className="w-full self-start"
+      className="cs-mod-card w-full self-start"
     >
       {written && <TableOrCards label={label} table={written} />}
       <Notes notes={peers.notes.flatMap(({ text }) => (text ? [<p key={text}>{text}</p>] : []))} />

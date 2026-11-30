@@ -2,36 +2,16 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import type { OutputEntry, PublishedRun } from "../../publishedReport";
 import { RefinancingLead } from "./cp3c";
-import { leadProps } from "./lead.fixture";
-import { sectionsOf } from "./markdown.fixture";
+import { leadProps, markdownHandoff, tableLineOf } from "./lead.fixture";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
-/** A handoff as the store publishes it: its owner tables' descriptors point at their table lines. */
-function handoff(markdown: string, output: Partial<OutputEntry["output"]> = {}): OutputEntry {
-  return {
-    output: {
-      module: "CP-3C",
-      id: "run/CP-3C",
-      label: "CP-3C",
-      sha256: "h",
-      href: "CP-3C.md",
-      ...output,
-    },
-    sections: sectionsOf(markdown),
-    selected: true,
-  };
-}
-
-function lineOf(markdown: string, heading: string) {
-  const section = sectionsOf(markdown).find((item) => item.heading === heading);
-  const block = section?.blocks.find((item) => item.type === "table");
-  if (!block) throw new Error(`no table under ${heading}`);
-  return block.line;
-}
+const handoff = (markdown: string, output: Partial<OutputEntry["output"]> = {}) =>
+  markdownHandoff("CP-3C", markdown, output);
+const lineOf = tableLineOf;
 
 // The synthetic proof handoff (proof/handoffs/CP-3C.md), rows copied; no real CP-3C has run.
 const NEED = `### Chart data: refinancing need

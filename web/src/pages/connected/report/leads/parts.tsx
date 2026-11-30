@@ -53,7 +53,7 @@ export function TableRegion({ label, table }: { label: string; table: LeadTable 
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
       className={cx(
-        "relative max-w-full min-w-0 overflow-x-auto rounded-ds-xs [&_td]:max-w-[28ch] [&_td]:whitespace-normal [&_td]:wrap-break-word [&>div]:overflow-visible",
+        "cs-mod-table-wrap relative max-w-full min-w-0 overflow-x-auto rounded-ds-xs [&_td]:max-w-[28ch] [&_td]:whitespace-normal [&_td]:wrap-break-word [&>div]:overflow-visible",
         FOCUS,
       )}
     >
