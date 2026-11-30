@@ -1300,6 +1300,13 @@ _YIELD_PCT = re.compile(
     rf"{_YIELD_LABEL}\s*[:=]?\s*{_PCT_CAP}|{_PCT_CAP}\s+\b(?:yield|ytm)\b", re.IGNORECASE
 )
 _SELECTED = re.compile(r"\bselected\b", re.IGNORECASE)
+_BENCHMARK_GAP = re.compile(
+    r"\b(?:unavailable|missing|unknown|not (?:available|supplied|provided|disclosed|observed))\b",
+    re.IGNORECASE,
+)
+_SNAPSHOT_REFERENCE = re.compile(
+    r"(?:T3E\.2(?: (?:spread|benchmark|yield))?|[-–—]?)", re.IGNORECASE
+)
 
 
 def _parse_benchmark_yield(
@@ -1318,6 +1325,8 @@ def _parse_benchmark_yield(
     ]
     selected = [clause for clause in clauses if _SELECTED.search(clause)]
     scoped = ";".join(selected or clauses)
+    if _BENCHMARK_GAP.search(scoped):
+        return None, f"benchmark `{text}` states an unavailable yield"
     # Reserve explicitly labelled yields before removing coupons. A label between two rates
     # can otherwise attach to the wrong side ("4% coupon 5% yield" or "yield 5% coupon 4%").
     explicit = [m[1] or m[2] for m in _YIELD_PCT.finditer(scoped)]
@@ -1857,6 +1866,8 @@ def _resolve_t3e5_spread(
     own_benchmark, error = _parse_benchmark_yield(bench_cell, tables)
     if error:
         return None, 0.0, error
+    if own_benchmark is None and not _SNAPSHOT_REFERENCE.fullmatch(_plain(bench_cell).strip()):
+        return None, 0.0, f"T3E.5 benchmark `{_plain(bench_cell)}` states no usable yield"
     benchmark = own_benchmark or ctx.snap.benchmark
     if benchmark is not None and ctx.result.yield_to_worst is not None:
         spread = (ctx.result.yield_to_worst - benchmark.value / Decimal(100)) * Decimal(10000)

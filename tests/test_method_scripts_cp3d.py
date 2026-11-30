@@ -1271,3 +1271,29 @@ def test_cp3d_does_not_check_non_simple_spreads_as_yield_minus_benchmark():
         assert outcome.stated == quote and outcome.recomputed is None
     spread = _by_figure(ms.run("CP-3D", _benchmark_case("4.00%", "—", "+200 bps")))["Spread"]
     assert spread.status == "agreed" and spread.recomputed == 200
+
+
+def test_cp3d_missing_selected_risk_yield_preserves_the_gap():
+    # The UST spread is 200 bps. Reusing it would agree to 3.33% annual and 15.59% cumulative.
+    rates = "3.33% annual / 15.59% cumulative"
+    for risk in (
+        "Selected Bund yield unavailable",
+        "Not supplied: the selected Bund yield is missing",
+        "Selected Bund yield unavailable (last observation 4.00%)",
+    ):
+        outcomes = _by_figure(
+            ms.run("CP-3D", _benchmark_case("UST 4.00%", risk, "+200 bps", rates))
+        )
+        assert outcomes["Spread"].status == "agreed"
+        gap = outcomes["Break-even default"]
+        assert gap.status == "not checked" and gap.recomputed is None
+        assert risk in gap.reason
+        assert "Break-even default (annual)" not in outcomes
+        assert "Break-even default (cumulative)" not in outcomes
+
+    for risk in ("", "—", "T3E.2 spread"):
+        outcomes = _by_figure(
+            ms.run("CP-3D", _benchmark_case("UST 4.00%", risk, "+200 bps", rates))
+        )
+        assert outcomes["Break-even default (annual)"].status == "agreed"
+        assert outcomes["Break-even default (cumulative)"].status == "agreed"
