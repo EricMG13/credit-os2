@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import staticFixture from "../../../../fixtures/signal.json";
+import staticFixture from "../../../../test-fixtures/signal-scenes.json";
 import { App } from "../../../App";
 import { CleanShell } from "../../../clean-sheet/CleanShell";
 import type { LoadResult } from "../../../data";
@@ -242,7 +242,7 @@ describe("Signal <-> Library bridge", () => {
     expect(screen.queryByLabelText(/^Credit OS Library report:/)).toBeNull();
   });
 
-  it("issues ZERO fetch calls when SignalPage is mounted statically by App", () => {
+  it("keeps Signal unavailable in the static App and makes no fetch calls", () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     const ok: LoadResult = {
@@ -251,7 +251,7 @@ describe("Signal <-> Library bridge", () => {
     };
     window.location.hash = "#/signal/main/feed/for-you";
     render(<App result={ok} />);
-    expect(screen.getByRole("heading", { level: 1, name: "For you" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
