@@ -9,6 +9,7 @@ import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { checkWipService } from "./connected-wip-service.mjs";
+import { emitRenderEvidence } from "./emit-proof-evidence.mjs";
 import { checkChartWidths, checkPortfolioWall, orderedMarks } from "./focused-chart-proof.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
@@ -98,6 +99,9 @@ if (runAsScript)
         path.join(artifacts, "proof.json"),
         JSON.stringify({ ...provenance, browser_proofs: browserProofs }, null, 2) + "\n",
       );
+      if (process.env.CREDIT_OS_EXPORT_BROWSER_EVIDENCE === "1") {
+        await emitRenderEvidence(artifacts, builtSource.git_commit, builtSource.git_tree);
+      }
     }
   });
 

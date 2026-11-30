@@ -13,6 +13,7 @@ const filesForCritique = new Set([
   "chrome-foundation-axis-390.png",
   "chrome-forecast-axis-390.png",
   "chrome-portfolio-wall-390.png",
+  "chrome-portfolio-fractional-390.png",
   "chrome-rv-book.png",
   "chrome-signal-inbound.png",
   "chrome-alternative-recovery.png",
@@ -21,17 +22,15 @@ const filesForCritique = new Set([
 const chartFacts =
   /^(?:chrome|msedge)-(?:calendar|foundation|forecast|portfolio)-(?:axis|wall)-(?:1280|390)\.json$/u;
 
-const [manifestPath, expectedCommit, expectedTree] = process.argv.slice(2);
-const proof = JSON.parse(await readFile(manifestPath, "utf8"));
-assert.equal(proof.source_git_commit, expectedCommit);
-assert.equal(proof.source_git_tree, expectedTree);
-assert.equal(proof.source_git_clean, true);
-assert.deepEqual(
-  proof.browser_proofs.map(({ browser }) => browser),
-  ["Google Chrome", "Microsoft Edge"],
-);
-
-async function emitRenderEvidence(artifacts) {
+export async function emitRenderEvidence(artifacts, expectedCommit, expectedTree) {
+  const proof = JSON.parse(await readFile(path.join(artifacts, "proof.json"), "utf8"));
+  assert.equal(proof.source_git_commit, expectedCommit);
+  assert.equal(proof.source_git_tree, expectedTree);
+  assert.equal(proof.source_git_clean, true);
+  assert.deepEqual(
+    proof.browser_proofs.map(({ browser }) => browser),
+    ["Google Chrome", "Microsoft Edge"],
+  );
   const names = (await readdir(artifacts)).filter(
     (name) => filesForCritique.has(name) || chartFacts.test(name),
   );
@@ -47,5 +46,3 @@ async function emitRenderEvidence(artifacts) {
     }
   }
 }
-
-await emitRenderEvidence(path.dirname(manifestPath));

@@ -143,11 +143,8 @@ jobs:
             (cd web && node_modules/.bin/playwright install --with-deps chrome msedge)
           fi
       - run: npm --prefix web run proof:connected
-      - name: export candidate-bound synthetic renders
-        run: |
-          mapfile -t manifests < <(find proof-artifacts -name proof.json -type f)
-          test "${#manifests[@]}" -eq 1
-          node web/scripts/emit-proof-evidence.mjs "${manifests[0]}" "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
+        env:
+          CREDIT_OS_EXPORT_BROWSER_EVIDENCE: "1"
       - name: retain synthetic browser results
         if: always()
         uses: actions/upload-artifact@v4

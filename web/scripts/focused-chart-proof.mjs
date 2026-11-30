@@ -54,6 +54,8 @@ export async function checkPortfolioWall(page, artifacts, channel) {
   const weights = new Map([
     [2027, 0.04],
     [2028, 0],
+    [2030, 0.012345],
+    [2031, 0.012345],
   ]);
   const csv = [
     "issuer,weightPct,rating,seniority,currency,maturityYear",
@@ -120,6 +122,25 @@ export async function checkPortfolioWall(page, artifacts, channel) {
       dimensions.viewport,
       "the long maturity wall must fit the page",
     );
-    return { positions, dimensions };
+    const [first, second] = [2030, 2031].map((year) =>
+      chart.locator(`[data-maturity-year="${year}"] [data-part="value"]`),
+    );
+    assert.equal(await first.textContent(), "0.012345%");
+    assert.equal(await second.textContent(), "0.012345%");
+    const left = await first.boundingBox();
+    const right = await second.boundingBox();
+    assert.ok(left && right);
+    assert.ok(
+      left.x + left.width <= right.x,
+      "adjacent fractional labels must fit their chart slots",
+    );
+    const width = page.viewportSize().width;
+    if (width === 390) {
+      await second.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: path.join(artifacts, `${channel}-portfolio-fractional-390.png`),
+      });
+    }
+    return { positions, dimensions, fractionalLabels: { left, right } };
   });
 }

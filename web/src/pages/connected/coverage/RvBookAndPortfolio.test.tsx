@@ -574,7 +574,7 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
         onSelect={vi.fn()}
       />,
     );
-    const rows = Array.from({ length: 12 }, (_, idx) => `Issuer ${String(idx)},1.0,B,1L,USD,${String(2025 + idx)}`);
+    const rows = Array.from({ length: 12 }, (_, idx) => `Issuer ${String(idx)},0.012345,B,1L,USD,${String(2025 + idx)}`);
     const csv = makeTextFile(
       "many-years.csv",
       ["issuer,weightPct,rating,seniority,currency,maturityYear", ...rows].join("\n"),
@@ -586,6 +586,11 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
     const scrollBox = screen.getByRole("region", { name: "USD maturity wall, scrolls sideways" });
     expect(scrollBox).toHaveAttribute("tabindex", "0");
     expect(scrollBox.className).toContain("overflow-x-auto");
+    const labels = [...scrollBox.querySelectorAll('[data-part="value"]')];
+    expect(labels.map((label) => label.textContent)).toEqual(Array(12).fill("0.012345%"));
+    const centers = labels.map((label) => Number(label.getAttribute("x")));
+    // At 12px in the shipped mono font, this nine-character label occupies 64.8px.
+    expect(Number(centers[1]) - Number(centers[0])).toBeGreaterThanOrEqual(72);
   });
 
   it("wires RV Book and Portfolio tabs inside CleanShell and registers Coverage views in CommandPalette", async () => {
