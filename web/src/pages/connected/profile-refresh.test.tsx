@@ -73,7 +73,7 @@ describe("passcode profile changes on a mounted Signal page", () => {
     expect(screen.queryByRole("columnheader", { name: "Admin actions" })).toBeNull();
     expect(snapshotReads).toBe(1);
     fireEvent.click(await screen.findByRole("button", { name: /Ada Reader.*Reader/ }));
-    fireEvent.change(screen.getByLabelText("Admin passcode"), {
+    fireEvent.change(screen.getByLabelText("Access passcode"), {
       target: { value: "the-actual-submitted-passcode" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Use passcode" }));

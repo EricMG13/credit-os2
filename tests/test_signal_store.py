@@ -155,7 +155,7 @@ def test_concurrent_first_open_all_succeed(tmp_path: Path) -> None:
             parent.close()
         for p in procs:
             p.join(30)
-        assert got == ["ok 9"] * 4  # every migration, 1 to 9
+        assert got == ["ok 10"] * 4  # every migration, 1 to 10
 
 
 def test_fts_follows_title_update_and_delete(tmp_path: Path) -> None:
@@ -344,8 +344,8 @@ def test_a_released_version_two_store_is_upgraded_and_records_its_hash(tmp_path)
     db.close()
     open_db(tmp_path).close()
     held = _meta(tmp_path)
-    assert held["schema_version"] == "9"
-    assert held["schema_hash"] == store.scripts_hash(9)
+    assert held["schema_version"] == "10"
+    assert held["schema_hash"] == store.scripts_hash(10)
     backup = sqlite3.connect(tmp_path / "signal" / "signal.db.before-accounts")
     try:
         assert backup.execute("SELECT name FROM users").fetchall() == [("Mara L",)]
@@ -359,6 +359,40 @@ def test_a_released_version_two_store_is_upgraded_and_records_its_hash(tmp_path)
     reopened.close()
 
 
+def test_v9_upgrade_stamps_existing_pending_sources_without_changing_them(tmp_path):
+    from deploy_workflow.signal import store
+
+    folder = tmp_path / "signal"
+    folder.mkdir()
+    db = sqlite3.connect(folder / "signal.db")
+    try:
+        db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.executescript("".join(store.MIGRATIONS[:9]))
+        db.execute("INSERT INTO meta VALUES('schema_version','9')")
+        db.execute("INSERT INTO meta VALUES('schema_hash', ?)", (store.scripts_hash(9),))
+        db.execute(
+            "INSERT INTO sources(name,kind,url,state,proposed_by,created_at)"
+            " VALUES('Ratings','ratings','https://example.test/feed','proposed','Ada','2026-11-24')"
+        )
+        db.commit()
+    finally:
+        db.close()
+    db = open_db(tmp_path)
+    try:
+        row = db.execute("SELECT * FROM sources").fetchone()
+        assert (row["id"], row["state"], row["name"], row["created_at"]) == (
+            1,
+            "proposed",
+            "Ratings",
+            "2026-11-24",
+        )
+        assert len(row["review_revision"]) == 32
+        store.decide_proposal(db, 1, row["review_revision"], "approved")
+        assert db.execute("SELECT state FROM sources").fetchone()[0] == "approved"
+    finally:
+        db.close()
+
+
 _OTHER = "was made by another build of Signal whose migrations differ from this one's"
 
 
@@ -368,7 +402,7 @@ _OTHER = "was made by another build of Signal whose migrations differ from this 
         ("4", None, f"the store at schema version 4 {_OTHER}"),  # an earlier commit, no hash
         ("5", "0" * 64, f"the store at schema version 5 {_OTHER}"),
         ("3", "made-elsewhere", f"the store at schema version 3 {_OTHER}"),
-        ("10", None, "the store is at schema version 10, later than this build's 9"),
+        ("11", None, "the store is at schema version 11, later than this build's 10"),
     ],
 )
 def test_a_store_another_build_made_is_refused_with_its_remedy(tmp_path, version, recorded, says):

@@ -103,9 +103,9 @@ function CostLead({
         note: capText ? `A paid run is capped at ${capText}` : undefined,
       }
     : {
-        caption: "Spending cap",
+        caption: "Per-run spending cap",
         amount: capText ?? "Unavailable",
-        note: `Cap · ${pathwayName(pathway)}`,
+        note: pathwayName(pathway),
       };
   return (
     <>
@@ -128,6 +128,8 @@ function ModeChip({ synthetic }: { synthetic: boolean }) {
 }
 
 function ReviewSubmit({
+  blocker,
+  reviewOnly,
   modelVerified,
   synthetic,
   checksComplete,
@@ -142,6 +144,7 @@ function ReviewSubmit({
 }: Pick<
   Parameters<typeof ReviewConfirmation>[0],
   | "synthetic"
+  | "reviewOnly"
   | "modelVerified"
   | "checksComplete"
   | "approved"
@@ -151,7 +154,7 @@ function ReviewSubmit({
   | "ready"
   | "error"
   | "onSubmit"
-> & { facts: readonly (readonly [string, string])[] }) {
+> & { blocker: string; facts: readonly (readonly [string, string])[] }) {
   const submitLabel = submitLabelFor({ busy, synthetic, capText });
   const confirmation = confirmationFor(synthetic, capText);
   const submitDisabled =
@@ -166,13 +169,20 @@ function ReviewSubmit({
       <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
         <p id="run-submit-cost" className="min-w-48 flex-1 text-small text-text-secondary">
           <SubmissionCost synthetic={synthetic} capText={capText} />
+          {!synthetic && !modelVerified && (
+            <span className="mt-2 block">
+              {reviewOnly
+                ? PREFLIGHT_GUIDANCE
+                : "Paid Submit needs a verified model and effort. Choose a verified pair in Advanced and review the run again. Refreshing or leaving Start a run discards your browser draft."}
+            </span>
+          )}
         </p>
         <SubmitConfirmation
           className="w-full shrink-0 sm:w-auto"
           label={submitLabel}
           confirm={confirmation}
           isDisabled={submitDisabled}
-          describedBy="run-submit-cost"
+          describedBy={blocker ? "run-submit-cost run-submit-blocker" : "run-submit-cost"}
           noCost={synthetic}
           facts={facts}
           onConfirm={onSubmit}
@@ -230,6 +240,8 @@ export function ReviewConfirmation({
   const blocker = walkthroughBlocker
     ? `Review only. ${walkthroughBlocker}`
     : submitBlocker(undecided, approved);
+  // An unverified paid run explains itself beside Submit; the approval blocker shows otherwise.
+  const shownBlocker = undecided || synthetic || modelVerified ? blocker : "";
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <ReviewSheet
@@ -254,27 +266,18 @@ export function ReviewConfirmation({
               pathway={review.answers.context.run.pathway}
             />
           ),
-          notes: (
-            <>
-              <ReviewNotes synthetic={synthetic} idNote={idNote} />
-              {!synthetic && !modelVerified && (
-                <p className="text-small text-text-secondary">
-                  {reviewOnly
-                    ? PREFLIGHT_GUIDANCE
-                    : "Paid Submit needs a verified model and effort. Choose a verified pair in Advanced and review the run again. Refreshing or leaving Start a run discards your browser draft."}
-                </p>
-              )}
-            </>
-          ),
+          notes: <ReviewNotes synthetic={synthetic} idNote={idNote} />,
           submit: (
             <div className="grid gap-3">
               <ReviewApproval
-                blocker={undecided || synthetic || modelVerified ? blocker : ""}
+                blocker={shownBlocker}
                 approved={approved}
                 disabled={!!walkthroughBlocker || !checksComplete || locked}
                 onApprove={onApprove}
               />
               <ReviewSubmit
+                blocker={shownBlocker}
+                reviewOnly={reviewOnly}
                 modelVerified={modelVerified}
                 synthetic={synthetic}
                 checksComplete={checksComplete && !walkthroughBlocker}
@@ -298,7 +301,7 @@ export function ReviewConfirmation({
 function submitBlocker(undecided: number, approved: boolean) {
   if (undecided > 0)
     return `${String(undecided)} ${undecided === 1 ? "decision" : "decisions"} left before you can approve.`;
-  return approved ? "" : "Approve the summary to enable Submit.";
+  return approved ? "" : "Approve the summary before submitting.";
 }
 
 function SubmissionCost({ synthetic, capText }: { synthetic: boolean; capText: string | null }) {

@@ -1,3 +1,4 @@
+import { SectorRvBanner } from "./SectorRvBanner";
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import { ChevronDown, File05, Folder } from "@untitledui/icons";
 import { FileUpload } from "@/components/application/file-upload/file-upload-base";
@@ -419,6 +420,11 @@ export function DocumentFields({
             </span>
           ) : null}
         </p>
+        <SectorRvBanner
+          readiness={view.sectorRv}
+          liveRun={!view.synthetic}
+          caseKind={view.run.case_kind}
+        />
         {legend.length > 0 && (
           <div aria-hidden="true">
             <Legend items={legend} />

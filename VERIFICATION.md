@@ -61,6 +61,19 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   captured markup and screenshots. Local permission rules prevented a live detector overlay.
   Owner merge approval is pending.
 
+## 2026-11-30 — Administration addendum to PR 226
+
+- Starting PR head `18b364b52`, target base `7ec20130b`. Local Chrome with stand-in identities exercised re-enable, fresh sign-in with the original role, analyst-name validation and the saved name in issuer run setup. Read-only and local device roles were checked against the screen controls and service permissions.
+- Two pending proposals remained actionable with 201 approved sources. Resolving both yielded zero. Service failure showed the count as unavailable. The UI distinguishes the monthly Signal AI cap from the issuer’s per-run spending cap. Confidence review reproduced and repaired a stale pending count after Back navigation.
+- Independent review reproduced two stale decisions in the pending queue. A second Admin could overwrite a completed decision, and a removed proposal’s identifier could be assigned to a new source. The repair binds each decision to the reviewed version of a still-pending proposal.
+- Desktop and portrait fidelity checks covered the Administration links, account directory, name dialog and pending proposals. The narrow directory repeats the account name alongside its actions. The private D-06 ledger retains the browser captures and final candidate identity. The scope is offline and stand-in Microsoft sign-in.
+
+## 2026-11-30 — Connected app access and Help
+
+- Base `7ec20130b`. Eleven local browser journeys exercised first-visit registration guidance, account-menu promotion from Reader to Analyst, Analyst summary and spending cap, local Admin access to Signal Accounts, unsigned workspace settings, and Help in both app shells. A synthetic preview issuer supported opening its source drawer, Evidence page and Deliverables. No paid run or office tenant was used.
+- Presentation fidelity was checked in Chrome 158 at desktop and phone widths, using the actual routes, account endpoint and Signal controls. Review corrected an approval message that promised to enable a separately blocked Submit, qualified the notification instructions for signed-in profiles and reduced wrapping in the narrow header. Direct and trailing-slash routes, refresh, keyboard navigation and unavailable preview links are covered.
+- Focused frontend and HTTP tests, TypeScript, changed-file ESLint and Prettier, and the Python changed-code gate passed. The access-help coordinator ledger retains candidate-specific proof, browser captures and review disposition.
+
 ## 2026-11-30 — Local backlog reconciliation on `7ec20130b`
 
 - Rechecked the two failing weekly-suite files from `71e13372`. A clean archive of `7ec20130b` passed all 58 focused cases on Ubuntu 24.04 x86-64 under emulation with Python 3.13.15, uv 0.12.5 and locked dev/work-pc dependencies. This covers standing portfolios and the two audit-manifest failures.
@@ -948,47 +961,3 @@ focus and blur. The marker and row still receive their own activation callbacks.
   table omits "Cumulative leverage"; a liquidity trace shows pages with no passage;
   `changes.py:832` can emit a code as a module title; Calendar prints "Published Not supplied" on
   every row; Coverage has no Short snapshot column.
-
-## 2026-11-25 — All-screens design review and fixes; blue accent; no module codes; desktop only
-
-- Scope: the connected frontend on `claude/screen-review-fable-agents-3cdf56`, uncommitted (254 files).
-  Owner's rulings (2026-11-25): "review all screens and apply all relevant /impeccable skills";
-  "apply all fixes once the reviews finish"; "change the green used throughout to blue" and "change
-  those greens to blue too"; "remove module IDs" and "remove module IDs from evidence and trace
-  drawer too"; "no phone screen related work, app is only desktop". Recorded in `DESIGN.md`,
-  `PRODUCT.md` and `docs/design/screen-map.md`.
-- Review: eight screen groups (shell/Library/Coverage, Run start, Run activity/progress, Overview,
-  Changes/Calendar/History, Modules, Forecast, Evidence/trace drawer/export), each a design critique
-  then detector and rendered check: 0 P0, 21 P1, 65 P2, 24 P3. Findings that occur only below
-  1024 px were dropped. Each group's reviewer applied its own findings, then looked at its rendered
-  screens at 1440, 1280 and 1024 and fixed what it saw.
-- Changed: accent teal → blue `#1D4ED8` (Info is slate; chart series 2 plum, 5 violet long-dashed,
-  6 light blue; HTML Model, Signal and Teams positives the same blue). Module codes are drawn
-  nowhere; `moduleName`, `serviceText` and `readerText` rename exact methodology codes only, so
-  "CP-backed" and "CP-10" stay as written. "Start run" is the one primary action in the top bar.
-  Motion for live run state with a still cue under reduced motion. Three source files whose names
-  differed only by case (`moduleFrame.ts`, `evidenceSearch.ts`, `moduleRecords.ts`) are renamed
-  `…Model.ts`; before that the build failed on macOS.
-- Fidelity check (presentation change): `check-render.cjs --widths 1440,1280,1024 --stress` on a
-  fresh synthetic Northbridge run (`proof.serve`, no provider call): Library, Coverage, Run
-  activity, Run progress, Run start, Overview, Changes, Forecast, Evidence, Calendar, History and
-  the 14 delivered module pages: 75 of 75 pass. `drive-synthetic-run.cjs` completed the wizard,
-  the confirmation dialog and the run on the changed interface. Scope: layout and states on
-  synthetic text; not a check of content against a real run.
-- Gates (web): lint, format, typecheck, audit, knip, duplication, script tests, build and the
-  file check exit 0; vitest 463 files, 7,986 tests pass, coverage 96.7% statements. Python:
-  `tools/quality_gate.py` 0 findings; `tests/test_brand_tokens.py` 11 pass (its four expected
-  greens changed to the web register's values on the owner's instruction).
-  `tests/test_package_react_windows.py::test_selected_sources_include_the_react_design_specs`
-  fails until the design documents are committed: it compares `HEAD` with the working tree.
-- Left open: Overview row 5 leaves about 330 px blank in Forward path at 1280 and the header chips
-  wrap to three lines at 1024; the trace tooltip can cover a neighbouring control
-  (`report/PublishedTrace.tsx`); a waiting row repeats the held reason (`runActivityParts.tsx`);
-  the validation lead repeats the bottom line as its fallback (three tests pin it); the confidence
-  meter on a blocked module and the "14 against 15 modules" wording on Run start need the owner;
-  the older static library's `--green` (`apps/issuer-library`) and the Teams mockup are unchanged.
-- Not verified: paid mode on Run start (not rendered); a real Running run (states drawn from
-  fixtures); module leads with no delivered output in the synthetic run (CP-1B, 1C, 1D, 2H, 3D, 4C,
-  L10); print through the OS dialog (Playwright `page.pdf` only); the last small edits of the
-  rendered round were gate-checked on the rebuilt pages, not each looked at; the full Python suite;
-  Windows and Linux builds after the renames; no whole-branch adversarial review has run.

@@ -1,3 +1,4 @@
+import { displayDocuments } from "./documentFamilies";
 import {
   getLatestIssuerRun,
   getPriorInputs,
@@ -278,6 +279,7 @@ export type IntakeView = {
   inspected: Map<string, string>;
   ignored: Map<string, string>;
   shownDocs: DocumentRecord[];
+  sectorRv?: Reading["sector_rv"];
   read: boolean;
   inspections: number;
   attachments: Partial<Record<Attachment, string>>;
@@ -353,7 +355,7 @@ export function intakeDocuments(
   copied: boolean,
   sameContent: Record<string, string> = {},
 ) {
-  const shownDocs = reading?.documents ?? [];
+  const shownDocs = displayDocuments(reading);
   const inspected = new Map(shownDocs.map((doc) => [storedName(doc), documentDescription(doc)]));
   const ignored = new Map(
     (reading?.ignored ?? []).map((item) =>

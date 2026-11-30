@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { UTILITY_AREAS } from "../../shell/utilityAreas";
 import { Workspace } from "./Workspace";
 import { AccountControl } from "./AccountControl";
 import { Skeleton } from "@/components/gap/Skeleton";
@@ -52,6 +53,10 @@ function page<P extends object>(load: () => Promise<ComponentType<P>>) {
 }
 
 const ReportLibrary = page(() => import("./LibraryIndex").then((file) => file.ReportLibrary));
+const AccountSettings = page(() =>
+  import("./AccountSettings").then((file) => file.AccountSettings),
+);
+const HelpPage = page(() => import("./HelpPage").then((file) => file.HelpPage));
 const Coverage = page(() => import("./Coverage").then((file) => file.Coverage));
 const ReportReader = page(() => import("./ReportLibrary").then((file) => file.ReportReader));
 const RunActivity = page(() => import("./RunActivity").then((file) => file.RunActivity));
@@ -86,10 +91,12 @@ const COVERAGE: Section = { area: "coverage", href: "/coverage" };
 const RUNS: Section = { area: "run", href: "/runs", label: "Run activity" };
 const SIGNAL: Section = { area: "signal", href: "/signal" };
 
-/** A read-only preview shows the library and coverage; Signal is listed where the server hosts Signal. */
+/** Help and account information are available in every connected mode. */
 function sectionsFor(readOnly: boolean, signal: boolean): Section[] {
-  if (readOnly) return [LIBRARY, COVERAGE];
-  return signal ? [LIBRARY, COVERAGE, RUNS, SIGNAL] : [LIBRARY, COVERAGE, RUNS];
+  const sections = [LIBRARY, COVERAGE];
+  if (!readOnly) sections.push(RUNS);
+  if (signal && !readOnly) sections.push(SIGNAL);
+  return [...sections, ...UTILITY_AREAS];
 }
 
 const START_ACTION = { href: "/start", label: "Start run" };
@@ -114,7 +121,7 @@ function reportFolder(path: string) {
 const RUN = /^\/run\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,79})\/?$/;
 
 type Route =
-  | { kind: "workspace"; signal: boolean }
+  | { kind: "workspace" | "settings" | "help"; signal: boolean }
   | { kind: "library" }
   | { kind: "coverage" }
   | { kind: "run-list" }
@@ -128,6 +135,8 @@ type Route =
 function routeOf(path: string, signal: boolean, signedIn = false): Route {
   if (signedIn && (path === "/workspace" || path === "/workspace/"))
     return { kind: "workspace", signal };
+  if (path === "/settings" || path === "/settings/") return { kind: "settings", signal };
+  if (path === "/help" || path === "/help/") return { kind: "help", signal };
   if (path === "/" || path === "/index.html") return { kind: "library" };
   if (path === "/coverage" || path === "/coverage/") return { kind: "coverage" };
   if (path === "/runs" || path === "/runs/") return { kind: "run-list" };
@@ -153,6 +162,8 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
   if (route.kind === "report")
     return ReportReader.ask().then(reads(snapshotAddress(route.id)), unloaded);
   if (route.kind === "coverage") return Coverage.ask().then(reads(COVERAGE_ADDRESS), unloaded);
+  if (route.kind === "settings") return AccountSettings.ask().catch(unloaded);
+  if (route.kind === "help") return HelpPage.ask().catch(unloaded);
   if (readOnly) return Promise.resolve();
   if (route.kind === "start") return StartRun.ask().catch(unloaded);
   if (route.kind === "run-list") return RunActivity.ask().catch(unloaded);
@@ -163,14 +174,21 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
 
 function areaOf(route: Route): Area | null {
   if (route.kind === "workspace") return null;
-  if (route.kind === "signal") return "signal";
-  if (route.kind === "coverage") return "coverage";
+  if (
+    route.kind === "signal" ||
+    route.kind === "coverage" ||
+    route.kind === "settings" ||
+    route.kind === "help"
+  )
+    return route.kind;
   return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
     ? "run"
     : "library";
 }
 
 function routeTitle(route: Route) {
+  if (route.kind === "help") return "Help";
+  if (route.kind === "settings") return "Account & settings";
   if (route.kind === "workspace") return "Workspace";
   if (route.kind === "start") return "Start a run";
   if (route.kind === "run-list") return "Run activity";
@@ -198,6 +216,16 @@ function CurrentPage({
   signalProfileRevision: number;
   signIn: boolean;
 }) {
+  if (route.kind === "settings")
+    return (
+      <AccountSettings
+        signIn={signIn && mode === "live" && !readOnly}
+        readOnly={readOnly}
+        signal={route.signal}
+        profileRevision={signalProfileRevision}
+      />
+    );
+  if (route.kind === "help") return <HelpPage signal={route.signal} readOnly={readOnly} />;
   if (route.kind === "workspace") return <Workspace signal={route.signal} />;
   if (route.kind === "library") return <ReportLibrary readOnly={readOnly} />;
   if (route.kind === "coverage") return <Coverage readOnly={readOnly} />;

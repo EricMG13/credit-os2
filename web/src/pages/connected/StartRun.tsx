@@ -30,6 +30,7 @@ import { checkQuestionFocus, runModules } from "./start/focus";
 import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start/rows";
 import { sendableModuleOptions, sendableValuation } from "./start/valuation";
 import { Breadcrumb } from "./layout";
+import { TextLink } from "../run/TextLink";
 import { carryAccepted } from "./start/limits";
 import { CUSTOM, CUSTOM_EFFORTS, OFFERED } from "./start/customSelection";
 import { ANALYST_NAME_RULE, isAnalystName } from "./start/analystName";
@@ -339,8 +340,11 @@ export function StartRun({
         <div className="mt-6 max-w-3xl rounded-ds-lg border border-border-subtle bg-surface-card p-6">
           <p className="text-body text-text-secondary">
             Your Reader profile can view run setup, but only an Analyst or Admin can prepare or
-            submit a run.
+            submit a run. Ask an administrator for an Analyst access passcode.
           </p>
+          <div className="mt-3">
+            <TextLink href="/settings">Account &amp; settings</TextLink>
+          </div>
         </div>
       ) : error ? (
         <div className="mt-6">
@@ -1442,6 +1446,7 @@ function IntakeForm({
     inspected,
     ignored,
     shownDocs,
+    sectorRv: reading?.sector_rv,
     read: reading !== undefined,
     inspections,
     attachments,
