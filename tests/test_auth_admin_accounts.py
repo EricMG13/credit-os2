@@ -191,6 +191,53 @@ def test_admin_disable_updates_safe_summary_and_blocks_old_session(signed_app) -
     assert (status, json.loads(body)) == (401, {"error": "sign in first"})
 
 
+def test_enable_requires_fresh_sign_in_and_preserves_analyst_profile(signed_app) -> None:
+    browser, provider, accounts_dir, _ = signed_app
+    _, token = create_account(accounts_dir, "Directory Admin", "admin")
+    admin_cookie = f"{COOKIE}={token}"
+    flow, callback, _ = _begin_flow(browser, provider)
+    status, _, headers = _callback_request(browser, flow, callback)
+    assert status == 303
+    old_cookie = f"{COOKIE}={_session_token(headers)}"
+    target = json.loads(browser.request("GET", "/auth/me", cookie=old_cookie)[1])["account"]["id"]
+    path = f"/auth/accounts/{target}"
+    assert (
+        browser.request(
+            "POST", f"{path}/profile-type", cookie=admin_cookie, body=b'{"profile_type":"analyst"}'
+        )[0]
+        == 200
+    )
+    assert browser.request("POST", f"{path}/disable", cookie=admin_cookie, body=b"")[0] == 200
+    assert browser.request("POST", f"{path}/enable", cookie=admin_cookie, body=b"x")[0] == 400
+    status, data, _ = browser.request("POST", f"{path}/enable", cookie=admin_cookie, body=b"")
+    assert status == 200
+    assert json.loads(data)["account"]["disabled"] is False
+    assert browser.request("GET", "/auth/accounts", cookie=old_cookie)[0] == 401
+
+    provider.declare_signature("valid")
+    flow, callback, _ = _begin_flow(browser, provider)
+    status, _, headers = _callback_request(browser, flow, callback)
+    assert status == 303
+    fresh_cookie = f"{COOKIE}={_session_token(headers)}"
+    assert browser.request("POST", f"{path}/enable", cookie=admin_cookie, body=b"")[0] == 200
+    status, data, _ = browser.request("GET", "/auth/me", cookie=fresh_cookie)
+    assert status == 200
+    account = json.loads(data)["account"]
+    assert (account["id"], account["profile_type"]) == (target, "analyst")
+    assert json.loads(browser.request("GET", "/connected/context", cookie=fresh_cookie)[1])[
+        "run_access"
+    ] == {"can_prepare": True, "analyst_name": None}
+    names = ((b'{"analyst_name":"Ana R"}', 200), (b'{"analyst_name":"Ana Reyes"}', 400))
+    for body, expected in names:
+        assert (
+            browser.request("POST", f"{path}/analyst-name", cookie=admin_cookie, body=body)[0]
+            == expected
+        )
+        status, data, _ = browser.request("GET", "/connected/context", cookie=fresh_cookie)
+        assert status == 200
+        assert json.loads(data)["run_access"] == {"can_prepare": True, "analyst_name": "Ana R"}
+
+
 def test_mutation_missing_target_and_out_of_range_id_do_not_echo_input(signed_app) -> None:
     browser, _, accounts_dir, _ = signed_app
     _, token = create_account(accounts_dir, "Missing Target Admin", "admin")
@@ -365,12 +412,12 @@ def test_real_sign_in_admin_mutations_and_log_secrecy(
 
 
 @pytest.mark.parametrize("role", ["reader", "analyst"])
-@pytest.mark.parametrize("action", ["disable", "profile-type"])
+@pytest.mark.parametrize("action", ["disable", "enable", "profile-type"])
 def test_non_admin_cannot_mutate_accounts(signed_app, role: str, action: str) -> None:
     browser, _, accounts_dir, _ = signed_app
     _, token = create_account(accounts_dir, f"Test {role.title()}", role)
     target, _ = create_account(accounts_dir, "Target Account", "reader")
-    payload = b"" if action == "disable" else b'{"profile_type":"analyst"}'
+    payload = b"" if action != "profile-type" else b'{"profile_type":"analyst"}'
     status, body, _ = browser.request(
         "POST",
         f"/auth/accounts/{target.id}/{action}",

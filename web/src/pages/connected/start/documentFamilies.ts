@@ -1,3 +1,22 @@
+import type { Reading } from "../api";
+
+const RV_KINDS = {
+  formula_bearing: "Sector RV workbook (Bloomberg formulas)",
+  replay_fixture: "Sector RV workbook (development replay)",
+} as const;
+
+/** A specialist workbook inspection supplies the display label for its exact source only. */
+export function displayDocuments(reading?: Reading) {
+  if (!reading?.sector_rv?.workbooks.length) return reading?.documents ?? [];
+  const bySource = new Map(
+    reading.sector_rv.workbooks.map((book) => [book.source_name, RV_KINDS[book.classification]]),
+  );
+  return reading.documents.map((doc) => {
+    const kind = bySource.get(doc.source);
+    return kind ? { ...doc, kind } : doc;
+  });
+}
+
 /** The slots of the category palette a document family may use: 1, 2 and 7 are left to status and chrome (C6). */
 type Slot = 3 | 4 | 5 | 6 | 8;
 
@@ -31,7 +50,11 @@ const FAMILIES: readonly { name: string; slot: Slot; kinds: readonly string[] }[
       "commitment_letter",
     ],
   },
-  { name: "Market data", slot: 6, kinds: ["ratings", "market_quotes", "peer_data"] },
+  {
+    name: "Market data",
+    slot: 6,
+    kinds: ["ratings", "market_quotes", "peer_data", ...Object.values(RV_KINDS)],
+  },
 ];
 
 const OTHER = { name: "Other", slot: 8 } as const;

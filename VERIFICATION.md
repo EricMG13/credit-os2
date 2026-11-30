@@ -11,6 +11,19 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Presentation fidelity covered synthetic Forecast Path, Cash and Breaks at 1024 × 900 and 1440 × 900. The candidate preserved width floors, fractional rounding, fallback and positive-width retention. The FY2026E table showed 1.23x, 1.80x and 500. Independent Impeccable review checked chart/table switching and the source drawer. The paired detector replay found identical results on distinct clean served builds. Chrome and Edge passed the offline connected journey, with zero non-loopback page requests.
 - Independent whole-branch review was CLEAN (H0/M0/L0). Private browser artifacts are `run-cY9IFx` and `run-h9ln2t`. [Sweep evidence and limits](docs/sweeps/final-audit-sweep/runs/2026-11-30/report.md).
 
+## 2026-11-30 — Administration addendum to PR 226
+
+- Starting PR head `18b364b52`, target base `7ec20130b`. Local Chrome with stand-in identities exercised re-enable, fresh sign-in with the original role, analyst-name validation and the saved name in issuer run setup. Read-only and local device roles were checked against the screen controls and service permissions.
+- Two pending proposals remained actionable with 201 approved sources. Resolving both yielded zero. Service failure showed the count as unavailable. The UI distinguishes the monthly Signal AI cap from the issuer’s per-run spending cap. Confidence review reproduced and repaired a stale pending count after Back navigation.
+- Independent review reproduced two stale decisions in the pending queue. A second Admin could overwrite a completed decision, and a removed proposal’s identifier could be assigned to a new source. The repair binds each decision to the reviewed version of a still-pending proposal.
+- Desktop and portrait fidelity checks covered the Administration links, account directory, name dialog and pending proposals. The narrow directory repeats the account name alongside its actions. The private D-06 ledger retains the browser captures and final candidate identity. The scope is offline and stand-in Microsoft sign-in.
+
+## 2026-11-30 — Connected app access and Help
+
+- Base `7ec20130b`. Eleven local browser journeys exercised first-visit registration guidance, account-menu promotion from Reader to Analyst, Analyst summary and spending cap, local Admin access to Signal Accounts, unsigned workspace settings, and Help in both app shells. A synthetic preview issuer supported opening its source drawer, Evidence page and Deliverables. No paid run or office tenant was used.
+- Presentation fidelity was checked in Chrome 158 at desktop and phone widths, using the actual routes, account endpoint and Signal controls. Review corrected an approval message that promised to enable a separately blocked Submit, qualified the notification instructions for signed-in profiles and reduced wrapping in the narrow header. Direct and trailing-slash routes, refresh, keyboard navigation and unavailable preview links are covered.
+- Focused frontend and HTTP tests, TypeScript, changed-file ESLint and Prettier, and the Python changed-code gate passed. The access-help coordinator ledger retains candidate-specific proof, browser captures and review disposition.
+
 ## 2026-11-30 — Local backlog reconciliation on `7ec20130b`
 
 - Rechecked the two failing weekly-suite files from `71e13372`. A clean archive of `7ec20130b` passed all 58 focused cases on Ubuntu 24.04 x86-64 under emulation with Python 3.13.15, uv 0.12.5 and locked dev/work-pc dependencies. This covers standing portfolios and the two audit-manifest failures.
@@ -959,39 +972,3 @@ Scope: `src/deploy_workflow/http_base.py`, the one override in `run_start/servic
 - Test changes: the forwarder's upstream tests, the `--signal-url`/`signal_link` tests, three start tests of the removed server and its per-address and deadline tests went with their subjects. One expected value changed: a POST body that stalls gets no reply and one log line (the 400 "the request body did not arrive" was only ever sent on Signal's own port). Three inputs changed to the application's rules, which the forwarder already applied: no body on DELETE (two tests), a 400-character search text (the 5,000-character one is now sent through `service.answer`).
 - Differences from the spec: section 7's search still finds the removed names in tests that assert they are absent or refused, in the packaging purge list and in dated records; comments and two test titles in `web/src` beyond `connected-main.tsx` were reworded; the 502 branch of the web client is kept for a proxy on the way.
 - Not verified: no real browser was driven for this change; no live feed, SEC, FRED, publisher or model request was made, so the hosted loop's first live fetch and first paid pass are unproven; `python -m react_frontend` was not left running for hours. `tests/test_reporting_currency_proof.py` fails 2 of 5 (Forecast rows, GBP and CHF) on this tree and identically on `main` `51687ad` alone; it passed before the merge. Open for the owner: whether audit ruling R8 (the application works offline) needs a recorded exception now that approved sources are fetched in the application's process (spec 4.5); `python -m react_frontend` configures no logging, so Signal's INFO lines and timestamps that `signal serve` printed are gone while `/signal/api/status` still says "see the log"; the unused per-address and deadline hooks left in `http_base.py`; the ruling `2026-11-25-signal-ai-pass.md` still says "the Signal service".
-
-## 2026-11-25 — Signal: issuers, filings, daily market post, source logos; screens to the redesign
-
-Scope: `src/deploy_workflow/signal/` (issuers, filings, market, logos, migration 7) and
-`web/src/pages/signal/` at the merge with main `f6cebbd`. Spec:
-`docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md`.
-
-- No SEC, FRED or publisher request and no model call was made by the build or its tests; a
-  test guard fails any Signal test that reaches the real network. EDGAR and FRED documents in
-  tests are synthetic, written in the published formats.
-- Lead's runs on the merged state: 1,745 tests in `tests/test_signal_*.py` pass; 357 server,
-  run start, pathway and packaging tests pass; quality gate 0 findings in 105 changed files;
-  `lint-imports` 3 contracts kept; strict mypy clean on 47 files. Web: 67 files, 1,639 tests in
-  the Signal, shell, app, connected-app and style suites pass; lint, typecheck, format, knip,
-  duplication, build, script tests and file gates exit 0.
-- Real browser (Chromium, seeded service, `react_frontend --signal-url`, 1280 and 375 px): the
-  98 functional checks of every earlier control pass on the merged build. The new issuer pages,
-  Filings tab, market card and logos were NOT driven in a browser; they are covered by unit and
-  rendering tests only.
-- Review: one adversarial round on the backend (format gating, the SEC contact string, approval,
-  market arithmetic against an independent oracle on 30,000 generated files, issuer matching
-  against an oracle) found one top finding (filings and market posts reaching digests and the
-  digest model call) and others; all were fixed test first and the oracle probes rerun with 0
-  mismatches. The fix pass, the logo service and the React wiring for these features have had
-  no independent review.
-- Presentation (fidelity scope: the Signal screens only). Brought to `DESIGN.md`: channel list
-  as a tile beside the page from 960 px, Channels button and left panel below; type ramp, radii,
-  no card shadows, 32 px controls and 44 px on a phone; mono numerals for counts, times and
-  dates. New: Issuers in the channel list, an issuer page, a Filings tab, the market post as a
-  dated table in its card, Settings → Issuers, source logos in the letter tiles (from `data:`
-  URLs built from the service's JSON, never another site's address). Today's page asks for
-  snapshot format 2; format 1 is unchanged for any other caller.
-- Known limits: the top bar wraps to two rows between 480 and 589 px with four areas (shell);
-  reader words "n.a." and service refusals naming ids; "AT&T", "3M", "GE" need a longer alias;
-  stores opened by earlier commits of this branch are refused; the first live SEC, FRED and icon
-  fetches are unproven; the ICE BofA series' terms are for the owner to confirm.
