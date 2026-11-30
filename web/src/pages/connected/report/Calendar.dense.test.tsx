@@ -81,7 +81,7 @@ it("F1: six day events after an earlier one keep their dates and full names", ()
     ...names.map((name, at) => row(`2026-12-${String(21 + at)}`, "day", name)),
   ]);
   names.forEach((name, at) => {
-    const date = `2026-12-${String(21 + at)}`;
+    const date = `${String(21 + at)} Dec 2026`; // §1.1 Calendar day notation.
     const button = axis.getByRole("button", { name: new RegExp(`^${name},`) });
     expect(labelOf(button)).toHaveTextContent(date);
     expect(labelOf(button)).toHaveTextContent(name);
@@ -108,13 +108,16 @@ it("F1: a label inside a quarter span may use the span's full width", () => {
     row("2026-08-15", "day", "Closing"),
     ...others,
   ]);
-  const quarter = axis.getByRole("button", { name: /^Refinancing of the term loan, 2026-Q2/ });
+  const quarter = axis.getByRole("button", { name: /^Refinancing of the term loan, Q2-26/ }); // §1.1.
   const label = labelOf(quarter);
   expect(label).toHaveAttribute("data-label-side", "inside");
   expect(maxOf(quarter)).toBeGreaterThan(500);
-  expect(maxOf(quarter)).toBeGreaterThanOrEqual(needed("2026-Q2", "Refinancing of the term loan"));
+  expect(maxOf(quarter)).toBeGreaterThanOrEqual(needed("Q2-26", "Refinancing of the term loan"));
   axis.getAllByRole("button").forEach((button) => {
-    const date = /, (\d{4}-[\dQ-]+),/.exec(button.getAttribute("aria-label") ?? "")?.[1] ?? "";
+    const date = /, (\d{1,2} [A-Z][a-z]{2} \d{4}|Q[1-4]-\d{2}),/.exec(
+      button.getAttribute("aria-label") ?? "",
+    )?.[1];
+    if (!date) throw new Error("Expected a day or quarter label");
     expect(labelOf(button)).toHaveTextContent(date);
   });
 });
@@ -137,7 +140,7 @@ it("F1: narrowing the names is kept only when it saves rows, and the dates stay"
     row("2026-06-01", "day", "Rating review"),
   ]);
   const first = loose.getByRole("button", { name: /^Annual report publication/ });
-  expect(maxOf(first)).toBeGreaterThanOrEqual(needed("2026-02-01", "Annual report publication"));
+  expect(maxOf(first)).toBeGreaterThanOrEqual(needed("1 Feb 2026", "Annual report publication")); // §1.1.
 });
 
 /** Pixels from the plot's left edge to the far edge of a tick label, from its drawn position. */
@@ -166,9 +169,10 @@ it("writes the year on the first tick of each calendar year, also when the step 
   const text = (key: string) =>
     document.querySelector(`[data-axis-tick-label='${key}']`)?.textContent;
   expect(document.querySelector("[data-axis-tick-label='2026-01']")).toBeNull();
-  expect(text("2025-04")).toBe("Apr 2025");
+  // §1.1 compacts first-in-year tick text; tick keys stay written.
+  expect(text("2025-04")).toBe("Apr-25");
   expect(text("2025-06")).toBe("Jun");
-  expect(text("2026-02")).toBe("Feb 2026");
+  expect(text("2026-02")).toBe("Feb-26");
   expect(text("2026-04")).toBe("Apr");
 });
 

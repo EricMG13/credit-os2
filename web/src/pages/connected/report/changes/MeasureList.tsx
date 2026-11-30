@@ -127,11 +127,13 @@ function MeasureRow({
                 />
               )}
               <Figure className="text-small">{delta}</Figure>
-              {tone && (
+              {tone ? (
                 <span className={cx("inline-flex", SHAPE_INK[tone])}>
                   <ToneMark tone={tone} />
                 </span>
-              )}
+              ) : sign !== 0 && sign !== null ? (
+                <span>{sign === 1 ? "up" : "down"}</span>
+              ) : null}
             </span>
           )}
           {href && (

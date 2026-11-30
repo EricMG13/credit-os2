@@ -3,6 +3,7 @@ import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { StatusShape } from "@/components/status/shapes";
 import { cx } from "@/utils/cx";
+import { periodLabel } from "@/utils/periodLabel";
 import type { SourceTable } from "./visualData";
 
 export const EVENT_HEADERS = [
@@ -24,8 +25,11 @@ export const isPeriod = (event: { from: number; to: number }) => event.to > even
 export const endOf = (event: { from: number; to: number }) =>
   isPeriod(event) ? event.to + DAY : event.from;
 
+/** A day retains its day precision; dates and spans used for placement remain as recorded. */
+export const eventDateLabel = (date: string) => periodLabel(date, { kind: "event" });
+
 /**
- * The range the events cover, in the events' own recorded date text: the first event's date and
+ * The range the events cover, in display notation: the first event's date and
  * the date of the event that reaches furthest. Null when they read the same, so a lone event
  * prints no range. No computed or padded date is ever returned.
  */
@@ -43,7 +47,9 @@ export function recordedRange(events: { date: string; from: number; to: number }
         : best,
     null,
   );
-  return first && last && first.date !== last.date ? { first: first.date, last: last.date } : null;
+  return first && last && first.date !== last.date
+    ? { first: eventDateLabel(first.date), last: eventDateLabel(last.date) }
+    : null;
 }
 
 /** How a span is drawn, by recorded status category. */
@@ -228,7 +234,7 @@ function Marker({
     <button
       type="button"
       tabIndex={-1}
-      aria-label={`${event.event}, ${date}, ${precision}, ${status}`}
+      aria-label={`${event.event}, ${eventDateLabel(date)}, ${precision}, ${status}`}
       aria-controls={rowId}
       data-event-category={category}
       data-event-precision={precision}
@@ -396,7 +402,7 @@ function EventRow({
     >
       <div className="flex items-center gap-2 @3xl:contents">
         <span className="tabular-nums text-text-secondary">
-          {event.date} · {event.precision}
+          {eventDateLabel(event.date)} · {event.precision}
         </span>
         <span className="flex items-center gap-1 self-center text-text-secondary @3xl:h-[22px] @3xl:self-start">
           <Mark category={event.category} />
@@ -429,7 +435,7 @@ function EventRow({
         className={cx("grid gap-0.5 text-text-secondary @3xl:col-start-3 @3xl:col-end-[-1]", wide)}
       >
         <p>{event.status}</p>
-        <p>Published {event.published}</p>
+        <p>Published {eventDateLabel(event.published)}</p>
         {showSource ? <p>{event.source}</p> : null}
       </div>
     </li>

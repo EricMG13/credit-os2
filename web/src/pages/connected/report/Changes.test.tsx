@@ -101,18 +101,19 @@ describe("connected report Changes", () => {
     });
     const tile = screen.getByRole("region", { name: "Maturities then and now" });
     const walls = within(within(tile).getByRole("region", { name: "Maturity walls" }));
-    expect(walls.getAllByText("Not stated")).toHaveLength(1);
+    // §1.2: both an absent value and a declared gap are dashes, not zero.
+    expect(walls.getAllByText("–")).toHaveLength(2);
     expect(walls.getByText("1,250m")).toBeInTheDocument();
-    expect(walls.getByText("Not supplied: schedule absent")).toBeInTheDocument();
     expect(walls.getByText("2030 and thereafter")).toBeInTheDocument();
-    expect(walls.getByText("0", { exact: true })).toBeVisible();
+    expect(walls.getByText("$0m", { exact: true })).toBeVisible();
     fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
     const values = within(tile).getByRole("table");
-    const missing = within(values).getByRole("row", { name: /FY2027/ });
-    expect(within(missing).queryByText("0", { exact: true })).toBeNull();
-    expect(within(missing).getByText("1250", { exact: true })).toBeInTheDocument();
+    const missing = within(values).getByRole("row", { name: /FY27/ }); // §1.1.
+    expect(within(missing).queryByText("$0m", { exact: true })).toBeNull();
+    expect(within(missing).getByText("–")).toBeInTheDocument();
+    expect(within(missing).getByText("$1,250m", { exact: true })).toBeInTheDocument();
     expect(
-      within(within(values).getByRole("row", { name: /FY2026/ })).getByText("0", { exact: true }),
+      within(within(values).getByRole("row", { name: /FY26/ })).getByText("$0m", { exact: true }),
     ).toBeVisible();
   });
 
@@ -210,8 +211,8 @@ describe("connected report Changes", () => {
     expect(within(big).getByText("Cause: Unresolved")).toBeVisible();
     expect(within(big).getByText("Cover is thinner")).toBeVisible();
     expect(within(small).getByText("Cause: New period")).toBeVisible();
-    expect(within(big).getByText("2x (FY2025)")).toBeVisible();
-    expect(within(big).getByText("4x (FY2026)")).toBeVisible();
+    expect(within(big).getByText("2.00x (FY25)")).toBeVisible(); // §1.1–1.2 reader notation.
+    expect(within(big).getByText("4.00x (FY26)")).toBeVisible();
     expect(big.querySelector('[data-mark="dumbbell"]')).not.toBeNull();
   });
 
@@ -336,7 +337,7 @@ describe("connected report Changes", () => {
         .className,
     ).toMatch(/text-h2/);
     expect(within(verdict).getByText("A second paragraph follows.")).toBeVisible();
-    expect(within(verdict).getByText("Earlier run, as of 31 March 2025")).toBeVisible();
+    expect(within(verdict).getByText("Earlier run, as of 31 Mar 2025")).toBeVisible(); // §1.1.
     expect(within(verdict).getByText(/Stance, earlier → current/)).toBeVisible();
   });
 
@@ -1390,7 +1391,8 @@ describe("connected report Changes", () => {
       expect(unresolved.querySelector('[data-mark="dumbbell"] [data-current]')?.className).toMatch(
         /bg-text-secondary/,
       );
-      expect(unresolved.querySelector("[data-change]")).toHaveTextContent("-$4m");
+      // §1.2: display the growth rate, not the written delta used in Evidence.
+      expect(unresolved.querySelector("[data-change]")).toHaveTextContent("–0.5% vs FY24");
       expect(rowOf("Revenue").querySelector("[data-change]")).toHaveTextContent("better");
     });
 

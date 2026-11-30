@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { cx } from "@/utils/cx";
 import { Segmented } from "@/components/kit/Segmented";
+import { periodLabel } from "@/utils/periodLabel";
 import { changesSentence } from "../api";
 import {
   comparisonRows,
@@ -39,7 +40,6 @@ const LEDGER_REGISTER = "Limitations ledger";
 import { LINK, PassageBody, PassageTile } from "./changes/PassageTile";
 import { AnalysisTile, FactsTile, LeftoverTile, LedgerTile } from "./changes/Registers";
 import { comparisonTrace, maturityTraces } from "./comparisonTrace";
-import { asOfDate } from "../runFigures";
 import { Bento, GapNote, GapSentence, Tile } from "./overview/Tile";
 import { PublishedSource } from "./PublishedTrace";
 
@@ -200,11 +200,11 @@ function ComparedDates({ change }: { change: PublishedChanges }) {
   return (
     <p className="flex flex-wrap items-center gap-2 text-small text-text-secondary">
       <span className="cs-num rounded-ds-xs bg-surface-subtle px-2 py-1 whitespace-nowrap">
-        Earlier run, as of {asOfDate(prior.as_of)}
+        Earlier run, as of {periodLabel(prior.as_of, { kind: "as-of" })}
       </span>
       <ArrowRight aria-hidden="true" className="size-4 text-text-tertiary" />
       <span className="cs-num rounded-ds-xs bg-surface-selected px-2 py-1 whitespace-nowrap text-text-link">
-        This run, as of {asOfDate(current.as_of)}
+        This run, as of {periodLabel(current.as_of, { kind: "as-of" })}
       </span>
     </p>
   );

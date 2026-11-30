@@ -61,12 +61,13 @@ const widthOf = (button: HTMLElement) =>
 
 it("draws a period-only event as a span of its recorded width and a day event as a mark", () => {
   const axis = draw();
-  const day = axis.getByRole("button", { name: "Day event, 2027-06-30, day, Scheduled" });
+  // §1.1 changes the spoken labels, not the widths or raw placement dates.
+  const day = axis.getByRole("button", { name: "Day event, 30 Jun 2027, day, Scheduled" });
   expect(day).toHaveAttribute("data-event-shape", "mark");
   expect(day.querySelector("[data-span-bar]")).toBeNull();
   const spans = [
-    axis.getByRole("button", { name: "Quarter event, 2027-Q2, quarter, Scheduled" }),
-    axis.getByRole("button", { name: "Month event, 2026-11, month, Scenario — Conditional" }),
+    axis.getByRole("button", { name: "Quarter event, Q2-27, quarter, Scheduled" }),
+    axis.getByRole("button", { name: "Month event, Nov-26, month, Scenario — Conditional" }),
     axis.getByRole("button", { name: "Year event, 2028, year, Historical" }),
   ];
   spans.forEach((span) => {
@@ -94,7 +95,7 @@ it("positions events in proportion to their dates", () => {
 
 it("draws the as-of rule only for a valid date", () => {
   draw("2027-01-15");
-  expect(screen.getByText("As of 15 January 2027")).toBeInTheDocument();
+  expect(screen.getByText("As of 15 Jan 2027")).toBeInTheDocument(); // §1.1 as-of notation.
   expect(document.querySelector("[data-as-of-rule='2027-01-15']")).not.toBeNull();
 });
 
@@ -153,7 +154,7 @@ it("hides a lane when its legend entry is turned off", () => {
   draw();
   fireEvent.click(screen.getByRole("button", { name: "Scenario, 1 event" }));
   expect(screen.queryByRole("group", { name: "Scenario lane" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /Month event, 2026-11/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Month event, Nov-26/ })).toBeNull(); // §1.1.
   expect(screen.getByRole("button", { name: "Scenario, 1 event" })).toHaveAttribute(
     "aria-pressed",
     "false",
@@ -185,8 +186,9 @@ const oneYear = [
 
 it("labels both axis ends and ticks months when every event is in one year", () => {
   const axis = draw(undefined, oneYear);
-  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("2026-01-15");
-  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("2026-10-01");
+  // §1.1 keeps the complete day, month and year in display notation.
+  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("15 Jan 2026");
+  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("1 Oct 2026");
   const ticks = Array.from(document.querySelectorAll("[data-axis-tick]")).map((tick) =>
     tick.getAttribute("data-axis-tick"),
   );
@@ -194,7 +196,7 @@ it("labels both axis ends and ticks months when every event is in one year", () 
   expect(ticks).toEqual(expect.arrayContaining(["2026-02", "2026-06"]));
   expect(ticks).not.toContain("2026-01");
   expect(axis.getByRole("button", { name: /Notes issued/ })).toBeInTheDocument();
-  expect(screen.getByRole("group", { name: /2026-01-15 to 2026-10-01/ })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: /15 Jan 2026 to 1 Oct 2026/ })).toBeInTheDocument();
 });
 
 it("ticks years once the range passes two years", () => {
@@ -216,7 +218,7 @@ it("pads a single event for geometry only and prints no padded end", () => {
 it("draws each event's date and name beside its mark", () => {
   const axis = draw(undefined, oneYear);
   const button = axis.getByRole("button", { name: /Covenant test/ });
-  expect(button).toHaveTextContent("2026-06-30");
+  expect(button).toHaveTextContent("30 Jun 2026"); // §1.1 Calendar day notation.
   expect(button).toHaveTextContent("Covenant test");
 });
 
@@ -246,8 +248,8 @@ it("draws the calendar the same way with and without an as-of date", () => {
   render(<Calendar calendar={buildCalendar([handoff(oneYear)], "current")} asOf="2026-08-01" />);
   expect(screen.getByRole("table", { name: "Published events" })).toBeInTheDocument();
   expect(document.querySelector("[data-as-of-rule='2026-08-01']")).not.toBeNull();
-  expect(screen.getByText("As of 1 August 2026")).toBeInTheDocument();
-  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("2026-01-15");
+  expect(screen.getByText("As of 1 Aug 2026")).toBeInTheDocument(); // §1.1.
+  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("15 Jan 2026");
 });
 
 // Rewritten (E4): the old test expected the events' first and last dates under "Axis range" at the
@@ -257,21 +259,21 @@ it("outside the events, the axis prints no range ends but a line of the events' 
   draw("2027-03-01", oneYear);
   expect(document.body.textContent).not.toContain("Axis range");
   expect(document.querySelector("[data-axis-end]")).toBeNull();
-  expect(screen.getByText("Events from 2026-01-15 to 2026-10-01")).toBeInTheDocument();
-  expect(screen.getByText("As of 1 March 2027")).toBeInTheDocument();
+  expect(screen.getByText("Events from 15 Jan 2026 to 1 Oct 2026")).toBeInTheDocument(); // §1.1.
+  expect(screen.getByText("As of 1 Mar 2027")).toBeInTheDocument();
 });
 
 it("an as-of date before the events gets the same caption and no range ends", () => {
   draw("2025-11-01", oneYear);
   expect(document.body.textContent).not.toContain("Axis range");
   expect(document.querySelector("[data-axis-end]")).toBeNull();
-  expect(screen.getByText("Events from 2026-01-15 to 2026-10-01")).toBeInTheDocument();
+  expect(screen.getByText("Events from 15 Jan 2026 to 1 Oct 2026")).toBeInTheDocument(); // §1.1.
 });
 
 it("an as-of date inside the events keeps the range ends and prints no caption", () => {
   draw("2026-08-01", oneYear);
   expect(screen.getByText("Axis range")).toBeInTheDocument();
-  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("2026-10-01");
+  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("1 Oct 2026"); // §1.1.
   expect(document.body.textContent).not.toContain("Events from");
 });
 

@@ -51,19 +51,21 @@ describe("headline year comparator", () => {
         })}
       />,
     );
-    const lev = screen.getByText(/\+0\.2x vs FY2023/);
+    // §1.1–1.2: YearChange gets only the prior period from this host, never guesses YoY.
+    const lev = screen.getByText("+0.20x vs FY23");
     expect(lev.textContent).toContain("worse");
-    expect(lev.className).toContain("text-worse-mark");
-    const cov = screen.getByText(/-0\.50x vs FY2023/);
+    expect(lev.querySelector("svg:not([data-shape])")).toHaveClass("text-worse-mark");
+    const cov = screen.getByText("–0.50x vs FY23");
     expect(cov.textContent).toContain("worse");
-    const cash = screen.getByText(/-\$25m vs FY2023/);
+    const cash = screen.getByText("–8.3% vs FY23");
     for (const word of ["better", "worse", "unchanged"])
       expect(cash.textContent).not.toContain(word);
-    expect(cash.className).toContain("text-text-secondary");
+    expect(within(cash).getByText("down")).toBeVisible();
+    expect(cash.querySelector("svg")).toHaveClass("text-text-secondary");
     expect(cash.querySelector("[data-shape]")).toBeNull();
-    const flat = screen.getByText(/\$0m vs FY2023/);
+    const flat = screen.getByText("0.0% vs FY23");
     expect(flat.textContent).toContain("unchanged");
-    expect(flat.className).toContain("text-text-secondary");
+    expect(flat.querySelector('[data-shape="ring"]')).not.toBeNull();
     expect(screen.getAllByText(/ vs /)).toHaveLength(4);
   });
 
@@ -91,17 +93,17 @@ describe("headline year comparator", () => {
       return el;
     };
     const count = (el: HTMLElement, word: string) => el.textContent.split(word).length - 1;
-    const [lev, cov] = screen.getAllByText(/\+0\.2x vs FY2023/);
+    const [lev, cov] = screen.getAllByText("+0.20x vs FY23"); // §1.1–1.2 display only.
     if (!lev || !cov) throw new Error("both 0.2x comparators should be drawn");
     expect(within(lev).getByText("worse")).toBeVisible();
     expect(count(lev, "worse")).toBe(1);
     expect(lev.querySelector('[data-shape="diamond"]')).not.toBeNull();
     expect(within(cov).getByText("better")).toBeVisible();
-    expect(cov.className).toContain("text-better-mark");
+    expect(cov.querySelector("svg:not([data-shape])")).toHaveClass("text-better-mark");
     expect(count(cov, "better")).toBe(1);
     expect(cov.querySelector('[data-shape="filled circle"]')).not.toBeNull();
     for (const el of [lev, cov]) expect(el.querySelector(".sr-only")).toBeNull();
-    const flat = line(/\$0m vs FY2023/);
+    const flat = line(/0\.0% vs FY23/);
     expect(count(flat, "unchanged")).toBe(1);
     expect(flat.querySelector('[data-shape="ring"]')).not.toBeNull();
   });
@@ -127,10 +129,10 @@ describe("revenue and cash cards", () => {
     );
     expect(screen.getByText("Revenue")).toBeVisible();
     expect(screen.getByText("$2,250m")).toBeVisible();
-    const revenue = screen.getByText(/\+\$150m vs FY2023/);
+    const revenue = screen.getByText("+7.1% vs FY23"); // §1.2 displays money changes as growth.
     expect(within(revenue).getByText("better")).toBeVisible();
     expect(revenue.querySelector('[data-shape="filled circle"]')).not.toBeNull();
-    const cash = screen.getByText(/-\$25m vs FY2023/);
+    const cash = screen.getByText("–1.2% vs FY23");
     expect(cash.textContent).not.toMatch(/better|worse|unchanged/);
     expect(cash.querySelector("[data-shape]")).toBeNull();
   });
@@ -191,10 +193,10 @@ it("does not render YearChange for whitespace-only prior and renders neutral Yea
       })}
     />,
   );
-  expect(screen.queryByText(/vs FY2025/)).not.toBeNull();
-  expect(screen.getAllByText(/vs FY2025/)).toHaveLength(1);
-  const netLevChange = screen.getByText(/-0\.86x vs FY2025/);
+  expect(screen.queryByText(/vs FY25/)).not.toBeNull(); // §1.1 compact period.
+  expect(screen.getAllByText(/vs FY25/)).toHaveLength(1);
+  const netLevChange = screen.getByText("–0.86x vs FY25");
   expect(netLevChange.textContent).not.toMatch(/better|worse/);
   expect(netLevChange.querySelector("[data-shape]")).toBeNull();
-  expect(netLevChange.className).toContain("text-text-secondary");
+  expect(netLevChange.querySelector("svg")).toHaveClass("text-text-secondary");
 });

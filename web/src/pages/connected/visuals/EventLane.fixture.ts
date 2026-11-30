@@ -211,3 +211,30 @@ export const KEY_ORDER = [
   "Secured notes due",
   "Initial term of the master lease expires",
 ];
+
+// §1.1 display labels keyed by the original date, independent of the placement/trace keys.
+export const DATE_LABELS: Readonly<Record<string, string>> = {
+  "2027-Q2": "Q2-27",
+  "2026-09-30": "30 Sep 2026",
+  "1998": "1998",
+  "2026-07-28": "28 Jul 2026",
+  "2026-11-03": "3 Nov 2026",
+  "2026-10-02": "2 Oct 2026",
+  "2024-02": "Feb-24",
+  "2024-03-01": "1 Mar 2024",
+  "2026-07-01": "1 Jul 2026",
+  "2026-02-17": "17 Feb 2026",
+  "2027-04-15": "15 Apr 2027",
+  "Not supplied: the 8-K states its date of report but not its filing date":
+    "Not supplied: the 8-K states its date of report but not its filing date",
+  "2026-12": "Dec-26",
+  "2024-11-25": "25 Nov 2024",
+  "2040": "2040",
+  "2026-Q1": "Q1-26",
+  "2026-05-28": "28 May 2026",
+  "2024-06-30": "30 Jun 2024",
+  "2024-08-23": "23 Aug 2024",
+  "2031-01-15": "15 Jan 2031",
+  "2026-07-29": "29 Jul 2026",
+  "2027-10": "Oct-27",
+};
