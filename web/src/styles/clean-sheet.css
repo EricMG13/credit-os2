@@ -30,6 +30,7 @@
   --cs-topbar-h: 50px;
   --cs-pad-main-y: 12px;
   --cs-pad-main-x: 32px;
+  --cs-pad-card: 20px;
   --cs-gap: 8px;
   --cs-control-h: 34px;
 }
@@ -37,6 +38,7 @@
   --cs-topbar-h: 44px;
   --cs-pad-main-y: 8px;
   --cs-pad-main-x: 20px;
+  --cs-pad-card: 14px;
   --cs-gap: 6px;
   --cs-control-h: 32px;
 }
@@ -89,6 +91,9 @@
 }
 .cs-heading {
   text-wrap: balance;
+}
+.cs-root .reading-copy {
+  max-width: 68ch;
 }
 .cs-util-btn {
   @apply inline-flex min-h-[var(--cs-control-h)] min-w-8 cursor-pointer items-center justify-center gap-[7px] rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] px-[11px] text-[13px] font-medium whitespace-nowrap text-[var(--cs-ink)] transition-colors duration-150 hover:enabled:bg-[var(--cs-surface-well)] disabled:cursor-not-allowed disabled:opacity-60;

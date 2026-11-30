@@ -7,6 +7,8 @@ import { Button } from "@/components/base/buttons/button";
 export function InlineLimitation(props: {
   tone?: "scope" | "warning";
   label?: string;
+  ariaLabel?: string;
+  role?: "status" | "note";
   children: ReactNode;
 }) {
   const Icon = props.tone === "warning" ? AlertTriangle : InfoCircle;
@@ -14,7 +16,8 @@ export function InlineLimitation(props: {
     props.tone === "warning" ? "text-[var(--color-warning-text)]" : "text-[var(--cs-ink)]";
   return (
     <aside
-      aria-label={props.label ?? "Scope limitation"}
+      role={props.role}
+      aria-label={props.ariaLabel ?? props.label ?? "Scope limitation"}
       className={`cs-limitation${props.tone === "warning" ? " is-warning" : ""}`}
     >
       <Icon
@@ -71,6 +74,7 @@ export function CleanErrorState(props: {
   retryLabel?: string;
   pendingLabel?: string;
   isRetrying?: boolean;
+  actions?: ReactNode;
 }) {
   const [internalRetrying, setInternalRetrying] = useState(false);
   const inFlight = useRef(false);
@@ -133,20 +137,23 @@ export function CleanErrorState(props: {
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <strong className="text-[14.5px] font-semibold">{props.title}</strong>
           <p className="m-0 text-[13.5px] leading-normal">{props.description}</p>
-          {props.onRetry && (
-            <div className="mt-2 flex items-center gap-2">
-              <button
-                ref={retryButtonRef}
-                type="button"
-                onClick={handleRetry}
-                disabled={isRetrying}
-                aria-busy={isRetrying || undefined}
-                className="cs-util-btn"
-              >
-                {isRetrying
-                  ? (props.pendingLabel ?? "Retrying…")
-                  : (props.retryLabel ?? "Try again")}
-              </button>
+          {(props.onRetry || props.actions) && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {props.onRetry && (
+                <button
+                  ref={retryButtonRef}
+                  type="button"
+                  onClick={handleRetry}
+                  disabled={isRetrying}
+                  aria-busy={isRetrying || undefined}
+                  className="cs-util-btn"
+                >
+                  {isRetrying
+                    ? (props.pendingLabel ?? "Retrying…")
+                    : (props.retryLabel ?? "Try again")}
+                </button>
+              )}
+              {props.actions}
             </div>
           )}
         </div>

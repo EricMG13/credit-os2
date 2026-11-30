@@ -6,7 +6,7 @@ export type PaletteDestination = {
   id: string;
   label: string;
   href: string;
-  group: "Destinations" | "Actions" | "Issuers";
+  group: "Destinations" | "Actions" | "Issuers" | "Channels";
   detail?: string;
   keywords?: string;
 };

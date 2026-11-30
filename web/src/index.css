@@ -1,6 +1,11 @@
 @import "tailwindcss";
 @import "./styles/theme.css";
 @import "./styles/clean-sheet.css";
+@import "./styles/clean-sheet-report.css";
+@import "./styles/clean-sheet-modules.css";
+@import "./styles/clean-sheet-ops.css";
+@import "./styles/clean-sheet-coverage.css";
+@import "./styles/clean-sheet-signal.css";
 @plugin "tailwindcss-animate";
 @plugin "tailwindcss-react-aria-components";
 

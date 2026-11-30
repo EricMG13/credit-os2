@@ -1,0 +1,85 @@
+/* --- Clean-Sheet Signal Research Workspace (PR-B6) --- */
+@layer components {
+  .cs-sig-frame {
+    background-color: var(--cs-canvas);
+  }
+
+  .cs-sig-rail {
+    box-shadow: var(--cs-shadow-card);
+  }
+
+  .cs-sig-rail-kicker {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--cs-ink-muted);
+  }
+
+  .cs-sig-unread-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: var(--cs-radius-pill);
+    background-color: var(--cs-accent-soft);
+    color: var(--cs-accent);
+    font-weight: 600;
+  }
+
+  .cs-sig-lib-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    flex-shrink: 0;
+    border-radius: var(--cs-radius-pill);
+    background-color: var(--cs-accent);
+  }
+
+  .cs-sig-tile {
+    box-shadow: var(--cs-shadow-card);
+  }
+
+  .cs-sig-card {
+    transition: background-color 150ms ease;
+  }
+
+  .cs-sig-card:hover {
+    background-color: var(--cs-surface-muted);
+  }
+
+  .cs-sig-composer-bar,
+  .cs-sig-empty-card {
+    border: 1px solid var(--cs-border);
+    border-radius: var(--cs-radius-card);
+    background-color: var(--cs-surface);
+    box-shadow: var(--cs-shadow-card);
+  }
+
+  .cs-sig-filter-banner {
+    border: 1px solid var(--cs-accent-edge);
+    border-radius: var(--cs-radius-control);
+    background-color: var(--cs-accent-soft);
+    color: var(--cs-ink);
+  }
+
+  .cs-sig-thread-panel {
+    box-shadow: var(--cs-shadow-float);
+  }
+
+  .cs-sig-unfurl {
+    border: 0;
+    border-radius: var(--radius-ds-md);
+    background-color: var(--cs-accent-soft);
+  }
+
+  .cs-sig-unfurl-label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--cs-accent);
+  }
+}
