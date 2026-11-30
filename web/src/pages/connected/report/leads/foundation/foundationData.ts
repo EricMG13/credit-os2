@@ -406,11 +406,23 @@ function readEarnings(entry: OutputEntry): EarningsAgainstDebt | string {
       const row = lev.rows.find(({ period }) => period.label === label)?.row;
       return row && basisAt >= 0 ? basisText(row.cells[basisAt] ?? "") : null;
     };
+    const levCell = (label: string) => {
+      const cell = values.find((value) => value.label === label)?.cell;
+      return cell?.kind === "number" ? cell.text : null;
+    };
     leverage = {
       label: "Total debt / EBITDA",
       values,
       change,
-      tone: change === null ? "none" : tone("leverage", change),
+      tone:
+        change === null
+          ? "none"
+          : tone(
+              "leverage",
+              change,
+              comparison ? levCell(comparison.to) : null,
+              comparison ? levCell(comparison.from) : null,
+            ),
       bases: periods.map((period) => basisOf(period.label)),
       line: lev.table.line,
     };
@@ -1507,7 +1519,14 @@ function readCover(entry: OutputEntry): InterestCover | string {
     separations,
     comparison: comparable ? { from: prior.period.label, to: latest.period.label } : null,
     change,
-    tone: change ? tone("coverage", change.text) : "none",
+    tone: change
+      ? tone(
+          "coverage",
+          change.text,
+          latest?.cell.kind === "number" ? latest.cell.text : null,
+          prior?.cell.kind === "number" ? prior.cell.text : null,
+        )
+      : "none",
     notes: sectionNotes(entry, COVER),
     tableLine: table.line,
   };

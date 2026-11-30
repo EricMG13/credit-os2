@@ -13,7 +13,14 @@ it("draws the year comparator, with the tone as a visible word and a shape on a 
             value: { kind: "value", at: null, text: "4.4x" },
             note: "2024-12-31",
             trace: null,
-            yearChange: { key: "leverage", change: "0.2", unit: "x", prior: "FY2023" },
+            yearChange: {
+              key: "leverage",
+              change: "0.2",
+              unit: "x",
+              prior: "FY2023",
+              current: "4.4",
+              priorValue: "4.2",
+            },
           }}
         />
         <MetricTile

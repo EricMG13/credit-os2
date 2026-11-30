@@ -117,9 +117,9 @@
   }
 
   .cs-root .cs-report-tile[data-tone="counter"] {
-    background-color: rgb(238 242 246);
+    background-color: var(--cs-surface-well);
     border-color: var(--cs-border);
-    border-left: 3px solid rgb(71 85 105);
+    border-left: 3px solid var(--cs-ink-secondary);
   }
 
   .cs-root .cs-report-tile[data-tone="gap"] {

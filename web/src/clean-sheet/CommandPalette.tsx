@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, RefObject } from "react";
 import { SearchLg, XClose } from "@untitledui/icons";
 
@@ -9,7 +9,17 @@ export type PaletteDestination = {
   group: "Destinations" | "Actions" | "Issuers" | "Channels";
   detail?: string;
   keywords?: string;
+  onSelect?: () => void;
 };
+
+/** Shell destinations are local paths, queries or hash routes. */
+export function safeHref(href: string): string {
+  const local = /^(?:[?#]|\/(?![/\\]))/u.test(href);
+  const hasControl = Array.from(href).some(
+    (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
+  );
+  return local && !hasControl ? href : "#";
+}
 
 const matches = (item: PaletteDestination, rawQuery: string) => {
   const normalized = rawQuery.trim().toLowerCase();
@@ -60,7 +70,11 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
     setActiveIndex(0);
   }
 
-  const filtered = useMemo(() => items.filter((item) => matches(item, query)), [items, query]);
+  const filtered = useMemo(() => {
+    const groups = ["Destinations", "Actions", "Issuers", "Channels"] as const;
+    const found = items.filter((item) => matches(item, query));
+    return groups.flatMap((group) => found.filter((item) => item.group === group));
+  }, [items, query]);
   const hasIssuers = useMemo(() => items.some((item) => item.group === "Issuers"), [items]);
   const destinationLabels = useMemo(
     () =>
@@ -74,7 +88,7 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
     destinationLabels.length > 0
       ? `Jump to ${destinationLabels.join(", ")}${hasIssuers ? ", or issuer" : ""}...`
       : "Jump to a destination...";
-  const hasResults = filtered.length > 0;
+  const hasResults = open && filtered.length > 0;
   const clampedIndex = hasResults ? Math.min(activeIndex, filtered.length - 1) : -1;
   const activeItem = clampedIndex >= 0 ? filtered[clampedIndex] : undefined;
 
@@ -128,14 +142,7 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
       setActiveIndex((index) => (Math.min(index, count - 1) + step) % count);
     } else if (event.key === "Enter" && activeItem) {
       event.preventDefault();
-      if (onSelect) {
-        onSelect(activeItem);
-        close();
-      } else {
-        const link = linkRefs.current.get(activeItem.id);
-        if (link) link.click();
-        else close();
-      }
+      linkRefs.current.get(activeItem.id)?.click();
     }
   };
 
@@ -186,7 +193,7 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
             <XClose aria-hidden className="size-4 text-[var(--cs-ink-muted)]" />
           </button>
         </div>
-        {!hasResults ? (
+        {!open ? null : !hasResults ? (
           <p
             className="m-0 px-3.5 py-5 text-center text-[13.5px] text-[var(--cs-ink-secondary)]"
             role="status"
@@ -196,40 +203,52 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
         ) : (
           <ul id={listId} role="listbox" aria-label="Destinations" className="cs-palette-list">
             {filtered.map((item, index) => (
-              <li key={item.id} role="presentation" className="flex">
-                <a
-                  id={optionId(index)}
-                  ref={(node) => {
-                    if (node) linkRefs.current.set(item.id, node);
-                    else linkRefs.current.delete(item.id);
-                  }}
-                  role="option"
-                  aria-selected={index === clampedIndex}
-                  href={item.href}
-                  onMouseEnter={() => {
-                    setActiveIndex(index);
-                  }}
-                  onFocus={() => {
-                    setActiveIndex(index);
-                  }}
-                  onClick={(event) => {
-                    if (onSelect) {
-                      event.preventDefault();
-                      onSelect(item);
-                    }
-                    close();
-                  }}
-                  className={`cs-palette-option${index === clampedIndex ? " is-active" : ""}`}
-                >
-                  <span className="flex min-w-0 flex-col">
-                    <span>{item.label}</span>
-                    {item.detail && (
-                      <span className="text-xs text-[var(--cs-ink-muted)]">{item.detail}</span>
-                    )}
-                  </span>
-                  <span className="cs-palette-group">{item.group}</span>
-                </a>
-              </li>
+              <Fragment key={item.id}>
+                {filtered[index - 1]?.group !== item.group && (
+                  <li
+                    role="presentation"
+                    className="px-3 pt-2 text-small font-semibold text-text-secondary"
+                  >
+                    {item.group}
+                  </li>
+                )}
+                <li role="presentation" className="flex">
+                  <a
+                    id={optionId(index)}
+                    ref={(node) => {
+                      if (node) linkRefs.current.set(item.id, node);
+                      else linkRefs.current.delete(item.id);
+                    }}
+                    role="option"
+                    aria-selected={index === clampedIndex}
+                    href={safeHref(item.href)}
+                    onMouseEnter={() => {
+                      setActiveIndex(index);
+                    }}
+                    onFocus={() => {
+                      setActiveIndex(index);
+                    }}
+                    onClick={(event) => {
+                      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                      if (item.onSelect || onSelect) {
+                        event.preventDefault();
+                        if (item.onSelect) item.onSelect();
+                        else onSelect?.(item);
+                      }
+                      close();
+                    }}
+                    className={`cs-palette-option${index === clampedIndex ? " is-active" : ""}`}
+                  >
+                    <span className="flex min-w-0 flex-col">
+                      <span>{item.label}</span>
+                      {item.detail && (
+                        <span className="text-xs text-[var(--cs-ink-muted)]">{item.detail}</span>
+                      )}
+                    </span>
+                    <span className="cs-palette-group">{item.group}</span>
+                  </a>
+                </li>
+              </Fragment>
             ))}
           </ul>
         )}

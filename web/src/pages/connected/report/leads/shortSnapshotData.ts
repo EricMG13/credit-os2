@@ -214,7 +214,7 @@ function pair(measure: string, a: Row, b: Row) {
         text: made.text,
         size,
         sign: made.sign,
-        tone: key && !crossing ? tone(key, made.text) : "none",
+        tone: key && !crossing ? tone(key, made.text, marks.current, marks.prior) : "none",
       };
     }
   }

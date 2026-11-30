@@ -5009,3 +5009,37 @@ describe("T08: run options, Submit failures and required periods", () => {
     expect(screen.getByLabelText("Current period")).not.toBeRequired();
   });
 });
+
+describe("unified CleanShell across connected routes", () => {
+  it.each([
+    [
+      "/coverage",
+      { columns: [], issuers: [], fields: [], facts: [] },
+      "No published runs yet",
+      "Coverage",
+    ],
+    [
+      "/report/northbridge-2026",
+      { catalogue: { real: [] }, workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] } },
+      "No report was published for this run.",
+      "Library",
+    ],
+  ] as const)(
+    "keeps the shell's keyboard navigation, density and scrolling on %s",
+    async (path, response, settledText, area) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => Promise.resolve(Response.json(response))),
+      );
+      render(<ConnectedApp path={path} mode="synthetic" />);
+      expect(await screen.findByText(settledText, {}, { timeout: 10_000 })).toBeVisible();
+      const banner = within(screen.getByRole("banner"));
+      expect(
+        banner.getByRole("button", { name: "Quick jump, open command palette" }),
+      ).toBeVisible();
+      expect(banner.getByRole("button", { name: "Compact" })).toBeVisible();
+      expect(banner.getByRole("link", { name: area })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("main")).toHaveClass("cs-main");
+    },
+  );
+});

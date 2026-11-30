@@ -3,7 +3,7 @@ import { withUnit } from "./moneyUnits";
 const decimal = /^(-?)(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d+))?$/;
 
 function parts(text: string) {
-  const match = decimal.exec(text.trim());
+  const match = decimal.exec(text.trim().replace(/^\u2212/, "-"));
   if (!match) return null;
   const [, sign = "", whole = "", fraction = ""] = match;
   return {
@@ -54,12 +54,33 @@ const higherIsBetter = new Set([
   "freeCashFlow",
   "free_cash_flow",
 ]);
+const leverageKeys = new Set(["leverage", "net_leverage"]);
+const coverageKeys = new Set(["coverage", "interestCover"]);
+
+function endpointSign(value: string | number | null | undefined) {
+  if (typeof value === "number") return Number.isFinite(value) ? Math.sign(value) : null;
+  return direction((value ?? "").trim().replace(/x$/iu, "").trim());
+}
 
 /** Whether a change is better or worse for credit, by the owner's fixed table. */
-export function tone(key: string, change: string): "better" | "worse" | "flat" | "none" {
+export function tone(
+  key: string,
+  change: string,
+  current?: string | number | null,
+  prior?: string | number | null,
+): "better" | "worse" | "flat" | "none" {
   const known = lowerIsBetter.has(key) || higherIsBetter.has(key);
   const sign = direction(change);
   if (!known || sign === null) return "none";
+  // Without endpoints the two-argument form reads the fixed direction table alone.
+  // Display callers pass the pair. Leverage requires positive values, cover non-negative values.
+  if (
+    (current !== undefined || prior !== undefined) &&
+    (leverageKeys.has(key) || coverageKeys.has(key))
+  ) {
+    const minimum = leverageKeys.has(key) ? 1 : 0;
+    if ([current, prior].some((value) => (endpointSign(value) ?? -1) < minimum)) return "none";
+  }
   if (sign === 0) return "flat";
   return sign > 0 === higherIsBetter.has(key) ? "better" : "worse";
 }

@@ -445,7 +445,9 @@ function creditMeasures(entry: OutputEntry, date: string, run?: string): MetricB
             unit,
             date,
             row.line,
-            change !== null && prior ? { key, change, unit, prior: prior.period } : undefined,
+            change !== null && prior
+              ? { key, change, unit, prior: prior.period, current: value, priorValue: before }
+              : undefined,
           ),
         ]
       : [];

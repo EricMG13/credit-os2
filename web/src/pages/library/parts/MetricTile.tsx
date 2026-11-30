@@ -29,6 +29,8 @@ export function LibraryMetricTile({ metric, traced = true }: { metric: Metric; t
           change={metric.yearChange.change}
           unit={metric.yearChange.unit}
           prior={metric.yearChange.prior}
+          current={metric.yearChange.current}
+          priorValue={metric.yearChange.priorValue}
         />
       )}
       <span className="text-sm text-text-tertiary">{metric.note}</span>

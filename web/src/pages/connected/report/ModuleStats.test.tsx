@@ -58,3 +58,19 @@ it("draws the current point of a worse change in the worse mark", () => {
 it("draws the current point of a better change in the better mark", () => {
   expect(point("Net leverage 5.38 in FY2023 and 4.88 in FY2024")).toHaveClass("fill-better-mark");
 });
+
+it("retains the headline value and source when the comparison omits the prior figure", () => {
+  const leverage = { ...catalogue.metrics.leverage, prior: { value: " ", period: "FY2023" } };
+  render(
+    <ModuleStats
+      entry={entry}
+      catalogue={{ ...catalogue, metrics: { ...catalogue.metrics, leverage } }}
+      folder="r"
+    />,
+  );
+  const card = screen.getByText("Gross leverage").closest("dt")?.parentElement;
+  expect(card).toHaveTextContent("6.53x");
+  expect(card).not.toHaveTextContent(/FY2023|0.26|worse/u);
+  expect(card?.querySelector("svg[role=img]")).toBeNull();
+  expect(card?.querySelectorAll("a,button")).toHaveLength(1);
+});

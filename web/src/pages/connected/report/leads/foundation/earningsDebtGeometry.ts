@@ -139,8 +139,8 @@ export const leverageChange = (
 ) => printedChange(leverage.values, comparison, "x");
 
 /** "worse" or "better" where the owner's table judges the printed move; otherwise no word. */
-export function leverageWord(change: string | null) {
-  const judged = change === null ? "none" : tone("leverage", change);
+export function leverageWord(series: LeverageSeries | null, change: string | null) {
+  const judged = change === null ? "none" : series?.tone;
   return judged === "worse" || judged === "better" ? judged : null;
 }
 
@@ -161,7 +161,7 @@ export function leverageReading(
       `${value.label} ${value.cell?.kind === "number" ? `${group(value.cell.text)}x` : cellWords(value.cell)}`,
   );
   const moved = leverageChange(leverage, comparison);
-  const word = leverageWord(moved);
+  const word = leverageWord(leverage, moved);
   const change =
     moved === null
       ? ""
@@ -476,7 +476,7 @@ export function earningsTable(data: EarningsAgainstDebt) {
   });
   const lev = data.leverage;
   const levMoved = lev ? leverageChange(lev, comparison) : null;
-  const levWord = leverageWord(levMoved);
+  const levWord = leverageWord(lev, levMoved);
   const leverageRow = lev
     ? [
         [

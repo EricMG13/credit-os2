@@ -47,7 +47,12 @@ export function figureChange(metricKey: string, figure: Figure | undefined) {
   const prior = figure.prior?.value.trim() ? figure.prior : undefined;
   const change = prior && figure.change != null ? figure.change : undefined;
   if (!prior || change === undefined) return undefined;
-  return { kind: tone(metricKey, change), sign: changeSign(change), prior, change };
+  return {
+    kind: tone(metricKey, change, figure.value, prior.value),
+    sign: changeSign(change),
+    prior,
+    change,
+  };
 }
 
 /**

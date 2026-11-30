@@ -25,6 +25,12 @@ _EVIDENCE_LOCATOR = re.compile(
     r"|∅\s*\[?G\d+\b|\b\d{8}-\d{6}-\d{2}\b|\bH\d+\s+table\s+\d+\b",
     re.IGNORECASE,
 )
+# Match the report reader's address forms so a hidden locator cannot displace a usable lead.
+_ADDRESS_REFERENCE = re.compile(
+    r"\b[a-z][a-z0-9+.-]*://|[a-z]:/\S|\bwww\."
+    r"""|(?:^|[\s(`"':])(?:(?:~|\.{1,2})/\S|/{1,2}[^\s/]+/\S|[a-z]:\\\S|\\\\\S)""",
+    re.IGNORECASE,
+)
 _PAGE = re.compile(r"(?<![\w&.-])(p|pg|pp|pages?)\.?\s*:?\s*\d+\b", re.IGNORECASE)
 _LETTER = r"[^\W\d_]"
 _DURATION = re.compile(
@@ -91,8 +97,10 @@ def _page_reference(text: str, match: re.Match[str]) -> bool:
 
 
 def _contains_reference(text: str) -> bool:
-    if _EVIDENCE_LOCATOR.search(text) or any(
-        _page_reference(text, m) for m in _PAGE.finditer(text)
+    if (
+        _EVIDENCE_LOCATOR.search(text)
+        or _ADDRESS_REFERENCE.search(text)
+        or any(_page_reference(text, m) for m in _PAGE.finditer(text))
     ):
         return True
     for gap in _GAP_REF.finditer(text):
@@ -191,7 +199,10 @@ def _candidate(
     output = _designated_output(workspace, record, key, code)
     if output is None:
         return None
-    sections = workspace.get("handoffs", {}).get(output["sha256"], [])
+    sha256 = output.get("sha256")
+    if not isinstance(sha256, str) or not sha256:
+        return None
+    sections = workspace.get("handoffs", {}).get(sha256, [])
     if output.get("parseError") or _blocked(output, sections):
         return None
     paragraph = next(
@@ -202,7 +213,7 @@ def _candidate(
     return {
         "module": code,
         "output": output.get("id", record["modules"][code]["default"]),
-        "sha256": output["sha256"],
+        "sha256": sha256,
         "line": paragraph["line"],
         "text": paragraph["text"],
     }
@@ -272,7 +283,12 @@ def not_assessable_modules(
         output = _designated_output(workspace, record, key, code)
         if output is None:
             continue
-        sections = workspace.get("handoffs", {}).get(output["sha256"], [])
+        sha256 = output.get("sha256")
+        sections = (
+            workspace.get("handoffs", {}).get(sha256, [])
+            if isinstance(sha256, str) and sha256
+            else []
+        )
         blocked = _blocked(output, sections)
         if blocked or output.get("parseError"):
             result.append(code)
