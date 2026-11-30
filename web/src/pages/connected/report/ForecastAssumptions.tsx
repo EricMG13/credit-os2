@@ -5,7 +5,7 @@ import { changeSign, exactDifference } from "../signal";
 import { DIVERGING } from "../visuals/signal/scales";
 import { driverTable } from "./forecastDrivers";
 import { RecordedForecastAssumptions, type ForecastSource } from "./ForecastRecord";
-import { GapChip } from "./ForecastGaps";
+import { ForecastGapChip } from "./ForecastGaps";
 import { useOverflows } from "./leads/kit/useWidth";
 import { GapNote, Tile } from "./overview/Tile";
 
@@ -14,7 +14,7 @@ const SHOCKED_CASE = "Downside case";
 
 /** "Not stated": the gap chip. */
 function NotStated() {
-  return <GapChip>Not stated</GapChip>;
+  return <ForecastGapChip>Not stated</ForecastGapChip>;
 }
 
 const NOTE_IN_EVIDENCE = "The model's note on the downside case is in Evidence.";
