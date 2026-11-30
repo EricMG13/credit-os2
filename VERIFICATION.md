@@ -4,6 +4,16 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-30 — Signal issuer-match check (offline)
+
+- Base `06802c658`; tested code `2ec7a68ef`. 567 targeted Python tests with the React
+  snapshot reader enabled; 117 targeted Vitest tests; build and changed-code gate passed.
+- Chrome 158 at 1024, 1280 and 1440 px: synthetic Copilot-shaped replies kept the issuer
+  link, marked only doubtful matches, and showed 2 of 5 checked in Settings. Impeccable
+  in-session assessment: the restrained text badge is distinct from the link, the count
+  sits with issuer metadata, and neither view overflowed. Independent review is pending.
+- Not verified: live Copilot quality or billing, rollout, and the separate reader/screening trials.
+
 ## 2026-11-30 — Final audit sweep
 
 - Base `7ec20130b432394e216e0f86f97cf44c09cf5da9` and tested code `a1faf4d3eb329bdc8779ea091fbca284f4def185` on `codex/final-audit-sweep-2026-11-30`. The final code tree equals the Stage 2 seal. Four selected refactoring rows closed. The Coverage trial was reverted because protected matched latency could not be verified.
