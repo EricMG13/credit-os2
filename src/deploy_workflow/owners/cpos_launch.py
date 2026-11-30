@@ -69,9 +69,9 @@ from deploy_workflow.handoff_delivery import (
     HandoffInput,
     MarkdownLayout,
     MarkdownRoute,
-    hide_comments,
-    hide_fenced,
+    comment_opener,
     physical_lines,
+    refuse_structural_tail,
     section,
     table_faults,
 )
@@ -252,6 +252,8 @@ from deploy_workflow.research.intake import effective_cutoff
 from deploy_workflow.research.weblookup import (
     USER_AGENT_ENV,
     Refused,
+    _closes_fence,
+    _fence_opener,
     bare_host_problem,
     usable_user_agent,
 )
@@ -1014,9 +1016,39 @@ def _has_register(text: str, ident: str) -> bool:
         r"(?:[A-Z]+\d\w*(?:\.\w+)*|[A-Z][A-Za-z]*(?:\.\w+)+|[a-z]+(?:_[a-z]+)+)"  # id-shaped only
     )
     lead = rf"{wrap}{token}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
-    heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\d)"
+    heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
     tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
     return any(re.search(p, text, re.MULTILINE) for p in (tag, heading))
+
+
+def _register_text(text: str, module: str) -> str:
+    """Only register headings and table-id lines outside code fences and multiline HTML comments."""
+    fence = None
+    comment_line = 0
+    shown: list[str] = []
+    for number, line in enumerate(physical_lines(text), 1):
+        if fence is not None:
+            if _closes_fence(line, fence):
+                fence = None
+            continue
+        if comment_line:
+            _, closed, line = line.partition("-->")
+            if not closed:
+                continue
+            refuse_structural_tail(line, number, module)
+            comment_line = 0
+        if (fence := _fence_opener(line)) is not None:
+            continue
+        if (start := comment_opener(line)) is not None:
+            comment_line = number
+            line = line[:start]
+        if line.startswith(("#", "<!-- table-id: ")):
+            shown.append(line)
+    if comment_line:
+        raise ValueError(
+            f"{module}: the HTML comment opened on line {comment_line} is never closed by -->"
+        )
+    return "\n".join(shown)
 
 
 def register_issues(
@@ -1033,9 +1065,7 @@ def register_issues(
     if not (required or phases):
         return ()
     try:
-        # Preserve the method's explicit table-id tags while ignoring examples and hidden headings.
-        lines = hide_comments(physical_lines(text), module, strip_inline=False)
-        visible = "\n".join(hide_fenced(lines))
+        visible = _register_text(text, module)
     except ValueError as error:
         return (str(error),)
     outside = _outside_phase_registers(module, visible, phases)

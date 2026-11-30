@@ -575,6 +575,11 @@ def test_an_id_that_is_a_prefix_of_another_does_not_count():
     "decoy",
     [
         "The research plan references TDR.1.",
+        "### TDR.1.example — Another register",
+        "```markdown\n## Example\n### TDR.1 - Register\n```",
+        "~~~~markdown\n~~~\n## Example\n```\n### TDR.1 - Register\n~~~~",
+        "<!-- example\n```markdown\n### TDR.1 - Register\n-->",
+        "```markdown\n## Example\n<!-- unclosed comment\n### TDR.1 - Register\n```",
         "```markdown\n### TDR.1 - Register\n```",
         "<!-- internal example\n### TDR.1 - Register\n-->",
     ],
