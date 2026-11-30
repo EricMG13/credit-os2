@@ -1194,7 +1194,7 @@ describe("connected run start", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });
     expect(panel.getByText("Decisions made").closest("li")).toHaveTextContent("0 of 1");
-    expect(screen.getByText(/of 4 ready · Cap USD 30\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/of 4 ready · Paid-run cap USD 30\.00/)).toBeInTheDocument();
   });
 
   it("keeps a section edited at Advanced drawn at Basic: Valuation and the assumptions groups", async () => {
@@ -3134,6 +3134,7 @@ describe("connected run start: readiness after going back, and repeated announce
     advanceToContext();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });
+    expect(screen.getByText(/of 4 ready · Paid-run cap USD 50\.00$/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
     await screen.findByRole("heading", { name: "Documents" });
     expect(rowOf("Purpose chosen")).not.toHaveTextContent("Not met");

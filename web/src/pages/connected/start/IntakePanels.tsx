@@ -160,7 +160,8 @@ export function IntakePanels(props: IntakePanelsProps) {
               : "Select a verified pair",
         },
       ];
-  const ready = `${String(readiness.filter((row) => row.met).length)} of ${String(readiness.length)} ready · ${shownCap ? `Cap ${shownCap}` : "Cap unavailable"}`;
+  const capLabel = synthetic ? "Paid-run cap" : "Cap";
+  const ready = `${String(readiness.filter((row) => row.met).length)} of ${String(readiness.length)} ready · ${capLabel} ${shownCap ?? "unavailable"}`;
   const planned = view.modules.length ? view.modules : view.requested;
   const checked = review?.summary ?? view.checked;
   const source: ReadinessSource = review ? "review" : view.checked ? "last" : "unchecked";

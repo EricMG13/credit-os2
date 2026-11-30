@@ -50,9 +50,9 @@ export function PurposeFields({ view }: { view: IntakeView }) {
             const amount = Number(cap);
             return {
               ...pathway,
-              modules: view.synthetic
-                ? `${pathway.modules} · ${WALKTHROUGHS[pathway.id] ?? "Explore only · Review available"}`
-                : pathway.modules,
+              eligibility: view.synthetic
+                ? (WALKTHROUGHS[pathway.id] ?? "Explore only · Review available")
+                : undefined,
               cap: capText
                 ? `${view.synthetic ? "Paid run · " : ""}${word} ${capText}`
                 : "Cap unavailable",
