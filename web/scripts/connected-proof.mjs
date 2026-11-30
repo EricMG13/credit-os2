@@ -8,6 +8,8 @@ import { createInterface } from "node:readline";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
+import { checkWipService } from "./connected-wip-service.mjs";
+import { checkChartWidths, checkPortfolioWall, orderedMarks } from "./focused-chart-proof.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -794,6 +796,14 @@ async function checkCalendar(report, artifacts, channel, page) {
     await table.getByRole("rowheader", { name: "Synthetic note", exact: true }).count(),
     10,
   );
+  await checkChartWidths(page, events, artifacts, channel, "calendar-axis", () =>
+    orderedMarks([
+      ["2025-03-31", events.getByRole("button", { name: /^Synthetic note, 2025-03-31,/u }).first()],
+      ["2025-06", events.getByRole("button", { name: /^Synthetic call, 2025-06,/u }).first()],
+      ["2025-Q3", marker],
+      ["2026", events.getByRole("button", { name: /^Synthetic maturity, 2026,/u }).first()],
+    ]),
+  );
   await events.screenshot({ path: path.join(artifacts, `${channel}-calendar.png`) });
   const source = table.getByRole("button", { name: /^Show sources for Synthetic note ·/u }).first();
   const href = await checkTraceFocus(page, source, /Filing p\.1/u);
@@ -1131,6 +1141,14 @@ async function checkForecastPresentation(report, page, channel) {
   await cases.getByRole("button", { name: "Base case", exact: true, pressed: true }).waitFor();
   await cases.getByRole("button", { name: "Downside shock", exact: true }).waitFor();
   const leverage = report.getByRole("region", { name: "Net leverage path", exact: true });
+  await checkChartWidths(page, leverage.getByRole("img"), artifacts, channel, "forecast-axis", () =>
+    orderedMarks(
+      ["FY2026E", "FY2027E", "FY2028E"].map((period) => [
+        period,
+        leverage.locator(`circle[data-point="Base case ${period}"]`),
+      ]),
+    ),
+  );
   await leverage
     .getByRole("group", { name: "Net leverage view", exact: true })
     .getByRole("button", { name: "Table", exact: true })
@@ -1203,9 +1221,9 @@ async function checkReadingLayout(report, page, channel) {
       .filter((node) => /^FY\d{4}E$/u.test(node.textContent ?? ""))
       .map((node) => {
         const rect = node.getBoundingClientRect();
-        return { left: rect.left, right: rect.right };
+        return { period: node.textContent, left: rect.left, right: rect.right };
       })
-      .sort((a, b) => a.left - b.left),
+      .sort((a, b) => a.period.localeCompare(b.period)),
   );
   assert.ok(labels.length >= 2);
   for (let i = 1; i < labels.length; i += 1) assert.ok(labels[i].left >= labels[i - 1].right);
@@ -1222,6 +1240,33 @@ async function checkDebtEvidence(report, modules, artifacts, channel, page) {
     await debt.getByRole("img", { name: /^Debt maturities, \$m: / }).getAttribute("aria-label"),
     "Debt maturities, $m: FY2026 500, FY2027 not supplied, FY2028 1,250.",
   );
+  await checkChartWidths(
+    page,
+    debt.getByRole("img"),
+    artifacts,
+    channel,
+    "foundation-axis",
+    async () => {
+      const labels = await orderedMarks(
+        ["FY2026", "FY2027", "FY2028"].map((period) => [
+          period,
+          debt.locator('text[data-part="label"]').filter({ hasText: period }),
+        ]),
+      );
+      const bars = await orderedMarks([
+        ["FY2026", debt.locator('rect[data-bar="FY2026"][data-value="500"]')],
+        ["FY2028", debt.locator('rect[data-bar="FY2028"][data-value="1250"]')],
+      ]);
+      for (const bar of bars) {
+        assert.ok(
+          Math.abs(bar.x - labels.find((label) => label.period === bar.period).x) < 1,
+          `${bar.period} amount must be centered over its period label`,
+        );
+      }
+      return { labels, bars };
+    },
+  );
+  assert.equal(await debt.locator('[data-bar="FY2027"]').count(), 0);
   await debt.screenshot({ path: path.join(artifacts, `${channel}-debt-maturities.png`) });
   await showTable(debt, "Debt maturities");
   for (const value of ["500", "1,250", "Not supplied: the schedule stops here"]) {
@@ -1403,9 +1448,53 @@ async function checkForecastRunCharts(report, page, sourceHref) {
     .getByRole("row", { name: /FY2026/u })
     .getByRole("cell", { name: "300", exact: true })
     .waitFor();
-  await refinancing
-    .getByRole("cell", { name: "Not supplied: no commitment is stated", exact: true })
-    .waitFor();
+  const fy2027 = refinancing
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "FY2027", exact: true }) });
+  const gap = "Not supplied: no commitment is stated";
+  await fy2027.getByRole("cell", { name: gap, exact: true }).waitFor();
+  await fy2027.getByRole("cell", { name: "$m", exact: true }).waitFor();
+  const href = await openExactTrace(
+    page,
+    fy2027.getByRole("button", { name: "Show sources for FY2027", exact: true }),
+  );
+  const evidenceTable = report
+    .getByRole("region", { name: "Chart data: refinancing need", exact: true })
+    .getByRole("table");
+  const sourceRow = evidenceTable
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "FY2027", exact: true }) });
+  await sourceRow.waitFor();
+  assert.deepEqual(await sourceRow.getByRole("cell").allInnerTexts(), [
+    "FY2027",
+    "1,250",
+    gap,
+    "US$m",
+    "Synthetic.",
+  ]);
+  assert.equal(
+    await evidenceTable.getByRole("row").count(),
+    2,
+    "only the selected handoff row and column headings are visible",
+  );
+  const runPath = new URL(page.url()).pathname.slice("/report/".length);
+  const original = await page.request.get(
+    new URL(`/library/downloads/${runPath}/CP-3C.md`, page.url()).href,
+  );
+  assert.equal(original.status(), 200);
+  const bytes = await original.body();
+  const lines = bytes.toString("utf8").split(/\r?\n/u);
+  const expectedRow = `| FY2027 | 1,250 | ${gap} | US$m | Synthetic. |`;
+  assert.equal(lines.filter((line) => line === expectedRow).length, 1);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  assert.ok(
+    href.endsWith(`~${digest}-${lines.indexOf(expectedRow) + 1}`),
+    "trace must open the exact CP-3C handoff row",
+  );
+  await report
+    .getByRole("navigation", { name: "Report sections" })
+    .getByRole("link", { name: "Forecast", exact: true })
+    .click();
   await runCharts.getByRole("link", { name: "Financial foundation", exact: true }).click();
   await report.getByRole("heading", { name: "Financial foundation", exact: true }).waitFor();
 }
@@ -1796,7 +1885,8 @@ async function checkPublishedRun({ context, page, report, endpoint, run, publica
 function browserProofRecord({ channel, brand, browserVersion, run }) {
   const layout = desktopOnly
     ? {
-        viewport: "desktop",
+        viewport:
+          "desktop, with focused calendar, foundation, Forecast and Portfolio chart checks at 390px",
         downside: "downside break-point ranking and watch timing",
         forecast: "Desktop Forecast section jump",
         modules: [],
@@ -1814,6 +1904,12 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
     version: browserVersion,
     run,
     viewport_scope: layout.viewport,
+    focused_chart_evidence: [
+      "calendar-axis",
+      "foundation-axis",
+      "forecast-axis",
+      "portfolio-wall",
+    ].flatMap((name) => [1280, 390].map((width) => `${channel}-${name}-${width}`)),
     screenshots: [
       "run-documents",
       "run-mobile",
@@ -1823,6 +1919,8 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "finished-report",
       "calendar",
       "debt-maturities",
+      "coverage",
+      "rv-book",
       "downside",
       "rate-shocks",
       "instrument-quotes",
@@ -1956,6 +2054,23 @@ async function checkCoveragePage(page, endpoint, channel) {
     outcome.state = "dashboard";
   }
   await page.screenshot({ path: path.join(artifacts, `${channel}-coverage.png`), fullPage: true });
+  assert.ok(outcome.issuers > 0, "the submitted synthetic run appears in Coverage");
+  const views = page.getByRole("group", { name: "View", exact: true });
+  await views.getByRole("button", { name: "RV Book", exact: true }).click();
+  await page.waitForURL((url) => url.searchParams.get("view") === "rv-book");
+  const rv = page.getByRole("region", { name: "RV Book", exact: true });
+  await rv.getByRole("combobox", { name: "Bounded refresh cadence" }).selectOption("4x");
+  // The initial plan holds 450 formula cells. Four refreshes use 1,800 planned daily hits.
+  await rv
+    .locator(".cs-cov-kpi")
+    .filter({ hasText: "Planned daily hits" })
+    .getByText("1,800", { exact: true })
+    .waitFor();
+  await page.screenshot({ path: path.join(artifacts, `${channel}-rv-book.png`) });
+  await views.getByRole("button", { name: "Portfolio", exact: true }).click();
+  await page.waitForURL((url) => url.searchParams.get("view") === "portfolio");
+  await checkPortfolioWall(page, artifacts, channel);
+  outcome.exercised_views = ["Modules", "RV Book", "Portfolio"];
   return outcome;
 }
 
@@ -2015,6 +2130,7 @@ for (const [channel, brand, envName] of browserCases) {
         );
         await blank.close();
         record = await checkBrowserRun(context, service, workspace, channel, brand);
+        record.wip_services = await checkWipService({ workspace, context, artifacts, channel });
         record.connected_assets = await connectedAssets();
         for (const routeBundle of ["StartRun-", "ReportLibrary-", "Coverage-"])
           assert.ok(
