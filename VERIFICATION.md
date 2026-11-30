@@ -4,13 +4,62 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
-## 2026-11-30 — OD-01 Tier-1 register restoration
+## 2026-11-30 — Integration of four Gemini worktrees
 
-- Tested implementation tree `06f233555bec91cd7a528b4d493a55a34e9eb140` against base `7ec20130b432394e216e0f86f97cf44c09cf5da9`. The base accepted its synthetic CP-DR handoff without TDR.1 or TDR.3. This candidate identifies both omissions. With TDR.3 present, it identifies TDR.1 alone until the real TDR.1 heading is restored.
-- Confidence review reproduced a false acceptance from a fenced example and a hidden heading. Independent review of `3bd943236` found that a dotted suffix could satisfy TDR.1 and a level-two example heading could prematurely end a fence. Register presence now checks the complete dotted ID and waits for the matching fence delimiter, preserving standalone table-id tags and following real headings. Tests cover inline mentions, cut and routing IDs including CP-2A T2B.8 and T5.6, 15 general scoped modules, the CP-4 blocked gate, scoped phase handling and the separate CP-L10 credit-screening contract. All 160 manifest file hashes matched the archived bytes.
-- Post-edit comparison retained one scan of register markers for required and excluded phase registers. It reuses the established fence opener, closer and comment helpers. Per-register parsing repeated work, and the delivery fence recovery at section boundaries admitted the reviewer's synthetic example. The launcher checker and its caller kept their interfaces.
-- Offline checks passed 875 register, method, credit-screening, scorecard and phase tests, 34 focused launch tests and 11 synthetic scheduler/publication tests. The published CP-DR evidence handoff matched its retained synthetic response byte for byte, including both restored register headings. The changed-code quality gate reported zero findings across eight files and 723 lines.
-- Connected-browser fidelity and independent re-review of the repair remain pending. The sandbox rejected a loopback HTTP listener with EPERM. This evidence covers synthetic handoffs and deterministic publication.
+- Approved base `7ec20130b432394e216e0f86f97cf44c09cf5da9`, tested implementation
+  `8b362a89c14c3bb578ada413b3fae4e9219a8622`, tree `5368afde438e8a1e8042e76d0942bd87166396a1`.
+  Reviewed initial tips were Clean-sheet `ab58847ea`, Library refinement `015049f4d`, Tier-1 scope
+  `ac6d023ae` and CP-3/CP-3D `4f3a74d41`. Independent review matched the integrated files to
+  their reviewed contributing tips and confirmed the expected changed paths.
+- Clean-sheet preserves current account controls and offline Signal behavior. Focused synthetic
+  checks cover report navigation and trace, charts and narrow-width geometry, and the Portfolio
+  join. Independent review reproduced an incompatible percentage and ambiguous period accepted
+  as leverage. The repair excludes these figures, retains true zero, and shows the selected
+  period. Library refinement retains Compact and document scroll. Separate synthetic fidelity
+  checks preserved FY2029, EUR 1,250.75m, the caveat and exact source locator, and left zero and
+  negative leverage movement neutral. V-06 passed 289 frontend and 35 Python checks.
+- Tier-1 synthetic checks cover 15 scoped modules, CP-L10's credit-screening scope, routing
+  exclusions and blocked modules. A suffixed ID and a nested heading inside a fenced example
+  falsely satisfied register presence during review. The repaired matcher rejected both.
+  All 160 method hashes matched. The scheduler published the retained synthetic CP-DR response
+  byte for byte with TDR.1 and TDR.3.
+- CP-3D synthetic examples checked labelled mid, the selected benchmark, distinct spread
+  measures, break-even inputs and unavailable yields. An unavailable selected Bund leaves the
+  rates unchecked while the agreed T3E.2 UST spread still reads +200 bps. CP-3 verification
+  rejected a false fulcrum shift and a stated EV of 60 against 600. It preserves `600m EUR`
+  as distinct from USD 600m and checks the amount and direction independently. At USD 450m EV,
+  the waterfall pays USD 20m costs, USD 300m to Term Loan B, USD 130m to Senior Notes and
+  zero to equity. Synthetic Evidence records preserved the stated units and response hashes.
+- The integrated offline checks passed 482 Python and 330 frontend tests, the changed-code
+  gate with zero findings, static and connected production builds, Fallow with zero findings,
+  and a history scan with zero leaks. The wayfinding suite passed all 11 cases when rerun
+  separately after one parallel timeout. Confidence review, comparison of repair designs and
+  native independent retests are recorded in the shared development run. Requested route
+  was Codex Astra medium. Resolved route was independently unavailable. Paid provider calls
+  were zero.
+- The managed runtime denied the local listener. GitHub Actions tested the exact integrated
+  tree on pull request #228 against the approved base. Run `46400879290` passed the full hosted
+  checks, including the connected workflow in Chrome 158.0.8127.36 and Edge 158.0.4370.33.
+  Both runs passed 10,701 web tests.
+- Focused run `46402431822` served clean tree `8dc689b5a73ee0cda0a214baa9a0c74d07887816`
+  on merge test commit `1dbaeb9f3f7a83110743145714387dbefc59dc84`. Its four additional
+  files contain only synthetic browser proof code. Both browsers passed at 1280px and 390px
+  for Calendar, CP-1, Forecast and Portfolio charts. The proof also checked the RV Book,
+  the FY2027 source trace, a Library–Signal–issuer report round trip and disabled sign-in.
+  Synthetic CP-3 and CP-3D records retained 65% Senior Notes recovery at USD 450m EV and a
+  6.00% yield with +200 bps to the selected benchmark. No external requests reached the app.
+- Independent rendered review found that a 0.04% Portfolio weight displayed as 0.0% and
+  that adjacent longer labels could overlap. The repair keeps true zero distinct
+  and sizes each slot for the longest label. The revised Clean-sheet tip is `89f17a79a`
+  and the replayed Library tip is `550cd8e82`. Both browsers passed focused run `46407768616`
+  on clean merge-test `32cab90fc1004e45e21e156ed7612c69ca19358e`, tree `de5498d9a5364a68949eafd27a6b64f7a99560ac`.
+  Both 1280px and 390px captures record 7.27px clearance between adjacent 0.012345% labels.
+  The chart scrolls in its frame. The document retains the viewport width.
+- Independent reviewers used candidate-bound rendered captures. Browser job `141810439889`
+  retained archive `15373387195` and file digests. The hosted case was synthetic.
+  Impeccable reported zero findings across 16 rendered chart fragments. The review used
+  captured markup and screenshots. Local permission rules prevented a live detector overlay.
+  Owner merge approval is pending.
 
 ## 2026-11-29 — Weaker Modules PR 2: CP-DR Valuation Peer Pack (`TDR.6`/`TDR.7`) & `CP-1C` Dual-EV / Comparability Guards
 
@@ -946,39 +995,3 @@ Scope: `src/deploy_workflow/http_base.py`, the one override in `run_start/servic
 - Test changes: the forwarder's upstream tests, the `--signal-url`/`signal_link` tests, three start tests of the removed server and its per-address and deadline tests went with their subjects. One expected value changed: a POST body that stalls gets no reply and one log line (the 400 "the request body did not arrive" was only ever sent on Signal's own port). Three inputs changed to the application's rules, which the forwarder already applied: no body on DELETE (two tests), a 400-character search text (the 5,000-character one is now sent through `service.answer`).
 - Differences from the spec: section 7's search still finds the removed names in tests that assert they are absent or refused, in the packaging purge list and in dated records; comments and two test titles in `web/src` beyond `connected-main.tsx` were reworded; the 502 branch of the web client is kept for a proxy on the way.
 - Not verified: no real browser was driven for this change; no live feed, SEC, FRED, publisher or model request was made, so the hosted loop's first live fetch and first paid pass are unproven; `python -m react_frontend` was not left running for hours. `tests/test_reporting_currency_proof.py` fails 2 of 5 (Forecast rows, GBP and CHF) on this tree and identically on `main` `51687ad` alone; it passed before the merge. Open for the owner: whether audit ruling R8 (the application works offline) needs a recorded exception now that approved sources are fetched in the application's process (spec 4.5); `python -m react_frontend` configures no logging, so Signal's INFO lines and timestamps that `signal serve` printed are gone while `/signal/api/status` still says "see the log"; the unused per-address and deadline hooks left in `http_base.py`; the ruling `2026-11-25-signal-ai-pass.md` still says "the Signal service".
-
-## 2026-11-25 — Signal: issuers, filings, daily market post, source logos; screens to the redesign
-
-Scope: `src/deploy_workflow/signal/` (issuers, filings, market, logos, migration 7) and
-`web/src/pages/signal/` at the merge with main `f6cebbd`. Spec:
-`docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md`.
-
-- No SEC, FRED or publisher request and no model call was made by the build or its tests; a
-  test guard fails any Signal test that reaches the real network. EDGAR and FRED documents in
-  tests are synthetic, written in the published formats.
-- Lead's runs on the merged state: 1,745 tests in `tests/test_signal_*.py` pass; 357 server,
-  run start, pathway and packaging tests pass; quality gate 0 findings in 105 changed files;
-  `lint-imports` 3 contracts kept; strict mypy clean on 47 files. Web: 67 files, 1,639 tests in
-  the Signal, shell, app, connected-app and style suites pass; lint, typecheck, format, knip,
-  duplication, build, script tests and file gates exit 0.
-- Real browser (Chromium, seeded service, `react_frontend --signal-url`, 1280 and 375 px): the
-  98 functional checks of every earlier control pass on the merged build. The new issuer pages,
-  Filings tab, market card and logos were NOT driven in a browser; they are covered by unit and
-  rendering tests only.
-- Review: one adversarial round on the backend (format gating, the SEC contact string, approval,
-  market arithmetic against an independent oracle on 30,000 generated files, issuer matching
-  against an oracle) found one top finding (filings and market posts reaching digests and the
-  digest model call) and others; all were fixed test first and the oracle probes rerun with 0
-  mismatches. The fix pass, the logo service and the React wiring for these features have had
-  no independent review.
-- Presentation (fidelity scope: the Signal screens only). Brought to `DESIGN.md`: channel list
-  as a tile beside the page from 960 px, Channels button and left panel below; type ramp, radii,
-  no card shadows, 32 px controls and 44 px on a phone; mono numerals for counts, times and
-  dates. New: Issuers in the channel list, an issuer page, a Filings tab, the market post as a
-  dated table in its card, Settings → Issuers, source logos in the letter tiles (from `data:`
-  URLs built from the service's JSON, never another site's address). Today's page asks for
-  snapshot format 2; format 1 is unchanged for any other caller.
-- Known limits: the top bar wraps to two rows between 480 and 589 px with four areas (shell);
-  reader words "n.a." and service refusals naming ids; "AT&T", "3M", "GE" need a longer alias;
-  stores opened by earlier commits of this branch are refused; the first live SEC, FRED and icon
-  fetches are unproven; the ICE BofA series' terms are for the owner to confirm.
