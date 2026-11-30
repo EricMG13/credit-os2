@@ -131,6 +131,21 @@
   text-align: end;
   font-variant-numeric: tabular-nums lining-nums;
 }
+/* A collapsed border would add 1 px to a row holding a 32 px source control. */
+.cs-root[data-density="compact"]
+  .cs-main
+  table.border-collapse:not(.report-export-paper *)
+  :is(tr, th, td) {
+  border-block-width: 0;
+}
+.cs-root[data-density="compact"]
+  .cs-main
+  table.border-collapse:not(.report-export-paper *)
+  tbody
+  tr
+  > :is(th, td) {
+  box-shadow: inset 0 1px var(--cs-border);
+}
 .cs-root :is(.cs-card-grid, .cs-bento, .cs-bento-list) {
   gap: var(--cs-gap-card);
 }
