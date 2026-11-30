@@ -56,6 +56,7 @@ from deploy_workflow.method_scripts import (
     scale_of,
     share,
 )
+from deploy_workflow.prose_checks import ISO_4217
 
 RECOVERY = ARCHIVE + "skills/cp-4c-restructuring-fulcrum/scripts/recovery_waterfall.py"
 WATERFALL_HEADING = "Recovery waterfall"
@@ -92,11 +93,17 @@ _ALT_EV_INLINE_LINE = re.compile(
     r"\s*(?P<sep>[:—–-])?\s*(?P<body>.*)$"
 )
 # A separately stated alternative EV is a money claim as well as a fulcrum claim.
+_QUOTE_CODES = "|".join(sorted(ISO_4217))
+_QUOTE_CURRENCY = rf"(?:US\$|[$€£]|(?:[A-Z]{{3}}|(?i:{_QUOTE_CODES}))(?![A-Za-z]))"
+_QUOTE_SCALE = r"(?i:billions?|millions?|thousands?|bn|mn|mm|m|k)\b"
+_QUOTE_UNIT = rf"(?:{_QUOTE_CURRENCY}|{_QUOTE_SCALE})"
+_QUOTE_SUFFIX = rf"(?:{_QUOTE_UNIT}|\(\s*{_QUOTE_UNIT}(?:\s+{_QUOTE_UNIT})?\s*\))"
 _EV_AMOUNT = re.compile(
     r"\b(?i:EV|enterprise value)\s*(?:of\s+|is\s+|[:=]\s*)?"
-    r"(?P<amount>(?:(?:[A-Z]{3}|US\$|[$€£])\s*)?[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)"
-    r"(?:\.\d+)?(?:\s*(?:[A-Z]{3}\b\s*)?(?i:billions?|millions?|thousands?|bn|mn|mm|m|k)\b"
-    r"|\s*[A-Z]{3}\b)?)(?![\w/%]|[.,]\d)",
+    rf"(?P<amount>(?P<prefix>{_QUOTE_CURRENCY}\s*)?"
+    r"(?P<number>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+    rf"(?P<suffix>(?:(?:\s*/\s*|\s*){_QUOTE_SUFFIX})*))"
+    r"(?![\w/%]|[.,]\d)",
 )
 
 
@@ -837,6 +844,19 @@ def _evaluate_sensitivity(
     )
 
 
+def _quoted_ev_factor(match: re.Match[str], waterfall_unit: str) -> float:
+    """Resolve every stated currency and scale before converting the quote to waterfall units."""
+    labels = (match["prefix"] or "") + " " + match["suffix"]
+    markers = re.findall(_QUOTE_UNIT, labels)
+    codes = {currency_of(m.upper()) for m in markers if re.fullmatch(_QUOTE_CURRENCY, m)}
+    scales = {scale_of(m) for m in markers if re.fullmatch(_QUOTE_SCALE, m)}
+    if None in codes or len(codes) > 1 or len(scales) > 1:
+        raise _NotChecked(f"`{match['amount']}` does not identify one currency and scale")
+    # Present the checked markers in the spelling the existing unit converter reads.
+    normalized = " ".join(marker for marker in (*codes, *scales) if marker)
+    return cp3_ev._scale_factor(("", waterfall_unit), (match["number"], normalized))
+
+
 def _stated_alternative_amount(
     stmt: str, dual: cp3_ev.DualEvInfo, unit: str, tables: types.ModuleType
 ) -> list[Outcome]:
@@ -855,8 +875,8 @@ def _stated_alternative_amount(
     if dual.alt_ev is None:
         return [where("not checked", stated=quote, reason=dual.reason)]
     try:
-        factor = cp3_ev._scale_factor(("", unit), (quote, quote))
-        amount = core.figure(core.bare(quote), tables)
+        factor = _quoted_ev_factor(match, unit)
+        amount = core.figure(match["number"], tables)
         if isinstance(amount, str):
             raise _NotChecked(amount)
     except _NotChecked as err:

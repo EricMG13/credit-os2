@@ -913,3 +913,46 @@ def test_cp3_negated_destination_needs_an_affirmative_conclusion(conclusion, exp
     upstream = {"CP-1C": _dual_cp1c(t49=("300", "450", "800"))}
     outcomes = {o.figure: o for o in ms.run("CP-3", cp3(rows), upstream)}
     assert outcomes["Alternative EV sensitivity"].status == expected
+
+
+@pytest.mark.parametrize(
+    ("quote", "expected"),
+    [
+        ("600m EUR", "not checked"),
+        ("600m USD", "agreed"),
+        ("0.600 billion USD", "agreed"),
+        ("0.600 USD bn", "agreed"),
+        ("USD 600m EUR", "not checked"),
+        ("600m USD/EUR", "not checked"),
+        ("600 million (eur)", "not checked"),
+        ("0.600 (USD billion)", "agreed"),
+        ("600m USD bn", "not checked"),
+        ("US$600m", "agreed"),
+        ("$600m", "not checked"),
+        ("60m USD", "disagreed"),
+    ],
+)
+def test_cp3_retains_the_full_alternative_ev_quote_in_the_evidence_record(quote, expected):
+    from deploy_workflow.credit_os.evidence import check_outcome
+
+    stmt = f"Precedent EV {quote} shifts fulcrum to None"
+    rows = [*_dual_waterfall_rows(), ("Alternative EV sensitivity", "—", "—", stmt, "—", "—", "—")]
+    record = ms.record("CP-3", cp3(rows).encode(), {"CP-1C": _dual_cp1c().encode()})
+    evidence = {entry["figure"]: check_outcome(entry) for entry in record["checks"]}
+    amount = evidence["Alternative EV amount"]
+    assert amount["stated"] == quote
+    assert amount["status"] == expected
+    assert amount["recomputed"] == (None if expected == "not checked" else 600)
+    assert amount["unit"] == (None if expected == "not checked" else "USD m")
+    assert evidence["Alternative EV sensitivity"]["status"] == "agreed"
+    assert evidence["Alternative EV sensitivity"]["stated"] == stmt
+
+
+def test_cp3_terminal_letter_of_currency_is_not_a_second_scale():
+    stmt = "Precedent EV 600m SEK shifts fulcrum to None"
+    rows = [*_dual_waterfall_rows(), ("Alternative EV sensitivity", "—", "—", stmt, "—", "—", "—")]
+    handoff = cp3(rows).replace("USD", "SEK")
+    upstream = {"CP-1C": _dual_cp1c(unit="SEK m")}
+    amounts = {o.figure: o for o in ms.run("CP-3", handoff, upstream)}
+    assert amounts["Alternative EV amount"].status == "agreed"
+    assert amounts["Alternative EV amount"].stated == "600m SEK"
