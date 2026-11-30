@@ -652,7 +652,13 @@ def admit_run(
         "changes": changes_record(delivered, completion),
     }
     if deliveries is not None:  # Only a run that is listed is kept.
-        deliveries[folder.name] = {**delivered, "workflow_sha256": sha256(workflow_raw)}
+        deliveries[folder.name] = {
+            **delivered,
+            "workflow_sha256": sha256(workflow_raw),
+            "workflow_pin": workflow_pin,
+            "prior_runs": workflow.get("prior_runs"),
+            "overflow_count": workflow.get("overflow_count", 0),
+        }
     return record
 
 

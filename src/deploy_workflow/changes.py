@@ -121,7 +121,6 @@ from deploy_workflow.prose_checks import (
     limitation_texts,
     normalise_limitation,
 )
-
 from deploy_workflow.recommendation import credit_score, mean_hundredths
 
 log = logging.getLogger(__name__)
@@ -1024,7 +1023,7 @@ def pack_bytes(pack: Mapping[str, Any]) -> bytes:
     return (json.dumps(pack, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-_HISTORY_LABELS = {key: column for key, _, column in CHART_MEASURES} | {
+HISTORY_LABELS = {key: column for key, _, column in CHART_MEASURES} | {
     "free_cash_flow": "Free cash flow"
 }
 
@@ -1049,11 +1048,11 @@ def _assessment(text: str) -> tuple[str | None, str | None, str | None]:
     return stated, mean_hundredths(score.mean), None
 
 
-def _history_observations(texts: Mapping[str, str], source: Mapping[str, Any]) -> dict[str, Any]:
+def history_observations(texts: Mapping[str, str], source: Mapping[str, Any]) -> dict[str, Any]:
     text = texts.get("CP-1")
     seen, unread = _read(text) if text is not None else ({}, {})
     points: dict[str, Any] = {}
-    for key, label in _HISTORY_LABELS.items():
+    for key, label in HISTORY_LABELS.items():
         observation = seen.get(key, Observation(label, None, None, None, None))
         record = observation.record()
         reason = None
@@ -1103,7 +1102,7 @@ def _snapshot(
     ]
     return {
         "summary": summary,
-        "observations": _history_observations(texts, source("CP-1")),
+        "observations": history_observations(texts, source("CP-1")),
         "limitations": limitations,
     }
 
@@ -1141,7 +1140,7 @@ def _history_fields(snapshots: Sequence[Mapping[str, Any]], overflow: int) -> di
                 "label": label,
                 "points": [{**identity, **s["observations"][key]} for identity, s in aligned],
             }
-            for key, label in _HISTORY_LABELS.items()
+            for key, label in HISTORY_LABELS.items()
         ],
         "limitations_history": [{**identity, "items": s["limitations"]} for identity, s in aligned],
     }

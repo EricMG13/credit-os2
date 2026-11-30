@@ -37,6 +37,7 @@ from deploy_vii.platform_io import flags, locks
 from deploy_vii.registry import plan
 from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import page_verdicts
+from deploy_workflow.changes_publication import evidence_problem
 from deploy_workflow.credit_os.source import strict_loads
 from deploy_workflow.credit_os.store import UnreadableFile, regular_chunks, workspace_store
 from deploy_workflow.credit_os_catalogue import catalogue
@@ -385,7 +386,9 @@ def _aligned_history_problem(
     return None
 
 
-def pack_of(workspace: Path, run: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+def pack_of(
+    workspace: Path, run: dict[str, Any], delivered: dict[str, Any]
+) -> tuple[dict[str, Any] | None, str | None]:
     """CP-8's comparison pack as the delivery publishes it, or why it cannot be read. A pack that
     is listed and unreadable is a problem the run states, never a first run."""
     pin = run["changes"]["pack"]
@@ -404,7 +407,10 @@ def pack_of(workspace: Path, run: dict[str, Any]) -> tuple[dict[str, Any] | None
         problem = f"has schema {value.get('schema')!r}, not one of {PACK_SCHEMAS!r}"
     elif not isinstance(value.get("measures"), list):
         problem = "must contain a measures list"
-    elif value.get("schema") == HISTORY_SCHEMA and (issue := _history_problem(value, run)):
+    elif value.get("schema") == HISTORY_SCHEMA and (
+        issue := _history_problem(value, run)
+        or evidence_problem(value, delivered, workspace / "runs" / run["id"])
+    ):
         problem = issue
     else:
         return value, None
@@ -473,7 +479,7 @@ def changes_data(workspace: Path, store: dict[str, Any], library: Library) -> No
     listed = {run["id"]: run for run in library.runs}
     for run in store["runs"].values():
         record = listed[run["folder"]]
-        pack, problem = pack_of(workspace, record)
+        pack, problem = pack_of(workspace, record, library.deliveries[record["id"]])
         verdicts = None
         if pack is not None and not record["changes"]["note"]:
             verdicts, problem = cp8_verdicts(workspace, store, run, pack)

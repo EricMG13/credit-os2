@@ -6,7 +6,14 @@ import json
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from library_fixtures import make_custom_run, make_run, method, new_format_handoff, with_changes
+from library_fixtures import (
+    make_custom_run,
+    make_run,
+    method,
+    new_format_handoff,
+    rewrite_completion,
+    with_changes,
+)
 from test_confidence import handoff as confidence_handoff
 from test_cp2_scorecard import COMPLETE
 from test_update_library import changes_of, current_run
@@ -90,7 +97,7 @@ def earlier(folder, pathway, day, modules):
     )
 
 
-def pack():
+def pack_inputs():
     first = {"CP-1": cash("1,200.50", "FY2023", "CHF millions")}
     older = earlier("old", "credit_snapshot", "2024-02-01", first)
     middle = {"CP-L10": b"## Findings\n\n### Bottom line\n\nClose monitoring.\n"}
@@ -112,7 +119,11 @@ def pack():
         overflow_count=2,
     )
     result = builder({"prior/CP-L10.md": middle["CP-L10"]}, current)
-    return json.loads(result)
+    return json.loads(result), snapshots, current
+
+
+def pack():
+    return pack_inputs()[0]
 
 
 def test_longitudinal_rows_preserve_written_figures_units_periods_scope_and_sources():
@@ -279,3 +290,117 @@ def test_publication_validates_chronology_even_with_aligned_figures(
     published = changes_of(tmp_path, "current")
     assert published["pack"] == (data if accepted else None)
     assert bool(published["problem"]) != accepted
+
+
+@pytest.mark.parametrize(
+    ("metric", "field", "value"),
+    [
+        ("cash", "value", "900.00"),
+        ("cash", "value", "-0.00"),
+        ("cash", "value", "0.0"),
+        ("cash", "value", None),
+        ("cash", "unit", "CHF millions"),
+        ("cash", "period", "FY2022"),
+        ("cash", "definition", "A different definition."),
+        ("cash", "definition_resolved", True),
+        ("cash", "definition_resolved", 0),
+        ("cash", "reason", "Not supplied."),
+        ("undrawn", "reason", ""),
+        ("undrawn", "value", "0.00"),
+        ("coverage", "value", "8.00"),
+    ],
+)
+def test_publisher_refuses_a_series_cell_that_conflicts_with_immediate_evidence(
+    tmp_path,
+    metric,
+    field,
+    value,
+):
+    data = pack()
+    points = next(m["points"] for m in data["measure_series"] if m["key"] == metric)
+    points[-1][field] = value
+    with_changes(current_run(tmp_path, "current"), pack=json.dumps(data).encode())
+    update_library.update_library(tmp_path)
+    published = changes_of(tmp_path, "current")
+    assert published["pack"] is None and published["problem"]
+
+
+@pytest.mark.parametrize(
+    "different", [None, "earlier module", "listed module", "earlier phase", "listed phase"]
+)
+def test_custom_publication_checks_each_completed_selection_against_the_delivery(
+    tmp_path, different
+):
+    modules = ("CP-0", "CP-1", "CP-4")
+    scope = {"CP-4": ("CP-4B",)}
+    raw = {m: new_format_handoff(m).encode() for m in modules}
+    old = earlier("old", "custom", "2025-01-01", modules).model_copy(
+        update={"selection": "explicit", "phase_selection": scope}
+    )
+    build = pack_builder(
+        old,
+        "2025-03-31",
+        "custom",
+        "explicit",
+        history=[history_snapshot(old, raw)],
+        issuer_id="nbg",
+        case_kind="public",
+        phase_selection=scope,
+        current_run="current",
+    )
+    data = json.loads(build({f"prior/{m}.md": value for m, value in raw.items()}, raw))
+    if different == "earlier module":
+        data["run_history"][0]["modules"].remove("CP-1")
+    if different == "earlier phase":
+        data["run_history"][0]["phase_selection"] = {"CP-4": ["CP-4D"]}
+    folder = current_run(
+        tmp_path,
+        "current",
+        pathway="custom",
+        selection="explicit",
+        modules=modules[:2] if different == "listed module" else modules,
+        phase_selection={"CP-4": ("CP-4D",)} if different == "listed phase" else scope,
+    )
+    with_changes(folder, pack=json.dumps(data).encode())
+    update_library.update_library(tmp_path)
+    published = changes_of(tmp_path, "current")
+    assert published["pack"] == (None if different else data)
+    assert bool(published["problem"]) == bool(different)
+
+
+@pytest.mark.parametrize(
+    "tamper", [None, "older figure", "older limit", "source hash", "current evidence", "workflow"]
+)
+def test_publisher_checks_frozen_history_and_retained_current_handoff(tmp_path, tamper):
+    data, snapshots, current = pack_inputs()
+    folder = current_run(
+        tmp_path,
+        "current",
+        modules=tuple(current),
+        answers={m: t.decode() for m, t in current.items()},
+    )
+    path = folder / "workflow.json"
+    workflow = json.loads(path.read_bytes())
+    workflow.update(prior_runs=[{"snapshot": s} for s in snapshots], overflow_count=2)
+    path.write_text(json.dumps(workflow))
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    rewrite_completion(folder, lambda c: c.update(workflow_sha256=digest))
+    cash_points = next(m["points"] for m in data["measure_series"] if m["key"] == "cash")
+    if tamper == "older figure":
+        cash_points[0]["value"] = "1005.50"
+    elif tamper == "older limit":
+        data["limitations_history"][0]["items"] = [
+            {"ref": "L1", "module": "CP-1", "text": "Fabricated."}
+        ]
+    elif tamper == "source hash":
+        cash_points[0]["source"]["sha256"] = "f" * 64
+    elif tamper == "current evidence":
+        cash_points[-1]["value"] = "80.00"
+        next(m for m in data["measures"] if m["key"] == "cash")["current"]["value"] = "80.00"
+    elif tamper == "workflow":
+        path.write_text(json.dumps({k: v for k, v in workflow.items() if k != "prior_runs"}))
+    with_changes(folder, pack=json.dumps(data).encode())
+    update_library.update_library(tmp_path)
+    published = changes_of(tmp_path, "current")
+    assert published["pack"] == (None if tamper else data)
+    assert bool(published["problem"]) == bool(tamper)
