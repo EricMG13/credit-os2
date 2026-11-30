@@ -515,3 +515,34 @@ def test_unparsable_and_bom_edits_fail_closed(tmp_path):
     assert not quality_gate.in_scope(
         quality_gate.Finding("ruff", "a.py", 1, "E902", "x"), {"a.py": set()}, {"a.py": {1}}
     )
+
+
+def test_ruff_replacements_touch_only_removed_input_lines(tmp_path):
+    path = tmp_path / "input.py"
+    for body, expected in [
+        ("x=1\ny = 2\n", {1}),
+        ("x=1\ny=2\nz = 3\n", {1, 2}),
+        ("x = 1\ny=2", {2}),
+        ("def f():\n    pass\ndef g():\n    pass\n", {3}),
+        ("x = 1\n\n\n\ny = 2\n", {4}),
+    ]:
+        path.write_text(body, encoding="utf-8")
+        assert quality_gate.format_lines(tmp_path, sys.executable, path.name) == expected
+
+
+def test_unchanged_ruff_defect_beside_clean_edit_stays_out_of_gate(tmp_path):
+    repo = _repo(tmp_path)
+    source = repo / "input.py"
+    source.write_text("x=1\ny = 2\n")
+    _git(repo, "add", "input.py")
+    _git(repo, "commit", "-qm", "base")
+    source.write_text("x=1\ny = 3\n")
+    assert quality_gate.code_gate(repo, "HEAD").findings == []
+
+
+def test_ruff_pure_inserts_anchor_to_an_input_line(tmp_path, monkeypatch):
+    diff = "@@ -0,0 +1 @@\n+line\n@@ -7,1 +8,2 @@\n context\n+line\n"
+    monkeypatch.setattr(
+        quality_gate, "_run", lambda *args: subprocess.CompletedProcess([], 1, stdout=diff)
+    )
+    assert quality_gate.format_lines(tmp_path, sys.executable, "input.py") == {1, 7}

@@ -373,15 +373,26 @@ def format_lines(root: Path, python: str, path: str) -> set[int]:
         raise GateError(f"ruff format failed on {path}: {done.stderr.strip()}")
     lines: set[int] = set()
     current = 0  # 0 until the first hunk header; the file headers above it are skipped
+    replacing = False
+    last_old_line = 0
     for text in done.stdout.splitlines():
         match = HUNK.match(text)
         if match is not None:
-            current = int(match[1])
-        elif current and text.startswith(("-", "+")):
+            start = int(match[1])
+            count = int(match[2] or 1)
+            current = max(start, 1)
+            last_old_line = max(current, start + count - 1)
+            replacing = False
+        elif current and text.startswith("-"):
             lines.add(current)
-            current += text.startswith("-")
+            current += 1
+            replacing = True
+        elif current and text.startswith("+") and not replacing:
+            # A pure insertion belongs to the next input line, or the last at EOF.
+            lines.add(min(current, last_old_line))
         elif current and text.startswith(" "):
             current += 1
+            replacing = False
     return lines
 
 
