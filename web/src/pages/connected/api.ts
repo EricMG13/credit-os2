@@ -541,6 +541,12 @@ export const getPublicFilings = (cik: string, asOf: string) =>
   request<PublicFilings>(`${PUBLIC_FILINGS}/filings?${query({ cik, as_of: asOf })}`);
 export const getPublicDocuments = (cik: string, accession: string, asOf: string) =>
   request<PublicDocuments>(`${PUBLIC_FILINGS}/documents?${query({ cik, accession, as_of: asOf })}`);
+/** Fetches one document of a listed filing into the submission: its stored name and origin. */
+export const fetchPublicDocument = (id: string, ask: PublicAsk) =>
+  request<{ name: string; origin: PublicOrigin }>(
+    `${submission(id)}/public-filings`,
+    postJson(ask),
+  );
 function postShownCap(payload: unknown, shownCap: string): RequestInit {
   return {
     method: "POST",
