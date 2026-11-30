@@ -157,6 +157,9 @@ export type Summary = Reading & {
   submitted_by?: string;
   /** The comparison portfolio this summary covers; absent when the run has none. */
   reference_portfolio?: ReferencePortfolio;
+  /** The files fetched from the SEC that the submission still holds as fetched; absent from an
+   * older service. */
+  public_sources?: (PublicOrigin & { name: string })[];
 };
 /**
  * A comparison portfolio as the service read it: a reference portfolio the analyst supplies for
@@ -472,6 +475,59 @@ export const storeStandingFiles = (key: string) =>
   request<StandingListing & { portfolio: ReferencePortfolio }>(standingPortfolio(key), {
     method: "POST",
   });
+/** One of a registrant's filings, as the service lists it up to the as-of date. */
+export type PublicFiling = {
+  accession: string;
+  form: string;
+  filed: string;
+  period: string;
+  items: string[];
+  document: string;
+  description: string;
+  /** An 8-K with item 2.02: the file wanted is its earnings release (EX-99.1). */
+  release: boolean;
+  /** A filing that may carry debt documents (EX-4, EX-10). */
+  agreements: boolean;
+  preselected: boolean;
+};
+export type PublicFilings = {
+  cik: string;
+  name: string;
+  tickers: string[];
+  as_of: string;
+  /** Filings after the as-of date, not offered. */
+  later: number;
+  /** Filings by the as-of date beyond the rows listed. */
+  more: number;
+  rows: PublicFiling[];
+};
+type PublicDocument = {
+  document: string;
+  type: string;
+  description: string;
+  size: number | null;
+  release: boolean;
+  debt: boolean;
+};
+export type PublicDocuments = {
+  accession: string;
+  form: string;
+  filed: string;
+  documents: PublicDocument[];
+};
+/** Where a fetched file came from; `sha256` is the fetched bytes' (an HTML filing's Evidence row
+ * holds its text's hash). */
+export type PublicOrigin = {
+  sha256: string;
+  provider: string;
+  url: string;
+  accession: string;
+  form: string;
+  filed: string;
+  documentType: string;
+  fetchedAt: string;
+};
+export type PublicAsk = { cik: string; accession: string; document: string; as_of: string };
 function postShownCap(payload: unknown, shownCap: string): RequestInit {
   return {
     method: "POST",

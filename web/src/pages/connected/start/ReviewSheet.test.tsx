@@ -183,3 +183,44 @@ describe("ReviewSheet", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("the files fetched from the SEC", () => {
+  const fetched = (name: string, form: string, documentType: string, filed: string) => ({
+    name,
+    sha256: "c".repeat(64),
+    provider: "SEC EDGAR",
+    url: `https://www.sec.gov/Archives/edgar/data/1590895/000159089526000032/${name}`,
+    accession: "0001590895-26-000032",
+    form,
+    filed,
+    documentType,
+    fetchedAt: "2026-11-30T09:15:00Z",
+  });
+
+  it("are named with their form and filing date beside the documents read", () => {
+    renderSheet({
+      answers,
+      summary: {
+        ...summary,
+        public_sources: [
+          fetched("SEC 10-Q 2026-10-27 czr-20260930.htm", "10-Q", "10-Q", "2026-10-27"),
+          fetched("SEC 8-K 2026-10-27 EX-99.1 ex991.htm", "8-K", "EX-99.1", "2026-10-27"),
+        ],
+      },
+    });
+    const inputs = screen.getByRole("region", { name: "What will run" });
+    const heading = within(inputs).getByText("Fetched from the SEC");
+    expect(heading.nextElementSibling).toHaveTextContent(
+      "SEC 10-Q 2026-10-27 czr-20260930.htm · 10-Q filed 2026-10-27" +
+        "SEC 8-K 2026-10-27 EX-99.1 ex991.htm · EX-99.1 of the 8-K filed 2026-10-27",
+    );
+  });
+
+  it("are not mentioned when none was fetched, or the service does not say", () => {
+    renderSheet({ answers, summary: { ...summary, public_sources: [] } });
+    expect(screen.queryByText("Fetched from the SEC")).toBeNull();
+    cleanup();
+    renderSheet();
+    expect(screen.queryByText("Fetched from the SEC")).toBeNull();
+  });
+});

@@ -1,5 +1,5 @@
 import { LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
-import { moduleCodeName, pathwayName, RequestError } from "./api";
+import { moduleCodeName, pathwayName, RequestError, type PublicOrigin } from "./api";
 import { asOfDate } from "./runFigures";
 import { changeText } from "./signal";
 import { withUnit } from "./moneyUnits";
@@ -93,6 +93,8 @@ type Source = {
   documentDate: string | null;
   readBy: string[];
   sha256: string | null;
+  /** Where a file fetched from the SEC at run start came from; absent or null otherwise. */
+  origin?: PublicOrigin | null;
 };
 type Chip = {
   quote_found?: boolean | null;
