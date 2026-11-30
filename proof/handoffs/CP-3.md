@@ -140,6 +140,24 @@ A located finding.
 | --- | --- |
 | Portfolio fit | Not supplied: no portfolio inputs in the synthetic run |
 
+### T3.5 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T3B.3 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T3B.8 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
 ## Calculations
 
 All amounts USD millions unless stated; yields are percentages from last trades on 2025-03-31; differences in yield are percentage points, shown in bp.

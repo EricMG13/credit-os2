@@ -157,6 +157,18 @@ A located finding.
 | --- | --- |
 | Observed | Not supplied: nothing to report |
 
+### T2D.2 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T2D.8 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
 ## Calculations
 
 | Item | Value |

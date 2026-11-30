@@ -153,6 +153,12 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | --- | --- |
 | Observed | Not supplied: nothing to report |
 
+### T2F.2 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
 ## Calculations
 
 | Item | Value |

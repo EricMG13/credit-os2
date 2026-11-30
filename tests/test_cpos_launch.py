@@ -717,8 +717,8 @@ def screening_sections() -> list[str]:
 
 
 def register_rows(module: str, pathway: str | None = None) -> list[str]:
-    """The in-scope registers a real handoff of the ten measured modules carries (T4 presence
-    check), each with the row the method allows for one with nothing to report."""
+    """The in-scope registers a real handoff of the fifteen scoped modules carries (T4 / OD-01
+    presence check), each with the row the method allows for one with nothing to report."""
     rows: list[str] = []
     if module == "CP-1D":
         # Hand-written synthetic answer: mirror the two add-back IDs in OWNER_TABLES["CP-1"]
@@ -2314,9 +2314,11 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # every module's instructions changed on purpose; the value pinned then (d3c2d13b...) was
 # recomputed (edc64bfc...). 2026-11-28 (institutional voice & prose rules PR, Slice 2):
 # PROSE_PASSAGES and _VOICE_HEAD changed before METHOD_MARK, so the value was recomputed again
-# (897c4e0b...). The constant keeps its name.
+# (897c4e0b...). 2026-11-28 (OD-01 register scope restoration & 15-module enforcement): CP-4
+# joined REGISTER_SCOPE_MODULES with PRESENCE_RULE and its zero-cut section of
+# CPOS_REGISTER_SCOPE.md, so the value was recomputed (04e1de16...). The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "897c4e0b38667da35fc810bef4304d10dcc7b02fc79853dc54a607b0a2ea32cf"
+    "04e1de1603810b656eac4fd0f3e564fe8a999f5aa8cb50f1b8d7381527369829"
 )
 
 
@@ -3744,26 +3746,28 @@ def test_every_module_is_told_what_stands_for_acceptance_scripts_and_questions(t
 METHOD_TEXT_SHA256_AT_1B41E65 = {
     "CP-0": "b194264a0faa2d8fba237a77d1cf0511b9199c7d3079fd9b9f25127945d20cf1",
     "CP-1": "58a9d83093b9932163d537073388e96e72659ec80004ff10a9aa91d7c6daeb5f",
-    "CP-1A": "9f33c163d624dff50ff322be98c7d554f834f57ad23d415a9b293d8b595df20e",
+    "CP-1A": "cdbd3dc742241abb37518264f0f23c2e1619cd576199836362b9ca394f9d3ce0",
     "CP-1B": "4f8197dbb3b3d9d2aef98ca81f4b27e31a7250b366b86508868e97d2c85927af",
     "CP-1C": "e9592fe6f9b5b566bfb148ed40e4d7f507f6413a322118f0134ee6389ffef57b",
     "CP-1D": "06610ed67c2d358d8cdedec0da0834db3234d53c896f4482a1daca2a9936e3a3",
     "CP-2": "a48a963cb84e36d4e245960913fff8ff6ca773ca982a359cd37c032158447021",
-    "CP-2A": "fbaa659fd131de59ac253eae4a8f01d6a86128fae3c578f5fb1a4bf96455824b",
+    "CP-2A": "c67a27440306bc6d0486e1d1dda676efae2bfb0ca86846e17d3402b3c417da73",
     "CP-2D": "5e7749c6121a1e420aeaae7f726c15d982564e4a63c911e597de32e568785f40",
-    "CP-2E": "0cd8639f0ba8b1547fb4b065f9320e2ca819502e0668748dab4367c147465847",
+    "CP-2E": "1c14598c39b5ae06bb072304dd288528754d0418b1892d1aad5ba298c0a291d6",
     "CP-2G": "77e5dc8f2e53f9a97cd082211483dbc6f2418f32b0ab1ae0abaf24829a92fd2f",
-    "CP-2H": "1ec782d2341bef80fec32d88708f9c17f3bafff6704f9e08cc938bc882e5c176",
-    "CP-3": "be50c0e17fa199f12aab266b71b5edf5e775463188af87a7425998399c6098c9",
-    "CP-3C": "2a1d27fe09d0d1959a5425bf32a29a24ea5a9ba6ed310f59954fa919a14aecbc",
-    "CP-3D": "c818a4237fcf30c38c54bebba751cfb0be438451cc5b346d997f8dd503524a4f",
-    "CP-4": "2b18bf3a399e1a73c624ba12541caf3071e9695bbcb571c3d35ecf1369d9cfbe",
-    "CP-4C": "28c02bf5af3be8ea20403f8ffe52d2584622448a7bc3e08f906cb3a7b362c08e",
+    "CP-2H": "3a5f0cba30e1fd7b306b573a87c55e6867941b2bd382ebebbf6030acce16159e",
+    "CP-3": "f7db1e96f000382e85fa14272081fcbe1df732e00deb74622a4fa64ac0f1169f",
+    "CP-3C": "4c3adc2d22459456b45b07e5580392822a9fc1191845faf9ee4407ffa3704308",
+    "CP-3D": "d7ee4567ac4928527caa916fba70688c300c753b9b0f6a3cb19a52535d513698",
+    "CP-4": "7e2313565c56bbc1c4fa7652a29a288818f5c44a8ea431cf5b057ce118037e42",
+    "CP-4C": "d6b1778ee2eda722e0f0238b5a946f9fee5af9c0981a81638801ae5a94e7c7ba",
     # CP-5 recomputed after the Automated QA validation match was narrowed (review, 2026-11-25)
-    "CP-5": "d96d31c11e2d134c220c3fd3a352aed5eeb8bbc227df73188163e54c4e58d389",
-    "CP-6": "9a00e24fbf90d75df4dddf5afb23ceac62a6d32697c0ac5953b77e2be5b68ebb",
+    # Twelve pins recomputed on 2026-11-28 (OD-01): CP-1A, CP-DR, CP-2A, CP-2E, CP-3, CP-5, CP-6,
+    # and the five zero-cut modules CP-2H, CP-3C, CP-3D, CP-4, CP-4C.
+    "CP-5": "b87c5b08edcfc559a7b376814254bc88815be266850860beef51c229c553a505",
+    "CP-6": "e683ca6fb758c713c38c439c75d7178537352a8e5d13922484b55496eebe6770",
     "CP-8": "46f8c05ff744c2c2bb9eee94f1aceefd57588d265f7289389c189a12fc2ff41d",
-    "CP-DR": "92d1f6c3445864670f9d685d8e8133e8f4f7fb1bb1aec9244a2a5f2a08535ece",
+    "CP-DR": "18ef3632a4be9a341ca6ae5657bcbc38b9f928ae6ccca5470b3564df606053ca",
     "CP-L10": "5b0e904dd62e1d1b341ec3d7d1717500d68ce1aee734b347e0dbbdfbe696b006",
 }
 
@@ -9655,7 +9659,7 @@ def test_cp6_is_asked_for_the_portfolio_debate_registers_and_posture(tmp_path, p
     assert "=== docs/reuse/selected-methods/skills/cp-6-ic-debate-challenge/references/" in method
     assert "REF_CP-6A_STEPS.md sha256 " in method
     scope = method.rpartition("Register scope in this transport:")[2]
-    assert "T6E" not in scope and "T6A.6" in scope and "T6A.11" in scope
+    assert "T6E" not in scope and "T6A.6" not in scope and "T6A.11" in scope
     for module, text in texts.items():
         if module != "CP-6":
             assert "Portfolio debate: the method's absorbed CP-6A" not in text, module
@@ -9773,11 +9777,16 @@ T2E5 = """### T2E.5 - 12-Month Liquidity Bridge
 # gap 750 - (470 + 80) = 200 (worked in tests/test_method_scripts.py).
 FUNDING = """### T3D.2 - Maturity Wall and Refinancing Register
 
-| Instrument | Amount | Currency | Scale | Years to Maturity | Source Trace |
-|---|---|---|---|---|---|
-| Term Loan A | 300 | EUR | m | 1.5 | S1 |
-| Senior Notes | 450 | EUR | m | 2.0 | S1 |
-| Term Loan B | 900 | EUR | m | 5.0 | S1 |
+| Instrument | Amount | Currency | Scale | Maturity Date | Years to Maturity | Seniority / Lien \
+| Coupon / Margin | Fixed / Floating | Call Date | Refinancing Pressure | Credit Implication \
+| Source Trace |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Term Loan A | 300 | EUR | m | 2026-09-30 | 1.5 | 1L | 5.0% | Floating | Non-call | High \
+| Synthetic. | S1 |
+| Senior Notes | 450 | EUR | m | 2027-03-31 | 2.0 | Senior | 6.5% | Fixed | 2026-03-31 | Medium \
+| Synthetic. | S1 |
+| Term Loan B | 900 | EUR | m | 2030-03-31 | 5.0 | 1L | 5.5% | Floating | Non-call | Low \
+| Synthetic. | S1 |
 
 ### Funding gap
 
@@ -9803,6 +9812,8 @@ def test_the_checker_runs_the_method_script_and_sends_back_only_a_disagreement(t
     raw = answer(context, list(prepared.plan.layout.routes))
     check = checker(prepared.layout)
     base = set(_checked_handoff(task, raw.encode(), check))
+    if module == "CP-3C":
+        raw = _without_placeholders(raw, ("T3D.2",))
     # Nothing stated: every figure is not checked and nothing is sent back for it.
     assert not any("recomputes" in issue for issue in base)
     tables, good, bad = SCRIPT_TABLES[module]
@@ -9849,7 +9860,8 @@ def test_cp2e_is_checked_by_its_script_on_its_restored_registers(tmp_path, pathw
     head, _, method = texts["CP-2E"].partition(cpos_launch.METHOD_MARK)
     assert head.count(method_scripts.NOTES["CP-2E"]) == 1
     scope = method.rpartition("Register scope in this transport:")[2]
-    assert "T2F.4" not in scope and "T2F.5" not in scope and "T2F.2" in scope
+    assert "T2F.4" not in scope and "T2F.5" not in scope
+    assert "T2F.2" not in scope and "T2F.8" in scope
     prepared, task, context = good_task(tmp_path, "CP-2E", pathway)
     raw = answer(context, list(prepared.plan.layout.routes))
     check = checker(prepared.layout)
@@ -9966,9 +9978,11 @@ def test_cp2g_is_checked_by_its_script(tmp_path, pathway):
 # tests/test_method_scripts.py).
 T4C4 = """### T4C.4 - Headroom Table
 
-| Test | Test Type | Threshold | Current Basis | Formula | Headroom | Status | Evidence ID |
-|---|---|---|---|---|---|---|---|
-| Net leverage | max-ratio | 5.00x | 4.20x | Threshold - current | {headroom} | Compliant | E1 |
+| Test | Test Type | Threshold | Current Basis | Formula | Headroom | Status | Limitation \
+| Risk Mechanic | Credit Implication | Evidence ID |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Net leverage | max-ratio | 5.00x | 4.20x | Threshold - current | {headroom} | Compliant \
+| Synthetic. | Synthetic. | Synthetic. | E1 |
 
 """
 
@@ -9983,6 +9997,7 @@ def test_cp4_is_checked_by_its_script(tmp_path, pathway):
     raw = answer(context, list(prepared.plan.layout.routes))
     check = checker(prepared.layout)
     base = set(_checked_handoff(task, raw.encode(), check))
+    raw = _without_placeholders(raw, ("T4C.4",))
     right, wrong = (
         raw.replace("\n## Calculations", "\n" + T4C4.format(headroom=h) + "## Calculations")
         for h in ("0.80x", "0.70x")
@@ -10014,6 +10029,7 @@ def test_cp4c_is_checked_by_its_script(tmp_path):
     raw = answer(context, list(prepared.plan.layout.routes))
     check = checker(prepared.layout)
     base = set(_checked_handoff(task, raw.encode(), check))
+    raw = _without_placeholders(raw, ("T4E.5",))
     right, wrong = (
         raw.replace("\n## Calculations", "\n" + T4E5_ONE.format(allocation=a) + "## Calculations")
         for a in ("600", "550")
@@ -10083,6 +10099,7 @@ def test_cp2h_is_checked_by_its_script(tmp_path):
     raw = answer(context, list(prepared.plan.layout.routes))
     check = checker(prepared.layout)
     base = set(_checked_handoff(task, raw.encode(), check))
+    raw = _without_placeholders(raw, ("T2R.4",))
     right, wrong = (
         raw.replace("\n## Calculations", "\n" + T2R4_ONE.format(headroom=h) + "## Calculations")
         for h in ("0.8x", "1.8x")
@@ -10581,12 +10598,15 @@ def test_the_rubrics_gaps_paragraph_is_in_no_modules_instructions(tmp_path):
 def test_sponsor_quality_names_registers_cp1a_writes_in_this_transport():
     """Hand-read from REF_CP-2C_STEPS.md (T2D.4 Behavior Flag Register, T2D.5 Capital Allocation
     Risk Table, T2D.9 Sponsor Risk Assessment Table) and CP-1A's SKILL.md (`ownership_register`).
-    T2D.2 and T2D.8 are cut by CP-1A's scope section, so the block must not send CP-2 to them."""
+    T2D.6 and T2D.7 remain cut by CP-1A's scope section, while T2D.2 and T2D.8 were restored by
+    OD-01 (2026-11-28)."""
     block = cpos_launch.cp2_scorecard_block()
     written = cpos_launch.required_registers("CP-1A")
     for ident in ("ownership_register", "T2D.4", "T2D.5", "T2D.9"):
         assert ident in block and ident in written, ident
-    for cut in ("T2D.2", "T2D.8"):
+    for restored in ("T2D.2", "T2D.8"):
+        assert restored in written and restored not in block, restored
+    for cut in ("T2D.6", "T2D.7"):
         assert cut not in block and cut not in written, cut
     assert "T2D.4 Behavior Flag Register" in block
     assert "T2D.5 Capital Allocation Risk Table" in block

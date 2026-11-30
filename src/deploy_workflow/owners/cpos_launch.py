@@ -69,6 +69,9 @@ from deploy_workflow.handoff_delivery import (
     HandoffInput,
     MarkdownLayout,
     MarkdownRoute,
+    comment_opener,
+    physical_lines,
+    refuse_structural_tail,
     section,
     table_faults,
 )
@@ -249,6 +252,8 @@ from deploy_workflow.research.intake import effective_cutoff
 from deploy_workflow.research.weblookup import (
     USER_AGENT_ENV,
     Refused,
+    _closes_fence,
+    _fence_opener,
     bare_host_problem,
     usable_user_agent,
 )
@@ -985,7 +990,7 @@ def required_registers(
     """The registers a module's handoff must carry: the method's `required_register_ids` (CP-0:
     less what CP0_BLOCK says the launcher did), less the module's scope section and the routing
     registers. Derived from the method text the module is sent in ``pathway``; empty outside the
-    ten modules and the modules a pathway sends its own scoped method (`PATHWAY_METHODS`)."""
+    fifteen scoped modules and the modules with a pathway-specific method (`PATHWAY_METHODS`)."""
     scoped = has_scope(module, pathway)
     if not (scoped or phases):
         return ()
@@ -1022,26 +1027,62 @@ def _has_register(text: str, ident: str) -> bool:
         r"(?:[A-Z]+\d\w*(?:\.\w+)*|[A-Z][A-Za-z]*(?:\.\w+)+|[a-z]+(?:_[a-z]+)+)"  # id-shaped only
     )
     lead = rf"{wrap}{token}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
-    heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\d)"
+    heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
     tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
     return any(re.search(p, text, re.MULTILINE) for p in (tag, heading))
+
+
+def _register_text(text: str, module: str) -> str:
+    """Only register headings and table-id lines outside code fences and multiline HTML comments."""
+    fence = None
+    comment_line = 0
+    shown: list[str] = []
+    for number, line in enumerate(physical_lines(text), 1):
+        if fence is not None:
+            if _closes_fence(line, fence):
+                fence = None
+            continue
+        if comment_line:
+            _, closed, line = line.partition("-->")
+            if not closed:
+                continue
+            refuse_structural_tail(line, number, module)
+            comment_line = 0
+        if (fence := _fence_opener(line)) is not None:
+            continue
+        if (start := comment_opener(line)) is not None:
+            comment_line = number
+            line = line[:start]
+        if line.startswith(("#", "<!-- table-id: ")):
+            shown.append(line)
+    if comment_line:
+        raise ValueError(
+            f"{module}: the HTML comment opened on line {comment_line} is never closed by -->"
+        )
+    return "\n".join(shown)
 
 
 def register_issues(
     module: str, text: str, pathway: str | None = None, phases: tuple[str, ...] = ()
 ) -> tuple[str, ...]:
     """One issue naming every in-scope required register the handoff lacks; none for a module
-    outside the ten (and a pathway's own scoped method) or one blocked at its gate. A register's
-    body is not judged. A scoped output cannot add an omitted phase register."""
+    outside the fifteen scoped modules (and a pathway's own scoped method) or one blocked at its
+    gate. A register's body is not judged. A scoped output cannot add an omitted phase register."""
     required = (
         required_registers(module, pathway, phases)
         if phases
         else required_registers(module, pathway)
     )
-    outside = _outside_phase_registers(module, text, phases)
+    if not (required or phases):
+        return ()
+    try:
+        visible = _register_text(text, module)
+    except ValueError as error:
+        return (str(error),)
+    outside = _outside_phase_registers(module, visible, phases)
     if not required or _blocked_at_gate(text):
         return outside
-    missing = [i for i in required if not _has_register(text, i)]
+    missing = [i for i in required if not _has_register(visible, i)]
     if not missing:
         return outside
     return (_MISSING_REGISTERS.format(ids=", ".join(missing), first=missing[0]), *outside)
@@ -1053,11 +1094,10 @@ def _outside_phase_registers(module: str, text: str, phases: tuple[str, ...]) ->
     if not omitted:
         return ()
     declared = next((m.table_ids for m in modules() if m.module_id == module), ())
-    prose = "\n".join(method_scripts._unfenced(text))
     outside = [
         ident
         for ident in declared
-        if cpos_launch_methods.register_matches(ident, omitted) and _has_register(prose, ident)
+        if cpos_launch_methods.register_matches(ident, omitted) and _has_register(text, ident)
     ]
     return (f"Registers outside this analysis scope: {', '.join(outside)}.",) if outside else ()
 
