@@ -605,7 +605,9 @@ RULES: tuple[Rule, ...] = (
         "will_refuse",
         "No agreement is chosen among the documents, so CP-4 stops with "
         '"No executed governing document".',
-        "Add the executed agreement and choose it under Legal documents, or leave out CP-4.",
+        # Ruling 2026-11-30-public-filings-at-run-start, rule 7: a filed exhibit may be added.
+        "Add the executed agreement (where SEC filings are available, its filed EX-4 or EX-10 "
+        "exhibit can be added there) and choose it under Legal documents, or leave out CP-4.",
         _STEPS4 + " line 31: 'Blocked: No executed governing document. Output blocked message "
         "and STOP.'",
         "per method",

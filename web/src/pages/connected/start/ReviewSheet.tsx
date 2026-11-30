@@ -833,6 +833,13 @@ function EverythingSubmitSends({
                 </p>
               )}
               <List
+                title="Fetched from the SEC"
+                items={(summary.public_sources ?? []).map(
+                  (fetched) =>
+                    `${fetched.name} · ${fetched.documentType === fetched.form ? fetched.form : `${fetched.documentType} of the ${fetched.form}`} filed ${fetched.filed}`,
+                )}
+              />
+              <List
                 title="Documents ignored"
                 items={summary.ignored.map((doc) =>
                   typeof doc === "string" ? doc : `${doc.source} · ${doc.reason}`,

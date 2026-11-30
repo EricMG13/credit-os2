@@ -36,7 +36,7 @@ from deploy_workflow.accounts.entra import (
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
-from deploy_workflow.run_start import service, standing_portfolios
+from deploy_workflow.run_start import public_sources, service, standing_portfolios
 from deploy_workflow.run_start.submissions import RunActor
 from deploy_workflow.signal import fetch as signal_fetch
 
@@ -888,6 +888,8 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
             server.standing = standing_portfolios.Desk(
                 reference_fetch.Wiring(resolve=_offline_resolve) if synthetic else None
             )
+            # SEC filings are fetched with Signal's contact and pacing: only where it is hosted.
+            server.public = None if hosted is None else public_sources.Desk(root)
             yield server
     finally:
         scheduler.close()

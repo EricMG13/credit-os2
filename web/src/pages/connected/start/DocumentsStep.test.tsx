@@ -61,6 +61,8 @@ function makeView(over: Partial<IntakeView> = {}): IntakeView {
     addFiles: vi.fn(),
     comparison: { name: "", holds: "", files: [], fileProblem: "" },
     standing: { problem: "", working: {}, notes: {} },
+    // The SEC filings panel closed, as the step first draws it (PublicFilings.test.tsx drives it).
+    publicFilings: { open: false, openPanel: vi.fn(), busy: false },
     discardDocument: vi.fn(),
     ...over,
   } as unknown as IntakeView;

@@ -157,6 +157,9 @@ export type Summary = Reading & {
   submitted_by?: string;
   /** The comparison portfolio this summary covers; absent when the run has none. */
   reference_portfolio?: ReferencePortfolio;
+  /** The files fetched from the SEC that the submission still holds as fetched; absent from an
+   * older service. */
+  public_sources?: (PublicOrigin & { name: string })[];
 };
 /**
  * A comparison portfolio as the service read it: a reference portfolio the analyst supplies for
@@ -472,6 +475,78 @@ export const storeStandingFiles = (key: string) =>
   request<StandingListing & { portfolio: ReferencePortfolio }>(standingPortfolio(key), {
     method: "POST",
   });
+/** Whether SEC filings can be fetched here, and the sentence that says so. */
+export type PublicStatus = { available: boolean; message: string };
+export type PublicMatch = { cik: string; ticker: string; name: string };
+/** One of a registrant's filings, as the service lists it up to the as-of date. */
+export type PublicFiling = {
+  accession: string;
+  form: string;
+  filed: string;
+  period: string;
+  items: string[];
+  document: string;
+  description: string;
+  /** An 8-K with item 2.02: the file wanted is its earnings release (EX-99.1). */
+  release: boolean;
+  /** A filing that may carry debt documents (EX-4, EX-10). */
+  agreements: boolean;
+  preselected: boolean;
+};
+export type PublicFilings = {
+  cik: string;
+  name: string;
+  tickers: string[];
+  as_of: string;
+  /** Filings after the as-of date, not offered. */
+  later: number;
+  /** Filings by the as-of date beyond the rows listed. */
+  more: number;
+  rows: PublicFiling[];
+};
+export type PublicDocument = {
+  document: string;
+  type: string;
+  description: string;
+  size: number | null;
+  release: boolean;
+  debt: boolean;
+};
+export type PublicDocuments = {
+  accession: string;
+  form: string;
+  filed: string;
+  documents: PublicDocument[];
+};
+/** Where a fetched file came from; `sha256` is the fetched bytes' (an HTML filing's Evidence row
+ * holds its text's hash). */
+export type PublicOrigin = {
+  sha256: string;
+  provider: string;
+  url: string;
+  accession: string;
+  form: string;
+  filed: string;
+  documentType: string;
+  fetchedAt: string;
+};
+export type PublicAsk = { cik: string; accession: string; document: string; as_of: string };
+const PUBLIC_FILINGS = "/api/public-filings";
+const query = (values: Record<string, string>) => new URLSearchParams(values).toString();
+export const getPublicStatus = (signal?: AbortSignal) =>
+  request<PublicStatus>(`${PUBLIC_FILINGS}/status`, { signal });
+export const searchPublicFilers = (text: string) =>
+  request<{ matches: PublicMatch[] }>(`${PUBLIC_FILINGS}/search?${query({ q: text })}`);
+export const getPublicFilings = (cik: string, asOf: string) =>
+  request<PublicFilings>(`${PUBLIC_FILINGS}/filings?${query({ cik, as_of: asOf })}`);
+export const getPublicDocuments = (cik: string, accession: string, asOf: string) =>
+  request<PublicDocuments>(`${PUBLIC_FILINGS}/documents?${query({ cik, accession, as_of: asOf })}`);
+/** Fetches one document of a listed filing into the submission: its stored name and origin. */
+export const fetchPublicDocument = (id: string, ask: PublicAsk) =>
+  request<{ name: string; origin: PublicOrigin }>(
+    `${submission(id)}/public-filings`,
+    postJson(ask),
+  );
 function postShownCap(payload: unknown, shownCap: string): RequestInit {
   return {
     method: "POST",
