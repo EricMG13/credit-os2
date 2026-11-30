@@ -165,11 +165,11 @@ function RunRow({
   const href = reportPath(record.folder);
   const scope = scopeLabel(record);
   return (
-    <li className="relative flex min-w-0 flex-col gap-2 pb-6 pl-6 last:pb-0">
+    <li className="cs-history-row relative flex min-w-0 flex-col gap-2 pb-6 pl-6 last:pb-0">
       <Node current={current} />
       <div className="flex flex-wrap items-center gap-2">
         {record.asOf ? (
-          <span className="font-mono text-h4 text-text-primary tabular-nums">
+          <span className="cs-num font-mono text-h4 whitespace-nowrap text-text-primary tabular-nums">
             {asOfDate(record.asOf)}
           </span>
         ) : (
@@ -187,7 +187,7 @@ function RunRow({
         </span>
         {scope !== STANDARD_SCOPE && <span className={QUIET}>{scope}</span>}
         {tie && <span className={QUIET}>Same as-of date</span>}
-        <span className={callStart ? QUIET : NOT_SHOWN}>
+        <span className={`cs-num ${callStart ? QUIET : NOT_SHOWN}`}>
           {callStart ? modelCallLabel(callStart) : "First model-call time unavailable"}
         </span>
         {details?.labels.map((label) => (
@@ -266,7 +266,7 @@ export function RunHistory({
         </p>
         <ol
           aria-label="Runs, newest first"
-          className="ml-1.5 flex min-w-0 flex-col border-l border-connector"
+          className="cs-history-list ml-1.5 flex min-w-0 flex-col border-l border-connector"
         >
           {records.map(([key, record]) => (
             <RunRow

@@ -1,8 +1,10 @@
-import { render, screen, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
 import type { OutputEntry } from "../publishedReport";
 import { EVENT_HEADERS } from "../visuals/EventLane";
 import { buildCalendar, Calendar, upcomingCalendarRows } from "./Calendar";
+
+afterEach(cleanup);
 
 let entrySequence = 0;
 function entry(module: string, cells: string[], selected = true): OutputEntry {
@@ -220,4 +222,51 @@ it("strips .pptx filename references from plotted event names", () => {
   const figure = within(screen.getByRole("figure", { name: "Published events" }));
   expect(figure.getByText("Term loan maturity")).toBeInTheDocument();
   expect(figure.queryByText(/deck\.pptx/)).toBeNull();
+});
+
+it("filters routine filing signatures when toggled and restores them when unchecked", () => {
+  entrySequence = 0;
+  const rows = [
+    entry("CP-1", [
+      "2027-03-15",
+      "day",
+      "2026-09-30",
+      "10-K filing signature",
+      "Historical",
+      "f.pdf",
+      "Administrative filing",
+    ]),
+    entry("CP-2D", [
+      "2027-06-30",
+      "day",
+      "2026-09-30",
+      "Senior notes maturity",
+      "Scheduled",
+      "f.pdf",
+      "Maturity wall",
+    ]),
+    entry("CP-1", [
+      "2027-07-15",
+      "day",
+      "2026-09-30",
+      "8-K filing",
+      "Historical",
+      "f.pdf",
+      "Signature Bank exposure",
+    ]),
+  ];
+  render(<Calendar calendar={buildCalendar(rows, "current")} />);
+  const toggle = screen.getByRole("checkbox", { name: "Hide routine filing signatures" });
+  expect(toggle).not.toBeChecked();
+  const table = within(screen.getByRole("table", { name: "Published events" }));
+  expect(table.getByRole("rowheader", { name: "10-K filing signature" })).toBeInTheDocument();
+  expect(table.getByRole("rowheader", { name: "Senior notes maturity" })).toBeInTheDocument();
+  expect(table.getByRole("rowheader", { name: "8-K filing" })).toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(toggle).toBeChecked();
+  expect(table.queryByRole("rowheader", { name: "10-K filing signature" })).toBeNull();
+  expect(table.getByRole("rowheader", { name: "Senior notes maturity" })).toBeInTheDocument();
+  expect(table.getByRole("rowheader", { name: "8-K filing" })).toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(table.getByRole("rowheader", { name: "10-K filing signature" })).toBeInTheDocument();
 });

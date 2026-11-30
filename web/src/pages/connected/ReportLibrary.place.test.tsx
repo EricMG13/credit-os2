@@ -8,8 +8,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Shell } from "../../shell/Shell";
 import { ConnectedApp } from "./ConnectedApp";
 import type { Snapshot } from "./publishedReport";
+import { ReportReader } from "./ReportLibrary";
 import type * as Identity from "./report/IdentityBand";
 import { reportIdentity } from "./report/IdentityBand";
 import type * as ReportView from "./reportView";
@@ -150,26 +152,96 @@ describe("report redrawing", () => {
   });
 });
 
-// The shell's `main` is what scrolls, so each page of the report starts at its top and Back
-// returns to the place the reader left.
+function stubWindowScroll() {
+  let y = 0;
+  const originalY = Object.getOwnPropertyDescriptor(window, "scrollY");
+  Object.defineProperty(window, "scrollY", {
+    configurable: true,
+    get: () => y,
+    set: (next: number) => {
+      y = next;
+    },
+  });
+  const scrollTo = vi.fn((xOrOptions?: number | ScrollToOptions, nextY?: number) => {
+    if (typeof nextY === "number") y = nextY;
+    else if (typeof xOrOptions === "object" && typeof xOrOptions.top === "number") {
+      y = xOrOptions.top;
+    }
+  });
+  vi.stubGlobal("scrollTo", scrollTo);
+  return {
+    scrollTo,
+    setScrollY: (next: number) => {
+      y = next;
+      fireEvent.scroll(window);
+    },
+    restore: () => {
+      if (originalY) Object.defineProperty(window, "scrollY", originalY);
+      else Reflect.deleteProperty(window, "scrollY");
+    },
+  };
+}
+
+// `CleanShell` scrolls `window` while legacy `Shell` scrolls `main`, so each page of the report
+// starts at its top and Back returns to the place the reader left.
 describe("report page changes", () => {
   it("opens the page for a new address at its top", async () => {
-    open("#modules/CP-1");
-    await screen.findByRole("heading", { level: 2, name: "Financial foundation" });
-    const main = screen.getByRole("main");
-    main.scrollTop = 1500;
-    fireEvent.scroll(main);
-    act(() => {
-      window.location.hash = "#changes";
-    });
-    await waitFor(() => {
-      expect(main.scrollTop).toBe(0);
-    }, SETTLE);
-    expect(window.location.hash).toBe("#changes");
+    const win = stubWindowScroll();
+    try {
+      open("#modules/CP-1");
+      await screen.findByRole("heading", { level: 2, name: "Financial foundation" });
+      win.setScrollY(1500);
+      act(() => {
+        window.location.hash = "#changes";
+      });
+      await waitFor(() => {
+        expect(win.scrollTo).toHaveBeenCalledWith(0, 0);
+      }, SETTLE);
+      expect(window.scrollY).toBe(0);
+      expect(window.location.hash).toBe("#changes");
+    } finally {
+      win.restore();
+    }
   });
 
   it("returns to the place the reader left when they go Back", async () => {
-    open("#modules/CP-1");
+    const win = stubWindowScroll();
+    try {
+      open("#modules/CP-1");
+      await screen.findByRole("heading", { level: 2, name: "Financial foundation" });
+      win.setScrollY(1500);
+      act(() => {
+        window.location.hash = "#changes";
+      });
+      await waitFor(() => {
+        expect(win.scrollTo).toHaveBeenCalledWith(0, 0);
+      }, SETTLE);
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() => {
+        expect(window.location.hash).toBe("#modules/CP-1");
+      }, SETTLE);
+      await waitFor(() => {
+        expect(win.scrollTo).toHaveBeenCalledWith(0, 1500);
+      }, SETTLE);
+      expect(window.scrollY).toBe(1500);
+    } finally {
+      win.restore();
+    }
+  });
+
+  it("scrolls main instead of window inside a legacy overflow-y-auto Shell", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(snapshot()))),
+    );
+    window.history.replaceState(null, "", "/report/northbridge-2026#modules/CP-1");
+    render(
+      <Shell current="library">
+        <ReportReader id="northbridge-2026" mode="synthetic" />
+      </Shell>,
+    );
     await screen.findByRole("heading", { level: 2, name: "Financial foundation" });
     const main = screen.getByRole("main");
     main.scrollTop = 1500;
