@@ -228,6 +228,36 @@ function view(facts: Fact[], list: Issuer[]) {
 }
 
 describe("TrendView breaks and missing periods", () => {
+  it("keeps an explicitly withheld period even when nobody states a figure for it", () => {
+    view([
+      fact("a", "FY2023", "1", "x"),
+      { ...gap("a", "FY2024", "EBITDA withheld"), unit: "x" },
+      fact("a", "FY2025", "2", "x"),
+    ], one("a", "Alpha plc"));
+    expect(lines("Alpha plc")).toEqual([]);
+    expect(panel("Alpha plc").querySelector('[data-gap="FY2024"]')).not.toBeNull();
+    expect(within(panel("Alpha plc")).getByText("FY2024: EBITDA withheld")).toBeVisible();
+    expect(screen.getByRole("cell", { name: "EBITDA withheld" })).toBeTruthy();
+  });
+
+  it("keeps same-unit duplicates ambiguous and excludes a different unit's gap", () => {
+    view([
+      fact("a", "FY2023", "1", "x"),
+      { ...gap("a", "FY2023", "Withheld in percent"), unit: "%" },
+      fact("a", "FY2024", "2", "x"),
+      gap("a", "FY2024", "See annual-report.pdf"),
+    ], one("a", "Alpha plc"));
+    expect(dots("Alpha plc").map((dot) => dot.getAttribute("data-period"))).toEqual(["FY2023"]);
+    expect(panel("Alpha plc").textContent).toContain("states this period more than once (2x; the module's reason is in Evidence)");
+    expect(panel("Alpha plc").textContent).not.toMatch(/annual-report|Withheld in percent/);
+  });
+
+  it("keeps the period and reason when the entire series is withheld", () => {
+    view([gap("a", "FY2024", "EBITDA withheld")], one("a", "Alpha plc"));
+    expect(screen.getByText("Alpha plc: FY2024: EBITDA withheld")).toBeVisible();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
   it("breaks the line at a period the issuer does not state", () => {
     const list = [...one("a", "Alpha plc"), ...one("b", "Beta SA")];
     view(

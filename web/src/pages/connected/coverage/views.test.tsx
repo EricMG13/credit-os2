@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Coverage, CoverageRun, Fact, Issuer } from "../coverageData";
+import { matchIssuers, NO_FILTERS, type Coverage, type CoverageRun, type Fact, type Issuer } from "../coverageData";
 import { FindView } from "./Find";
 import { Matrix } from "./Matrix";
 import { IssuerDetail } from "./IssuerDetail";
@@ -193,6 +193,16 @@ it("draws a single negative issuer as one bar to the left of zero", () => {
   const [only] = fills(container);
   expect(only?.[0]).toBeCloseTo(0, 1);
   expect(only?.[1]).toBeCloseTo(100, 1);
+});
+
+it("orders written decimals separately even when both machine values are equal", () => {
+  rankOf([
+    fact("a", { text: "2.00000000000000001", at: 2 }),
+    fact("b", { text: "2.00000000000000002", at: 2 }),
+  ]);
+  const rows = within(screen.getByRole("list", { name: /FY2025/ })).getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent(/^1Beta SA/);
+  expect(rows[1]).toHaveTextContent(/^2Alpha plc/);
 });
 
 it("gives equal figures one rank", () => {
@@ -495,4 +505,27 @@ it("never cuts a stage name: a one-module stage keeps a wider column and longer 
   }
   const cols = [...container.querySelectorAll("col")];
   expect(cols).toHaveLength(1 + container.querySelectorAll('thead tr:nth-child(2) th').length);
+});
+
+it("finds the exact displayed figure and opens its own evidence line", () => {
+  const withFigures = {
+    ...data,
+    fields: [...data.fields, { id: "decision", module: "CP-6", group: "Decision", label: "Score", kind: "number" as const }],
+    facts: [...data.facts,
+      fact("a", { at: 1.26, text: "1.26", line: 22, heading: "Net debt / adjusted EBITDA", basis: "Excludes lease obligations." }),
+      fact("b", { at: 11.26, text: "11.26" }),
+      fact("c", { at: 1.26, text: "1.260" }),
+      fact("d", { at: 1.26, text: "1.26", field: "decision" }),
+    ],
+  };
+  const query = " 1.26X ";
+  const issuers = matchIssuers(withFigures, { ...NO_FILTERS, query }, null);
+  expect(issuers.map((issuer) => issuer.name)).toEqual(["Alpha plc"]);
+  render(<FindView data={withFigures} issuers={issuers} query={query} titles={new Map()} />);
+  const result = within(screen.getByRole("region", { name: "Alpha plc" }));
+  expect(result.getByText("1.26x", { selector: "mark" })).toBeVisible();
+  expect(result.getByText(/FY2025/)).toBeVisible();
+  expect(result.getByText(/Net debt \/ adjusted EBITDA/)).toBeVisible();
+  expect(result.getByText("Excludes lease obligations.")).toBeVisible();
+  expect(result.getByRole("link")).toHaveAttribute("href", `/report/a1-run#evidence/a-run%2FCP-1.md~${SHA}-22`);
 });

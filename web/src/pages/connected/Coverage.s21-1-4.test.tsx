@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 // Probe S21-1-4: a saved comparison group that names an issuer no longer in the publication still
-// counts it: the Compare bar says "2 issuers ticked to compare" while one issuer is listed.
+// counts it: the Compare bar says "2 issuers selected for comparison" while one issuer is listed.
 // Answer key: the library holds one issuer, "alpha"; the saved group is {alpha, ghost}; choosing the
 // group shows "1 of 1 issuers shown", so the number ticked and compared is 1, not 2.
 import { createElement } from "react";
@@ -51,5 +51,5 @@ it("counts only the issuers of the saved group that are in the library", async (
   const group = await screen.findByRole("group", { name: "Saved group" });
   fireEvent.click(within(group).getByRole("button", { name: "Watch" }));
   expect(screen.getByText("1 of 1 issuers shown")).toBeTruthy();
-  expect(screen.getByText("1 issuer ticked to compare")).toBeTruthy();
+  expect(screen.getByText("1 issuer selected for comparison")).toBeTruthy();
 });

@@ -180,9 +180,9 @@
 .cs-palette-group {
   @apply shrink-0 rounded-[var(--cs-radius-chip)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--cs-ink-muted)];
 }
-/* --- S01 Library Bento Roster (PR-B1) --- */
+/* Library filters, issuer rows and figures. */
 .cs-filter-bar {
-  @apply flex flex-wrap items-center gap-2 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] p-2 shadow-[var(--cs-shadow-card)];
+  @apply flex flex-wrap items-center gap-x-3 gap-y-2 py-2;
 }
 .cs-filter-input {
   @apply min-h-[36px] w-full rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] pr-3 pl-9 text-sm text-[var(--cs-ink)] placeholder:text-[var(--cs-ink-muted)] max-[480px]:min-h-11;
@@ -205,14 +205,20 @@
   border-color: var(--color-worse-mark);
   background-color: rgb(255 247 237);
 }
+.cs-bento-list {
+  @apply grid min-w-0 gap-0 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface)];
+}
 .cs-bento-row {
-  @apply rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)] transition-colors duration-150 hover:border-[var(--cs-border-strong)];
+  @apply min-w-0;
+}
+.cs-bento-row + .cs-bento-row {
+  @apply border-t border-[var(--cs-border)];
 }
 .cs-bento-row-inner {
-  @apply flex flex-col;
+  @apply grid min-w-0 gap-2 px-4 py-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,8fr)] xl:items-start xl:gap-6;
 }
 .cs-bento-head {
-  @apply grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-b border-[var(--cs-border)] px-3 py-1.5;
+  @apply grid min-w-0 items-start gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_fit-content(48%)] xl:grid-cols-1;
 }
 .cs-quiet-link {
   @apply inline-flex min-h-8 min-w-8 items-center text-left text-xs font-medium whitespace-normal text-[var(--cs-accent)] no-underline max-[480px]:min-h-11 max-[480px]:min-w-11;
@@ -235,8 +241,7 @@
   text-decoration-color: currentColor;
 }
 .cs-bento-grid {
-  gap: var(--cs-gap);
-  @apply px-3.5 py-1.5;
+  @apply min-w-0 items-start gap-x-4 gap-y-2;
 }
 .cs-bento-foot {
   @apply flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-b-[calc(var(--cs-radius-card)-1px)] border-t border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3.5 py-1 text-xs;
@@ -260,34 +265,27 @@
   background-color: var(--color-category-8);
 }
 .cs-figure-cell {
-  @apply relative flex min-w-0 flex-col gap-0.5 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-2.5 py-1;
+  @apply relative flex min-w-0 flex-col gap-0.5 rounded-[var(--cs-radius-chip)] px-2 py-1;
 }
 .cs-figure-cell[data-metric="cash"] {
   background-color: var(--cs-cash-surface);
   color: var(--cs-cash-ink);
 }
 .cs-figure-cell[data-tone="better"]:not([data-metric="cash"]) {
-  border-color: rgb(167 243 208);
   background-color: rgb(236 253 245);
 }
 .cs-figure-cell[data-tone="worse"]:not([data-metric="cash"]) {
-  border-color: rgb(254 215 170);
   background-color: rgb(255 247 237);
 }
 .cs-report-link {
-  @apply inline-flex min-h-9 items-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--cs-accent)] px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-colors duration-150 hover:bg-[var(--cs-accent-hover)] hover:no-underline max-[480px]:min-h-11;
+  @apply inline-flex min-h-9 items-center text-sm font-medium whitespace-nowrap text-[var(--cs-accent)] underline decoration-[var(--cs-accent-edge)] underline-offset-4 hover:decoration-current max-[480px]:min-h-11;
 }
 :where([data-density="compact"]) .cs-filter-bar {
-  padding: 6px;
+  padding-block: 4px;
 }
-:where([data-density="compact"]) .cs-bento-list {
-  gap: 4px;
-}
-:where([data-density="compact"]) .cs-bento-head {
-  padding: 4px 12px;
-}
-:where([data-density="compact"]) .cs-bento-grid {
-  padding: 4px 12px;
+:where([data-density="compact"]) .cs-bento-row-inner {
+  padding-block: 8px;
+  row-gap: 4px;
 }
 :where([data-density="compact"]) .cs-figure-cell {
   padding: 2px 8px;

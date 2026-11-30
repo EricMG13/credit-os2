@@ -87,6 +87,48 @@ function sampleCoverage(): Coverage {
 }
 
 describe("portfolioMath", () => {
+  it("keeps separate same-name obligors through concentration and a trim or add trade", () => {
+    const data = sampleCoverage();
+    data.issuers = data.issuers.map((issuer) => ({ ...issuer, name: "Same name" }));
+    const held = parseHoldingsCsv("issuer,weightPct\nalpha,7.5\nbeta,2.5").holdings;
+    const joined = joinHoldingsWithCoverage(held, data);
+    const caps = { ...DEFAULT_MANDATE_CAPS, singleObligorMaxPct: 5 };
+    expect(computeConcentration(joined, caps)
+      .filter((entry) => entry.dimension === "Single-Obligor")
+      .map((entry) => [entry.key, entry.weightPct, entry.status]))
+      .toEqual([["alpha", 7.5, "breach"], ["beta", 2.5, "ok"]]);
+    const trade = simulateWhatIfTrade(joined, data, caps, {
+      sellIssuer: "alpha", buyIssuer: "gamma", amountPct: 1,
+    });
+    expect(trade).toMatchObject({ sellAfterPct: 6.5, sellObligorAfterStatus: "breach",
+      buyAfterPct: 1, buyObligorAfterStatus: "ok", afterLeverageCoveredPct: 10 });
+    const unkeyed = joinHoldingsWithCoverage([{ issuer: "Same name", weightPct: 5, currency: "USD", rating: "BB", seniority: "Senior" }], data);
+    expect(unkeyed[0]?.matchedIssuer).toBeNull();
+  });
+
+  it("preserves small positive holdings and breaches that exceed floating-point rounding", () => {
+    const data = sampleCoverage();
+    const joined = joinHoldingsWithCoverage(parseHoldingsCsv("issuer,weightPct\nalpha,5.0000000005\nbeta,2").holdings, data);
+    const caps = { ...DEFAULT_MANDATE_CAPS, singleObligorMaxPct: 5 };
+    const alpha = computeConcentration(joined, caps).find((entry) => entry.dimension === "Single-Obligor" && entry.key === "alpha");
+    expect(alpha?.status).toBe("breach");
+    const swap = simulateWhatIfTrade(joined, data, { ...caps, singleObligorMaxPct: 0 }, {
+      sellIssuer: "alpha", buyIssuer: "beta", amountPct: 5,
+    });
+    expect(swap?.sellAfterPct).toBeGreaterThan(0);
+    expect(swap?.sellObligorAfterStatus).toBe("breach");
+    expect(swap?.afterTotalWeightPct).toBeCloseTo(7.0000000005, 12);
+  });
+
+  it("excludes a percentage from both the leverage ratio and its covered-weight denominator", () => {
+    const data = sampleCoverage();
+    data.facts = data.facts.map((fact) => fact.issuer === "alpha" && fact.field === LEV
+      ? { ...fact, text: "60", at: 60, unit: "%" } : fact);
+    const joined = joinHoldingsWithCoverage(parseHoldingsCsv("issuer,weightPct\nalpha,3\nbeta,2").holdings, data, "2026-10-01");
+    expect(joined[0]).toMatchObject({ netLeverage: null, interestCover: 5, coverageStatus: "partial" });
+    expect(computePortfolioHealth(joined)).toMatchObject({ weightedNetLeverage: 6, leverageCoveredWeightPct: 2 });
+  });
+
   it("parses CSV and JSON holdings while rejecting non-finite numbers and preserving explicit 0", () => {
     const csv = parseHoldingsCsv(
       "issuer,weightPct,rating,seniority,currency,maturityYear\nAlpha Corp,4.6,B+,1L,usd,2028\nBeta Holdings,0,CCC,Unsecured,eur,\nBad Row,NaN,B,1L,USD,2027",

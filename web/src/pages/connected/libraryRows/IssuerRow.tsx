@@ -19,7 +19,7 @@ import { useNextEvent, useSeen } from "./nextEvent";
 import { useScopedSnapshots } from "./rowSnapshot";
 
 /** Four horizontal bento columns at 1024px+ (`lg:`); below it, 2 columns on tablet and 1 on phone. */
-export const ROW_COLUMNS = "lg:grid-cols-[repeat(3,minmax(0,1fr))_minmax(12.5rem,1.05fr)]";
+export const ROW_COLUMNS = "lg:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.5fr)]";
 
 /** The three figures a row draws, left to right. */
 export const FIGURE_KEYS = ["net_leverage", "coverage", "cash"] as const;
@@ -68,10 +68,7 @@ function StateChip({ group }: { group: IssuerGroup }) {
       : group.state === "Test preview"
         ? "triangle"
         : "half-filled circle";
-  const label =
-    group.state === "Partial"
-      ? `Partial · ${shortPathway(group.pathway) || "Specialist"}`
-      : group.state;
+  const label = group.state === "Partial" ? "Partial report" : group.state;
   return (
     <Badge
       size="sm"
@@ -288,7 +285,6 @@ export function IssuerRow({
   const [leverage, coverage, cash] = FIGURE_KEYS;
   const reportTitle = pathway || newest.title || "Credit report";
   const reportIdentity = `${reportTitle} · ${asOfDate(newest.date)}`;
-  const openVisible = `Open ${shortPathway(pathway || newest.title || "") || "report"} · ${shortAsOfDate(newest.date)}`;
   const figure = (key: string, name: string) => {
     const shown = figureName(key, name, metrics[key]);
     return (
@@ -321,7 +317,7 @@ export function IssuerRow({
         <div className="cs-bento-head">
           <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-              <h3 className="font-display text-[16px] leading-snug font-semibold text-text-primary xl:text-[17px]">
+              <h3 className="font-display text-lg leading-snug font-semibold wrap-anywhere text-pretty text-text-primary">
                 {newest.name}
               </h3>
               <StateChip group={group} />
@@ -332,7 +328,7 @@ export function IssuerRow({
                   icon={<StatusShape shape="half-filled circle" />}
                   className="gap-1.5 pl-2"
                 >
-                  Partial
+                  Partial report
                 </Badge>
               )}
             </div>
@@ -356,21 +352,12 @@ export function IssuerRow({
                 <span className="text-xs text-[var(--cs-ink-muted)]">{`Period ${newest.period}`}</span>
               )}
               <span className="text-xs text-[var(--cs-ink-secondary)]">
-                {group.state !== "Partial" && (
-                  <>
-                    <span>{pathway || "Pathway not recorded"}</span>
-                    <span aria-hidden="true"> · </span>
-                  </>
-                )}
+                <span>{pathway || "Pathway not recorded"}</span>
+                <span aria-hidden="true"> · </span>
                 <time className="cs-num" dateTime={newest.date}>
                   {asOfDate(newest.date)}
                 </time>
               </span>
-              {partial && (
-                <span className="text-xs text-[var(--color-warning-text)]">
-                  No standard issuer report
-                </span>
-              )}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -383,7 +370,7 @@ export function IssuerRow({
                 )}
                 <a href={reportPath(newest.id)} className="cs-report-link">
                   <span>
-                    {openVisible}{" "}
+                    Open report{" "}
                     <span className="sr-only">
                       {`— ${newest.name}, ${reportTitle}, ${asOfDate(newest.date)}`}
                     </span>
@@ -444,7 +431,7 @@ export function IssuerRow({
                 setOpen((was) => !was);
                 setOpened(true);
               }}
-              className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] px-2.5 text-xs font-medium whitespace-nowrap text-[var(--cs-ink-secondary)] transition-colors hover:border-[var(--cs-ink-secondary)] hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)] max-[480px]:min-h-11"
+              className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] px-2 text-xs font-medium whitespace-nowrap text-[var(--cs-ink-secondary)] transition-colors hover:border-[var(--cs-ink-secondary)] hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)] max-[480px]:min-h-11"
             >
               <span className="cs-num">
                 {runs}
@@ -470,7 +457,7 @@ export function IssuerRow({
                 <span className="text-xs font-medium text-[var(--cs-ink-secondary)]">
                   Next event
                 </span>
-                <div className="flex min-w-0 flex-1 flex-col justify-between gap-1">
+                <div className="flex min-w-0 flex-col gap-1">
                   <div className="flex min-w-0 flex-col gap-0.5">
                     {(next.status === "idle" || next.status === "loading") && (
                       <span className="text-xs text-[var(--cs-ink-muted)]">Checking dates…</span>
@@ -491,7 +478,7 @@ export function IssuerRow({
                       </span>
                     )}
                     {"event" in next && (
-                      <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-small wrap-anywhere">
+                      <p className="m-0 grid min-w-0 gap-0.5 text-small leading-snug wrap-anywhere text-pretty">
                         <time
                           dateTime={isoDay(next.event.date)}
                           className="cs-num font-medium text-[var(--cs-ink)]"

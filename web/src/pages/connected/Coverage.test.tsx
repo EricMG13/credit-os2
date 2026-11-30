@@ -211,7 +211,7 @@ test("ticked issuers can be saved as a group kept in this browser", async () => 
   window.history.replaceState(null, "", "/coverage?view=matrix");
   render(<Coverage />);
   fireEvent.click(await screen.findByRole("checkbox", { name: "Compare Alpha plc" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Save ticked issuers as" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Group name" }), {
     target: { value: "Watch" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save group" }));
@@ -358,8 +358,8 @@ test("the filter disclosure shows that it opens, and compare controls appear onl
   fireEvent.click(screen.getByRole("checkbox", { name: "Compare Alpha plc" }));
   const compare = screen.getByRole("group", { name: "Compare" });
   expect(compare.closest("details")).toBeNull();
-  expect(within(compare).getByText("1 issuer ticked to compare")).toBeVisible();
-  expect(within(compare).getByRole("textbox", { name: "Save ticked issuers as" })).toBeVisible();
+  expect(within(compare).getByText("1 issuer selected for comparison")).toBeVisible();
+  expect(within(compare).getByRole("textbox", { name: "Group name" })).toBeVisible();
 });
 
 test("an unreadable bound shows as an error chip and a marked summary with the disclosure closed", async () => {
@@ -760,8 +760,8 @@ test("the trend view draws the figure by period, and only ticked issuers can be 
     within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Modules" }),
   );
   fireEvent.click(screen.getByRole("checkbox", { name: "Compare Beta SA" }));
-  expect(screen.getByText("1 issuer ticked to compare")).toBeVisible();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Show only ticked issuers" }));
+  expect(screen.getByText("1 issuer selected for comparison")).toBeVisible();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Show selected issuers only" }));
   expect(screen.getByText("1 of 2 issuers shown")).toBeInTheDocument();
   expect(window.location.search).toContain("view=matrix");
 });
@@ -807,7 +807,7 @@ test("Coverage opens Monitor by default and keeps named analytics regions honest
   expect(screen.getByRole("heading", { name: "Monitor" })).toBeInTheDocument();
   expect(
     screen.getByText(
-      /Every figure and sentence is as its module wrote it, except those marked computed/,
+      /Figures and findings come from each issuer’s latest published run. Values marked computed/,
     ),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole("row", { name: /Beta SA/ }));

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   evidenceLink,
+  inOrder,
   latestRun,
   periodsOf,
   periodsOrdered,
@@ -58,7 +59,7 @@ type Measure = {
   maxChange: Dec;
 };
 type CovenantPair = { fact: Fact; threshold: Fact; room: Dec };
-type CovenantReading = { pair?: CovenantPair; ambiguous: boolean };
+type CovenantReading = { pair?: CovenantPair; ambiguous: boolean; mixedUnits?: boolean };
 
 function readFor(cohortValue: Cohort, issuer: Issuer): Reading | null {
   const member = cohortValue.members.find((item) => item.issuer.key === issuer.key);
@@ -86,7 +87,6 @@ export function Monitor({
   periodChoice?: string;
   onPeriodChange?: (period: string) => void;
 }) {
-  const firstField = MEASURE_FIELDS[0] as string;
   const dataByField = useMemo(
     () =>
       new Map(
@@ -98,12 +98,15 @@ export function Monitor({
     [data],
   );
   const periodData = useMemo(() => {
-    const indexedData = dataByField.get(firstField);
-    return {
-      periods: periodsFor(indexedData ?? data, issuers, firstField),
-      ordered: periodsOrdered(indexedData ?? data, issuers, firstField),
-    };
-  }, [data, dataByField, issuers, firstField]);
+    const runs = new Set(issuers.map((issuer) => latestRun(issuer)?.key));
+    const periods: string[] = [];
+    for (const fact of data.facts) {
+      if (fact.period !== null && runs.has(fact.run) && MEASURE_FIELDS.includes(fact.field)) {
+        periods.push(fact.period);
+      }
+    }
+    return inOrder(periods);
+  }, [data, issuers]);
   const periods = periodData.periods;
   const [localPeriod, setLocalPeriod] = useState("");
   const periodPick = periodChoice ?? localPeriod;
@@ -208,22 +211,11 @@ export function Monitor({
           const room = headroom(threshold, fact);
           if (room !== null) pairs.push({ fact, threshold, room });
         }
-        const units = new Map<string, number>();
-        for (const pair of pairs) {
-          const unit = pair.fact.unit;
-          if (unit !== undefined) units.set(unit, (units.get(unit) ?? 0) + 1);
+        if (new Set(pairs.map((pair) => pair.fact.unit)).size > 1) {
+          return [issuer.key, { ambiguous, mixedUnits: true }];
         }
-        let commonUnit: string | undefined;
-        let commonCount = 0;
-        for (const [unit, count] of units) {
-          if (count > commonCount) {
-            commonUnit = unit;
-            commonCount = count;
-          }
-        }
-        const comparable = pairs.filter((pair) => pair.fact.unit === commonUnit);
         let tightest: CovenantPair | undefined;
-        for (const pair of comparable) {
+        for (const pair of pairs) {
           if (!tightest || compare(pair.room, tightest.room) < 0) tightest = pair;
         }
         return [issuer.key, { pair: tightest, ambiguous }];
@@ -234,29 +226,10 @@ export function Monitor({
     if (!sort) return [...issuers];
     const target = measures.get(sort.field)?.cohort;
     if (!target) return [...issuers];
-    const original = new Map(issuers.map((issuer, index) => [issuer.key, index]));
-    return [...issuers].sort((a, b) => {
-      const af =
-        target.members.find((member) => member.issuer.key === a.key)?.fact ??
-        target.out.find((item) => item.issuer.key === a.key)?.fact;
-      const bf =
-        target.members.find((member) => member.issuer.key === b.key)?.fact ??
-        target.out.find((item) => item.issuer.key === b.key)?.fact;
-      const av = af?.at;
-      const bv = bf?.at;
-      if (av === null || av === undefined || bv === null || bv === undefined) {
-        return av !== null && av !== undefined
-          ? -1
-          : bv !== null && bv !== undefined
-            ? 1
-            : (original.get(a.key) ?? 0) - (original.get(b.key) ?? 0);
-      }
-      const order = av - bv;
-      return (
-        (sort.descending ? -order : order) ||
-        (original.get(a.key) ?? 0) - (original.get(b.key) ?? 0)
-      );
-    });
+    const ranked = [...target.members].sort((a, b) =>
+      sort.descending ? compare(b.value, a.value) : compare(a.value, b.value),
+    );
+    return [...ranked.map((member) => member.issuer), ...target.out.map((item) => item.issuer)];
   }, [measures, issuers, sort]);
   const traceFor = (issuer: Issuer): { href: string } | null => {
     const run = latestRun(issuer);
@@ -292,7 +265,7 @@ export function Monitor({
       }
       return (
         <td key={field} className="bg-surface-card px-2 py-1 text-small" title={reason}>
-          {written(fact)} <span className="text-text-tertiary">n/c</span>
+          {written(fact)} <span className="text-text-tertiary">not compared</span>
         </td>
       );
     }
@@ -335,7 +308,7 @@ export function Monitor({
     const bandWord = position === null ? "no cohort band" : BANDS[position];
     const signed =
       change === null
-        ? "no difference"
+        ? "prior-period difference unavailable"
         : `difference from ${prior?.fact.period ?? "the prior period"} ${change.startsWith("-") ? "−" : "+"}${change.replace(/^-/, "")}`;
     const directional = direction === null || direction === "none" ? "" : `; ${direction}`;
     const neutralDirection =
@@ -351,7 +324,7 @@ export function Monitor({
         style={colour ? { backgroundColor: colour } : undefined}
         className="px-2 py-1 text-small"
       >
-        <span className="flex min-w-24 items-center justify-between gap-1 font-mono">
+        <span className="cs-cov-reading">
           <span>{written(fact)}</span>
           {ordered && (
             <Sparkline
@@ -396,10 +369,12 @@ export function Monitor({
             ))}
           </select>
         </label>
-        <fieldset className="flex items-center gap-3 text-small text-text-secondary">
-          <legend className="sr-only">Cell tint</legend>
+        <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-small text-text-secondary">
+          <legend className="text-caption font-medium text-[var(--cs-ink-muted)]">
+            Colour cells by
+          </legend>
           {(["difference", "position"] as const).map((item) => (
-            <label key={item} className="flex items-center gap-1">
+            <label key={item} className="inline-flex min-h-9 cursor-pointer items-center gap-1.5">
               <input
                 type="radio"
                 name="monitor-tint"
@@ -409,12 +384,18 @@ export function Monitor({
                   setTint(item);
                 }}
               />
-              {item === "difference" ? "Difference" : "Position"}
+              {item === "difference" ? "Change from prior period" : "Position in cohort"}
             </label>
           ))}
         </fieldset>
       </div>
-      <div className="cs-cov-table-wrap overflow-x-auto">
+      <div
+        role="region"
+        aria-label="Issuer comparison table"
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard users scroll this wide table horizontally
+        tabIndex={0}
+        className="cs-cov-table-wrap overflow-x-auto"
+      >
         <table aria-label="Monitor" className="cs-cov-table w-full border-collapse text-left">
           <thead>
             <tr>
@@ -432,12 +413,22 @@ export function Monitor({
                   <span className="ml-1 rounded bg-surface-subtle px-1">computed</span>
                 </th>
               ))}
+              <th scope="col" rowSpan={2}>
+                Report
+              </th>
             </tr>
             <tr>
               {fieldsByGroup.map((field) => (
                 <th
                   key={field}
                   scope="col"
+                  aria-sort={
+                    sort?.field === field
+                      ? sort.descending
+                        ? "descending"
+                        : "ascending"
+                      : undefined
+                  }
                   className="border-b border-border-hairline px-2 py-1 text-caption font-medium"
                 >
                   <button
@@ -467,33 +458,10 @@ export function Monitor({
                   Tightest covenant test · not ranked
                 </button>
               </th>
-              <th
-                scope="col"
-                className="border-b border-border-hairline px-2 py-1 text-caption font-medium"
-              >
-                Trace
-              </th>
             </tr>
           </thead>
-          {/* Rows are focusable and selectable; this handler moves selection with the table's arrow keys. */}
-          {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
-          <tbody
-            onKeyDown={(event) => {
-              if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-              const index = sortedIssuers.findIndex((issuer) => issuer.key === selected);
-              const next = Math.max(
-                0,
-                Math.min(sortedIssuers.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)),
-              );
-              const issuer = sortedIssuers[next];
-              if (issuer) {
-                inspect(issuer.key);
-                event.currentTarget.rows[next]?.focus();
-              }
-              event.preventDefault();
-            }}
-          >
-            {sortedIssuers.map((issuer) => {
+          <tbody>
+            {sortedIssuers.map((issuer, index) => {
               const trace = traceFor(issuer);
               return (
                 <tr
@@ -501,6 +469,19 @@ export function Monitor({
                   aria-selected={issuer.key === selected}
                   tabIndex={0}
                   onKeyDown={(event) => {
+                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                      event.preventDefault();
+                      const next = sortedIssuers[index + (event.key === "ArrowDown" ? 1 : -1)];
+                      if (next) {
+                        inspect(next.key);
+                        const sibling =
+                          event.key === "ArrowDown"
+                            ? event.currentTarget.nextElementSibling
+                            : event.currentTarget.previousElementSibling;
+                        if (sibling instanceof HTMLTableRowElement) sibling.focus();
+                      }
+                      return;
+                    }
                     if (
                       event.target === event.currentTarget &&
                       (event.key === "Enter" || event.key === " ")
@@ -532,6 +513,7 @@ export function Monitor({
                     {(() => {
                       const reading = covenantData.get(issuer.key);
                       const pair = reading?.pair;
+                      if (reading?.mixedUnits) return "Mixed units · see Headroom";
                       return pair ? (
                         `${pair.fact.heading ?? pair.fact.row ?? "Covenant"}: ${written(pair.fact)} / ${written(pair.threshold)}; ${compare(pair.room, "0") < 0 ? "beyond the limit" : "headroom"} ${writtenText(pair.room, pair.threshold.unit)}`
                       ) : (
@@ -566,6 +548,9 @@ export function Monitor({
           </tbody>
         </table>
       </div>
+      <p className="text-caption text-[var(--cs-ink-secondary)]">
+        Blank measure cells have no figure to compare for the selected period.
+      </p>
       <details
         open={detailOpen}
         onToggle={(event) => {

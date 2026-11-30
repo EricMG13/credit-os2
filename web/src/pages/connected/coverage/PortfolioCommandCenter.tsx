@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BarChartSquare02, Upload01 } from "@untitledui/icons";
 import { CleanEmptyState, InlineLimitation } from "../../../clean-sheet/Limitations";
 import { Measured, SIZE, textWidth } from "../report/leads/kit/marks";
@@ -91,7 +91,10 @@ function CurrencyMaturityChart({ wall }: { wall: CurrencyMaturityWall }) {
           const slot = (plotWidth - gutter - 8) / Math.max(1, sorted.length);
           const barWidth = Math.min(36, slot * 0.56);
           return (
-            <XScrollFrame scrolls={scrolls} label={`${wall.currency} maturity wall, scrolls sideways`}>
+            <XScrollFrame
+              scrolls={scrolls}
+              label={`${wall.currency} maturity wall, scrolls sideways`}
+            >
               <svg
                 viewBox={`0 0 ${String(plotWidth)} ${String(WALL_HEIGHT)}`}
                 width={scrolls ? plotWidth : "100%"}
@@ -172,12 +175,20 @@ function CurrencyMaturityChart({ wall }: { wall: CurrencyMaturityWall }) {
 type Props = {
   data: Coverage;
   issuers: readonly Issuer[];
+  issuerFilterActive?: boolean;
   selected: string | null;
   onSelect: (issuer: string) => void;
 };
 
 /** Page #5 — Portfolio Holdings & Mandate Command Center with deterministic look-through analytics. */
-export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Props) {
+export function PortfolioCommandCenter({
+  data,
+  issuers,
+  issuerFilterActive = issuers.length !== data.issuers.length,
+  selected,
+  onSelect,
+}: Props) {
+  const uploadVersion = useRef(0);
   const [holdings, setHoldings] = useState<HoldingInput[]>([]);
   const [sourceLabel, setSourceLabel] = useState<string | null>(null);
   const [isSyntheticSource, setIsSyntheticSource] = useState(false);
@@ -215,46 +226,42 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
   const health = useMemo(() => computePortfolioHealth(joined), [joined]);
   const concentration = useMemo(() => computeConcentration(joined, caps), [joined, caps]);
   const maturityWalls = useMemo(() => computeMaturityWalls(joined), [joined]);
-  const vulnerable = useMemo(() => rankVulnerableHoldings(joined), [joined]);
+  const vulnerable = useMemo(() => {
+    const visible = new Set(issuers.map((issuer) => issuer.key));
+    const rows = issuerFilterActive
+      ? joined.filter((row) => row.matchedIssuer && visible.has(row.matchedIssuer.key))
+      : joined;
+    return rankVulnerableHoldings(rows);
+  }, [joined, issuers, issuerFilterActive]);
 
-  const trimCandidates = useMemo(() => {
-    const byKey = new Map<string, { issuer: string; weightPct: number }>();
+  const issuerLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    const names = new Map<string, number>();
+    for (const issuer of data.issuers) {
+      const name = normalizeKey(issuer.name);
+      names.set(name, (names.get(name) ?? 0) + 1);
+    }
+    for (const issuer of data.issuers) {
+      const label =
+        (names.get(normalizeKey(issuer.name)) ?? 0) > 1
+          ? `${issuer.name} (${issuer.key})`
+          : issuer.name;
+      labels.set(normalizeKey(issuer.key), label);
+    }
     for (const row of joined) {
       const key = canonicalObligorKey(row.input.issuer, data.issuers);
-      const existing = byKey.get(key);
-      if (existing) existing.weightPct += row.input.weightPct;
-      else
-        byKey.set(key, {
-          issuer: row.matchedIssuer?.name ?? row.input.issuer.trim(),
-          weightPct: row.input.weightPct,
-        });
+      if (!labels.has(key)) labels.set(key, row.input.issuer);
     }
-    return [...byKey.values()];
-  }, [joined, data.issuers]);
-  const effectiveSell =
-    trimCandidates.find(
-      (r) =>
-        canonicalObligorKey(r.issuer, data.issuers) ===
-        canonicalObligorKey(sellIssuer, data.issuers),
-    )?.issuer ??
-    trimCandidates[0]?.issuer ??
-    "";
-  const allCandidateBuyers = useMemo(() => {
-    const byKey = new Map<string, string>();
-    for (const name of [...data.issuers.map((i) => i.name), ...joined.map((j) => j.input.issuer)]) {
-      const key = canonicalObligorKey(name, data.issuers);
-      if (key && !byKey.has(key)) byKey.set(key, name.trim());
-    }
-    const sellKey = canonicalObligorKey(effectiveSell, data.issuers);
-    return [...byKey.entries()].filter(([key]) => key !== sellKey).map(([, name]) => name);
-  }, [data.issuers, joined, effectiveSell]);
-  const effectiveBuy =
-    allCandidateBuyers.find(
-      (name) =>
-        canonicalObligorKey(name, data.issuers) === canonicalObligorKey(buyIssuer, data.issuers),
-    ) ??
-    allCandidateBuyers[0] ??
-    "";
+    return labels;
+  }, [data.issuers, joined]);
+  const trimCandidates = concentration.filter((entry) => entry.dimension === "Single-Obligor");
+  const effectiveSell = trimCandidates.some((entry) => entry.key === sellIssuer)
+    ? sellIssuer
+    : canonicalObligorKey(joined[0]?.input.issuer ?? "", data.issuers);
+  const allCandidateBuyers = [...issuerLabels.keys()].filter((key) => key !== effectiveSell);
+  const effectiveBuy = allCandidateBuyers.includes(buyIssuer)
+    ? buyIssuer
+    : (allCandidateBuyers[0] ?? "");
   const parsedTradePct = tradePctText.trim() === "" ? 0 : Number(tradePctText);
   const whatIf = useMemo(
     () =>
@@ -270,11 +277,31 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
 
   const handleUpload = async (file: File | undefined) => {
     if (!file) return;
+    const version = ++uploadVersion.current;
     try {
       const text = await file.text();
+      if (version !== uploadVersion.current) return;
       const result = file.name.toLowerCase().endsWith(".json")
         ? parseHoldingsJson(text)
         : parseHoldingsCsv(text);
+      const ambiguousNames = [...new Set(result.holdings.map((row) => row.issuer))].flatMap(
+        (name) => {
+          if (data.issuers.some((issuer) => normalizeKey(issuer.key) === normalizeKey(name)))
+            return [];
+          const matches = data.issuers.filter(
+            (issuer) => normalizeKey(issuer.name) === normalizeKey(name),
+          );
+          return matches.length > 1
+            ? [
+                `${name} matches multiple records. Use an issuer key: ${matches.map((issuer) => issuer.key).join(", ")}.`,
+              ]
+            : [];
+        },
+      );
+      if (ambiguousNames.length > 0) {
+        setParseErrors([`${file.name} was not loaded.`, ...ambiguousNames, ...result.errors]);
+        return;
+      }
       setParseErrors(result.errors);
       if (result.holdings.length > 0) {
         setHoldings(result.holdings);
@@ -282,12 +309,14 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
         setIsSyntheticSource(false);
       }
     } catch (err: unknown) {
+      if (version !== uploadVersion.current) return;
       console.warn("PortfolioCommandCenter failed to read uploaded holdings file:", err);
       setParseErrors(["Could not read the uploaded holdings file."]);
     }
   };
 
   const handleLoadSynthetic = () => {
+    uploadVersion.current++;
     const example = buildSyntheticExampleHoldings(issuers.length > 0 ? issuers : data.issuers);
     setHoldings(example);
     setParseErrors([]);
@@ -527,7 +556,10 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
 
             <div className="grid gap-2 md:grid-cols-2">
               {filteredConcentration.map((entry) => {
-                const badge = statusBadgeProps(entry.status);
+                const badge =
+                  entry.capPct === null
+                    ? { tone: "neutral" as const, label: "No cap set" }
+                    : statusBadgeProps(entry.status);
                 const pctOfCap =
                   entry.capPct === null
                     ? entry.weightPct
@@ -544,7 +576,7 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
                       : "accent";
                 return (
                   <div
-                    key={`${entry.dimension}-${entry.label}`}
+                    key={`${entry.dimension}-${entry.key}`}
                     className="grid gap-1.5 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] p-3"
                   >
                     <div className="flex items-center justify-between gap-2 text-small">
@@ -552,7 +584,9 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
                         <span className="text-caption font-normal text-[var(--cs-ink-muted)]">
                           {entry.dimension} ·{" "}
                         </span>
-                        {entry.label}
+                        {entry.dimension === "Single-Obligor"
+                          ? issuerLabels.get(entry.key)
+                          : entry.label}
                       </span>
                       <StatusBadge tone={badge.tone} label={badge.label} />
                     </div>
@@ -626,6 +660,12 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
               </h4>
               <ComputedBadge formula="Sorted by highest Net Leverage, tightest Interest Cover, nearest maturity" />
             </div>
+            {issuerFilterActive && (
+              <p className="text-small text-text-secondary">
+                {vulnerable.length} matching holdings. Portfolio totals and mandate checks use all
+                holdings.
+              </p>
+            )}
             <div className="cs-cov-table-wrap">
               <table aria-label="Portfolio vulnerability ranking" className="cs-cov-table">
                 <thead>
@@ -659,7 +699,7 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
                               }}
                               className="cursor-pointer text-left hover:text-[var(--cs-accent)]"
                             >
-                              {row.issuer}
+                              {issuerLabels.get(normalizeKey(matched.key))}
                             </button>
                           ) : (
                             row.issuer
@@ -681,7 +721,10 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
                           />
                         </td>
                         <td>
-                          <IssuerLinks name={row.issuer} folder={row.reportFolder} />
+                          <IssuerLinks
+                            name={matched?.name ?? row.issuer}
+                            folder={row.reportFolder}
+                          />
                         </td>
                       </tr>
                     );
@@ -713,8 +756,8 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
                   className="cs-cov-input"
                 >
                   {trimCandidates.map((row) => (
-                    <option key={normalizeKey(row.issuer)} value={row.issuer}>
-                      {row.issuer} ({fmtPct(row.weightPct)})
+                    <option key={row.key} value={row.key}>
+                      {issuerLabels.get(row.key)} ({fmtPct(row.weightPct)})
                     </option>
                   ))}
                 </select>
@@ -743,9 +786,9 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
                   }}
                   className="cs-cov-input"
                 >
-                  {allCandidateBuyers.map((name) => (
-                    <option key={normalizeKey(name)} value={name}>
-                      {name}
+                  {allCandidateBuyers.map((key) => (
+                    <option key={key} value={key}>
+                      {issuerLabels.get(key)}
                     </option>
                   ))}
                 </select>
@@ -781,7 +824,7 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
                   </thead>
                   <tbody>
                     <tr>
-                      <th scope="row">{effectiveSell} (Single-Obligor)</th>
+                      <th scope="row">{issuerLabels.get(effectiveSell)} (Single-Obligor)</th>
                       <td className="cs-num font-mono">{fmtPct(whatIf.sellBeforePct)}</td>
                       <td className="cs-num font-mono">{fmtPct(whatIf.sellAfterPct)}</td>
                       <td>
@@ -789,7 +832,7 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
                       </td>
                     </tr>
                     <tr>
-                      <th scope="row">{effectiveBuy} (Single-Obligor)</th>
+                      <th scope="row">{issuerLabels.get(effectiveBuy)} (Single-Obligor)</th>
                       <td className="cs-num font-mono">{fmtPct(whatIf.buyBeforePct)}</td>
                       <td className="cs-num font-mono">{fmtPct(whatIf.buyAfterPct)}</td>
                       <td>

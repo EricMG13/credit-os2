@@ -116,28 +116,16 @@ function rowsFor(
   });
 }
 
-function commonUnit(rows: readonly Row[]): string | undefined {
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    if (row.pair && row.pair.current.unit !== undefined) {
-      const unit = row.pair.current.unit;
-      counts.set(unit, (counts.get(unit) ?? 0) + 1);
-    }
-  }
-  let best: string | undefined;
-  for (const [unit, count] of counts)
-    if (best === undefined || count > (counts.get(best) ?? 0)) best = unit;
-  return best;
-}
-
 function tightestFirst(rows: Row[]): Row[] {
-  const unit = commonUnit(rows);
-  if (unit === undefined) return rows;
   let tightest = -1;
+  let minimum: Pair | undefined;
   for (const [index, row] of rows.entries()) {
-    if (row.pair?.current.unit !== unit) continue;
-    if (tightest < 0 || compare(row.pair.room, rows[tightest]?.pair?.room ?? row.pair.room) < 0)
+    if (!row.pair) continue;
+    if (minimum && row.pair.current.unit !== minimum.current.unit) return rows;
+    if (!minimum || compare(row.pair.room, minimum.room) < 0) {
+      minimum = row.pair;
       tightest = index;
+    }
   }
   if (tightest <= 0) return rows;
   const ordered = [...rows];
@@ -256,8 +244,8 @@ function Table({
     <section className="cs-cov-card">
       <h2 className="mb-2 font-display text-h3 text-text-primary">{title}</h2>
       <p className="mb-2 text-small text-text-secondary">
-        Issuer-specific tests are shown in the order written, with each issuer’s tightest qualifying
-        test first. They are not ranked across issuers.
+        Each issuer’s tightest test appears first when all computed headrooms share one unit. Tests
+        with mixed units stay in written order.
       </p>
       <div className="overflow-x-auto">
         <table aria-label={title} className="w-full border-collapse text-left text-small">

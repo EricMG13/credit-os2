@@ -43,13 +43,18 @@ function trace(row: MarketRow) {
 
 export function Market({ data, issuers, selected, onSelect }: Props) {
   const rows = observations(data, issuers);
+  const withYield = new Set(
+    rows.filter(({ fact }) => fact && fact.at !== null && !fact.gap).map(({ issuer }) => issuer.key),
+  ).size;
 
   return (
     <section aria-label="Market" className="grid gap-3">
       <header className="grid gap-1">
         <h2 className="font-display text-h3 text-text-primary">Market observations</h2>
         <p role="status" className="text-small text-text-secondary">
-          This page could not read yields and maturities for {issuers.length} issuers.
+          {withYield > 0
+            ? `Typed yields are available for ${String(withYield)} of ${String(issuers.length)} issuers.`
+            : `This page could not read yields and maturities for ${String(issuers.length)} issuers.`}
         </p>
         <p className="text-caption text-text-secondary">
           Maturity is not a typed figure and cannot be placed. Quote dates and yields below are

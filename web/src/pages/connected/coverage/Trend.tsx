@@ -11,6 +11,7 @@ import {
   factsOf,
   fieldUnits,
   figure,
+  inTrendUnit,
   latestRun,
   trend,
   type Coverage,
@@ -58,17 +59,17 @@ const unitsOf = (facts: readonly Fact[], unit: string): string => {
 /** What is true of a period the run's panel draws no point for. */
 function missingAt(facts: readonly Fact[], period: string, unit: string): Missing {
   const here = facts.filter((fact) => fact.period === period);
-  const inUnit = here.filter((fact) => fact.at !== null && (fact.unit ?? "") === unit);
+  const inUnit = here.filter((fact) => inTrendUnit(fact, unit));
   if (inUnit.length > 1) {
     const texts = inUnit
-      .map((fact) => `${figure(fact)}${fact.heading ? `, stated as ${fact.heading}` : ""}`)
+      .map((fact) => `${fact.at === null ? gapReason(fact) : figure(fact)}${fact.heading ? `, stated as ${fact.heading}` : ""}`)
       .join("; ");
     return {
       long: `states this period more than once (${texts}), so none is drawn`,
       short: `Stated more than once: ${texts}`,
     };
   }
-  const stated = here.find((fact) => fact.at === null);
+  const stated = inUnit.find((fact) => fact.at === null);
   if (stated) {
     const reason = gapReason(stated);
     return { long: reason, short: reason === IN_EVIDENCE ? "Reason in Evidence" : reason };
@@ -605,12 +606,28 @@ export function TrendView({
 }) {
   const units = field ? fieldUnits(data, issuers, field.id) : [];
   const [picked, setPicked] = useState<string | null>(null);
-  if (!field || units.length === 0)
+  if (!field || units.length === 0) {
+    const rows = issuers.flatMap((issuer) => {
+      const run = latestRun(issuer);
+      if (!run || !field) return [];
+      return factsOf(data, run.key, field.id).map((fact) => ({
+        issuer,
+        reason: [fact.period, gapReason(fact)].filter(Boolean).join(": "),
+      }));
+    });
     return (
-      <p role="status" className={card}>
-        No newest run of these issuers states this figure, so there is no trend to draw.
-      </p>
+      <div className={card}>
+        <p role="status">No newest run of these issuers states this figure, so there is no trend to draw.</p>
+        {rows.length > 0 && (
+          <ul className="grid gap-1 text-small text-gap-text">
+            {rows.map(({ issuer, reason }, index) => (
+              <li key={index}>{issuer.name}: {reason}</li>
+            ))}
+          </ul>
+        )}
+      </div>
     );
+  }
   const factsFor = (run: CoverageRun) => factsOf(data, run.key, field.id);
   const unit =
     picked !== null && units.includes(picked) ? picked : openingUnit(units, issuers, factsFor);

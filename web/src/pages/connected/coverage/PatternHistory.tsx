@@ -238,11 +238,15 @@ export function PatternHistory({
             ]
               .filter((item) => item !== null)
               .join("; ");
-            return { from, to, before, after, change, reason };
+            const direction = after && change !== null ? verdict(field, after.value, change) : null;
+            return { from, to, before, after, change, reason, direction };
           }),
         };
       }),
     [data, field, heading, orderedIssuers, periods, unit, valuesByIssuer],
+  );
+  const directionalCells = heat.some((row) =>
+    row.cells.some((cell) => cell.direction === "better" || cell.direction === "worse"),
   );
   const maxChange = heat
     .flatMap((row) => row.cells.flatMap((cell) => (cell.change ? [abs(cell.change)] : [])))
@@ -456,7 +460,7 @@ export function PatternHistory({
           aria-label="Difference heat grid color legend"
           className="flex flex-wrap gap-3 text-caption"
         >
-          {DIRECTION[field] && (
+          {directionalCells && (
             <>
               <span>
                 <i
@@ -514,10 +518,7 @@ export function PatternHistory({
                     </button>
                   </th>
                   {row.cells.map((cell) => {
-                    const direction =
-                      cell.change !== null && cell.after
-                        ? verdict(field, cell.after.value, cell.change)
-                        : null;
+                    const { direction } = cell;
                     const magnitude =
                       cell.change && maxChange !== "0"
                         ? fraction(abs(cell.change), "0", maxChange)

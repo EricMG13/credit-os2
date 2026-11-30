@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Coverage, Fact, Issuer } from "../coverageData";
 import { Refinancing } from "./Refinancing";
@@ -179,6 +179,31 @@ describe("Refinancing synthetic reply", () => {
     expect(
       screen.getByText(/Debt maturing \$25m in FY2028 \(other unit\)/),
     ).toBeInTheDocument();
+  });
+
+  it("spaces fiscal-year marks by elapsed years while retaining the written labels", async () => {
+    const { data, issuers } = syntheticReply();
+    data.facts = ["FY2027", "FY2028", "FY2038"].map((year, index) =>
+      fact(issuerAt(issuers, 0), REFI, year, "100", "USD millions", index + 1),
+    );
+    render(<Refinancing data={data} issuers={issuers} selected={null} onSelect={vi.fn()} />);
+    const wall = screen.getByRole("img", { name: "Maturity wall, stacked by issuer" });
+    await waitFor(() => {
+      const ticks = Array.from(wall.querySelectorAll(".recharts-xAxis-tick-labels text"));
+      expect(ticks.map((tick) => tick.textContent)).toEqual(["FY2027", "FY2028", "FY2038"]);
+      const x = (index: number) => Number(ticks[index]?.getAttribute("x"));
+      expect(x(2) - x(1)).toBeCloseTo(10 * (x(1) - x(0)));
+    });
+  });
+
+  it.each(["", "   ", "x", "%", "ABC millions"])("withholds sums when %j supplies no currency", (unit) => {
+    const { data, issuers } = syntheticReply();
+    data.facts = data.facts.map((item) => ({ ...item, unit }));
+    render(<Refinancing data={data} issuers={issuers} selected={null} onSelect={vi.fn()} />);
+    const row = within(screen.getByRole("table", { name: "Maturity wall totals" })).getByRole("row", { name: /FY2027/ });
+    expect(row).toHaveTextContent("Currency not established");
+    expect(within(row).getAllByRole("link", { hidden: true })).toHaveLength(2);
+    expect(screen.queryByRole("img", { name: "Maturity wall, stacked by issuer" })).toBeNull();
   });
 
   it("keeps a stated gap separate from zero and uses period order for non-calendar labels", () => {

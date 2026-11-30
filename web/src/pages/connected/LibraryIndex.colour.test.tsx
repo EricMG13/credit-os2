@@ -66,7 +66,7 @@ it("draws one sector legend and one tint legend, in words, above the list", asyn
   // The filter chips are the one group named Sector.
   expect(screen.getAllByRole("group", { name: "Sector" })).toHaveLength(1);
   const tint = screen.getByLabelText("Tint colours");
-  for (const words of ["Green: better", "Orange: worse", "Grey arrow: no better or worse is drawn"])
+  for (const words of ["Green: better", "Orange: worse", "Grey arrow: direction of change only"])
     expect(within(tint).getByText(words)).toBeVisible();
   const dots = document.querySelectorAll<HTMLElement>("[data-sector-dot]");
   expect([...dots].map((dot) => dot.getAttribute("data-sector-slot"))).toEqual(["3", "4"]);

@@ -92,16 +92,16 @@ export function RankView({
                   )}
                   <ol
                     aria-label={name}
-                    className="cs-cov-card grid divide-y divide-border-hairline p-0"
+                    className="cs-cov-card @container grid divide-y divide-border-hairline p-0"
                   >
-                    {rows.map(({ issuer, run, fact }) => (
+                    {rows.map(({ issuer, run, fact, value }) => (
                       <li
                         key={issuer.key}
-                        className="grid gap-x-4 gap-y-2 p-4 sm:grid-cols-[2rem_minmax(12rem,20rem)_minmax(0,1fr)_auto] sm:items-center"
+                        className="grid gap-x-4 gap-y-2 p-4 @min-[44rem]:grid-cols-[2rem_minmax(10rem,1fr)_minmax(16rem,1.5fr)_auto] @min-[44rem]:items-center"
                       >
-                        <div className="flex items-baseline gap-3 sm:contents">
+                        <div className="flex items-baseline gap-3 @min-[44rem]:contents">
                           <span className="font-mono text-small text-text-tertiary tabular-nums">
-                            {rows.findIndex((other) => other.fact.at === fact.at) + 1}
+                            {rows.findIndex((other) => other.value === value) + 1}
                           </span>
                           <div className="grid min-w-0 gap-0.5 wrap-anywhere">
                             <span className="font-semibold text-text-primary">{issuer.name}</span>
@@ -122,7 +122,7 @@ export function RankView({
                         >
                           Open in Evidence
                         </TextLink>
-                        <p className="text-caption text-text-secondary wrap-anywhere sm:col-span-4 sm:col-start-2">
+                        <p className="text-caption text-text-secondary wrap-anywhere @min-[44rem]:col-span-3 @min-[44rem]:col-start-2">
                           {fact.period ?? fact.row ?? "Period not stated"}
                           {fact.heading ? ` · Stated as ${fact.heading}` : ""}
                           {" · "}

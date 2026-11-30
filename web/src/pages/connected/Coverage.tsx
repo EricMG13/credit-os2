@@ -6,7 +6,6 @@ import { Skeleton } from "@/components/gap/Skeleton";
 import { Segmented } from "@/components/kit/Segmented";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
 import { CleanEmptyState, CleanErrorState } from "../../clean-sheet/Limitations";
-import { PageHeader } from "../../shell/PageHeader";
 import {
   commonPeriod,
   factsOf,
@@ -195,6 +194,7 @@ function Dashboard({ data: served }: { data: Data }) {
   const data = useMemo(() => readerData(served), [served]);
   const [start] = useState(addressState);
   const [view, setView] = useState<View>(start.view);
+  const [visitedPortfolio, setVisitedPortfolio] = useState(start.view === "portfolio");
   const [filters, setFilters] = useState<Filters>(start.filters);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [fieldId, setFieldId] = useState(start.field);
@@ -326,7 +326,7 @@ function Dashboard({ data: served }: { data: Data }) {
   const detail = shown.find((issuer) => issuer.key === open);
   // An issuer a filter or search removes is closed, so its return is not an opening: the detail
   // takes focus only when the analyst opens it.
-  if (open !== null && !detail) setOpen(null);
+  if (open !== null && (!detail || open !== selectedIssuer)) setOpen(null);
   const column = data.columns.find((item) => item.code === filters.module);
   const choiceField = choices.find((item) => item.id === filters.choice);
   // Filters set in the disclosure show beside the chips and remove themselves.
@@ -406,7 +406,7 @@ function Dashboard({ data: served }: { data: Data }) {
     : view === "matrix"
       ? "What each module delivered, by issuer"
       : view === "find"
-        ? "Module passages, by issuer"
+        ? "Passages and figures, by issuer"
         : field
           ? view === "rank"
             ? `${field.label}${period ? `, ${period}` : ""}, ranked`
@@ -417,64 +417,55 @@ function Dashboard({ data: served }: { data: Data }) {
 
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
-      <div className="cs-cov-kpi-grid" aria-label="Coverage summary">
-        <div className="cs-cov-kpi">
-          <span className="cs-cov-kpi-label">Issuers in view</span>
-          <span className="cs-cov-kpi-value">
-            {String(shown.length)} / {String(data.issuers.length)}
-          </span>
-          <span className="cs-cov-kpi-sub">Newest published run per issuer</span>
+      <div className="cs-cov-context" aria-label="Coverage summary">
+        <div>
+          <p className="text-caption font-medium text-[var(--cs-ink-muted)]">Across coverage</p>
+          <p className="cs-num text-small text-[var(--cs-ink-secondary)]">
+            {String(sectors.length)} sectors · {String(pathways.length)} pathways ·{" "}
+            {String(numbers.length)} numeric measures · {String(data.facts.length)} recorded facts
+          </p>
         </div>
-        <div className="cs-cov-kpi">
-          <span className="cs-cov-kpi-label">Sectors</span>
-          <span className="cs-cov-kpi-value">{String(sectors.length)}</span>
-          <span className="cs-cov-kpi-sub">{String(pathways.length)} assessment pathways</span>
-        </div>
-        <div className="cs-cov-kpi">
-          <span className="cs-cov-kpi-label">Typed figures</span>
-          <span className="cs-cov-kpi-value">{String(numbers.length)}</span>
-          <span className="cs-cov-kpi-sub">{String(data.facts.length)} facts across runs</span>
-        </div>
-        <div className="cs-cov-kpi">
-          <span className="cs-cov-kpi-label">Active issuer</span>
-          <span className="cs-cov-kpi-value truncate text-[18px]">
-            {selectedObj ? selectedObj.name : "None selected"}
-          </span>
-          <span className="cs-cov-kpi-sub">
-            {selectedObj ? (
-              <a
-                href={`/?q=${encodeURIComponent(selectedObj.name)}`}
-                className="font-medium text-[var(--cs-accent)] underline-offset-2 hover:underline"
-              >
-                Filter in Library
+        <div>
+          <p className="text-caption font-medium text-[var(--cs-ink-muted)]">Selected issuer</p>
+          {selectedObj ? (
+            <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span className="text-base leading-snug font-semibold wrap-anywhere">
+                {selectedObj.name}
+              </span>
+              <a href={`/?q=${encodeURIComponent(selectedObj.name)}`} className="cs-quiet-link">
+                View in Library
               </a>
-            ) : (
-              "Click any issuer row to inspect"
-            )}
-          </span>
+            </p>
+          ) : (
+            <p className="text-small text-[var(--cs-ink-secondary)]">None in view</p>
+          )}
         </div>
       </div>
 
-      <div className="cs-cov-strip">
-        <Segmented
-          label="View"
-          current={view}
-          segments={VIEWS.map((item) => ({ key: item.id, label: item.name }))}
-          onSelect={(key) => {
-            const next = VIEWS.find((item) => item.id === key);
-            if (next) setView(next.id);
-          }}
-        />
+      <Segmented
+        className="cs-cov-views"
+        label="View"
+        current={view}
+        segments={VIEWS.map((item) => ({ key: item.id, label: item.name }))}
+        onSelect={(key) => {
+          const next = VIEWS.find((item) => item.id === key);
+          if (next) {
+            setView(next.id);
+            if (next.id === "portfolio") setVisitedPortfolio(true);
+          }
+        }}
+      />
+      <div className="cs-cov-toolbar">
         <label className="relative block w-full min-w-0 sm:min-w-[260px] sm:max-w-md sm:flex-1">
-          <span className="sr-only">Search issuers and module text</span>
+          <span className="sr-only">Search issuers, passages and figures</span>
           <SearchLg
             aria-hidden
             className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-text-tertiary"
           />
           <input
             type="search"
-            aria-label="Search issuers and module text"
-            placeholder="Search issuers and module text"
+            aria-label="Search issuers, passages and figures"
+            placeholder="Search issuers, passages and figures"
             value={filters.query}
             onChange={(event) => {
               set({ query: event.currentTarget.value });
@@ -494,24 +485,28 @@ function Dashboard({ data: served }: { data: Data }) {
               .filter(Boolean)
               .join(", ")}
         </p>
+        <button
+          type="button"
+          className="cs-cov-filter-toggle"
+          aria-expanded={filtersOpen}
+          aria-controls="coverage-filter-fields"
+          onClick={() => {
+            setFiltersOpen((open) => !open);
+          }}
+        >
+          <span>{filtersOpen ? "Hide filters" : "Show filters"}</span>
+          <span className="text-caption font-normal text-text-secondary">
+            {filters.sector === "all" ? "All sectors" : filters.sector}
+            {" · "}
+            {filters.pathway === "all" ? "All pathways" : filters.pathway}
+            {active.map((item) => ` · ${item.text}`)}
+            {boundText && ` · ${boundText}`}
+            {onlyChosen && " · Selected issuers"}
+            {badBounds.length > 0 && " · Check figure limits"}
+            {waiting && " · Choose a unit"}
+          </span>
+        </button>
       </div>
-
-      <button
-        type="button"
-        className="cs-cov-filter-toggle"
-        aria-expanded={filtersOpen}
-        aria-controls="coverage-filter-fields"
-        onClick={() => {
-          setFiltersOpen((open) => !open);
-        }}
-      >
-        <span>{filtersOpen ? "Hide filters" : "Show filters"}</span>
-        <span className="text-caption text-text-secondary">
-          {filters.sector === "all" ? "All sectors" : filters.sector}
-          {" · "}
-          {filters.pathway === "all" ? "All pathways" : filters.pathway}
-        </span>
-      </button>
       <section
         id="coverage-filter-fields"
         aria-label="Filters"
@@ -619,7 +614,7 @@ function Dashboard({ data: served }: { data: Data }) {
               aria-hidden="true"
               className="size-4 shrink-0 text-text-tertiary group-open:rotate-90"
             />
-            More filters: module, module state, confidence and figure bounds
+            More filters by module, confidence and figure range
             {badBounds.length > 0 && (
               <span className="ml-2 text-error-text">· a bound is not a number</span>
             )}
@@ -742,47 +737,47 @@ function Dashboard({ data: served }: { data: Data }) {
             )}
           </div>
         </details>
-        {(chosen.size > 0 || onlyChosen) && (
-          <div
-            role="group"
-            aria-label="Compare"
-            className="flex flex-wrap items-end gap-x-5 gap-y-3 rounded-ds-md border border-border-hairline bg-surface-card px-4 py-3"
-          >
-            <p className="flex min-h-10 items-center text-small font-medium text-text-primary">
-              {`${String(chosen.size)} ${chosen.size === 1 ? "issuer" : "issuers"} ticked to compare`}
-            </p>
-            <label className={`flex min-h-10 items-center gap-2 text-small font-medium ${phone}`}>
-              <input
-                type="checkbox"
-                className="size-4"
-                checked={onlyChosen}
-                onChange={(event) => {
-                  setOnlyChosen(event.currentTarget.checked);
-                }}
-              />
-              Show only ticked issuers
-            </label>
-            <label className={`${label} w-56`}>
-              Save ticked issuers as
-              <input
-                value={groupName}
-                onChange={(event) => {
-                  setGroupName(event.currentTarget.value);
-                }}
-                className={`${control} ${phone}`}
-              />
-            </label>
-            <Button
-              color="secondary"
-              className={phone}
-              isDisabled={!groupName.trim() || chosen.size === 0}
-              onPress={saveGroup}
-            >
-              Save group
-            </Button>
-          </div>
-        )}
       </section>
+      {(chosen.size > 0 || onlyChosen) && (
+        <div
+          role="group"
+          aria-label="Compare"
+          className="flex flex-wrap items-end gap-x-5 gap-y-3 rounded-ds-md border border-border-hairline bg-surface-card px-4 py-3"
+        >
+          <p className="flex min-h-10 items-center text-small font-medium text-text-primary">
+            {`${String(chosen.size)} ${chosen.size === 1 ? "issuer" : "issuers"} selected for comparison`}
+          </p>
+          <label className={`flex min-h-10 items-center gap-2 text-small font-medium ${phone}`}>
+            <input
+              type="checkbox"
+              className="size-4"
+              checked={onlyChosen}
+              onChange={(event) => {
+                setOnlyChosen(event.currentTarget.checked);
+              }}
+            />
+            Show selected issuers only
+          </label>
+          <label className={`${label} w-56`}>
+            Group name
+            <input
+              value={groupName}
+              onChange={(event) => {
+                setGroupName(event.currentTarget.value);
+              }}
+              className={`${control} ${phone}`}
+            />
+          </label>
+          <Button
+            color="secondary"
+            className={phone}
+            isDisabled={!groupName.trim() || chosen.size === 0}
+            onPress={saveGroup}
+          >
+            Save group
+          </Button>
+        </div>
+      )}
 
       {numbers.length > 0 && (view === "rank" || view === "trend") && (
         <section
@@ -882,14 +877,7 @@ function Dashboard({ data: served }: { data: Data }) {
           selected={selectedObj?.key ?? null}
           onSelect={setSelectedIssuer}
         />
-      ) : view === "portfolio" ? (
-        <PortfolioCommandCenter
-          data={data}
-          issuers={shown}
-          selected={selectedObj?.key ?? null}
-          onSelect={setSelectedIssuer}
-        />
-      ) : shown.length === 0 ? (
+      ) : view === "portfolio" ? null : shown.length === 0 ? (
         <p className={card}>No issuers match these filters.</p>
       ) : view === "matrix" ? (
         <>
@@ -899,7 +887,10 @@ function Dashboard({ data: served }: { data: Data }) {
             chosen={chosen}
             toggle={toggle}
             open={open}
-            setOpen={setOpen}
+            setOpen={(key) => {
+              setOpen(key);
+              if (key !== null) setSelectedIssuer(key);
+            }}
           />
           {detail && <IssuerDetail key={detail.key} data={data} issuer={detail} />}
         </>
@@ -918,9 +909,25 @@ function Dashboard({ data: served }: { data: Data }) {
       ) : (
         <TrendView data={data} issuers={shown} field={field} />
       )}
+      {visitedPortfolio && (
+        <div hidden={view !== "portfolio"}>
+          <PortfolioCommandCenter
+            data={data}
+            issuers={shown}
+            issuerFilterActive={
+              onlyChosen ||
+              Object.keys(NO_FILTERS).some(
+                (key) => filters[key as keyof Filters] !== NO_FILTERS[key as keyof Filters],
+              )
+            }
+            selected={selectedObj?.key ?? null}
+            onSelect={setSelectedIssuer}
+          />
+        </div>
+      )}
       <p className="max-w-[58ch] text-small text-text-secondary">
-        Every figure and sentence is as its module wrote it, except those marked computed, which
-        this page works out from them by the ruled arithmetic. Views read each issuer’s newest run.
+        Figures and findings come from each issuer’s latest published run. Values marked computed
+        use the recorded inputs and approved calculations.
       </p>
     </div>
   );
@@ -933,8 +940,8 @@ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
   const canStart = useCanStart(readOnly, Boolean(value?.preview));
   return (
     <>
-      <PageHeader title="Coverage" />
-      <section className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-4">
+      <h1 className="cs-heading pt-2 font-display text-h1 text-text-primary">Coverage</h1>
+      <section className="mt-3 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
         {error && (
           <CleanErrorState
             title="Coverage could not be loaded"

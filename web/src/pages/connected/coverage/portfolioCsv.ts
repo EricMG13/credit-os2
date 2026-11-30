@@ -282,7 +282,7 @@ export function buildSyntheticExampleHoldings(issuers: readonly Issuer[]): Holdi
       : Math.round((rawWeights[idx] ?? 1) * scale * 100) / 100;
     running += weightPct;
     return {
-      issuer: issuer.name,
+      issuer: issuer.key,
       weightPct,
       rating: ratings[idx % ratings.length] ?? "B",
       seniority: seniorities[idx % seniorities.length] ?? "1L Senior Secured",
@@ -302,11 +302,10 @@ export function normalizeKey(text: string): string {
 export function findMatchingIssuer(name: string, issuers: readonly Issuer[]): Issuer | null {
   const target = normalizeKey(name);
   if (!target) return null;
-  return (
-    issuers.find(
-      (item) => normalizeKey(item.key) === target || normalizeKey(item.name) === target,
-    ) ?? null
-  );
+  const keyed = issuers.find((issuer) => normalizeKey(issuer.key) === target);
+  if (keyed) return keyed;
+  const named = issuers.filter((issuer) => normalizeKey(issuer.name) === target);
+  return named.length === 1 ? (named[0] ?? null) : null;
 }
 
 /** Canonicalizes an obligor name or key against loaded Coverage issuers, falling back to normalized name. */
@@ -334,7 +333,9 @@ function readLatestNumericMetric(
     }
     const fact = factAt(data, run.key, fieldId, period);
     if (fact && !fact.gap && fact.at !== null && Number.isFinite(fact.at)) {
-      return { value: fact.at, period };
+      return fact.unit?.trim().toLowerCase() === "x"
+        ? { value: fact.at, period }
+        : { value: null, period: null };
     }
   }
   return { value: null, period: null };

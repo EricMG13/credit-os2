@@ -15,7 +15,7 @@ import { SECTOR } from "../visuals/signal/scales";
 import { evidenceLink, periodsOf, type Coverage, type Issuer } from "../coverageData";
 import { cohort, type Cohort, type Member } from "./cohort";
 import { compare, difference, stats, type Dec } from "./coverageMath";
-import { DIRECTION } from "./direction";
+import { verdict } from "./direction";
 import { fieldLabel, fraction, written, writtenText } from "./monitorMath";
 import { PatternHistory } from "./PatternHistory";
 
@@ -254,6 +254,16 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
     });
     return drawn;
   }, [current, field, previous, previousPeriod, seriesIssuers]);
+  const pointsByIssuer = new Map(levelPoints.map((point) => [point.issuer.key, point]));
+  const axisVerdicts = new Map<Dec, ReturnType<typeof verdict>>();
+  for (const point of levelPoints) {
+    const direction = verdict(field?.id ?? "", point.xValue, point.yValue);
+    if (direction === null) {
+      axisVerdicts.clear();
+      break;
+    }
+    axisVerdicts.set(point.yValue, direction);
+  }
   const levelScale = scaleWithReference(
     levelPoints.map((point) => point.xValue),
     current?.stats?.median,
@@ -416,17 +426,10 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
                     ticks={[0, 100]}
                     tickFormatter={(value: number) => {
                       const endpoint = value === 0 ? diffBounds[0] : diffBounds[1];
-                      const direction = field ? DIRECTION[field.id] : undefined;
-                      const word = direction
-                        ? value === 0
-                          ? direction === "lower"
-                            ? "Better"
-                            : "Worse"
-                          : direction === "lower"
-                            ? "Worse"
-                            : "Better"
-                        : "";
-                      return `${word ? `${word} ` : ""}${signed(endpoint, current?.unit ?? "")}`;
+                      const direction = axisVerdicts.get(endpoint);
+                      const label =
+                        direction === "better" ? "Better " : direction === "worse" ? "Worse " : "";
+                      return `${label}${signed(endpoint, current?.unit ?? "")}`;
                     }}
                     width="auto"
                   />
@@ -467,35 +470,29 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
               </tr>
             </thead>
             <tbody>
-              {levelPoints.map((point) => (
-                <tr key={point.issuer.key} aria-selected={point.issuer.key === selected}>
-                  <th>{issuerButton(point.issuer, selected, onSelect)}</th>
-                  <td>{point.member.fact.period}</td>
-                  <td>{written(point.member.fact)}</td>
-                  <td>{point.member.fact.basis ?? "Basis not stated"}</td>
-                  <td>{signed(point.yValue, current?.unit ?? "")}</td>
-                  <td>{point.issuer.sector ?? "Sector not stated"}</td>
-                  <td>
-                    {openRun(
-                      point.issuer,
-                      point.member,
-                      `${operand("current", point.member)}; ${operand("prior", point.prior)}`,
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {!previousPeriod &&
-                current?.members.map((member) => (
+              {current?.members.map((member) => {
+                const point = pointsByIssuer.get(member.issuer.key);
+                const priorGap = previousPeriod
+                  ? `No comparable prior figure for ${previousPeriod}`
+                  : "No adjacent prior period";
+                return (
                   <tr key={member.issuer.key} aria-selected={member.issuer.key === selected}>
                     <th>{issuerButton(member.issuer, selected, onSelect)}</th>
                     <td>{member.fact.period}</td>
                     <td>{written(member.fact)}</td>
                     <td>{member.fact.basis ?? "Basis not stated"}</td>
-                    <td>No adjacent prior period</td>
+                    <td>{point ? signed(point.yValue, current.unit) : priorGap}</td>
                     <td>{member.issuer.sector ?? "Sector not stated"}</td>
-                    <td>{openRun(member.issuer, member, operand("current", member))}</td>
+                    <td>
+                      {openRun(
+                        member.issuer,
+                        member,
+                        `${operand("current", member)}; ${point ? operand("prior", point.prior) : priorGap}`,
+                      )}
+                    </td>
                   </tr>
-                ))}
+                );
+              })}
               {levelPoints.length >= 3 && (levelMedian || differenceMedian) && (
                 <tr>
                   <th>Median (computed)</th>
@@ -537,8 +534,7 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
           {tableOut(levelOut, fieldLabels, "Issuers not plotted in level versus difference")}
           {axis.length > 0 && (
             <p className="text-caption">
-              Level and differences are shown only for issuers with the same heading and unit at
-              both adjacent periods.
+              Differences require the same heading and unit at both adjacent periods.
             </p>
           )}
         </section>

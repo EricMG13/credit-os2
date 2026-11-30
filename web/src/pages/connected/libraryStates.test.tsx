@@ -101,15 +101,13 @@ describe("a library with a report", () => {
     expect(await screen.findByRole("heading", { name: "Alpha Foods" })).toBeVisible();
     expect(screen.getByRole("group", { name: "Sector" })).toBeVisible();
     expect(screen.getByRole("group", { name: "Pathway" })).toBeVisible();
-    expect(screen.getByRole("group", { name: "State" })).toBeVisible();
+    expect(screen.getByRole("group", { name: "Report status" })).toBeVisible();
     expect(screen.getByRole("searchbox", { name: "Search issuers" })).toBeVisible();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByRole("heading", { name: "No reports yet" })).toBeNull();
     // Why no decision is drawn is said once for the list, not in each row.
-    expect(
-      screen.getAllByText(/The Library shows a committee decision only with a recorded clearance/),
-    ).toHaveLength(1);
-    expect(screen.getByText("1 issuer · 1 published")).toBeVisible();
+    expect(screen.getAllByText(/Only cleared committee decisions appear here/)).toHaveLength(1);
+    expect(screen.getByText("1 issuer · 1 with published reports")).toBeVisible();
   });
 
   it("keeps an unavailable saved filter explicit and clears back to an unfiltered library", async () => {
@@ -118,7 +116,7 @@ describe("a library with a report", () => {
     open();
 
     const clear = await screen.findByRole("button", { name: "Clear filters" });
-    expect(screen.getByText("0 of 1 issuer match")).toBeVisible();
+    expect(screen.getByText("Showing 0 of 1 issuer")).toBeVisible();
     expect(screen.getByRole("combobox", { name: "Sector" })).toHaveValue("Mining");
     expect(
       screen.getByRole<HTMLOptionElement>("option", { name: "Mining (unavailable)" }).selected,
@@ -127,7 +125,7 @@ describe("a library with a report", () => {
     expect(
       screen.getByRole<HTMLOptionElement>("option", { name: "Old review (unavailable)" }).selected,
     ).toBe(true);
-    expect(screen.getByRole("status")).toHaveTextContent("No issuers match these filters.");
+    expect(screen.getByRole("status")).toHaveTextContent("No matching issuers");
 
     fireEvent.click(clear);
     expect(screen.getByRole("searchbox", { name: "Search issuers" })).toHaveFocus();

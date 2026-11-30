@@ -1,5 +1,6 @@
 import { requestAhead } from "./ahead";
 import { comparePeriodKeys, periodKey } from "@/utils/periodOrder";
+import { compare, dec, type Dec } from "./coverage/coverageMath";
 import { writtenUnit } from "./moneyUnits";
 import { prose } from "./coverage/shared";
 import { DECISION_MODULES, periodPlace } from "./reportView";
@@ -138,7 +139,7 @@ export function factAt(
  * order is the modules' own, as first written, and `ordered` is false: nothing may be drawn that
  * depends on the order. Labels are compared as written; two periods match only when equal.
  */
-function inOrder(periods: readonly string[]): { periods: string[]; ordered: boolean } {
+export function inOrder(periods: readonly string[]): { periods: string[]; ordered: boolean } {
   const distinct = [...new Set(periods)];
   const keyed = distinct.flatMap((period) => {
     const key = periodKey(period);
@@ -225,6 +226,11 @@ function within(fact: Fact | undefined, filters: Filters, unit: string | null): 
   return (min === null || fact.at >= min) && (max === null || fact.at <= max);
 }
 
+/** Match the complete displayed figure, preserving the module's precision and reporting unit. */
+export function matchesFigure(fact: Fact, wanted: string): boolean {
+  return fact.at !== null && !fact.gap && figure(fact).toLowerCase() === wanted;
+}
+
 function says(data: Coverage, issuer: Issuer, run: CoverageRun, query: string): boolean {
   const wanted = query.trim().toLowerCase();
   if (!wanted) return true;
@@ -233,7 +239,9 @@ function says(data: Coverage, issuer: Issuer, run: CoverageRun, query: string): 
     data.fields.filter((item) => DECISION_MODULES.includes(item.module)).map((item) => item.id),
   );
   for (const fact of factsOf(data, run.key)) {
-    if (fact.at === null && !withheld.has(fact.field))
+    if (withheld.has(fact.field)) continue;
+    if (matchesFigure(fact, wanted)) return true;
+    if (fact.at === null)
       texts.push(prose(fact.text) ?? "", prose(fact.impact) ?? "");
   }
   return texts.some((text) => text.toLowerCase().includes(wanted));
@@ -265,7 +273,7 @@ export function matchIssuers(
   });
 }
 
-type RankRow = { issuer: Issuer; run: CoverageRun; fact: Fact };
+type RankRow = { issuer: Issuer; run: CoverageRun; fact: Fact; value: Dec };
 export type Ranking = {
   /** One list per reporting unit: figures in different units are never ranked together. */
   units: { unit: string; rows: RankRow[] }[];
@@ -298,7 +306,8 @@ export function rank(
     if (!run) continue;
     const rows = factsAt(data, run.key, field, period);
     const fact = rows.length === 1 ? rows[0] : undefined;
-    if (fact?.at === null || fact?.at === undefined) {
+    const value = fact && fact.at !== null && !fact.gap ? dec(fact.text) : null;
+    if (!fact || value === null) {
       const stated = factsOf(data, run.key, field)
         .filter((other) => other.at !== null)
         .flatMap((other) => other.period ?? []);
@@ -306,13 +315,13 @@ export function rank(
       continue;
     }
     const unit = fact.unit ?? "";
-    units.set(unit, [...(units.get(unit) ?? []), { issuer, run, fact }]);
+    units.set(unit, [...(units.get(unit) ?? []), { issuer, run, fact, value }]);
   }
   const sign = order === "high" ? -1 : 1;
   return {
     units: [...units].map(([unit, rows]) => ({
       unit,
-      rows: rows.sort((a, b) => sign * ((a.fact.at ?? 0) - (b.fact.at ?? 0))),
+      rows: rows.sort((a, b) => sign * compare(a.value, b.value)),
     })),
     missing,
   };
@@ -343,6 +352,11 @@ export function fieldUnits(data: Coverage, issuers: readonly Issuer[], field: st
   return [...new Set(units)].sort();
 }
 
+/** A gap without a reporting unit applies in every unit of the field. */
+export function inTrendUnit(fact: Fact, unit: string): boolean {
+  return (fact.unit ?? "") === unit || (fact.at === null && !fact.unit);
+}
+
 /**
  * A field down the module's own periods, one line per issuer from its newest run, in one
  * reporting unit. How a figure moved between two runs is the Changes page's, not this one's.
@@ -357,18 +371,19 @@ export function trend(
     const run = latestRun(issuer);
     if (!run) return [];
     const facts = factsOf(data, run.key, field).filter(
-      (fact) => fact.at !== null && fact.period !== null && (fact.unit ?? "") === unit,
+      (fact) => fact.period !== null && inTrendUnit(fact, unit),
     );
     return facts.length > 0 ? [{ issuer, run, facts }] : [];
   });
   const { periods, ordered } = inOrder(
     found.flatMap(({ facts }) => facts.flatMap((fact) => fact.period ?? [])),
   );
+  const drawn = found.filter(({ facts }) => facts.some((fact) => fact.at !== null));
   const seen = new Map<string, number>();
   return {
     periods,
     ordered,
-    series: found.map(({ issuer, run, facts }) => {
+    series: drawn.map(({ issuer, run, facts }) => {
       const count = (seen.get(issuer.name) ?? 0) + 1;
       seen.set(issuer.name, count);
       return {
@@ -377,7 +392,8 @@ export function trend(
         // A period the run states twice has no one figure, so it draws no point.
         points: periods.map((period) => {
           const rows = facts.filter((fact) => fact.period === period);
-          return rows.length === 1 ? (rows[0] ?? null) : null;
+          const single = rows.length === 1 ? rows[0] : undefined;
+          return single && single.at !== null ? single : null;
         }),
       };
     }),

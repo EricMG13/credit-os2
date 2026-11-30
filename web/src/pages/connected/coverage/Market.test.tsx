@@ -122,7 +122,7 @@ describe("Market", () => {
     );
 
     expect(
-      screen.getByText("This page could not read yields and maturities for 2 issuers."),
+      screen.getByText("Typed yields are available for 1 of 2 issuers."),
     ).toBeInTheDocument();
     const table = screen.getByRole("table", { name: "Market observations" });
     const currentRow = within(table).getByRole("row", { name: /Alpha Senior note 2028/ });

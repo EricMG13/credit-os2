@@ -161,7 +161,7 @@ describe("Monitor", () => {
     ).toHaveTextContent("Covenant: 3.0x / 4.0x; headroom 1x");
   });
 
-  it("chooses covenant headroom within the most common unit and keeps source order on ties", () => {
+  it("withholds an overall tightest covenant when tests use different units", () => {
     const { data, issuers } = fixture();
     const issuer = issuers[0] as Issuer;
     const pairs = [
@@ -186,7 +186,7 @@ describe("Monitor", () => {
     );
     expect(
       screen.getByRole("cell", { name: /Alpha plc, tightest covenant test/ }),
-    ).toHaveTextContent("3x / 4x; headroom 1x");
+    ).toHaveTextContent("Mixed units · see Headroom");
   });
 
   it("marks ambiguous duplicate covenant counterparts unavailable", () => {
@@ -316,7 +316,7 @@ describe("Monitor", () => {
     expect(leverage).toHaveStyle({ backgroundColor: BETTER[2] });
     const cash = screen.getByRole("cell", { name: /Alpha plc, Cash/ });
     expect(cash).toHaveStyle({ backgroundColor: NEUTRAL[2] });
-    fireEvent.click(screen.getByRole("radio", { name: "Position" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Position in cohort" }));
     expect(leverage).toHaveStyle({ backgroundColor: POSITION[1] });
   });
 
@@ -365,6 +365,64 @@ describe("Monitor", () => {
     expect(within(table).getAllByRole("row")[2]).toHaveTextContent("Epsilon Inc");
     fireEvent.keyDown(within(table).getByRole("row", { name: /Beta SA/ }), { key: "ArrowDown" });
     expect(onSelect).toHaveBeenLastCalledWith("issuer-3");
+  });
+
+  it("offers a period stated only for cash in a visible issuer's latest run", () => {
+    const { data, issuers } = fixture();
+    const issuer = issuers[0] as Issuer;
+    const cash = fact(issuer, fields[3][0], "2026-01-31", "242.176", "USD millions", 1);
+    const facts = [
+      cash,
+      { ...cash, period: "Old filing", run: "earlier-run" },
+      { ...cash, period: "Hidden filing", run: "run-1", issuer: "issuer-1" },
+    ];
+    render(
+      <Monitor data={{ ...data, facts }} issuers={[issuer]} selected={null} onSelect={vi.fn()} />,
+    );
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "2026-01-31",
+    ]);
+    expect(screen.getByRole("cell", { name: /Alpha plc, Cash/ })).toHaveTextContent("$242.176m");
+  });
+
+  it("sorts exact written values in both directions and leaves other units and gaps at the end", () => {
+    const { data, issuers } = fixture();
+    const values = ["100.000000000000002", "1", "100.000000000000001", "0", ""];
+    const facts = issuers.map((issuer, i) => ({
+      ...fact(
+        issuer,
+        fields[3][0],
+        "FY2025",
+        values[i] as string,
+        i === 1 ? "EUR millions" : "USD millions",
+        i,
+      ),
+      ...(i === 4 ? { at: null, gap: true } : {}),
+    }));
+    render(
+      <Monitor data={{ ...data, facts }} issuers={issuers} selected={null} onSelect={vi.fn()} />,
+    );
+    const table = screen.getByRole("table", { name: "Monitor" });
+    const names = () =>
+      within(table)
+        .getAllByRole("rowheader")
+        .map((cell) => cell.textContent);
+    const sort = within(table).getByRole("button", { name: "Sort by Cash" });
+    fireEvent.click(sort);
+    expect(names()).toEqual(["Delta Ltd", "Gamma AG", "Alpha plc", "Beta SA", "Epsilon Inc"]);
+    fireEvent.click(sort);
+    expect(names()).toEqual(["Alpha plc", "Gamma AG", "Delta Ltd", "Beta SA", "Epsilon Inc"]);
+  });
+
+  it("moves keyboard focus from the focused row when a different issuer is selected", () => {
+    const { data, issuers } = fixture();
+    const onSelect = vi.fn();
+    render(<Monitor data={data} issuers={issuers} selected="issuer-0" onSelect={onSelect} />);
+    const row = screen.getByRole("row", { name: /Gamma AG/ });
+    row.focus();
+    fireEvent.keyDown(row, { key: "ArrowDown" });
+    expect(onSelect).toHaveBeenCalledWith("issuer-3");
+    expect(screen.getByRole("row", { name: /Delta Ltd/ })).toHaveFocus();
   });
 
   it("leaves a two-issuer cohort untinted and without a quartile band", async () => {

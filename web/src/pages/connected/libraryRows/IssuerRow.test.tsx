@@ -80,7 +80,7 @@ it("draws one row for an issuer with the three figures, grouped status/scope, an
   expect(within(row).getByText("Delivered")).toBeVisible();
   expect(
     within(row).getByRole("link", {
-      name: "Open Full · 31 Mar 2026 — Acme, Full credit assessment, 31 March 2026",
+      name: "Open report — Acme, Full credit assessment, 31 March 2026",
     }),
   ).toHaveAttribute("href", "/report/acme-2026");
   const openCalendar = within(row).getByRole("link", { name: /^Open Calendar/ });
@@ -495,12 +495,12 @@ it("S01-A3 draws a partial specialist report with half-filled circle Partial bad
     },
   });
   expect(screen.queryByText("Delivered")).toBeNull();
-  const badge = screen.getByText("Partial · Earnings Update").closest("span") as HTMLElement;
+  const badge = screen.getByText("Partial report").closest("span") as HTMLElement;
   expect(badge.querySelector('[data-shape="half-filled circle"]')).not.toBeNull();
-  expect(screen.getByText("No standard issuer report")).toBeVisible();
+  expect(screen.getByText("Earnings Update")).toBeVisible();
   expect(
     screen.getByRole("link", {
-      name: "Open Earnings Update · 31 Mar 2026 — Cinder, Earnings Update, 31 March 2026",
+      name: "Open report — Cinder, Earnings Update, 31 March 2026",
     }),
   ).toHaveAttribute("href", "/report/cinder-2026");
 });
@@ -552,7 +552,7 @@ it("renders primary and same-day collapsed related links with WCAG Label-in-Name
   expect(primary.className).not.toContain("p-0!");
   expect(primary).not.toHaveAttribute("aria-label");
   expect(primary.textContent).toBe(
-    "Open Deep · 31 Dec 2025 — Atlas Components, Deep credit assessment, 31 December 2025",
+    "Open report — Atlas Components, Deep credit assessment, 31 December 2025",
   );
 
   const relatedList = screen.getByRole("list", { name: "Other reports, Atlas Components" });

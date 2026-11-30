@@ -38,6 +38,7 @@ export function ZeroAxisBar({
       </span>
       <span
         aria-hidden="true"
+        data-zero-axis=""
         className="relative mb-4 h-2 min-w-0 flex-1 rounded-ds-full bg-surface-subtle"
       >
         {value !== 0 && (

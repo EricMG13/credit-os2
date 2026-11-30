@@ -1594,11 +1594,11 @@ async function checkLibrarySearch(context, endpoint) {
     await library.goto(endpoint);
     const search = library.getByRole("searchbox", { name: "Search issuers" });
     await search.fill("zz no match");
-    await library.getByText(/No issuers match these filters/).waitFor();
+    await library.getByText(/No matching issuers/).waitFor();
     await search.fill("Northbridge");
     await library.getByRole("link", { name: /^Open .* — Northbridge/ }).waitFor();
     await search.fill("zz again");
-    await library.getByText(/No issuers match these filters/).waitFor();
+    await library.getByText(/No matching issuers/).waitFor();
     await search.fill("");
     await library
       .getByRole("link", { name: /^Open / })
@@ -1917,6 +1917,53 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   };
 }
 
+/** Exercise the actual rank controls and measure the track, including a stated zero. */
+export async function checkNarrowRank(page, data) {
+  const runs = new Set(data.issuers.map((issuer) => issuer.runs[0]?.key));
+  const fields = new Set(
+    data.fields
+      .filter((field) => field.kind === "number" && field.series !== "row")
+      .map((field) => field.id),
+  );
+  const key = (fact) => JSON.stringify([fact.run, fact.field, fact.period]);
+  const counts = new Map();
+  for (const fact of data.facts) counts.set(key(fact), (counts.get(key(fact)) ?? 0) + 1);
+  const example = data.facts.find(
+    (fact) =>
+      runs.has(fact.run) &&
+      fields.has(fact.field) &&
+      fact.period &&
+      fact.at !== null &&
+      !fact.gap &&
+      /^-?\d[\d,]*(?:\.\d+)?$/u.test(fact.text) &&
+      counts.get(key(fact)) === 1,
+  );
+  if (!example) return [];
+  const view = page.getByRole("group", { name: "View", exact: true });
+  await view.getByRole("button", { name: "Rank", exact: true }).click();
+  await page.getByRole("combobox", { name: "Figure", exact: true }).selectOption(example.field);
+  await page
+    .getByRole("group", { name: "Period", exact: true })
+    .getByRole("button", { name: example.period, exact: true })
+    .click();
+  const tracks = page.locator("ol [data-zero-axis]");
+  await tracks.first().waitFor();
+  const viewport = page.viewportSize();
+  const measured = [];
+  for (const width of [640, 680, 700]) {
+    await page.setViewportSize({ width, height: viewport.height });
+    const sizes = await tracks.evaluateAll((axes) =>
+      axes.map((axis) => axis.getBoundingClientRect().width),
+    );
+    const minimum = Math.min(...sizes);
+    assert.ok(sizes.length && minimum >= 60, `Rank track at ${width}px measured ${minimum}px`);
+    measured.push({ viewport_width: width, minimum_track_width: minimum });
+  }
+  await page.setViewportSize(viewport);
+  await view.getByRole("button", { name: "Modules", exact: true }).click();
+  return measured;
+}
+
 async function checkCoveragePage(page, endpoint, channel) {
   const loaded = response(page, /\/connected\/coverage$/u, "GET");
   await page.goto(new URL("/coverage", endpoint).href);
@@ -1953,6 +2000,7 @@ async function checkCoveragePage(page, endpoint, channel) {
       .getByRole("status")
       .getByText(new RegExp(`of ${outcome.issuers} issuers shown`, "u"))
       .waitFor();
+    outcome.narrow_rank = await checkNarrowRank(page, data);
     outcome.state = "dashboard";
   }
   await page.screenshot({ path: path.join(artifacts, `${channel}-coverage.png`), fullPage: true });

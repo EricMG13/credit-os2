@@ -3,6 +3,8 @@ import { ChevronRight } from "@untitledui/icons";
 import {
   evidenceLink,
   factsOf,
+  figure,
+  matchesFigure,
   latestRun,
   type Coverage as Data,
   type CoverageRun,
@@ -68,7 +70,7 @@ function Marked({ text, wanted }: { text: string; wanted: string }) {
 }
 
 /**
- * Module passages of the issuers' newest runs, grouped by issuer, each with its sources link. An
+ * Passages and exact displayed figures of the newest runs, grouped by issuer with evidence links. An
  * issuer the search kept for its name, sector or another field shows all its passages. The first
  * five of an issuer are drawn; the rest open under one disclosure. Searched words are marked.
  */
@@ -88,22 +90,29 @@ export function FindView({
   const found = issuers.flatMap((issuer) => {
     const run = latestRun(issuer);
     if (!run) return [];
-    const passages = factsOf(data, run.key).filter(
-      (fact) =>
-        fact.at === null &&
-        fields.get(fact.field)?.kind === "text" &&
-        !DECISION_MODULES.includes(fields.get(fact.field)?.module ?? ""),
-    );
-    const matching = passages.filter((fact) =>
-      `${prose(fact.text) ?? ""} ${prose(fact.impact) ?? ""}`.toLowerCase().includes(wanted),
-    );
+    const passages: Fact[] = [];
+    const matching: Fact[] = [];
+    for (const fact of factsOf(data, run.key)) {
+      const field = fields.get(fact.field);
+      if (!field || DECISION_MODULES.includes(field.module)) continue;
+      if (fact.at === null && field.kind === "text") {
+        passages.push(fact);
+        const text = `${prose(fact.text) ?? ""} ${prose(fact.impact) ?? ""}`;
+        if (wanted && text.toLowerCase().includes(wanted)) matching.push(fact);
+      } else if (wanted && matchesFigure(fact, wanted)) {
+        matching.push(fact);
+      }
+    }
     const facts = matching.length > 0 ? matching : passages;
     return facts.length > 0 ? [{ issuer, run, facts }] : [];
   });
   const count = found.reduce((total, { facts }) => total + facts.length, 0);
   const passage = (run: CoverageRun) => (fact: Fact) => {
     const item = fields.get(fact.field);
+    const label = prose(fact.heading) ?? item?.label;
+    const basis = fact.at !== null && fact.basis ? (prose(fact.basis) ?? "Qualification recorded in Evidence.") : null;
     const impact = prose(fact.impact);
+    const location = fact.at === null ? null : prose(fact.period ?? fact.row ?? undefined);
     return (
       <li
         key={`${fact.output}-${String(fact.line)}-${fact.field}`}
@@ -111,11 +120,15 @@ export function FindView({
       >
         <p className="text-small font-medium text-text-secondary">
           {moduleTitle(item?.module, titles, run.pathway)}
-          {item?.label ? ` · ${item.label}` : ""}
+          {label ? ` · ${label}` : ""}
         </p>
         <p className="reading-copy text-body wrap-anywhere text-text-primary">
-          <Marked text={prose(fact.text) ?? IN_EVIDENCE} wanted={wanted} />
+          <Marked text={fact.at === null ? (prose(fact.text) ?? IN_EVIDENCE) : figure(fact)} wanted={wanted} />
+          {location && (
+            <span className="text-small text-text-secondary"> · {location}</span>
+          )}
         </p>
+        {basis && <p className="text-small wrap-anywhere text-text-secondary">{basis}</p>}
         {impact && (
           <p className="text-small wrap-anywhere text-text-secondary">
             <span className="text-text-tertiary">Creditor impact: </span>
@@ -138,13 +151,13 @@ export function FindView({
   if (count === 0)
     return (
       <p role="status" className={card}>
-        No module passage of these issuers’ newest runs matches.
+        No passage or figure in these issuers’ newest runs matches.
       </p>
     );
   return (
     <div className="grid gap-4">
       <p className="text-small text-text-secondary">
-        {String(count)} {count === 1 ? "passage" : "passages"} from the newest runs
+        {String(count)} {count === 1 ? "result" : "results"} from the newest runs
         {wanted ? ` of issuers matching “${query.trim()}”` : ""}
       </p>
       {found.map(({ issuer, run, facts }) => (
@@ -161,7 +174,7 @@ export function FindView({
                   aria-hidden="true"
                   className="size-4 shrink-0 text-text-tertiary group-open:rotate-90"
                 />
-                {`Show the other ${String(facts.length - FIRST)} passages of ${issuer.name}`}
+                {`Show the other ${String(facts.length - FIRST)} results for ${issuer.name}`}
               </summary>
               <ul className="grid gap-5 pt-4">{facts.slice(FIRST).map(passage(run))}</ul>
             </details>

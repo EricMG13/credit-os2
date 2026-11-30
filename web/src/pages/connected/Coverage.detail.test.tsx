@@ -72,4 +72,8 @@ test("opening another issuer while one is open moves focus to its heading", asyn
   await waitFor(() => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3, name: "Beta SA" }));
   });
+  expect(screen.getByRole("link", { name: "View in Library" })).toHaveAttribute(
+    "href",
+    "/?q=Beta%20SA",
+  );
 });

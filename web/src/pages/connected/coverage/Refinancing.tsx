@@ -18,6 +18,15 @@ import { orderPeriods } from "@/utils/periodOrder";
 const REFI = "cp-3c/refinancing-need/debt-maturing";
 const FOUNDATION = "cp-1/debt-maturities/debt-maturing";
 const RESOURCES = "cp-3c/refinancing-need/committed-resources";
+const currencies = new Set(Intl.supportedValuesOf("currency"));
+
+function hasCurrency(unit: string): boolean {
+  const code = /^(US\$|[A-Z]{3})(?:[kmb]| (?:units?|thousands?|millions?|billions?))?$/.exec(
+    unit.trim(),
+  )?.[1];
+  return code === "US$" || (code !== undefined && currencies.has(code));
+}
+
 type Props = {
   data: Coverage;
   issuers: readonly Issuer[];
@@ -132,8 +141,12 @@ export function Refinancing({ data, issuers, selected, onSelect }: Props) {
       ),
     ),
   ];
-  const [unitPick, setUnitPick] = useState("");
-  const unit = units.includes(unitPick) ? unitPick : (units[0] ?? "");
+  const [unitPick, setUnitPick] = useState<string | null>(null);
+  const unit =
+    unitPick !== null && units.includes(unitPick)
+      ? unitPick
+      : (units.find(hasCurrency) ?? units[0] ?? "");
+  const monetary = hasCurrency(unit);
   const statedPeriods = [
     ...new Set(
       input.flatMap(({ facts, resources }) =>
@@ -163,7 +176,7 @@ export function Refinancing({ data, issuers, selected, onSelect }: Props) {
     const drawn = drawnByPeriod[index] ?? [];
     return {
       period: label,
-      total: sum(drawn.map(({ fact }) => fact.text)),
+      total: monetary ? sum(drawn.map(({ fact }) => fact.text)) : null,
       count: drawn.length,
       drawn,
     };
@@ -179,7 +192,11 @@ export function Refinancing({ data, issuers, selected, onSelect }: Props) {
     (best, value) => (best === null || compare(value, best) > 0 ? value : best),
     null,
   );
-  const calendar = periods.length > 0 && periods.every((label) => /^(FY)?20\d\d$/.test(label));
+  const yearLabels = new Map(periods.map((label) => [Number(label.replace(/^FY/, "")), label]));
+  const calendar =
+    periods.length > 0 &&
+    yearLabels.size === periods.length &&
+    periods.every((label) => /^(FY)?20\d\d$/.test(label));
   const unitRows = input.flatMap(({ issuer, source, facts, resources }) => [
     ...facts
       .filter((fact) => (fact.unit ?? "") !== unit && stated(fact) !== null)
@@ -200,6 +217,7 @@ export function Refinancing({ data, issuers, selected, onSelect }: Props) {
   );
   const chartData = periods.map((label, index) => ({
     period: label,
+    year: Number(label.replace(/^FY/, "")),
     values: wall.map(({ values }) => {
       const value = values[index]?.value;
       return wallCoordinate(value ?? null, chartExtent);
@@ -253,38 +271,57 @@ export function Refinancing({ data, issuers, selected, onSelect }: Props) {
       <h3 className="text-small font-semibold text-text-primary">
         Debt maturing by period ({unitLabel(unit) || "no unit stated"})
       </h3>
-      <div role="img" aria-label="Maturity wall, stacked by issuer" className="h-56 min-w-0">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart
-            data={chartData}
-            stackOffset="sign"
-            margin={{ top: 8, right: 12, bottom: 8, left: 8 }}
-          >
-            <CartesianGrid vertical={false} stroke="var(--color-border-subtle)" />
-            <XAxis dataKey="period" />
-            <YAxis hide />
-            {wall.map(({ issuer }, index) => (
-              <Bar
-                key={issuer.key}
-                dataKey={(row: { values: readonly (number | null)[] }) => row.values[index] ?? null}
-                stackId="maturity"
-                fill={
-                  issuer.key === selected
-                    ? "var(--color-text-primary)"
-                    : colours.get(issuer.sector ?? "Sector not stated")
-                }
-                isAnimationActive={false}
-              />
-            ))}
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+      {monetary ? (
+        <div role="img" aria-label="Maturity wall, stacked by issuer" className="h-56 min-w-0">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart
+              data={chartData}
+              stackOffset="sign"
+              margin={{ top: 8, right: 12, bottom: 8, left: 8 }}
+            >
+              <CartesianGrid vertical={false} stroke="var(--color-border-subtle)" />
+              {calendar ? (
+                <XAxis
+                  type="number"
+                  dataKey="year"
+                  scale="linear"
+                  domain={[(min: number) => min - 0.5, (max: number) => max + 0.5]}
+                  ticks={[...yearLabels.keys()]}
+                  tickFormatter={(year: number) => yearLabels.get(year) ?? String(year)}
+                />
+              ) : (
+                <XAxis dataKey="period" />
+              )}
+              <YAxis hide />
+              {wall.map(({ issuer }, index) => (
+                <Bar
+                  key={issuer.key}
+                  dataKey={(row: { values: readonly (number | null)[] }) =>
+                    row.values[index] ?? null
+                  }
+                  stackId="maturity"
+                  fill={
+                    issuer.key === selected
+                      ? "var(--color-text-primary)"
+                      : colours.get(issuer.sector ?? "Sector not stated")
+                  }
+                  isAnimationActive={false}
+                />
+              ))}
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      ) : (
+        <p className="text-small text-gap-text">
+          A stated currency is required for the maturity wall and its totals.
+        </p>
+      )}
       <table aria-label="Maturity wall totals" className="w-full text-left text-caption">
         <thead>
           <tr>
             <th>Period</th>
             <th>Total debt maturing (computed)</th>
-            <th>Figures drawn</th>
+            <th>Source figures</th>
             <th>Sources</th>
           </tr>
         </thead>
@@ -295,9 +332,11 @@ export function Refinancing({ data, issuers, selected, onSelect }: Props) {
               <td>
                 {item.total === null ? (
                   <span className="gap-hatch">
-                    {wall.some(({ values }) => (values[index]?.facts.length ?? 0) > 1)
-                      ? "Multiple amounts left out"
-                      : "No amount stated"}
+                    {!monetary
+                      ? "Currency not established"
+                      : wall.some(({ values }) => (values[index]?.facts.length ?? 0) > 1)
+                        ? "Multiple amounts left out"
+                        : "No amount stated"}
                   </span>
                 ) : (
                   <span

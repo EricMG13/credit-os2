@@ -134,7 +134,7 @@ describe("connected library and report design", () => {
     if (!northRow) throw new Error("Expected a row for the selected pathway");
     expect(
       within(northRow).getByRole("link", {
-        name: "Open Lite · 31 Oct 2025 — Northbridge, Lite credit assessment, 31 October 2025",
+        name: "Open report — Northbridge, Lite credit assessment, 31 October 2025",
       }),
     ).toHaveAttribute("href", "/report/northbridge-2025");
     choose("Sector", "All");
@@ -143,7 +143,7 @@ describe("connected library and report design", () => {
     choose("Sector", "Industrials");
     expect(screen.queryByRole("heading", { name: "Southbridge" })).toBeNull();
     choose("Pathway", "Lite credit assessment");
-    expect(screen.getByText(/No issuers match these filters/)).toBeInTheDocument();
+    expect(screen.getByText(/No matching issuers/)).toBeInTheDocument();
     choose("Sector", "All");
     expect(screen.getByRole("heading", { name: "Southbridge" })).toBeInTheDocument();
 
@@ -188,7 +188,7 @@ describe("connected library and report design", () => {
     const search = screen.getByRole("searchbox", { name: "Search issuers" });
     fireEvent.change(search, { target: { value: "zz" } });
     fireEvent.change(search, { target: { value: "zz no match" } });
-    expect(await screen.findByText(/No issuers match these filters/)).toBeInTheDocument();
+    expect(await screen.findByText(/No matching issuers/)).toBeInTheDocument();
     fireEvent.change(search, { target: { value: "North" } });
     expect(await screen.findByRole("heading", { name: "Northbridge" })).toBeInTheDocument();
   });

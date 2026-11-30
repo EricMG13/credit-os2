@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CleanShell } from "../../../clean-sheet/CleanShell";
 import { Coverage } from "../Coverage";
@@ -184,6 +184,7 @@ describe("RvBookHub (Page #4)", () => {
       name: "RV book instruments and identifier reconciliation",
     });
     expect(within(table).getByText("1L Term Loan B 2029")).toBeVisible();
+    expect(within(table).getByText("Not typed")).toBeVisible();
     expect(within(table).getByText("BBG123456789")).toBeVisible();
     expect(within(table).getByRole("link", { name: "Open report" })).toHaveAttribute(
       "href",
@@ -231,6 +232,22 @@ describe("RvBookHub (Page #4)", () => {
     ).toBe("0");
   });
 
+  it("counts literal pairs across functions and leaves dynamic pairs unknown", async () => {
+    const data = makeCoverage(false);
+    render(<RvBookHub data={data} issuers={data.issuers} selected={null} onSelect={vi.fn()} />);
+    const input = screen.getByLabelText("Inspect local RV book file");
+    const csv = (formulas: string[]) => makeTextFile("book.csv",
+      ["Formula", ...formulas.map((f) => `"${f.replaceAll('"', '""')}"`)].join("\n"));
+    fireEvent.change(input, { target: { files: [csv([
+      '=BDP("ABC Corp","PX_LAST")',
+      '=BDH( "abc  corp" , " px_last " , "20260101")',
+    ])] } });
+    expect(await screen.findByText(/Formulas: 2 \(1 BDP\), unique pairs: 1/)).toBeVisible();
+    fireEvent.change(input, { target: { files: [csv(['=BDP(A2,"PX_LAST")'])] } });
+    expect(await screen.findByText(/Formulas: 1 \(1 BDP\), unique pairs: unknown/)).toBeVisible();
+    expect(screen.getByLabelText("Monthly unique ID pairs")).toHaveValue(null);
+  });
+
   it("extracts USD from % US$, bps US$, US$, and US$m yield units", () => {
     const base = makeCoverage(false);
     const data: Data = {
@@ -274,15 +291,8 @@ describe("RvBookHub (Page #4)", () => {
 
   it("withholds CP-3D reader-summary calls and sanitizes %/bps currency and missing dates", () => {
     const base = makeCoverage(false);
-    const betaIssuer = base.issuers[1];
-    const betaRun = betaIssuer?.runs[0];
-    if (!betaIssuer || !betaRun) throw new Error("missing fixture");
     const data: Data = {
       ...base,
-      issuers: [
-        base.issuers[0] as Data["issuers"][number],
-        { ...betaIssuer, runs: [{ ...betaRun, asOf: null }] },
-      ],
       facts: [
         ...base.facts,
         {
@@ -314,7 +324,7 @@ describe("RvBookHub (Page #4)", () => {
           issuer: "beta",
           run: "b1",
           period: null,
-          row: "Senior Secured Notes 2030",
+          row: "Notes issued 2022 due 2031",
           text: "7.25",
           at: 7.25,
           unit: "%",
@@ -333,6 +343,7 @@ describe("RvBookHub (Page #4)", () => {
     const table = screen.getByRole("table", {
       name: "RV book instruments and identifier reconciliation",
     });
+    expect(within(table).getByText("2031 (from row label)")).toBeVisible();
     expect(within(table).getByText("Unspecified")).toBeVisible();
     expect(within(table).getByText("Date not recorded")).toBeVisible();
     expect(container.querySelector('time[dateTime="Date not recorded"]')).toBeNull();
@@ -340,6 +351,27 @@ describe("RvBookHub (Page #4)", () => {
 });
 
 describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => {
+  it("keeps a newer holdings upload when an older file finishes reading", async () => {
+    const data = makeCoverage(false);
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({ portfolios: [] })))));
+    render(<PortfolioCommandCenter data={data} issuers={data.issuers} selected={null} onSelect={vi.fn()} />);
+    let release: (value: string) => void = () => undefined;
+    const pending = new Promise<string>((resolve) => { release = resolve; });
+    const earlier = new File([], "earlier.csv");
+    Object.defineProperty(earlier, "text", { value: () => pending });
+    const input = screen.getByLabelText("Upload holdings CSV or JSON");
+    fireEvent.change(input, { target: { files: [earlier] } });
+    const later = makeTextFile("later.csv", "issuer,weightPct\nbeta,9");
+    fireEvent.change(input, { target: { files: [later] } });
+    expect(await screen.findByText("Uploaded file: later.csv")).toBeVisible();
+    await act(async () => {
+      release("issuer,weightPct\nalpha,5");
+      await pending;
+    });
+    expect(screen.getByText("Uploaded file: later.csv")).toBeVisible();
+    expect(screen.queryByText("Uploaded file: earlier.csv")).toBeNull();
+  });
+
   it("loads synthetic exploration portfolio, displays computed health/alerts/walls, and runs What-If simulation", async () => {
     const data = makeCoverage(true);
     vi.stubGlobal(
@@ -461,7 +493,7 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
       Array.from(screen.getByLabelText<HTMLSelectElement>("Add issuer").options).map(
         (opt) => opt.value,
       ),
-    ).toEqual(["Beta Holdings"]);
+    ).toEqual(["beta"]);
 
     // Restore original holdings for the cap and clamping assertions below.
     fireEvent.change(screen.getByLabelText("Upload holdings CSV or JSON"), {
@@ -604,5 +636,15 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
         screen.getByRole("heading", { name: "Portfolio Holdings & Mandate Command Center" }),
       ).toBeVisible();
     });
+    const file = makeTextFile("retained.csv", "issuer,weightPct\nalpha,7.5");
+    fireEvent.change(screen.getByLabelText("Upload holdings CSV or JSON"), { target: { files: [file] } });
+    expect(await screen.findByText("Uploaded file: retained.csv")).toBeVisible();
+    fireEvent.click(within(viewBar).getByRole("button", { name: "Market" }));
+    fireEvent.click(within(viewBar).getByRole("button", { name: "Portfolio" }));
+    expect(screen.getByText("Uploaded file: retained.csv")).toBeVisible();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Beta Holdings" } });
+    const ranking = screen.getByRole("table", { name: "Portfolio vulnerability ranking" });
+    expect(within(ranking).queryByRole("button", { name: "Alpha Corp" })).toBeNull();
+    expect(screen.getByText(/0 matching holdings/)).toBeVisible();
   });
 });

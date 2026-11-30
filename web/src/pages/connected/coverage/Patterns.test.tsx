@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { evidenceLink, type Coverage, type Fact, type Issuer } from "../coverageData";
 import { NEUTRAL } from "../visuals/signal/scales";
@@ -71,6 +71,24 @@ function unorder(data: Coverage, issuer?: string): Coverage {
 }
 
 describe("Patterns", () => {
+  it("keeps negative leverage changes neutral across the scatter axis, grid and legend", async () => {
+    const { data, issuers } = fixture();
+    data.facts = data.facts.map((item) => item.field === debt ? { ...item, text: `-${item.text}`, at: -Number(item.text) } : item);
+    render(<Patterns data={data} issuers={issuers} selected={null} onSelect={vi.fn()} />);
+    const plot = screen.getByRole("img", { name: "Level against difference scatter chart" });
+    await waitFor(() => {
+      const ticks = plot.querySelectorAll(".recharts-yAxis-tick-labels text");
+      expect(ticks).toHaveLength(2);
+      expect(Array.from(ticks, (tick) => tick.textContent)).toEqual(["+1x", "+3x"]);
+    });
+    const legend = screen.getByLabelText("Difference heat grid color legend");
+    expect(legend).toHaveTextContent("No ruled direction");
+    expect(legend).not.toHaveTextContent(/Better|Worse/);
+    const cells = screen.getByRole("table", { name: "Difference heat grid" }).querySelectorAll('td[style]');
+    expect(cells.length).toBeGreaterThan(0);
+    for (const cell of cells) expect(cell.getAttribute("title")).toContain("no ruled direction");
+  });
+
   it("draws exact level/difference and the two-measure intersection", () => {
     const { data, issuers } = fixture();
     const onSelect = vi.fn();
@@ -115,6 +133,11 @@ describe("Patterns", () => {
       screen.getByRole("region", { name: "Issuers not plotted in level versus difference" }),
     ).toHaveTextContent("Epsilon: Total debt / EBITDA: other period");
 
+    const unpaired = within(level).getByRole("row", { name: /^Epsilon/ });
+    expect(unpaired).toHaveTextContent("48x");
+    expect(unpaired).toHaveTextContent("No comparable prior figure for FY2025");
+    expect(within(unpaired).getByRole("link")).toHaveAttribute("href", evidenceLink(epsilonRun, epsilonFact));
+
     const two = screen.getByRole("table", { name: "Two measures data" });
     expect(within(two).getAllByRole("row")).toHaveLength(5);
     expect(within(two).getByRole("row", { name: /Alpha/ })).toHaveTextContent("7x");
@@ -135,7 +158,7 @@ describe("Patterns", () => {
     );
     expect(
       within(level).getAllByRole("link", { name: /Open run/ }).filter((link) => !medianRow.contains(link)),
-    ).toHaveLength(4);
+    ).toHaveLength(5);
     expect(within(medianRow).getAllByRole("link", { name: /Open run/ })).toHaveLength(5);
     expect(screen.queryByRole("img", { name: /fitted line/i })).toBeNull();
 

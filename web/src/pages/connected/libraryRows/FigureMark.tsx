@@ -99,7 +99,7 @@ export function FigureMark({
     <>
       <span
         data-line="figure"
-        className="flex min-h-9 items-center font-mono text-[18px] leading-6 font-semibold"
+        className="flex min-h-9 items-center font-mono text-xl leading-6 font-medium"
       >
         <Missing />
       </span>
@@ -110,8 +110,8 @@ export function FigureMark({
   ) : (
     <>
       <div data-line="figure" className="flex min-h-9 min-w-0 items-center justify-between gap-1.5">
-        <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-          <span className="cs-num font-mono text-[18px] leading-6 font-semibold wrap-anywhere text-text-primary tabular-nums">
+        <span className="flex min-w-0 flex-col items-start gap-0.5">
+          <span className="cs-num font-mono text-xl leading-6 font-medium wrap-anywhere text-text-primary tabular-nums">
             {withUnit(figure.value, figure.unit)}
           </span>
           {!definitionTerm && figure.period && (

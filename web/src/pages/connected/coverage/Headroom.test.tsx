@@ -147,18 +147,18 @@ function fixture(): Coverage {
 }
 
 describe("Headroom", () => {
-  it("keeps issuer order, moves only the tightest valid row first, and reports gaps without guessing", () => {
+  it("keeps issuer order, preserves mixed-unit written order, and reports gaps without guessing", () => {
     render(
       <Headroom data={fixture()} issuers={issuers} selected={null} onSelect={() => undefined} />,
     );
     const covenant = screen.getByRole("table", { name: "Covenant headroom" });
     const rows = within(covenant).getAllByRole("row");
     expect(rows.map((row) => row.textContent)).toHaveLength(12);
-    expect(rows[1]).toHaveTextContent("Beyond");
-    expect(rows[1]).toHaveTextContent("−1x");
-    expect(rows[1]).toHaveTextContent("beyond the limit");
-    expect(rows[2]).toHaveTextContent("Cushion");
-    expect(rows[2]).toHaveTextContent("+2x");
+    expect(rows[2]).toHaveTextContent("Beyond");
+    expect(rows[2]).toHaveTextContent("−1x");
+    expect(rows[2]).toHaveTextContent("beyond the limit");
+    expect(rows[1]).toHaveTextContent("Cushion");
+    expect(rows[1]).toHaveTextContent("+2x");
     expect(rows[3]).toHaveTextContent("Missing level");
     expect(rows[3]).toHaveTextContent("not computed");
     expect(within(rows[3] as HTMLElement).getByText("Not supplied: unavailable")).toBeVisible();
@@ -186,6 +186,15 @@ describe("Headroom", () => {
     expect(
       screen.getByText("This page could not read base and downside cases."),
     ).toBeInTheDocument();
+  });
+
+  it("puts the tightest test first when all computed headrooms have the same unit", () => {
+    const data = fixture();
+    data.facts = data.facts.filter((item) => item.row !== "Other valid unit");
+    render(<Headroom data={data} issuers={issuers} selected={null} onSelect={() => undefined} />);
+    const rows = within(screen.getByRole("table", { name: "Covenant headroom" })).getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("Beyond");
+    expect(rows[2]).toHaveTextContent("Cushion");
   });
 
   it("renders typed rating trigger rows with explicit direction and their own trace", () => {

@@ -16,8 +16,6 @@ import { ComputedBadge, IssuerLinks, RatioBar, StatusBadge } from "./cleanSheetP
 import { parseCsvRows } from "./portfolioCsv";
 
 const YIELD_FIELD = "cp-3d/yield-against-maturity/yield";
-const REFI_MATURITY = "cp-3c/refinancing-need/debt-maturing";
-const BASE_MATURITY = "cp-1/debt-maturities/debt-maturing";
 
 const DAILY_HIT_CAP = 500_000;
 const DAILY_HIT_SAFE = 400_000; // 80% safety floor
@@ -43,7 +41,7 @@ type RvRow = {
   currency: string;
   yieldDisplay: string;
   maturity: string;
-  asOfDate: string | null;
+  quoteDate: string | null;
 };
 
 type CsvInspection = {
@@ -75,16 +73,11 @@ function extractIdentifier(fact: Fact): string {
   return ticker ?? "Not stated in snapshot";
 }
 
-function inferMaturity(data: Coverage, run: CoverageRun, fact: Fact): string {
-  const rowYear = /\b(20\d{2})\b/.exec(fact.row ?? "")?.[1];
-  if (rowYear) return `${rowYear} (from row label)`;
-  const refi = factsOf(data, run.key, REFI_MATURITY);
-  const mats = refi.length > 0 ? refi : factsOf(data, run.key, BASE_MATURITY);
-  const periods = [
-    ...new Set(mats.filter((m) => m.at !== null && m.at > 0).flatMap((m) => m.period ?? [])),
-  ];
-  if (periods.length > 0) return `Periods: ${periods.slice(0, 3).join(", ")}`;
-  return "Not typed";
+function writtenMaturity(fact: Fact): string {
+  const year = /\b(?:due|matures|maturing)\s+(20\d{2})$/i.exec(fact.row?.trim() ?? "")?.[1];
+  return year && fact.row?.match(/\b(?:due|matures|maturing)\b/gi)?.length === 1
+    ? `${year} (from row label)`
+    : "Not typed";
 }
 
 function inspectCsvText(fileName: string, bytes: number, text: string): CsvInspection {
@@ -94,6 +87,10 @@ function inspectCsvText(fileName: string, bytes: number, text: string): CsvInspe
   let formulaCells = 0;
   let realtimeBdpCells = 0;
   const pairs = new Set<string>();
+  // Only standalone calls with scalar literal IDs and fields establish a pair.
+  const literalPair =
+    /^\s*"([^"]+)"\s*,\s*"\s*([A-Z0-9_]+)\s*"\s*(?:,\s*(?:"[^"]*"|[A-Z0-9_.$-]+)\s*)*\)$/i;
+  let allPairsKnown = !unclosedQuote;
   const errors = new Set<string>();
   for (const cells of rows) {
     for (const cell of cells) {
@@ -102,7 +99,10 @@ function inspectCsvText(fileName: string, bytes: number, text: string): CsvInspe
       if (fm?.[1]) {
         formulaCells += 1;
         if (fm[1].toUpperCase() === "BDP") realtimeBdpCells += 1;
-        pairs.add(trimmedCell.toUpperCase());
+        const pair = literalPair.exec(trimmedCell.slice(fm[0].length));
+        const security = pair?.[1]?.trim().replace(/\s+/g, " ").toUpperCase();
+        if (fm[1].toUpperCase() === "BQL" || !security || !pair?.[2]) allPairsKnown = false;
+        else pairs.add(JSON.stringify([security, pair[2].toUpperCase()]));
       }
       for (const em of trimmedCell.matchAll(errRx)) errors.add(em[0]);
     }
@@ -114,7 +114,7 @@ function inspectCsvText(fileName: string, bytes: number, text: string): CsvInspe
     rowCount: Math.max(0, rows.length - 1),
     formulaCells,
     realtimeBdpCells,
-    uniquePairs: pairs.size,
+    uniquePairs: allPairsKnown ? pairs.size : null,
     bloombergErrors: [...errors],
     note: unclosedQuote
       ? `Parsed ${String(rows.length)} CSV rows with an unclosed quote.`
@@ -128,9 +128,9 @@ type QuotaCardSpec = {
   badgeLabel: string;
   inputLabel: string;
   ariaLabel: string;
-  value: number;
+  value: number | null;
   onChange: (next: number) => void;
-  percent: number;
+  percent: number | null;
   barLabel: string;
   help: ReactNode;
 };
@@ -151,14 +151,14 @@ function QuotaMeterCard({ card }: { card: QuotaCardSpec }) {
           type="number"
           min={0}
           aria-label={card.ariaLabel}
-          value={String(card.value)}
+          value={card.value ?? ""}
           onChange={(e) => {
             card.onChange(parseNonNegInt(e.currentTarget.value, 0));
           }}
           className="cs-cov-input cs-num"
         />
       </label>
-      <RatioBar percent={card.percent} tone={card.tone} label={card.barLabel} />
+      {card.percent !== null && <RatioBar percent={card.percent} tone={card.tone} label={card.barLabel} />}
       <p className="m-0 text-caption text-[var(--cs-ink-secondary)]">{card.help}</p>
     </div>
   );
@@ -183,7 +183,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
   const [cadence, setCadence] = useState<RefreshCadence>("eod");
   const [formulaCells, setFormulaCells] = useState(450);
   const [realtimeSubs, setRealtimeSubs] = useState(180);
-  const [monthlyIds, setMonthlyIds] = useState(620);
+  const [monthlyIds, setMonthlyIds] = useState<number | null>(620);
   const [inspection, setInspection] = useState<CsvInspection | null>(null);
   const [checkingRefresh, setCheckingRefresh] = useState(false);
   const [refreshReport, setRefreshReport] = useState<{
@@ -191,6 +191,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
     summary: string;
     detail: string;
   } | null>(null);
+  const uploadSequence = useRef(0);
   const refreshAbortRef = useRef<AbortController | null>(null);
 
   useEffect(
@@ -217,8 +218,8 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
           identifier: extractIdentifier(fact),
           currency: inferCurrency(fact.unit),
           yieldDisplay,
-          maturity: inferMaturity(data, run, fact),
-          asOfDate: fact.quoteDate?.trim() || run.asOf?.trim() || null,
+          maturity: writtenMaturity(fact),
+          quoteDate: fact.quoteDate?.trim() || null,
         });
       }
     }
@@ -241,15 +242,21 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
       : realtimeSubs > REALTIME_SUB_WARN
         ? "warning"
         : "accent";
-  const monthlyPct = (monthlyIds / MONTHLY_ID_HIGH) * 100;
+  const monthlyPct = monthlyIds === null ? null : (monthlyIds / MONTHLY_ID_HIGH) * 100;
   const monthlyTone =
-    monthlyIds > MONTHLY_ID_HIGH ? "breach" : monthlyIds >= MONTHLY_ID_LOW ? "warning" : "accent";
+    monthlyIds !== null && monthlyIds > MONTHLY_ID_HIGH
+      ? "breach"
+      : monthlyIds === null || monthlyIds >= MONTHLY_ID_LOW
+        ? "warning"
+        : "accent";
 
   const handleFileInspect = async (file: File | undefined) => {
+    const sequence = ++uploadSequence.current;
     if (!file) return;
     if (file.name.toLowerCase().endsWith(".csv")) {
       try {
         const text = await file.text();
+        if (sequence !== uploadSequence.current) return;
         const parsed = inspectCsvText(file.name, file.size, text);
         setInspection(parsed);
         if (parsed.formulaCells !== null) {
@@ -258,10 +265,10 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
         if (parsed.realtimeBdpCells !== null) {
           setRealtimeSubs(parsed.realtimeBdpCells);
         }
-        if (parsed.uniquePairs !== null) {
-          setMonthlyIds(parsed.uniquePairs);
-        }
+        setMonthlyIds(parsed.uniquePairs);
       } catch (err: unknown) {
+        if (sequence !== uploadSequence.current) return;
+        setMonthlyIds(null);
         console.warn("RvBookHub failed to read CSV file:", err);
         setInspection({
           fileName: file.name,
@@ -277,6 +284,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
       }
       return;
     }
+    setMonthlyIds(null);
     setInspection({
       fileName: file.name,
       kind: "xlsx",
@@ -373,17 +381,19 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
       title: "Monthly Unique IDs (~4k–7k/mo)",
       tone: monthlyTone,
       badgeLabel:
-        monthlyTone === "breach"
-          ? "#N/A Limit / Review"
-          : monthlyTone === "warning"
-            ? "In 4k–7k band"
-            : "Below 4,000/mo",
+        monthlyIds === null
+          ? "Unknown from file"
+          : monthlyTone === "breach"
+            ? "#N/A Limit / Review"
+            : monthlyTone === "warning"
+              ? "In 4k–7k band"
+              : "Below 4,000/mo",
       inputLabel: "Unique (FIGI / ID, field) pairs / mo",
       ariaLabel: "Monthly unique ID pairs",
       value: monthlyIds,
       onChange: setMonthlyIds,
       percent: monthlyPct,
-      barLabel: `Monthly unique ID quota ${monthlyPct.toFixed(1)}%`,
+      barLabel: `Monthly unique ID quota ${monthlyPct?.toFixed(1) ?? "unknown"}%`,
       help: (
         <>
           Guarding against <code className="font-mono">#N/A Limit</code> and{" "}
@@ -419,7 +429,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
         </div>
         <div className="cs-cov-kpi">
           <span className="cs-cov-kpi-label">Monthly unique pairs</span>
-          <span className="cs-cov-kpi-value">{monthlyIds.toLocaleString("en-US")}</span>
+          <span className="cs-cov-kpi-value">{monthlyIds?.toLocaleString("en-US") ?? "Unknown"}</span>
           <span className="cs-cov-kpi-sub">Quota band: ~4,000–7,000 / month</span>
         </div>
       </div>
@@ -509,7 +519,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
               <strong>{inspection.fileName}</strong> (
               {String(Math.max(1, Math.round(inspection.bytes / 1024)))} KB) · {inspection.note}
               {inspection.formulaCells !== null &&
-                ` Formulas: ${String(inspection.formulaCells)} (${String(inspection.realtimeBdpCells ?? 0)} BDP), unique pairs: ${String(inspection.uniquePairs ?? 0)}.`}
+                ` Formulas: ${String(inspection.formulaCells)} (${String(inspection.realtimeBdpCells ?? 0)} BDP), unique pairs: ${String(inspection.uniquePairs ?? "unknown")}.`}
               {inspection.bloombergErrors.length > 0 &&
                 ` Detected errors: ${inspection.bloombergErrors.join(", ")}.`}
             </div>
@@ -538,7 +548,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
                 <th>Currency</th>
                 <th>Margin / Yield</th>
                 <th>Maturity</th>
-                <th>As-of Date</th>
+                <th>Quote date</th>
                 <th>Library Report</th>
               </tr>
             </thead>
@@ -572,13 +582,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
                     </a>
                   </td>
                   <td>{row.maturity}</td>
-                  <td className="cs-num">
-                    {row.asOfDate ? (
-                      <time dateTime={row.asOfDate}>{row.asOfDate}</time>
-                    ) : (
-                      "Date not recorded"
-                    )}
-                  </td>
+                  <td className="cs-num">{row.quoteDate ?? "Date not recorded"}</td>
                   <td>
                     <IssuerLinks name={row.issuer.name} folder={row.run.folder} />
                   </td>

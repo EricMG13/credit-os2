@@ -92,13 +92,13 @@ function TintLegend() {
           </li>
           <li className="inline-flex items-center gap-1.5">
             <ArrowUp aria-hidden="true" className="size-3 flex-none text-text-secondary" />
-            <span>Grey arrow: no better or worse is drawn</span>
+            <span>Grey arrow: direction of change only</span>
           </li>
         </ul>
       </div>
       <span className="inline-flex items-center gap-1.5">
         <FileSearch02 aria-hidden="true" className="size-3.5 flex-none text-text-tertiary" />
-        <span>Source trace</span>
+        <span>View sources</span>
       </span>
     </div>
   );
@@ -159,7 +159,6 @@ function MatchRuns({
   snapshot,
   groups,
   rows,
-  totalIssuers,
   hasFilters,
   filters,
   setFilters,
@@ -167,7 +166,6 @@ function MatchRuns({
   snapshot: LibraryIndex;
   groups: IssuerGroup[];
   rows: IssuerGroup[];
-  totalIssuers: number;
   hasFilters: boolean;
   filters: LibraryFilters;
   setFilters: Dispatch<SetStateAction<LibraryFilters>>;
@@ -204,13 +202,13 @@ function MatchRuns({
     search.current?.focus();
   };
   const activeParts = [
-    filters.query.trim() ? `search "${filters.query.trim()}"` : "",
-    filters.sector !== "all" ? `sector ${filters.sector}` : "",
-    filters.pathway !== "all" ? `pathway ${filters.pathway}` : "",
-    filters.state !== "all" ? `state ${filters.state}` : "",
+    filters.query.trim() ? `Search “${filters.query.trim()}”` : "",
+    filters.sector !== "all" ? `Sector · ${filters.sector}` : "",
+    filters.pathway !== "all" ? `Pathway · ${filters.pathway}` : "",
+    filters.state !== "all" ? `Report status · ${filters.state}` : "",
   ].filter(Boolean);
   const activeFilterSummary = activeParts.length
-    ? `Active filters (${activeParts.join(", ")}) returned 0 of ${String(totalIssuers)} ${totalIssuers === 1 ? "issuer" : "issuers"}.`
+    ? activeParts.join(" / ")
     : "Clear filters to see the full library.";
   return (
     <div className="grid min-w-0 gap-3">
@@ -225,7 +223,7 @@ function MatchRuns({
             ref={search}
             type="search"
             aria-label="Search issuers"
-            placeholder="Search issuers, sectors, dates"
+            placeholder="Issuer, ticker, sector or date"
             value={filters.query}
             onChange={(event) => {
               choose({ query: event.currentTarget.value });
@@ -255,7 +253,7 @@ function MatchRuns({
         )}
         {(states.length > 0 || filters.state !== "all") && (
           <FilterSelect
-            label="State"
+            label="Report status"
             choices={states}
             value={filters.state}
             onChange={(state) => {
@@ -265,7 +263,7 @@ function MatchRuns({
         )}
         {(sectorLegend.length > 0 || tinted) && (
           <details className="cs-library-key">
-            <summary className="cursor-pointer text-xs text-[var(--cs-ink-secondary)]">
+            <summary className="min-h-8 cursor-pointer content-center text-xs text-[var(--cs-ink-secondary)]">
               Colour key
             </summary>
             <div className="cs-library-key-body">
@@ -286,7 +284,7 @@ function MatchRuns({
       </div>
       {rows.length === 0 ? (
         <CleanEmptyState
-          title="No issuers match these filters."
+          title="No matching issuers"
           description={activeFilterSummary}
           statusRole
           icon={SearchLg}
@@ -295,7 +293,7 @@ function MatchRuns({
       ) : (
         <div className="grid gap-1.5">
           <h2 className="sr-only">Issuers</h2>
-          <ul aria-label="Issuers" className="cs-bento-list grid gap-1.5">
+          <ul aria-label="Issuers" className="cs-bento-list">
             {rows.map((group) => (
               <IssuerRow
                 key={group.key}
@@ -305,8 +303,8 @@ function MatchRuns({
             ))}
           </ul>
           <InlineLimitation label="Decision">
-            The Library shows a committee decision only with a recorded clearance. A report’s
-            Committee decision page shows what the module wrote.
+            Only cleared committee decisions appear here. For the underlying analysis, open the
+            report’s Committee decision page.
           </InlineLimitation>
         </div>
       )}
@@ -493,20 +491,18 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
   const summaryPill =
     allGroups.length > 0
       ? hasFilters
-        ? `${String(rows.length)} of ${String(allGroups.length)} ${allGroups.length === 1 ? "issuer" : "issuers"} match`
-        : `${String(allGroups.length)} ${allGroups.length === 1 ? "issuer" : "issuers"} · ${String(publishedCount)} published`
+        ? `Showing ${String(rows.length)} of ${String(allGroups.length)} ${allGroups.length === 1 ? "issuer" : "issuers"}`
+        : `${String(allGroups.length)} ${allGroups.length === 1 ? "issuer" : "issuers"} · ${String(publishedCount)} with published reports`
       : null;
   return (
     <>
-      <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--cs-border)] pb-2">
+      <header className="flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-2">
         <h1 className="cs-heading font-display text-h1 text-text-primary">Library</h1>
         {summaryPill && (
-          <span className="cs-num inline-flex items-center rounded-full border border-[var(--cs-border)] bg-[var(--cs-surface)] px-2.5 py-0.5 text-xs font-medium text-[var(--cs-ink-secondary)]">
-            {summaryPill}
-          </span>
+          <span className="cs-num text-sm text-[var(--cs-ink-secondary)]">{summaryPill}</span>
         )}
       </header>
-      <section className="mt-2 grid gap-2">
+      <section className="mt-3 grid gap-3">
         {problem && (
           <CleanErrorState
             title={PROBLEMS[problem].title}
@@ -516,9 +512,9 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
           />
         )}
         {value === undefined && !problem && (
-          <div role="status" aria-label="Loading reports" className="grid gap-1.5">
+          <div role="status" aria-label="Loading reports" className="cs-bento-list">
             {[0, 1, 2].map((key) => (
-              <div key={key} className="cs-bento-row">
+              <div key={key} className="cs-bento-row cs-bento-row-inner">
                 <div className="cs-bento-head">
                   <Skeleton lines={1} />
                 </div>
@@ -543,7 +539,6 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
             snapshot={value}
             groups={groups}
             rows={rows}
-            totalIssuers={allGroups.length}
             hasFilters={hasFilters}
             filters={filters}
             setFilters={setFilters}

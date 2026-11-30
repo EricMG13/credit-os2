@@ -27,8 +27,17 @@
     @apply text-caption text-[var(--cs-ink-secondary)];
   }
 
-  .cs-cov-strip {
-    @apply flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] px-4 py-3 shadow-[var(--cs-shadow-card)];
+  .cs-cov-context {
+    @apply flex min-w-0 flex-wrap items-start justify-between gap-x-8 gap-y-3 border-b border-[var(--cs-border)] pb-3;
+  }
+  .cs-cov-context > div {
+    @apply grid min-w-0 gap-0.5;
+  }
+  .cs-cov-toolbar {
+    @apply flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2;
+  }
+  .cs-cov-reading {
+    @apply grid min-w-max grid-cols-[max-content_42px] items-center justify-end gap-1 text-right font-mono tabular-nums;
   }
 
   .cs-cov-table-wrap {
@@ -105,10 +114,48 @@
   }
 }
 
-.cs-cov-filter-toggle {
+.cs-cov-views {
+  @apply flex w-full flex-wrap gap-1 rounded-none border-0 border-b border-[var(--cs-border)] bg-transparent px-0 py-1;
+}
+.cs-cov-views button {
+  @apply min-h-9 px-2.5;
+}
+.cs-cov-views button[aria-pressed="true"] {
+  @apply border-transparent bg-[var(--cs-accent-soft)] font-semibold text-[var(--cs-accent)];
+}
+.cs-cov-views button[aria-pressed="true"] > span[aria-hidden="true"] {
   display: none;
 }
-
+.cs-cov-filter-toggle {
+  @apply flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 rounded-[var(--cs-radius-control)] px-2 text-left text-sm font-medium text-[var(--cs-accent)] hover:bg-[var(--cs-surface-well)];
+}
+.cs-cov-toolbar:has(.cs-cov-filter-toggle[aria-expanded="false"]) + .cs-cov-filter-fields {
+  display: none;
+}
+.cs-cov-filter-fields {
+  box-shadow: none;
+}
+.cs-cov-table[aria-label="Monitor"] tbody th[scope="row"] {
+  background-color: var(--cs-surface);
+}
+.cs-cov-table[aria-label="Monitor"] tr[aria-selected="true"] th[scope="row"] {
+  background-color: var(--cs-surface-well);
+  color: var(--cs-accent);
+}
+.cs-cov-table[aria-label="Monitor"] th button {
+  min-width: 32px;
+  min-height: 32px;
+}
+.cs-cov-table[aria-label="Monitor"] th[aria-sort] button::after {
+  content: "";
+  display: inline-block;
+  margin-inline-start: 0.25rem;
+  border-inline: 0.25rem solid transparent;
+  border-bottom: 0.3rem solid currentColor;
+}
+.cs-cov-table[aria-label="Monitor"] th[aria-sort="descending"] button::after {
+  transform: rotate(180deg);
+}
 @media (min-width: 1024px) {
   .cs-cov-kpi-grid {
     gap: 0;
@@ -124,32 +171,15 @@
   .cs-cov-kpi-grid > .cs-cov-kpi + .cs-cov-kpi {
     border-inline-start: 1px solid var(--cs-border);
   }
-  .cs-cov-filter-toggle {
-    display: flex;
-    min-height: 36px;
-    padding: 0 16px;
-    border-bottom: 1px solid var(--cs-border);
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    color: var(--cs-accent);
-    cursor: pointer;
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .cs-cov-filter-toggle[aria-expanded="false"] + .cs-cov-filter-fields {
-    display: none;
-  }
 }
 
-@media (min-width: 1024px) and (max-width: 1199px) {
+@media (max-width: 1199px) {
   .cs-cov-table[aria-label="Monitor"] :is(th, td) {
     padding-inline: 6px;
   }
-  .cs-cov-table[aria-label="Monitor"] td > span.flex {
-    flex-direction: column;
-    align-items: flex-start;
-    min-width: 0;
+  .cs-cov-reading {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: end;
   }
   .cs-cov-table[aria-label="Monitor"] td svg {
     width: 28px;
