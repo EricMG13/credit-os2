@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { scrollRegion } from "../../../overview/useFrameWidth";
 import type { AxisTick } from "./axis";
 import { MarkSwatch, SWATCH, type LegendColour, type LegendKind } from "./Legend";
 import { SIZE, textWidth } from "./text";
@@ -189,3 +191,65 @@ export const HALO = {
 } as const;
 /** The class that colours `HALO`. */
 export const HALO_CLASS = "stroke-surface-card";
+
+/** Horizontal scroll container for wide plots; becomes a keyboard-focusable region when `scrolls`. */
+export function XScrollFrame({
+  scrolls,
+  label,
+  children,
+}: {
+  scrolls: boolean;
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="min-w-0 overflow-x-auto rounded-ds-sm outline-focus-ring focus-visible:outline-2"
+      {...scrollRegion(scrolls, label)}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Horizontal gridlines with left-gutter Y-axis tick labels; `strong` emphasizes the base/zero line. */
+export function YGrid({
+  ticks,
+  from,
+  to,
+  strong = 0,
+}: {
+  ticks: readonly { label: string; at: number; value?: number }[];
+  from: number;
+  to: number;
+  strong?: number | null;
+}) {
+  return (
+    <g data-part="grid">
+      {ticks.map((tick) => {
+        const isStrong = strong !== null && tick.value !== undefined && tick.value === strong;
+        return (
+          <g key={`${tick.label}-${String(tick.at)}`}>
+            <line
+              x1={from}
+              x2={to}
+              y1={tick.at}
+              y2={tick.at}
+              className={isStrong ? "stroke-text-tertiary" : "stroke-border-hairline"}
+            />
+            <text
+              data-part="tick"
+              x={from - 8}
+              y={tick.at + 4}
+              textAnchor="end"
+              fontSize={SIZE.tick}
+              className="fill-text-tertiary font-mono"
+            >
+              {tick.label}
+            </text>
+          </g>
+        );
+      })}
+    </g>
+  );
+}

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { BarChartSquare02, Upload01 } from "@untitledui/icons";
 import { CleanEmptyState, InlineLimitation } from "../../../clean-sheet/Limitations";
+import { Measured, SIZE, textWidth } from "../report/leads/kit/marks";
+import { XScrollFrame, YGrid } from "../report/leads/kit/marks/parts";
 import { getStandingPortfolios, type StandingPortfolio } from "../api";
 import type { Coverage, Issuer } from "../coverageData";
 import { ComputedBadge, IssuerLinks, RatioBar, StatusBadge } from "./cleanSheetParts";
@@ -21,6 +23,7 @@ import {
   rankVulnerableHoldings,
   simulateWhatIfTrade,
   type ConcentrationDimension,
+  type CurrencyMaturityWall,
   type HeadroomStatus,
   type MandateCaps,
 } from "./portfolioMath";
@@ -56,6 +59,114 @@ function parseCapInput(raw: string, fallback: number): number {
   if (!trimmed) return fallback;
   const n = Number(trimmed);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+const WALL_TOP = 20;
+const WALL_PLOT_H = 88;
+const WALL_BASE = WALL_TOP + WALL_PLOT_H;
+const WALL_HEIGHT = WALL_BASE + 24;
+const WALL_MIN_SLOT = 56;
+
+/** Vertical SVG column chart for one single-currency maturity wall (years on the X-axis). */
+function CurrencyMaturityChart({ wall }: { wall: CurrencyMaturityWall }) {
+  const sorted = [...wall.buckets].sort((a, b) => a.year - b.year);
+  const maxWeight = Math.max(0, ...sorted.map((bucket) => bucket.weightPct));
+  const yTicks =
+    maxWeight > 0
+      ? [
+          { value: 0, label: "0%", at: WALL_BASE },
+          { value: maxWeight / 2, label: fmtPct(maxWeight / 2), at: WALL_TOP + WALL_PLOT_H / 2 },
+          { value: maxWeight, label: fmtPct(maxWeight), at: WALL_TOP },
+        ]
+      : [{ value: 0, label: "0%", at: WALL_BASE }];
+  const gutter = Math.max(36, ...yTicks.map((tick) => textWidth(tick.label, SIZE.tick) + 10));
+
+  return (
+    <div className="grid min-w-0 gap-2">
+      <Measured fallback={260}>
+        {(measured) => {
+          const requiredWidth = gutter + sorted.length * WALL_MIN_SLOT + 8;
+          const plotWidth = Math.max(measured, requiredWidth);
+          const scrolls = requiredWidth > measured + 1;
+          const slot = (plotWidth - gutter - 8) / Math.max(1, sorted.length);
+          const barWidth = Math.min(36, slot * 0.56);
+          return (
+            <XScrollFrame scrolls={scrolls} label={`${wall.currency} maturity wall, scrolls sideways`}>
+              <svg
+                viewBox={`0 0 ${String(plotWidth)} ${String(WALL_HEIGHT)}`}
+                width={scrolls ? plotWidth : "100%"}
+                role="img"
+                aria-label={`${wall.currency} maturity wall by year`}
+                className="block"
+              >
+                <YGrid ticks={yTicks} from={gutter} to={plotWidth - 8} strong={0} />
+                <line
+                  x1={gutter}
+                  y1={WALL_BASE}
+                  x2={plotWidth - 8}
+                  y2={WALL_BASE}
+                  className="stroke-connector"
+                />
+                {sorted.map((bucket, idx) => {
+                  const centre = gutter + (idx + 0.5) * slot;
+                  const height =
+                    maxWeight > 0 ? (Math.max(0, bucket.weightPct) / maxWeight) * WALL_PLOT_H : 0;
+                  const y = WALL_BASE - height;
+                  const label = `${wall.currency} ${String(bucket.year)}: ${fmtPct(bucket.weightPct)} (${bucket.issuers.join(", ")})`;
+                  return (
+                    <g key={bucket.year} data-maturity-year={bucket.year}>
+                      <rect
+                        x={centre - barWidth / 2}
+                        y={y}
+                        width={barWidth}
+                        height={height}
+                        rx={Math.min(3, height / 2)}
+                        className="fill-[var(--cs-accent)]"
+                      >
+                        <title>{label}</title>
+                      </rect>
+                      <text
+                        data-part="value"
+                        x={centre}
+                        y={y - 5}
+                        textAnchor="middle"
+                        fontSize={SIZE.value}
+                        className="fill-[var(--cs-ink)] font-mono"
+                      >
+                        {fmtPct(bucket.weightPct)}
+                      </text>
+                      <text
+                        data-part="year"
+                        x={centre}
+                        y={WALL_BASE + 16}
+                        textAnchor="middle"
+                        fontSize={SIZE.tick}
+                        className="fill-[var(--cs-ink-secondary)] font-mono"
+                      >
+                        {String(bucket.year)}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </XScrollFrame>
+          );
+        }}
+      </Measured>
+      <ul className="m-0 grid list-none gap-1 p-0 text-caption text-[var(--cs-ink-secondary)]">
+        {sorted.map((bucket) => (
+          <li key={bucket.year} className="flex flex-wrap items-baseline justify-between gap-2">
+            <span className="font-mono font-semibold text-[var(--cs-ink)]">
+              {String(bucket.year)}
+            </span>
+            <span className="cs-num">
+              {fmtPct(bucket.weightPct)} ({bucket.issuers.join(", ")})
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 type Props = {
@@ -466,7 +577,7 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
 
           <section
             aria-label="Portfolio single-currency maturity walls"
-            className="cs-cov-card grid gap-4"
+            className="cs-cov-card grid min-w-0 gap-4"
           >
             <div className="flex flex-wrap items-center gap-2">
               <h4 className="font-display text-h4 text-[var(--cs-ink)]">
@@ -474,11 +585,11 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
               </h4>
               <ComputedBadge formula="Sum of held weightPct per maturity year within one currency; currencies never mixed" />
             </div>
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid min-w-0 gap-4 md:grid-cols-2 lg:grid-cols-3">
               {maturityWalls.map((wall) => (
                 <div
                   key={wall.currency}
-                  className="grid gap-2 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] p-3"
+                  className="grid min-w-0 gap-2 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] p-3"
                 >
                   <div className="flex items-center justify-between">
                     <strong className="text-small text-[var(--cs-ink)]">
@@ -493,27 +604,7 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
                       No maturity years supplied for {wall.currency} holdings.
                     </p>
                   ) : (
-                    <ul className="m-0 grid list-none gap-2 p-0">
-                      {wall.buckets.map((bucket) => (
-                        <li key={bucket.year} className="grid gap-1 text-caption">
-                          <div className="flex justify-between">
-                            <span className="cs-num font-semibold">{String(bucket.year)}</span>
-                            <span className="cs-num">
-                              {fmtPct(bucket.weightPct)} ({bucket.issuers.join(", ")})
-                            </span>
-                          </div>
-                          <RatioBar
-                            percent={
-                              wall.totalWeightPct > 0
-                                ? (bucket.weightPct / wall.totalWeightPct) * 100
-                                : 0
-                            }
-                            tone="accent"
-                            label={`${wall.currency} ${String(bucket.year)} maturity ${fmtPct(bucket.weightPct)}`}
-                          />
-                        </li>
-                      ))}
-                    </ul>
+                    <CurrencyMaturityChart wall={wall} />
                   )}
                   {wall.unscheduledWeightPct > 0 && (
                     <p className="m-0 text-caption text-[var(--cs-ink-muted)]">

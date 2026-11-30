@@ -99,6 +99,14 @@ view and a trace control; a chart with fewer than three marks is a figure, not a
 the page cannot put in time order are drawn as stated, with no connecting line, and the page says
 so.
 
+- **Dates and periods always on the X-axis (owner standing rule, 2026-11-29):** Any chart displaying
+  dates or periods (maturity years, fiscal/LTM/forecast periods, dated events) MUST always place
+  those dates/periods chronologically on the horizontal X-axis (oldest on the left, matching
+  [docs/design/design-system.md](docs/design/design-system.md); never vertically on the Y-axis).
+  When a container is too narrow to fit all slots at readable label size (`>= 11.5 px`), expand the
+  SVG width and scroll horizontally inside a keyboard-focusable named `scrollRegion`
+  (`overflow-x-auto` inside a `min-w-0` parent).
+
 ## Component sources
 
 The owner's references (2026-11-24) and what is taken from each. Everything is self-hosted to
