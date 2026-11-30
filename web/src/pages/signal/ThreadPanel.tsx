@@ -467,12 +467,14 @@ export function ThreadPanel({
   group,
   thread,
   writer,
+  origin,
 }: {
   scene: SignalScene;
   group: SignalGroup;
   /** Null when the address names no thread of this group. */
   thread: SignalThread | null;
   writer: boolean;
+  origin?: { href: string; opener: HTMLElement };
 }) {
   const actions = useSignalActions();
   const viewer = useContext(SignalViewerContext);
@@ -482,9 +484,17 @@ export function ThreadPanel({
     // When the address was loaded directly the dialog library has no opener to restore and, in a
     // browser, its own frame-late restore leaves focus on the body; a click-opened panel is restored
     // to its link by the library itself.
-    focusAgainIfLost(() => openLinkTarget(thread === null ? null : thread.id));
+    focusAgainIfLost(() =>
+      origin?.opener.isConnected
+        ? origin.opener
+        : openLinkTarget(thread === null ? null : thread.id),
+    );
   });
   const close = () => {
+    if (origin) {
+      window.history.back();
+      return;
+    }
     window.location.hash = sceneHref(scene, `group/${encodeURIComponent(group.id)}`);
   };
   const story =

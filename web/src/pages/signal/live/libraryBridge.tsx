@@ -272,9 +272,13 @@ const ACTION_LINK = `inline-flex items-center gap-1 rounded-ds-xs px-2 text-capt
 export function LibraryUnfurlCard({
   issuer,
   pinned = false,
+  compact = false,
+  showIssuer = true,
 }: {
   issuer: LibraryIssuerSummary;
   pinned?: boolean;
+  compact?: boolean;
+  showIssuer?: boolean;
 }) {
   const metrics = [
     ["Net leverage", issuer.netLeverage],
@@ -282,6 +286,33 @@ export function LibraryUnfurlCard({
     ["Cash", issuer.cash],
   ] as const;
 
+  if (compact)
+    return (
+      <div aria-label={`Credit OS Library report: ${issuer.name}`} className="cs-sig-assessment">
+        <a href={issuer.href} className={ACTION_LINK} aria-label="Open Credit Report">
+          {showIssuer ? issuer.name : "Assessment"}
+          {issuer.asOf && <span>{`As of ${issuer.asOf}`}</span>}{" "}
+          <ArrowUpRight aria-hidden="true" className="size-3.5" />
+        </a>
+        {metrics.map(([label, value]) => (
+          <span key={label}>
+            {label} <b className="font-mono font-medium">{value ?? "—"}</b>
+          </span>
+        ))}
+        <details>
+          <summary className="cursor-pointer">Report details</summary>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <span>{issuer.pathway}</span>
+            <Badge size="sm" color={issuer.state === "Delivered" ? "brand" : "gray"}>
+              {issuer.state}
+            </Badge>
+            <a href={issuer.libraryHref} className={ACTION_LINK}>
+              View in Library
+            </a>
+          </div>
+        </details>
+      </div>
+    );
   return (
     <div
       aria-label={`Credit OS Library report: ${issuer.name}`}

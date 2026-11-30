@@ -77,11 +77,15 @@ export function Monitor({
   issuers,
   selected,
   onSelect,
+  periodChoice,
+  onPeriodChange,
 }: {
   data: Coverage;
   issuers: readonly Issuer[];
   selected: string | null;
   onSelect: (issuer: string) => void;
+  periodChoice?: string;
+  onPeriodChange?: (period: string) => void;
 }) {
   const dataByField = useMemo(
     () =>
@@ -117,7 +121,14 @@ export function Monitor({
     return { periods, defaultPeriod };
   }, [data, dataByField, issuers]);
   const { periods, defaultPeriod } = periodData;
-  const [periodPick, setPeriodPick] = useState("");
+  const [localPeriod, setLocalPeriod] = useState("");
+  const periodPick = periodChoice ?? localPeriod;
+  const setPeriodPick = onPeriodChange ?? setLocalPeriod;
+  const [detailOpen, setDetailOpen] = useState(false);
+  const inspect = (key: string) => {
+    onSelect(key);
+    setDetailOpen(true);
+  };
   const [tint, setTint] = useState<Tint>("difference");
   const [sort, setSort] = useState<{ field: string; descending: boolean } | null>(null);
   const period = periods.includes(periodPick) ? periodPick : (defaultPeriod ?? "");
@@ -409,16 +420,6 @@ export function Monitor({
           ))}
         </fieldset>
       </div>
-      <MonitorDetails
-        data={data}
-        issuers={issuers}
-        fields={fieldsByGroup}
-        cohorts={cohorts}
-        axes={axes}
-        indexedData={dataByField}
-        selected={selected}
-        period={period}
-      />
       <div className="cs-cov-table-wrap overflow-x-auto">
         <table aria-label="Monitor" className="cs-cov-table w-full border-collapse text-left">
           <thead>
@@ -491,7 +492,10 @@ export function Monitor({
                 Math.min(sortedIssuers.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)),
               );
               const issuer = sortedIssuers[next];
-              if (issuer) onSelect(issuer.key);
+              if (issuer) {
+                inspect(issuer.key);
+                event.currentTarget.rows[next]?.focus();
+              }
               event.preventDefault();
             }}
           >
@@ -502,8 +506,17 @@ export function Monitor({
                   key={issuer.key}
                   aria-selected={issuer.key === selected}
                   tabIndex={0}
+                  onKeyDown={(event) => {
+                    if (
+                      event.target === event.currentTarget &&
+                      (event.key === "Enter" || event.key === " ")
+                    ) {
+                      event.preventDefault();
+                      inspect(issuer.key);
+                    }
+                  }}
                   onClick={() => {
-                    onSelect(issuer.key);
+                    inspect(issuer.key);
                   }}
                   className={
                     issuer.key === selected
@@ -559,6 +572,29 @@ export function Monitor({
           </tbody>
         </table>
       </div>
+      <details
+        open={detailOpen}
+        onToggle={(event) => {
+          setDetailOpen(event.currentTarget.open);
+        }}
+      >
+        <summary className="cursor-pointer py-2 text-small font-medium text-text-primary">
+          Cohort summary and issuer detail
+          {selected ? ` · ${issuers.find((issuer) => issuer.key === selected)?.name ?? ""}` : ""}
+        </summary>
+        {detailOpen && (
+          <MonitorDetails
+            data={data}
+            issuers={issuers}
+            fields={fieldsByGroup}
+            cohorts={cohorts}
+            axes={axes}
+            indexedData={dataByField}
+            selected={selected}
+            period={period}
+          />
+        )}
+      </details>
       <LeftOut out={uniqueOut} title="Issuers left out of one or more measures" details={details} />
     </section>
   );

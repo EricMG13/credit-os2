@@ -83,3 +83,54 @@
     color: var(--cs-accent);
   }
 }
+
+@media (min-width: 1024px) {
+  .cs-sig-rail-kicker,
+  .cs-sig-unfurl-label {
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  .cs-sig-composer-bar {
+    margin-top: 8px;
+    padding: 4px 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .cs-sig-composer-bar > div:first-child {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .cs-sig-unfurl {
+    border-inline-start: 2px solid var(--cs-accent-edge);
+    background: var(--cs-surface-muted);
+  }
+}
+
+.cs-sig-assessment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 12px;
+  row-gap: 2px;
+  margin-top: 6px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--cs-accent-edge);
+  font-size: 12px;
+  color: var(--cs-ink-secondary);
+}
+@media (min-width: 1024px) {
+  .cs-sig-card {
+    padding-block: 14px;
+  }
+  .cs-sig-card > div:first-child > span[aria-hidden] {
+    width: 40px;
+    height: 40px;
+    font-size: 16px;
+  }
+  .cs-sig-card .mt-3 {
+    margin-top: 6px;
+  }
+}

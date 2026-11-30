@@ -104,3 +104,55 @@
     background-color: var(--cs-surface-muted);
   }
 }
+
+.cs-cov-filter-toggle {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .cs-cov-kpi-grid {
+    gap: 0;
+    border-block: 1px solid var(--cs-border);
+    background: var(--cs-surface);
+  }
+  .cs-cov-kpi-grid > .cs-cov-kpi {
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .cs-cov-kpi-grid > .cs-cov-kpi + .cs-cov-kpi {
+    border-inline-start: 1px solid var(--cs-border);
+  }
+  .cs-cov-filter-toggle {
+    display: flex;
+    min-height: 36px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--cs-border);
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--cs-accent);
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .cs-cov-filter-toggle[aria-expanded="false"] + .cs-cov-filter-fields {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) and (max-width: 1199px) {
+  .cs-cov-table[aria-label="Monitor"] :is(th, td) {
+    padding-inline: 6px;
+  }
+  .cs-cov-table[aria-label="Monitor"] td > span.flex {
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+  }
+  .cs-cov-table[aria-label="Monitor"] td svg {
+    width: 28px;
+    flex-shrink: 0;
+  }
+}
