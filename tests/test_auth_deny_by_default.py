@@ -98,6 +98,8 @@ PAGES_303 = (
     "/start",
     "/runs",
     "/coverage",
+    "/help",
+    "/settings",
     "/run/R1",
     "/report/x",
     # the library's redirect paths, written out (not read from the gate): 303 without a session

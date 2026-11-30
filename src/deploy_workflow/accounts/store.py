@@ -536,17 +536,34 @@ def disable_account(db: sqlite3.Connection, account_id: int) -> None:
         _disable_account_locked(db, account_id)
 
 
+def _enable_account_locked(db: sqlite3.Connection, account_id: int) -> None:
+    was_disabled = db.execute(
+        "SELECT 1 FROM accounts WHERE id=? AND disabled=1", (account_id,)
+    ).fetchone()
+    if was_disabled is not None:
+        # Older builds left sessions intact on disabled accounts.
+        _revoke_sessions(db, account_id)
+    cursor = db.execute("UPDATE accounts SET disabled=0 WHERE id=?", (account_id,))
+    if cursor.rowcount == 0:
+        raise Missing(f"no account {account_id}")
+
+
 def enable_account(db: sqlite3.Connection, account_id: int) -> None:
     with write_transaction(db):
-        was_disabled = db.execute(
-            "SELECT 1 FROM accounts WHERE id=? AND disabled=1", (account_id,)
-        ).fetchone()
-        if was_disabled is not None:
-            # Older builds left sessions intact on disabled accounts.
-            _revoke_sessions(db, account_id)
-        cursor = db.execute("UPDATE accounts SET disabled=0 WHERE id=?", (account_id,))
-        if cursor.rowcount == 0:
+        _enable_account_locked(db, account_id)
+
+
+def enable_account_as_admin(
+    db: sqlite3.Connection, actor_id: int, account_id: int
+) -> dict[str, object]:
+    """Restore access while keeping the existing profile and requiring a fresh sign-in."""
+    with write_transaction(db):
+        _require_enabled_admin(db, actor_id)
+        _enable_account_locked(db, account_id)
+        summary = account_summary(db, account_id)
+        if summary is None:
             raise Missing(f"no account {account_id}")
+        return summary
 
 
 def _require_enabled_admin(db: sqlite3.Connection, actor_id: int) -> None:

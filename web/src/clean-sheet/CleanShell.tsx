@@ -16,6 +16,7 @@ import {
   SearchLg,
   Signal01,
 } from "@untitledui/icons";
+import { UTILITY_AREAS } from "../shell/utilityAreas";
 import type { Shell } from "../shell/Shell";
 import { CommandPalette, type PaletteDestination } from "./CommandPalette";
 
@@ -86,7 +87,7 @@ export function CleanShell(props: Props) {
   const [registeredItems, setRegisteredItems] = useState<readonly PaletteDestination[]>([]);
 
   const visibleNav = props.sections
-    ? NAV_ITEMS.flatMap((navItem) => {
+    ? [...NAV_ITEMS, ...UTILITY_AREAS].flatMap((navItem) => {
         const section = props.sections?.find((entry) => entry.area === navItem.area);
         return section
           ? [{ ...navItem, href: section.href, label: section.label ?? navItem.label }]
@@ -144,13 +145,18 @@ export function CleanShell(props: Props) {
       >
         Skip to content
       </a>
-      <header className="cs-topbar">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <header className="cs-topbar max-sm:px-2!">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 max-xl:contents">
           <div className="inline-flex min-h-9 shrink-0 items-center gap-2.5 px-1">
             <img src={props.symbol ?? "./symbol.svg"} alt="" className="size-6" />
-            <span className="whitespace-nowrap text-[15px] font-semibold">Credit OS</span>
+            <span className="whitespace-nowrap text-[15px] font-semibold max-sm:sr-only">
+              Credit OS
+            </span>
           </div>
-          <nav aria-label="Areas" className="ml-2 flex min-w-0 items-center">
+          <nav
+            aria-label="Areas"
+            className="ml-2 flex min-w-0 items-center max-xl:order-last max-xl:basis-full max-xl:ml-0"
+          >
             <ul className="m-0 flex list-none flex-wrap items-center gap-1 p-0">
               {visibleNav.map(({ area, label, href, icon: Icon }) => (
                 <li key={area} className="flex items-center">
@@ -167,23 +173,24 @@ export function CleanShell(props: Props) {
             </ul>
           </nav>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2.5 max-sm:gap-1">
           <button
             ref={triggerRef}
             type="button"
             onClick={() => {
               setPaletteOpen(true);
             }}
+            title="Quick jump"
             aria-keyshortcuts="Meta+K Control+K"
             aria-haspopup="dialog"
             aria-expanded={paletteOpen}
-            className="cs-util-btn"
+            className="cs-util-btn max-sm:justify-center max-sm:px-2!"
           >
             <SearchLg aria-hidden className="size-4 text-[var(--cs-ink-muted)]" />
-            <span>
+            <span className="max-sm:sr-only">
               Quick jump<span className="sr-only">, open command palette</span>
             </span>
-            <kbd className="cs-kbd" aria-hidden="true">
+            <kbd className="cs-kbd max-sm:hidden!" aria-hidden="true">
               ⌘K
             </kbd>
           </button>
@@ -196,17 +203,18 @@ export function CleanShell(props: Props) {
                 return next;
               });
             }}
+            title="Compact layout"
             aria-pressed={isCompact}
-            className="cs-util-btn"
+            className="cs-util-btn max-sm:justify-center max-sm:px-2!"
           >
             <AlignJustify
               aria-hidden
               className={`size-4 shrink-0 ${isCompact ? "text-[var(--cs-accent)]" : "text-[var(--cs-ink-muted)]"}`}
             />
-            <span>Compact</span>
+            <span className="max-sm:sr-only">Compact</span>
           </button>
           {props.action && (
-            <a href={props.action.href} className="cs-primary-cta">
+            <a href={props.action.href} className="cs-primary-cta max-sm:px-2.5!">
               {props.action.label}
             </a>
           )}

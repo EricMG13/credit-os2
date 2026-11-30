@@ -10,6 +10,7 @@ import unicodedata
 from datetime import UTC, datetime
 
 __all__ = [
+    "SOURCE_KIND_LABELS",
     "ago",
     "capital",
     "clock",
@@ -20,6 +21,15 @@ __all__ = [
     "shortened",
     "utc",
 ]
+
+SOURCE_KIND_LABELS = {
+    "news": "News",
+    "regulator": "Regulatory cases",
+    "ratings": "Rating actions",
+    "research": "Research",
+    "filing": "Filings",
+    "market": "Market data",
+}  # in the order a list of kinds is drawn
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _ARTICLES = frozenset({"the", "a", "an"})

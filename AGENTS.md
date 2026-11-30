@@ -41,13 +41,14 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   a purpose report opened in the print dialog) and shows no contents of the files.
 - Analytical modules own analysis and inter-module Markdown communication.
   Markdown handoffs are intermediate artifacts, not completion of the user task.
-- CP-8 runs last in a run with an earlier listed run of the same issuer and pathway and compares
-  the two: values, periods, assumptions, conclusions, sources and limitations. A custom run is
-  compared only with an earlier custom run of the same issuer and the same completed modules; a
-  preset run is never the base of a custom run, nor the reverse. Its handoff is
-  shown in the issuer library's Changes page.
-  It explains material changes and unresolved differences. The imported investment
-  decision post-mortem/calibration task is superseded; it is not an input gate.
+- CP-8 runs last when the issuer has eligible completed history. D-01/R2 admits earlier listed
+  preset and purpose runs of the same issuer and case kind across pathways through the current
+  as-of date. A custom run admits only earlier custom runs with the same completed modules.
+  Compare the latest 25 eligible priors in chronological order, label every pathway, disclose
+  overflow and retain the immediate-prior comparison of values, periods, assumptions, conclusions,
+  sources and limitations. An explicit prior folder selects that single eligible run. `--prior none`
+  skips CP-8. Pin the history for resume. The issuer library's Changes page presents its handoff.
+  See `docs/rulings/2026-11-30-cp8-history.md` for the full rule.
 - CP-MEMO is replaced by the actual deliverables. Do not schedule a separate
   memo analytical module; the delivery process assembles outputs from handoffs.
 - The delivery process reads those handoffs and reuses Deploy Workflow's existing
@@ -160,6 +161,22 @@ scope, and evidence. Reconcile returned work from separate sessions in the same 
 
 For shared-ledger setup, the Claude hook binding, dashboard access, and recovery commands, use
 [Running the coordinator locally](docs/superpowers/specs/2026-11-27-dev-coordinator.md#running-the-coordinator-locally).
+
+## Scoped pre-merge sweep
+
+Add an unchecked, PR-specific checklist to the description. Derive it from the diff,
+affected consumers and the latest applicable sweep findings. Verify the combined candidate
+against current target HEAD after reconciliation. For stacked PRs, carry the checklist to
+the candidate that will land on main. Reuse evidence tied to the tested revisions and repeat
+affected checks when either revision changes.
+
+Use targeted offline tests and independent fidelity examples for affected outputs. Apply
+the existing browser and Impeccable requirements to affected analyst journeys. For docs,
+verify rulings, claims and links. For affected measured workloads, compare the candidate
+with its immediate base and the retained sweep baseline on the same fixture under comparable
+conditions. Repeat noisy samples and distinguish accepted improvements from reverted trials.
+Record base, candidate, scope, results and gaps in the existing verification record or PR.
+Resolve confirmed regressions or obtain an explicit owner disposition before merge.
 
 ## Final audit sweep
 

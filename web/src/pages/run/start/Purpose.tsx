@@ -10,6 +10,7 @@ type Step = Extract<StartDraft, { step: "purpose" }>;
 /** A card: the static page passes no cap; the connected page passes the service cap text. */
 type CardItem = Step["purposes"][number] & {
   cap?: string;
+  eligibility?: string;
   /** The cap in USD, drawn as a bar against the largest cap shown. */
   capAmount?: number;
 };
@@ -134,6 +135,9 @@ export function PurposeCards({
                     className="flex min-w-0 flex-1 flex-col justify-between gap-3"
                   >
                     <p className="text-small text-text-secondary">{p.description}</p>
+                    {p.eligibility && (
+                      <p className="text-small font-medium text-text-primary">{p.eligibility}</p>
+                    )}
                     <span className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-3">
                       <span className="rounded-ds-xs border border-border-hairline px-1.5 py-0.5 font-mono text-caption text-text-secondary">
                         {p.modules}

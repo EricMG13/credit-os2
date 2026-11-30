@@ -33,12 +33,12 @@ function api(accounts: ReturnType<typeof account>[], self: number) {
       Object.assign(found, JSON.parse(body) as object);
       return Promise.resolve(Response.json({ account: found }));
     }
-    const disable = /^\/auth\/accounts\/(\d+)\/disable$/.exec(path);
+    const disable = /^\/auth\/accounts\/(\d+)\/(disable|enable)$/.exec(path);
     if (disable !== null) {
       const found = accounts.find((item) => item.id === Number(disable[1]));
       if (found === undefined)
         return Promise.resolve(Response.json({ error: "missing" }, { status: 404 }));
-      found.disabled = true;
+      found.disabled = disable[2] === "disable";
       return Promise.resolve(Response.json({ account: found }));
     }
     throw new Error(`Unexpected account request ${path}`);
@@ -85,6 +85,7 @@ describe("Accounts settings", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Profile:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Set analyst name" })).toBeNull();
     expect(calls).toEqual([
       { path: "/auth/me", method: "GET", body: null },
       { path: "/auth/accounts", method: "GET", body: null },
@@ -105,6 +106,7 @@ describe("Accounts settings", () => {
     expect(screen.getByText(/Local work-PC mode/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Profile:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Set analyst name" })).toBeNull();
     expect(calls).toEqual(["/auth/me"]);
   });
 
@@ -123,6 +125,7 @@ describe("Accounts settings", () => {
         "The account service returned unreadable account data.",
       );
       expect(screen.queryByText(/Local work-PC mode/i)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Set analyst name" })).toBeNull();
       expect(calls).toEqual(["/auth/me"]);
       unmount();
     }
@@ -158,6 +161,50 @@ describe("Accounts settings", () => {
     });
     const disabledRow = await screen.findByRole("row", { name: /Casey Analyst/ });
     expect(within(disabledRow).getByText("Disabled")).toBeInTheDocument();
+    fireEvent.click(within(disabledRow).getByRole("button", { name: "Re-enable" }));
+    expect(
+      await screen.findByText("Casey Analyst can sign in again with their Reader profile."),
+    ).toBeInTheDocument();
+    expect(calls).toContainEqual({ path: "/auth/accounts/2/enable", method: "POST", body: null });
+    expect(
+      within(await screen.findByRole("row", { name: /Casey Analyst/ })).getByText("Enabled"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a rejected name editable and confirms the exact saved name for that account", async () => {
+    const accounts = [account(1, "Directory Admin", "admin"), account(2, "Ana Reyes", "analyst")];
+    const { fetchMock } = api(accounts, 1);
+    render(<AccountsSection profileType="admin" />);
+    const row = await screen.findByRole("row", { name: /Ana Reyes/ });
+    fireEvent.click(within(row).getByRole("button", { name: "Set analyst name" }));
+    const field = screen.getByRole("textbox", { name: /Analyst name/i });
+    fireEvent.change(field, { target: { value: "Ana Reyes" } });
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error: "invalid analyst name" }, { status: 400 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("one or two capital initials");
+    expect(field).toHaveValue("Ana Reyes");
+    fireEvent.change(field, { target: { value: "Ana R" } });
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ account: { id: 2, analyst_name_override: "Ana R" } }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    expect(
+      await screen.findByText("Run preparation will use Ana R for Ana Reyes."),
+    ).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/auth/accounts/2/analyst-name",
+      expect.objectContaining({ method: "POST", body: '{"analyst_name":"Ana R"}' }),
+    );
+  });
+
+  it("uses the live directory to hide Admin actions after a demotion", async () => {
+    api([account(1, "Former Admin", "analyst"), account(2, "Disabled Reader", "reader", true)], 1);
+    render(<AccountsSection profileType="admin" />);
+    await screen.findByRole("row", { name: /Former Admin/ });
+    expect(screen.queryByRole("button", { name: "Re-enable" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Set analyst name" })).toBeNull();
   });
 
   it("keeps the last Admin and reports the fixed refusal without changing the row", async () => {

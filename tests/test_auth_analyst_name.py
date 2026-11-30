@@ -222,8 +222,9 @@ def test_name_override_refusals_leave_store_unchanged(signed_app) -> None:
         db.close()
 
 
-def test_override_rechecks_admin_after_gate_before_write(
-    signed_app, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("operation", ["analyst-name", "enable"])
+def test_mutation_rechecks_admin_after_gate_before_write(
+    signed_app, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
     browser, _, accounts_dir, _ = signed_app
     admin, token = create_account(accounts_dir, "Demoted Actor", "admin")
@@ -234,10 +235,17 @@ def test_override_rechecks_admin_after_gate_before_write(
         given_name="Una",
         family_name="Changed",
     )
+    path = f"/auth/accounts/{target.id}/{operation}"
+    if operation == "enable":
+        db = store.open_db(accounts_dir)
+        try:
+            store.disable_account(db, target.id)
+        finally:
+            db.close()
     original_post = AuthRoutes.post
 
     def demote_after_gate(self, handler, url, account):
-        if url.path == f"/auth/accounts/{target.id}/analyst-name":
+        if url.path == path:
             db = store.open_db(accounts_dir)
             try:
                 store.set_profile_type(db, admin.id, "reader")
@@ -248,9 +256,9 @@ def test_override_rechecks_admin_after_gate_before_write(
     monkeypatch.setattr(AuthRoutes, "post", demote_after_gate)
     status, body, _ = browser.request(
         "POST",
-        f"/auth/accounts/{target.id}/analyst-name",
+        path,
         cookie=f"{COOKIE}={token}",
-        body=b'{"analyst_name":"Una C"}',
+        body=b'{"analyst_name":"Una C"}' if operation == "analyst-name" else b"",
     )
     assert (status, json.loads(body)) == (403, {"error": "only an Admin can do this"})
     db = store.open_db(accounts_dir)
@@ -259,6 +267,7 @@ def test_override_rechecks_admin_after_gate_before_write(
         persisted_target = store.account_by_id(db, target.id)
         assert persisted_actor is not None and persisted_actor.profile_type == "reader"
         assert persisted_target is not None and persisted_target.analyst_name_override is None
+        assert persisted_target.disabled is (operation == "enable")
     finally:
         db.close()
 

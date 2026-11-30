@@ -219,6 +219,49 @@ describe("Documents step: the labelled fields", () => {
   });
 });
 
+describe("Documents step: optional portfolios", () => {
+  it("places required fields before the disclosure and keeps both portfolios accessible inside", () => {
+    renderStep(makeView());
+    const summary = screen.getByText("Optional portfolios").closest("summary");
+    const disclosure = summary?.parentElement;
+    if (!summary || !disclosure) throw new Error("Missing portfolio disclosure");
+    expect(disclosure).not.toHaveAttribute("open");
+    for (const name of ["Issuer name", "Issuer ID", "As-of date", "Your name"]) {
+      expect(screen.getByLabelText(name).compareDocumentPosition(summary)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    }
+    fireEvent.click(summary);
+    expect(disclosure).toHaveAttribute("open");
+    expect(screen.getByRole("region", { name: "Standing portfolios" })).toBeVisible();
+    expect(screen.getByLabelText("Portfolio name")).toBeVisible();
+    fireEvent.click(summary);
+    expect(disclosure).not.toHaveAttribute("open");
+  });
+
+  it("keeps the selected comparison and portfolio problems visible when collapsed", () => {
+    const view = makeView();
+    renderStep({
+      ...view,
+      comparison: {
+        ...view.comparison,
+        name: "Peer fund",
+        files: [new File(["holdings"], "peer.csv")],
+        fileProblem: "notes.pdf is not a CSV or Excel file.",
+      },
+      standing: { ...view.standing, problem: "Could not load the holdings." },
+    });
+    const summary = screen.getByText("Optional portfolios").closest("summary");
+    if (!summary) throw new Error("Missing portfolio summary");
+    expect(summary).toHaveTextContent("Peer fund · 1 file selected");
+    expect(summary).toHaveTextContent("Check the standing portfolio details.");
+    expect(summary).toHaveTextContent("Check the comparison portfolio details.");
+    fireEvent.click(summary);
+    expect(screen.getByText("Could not load the holdings.")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("notes.pdf is not a CSV or Excel file.");
+  });
+});
+
 describe("Documents step: missing for the modules", () => {
   it("draws nothing when no review has been made", () => {
     renderStep(makeView({ missing: undefined }));
