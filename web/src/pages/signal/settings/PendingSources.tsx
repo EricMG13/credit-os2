@@ -11,17 +11,27 @@ type Moderate = (write: ReturnType<typeof writes.approveSource>, note: string) =
 export function ModerationActions({
   source,
   onModerate,
+  revision,
 }: {
+  revision?: string;
   source: Pick<SignalSource, "id" | "state">;
   onModerate: Moderate;
 }) {
+  const approve =
+    revision === undefined
+      ? writes.approveSource(source.id)
+      : writes.reviewSource(source.id, revision, "approved");
+  const pause =
+    revision === undefined
+      ? writes.pauseSource(source.id)
+      : writes.reviewSource(source.id, revision, "paused");
   return (
     <>
       <Button
         color="secondary"
         size="sm"
         isDisabled={source.state === "Approved"}
-        onPress={() => void onModerate(writes.approveSource(source.id), "Source approved.")}
+        onPress={() => void onModerate(approve, "Source approved.")}
       >
         Approve
       </Button>
@@ -29,7 +39,7 @@ export function ModerationActions({
         color="secondary"
         size="sm"
         isDisabled={source.state === "Paused"}
-        onPress={() => void onModerate(writes.pauseSource(source.id), "Source paused.")}
+        onPress={() => void onModerate(pause, "Source paused.")}
       >
         Pause
       </Button>
@@ -37,7 +47,7 @@ export function ModerationActions({
   );
 }
 
-type Proposal = { id: string; name: string; kind: string; by: string };
+type Proposal = { id: string; name: string; kind: string; by: string; revision: string };
 
 function isProposal(value: unknown): value is Proposal {
   return (
@@ -50,6 +60,9 @@ function isProposal(value: unknown): value is Proposal {
     typeof value.name === "string" &&
     "kind" in value &&
     typeof value.kind === "string" &&
+    "revision" in value &&
+    typeof value.revision === "string" &&
+    /^[a-f0-9]{32}$/.test(value.revision) &&
     "by" in value &&
     typeof value.by === "string"
   );
@@ -122,6 +135,7 @@ export function PendingSources({ onModerate }: { onModerate: Moderate }) {
                 <div className="flex gap-2">
                   <ModerationActions
                     source={{ id: source.id, state: "Proposed" }}
+                    revision={source.revision}
                     onModerate={moderate}
                   />
                 </div>

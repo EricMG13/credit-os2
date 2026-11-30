@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -174,6 +175,8 @@ def test_admin_pending_count_includes_all_kinds_and_proposals_outside_the_ordina
     assert len(rows) == 200
     assert all(row["state"] == "Approved" for row in rows)
     _, _, pending = live.call("GET", "/api/admin/sources/pending", cookie=cookie)
+    for proposal in pending["sources"]:
+        assert re.fullmatch("[0-9a-f]{32}", proposal.pop("revision"))
     assert pending == {
         "sources": [
             {"id": "1", "name": "Wire", "kind": "News", "by": "Admin"},
@@ -204,11 +207,126 @@ def test_pending_sources_cursor_reaches_later_proposals_after_earlier_rows_are_r
     assert status == 200 and first["more"] is True
     assert [row["id"] for row in first["sources"]] == [str(n) for n in range(1, 51)]
     assert live.call("POST", "/api/admin/sources/1/pause", cookie=cookie)[0] == 200
-    assert live.call("GET", endpoint + "?after=50", cookie=cookie)[2] == {
+    page = live.call("GET", endpoint + "?after=50", cookie=cookie)[2]
+    assert re.fullmatch("[0-9a-f]{32}", page["sources"][0].pop("revision"))
+    assert page == {
         "sources": [{"id": "51", "name": "Feed 49", "kind": "News", "by": "Analyst"}],
         "more": False,
     }
     assert live.call("GET", endpoint + "?after=-1", cookie=cookie)[0] == 400
+
+
+def test_two_admins_cannot_overwrite_a_settled_decision_from_the_pending_view(app):
+    live, root, cookies = app
+    other = f"credit_os_session={live.create_account_session('Another Admin', 'admin')[1]}"
+    pending = "/api/admin/sources/pending"
+    path = "/api/admin/sources/1/review"
+    first = live.call("GET", pending, cookie=cookies["admin"])[2]["sources"][0]["revision"]
+    second = live.call("GET", pending, cookie=other)[2]["sources"][0]["revision"]
+    assert first == second
+    assert (
+        live.call(
+            "POST", path, body={"revision": first, "state": "paused"}, cookie=cookies["admin"]
+        )[0]
+        == 200
+    )
+    status, _, result = live.call(
+        "POST", path, body={"revision": second, "state": "approved"}, cookie=other
+    )
+    assert (status, result) == (
+        409,
+        {"error": "This proposal changed. Review the current pending sources before deciding."},
+    )
+    assert _rows(root, "SELECT state FROM sources WHERE id=1") == [("paused",)]
+    assert live.call("GET", pending, cookie=other)[2]["sources"] == []
+    # All sources can still deliberately change the state of an existing paused source.
+    assert live.call("POST", "/api/admin/sources/1/approve", cookie=other)[0] == 200
+    assert _rows(root, "SELECT state FROM sources WHERE id=1") == [("approved",)]
+
+
+def test_recreated_identical_proposal_with_reused_id_requires_a_fresh_review(app, monkeypatch):
+    monkeypatch.setattr(store, "_utc_text", lambda _at: "2026-11-25T18:00:00+00:00")
+    live, root, cookies = app
+    cookie = cookies["admin"]
+    db = store.open_db(root)
+    try:
+        source = store.propose_source(
+            db, "Ratings", "ratings", "https://ratings.example/feed", "Admin"
+        )
+        pending = "/api/admin/sources/pending"
+        first = live.call("GET", pending, cookie=cookie)[2]["sources"][-1]
+        store.remove_source(db, source, with_stories=False)
+        replacement = store.propose_source(
+            db, "Ratings", "ratings", "https://ratings.example/feed", "Admin"
+        )
+        assert replacement == source
+        second = live.call("GET", pending, cookie=cookie)[2]["sources"][-1]
+        assert second["revision"] != first["revision"]
+        path = f"/api/admin/sources/{source}/review"
+        assert (
+            live.call(
+                "POST",
+                path,
+                body={"revision": first["revision"], "state": "approved"},
+                cookie=cookie,
+            )[0]
+            == 409
+        )
+        assert (
+            db.execute("SELECT state FROM sources WHERE id=?", (source,)).fetchone()[0]
+            == "proposed"
+        )
+        assert (
+            live.call(
+                "POST",
+                path,
+                body={"revision": second["revision"], "state": "approved"},
+                cookie=cookie,
+            )[0]
+            == 200
+        )
+    finally:
+        db.close()
+
+
+def test_reproposing_the_same_source_requires_another_review(app):
+    live, root, cookies = app
+    cookie = cookies["admin"]
+    pending = "/api/admin/sources/pending"
+    first = live.call("GET", pending, cookie=cookie)[2]["sources"][0]["revision"]
+    db = store.open_db(root)
+    try:
+        store.set_source_state(db, 1, "paused")
+        store.set_source_state(db, 1, "proposed")
+    finally:
+        db.close()
+    second = live.call("GET", pending, cookie=cookie)[2]["sources"][0]["revision"]
+    assert first != second
+    path = "/api/admin/sources/1/review"
+    assert (
+        live.call("POST", path, body={"revision": first, "state": "approved"}, cookie=cookie)[0]
+        == 409
+    )
+    assert _rows(root, "SELECT state FROM sources WHERE id=1") == [("proposed",)]
+
+
+def test_review_requires_an_admin_and_valid_proposal_revision(app):
+    live, root, cookies = app
+    path = "/api/admin/sources/1/review"
+    valid = live.call("GET", "/api/admin/sources/pending", cookie=cookies["admin"])[2]["sources"][
+        0
+    ]["revision"]
+    body = {"revision": valid, "state": "paused"}
+    assert live.call("POST", path, body=body)[0] == 401
+    for role in ("reader", "analyst"):
+        assert live.call("POST", path, body=body, cookie=cookies[role])[0] == 403
+    for broken in (
+        {},
+        {"revision": None, "state": "approved"},
+        {"revision": valid, "state": "proposed"},
+    ):
+        assert live.call("POST", path, body=broken, cookie=cookies["admin"])[0] == 400
+    assert _rows(root, "SELECT state FROM sources WHERE id=1") == [("proposed",)]
 
 
 def test_group_cascade_requires_explicit_boolean_consent(app) -> None:

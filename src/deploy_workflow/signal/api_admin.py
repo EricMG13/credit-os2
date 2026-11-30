@@ -31,8 +31,8 @@ def _pending_sources(req: Req) -> Reply:
     if not re.fullmatch(ID, after):
         raise refuse(400, "the source cursor must be a numeric id")
     rows = req.db.execute(
-        "SELECT id, name, kind, proposed_by FROM sources WHERE state='proposed' AND id>?"
-        " ORDER BY id LIMIT ?",
+        "SELECT id, name, kind, proposed_by, review_revision FROM sources"
+        " WHERE state='proposed' AND id>? ORDER BY id LIMIT ?",
         (int(after), _PENDING_PAGE + 1),
     ).fetchall()
     page = [
@@ -41,6 +41,7 @@ def _pending_sources(req: Req) -> Reply:
             "name": row["name"],
             "kind": SOURCE_KIND_LABELS[row["kind"]],
             "by": row["proposed_by"],
+            "revision": row["review_revision"],
         }
         for row in rows[:_PENDING_PAGE]
     ]
@@ -60,6 +61,22 @@ def _source(req: Req, state: str) -> Reply:
         store.set_source_state(req.db, source_id, state)
     except store.StoreError as error:
         raise refuse(400, str(error)) from None
+    return Reply(200, {"id": str(source_id), "state": state})
+
+
+def _review_source(req: Req) -> Reply:
+    _admin(req)
+    body = req.body()
+    revision, state = body.get("revision"), body.get("state")
+    if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{32}", revision):
+        raise refuse(400, "the review needs the proposal revision")
+    if state not in ("approved", "paused"):
+        raise refuse(400, "choose approved or paused for the proposal")
+    source_id = _id(req)
+    try:
+        store.decide_proposal(req.db, source_id, revision, state)
+    except store.Conflict as error:
+        raise refuse(409, str(error)) from None
     return Reply(200, {"id": str(source_id), "state": state})
 
 
@@ -109,6 +126,7 @@ def _route(method: str, path: str, handler: Callable[[Req], Reply]) -> Route:
 ROUTES: tuple[Route, ...] = (
     _route("GET", "/api/admin/sources/pending-count", _pending_count),
     _route("GET", "/api/admin/sources/pending", _pending_sources),
+    _route("POST", f"/api/admin/sources/{ID}/review", _review_source),
     _route("POST", f"/api/admin/sources/{ID}/approve", _approve),
     _route("POST", f"/api/admin/sources/{ID}/pause", _pause),
     _route("DELETE", f"/api/admin/threads/{ID}", _thread),

@@ -94,6 +94,8 @@ export const writes = {
     rawBody,
     contentType,
   }),
+  reviewSource: (source: string, revision: string, state: "approved" | "paused") =>
+    post(`/admin/sources/${part(source)}/review`, { revision, state }),
   approveSource: (source: string) => post(`/admin/sources/${part(source)}/approve`),
   pauseSource: (source: string) => post(`/admin/sources/${part(source)}/pause`),
   moderateThread: (thread: string) => remove(`/admin/threads/${part(thread)}`),
