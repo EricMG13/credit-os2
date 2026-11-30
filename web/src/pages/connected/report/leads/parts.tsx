@@ -1059,9 +1059,8 @@ export function Prose({
   );
 }
 
-/** The fewest placed events drawn on a time axis, and the least tile width the axis is drawn in. */
+/** The fewest placed events drawn on a time axis. */
 const AXIS_FROM = 3;
-const AXIS_MIN_PX = 720;
 
 /** Focus a row an axis mark names, opening the folded rows when it is among them. */
 function focusRow(id: string) {
@@ -1072,9 +1071,9 @@ function focusRow(id: string) {
 }
 
 /**
- * A ready lane: from three placed events, in a tile wide enough for it, the Calendar's event axis
- * above the numbered list, each mark pointing at its row; otherwise the list only (a narrower axis
- * would repeat the list down the page).
+ * A ready lane: from three placed events, the Calendar's horizontal event axis above the numbered
+ * list (scrolling sideways when the tile is narrower than 720px), each mark pointing at its row;
+ * otherwise the list only.
  */
 function LaneFigure({
   label,
@@ -1087,12 +1086,11 @@ function LaneFigure({
   href: (line?: number) => string;
   asOf: string | null;
 }) {
-  const { ref, width } = useMeasuredWidth<HTMLDivElement>();
   const prefix = useId();
   const rowId = (index: number) => `${prefix}-row-${String(index)}`;
-  const axis = lane.events.length >= AXIS_FROM && width !== null && width >= AXIS_MIN_PX;
+  const axis = lane.events.length >= AXIS_FROM;
   return (
-    <div ref={ref} className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4">
       {axis && (
         <EventAxis
           events={lane.events.map((event, index) => ({ ...event, index, source: "" }))}
