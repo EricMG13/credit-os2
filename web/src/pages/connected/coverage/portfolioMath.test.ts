@@ -105,6 +105,34 @@ describe("portfolioMath", () => {
     expect(json.errors[0]).toContain("invalid maturityYear");
   });
 
+  it("keeps wrong units and ambiguous periods out of weighted leverage", () => {
+    const data = sampleCoverage();
+    const holding = parseHoldingsCsv("issuer,weightPct\nAlpha Corp,100").holdings;
+    const join = (facts: Fact[]) => joinHoldingsWithCoverage(holding, { ...data, facts });
+    const leverage = (period: string, at: number, unit: string): Fact => ({
+      ...mkFact("alpha", LEV, at),
+      period,
+      unit,
+    });
+    const percent = join([leverage("FY2024", 2, "x"), leverage("FY2025", 400, "%")]);
+    expect(percent[0]?.netLeverage).toBeNull();
+    expect(computePortfolioHealth(percent).weightedNetLeverage).toBeNull();
+    const mixed = join([
+      leverage("FY2024", 2, "x"),
+      leverage("FY2025", 5, "x"),
+      leverage("As reported", 3, "x"),
+    ]);
+    expect(mixed[0]?.netLeverage).toBeNull();
+    expect(mixed[0]?.missingFields.join(" ")).toMatch(/period/i);
+    const valid = join([leverage("FY2025", 0, "×"), leverage("FY2024", 2, "x")]);
+    expect(valid[0]).toMatchObject({ netLeverage: 0, netLeveragePeriod: "FY2025" });
+    expect(computePortfolioHealth(valid).weightedNetLeverage).toBe(0);
+    const absent = join([mkFact("alpha", LEV, null, true), leverage("FY2024", 2, "x")]);
+    expect(absent[0]).toMatchObject({ netLeverage: 2, netLeveragePeriod: "FY2024" });
+    expect(join([leverage("FY2026E", 7, "x")])[0]?.netLeverage).toBeNull();
+    expect(join([leverage("FY2025", 5, "")])[0]?.netLeverage).toBeNull();
+  });
+
   it("computes look-through health strictly over covered weights and detects stale/partial/missing runs", () => {
     const data = sampleCoverage();
     const holdings = [

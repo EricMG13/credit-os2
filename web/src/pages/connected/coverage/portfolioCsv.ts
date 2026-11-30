@@ -1,13 +1,5 @@
-import {
-  factAt,
-  factsOf,
-  latestRun,
-  periodsOf,
-  periodsOrdered,
-  type Coverage,
-  type Issuer,
-} from "../coverageData";
-import { periodPlace } from "../reportView";
+import { factAt, factsOf, latestRun, type Coverage, type Issuer } from "../coverageData";
+import { latestReported, periodPlace } from "../reportView";
 
 export type HoldingInput = {
   issuer: string;
@@ -316,28 +308,32 @@ export function canonicalObligorKey(name: string, issuers: readonly Issuer[]): s
   return matched ? normalizeKey(matched.key) : normalizeKey(name);
 }
 
-function readLatestNumericMetric(
-  data: Coverage,
-  issuer: Issuer,
-  fieldId: string,
-): { value: number | null; period: string | null } {
-  const run = latestRun(issuer);
-  if (!run) return { value: null, period: null };
-  const periods = periodsOf(data, [issuer], fieldId);
-  if (periodsOrdered(data, [issuer], fieldId)) periods.reverse();
-  // Stable sort keeps the time order within each group, with reported periods tried first.
-  periods.sort((a, b) => Number(Boolean(periodPlace(b)?.reported)) - Number(Boolean(periodPlace(a)?.reported)));
-  const allFacts = factsOf(data, run.key, fieldId);
-  for (const period of periods) {
-    if (allFacts.filter((fact) => fact.period === period).length > 1) {
-      return { value: null, period: null };
-    }
-    const fact = factAt(data, run.key, fieldId, period);
-    if (fact && !fact.gap && fact.at !== null && Number.isFinite(fact.at)) {
-      return { value: fact.at, period };
-    }
+/** Select a uniquely dated reported multiple, retaining the selected period in the holdings table. */
+function readLatestMultiple(data: Coverage, run: string, field: string) {
+  const facts = factsOf(data, run, field);
+  const periods = new Set(
+    facts.filter((fact) => !fact.gap && fact.at !== null).map((fact) => fact.period ?? ""),
+  );
+  const period = latestReported([...periods], periodPlace)?.latest;
+  if (!period) {
+    return {
+      value: null,
+      period: null,
+      reason: periods.size ? "no unambiguous latest reported period" : "no reported figure",
+    };
   }
-  return { value: null, period: null };
+  const fact = factAt(data, run, field, period);
+  if (!fact || fact.at === null || !Number.isFinite(fact.at)) {
+    return { value: null, period: null, reason: `no unique finite figure for ${period}` };
+  }
+  if (!/^(?:x|×|multiple|times)$/i.test(fact.unit?.trim() ?? "")) {
+    return {
+      value: null,
+      period: null,
+      reason: `${period} requires a multiple (unit: ${fact.unit?.trim() || "unstated"})`,
+    };
+  }
+  return { value: fact.at, period, reason: null };
 }
 
 function isDateStale(asOf: string | null, referenceDate: string): boolean {
@@ -375,11 +371,11 @@ export function joinHoldingsWithCoverage(
         reportFolder: null,
       };
     }
-    const lev = readLatestNumericMetric(data, matchedIssuer, NET_LEVERAGE_FIELD);
-    const cov = readLatestNumericMetric(data, matchedIssuer, INTEREST_COVER_FIELD);
+    const lev = readLatestMultiple(data, run.key, NET_LEVERAGE_FIELD);
+    const cov = readLatestMultiple(data, run.key, INTEREST_COVER_FIELD);
     const missingFields: string[] = [];
-    if (lev.value === null) missingFields.push("Net leverage");
-    if (cov.value === null) missingFields.push("Interest cover");
+    if (lev.reason) missingFields.push(`Net leverage (${lev.reason})`);
+    if (cov.reason) missingFields.push(`Interest cover (${cov.reason})`);
     const stale = isDateStale(run.asOf, referenceDate);
     let coverageStatus: CoverageStatus = "covered";
     if (lev.value === null && cov.value === null) coverageStatus = "missing";

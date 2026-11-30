@@ -377,6 +377,10 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
     expect(screen.getByText("No portfolio holdings loaded")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Load Synthetic Example Portfolio" }));
     expect(screen.getByText("Synthetic Example Portfolio (Exploration Only)")).toBeVisible();
+    const ranking = screen.getByRole("table", { name: "Portfolio vulnerability ranking" });
+    const alpha = within(ranking).getByRole("row", { name: /Alpha Corp/ });
+    expect(within(alpha).getByRole("cell", { name: /3.80x.*FY2025/ })).toBeVisible();
+    expect(within(alpha).getByRole("cell", { name: /4.50x.*FY2025/ })).toBeVisible();
     expect(screen.getAllByText("computed").length).toBeGreaterThanOrEqual(4);
     expect(screen.getByText("computed · what-if")).toBeVisible();
     expect(

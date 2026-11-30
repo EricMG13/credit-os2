@@ -666,8 +666,8 @@ export function PortfolioCommandCenter({ data, issuers, selected, onSelect }: Pr
                           )}
                         </th>
                         <td className="cs-num font-mono">{fmtPct(row.weightPct)}</td>
-                        <td className="cs-num font-mono">{fmtRatio(row.netLeverage)}</td>
-                        <td className="cs-num font-mono">{fmtRatio(row.interestCover)}</td>
+                        <td className="cs-num font-mono">{fmtRatio(row.netLeverage)} {row.netLeveragePeriod}</td>
+                        <td className="cs-num font-mono">{fmtRatio(row.interestCover)} {row.interestCoverPeriod}</td>
                         <td className="cs-num font-mono">
                           {row.maturityYear !== null ? String(row.maturityYear) : "—"}
                         </td>

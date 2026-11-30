@@ -68,7 +68,9 @@ export type VulnerabilityRow = {
   issuer: string;
   weightPct: number;
   netLeverage: number | null;
+  netLeveragePeriod: string | null;
   interestCover: number | null;
+  interestCoverPeriod: string | null;
   maturityYear: number | null;
   currency: string;
   rating: string;
@@ -340,7 +342,9 @@ export function rankVulnerableHoldings(joined: readonly JoinedHolding[]): Vulner
       issuer: row.input.issuer,
       weightPct: row.input.weightPct,
       netLeverage: row.netLeverage,
+      netLeveragePeriod: row.netLeveragePeriod,
       interestCover: row.interestCover,
+      interestCoverPeriod: row.interestCoverPeriod,
       maturityYear: row.input.maturityYear ?? null,
       currency: row.input.currency,
       rating: row.input.rating,
