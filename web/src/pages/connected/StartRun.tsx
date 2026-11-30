@@ -24,12 +24,13 @@ import {
   type Reading,
   type Mode,
 } from "./api";
-import { fileRoles } from "./start/contextSummary";
+import { fileRoles, selectedRunPair } from "./start/contextSummary";
 import { PINS, readAssumptions, sendableAssumptions } from "./start/assumptions";
 import { checkQuestionFocus, runModules } from "./start/focus";
 import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start/rows";
 import { sendableModuleOptions, sendableValuation } from "./start/valuation";
 import { Breadcrumb } from "./layout";
+import { TextLink } from "../run/TextLink";
 import { carryAccepted } from "./start/limits";
 import { CUSTOM, CUSTOM_EFFORTS, OFFERED } from "./start/customSelection";
 import { ANALYST_NAME_RULE, isAnalystName } from "./start/analystName";
@@ -339,8 +340,11 @@ export function StartRun({
         <div className="cs-ops-card max-w-3xl">
           <p className="text-body text-[var(--cs-ink-secondary)]">
             Your Reader profile can view run setup, but only an Analyst or Admin can prepare or
-            submit a run.
+            submit a run. Ask an administrator for an Analyst access passcode.
           </p>
+          <div className="mt-3">
+            <TextLink href="/settings">Account &amp; settings</TextLink>
+          </div>
         </div>
       ) : error ? (
         <div className="mt-2">
@@ -943,10 +947,10 @@ function IntakeForm({
     if (legal !== "none" && !chosen("agreement"))
       throw new FieldProblem("agreement", "Choose the uploaded file that is the agreement.");
     checkEarningsPeriods();
-    const runSettings =
-      level === "advanced"
-        ? { max_turns: Number(turns), model, effort }
-        : { max_turns: 32, model: "gpt", effort: "balanced" };
+    const runSettings = {
+      max_turns: level === "advanced" ? Number(turns) : 32,
+      ...selectedRunPair({ level, run, model, effort, copilotModels }),
+    };
     const answerContext: Context = {
       ...context,
       ...details,
@@ -1156,7 +1160,14 @@ function IntakeForm({
   }
 
   async function submitReviewed() {
-    if (!review || !approved || !checksComplete || (mode === "live" && !cap)) return;
+    if (
+      !review ||
+      !approved ||
+      !checksComplete ||
+      (mode === "synthetic" && review.summary.synthetic_blocker) ||
+      (mode === "live" && !cap)
+    )
+      return;
     if (!reviewCapStands(review, caps, run.pathway)) {
       setReview(undefined);
       setAccepted(new Set());
@@ -1428,13 +1439,14 @@ function IntakeForm({
     copilotModels,
     identity,
     issuerId,
-    submittedBy: effectiveSubmittedBy,
+    submittedBy: signIn ? effectiveSubmittedBy : submittedBy,
     signedIn: signIn,
     run,
     documentRows,
     inspected,
     ignored,
     shownDocs,
+    sectorRv: reading?.sector_rv,
     read: reading !== undefined,
     inspections,
     attachments,

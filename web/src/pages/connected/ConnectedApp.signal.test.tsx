@@ -45,6 +45,8 @@ describe("where the server hosts Signal", () => {
       ["Coverage", "/coverage"],
       ["Run activity", "/runs"],
       ["Signal", "/signal"],
+      ["Account & settings", "/settings"],
+      ["Help", "/help"],
     ]);
     expect(rail().getByRole("link", { name: "Signal" })).toHaveAttribute("aria-current", "page");
     expect(rail().getByRole("link", { name: "Library" })).not.toHaveAttribute("aria-current");
@@ -64,6 +66,11 @@ describe("where the server hosts Signal", () => {
     expect(rail().getByRole("link", { name: "Signal" })).toHaveAttribute("href", "/signal");
     expect(rail().getByRole("link", { name: "Signal" })).not.toHaveAttribute("aria-current");
     expect(rail().getByRole("link", { name: "Library" })).toHaveAttribute("aria-current", "page");
+    expect(rail().getByRole("link", { name: "Help" })).toHaveAttribute("href", "/help");
+    expect(rail().getByRole("link", { name: "Account & settings" })).toHaveAttribute(
+      "href",
+      "/settings",
+    );
     expect(screen.getByRole("main")).toHaveClass("cs-main");
     expect(screen.getByRole("main")).not.toHaveClass("cs-main-bleed");
   });
@@ -90,6 +97,22 @@ describe("without one", () => {
     expect(rail().queryByRole("link", { name: "Signal" })).toBeNull();
     expect(screen.getByRole("main")).toHaveClass("cs-main");
     expect(screen.getByRole("main")).not.toHaveClass("cs-main-bleed");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("utility pages in a read-only connected preview", () => {
+  it.each([
+    ["/help/", "Help"],
+    ["/settings/", "Account & settings"],
+  ])("opens %s directly and marks its navigation link current", async (path, title) => {
+    const fetch = serve();
+    await preloadPage(path, true);
+    render(<ConnectedApp path={path} mode="live" readOnly signal />);
+    expect(await screen.findByRole("heading", { level: 1, name: title })).toBeVisible();
+    expect(document.title).toBe(`${title} — Credit OS`);
+    expect(rail().getByRole("link", { name: title })).toHaveAttribute("aria-current", "page");
+    expect(rail().queryByRole("link", { name: "Signal" })).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
   });
 });

@@ -54,7 +54,20 @@ export type DocumentRecord = {
   signal?: string;
 };
 type Ignored = { source: string; reason: string } | string;
-export type Reading = { error: string; documents: DocumentRecord[]; ignored: Ignored[] };
+export type SectorRvReadiness = {
+  refresh_configured: boolean;
+  workbooks: {
+    source_name: string;
+    classification: "replay_fixture" | "formula_bearing";
+    observation_dates: string[];
+  }[];
+};
+export type Reading = {
+  error: string;
+  documents: DocumentRecord[];
+  ignored: Ignored[];
+  sector_rv?: SectorRvReadiness;
+};
 export type Answers = {
   context: Context;
   modules: string[];
@@ -135,6 +148,8 @@ export type Summary = Reading & {
   host_search?: HostSearchSummary;
   /** Seat support for the exact reviewed pair. */
   copilot_verified?: boolean;
+  /** Why this reviewed draft cannot launch in the local walkthrough service. */
+  synthetic_blocker?: string;
   prior?: { id: string; as_of: string; pathway: string } | null;
   model: string;
   effort: string;

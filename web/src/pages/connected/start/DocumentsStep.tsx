@@ -1,5 +1,6 @@
+import { SectorRvBanner } from "./SectorRvBanner";
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
-import { File05, Folder } from "@untitledui/icons";
+import { ChevronDown, File05, Folder } from "@untitledui/icons";
 import { FileUpload } from "@/components/application/file-upload/file-upload-base";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
@@ -303,6 +304,53 @@ function useFocusAfterRemove(root: RefObject<HTMLDivElement | null>, count: numb
   };
 }
 
+function OptionalPortfolios({ view }: { view: IntakeView }) {
+  const { comparison, standing } = view;
+  const count = comparison.files.length;
+  const standingProblem =
+    standing.problem ||
+    standing.listing?.some((entry) => entry.failure || entry.error) ||
+    Object.values(standing.notes).some((note) => note?.alert);
+  const comparisonProblem =
+    comparison.fileProblem || problemOn(view.problem, "reference_portfolio");
+  return (
+    <details className="group/portfolios min-w-0 rounded-ds-md border border-border-hairline sm:col-span-2">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-ds-md px-4 py-2 outline-focus-ring hover:bg-surface-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 [&::-webkit-details-marker]:hidden">
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="text-body font-medium text-text-primary">Optional portfolios</span>
+          <span className="text-small wrap-anywhere text-text-secondary">
+            {count > 0
+              ? `${comparison.name.trim() || "Comparison portfolio"} · ${String(count)} ${count === 1 ? "file" : "files"} selected`
+              : "Manage standing portfolios or add a comparison for this run."}
+          </span>
+          {standingProblem && (
+            <span className="text-small text-warning-text">
+              Check the standing portfolio details.
+            </span>
+          )}
+          {comparisonProblem && (
+            <span className="text-small text-warning-text">
+              Check the comparison portfolio details.
+            </span>
+          )}
+        </span>
+        <ChevronDown
+          aria-hidden="true"
+          className="size-4 shrink-0 text-text-tertiary group-open/portfolios:rotate-180"
+        />
+      </summary>
+      <div className="grid gap-6 border-t border-border-hairline px-4 py-4">
+        <StandingPortfolios view={standing} />
+        <ComparisonPortfolio
+          view={comparison}
+          problem={view.problem}
+          busy={view.busy !== undefined}
+        />
+      </div>
+    </details>
+  );
+}
+
 export function DocumentFields({
   view,
   folderInput,
@@ -372,6 +420,11 @@ export function DocumentFields({
             </span>
           ) : null}
         </p>
+        <SectorRvBanner
+          readiness={view.sectorRv}
+          liveRun={!view.synthetic}
+          caseKind={view.run.case_kind}
+        />
         {legend.length > 0 && (
           <div aria-hidden="true">
             <Legend items={legend} />
@@ -404,15 +457,6 @@ export function DocumentFields({
           </p>
         )}
       </FileUpload.Root>
-      {view.missing !== undefined && (
-        <MissingForModules missing={view.missing} pathway={view.run.pathway} />
-      )}
-      <StandingPortfolios view={view.standing} />
-      <ComparisonPortfolio
-        view={view.comparison}
-        problem={view.problem}
-        busy={view.busy !== undefined}
-      />
       <div className="grid gap-2 sm:col-span-2">
         <h3 className="text-h4 font-medium">Issuer and case date</h3>
         {view.copy && (
@@ -512,16 +556,6 @@ export function DocumentFields({
         </Labelled>
         <FieldMessage problem={view.problem} field="as_of" />
       </div>
-      <div className="[&_select]:min-h-8 max-[480px]:[&_select]:min-h-11">
-        <SelectField
-          title={ISSUE_CLASSIFICATION}
-          value={view.identity.issue_classification ?? ""}
-          choices={{ "": "Choose classification", ...ISSUE_CLASSES }}
-          onChange={(value) => {
-            view.changeIdentity("issue_classification", value);
-          }}
-        />
-      </div>
       {view.signedIn ? (
         <p className="text-small text-text-secondary">
           {view.submittedBy
@@ -559,6 +593,16 @@ export function DocumentFields({
           </p>
         </div>
       )}
+      <div className="[&_select]:min-h-8 max-[480px]:[&_select]:min-h-11">
+        <SelectField
+          title={ISSUE_CLASSIFICATION}
+          value={view.identity.issue_classification ?? ""}
+          choices={{ "": "Choose classification", ...ISSUE_CLASSES }}
+          onChange={(value) => {
+            view.changeIdentity("issue_classification", value);
+          }}
+        />
+      </div>
       {view.copy ? (
         <Button color="secondary" className={TARGET} onPress={view.resetIssuer}>
           This is a different issuer
@@ -568,6 +612,10 @@ export function DocumentFields({
           Use inputs from latest run
         </Button>
       )}
+      {view.missing !== undefined && (
+        <MissingForModules missing={view.missing} pathway={view.run.pathway} />
+      )}
+      <OptionalPortfolios view={view} />
     </>
   );
 }

@@ -8,7 +8,14 @@ describe("standalone sign-in page", () => {
   it("has the hand-written public copy, exact action, and one safe server error marker", () => {
     expect(page).toContain("<title>Sign in — Credit OS</title>");
     expect(page).toMatch(/<h1\b[^>]*>Sign in with your work account<\/h1>/);
-    expect(page).not.toContain("Use your organisation account");
+    const copy = new DOMParser()
+      .parseFromString(page, "text/html")
+      .body.textContent.replace(/\s+/g, " ");
+    expect(copy).toMatch(
+      /first sign-in with your organisation’s Microsoft work account creates a Reader profile/i,
+    );
+    expect(copy).toMatch(/ask your administrator for an Analyst access passcode/i);
+    expect(page).toContain("Continue with Microsoft");
     expect(page).toContain('href="/auth/start"');
     expect(page.match(/<!-- sign-in-error -->/g)).toHaveLength(1);
     expect(page).toMatch(/:focus-visible\s*\{[^}]*outline:\s*3px solid rgb\(29,\s*78,\s*216\)/i);

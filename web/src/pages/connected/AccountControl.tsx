@@ -1,41 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 
-type ProfileType = "reader" | "analyst" | "admin";
-type Account = { id: number; display_name: string; profile_type: ProfileType; local?: boolean };
-
-function accountFrom(value: unknown): Account | null {
-  if (typeof value !== "object" || value === null || !("account" in value)) return null;
-  const account = value.account;
-  if (typeof account !== "object" || account === null) return null;
-  if (
-    !("id" in account) ||
-    typeof account.id !== "number" ||
-    !Number.isSafeInteger(account.id) ||
-    account.id < 1 ||
-    !("display_name" in account) ||
-    typeof account.display_name !== "string" ||
-    !("profile_type" in account) ||
-    (account.profile_type !== "reader" &&
-      account.profile_type !== "analyst" &&
-      account.profile_type !== "admin")
-  )
-    return null;
-  return {
-    id: account.id,
-    display_name: account.display_name,
-    profile_type: account.profile_type,
-    ...(Object.hasOwn(account, "local") && "local" in account && account.local === true
-      ? { local: true }
-      : {}),
-  };
-}
-
-function profileName(profile: ProfileType) {
-  if (profile === "reader") return "Reader";
-  if (profile === "analyst") return "Analyst";
-  return "Admin";
-}
+import { profileName, readAccount, type Account } from "./account";
 
 function passcodeFailure(status: number) {
   if (status === 401) return "Sign in first to use a passcode.";
@@ -50,17 +16,11 @@ function signOutFailure(status: number) {
   return "You could not be signed out. Try again.";
 }
 
-async function readAccount(): Promise<Account | null> {
-  const response = await fetch("/auth/me", { cache: "no-store" });
-  if (!response.ok) return null;
-  return accountFrom(await response.json());
-}
-
 function redirectToSignIn() {
   window.location.assign("/sign-in");
 }
 
-const PROFILE_GUIDANCE: Record<ProfileType, string> = {
+const PROFILE_GUIDANCE: Record<Account["profile_type"], string> = {
   reader: "Can inspect published reports and Coverage cohorts.",
   analyst: "Can prepare, review, and submit capped runs.",
   admin: "Full run preparation and governance access.",
@@ -203,7 +163,7 @@ export function AccountControl({
                 }}
               >
                 <label className="grid gap-1.5 text-small font-medium text-[var(--cs-ink)]">
-                  Admin passcode
+                  Access passcode
                   <input
                     autoComplete="off"
                     className="min-h-9 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] px-3 text-body text-[var(--cs-ink)] outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"
@@ -216,7 +176,7 @@ export function AccountControl({
                   />
                 </label>
                 <p className="text-caption text-[var(--cs-ink-muted)]">
-                  Enter an owner-issued passcode to elevate your active session role.
+                  Enter the Analyst or Admin code from your administrator.
                 </p>
                 <Button
                   type="submit"

@@ -86,6 +86,7 @@ class Settings:
         "-m",
         "deploy_workflow.owners.cpos_launch",
     )
+    submission_blocker: Callable[[Path, Answers, str], str] | None = None
 
 
 def _local_now() -> datetime:
@@ -355,7 +356,12 @@ class Scheduler:
         actor: submissions.RunActor | None = None,
     ) -> dict[str, Any]:
         """Issue an approved summary; acceptance synchronizes against sealing the draft."""
-        return submissions.summary(self.layout, sid, answers, actor)
+        summary = submissions.summary(self.layout, sid, answers, actor)
+        if self.settings.submission_blocker and summary.get("digest"):
+            files = submissions.files_folder(self.layout, sid)
+            if reason := self.settings.submission_blocker(files, answers, summary["prior_choice"]):
+                summary["synthetic_blocker"] = reason
+        return summary
 
     def _is_run_alive(self, record: Record) -> bool:
         """Check whether ``record`` still has a live launcher process without reaping ``Popen``."""
@@ -723,6 +729,10 @@ class Scheduler:
                 f"the run's cap is now USD {cap}, not the one the summary showed; review the "
                 "summary again"
             )
+        if self.settings.submission_blocker and (
+            reason := self.settings.submission_blocker(sealed, answers, approval.prior)
+        ):
+            raise submissions.Refused(reason)
         (sealed / "context.json").write_bytes(submissions.context_bytes(answers))
         record = Record(
             self._new_id(),

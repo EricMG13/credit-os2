@@ -89,7 +89,10 @@ def test_account_disablement_keeps_sign_in_history_and_revokes_old_sessions(tmp_
         summary = next(row for row in store.account_directory(db) if row["id"] == target.id)
         assert summary["disabled"] is True
         assert summary["signed_in_at"] == "2026-11-27T09:02:00+00:00"
-        store.enable_account(db, target.id)
+        if flow == "operator":
+            store.enable_account(db, target.id)
+        else:
+            assert store.enable_account_as_admin(db, admin.id, target.id)["disabled"] is False
         sessions.mint_session(db, target.id, now=LATEST + timedelta(minutes=1))
         store.enable_account(db, target.id)
         assert _session_lifetimes(db, target.id) == [

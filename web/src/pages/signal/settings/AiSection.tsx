@@ -26,7 +26,7 @@ export function AiSection({ ai }: { ai: SignalAi }) {
         )}
         <div>
           <span className="text-small font-medium text-text-secondary">
-            {spend === null ? "Spend" : spend.title}
+            {spend === null ? "Monthly Signal AI spend" : `${spend.title} · Monthly Signal AI cap`}
           </span>
           <div className="mt-2">
             {spend === null ? (

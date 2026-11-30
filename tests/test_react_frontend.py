@@ -1480,7 +1480,9 @@ def test_credit_snapshot_fingerprint_canonical_and_fallback(
     assert not deliverables._CACHE
 
 
-@pytest.mark.parametrize("page", ["/start", "/runs", "/coverage", "/landing", "/admin"])
+@pytest.mark.parametrize(
+    "page", ["/start", "/runs", "/coverage", "/landing", "/admin", "/help", "/settings"]
+)
 def test_a_client_page_with_a_trailing_slash_is_the_same_page(page: str) -> None:
     # The client router (ConnectedApp routeOf) accepts each with one trailing slash.
     assert _app_page(page)
