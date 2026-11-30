@@ -627,7 +627,7 @@ describe("EarningsQualityLead", () => {
     expect(screen.queryByRole("region", { name: "EBITDA bridge" })).toBeNull();
     expect(screen.getAllByRole("region").length).toBeGreaterThan(2);
     // §1.3: the missing value is shown, its reason is in the source pane.
-    expect(within(tile).getByText("–", { exact: true })).toBeVisible();
+    expect(within(within(tile).getByRole("list")).getByText("–", { exact: true })).toBeVisible();
     expect(within(tile).queryByText("no accepted add-backs")).toBeNull();
     fireEvent.click(within(tile).getByRole("button", { name: "Sources · 1 gap" }));
     expect(

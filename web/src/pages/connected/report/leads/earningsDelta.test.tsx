@@ -1290,7 +1290,7 @@ describe("EarningsDeltaLead with a variance bridge", () => {
     expect(within(listed).getAllByText("Revenue FY2023").length).toBeGreaterThan(0);
     expect(within(listed).getAllByText("Disposals").length).toBeGreaterThan(0);
     // §1.3: the listed row keeps its dash and exact reason via its source pane.
-    expect(within(listed).getByText("–", { exact: true })).toBeVisible();
+    expect(within(within(listed).getByRole("list")).getByText("–", { exact: true })).toBeVisible();
     expect(within(listed).queryByText("not split")).toBeNull();
     fireEvent.click(within(listed).getByRole("button", { name: "Sources · 1 gap" }));
     expect(within(screen.getByRole("dialog")).getByText("Not supplied: not split")).toBeVisible();
