@@ -1,8 +1,9 @@
-"""SEC filings fetched into a submission before Submit, as source files: finding the issuer.
+"""SEC filings fetched into a submission before Submit, as source files: the lookups.
 
 Ruling: ``docs/rulings/2026-11-30-public-filings-at-run-start.md``. An Analyst or Admin asks
-whether filings can be fetched here (``status``) and finds a registrant (``search``); nothing
-here starts a run or calls a model.
+whether filings can be fetched here (``status``), finds a registrant (``search``), lists its
+filings up to the run's as-of date (``filings_of``) and lists one filing's documents
+(``documents``); nothing here starts a run or calls a model.
 
 Rules:
 - Only ``www.sec.gov`` and ``data.sec.gov`` are reached. Every address is built here; the browser
@@ -14,9 +15,17 @@ Rules:
   fetched. Every request takes Signal's one-per-second slot (``filings.claim_slot``), shared with
   Signal's own filing fetches across processes. So the feature exists only where Signal is hosted
   (the live application): elsewhere the service holds no ``Desk`` and ``status`` says why.
-- The company list and a registrant's filing list are kept for ``CACHE_SECONDS`` (at most
-  ``CACHE_ENTRIES`` and ``CACHE_BYTES``), so a search does not ask the SEC again. A desk makes at
-  most ``SLOTS`` SEC requests at once and refuses the next.
+- A filing filed after the as-of date is not listed.
+- The company list, a registrant's filing list and a filing's index are kept for
+  ``CACHE_SECONDS`` (at most ``CACHE_ENTRIES`` and ``CACHE_BYTES``), so choosing filings does not
+  ask the SEC again. A desk makes at most ``SLOTS`` SEC requests at once and refuses the next.
+
+Default selection (ruling, rule 6): the latest annual report filed by the as-of date, each
+quarterly report filed after it, and each 8-K with item 2.02 (results) filed after it. For such
+an 8-K the file wanted is its earnings release, the filing's EX-99.1 exhibit (``release``).
+Debt documents (rule 7) are a filing's EX-4 and EX-10 exhibits (``debt``); the filings that may
+carry them are marked ``agreements``: annual and quarterly reports, and 8-Ks with item 1.01 or
+2.03. Older agreements a report only cites are found by listing the older filing's documents.
 """
 
 from __future__ import annotations
@@ -28,10 +37,11 @@ import socket
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
-from pathlib import Path
+from datetime import UTC, date, datetime
+from html.parser import HTMLParser
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -42,6 +52,8 @@ from deploy_workflow.signal import fetch, filings, store
 __all__ = [
     "Desk",
     "Wiring",
+    "documents",
+    "filings_of",
     "search",
     "status",
 ]
@@ -52,14 +64,34 @@ SEC_WWW = "www.sec.gov"
 SEC_DATA = "data.sec.gov"
 TICKERS_URL = f"https://{SEC_WWW}/files/company_tickers.json"
 SUBMISSIONS_URL = f"https://{SEC_DATA}/submissions/CIK{{cik}}.json"
+ARCHIVE_URL = f"https://{SEC_WWW}/Archives/edgar/data/{{cik}}/{{folder}}"
 USER_AGENT = "Mozilla/5.0 (compatible; credit-os-public-filings/1.0)"
 LIST_BYTES = 8 * 1024 * 1024
+INDEX_BYTES = 2 * 1024 * 1024
 LIST_SECONDS = 30
 CACHE_SECONDS = 600.0
 CACHE_ENTRIES = 64
 CACHE_BYTES = 64 * 1024 * 1024  # what the cache holds at most, all entries together
 SLOTS = 3  # SEC requests one desk makes at once; another is refused, never queued
 MAX_MATCHES = 20
+MAX_ROWS = 120
+ANNUAL = frozenset({"10-K", "10-KT", "20-F", "40-F"})
+QUARTERLY = frozenset({"10-Q"})
+CURRENT = frozenset({"8-K", "6-K"})
+LISTED = (
+    ANNUAL | QUARTERLY | CURRENT | frozenset(f"{form}/A" for form in ANNUAL | QUARTERLY | CURRENT)
+)
+RESULTS_ITEM = "2.02"
+AGREEMENT_ITEMS = frozenset({"1.01", "2.03"})
+RELEASE_TYPE = "EX-99.1"
+DEBT_PREFIXES = ("EX-4", "EX-10")
+_HTML = frozenset({"text/html", "application/xhtml+xml"})
+MEDIA_BY_SUFFIX: Mapping[str, frozenset[str]] = {
+    ".htm": _HTML,
+    ".html": _HTML,
+    ".txt": frozenset({"text/plain"}),
+    ".pdf": frozenset({"application/pdf"}),
+}
 _JSON = frozenset({"application/json"})
 
 NOT_HOSTED = (
@@ -75,6 +107,13 @@ BUSY = "Other filings are being fetched from the SEC right now. Try again in a m
 AVAILABLE = filings.WITH_CONTACT
 
 _CIK = re.compile(r"[0-9]{1,10}")
+_ACCESSION = re.compile(r"[0-9]{10}-[0-9]{2}-[0-9]{6}")
+_DOCUMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,150}")
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_TYPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .()-]{0,39}")  # EX-99.1, 10-K, EX-101.SCH
+_FORM = re.compile(r"[A-Za-z0-9][A-Za-z0-9 /.-]{0,19}")
+_ITEM = re.compile(r"[0-9]{1,2}\.[0-9]{2}")
+INDEX_TABLE = "Document Format Files"  # the summary of the index page's documents table
 _TEXT_LIMIT = 200
 
 
@@ -142,6 +181,30 @@ class _Kind:
 
 _COMPANIES = _Kind("SEC company list", "application/json", LIST_BYTES, LIST_SECONDS, _JSON)
 _FILINGS = _Kind("SEC filing list", "application/json", LIST_BYTES, LIST_SECONDS, _JSON)
+_INDEX = _Kind("SEC filing index", "text/html", INDEX_BYTES, LIST_SECONDS, _HTML)
+
+
+@dataclass(frozen=True)
+class Filing:
+    """One row of a registrant's filing list."""
+
+    accession: str
+    form: str
+    filed: str
+    period: str
+    items: tuple[str, ...]
+    document: str  # the primary document; "" when it is not a plain file name
+    description: str
+
+
+@dataclass(frozen=True)
+class Document:
+    """One row of a filing's index: a document and its type in the filing."""
+
+    document: str
+    type: str
+    description: str
+    size: int | None
 
 
 def _plain(text: object, limit: int = _TEXT_LIMIT) -> str:
@@ -155,6 +218,12 @@ def _ten(cik: str) -> str:
     if not isinstance(cik, str) or not _CIK.fullmatch(cik.strip()):
         raise Refused("a registrant number is 1 to 10 digits")
     return f"{int(cik.strip()):010d}"
+
+
+def _accession(text: str) -> str:
+    if not isinstance(text, str) or not _ACCESSION.fullmatch(text):
+        raise Refused("a filing number has the form 0001590895-26-000010")
+    return text
 
 
 def _media(content_type: str | None) -> str:
@@ -315,6 +384,9 @@ def _matches(rows: list[tuple[str, str, str]], wanted: str) -> list[dict[str, st
     ]
 
 
+# --- a registrant's filings ------------------------------------------------------------------
+
+
 def _registrant(doc: object) -> tuple[str, list[str]]:
     if not isinstance(doc, dict):
         raise Refused(f"The {_FILINGS.what} could not be read.")
@@ -323,3 +395,237 @@ def _registrant(doc: object) -> tuple[str, list[str]]:
         [_plain(t, 20) for t in tickers if isinstance(t, str)] if isinstance(tickers, list) else []
     )
     return _plain(doc.get("name") or "", 120), shown
+
+
+def _column(recent: Mapping[str, Any], key: str, length: int) -> list[Any]:
+    """One column of the filing list; a column the list does not have is blank."""
+    values = recent.get(key)
+    return values if isinstance(values, list) and len(values) == length else [""] * length
+
+
+def _filing(row: Mapping[str, Any]) -> Filing | None:
+    accession, form, filed = row["accessionNumber"], row["form"], row["filingDate"]
+    if not all(isinstance(value, str) for value in (accession, form, filed)):
+        return None
+    if not (_ACCESSION.fullmatch(accession) and _FORM.fullmatch(form) and _DAY.fullmatch(filed)):
+        return None
+    items = row["items"] if isinstance(row["items"], str) else ""
+    period, document = row["reportDate"], row["primaryDocument"]
+    return Filing(
+        accession,
+        form,
+        filed,
+        period if isinstance(period, str) and _DAY.fullmatch(period) else "",
+        tuple(item.strip() for item in items.split(",") if _ITEM.fullmatch(item.strip())),
+        document if isinstance(document, str) and _DOCUMENT.fullmatch(document) else "",
+        _plain(row["primaryDocDescription"] or "", 120),
+    )
+
+
+def _all_filings(doc: object) -> list[Filing]:
+    """Every well-formed row of a filing list's recent filings, newest first."""
+    listing = doc.get("filings") if isinstance(doc, dict) else None
+    recent = listing.get("recent") if isinstance(listing, dict) else None
+    numbers = recent.get("accessionNumber") if isinstance(recent, dict) else None
+    if not isinstance(recent, dict) or not isinstance(numbers, list):
+        raise Refused(f"The {_FILINGS.what} could not be read.")
+    keys = (
+        "accessionNumber",
+        "form",
+        "filingDate",
+        "reportDate",
+        "items",
+        "primaryDocument",
+        "primaryDocDescription",
+    )
+    columns = {key: _column(recent, key, len(numbers)) for key in keys}
+    rows = [
+        _filing({key: columns[key][index] for key in keys})
+        for index in range(len(numbers))  # one row per filing number
+    ]
+    found = [row for row in rows if row is not None]
+    return sorted(found, key=lambda row: (row.filed, row.accession), reverse=True)
+
+
+def _preselected(rows: list[Filing]) -> set[str]:
+    """The default selection (ruling, rule 6), among rows already cut at the as-of date: the
+    latest annual report, each quarterly report and results 8-K filed after it. A report whose
+    document is not a plain file name cannot be fetched whole and is left for the analyst."""
+    annual = next((row for row in rows if row.form in ANNUAL), None)
+    if annual is None:
+        return set()
+    after = [row for row in rows if row.filed > annual.filed]
+    reports = [annual, *(row for row in after if row.form in QUARTERLY)]
+    results = {row.accession for row in after if _is_results(row)}
+    return {row.accession for row in reports if row.document} | results
+
+
+def _is_results(row: Filing) -> bool:
+    return row.form == "8-K" and RESULTS_ITEM in row.items
+
+
+def _may_hold_agreements(row: Filing) -> bool:
+    base = row.form.removesuffix("/A")
+    if base in ANNUAL or base in QUARTERLY:
+        return True
+    return base == "8-K" and bool(AGREEMENT_ITEMS.intersection(row.items))
+
+
+def _listing(desk: Desk, cik: str) -> tuple[object, list[Filing]]:
+    doc = _json(_get(desk, SUBMISSIONS_URL.format(cik=cik), _FILINGS), _FILINGS.what)
+    return doc, [row for row in _all_filings(doc) if row.form in LISTED]
+
+
+def filings_of(desk: Desk, cik: object, as_of: date) -> dict[str, Any]:
+    """A registrant's periodic and current reports filed by ``as_of``, newest first, each marked
+    as preselected, an earnings release, or a filing that may carry debt documents."""
+    ten = _ten(cik if isinstance(cik, str) else "")
+    doc, rows = _listing(desk, ten)
+    name, tickers = _registrant(doc)
+    shown = [row for row in rows if row.filed <= as_of.isoformat()]
+    chosen = _preselected(shown)
+    return {
+        "cik": ten,
+        "name": name,
+        "tickers": tickers,
+        "as_of": as_of.isoformat(),
+        "later": len(rows) - len(shown),
+        "more": max(0, len(shown) - MAX_ROWS),
+        "rows": [
+            {
+                "accession": row.accession,
+                "form": row.form,
+                "filed": row.filed,
+                "period": row.period,
+                "items": list(row.items),
+                "document": row.document,
+                "description": row.description,
+                "release": _is_results(row),
+                "agreements": _may_hold_agreements(row),
+                "preselected": row.accession in chosen,
+            }
+            for row in shown[:MAX_ROWS]
+        ],
+    }
+
+
+def _filed_by(desk: Desk, cik: str, accession: str, as_of: date) -> Filing:
+    """The listed filing ``accession`` of ``cik``; ``Refused`` when it is not one filed by
+    ``as_of``."""
+    _, rows = _listing(desk, cik)
+    found = next((row for row in rows if row.accession == accession), None)
+    if found is None:
+        raise Refused("That filing is not among the registrant's listed filings.")
+    if found.filed > as_of.isoformat():
+        raise Refused(f"That filing was filed on {found.filed}, after the as-of date.")
+    return found
+
+
+# --- a filing's documents --------------------------------------------------------------------
+
+
+class _IndexTable(HTMLParser):
+    """The rows of an index page's documents table (``INDEX_TABLE``), each the text of its cells.
+    The standard library's parser reads the page once, so its time grows with the page's size
+    and never with the square of it, whatever the page holds."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[list[str]] = []
+        self._depth = 0  # tables open from the documents table inward; 0 outside it
+        self._done = False
+        self._cells: list[str] | None = None
+        self._text: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self._done:
+            return
+        if tag == "table" and (self._depth or dict(attrs).get("summary") == INDEX_TABLE):
+            self._depth += 1
+        elif self._depth == 1 and tag == "tr":
+            self._cells = []
+        elif self._depth == 1 and tag == "td" and self._cells is not None:
+            self._text = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._done or not self._depth:
+            return
+        if tag == "table":
+            self._depth -= 1
+            self._done = self._depth == 0
+        elif tag == "td" and self._text is not None and self._cells is not None:
+            self._cells.append(" ".join("".join(self._text).split()))
+            self._text = None
+        elif tag == "tr" and self._cells is not None:
+            self.rows.append(self._cells)
+            self._cells = None
+
+    def handle_data(self, data: str) -> None:
+        if self._text is not None:
+            self._text.append(data)
+
+
+def _index_rows(page: str) -> list[Document]:
+    """The documents of an index page's "Document Format Files" table that a run can read."""
+    table = _IndexTable()
+    table.feed(page)
+    table.close()
+    rows: list[Document] = []
+    for cells in table.rows:
+        if len(cells) < 4:
+            continue
+        name, kind = cells[2].split(" ")[0], cells[3]
+        readable = PurePosixPath(name).suffix.lower() in MEDIA_BY_SUFFIX
+        if _DOCUMENT.fullmatch(name) and ".." not in name and _TYPE.fullmatch(kind) and readable:
+            size = cells[4] if len(cells) > 4 else ""
+            described = _plain(cells[1], 120)
+            rows.append(Document(name, kind, described, int(size) if size.isdigit() else None))
+    return rows
+
+
+def _index(desk: Desk, cik: str, filing: Filing) -> list[Document]:
+    folder = ARCHIVE_URL.format(cik=int(cik), folder=filing.accession.replace("-", ""))
+    raw = _get(desk, f"{folder}/{filing.accession}-index.htm", _INDEX)
+    found = _index_rows(raw.decode("utf-8", "replace"))
+    if not found:
+        raise Refused("The SEC filing index lists no document a run can read.")
+    return found
+
+
+def _is_debt(kind: str) -> bool:
+    return kind.upper().startswith(DEBT_PREFIXES)
+
+
+def documents(desk: Desk, cik: object, accession: object, as_of: date) -> dict[str, Any]:
+    """The documents of one listed filing, each marked as an earnings release or a debt
+    document."""
+    ten = _ten(cik if isinstance(cik, str) else "")
+    filing = _filed_by(
+        desk, ten, _accession(accession if isinstance(accession, str) else ""), as_of
+    )
+    return {
+        "accession": filing.accession,
+        "form": filing.form,
+        "filed": filing.filed,
+        "documents": [
+            {
+                "document": row.document,
+                "type": row.type,
+                "description": row.description,
+                "size": row.size,
+                "release": row.type.upper() == RELEASE_TYPE,
+                "debt": _is_debt(row.type),
+            }
+            for row in _index(desk, ten, filing)
+        ],
+    }
+
+
+def as_of_date(text: object) -> date:
+    """An as-of date in YYYY-MM-DD form; ``Refused`` otherwise."""
+    if not isinstance(text, str) or not _DAY.fullmatch(text):
+        raise Refused("Set the as-of date first: filings filed after it are not offered.")
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise Refused("Set the as-of date first: filings filed after it are not offered.") from None

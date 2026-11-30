@@ -6,7 +6,7 @@ its output stream, and every SEC request is answered by an injected connector an
 pacing slot's wait is recorded, never slept. The filing list and the 8-K index are RETAINED SEC
 responses for Caesars Entertainment (tests/fixtures/sec-edgar/README.md); the 10-K index is
 DERIVED from a retained page, and the company list and every document body are SYNTHETIC. No
-provider is called. The fixtures `box` and `offline` are registered by
+provider is called. The fixtures `box`, `offline` and `served` are registered by
 `pytest_plugins = ["inbox_fixtures", "public_filings_fixtures"]` in each test module.
 """
 
@@ -16,6 +16,7 @@ import http.client
 import io
 import json
 import socket
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -213,6 +214,11 @@ def get(box: Box, action: str, **query: str) -> Answer:
     return call(box, "GET", f"/api/public-filings/{action}?{urllib.parse.urlencode(query)}")
 
 
+def fetch_doc(box: Box, sid: str, accession: str, document: str, as_of: str) -> Answer:
+    ask = {"cik": "1590895", "accession": accession, "document": document, "as_of": as_of}
+    return call(box, "POST", f"/api/submissions/{sid}/public-filings", json.dumps(ask).encode())
+
+
 def set_contact(root: Path, contact: str | None) -> None:
     db = store.open_db(root)
     try:
@@ -241,3 +247,64 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
     monkeypatch.setattr(socket, "create_connection", refuse)
+
+
+def new_submission(box: Box) -> str:
+    got = call(box, "POST", "/api/submissions")
+    assert got.status == 200
+    return str(got.json()["id"])
+
+
+@dataclass
+class Served:
+    """The run-start service on a real loopback port, its SEC desk on the fake SEC."""
+
+    server: Any
+    watcher: Scheduler
+    root: Path
+
+    def call(self, method: str, path: str, body: object = None) -> Answer:
+        host = f"127.0.0.1:{self.server.server_address[1]}"
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(f"http://{host}{path}", data=data, method=method)
+        if method != "GET":
+            request.add_header("Origin", f"http://{host}")
+        if path.endswith(("/summary", "/submit")):
+            request.add_header("X-Shown-Cap", "30")  # Full's cap, as the page shows it
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return Answer(response.status, response.read())
+        except urllib.error.HTTPError as error:
+            return Answer(error.code, error.read())
+
+    def fetched(self, as_of: str = "2026-11-30") -> str:
+        sid = self.call("POST", "/api/submissions").json()["id"]
+        ask = {"cik": "1590895", "accession": Q3_RESULTS, "document": RELEASE, "as_of": as_of}
+        got = self.call("POST", f"/api/submissions/{sid}/public-filings", ask)
+        assert got.status == 200, got.body
+        return str(sid)
+
+
+@pytest.fixture
+def served(root: Path, fake_env: Callable[[dict[str, Any]], None]) -> Iterator[Served]:
+    fake_env({"sleep": 30})
+    set_contact(root, CONTACT)
+    sec, pace = Sec(), Pace()
+    watcher = Scheduler(settings(root))
+    server = service.make_server(watcher, "127.0.0.1", 0)
+    server.public = public_sources.Desk(  # type: ignore[attr-defined]
+        root, public_sources.Wiring(sec, sec.resolve, lambda: 1000.0, pace, lambda: NOW)
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield Served(server, watcher, root)
+    server.shutdown()
+    server.server_close()
+    watcher.close()
+
+
+def answers_as_of(as_of: str) -> dict[str, Any]:
+    from test_run_start_service import answers_for
+
+    answers = answers_for()
+    answers["context"]["run"]["as_of"] = as_of
+    return answers
