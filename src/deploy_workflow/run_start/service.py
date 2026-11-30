@@ -549,7 +549,9 @@ class Handler(http_base.Handler):
             _, folder = prior.source(self._layout, run)
             if folder is None:
                 raise submissions.Refused(_NO_FILES)
-            return submissions.carry(self._layout, sid, folder, leave_out)
+            copied = submissions.carry(self._layout, sid, folder, leave_out)
+            public_sources.carried(self._layout, sid, run)
+            return copied
 
         raise Reply(200, self._guarded(copy))
 

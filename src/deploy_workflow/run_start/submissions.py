@@ -2558,6 +2558,7 @@ def cleanup_staged_resume(layout: Layout, new_id: str, *, include_ref: bool = Tr
     """Remove all staged folders for ``new_id`` on rollback."""
     _require_run_id(new_id)
     targets = [layout.drops / new_id, layout.runs / new_id]
+    targets.append(public_origin.run_file(layout.engine, new_id))
     if include_ref:
         targets.append(layout.engine / "reference_portfolios" / "runs" / new_id)
     for target in targets:
@@ -2648,6 +2649,8 @@ def stage_resume_files(
         os.replace(run_stage, run_final)
         if ref_stage is not None and ref_final is not None:
             os.replace(ref_stage, ref_final)
+        # The fetched files' origins go with the copied drop; each is re-checked when read.
+        public_origin.copy_run(layout.engine, old_id, new_id)
         return drop_final, run_final, ref_final
     except BaseException:
         for temp_path in (drop_stage, run_stage, ref_stage):

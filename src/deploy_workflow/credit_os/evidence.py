@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
+from deploy_workflow import public_origin
 from deploy_workflow.credit_os.source import (
     HANDOFF_NAME,
     describe,
@@ -334,6 +335,26 @@ def run_script_checks(
     return found
 
 
+def fetched_origins(
+    engine: Path, folder: str, supplied: dict[str, Any]
+) -> dict[str, dict[str, str]]:
+    """Where each file the start page fetched for the run came from, by the name the run pins it
+    under (``public_origin.pinned_name``). Only a file whose bytes in the run's drop folder are
+    still those fetched has an origin (``public_origin.read_run``). A file pinned under its own
+    name must also be pinned with the fetched hash; a converted HTML filing is pinned with its
+    text's hash, so its drop bytes are what is checked."""
+    found: dict[str, dict[str, str]] = {}
+    for origin in public_origin.read_run(engine, folder):
+        name = public_origin.pinned_name(origin)
+        pin = supplied.get(name)
+        if not isinstance(pin, dict):
+            continue
+        if name == origin.name and pin.get("sha256") != origin.sha256:
+            continue
+        found[name] = origin.shown()
+    return found
+
+
 class EvidenceReads(NamedTuple):
     """What the store holds when Evidence is built: the workspace root, the outputs, the parsed
     handoffs by hash and the models."""
@@ -382,6 +403,7 @@ def run_evidence(
         for name in names:
             if names_file(text, name):
                 read_by.setdefault(name, []).append(module)
+    origins = fetched_origins(held.root, folder, supplied)
     rows = [
         {
             "name": name,
@@ -391,6 +413,7 @@ def run_evidence(
             "type": file_type(name),
             "documentDate": dates.get(name),
             "readBy": read_by.get(name, []),
+            "origin": origins.get(name),
         }
         for name in names
     ]

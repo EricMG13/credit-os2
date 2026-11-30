@@ -1,8 +1,8 @@
 """Where a source file fetched from a public filing system came from: one record per file.
 
-The start page writes these records beside a submission's files when it fetches a filing into
-the submission (``run_start.public_sources``). Ruling:
-``docs/rulings/2026-11-30-public-filings-at-run-start.md``.
+The start page writes these records when it fetches a filing into a submission
+(``run_start.public_sources``), keeps them for the run at Submit, and the Evidence page reads them
+(``credit_os.evidence``). Ruling: ``docs/rulings/2026-11-30-public-filings-at-run-start.md``.
 
 A record is a claim about bytes: it names the stored file and the SHA-256 of the bytes fetched. A
 reader shows it only while the stored file still has those bytes, so a file replaced, removed or
@@ -18,10 +18,11 @@ import os
 import re
 import uuid
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 SCHEMA = "public-sources/1"
+FOLDER = "public_sources"  # under the engine folder: <run id>.json, one per run
 SUBMISSION_FILE = "public_sources.json"  # beside a submission's files, never among them
 PROVIDER_SEC = "SEC EDGAR"
 _CHUNK = 1024 * 1024
@@ -33,6 +34,9 @@ _INSTANT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _SEC_ADDRESS = re.compile(
     r"https://www\.sec\.gov/Archives/edgar/data/[0-9]{1,10}/[0-9]{18}/[A-Za-z0-9][A-Za-z0-9._-]{0,150}"
 )
+# What the launcher reads as text pages and pins as ``<name>.jsonl`` (a subset of
+# ``owners.cpos_launch.CONVERTED_SUFFIXES``, the suffixes a fetched filing can have).
+CONVERTED_SUFFIXES = frozenset({".htm", ".html"})
 _TEXT = re.compile(r"[\x20-\x7e]{1,40}")
 _RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
 
@@ -139,6 +143,13 @@ def still_held(origins: list[Origin], folder: Path) -> list[Origin]:
     return [o for o in origins if file_sha256(folder.joinpath(*o.name.split("/"))) == o.sha256]
 
 
+def pinned_name(origin: Origin) -> str:
+    """The name the launcher pins the fetched file under: ``<name>.jsonl`` for a file it reads as
+    text pages, the stored name otherwise."""
+    converted = PurePosixPath(origin.name).suffix.lower() in CONVERTED_SUFFIXES
+    return f"{origin.name}.jsonl" if converted else origin.name
+
+
 def read_file(path: Path) -> list[Origin]:
     """The well-formed records of a record file; [] when there is none or it cannot be read."""
     if path.is_symlink() or not path.is_file():
@@ -155,6 +166,13 @@ def submission_records(files: Path) -> list[Origin]:
     return still_held(read_file(files.parent / SUBMISSION_FILE), files)
 
 
+def run_file(engine: Path, run_id: str) -> Path:
+    """Where a run's records are kept: ``<engine>/public_sources/<run id>.json``."""
+    if not _RUN_ID.fullmatch(run_id) or run_id in (".", ".."):
+        raise ValueError(f"not a run id: {run_id!r}")
+    return engine / FOLDER / f"{run_id}.json"
+
+
 def write_atomic(path: Path, data: bytes) -> None:
     """Write ``data`` to ``path`` through a temporary name beside it, renamed into place."""
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
@@ -163,3 +181,27 @@ def write_atomic(path: Path, data: bytes) -> None:
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def copy_run(engine: Path, earlier: str, later: str) -> None:
+    """Keep an earlier run's records for a run made from it (a resume, whose drop folder is a
+    verified copy of the earlier one). Nothing is written when the earlier run has none; the
+    records are checked against the later run's own drop folder whenever they are read."""
+    source = run_file(engine, earlier)
+    if source.is_symlink() or not source.is_file():
+        return
+    origins = loads(source.read_bytes())
+    if origins:
+        target = run_file(engine, later)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(target, dumps(origins))
+
+
+def read_run(engine: Path, run_id: str) -> list[Origin]:
+    """A run's records whose file in the run's drop folder still has the fetched bytes; [] when
+    the run has none, or its record file cannot be read."""
+    try:
+        path = run_file(engine, run_id)
+    except ValueError:
+        return []
+    return still_held(read_file(path), engine / "drops" / run_id)
