@@ -4,17 +4,16 @@ import cases from "./periodLabel.cases.json";
 import { periodLabel, type PeriodNotation } from "./periodLabel";
 import { orderPeriods } from "./periodOrder";
 
-it.each(cases as [string, PeriodNotation | null, string][])(
-  "draws %s (%j) as %s",
-  (written, notation, expected) => {
-    expect(periodLabel(written, notation ?? undefined)).toBe(expected);
-  },
-);
+const answerKey = cases as [string, PeriodNotation | null, string][];
+
+it.each(answerKey)("draws %s (%j) as %s", (written, notation, expected) => {
+  expect(periodLabel(written, notation ?? undefined)).toBe(expected);
+});
 
 it("orders the untouched written labels even when a compact label loses an exact date", () => {
   const labels = fc.oneof(
     fc.integer({ min: 1900, max: 2099 }).map((year) => `FY${String(year)}`),
-    fc.constantFrom(...cases.map((row) => String(row[0]))),
+    fc.constantFrom(...answerKey.map(([written]) => written)),
     fc.string(),
   );
   fc.assert(
