@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-30 — Local backlog reconciliation on `7ec20130b`
+
+- Rechecked the two failing weekly-suite files from `71e13372`. A clean archive of `7ec20130b` passed all 58 focused cases on Ubuntu 24.04 x86-64 under emulation with Python 3.13.15, uv 0.12.5 and locked dev/work-pc dependencies. This covers standing portfolios and the two audit-manifest failures.
+- Five GBP/CHF synthetic issuer cases passed in Chrome against the clean build of the same revision. Checks covered amounts, missing exchange rates, limitations and evidence placement. The office proxy, hosted Signal log, Sector RV refresh, reader hold, Copilot adapter and pricing regressions passed 334 focused cases.
+- The local historical Sector RV fixture, README and tests matched the retained RV-01 copies byte for byte. Both replay tests passed. RV-11 keeps those files local. Licensed workbook refresh, real tenant access and paid runs remain deployment checks.
+
 ## 2026-11-29 — Weaker Modules PR 2: CP-DR Valuation Peer Pack (`TDR.6`/`TDR.7`) & `CP-1C` Dual-EV / Comparability Guards
 
 - Base `origin/main` (`b7148c7b0`), branch `feat/weaker-modules-pr2-valuation` (ledger run `weaker-modules-pr1a-2026-11-29-r2`: `task-2-1` and `task-2-2` settled & accepted; `docs/reuse/selected-methods/`, `src/deploy_workflow/method_scripts_cp3_ev.py` [deferred to PR 3 Task 3.2], `src/deploy_workflow/research/peers.py`, `src/deploy_workflow/owners/cp1c.py`, `web_allowlist.json`, `pyproject.toml`, `uv.lock`, and `web/` untouched).

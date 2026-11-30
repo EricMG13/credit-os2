@@ -31,10 +31,10 @@ Owner decisions, 2026-11-25:
 | 6 | Read-only Signal snapshot for offline pages: stories only, no threads, comments or posting. May not be needed now that colleagues use the live app; owner to confirm | This repository | Not started |
 | 7 | **Full deployment: Entra app registration limited to the organisation's own tenant, tenant and client ids, the network address, a certificate colleagues' browsers trust, any firewall rule, and a sign-in with real work accounts from a colleague's PC** | **Work PC only, with IT** | Not started |
 | 8 | Security audit of the sign-in code with `cloudflare/security-audit-skill` once items 2 to 5 exist | This repository | Not started |
-| 14 | Serve the app on the office network over HTTPS: a `--host` option refused unless sign-in is on and a certificate is configured, plus the per-address request limits. Proved here with a test certificate | This repository, then work PC with IT | Not started |
+| 14 | Serve office users over the IT-managed HTTPS reverse proxy with a fixed public origin and request limits. | Repository implementation complete. Office IT owns deployment. | D-06 selected the proxy. The app and standalone Run Start listener bind to loopback. Offline proxy-origin, session and protected-route tests passed. Item 7 covers the trusted certificate and real tenant sign-in from a colleague’s PC. |
 | 15 | Before sign-in can switch on (slice 3): the account store's folder check on Windows and for access-control lists, which slice 1 leaves unchecked (ruling R17 in #108); a person whose display name and bracketed name are both taken cannot register, and display names have no cap while Signal cuts user names at 60 characters (#108 pre-merge review L1, L2) | This repository; Windows check on the work PC | Done in #119 (folder rules in `store.open_db`: Linux POSIX ACL refused, Windows folder inside `%LOCALAPPDATA%`; display names first free of three candidates, at most 60 characters). Left: run the Windows rule on the work PC; macOS ACLs stay unchecked |
 | 22 | **Before slice 3 ships:** `http_base` logs every request line with its query string at INFO, so `/auth/callback?code=…` would write the Entra authorization code to the log (#119 pre-merge review, Info A) | This repository | Merged in #129. The loopback regression checked access, parser and service errors. |
-| 23 | The run-start server (`python -m deploy_workflow.run_start --root <shared> --host <address>`) serves the run routes with no sign-in on any address that is not a wildcard; slice 2 gates only the application server (#119 security review, P1; predates it). Decide before slice 7 | This repository | Owner's call |
+| 23 | Restrict the standalone Run Start listener to loopback before office rollout. | This repository | Complete. `tests/test_office_proxy_origin.py` checks refusal of network and wildcard addresses through the command and server entry points. |
 | 24 | Slice 2's parked Low and Info items, in one batch after the last slice: a test for the order of the start-up checks; a simulated case-variant test that runs on CI's Ubuntu runner; `sessions.last_used_at` holds the sign-in time (rename, or say so before slice 5 shows it); a deleted store is re-created by the next request; `BEFORE ACCOUNTS` accepted as a display name; the store checks its own folder and file, not their ancestors; a quoted, escaped cookie value decodes to the same token; `_is_inside` can raise if `--root` vanishes mid-check, and the raw-spelling identity check has no test; small test tidy-ups (T1 I1–I3, T2 I1) (#119) | This repository | Merged in #147, with the other open sign-in Lows. Left: the store does not check its folder's ancestors (owner); display-name cuts can split a grapheme (no standard-library segmentation; a dependency would need a ruling) |
 | 25 | Slice 3's session cookie: no other cookie name may contain `credit_os_session` (any second occurrence signs the request out), and its attributes must settle cookie tossing from another localhost port, which can overwrite the session with an attacker's own valid token (#119 security review I2, I5) | This repository | Offline guard implemented in slice 3. The flow cookie uses a distinct name, and the ordinary HTTP launcher refuses configured sign-in. The loopback proof runs the real flow with an explicit test provider. Real activation on a dedicated HTTPS hostname is work-PC rollout, outside this build. |
 
@@ -51,9 +51,9 @@ Left by ericmg13/credit-os2#83 (merged 2026-11-25). The approved background-fetc
 
 | # | Item | Where it can be done | Status |
 |---|---|---|---|
-| 9 | Logging: in the application Signal's log lines have no file and no timestamp. Errors reach only the terminal and information lines are dropped, while its status and refusals say "see the log". Write them to a log a reader can find | This repository | Not started |
+| 9 | Give analysts a persistent timestamped log for hosted Signal messages and errors. | This repository | Complete. The hosted process writes a rotating `signal.log` in the application logs directory. `tests/test_hosted_signal_log.py` covers the installed handler. Item 13 covers the first witnessed live fetch. |
 | 10 | Drive hosted Signal in a real browser: feed, groups, threads, digests, settings, issuer pages, the Filings tab, the market card and logos | This repository | Not started |
-| 11 | `tests/test_reporting_currency_proof.py` failed 2 of 5 on main at `51687ad` (reported by the PR 83 session; a browser-marked test CI's fast job does not run). Confirm on current main and fix | This repository | On main 06e1c997 all five browser cases stopped during fixture setup. CP-1 refused the synthetic T4.18 table without the required Asset type column. Forecast assertions still need a rerun after fixture repair. |
+| 11 | Verify GBP and CHF amounts, unavailable conversion rates and source traces in the issuer library. | This repository | Closed on `7ec20130b`. Five Chrome cases in `tests/test_reporting_currency_proof.py` passed with synthetic issuer handoffs, including the missing-rate limitation and the Evidence locator. |
 | 27 | Previously reported Signal run-once failure with AI off and two stories in scope | This repository | Passed at 06e1c997 with locked web dependencies and a loopback app. Review related #150 changes during integration. |
 | 12 | Independent review of the parts PR 83 listed as unreviewed: the logo service and the React wiring for issuers, filings, the market post and logos | This repository | Not started |
 | 13 | First live fetch by the hosted loop, and the first paid AI pass, each watched | Work PC, owner present | Not started |
@@ -87,7 +87,7 @@ the Bloomberg reset and refresh status when the maintained book is selected.
 
 | # | Item | Where it can be done | Status |
 |---|---|---|---|
-| 26 | **Reset and refresh the Sector RV book's Bloomberg formulas for every live run that uses the book.** CP-OS waits for an authenticated refresh before any dependent module reads the data, verifies the required results and pins one values snapshot for the run. Record refresh time separately from market observation dates. Surface unavailable or unresolved results as gaps and continue independent work. Prove two consecutive runs each request their own refresh and that a failed refresh cannot pass cached values as fresh. | App integration in this repository, live Bloomberg proof on the Work PC | Refresh integration remains open. RV-01 workbook replay and source-handling repairs were verified locally at 4d8e5b47. RV-11 keeps that candidate private. |
+| 26 | Reset and refresh the maintained Sector RV input on each live run using the book. Record the refresh separately from the market observation date and withhold stale values when refresh fails. | CP-OS integration here, licensed Excel on the Work PC | Adapter implemented and verified offline with per-run snapshots and failed-refresh handling. RV-11 keeps the historical replay local. Work PC acceptance still requires two witnessed authenticated refreshes and a controlled failure with the maintained book. |
 
 ## Left by the 2026-11-26 High fixes
 
@@ -108,13 +108,11 @@ change or fall outside it.
 
 | # | Item | Where it can be done | Status |
 |---|---|---|---|
-| 20 | Opus prompt estimate: the adapter's 3.85 bytes per token is calibrated on GPT Sol; the pilot measured Opus at 2.39–2.55 (`cases/pilot-fixes/limits.json`), so Opus prompts are understated by about 1.6x and the guard can pass one the runtime then refuses after sending | This repository | Not started |
-| 21 | Reader run: it adds each charge but never compares it with the call's hold (`owners/cpos_reader_run.py:136`), so an overrun is not stopped there | This repository | Not started |
+| 20 | Use the measured Opus prompt size in the Copilot context guard. | This repository | Complete under D-08. The Opus estimate is 2.39 bytes per token. Adapter and pricing regressions passed on `7ec20130b`. |
+| 21 | Record reader spend and stop when a settled call exceeds its reserved amount. | This repository | Complete under D-09a. CP-OS keeps one upfront hold per call, records the total actual charge including a second model request, then stops on an overrun. The excess can occur on the settling call. |
 
 ## Open decisions
 
-- Where the HTTPS certificate is held: a path in the launching environment (needs a ruling) or
-  IT's own web server in front of the app.
 - Whether a sign-in with no client secret is allowed for a network address under the
   organisation's Entra settings. To be confirmed on the work PC.
 
@@ -123,6 +121,3 @@ change or fall outside it.
   accounts. Owner to confirm.
 - The account store's folder (`CREDIT_OS_ACCOUNTS_DIR`): a folder on the machine's own disk,
   not the shared folder. Owner to name it on the work PC.
-- Whether a Copilot hold should cover two model requests in one call. Today one call that the
-  runtime turns into two can settle above its hold; the ledger now records the real sum and the run
-  stops, but the cap can be passed by that one call.
