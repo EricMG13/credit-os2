@@ -38,7 +38,7 @@
   --cs-row-h: calc(10 * var(--cs-grid));
   --cs-row-h-compact: calc(8 * var(--cs-grid));
   --cs-body-leading: 1.5;
-  --cs-measure: 72ch;
+  --cs-measure: min(72ch, 32em);
   --cs-code-font: var(--font-mono);
   --cs-topbar-h: calc(12 * var(--cs-grid));
   --cs-pad-main-y: var(--cs-gap-label);
