@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { documentFamily } from "./documentFamilies";
+import { displayDocuments, documentFamily } from "./documentFamilies";
 
 const KEY: readonly [string, string, 3 | 4 | 5 | 6 | 8][] = [
   ["financial_report", "Financial reporting", 3],
@@ -32,4 +32,44 @@ describe("documentFamily", () => {
   it("gives an unrecognised file no family", () => {
     expect(documentFamily("unrecognised")).toBeNull();
   });
+});
+
+it("labels only exact RV sources without changing the generic evidence records", () => {
+  const sources = ["loans/book.xlsx", "replay/book.xlsx", "other/book.xlsx", "loans/BOOK.xlsx"];
+  const documents = sources.map((source) => ({
+    source,
+    kind: "unrecognised",
+    signal: "",
+  }));
+  const shown = displayDocuments({
+    documents,
+    ignored: [],
+    error: "",
+    sector_rv: {
+      refresh_configured: false,
+      workbooks: [
+        {
+          source_name: "loans/book.xlsx",
+          classification: "formula_bearing",
+          observation_dates: [],
+        },
+        {
+          source_name: "replay/book.xlsx",
+          classification: "replay_fixture",
+          observation_dates: [],
+        },
+      ],
+    },
+  });
+  expect(shown.map((doc) => doc.kind)).toEqual([
+    "Sector RV workbook (Bloomberg formulas)",
+    "Sector RV workbook (development replay)",
+    "unrecognised",
+    "unrecognised",
+  ]);
+  expect(shown.slice(0, 2).map((doc) => documentFamily(doc.kind)?.name)).toEqual([
+    "Market data",
+    "Market data",
+  ]);
+  expect(documents.map((doc) => doc.kind)).toEqual(Array(4).fill("unrecognised"));
 });

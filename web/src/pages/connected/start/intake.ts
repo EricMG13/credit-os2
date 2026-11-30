@@ -1,3 +1,4 @@
+import { displayDocuments } from "./documentFamilies";
 import {
   getLatestIssuerRun,
   getPriorInputs,
@@ -354,7 +355,7 @@ export function intakeDocuments(
   copied: boolean,
   sameContent: Record<string, string> = {},
 ) {
-  const shownDocs = reading?.documents ?? [];
+  const shownDocs = displayDocuments(reading);
   const inspected = new Map(shownDocs.map((doc) => [storedName(doc), documentDescription(doc)]));
   const ignored = new Map(
     (reading?.ignored ?? []).map((item) =>

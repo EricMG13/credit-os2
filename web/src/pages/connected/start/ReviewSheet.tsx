@@ -1,3 +1,4 @@
+import { displayDocuments } from "./documentFamilies";
 import { SectorRvBanner } from "./SectorRvBanner";
 import { useId, type ReactNode } from "react";
 import { ChevronDown } from "@untitledui/icons";
@@ -748,6 +749,7 @@ function EverythingSubmitSends({
 }) {
   const { summary, answers } = review;
   const { run, identity } = answers.context;
+  const documents = displayDocuments(summary);
   const changes = summary.prior
     ? `Compared with the ${pathwayName(summary.prior.pathway)} run as of ${summary.prior.as_of}${comparisonCaveat(summary.changes)}`
     : changesSentence(summary.changes);
@@ -832,11 +834,9 @@ function EverythingSubmitSends({
               />
               <List
                 title="Documents read"
-                items={summary.documents.map(
-                  (doc) => `${storedName(doc)} · ${documentDescription(doc)}`,
-                )}
+                items={documents.map((doc) => `${storedName(doc)} · ${documentDescription(doc)}`)}
               />
-              {synthetic && summary.documents.some((doc) => doc.kind === "unrecognised") && (
+              {synthetic && documents.some((doc) => doc.kind === "unrecognised") && (
                 <p className="text-small text-text-secondary">
                   These are synthetic test documents; an unrecognised document type can still be a
                   supplied sample file.
