@@ -28,7 +28,7 @@ describe("AI and cost with AI on (frame 7)", () => {
         "Opening or refreshing a page never calls a model. These parts do, when a story arrives or a digest is due.",
       ),
     ).toBeTruthy();
-    expect(page().getByText("Spend in November")).toBeTruthy();
+    expect(page().getByText("Spend in November · Monthly Signal AI cap")).toBeTruthy();
     const bar = page().getByRole("progressbar");
     expect(bar).toHaveAccessibleName("USD 6.40 of USD 15.00");
     expect(page().getByText("The cap resets on 1 December.")).toBeTruthy();
@@ -109,6 +109,7 @@ describe("a spend with no reading", () => {
   it("draws n.a. in place of the bar and keeps the switches", () => {
     show("/signal/main/settings/ai", withSpend("main", null));
     expect(page().queryByRole("progressbar")).toBeNull();
+    expect(page().getByText("Monthly Signal AI spend")).toBeTruthy();
     expect(page().getByText("n.a.")).toBeTruthy();
     expect(switches()).toHaveLength(3);
   });

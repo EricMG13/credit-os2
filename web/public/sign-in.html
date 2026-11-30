@@ -35,7 +35,6 @@
         box-sizing: border-box;
       }
       body {
-        min-width: 1024px;
         min-height: 100vh;
         margin: 0;
         display: flex;
@@ -64,14 +63,14 @@
         flex: 1;
         display: grid;
         place-items: center;
-        padding: 56px 40px 72px;
+        padding: 40px clamp(16px, 4vw, 40px) 56px;
       }
       .card {
         width: 100%;
         max-width: 520px;
         display: grid;
         gap: 28px;
-        padding: 40px;
+        padding: clamp(24px, 5vw, 40px);
         background: #fff;
         border: 1px solid #e4e4e7;
         border-radius: 20px;
@@ -82,6 +81,12 @@
         line-height: 1.2;
         letter-spacing: -0.035em;
         font-weight: 600;
+      }
+      .registration {
+        margin: 0;
+        color: #52525b;
+        font-size: 16px;
+        line-height: 1.5;
       }
       .reason {
         margin: 0;
@@ -135,6 +140,11 @@
     <main>
       <section class="card" aria-labelledby="sign-in-heading">
         <h1 id="sign-in-heading">Sign in with your work account</h1>
+        <p class="registration">
+          Your first sign-in with your organisation’s Microsoft work account creates a Reader
+          profile. You can open issuer reports straight away. To prepare runs, ask your
+          administrator for an Analyst access passcode.
+        </p>
         <p class="reason" role="alert" aria-live="assertive"><!-- sign-in-error --></p>
         <a class="primary" href="/auth/start">Continue with Microsoft</a>
       </section>

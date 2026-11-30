@@ -523,6 +523,20 @@ UPDATE topics SET created_by='before accounts';
 UPDATE issuers SET created_by='before accounts';
 """
 
+# A pending decision names the source revision it reviewed. Stamp every insertion (including
+# reuse of a removed SQLite row id) and any change that affects the proposal or its decision.
+_MIGRATION_10 = """
+ALTER TABLE sources ADD COLUMN review_revision TEXT NOT NULL DEFAULT '';
+UPDATE sources SET review_revision=lower(hex(randomblob(16)));
+CREATE TRIGGER source_review_insert AFTER INSERT ON sources BEGIN
+    UPDATE sources SET review_revision=lower(hex(randomblob(16))) WHERE id=NEW.id;
+END;
+CREATE TRIGGER source_review_update
+AFTER UPDATE OF id,name,kind,url,state,proposed_by,created_at ON sources BEGIN
+    UPDATE sources SET review_revision=lower(hex(randomblob(16))) WHERE id=NEW.id;
+END;
+"""
+
 # Ordered; later slices append. Index i holds the script that brings the schema to version i + 1.
 MIGRATIONS = [
     _MIGRATION_1,
@@ -534,6 +548,7 @@ MIGRATIONS = [
     _MIGRATION_7,
     _MIGRATION_8,
     _MIGRATION_9,
+    _MIGRATION_10,
 ]
 _BUSY_SECONDS = 30
 RELEASED = 2  # versions a released build made, before stores recorded their scripts' hash
@@ -1059,6 +1074,18 @@ def _pending(db: sqlite3.Connection, user_name: str | None) -> int:
         (user_name, user_name, *KINDS),
     ).fetchone()
     return int(row[0])
+
+
+def decide_proposal(db: sqlite3.Connection, source_id: int, revision: str, state: str) -> None:
+    """Apply a review only to the version of the still-pending proposal the Admin read."""
+    _require(state, ("approved", "paused"), "decision")
+    with db:
+        result = db.execute(
+            "UPDATE sources SET state=? WHERE id=? AND state='proposed' AND review_revision=?",
+            (state, source_id, revision),
+        )
+    if result.rowcount != 1:
+        raise Conflict("This proposal changed. Review the current pending sources before deciding.")
 
 
 def set_source_state(db: sqlite3.Connection, source_id: int, state: str) -> None:

@@ -2,8 +2,11 @@ import { useRef, type ReactNode } from "react";
 import { BarChartSquare02, BookOpen01, Cube01, PlayCircle, Signal01 } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 
+import { UTILITY_AREAS } from "./utilityAreas";
+
 /** `kit` is a page of the shell with no bar item: #/kit is reached by its address only. */
-export type Area = "library" | "coverage" | "model" | "run" | "signal" | "kit";
+export type Area =
+  "library" | "coverage" | "model" | "run" | "signal" | "kit" | "settings" | "help";
 
 const ITEMS = [
   { area: "library", label: "Library", href: "#/", icon: BookOpen01 },
@@ -47,7 +50,7 @@ export function Shell({
   const items =
     sections === undefined
       ? ITEMS
-      : [LIBRARY, COVERAGE, ...AFTER_LIBRARY, SIGNAL].flatMap((item) => {
+      : [LIBRARY, COVERAGE, ...AFTER_LIBRARY, SIGNAL, ...UTILITY_AREAS].flatMap((item) => {
           const section = sections.find((entry) => entry.area === item.area);
           return section
             ? [{ ...item, href: section.href, label: section.label ?? item.label }]
@@ -68,19 +71,25 @@ export function Shell({
         Skip to content
       </a>
       <header className="shrink-0 border-b border-border-hairline bg-surface-card">
-        <div className="flex flex-wrap items-stretch gap-x-6 px-4 max-[480px]:gap-x-3 sm:px-8">
+        <div className="flex flex-wrap items-stretch gap-x-6 px-4 max-lg:grid max-lg:grid-cols-[auto_minmax(0,1fr)] max-[480px]:gap-x-3 sm:px-8">
           <div className="flex min-h-14 shrink-0 items-center gap-2.5">
             <img src={symbol} alt="" width="22" height="22" className="size-[22px]" />
             <span className="text-small font-semibold tracking-[-0.01em] text-text-primary max-[480px]:sr-only">
               Credit OS
             </span>
           </div>
-          <nav aria-label="Areas" className="flex min-w-0 flex-1">
+          <nav
+            aria-label="Areas"
+            className="flex min-w-0 flex-1 max-lg:order-last max-lg:col-span-full"
+          >
             <ul className="flex min-w-0 flex-1 flex-wrap items-stretch gap-x-1">
               {items.map(({ area, label, href, icon: Icon }) => {
                 const isCurrent = area === current;
                 return (
-                  <li key={area} className="relative flex min-h-14 shrink-0 items-center">
+                  <li
+                    key={area}
+                    className="relative flex min-h-14 shrink-0 items-center max-lg:min-h-11"
+                  >
                     <a
                       href={href}
                       aria-current={isCurrent ? "page" : undefined}
@@ -106,7 +115,7 @@ export function Shell({
             </ul>
           </nav>
           {(action || account) && (
-            <div className="flex min-h-14 shrink-0 items-center gap-2">
+            <div className="flex min-h-14 min-w-0 flex-wrap items-center justify-end gap-2">
               {action && (
                 <Button href={action.href} size="sm">
                   {action.label}

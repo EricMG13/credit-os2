@@ -3,6 +3,8 @@ import { RequestError, postJson, request } from "@/pages/connected/api";
 import { Table } from "@/components/application/table/table";
 import { Button } from "@/components/base/buttons/button";
 import { Select } from "@/components/base/select/select";
+import { FormDialog } from "../parts/FormDialog";
+import { useOpener } from "../parts/focus";
 import { Section } from "./Section";
 
 type ProfileType = "reader" | "analyst" | "admin";
@@ -21,6 +23,8 @@ type SignedIn =
 type AccountsResult =
   | { kind: "directory"; accounts: Account[]; self: number }
   | { kind: "local"; displayName: string; profileType: ProfileType };
+
+const nameFormat = "Use a first name and one or two capital initials, for example Ana R or Ana MR.";
 
 class UnreadableAccounts extends Error {}
 
@@ -165,11 +169,15 @@ export function AccountsSection({
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
 
+  const [notice, setNotice] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState<Account | null>(null);
+  const opener = useOpener();
+
   useEffect(() => {
     const controller = new AbortController();
     void readAccounts(controller.signal)
       .then((next) => {
-        setDirectory({ key: refreshKey, data: next });
+        if (!controller.signal.aborted) setDirectory({ key: refreshKey, data: next });
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -182,17 +190,61 @@ export function AccountsSection({
     };
   }, [navigate, refreshKey]);
 
-  const mutate = async (account: Account, path: string, body?: { profile_type: ProfileType }) => {
+  const mutationFailure = (error: unknown) => {
+    const failure = requestFailure(error);
+    if (failure.status === 401) navigate("/sign-in");
+    if (failure.status === 403 || failure.status === 404) {
+      setEditingName(null);
+      setMessage(failure.message);
+      setRefreshKey((key) => key + 1);
+      if (failure.status === 403) onPermissionsChanged?.();
+    }
+    return failure;
+  };
+
+  const saveName = async (account: Account, name: string) => {
     setBusy(account.id);
     setMessage(null);
+    setNotice(null);
     try {
       const result = await request<unknown>(
-        path,
-        body === undefined ? { method: "POST" } : postJson(body),
+        `/auth/accounts/${String(account.id)}/analyst-name`,
+        postJson({ analyst_name: name }),
+      );
+      if (
+        !isRecord(result) ||
+        !isRecord(result.account) ||
+        result.account.id !== account.id ||
+        result.account.analyst_name_override !== name
+      )
+        throw new UnreadableAccounts();
+      setNotice(`Run preparation will use ${name} for ${account.display_name}.`);
+      return null;
+    } catch (error) {
+      const failure = mutationFailure(error);
+      return failure.status === 400 ? nameFormat : failure.message;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const mutate = async (
+    account: Account,
+    change: "enable" | "disable" | { profile_type: ProfileType },
+  ) => {
+    setBusy(account.id);
+    setMessage(null);
+    setNotice(null);
+    try {
+      const result = await request<unknown>(
+        `/auth/accounts/${String(account.id)}/${typeof change === "string" ? change : "profile-type"}`,
+        typeof change === "string" ? { method: "POST" } : postJson(change),
       );
       if (!isRecord(result) || !Object.hasOwn(result, "account")) throw new UnreadableAccounts();
       const updated = readAccount(result.account);
-      if (updated.id !== account.id) throw new UnreadableAccounts();
+      if (updated.id !== account.id || (change === "enable" && updated.disabled)) {
+        throw new UnreadableAccounts();
+      }
       const selfId = directory?.data.kind === "directory" ? directory.data.self : undefined;
       if (account.id === selfId) {
         if (updated.disabled) {
@@ -202,24 +254,60 @@ export function AccountsSection({
         }
         return;
       }
+      if (change === "enable") {
+        setNotice(
+          `${account.display_name} can sign in again with their ${profileName(updated.profile_type)} profile.`,
+        );
+      }
       setRefreshKey((key) => key + 1);
     } catch (error) {
-      const failure = requestFailure(error);
-      setMessage(failure.message);
-      if (failure.status === 401) navigate("/sign-in");
-      if (failure.status === 403) {
-        onPermissionsChanged?.();
-        setRefreshKey((key) => key + 1);
-      }
+      setMessage(mutationFailure(error).message);
     } finally {
       setBusy(null);
     }
   };
 
-  const admin = profileType === "admin";
   const currentDirectory = directory?.key === refreshKey ? directory.data : null;
+  const admin =
+    profileType === "admin" &&
+    currentDirectory?.kind === "directory" &&
+    currentDirectory.accounts.some(
+      (account) =>
+        account.id === currentDirectory.self &&
+        account.profile_type === "admin" &&
+        !account.disabled,
+    );
   return (
     <Section title="Accounts" hint="Account access and profile are controlled by an Admin.">
+      {notice !== null && message === null ? (
+        <p role="status" className="mb-3 text-small">
+          {notice}
+        </p>
+      ) : null}
+      {admin && editingName !== null ? (
+        <FormDialog
+          key={editingName.id}
+          open
+          title={`Set analyst name for ${editingName.display_name}`}
+          intro="This name appears in run preparation."
+          fields={[
+            {
+              key: "name",
+              kind: "text",
+              label: "Analyst name",
+              hint: nameFormat,
+              missing: nameFormat,
+              maxLength: 80,
+            },
+          ]}
+          action="Save name"
+          onSend={({ text }) => saveName(editingName, text.name ?? "")}
+          onClose={() => {
+            setEditingName(null);
+          }}
+          onGone={opener.restore}
+        />
+      ) : null}
       {message === null ? null : (
         <p role="alert" className="mb-3 text-small text-text-secondary">
           {message}
@@ -247,7 +335,7 @@ export function AccountsSection({
           aria-label="Accounts table"
           // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
           tabIndex={0}
-          className="max-w-full overflow-x-auto rounded-ds-lg bg-surface-card outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 [&>div]:overflow-x-visible"
+          className="@container/directory max-w-full overflow-x-auto rounded-ds-lg bg-surface-card outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 [&>div]:overflow-x-visible"
         >
           <Table aria-label="Accounts" size="sm" className="min-w-190">
             <Table.Header>
@@ -278,6 +366,12 @@ export function AccountsSection({
                   {admin ? (
                     <Table.Cell>
                       <div className="flex min-w-48 flex-wrap items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className="w-full text-small font-medium text-text-primary @min-[48rem]/directory:hidden"
+                        >
+                          {account.display_name}
+                        </span>
                         <Select
                           aria-label={`Profile: ${account.display_name}`}
                           className="w-36"
@@ -290,18 +384,8 @@ export function AccountsSection({
                           value={account.profile_type}
                           onChange={(key) => {
                             const profile = String(key);
-                            if (
-                              profile === "reader" ||
-                              profile === "analyst" ||
-                              profile === "admin"
-                            ) {
-                              void mutate(
-                                account,
-                                `/auth/accounts/${String(account.id)}/profile-type`,
-                                {
-                                  profile_type: profile,
-                                },
-                              );
+                            if (isProfileType(profile)) {
+                              void mutate(account, { profile_type: profile });
                             }
                           }}
                         >
@@ -310,12 +394,23 @@ export function AccountsSection({
                         <Button
                           color="secondary"
                           size="sm"
-                          isDisabled={account.disabled || busy !== null}
+                          isDisabled={busy !== null}
                           onPress={() => {
-                            void mutate(account, `/auth/accounts/${String(account.id)}/disable`);
+                            void mutate(account, account.disabled ? "enable" : "disable");
                           }}
                         >
-                          Disable
+                          {account.disabled ? "Re-enable" : "Disable"}
+                        </Button>
+                        <Button
+                          color="secondary"
+                          size="sm"
+                          isDisabled={busy !== null}
+                          onPress={() => {
+                            opener.remember();
+                            setEditingName(account);
+                          }}
+                        >
+                          Set analyst name
                         </Button>
                       </div>
                     </Table.Cell>

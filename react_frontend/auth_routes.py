@@ -38,7 +38,7 @@ _MAX_CALLBACK_CODE = 4096
 _MAX_CALLBACK_STATE = 512
 _MAX_PASSCODE_BODY = 16384
 _ACCOUNT_MUTATION = re.compile(
-    r"/auth/accounts/([1-9][0-9]{0,17})/(disable|profile-type)", re.ASCII
+    r"/auth/accounts/([1-9][0-9]{0,17})/(disable|enable|profile-type)", re.ASCII
 )
 _ANALYST_NAME_MUTATION = re.compile(r"/auth/accounts/([1-9][0-9]{0,17})/analyst-name", re.ASCII)
 _MAX_ACCOUNT_BODY = 4096
@@ -344,35 +344,17 @@ class AuthRoutes:
         account_id: int,
         action: str,
     ) -> http_base.Reply:
-        profile_type: str | None = None
-        if action == "profile-type":
-            try:
-                value = handler.json_body(_MAX_ACCOUNT_BODY)
-            except http_base.Reply:
-                return http_base.refuse(400, "invalid account request")
-            if (
-                not isinstance(value, dict)
-                or set(value) != {"profile_type"}
-                or not isinstance(value["profile_type"], str)
-                or value["profile_type"] not in store.PROFILE_TYPES
-            ):
-                return http_base.refuse(400, "invalid account request")
-            profile_type = value["profile_type"]
-        else:
-            length_headers = handler.headers.get_all("Content-Length") or []
-            if length_headers or handler.headers.get("Transfer-Encoding") is not None:
-                try:
-                    length = handler.content_length()
-                except http_base.Reply:
-                    return http_base.refuse(400, "invalid account request")
-                if length != 0:
-                    return http_base.refuse(400, "invalid account request")
-
+        try:
+            profile_type = self._profile_type_body(handler, action)
+        except http_base.Reply:
+            return http_base.refuse(400, "invalid account request")
         db = store.open_db(self._config.accounts_dir, create=False)
         try:
             try:
                 if action == "disable":
                     summary = store.disable_account_as_admin(db, actor.id, account_id)
+                elif action == "enable":
+                    summary = store.enable_account_as_admin(db, actor.id, account_id)
                 else:
                     assert profile_type is not None
                     summary = store.set_profile_type_as_admin(
@@ -383,6 +365,26 @@ class AuthRoutes:
             return http_base.Reply(200, {"account": summary})
         finally:
             db.close()
+
+    @staticmethod
+    def _profile_type_body(handler: http_base.Handler, action: str) -> str | None:
+        if action == "profile-type":
+            value = handler.json_body(_MAX_ACCOUNT_BODY)
+            if (
+                not isinstance(value, dict)
+                or set(value) != {"profile_type"}
+                or not isinstance(value["profile_type"], str)
+                or value["profile_type"] not in store.PROFILE_TYPES
+            ):
+                raise http_base.refuse(400, "invalid account request")
+            return value["profile_type"]
+        framed = (
+            handler.headers.get_all("Content-Length")
+            or handler.headers.get("Transfer-Encoding") is not None
+        )
+        if framed and handler.content_length() != 0:
+            raise http_base.refuse(400, "invalid account request")
+        return None
 
     @staticmethod
     def _mutation_refusal(error: store.StoreError) -> http_base.Reply:
