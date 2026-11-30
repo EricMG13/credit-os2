@@ -475,6 +475,9 @@ export const storeStandingFiles = (key: string) =>
   request<StandingListing & { portfolio: ReferencePortfolio }>(standingPortfolio(key), {
     method: "POST",
   });
+/** Whether SEC filings can be fetched here, and the sentence that says so. */
+export type PublicStatus = { available: boolean; message: string };
+export type PublicMatch = { cik: string; ticker: string; name: string };
 /** One of a registrant's filings, as the service lists it up to the as-of date. */
 export type PublicFiling = {
   accession: string;
@@ -528,6 +531,16 @@ export type PublicOrigin = {
   fetchedAt: string;
 };
 export type PublicAsk = { cik: string; accession: string; document: string; as_of: string };
+const PUBLIC_FILINGS = "/api/public-filings";
+const query = (values: Record<string, string>) => new URLSearchParams(values).toString();
+export const getPublicStatus = (signal?: AbortSignal) =>
+  request<PublicStatus>(`${PUBLIC_FILINGS}/status`, { signal });
+export const searchPublicFilers = (text: string) =>
+  request<{ matches: PublicMatch[] }>(`${PUBLIC_FILINGS}/search?${query({ q: text })}`);
+export const getPublicFilings = (cik: string, asOf: string) =>
+  request<PublicFilings>(`${PUBLIC_FILINGS}/filings?${query({ cik, as_of: asOf })}`);
+export const getPublicDocuments = (cik: string, accession: string, asOf: string) =>
+  request<PublicDocuments>(`${PUBLIC_FILINGS}/documents?${query({ cik, accession, as_of: asOf })}`);
 function postShownCap(payload: unknown, shownCap: string): RequestInit {
   return {
     method: "POST",
