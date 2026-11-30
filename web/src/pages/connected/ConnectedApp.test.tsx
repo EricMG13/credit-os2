@@ -5035,9 +5035,9 @@ describe("unified CleanShell across connected routes", () => {
       expect(banner.queryByRole("button", { name: "Compact" })).toBeNull();
       const rail = within(screen.getByRole("navigation", { name: "Areas" }));
       expect(rail.getByRole("link", { name: area })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("main")).toHaveClass("cs-main");
       fireEvent.click(rail.getByRole("button", { name: "Account menu" }));
       expect(screen.getByRole("button", { name: "Compact" })).toBeVisible();
-      expect(screen.getByRole("main")).toHaveClass("cs-main");
     },
   );
 });

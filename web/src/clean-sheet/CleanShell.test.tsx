@@ -70,14 +70,27 @@ describe("CleanShell", () => {
     const pin = within(rail).getByRole("button", { name: "Pin navigation" });
     const coverage = within(rail).getByRole("link", { name: "Coverage" });
     const library = within(rail).getByRole("link", { name: "Library" });
+    // jsdom does not calculate the focus-visible pseudo-class. Chromium exercises real Tab.
+    const focusTests = [coverage, library].map((link) =>
+      vi.spyOn(link, "matches").mockImplementation((selector) => selector === ":focus-visible"),
+    );
     expect(pin).toHaveAttribute("aria-expanded", "false");
     expect(within(rail).getByRole("status")).toHaveTextContent("Navigation collapsed");
-    act(() => coverage.focus());
+    act(() => {
+      coverage.focus();
+    });
     expect(pin).toHaveAttribute("aria-expanded", "true");
-    act(() => library.focus());
+    act(() => {
+      library.focus();
+    });
     expect(within(rail).getByRole("status")).toHaveTextContent("Navigation expanded");
-    act(() => screen.getByRole("main").focus());
+    act(() => {
+      screen.getByRole("main").focus();
+    });
     expect(pin).toHaveAttribute("aria-expanded", "false");
+    focusTests.forEach((mock) => {
+      mock.mockRestore();
+    });
     fireEvent.pointerEnter(rail, { pointerType: "mouse" });
     expect(pin).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(pin);
