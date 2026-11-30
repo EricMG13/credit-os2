@@ -1,5 +1,5 @@
 import { unitLabel, writtenUnit } from "../../../publishedReport";
-import { LINE, SIZE, fittingTicks, gapSlotHeight, niceAxis, textWidth, wrap } from "../kit/marks";
+import { LINE, SIZE, gapSlotHeight, niceAxis, textWidth, wrap, type NiceAxis } from "../kit/marks";
 import { group, type Reading } from "../kit/numbers";
 import type { LiquidityPeriod, NetDebtPeriod, NetDebtView, ProForma } from "./foundationData";
 import { isReported, latestReportedItem } from "../kit/tables";
@@ -70,43 +70,57 @@ function proFormaReading(item: ProForma) {
 // The bars
 // ---------------------------------------------------------------------------------------------
 
-const BAR = 16;
-const ROW_GAP = 12;
-const LABEL_WIDTH = 76;
-/** From this measured width the period label sits beside its bar; below it, above. */
-const BESIDE = 360;
-
-type Span = { x: number; width: number };
-
-export type NetBar = {
-  label: string;
-  kind: "prior" | "current" | "proForma";
-  top: number;
-  barY: number;
-  /** The stated net debt's bar (a stated zero is a hairline, still a value). */
-  net: (Span & { value: number }) | null;
-  /** Where the net debt is not stated: the hatched slot, with the cell as written. */
-  netGap: (Span & { reason: string }) | null;
-  /** Cash drawn beyond net debt at its own stated length; only where both are zero or more. */
-  cash: Span | null;
-  cashGap: (Span & { reason: string }) | null;
-  /** Where the stated gross debt sits. */
-  gross: number | null;
-  /** The pro forma's seam: where the reported net debt ends inside the pro forma bar. */
-  seam: number | null;
-  reading: string[];
-};
-
+const BREAK = 26;
+const GAP_MAX = 156;
 const value = (cell: Reading) => (cell.kind === "number" ? cell.value : null);
+const maxWord = (t: string) => Math.max(0, ...t.split(/\s+/).map((w) => textWidth(w, SIZE.label)));
+const vspan = (a: number, b: number) => ({ y: Math.min(a, b), height: Math.abs(b - a) });
+type Tone = "prior" | "current" | "proForma";
 
-function spanOf(x: (v: number) => number, from: number, to: number): Span {
-  return { x: Math.min(x(from), x(to)), width: Math.abs(x(to) - x(from)) };
+function plotSlots(
+  [l, r]: [number, number],
+  [needL, needR]: [number, number],
+  axis: NiceAxis,
+  width: number,
+  [top, height]: [number, number],
+) {
+  const gutter = Math.max(28, ...axis.ticks.map((t) => textWidth(t.label, SIZE.tick))) + 12;
+  const gap = l > 0 && r > 0 ? BREAK : 0;
+  const fullW = Math.max(width, Math.ceil(gutter + gap + l * needL + r * needR + 8));
+  const room = fullW - gutter - gap - 8;
+  const rSlot = r
+    ? Math.min((room - l * needL) / r, Math.max(room / Math.max(1, l + r), needR))
+    : 0;
+  const lSlot = l ? (room - r * rSlot) / l : 0;
+  const plotBottom = top + height;
+  const y = (v: number) => axis.place(v, plotBottom, top);
+  return {
+    width: fullW,
+    from: gutter,
+    to: fullW - 8,
+    breakAt: gap ? gutter + l * lSlot + BREAK / 2 : null,
+    plotTop: top,
+    plotBottom,
+    y,
+    base: y(0),
+    ticks: axis.ticks.map((t) => ({ value: t.value, label: t.label, at: y(t.value) })),
+    col: (at: number) => {
+      const [cw, start] =
+        at < l
+          ? [lSlot, gutter + at * lSlot]
+          : [rSlot, gutter + l * lSlot + gap + (at - l) * rSlot];
+      return { start, width: cw, x: start + cw / 2 };
+    },
+  };
 }
 
-/** The net debt bars at `width`, on one scale from zero (through it for a net cash position). */
+export type NetBar = ReturnType<typeof barsLayout>["bars"][number];
+
+const needW = (min: number, texts: readonly string[]) =>
+  Math.max(min, ...texts.map((t) => maxWord(t) + 12));
+
+/** The net debt bars at `width`, periods left-to-right on X and amounts from zero on Y. */
 export function barsLayout(view: NetDebtView, proForma: readonly ProForma[], width: number) {
-  const beside = width >= BESIDE;
-  const left = beside ? LABEL_WIDTH : 0;
   const segmented = (p: NetDebtPeriod) => {
     const [net, cash] = [value(p.net), value(p.cash)];
     return net !== null && cash !== null && net >= 0 && cash >= 0 ? net + cash : null;
@@ -116,79 +130,94 @@ export function barsLayout(view: NetDebtView, proForma: readonly ProForma[], wid
     ...proForma.map((item) => value(item.netDebt)),
   ].filter((v): v is number => v !== null);
   const axis = niceAxis(positions, { zero: true });
-  // The last tick's label is centred on its line, inside the figure.
-  const right = width - textWidth(axis.ticks.at(-1)?.label ?? "", SIZE.tick) / 2 - 2;
-  const x = (v: number) => axis.place(v, left, right);
-  const slot = Math.min(96, (right - left) * 0.3);
-  // The latest reported period is the current bar and the base the pro forma bars are set
-  // against: never a pro forma or forecast period of the table.
+  const pfItems = proForma.flatMap((item) => {
+    const pf = value(item.netDebt);
+    return pf === null ? [] : [{ item, pf }];
+  });
+  const needL = needW(
+    96,
+    view.periods.flatMap((p) => [p.label, periodReading(p)]),
+  );
+  const needR = pfItems.length
+    ? needW(96, ["Pro forma", ...pfItems.map(({ item }) => proFormaReading(item))])
+    : 0;
+  const n = view.periods.length;
+  const hasNetGap = view.periods.some((p) => value(p.net) === null);
+  const baseTop = view.periods.some((p) => value(p.cash) === null && value(p.net) !== null)
+    ? 38
+    : 24;
+  const zeroRatio = axis.end / Math.max(1e-9, axis.end - axis.start);
+  const minNetGap = 28;
+  const top = hasNetGap && zeroRatio <= 0 ? baseTop + minNetGap + 8 : baseTop;
+  const plotH =
+    hasNetGap && zeroRatio > 0 ? Math.max(148, Math.ceil((minNetGap + 8) / zeroRatio)) : 148;
+  const { col, ...frame } = plotSlots([n, pfItems.length], [needL, needR], axis, width, [
+    top,
+    plotH,
+  ]);
+  const { y, base: zero, plotTop, plotBottom } = frame;
   const base = latestReportedItem(view.periods, (period) => period.label);
-  let y = 2;
-  const take = (bar: Omit<NetBar, "top" | "barY" | "reading">, text: string): NetBar => {
-    const reading = wrap(text, right - left, SIZE.label);
-    const barY = beside ? y : y + LINE;
-    const laid = { ...bar, top: y, barY, reading };
-    y = barY + BAR + 4 + reading.length * LINE + ROW_GAP;
-    return laid;
+  const reported = base ? value(base.net) : null;
+  const colBox = (at: number, label: string, text: string, kind: Tone) => {
+    const c = col(at);
+    const bw = Math.min(44, Math.max(24, c.width * 0.44));
+    return {
+      label,
+      kind,
+      centre: c.x,
+      x: c.x - bw / 2,
+      width: bw,
+      labelLines: wrap(label, Math.max(40, c.width - 8), SIZE.label),
+      reading: wrap(text, Math.max(72, c.width - 8), SIZE.label),
+      netGap: null as { y: number; height: number; reason: string } | null,
+      cash: null as { y: number; height: number } | null,
+      cashGap: null as { y: number; height: number; reason: string } | null,
+      gross: null as number | null,
+      seam: null as number | null,
+    };
   };
-  const bars = view.periods.map((p) => {
-    const [net, cash, gross] = [value(p.net), value(p.cash), value(p.gross)];
-    const netEnd = net === null ? x(0) + slot : x(Math.max(net, 0));
-    return take(
-      {
-        label: p.label,
-        kind: p === base ? "current" : "prior",
-        net: net === null ? null : { ...spanOf(x, 0, net), value: net },
-        netGap: net === null ? { x: x(0), width: slot, reason: words(p.net) } : null,
+  const bars = [
+    ...view.periods.map((p, at) => {
+      const [net, cash, gross] = [value(p.net), value(p.cash), value(p.gross)];
+      const netGapH = Math.min(72, Math.max(28, zero - plotTop - 8));
+      const cashTop = net !== null && net >= 0 ? y(net) : zero;
+      const cashGapH = Math.min(28, Math.max(16, cashTop - plotTop - 2));
+      return {
+        ...colBox(at, p.label, periodReading(p), p === base ? "current" : "prior"),
+        net: net === null ? null : { ...vspan(zero, y(net)), value: net },
+        netGap: net === null ? { y: zero - netGapH, height: netGapH, reason: words(p.net) } : null,
         cash:
           net !== null && cash !== null && net >= 0 && cash >= 0
-            ? spanOf(x, net, net + cash)
+            ? vspan(y(net), y(net + cash))
             : null,
         cashGap:
           cash === null && net !== null
-            ? { x: netEnd + 2, width: Math.min(40, slot), reason: words(p.cash) }
+            ? { y: cashTop - 2 - cashGapH, height: cashGapH, reason: words(p.cash) }
             : null,
-        gross: gross === null ? null : x(gross),
-        seam: null,
-      },
-      periodReading(p),
-    );
-  });
-  const reported = base ? value(base.net) : null;
-  const proBars = proForma.flatMap((item) => {
-    const pf = value(item.netDebt);
-    if (pf === null) return [];
-    const inside =
-      reported !== null && reported !== 0 && Math.sign(reported) === Math.sign(pf)
-        ? Math.abs(reported) < Math.abs(pf)
-        : false;
-    return [
-      take(
-        {
-          label: "Pro forma",
-          kind: "proForma",
-          net: { ...spanOf(x, 0, pf), value: pf },
-          netGap: null,
-          cash: null,
-          cashGap: null,
-          gross: null,
-          seam: inside && reported !== null ? x(reported) : null,
-        },
-        proFormaReading(item),
-      ),
-    ];
-  });
-  const plotBottom = y - ROW_GAP;
-  const ticks = fittingTicks(axis, left, right, (text) => textWidth(text, SIZE.tick));
+        gross: gross === null ? null : y(gross),
+      };
+    }),
+    ...pfItems.map(({ item, pf }, index) => ({
+      ...colBox(view.periods.length + index, "Pro forma", proFormaReading(item), "proForma"),
+      net: { ...vspan(zero, y(pf)), value: pf },
+      seam:
+        reported !== null &&
+        reported !== 0 &&
+        Math.sign(reported) === Math.sign(pf) &&
+        Math.abs(reported) < Math.abs(pf)
+          ? y(reported)
+          : null,
+    })),
+  ];
+  const labelTop = plotBottom + (axis.start < 0 || positions.some((v) => v < 0) ? 22 : 18);
+  const readingTop = labelTop + Math.max(1, ...bars.map((b) => b.labelLines.length)) * LINE + 4;
   return {
-    beside,
-    left,
-    bars: [...bars, ...proBars],
+    ...frame,
+    height: readingTop + Math.max(1, ...bars.map((b) => b.reading.length)) * LINE + 6,
+    labelTop,
+    readingTop,
+    bars,
     axis,
-    x,
-    ticks,
-    plotBottom,
-    height: plotBottom + 22,
   };
 }
 
@@ -237,90 +266,74 @@ export function stripReading(entries: readonly StripEntry[]) {
   return `Net debt / EBITDA on its own scale: ${parts.join(", ")}.`;
 }
 
-const STRIP_ROW = 26;
-const DOT = 5;
+export type StripRow = ReturnType<typeof stripLayout>["rows"][number];
 
-export type StripRow = {
-  entry: StripEntry;
-  /** The row's label lines: beside the mark for a period, above it for a pro forma. */
-  label: string[];
-  labelBeside: boolean;
-  labelY: number;
-  top: number;
-  centre: number;
-  /** The mark's x, null where the ratio is not a number. */
-  x: number | null;
-  value: number | null;
-  valueText: string | null;
-  /** A stated gap: the hatched slot across the plot with the reason on its solid chip. */
-  gap: { x: number; y: number; width: number; height: number; reason: string } | null;
-  /** The earlier of two reported periods draws in the prior colour; the latest in the current. */
-  tone: "prior" | "current" | "proForma";
-};
-
-export type StripLayout = {
-  rows: StripRow[];
-  height: number;
-  ticks: { value: number; label: string }[];
-  x: (value: number) => number;
-  plotTop: number;
-  plotBottom: number;
-  /** Consecutive reported periods that both state a ratio are joined, in order. */
-  joins: { from: number; to: number }[];
-  /** The latest reported ratio's x, a hairline down the pro forma rows (null with none). */
-  reference: { x: number; top: number } | null;
-};
-
-/** The strip's rows at `width` px: one row per stated entry, on one scale, nothing overlapping. */
+/** The strip's columns at `width` px: periods left-to-right on X and multiples from zero on Y. */
 export function stripLayout(
-  entries: readonly StripEntry[],
+  raw: readonly StripEntry[],
   width: number,
   /** The periods the period order could not place: drawn last, never joined. */
   unplaced: readonly string[] = [],
-): StripLayout {
+) {
+  const entries = [...raw.filter((e) => !e.proForma), ...raw.filter((e) => e.proForma)];
   const numbers = entries.flatMap((entry) =>
     entry.cell?.kind === "number" ? [entry.cell.value] : [],
   );
-  const axis = niceAxis(numbers, { zero: false, suffix: "x" });
+  const axis = niceAxis([0, ...numbers], { zero: true, suffix: "x" });
   const texts = entries.map((entry) =>
     entry.cell?.kind === "number" ? `${group(entry.cell.text)}x` : "",
   );
   const periods = entries.filter((entry) => !entry.proForma);
-  const left = periods.length
-    ? Math.max(...periods.map((entry) => textWidth(entry.label, SIZE.label))) + 12
-    : 8;
-  const right = width - Math.max(...texts.map((text) => textWidth(text, SIZE.value))) - DOT - 14;
-  const x = (value: number) => axis.place(value, left, right);
+  const proFormas = entries.filter((e) => e.proForma);
+  const capGap = (w: number) => Math.min(GAP_MAX, Math.max(48, w - 8));
+  const needs = entries.map((e, at) => {
+    const isNum = e.cell?.kind === "number";
+    const v = isNum ? textWidth(texts[at] ?? "", SIZE.value) : 0;
+    const g = isNum
+      ? 0
+      : Math.max(92, Math.min(GAP_MAX, textWidth(ratioWords(e.cell), SIZE.label) + 24));
+    return Math.max(e.proForma ? 88 : 56, v + 12, g + 12, maxWord(e.label) + 12);
+  });
+  const needL = periods.length ? Math.max(56, ...needs.slice(0, periods.length)) : 0;
+  const needR = proFormas.length ? Math.max(88, ...needs.slice(periods.length)) : 0;
+  const gapHeights = entries.map((e) =>
+    e.cell?.kind === "number"
+      ? 0
+      : gapSlotHeight(capGap(e.proForma ? needR : needL), 28, ratioWords(e.cell)),
+  );
+  const maxGap = Math.max(0, ...gapHeights);
+  const zeroRatio = axis.end / Math.max(1e-9, axis.end - axis.start);
+  const top = maxGap > 0 && zeroRatio <= 0 ? 24 + maxGap + 8 : 24;
+  const height =
+    maxGap > 0 && zeroRatio > 0 ? Math.max(128, Math.ceil((maxGap + 8) / zeroRatio)) : 128;
+  const [l, r] = [periods.length, proFormas.length];
+  const { col, ...frame } = plotSlots([l, r], [needL, needR], axis, width, [top, height]);
+  const labelTop = frame.plotBottom + (axis.start < 0 || numbers.some((v) => v < 0) ? 32 : 20);
   const current = latestReportedItem(periods, (entry) => entry.label);
-  let top = 4;
-  const rows = entries.map((entry, at): StripRow => {
-    const beside = !entry.proForma;
-    const label = beside ? [entry.label] : wrap(entry.label, width, SIZE.label);
-    const block = beside ? 0 : label.length * LINE + 2;
+  const rows = entries.map((entry, at) => {
+    const c = col(at);
     const reading = entry.cell;
     const isNumber = reading?.kind === "number";
-    const reason = !isNumber ? ratioWords(reading) : "";
-    const slotWidth = Math.max(80, right - left);
-    const slotHeight = isNumber ? 0 : gapSlotHeight(slotWidth, 14, reason);
-    const height = block + Math.max(STRIP_ROW, slotHeight + 8);
-    const centre = top + block + STRIP_ROW / 2;
-    const row: StripRow = {
+    const [gapW, gapH] = [capGap(c.width), gapHeights[at] ?? 0];
+    const tone: Tone = entry.proForma ? "proForma" : entry === current ? "current" : "prior";
+    return {
       entry,
-      label,
-      labelBeside: beside,
-      labelY: beside ? centre + 4 : top + 12,
-      top,
-      centre,
-      x: isNumber ? x(reading.value) : null,
+      label: wrap(entry.label, Math.max(40, c.width - 10), SIZE.label),
+      x: c.x,
+      y: isNumber ? frame.y(reading.value) : null,
       value: isNumber ? reading.value : null,
       valueText: isNumber ? (texts[at] ?? null) : null,
       gap: isNumber
         ? null
-        : { x: left, y: top + block + 4, width: slotWidth, height: slotHeight, reason },
-      tone: entry.proForma ? "proForma" : entry === current ? "current" : "prior",
+        : {
+            x: c.x - gapW / 2,
+            y: frame.base - gapH,
+            width: gapW,
+            height: gapH,
+            reason: ratioWords(reading),
+          },
+      tone,
     };
-    top += height;
-    return row;
   });
   const joins = rows.flatMap((row, at) => {
     const next = rows[at + 1];
@@ -329,25 +342,25 @@ export function stripLayout(
       !unplaced.includes(next.entry.label) &&
       !row.entry.proForma &&
       !next.entry.proForma &&
-      row.x !== null &&
-      next.x !== null
+      row.y !== null &&
+      next.y !== null
       ? [{ from: at, to: at + 1 }]
       : [];
   });
   const latest = rows
-    .filter((row) => !row.entry.proForma && isReported(row.entry.label) && row.x !== null)
+    .filter((row) => !row.entry.proForma && isReported(row.entry.label) && row.y !== null)
     .at(-1);
-  const firstPro = rows.find((row) => row.entry.proForma);
-  const plotBottom = top;
+  const firstProAt = rows.findIndex((row) => row.entry.proForma);
   return {
+    ...frame,
     rows,
-    height: plotBottom + 22,
-    ticks: fittingTicks(axis, left, right, (text) => textWidth(text, SIZE.tick)),
-    x,
-    plotTop: 2,
-    plotBottom,
+    height: labelTop + (Math.max(1, ...rows.map((r) => r.label.length)) - 1) * LINE + 8,
+    labelTop,
     joins,
-    reference: latest?.x != null && firstPro ? { x: latest.x, top: firstPro.top } : null,
+    reference:
+      latest?.y != null && firstProAt >= 0
+        ? { y: latest.y, from: col(firstProAt).start, to: frame.to }
+        : null,
   };
 }
 
