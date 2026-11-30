@@ -1,7 +1,7 @@
 /* --- Clean-Sheet Ops, Auth, Landing, Notifications, Admin & Recovery (PR-B4) --- */
 @layer components {
   .cs-ops-page {
-    @apply flex min-w-0 flex-col gap-5;
+    @apply flex min-w-0 flex-col;
   }
 
   .cs-ops-header {
@@ -39,7 +39,7 @@
       var(--cs-surface) 58%,
       var(--cs-surface-muted) 100%
     );
-    padding: 28px;
+    padding: var(--cs-pad-card);
     box-shadow: var(--cs-shadow-card);
   }
 
@@ -67,7 +67,8 @@
   }
 
   .cs-ops-dest {
-    @apply flex min-h-24 items-center justify-between gap-4 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] p-5 text-[var(--cs-ink)] no-underline shadow-[var(--cs-shadow-card)] transition-colors duration-150 hover:border-[var(--cs-accent-edge)] hover:bg-[var(--cs-surface-muted)];
+    @apply flex min-h-24 items-center justify-between gap-4 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] text-[var(--cs-ink)] no-underline shadow-[var(--cs-shadow-card)] transition-colors duration-150 hover:border-[var(--cs-accent-edge)] hover:bg-[var(--cs-surface-muted)];
+    padding: var(--cs-pad-card);
   }
 
   .cs-ops-popover {
@@ -80,6 +81,15 @@
   .cs-ops-bell-dot {
     @apply inline-block size-2 rounded-full bg-[var(--cs-accent)];
   }
+}
+
+/* The activity drawer owns the read marker. Show the count it already announces, not a second count. */
+.cs-topbar button[aria-label^="Notifications,"]:has(.cs-ops-bell-dot) > span {
+  display: none;
+}
+.cs-topbar button[aria-label^="Notifications,"]:has(.cs-ops-bell-dot)::after {
+  content: attr(aria-label);
+  font-variant-numeric: tabular-nums;
 }
 
 @media (min-width: 1024px) {

@@ -1828,11 +1828,8 @@ describe("connected activity and reports", () => {
       "/run/meridian-2026-11",
     );
     expect(screen.getByRole("heading", { level: 1, name: "Run activity" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Run activity" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    expect(screen.getByRole("link", { name: "Run activity" })).toHaveAttribute("href", "/runs");
+    expect(screen.getByRole("link", { name: "Runs" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Runs" })).toHaveAttribute("href", "/runs");
     // The page draws no run action of its own while runs are listed: the top bar carries it.
     expect(screen.queryByRole("link", { name: "Start a run" })).toBeNull();
     expect(screen.getByRole("link", { name: "Start run" })).toHaveAttribute("href", "/start");
@@ -5034,11 +5031,12 @@ describe("unified CleanShell across connected routes", () => {
       render(<ConnectedApp path={path} mode="synthetic" />);
       expect(await screen.findByText(settledText, {}, { timeout: 10_000 })).toBeVisible();
       const banner = within(screen.getByRole("banner"));
-      expect(
-        banner.getByRole("button", { name: "Quick jump, open command palette" }),
-      ).toBeVisible();
-      expect(banner.getByRole("button", { name: "Compact" })).toBeVisible();
-      expect(banner.getByRole("link", { name: area })).toHaveAttribute("aria-current", "page");
+      expect(banner.getByRole("button", { name: "Search, open command palette" })).toBeVisible();
+      expect(banner.queryByRole("button", { name: "Compact" })).toBeNull();
+      const rail = within(screen.getByRole("navigation", { name: "Areas" }));
+      expect(rail.getByRole("link", { name: area })).toHaveAttribute("aria-current", "page");
+      fireEvent.click(rail.getByRole("button", { name: "Account menu" }));
+      expect(screen.getByRole("button", { name: "Compact" })).toBeVisible();
       expect(screen.getByRole("main")).toHaveClass("cs-main");
     },
   );

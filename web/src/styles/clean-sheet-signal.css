@@ -56,6 +56,7 @@
     border-radius: var(--cs-radius-card);
     background-color: var(--cs-surface);
     box-shadow: var(--cs-shadow-card);
+    padding: var(--cs-pad-card);
   }
 
   .cs-sig-filter-banner {
@@ -123,7 +124,7 @@
 }
 @media (min-width: 1024px) {
   .cs-sig-card {
-    padding-block: 14px;
+    padding-block: var(--cs-pad-card);
   }
   .cs-sig-card > div:first-child > span[aria-hidden] {
     width: 40px;
