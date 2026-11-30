@@ -870,3 +870,46 @@ def test_cp3_dual_ev_unreadable_alt_metric_when_cp3_distinct_is_not_checked():
     ]
     out = {o.figure: o for o in ms.run("CP-3", cp3(rows), {"CP-1C": unreadable_cp1c})}
     assert out["Alternative EV sensitivity"].status == "not checked"
+
+
+@pytest.mark.parametrize(
+    ("amount", "expected"),
+    [
+        ("60", "disagreed"),
+        ("600", "agreed"),
+        ("USD 0.600bn", "agreed"),
+        ("EUR 600m", "not checked"),
+    ],
+)
+def test_cp3_checks_explicit_alternative_ev_separately_from_its_fulcrum(amount, expected):
+    stmt = f"Precedent EV {amount} shifts fulcrum to None"
+    rows = [*_dual_waterfall_rows(), ("Alternative EV sensitivity", "—", "—", stmt, "—", "—", "—")]
+    outs = {o.figure: o for o in ms.run("CP-3", cp3(rows), {"CP-1C": _dual_cp1c()})}
+    assert outs["Alternative EV sensitivity"].status == "agreed"
+    assert outs["Alternative EV amount"].status == expected
+
+
+def test_cp3_shift_to_unchanged_fulcrum_is_disagreed():
+    stmt = "Precedent EV 450 shifts fulcrum to Senior Notes"
+    rows = [*_dual_waterfall_rows(), ("Alternative EV sensitivity", "—", "—", stmt, "—", "—", "—")]
+    upstream = {"CP-1C": _dual_cp1c(t49=("300", "450", "800"))}
+    outcomes = {o.figure: o for o in ms.run("CP-3", cp3(rows), upstream)}
+    assert outcomes["Alternative EV sensitivity"].status == "disagreed"
+    assert outcomes["Alternative EV amount"].status == "agreed"
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "expected"),
+    [
+        ("fulcrum does not shift to TLB", "missing"),
+        ("does not shift the fulcrum from Senior Notes to TLB; unchanged (Senior Notes)", "agreed"),
+    ],
+)
+def test_cp3_negated_destination_needs_an_affirmative_conclusion(conclusion, expected):
+    rows = [
+        *_dual_waterfall_rows(),
+        ("Alternative EV sensitivity", "—", "—", conclusion, "—", "—", "—"),
+    ]
+    upstream = {"CP-1C": _dual_cp1c(t49=("300", "450", "800"))}
+    outcomes = {o.figure: o for o in ms.run("CP-3", cp3(rows), upstream)}
+    assert outcomes["Alternative EV sensitivity"].status == expected

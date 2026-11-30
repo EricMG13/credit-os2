@@ -91,6 +91,15 @@ _ALT_EV_INLINE_LINE = re.compile(
     r"^\s*(?:[-*•]\s+)?(?:\*\*\s*(?P<b>[^*]+?)\s*\*\*|`(?P<c>[^`]+?)`|(?P<p>[^:—–-]+?))"
     r"\s*(?P<sep>[:—–-])?\s*(?P<body>.*)$"
 )
+# A separately stated alternative EV is a money claim as well as a fulcrum claim.
+_EV_AMOUNT = re.compile(
+    r"\b(?i:EV|enterprise value)\s*(?:of\s+|is\s+|[:=]\s*)?"
+    r"(?P<amount>(?:(?:[A-Z]{3}|US\$|[$€£])\s*)?[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)"
+    r"(?:\.\d+)?(?:\s*(?:[A-Z]{3}\b\s*)?(?i:billions?|millions?|thousands?|bn|mn|mm|m|k)\b"
+    r"|\s*[A-Z]{3}\b)?)(?![\w/%]|[.,]\d)",
+)
+
+
 _UNCHANGED_CUES = re.compile(
     r"\bunchanged\b|\bsame\s+fulcrum\b|\bno\s+(?:fulcrum\s+)?(?:change|shift)\b"
     r"|\bfulcrum\s+(?:remains?|stays?)\s+(?:the\s+same|unchanged)\b"
@@ -112,6 +121,13 @@ _NEG_SHIFT_RE = re.compile(
     r"won't|cannot|can't|not|never)\s+(?:shifts?|changes?|moves?|flips?|alters?)\b"
     r"|\bno\s+(?:fulcrum\s+)?(?:shift|change|move|flip)\b(?:\s+in\s+(?:the\s+)?fulcrum\b)?"
     r"|\bwithout\s+(?:a\s+)?(?:shift|change|move|flip)\s+in\s+(?:the\s+)?fulcrum\b",
+    re.IGNORECASE,
+)
+# A negative destination alone does not identify the actual fulcrum or say it stayed put.
+_NEGATED_DESTINATION = re.compile(
+    r"(?:\bfulcrum\s+)?\b(?:(?:does|do|would|will|can)\s+not|doesn't|wouldn't|won't|"
+    r"cannot|can't|never|not)\s+(?:shift|move|change|flip)s?\s+"
+    r"(?:(?:the\s+)?fulcrum\s+)?(?:from\s+[^.;]+?\s+)?to\s+[^.;]+",
     re.IGNORECASE,
 )
 _SHIFT_CUES = re.compile(
@@ -732,6 +748,7 @@ def _pattern_target(stmt: str, claim_ids: list[str]) -> str | None:
 
 
 def _parse_sensitivity_claim(stmt: str, claim_ids: list[str]) -> tuple[bool, bool, str | None]:
+    stmt = _NEGATED_DESTINATION.sub(" ", stmt)
     masked = _mask_claims(stmt, claim_ids)
     for_unchanged = _NEG_UNCHANGED_RE.sub(" ", masked)
     for_shift = _NEG_SHIFT_RE.sub(" ", masked)
@@ -797,7 +814,8 @@ def _evaluate_sensitivity(
             target is None or _matches_fulcrum(target, {primary_fulcrum})
         )
     elif target is not None:
-        ok = _matches_fulcrum(target, alt_fulcra)
+        eligible = alt_fulcra - {primary_fulcrum} if shift else alt_fulcra
+        ok = not unchanged and _matches_fulcrum(target, eligible)
     elif primary_fulcrum not in alt_fulcra:
         why = (
             f"{ALT_EV} says the fulcrum shifts under {dual.alt_pool} EV {dual.alt_ev:g}, "
@@ -817,6 +835,45 @@ def _evaluate_sensitivity(
         recomputed_label=alt_label,
         reason=reason,
     )
+
+
+def _stated_alternative_amount(
+    stmt: str, dual: cp3_ev.DualEvInfo, unit: str, tables: types.ModuleType
+) -> list[Outcome]:
+    """Check a single explicit EV quote in the sensitivity note in the waterfall's money unit."""
+    quotes = list(_EV_AMOUNT.finditer(stmt))
+    where = _where("Alternative EV amount")
+    if not quotes:
+        return []
+    if len(quotes) > 1:
+        reason = "multiple EV quotes in the sensitivity note cannot be assigned to one case"
+        return [where("not checked", stated=stmt, reason=reason)]
+    match = quotes[0]
+    if re.search(r"\b(?:primary|anchored|base)\s*$", stmt[: match.start()], re.IGNORECASE):
+        return []
+    quote = match["amount"].strip()
+    if dual.alt_ev is None:
+        return [where("not checked", stated=quote, reason=dual.reason)]
+    try:
+        factor = cp3_ev._scale_factor(("", unit), (quote, quote))
+        amount = core.figure(core.bare(quote), tables)
+        if isinstance(amount, str):
+            raise _NotChecked(amount)
+    except _NotChecked as err:
+        return [where("not checked", stated=quote, reason=str(err))]
+    ok, tolerance = core.compare(
+        amount, dual.alt_ev / factor, AMOUNT_STEP / factor, dual.alt_slack / factor
+    )
+    return [
+        where(
+            "agreed" if ok else "disagreed",
+            stated=quote,
+            recomputed=dual.alt_ev,
+            tolerance=tolerance * factor,
+            unit=unit,
+            reason=f"{dual.alt_pool} alternative enterprise value in the Base waterfall's unit",
+        )
+    ]
 
 
 def _alt_ev_sensitivity(
@@ -842,7 +899,10 @@ def _alt_ev_sensitivity(
         )
         return [_where(ALT_EV)("missing", reason=why)]
     primary_result = loaded.script.waterfall(w.ev["Base"], w.claims, w.costs)
-    return [_evaluate_sensitivity(stmt, w, primary_result, dual, loaded)]
+    return [
+        _evaluate_sensitivity(stmt, w, primary_result, dual, loaded),
+        *_stated_alternative_amount(stmt, dual, w.unit, loaded.tables),
+    ]
 
 
 def check(text: str, loaded: Loaded, upstream: Upstream) -> list[Outcome]:
