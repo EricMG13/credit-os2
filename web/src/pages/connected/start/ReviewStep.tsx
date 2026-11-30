@@ -128,6 +128,7 @@ function ModeChip({ synthetic }: { synthetic: boolean }) {
 }
 
 function ReviewSubmit({
+  blocker,
   modelVerified,
   synthetic,
   checksComplete,
@@ -151,7 +152,7 @@ function ReviewSubmit({
   | "ready"
   | "error"
   | "onSubmit"
-> & { facts: readonly (readonly [string, string])[] }) {
+> & { blocker: string; facts: readonly (readonly [string, string])[] }) {
   const submitLabel = submitLabelFor({ busy, synthetic, capText });
   const confirmation = confirmationFor(synthetic, capText);
   const submitDisabled =
@@ -166,13 +167,19 @@ function ReviewSubmit({
       <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
         <p id="run-submit-cost" className="min-w-48 flex-1 text-small text-text-secondary">
           <SubmissionCost synthetic={synthetic} capText={capText} />
+          {!synthetic && !modelVerified && (
+            <span className="mt-2 block">
+              Paid Submit is unavailable because this model and effort pair is not verified for the
+              current Copilot CLI service. Return when a verified pair is available.
+            </span>
+          )}
         </p>
         <SubmitConfirmation
           className="w-full shrink-0 sm:w-auto"
           label={submitLabel}
           confirm={confirmation}
           isDisabled={submitDisabled}
-          describedBy="run-submit-cost"
+          describedBy={blocker ? "run-submit-cost run-submit-blocker" : "run-submit-cost"}
           noCost={synthetic}
           facts={facts}
           onConfirm={onSubmit}
@@ -249,18 +256,7 @@ export function ReviewConfirmation({
               pathway={review.answers.context.run.pathway}
             />
           ),
-          notes: (
-            <>
-              <ReviewNotes synthetic={synthetic} idNote={idNote} />
-              {!synthetic && !modelVerified && (
-                <p className="text-small text-text-secondary">
-                  Paid Submit is unavailable because this model and effort pair is not verified for
-                  the current Copilot CLI service. You can keep this offline review and return when
-                  a pair is available.
-                </p>
-              )}
-            </>
-          ),
+          notes: <ReviewNotes synthetic={synthetic} idNote={idNote} />,
           submit: (
             <div className="grid gap-3">
               <ReviewApproval
@@ -270,6 +266,7 @@ export function ReviewConfirmation({
                 onApprove={onApprove}
               />
               <ReviewSubmit
+                blocker={blocker}
                 modelVerified={modelVerified}
                 synthetic={synthetic}
                 checksComplete={checksComplete}
@@ -293,7 +290,7 @@ export function ReviewConfirmation({
 function submitBlocker(undecided: number, approved: boolean) {
   if (undecided > 0)
     return `${String(undecided)} ${undecided === 1 ? "decision" : "decisions"} left before you can approve.`;
-  return approved ? "" : "Approve the summary to enable Submit.";
+  return approved ? "" : "Approve the summary before submitting.";
 }
 
 function SubmissionCost({ synthetic, capText }: { synthetic: boolean; capText: string | null }) {

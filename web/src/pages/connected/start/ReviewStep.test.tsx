@@ -45,11 +45,15 @@ const review: Review = { id: "sub-1", answers, summary, cap: "30", attachmentNam
 
 function show({
   synthetic = false,
+  modelVerified = true,
+  capText = "USD 30.00",
   accepted = new Set<string>(),
   approved = false,
   summary: changed = {},
 }: {
   synthetic?: boolean;
+  modelVerified?: boolean;
+  capText?: string | null;
   accepted?: Set<string>;
   approved?: boolean;
   summary?: Partial<Summary>;
@@ -57,7 +61,7 @@ function show({
   const onApprove = vi.fn();
   render(
     <ReviewConfirmation
-      modelVerified
+      modelVerified={modelVerified}
       idNote=""
       review={{ ...review, summary: { ...summary, ...changed } }}
       accepted={accepted}
@@ -65,8 +69,8 @@ function show({
       checksComplete={accepted.size > 0}
       error=""
       submitUncertain={false}
-      capText="USD 30.00"
-      capAvailable
+      capText={capText}
+      capAvailable={capText !== null}
       synthetic={synthetic}
       ready="2 of 4 ready · Cap USD 30.00"
       onAccept={vi.fn()}
@@ -137,7 +141,9 @@ describe("Review and start", () => {
     expect(before(leaves, search)).toBe(true);
     expect(before(search, consent)).toBe(true);
     expect(before(consent, submit)).toBe(true);
-    expect(submit).toHaveAttribute("aria-describedby", "run-submit-cost");
+    expect(submit).toHaveAccessibleDescription(
+      /Once confirmed, this run can spend up to USD 30.00/,
+    );
     expect(document.getElementById("run-submit-cost")).toHaveTextContent(
       "Once confirmed, this run can spend up to USD 30.00.",
     );
@@ -164,6 +170,9 @@ describe("Review and start", () => {
     show();
     const consent = screen.getByRole("checkbox", { name: /^Approve:/ });
     expect(consent).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Submit,/ })).toHaveAccessibleDescription(
+      /1 decision left before you can approve/,
+    );
     expect(screen.getByText("1 decision left before you can approve.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" })).toBeDisabled();
     cleanup();
@@ -174,6 +183,23 @@ describe("Review and start", () => {
     cleanup();
     show({ accepted: new Set(["CP-4:agreement"]), approved: true });
     expect(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" })).toBeEnabled();
+  });
+
+  it("explains an unavailable live launch beside Submit after the summary is approved", () => {
+    show({ accepted: new Set(["CP-4:agreement"]), approved: true, modelVerified: false });
+    const submit = screen.getByRole("button", { name: /^Submit,/ });
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription(/model and effort pair is not verified/);
+  });
+
+  it("explains both remaining approval and an unavailable spending cap at Submit", () => {
+    show({ accepted: new Set(["CP-4:agreement"]), capText: null });
+    const submit = screen.getByRole("button", { name: /^Submit,/ });
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription(
+      /spending cap is unavailable.*Approve the summary before submitting/,
+    );
+    expect(screen.getByRole("checkbox", { name: /^Approve:/ })).toBeEnabled();
   });
 
   it("says a synthetic test costs nothing and keeps its own Submit label", () => {

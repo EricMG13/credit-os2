@@ -1,41 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 
-type ProfileType = "reader" | "analyst" | "admin";
-type Account = { id: number; display_name: string; profile_type: ProfileType; local?: boolean };
-
-function accountFrom(value: unknown): Account | null {
-  if (typeof value !== "object" || value === null || !("account" in value)) return null;
-  const account = value.account;
-  if (typeof account !== "object" || account === null) return null;
-  if (
-    !("id" in account) ||
-    typeof account.id !== "number" ||
-    !Number.isSafeInteger(account.id) ||
-    account.id < 1 ||
-    !("display_name" in account) ||
-    typeof account.display_name !== "string" ||
-    !("profile_type" in account) ||
-    (account.profile_type !== "reader" &&
-      account.profile_type !== "analyst" &&
-      account.profile_type !== "admin")
-  )
-    return null;
-  return {
-    id: account.id,
-    display_name: account.display_name,
-    profile_type: account.profile_type,
-    ...(Object.hasOwn(account, "local") && "local" in account && account.local === true
-      ? { local: true }
-      : {}),
-  };
-}
-
-function profileName(profile: ProfileType) {
-  if (profile === "reader") return "Reader";
-  if (profile === "analyst") return "Analyst";
-  return "Admin";
-}
+import { profileName, readAccount, type Account } from "./account";
 
 function passcodeFailure(status: number) {
   if (status === 401) return "Sign in first to use a passcode.";
@@ -48,12 +14,6 @@ function passcodeFailure(status: number) {
 function signOutFailure(status: number) {
   if (status === 401) return "Your session has ended. Sign in again.";
   return "You could not be signed out. Try again.";
-}
-
-async function readAccount(): Promise<Account | null> {
-  const response = await fetch("/auth/me", { cache: "no-store" });
-  if (!response.ok) return null;
-  return accountFrom(await response.json());
 }
 
 function redirectToSignIn() {
@@ -182,15 +142,18 @@ export function AccountControl({
             </p>
             {account.local ? null : (
               <>
+                <p className="mt-4 text-small text-text-secondary">
+                  Enter the Analyst or Admin code from your administrator.
+                </p>
                 <form
-                  className="mt-4 grid gap-3"
+                  className="mt-2 grid gap-3"
                   onSubmit={(event) => {
                     event.preventDefault();
                     void submitPasscode();
                   }}
                 >
                   <label className="grid gap-1.5 text-small font-medium text-text-primary">
-                    Admin passcode
+                    Access passcode
                     <input
                       autoComplete="off"
                       className="min-h-9 rounded-ds-sm border border-border-control bg-surface-card px-3 text-body text-text-primary outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"

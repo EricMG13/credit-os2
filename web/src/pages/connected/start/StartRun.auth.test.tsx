@@ -93,6 +93,12 @@ it("shows a Reader the Start a run page without mounting any preparation request
 
   expect(await screen.findByRole("heading", { level: 1, name: "Start a run" })).toBeVisible();
   expect(await screen.findByText(/Reader profile can view run setup/)).toBeVisible();
+  expect(screen.getByText(/Ask an administrator for an Analyst access passcode/)).toBeVisible();
+  expect(
+    screen
+      .getAllByRole("link", { name: "Account & settings" })
+      .some((link) => link.getAttribute("href") === "/settings"),
+  ).toBe(true);
   expect(screen.queryByLabelText("Documents")).toBeNull();
   expect(screen.queryByRole("button", { name: "Continue to purpose" })).toBeNull();
   expect(screen.queryByRole("button", { name: /Submit/ })).toBeNull();
@@ -165,7 +171,7 @@ it("refreshes run access after the same-page passcode upgrade before mounting in
   expect(await screen.findByText(/Reader profile can view run setup/)).toBeVisible();
   expect(screen.queryByLabelText("Documents")).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: /Casey R · Reader/ }));
-  fireEvent.change(screen.getByLabelText("Admin passcode"), { target: { value: "promotion" } });
+  fireEvent.change(screen.getByLabelText("Access passcode"), { target: { value: "promotion" } });
   fireEvent.click(screen.getByRole("button", { name: "Use passcode" }));
 
   expect(await screen.findByLabelText("Documents")).toBeInTheDocument();
@@ -234,7 +240,7 @@ it("keeps an authorized writer's draft mounted but inaccessible during run-acces
   const issuer = await screen.findByLabelText("Issuer name");
   fireEvent.change(issuer, { target: { value: "Northbridge" } });
   fireEvent.click(await screen.findByRole("button", { name: /Casey R · Analyst/ }));
-  fireEvent.change(screen.getByLabelText("Admin passcode"), { target: { value: "promotion" } });
+  fireEvent.change(screen.getByLabelText("Access passcode"), { target: { value: "promotion" } });
   fireEvent.click(screen.getByRole("button", { name: "Use passcode" }));
 
   expect(await screen.findByText("Refreshing run access…")).toBeVisible();
