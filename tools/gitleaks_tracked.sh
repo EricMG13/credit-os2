@@ -48,7 +48,7 @@ if [[ -s "$sources" ]]; then
   mkdir "$scratch/typescript"
   tar --null -T "$sources" -cf - | tar -xf - -C "$scratch/typescript"
   cd "$scratch/typescript"
-  isolated=(env -i "PATH=$PATH" "HOME=$scratch" GIT_CONFIG_NOSYSTEM=1
+  isolated=(env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1
             GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1)
   "${isolated[@]}" git init --quiet --template=
   "${isolated[@]}" git add --force -- .
