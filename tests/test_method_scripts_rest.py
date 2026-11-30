@@ -70,10 +70,10 @@ def test_the_retained_cp2e_handoffs_are_not_sent_back():
         outcomes = complete("CP-2E", text)
         assert {o.register for o in outcomes if o.status == "noted"} == noted, name
         cut = {o.register for o in outcomes if "not required in this transport" in o.reason}
-        assert cut == {"T2F.2", "T2F.8", "T2F.9"}, name  # CPOS_REGISTER_SCOPE.md § CP-2E
+        assert cut == {"T2F.8", "T2F.9"}, name  # CPOS_REGISTER_SCOPE.md § CP-2E (T2F.2 restored)
         columns = {o.register for o in outcomes if o.figure == "columns" and o.status == "agreed"}
         gaps = {o.register for o in outcomes if "states a gap" in o.reason}
-        assert len(columns | gaps) == 14, name  # 17 declared, less the three cut
+        assert len(columns | gaps) == 15, name  # 17 declared, less the two cut
         assert gaps <= {"T2G.5"}, name  # h3's T2G.5: every row `Not supplied` (no linked debt)
 
 
@@ -152,8 +152,8 @@ def test_a_register_written_as_rows_or_without_a_table_is_not_judged():
 
 
 def test_a_cut_register_and_a_routing_column_are_never_required():
-    # T2F.2 is cut (CPOS_REGISTER_SCOPE.md § CP-2E): written with any columns, it is not judged.
-    cut = "### T2F.2 - Debt & Rate Exposure Register\n\n| A |\n| --- |\n| 1 |\n\n"
+    # T2F.8 is cut (CPOS_REGISTER_SCOPE.md § CP-2E): written with any columns, it is not judged.
+    cut = "### T2F.8 - Macro Sensitivity Summary\n\n| A |\n| --- |\n| 1 |\n\n"
     # T2F.1's `downstream_use` names receiving modules, which ROUTING_RULES forbids.
     t2f1 = "### T2F.1 - Macro source gate\n\n| source_document_id | source_document_name "
     t2f1 += "| source_quality | period | entity_covered | data_supplied | limitation |\n"
@@ -163,6 +163,21 @@ def test_a_cut_register_and_a_routing_column_are_never_required():
     text = cp2e(cut, t2f1, T2F4, T2F5)
     assert ms.shared_issues("CP-2E", text) == ()
     assert statuses("CP-2E", text)[("T2F.1", "columns")] == "agreed"
+
+
+def test_cpdr_tdr1_omitting_routing_columns_has_no_missing_outcome():
+    # TDR.1's `consumer_module_id` and `after_module_id` name downstream/upstream modules,
+    # which ROUTING_RULES forbids.
+    tdr1 = (
+        "### TDR.1 - Research Questions\n\n"
+        "| question_id | question | decision_relevance | evidence_needed | completion_test |\n"
+        "|---|---|---|---|---|\n"
+        "| Q1 | Is leverage sustainable? | Core | 10-K debt footnote | Verified schedule |\n\n"
+    )
+    text = SHELL.replace("CP-2E", "CP-DR").format(tdr1)
+    tdr1_outcomes = [o for o in complete("CP-DR", text) if o.register == "TDR.1"]
+    assert [o for o in tdr1_outcomes if o.status == "missing"] == []
+    assert statuses("CP-DR", text)[("TDR.1", "columns")] == "agreed"
 
 
 def test_a_blocked_module_owes_nothing():
@@ -199,11 +214,16 @@ def test_a_missing_declared_column_is_sent_back_once_per_register():
 
 
 def test_a_module_without_a_presence_check_is_noted_only():
-    """CP-4C has no register-scope section and no calibration: a missing column is recorded."""
+    """CP-2D has no register-scope section: a missing column is recorded (`noted`), while
+    newly scoped CP-4C enforces missing columns fail-closed (`missing`)."""
+    t2e1 = "### T2E.1 - Liquidity source gate\n\n| source_document_id |\n|---|\n| S1 |\n\n"
+    unscoped = SHELL.replace("CP-2E", "CP-2D").format(t2e1)
+    assert ms.shared_issues("CP-2D", unscoped) == ()
+    assert statuses("CP-2D", unscoped)[("T2E.1", "columns")] == "noted"
     t4e1 = "### T4E.1 - Distress gate\n\n| trigger | status |\n|---|---|\n| Default | Met |\n\n"
-    text = SHELL.replace("CP-2E", "CP-4C").format(t4e1)
-    assert ms.shared_issues("CP-4C", text) == ()
-    assert statuses("CP-4C", text)[("T4E.1", "columns")] == "noted"
+    scoped = SHELL.replace("CP-2E", "CP-4C").format(t4e1)
+    assert len(ms.shared_issues("CP-4C", scoped)) == 1
+    assert statuses("CP-4C", scoped)[("T4E.1", "columns")] == "missing"
 
 
 def test_modules_with_no_profile_or_no_skill():
@@ -966,7 +986,10 @@ def test_cp1c_review_an_empty_cell_in_a_joined_column_is_one_peer_without_a_valu
 
 # --- completeness: every enforced module, headers written in harmless other ways ------------------
 
-ENFORCED = ("CP-0", "CP-1A", "CP-DR", "CP-2", "CP-2A", "CP-2E", "CP-2G", "CP-3", "CP-5", "CP-6")
+ENFORCED = (
+    *("CP-0", "CP-1A", "CP-DR", "CP-2", "CP-2A", "CP-2E", "CP-2G", "CP-3", "CP-5", "CP-6"),
+    *("CP-2H", "CP-3C", "CP-3D", "CP-4", "CP-4C"),
+)
 
 
 def _declared(module: str) -> dict[str, list[str]]:
@@ -1037,7 +1060,9 @@ def test_completeness_review_header_forms(declared, header):
     assert mc._present(declared, [header])
 
 
-@pytest.mark.parametrize("declared", ["dependency", "Responsible Module", "downstream module"])
+@pytest.mark.parametrize(
+    "declared", ["dependency", "Responsible Module", "downstream module", "after_module_id"]
+)
 def test_completeness_review_routing_columns_are_never_required(declared):
     # ROUTING_RULES: no upstream or downstream dependencies, no rows addressed to modules.
     assert mc.ROUTING_COLUMN.search(declared)

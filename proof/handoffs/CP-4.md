@@ -71,6 +71,192 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | MATERIAL | 0 |
 | MINOR | 1 |
 
+### T4.2 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4.3 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4.9 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4.10 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4.11 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4.12 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4.13 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4D.1 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4D.2 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4D.3 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4D.4 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4D.5 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4D.6 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4D.7 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4D.8 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4F.1 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4F.2 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4F.3 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4F.4 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4F.5 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4F.6 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4C.2 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4C.3 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4C.4 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4C.5 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4C.6 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4C.7 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4C.8 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4C.9 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4C.11 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T4C.12 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
 ## Calculations
 
 | Item | Value |

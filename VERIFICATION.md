@@ -4,6 +4,63 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-30 — Integration of four Gemini worktrees
+
+- Approved base `7ec20130b432394e216e0f86f97cf44c09cf5da9`, tested implementation
+  `8b362a89c14c3bb578ada413b3fae4e9219a8622`, tree `5368afde438e8a1e8042e76d0942bd87166396a1`.
+  Reviewed initial tips were Clean-sheet `ab58847ea`, Library refinement `015049f4d`, Tier-1 scope
+  `ac6d023ae` and CP-3/CP-3D `4f3a74d41`. Independent review matched the integrated files to
+  their reviewed contributing tips and confirmed the expected changed paths.
+- Clean-sheet preserves current account controls and offline Signal behavior. Focused synthetic
+  checks cover report navigation and trace, charts and narrow-width geometry, and the Portfolio
+  join. Independent review reproduced an incompatible percentage and ambiguous period accepted
+  as leverage. The repair excludes these figures, retains true zero, and shows the selected
+  period. Library refinement retains Compact and document scroll. Separate synthetic fidelity
+  checks preserved FY2029, EUR 1,250.75m, the caveat and exact source locator, and left zero and
+  negative leverage movement neutral. V-06 passed 289 frontend and 35 Python checks.
+- Tier-1 synthetic checks cover 15 scoped modules, CP-L10's credit-screening scope, routing
+  exclusions and blocked modules. A suffixed ID and a nested heading inside a fenced example
+  falsely satisfied register presence during review. The repaired matcher rejected both.
+  All 160 method hashes matched. The scheduler published the retained synthetic CP-DR response
+  byte for byte with TDR.1 and TDR.3.
+- CP-3D synthetic examples checked labelled mid, the selected benchmark, distinct spread
+  measures, break-even inputs and unavailable yields. An unavailable selected Bund leaves the
+  rates unchecked while the agreed T3E.2 UST spread still reads +200 bps. CP-3 verification
+  rejected a false fulcrum shift and a stated EV of 60 against 600. It preserves `600m EUR`
+  as distinct from USD 600m and checks the amount and direction independently. At USD 450m EV,
+  the waterfall pays USD 20m costs, USD 300m to Term Loan B, USD 130m to Senior Notes and
+  zero to equity. Synthetic Evidence records preserved the stated units and response hashes.
+- The integrated offline checks passed 482 Python and 330 frontend tests, the changed-code
+  gate with zero findings, static and connected production builds, Fallow with zero findings,
+  and a history scan with zero leaks. The wayfinding suite passed all 11 cases when rerun
+  separately after one parallel timeout. Confidence review, comparison of repair designs and
+  native independent retests are recorded in the shared development run. Requested route
+  was Codex Astra medium. Resolved route was independently unavailable. Paid provider calls
+  were zero.
+- The managed runtime denied the local listener. GitHub Actions tested the exact integrated
+  tree on pull request #228 against the approved base. Run `46400879290` passed the full hosted
+  checks, including the connected workflow in Chrome 158.0.8127.36 and Edge 158.0.4370.33.
+  Both runs passed 10,701 web tests.
+- Focused run `46402431822` served clean tree `8dc689b5a73ee0cda0a214baa9a0c74d07887816`
+  on merge test commit `1dbaeb9f3f7a83110743145714387dbefc59dc84`. Its four additional
+  files contain only synthetic browser proof code. Both browsers passed at 1280px and 390px
+  for Calendar, CP-1, Forecast and Portfolio charts. The proof also checked the RV Book,
+  the FY2027 source trace, a Library–Signal–issuer report round trip and disabled sign-in.
+  Synthetic CP-3 and CP-3D records retained 65% Senior Notes recovery at USD 450m EV and a
+  6.00% yield with +200 bps to the selected benchmark. No external requests reached the app.
+- Independent rendered review found that a 0.04% Portfolio weight displayed as 0.0% and
+  that adjacent longer labels could overlap. The repair keeps true zero distinct
+  and sizes each slot for the longest label. The revised Clean-sheet tip is `89f17a79a`
+  and the replayed Library tip is `550cd8e82`. Both browsers passed focused run `46407768616`
+  on clean merge-test `32cab90fc1004e45e21e156ed7612c69ca19358e`, tree `de5498d9a5364a68949eafd27a6b64f7a99560ac`.
+  Both 1280px and 390px captures record 7.27px clearance between adjacent 0.012345% labels.
+  The chart scrolls in its frame. The document retains the viewport width.
+- Independent reviewers used candidate-bound rendered captures. Browser job `141810439889`
+  retained archive `15373387195` and file digests. The hosted case was synthetic.
+  Impeccable reported zero findings across 16 rendered chart fragments. The review used
+  captured markup and screenshots. Local permission rules prevented a live detector overlay.
+  Owner merge approval is pending.
+
 ## 2026-11-30 — Administration addendum to PR 226
 
 - Starting PR head `18b364b52`, target base `7ec20130b`. Local Chrome with stand-in identities exercised re-enable, fresh sign-in with the original role, analyst-name validation and the saved name in issuer run setup. Read-only and local device roles were checked against the screen controls and service permissions.
@@ -904,64 +961,3 @@ focus and blur. The marker and row still receive their own activation callbacks.
   table omits "Cumulative leverage"; a liquidity trace shows pages with no passage;
   `changes.py:832` can emit a code as a module title; Calendar prints "Published Not supplied" on
   every row; Coverage has no Short snapshot column.
-
-## 2026-11-25 — All-screens design review and fixes; blue accent; no module codes; desktop only
-
-- Scope: the connected frontend on `claude/screen-review-fable-agents-3cdf56`, uncommitted (254 files).
-  Owner's rulings (2026-11-25): "review all screens and apply all relevant /impeccable skills";
-  "apply all fixes once the reviews finish"; "change the green used throughout to blue" and "change
-  those greens to blue too"; "remove module IDs" and "remove module IDs from evidence and trace
-  drawer too"; "no phone screen related work, app is only desktop". Recorded in `DESIGN.md`,
-  `PRODUCT.md` and `docs/design/screen-map.md`.
-- Review: eight screen groups (shell/Library/Coverage, Run start, Run activity/progress, Overview,
-  Changes/Calendar/History, Modules, Forecast, Evidence/trace drawer/export), each a design critique
-  then detector and rendered check: 0 P0, 21 P1, 65 P2, 24 P3. Findings that occur only below
-  1024 px were dropped. Each group's reviewer applied its own findings, then looked at its rendered
-  screens at 1440, 1280 and 1024 and fixed what it saw.
-- Changed: accent teal → blue `#1D4ED8` (Info is slate; chart series 2 plum, 5 violet long-dashed,
-  6 light blue; HTML Model, Signal and Teams positives the same blue). Module codes are drawn
-  nowhere; `moduleName`, `serviceText` and `readerText` rename exact methodology codes only, so
-  "CP-backed" and "CP-10" stay as written. "Start run" is the one primary action in the top bar.
-  Motion for live run state with a still cue under reduced motion. Three source files whose names
-  differed only by case (`moduleFrame.ts`, `evidenceSearch.ts`, `moduleRecords.ts`) are renamed
-  `…Model.ts`; before that the build failed on macOS.
-- Fidelity check (presentation change): `check-render.cjs --widths 1440,1280,1024 --stress` on a
-  fresh synthetic Northbridge run (`proof.serve`, no provider call): Library, Coverage, Run
-  activity, Run progress, Run start, Overview, Changes, Forecast, Evidence, Calendar, History and
-  the 14 delivered module pages: 75 of 75 pass. `drive-synthetic-run.cjs` completed the wizard,
-  the confirmation dialog and the run on the changed interface. Scope: layout and states on
-  synthetic text; not a check of content against a real run.
-- Gates (web): lint, format, typecheck, audit, knip, duplication, script tests, build and the
-  file check exit 0; vitest 463 files, 7,986 tests pass, coverage 96.7% statements. Python:
-  `tools/quality_gate.py` 0 findings; `tests/test_brand_tokens.py` 11 pass (its four expected
-  greens changed to the web register's values on the owner's instruction).
-  `tests/test_package_react_windows.py::test_selected_sources_include_the_react_design_specs`
-  fails until the design documents are committed: it compares `HEAD` with the working tree.
-- Left open: Overview row 5 leaves about 330 px blank in Forward path at 1280 and the header chips
-  wrap to three lines at 1024; the trace tooltip can cover a neighbouring control
-  (`report/PublishedTrace.tsx`); a waiting row repeats the held reason (`runActivityParts.tsx`);
-  the validation lead repeats the bottom line as its fallback (three tests pin it); the confidence
-  meter on a blocked module and the "14 against 15 modules" wording on Run start need the owner;
-  the older static library's `--green` (`apps/issuer-library`) and the Teams mockup are unchanged.
-- Not verified: paid mode on Run start (not rendered); a real Running run (states drawn from
-  fixtures); module leads with no delivered output in the synthetic run (CP-1B, 1C, 1D, 2H, 3D, 4C,
-  L10); print through the OS dialog (Playwright `page.pdf` only); the last small edits of the
-  rendered round were gate-checked on the rebuilt pages, not each looked at; the full Python suite;
-  Windows and Linux builds after the renames; no whole-branch adversarial review has run.
-## 2026-11-25 — HTTP base: parameters no service sets are deleted (branch `claude/zealous-wright-h66pam`; written on PR 83's head, re-checked on `main` after PR 83 merged)
-
-Scope: `src/deploy_workflow/http_base.py`, the one override in `run_start/service.py`, `tests/test_http_base.py`. Deletion only; no provider, handoff, module or page change; no model call.
-- Checked first: a search of every `.py` outside `.venv` found no user of the per-address limit, the connection deadline, `response_headers` or a `read_body` override outside the base and its toy `strict` test service. On `main` Signal's standalone server still sets all four, so this change is valid only on top of PR 83.
-- Deleted: the per-address half of `connection_limits` (now an `int`) and its bookkeeping; the deadline timer with `setup`, `_expire` and `finish`; `response_headers` and its loop; `read_body`, folded into `sized_body`. With them the toy `strict` service, its three tests, and the comparisons and pins that named these parameters. Every other assertion is as it was.
-- Tests (loopback sockets only): `tests/test_http_base.py`, `test_run_start_service.py`, `test_react_frontend_signal.py`, `test_react_frontend.py`: 340 passed. Quality gate with `--base 5f2927a`: 0 findings; `lint-imports`: 3 contracts kept; strict mypy on the two source files: clean. Commands ran as `uv run --no-config` (the container's uv is not the pinned version).
-- Review: plan critique before the work and one independent review of the diff, by models other than the implementer.
-- Not verified: the full and slow suites; Windows; `confidence-review` was done by hand (the skill, `rewrite-tournament`, `/sweep` and `adversarial-reviewer` are not installed in this cloud session).
-## 2026-11-25 — Signal runs inside the one application process (PR #83, branch `claude/lucid-feynman-bvglyi`)
-
-- Scope: local and synthetic only. Spec `docs/superpowers/specs/2026-11-25-signal-one-process.md`, plan beside it. `python -m react_frontend` in live mode answers `/signal/api/*` itself through `signal.service.answer` (`react_frontend/signal_host.py`) and runs Signal's loop in one thread started by `serve`; not in the read-only preview or synthetic mode. Removed: `react_frontend/signal_forward.py`, `--signal-url` (both commands), `run_start.service.signal_link`, the `signal serve` command and its server, `Start signal.cmd` (purged from an existing package folder), the `credit-os-signal-url` meta (now `credit-os-signal` = `on`).
-- Money (spec 4.4): the hosted loop is given the process environment only when `CREDIT_OS_SIGNAL_AI` is exactly `1`, read once when the host is built; otherwise an empty read-only mapping. Tests with a fake key, a recording model factory and a fetch that raises: keys present and no switch gives an empty environment, gate off for want of a key, no model built by `run_once`, by "run once now" or by start-up recovery, `ai_usage` 0 rows; `1` passes the mapping; twelve other values stay off. Reviewer mutations (switch ignored, truthy, read from the process) failed 3 to 18 tests each.
-- Method: seven tasks, one implementer subagent each, then a spec-compliance and a code-quality review by other subagents, findings fixed before the next task; a whole-change review ran the plan's adversarial cases. It found one defect, repaired test-first: `//signal/api/me` was answered by Signal without its two response headers.
-- Gates on the tree merged with `main` at `bc0a025` (two merges; conflicts in this file, both sides kept, and in `signal/fetch.py`, where main's `Rules`/`fetch_document` and this branch's declared contact, body cap and `check_form` were combined; 565 tests of both sides pass on it): `tools/quality_gate.py` 0 findings, `lint-imports` 3 kept, strict mypy clean on the changed modules (three known `import-untyped` errors elsewhere). Targeted pytest, CI's markers: `tests/test_signal_*.py` 1,754 passed; `tests/test_react_*.py` and `proof/test_launcher.py` 420; run start, HTTP base, packaging, repo rules, reference portfolios 574. Web: 8,766 tests in 493 files, lint, format, typecheck, knip, duplication, build, 78 script tests, file gates, audit, all exit 0.
-- Test changes: the forwarder's upstream tests, the `--signal-url`/`signal_link` tests, three start tests of the removed server and its per-address and deadline tests went with their subjects. One expected value changed: a POST body that stalls gets no reply and one log line (the 400 "the request body did not arrive" was only ever sent on Signal's own port). Three inputs changed to the application's rules, which the forwarder already applied: no body on DELETE (two tests), a 400-character search text (the 5,000-character one is now sent through `service.answer`).
-- Differences from the spec: section 7's search still finds the removed names in tests that assert they are absent or refused, in the packaging purge list and in dated records; comments and two test titles in `web/src` beyond `connected-main.tsx` were reworded; the 502 branch of the web client is kept for a proxy on the way.
-- Not verified: no real browser was driven for this change; no live feed, SEC, FRED, publisher or model request was made, so the hosted loop's first live fetch and first paid pass are unproven; `python -m react_frontend` was not left running for hours. `tests/test_reporting_currency_proof.py` fails 2 of 5 (Forecast rows, GBP and CHF) on this tree and identically on `main` `51687ad` alone; it passed before the merge. Open for the owner: whether audit ruling R8 (the application works offline) needs a recorded exception now that approved sources are fetched in the application's process (spec 4.5); `python -m react_frontend` configures no logging, so Signal's INFO lines and timestamps that `signal serve` printed are gone while `/signal/api/status` still says "see the log"; the unused per-address and deadline hooks left in `http_base.py`; the ruling `2026-11-25-signal-ai-pass.md` still says "the Signal service".
