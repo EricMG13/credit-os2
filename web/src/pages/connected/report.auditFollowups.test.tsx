@@ -233,12 +233,21 @@ it("C3-015 C3-027 J1-009 attributes the verified credit view to its exact Eviden
   expect(screen.queryByText("Decision rationale")).toBeNull();
 });
 
-it("J3-019 labels the source toggle by the highlight it actually controls", async () => {
-  const { snapshot } = fixture();
+it("D-46 removes the source highlight switch without removing access to sources", async () => {
+  const { run, snapshot } = fixture();
+  run.publicationVerified = true;
+  run.lead = {
+    output: "current/CP-2",
+    module: "CP-2",
+    sha256: hashes[0],
+    line: 4,
+    text: "Cash covers interest.",
+  };
   reader(snapshot, "#overview");
-  const toggle = await screen.findByRole("switch", { name: "Highlight source icons" });
-  fireEvent.click(toggle);
-  expect(document.querySelector('[data-sources="on"]')).not.toBeNull();
+  expect(
+    await screen.findByRole("button", { name: "Show sources for the bottom line" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("switch", { name: "Highlight source icons" })).toBeNull();
 });
 
 it("C3-016 C3-021 keeps a referenced lead in its tile with figures outside it", () => {

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { TextLink } from "../run/TextLink";
 
 export const card =
-  "flex flex-col gap-5 rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-1 sm:p-8";
+  "cs-standard-card flex flex-col rounded-ds-lg border border-border-subtle bg-surface-card shadow-1";
 export const heading = "min-w-0 font-display text-h3 text-balance wrap-anywhere text-text-primary";
 export const field =
   "w-full rounded-ds-sm border border-border-control bg-surface-card px-3 py-2 text-text-primary aria-invalid:border-error-mark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
