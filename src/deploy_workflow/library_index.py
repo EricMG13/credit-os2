@@ -257,6 +257,7 @@ def verified_delivery(folder: Path, completion: Mapping[str, Any]) -> dict[str, 
             raise Refused(f"the delivery's copy of {module}'s handoff is not the one it names")
     return {
         "manifest": manifest,
+        "manifest_sha256": manifest_sha,
         "view": view,
         "folder": relative,
         "files": files,
@@ -482,7 +483,8 @@ def module_entries(
 
 
 CHANGES_PACK = "changes.json"  # `deploy_workflow.changes.PACK_NAME`, which imports this module
-FIRST_RUN_LINE = "changes: first run of this pathway"  # `changes.describe(None)`
+NO_ELIGIBLE_PRIOR = "no eligible earlier run"
+FIRST_RUN_LINES = (f"changes: {NO_ELIGIBLE_PRIOR}", "changes: first run of this pathway")
 
 
 def changes_record(delivered: Mapping[str, Any], completion: Mapping[str, Any]) -> dict[str, Any]:
@@ -496,9 +498,9 @@ def changes_record(delivered: Mapping[str, Any], completion: Mapping[str, Any]) 
     line = completion.get("changes")  # `deploy_workflow.changes.describe` and the launcher's lines
     if not isinstance(note, str) and isinstance(line, str):
         compares = line.startswith("changes: CP-8 compares with ")
-        note = None if line == FIRST_RUN_LINE or compares else line
+        note = None if line in FIRST_RUN_LINES or compares else line
     return {
-        "first_run": line == FIRST_RUN_LINE,
+        "first_run": line in FIRST_RUN_LINES,
         "pack": {"path": f"{delivered['folder']}/{CHANGES_PACK}", "sha256": digest}
         if isinstance(digest, str)
         else None,
@@ -650,7 +652,7 @@ def admit_run(
         "changes": changes_record(delivered, completion),
     }
     if deliveries is not None:  # Only a run that is listed is kept.
-        deliveries[folder.name] = delivered
+        deliveries[folder.name] = {**delivered, "workflow_sha256": sha256(workflow_raw)}
     return record
 
 

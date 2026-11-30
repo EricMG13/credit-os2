@@ -65,7 +65,7 @@ def tree(folder: Path) -> dict[str, bytes]:
 # --- the prior run: one rule ----------------------------------------------------------------------
 
 
-def test_the_prior_run_is_the_latest_listed_run_of_the_same_issuer_and_pathway_on_or_before(
+def test_the_prior_run_is_the_latest_listed_viable_run_on_or_before(
     tmp_path,
 ):
     make_run(tmp_path, "a-dec", as_of="2024-12-31")
@@ -88,18 +88,13 @@ def test_the_prior_run_is_the_latest_listed_run_of_the_same_issuer_and_pathway_o
         return None if found is None else found[0].folder
 
     assert prior("2025-03-31") == "b-mar"  # the same as-of date counts as "on or before"
-    assert (
-        prior("2025-03-30") == "a-dec"
-    )  # the other issuer, other pathway and replayed run are not candidates
+    assert prior("2025-03-30") == "e-other-pathway"
     assert prior("2025-07-01") == "c-jun"
     assert prior("2024-12-30") is None
-    assert prior("2025-03-31", folder="b-mar") == "a-dec"  # never the run itself
+    assert prior("2025-03-31", folder="b-mar") == "e-other-pathway"  # never the run itself
 
 
-def test_a_first_deep_run_is_not_compared_with_the_issuers_full_run(tmp_path):
-    """Ruling 2026-11-15-pathway-tiers-and-caps: CP-8 compares runs of one pathway. A Full run of
-    the issuer is no base for its first Deep run, nor a Deep run for a Full one; a later Deep run
-    compares with the earlier Deep run."""
+def test_full_and_deep_preset_runs_share_history(tmp_path):
     make_run(tmp_path, "full-1", as_of="2024-12-31")  # credit_snapshot
 
     def prior(pathway: str) -> str | None:
@@ -114,11 +109,11 @@ def test_a_first_deep_run_is_not_compared_with_the_issuers_full_run(tmp_path):
         )
         return None if found is None else found[0].folder
 
-    assert prior("deep_credit_assessment") is None
+    assert prior("deep_credit_assessment") == "full-1"
     assert prior("credit_snapshot") == "full-1"
     make_run(tmp_path, "deep-1", as_of="2025-01-31", pathway="deep_credit_assessment")
     assert prior("deep_credit_assessment") == "deep-1"
-    assert prior("credit_snapshot") == "full-1"  # the later Deep run does not displace it
+    assert prior("credit_snapshot") == "deep-1"
 
 
 def test_runs_of_one_as_of_date_are_ordered_by_their_first_call(tmp_path):
@@ -468,7 +463,7 @@ def test_a_listed_prior_run_pins_its_handoffs_for_cp8_and_cp8_runs_last(tmp_path
 
 def test_no_earlier_run_means_no_cp8_and_a_recorded_first_run(tmp_path):
     (tmp_path / "ws/runs").mkdir(parents=True)
-    make_run(tmp_path / "ws", "other-pathway", as_of="2024-12-31", pathway="earnings_update")
+    make_run(tmp_path / "ws", "different-issuer", as_of="2024-12-31", issuer_id="other")
     context, folder = snapshot_context(tmp_path)
     prepared = prepare(context, folder, tmp_path / "ws/runs/cur", config="sol-medium", cap="15")
     assert prepared.ordered == SNAPSHOT_MODULES

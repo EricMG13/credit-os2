@@ -33,7 +33,7 @@ PACKAGED = not (ROOT / "pyproject.toml").is_file()
 
 from deploy_vii.platform_io import flags, locks
 from deploy_vii.registry import plan
-from deploy_workflow.changes import PACK_SCHEMAS, lead_module
+from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import page_verdicts
 from deploy_workflow.credit_os.source import strict_loads
 from deploy_workflow.credit_os.store import UnreadableFile, regular_chunks, workspace_store
@@ -289,6 +289,60 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
             run["actionTreatment"] = holds
 
 
+def _history_identity(row: object) -> tuple[Any, ...] | None:
+    if not isinstance(row, dict):
+        return None
+    return (row.get("run"), row.get("as_of"), row.get("pathway"))
+
+
+def _matches_listing(row: dict[str, Any], listing: dict[str, Any]) -> bool:
+    issuer = row.get("issuer_id")
+    return (
+        isinstance(issuer, str)
+        and issuer.casefold() == listing["issuer_id"].casefold()
+        and row.get("case_kind") == listing.get("case_kind")
+        and (row.get("pathway") == "custom") == (listing["pathway"] == "custom")
+    )
+
+
+def _history_problem(pack: dict[str, Any], listing: dict[str, Any]) -> str | None:
+    """A /4 history must align each figure and limitation with its own run."""
+    history, overflow = pack.get("run_history"), pack.get("overflow_count")
+    if not isinstance(history, list) or not 2 <= len(history) <= MAX_HISTORY_RUNS + 1:
+        return "must contain the prior runs and the current run in run_history"
+    if type(overflow) is not int or overflow < 0:
+        return "must state a non-negative overflow_count"
+    identities = [_history_identity(row) for row in history]
+    if not all(isinstance(row, dict) and _matches_listing(row, listing) for row in history):
+        return "contains runs of a different issuer or case kind"
+    end, current = history[-1], pack.get("current")
+    if (
+        not isinstance(current, dict)
+        or end.get("run") not in (listing["id"], listing["run_id"])
+        or any(
+            end.get(k) != listing[k] or current.get(k) != listing[k] for k in ("as_of", "pathway")
+        )
+    ):
+        return "names a different current run"
+    if _history_identity(pack.get("prior")) != identities[-2]:
+        return "does not end its prior history at the immediate comparison base"
+    return _aligned_history_problem(pack, identities)
+
+
+def _aligned_history_problem(
+    pack: dict[str, Any],
+    identities: list[tuple[Any, ...] | None],
+) -> str | None:
+    series = pack.get("measure_series")
+    if not isinstance(series, list) or not all(isinstance(metric, dict) for metric in series):
+        return "must contain a measure_series list"
+    aligned = [pack.get("limitations_history"), *(row.get("points") for row in series)]
+    for rows in aligned:
+        if not isinstance(rows, list) or [_history_identity(row) for row in rows] != identities:
+            return "contains figures or limitations that do not match the ordered run history"
+    return None
+
+
 def pack_of(workspace: Path, run: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
     """CP-8's comparison pack as the delivery publishes it, or why it cannot be read. A pack that
     is listed and unreadable is a problem the run states, never a first run."""
@@ -308,6 +362,8 @@ def pack_of(workspace: Path, run: dict[str, Any]) -> tuple[dict[str, Any] | None
         problem = f"has schema {value.get('schema')!r}, not one of {PACK_SCHEMAS!r}"
     elif not isinstance(value.get("measures"), list):
         problem = "must contain a measures list"
+    elif value.get("schema") == HISTORY_SCHEMA and (issue := _history_problem(value, run)):
+        problem = issue
     else:
         return value, None
     return None, f"{path} {problem}"
