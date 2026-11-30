@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
 import { StatusShape } from "@/components/status/shapes";
 import { cx } from "@/utils/cx";
+import { useHasSignal } from "../../../clean-sheet/CleanShell";
 import { InlineLimitation } from "../../../clean-sheet/Limitations";
 import { TextLink, textLinkClass } from "../../run/TextLink";
 import { reportPath, runPathway, type CatalogueRun } from "../publishedReport";
@@ -275,6 +276,7 @@ export function IssuerRow({
   const [opened, setOpened] = useState(false);
   const panel = useId();
   const { newest, linked, published, pathway, entries, related, partial } = group;
+  const hasSignal = useHasSignal();
   const load = useScopedSnapshots();
   const trace = useFigureTrace(newest, load);
   const row = useRef<HTMLLIElement>(null);
@@ -546,12 +548,23 @@ export function IssuerRow({
           <section aria-label={`Runs, ${newest.name}`} className="grid min-w-0 content-start gap-2">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h4 className="text-small font-medium text-text-primary">Runs, newest first</h4>
-              {linked && (
-                <QuietIssuerLink
-                  href={`${reportPath(linked.id)}#history`}
-                  label="Open full history"
-                  issuer={newest.name}
-                />
+              {(linked || hasSignal) && (
+                <div className="flex flex-wrap items-center gap-3">
+                  {hasSignal && (
+                    <QuietIssuerLink
+                      href={`/signal?issuer=${encodeURIComponent(newest.name)}`}
+                      label="Discuss in Signal"
+                      issuer={newest.name}
+                    />
+                  )}
+                  {linked && (
+                    <QuietIssuerLink
+                      href={`${reportPath(linked.id)}#history`}
+                      label="Open full history"
+                      issuer={newest.name}
+                    />
+                  )}
+                </div>
               )}
             </div>
             {group.entries.length > 1 && (
