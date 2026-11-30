@@ -1,8 +1,8 @@
 /* eslint-disable jsx-a11y/no-redundant-roles, jsx-a11y/no-interactive-element-to-noninteractive-role -- explicit table roles keep the table semantics when the parts are drawn as stacked blocks on a phone */
 import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { Badge } from "@/components/base/badges/badges";
-import { FileSearch02 } from "@untitledui/icons";
-import { useId } from "react";
+import { Check, Copy01, FileSearch02 } from "@untitledui/icons";
+import { useEffect, useId, useRef, useState } from "react";
 import { moduleName } from "../api";
 import { citedSourcePages } from "../sourceFiles";
 import {
@@ -70,11 +70,85 @@ const NO_FILES: Record<string, string> = {
 };
 
 /**
- * A SHA-256 in a 32-character measure: its 64 characters set as two even lines, never one long
- * line with a stray tail. The text is the exact hash, whole, in one node.
+ * A SHA-256 in a truncated single-line monospace measure with an accessible 1-click Copy button.
+ * The text stays whole inside the `<code>` element so screen readers and tests see the full hash.
  */
-function Hash({ value }: { value: string }) {
-  return <code className="inline-block w-[32ch] max-w-full break-all">{value}</code>;
+function Hash({ value, name }: { value: string; name: string }) {
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const timerRef = useRef<number | null>(null);
+  const codeRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const scheduleReset = () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      setStatus("idle");
+      timerRef.current = null;
+    }, 1500);
+  };
+
+  const selectHash = () => {
+    const node = codeRef.current;
+    if (!node) return;
+    const selection = window.getSelection();
+    if (!selection) return;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  };
+
+  const copy = async () => {
+    const clipboard = (navigator as { clipboard?: { writeText?: (text: string) => Promise<void> } })
+      .clipboard;
+    if (typeof clipboard?.writeText === "function") {
+      try {
+        await clipboard.writeText(value);
+        setStatus("copied");
+        scheduleReset();
+        return;
+      } catch (error) {
+        console.warn("Clipboard writeText failed; selecting hash for manual copy.", error);
+      }
+    } else {
+      console.warn("Clipboard API unavailable for SHA-256 copy; selecting hash for manual copy.");
+    }
+    selectHash();
+    setStatus("failed");
+    scheduleReset();
+  };
+
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <code
+        ref={codeRef}
+        title={value}
+        className="inline-block max-w-[16ch] truncate font-mono text-text-tertiary"
+      >
+        {value}
+      </code>
+      <button
+        type="button"
+        onClick={() => {
+          void copy();
+        }}
+        aria-label={`Copy SHA-256 for ${name}`}
+        className="inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-ds-xs border border-border-subtle bg-surface-card px-2 text-caption font-medium text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[480px]:min-h-11"
+      >
+        {status === "copied" ? (
+          <Check aria-hidden="true" className="size-3.5 text-text-primary" />
+        ) : (
+          <Copy01 aria-hidden="true" className="size-3.5" />
+        )}
+        <span>{status === "copied" ? "Copied" : status === "failed" ? "Copy failed" : "Copy"}</span>
+      </button>
+    </div>
+  );
 }
 
 type Citation = {
@@ -247,7 +321,7 @@ function SourceTable({
           aria-label={`${group.label}: files`}
           // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
           tabIndex={0}
-          className="min-w-0 overflow-x-auto rounded-ds-md border border-border-hairline"
+          className="cs-mod-table-wrap min-w-0 overflow-x-auto rounded-ds-md border border-border-hairline"
         >
           <table role="table" className={STACK.table}>
             <caption className="sr-only">{group.label}</caption>
@@ -316,7 +390,7 @@ function SourceTable({
                     <td
                       role="cell"
                       data-label={headings[2]}
-                      className={`${STACK.cell} text-text-secondary tabular-nums`}
+                      className={`${STACK.cell} whitespace-nowrap text-text-secondary tabular-nums`}
                     >
                       {source.documentDate || <GapText>Document date n.a.</GapText>}
                     </td>
@@ -384,7 +458,7 @@ function SourceTable({
                       className={`${STACK.cell} font-mono text-mono wrap-anywhere text-text-tertiary`}
                     >
                       {source.sha256 ? (
-                        <Hash value={source.sha256} />
+                        <Hash value={source.sha256} name={source.name} />
                       ) : (
                         <GapText>No hash recorded</GapText>
                       )}
@@ -502,6 +576,7 @@ export function EvidenceSources({
       label="Sources"
       title="Sources"
       kicker="The supplied files, and which modules read them."
+      className="cs-mod-card"
     >
       <UnmatchedCitations cited={cited} folder={folder} pathway={pathway} />
       {none ? (
