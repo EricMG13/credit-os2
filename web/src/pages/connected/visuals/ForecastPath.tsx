@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useForecastWidth } from "./useForecastWidth";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { parsePeriod } from "@/utils/periodOrder";
@@ -63,25 +64,6 @@ const AXIS = BOTTOM + 24;
 const LANE_BASE = BOTTOM + 112;
 const LANE_HEIGHT = 44;
 const THINNEST = 2;
-
-/** The drawing's width in CSS pixels, so text keeps its size at every width. */
-function useMeasuredWidth(fallback: number) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(fallback);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const next = Math.round(entry?.contentRect.width ?? 0);
-      if (next > 0) setWidth(Math.max(300, next));
-    });
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
-  return { ref, width };
-}
 
 /**
  * One period on the X axis. `history` is a reported or pro forma period before the forecast,
@@ -1276,7 +1258,7 @@ function Chart({
   slots: Slot[];
   schedule: PathSchedule;
 }) {
-  const { ref, width } = useMeasuredWidth(872);
+  const { ref, width } = useForecastWidth(872, 300);
   const { probe, widthOf } = useTextWidth();
   const values = [
     ...drawn.flatMap((item) => [...item.cells.values()].map((cell) => cell.value)),

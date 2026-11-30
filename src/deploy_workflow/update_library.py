@@ -23,18 +23,21 @@ import sys
 import tempfile
 import time
 import zipfile
+from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from urllib.parse import quote, unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PACKAGED = not (ROOT / "pyproject.toml").is_file()
 
+from deploy_vii.contracts import PathwayId
 from deploy_vii.platform_io import flags, locks
 from deploy_vii.registry import plan
-from deploy_workflow.changes import PACK_SCHEMAS, lead_module
+from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import page_verdicts
+from deploy_workflow.changes_publication import evidence_problem
 from deploy_workflow.credit_os.source import strict_loads
 from deploy_workflow.credit_os.store import UnreadableFile, regular_chunks, workspace_store
 from deploy_workflow.credit_os_catalogue import catalogue
@@ -289,7 +292,103 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
             run["actionTreatment"] = holds
 
 
-def pack_of(workspace: Path, run: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+def _history_identity(row: object) -> tuple[Any, ...] | None:
+    if not isinstance(row, dict):
+        return None
+    return (row.get("run"), row.get("as_of"), row.get("pathway"))
+
+
+def _calendar_day(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def _chronological_history(history: list[dict[str, Any]], folder: str) -> bool:
+    """Priors follow the discovery key. A current run may share its immediate base's date."""
+    if not all(_calendar_day(row.get("as_of")) for row in history):
+        return False
+    seen = {folder}
+    ordered: list[tuple[str, str, str]] = []
+    for row in history[:-1]:
+        name, started = row.get("run"), row.get("started_at")
+        if not isinstance(name, str) or not name.strip() or name.startswith("."):
+            return False
+        if "/" in name or "\\" in name or name in seen:
+            return False
+        if started is not None and not isinstance(started, str):
+            return False
+        seen.add(name)
+        ordered.append((row["as_of"], started or "", name))
+    return ordered == sorted(ordered) and ordered[-1][0] <= history[-1]["as_of"]
+
+
+def _matches_listing(row: dict[str, Any], listing: dict[str, Any]) -> bool:
+    issuer = row.get("issuer_id")
+    return (
+        isinstance(issuer, str)
+        and issuer.casefold() == listing["issuer_id"].casefold()
+        and row.get("case_kind") == listing.get("case_kind")
+        and row.get("pathway") in get_args(PathwayId)
+        and (row.get("pathway") == "custom") == (listing["pathway"] == "custom")
+    )
+
+
+def _history_problem(pack: dict[str, Any], listing: dict[str, Any]) -> str | None:
+    """A /4 history must align each figure and limitation with its own run."""
+    history, overflow = pack.get("run_history"), pack.get("overflow_count")
+    if not isinstance(history, list) or not 2 <= len(history) <= MAX_HISTORY_RUNS + 1:
+        return "must contain the prior runs and the current run in run_history"
+    if type(overflow) is not int or overflow < 0:
+        return "must state a non-negative overflow_count"
+    if not all(isinstance(row, dict) and _matches_listing(row, listing) for row in history):
+        return "contains runs of a different issuer, case kind or pathway scope"
+    if not _chronological_history(history, listing["id"]):
+        return "contains invalid or repeated prior runs or dates outside chronological order"
+    return _history_endpoints_problem(history, pack, listing) or _aligned_history_problem(
+        pack, [_history_identity(row) for row in history]
+    )
+
+
+def _history_endpoints_problem(
+    history: list[dict[str, Any]],
+    pack: dict[str, Any],
+    listing: dict[str, Any],
+) -> str | None:
+    end, current = history[-1], pack.get("current")
+    if (
+        not isinstance(current, dict)
+        or end.get("run") not in (listing["id"], listing["run_id"])
+        or any(
+            end.get(k) != listing[k] or current.get(k) != listing[k] for k in ("as_of", "pathway")
+        )
+    ):
+        return "names a different current run"
+    if _history_identity(pack.get("prior")) != _history_identity(history[-2]):
+        return "does not end its prior history at the immediate comparison base"
+    return None
+
+
+def _aligned_history_problem(
+    pack: dict[str, Any],
+    identities: list[tuple[Any, ...] | None],
+) -> str | None:
+    series = pack.get("measure_series")
+    if not isinstance(series, list) or not all(isinstance(metric, dict) for metric in series):
+        return "must contain a measure_series list"
+    aligned = [pack.get("limitations_history"), *(row.get("points") for row in series)]
+    for rows in aligned:
+        if not isinstance(rows, list) or [_history_identity(row) for row in rows] != identities:
+            return "contains figures or limitations that do not match the ordered run history"
+    return None
+
+
+def pack_of(
+    workspace: Path, run: dict[str, Any], delivered: dict[str, Any]
+) -> tuple[dict[str, Any] | None, str | None]:
     """CP-8's comparison pack as the delivery publishes it, or why it cannot be read. A pack that
     is listed and unreadable is a problem the run states, never a first run."""
     pin = run["changes"]["pack"]
@@ -308,6 +407,11 @@ def pack_of(workspace: Path, run: dict[str, Any]) -> tuple[dict[str, Any] | None
         problem = f"has schema {value.get('schema')!r}, not one of {PACK_SCHEMAS!r}"
     elif not isinstance(value.get("measures"), list):
         problem = "must contain a measures list"
+    elif value.get("schema") == HISTORY_SCHEMA and (
+        issue := _history_problem(value, run)
+        or evidence_problem(value, delivered, workspace / "runs" / run["id"])
+    ):
+        problem = issue
     else:
         return value, None
     return None, f"{path} {problem}"
@@ -375,7 +479,7 @@ def changes_data(workspace: Path, store: dict[str, Any], library: Library) -> No
     listed = {run["id"]: run for run in library.runs}
     for run in store["runs"].values():
         record = listed[run["folder"]]
-        pack, problem = pack_of(workspace, record)
+        pack, problem = pack_of(workspace, record, library.deliveries[record["id"]])
         verdicts = None
         if pack is not None and not record["changes"]["note"]:
             verdicts, problem = cp8_verdicts(workspace, store, run, pack)

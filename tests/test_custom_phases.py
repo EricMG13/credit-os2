@@ -53,6 +53,7 @@ def test_structural_priority_alone_checks_its_own_registers(tmp_path: Path) -> N
     text = _instructions(prepared, "CP-4")
     assert "REF_CP-4B_STEPS.md" in text
     assert "#### CP-4D method" not in text and "**T4F.1**:" not in text
+    assert "T4C.9" not in text.partition("Register scope in this transport:")[2]
     required = [
         "T4.2",
         "T4.3",

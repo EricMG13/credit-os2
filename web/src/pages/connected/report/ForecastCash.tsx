@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { useForecastWidth } from "../visuals/useForecastWidth";
 import { Segmented } from "@/components/kit/Segmented";
 import { historyNotes, periodsInOrder, unplacedNote } from "../visuals/scenarioPeriods";
 import {
@@ -36,25 +37,6 @@ const CAPTION_LINE = 16;
 type Part = { name: string; cell: MeasureCell | undefined };
 type Slot = { period: string; parts: [Part, Part] };
 
-/** The drawing's own width, so that its text keeps its size at any container width. */
-function useMeasuredWidth(fallback: number) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(fallback);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const next = Math.round(entry?.contentRect.width ?? 0);
-      if (next > 0) setWidth(next);
-    });
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
-  return { ref, width };
-}
-
 /** A round tick step so that about four steps cover `max`. */
 function stepFor(max: number) {
   const raw = max / 4;
@@ -72,7 +54,7 @@ const isMissing = (cell: MeasureCell | undefined) => cell?.value == null;
 
 // PR 5: uses of cash take the first two Forecast category slots, 3 and 4.
 function Chart({ slots }: { slots: Slot[] }) {
-  const { ref, width } = useMeasuredWidth(FALLBACK_WIDTH);
+  const { ref, width } = useForecastWidth(FALLBACK_WIDTH);
   const stacked = (slot: Slot) =>
     slot.parts.reduce((sum, { cell }) => sum + Math.max(cell?.value ?? 0, 0), 0);
   const max = Math.max(0, ...slots.map(stacked));

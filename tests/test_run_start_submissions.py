@@ -387,7 +387,7 @@ def test_the_summary_says_whether_cp8_will_run_and_against_which_earlier_run(lay
     sid, _ = upload_issuer(layout, tmp_path)
     first = summary(layout, sid, answers_for(tmp_path))
     assert first["error"] == ""
-    assert first["changes"] == "first run of this pathway"
+    assert first["changes"] == "no eligible earlier run"
     assert first["prior"] is None
     assert "CP-8" not in first["modules"]
     # An earlier listed run of the same issuer and pathway, in the launcher's own runs folder.

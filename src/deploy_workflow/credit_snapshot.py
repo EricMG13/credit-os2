@@ -104,10 +104,7 @@ UNCLASSIFIED = "unclassified"
 RV_MODULE = "RV worksheet"
 NO_MARKET = "no market data sheet supplied"
 NO_MARKET_ROWS = "no rows for this issuer in the market data sheet"
-MARKET_COLUMNS = (
-    *("Company", "Borrower Name", "Bloomberg ID", "FIGI", "Loan Type"),
-    *("Ranking", "Size ($Mn)", "Margin", "Maturity"),
-)
+MARKET_COLUMNS = srv.MARKET_COLUMNS
 IDENTIFIERS = ("FIGI", "Bloomberg ID")
 
 # --- The number rule -----------------------------------------------------------------------------
@@ -2709,7 +2706,7 @@ def _capped(rows: Cells) -> Cells:
 
 def _has_rv_head(rows: Cells) -> bool:
     first = next((cells for _, cells in rows if _filled(cells)), None)
-    return first is not None and _market_index(first) is not None
+    return first is not None and srv.market_index(first) is not None
 
 
 def _rv_workbook_tabs(raw: bytes) -> list[tuple[str | None, Cells]]:
@@ -2743,7 +2740,7 @@ def _source_rows(raw: bytes) -> list[tuple[str | None, Cells]]:
     for number, row in enumerate(csv.reader(io.StringIO(text)), 1):
         cells = [pe.Cell(cell) for cell in row]
         if _filled(cells):
-            if filled == 0 and _market_index(cells) is None:
+            if filled == 0 and srv.market_index(cells) is None:
                 return []
             filled += 1
             if filled > rp.MAX_ROWS:
@@ -2782,24 +2779,6 @@ def _maturity(cell: pe.Cell) -> date | None:
     return pe.read_date(cell) if cell.date_format else read_day(cell.text)
 
 
-def _market_index(head: Sequence[pe.Cell]) -> dict[str, int] | None:
-    """Where each RV column is in the header row, or None when a header is missing or repeated."""
-    heads = [_fold(cell.text) for cell in head]
-    index: dict[str, int] = {}
-    for column in MARKET_COLUMNS:
-        hits = [i for i, name in enumerate(heads) if name == _fold(column)]
-        if len(hits) > 1:
-            return None
-        if hits:
-            index[column] = hits[0]
-    if (
-        not {"FIGI", "Bloomberg ID"} <= index.keys()
-        or not {"Company", "Borrower Name"} & index.keys()
-    ):
-        return None
-    return index
-
-
 def market_sheet(
     file: str, sha256: str, rows: Cells, *, tab: str | None = None
 ) -> MarketSheet | None:
@@ -2808,7 +2787,7 @@ def market_sheet(
     start = next((i for i, (_, cells) in enumerate(rows) if _filled(cells)), None)
     if start is None:
         return None
-    index = _market_index(rows[start][1])
+    index = srv.market_index(rows[start][1])
     if index is None:
         return None
     body = []
