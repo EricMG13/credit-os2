@@ -144,6 +144,16 @@ expected values in its tests are written by hand, not by the production arithmet
    spread and duration view would still need a typed table from that module.
 4. Downside has no typed table, so base against downside cannot be drawn until it has one.
 
+## Amended 2026-11-30
+
+`2026-11-30-redo-review.md` (decisions D-8 to D-13) amends this ruling: the admin's market file
+is a further source; one ordinary least-squares line may be fitted on the scatter; periods are
+grouped by the calendar quarter they end in instead of matched as written; a composite rating by
+the index rule is allowed; a distance from the median is allowed for DM, spread and yield within
+instruments of the same seniority, tenor bucket, rating bucket, currency and measure. The words
+this ruling keeps out stay out, and the trend words are better, worse and no change. Everything
+else here stands.
+
 ## Evidence scope
 
 No retained multi-issuer publication is in the repository, so no cross-issuer case has been
