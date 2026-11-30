@@ -218,3 +218,229 @@ def test_cp1c_a_bare_year_beside_one_currency_figure_is_a_period(metric):
     found = cp1c_by(text)
     for case in ("Low", "Base", "High"):
         assert found[f"Implied EV {case}: EV/EBITDA trading comps"].status == "agreed", case
+
+
+# --- Task 3.2: semicolon-labelled T4.10 cells & Dual-EV selection -------------------------------
+
+
+def _dual_t410(
+    *,
+    t48_vals: tuple[str, str, str] | None = ("200", "420", "700"),
+    t49_vals: tuple[str, str, str] | None = ("300", "600", "800"),
+    t48_method: str = "Public Trading EV/EBITDA (T4.8)",
+    t49_method: str = "Precedent M&A TV/EBITDA (T4.9)",
+) -> str:
+    rows: list[str] = []
+    if t48_vals is not None:
+        rows.append(
+            f"| {t48_method} | T4.6 | EBITDA 100 | {t48_vals[0]} | {t48_vals[1]} | {t48_vals[2]} |"
+        )
+    if t49_vals is not None:
+        rows.append(
+            f"| {t49_method} | T4.6 | EBITDA 100 | {t49_vals[0]} | {t49_vals[1]} | {t49_vals[2]} |"
+        )
+    return "\n".join(
+        [
+            "## Findings",
+            "### T4.10 — Implied EV",
+            (
+                "| Method | Multiple Source/Value | Borrower Metric | Low (USD m) "
+                "| Median (USD m) | High (USD m) |"
+            ),
+            "|---|---|---|---|---|---|",
+            *rows,
+        ]
+    )
+
+
+def test_semicolon_labelled_combined_t410_cell_is_parsed_for_all_cases():
+    # Live gpt-6.1-sol T4.10 format:
+    # Low 1,140/150 = 7.6x; Median 1,425/150 = 9.5x; High 1,567.50/150 = 10.45x.
+    cell = "Low USD 1,140.00 million; median USD 1,425.00 million; high USD 1,567.50 million"
+    combined = (
+        "### T4.10 — Implied EV\n"
+        "| Method | Multiple Source/Value | Borrower Metric | Implied EV/Low/Median/High "
+        "| Status |\n"
+        "|---|---|---|---|---|\n"
+        f"| Public Trading EV/EBITDA | T4.8 | EBITDA USD 150.00 million | {cell} | Calculated |\n"
+    )
+    rows = edited("Enterprise value", low="1,140", base="1,425", high="1,567.5")
+    rows = edited("EV multiple", rows=rows, low="7.6x", base="9.5x", high="10.45x")
+    rows = edited("EV metric", rows=rows, low="150", base="150", high="150")
+    rows = edited(
+        "EV basis",
+        rows=rows,
+        low="CP-1C T4.10 EV/EBITDA (Public Trading)",
+        base="CP-1C T4.10 EV/EBITDA (Public Trading)",
+        high="CP-1C T4.10 EV/EBITDA (Public Trading)",
+    )
+    out = sent_copies(combined, rows)
+    assert [o.status for o in out] == ["agreed"] * 3
+    assert [o.recomputed for o in out] == pytest.approx([7.6, 9.5, 10.45])
+
+
+def test_incomplete_labelled_combined_cell_stays_not_checked():
+    cell = "Low USD 1,140.00 million; high USD 1,567.50 million"
+    combined = (
+        "### T4.10 — Implied EV\n"
+        "| Method | Multiple Source/Value | Borrower Metric | Implied EV/Low/Median/High "
+        "| Status |\n"
+        "|---|---|---|---|---|\n"
+        f"| Public Trading EV/EBITDA | T4.8 | EBITDA USD 150.00 million | {cell} | Calculated |\n"
+    )
+    out = sent_copies(combined, FROM_T410)
+    assert [o.status for o in out] == ["not checked"] * 3
+    assert all("states no Low, Median and High" in o.reason for o in out)
+
+
+@pytest.mark.parametrize(
+    "basis",
+    [
+        "CP-1C T4.10 EV/EBITDA",
+        "CP-1C T4.10 T4.8 EV/EBITDA",
+        "CP-1C T4.10 EV/EBITDA (Public Trading)",
+        "CP-1C T4.10 EV/EBITDA — T4.8",
+        "CP-1C T4.10",
+    ],
+)
+def test_dual_ev_t410_selects_t48_without_collision(basis):
+    # T4.8: 2.0x / 4.2x / 7.0x; T4.9: 3.0x / 6.0x / 8.0x.
+    rows = edited("EV basis", low=basis, base=basis, high=basis)
+    out = sent_copies(_dual_t410(), rows)
+    assert [o.status for o in out] == ["agreed"] * 3
+    assert [o.recomputed for o in out] == pytest.approx([2.0, 4.2, 7.0])
+
+
+@pytest.mark.parametrize(
+    "basis",
+    [
+        "CP-1C T4.10 T4.9 TV/EBITDA",
+        "CP-1C T4.10 Precedent M&A EV/EBITDA",
+        "CP-1C T4.10 T4.9 EV/EBITDA",
+        "CP-1C T4.10 TV/EBITDA",
+    ],
+)
+def test_dual_ev_t410_explicit_t49_anchor_selects_t49(basis):
+    # T4.9: 300/100=3.0x, 600/100=6.0x, 800/100=8.0x.
+    rows = edited("Enterprise value", low="300", base="600", high="800")
+    rows = edited("EV multiple", rows=rows, low="3.0x", base="6.0x", high="8.0x")
+    rows = edited("EV basis", rows=rows, low=basis, base=basis, high=basis)
+    out = sent_copies(_dual_t410(), rows)
+    assert [o.status for o in out] == ["agreed"] * 3
+    assert [o.recomputed for o in out] == pytest.approx([3.0, 6.0, 8.0])
+
+
+@pytest.mark.parametrize(
+    ("t48_vals", "basis"),
+    [
+        (None, "CP-1C T4.10 T4.9 TV/EBITDA"),
+        (None, "CP-1C T4.10 EV/EBITDA"),
+        (("Not Calculable", "Not Calculable", "Not Calculable"), "CP-1C T4.10 EV/EBITDA"),
+        (("Not Calculable", "Not Calculable", "Not Calculable"), "CP-1C T4.10 T4.9 TV/EBITDA"),
+    ],
+)
+def test_private_issuer_t49_only_or_t48_not_calculable_falls_back_to_t49(t48_vals, basis):
+    rows = edited("Enterprise value", low="300", base="600", high="800")
+    rows = edited("EV multiple", rows=rows, low="3.0x", base="6.0x", high="8.0x")
+    rows = edited("EV basis", rows=rows, low=basis, base=basis, high=basis)
+    out = sent_copies(_dual_t410(t48_vals=t48_vals), rows)
+    assert [o.status for o in out] == ["agreed"] * 3
+    assert [o.recomputed for o in out] == pytest.approx([3.0, 6.0, 8.0])
+
+
+def test_ev_rev_and_tv_rev_aliases_match_revenue_rows():
+    t410_rev = (
+        "### T4.10 — Implied EV\n"
+        "| Method | Multiple Source/Value | Borrower Metric | Low (USD m) "
+        "| Median (USD m) | High (USD m) |\n"
+        "|---|---|---|---|---|---|\n"
+        "| Public Trading EV/Revenue (T4.8) | T4.6 | Revenue 500 | 1,000 | 2,100 | 3,500 |\n"
+        "| Precedent M&A TV/Rev (T4.9) | T4.6 | Revenue 500 | 1,500 | 3,000 | 4,000 |\n"
+    )
+    # T4.8: 1000/500=2.0x, 2100/500=4.2x, 3500/500=7.0x via EV/Rev.
+    b_tr = "CP-1C T4.10 EV/Rev"
+    rows_tr = edited("EV basis", low=b_tr, base=b_tr, high=b_tr)
+    out_tr = sent_copies(t410_rev, rows_tr)
+    assert [o.status for o in out_tr] == ["agreed"] * 3
+    assert [o.recomputed for o in out_tr] == pytest.approx([2.0, 4.2, 7.0])
+
+    # T4.9: 1500/500=3.0x, 3000/500=6.0x, 4000/500=8.0x via Precedent M&A EV/Revenue.
+    rows_tx = edited("Enterprise value", low="1,500", base="3,000", high="4,000")
+    rows_tx = edited("EV multiple", rows=rows_tx, low="3.0x", base="6.0x", high="8.0x")
+    rows_tx = edited(
+        "EV basis",
+        rows=rows_tx,
+        low="CP-1C T4.10 Precedent M&A EV/Revenue",
+        base="CP-1C T4.10 Precedent M&A EV/Revenue",
+        high="CP-1C T4.10 Precedent M&A EV/Revenue",
+    )
+    out_tx = sent_copies(t410_rev, rows_tx)
+    assert [o.status for o in out_tx] == ["agreed"] * 3
+    assert [o.recomputed for o in out_tx] == pytest.approx([3.0, 6.0, 8.0])
+
+
+@pytest.mark.parametrize(
+    ("basis", "expected"),
+    [
+        ("CP-1C T4.10; T4.9 TV/EBITDA", [3.0, 6.0, 8.0]),
+        ("CP-1C T4.10 (Base) T4.9 TV/EBITDA", [3.0, 6.0, 8.0]),
+        ("CP-1C T4.10 EV/EBITDA; T4.9 Precedent M&A", [3.0, 6.0, 8.0]),
+        ("CP-1C T4.10 EV/EBITDA (Peer Median, T4.9)", [3.0, 6.0, 8.0]),
+        ("CP-1C T4.10 Trading Comps EV/EBITDA", [2.0, 4.2, 7.0]),
+    ],
+)
+def test_copy_basis_variants_preserve_source_and_method(basis, expected):
+    if expected[1] == 6.0:
+        rows = edited("Enterprise value", low="300", base="600", high="800")
+        rows = edited("EV multiple", rows=rows, low="3.0x", base="6.0x", high="8.0x")
+    else:
+        rows = FROM_T410
+    rows = edited("EV basis", rows=rows, low=basis, base=basis, high=basis)
+    out = sent_copies(_dual_t410(), rows)
+    assert [o.status for o in out] == ["agreed"] * 3
+    assert [o.recomputed for o in out] == pytest.approx(expected)
+
+
+def test_trading_comps_basis_preserves_ev_ebitda_on_four_row_t410():
+    four_row = (
+        "## Findings\n"
+        "### T4.10 — Implied EV\n"
+        "| Method | Multiple Source/Value | Borrower Metric | Low (USD m) "
+        "| Median (USD m) | High (USD m) |\n"
+        "|---|---|---|---|---|---|\n"
+        "| Public Trading EV/EBITDA (T4.8) | T4.6 | EBITDA 100 | 200 | 420 | 700 |\n"
+        "| Public Trading EV/Revenue (T4.8) | T4.6 | Revenue 500 | 1,000 | 2,100 | 3,500 |\n"
+        "| Precedent M&A TV/EBITDA (T4.9) | T4.6 | EBITDA 100 | 300 | 600 | 800 |\n"
+        "| Precedent M&A TV/Rev (T4.9) | T4.6 | Revenue 500 | 1,500 | 3,000 | 4,000 |\n"
+    )
+    basis = "CP-1C T4.10 Trading Comps EV/EBITDA"
+    rows = edited("EV basis", low=basis, base=basis, high=basis)
+    out = sent_copies(four_row, rows)
+    assert [o.status for o in out] == ["agreed"] * 3
+    assert [o.recomputed for o in out] == pytest.approx(AGREED)
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        "Implied EV: Low USD 200m; Median USD 420m; High USD 700m",
+        "EV: Low USD 200m; Median USD 420m; High USD 700m",
+    ],
+)
+def test_labelled_combined_cell_strips_ev_prefix(cell):
+    combined = (
+        "### T4.10 — Implied EV\n"
+        "| Method | Multiple Source/Value | Borrower Metric | Implied EV/Low/Median/High |\n"
+        "|---|---|---|---|\n"
+        f"| Public Trading EV/EBITDA | T4.8 | EBITDA 100 | {cell} |\n"
+    )
+    out = sent_copies(combined, FROM_T410)
+    assert [o.status for o in out] == ["agreed"] * 3
+    assert [o.recomputed for o in out] == pytest.approx(AGREED)
+
+
+def test_labelled_combined_cell_does_not_split_slashes_inside_parentheses():
+    from deploy_workflow import method_scripts_cp3_ev as cp3_ev
+
+    parsed = cp3_ev._parse_labelled_cell("Low: 200 (EV/EBITDA); Median: 420; High: 700")
+    assert parsed == {"Low": "200 (EV/EBITDA)", "Base": "420", "High": "700"}
