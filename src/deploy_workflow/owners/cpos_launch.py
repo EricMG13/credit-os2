@@ -2077,11 +2077,21 @@ def checker(layout: MarkdownLayout) -> Check:
         if task.module_id == "CP-L10":
             issues += _key_figure_issues(task, text)
         if task.module_id == "CP-8":
-            sent = [*task.handoffs.values()] + [
-                raw for name, raw in task.sources.items() if name.startswith(PRIOR_PREFIX)
-            ]
+            sent = {
+                ("current", module): raw.decode("utf-8") for module, raw in task.handoffs.items()
+            }
+            sent.update(
+                {
+                    ("prior", Path(name).stem): raw.decode("utf-8")
+                    for name, raw in task.sources.items()
+                    if name.startswith(PRIOR_PREFIX)
+                }
+            )
             issues += cp8_issues(
-                text, json.loads(task.sources[PACK_NAME]), [item.decode("utf-8") for item in sent]
+                text,
+                json.loads(task.sources[PACK_NAME]),
+                tuple(sent.values()),
+                source_handoffs=sent,
             )
         routes = tuple(r for r in layout.routes if r.module_id == task.module_id)
         faults = table_faults(text)  # every malformed table, so one review names them all

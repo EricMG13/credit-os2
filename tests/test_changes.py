@@ -2047,7 +2047,7 @@ def cp8_answer(context: dict) -> str:
         "",
         "### Key findings",
         "",
-        "Leverage fell from 4.20x to 2.80x because a new period was reported.",
+        "Earlier Total debt / EBITDA: 4.20x (FY2023). Current Total debt / EBITDA: 2.80x (FY2024).",
         "",
         "### Contrary evidence and what would change the view",
         "",

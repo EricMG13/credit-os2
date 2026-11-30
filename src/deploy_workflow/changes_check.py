@@ -914,45 +914,174 @@ def _trajectory_basis(row: Mapping[str, Any]) -> str:
     return f"Cross-run trajectory ({row['as_of']}, {row['pathway']})"
 
 
-def _dated_passage_issues(lines: Sequence[str], pack: Mapping[str, Any]) -> list[str]:
-    """Validate a historical observation wherever its dated Basis appears."""
-    rows = pack["run_history"]
-    by_basis = {basis: i for i, basis in enumerate(_trajectory_citations(rows))}
-    paragraph: list[str] = []
-    boundary = False
-    issues = []
-    for raw in lines:
+def _prose_paragraphs(lines: Sequence[str]) -> list[tuple[list[int], list[str]]]:
+    """Keep each prose paragraph with its own following Basis, including wrapped text."""
+    paragraphs: list[tuple[list[int], list[str]]] = []
+    indices: list[int] = []
+    section = ""
+    separated = False
+    for i, raw in enumerate((*lines, "# End")):
         line = raw.strip()
+        if not line:
+            separated = True
+            continue
         if line.startswith("Basis: "):
             items = line.removeprefix("Basis: ").removesuffix(".").split("; ")
-            selected = [by_basis[item] for item in items if item in by_basis]
-            for sentence in _sentences(" ".join(paragraph)):
-                if selected and all(
-                    _trajectory_paragraph([sentence], rows[i], pack, i) for i in selected
-                ):
-                    issues.append("The historical statement disagrees with its dated Basis.")
-            paragraph.clear()
-        elif not line or _HEADING.match(line):
-            boundary = True
-        else:
-            if boundary:
-                paragraph.clear()
-                boundary = False
-            paragraph.append(line)
+            if indices:
+                paragraphs.append((indices, items))
+            indices = []
+            continue
+        prose = not _HEADING.match(line) and not line.startswith("|")
+        if indices and (separated or not prose):
+            paragraphs.append((indices, []))
+            indices = []
+        if line.startswith("## "):
+            section = line[3:].strip()
+        if prose and section not in NOT_PASSAGES:
+            indices.append(i)
+        separated = False
+    return paragraphs
+
+
+def _immediate_observations(pack: Mapping[str, Any], side: str) -> dict[str, str]:
+    """Typed cells of this run or its immediate comparison, keyed by each recorded measure."""
+    index = -1 if side == "current" else -2
+    observations = {m["label"].casefold(): _value_cell(m[side]) for m in pack["measures"]}
+    for series in pack["measure_series"]:
+        point = series["points"][index]
+        label = point.get("label") or series["label"]
+        observations[label.casefold()] = _value_cell(point)
+        observations[series["label"].casefold()] = _value_cell(point)
+    row = pack["run_history"][index]
+    observations["confidence"] = row.get("confidence") or "Not stated"
+    observations["scorecard average"] = row.get("scorecard_avg") or "Not stated"
+    return observations
+
+
+def _immediate_statement_issue(
+    sentence: str,
+    cells: Mapping[str, Mapping[str, str]],
+    sides: set[str],
+    directions: set[str],
+    cited: set[str],
+) -> str | None:
+    """None leaves a sentence under the general checks. An empty issue proves its typed cell."""
+    text = sentence.strip().removesuffix(".")
+    scope = re.match(r"(?i)^(?:the )?(current|earlier|previous|prior) (?:run['’]s )?", text)
+    side = "prior" if sides == {"prior"} else "current"
+    if scope:
+        side = "current" if scope[1].lower() == "current" else "prior"
+    claim = text[scope.end() :] if scope else text
+    if side in sides:
+        if sentence in cited:
+            return ""
+        if not scope and side == "current" and claim.casefold() in directions:
+            return None  # The existing difference rules also enforce withholding and sign.
+        for label, cell in cells[side].items():
+            for join in (": ", " is ", " was ", " stood at "):
+                prefix = label + join
+                if claim.casefold().startswith(prefix) and claim[len(prefix) :] == cell:
+                    return ""
+    figures = _figures(claim)
+    named = any(
+        re.search(rf"\b{re.escape(label)}\b", claim, re.IGNORECASE) for label in cells[side]
+    )
+    if (
+        _figures(claim, counts=False)
+        or _QUANTITATIVE_WORDS.search(claim)
+        or _EXEMPT.search(claim)
+        or ((scope or named) and (figures or _DIRECTION.search(claim)))
+        or (_DIRECTION.search(claim) and figures)
+    ):
+        return f"The {side} observation must give its named measure's exact value, unit and period."
+    return None
+
+
+def _basis_sides(items: Sequence[str]) -> set[str]:
+    if not items or BASIS_COMPARISON in items:
+        return {"prior", "current"}
+    return {"prior" if item.endswith(", earlier run") else "current" for item in items}
+
+
+def _cited_sentences(items: Sequence[str], sources: Mapping[tuple[str, str], str]) -> set[str]:
+    """The source sentences from the handoffs named by this paragraph."""
+    sentences: set[str] = set()
+    for item in items:
+        earlier = BASIS_EARLIER_RUN.fullmatch(item)
+        ref = earlier or BASIS_EARLIER_RUN.fullmatch(f"{item}, earlier run")
+        if ref is None:
+            continue
+        lines = sources.get(("prior" if earlier else "current", ref["code"]), "").splitlines()
+        for indices, _ in _prose_paragraphs(lines):
+            paragraph = " ".join(lines[i].strip() for i in indices).removeprefix("- ")
+            sentences.update(_sentences(paragraph))
+    return sentences
+
+
+def _register_claims(
+    tables: Mapping[str, tuple[list[str], list[list[str]]]],
+    observations: Mapping[str, Mapping[str, str]],
+    directions: set[str],
+) -> list[str]:
+    """Validate run-specific amounts and signed directions inside register prose cells."""
+    issues = []
+    for title, (_, rows) in tables.items():
+        for row in rows:
+            cells = row[2:] if title == LEDGER else row[-1:]
+            for cell in cells:
+                prose = re.sub(r"^(?:Same definition|Not comparable):\s*", "", cell)
+                for sentence in _sentences(prose):
+                    if not _figures(sentence) or not re.search(
+                        r"\b(?:current|prior|earlier|previous|by)\b", sentence, re.IGNORECASE
+                    ):
+                        continue
+                    if issue := _immediate_statement_issue(
+                        sentence, observations, {"prior", "current"}, directions, set()
+                    ):
+                        issues.append(issue)
     return issues
 
 
-def _history_figures(pack: Mapping[str, Any]) -> set[Decimal]:
-    sizes = {
-        abs(decimal(point["value"]))
-        for series in pack.get("measure_series", [])
-        for point in series["points"]
-        if point.get("value") is not None
-    }
-    for row in pack.get("run_history", []):
-        for key in ("bottom_line", "confidence", "scorecard_avg"):
-            sizes.update(f.size for f in _figures(str(row.get(key) or "")))
-    return sizes
+def _scoped_passages(
+    lines: list[str],
+    pack: Mapping[str, Any],
+    sources: Mapping[tuple[str, str], str],
+    tables: Mapping[str, tuple[list[str], list[list[str]]]],
+) -> tuple[list[str], list[str]]:
+    """Historical figures are available only to the exact dated paragraph that cites them."""
+    rows = pack["run_history"]
+    by_basis = {basis: i for i, basis in enumerate(_trajectory_citations(rows))}
+    observations = {side: _immediate_observations(pack, side) for side in ("prior", "current")}
+    directions = _compared_directions(pack)
+    ordinary = lines.copy()
+    issues = _register_claims(tables, observations, directions)
+    for indices, items in _prose_paragraphs(lines):
+        selected = {by_basis[item] for item in items if item in by_basis}
+        if len(selected) > 1:
+            issues.append("Give each historical paragraph one dated run Basis.")
+        paragraph = " ".join(lines[i].strip() for i in indices)
+        unchecked = []
+        cited = _cited_sentences(items, sources)
+        for sentence in _sentences(paragraph):
+            if selected:
+                if all(_trajectory_paragraph([sentence], rows[i], pack, i) for i in selected):
+                    issues.append("The historical statement disagrees with its dated Basis.")
+            else:
+                issue = _immediate_statement_issue(
+                    sentence,
+                    observations,
+                    _basis_sides(items),
+                    directions,
+                    cited,
+                )
+                if issue is None:
+                    unchecked.append(sentence)
+                elif issue:
+                    issues.append(issue)
+        for i in indices:
+            ordinary[i] = ""
+        ordinary[indices[0]] = " ".join(unchecked)
+    return issues, ordinary
 
 
 def _trajectory_sections(lines: Sequence[str]) -> tuple[list[str], list[str]]:
@@ -1064,12 +1193,36 @@ def _trajectory_observations(pack: Mapping[str, Any], index: int) -> tuple[set[s
     return statements, labels
 
 
+_QUANTITATIVE_WORDS = re.compile(
+    rf"{_CURR_TOKEN}|%|\b(?:zero|nil|double[ds]?|doubl(?:ing|e)|tripled?|halved?|half|twice"
+    r"|unchanged|flat|steady|millions?|billions?|trillions?|thousands?|basis points?|percent"
+    r"|negative|positive|loss|gain|profit|larger|smaller|surged?|climbed?|jumped?|multiplied)\b",
+    re.IGNORECASE,
+)
+
+
 def _metric_claim(statement: str, labels: set[str]) -> bool:
-    lower = statement.casefold()
-    if any(lower.startswith(f"{label}:") for label in labels):
-        return True
-    direction = _DIRECTION.search(statement) or re.search(r"\b(?:unchanged|flat|steady)\b", lower)
-    return bool(direction and any(re.search(rf"\b{re.escape(label)}\b", lower) for label in labels))
+    """Each named measure or quantitative qualification needs a supported observation."""
+    return bool(
+        _QUANTITATIVE_WORDS.search(statement)
+        or _DIRECTION.search(statement)
+        or _EXEMPT.search(statement)
+        or any(re.search(rf"\b{re.escape(label)}\b", statement, re.IGNORECASE) for label in labels)
+    )
+
+
+def _compared_directions(pack: Mapping[str, Any]) -> set[str]:
+    """Typed signed changes already calculated by the immediate pair pack."""
+    statements: set[str] = set()
+    for m in pack["measures"]:
+        change = _signed(m["difference"])
+        if change is None or not change:
+            continue
+        word = "rose" if change > 0 else "fell"
+        cell = _value_cell({"value": str(abs(change)), "unit": m["unit"]})
+        for name in (m["label"], m["key"].replace("_", " ")):
+            statements.add(f"{name} {word} by {cell}".casefold())
+    return statements
 
 
 def _sentences(text: str) -> list[str]:
@@ -1144,7 +1297,7 @@ def _evidence(pack: Mapping[str, Any]) -> frozenset[Decimal]:
             for key in ("definition", "definition_written"):
                 text = (measure[side] or {}).get(key)
                 sizes |= {f.size for f in _figures(text)} if isinstance(text, str) else set()
-    return frozenset(sizes | _history_figures(pack))
+    return frozenset(sizes)
 
 
 def _not_held(where: str, size: Decimal) -> str:
@@ -1445,7 +1598,13 @@ def _held_sizes(texts: Sequence[str]) -> frozenset[Decimal]:
     return frozenset(found)
 
 
-def cp8_issues(text: str, pack: Mapping[str, Any], held: Sequence[str] = ()) -> tuple[str, ...]:
+def cp8_issues(
+    text: str,
+    pack: Mapping[str, Any],
+    held: Sequence[str] = (),
+    *,
+    source_handoffs: Mapping[tuple[str, str], str] | None = None,
+) -> tuple[str, ...]:
     """Every failure of the CP-8 handoff `text` against its comparison pack (none: accepted).
     `held` is the texts CP-8 was sent beside the pack: this run's handoffs and the earlier run's."""
     lines = text.replace("\r\n", "\n").split("\n")
@@ -1477,7 +1636,8 @@ def cp8_issues(text: str, pack: Mapping[str, Any], held: Sequence[str] = ()) -> 
     if pack.get("schema") == "cpos-changes/4":
         trajectory, lines = _trajectory_sections(lines)
         issues.extend(_trajectory_issues(trajectory, pack))
-        issues.extend(_dated_passage_issues(lines, pack))
+        scoped_issues, lines = _scoped_passages(lines, pack, source_handoffs or {}, tables)
+        issues.extend(scoped_issues)
         if f"### {TRAJECTORY}" in (line.strip() for line in lines):
             issues.append("The cross-run trajectory belongs in Findings.")
     issues += _basis_issues(lines, pack)

@@ -61,7 +61,7 @@ Basis: Cross-run trajectory (2023-12-31, earnings_update)
 The full assessment recorded a balance. Net debt: 0 USD millions (FY2024).
 Basis: Cross-run trajectory (2024-12-31, full_credit_assessment)
 
-The assessment recorded a larger balance. Net debt rose. Net debt: 60.00 USD millions (Q1 2025).
+The assessment recorded the balance. Net debt rose. Net debt: 60.00 USD millions (Q1 2025).
 Basis: Cross-run trajectory (2025-03-31, full_credit_assessment)
 
 """
@@ -374,3 +374,164 @@ def test_a_direction_follows_the_length_of_each_period_class(earlier, later, lab
     else:
         assert cp8_issues(text, pack)
         assert cp8_issues(text.replace(f"{label} fell.", ""), pack) == ()
+
+
+def _bottom_line(claim, basis="Run comparison"):
+    return HANDOFF.replace(
+        "## Findings\n", f"## Findings\n\n### Bottom line\n\n{claim}\nBasis: {basis}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Current net debt is CHF 127.50 billion.",
+        "Current net debt is -60.00 USD millions (Q1 2025).",
+        "Current net debt is 60.00 CHF millions (Q1 2025).",
+        "Current net debt is 60.00 USD billions (Q1 2025).",
+        "Current net debt is 60.00 USD millions (FY2024).",
+        "Earlier net debt is 60.00 USD millions (Q1 2025).",
+        "Current cash is 60.00 USD millions (Q1 2025).",
+        "Borrowings stood at 127.50 USD millions (FY2022).",
+    ],
+)
+def test_ordinary_basis_cannot_borrow_historical_or_untyped_measures(claim):
+    assert cp8_issues(_bottom_line(claim), HISTORY_PACK)
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Current net debt is 60.00 USD millions (Q1 2025).",
+        "Earlier net debt was 0 USD millions (FY2024).",
+        "Current cash is 250 US$m (FY2024).",
+        "Earlier cash was 300 US$m (FY2023).",
+    ],
+)
+def test_ordinary_basis_authenticates_the_typed_current_and_immediate_cell(claim):
+    assert cp8_issues(_bottom_line(claim), HISTORY_PACK) == ()
+
+
+def test_only_the_dated_paragraph_may_use_its_historical_observation():
+    claim = "Net debt: 127.50 USD millions (FY2022)."
+    old = _bottom_line(claim, "Cross-run trajectory (2022-12-31, lite_credit_assessment)")
+    assert cp8_issues(old, HISTORY_PACK) == ()
+    contaminated = old.replace(
+        "### Cross-run trajectory", f"{claim}\nBasis: Run comparison\n\n### Cross-run trajectory", 1
+    )
+    assert cp8_issues(contaminated, HISTORY_PACK)
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "Net debt was zero.",
+        "Net debt doubled.",
+        "Net debt was nil.",
+        "The balance was twice as large.",
+        (
+            "Net debt: 127.50 USD millions (FY2022). "
+            "This figure was a loss in CHF billions for FY2020."
+        ),
+        "Net debt: 127.50 USD millions (FY2022). It was a negative balance.",
+    ],
+)
+def test_dated_claims_require_supported_direction_sign_currency_and_period(replacement):
+    assert cp8_issues(
+        HANDOFF.replace("Net debt: 127.50 USD millions (FY2022).", replacement), HISTORY_PACK
+    )
+
+
+def test_generic_credit_implication_and_typed_immediate_difference_are_preserved():
+    assert cp8_issues(_bottom_line("Cash fell by 50 US$m."), HISTORY_PACK) == ()
+    assert cp8_issues(_bottom_line("Cash rose by 50 US$m."), HISTORY_PACK)
+    assert cp8_issues(_bottom_line("Cash fell by 50 CHFm."), HISTORY_PACK)
+    implication = HANDOFF.replace(
+        "The earliest assessment found elevated debt.", "Creditors depended on refinancing access."
+    )
+    assert cp8_issues(implication, HISTORY_PACK) == ()
+
+
+@pytest.mark.parametrize("schema", ["cpos-changes/2", "cpos-changes/3"])
+def test_legacy_citations_preserve_the_original_pair_passage(schema):
+    legacy = REGISTERS.replace(
+        "## Findings",
+        "## Findings\n\n### Bottom line\n\nCash fell by 50 US$m.\nBasis: Run comparison",
+    )
+    assert cp8_issues(legacy, {**PACK, "schema": schema}) == ()
+
+
+def test_immediate_claims_belong_to_the_run_named_by_their_module_basis():
+    earlier_claim = "Earlier cash was 300 US$m (FY2023)."
+    cite = "Credit view (CP-2)"
+    assert cp8_issues(_bottom_line(earlier_claim, cite), HISTORY_PACK)
+    assert cp8_issues(_bottom_line(earlier_claim, cite + ", earlier run"), HISTORY_PACK) == ()
+    assert cp8_issues(
+        _bottom_line("Current cash is 250 US$m (FY2024).", cite + ", earlier run"), HISTORY_PACK
+    )
+
+
+def test_an_arbitrary_quantity_cannot_borrow_a_pack_amount_and_attach_another_unit():
+    assert cp8_issues(_bottom_line("The new asset purchase reached CHF 250 billion."), HISTORY_PACK)
+    line = "Current cash is 250 US$m (FY2024). This figure was a loss in CHF billions for FY2020."
+    assert cp8_issues(_bottom_line(line), HISTORY_PACK)
+
+
+def test_a_nonregister_financial_fact_copies_the_cited_immediate_handoff_sentence():
+    earlier = "Disposals raised 811.40 GBP millions during the fiscal year."
+    current = "Disposals raised 412.70 GBP millions during the fiscal year."
+    sources = {
+        ("prior", "CP-2"): f"## Findings\n\n{earlier}",
+        ("current", "CP-2"): f"## Findings\n\n{current}",
+    }
+    cite = "Credit view (CP-2)"
+
+    def issues(claim, basis):
+        return cp8_issues(
+            _bottom_line(claim, basis),
+            HISTORY_PACK,
+            tuple(sources.values()),
+            source_handoffs=sources,
+        )
+
+    assert not issues(earlier, cite + ", earlier run")
+    assert not issues(current, cite)
+    assert issues(earlier, cite)
+    assert issues(current, cite + ", earlier run")
+    assert issues(current.replace("GBP", "CHF"), cite)
+    assert issues(current.replace("412.70", "-412.70"), cite)
+    assert issues(current.replace("Disposals", "Share issuance"), cite)
+    assert issues(current, "Run comparison")
+
+
+def test_a_blank_before_basis_keeps_that_paragraph_but_not_a_previous_uncited_one():
+    a = "Net debt: 127.50 USD millions (FY2022)."
+    b = "Cross-run trajectory (2022-12-31, lite_credit_assessment)"
+    assert cp8_issues(_bottom_line(a + "\n", b), HISTORY_PACK) == ()
+    assert cp8_issues(_bottom_line(a + "\n\nA different conclusion.", b), HISTORY_PACK)
+
+
+def test_verbatim_source_copy_cannot_change_an_explicit_temporal_scope():
+    claim = "Current cash stood at 300 US$m (FY2023)."
+    held = {("prior", "CP-2"): f"## Findings\n\n{claim}"}
+    assert cp8_issues(
+        _bottom_line(claim, "Credit view (CP-2), earlier run"),
+        HISTORY_PACK,
+        tuple(held.values()),
+        source_handoffs=held,
+    )
+
+
+def test_register_effect_cannot_substitute_a_direction_unit_or_borrow_an_older_value():
+    forged = HANDOFF.replace("cash fell by 50 US$m", "cash fell by 50 CHF millions")
+    assert cp8_issues(forged, HISTORY_PACK)
+    wrong_scope = HANDOFF.replace("cash fell by 50 US$m", "Current net debt is CHF 127.50 billion")
+    assert cp8_issues(wrong_scope, HISTORY_PACK)
+
+
+def test_two_dated_runs_cannot_jointly_authorize_an_ambiguous_historical_figure():
+    cite = (
+        "Cross-run trajectory (2022-12-31, lite_credit_assessment); "
+        "Cross-run trajectory (2024-12-31, full_credit_assessment)"
+    )
+    assert cp8_issues(_bottom_line("Net debt: 127.50 USD millions (FY2022).", cite), HISTORY_PACK)
