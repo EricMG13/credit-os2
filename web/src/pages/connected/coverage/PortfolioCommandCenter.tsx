@@ -84,12 +84,16 @@ function CurrencyMaturityChart({ wall }: { wall: CurrencyMaturityWall }) {
         ]
       : [{ value: 0, label: "0%", at: WALL_BASE }];
   const gutter = Math.max(36, ...yTicks.map((tick) => textWidth(tick.label, SIZE.tick) + 10));
+  const minimumSlot = Math.max(
+    WALL_MIN_SLOT,
+    ...sorted.map((bucket) => textWidth(fmtPct(bucket.weightPct), SIZE.value) + 8),
+  );
 
   return (
     <div className="grid min-w-0 gap-2">
       <Measured fallback={260}>
         {(measured) => {
-          const requiredWidth = gutter + sorted.length * WALL_MIN_SLOT + 8;
+          const requiredWidth = gutter + sorted.length * minimumSlot + 8;
           const plotWidth = Math.max(measured, requiredWidth);
           const scrolls = requiredWidth > measured + 1;
           const slot = (plotWidth - gutter - 8) / Math.max(1, sorted.length);
