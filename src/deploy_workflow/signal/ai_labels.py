@@ -263,16 +263,17 @@ def read_labels(text: str, ids: Sequence[int]) -> dict[int, Label | None] | None
     body = load_object(text)
     if body is None or set(body) != {"stories"} or not isinstance(body["stories"], list):
         return None
+    return labels_from_entries(body["stories"], ids)
+
+
+def labels_from_entries(entries: list[Any], ids: Sequence[int]) -> dict[int, Label | None]:
     wanted = {str(n): n for n in ids}
-    entries: dict[int, list[Any]] = {n: [] for n in ids}
-    for entry in body["stories"]:
+    grouped: dict[int, list[Any]] = {n: [] for n in ids}
+    for entry in entries:
         named = entry.get("id") if isinstance(entry, dict) else None
         if isinstance(named, str) and named in wanted:
-            entries[wanted[named]].append(entry)
-    labels: dict[int, Label | None] = {}
-    for story_id, found in entries.items():
-        labels[story_id] = _one(found)
-    return labels
+            grouped[wanted[named]].append(entry)
+    return {story_id: _one(found) for story_id, found in grouped.items()}
 
 
 def _one(found: list[Any]) -> Label | None:

@@ -123,19 +123,25 @@ function HeadlineBlock({ story, link }: { story: SignalStory; link: string | nul
  */
 function AboutRow({ story, scene }: { story: SignalStory; scene: SignalScene }) {
   if (story.issuers.length === 0) return null;
+  const ordered = [...story.issuers].sort((a, b) => Number(!!a.doubt) - Number(!!b.doubt));
   return (
     <div className="mt-3 flex flex-wrap items-center gap-x-2 text-small text-text-tertiary">
       <span aria-hidden="true">About:</span>
       <ul aria-label="About" className="flex flex-wrap items-center gap-x-2">
-        {story.issuers.map((issuer, index) => (
-          <li key={issuer.id}>
+        {ordered.map((issuer, index) => (
+          <li key={issuer.id} className="inline-flex flex-wrap items-center gap-x-1">
             <a
               href={sceneHref(scene, `issuer/${encodeURIComponent(issuer.id)}`)}
               className={`rounded-ds-xs hover:underline ${LINK}`}
             >
               {issuer.name}
             </a>
-            {index < story.issuers.length - 1 ? <span aria-hidden="true">,</span> : null}
+            {issuer.doubt ? (
+              <span className="rounded-full border border-border-hairline px-2 text-text-secondary">
+                AI: may be another meaning
+              </span>
+            ) : null}
+            {index < ordered.length - 1 ? <span aria-hidden="true">,</span> : null}
           </li>
         ))}
       </ul>

@@ -40,6 +40,24 @@ const drop = (holder: object, key: string) => {
 };
 
 describe("format 2 as the service delivers it", () => {
+  it("preserves advisory matches and rejects inconsistent counts", () => {
+    const marked = format2With((snapshot) => {
+      const row = snapshot.feed.stories.find((one) => one.id === "2")?.issuers[0];
+      if (!row || !snapshot.settings.issuers?.[0]) throw new Error("missing issuer fixture");
+      row.doubt = true;
+      snapshot.settings.issuers[0].aiMatch = { checked: 5, doubted: 2 };
+    });
+    const snapshot = read(marked);
+    expect(story(snapshot, "2").issuers[0]?.doubt).toBe(true);
+    expect(snapshot.settings.issuers?.[0]?.aiMatch).toEqual({ checked: 5, doubted: 2 });
+    expect(
+      refusal((other) => {
+        if (!other.settings.issuers?.[0]) throw new Error("missing settings issuer fixture");
+        other.settings.issuers[0].aiMatch = { checked: 1, doubted: 2 };
+      }),
+    ).toBe(`${AT}.settings.issuers[0].aiMatch: expected doubted no greater than checked`);
+  });
+
   it("is read whole: both new kinds, the issuers and the market table", () => {
     const snapshot = read(format2With());
     expect(snapshot.feed.stories.map((one) => [one.id, one.kind, one.kindLabel])).toEqual([
