@@ -289,7 +289,8 @@ describe("Trace drawer", () => {
       ),
     ).toBeVisible();
     expect(drawer.getAllByText("lender-presentation-nov-2026.pdf · p. 9").length).toBe(2);
-    expect(drawer.getByText("Qualification")).toBeVisible();
+    // §1.3 keeps the written qualification under Limitations.
+    expect(drawer.getByRole("region", { name: "Limitations" })).toBeVisible();
     expect(
       drawer.getByText(
         "EBITDA is on the company-adjusted basis. The reported figure is not established for this run.",
@@ -305,7 +306,7 @@ describe("Trace drawer", () => {
     renderFrame({ library: slice });
     openDrawer();
     expect(screen.queryByText("Source excerpt")).toBeNull();
-    expect(screen.queryByText("Qualification")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Limitations" })).toBeNull();
   });
 
   it("collapses and expands a branch with a click on its summary", () => {

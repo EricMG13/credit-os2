@@ -80,7 +80,7 @@ describe("UnreadFigures", () => {
     expect(tile.textContent).toContain("$m");
   });
 
-  it("draws a stated gap as the hatched chip with its reason, a zero as a value, no sum", () => {
+  it("draws stated gaps as dashes with pane reasons, but still draws written zero (§1.3)", () => {
     const shares = entry(
       "CP-1D",
       [],
@@ -107,11 +107,15 @@ describe("UnreadFigures", () => {
       tile.querySelector(`li[data-row="${row}"] [data-cell="Share of EBITDA"]`);
     expect(cell("Stock compensation")?.textContent).toBe("5.7");
     expect(cell("Other, net")?.textContent).toBe("0");
-    expect(cell("Acquisition costs")?.querySelector(".gap-hatch")?.textContent).toBe("—");
-    expect(cell("Refinancing")?.querySelector(".gap-hatch")?.textContent).toBe("no split");
+    expect(cell("Acquisition costs")?.querySelector('[aria-hidden="true"]')?.textContent).toBe("–");
+    expect(cell("Refinancing")?.querySelector('[aria-hidden="true"]')?.textContent).toBe("–");
     expect(tile.textContent).not.toContain("5.7%0");
     expect(tile.textContent).not.toMatch(/\b5\.7\b.*\btotal\b/i);
     expect(tile.textContent).not.toContain("[E3]");
+    fireEvent.click(within(tile).getByRole("button", { name: "Sources · 2 gaps" }));
+    const pane = within(screen.getByRole("dialog"));
+    expect(pane.getByText("Not supplied: source dash")).toBeVisible();
+    expect(pane.getByText("Not supplied: no split [E3]")).toBeVisible();
   });
 
   it("states a gap tile for a chart section with no table, or two", () => {
@@ -121,9 +125,13 @@ describe("UnreadFigures", () => {
       [{ heading: "Chart data: add-back share", level: 3, line: 10, blocks: [] }],
     );
     render(<UnreadFigures lead={leadProps(empty)} drawn={[]} />);
-    expect(screen.getByRole("region", { name: "Add-back share" }).textContent).toContain(
-      "This page could not read add-back share.",
-    );
+    const tile = within(screen.getByRole("region", { name: "Add-back share" }));
+    expect(tile.getByText("–")).toBeVisible();
+    expect(tile.queryByText("This page could not read add-back share.")).toBeNull();
+    fireEvent.click(tile.getByRole("button", { name: "Sources · 1 gap" }));
+    expect(
+      within(screen.getByRole("dialog")).getByText("This page could not read add-back share."),
+    ).toBeVisible();
   });
 
   it("leaves a chart section written as prose to the frame, which draws the module's words", () => {

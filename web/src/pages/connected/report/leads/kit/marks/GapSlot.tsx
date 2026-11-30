@@ -1,32 +1,36 @@
-import { useId, type ReactNode } from "react";
+import { useContext, useEffect, useId, type ReactNode } from "react";
+import { MissingMark } from "@/components/gap/MissingValue";
 import { cx } from "@/utils/cx";
 import { GapPattern } from "../../../overview/figureParts";
 import { useFigureWidth } from "../useWidth";
+import { FigureGaps } from "../LeadFrame";
 import { LINE, SIZE, svgId, textWidth, wrap } from "./text";
 
-/** The chip's padding around its text, and its line pitch. */
 const CHIP_PAD = 4;
-
-/** The lines a slot's `text` is written in at `width`, on its solid chip. */
 const chipLines = (text: string, width: number) => wrap(text, Math.max(40, width - 4 * CHIP_PAD));
 
-/**
- * The height a `GapSlot` takes: its own `height`, or more when its `text` needs room for the
- * chip (the chip's lines plus padding, inside the hatch).
- */
-export function gapSlotHeight(width: number, height: number, text?: string) {
-  if (!text) return height;
-  return Math.max(height, chipLines(text, width).length * LINE + 4 * CHIP_PAD);
+function useFigureGap(reason: string | null) {
+  const register = useContext(FigureGaps);
+  const key = useId();
+  useEffect(() => {
+    if (!register || !reason) return;
+    register(key, reason);
+    return () => {
+      register(key, null);
+    };
+  }, [key, reason, register]);
+  return register !== null;
 }
 
 /**
- * The hatched not-known slot inside an SVG: where a figure would be drawn, for one that is not
- * stated. It carries its own hatch, so it can sit in any mark. Never zero, never blank: `reason`
- * is on `data-gap` for tests; `text`, when given, is drawn on a SOLID chip (card fill, 12 px,
- * padded) inside the slot, so no text ever sits on the hatch. Without `text` the mark writes the
- * reason beside the slot. This is the one hatched gap style of the leads (`GapChip` is its HTML
- * form).
+ * Legacy chart geometry still reserves the height of its reason label. In a FigureTile the
+ * reason moves to the pane, without changing the scale of existing marks.
  */
+export function gapSlotHeight(width: number, height: number, text?: string) {
+  return text ? Math.max(height, chipLines(text, width).length * LINE + 4 * CHIP_PAD) : height;
+}
+
+/** Gap reasons move to the pane in a lead figure; standalone marks keep their text. */
 export function GapSlot({
   x,
   y,
@@ -39,12 +43,28 @@ export function GapSlot({
   y: number;
   width: number;
   height: number;
-  /** The stated reason, on `data-gap` for tests; omitted for a legend swatch. */
   reason?: string;
-  /** Words to draw on the slot's solid chip (`reasonText(reason)` as a rule). */
   text?: string;
 }) {
   const id = svgId(useId(), "gap");
+  const detail = [reason, text !== reason ? text : undefined].filter(Boolean).join("\n");
+  const integrated = useFigureGap(detail || null);
+  if (integrated && detail) {
+    const center = x + width / 2;
+    const mid = y + height / 2;
+    return (
+      <g data-gap={reason}>
+        <line
+          x1={center - 5}
+          x2={center + 5}
+          y1={mid}
+          y2={mid}
+          strokeWidth={1.5}
+          className="stroke-error-mark"
+        />
+      </g>
+    );
+  }
   const wide = Math.max(width, 8);
   const lines = text ? chipLines(text, wide) : [];
   const tall = gapSlotHeight(wide, height, text);
@@ -53,7 +73,7 @@ export function GapSlot({
     Math.max(...lines.map((line) => textWidth(line))) + 2 * CHIP_PAD,
   );
   return (
-    <g {...(reason === undefined ? {} : { "data-gap": reason })}>
+    <g data-gap={reason}>
       <defs>
         <GapPattern id={id} />
       </defs>
@@ -102,10 +122,16 @@ export function GapSlot({
 }
 
 /**
- * The hatched gap slot in HTML, for a list or a stat: the hatch with the reason on a solid chip
- * (card fill, 12 px, padded), so the words never sit on the texture. The same style as `GapSlot`.
+ * An unavailable value in a list or stat. Use the figure's source control when available.
  */
 export function GapChip({ reason, className }: { reason: string; className?: string }) {
+  const integrated = useFigureGap(reason);
+  if (integrated)
+    return (
+      <span data-gap={reason} className={cx("text-text-tertiary", className)}>
+        <MissingMark />
+      </span>
+    );
   return (
     <span
       data-gap={reason}

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { Blocked } from "./Blocked";
 import { GapBadge } from "@/components/status/StatusBadge";
 import { GapPanel } from "./GapPanel";
@@ -37,17 +37,15 @@ describe("gap states table", () => {
 });
 
 describe("GapPanel", () => {
-  it("shows the gap words, the dashed ring and the reason", () => {
-    const { container } = render(<GapPanel reason="No filing covers this period." />);
-    expect(screen.getByText(WORDS.get("Gap") ?? "")).toBeInTheDocument();
-    expect(screen.getByText("No filing covers this period.")).toBeInTheDocument();
-    expect(container.querySelector('[data-shape="dashed ring"]')).not.toBeNull();
-    const panel = container.firstElementChild as HTMLElement;
-    expect(panel.className).toContain("gap-hatch");
-    expect(panel.className).toContain("border-dashed");
-    expect(panel.className).toContain("border-border-gap");
-    expect(panel.className).toContain("text-gap-text");
-    expect(panel.className).toContain("rounded-ds-md");
+  it("shows a dash and keeps the written reason in the source pane (§1.3)", () => {
+    render(<GapPanel sourcePane reason="No filing covers this period." />);
+    expect(screen.getByText("–", { exact: true })).toBeVisible();
+    expect(screen.queryByText("No filing covers this period.")).toBeNull();
+    const button = screen.getByRole("button", { name: "Sources · 1 gap" });
+    expect(button.querySelector('[data-shape="triangle"]')).not.toBeNull();
+    fireEvent.click(button);
+    const pane = within(screen.getByRole("dialog"));
+    expect(pane.getByText("No filing covers this period.")).toBeVisible();
   });
 });
 

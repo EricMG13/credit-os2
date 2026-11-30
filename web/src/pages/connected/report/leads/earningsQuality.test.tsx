@@ -623,10 +623,16 @@ describe("EarningsQualityLead", () => {
     const tile = screen.getByRole("region", { name: "Add-back share" });
     expect(tile).toHaveTextContent("Proposed add-backs / management EBITDA");
     expect(tile).toHaveTextContent("8.6");
-    expect(within(tile).getByText("no accepted add-backs")).toBeVisible();
     // The bridge is drawn by the lead itself and is not listed a second time.
     expect(screen.queryByRole("region", { name: "EBITDA bridge" })).toBeNull();
     expect(screen.getAllByRole("region").length).toBeGreaterThan(2);
+    // §1.3: the missing value is shown, its reason is in the source pane.
+    expect(within(tile).getByText("–", { exact: true })).toBeVisible();
+    expect(within(tile).queryByText("no accepted add-backs")).toBeNull();
+    fireEvent.click(within(tile).getByRole("button", { name: "Sources · 1 gap" }));
+    expect(
+      within(screen.getByRole("dialog")).getByText("Not supplied: no accepted add-backs"),
+    ).toBeVisible();
   });
 
   it("lists the bridge too when the lead could not draw it", () => {

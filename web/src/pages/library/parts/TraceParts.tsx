@@ -19,8 +19,36 @@ export type TraceCitation = {
   sha256: string | null;
 };
 
+/** Reader-only additions to the stored trace. Nothing here changes an Evidence address or value. */
+export type TraceNotes = {
+  gaps?: readonly string[];
+  limitations?: readonly string[];
+  basis?: readonly string[];
+  recorded?: readonly { label: string; value: string }[];
+  references?: readonly string[];
+  /** When supplied, the basis and references were read separately from the written row. */
+  basisSeparated?: boolean;
+};
+
 /** A trace that also knows its citations: an array, empty when none were recorded; absent when unknown. */
-export type SourcedTrace = Trace & { citations?: readonly TraceCitation[] };
+export type SourcedTrace = Trace & {
+  citations?: readonly TraceCitation[];
+  notes?: TraceNotes;
+};
+
+export function localTrace(heading: string, notes: TraceNotes): SourcedTrace {
+  return {
+    title: `Sources for ${heading}`,
+    heading,
+    subtitle: "",
+    statement: "",
+    qualification: null,
+    excerpt: null,
+    evidenceItem: "",
+    derivation: { label: "Evidence retained with this item", value: "", note: null, children: [] },
+    notes,
+  };
+}
 
 /** The derivation without its Basis row, for a page that draws the basis line itself. */
 export function withoutBasis(node: TreeNode): TreeNode {
@@ -31,43 +59,127 @@ export function withoutBasis(node: TreeNode): TreeNode {
 }
 
 /** The basis line of a trace: what the derivation recorded under "Basis", or that none was recorded. */
-export function basisOf(trace: Trace) {
-  for (const { label, value } of trace.derivation.children) {
+export function basisOf(trace: Partial<Pick<Trace, "derivation">>) {
+  for (const { label, value } of trace.derivation?.children ?? []) {
     if (label === "Basis" && value) return { kind: "recorded", text: value } as const;
     if (label === MISSING_BASIS) return { kind: "missing" } as const;
   }
   return null;
 }
 
-/** The claim a trace supports, with the qualification the handoff attached to it. */
-export function TraceClaim({ trace, cleanSheet = false }: { trace: Trace; cleanSheet?: boolean }) {
-  const statement = cleanSheet
-    ? trace.statement
-        .split("\n")
-        .filter((line) => !/^Basis(?:\s+and\s+limitation)?\s+—/i.test(line.trim()))
-        .join("\n")
-    : trace.statement;
+const INLINE_BASIS = /^\s*Basis(?:\s+and\s+limitation)?(?:\s+—\s*|:\s*)(\S.*)$/i;
+
+const distinct = (lines: readonly (string | null | undefined)[]) => [
+  ...new Set(lines.filter((line): line is string => Boolean(line?.trim()))),
+];
+
+function paneNotes(trace: Partial<SourcedTrace>) {
+  const { notes, statement, qualification } = trace;
+  const basis = basisOf(trace);
+  const lines = (statement ?? "").split("\n");
+  return {
+    findings: lines.filter((line) => !INLINE_BASIS.test(line)).join("\n"),
+    gaps: distinct(notes?.gaps ?? []),
+    limitations: distinct([qualification, ...(notes?.limitations ?? [])]),
+    basis: distinct([
+      ...(basis?.kind === "recorded" && !notes?.basisSeparated ? basis.text.split("\n") : []),
+      ...lines.map((line) => INLINE_BASIS.exec(line)?.[1]),
+      ...(notes?.basis ?? []),
+    ]).filter((line) => !notes?.limitations?.includes(line)),
+    missingBasis: basis?.kind === "missing" && !notes?.basisSeparated,
+  };
+}
+
+export type TraceState = "gap" | "limitation" | "note" | "source";
+
+/** The highest state represented in the pane, and the number of entries at that state. */
+export function traceState(trace: Partial<SourcedTrace>): { state: TraceState; count: number } {
+  const { gaps, limitations, basis, missingBasis } = paneNotes(trace);
+  if (gaps.length) return { state: "gap", count: gaps.length };
+  if (limitations.length) return { state: "limitation", count: limitations.length };
+  if (basis.length || missingBasis)
+    return { state: "note", count: basis.length + Number(missingBasis) };
+  return {
+    state: "source",
+    count:
+      trace.citations?.length ||
+      trace.sourceLinks?.length ||
+      distinct(trace.notes?.references ?? []).length ||
+      Number(Boolean(trace.excerpt)),
+  };
+}
+
+/** The written values precede the findings; both are separate from basis and limitations. */
+export function TraceClaim({ trace }: { trace: SourcedTrace }) {
+  const { findings } = paneNotes(trace);
+  if (!findings.trim() && !trace.notes?.recorded?.length) return null;
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-col gap-1.5">
-        <span className={CAPTION}>The claim</span>
-        <p
-          className={`reading-copy text-body wrap-anywhere ${
-            cleanSheet ? "whitespace-pre-line " : ""
-          }text-text-primary`}
-        >
-          {statement}
-        </p>
-      </div>
-      {trace.qualification === null ? null : (
-        <div className="flex flex-col gap-1.5">
-          <span className={CAPTION}>Qualification</span>
-          <p className="reading-copy text-small wrap-anywhere text-text-secondary">
-            {trace.qualification}
-          </p>
-        </div>
+    <section aria-label="Findings" className="flex min-w-0 flex-col gap-1.5">
+      {trace.notes?.recorded && (
+        <dl className="grid gap-1 text-small">
+          {trace.notes.recorded.map(({ label, value }, index) => (
+            <div key={`${String(index)}-${label}`} className="flex flex-wrap gap-x-2">
+              <dt className="text-text-secondary">{label}</dt>
+              <dd className="font-medium wrap-anywhere text-text-primary tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
       )}
-    </div>
+      {findings.trim() && (
+        <>
+          <span className={CAPTION}>The claim</span>
+          <p className="reading-copy text-body wrap-anywhere whitespace-pre-line text-text-primary">
+            {findings}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function TraceLimitations({ trace }: { trace: SourcedTrace }) {
+  const { gaps, limitations } = paneNotes(trace);
+  const items = distinct([...gaps, ...limitations]);
+  if (!items.length) return null;
+  return (
+    <section aria-label="Limitations" className="flex min-w-0 flex-col gap-1.5">
+      <span className={CAPTION}>Limitations</span>
+      <ul className="grid gap-1.5 text-small wrap-anywhere whitespace-pre-line text-text-secondary">
+        {items.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function TraceReferences({
+  trace,
+  cleanSheet,
+}: {
+  trace: SourcedTrace;
+  cleanSheet?: boolean;
+}) {
+  const references = distinct(trace.notes?.references ?? []);
+  if (
+    references.length === 0 &&
+    trace.citations === undefined &&
+    trace.excerpt === null &&
+    !trace.sourceLinks?.length
+  )
+    return null;
+  return (
+    <section aria-label="Source references" className="flex min-w-0 flex-col gap-3">
+      {references.length > 0 && (
+        <ul className="grid gap-1 text-small wrap-anywhere whitespace-pre-line text-text-secondary">
+          {references.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+      <TraceSourcePassage trace={trace} cleanSheet={cleanSheet} />
+      <CitedSources links={trace.sourceLinks ?? []} />
+    </section>
   );
 }
 
@@ -180,27 +292,38 @@ export function TraceSourcePassage({
 }
 
 /** The basis line in words; a missing one in the gap treatment; nothing where the trace carries no basis node. */
-export function TraceBasis({ trace, cleanSheet = false }: { trace: Trace; cleanSheet?: boolean }) {
-  const basis = basisOf(trace);
-  if (basis === null) return null;
+export function TraceBasis({
+  trace,
+  cleanSheet = false,
+}: {
+  trace: SourcedTrace;
+  cleanSheet?: boolean;
+}) {
+  const { basis, missingBasis } = paneNotes(trace);
+  if (!basis.length && !missingBasis) return null;
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
+    <section aria-label="Basis" className="flex min-w-0 flex-col gap-1.5">
       <span className={CAPTION}>Basis</span>
-      {basis.kind === "recorded" ? (
-        <p className="reading-copy text-small wrap-anywhere whitespace-pre-line text-text-secondary">
-          {basis.text}
+      {basis.map((line) => (
+        <p
+          key={line}
+          className="reading-copy text-small wrap-anywhere whitespace-pre-line text-text-secondary"
+        >
+          {line}
         </p>
-      ) : cleanSheet ? (
-        <InlineLimitation>{MISSING_BASIS}</InlineLimitation>
-      ) : (
-        <GapText>{MISSING_BASIS}</GapText>
-      )}
-    </div>
+      ))}
+      {missingBasis &&
+        (cleanSheet ? (
+          <InlineLimitation>{MISSING_BASIS}</InlineLimitation>
+        ) : (
+          <GapText>{MISSING_BASIS}</GapText>
+        ))}
+    </section>
   );
 }
 
 /** The supplied files a trace cites, named with their cited pages as plain text: never a link (decision 9). */
-export function CitedSources({ links }: { links: readonly { href: string }[] }) {
+function CitedSources({ links }: { links: readonly { href: string }[] }) {
   const names = citedSourceNames(links);
   if (names.length === 0) return null;
   return (

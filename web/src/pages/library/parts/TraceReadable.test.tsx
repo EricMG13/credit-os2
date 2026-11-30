@@ -5,6 +5,7 @@ import type { TreeNode } from "../slice";
 import { DerivationTree } from "./DerivationTree";
 import { RunContext } from "./RunContext";
 import { TraceButton } from "./TraceControl";
+import { localTrace } from "./TraceParts";
 
 const LONG = "0.060079470198675496688741721854304635762";
 const leaf = (label: string, value: string | null): TreeNode => ({
@@ -29,7 +30,7 @@ it("draws the trace control visible at rest, without a ring glyph", () => {
 
 it("keeps a finding paragraph at a readable measure with its control beside it", () => {
   render(
-    <RunContext.Provider value={{ traces: { t: leaf("x", "1") } as never, open: () => {} }}>
+    <RunContext.Provider value={{ traces: { t: localTrace("Finding", {}) }, open: () => {} }}>
       <FindingParagraph
         block={{ type: "text", line: 3, text: "Leverage fell. Basis: x", end: 3 }}
         trace="t"

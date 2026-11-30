@@ -5,6 +5,7 @@ import { act, fireEvent, render, renderHook, screen, within } from "@testing-lib
 import { cp1Entry, leadProps } from "../fixtures/load";
 import { FigureTile, Link, TableView } from "./LeadFrame";
 import { useFigureWidth, useOverflows } from "./useWidth";
+import { GapSlot } from "./marks/GapSlot";
 
 const TABLE = {
   caption: "EBITDA bridge, USD m",
@@ -35,6 +36,33 @@ function tile() {
 }
 
 describe("FigureTile", () => {
+  it("opens the chart's one source pane for basis and a missing SVG mark", () => {
+    render(
+      <FigureTile
+        sourcePane
+        props={leadProps(cp1Entry())}
+        span={6}
+        label="Leverage"
+        title="Leverage"
+        kicker="x"
+        source="leverage"
+        notes={["Net debt uses carrying value."]}
+      >
+        <svg role="img" aria-label="Leverage by period">
+          <GapSlot x={0} y={0} width={20} height={20} reason="The prior ratio was not supplied." />
+        </svg>
+      </FigureTile>,
+    );
+    const tile = within(screen.getByRole("region", { name: "Leverage" }));
+    expect(tile.queryByText("Net debt uses carrying value.")).toBeNull();
+    expect(tile.queryByText("The prior ratio was not supplied.")).toBeNull();
+    expect(tile.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(tile.getByRole("button", { name: "Sources · 1 gap" }));
+    const pane = within(screen.getByRole("dialog"));
+    expect(pane.getByText("Net debt uses carrying value.")).toBeVisible();
+    expect(pane.getByText("The prior ratio was not supplied.")).toBeVisible();
+  });
+
   it("puts the Figure / Table switch in the tile head beside the one trace control", () => {
     const region = tile();
     const button = within(region).getByRole("button", { name: "Table view: EBITDA bridge, USD m" });

@@ -1289,8 +1289,11 @@ describe("EarningsDeltaLead with a variance bridge", () => {
     const listed = screen.getByRole("region", { name: "Revenue variance" });
     expect(within(listed).getAllByText("Revenue FY2023").length).toBeGreaterThan(0);
     expect(within(listed).getAllByText("Disposals").length).toBeGreaterThan(0);
-    // The rows reach the reader with the module\u2019s reason on the gap chip.
-    expect(within(listed).getByText("not split")).toBeVisible();
+    // §1.3: the listed row keeps its dash and exact reason via its source pane.
+    expect(within(listed).getByText("–", { exact: true })).toBeVisible();
+    expect(within(listed).queryByText("not split")).toBeNull();
+    fireEvent.click(within(listed).getByRole("button", { name: "Sources · 1 gap" }));
+    expect(within(screen.getByRole("dialog")).getByText("Not supplied: not split")).toBeVisible();
   });
   // Every chart title an entry's `Chart data:` headings state, and the region that carries it: the lead
   // draws it under that plain title (or, for the two pair tables, under the name the lead gives

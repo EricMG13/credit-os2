@@ -4,6 +4,7 @@ import {
   basisOf,
   TraceBasis,
   TraceClaim,
+  TraceLimitations,
   TraceSourcePassage,
   withoutBasis,
   type SourcedTrace,
@@ -28,17 +29,26 @@ const trace = (over: Partial<SourcedTrace> = {}): SourcedTrace => ({
   ...over,
 });
 
-it("draws the claim with its qualification as a captioned line", () => {
-  render(<TraceClaim trace={trace()} />);
+it("draws the claim and puts its qualification in Limitations (§1.3)", () => {
+  const item = trace();
+  render(
+    <>
+      <TraceClaim trace={item} />
+      <TraceLimitations trace={item} />
+    </>,
+  );
   expect(screen.getByText("The claim")).toBeVisible();
   expect(screen.getByText("Cover is thin.")).toBeVisible();
-  expect(screen.getByText("Qualification")).toBeVisible();
-  expect(screen.getByText("Company-adjusted basis.")).toBeVisible();
+  expect(
+    within(screen.getByRole("region", { name: "Limitations" })).getByText(
+      "Company-adjusted basis.",
+    ),
+  ).toBeVisible();
 });
 
 it("draws no qualification caption when the trace has none", () => {
-  render(<TraceClaim trace={trace({ qualification: null })} />);
-  expect(screen.queryByText("Qualification")).toBeNull();
+  render(<TraceLimitations trace={trace({ qualification: null })} />);
+  expect(screen.queryByRole("region", { name: "Limitations" })).toBeNull();
 });
 
 it("draws the source passage with its location", () => {
