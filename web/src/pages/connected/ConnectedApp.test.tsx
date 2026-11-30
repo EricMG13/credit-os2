@@ -123,11 +123,26 @@ async function confirmSynthetic(submit: HTMLElement) {
   fireEvent.click(await screen.findByRole("button", { name: "Start no-cost test" }));
 }
 
-async function reviewSheet(summary: Parameters<typeof testingFetch>[0]) {
-  testingFetch(summary);
-  render(<ConnectedApp path="/start" mode="synthetic" />);
+async function reviewSheet(
+  summary: Parameters<typeof testingFetch>[0],
+  mode: "live" | "synthetic" = "synthetic",
+) {
+  testingFetch(
+    summary,
+    undefined,
+    mode === "live"
+      ? {
+          "/connected/context": {
+            ...context,
+            run: { ...context.run, case_kind: "public" },
+            submission_caps_usd: submissionCaps,
+          },
+        }
+      : {},
+  );
+  render(<ConnectedApp path="/start" mode={mode} />);
   await review();
-  await screen.findByRole("button", { name: "Submit run" });
+  await screen.findByRole("button", { name: /^Submit/ });
   return screen.getByRole("region", { name: "What will run" });
 }
 
@@ -541,25 +556,28 @@ describe("connected run start", () => {
   // "What will run" block before.
   const costBlock = () => screen.getByRole("region", { name: "What leaves the building" });
 
+  const liveResearchReview = (summary: Parameters<typeof testingFetch>[0]) =>
+    reviewSheet(summary, "live");
+
   describe("web search statement", () => {
     const SENTENCE =
-      "The research module will search the web. The issuer's name and the questions it researches go to OpenAI's search.";
+      "The research module will search the web. The issuer’s name and research questions go to OpenAI’s search.";
 
     it("states once, on the review, that the research module searches the web", async () => {
-      const sheet = await reviewSheet({ ...plan, web_search: true });
+      const sheet = await liveResearchReview({ ...plan, modules: ["CP-DR"], web_search: true });
       expect(within(costBlock()).getAllByText(SENTENCE)).toHaveLength(1);
       expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
       expect(sheet).not.toHaveTextContent(/search the web/);
     });
 
     it("says nothing about web search when the summary says it is off", async () => {
-      const sheet = await reviewSheet({ ...plan, web_search: false });
+      const sheet = await liveResearchReview({ ...plan, web_search: false });
       expect(sheet).not.toHaveTextContent(/search the web/);
       expect(costBlock()).not.toHaveTextContent(/search the web/);
     });
 
     it("says nothing about web search when the summary does not say", async () => {
-      const sheet = await reviewSheet(plan);
+      const sheet = await liveResearchReview(plan);
       expect(sheet).not.toHaveTextContent(/search the web/);
       expect(costBlock()).not.toHaveTextContent(/search the web/);
     });
@@ -567,11 +585,11 @@ describe("connected run start", () => {
 
   describe("Yahoo Finance statement", () => {
     const SENTENCE =
-      "The research module may read Yahoo Finance pages. Their addresses name what it looks up, such as the issuer's ticker, so Yahoo sees which issuer is researched; no document is sent.";
+      "The research module may read Yahoo Finance pages. Page addresses can identify the issuer’s ticker.";
     const research = { ...plan, modules: ["CP-0", "CP-DR"] };
 
     it("names Yahoo and the ticker once when the research module will use its lookup", async () => {
-      const sheet = await reviewSheet({ ...research, web_lookup: true, model: "claude" });
+      const sheet = await liveResearchReview({ ...research, web_lookup: true, model: "claude" });
       expect(within(costBlock()).getAllByText(SENTENCE)).toHaveLength(1);
       expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
       expect(sheet).not.toHaveTextContent(/Yahoo/);
@@ -579,8 +597,8 @@ describe("connected run start", () => {
 
     it("draws the Yahoo sentence once, directly after the OpenAI sentence", async () => {
       const openai =
-        "The research module will search the web. The issuer's name and the questions it researches go to OpenAI's search.";
-      await reviewSheet({
+        "The research module will search the web. The issuer’s name and research questions go to OpenAI’s search.";
+      await liveResearchReview({
         ...research,
         web_search: true,
         web_lookup: true,
@@ -593,19 +611,19 @@ describe("connected run start", () => {
     });
 
     it("says nothing about Yahoo when the lookup is off", async () => {
-      const sheet = await reviewSheet({ ...research, web_lookup: false, web_search: true });
+      const sheet = await liveResearchReview({ ...research, web_lookup: false, web_search: true });
       expect(sheet).not.toHaveTextContent(/Yahoo|ticker/);
       expect(costBlock()).not.toHaveTextContent(/Yahoo|ticker/);
     });
 
     it("says nothing about Yahoo when the research module is left out", async () => {
-      const sheet = await reviewSheet({ ...plan, web_lookup: false });
+      const sheet = await liveResearchReview({ ...plan, web_lookup: false });
       expect(sheet).not.toHaveTextContent(/Yahoo|ticker/);
       expect(costBlock()).not.toHaveTextContent(/Yahoo|ticker/);
     });
 
     it("says nothing about Yahoo when the summary does not say", async () => {
-      const sheet = await reviewSheet(research);
+      const sheet = await liveResearchReview(research);
       expect(sheet).not.toHaveTextContent(/Yahoo|ticker/);
       expect(costBlock()).not.toHaveTextContent(/Yahoo|ticker/);
     });
@@ -699,6 +717,19 @@ describe("connected run start", () => {
     });
     expect(sheet).toHaveTextContent("An earlier run exists but could not be used for comparison.");
     expect(sheet).not.toHaveTextContent(/20261116-083145-01|not used/);
+  });
+
+  it.each(["Ana L", "Eric MG"])("keeps every keystroke in the analyst name %s", async (name) => {
+    testingFetch();
+    render(<ConnectedApp path="/start" mode="synthetic" />);
+    await fillInputs();
+    const input = screen.getByLabelText<HTMLInputElement>("Your name");
+    fireEvent.change(input, { target: { value: "" } });
+    for (const character of name) {
+      fireEvent.change(input, { target: { value: input.value + character } });
+    }
+    expect(input).toHaveValue(name);
+    await advanceToPurpose();
   });
 
   it.each(["", "Eric Garcia", "eric g"])(
@@ -2339,9 +2370,7 @@ Basis: ${filing}, page 7.`,
     expect(
       await screen.findByRole("button", { name: "Submit, spend up to USD 30.00" }),
     ).toBeDisabled();
-    expect(
-      screen.getByText(/Paid Submit is unavailable because this model and effort pair/),
-    ).toBeVisible();
+    expect(screen.getByText(/Paid Submit needs a verified model and effort/)).toBeVisible();
     expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/submit"))).toBe(false);
   });
 
@@ -3197,7 +3226,7 @@ describe("connected run start: readiness after going back, and repeated announce
     });
     render(<ConnectedApp path="/start" mode="live" />);
     await fillInputs();
-    expect(screen.getByText("0 of 4 ready · Cap unavailable")).toBeInTheDocument();
+    expect(screen.getByText("1 of 5 ready · Cap unavailable")).toBeInTheDocument();
   });
 
   it("leaves focus alone when the pressed button became a different control", async () => {

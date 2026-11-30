@@ -27,6 +27,11 @@ const PATHWAY_CARDS = Object.entries(PATHWAYS).map(([id, pathway]) => ({
       : `${String(drawnModules(pathway.modules).length)} base modules`,
 }));
 
+const WALKTHROUGHS: Record<string, string> = {
+  credit_snapshot: "Full walkthrough · USD 0.00",
+  [CUSTOM]: "Structural priority walkthrough · USD 0.00",
+};
+
 export function PurposeFields({ view }: { view: IntakeView }) {
   return (
     <>
@@ -45,7 +50,12 @@ export function PurposeFields({ view }: { view: IntakeView }) {
             const amount = Number(cap);
             return {
               ...pathway,
-              cap: capText ? `${word} ${capText}` : "Cap unavailable",
+              modules: view.synthetic
+                ? `${pathway.modules} · ${WALKTHROUGHS[pathway.id] ?? "Explore only · Review available"}`
+                : pathway.modules,
+              cap: capText
+                ? `${view.synthetic ? "Paid run · " : ""}${word} ${capText}`
+                : "Cap unavailable",
               ...(cap !== undefined && Number.isFinite(amount) && amount >= 0
                 ? { capAmount: amount }
                 : {}),

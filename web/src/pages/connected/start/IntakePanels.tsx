@@ -11,10 +11,12 @@ import { Stepper } from "../../run/start/Stepper";
 import { Bento, Tile } from "../report/overview/Tile";
 import { pathwayName } from "../api";
 import { ErrorNotice, heading } from "../layout";
+import { selectedRunPair } from "./contextSummary";
 import { moduleReadiness } from "./moduleReadiness";
 import { ReadinessRail, type ReadinessSource } from "./ReadinessRail";
-import { copilotPairVerified, refusalLines } from "./plain";
+import { copilotEfforts, copilotPairVerified, refusalLines } from "./plain";
 import {
+  PREFLIGHT_GUIDANCE,
   type FormStep,
   STEPPER_STEPS,
   STEP_TOTAL,
@@ -124,7 +126,7 @@ export function IntakePanels(props: IntakePanelsProps) {
     title,
     previous,
     next,
-    readiness,
+    readiness: formReadiness,
     focusHeading,
     onAccept,
     onApprove,
@@ -135,6 +137,29 @@ export function IntakePanels(props: IntakePanelsProps) {
     onPrevious,
   } = props;
   const shownCap = cap && capText ? capText : null;
+  const catalogue = view.copilotModels;
+  const reviewOnly =
+    !synthetic &&
+    catalogue !== undefined &&
+    !Object.keys(catalogue).some((model) => copilotEfforts(catalogue, model).length > 0);
+  const selected = review?.answers ?? selectedRunPair(view);
+  const modelVerified =
+    review?.summary.copilot_verified !== false &&
+    copilotPairVerified(catalogue, selected.model, selected.effort);
+  const readiness = synthetic
+    ? formReadiness
+    : [
+        ...formReadiness,
+        {
+          label: "Verified Copilot model and effort",
+          met: modelVerified,
+          detail: reviewOnly
+            ? "Service preflight required"
+            : modelVerified
+              ? undefined
+              : "Select a verified pair",
+        },
+      ];
   const ready = `${String(readiness.filter((row) => row.met).length)} of ${String(readiness.length)} ready · ${shownCap ? `Cap ${shownCap}` : "Cap unavailable"}`;
   const planned = view.modules.length ? view.modules : view.requested;
   const checked = review?.summary ?? view.checked;
@@ -167,6 +192,12 @@ export function IntakePanels(props: IntakePanelsProps) {
                 : `Step ${String(FORM_STEP_KEYS.indexOf(step) + 1)} of ${String(STEP_TOTAL)} · ${title}`}
             </p>
           </Tile>
+          {reviewOnly && !review && step === "documents" && (
+            <div className="grid gap-1 rounded-ds-lg border border-border-subtle bg-surface-card p-4">
+              <h2 className="text-small font-medium text-text-primary">Review only</h2>
+              <p className="text-small text-text-secondary">{PREFLIGHT_GUIDANCE}</p>
+            </div>
+          )}
           {error && !review && <RefusalNotice lines={refusalLines(error, view.run.pathway)} />}
           <p role="status" className="text-small text-text-secondary empty:hidden">
             {view.changeNotice}
@@ -184,15 +215,8 @@ export function IntakePanels(props: IntakePanelsProps) {
               capText={capText}
               capAvailable={Boolean(cap)}
               synthetic={synthetic}
-              modelVerified={
-                synthetic ||
-                (review.summary.copilot_verified !== false &&
-                  copilotPairVerified(
-                    view.copilotModels,
-                    review.answers.model,
-                    review.answers.effort,
-                  ))
-              }
+              modelVerified={modelVerified}
+              reviewOnly={reviewOnly}
               ready={ready}
               idNote={view.idNote}
               onAccept={onAccept}
