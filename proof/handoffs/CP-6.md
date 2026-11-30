@@ -97,6 +97,12 @@ Basis: annual.txt, page 2
 | --- | --- |
 | Observed | Not supplied: nothing to report |
 
+### T6A.6 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
 ## Calculations
 
 | Item | Value |
