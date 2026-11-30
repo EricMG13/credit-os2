@@ -143,7 +143,12 @@ function Baskets({ entry, href, span }: { entry: LeadProps["entry"]; href: Href;
     ({ at }) => at >= 0,
   );
   return (
-    <Tile span={span} label={label} title={label} className="w-full self-start">
+    <Tile
+      span={span}
+      label={label}
+      title={label}
+      className="cs-mod-card cs-lead-legal w-full self-start"
+    >
       <ul aria-label={label} className="flex flex-col">
         {table.rows.map(({ line, cells }, index) => {
           const basket = rowName(readerCell(cells[name] ?? ""), index);

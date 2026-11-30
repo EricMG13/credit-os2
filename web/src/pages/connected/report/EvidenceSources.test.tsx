@@ -1,5 +1,5 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import type { OutputEntry, Snapshot } from "../publishedReport";
 import { citationsByFile, EvidenceSources, type SourceGroup } from "./EvidenceSources";
 
@@ -529,4 +529,39 @@ it("lists a page many lines cite once, with how many citations name it, as a rea
   expect(used.getByText("3 citations")).toBeVisible();
   expect(used.getAllByText("Cited pages 40–41")).toHaveLength(1);
   expect(used.queryByText("1 citation")).toBeNull();
+});
+
+it("copies the full SHA-256 via navigator.clipboard and logs fallback on rejection", async () => {
+  const writeText = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("denied"));
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    render(
+      <EvidenceSources
+        folder="case"
+        entries={[h1]}
+        sourceGroups={[{ label: "Used by a module", rows: [source] }]}
+        modules={["CP-1"]}
+        snapshot={snapshot({})}
+      />,
+    );
+    const btn = screen.getByRole("button", { name: "Copy SHA-256 for Issuer.txt" });
+    fireEvent.click(btn);
+    await waitFor(() => {
+      expect(btn).toHaveTextContent("Copied");
+    });
+    expect(writeText).toHaveBeenCalledWith(sha);
+
+    fireEvent.click(btn);
+    await waitFor(() => {
+      expect(btn).toHaveTextContent("Copy failed");
+    });
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });

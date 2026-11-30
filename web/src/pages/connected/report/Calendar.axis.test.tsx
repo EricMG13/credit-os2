@@ -163,9 +163,10 @@ it("hides a lane when its legend entry is turned off", () => {
 it("scrolls the axis in its own region and carries no hex colour or inline script", () => {
   draw("2027-01-15");
   const region = screen.getByTestId("event-axis");
-  expect(region).toHaveClass("overflow-x-auto");
+  expect(region).toHaveClass("w-full", "min-w-0", "overflow-x-auto");
   expect(region.firstElementChild).toHaveClass("min-w-[720px]");
   expect(region).toHaveAttribute("tabindex", "0");
+  expect(region).toHaveAttribute("aria-label", expect.stringMatching(/^Events on a time axis/));
   const styled = Array.from(document.querySelectorAll<HTMLElement>("[style]"));
   expect(styled.length).toBeGreaterThan(0);
   styled.forEach((element) => {

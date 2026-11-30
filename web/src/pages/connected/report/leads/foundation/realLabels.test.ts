@@ -96,23 +96,28 @@ describe("maturity wall with one long undated row", () => {
       cell: { text: "22057", value: 22057, reason: null },
     },
   ];
-  it.each([426, 298])("keeps the amount and the axis inside the figure at %i px", (width) => {
+  it.each([426, 298])("draws columns and wraps long labels cleanly at %i px", (width) => {
     const layout = wallLayout([], undated, width);
-    expect(layout.layout).toBe("rows");
+    expect(layout.layout).toBe("columns");
+    expect(layout.width).toBeGreaterThanOrEqual(width);
     const [mark] = layout.marks;
     if (!mark) throw new Error("no mark");
-    expect(mark.width).toBeGreaterThan(40);
-    expect(mark.x + mark.width + 6 + textWidth("22,057", SIZE.value)).toBeLessThanOrEqual(width);
-    for (const tick of layout.ticks)
-      expect(tick.at + textWidth(tick.label, SIZE.tick) / 2).toBeLessThanOrEqual(width);
-    // The label is whole, on its own lines above the bar where it cannot sit beside it.
-    expect((mark.labelLines ?? [mark.label]).join(" ")).toBe(undated[0]?.label);
-    for (const line of mark.labelLines ?? [])
-      expect(textWidth(line, SIZE.label)).toBeLessThanOrEqual(width);
+    expect(mark.height).toBeGreaterThan(40);
+    expect(mark.labelLines.join(" ")).toBe(undated[0]?.label);
+    for (const line of mark.labelLines) {
+      const half = textWidth(line, SIZE.tick) / 2;
+      expect(mark.centre - half).toBeGreaterThanOrEqual(layout.from);
+      expect(mark.centre + half).toBeLessThanOrEqual(layout.to);
+    }
+    for (const tick of layout.ticks) {
+      expect(tick.at).toBeGreaterThanOrEqual(0);
+      expect(tick.at).toBeLessThanOrEqual(layout.base);
+    }
   });
   it("draws the one column where the label fits under it (640 px)", () => {
     const layout = wallLayout([], undated, 640);
     expect(layout.layout).toBe("columns");
+    expect(layout.width).toBe(640);
     const [mark] = layout.marks;
     const half = textWidth(undated[0]?.label ?? "", SIZE.tick) / 2;
     expect((mark?.centre ?? 0) - half).toBeGreaterThanOrEqual(0);

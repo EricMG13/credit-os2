@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { useForecastWidth } from "../visuals/useForecastWidth";
-import { BarCell } from "@/components/kit/BarCell";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../api";
 import { evidencePath, unitLabel, type OutputEntry } from "../publishedReport";
@@ -22,7 +21,18 @@ import {
   type ScheduleYear,
 } from "./forecastData";
 import { gapLine } from "./gapLine";
-import { GapChip, ModuleGap } from "./ForecastGaps";
+import { ForecastGapChip, ModuleGap } from "./ForecastGaps";
+import {
+  GapSlot,
+  LINE as MARK_LINE,
+  Measured,
+  niceAxis,
+  SIZE,
+  textWidth,
+  wrap,
+} from "./leads/kit/marks";
+import { gapSlotHeight } from "./leads/kit/marks/GapSlot";
+import { XScrollFrame, YGrid } from "./leads/kit/marks/parts";
 import { moduleSource } from "./overview/figureData";
 import { cellWord, gapReading, stressNoteText } from "./overview/notes";
 import {
@@ -111,7 +121,7 @@ function FundingGapPart({ view, folder }: { view: ReportView; folder: string }) 
                   <dd>
                     {/* A figure is drawn as written; only a row that states none is a gap. */}
                     {figure.text === NOT_STATED_IN_ROW ? (
-                      <GapChip>{figure.text}</GapChip>
+                      <ForecastGapChip>{figure.text}</ForecastGapChip>
                     ) : (
                       <Figure className="text-h4">{figure.text}</Figure>
                     )}
@@ -131,7 +141,7 @@ function FundingGapPart({ view, folder }: { view: ReportView; folder: string }) 
   );
 }
 
-type ListItem = {
+type ColumnItem = {
   key: string;
   label: string;
   text: string;
@@ -143,6 +153,7 @@ type ListItem = {
 /** A gap's drawn words, then its recorded reason as the reader rule draws it, when it has one. */
 const reasoned = (text: string, reason = "") => {
   const why = drawnGapReason(reason);
+  if (!text) return why;
   return why ? `${text}: ${why}` : text;
 };
 
@@ -150,29 +161,280 @@ const reasoned = (text: string, reason = "") => {
 const drawnCell = (cell: { text: string; reason: string | null }) =>
   wroteGap(cell) ? drawnGapText(cell.text) : drawnCellText(cell.text);
 
-/** A list of published figures, each on one scale from zero shared by the list only, each with
- * its own trace. A figure the module does not give keeps the module's words. */
-function FigureList({ items, tone }: { items: ListItem[]; tone: "primary" | "secondary" }) {
-  const most = Math.max(0, ...items.map((item) => item.value ?? 0));
+const COL_FALLBACK = 360;
+const COL_PLOT = 112;
+const COL_TOP = 22;
+const COL_RIGHT = 6;
+const COL_BREAK = 26;
+const COL_GAP_MIN = 22;
+const COL_THIN = 2;
+
+function columnNeed(item: ColumnItem) {
+  const valNeed = item.value !== null ? textWidth(item.text, SIZE.value) : 0;
+  const gapNeed =
+    item.value === null
+      ? Math.min(132, Math.max(68, textWidth(reasoned(item.text, item.reason), SIZE.tick) / 2 + 20))
+      : 0;
+  const lines = wrap(item.label, Math.max(88, valNeed, gapNeed), SIZE.tick);
+  const labelNeed = Math.max(...lines.map((line) => textWidth(line, SIZE.tick)));
+  return Math.max(52, valNeed + 10, gapNeed + 8, labelNeed + 10);
+}
+
+function columnLayout(dated: ColumnItem[], offAxis: ColumnItem[], width: number) {
+  const all = [...dated, ...offAxis];
+  const values = all.flatMap((item) => item.value ?? []);
+  const axis = niceAxis(values, { zero: true });
+  const from = Math.max(24, ...axis.ticks.map((tick) => textWidth(tick.label, SIZE.tick))) + 10;
+  const split = dated.length > 0 && offAxis.length > 0;
+  const needDated = Math.max(0, ...dated.map(columnNeed));
+  const needOff = Math.max(0, ...offAxis.map(columnNeed));
+  const canvasWidth = Math.max(
+    width,
+    Math.ceil(
+      from +
+        COL_RIGHT +
+        (split ? COL_BREAK : 0) +
+        dated.length * needDated +
+        offAxis.length * needOff,
+    ),
+  );
+  const to = canvasWidth - COL_RIGHT;
+  const room = to - from - (split ? COL_BREAK : 0);
+  const even = room / Math.max(1, all.length);
+  const maxOff = offAxis.length ? (room - dated.length * needDated) / offAxis.length : 0;
+  const offSlot = offAxis.length ? Math.min(maxOff, Math.max(even, needOff)) : 0;
+  const datedSlot = dated.length ? (room - offAxis.length * offSlot) / dated.length : 0;
+  const gaps = all.map((item, at) => {
+    if (item.value !== null) return null;
+    const slotWidth = at >= dated.length ? offSlot : datedSlot;
+    const gapWidth = Math.min(132, Math.max(36, slotWidth - 8));
+    const text = reasoned(item.text, item.reason);
+    return { width: gapWidth, height: gapSlotHeight(gapWidth, COL_GAP_MIN, text), text };
+  });
+  const maxGap = Math.max(0, ...gaps.map((gap) => gap?.height ?? 0));
+  const zeroRatio = axis.end / Math.max(1e-9, axis.end - axis.start);
+  const plotTop = maxGap > 0 && zeroRatio <= 0 ? COL_TOP + maxGap + 8 : COL_TOP;
+  const plotHeight =
+    maxGap > 0 && zeroRatio > 0
+      ? Math.max(COL_PLOT, Math.ceil((maxGap + 8) / zeroRatio))
+      : COL_PLOT;
+  const plotBottom = plotTop + plotHeight;
+  const y = (value: number) => axis.place(value, plotBottom, plotTop);
+  const zero = y(0);
+  const labelTop = plotBottom + (values.some((value) => value < 0) ? 30 : 18);
+  const barWidth = Math.min(36, (dated.length ? datedSlot : offSlot) * 0.62);
+  const columns = all.map((item, at) => {
+    const off = at >= dated.length;
+    const slotWidth = off ? offSlot : datedSlot;
+    const start = off
+      ? from + dated.length * datedSlot + (split ? COL_BREAK : 0) + (at - dated.length) * offSlot
+      : from + at * datedSlot;
+    const centre = start + slotWidth / 2;
+    const labelLines = wrap(item.label, Math.max(1, slotWidth - 6), SIZE.tick);
+    const span = item.value === null ? 0 : Math.abs(y(item.value) - zero);
+    const barHeight = item.value === null || item.value === 0 ? 0 : Math.max(COL_THIN, span);
+    return { item, off, centre, labelLines, barHeight, gap: gaps[at] ?? null };
+  });
+  const maxLines = Math.max(1, ...columns.map((col) => col.labelLines.length));
+  return {
+    canvasWidth,
+    height: labelTop + (maxLines - 1) * MARK_LINE + 8,
+    from,
+    to,
+    plotTop,
+    zero,
+    labelTop,
+    barWidth,
+    breakAt: split ? from + dated.length * datedSlot + COL_BREAK / 2 : null,
+    ticks: axis.ticks.map((tick) => ({ value: tick.value, label: tick.label, at: y(tick.value) })),
+    columns,
+  };
+}
+
+/** Vertical column chart on a shared zero-based Y-axis with chronological periods on the X-axis. */
+function ColumnFigure({
+  dated,
+  offAxis = [],
+  ariaTitle,
+  unit,
+  scrollLabel,
+}: {
+  dated: ColumnItem[];
+  offAxis?: ColumnItem[];
+  ariaTitle: string;
+  unit?: string;
+  scrollLabel: string;
+}) {
+  const all = [...dated, ...offAxis];
+  const traced = all.filter((item) => item.trace !== undefined);
+  if (all.every((item) => item.value === null)) {
+    return (
+      <ul className="grid gap-1.5">
+        {all.map((item) => (
+          <li
+            key={item.key}
+            className="grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)_auto] items-center gap-2"
+          >
+            <span className="font-mono text-caption text-text-secondary">{item.label}</span>
+            <ForecastGapChip>{reasoned(item.text, item.reason)}</ForecastGapChip>
+            <span className="flex min-w-8 justify-end">{item.trace}</span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  const reading = `${ariaTitle}${unit ? `, ${unitLabel(unit)}` : ""}: ${all
+    .map(
+      (item) =>
+        `${item.label} ${item.value === null ? reasoned(item.text, item.reason) : item.text}`,
+    )
+    .join(", ")}.`;
   return (
-    <ul className="grid gap-1.5">
-      {items.map((item) => (
-        <li
-          key={item.key}
-          className="grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)_auto] items-center gap-2"
-        >
-          <span className="font-mono text-caption text-text-secondary">{item.label}</span>
-          {item.value === null ? (
-            <GapChip>{reasoned(item.text, item.reason)}</GapChip>
-          ) : item.value >= 0 && most > 0 ? (
-            <BarCell text={item.text} share={item.value / most} tone={tone} />
-          ) : (
-            <Figure className="text-small">{item.text}</Figure>
-          )}
-          <span className="flex min-w-8 justify-end">{item.trace}</span>
-        </li>
-      ))}
-    </ul>
+    <>
+      <Measured fallback={COL_FALLBACK}>
+        {(width) => {
+          const layout = columnLayout(dated, offAxis, width);
+          const scrolls = layout.canvasWidth > width + 1;
+          const b = layout.breakAt;
+          return (
+            <XScrollFrame scrolls={scrolls} label={scrollLabel}>
+              <svg
+                viewBox={`0 0 ${String(layout.canvasWidth)} ${String(layout.height)}`}
+                width={scrolls ? layout.canvasWidth : "100%"}
+                role="img"
+                aria-label={reading}
+                data-layout="columns"
+                className="block"
+              >
+                <YGrid ticks={layout.ticks} from={layout.from} to={layout.to} />
+                <path
+                  d={
+                    b === null
+                      ? `M${String(layout.from)} ${String(layout.zero)}H${String(layout.to)}`
+                      : `M${String(layout.from)} ${String(layout.zero)}H${String(b - 9)}M${String(b + 9)} ${String(layout.zero)}H${String(layout.to)}`
+                  }
+                  fill="none"
+                  className="stroke-connector"
+                />
+                {b !== null && (
+                  <>
+                    {layout.zero > layout.plotTop + 9 && (
+                      <line
+                        x1={b}
+                        x2={b}
+                        y1={layout.plotTop}
+                        y2={layout.zero - 9}
+                        strokeDasharray="3 3"
+                        className="stroke-border-hairline"
+                      />
+                    )}
+                    <path
+                      data-axis-break=""
+                      d={`M${String(b - 8)} ${String(layout.zero + 7)} ${String(b - 1)} ${String(layout.zero - 7)}M${String(b + 1)} ${String(layout.zero + 7)} ${String(b + 8)} ${String(layout.zero - 7)}`}
+                      strokeWidth="1.25"
+                      fill="none"
+                      className="stroke-text-tertiary"
+                    />
+                  </>
+                )}
+                {layout.columns.map(({ item, off, centre, labelLines, barHeight, gap }) => {
+                  const x = centre - layout.barWidth / 2;
+                  const val = item.value;
+                  const rectY = val !== null && val < 0 ? layout.zero : layout.zero - barHeight;
+                  const valueY =
+                    val !== null && val < 0
+                      ? layout.zero + barHeight + 13
+                      : val === 0
+                        ? layout.zero - 6
+                        : rectY - 5;
+                  const inset = off && barHeight > 0 ? 0.75 : 0;
+                  return (
+                    <g key={item.key} data-period={item.label}>
+                      {gap ? (
+                        <GapSlot
+                          x={centre - gap.width / 2}
+                          y={layout.zero - gap.height}
+                          width={gap.width}
+                          height={gap.height}
+                          reason={gap.text}
+                          text={gap.text}
+                        />
+                      ) : (
+                        <>
+                          <rect
+                            data-bar={item.label}
+                            data-value={val ?? undefined}
+                            {...(off ? { "data-off-axis": "" } : {})}
+                            x={x + inset}
+                            y={rectY + inset}
+                            width={Math.max(0, layout.barWidth - 2 * inset)}
+                            height={Math.max(0, barHeight - 2 * inset)}
+                            rx={Math.min(2, barHeight / 2, layout.barWidth / 2)}
+                            strokeWidth={off ? 1.5 : 1}
+                            className={off ? "fill-chart-2 stroke-text-tertiary" : "fill-chart-2"}
+                          />
+                          {val === 0 && (
+                            <line
+                              data-zero={item.label}
+                              x1={x}
+                              x2={x + layout.barWidth}
+                              y1={layout.zero}
+                              y2={layout.zero}
+                              strokeWidth="2"
+                              className="stroke-text-secondary"
+                            />
+                          )}
+                          <text
+                            data-part="value"
+                            x={centre}
+                            y={valueY}
+                            textAnchor="middle"
+                            fontSize={SIZE.value}
+                            className="fill-text-primary font-mono"
+                          >
+                            {item.text}
+                          </text>
+                        </>
+                      )}
+                      <text
+                        data-part="label"
+                        x={centre}
+                        y={layout.labelTop}
+                        textAnchor="middle"
+                        fontSize={SIZE.tick}
+                        className="fill-text-secondary font-body"
+                      >
+                        {labelLines.length <= 1
+                          ? item.label
+                          : labelLines.map((line, at) => (
+                              <tspan
+                                key={`${String(at)}-${line}`}
+                                x={centre}
+                                y={layout.labelTop + at * MARK_LINE}
+                              >
+                                {line}
+                              </tspan>
+                            ))}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </XScrollFrame>
+          );
+        }}
+      </Measured>
+      {traced.length > 0 && (
+        <ul aria-label={`${ariaTitle} sources`} className="flex flex-wrap gap-x-4 gap-y-1">
+          {traced.map((item) => (
+            <li key={item.key} className="flex items-center gap-1 text-caption text-text-secondary">
+              <span className="font-mono">{`${item.label}:`}</span>
+              {item.trace}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
@@ -198,9 +460,10 @@ function LiquidityPart({
     );
   return (
     <Part title={title} detail={`By forecast year, as the model publishes it · ${measure.label}`}>
-      <FigureList
-        tone="secondary"
-        items={cells.map((cell) => ({
+      <ColumnFigure
+        ariaTitle={title}
+        scrollLabel="Accessible liquidity figure, scrolls sideways"
+        dated={cells.map((cell) => ({
           key: cell.period,
           label: cell.period,
           text: cell.value === null ? cell.display || "n.a." : cell.display,
@@ -219,8 +482,8 @@ function LiquidityPart({
 }
 
 function SchedulePart({ schedule, folder }: { schedule: BreaksSchedule; folder: string }) {
-  const items = [...schedule.years, ...schedule.offAxis];
-  if (!items.length)
+  const years = [...schedule.years].sort((a, b) => a.year - b.year);
+  if (!years.length && !schedule.offAxis.length)
     return (
       <Part title="Debt maturing">
         <ModuleGap entry={schedule.entry}>
@@ -228,21 +491,29 @@ function SchedulePart({ schedule, folder }: { schedule: BreaksSchedule; folder: 
         </ModuleGap>
       </Part>
     );
+  const toItem = (item: ScheduleYear): ColumnItem => {
+    const text = drawnCell(item.cell ?? { text: "", reason: null });
+    return {
+      key: item.key,
+      label: item.label,
+      text,
+      value: item.cell?.value ?? null,
+      reason: text ? undefined : (item.cell?.reason ?? undefined),
+      trace: rowTrace(folder, schedule.entry, item.line, `debt maturing, ${item.label}`),
+    };
+  };
   return (
     <Part
       title="Debt maturing"
       detail={`${moduleName("CP-1")}'s schedule, as written${schedule.unit ? ` · ${unitLabel(schedule.unit)}` : ""}`}
       trace={schedule.trace}
     >
-      <FigureList
-        tone="secondary"
-        items={items.map((item) => ({
-          key: item.key,
-          label: item.label,
-          text: drawnCell(item.cell ?? { text: "", reason: null }),
-          value: item.cell?.value ?? null,
-          trace: rowTrace(folder, schedule.entry, item.line, `debt maturing, ${item.label}`),
-        }))}
+      <ColumnFigure
+        ariaTitle="Debt maturing"
+        unit={schedule.unit}
+        scrollLabel="Debt maturing figure, scrolls sideways"
+        dated={years.map(toItem)}
+        offAxis={schedule.offAxis.map(toItem)}
       />
     </Part>
   );
@@ -315,7 +586,7 @@ function CovenantPart({ view, folder }: { view: ReportView; folder: string }) {
               <span>
                 Level{" "}
                 {test.threshold.value === null ? (
-                  <GapChip>{drawnCell(test.threshold)}</GapChip>
+                  <ForecastGapChip>{drawnCell(test.threshold)}</ForecastGapChip>
                 ) : (
                   <Figure className="text-mono">{drawnCell(test.threshold)}</Figure>
                 )}
@@ -323,7 +594,7 @@ function CovenantPart({ view, folder }: { view: ReportView; folder: string }) {
               <span>
                 Current{" "}
                 {test.current.value === null ? (
-                  <GapChip>{drawnCell(test.current)}</GapChip>
+                  <ForecastGapChip>{drawnCell(test.current)}</ForecastGapChip>
                 ) : (
                   <Figure className="text-mono">{drawnCell(test.current)}</Figure>
                 )}

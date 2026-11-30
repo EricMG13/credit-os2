@@ -696,7 +696,7 @@ export function CallRow(props: CallRowProps) {
       <div className="flex min-w-0 flex-col gap-4 self-start lg:col-span-4">
         <ConfidenceTile run={props.run} view={props.view} />
         {/* Two pointers, one quiet card: neither states a fact of its own, so neither is a tile. */}
-        <div className="flex min-w-0 flex-col divide-y divide-border-hairline rounded-ds-lg border border-border-subtle bg-surface-card">
+        <div className="cs-report-card flex min-w-0 flex-col divide-y divide-border-hairline rounded-ds-lg border border-border-subtle bg-surface-card">
           <ClearanceTile view={props.view} />
           <ChangesTile {...props} />
         </div>

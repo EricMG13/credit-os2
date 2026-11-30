@@ -72,7 +72,7 @@ export function RunGroup({
 }) {
   return (
     <div data-run-group={group} className="min-w-0">
-      <Tile span={12} label={title}>
+      <Tile span={12} label={title} className="cs-ops-card">
         <h2 className="flex items-baseline gap-2 text-h4 font-medium text-text-primary">
           {title}
           <Figure className="text-small text-text-tertiary">{String(count)}</Figure>

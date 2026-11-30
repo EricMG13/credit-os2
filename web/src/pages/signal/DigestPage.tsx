@@ -77,7 +77,7 @@ function Body({
 }) {
   if (issue.nothing !== null) {
     return (
-      <EmptyState className="py-12">
+      <EmptyState className="cs-sig-empty-card py-12">
         <EmptyState.Header>
           <EmptyState.FeaturedIcon />
         </EmptyState.Header>
@@ -114,7 +114,7 @@ function Body({
 /** An earlier issue as a row (frame 4): tile, labels, date, title as an h3 carrying the issue's id, and its delivered line. */
 function Row({ digest, issue }: { digest: SignalDigest; issue: SignalDigestIssue }) {
   return (
-    <li className="py-6">
+    <li className="cs-sig-card py-6">
       <MediaObject tile={digest.monogram}>
         <div className={BYLINE}>
           <Badge size="sm">Digest</Badge>

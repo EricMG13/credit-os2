@@ -166,10 +166,10 @@ export function IntakePanels(props: IntakePanelsProps) {
   const checked = review?.summary ?? view.checked;
   const source: ReadinessSource = review ? "review" : view.checked ? "last" : "unchecked";
   return (
-    <div className="mt-6">
+    <div className="mt-2">
       <Bento>
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-12 xl:col-span-8">
-          <Tile span={12} label="Progress" className="@container gap-3 py-4 sm:py-4">
+          <Tile span={12} label="Progress" className="cs-ops-step @container gap-3 py-4 sm:py-4">
             <Stepper
               step={review ? "start" : step}
               steps={STEPPER_STEPS.map((item) =>
@@ -278,7 +278,7 @@ function InputStepForm({
   const blocked = view.step === "documents" && !view.canRead;
   const invalid = useInvalidControls(view.markInvalid);
   return (
-    <Tile span={12} label={`${title} step`}>
+    <Tile span={12} label={`${title} step`} className="cs-ops-card">
       <form
         onInvalidCapture={invalid.onInvalid}
         onClickCapture={invalid.onClick}

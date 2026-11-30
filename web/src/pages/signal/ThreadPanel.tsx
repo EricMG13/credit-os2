@@ -13,6 +13,7 @@ import { Button } from "@/components/base/buttons/button";
 import { STALE_SENTENCE, useSignalActions, useSignalAsOf } from "./actions";
 import { useChoices } from "./choices";
 import { FeedAlert } from "./FeedStates";
+import { LibraryUnfurlCard, useMatchingLibraryIssuers } from "./live/libraryBridge";
 import { sceneHref } from "./SignalFrame";
 import { BYLINE, HEADLINE, HEADLINE_LINK, isWebLink } from "./StoryCard";
 import { ArchivedBadge } from "./parts/ArchivedBadge";
@@ -145,6 +146,9 @@ function ConversationContent({
   own: OwnComments | null;
   onModerate: ((comment: SignalComment) => void) | null;
 }) {
+  const libraryIssuers = useMatchingLibraryIssuers(
+    story !== null ? story.issuers.map((issuer) => issuer.name) : [thread.title],
+  );
   return (
     <SlideoutMenu.Content>
       {thread.archivedLine === null ? null : (
@@ -153,6 +157,9 @@ function ConversationContent({
         </div>
       )}
       {story === null ? null : <Quoted story={story} />}
+      {libraryIssuers.map((issuer) => (
+        <LibraryUnfurlCard key={issuer.href} issuer={issuer} pinned />
+      ))}
       {thread.note === null ? null : (
         <p className="rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 whitespace-pre-wrap break-words text-text-primary">
           {thread.note}
@@ -495,7 +502,7 @@ export function ThreadPanel({
       // Ruling 20: the feed stays readable, so the kit's overlay token is drawn lighter. z-40, as
       // the channel panel: above the Channels strip (z-30) and under a dialog opened from here (z-50).
       className="z-40 bg-overlay/30"
-      dialogClassName={`text-body ${PHONE_TARGETS}`}
+      dialogClassName={`cs-sig-thread-panel text-body ${PHONE_TARGETS}`}
       onOpenChange={(open) => {
         if (!open) close();
       }}

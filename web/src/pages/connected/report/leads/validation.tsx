@@ -430,10 +430,10 @@ function headerDrawsIt(entry: OutputEntry) {
 function Clearance(props: LeadProps) {
   return (
     <LeadFrame props={props}>
-      <div className="min-w-0 self-start lg:col-span-8">
+      <div className="cs-lead-screening min-w-0 self-start lg:col-span-8">
         <ClearanceTile {...props} />
       </div>
-      <div className="min-w-0 self-start lg:col-span-4">
+      <div className="cs-lead-screening min-w-0 self-start lg:col-span-4">
         <RemediationTile {...props} />
       </div>
     </LeadFrame>

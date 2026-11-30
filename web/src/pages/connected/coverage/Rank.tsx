@@ -71,9 +71,7 @@ export function RankView({
               const signed = values.some((value) => value < 0);
               const largest = Math.max(...values);
               const lowest = Math.min(...values);
-              const unitName = unitNamer(
-                boundUnit === null ? units : [...units, boundUnit],
-              );
+              const unitName = unitNamer(boundUnit === null ? units : [...units, boundUnit]);
               const name = `${field.label}, ${period}, ${unit === "" ? unitName(unit) : `reporting unit ${unitName(unit)}`}${order === "high" ? ", highest first" : ", lowest first"}`;
               return (
                 <div key={unit} className="grid gap-2">
@@ -94,7 +92,7 @@ export function RankView({
                   )}
                   <ol
                     aria-label={name}
-                    className="grid divide-y divide-border-hairline rounded-ds-lg border border-border-subtle bg-surface-card"
+                    className="cs-cov-card grid divide-y divide-border-hairline p-0"
                   >
                     {rows.map(({ issuer, run, fact }) => (
                       <li

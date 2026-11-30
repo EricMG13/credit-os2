@@ -292,7 +292,7 @@ export function StartRun({
   const runAccess = current?.runAccess;
 
   return (
-    <>
+    <div className="cs-ops-page">
       <Breadcrumb>Start a run</Breadcrumb>
       <PageHeader
         title="Start a run"
@@ -311,7 +311,7 @@ export function StartRun({
             />
           </div>
           {accessRefreshing && error ? (
-            <div className="mt-6">
+            <div className="mt-2">
               <Alert
                 tone="error"
                 title={
@@ -331,14 +331,14 @@ export function StartRun({
               </Alert>
             </div>
           ) : accessRefreshing ? (
-            <p role="status" className="mt-6 text-small text-text-secondary">
+            <p role="status" className="mt-2 text-small text-text-secondary">
               Refreshing run access…
             </p>
           ) : null}
         </>
       ) : current && signIn && runAccess?.can_prepare === false ? (
-        <div className="mt-6 max-w-3xl rounded-ds-lg border border-border-subtle bg-surface-card p-6">
-          <p className="text-body text-text-secondary">
+        <div className="cs-ops-card max-w-3xl">
+          <p className="text-body text-[var(--cs-ink-secondary)]">
             Your Reader profile can view run setup, but only an Analyst or Admin can prepare or
             submit a run. Ask an administrator for an Analyst access passcode.
           </p>
@@ -347,7 +347,7 @@ export function StartRun({
           </div>
         </div>
       ) : error ? (
-        <div className="mt-6">
+        <div className="mt-2">
           <Alert
             tone="error"
             title={
@@ -367,7 +367,7 @@ export function StartRun({
       ) : (
         <LoadingLayout />
       )}
-    </>
+    </div>
   );
 }
 

@@ -1,33 +1,14 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import type { OutputEntry } from "../../publishedReport";
 import { MarketLead } from "./cp3d";
-import { leadProps } from "./lead.fixture";
+import { leadProps, markdownHandoff, tableLineOf } from "./lead.fixture";
 import { sectionsOf } from "./markdown.fixture";
 
 afterEach(cleanup);
 
-function handoff(markdown: string, output: Record<string, unknown> = {}): OutputEntry {
-  return {
-    output: {
-      module: "CP-3D",
-      id: "run/CP-3D",
-      label: "CP-3D",
-      sha256: "h",
-      href: "CP-3D.md",
-      ...output,
-    },
-    sections: sectionsOf(markdown),
-    selected: true,
-  };
-}
-
-function lineOf(markdown: string, heading: string) {
-  const section = sectionsOf(markdown).find((item) => item.heading === heading);
-  const block = section?.blocks.find((item) => item.type === "table");
-  if (!block) throw new Error(`no table under ${heading}`);
-  return block.line;
-}
+const handoff = (markdown: string, output: Record<string, unknown> = {}) =>
+  markdownHandoff("CP-3D", markdown, output);
+const lineOf = tableLineOf;
 
 // No CP-3D handoff exists, real or synthetic: built from the launcher's owner table
 // (src/deploy_workflow/owners/cpos_launch_tables.py, `Chart data: yield against maturity`) and the

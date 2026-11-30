@@ -10,7 +10,7 @@ import { edited, setCell } from "../fixtures/mutations";
 import { cp1Entry, distressedCp1Entry, leadProps, relativeValueCp1Entry } from "../fixtures/load";
 import { citesSource } from "../kit/reader";
 import { MaturityTile } from "./Maturity";
-import { wallLayout, type WallSlot } from "./maturityGeometry";
+import { GAP_WORDS, wallLayout, type WallSlot } from "./maturityGeometry";
 
 afterEach(cleanup);
 
@@ -359,17 +359,97 @@ describe("wallLayout at the real widths", () => {
     expect(slot).toBeGreaterThanOrEqual(46);
     expect(layout.marks.at(-1)?.centre ?? 0).toBeLessThan(508 - 30);
   });
-  it("draws rows at 412 px, where 12 px labels do not fit a column", () => {
-    expect(wallLayout(dated, undated, 412).layout).toBe("rows");
+  it("keeps columns at 412 px and 318 px by expanding layout width for horizontal scroll", () => {
+    for (const narrow of [412, 318]) {
+      const layout = wallLayout(dated, undated, narrow);
+      expect(layout.layout).toBe("columns");
+      expect(layout.width).toBeGreaterThan(narrow);
+      const [first, , , fourth] = layout.marks;
+      expect((fourth?.height ?? 0) / (first?.height ?? 1)).toBeCloseTo(6637 / 580, 6);
+      expect(layout.breakAt).not.toBeNull();
+      for (const mark of layout.marks) {
+        expect(mark.x).toBeGreaterThanOrEqual(layout.from);
+        expect(mark.x + mark.width).toBeLessThanOrEqual(layout.to);
+      }
+      for (let i = 1; i < layout.marks.length; i += 1) {
+        expect(layout.marks[i]?.centre ?? 0).toBeGreaterThan(layout.marks[i - 1]?.centre ?? 0);
+      }
+    }
   });
-  it("draws rows at 318 px (390 phone), one period per row, on one scale", () => {
-    const layout = wallLayout(dated, undated, 318);
-    expect(layout.layout).toBe("rows");
-    const [first, , , fourth] = layout.marks;
-    expect((fourth?.width ?? 0) / (first?.width ?? 1)).toBeCloseTo(6637 / 580, 6);
-    expect(layout.breakAt).not.toBeNull();
-    for (const mark of layout.marks)
-      expect(mark.x + mark.width + 6 + 6 * 12 * 0.6).toBeLessThanOrEqual(318);
+  it("drops negative bars downward from zero with value below bar and clear of X-axis labels", () => {
+    const tile = draw(
+      wall([
+        ["FY2025", "-100"],
+        ["FY2026", "300"],
+      ]),
+    );
+    const negBar = bar(tile, "FY2025");
+    const posBar = bar(tile, "FY2026");
+    const zeroY = num(posBar, "y") + num(posBar, "height");
+    expect(num(negBar, "y")).toBeCloseTo(zeroY, 6);
+    expect(num(negBar, "height")).toBeGreaterThan(0);
+    const negValue = [...tile.querySelectorAll('[data-part="value"]')].find(
+      (el) => el.textContent === "-100" || el.textContent === "−100",
+    );
+    const negLabel = [...tile.querySelectorAll('[data-part="label"]')].find(
+      (el) => el.textContent === "FY2025",
+    );
+    expect(negValue).toBeDefined();
+    expect(negLabel).toBeDefined();
+    expect(num(negValue, "y")).toBeGreaterThan(num(negBar, "y") + num(negBar, "height"));
+    expect(num(negLabel, "y")).toBeGreaterThan(num(negValue, "y"));
+  });
+  it("sizes bar width to the narrowest slot so undated bars never overflow or overlap when datedSlot > undatedSlot", () => {
+    const layout = wallLayout(
+      [{ label: "Nine months ended 2024-06-29", cell: { text: "100", value: 100, reason: null } }],
+      [
+        { label: "TBD", cell: { text: "5", value: 5, reason: null } },
+        { label: "N/A", cell: { text: "10", value: 10, reason: null } },
+      ],
+      200,
+    );
+    for (const mark of layout.marks) {
+      expect(mark.x).toBeGreaterThanOrEqual(layout.from);
+      expect(mark.x + mark.width).toBeLessThanOrEqual(layout.to);
+    }
+    for (let i = 1; i < layout.marks.length; i += 1) {
+      const prev = layout.marks[i - 1];
+      const curr = layout.marks[i];
+      if (!prev || !curr) continue;
+      expect(prev.x + prev.width).toBeLessThanOrEqual(curr.x);
+    }
+  });
+  it("adds headroom above zero when negative maturities appear with gap or none marks so mark.y and gap text never clip above y = 0", () => {
+    const cases: WallSlot[][] = [
+      [
+        { label: "FY2025", cell: { text: "-500", value: -500, reason: null } },
+        {
+          label: "FY2026",
+          cell: { text: "Not supplied: missing", value: null, reason: "missing" },
+        },
+      ],
+      [
+        { label: "FY2025", cell: { text: "-1000", value: -1000, reason: null } },
+        {
+          label: "FY2026",
+          cell: { text: "Not supplied: missing", value: null, reason: "missing" },
+        },
+        { label: "FY2027", cell: { text: "100", value: 100, reason: null } },
+      ],
+      [
+        { label: "FY2025", cell: { text: "-500", value: -500, reason: null } },
+        { label: "FY2026", cell: null },
+      ],
+    ];
+    for (const slots of cases) {
+      const layout = wallLayout(slots, [], 508);
+      for (const mark of layout.marks) {
+        if (mark.kind === "bar") continue;
+        expect(mark.y).toBeGreaterThanOrEqual(0);
+        const lines = GAP_WORDS[mark.kind].length;
+        expect(mark.y - 5 - (lines - 1) * 13 - 10).toBeGreaterThanOrEqual(2);
+      }
+    }
   });
 });
 

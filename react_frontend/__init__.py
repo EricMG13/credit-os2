@@ -312,7 +312,8 @@ def _app_page(path: str, *, signal: bool = False, sign_in: bool = False) -> bool
     """Whether ``path`` is a page of the app; ``/signal`` only where Signal is hosted."""
     return bool(
         path in {"/", "/index.html"}
-        or path.removesuffix("/") in {"/start", "/runs", "/coverage", "/settings", "/help"}
+        or path.removesuffix("/")
+        in {"/start", "/runs", "/coverage", "/landing", "/admin", "/settings", "/help"}
         or (sign_in and path in {"/workspace", "/workspace/"})
         or (signal and path in signal_host.PAGE_PATHS)
         or RUN_PAGE.fullmatch(path)

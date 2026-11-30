@@ -56,7 +56,7 @@ describe("arriving", () => {
     expect(screen.getByRole("region", { name: "Stories" })).toHaveAttribute("aria-busy", "true");
     await title("For you");
     expect(headlines()).toEqual([CORVANE]);
-    expect(service.calls).toEqual([READ]);
+    expect(service.signalCalls()).toEqual([READ]);
     const [path, init] = vi.mocked(fetch).mock.calls[0] ?? [];
     expect(path).toBe("/signal/api/snapshot?format=2");
     expect(init).toMatchObject({ cache: "no-store" });
@@ -117,7 +117,7 @@ describe("arriving", () => {
     await title("Latest");
     await go("#/signal/main/settings/topics");
     await title("Settings");
-    expect(service.calls).toEqual([READ]);
+    expect(service.signalCalls()).toEqual([READ]);
   });
 });
 
@@ -151,7 +151,7 @@ describe("what the snapshot is asked to carry", () => {
     await go("#/signal/main/settings/topics");
     await title("Settings");
     await lookAgain();
-    expect(service.calls).toEqual([READ, READ]);
+    expect(service.signalCalls()).toEqual([READ, READ]);
   });
 
   it("asks for a topic in full on its page, once the snapshot lists it", async () => {
@@ -159,11 +159,11 @@ describe("what the snapshot is asked to carry", () => {
     showLive("#/signal/main/topic/2");
     await title("Telecoms");
     await waitFor(() => {
-      expect(service.calls).toEqual([READ, `${READ}&topic=2`]);
+      expect(service.signalCalls()).toEqual([READ, `${READ}&topic=2`]);
     });
     // Later reads on that page ask the same; the page was kept while the fuller one loaded.
     await lookAgain();
-    expect(service.calls).toEqual([READ, `${READ}&topic=2`, `${READ}&topic=2`]);
+    expect(service.signalCalls()).toEqual([READ, `${READ}&topic=2`, `${READ}&topic=2`]);
     expect(headlines()).toEqual([TESSALY, REVIEW]);
   });
 
@@ -179,7 +179,7 @@ describe("what the snapshot is asked to carry", () => {
     // The snapshot in hand draws the topic while the fuller one is on its way.
     expect(await title("Shipping")).toBeInTheDocument();
     expect(headlines()).toEqual([HALVORSEN, LENMARK]);
-    expect(service.calls.at(-1)).toBe(`${READ}&topic=3`);
+    expect(service.signalCalls().at(-1)).toBe(`${READ}&topic=3`);
     expect(service.reads()).toBe(3);
   });
 
@@ -194,7 +194,7 @@ describe("what the snapshot is asked to carry", () => {
     await title("Saved");
     expect(service.reads()).toBe(2);
     await lookAgain();
-    expect(service.calls.at(-1)).toBe(READ);
+    expect(service.signalCalls().at(-1)).toBe(READ);
   });
 
   it("shows a topic's older stories behind Show older, not as new stories", async () => {
@@ -223,7 +223,7 @@ describe("what the snapshot is asked to carry", () => {
     showLive(hash);
     await screen.findByRole("navigation", { name: "Signal", hidden: true });
     await lookAgain();
-    expect(service.calls).toEqual([READ, READ]);
+    expect(service.signalCalls()).toEqual([READ, READ]);
   });
 });
 
@@ -364,7 +364,7 @@ describe("an older live snapshot with no name", () => {
     const service = serve(sampleWith(unnamed));
     showLive();
     await waitFor(() => {
-      expect(service.calls).toEqual([READ]);
+      expect(service.signalCalls()).toEqual([READ]);
     });
     expect(await channels().findByText("Account")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -391,7 +391,7 @@ describe("saving and following", () => {
     await waitFor(() => {
       expect(channels().getByRole("link", { name: /^Saved/ })).toHaveTextContent("Saved 2");
     });
-    expect(service.calls).toEqual([READ, "POST /signal/api/stories/1/save", READ]);
+    expect(service.signalCalls()).toEqual([READ, "POST /signal/api/stories/1/save", READ]);
     expect(saveButton(CORVANE)).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -429,7 +429,7 @@ describe("saving and following", () => {
     );
     expect(saveButton(CORVANE)).toHaveAttribute("aria-pressed", "false");
     // Nothing was written, so nothing is read again.
-    expect(service.calls).toEqual([READ, "POST /signal/api/stories/1/save"]);
+    expect(service.signalCalls()).toEqual([READ, "POST /signal/api/stories/1/save"]);
   });
 
   it("clears the signed-in Signal view when a write discovers the session has ended", async () => {
@@ -447,7 +447,7 @@ describe("saving and following", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("sign in first");
     expect(screen.queryByRole("navigation", { name: "Signal" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Mara L/ })).toBeNull();
-    expect(service.calls).toEqual([READ, "POST /signal/api/stories/1/save"]);
+    expect(service.signalCalls()).toEqual([READ, "POST /signal/api/stories/1/save"]);
   });
 
   it("takes the refusal away on the next press and on another page", async () => {
@@ -481,7 +481,7 @@ describe("saving and following", () => {
     expect(star("Telecoms")).toHaveAttribute("aria-pressed", "true");
     expect(content().getByRole("button", { name: "Following" })).toBeInTheDocument();
     await waitFor(() => {
-      expect(service.calls).toEqual([
+      expect(service.signalCalls()).toEqual([
         READ,
         `${READ}&topic=2`,
         "POST /signal/api/topics/2/follow",
@@ -524,7 +524,7 @@ describe("saving and following", () => {
     fireEvent.click(saveButton(CORVANE));
     expect(saveButton(CORVANE)).toHaveAttribute("aria-pressed", "false");
     await waitFor(() => {
-      expect(service.calls).toEqual([
+      expect(service.signalCalls()).toEqual([
         READ,
         "POST /signal/api/stories/1/save",
         READ,
@@ -585,7 +585,7 @@ describe("reading again", () => {
     await title("Latest");
     service.snapshot = sampleWith(arrival("7", CHIEF));
     await lookAgain();
-    expect(service.calls).toEqual([READ, READ]);
+    expect(service.signalCalls()).toEqual([READ, READ]);
     expect(headlines()).toEqual([TESSALY, CORVANE, BRIGHTWELL, HALVORSEN, REVIEW, LENMARK]);
     // The pill arrives in a live region that was on the page before it, so it is announced.
     expect(content().getByText("1 new story").closest("[aria-live]")).toHaveAttribute(
@@ -734,7 +734,7 @@ describe("no first snapshot", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(screen.getByRole("region", { name: "Stories" })).toHaveAttribute("aria-busy", "true");
     await title("For you");
-    expect(service.calls).toEqual([READ, READ]);
+    expect(service.signalCalls()).toEqual([READ, READ]);
   });
 
   it("shows a 502 from a proxy on the way as Signal not reached, in its sentence", async () => {

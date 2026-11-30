@@ -19,7 +19,7 @@ export function ModuleGap({ entry, children }: { entry?: OutputEntry; children: 
 }
 
 /** The small gap chip for one cell or figure: hatched, dashed, with its words. */
-export function GapChip({ children }: { children: ReactNode }) {
+export function ForecastGapChip({ children }: { children: ReactNode }) {
   return (
     <span className="gap-hatch inline-flex w-fit items-center rounded-ds-xs border border-dashed border-border-gap px-1.5 py-0.5 text-caption text-gap-text">
       <span className="rounded-ds-xs bg-surface-card px-1">{children}</span>

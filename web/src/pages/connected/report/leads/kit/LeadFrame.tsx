@@ -65,7 +65,12 @@ export function GapTile({
   children: ReactNode;
 }) {
   return (
-    <Tile span={span} label={label} title={kicker} className={cx("self-start", className)}>
+    <Tile
+      span={span}
+      label={label}
+      title={kicker}
+      className={cx("cs-mod-card self-start", className)}
+    >
       <GapNote>{children}</GapNote>
       <GapWayOn />
     </Tile>
@@ -183,7 +188,7 @@ function TableScroll({ label, children }: { label: string; children: ReactNode }
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={overflows ? 0 : undefined}
       data-overflows={overflows ? "" : undefined}
-      className="max-w-full overflow-x-auto rounded-ds-xs outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"
+      className="cs-mod-table-wrap max-w-full overflow-x-auto rounded-ds-xs outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"
     >
       {children}
     </div>
@@ -278,7 +283,7 @@ export function FigureTile({
   // The module's name over a figure on the module's own page says nothing: the header names it.
   const basis = kicker === moduleName(props.entry.output.module, props.run.pathway) ? "" : kicker;
   return (
-    <Tile span={span} label={label}>
+    <Tile span={span} label={label} className="cs-mod-card">
       {/* One head for every lead tile: the subject, its basis under it, then the Figure / Table
           switch and the one trace control, in that order. */}
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">

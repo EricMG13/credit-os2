@@ -12,12 +12,7 @@ import {
 import type { ScatterShapeProps } from "recharts/types/util/ScatterUtils";
 import { comparePeriodKeys, periodKey } from "@/utils/periodOrder";
 import { SECTOR } from "../visuals/signal/scales";
-import {
-  evidenceLink,
-  periodsOf,
-  type Coverage,
-  type Issuer,
-} from "../coverageData";
+import { evidenceLink, periodsOf, type Coverage, type Issuer } from "../coverageData";
 import { cohort, type Cohort, type Member } from "./cohort";
 import { compare, difference, stats, type Dec } from "./coverageMath";
 import { DIRECTION } from "./direction";
@@ -121,12 +116,24 @@ function operand(label: string, member: Member): string {
 }
 
 function issuerButton(issuer: Issuer, selected: string | null, onSelect: Props["onSelect"]) {
-  return <button type="button" aria-pressed={issuer.key === selected} onClick={onSelect.bind(null, issuer.key)}>{issuer.name}</button>;
+  return (
+    <button
+      type="button"
+      aria-pressed={issuer.key === selected}
+      onClick={onSelect.bind(null, issuer.key)}
+    >
+      {issuer.name}
+    </button>
+  );
 }
 
 function openRun(issuer: Issuer, member: Member, details: string) {
   const label = `Open run for ${issuer.name}; ${details}`;
-  return <a href={evidenceLink(member.run, member.fact)} title={label} aria-label={label}>Open run</a>;
+  return (
+    <a href={evidenceLink(member.run, member.fact)} title={label} aria-label={label}>
+      Open run
+    </a>
+  );
 }
 
 function tableOut(out: readonly OutRow[], fields: ReadonlyMap<string, string>, title: string) {
@@ -138,11 +145,19 @@ function tableOut(out: readonly OutRow[], fields: ReadonlyMap<string, string>, t
     if (!row.details.includes(text)) row.details.push(text);
     rows.set(item.issuer.key, row);
   }
-  return rows.size > 0 && (
-    <section aria-label={title}>
-      <h3>{title}</h3>
-      <ul>{[...rows.values()].map(({ issuer, details }) => <li key={issuer.key}>{issuer.name}: {details.join("; ")}</li>)}</ul>
-    </section>
+  return (
+    rows.size > 0 && (
+      <section aria-label={title}>
+        <h3>{title}</h3>
+        <ul>
+          {[...rows.values()].map(({ issuer, details }) => (
+            <li key={issuer.key}>
+              {issuer.name}: {details.join("; ")}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
   );
 }
 
@@ -267,12 +282,24 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
     const points = current.members.flatMap((member) => {
       const paired = secondMembers.get(member.issuer.key);
       return paired
-        ? [{ issuer: member.issuer, xValue: member.value, yValue: paired.value, xMember: member, yMember: paired }]
+        ? [
+            {
+              issuer: member.issuer,
+              xValue: member.value,
+              yValue: paired.value,
+              xMember: member,
+              yMember: paired,
+            },
+          ]
         : [];
     });
     const [xLow, xHigh] = range(points.map((point) => point.xValue));
     const [yLow, yHigh] = range(points.map((point) => point.yValue));
-    return points.map((point) => ({ ...point, x: coordinate(point.xValue, [xLow, xHigh]), y: coordinate(point.yValue, [yLow, yHigh]) }));
+    return points.map((point) => ({
+      ...point,
+      x: coordinate(point.xValue, [xLow, xHigh]),
+      y: coordinate(point.yValue, [yLow, yHigh]),
+    }));
   })();
   const twoXBounds = range(twoPoints.map((point) => point.xValue));
   const twoYBounds = range(twoPoints.map((point) => point.yValue));
@@ -336,10 +363,7 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
       </div>
 
       <div className="grid gap-3 xl:grid-cols-2">
-        <section
-          aria-label="Level against difference"
-          className="rounded-ds-lg border border-border-subtle bg-surface-card p-3"
-        >
+        <section aria-label="Level against difference" className="cs-cov-card">
           <h3 className="font-medium">
             Level against difference{" "}
             <span className="text-caption text-text-tertiary">computed</span>
@@ -351,7 +375,8 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
           )}
           {!issuers.length ? (
             <p role="status" className="text-small text-gap-text">
-              No qualifying figures; exact tables are empty, and the scatter and statistics are unavailable.
+              No qualifying figures; exact tables are empty, and the scatter and statistics are
+              unavailable.
             </p>
           ) : axis.length === 0 ? (
             <p className="text-small text-gap-text">
@@ -366,12 +391,10 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
                 : "No qualifying figures; exact facts are listed below, and the scatter and statistics are unavailable."}
             </p>
           ) : (
-            <div
-              role="img"
-              aria-label="Level against difference scatter chart"
-              className="w-full"
-            >
-              <p className="text-caption text-text-secondary">Difference from prior ({current?.unit || "unit not stated"})</p>
+            <div role="img" aria-label="Level against difference scatter chart" className="w-full">
+              <p className="text-caption text-text-secondary">
+                Difference from prior ({current?.unit || "unit not stated"})
+              </p>
               <ResponsiveContainer width="100%" height={224}>
                 <ScatterChart margin={{ top: 16, right: 44, bottom: 16, left: 8 }}>
                   <CartesianGrid strokeDasharray="3 3" />
@@ -436,12 +459,17 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
               </ResponsiveContainer>
             </div>
           )}
-          <table aria-label="Level versus difference data" className="w-full text-left text-small [&_td]:px-1.5 [&_th]:px-1.5">
+          <table
+            aria-label="Level versus difference data"
+            className="w-full text-left text-small [&_td]:px-1.5 [&_th]:px-1.5"
+          >
             <thead>
               <tr>
                 <th>Issuer</th>
                 <th>Period</th>
-                <th>{current?.heading ?? "Level"} ({current?.unit || "unit not stated"})</th>
+                <th>
+                  {current?.heading ?? "Level"} ({current?.unit || "unit not stated"})
+                </th>
                 <th>Basis</th>
                 <th>Difference from prior ({current?.unit || "unit not stated"})</th>
                 <th>Sector</th>
@@ -457,17 +485,27 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
                   <td>{point.member.fact.basis ?? "Basis not stated"}</td>
                   <td>{signed(point.yValue, current?.unit ?? "")}</td>
                   <td>{point.issuer.sector ?? "Sector not stated"}</td>
-                  <td>{openRun(point.issuer, point.member, `${operand("current", point.member)}; ${operand("prior", point.prior)}`)}</td>
+                  <td>
+                    {openRun(
+                      point.issuer,
+                      point.member,
+                      `${operand("current", point.member)}; ${operand("prior", point.prior)}`,
+                    )}
+                  </td>
                 </tr>
               ))}
-              {!previousPeriod && current?.members.map((member) => (
-                <tr key={member.issuer.key} aria-selected={member.issuer.key === selected}>
-                  <th>{issuerButton(member.issuer, selected, onSelect)}</th><td>{member.fact.period}</td>
-                  <td>{written(member.fact)}</td><td>{member.fact.basis ?? "Basis not stated"}</td>
-                  <td>No adjacent prior period</td><td>{member.issuer.sector ?? "Sector not stated"}</td>
-                  <td>{openRun(member.issuer, member, operand("current", member))}</td>
-                </tr>
-              ))}
+              {!previousPeriod &&
+                current?.members.map((member) => (
+                  <tr key={member.issuer.key} aria-selected={member.issuer.key === selected}>
+                    <th>{issuerButton(member.issuer, selected, onSelect)}</th>
+                    <td>{member.fact.period}</td>
+                    <td>{written(member.fact)}</td>
+                    <td>{member.fact.basis ?? "Basis not stated"}</td>
+                    <td>No adjacent prior period</td>
+                    <td>{member.issuer.sector ?? "Sector not stated"}</td>
+                    <td>{openRun(member.issuer, member, operand("current", member))}</td>
+                  </tr>
+                ))}
               {(levelMedian || differenceMedian) && (
                 <tr>
                   <th>Median (computed)</th>
@@ -484,7 +522,8 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
                       : "No median (fewer than three paired issuers)"}
                   </td>
                   <td>
-                    Current cohort: {current?.members.length || "none"}; paired: {levelPoints.length || "none"}
+                    Current cohort: {current?.members.length || "none"}; paired:{" "}
+                    {levelPoints.length || "none"}
                   </td>
                   <td>
                     <details>
@@ -537,51 +576,64 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
                 ? "Fewer than three qualifying issuers; exact facts are listed below, and the scatter is unavailable."
                 : "No issuers qualify on both measures; exact facts are listed below, and the scatter is unavailable."}
             </p>
-          ) : <div role="img" aria-label="Two measures scatter chart" className="w-full">
-            <p className="text-caption text-text-secondary">{secondCurrent?.heading || "Second measure"} ({secondCurrent?.unit || "unit not stated"})</p>
-            <ResponsiveContainer width="100%" height={224}>
-              <ScatterChart margin={{ top: 16, right: 44, bottom: 16, left: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis
-                  type="number"
-                  dataKey="x"
-                  tickMargin={9}
-                  domain={[0, 100]}
-                  ticks={[0, 100]}
-                  tickFormatter={(value) =>
-                    value === 0
-                      ? writtenText(twoXBounds[0], current?.unit)
-                      : writtenText(twoXBounds[1], current?.unit)
-                  }
-                  label={{
-                    value: `${current?.heading || "Measure"} (${current?.unit || "unit not stated"})`,
-                    position: "insideBottom",
-                    offset: -8,
-                  }}
-                />
-                <YAxis
-                  type="number"
-                  dataKey="y"
-                  domain={[0, 100]}
-                  ticks={[0, 100]}
-                  tickFormatter={(value) =>
-                    value === 0
-                      ? writtenText(twoYBounds[0], secondCurrent?.unit)
-                      : writtenText(twoYBounds[1], secondCurrent?.unit)
-                  }
-                  width="auto"
-                />
-                <Scatter data={twoPoints} dataKey="y" shape={dots(selected, colours)} />
-              </ScatterChart>
-            </ResponsiveContainer>
-          </div>}
-          <table aria-label="Two measures data" className="w-full text-left text-small [&_td]:px-1.5 [&_th]:px-1.5">
+          ) : (
+            <div role="img" aria-label="Two measures scatter chart" className="w-full">
+              <p className="text-caption text-text-secondary">
+                {secondCurrent?.heading || "Second measure"} (
+                {secondCurrent?.unit || "unit not stated"})
+              </p>
+              <ResponsiveContainer width="100%" height={224}>
+                <ScatterChart margin={{ top: 16, right: 44, bottom: 16, left: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis
+                    type="number"
+                    dataKey="x"
+                    tickMargin={9}
+                    domain={[0, 100]}
+                    ticks={[0, 100]}
+                    tickFormatter={(value) =>
+                      value === 0
+                        ? writtenText(twoXBounds[0], current?.unit)
+                        : writtenText(twoXBounds[1], current?.unit)
+                    }
+                    label={{
+                      value: `${current?.heading || "Measure"} (${current?.unit || "unit not stated"})`,
+                      position: "insideBottom",
+                      offset: -8,
+                    }}
+                  />
+                  <YAxis
+                    type="number"
+                    dataKey="y"
+                    domain={[0, 100]}
+                    ticks={[0, 100]}
+                    tickFormatter={(value) =>
+                      value === 0
+                        ? writtenText(twoYBounds[0], secondCurrent?.unit)
+                        : writtenText(twoYBounds[1], secondCurrent?.unit)
+                    }
+                    width="auto"
+                  />
+                  <Scatter data={twoPoints} dataKey="y" shape={dots(selected, colours)} />
+                </ScatterChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+          <table
+            aria-label="Two measures data"
+            className="w-full text-left text-small [&_td]:px-1.5 [&_th]:px-1.5"
+          >
             <thead>
               <tr>
                 <th>Issuer</th>
-                <th>{current?.heading ?? "Measure"} ({current?.unit || "unit not stated"})</th>
+                <th>
+                  {current?.heading ?? "Measure"} ({current?.unit || "unit not stated"})
+                </th>
                 <th>Basis</th>
-                <th>{secondCurrent?.heading ?? "Second measure"} ({secondCurrent?.unit || "unit not stated"})</th>
+                <th>
+                  {secondCurrent?.heading ?? "Second measure"} (
+                  {secondCurrent?.unit || "unit not stated"})
+                </th>
                 <th>Basis</th>
                 <th>Sector</th>
                 <th>Trace</th>
@@ -596,7 +648,13 @@ export function Patterns({ data, issuers, selected, onSelect }: Props) {
                   <td>{written(point.yMember.fact)}</td>
                   <td>{point.yMember.fact.basis ?? "Basis not stated"}</td>
                   <td>{point.issuer.sector ?? "Sector not stated"}</td>
-                  <td>{openRun(point.issuer, point.xMember, `${operand("X", point.xMember)}; ${operand("Y", point.yMember)}`)}</td>
+                  <td>
+                    {openRun(
+                      point.issuer,
+                      point.xMember,
+                      `${operand("X", point.xMember)}; ${operand("Y", point.yMember)}`,
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

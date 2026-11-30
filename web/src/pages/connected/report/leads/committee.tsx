@@ -194,7 +194,7 @@ const LABEL = "text-caption font-medium text-text-tertiary";
 
 function LedgerItem({ row }: { row: LedgerRow }) {
   return (
-    <li className="grid min-w-0 gap-3 border-t border-border-hairline pt-4 first:border-t-0 first:pt-0 sm:grid-cols-2">
+    <li className="cs-lead-committee-row grid min-w-0 gap-3 sm:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-1 sm:col-span-2" data-cell="point">
         <p className={LABEL}>Challenged point</p>
         <SaidText value={row.point} lines={2} className="font-medium" />

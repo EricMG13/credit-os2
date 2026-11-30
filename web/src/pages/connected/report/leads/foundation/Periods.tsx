@@ -1,6 +1,7 @@
 import { unplacedNotes } from "../kit/tables";
 import { FigureTile, GapTile } from "../kit/LeadFrame";
 import { GapSlot, Measured, NARROW, SIZE, textWidth, wrap } from "../kit/marks";
+import { XScrollFrame } from "../kit/marks/parts";
 import { safeText } from "../kit/reader";
 import type { LeadProps } from "../types";
 import { periodStrip, type PeriodState, type PeriodStrip, type StripPeriod } from "./periodsData";
@@ -9,6 +10,7 @@ const LABEL = "Periods";
 /** The figure's width before the first measure (and in jsdom): the span-7 tile at 1128 px. */
 const FALLBACK = 603;
 const SLOT_MOST = 168;
+const SLOT_MIN = 68;
 const MATRIX_ROW = 34;
 
 /** "A", "A and B", "A, B and C". */
@@ -61,11 +63,19 @@ function layoutOf(strip: PeriodStrip, width: number) {
     matrix && wide
       ? Math.max(...strip.figures.map((figure) => textWidth(figure.figure, SIZE.label))) + 16
       : 0;
-  const room = width - labelWidth;
-  const slot = Math.min(SLOT_MOST, room / Math.max(1, strip.axis.length));
+  const minSlot = Math.max(
+    SLOT_MIN,
+    ...strip.axis.map((period) => Math.ceil(textWidth(period.label, SIZE.label) + 12)),
+  );
+  const canvasWidth = Math.max(width, Math.ceil(labelWidth + strip.axis.length * minSlot));
+  const room = canvasWidth - labelWidth;
+  const slot = Math.max(minSlot, Math.min(SLOT_MOST, room / Math.max(1, strip.axis.length)));
   const centre = (at: number) => labelWidth + slot * (at + 0.5);
   const lines = strip.axis.map((period) =>
-    wrap(stateWords(period), slot - 10, SIZE.tick).slice(0, period.state.kind === "gap" ? 5 : 2),
+    wrap(stateWords(period), Math.max(40, slot - 10), SIZE.tick).slice(
+      0,
+      period.state.kind === "gap" ? 5 : 2,
+    ),
   );
   const stripBottom = 52 + (Math.max(1, ...lines.map((line) => line.length)) - 1) * 13 + 8;
   const rowsTop = stripBottom + 18;
@@ -73,7 +83,19 @@ function layoutOf(strip: PeriodStrip, width: number) {
   const height = matrix
     ? rowsTop + (strip.figures.length - 1) * rowHeight + (wide ? 10 : 22)
     : stripBottom;
-  return { matrix, wide, labelWidth, slot, centre, lines, stripBottom, rowsTop, rowHeight, height };
+  return {
+    matrix,
+    wide,
+    canvasWidth,
+    labelWidth,
+    slot,
+    centre,
+    lines,
+    stripBottom,
+    rowsTop,
+    rowHeight,
+    height,
+  };
 }
 
 function Mark({ period, x }: { period: StripPeriod; x: number }) {
@@ -161,100 +183,14 @@ function stripReading(strip: PeriodStrip) {
   return `Periods the figures cover: ${parts.join("; ")}.${rows.length ? ` ${rows.join(". ")}.` : ""}`;
 }
 
-/** True when every period label fits its slot on the time axis; otherwise the periods are rows. */
-function fitsAxis(strip: PeriodStrip, width: number) {
-  const { slot } = layoutOf(strip, width);
-  return strip.axis.every((period) => textWidth(period.label, SIZE.label) + 6 <= slot);
-}
-
-const ROW = 22;
-
-/**
- * The narrow fallback for a long list of periods: one period per row on a vertical time axis, its
- * label at the left, its mark on the axis, its state beside; the per-figure matrix is in the table.
- */
-function StripRows({ strip, width }: { strip: PeriodStrip; width: number }) {
-  const labelWidth = Math.max(...strip.axis.map((p) => textWidth(p.label, SIZE.label))) + 10;
-  const axisX = labelWidth + 8;
-  const textX = axisX + 16;
-  const lines = strip.axis.map((period) =>
-    wrap(stateWords(period), Math.max(60, width - textX), SIZE.tick).slice(0, 4),
-  );
-  const tops = lines.reduce<number[]>(
-    (all, line, at) => [...all, (all[at] ?? 4) + Math.max(ROW, line.length * 13 + 8)],
-    [4],
-  );
-  const centre = (at: number) => (tops[at] ?? 0) + 10;
-  const from = strip.axis.findIndex((period) => period.compared === "from");
-  const to = strip.axis.findIndex((period) => period.compared === "to");
-  const height = tops.at(-1) ?? ROW;
-  return (
-    <svg
-      viewBox={`0 0 ${String(width)} ${String(height)}`}
-      width="100%"
-      role="img"
-      aria-label={stripReading(strip)}
-      data-layout="rows"
-    >
-      <line
-        x1={axisX}
-        x2={axisX}
-        y1={centre(0)}
-        y2={centre(strip.axis.length - 1)}
-        className="stroke-border-hairline"
-      />
-      {from >= 0 && to >= 0 && (
-        <line
-          data-comparison
-          x1={axisX}
-          x2={axisX}
-          y1={centre(from)}
-          y2={centre(to)}
-          strokeWidth="2.5"
-          className="stroke-chart-1"
-        />
-      )}
-      {strip.axis.map((period, at) => (
-        <g key={period.label} data-period={period.label} data-state={period.state.kind}>
-          <text
-            data-part="label"
-            x={0}
-            y={centre(at) + 4}
-            fontSize={SIZE.label}
-            fontWeight={period.compared ? 600 : 400}
-            className="fill-text-primary font-mono"
-          >
-            {period.label}
-          </text>
-          <g transform={`translate(${String(axisX)} ${String(centre(at) - 30)})`}>
-            <Mark period={period} x={0} />
-          </g>
-          <text
-            data-part="state"
-            fontSize={SIZE.tick}
-            className={
-              period.state.kind === "gap"
-                ? "fill-gap-text font-body"
-                : "fill-text-secondary font-body"
-            }
-          >
-            {(lines[at] ?? []).map((line, n) => (
-              <tspan key={`${line}-${String(n)}`} x={textX} y={centre(at) + 4 + n * 13}>
-                {line}
-              </tspan>
-            ))}
-          </text>
-        </g>
-      ))}
-    </svg>
-  );
-}
-
 function Strip({ strip, width }: { strip: PeriodStrip; width: number }) {
-  if (!fitsAxis(strip, width)) return <StripRows strip={strip} width={width} />;
+  const l = layoutOf(strip, width);
+  const scrolls = l.canvasWidth > width + 1;
   return (
     <>
-      <StripAxis strip={strip} width={width} />
+      <XScrollFrame scrolls={scrolls} label="Periods timeline, scrolls sideways">
+        <StripAxis strip={strip} l={l} scrolls={scrolls} />
+      </XScrollFrame>
       {showsMatrix(strip) && (
         <p className="mt-2 text-small text-text-secondary">
           A dash: the figure shows no value for the period.
@@ -264,19 +200,27 @@ function Strip({ strip, width }: { strip: PeriodStrip; width: number }) {
   );
 }
 
-function StripAxis({ strip, width }: { strip: PeriodStrip; width: number }) {
-  const l = layoutOf(strip, width);
+function StripAxis({
+  strip,
+  l,
+  scrolls,
+}: {
+  strip: PeriodStrip;
+  l: ReturnType<typeof layoutOf>;
+  scrolls: boolean;
+}) {
   const from = strip.axis.findIndex((period) => period.compared === "from");
   const to = strip.axis.findIndex((period) => period.compared === "to");
   const first = l.centre(0);
   const last = l.centre(strip.axis.length - 1);
   return (
     <svg
-      viewBox={`0 0 ${String(width)} ${String(l.height)}`}
-      width="100%"
+      viewBox={`0 0 ${String(l.canvasWidth)} ${String(l.height)}`}
+      width={scrolls ? l.canvasWidth : "100%"}
       role="img"
       aria-label={stripReading(strip)}
-      data-layout={l.wide ? "wide" : "narrow"}
+      data-layout="axis"
+      className="block"
     >
       {strip.axis.length > 1 && (
         <line x1={first} x2={last} y1={30} y2={30} className="stroke-border-hairline" />
@@ -332,7 +276,7 @@ function StripAxis({ strip, width }: { strip: PeriodStrip; width: number }) {
         <>
           <line
             x1={0}
-            x2={width}
+            x2={l.canvasWidth}
             y1={l.stripBottom + 4}
             y2={l.stripBottom + 4}
             className="stroke-border-hairline"

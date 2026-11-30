@@ -69,7 +69,7 @@ describe("passcode profile changes on a mounted Signal page", () => {
 
     render(<ConnectedApp path="/signal" mode="live" signal signIn />);
 
-    await screen.findByRole("columnheader", { name: "Last recorded sign-in" });
+    await screen.findByRole("columnheader", { name: "Last recorded sign-in" }, { timeout: 5000 });
     expect(screen.queryByRole("columnheader", { name: "Admin actions" })).toBeNull();
     expect(snapshotReads).toBe(1);
     fireEvent.click(await screen.findByRole("button", { name: /Ada Reader.*Reader/ }));

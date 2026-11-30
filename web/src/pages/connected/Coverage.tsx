@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { BarChartSquare02, ChevronRight, SearchLg } from "@untitledui/icons";
-import { Alert, Callout } from "@/components/alert/Alert";
-import { EmptyState } from "@/components/application/empty-state/empty-state";
+import { Callout } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { Segmented } from "@/components/kit/Segmented";
+import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
+import { CleanEmptyState, CleanErrorState } from "../../clean-sheet/Limitations";
 import { PageHeader } from "../../shell/PageHeader";
 import {
   commonPeriod,
@@ -37,8 +38,10 @@ import { Market } from "./coverage/Market";
 import { Matrix } from "./coverage/Matrix";
 import { Monitor } from "./coverage/Monitor";
 import { Patterns } from "./coverage/Patterns";
+import { PortfolioCommandCenter } from "./coverage/PortfolioCommandCenter";
 import { Refinancing } from "./coverage/Refinancing";
 import { RankView } from "./coverage/Rank";
+import { RvBookHub } from "./coverage/RvBookHub";
 import { named, STATE_WORDS } from "./coverage/shared";
 import { TrendView } from "./coverage/Trend";
 import { DECISION_MODULES } from "./reportView";
@@ -50,6 +53,8 @@ type View =
   | "refinancing"
   | "headroom"
   | "market"
+  | "rv-book"
+  | "portfolio"
   | "matrix"
   | "rank"
   | "find"
@@ -60,23 +65,97 @@ const VIEWS: readonly { id: View; name: string }[] = [
   { id: "refinancing", name: "Refinancing" },
   { id: "headroom", name: "Headroom" },
   { id: "market", name: "Market" },
+  { id: "rv-book", name: "RV Book" },
+  { id: "portfolio", name: "Portfolio" },
   { id: "matrix", name: "Modules" },
   { id: "rank", name: "Rank" },
   { id: "find", name: "Find" },
   { id: "trend", name: "Trend" },
 ];
 
-function isAnalyticsView(
-  view: View,
-): view is "monitor" | "patterns" | "refinancing" | "headroom" | "market" {
-  return (
-    view === "monitor" ||
-    view === "patterns" ||
-    view === "refinancing" ||
-    view === "headroom" ||
-    view === "market"
-  );
-}
+const ANALYTICS_HEADINGS: Readonly<Partial<Record<View, string>>> = {
+  monitor: "Monitor",
+  patterns: "Patterns",
+  refinancing: "Refinancing",
+  headroom: "Headroom",
+  market: "Market",
+  "rv-book": "RV Book & Market Data Hub",
+  portfolio: "Portfolio Holdings & Mandate Command Center",
+};
+
+const QUICK_DESTINATIONS = [
+  {
+    id: "cov-monitor",
+    label: "Monitor",
+    href: "/coverage",
+    group: "Destinations" as const,
+    detail: "Coverage view",
+  },
+  {
+    id: "cov-matrix",
+    label: "Matrix",
+    href: "/coverage?view=matrix",
+    group: "Destinations" as const,
+    detail: "Coverage modules view",
+    keywords: "Modules",
+  },
+  {
+    id: "cov-rank",
+    label: "Rank",
+    href: "/coverage?view=rank",
+    group: "Destinations" as const,
+    detail: "Coverage view",
+  },
+  {
+    id: "cov-refinancing",
+    label: "Refinancing",
+    href: "/coverage?view=refinancing",
+    group: "Destinations" as const,
+    detail: "Coverage view",
+  },
+  {
+    id: "cov-headroom",
+    label: "Headroom",
+    href: "/coverage?view=headroom",
+    group: "Destinations" as const,
+    detail: "Coverage view",
+  },
+  {
+    id: "cov-trend",
+    label: "Trend",
+    href: "/coverage?view=trend",
+    group: "Destinations" as const,
+    detail: "Coverage view",
+  },
+  {
+    id: "cov-patterns",
+    label: "Patterns",
+    href: "/coverage?view=patterns",
+    group: "Destinations" as const,
+    detail: "Coverage view",
+  },
+  {
+    id: "cov-market",
+    label: "Market",
+    href: "/coverage?view=market",
+    group: "Destinations" as const,
+    detail: "Coverage view",
+  },
+  {
+    id: "cov-rv-book",
+    label: "RV Book",
+    href: "/coverage?view=rv-book",
+    group: "Destinations" as const,
+    detail: "Bloomberg hub & RV instruments",
+  },
+  {
+    id: "cov-portfolio",
+    label: "Portfolio",
+    href: "/coverage?view=portfolio",
+    group: "Destinations" as const,
+    detail: "Holdings & mandate command center",
+  },
+] as const;
 
 function addressState(): { view: View; field: string; filters: Filters } {
   const query = new URLSearchParams(window.location.search);
@@ -156,6 +235,7 @@ function selectShown(data: Data, numbers: readonly Data["fields"][number][], sta
 }
 
 function Dashboard({ data: served }: { data: Data }) {
+  useRegisterQuickItems(QUICK_DESTINATIONS);
   const data = useMemo(() => readerData(served), [served]);
   const [start] = useState(addressState);
   const [view, setView] = useState<View>(start.view);
@@ -359,9 +439,10 @@ function Dashboard({ data: served }: { data: Data }) {
       ? `${field.label} ${[low.value !== null && `≥ ${boundMark(filters.min.trim())}`, high.value !== null && `≤ ${boundMark(filters.max.trim())}`].filter(Boolean).join(", ")} · ${period}`
       : null;
   const badBounds = (["min", "max"] as const).filter((side) => readBound(filters[side]).invalid);
-  const viewName = VIEWS.find((item) => item.id === view)?.name ?? "Coverage";
-  const heading = isAnalyticsView(view)
-    ? viewName
+  const selectedObj = data.issuers.find((item) => item.key === selectedIssuer) ?? null;
+  const analyticsHeading = ANALYTICS_HEADINGS[view];
+  const heading = analyticsHeading
+    ? analyticsHeading
     : view === "matrix"
       ? "What each module delivered, by issuer"
       : view === "find"
@@ -376,7 +457,45 @@ function Dashboard({ data: served }: { data: Data }) {
 
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+      <div className="cs-cov-kpi-grid" aria-label="Coverage summary">
+        <div className="cs-cov-kpi">
+          <span className="cs-cov-kpi-label">Issuers in view</span>
+          <span className="cs-cov-kpi-value">
+            {String(shown.length)} / {String(data.issuers.length)}
+          </span>
+          <span className="cs-cov-kpi-sub">Newest published run per issuer</span>
+        </div>
+        <div className="cs-cov-kpi">
+          <span className="cs-cov-kpi-label">Sectors</span>
+          <span className="cs-cov-kpi-value">{String(sectors.length)}</span>
+          <span className="cs-cov-kpi-sub">{String(pathways.length)} assessment pathways</span>
+        </div>
+        <div className="cs-cov-kpi">
+          <span className="cs-cov-kpi-label">Typed figures</span>
+          <span className="cs-cov-kpi-value">{String(numbers.length)}</span>
+          <span className="cs-cov-kpi-sub">{String(data.facts.length)} facts across runs</span>
+        </div>
+        <div className="cs-cov-kpi">
+          <span className="cs-cov-kpi-label">Active issuer</span>
+          <span className="cs-cov-kpi-value truncate text-[18px]">
+            {selectedObj ? selectedObj.name : "None selected"}
+          </span>
+          <span className="cs-cov-kpi-sub">
+            {selectedObj ? (
+              <a
+                href={`/?q=${encodeURIComponent(selectedObj.name)}`}
+                className="font-medium text-[var(--cs-accent)] underline-offset-2 hover:underline"
+              >
+                Filter in Library
+              </a>
+            ) : (
+              "Click any issuer row to inspect"
+            )}
+          </span>
+        </div>
+      </div>
+
+      <div className="cs-cov-strip">
         <Segmented
           label="View"
           current={view}
@@ -389,7 +508,7 @@ function Dashboard({ data: served }: { data: Data }) {
             }
           }}
         />
-        <label className="relative block w-full min-w-0 sm:max-w-md sm:flex-1">
+        <label className="relative block w-full min-w-0 sm:min-w-[260px] sm:max-w-md sm:flex-1">
           <span className="sr-only">Search issuers and module text</span>
           <SearchLg
             aria-hidden
@@ -420,7 +539,7 @@ function Dashboard({ data: served }: { data: Data }) {
         </p>
       </div>
 
-      <section aria-label="Filters" className="grid gap-3">
+      <section aria-label="Filters" className="cs-cov-card grid gap-3">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           {(sectors.length > 0 || filters.sector !== "all") && (
             <ChipGroup
@@ -779,28 +898,20 @@ function Dashboard({ data: served }: { data: Data }) {
           selected={selectedIssuer}
           onSelect={setSelectedIssuer}
         />
-      ) : isAnalyticsView(view) ? (
-        <section aria-label={viewName} className={card}>
-          <label className="flex flex-wrap items-center gap-2 text-small text-text-secondary">
-            Issuer
-            <select
-              aria-label="Selected issuer"
-              value={selectedIssuer ?? ""}
-              onChange={(event) => {
-                setSelectedIssuer(event.currentTarget.value || null);
-              }}
-              className={control}
-            >
-              <option value="">No issuer selected</option>
-              {data.issuers.map((issuer) => (
-                <option key={issuer.key} value={issuer.key}>
-                  {issuer.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="mt-3">{viewName} analysis is not available yet.</p>
-        </section>
+      ) : view === "rv-book" ? (
+        <RvBookHub
+          data={data}
+          issuers={shown}
+          selected={selectedIssuer}
+          onSelect={setSelectedIssuer}
+        />
+      ) : view === "portfolio" ? (
+        <PortfolioCommandCenter
+          data={data}
+          issuers={shown}
+          selected={selectedIssuer}
+          onSelect={setSelectedIssuer}
+        />
       ) : shown.length === 0 ? (
         <p className={card}>No issuers match these filters.</p>
       ) : view === "matrix" ? (
@@ -848,44 +959,28 @@ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
       <PageHeader title="Coverage" />
       <section className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-4">
         {error && (
-          <Alert
-            tone="error"
+          <CleanErrorState
             title="Coverage could not be loaded"
-            action={
-              <Button size="sm" color="secondary" onPress={retry}>
-                Try again
-              </Button>
-            }
-          >
-            {error}
-          </Alert>
+            description={error}
+            onRetry={retry}
+          />
         )}
         {value === undefined && !error && (
-          <div role="status" aria-label="Loading coverage" className={card}>
+          <div role="status" aria-label="Loading coverage" className="cs-cov-card">
             <Skeleton lines={6} />
           </div>
         )}
         {empty && (
-          <EmptyState>
-            <EmptyState.Header>
-              <EmptyState.FeaturedIcon icon={BarChartSquare02} />
-            </EmptyState.Header>
-            <EmptyState.Content>
-              <EmptyState.Title>No published runs yet</EmptyState.Title>
-              <EmptyState.Description>
-                Coverage fills in as runs are published to the Library.
-              </EmptyState.Description>
-            </EmptyState.Content>
-            <EmptyState.Footer>
-              {canStart ? (
-                <Button href="/start">Start a run</Button>
-              ) : (
-                <Button href="/" color="secondary">
-                  Open the Library
-                </Button>
-              )}
-            </EmptyState.Footer>
-          </EmptyState>
+          <CleanEmptyState
+            title="No published runs yet"
+            description="Coverage fills in as runs are published to the Library."
+            action={
+              canStart
+                ? { label: "Start a run", href: "/start" }
+                : { label: "Open the Library", href: "/" }
+            }
+            icon={BarChartSquare02}
+          />
         )}
         {value?.preview && <Callout title="Test preview">{value.preview.reason}</Callout>}
         {value && !empty && <Dashboard data={value} />}

@@ -11,6 +11,7 @@ import {
 import { wallSlots } from "../../overview/structureData";
 import { FigureTile, GapTile, Link } from "../kit/LeadFrame";
 import { GapSlot, LINE, Measured, SIZE } from "../kit/marks";
+import { XScrollFrame, YGrid } from "../kit/marks/parts";
 import { citesSource, clauses, IN_EVIDENCE, safeText } from "../kit/reader";
 import { unitLabel } from "../../../publishedReport";
 import type { LeadProps } from "../types";
@@ -117,16 +118,12 @@ function barAmount(mark: WallMark): number {
 
 function Bar({ mark, layout, largest }: { mark: WallMark; layout: WallLayout; largest: number }) {
   if (mark.kind !== "bar") {
-    const columns = layout.layout === "columns";
-    const box = columns
-      ? { x: mark.x, y: layout.base - mark.height, width: mark.width, height: mark.height }
-      : { x: layout.base, y: mark.y, width: 40, height: mark.height };
     return (
       <GapSlot
-        x={box.x}
-        y={box.y}
-        width={box.width}
-        height={box.height}
+        x={mark.x}
+        y={layout.base - mark.height}
+        width={mark.width}
+        height={mark.height}
         reason={`${mark.label}: ${amountText(mark)}`}
       />
     );
@@ -146,16 +143,18 @@ function Bar({ mark, layout, largest }: { mark: WallMark; layout: WallLayout; la
   );
 }
 
-/** The figure above a column, or the gap's words above its slot. */
+/** The figure above (or below when negative) a column, or the gap's words above its slot. */
 function ColumnLabels({ mark, layout }: { mark: WallMark; layout: WallLayout }) {
-  const top = mark.cell?.value != null && mark.cell.value < 0 ? layout.base : mark.y;
+  const negative = mark.kind === "bar" && (mark.cell?.value ?? 0) < 0;
+  const valueY = negative ? mark.y + mark.height + 13 : mark.y - 5;
+  const gapTop = mark.y;
   return (
     <>
       {mark.kind === "bar" ? (
         <text
           data-part="value"
           x={mark.centre}
-          y={top - 5}
+          y={valueY}
           textAnchor="middle"
           fontSize={SIZE.value}
           className="fill-text-primary font-mono"
@@ -170,7 +169,7 @@ function ColumnLabels({ mark, layout }: { mark: WallMark; layout: WallLayout }) 
           className="fill-gap-text font-body"
         >
           {GAP_WORDS[mark.kind].map((word, at, all) => (
-            <tspan key={word} x={mark.centre} y={top - 5 - (all.length - 1 - at) * 13}>
+            <tspan key={word} x={mark.centre} y={gapTop - 5 - (all.length - 1 - at) * 13}>
               {word}
             </tspan>
           ))}
@@ -179,59 +178,19 @@ function ColumnLabels({ mark, layout }: { mark: WallMark; layout: WallLayout }) 
       <text
         data-part="label"
         x={mark.centre}
-        y={layout.height - 8}
+        y={layout.labelTop}
         textAnchor="middle"
         fontSize={SIZE.tick}
         className="fill-text-secondary font-body"
       >
-        {mark.label}
-      </text>
-    </>
-  );
-}
-
-/** A row's period at the left and its figure (or the gap's words) beside the bar. */
-function RowLabels({ mark, layout }: { mark: WallMark; layout: WallLayout }) {
-  const y = mark.centre + 4;
-  const negative = mark.cell?.value != null && mark.cell.value < 0;
-  return (
-    <>
-      <text
-        data-part="label"
-        x="0"
-        y={y}
-        fontSize={SIZE.label}
-        className="fill-text-secondary font-body"
-      >
-        {mark.labelLines
-          ? mark.labelLines.map((line, at) => (
-              <tspan key={`${String(at)}-${line}`} x="0" y={(mark.labelTop ?? 0) + 11 + at * LINE}>
+        {mark.labelLines.length <= 1
+          ? mark.label
+          : mark.labelLines.map((line, at) => (
+              <tspan key={`${String(at)}-${line}`} x={mark.centre} y={layout.labelTop + at * LINE}>
                 {line}
               </tspan>
-            ))
-          : mark.label}
+            ))}
       </text>
-      {mark.kind === "bar" ? (
-        <text
-          data-part="value"
-          x={negative ? layout.base + 6 : mark.x + mark.width + 6}
-          y={y}
-          fontSize={SIZE.value}
-          className="fill-text-primary font-mono"
-        >
-          {mark.text}
-        </text>
-      ) : (
-        <text
-          data-part="reason"
-          x={layout.base + 46}
-          y={y}
-          fontSize={SIZE.tick}
-          className="fill-gap-text font-body"
-        >
-          {mark.kind === "gap" ? "Not supplied" : "No row"}
-        </text>
-      )}
     </>
   );
 }
@@ -239,10 +198,7 @@ function RowLabels({ mark, layout }: { mark: WallMark; layout: WallLayout }) {
 function BreakGlyph({ layout }: { layout: WallLayout }) {
   if (layout.breakAt === null) return null;
   const b = layout.breakAt;
-  const path =
-    layout.layout === "columns"
-      ? `M${String(b - 8)} ${String(layout.base + 7)} ${String(b - 1)} ${String(layout.base - 7)}M${String(b + 1)} ${String(layout.base + 7)} ${String(b + 8)} ${String(layout.base - 7)}`
-      : `M${String(layout.base - 7)} ${String(b + 2)} ${String(layout.base + 7)} ${String(b - 4)}M${String(layout.base - 7)} ${String(b + 6)} ${String(layout.base + 7)} ${String(b)}`;
+  const path = `M${String(b - 8)} ${String(layout.base + 7)} ${String(b - 1)} ${String(layout.base - 7)}M${String(b + 1)} ${String(layout.base + 7)} ${String(b + 8)} ${String(layout.base - 7)}`;
   return (
     <path
       data-axis-break
@@ -256,75 +212,13 @@ function BreakGlyph({ layout }: { layout: WallLayout }) {
 
 function Axis({ layout }: { layout: WallLayout }) {
   const b = layout.breakAt;
-  if (layout.layout === "columns") {
-    const y = layout.base;
-    return b === null ? (
-      <line x1={layout.from} y1={y} x2={layout.to} y2={y} className="stroke-connector" />
-    ) : (
-      <>
-        <line x1={layout.from} y1={y} x2={b - 9} y2={y} className="stroke-connector" />
-        <line x1={b + 9} y1={y} x2={layout.to} y2={y} className="stroke-connector" />
-      </>
-    );
-  }
-  const x = layout.base;
+  const y = layout.base;
   return b === null ? (
-    <line x1={x} y1={layout.from} x2={x} y2={layout.to} className="stroke-connector" />
+    <line x1={layout.from} y1={y} x2={layout.to} y2={y} className="stroke-connector" />
   ) : (
     <>
-      <line x1={x} y1={layout.from} x2={x} y2={b - 6} className="stroke-connector" />
-      <line x1={x} y1={b + 8} x2={x} y2={layout.to} className="stroke-connector" />
-    </>
-  );
-}
-
-function Grid({ layout }: { layout: WallLayout }) {
-  const columns = layout.layout === "columns";
-  return (
-    <>
-      {layout.ticks.map((tick) =>
-        columns ? (
-          <g key={tick.label}>
-            <line
-              x1={layout.from}
-              x2={layout.to}
-              y1={tick.at}
-              y2={tick.at}
-              className="stroke-border-hairline"
-            />
-            <text
-              data-part="tick"
-              x={layout.from - 8}
-              y={tick.at + 4}
-              textAnchor="end"
-              fontSize={SIZE.tick}
-              className="fill-text-tertiary font-mono"
-            >
-              {tick.label}
-            </text>
-          </g>
-        ) : (
-          <g key={tick.label}>
-            <line
-              x1={tick.at}
-              x2={tick.at}
-              y1={layout.from}
-              y2={layout.to}
-              className="stroke-border-hairline"
-            />
-            <text
-              data-part="tick"
-              x={tick.at}
-              y={layout.height - 5}
-              textAnchor="middle"
-              fontSize={SIZE.tick}
-              className="fill-text-tertiary font-mono"
-            >
-              {tick.label}
-            </text>
-          </g>
-        ),
-      )}
+      <line x1={layout.from} y1={y} x2={b - 9} y2={y} className="stroke-connector" />
+      <line x1={b + 9} y1={y} x2={layout.to} y2={y} className="stroke-connector" />
     </>
   );
 }
@@ -339,32 +233,33 @@ function Wall({
   width: number;
 }) {
   const layout = wallLayout(slots.dated, slots.undated, width);
-  const Labels = layout.layout === "columns" ? ColumnLabels : RowLabels;
+  const scrolls = layout.width > width + 1;
   // C4: the largest |amount| over every bar on this wall; gap slots carry no amount.
   const largest = Math.max(
     0,
     ...layout.marks.flatMap((mark) => (mark.kind === "bar" ? Math.abs(barAmount(mark)) : [])),
   );
   return (
-    <>
+    <XScrollFrame scrolls={scrolls} label="Debt maturities figure, scrolls sideways">
       <svg
-        viewBox={`0 0 ${String(width)} ${String(layout.height)}`}
-        width="100%"
+        viewBox={`0 0 ${String(layout.width)} ${String(layout.height)}`}
+        width={scrolls ? layout.width : "100%"}
         role="img"
         aria-label={wallReading(layout.marks, unit)}
         data-layout={layout.layout}
+        className="block"
       >
-        <Grid layout={layout} />
+        <YGrid ticks={layout.ticks} from={layout.from} to={layout.to} strong={null} />
         {layout.marks.map((mark) => (
           <Bar key={mark.label} mark={mark} layout={layout} largest={largest} />
         ))}
         <Axis layout={layout} />
         <BreakGlyph layout={layout} />
         {layout.marks.map((mark) => (
-          <Labels key={mark.label} mark={mark} layout={layout} />
+          <ColumnLabels key={mark.label} mark={mark} layout={layout} />
         ))}
       </svg>
-    </>
+    </XScrollFrame>
   );
 }
 

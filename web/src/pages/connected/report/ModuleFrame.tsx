@@ -1,4 +1,4 @@
-import { ArrowRight } from "@untitledui/icons";
+import { ArrowRight, ChevronDown } from "@untitledui/icons";
 import { Fragment, useContext, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { StatusBadge } from "@/components/status/StatusBadge";
@@ -119,7 +119,7 @@ function BottomLineText({
   const line = source.kind === "passage" ? source.block.line : source.line;
   const text = source.kind === "passage" ? source.block.text : source.text;
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <div className="cs-mod-bottom-line flex min-w-0 flex-col gap-3">
       <div className={cx(TRACE_HOST, "flex items-start gap-3")}>
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <span className="text-caption text-text-tertiary">
@@ -376,7 +376,7 @@ export function ModuleHeader({
     <Tile
       span={12}
       label={module.name}
-      className={cx("gap-0 sm:p-7", blocked && "border-dashed border-warning-mark")}
+      className={cx("cs-mod-card gap-0 sm:p-7", blocked && "border-dashed border-warning-mark")}
     >
       <div className="grid min-w-0 gap-x-8 gap-y-4 lg:grid-cols-[minmax(0,1fr)_auto]">
         <div className="order-1 flex min-w-0 flex-col gap-1.5 lg:col-start-1 lg:row-start-1">
@@ -613,7 +613,7 @@ export function ModuleFindings({
       {left && (
         <Tile
           span={leftSpan}
-          className="self-start"
+          className="cs-mod-card self-start"
           label={KEY_FINDINGS}
           title={<Anchor id={ANCHOR.findings}>{KEY_FINDINGS}</Anchor>}
         >
@@ -627,7 +627,7 @@ export function ModuleFindings({
       {right && (
         <Tile
           span={rightSpan}
-          className="self-start"
+          className={cx("cs-mod-card self-start", contrary && "cs-counter-panel")}
           label={CONTRARY}
           title={<Anchor id={ANCHOR.contrary}>{CONTRARY}</Anchor>}
           tone={contrary ? "counter" : "plain"}
@@ -771,73 +771,92 @@ export function ModuleLimitations({
   if (!paragraphs.length && !tables.length && !owed && !gaps.length && !hollow && !summary)
     return null;
   const title = "Limitations of this module";
+  const count = paragraphs.length + gaps.length + (summary ? 1 : 0);
   return (
     <Tile
       span={span}
-      className="self-start"
+      className="cs-mod-card self-start"
       label={title}
       title={<Anchor id={ANCHOR.limitations}>{title}</Anchor>}
       kicker="As the module reports them"
     >
-      {hollow ? (
-        <HollowPassage
-          section={hollow}
-          title={title}
-          entry={entry}
-          folder={folder}
-          pathway={pathway}
-        />
-      ) : (
-        owed &&
-        !paragraphs.length &&
-        !tables.length &&
-        !summary && <GapNote>{MISSING_PASSAGE}</GapNote>
-      )}
-      <ul className="flex flex-col">
-        {paragraphs.map((block) => (
-          <GapWell
-            key={block.line}
-            trace={traceKey(entry, block.line)}
-            label="Show sources for this limitation"
-          >
-            <Prose
-              text={block.text}
-              href={evidencePath(folder, entry, block.line)}
-              pathway={pathway}
-              className="text-small text-text-primary"
-            />
-          </GapWell>
-        ))}
-        {gaps.map((gap, at) => (
-          <ChartGapWell
-            key={`gap-${String(at)}-${String(gap.line)}`}
-            gap={gap}
-            entry={entry}
-            folder={folder}
-            pathway={pathway}
+      <details open className="cs-mod-limitations group/limits">
+        <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 rounded-ds-sm px-1 text-caption font-medium text-text-secondary outline-focus-ring hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
+          <span>
+            {count > 0
+              ? `${String(count)} ${count === 1 ? "limitation recorded" : "limitations recorded"}`
+              : "Recorded limitations"}
+          </span>
+          <ChevronDown
+            aria-hidden="true"
+            className="size-4 flex-none text-text-tertiary transition-transform group-open/limits:rotate-180 motion-reduce:transition-none"
           />
-        ))}
-        {summary && (
-          <GapWell trace={traceKey(entry, summary.line)} label="Show sources for this limitation">
-            <Prose
-              text={summary.text}
-              href={evidencePath(folder, entry, summary.line)}
+        </summary>
+        <div className="mt-2 flex flex-col gap-3">
+          {hollow ? (
+            <HollowPassage
+              section={hollow}
+              title={title}
+              entry={entry}
+              folder={folder}
               pathway={pathway}
-              className="text-small text-text-primary"
             />
-          </GapWell>
-        )}
-      </ul>
-      {tables.map((table) => (
-        <PassageTable
-          key={table.line}
-          table={table}
-          title={title}
-          entry={entry}
-          folder={folder}
-          pathway={pathway}
-        />
-      ))}
+          ) : (
+            owed &&
+            !paragraphs.length &&
+            !tables.length &&
+            !summary && <GapNote>{MISSING_PASSAGE}</GapNote>
+          )}
+          <ul className="flex flex-col">
+            {paragraphs.map((block) => (
+              <GapWell
+                key={block.line}
+                trace={traceKey(entry, block.line)}
+                label="Show sources for this limitation"
+              >
+                <Prose
+                  text={block.text}
+                  href={evidencePath(folder, entry, block.line)}
+                  pathway={pathway}
+                  className="text-small text-text-primary"
+                />
+              </GapWell>
+            ))}
+            {gaps.map((gap, at) => (
+              <ChartGapWell
+                key={`gap-${String(at)}-${String(gap.line)}`}
+                gap={gap}
+                entry={entry}
+                folder={folder}
+                pathway={pathway}
+              />
+            ))}
+            {summary && (
+              <GapWell
+                trace={traceKey(entry, summary.line)}
+                label="Show sources for this limitation"
+              >
+                <Prose
+                  text={summary.text}
+                  href={evidencePath(folder, entry, summary.line)}
+                  pathway={pathway}
+                  className="text-small text-text-primary"
+                />
+              </GapWell>
+            )}
+          </ul>
+          {tables.map((table) => (
+            <PassageTable
+              key={table.line}
+              table={table}
+              title={title}
+              entry={entry}
+              folder={folder}
+              pathway={pathway}
+            />
+          ))}
+        </div>
+      </details>
     </Tile>
   );
 }

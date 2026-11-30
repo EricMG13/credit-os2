@@ -33,6 +33,7 @@ import { ModuleRecords } from "./ModuleRecords";
 import { ModuleStats } from "./ModuleStats";
 import { moduleRecords } from "./moduleRecordsModel";
 import { Bento, GapNote, Tile } from "./overview/Tile";
+import { readerTrace, useCleanSheetDrawer } from "./PublishedTrace";
 import { byStage } from "./stages";
 
 type ModuleItem = ReportView["modules"][number];
@@ -120,7 +121,7 @@ function pageSections({ frame, limitations, hasRecords }: Page) {
 
 function EmptyHandoff({ run, entry }: { run: PublishedRun; entry: OutputEntry }) {
   return (
-    <Tile span={12} label="Module output">
+    <Tile span={12} label="Module output" className="cs-mod-card">
       <p className="text-text-secondary">
         This module wrote no findings in this report format.{" "}
         <Button href={evidencePath(run.folder, entry)} color="link-gray" size="sm">
@@ -170,8 +171,10 @@ function ModulePage({
   const module = { ...current, state: moduleState(entry) };
   const next = nextModule(view, current.id);
   const active = open === null ? undefined : traces[open];
+  const { hostRef, inCleanSheet } = useCleanSheetDrawer(Boolean(active));
   return (
     <RunContext.Provider value={{ traces, open: setOpen }}>
+      <span ref={hostRef} className="hidden" aria-hidden="true" />
       <Bento>
         <ModuleHeader
           module={module}
@@ -254,7 +257,7 @@ function ModulePage({
       </Bento>
       {active && (
         <TraceDrawer
-          trace={active}
+          trace={readerTrace(active, run.pathway, { cleanSheet: inCleanSheet })}
           evidenceHref={evidenceHref(run.folder, active.evidenceItem)}
           isOpen
           onClose={() => {
@@ -295,6 +298,7 @@ function UnavailableHandoff({ current, next }: { current: ModuleItem; next?: Fra
         span={next ? 8 : 12}
         label="Module output unavailable"
         title="Module output unavailable"
+        className="cs-mod-card"
       >
         <GapNote>
           {count > 1
@@ -343,14 +347,14 @@ export function Modules({
   const entry = moduleOutput(current, output);
   const page = entry && pageOf(run, entry);
   return (
-    <div className="grid min-w-0 gap-4 lg:grid-cols-[232px_minmax(0,1fr)]">
+    <div className="cs-mod-frame grid min-w-0 gap-4 lg:grid-cols-[232px_minmax(0,1fr)]">
       <StageNav
         key={current.id}
         modules={view.modules}
         current={current.id}
         hrefFor={moduleHref}
         sections={page ? pageSections(page) : []}
-        className="self-start"
+        className="cs-mod-rail self-start"
       />
       <div className="flex min-w-0 flex-col gap-4">
         <SavedOutputs current={current} entry={entry} />

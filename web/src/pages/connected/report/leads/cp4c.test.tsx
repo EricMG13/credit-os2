@@ -2,32 +2,14 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
 import { RestructuringLead } from "./cp4c";
-import { leadProps } from "./lead.fixture";
+import { leadProps, markdownHandoff, tableLineOf } from "./lead.fixture";
 import { sectionsOf } from "./markdown.fixture";
 
 afterEach(cleanup);
 
-function handoff(markdown: string, output: Record<string, unknown> = {}): OutputEntry {
-  return {
-    output: {
-      module: "CP-4C",
-      id: "run/CP-4C",
-      label: "CP-4C",
-      sha256: "h",
-      href: "CP-4C.md",
-      ...output,
-    },
-    sections: sectionsOf(markdown),
-    selected: true,
-  };
-}
-
-function lineOf(markdown: string, heading: string) {
-  const section = sectionsOf(markdown).find((item) => item.heading === heading);
-  const block = section?.blocks.find((item) => item.type === "table");
-  if (!block) throw new Error(`no table under ${heading}`);
-  return block.line;
-}
+const handoff = (markdown: string, output: Record<string, unknown> = {}) =>
+  markdownHandoff("CP-4C", markdown, output);
+const lineOf = tableLineOf;
 
 const STEPS =
   "| Step | Amount | Reporting unit | Basis and limitation |\n| --- | --- | --- | --- |";

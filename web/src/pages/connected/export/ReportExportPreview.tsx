@@ -161,7 +161,7 @@ function PrintPaper({
       <div className="report-export-controls">
         <div className="grid min-w-0 gap-0.5">
           <p className="text-caption text-text-tertiary">PDF preview</p>
-          <p className="font-display text-h4 font-semibold wrap-anywhere text-text-primary">
+          <p className="cs-heading font-display text-h4 font-semibold wrap-anywhere text-text-primary">
             {name} · {paper.issuer}
           </p>
         </div>

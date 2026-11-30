@@ -95,7 +95,7 @@ export function ReadinessRail({
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={scrolls ? 0 : undefined}
     >
-      <Tile span={12} label="Spending cap and what Submit needs">
+      <Tile span={12} label="Spending cap and what Submit needs" className="cs-ops-card">
         <h2 className="text-h4 font-medium text-text-primary">Readiness</h2>
         <div className="flex flex-col gap-1">
           <p className="text-caption text-text-tertiary">{capTitle}</p>
@@ -135,7 +135,7 @@ export function ReadinessRail({
         label="Modules by stage"
         kicker={`${String(modules.count)} ${modules.count === 1 ? "module" : "modules"} · ${pathway}`}
         title="Modules"
-        {...(stagesInReview ? { className: "max-xl:hidden" } : {})}
+        className={cx("cs-ops-card", stagesInReview && "max-xl:hidden")}
       >
         <p className="text-caption text-text-secondary">{SOURCE_NOTE[source]}</p>
         <StagePipeline readiness={modules} label="Stages" />
