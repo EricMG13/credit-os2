@@ -1,0 +1,319 @@
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Bell01, CheckDone01, PlayCircle, Signal01 } from "@untitledui/icons";
+import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
+import { Button } from "@/components/base/buttons/button";
+import { StatusBadge } from "@/components/status/StatusBadge";
+import {
+  getActivity,
+  pathwayName,
+  serviceText,
+  type Activity,
+  type EndedRun,
+} from "../pages/connected/api";
+import { stamp } from "../pages/connected/runFigures";
+import { CleanEmptyState, CleanErrorState } from "./Limitations";
+
+const READ_AT_STORAGE_KEY = "credit-os:notifications-read-at";
+
+const ENDED_LABELS: Record<EndedRun["status"], "Failed" | "Capped" | "Rejected" | "Interrupted"> = {
+  failed: "Failed",
+  capped: "Capped",
+  rejected: "Rejected",
+  interrupted: "Interrupted",
+};
+
+function readStoredReadAt(): string | null {
+  try {
+    if (typeof window === "undefined") return null;
+    const raw = window.localStorage.getItem(READ_AT_STORAGE_KEY);
+    return raw && !Number.isNaN(Date.parse(raw)) ? raw : null;
+  } catch (error: unknown) {
+    // Fail-open when browser storage is blocked or unavailable in restricted contexts.
+    console.warn("Unable to read notifications read marker from localStorage", error);
+    return null;
+  }
+}
+
+function writeStoredReadAt(iso: string): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(READ_AT_STORAGE_KEY, iso);
+  } catch (error: unknown) {
+    // Fail-open when browser storage is blocked or full; in-memory state still updates.
+    console.warn("Unable to save notifications read marker to localStorage", error);
+  }
+}
+
+function isAfterMarker(iso: string | undefined, readAt: string | null): boolean {
+  if (!iso) return false;
+  if (!readAt) return true;
+  return Date.parse(iso) > Date.parse(readAt);
+}
+
+type NotificationRunItem = {
+  id: string;
+  issuerName: string;
+  pathway: string;
+  state: "Running" | "Queued" | "Failed" | "Capped" | "Rejected" | "Interrupted";
+  live?: boolean;
+  timestampLabel: string;
+  unread: boolean;
+  reason?: string;
+};
+
+function NotificationRunSection({
+  label,
+  title,
+  items,
+}: {
+  label: string;
+  title: string;
+  items: readonly NotificationRunItem[];
+}) {
+  if (items.length === 0) return null;
+  return (
+    <section aria-label={label} className="flex flex-col gap-2">
+      <h3 className="text-caption font-semibold text-[var(--cs-ink-muted)] uppercase">
+        {title} ({String(items.length)})
+      </h3>
+      <ul className="cs-ops-card flex flex-col divide-y divide-[var(--cs-border)] p-4">
+        {items.map((item) => (
+          <li key={item.id} className="cs-ops-row flex-col items-stretch gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <a
+                href={`/run/${encodeURIComponent(item.id)}`}
+                className="text-small font-semibold text-[var(--cs-ink)] no-underline hover:text-[var(--cs-accent)]"
+              >
+                {item.issuerName || "Issuer not named"}
+              </a>
+              <div className="flex items-center gap-2">
+                {item.unread && <span aria-label="Unread" className="cs-ops-bell-dot" />}
+                <StatusBadge set="Run states" state={item.state} live={item.live} />
+              </div>
+            </div>
+            <p className="text-caption text-[var(--cs-ink-secondary)]">
+              {pathwayName(item.pathway)}
+              {item.timestampLabel ? ` · ${item.timestampLabel}` : ""}
+            </p>
+            {item.reason && (
+              <p className="text-small text-[var(--cs-ink-secondary)]">
+                {serviceText(item.reason, item.pathway)}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * Clean-sheet top-bar notifications trigger and SlideoutMenu drawer aggregating live run
+ * activity and optional Signal feed jump. Fetches only when opened so closed pages make zero
+ * unsolicited requests.
+ */
+export function NotificationsBell({ readOnly, signal }: { readOnly: boolean; signal: boolean }) {
+  const headingId = useId();
+  const [open, setOpen] = useState(false);
+  const [activity, setActivity] = useState<Activity | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const [readAt, setReadAt] = useState<string | null>(() => readStoredReadAt());
+  const abortRef = useRef<AbortController | null>(null);
+
+  const refresh = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    setError(false);
+    try {
+      const next = await getActivity(controller.signal);
+      if (controller.signal.aborted) return;
+      setActivity(next);
+    } catch (failure: unknown) {
+      if (
+        controller.signal.aborted ||
+        (failure instanceof DOMException && failure.name === "AbortError")
+      ) {
+        return;
+      }
+      console.warn("Notifications drawer could not read /connected/activity", failure);
+      setError(true);
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+    },
+    [],
+  );
+
+  if (readOnly) return null;
+
+  const liveRuns = activity?.runs ?? [];
+  const endedRuns = activity?.ended ?? [];
+  const unreadCount = activity
+    ? liveRuns.filter((run) => isAfterMarker(run.started_at, readAt)).length +
+      endedRuns.filter((run) => isAfterMarker(run.ended_at, readAt)).length
+    : 0;
+
+  const markAllRead = () => {
+    const now = (activity?.updated && activity.updated.trim()) || new Date().toISOString();
+    setReadAt(now);
+    writeStoredReadAt(now);
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(true);
+          void refresh();
+        }}
+        aria-label={
+          unreadCount > 0 ? `Notifications, ${String(unreadCount)} unread` : "Notifications"
+        }
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className="cs-util-btn"
+      >
+        <Bell01 aria-hidden className="size-4 text-[var(--cs-ink-muted)]" />
+        <span>Notifications</span>
+        {unreadCount > 0 && <span aria-hidden className="cs-ops-bell-dot" />}
+      </button>
+
+      <SlideoutMenu
+        isOpen={open}
+        onOpenChange={setOpen}
+        isDismissable
+        aria-labelledby={headingId}
+        className="z-50"
+      >
+        {({ close }) => (
+          <>
+            <SlideoutMenu.Header
+              onClose={close}
+              className="border-b border-[var(--cs-border)] pb-4"
+            >
+              <div className="flex flex-col gap-1 pr-8">
+                <h2 id={headingId} className="text-h3 font-semibold text-[var(--cs-ink)]">
+                  Notifications
+                </h2>
+                <p className="text-small text-[var(--cs-ink-secondary)]">
+                  {activity?.updated
+                    ? `Live run activity as of ${stamp(activity.updated)}`
+                    : "Recent run transitions and workspace alerts"}
+                </p>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  color="secondary"
+                  iconLeading={CheckDone01}
+                  isDisabled={!activity || unreadCount === 0}
+                  onPress={markAllRead}
+                >
+                  Mark all read
+                </Button>
+                <Button
+                  size="sm"
+                  color="tertiary"
+                  isDisabled={loading}
+                  onPress={() => {
+                    void refresh();
+                  }}
+                >
+                  {loading ? "Refreshing…" : "Refresh"}
+                </Button>
+              </div>
+            </SlideoutMenu.Header>
+
+            <SlideoutMenu.Content className="py-4">
+              {signal && (
+                <a
+                  href="/signal"
+                  className="cs-ops-card-accent flex items-center justify-between gap-3 no-underline"
+                >
+                  <span className="flex items-center gap-2.5 text-small font-semibold text-[var(--cs-accent)]">
+                    <Signal01 aria-hidden className="size-4 shrink-0" />
+                    <span>Open Signal unread feed</span>
+                  </span>
+                  <span className="text-caption text-[var(--cs-ink-secondary)]">Market feed</span>
+                </a>
+              )}
+
+              {error && (
+                <CleanErrorState
+                  title="Could not load run notifications"
+                  description="Check that the Credit OS service is running, then try again."
+                  onRetry={() => refresh()}
+                  isRetrying={loading}
+                />
+              )}
+
+              {!error && loading && !activity && (
+                <p role="status" className="text-small text-[var(--cs-ink-secondary)]">
+                  Loading run notifications…
+                </p>
+              )}
+
+              {!error && activity && liveRuns.length === 0 && endedRuns.length === 0 && (
+                <CleanEmptyState
+                  icon={PlayCircle}
+                  title="All caught up"
+                  description="No active or recently ended runs are listed right now."
+                  action={{ label: "Open Run activity", href: "/runs" }}
+                />
+              )}
+
+              <NotificationRunSection
+                label="In-flight runs"
+                title="In flight"
+                items={liveRuns.map((run) => ({
+                  id: run.id,
+                  issuerName: run.issuer_name,
+                  pathway: run.pathway,
+                  state: run.status === "running" ? "Running" : "Queued",
+                  live: run.status === "running",
+                  timestampLabel: run.started_at ? `Started ${stamp(run.started_at)}` : "",
+                  unread: isAfterMarker(run.started_at, readAt),
+                }))}
+              />
+
+              <NotificationRunSection
+                label="Stopped runs"
+                title="Ended without a report"
+                items={endedRuns.map((run) => ({
+                  id: run.id,
+                  issuerName: run.issuer_name,
+                  pathway: run.pathway,
+                  state: ENDED_LABELS[run.status],
+                  timestampLabel: run.ended_at ? `Ended ${stamp(run.ended_at)}` : "",
+                  unread: isAfterMarker(run.ended_at, readAt),
+                  reason: run.reason,
+                }))}
+              />
+            </SlideoutMenu.Content>
+
+            <SlideoutMenu.Footer className="flex items-center justify-between gap-3">
+              <a
+                href="/runs"
+                className="text-small font-semibold text-[var(--cs-accent)] no-underline hover:underline"
+              >
+                Open Run activity
+              </a>
+              <Button size="sm" color="secondary" onPress={close}>
+                Close
+              </Button>
+            </SlideoutMenu.Footer>
+          </>
+        )}
+      </SlideoutMenu>
+    </>
+  );
+}
