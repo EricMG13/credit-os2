@@ -1,46 +1,76 @@
+import {
+  decimalMagnitude,
+  decimalText,
+  halfUp,
+  readDecimal,
+  readPlainDecimal,
+  tenTo,
+} from "@/utils/decimalText";
+import {
+  displayMinus,
+  displayNumber,
+  fractionUnit,
+  type NumberContext,
+} from "@/utils/displayNumber";
+import { moneyCode } from "@/utils/moneyNotation";
+import { DIRECTION } from "./coverage/direction";
 import { withUnit } from "./moneyUnits";
+import { changePeriodLabel } from "./report/leads/kit/changes";
 
-const decimal = /^(-?)(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d+))?$/;
-
-function parts(text: string) {
-  const match = decimal.exec(text.trim().replace(/^\u2212/, "-"));
-  if (!match) return null;
-  const [, sign = "", whole = "", fraction = ""] = match;
-  return {
-    negative: sign === "-",
-    digits: whole.replace(/,/g, "") + fraction,
-    scale: fraction.length,
-  };
-}
-
-/** `current - prior` in exact decimal arithmetic, or `null` when either side is not a number. */
-export function exactDifference(current: string, prior: string): string | null {
-  const a = parts(current);
-  const b = parts(prior);
-  if (!a || !b) return null;
-  const scale = Math.max(a.scale, b.scale);
-  const scaled = ({ negative, digits, scale: own }: NonNullable<typeof a>) => {
-    const value = BigInt(digits + "0".repeat(scale - own));
-    return negative ? -value : value;
-  };
-  const difference = scaled(a) - scaled(b);
-  const magnitude = (difference < 0n ? -difference : difference)
-    .toString()
-    .padStart(scale + 1, "0");
-  const whole = magnitude.slice(0, magnitude.length - scale);
-  const text = scale ? `${whole}.${magnitude.slice(magnitude.length - scale)}` : whole;
-  return difference < 0n ? `-${text}` : text;
-}
+export { exactDifference } from "@/utils/decimalText";
 
 function direction(change: string) {
-  const value = parts(change);
-  if (!value || !/[1-9]/.test(value.digits)) return value ? 0 : null;
-  return value.negative ? -1 : 1;
+  const value = readPlainDecimal(change);
+  return value ? (value.n > 0n ? 1 : value.n < 0n ? -1 : 0) : null;
 }
 
-/** The change with its unit and a leading `+` when it is above zero. */
-export function changeText(change: string, unit?: string | null) {
-  return `${direction(change) === 1 ? "+" : ""}${withUnit(change, unit)}`;
+type ChangeComparison = {
+  priorPeriod?: string | null;
+  currentPeriod?: string | null;
+  priorValue?: string | number | null;
+  context?: NumberContext;
+};
+type Decimal = NonNullable<ReturnType<typeof readDecimal>>;
+
+/** Growth in tenths of a percent, from the exact amount and the stated positive base. */
+function moneyGrowth(change: Decimal, { priorValue, context = "inline" }: ChangeComparison) {
+  const base = priorValue == null ? null : readDecimal(String(priorValue));
+  if (!base || base.n <= 0n) return null;
+  const numerator = decimalMagnitude(change.n) * tenTo(base.places + 3);
+  const tenths = halfUp(numerator, base.n * tenTo(change.places));
+  if (tenths === 0n && numerator !== 0n)
+    return change.n < 0n ? displayMinus("<0.1%", context) : "<0.1%";
+  return displayNumber(decimalText(change.n < 0n ? -tenths : tenths, 1), "%", context);
+}
+
+function readerChange(change: Decimal, unit: string, comparison: ChangeComparison) {
+  if (moneyCode(unit)) return moneyGrowth(change, comparison);
+  const shift = fractionUnit(unit) ? 4 : /^(?:%|percent|percentage)$/i.test(unit) ? 2 : 0;
+  return displayNumber(
+    decimalText(change.n, change.places - shift),
+    shift ? "bps" : unit,
+    comparison.context,
+  );
+}
+
+/** With a comparison use reader notation; without one preserve the legacy exact-value rendering. */
+export function changeText(change: string, unit?: string | null): string;
+export function changeText(
+  change: string,
+  unit: string | null | undefined,
+  comparison: ChangeComparison,
+): string | null;
+export function changeText(change: string, unit?: string | null, comparison?: ChangeComparison) {
+  if (!comparison) return `${direction(change) === 1 ? "+" : ""}${withUnit(change, unit)}`;
+  if (!comparison.priorPeriod?.trim()) return null;
+  const quoted = /^(.+?)\s*pp$/i.exec(change.trim())?.[1];
+  if (quoted !== undefined && readDecimal(quoted)) return change;
+  const value = readDecimal(change);
+  if (!value) return null;
+  const drawn = readerChange(value, unit?.trim() ?? "", comparison);
+  return drawn === null
+    ? null
+    : `${value.n > 0n ? "+" : ""}${drawn} ${changePeriodLabel(comparison.priorPeriod, comparison.currentPeriod)}`;
 }
 
 const lowerIsBetter = new Set(["leverage", "net_leverage", "netDebt", "gross_debt", "net_debt"]);
@@ -60,6 +90,56 @@ const coverageKeys = new Set(["coverage", "interestCover"]);
 function endpointSign(value: string | number | null | undefined) {
   if (typeof value === "number") return Number.isFinite(value) ? Math.sign(value) : null;
   return direction((value ?? "").trim().replace(/x$/iu, "").trim());
+}
+
+const DIRECTION_ALIASES: Readonly<Record<string, keyof typeof DIRECTION>> = {
+  leverage: "cp-1/leverage/total-debt-ebitda",
+  net_leverage: "cp-1/leverage/net-debt-ebitda",
+  coverage: "cp-1/interest-cover/ebitda-cash-interest",
+  interestCover: "cp-1/interest-cover/ebitda-cash-interest",
+  undrawn: "cp-1/liquidity/undrawn-committed-facilities",
+  revenue: "cp-1/revenue-and-ebitda/revenue",
+  adjusted_ebitda: "cp-1/revenue-and-ebitda/adjusted-ebitda",
+  committed_resources: "cp-3c/refinancing-need/committed-resources",
+};
+
+const HEADROOM = new Set(["covenant_headroom", "trigger_headroom"]);
+const MARK = {
+  better: "text-better-mark",
+  worse: "text-worse-mark",
+  flat: "text-text-secondary",
+  none: "text-text-secondary",
+} as const;
+type MovedTone = keyof typeof MARK;
+
+/** Marks movement without judging measures absent from the approved direction table. */
+export function movedColour(
+  metric: string,
+  change: string,
+  current?: string | number | null,
+  prior?: string | number | null,
+) {
+  const field = Object.hasOwn(DIRECTION_ALIASES, metric)
+    ? (DIRECTION_ALIASES[metric] ?? metric)
+    : metric;
+  const better = HEADROOM.has(metric)
+    ? "higher"
+    : Object.hasOwn(DIRECTION, field)
+      ? DIRECTION[field]
+      : undefined;
+  const sign = direction(change);
+  let tone: MovedTone = "none";
+  const positive =
+    better !== "lower" || [current, prior].every((value) => endpointSign(value) === 1);
+  if (better && positive && sign !== null) {
+    if (sign === 0) tone = "flat";
+    else tone = sign > 0 === (better === "higher") ? "better" : "worse";
+  }
+  return {
+    tone,
+    mark: MARK[tone],
+    direction: sign === 1 ? "up" : sign === -1 ? "down" : null,
+  } as const;
 }
 
 /** Whether a change is better or worse for credit, by the owner's fixed table. */

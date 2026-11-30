@@ -1,3 +1,5 @@
+import { periodLabel, writtenPeriodName } from "@/utils/periodLabel";
+import { parsePeriod } from "@/utils/periodOrder";
 import { difference, readCell, type Reading } from "./numbers";
 
 // The one change a lead may print (ruling i and review L2, 2026-11-25): the exact difference of one
@@ -79,6 +81,26 @@ const asPeriod = (period: ChangePeriod | string) =>
 export function yearApart(prior: ChangePeriod | string, current: ChangePeriod | string) {
   const [a, b] = [asPeriod(prior), asPeriod(current)];
   return a !== null && b !== null && a.form === b.form && b.year - a.year === 1;
+}
+
+function quarterIndex(label: string) {
+  const parsed = parsePeriod(label);
+  return parsed?.periodClass === "actual" && parsed.span === "quarter" && parsed.end
+    ? parsed.end[0] * 4 + parsed.end[1] / 3
+    : null;
+}
+
+/** A comparison label reads the written periods, never their compact display strings. */
+export function changePeriodLabel(prior: string, current?: string | null) {
+  const a = writtenPeriodName(prior);
+  const b = writtenPeriodName(current ?? "");
+  if (yearApart(a, b)) return "YoY";
+  const previous = quarterIndex(a);
+  const next = quarterIndex(b);
+  const calendar = /^\d{4}-Q[1-4]$/i;
+  if (previous !== null && next === previous + 1 && calendar.test(a) === calendar.test(b))
+    return "QoQ";
+  return `vs ${periodLabel(prior)}`;
 }
 
 /** One side of a change: its period, the cell as written (or read), and its unit where stated. */
