@@ -141,8 +141,8 @@ _FLOAT_COUPON_RE = re.compile(
     r"\b(?:sofr|euribor|sonia|libor|estr|tonar|floating|frn|base\s*\+)\b",
     re.IGNORECASE,
 )
-_OAS_CURVE_RE = re.compile(
-    r"\b(?:option[- ]adjusted|no\s+flat\s+benchmark|curve\s+oas)\b",
+_OTHER_SPREAD_RE = re.compile(
+    r"\b(?:oas|dm|option[- ]adjusted|z[- ]?spread|discount[- ]margin|no\s+flat\s+benchmark)\b",
     re.IGNORECASE,
 )
 _EXCLUDED_H2_RE = re.compile(
@@ -334,6 +334,7 @@ class _SnapshotRow:
     spread_cell: str | None
     spread_error: str | None
     benchmark: _ParsedNumber | None
+    benchmark_error: str | None
     row_conv: _PartialConvention
 
 
@@ -1164,25 +1165,23 @@ def _select_price_value(
     labels: list[str | None],
     tuple_labels: list[str] | None,
 ) -> _ParsedNumber | None:
-    chosen: _ParsedNumber | None = None
+    if tuple_labels:
+        if len(tuple_labels) != len(parsed) or any(
+            label and label != hint for label, hint in zip(labels, tuple_labels, strict=False)
+        ):
+            return None
+        labels = list(tuple_labels)
+    named = [label for label in labels if label]
+    if len(parsed) not in (1, 2, 3) or len(set(named)) != len(named):
+        return None
     if len(parsed) == 1:
-        chosen = parsed[0]
-    elif len(parsed) == 2:
-        if "mid" in labels:
-            chosen = parsed[labels.index("mid")]
-        elif tuple_labels and len(tuple_labels) == 2 and "mid" in tuple_labels:
-            chosen = parsed[tuple_labels.index("mid")]
-        else:
-            mid_val = (parsed[0].value + parsed[1].value) / Decimal(2)
-            chosen = _ParsedNumber(mid_val, max(parsed[0].places, parsed[1].places), f"{mid_val}")
-    elif len(parsed) == 3:
-        idx = (
-            tuple_labels.index("mid")
-            if (tuple_labels and len(tuple_labels) == 3 and "mid" in tuple_labels)
-            else 1
-        )
-        chosen = parsed[idx]
-    return chosen
+        return parsed[0]
+    if "mid" in named:
+        return parsed[labels.index("mid")]
+    if len(parsed) == 2:
+        mid_val = (parsed[0].value + parsed[1].value) / Decimal(2)
+        return _ParsedNumber(mid_val, max(parsed[0].places, parsed[1].places), f"{mid_val}")
+    return None if named else parsed[1]
 
 
 def _parse_price_cell(
@@ -1212,7 +1211,7 @@ def _parse_price_cell(
         return None, f"price `{plain}` cannot be parsed", basis_hint
     chosen = _select_price_value([n for n in nums if n is not None], labels, tuple_labels)
     if chosen is None:
-        return None, f"price `{plain}` has {len(nums)} values", basis_hint
+        return None, f"price `{plain}` has no unambiguous mid quote", basis_hint
     if chosen.value <= 0:
         return None, f"price `{plain}` must be positive", basis_hint
     return chosen, None, basis_hint
@@ -1292,23 +1291,49 @@ def _parse_yield_cell(
     return None, None, None, plain
 
 
-def _parse_benchmark_yield(cell: str, tables: types.ModuleType) -> _ParsedNumber | None:
+_COUPON_LABEL = r"\bcoupon(?:\s+rate)?\b"
+_YIELD_LABEL = r"\b(?:yield(?:ing)?|ytm)\b"
+_COUPON_PCT = re.compile(
+    rf"{_COUPON_LABEL}\s*[:=]?\s*{_PCT_CAP}|{_PCT_CAP}\s+{_COUPON_LABEL}", re.IGNORECASE
+)
+_YIELD_PCT = re.compile(
+    rf"{_YIELD_LABEL}\s*[:=]?\s*{_PCT_CAP}|{_PCT_CAP}\s+\b(?:yield|ytm)\b", re.IGNORECASE
+)
+_SELECTED = re.compile(r"\bselected\b", re.IGNORECASE)
+
+
+def _parse_benchmark_yield(
+    cell: str, tables: types.ModuleType
+) -> tuple[_ParsedNumber | None, str | None]:
+    """Select one benchmark yield, preserving absent and unresolved rates separately."""
     if blank(cell, tables):
-        return None
-    m = _PCT_TOKEN_RE.search(_plain(cell))
-    return _parse_decimal_token(m[1]) if m else None
+        return None, None
+    text = _plain(cell)
+    if not _PCT_TOKEN_RE.search(text):
+        return None, None
+    clauses = [
+        clause
+        for clause in re.split(r"[;/|]|,(?!\d{3}\b)", text)
+        if not re.search(r"\b(?:not\s+selected|unselected|rejected)\b", clause, re.IGNORECASE)
+    ]
+    selected = [clause for clause in clauses if _SELECTED.search(clause)]
+    scoped = ";".join(selected or clauses)
+    # Reserve explicitly labelled yields before removing coupons. A label between two rates
+    # can otherwise attach to the wrong side ("4% coupon 5% yield" or "yield 5% coupon 4%").
+    explicit = [m[1] or m[2] for m in _YIELD_PCT.finditer(scoped)]
+    other = _COUPON_PCT.sub(" ", _YIELD_PCT.sub(" ", scoped))
+    rates = explicit + _PCT_TOKEN_RE.findall(other)
+    if len(rates) == 1 and len(selected) <= 1:
+        return _parse_decimal_token(rates[0]), None
+    return None, f"benchmark `{text}` does not identify one flat benchmark yield"
 
 
-def _parse_spread_cell(
-    cell: str, tables: types.ModuleType, benchmark: _ParsedNumber | None
-) -> tuple[str | None, str | None]:
+def _parse_spread_cell(cell: str, tables: types.ModuleType) -> tuple[str | None, str | None]:
     if blank(cell, tables):
         return None, None
     plain = _plain(cell)
-    if _OAS_CURVE_RE.search(plain) or (
-        re.search(r"\boas\b", plain, re.IGNORECASE) and benchmark is None
-    ):
-        return None, "OAS / option-adjusted spread without a flat benchmark yield is not checked"
+    if _OTHER_SPREAD_RE.search(plain):
+        return None, f"`{plain}` does not state a simple yield-minus-benchmark spread"
     m_bps = _BPS_TOKEN_RE.search(plain)
     if m_bps:
         parsed = _parse_decimal_token(m_bps[1])
@@ -1509,8 +1534,8 @@ def _read_t3e2(text: str, tables: types.ModuleType) -> dict[str, _SnapshotRow]:
             raise _NotChecked(f"T3E.2 has duplicate security_id `{sec_id}`")
         price, price_err, basis_hint = _parse_price_cell(row[price_col], tables)
         ytm_s, ytw_s, ytc_s, single_y = _parse_yield_cell(row[yield_col], tables)
-        bench = _parse_benchmark_yield(row[bench_col], tables)
-        spread_s, spread_err = _parse_spread_cell(row[spread_col], tables, bench)
+        bench, bench_error = _parse_benchmark_yield(row[bench_col], tables)
+        spread_s, spread_err = _parse_spread_cell(row[spread_col], tables)
         row_conv = _row_text_conventions(table, row, (price_col, yield_col, spread_col, bench_col))
         rows[norm] = _SnapshotRow(
             sec_id,
@@ -1525,6 +1550,7 @@ def _read_t3e2(text: str, tables: types.ModuleType) -> dict[str, _SnapshotRow]:
             _plain(row[spread_col]),
             spread_err,
             bench,
+            bench_error,
             row_conv,
         )
     return rows
@@ -1600,7 +1626,11 @@ def _eval_spread_claim(ctx: _SecurityContext, tables: types.ModuleType) -> Outco
     if snap.spread_stated is None:
         return None
     if result.spread_bps is None:
-        reason = term.call_parse_error or "T3E.2 states no flat benchmark yield to recompute spread"
+        reason = (
+            term.call_parse_error
+            or snap.benchmark_error
+            or "T3E.2 states no flat benchmark yield to recompute spread"
+        )
         return _nc_t3e2("Spread", snap.security_id, reason, snap.spread_stated)
     bench_half = (
         float(_bounded_half(snap.benchmark.places)) * 100.0 if snap.benchmark is not None else 0.0
@@ -1823,21 +1853,20 @@ def _parse_breakeven_cell(
 
 def _resolve_t3e5_spread(
     ctx: _SecurityContext, bench_cell: str, tables: types.ModuleType
-) -> tuple[Decimal | None, float]:
-    if ctx.result.spread_bps is not None:
-        bench_half = (
-            float(_bounded_half(ctx.snap.benchmark.places)) * 100.0
-            if ctx.snap.benchmark is not None
-            else 0.0
-        )
-        return ctx.result.spread_bps, ctx.ytw_slack_pct * 100.0 + bench_half
-    t3e5_bench = _parse_benchmark_yield(bench_cell, tables)
-    if t3e5_bench is not None and ctx.result.yield_to_worst is not None:
-        spread = (ctx.result.yield_to_worst - t3e5_bench.value / Decimal(100)) * Decimal(10000)
-        return spread, ctx.ytw_slack_pct * 100.0 + float(_bounded_half(t3e5_bench.places)) * 100.0
+) -> tuple[Decimal | None, float, str | None]:
+    own_benchmark, error = _parse_benchmark_yield(bench_cell, tables)
+    if error:
+        return None, 0.0, error
+    benchmark = own_benchmark or ctx.snap.benchmark
+    if benchmark is not None and ctx.result.yield_to_worst is not None:
+        spread = (ctx.result.yield_to_worst - benchmark.value / Decimal(100)) * Decimal(10000)
+        slack = (ctx.ytw_slack_pct + float(_bounded_half(benchmark.places))) * 100.0
+        return spread, slack, None
+    if ctx.snap.benchmark_error:
+        return None, 0.0, ctx.snap.benchmark_error
     if ctx.snap.spread_stated is not None:
-        return Decimal(ctx.snap.spread_stated), 0.5
-    return None, 0.0
+        return Decimal(ctx.snap.spread_stated), 0.5, None
+    return None, 0.0, None
 
 
 def _judge_t3e5_figures(ev: _BreakevenEval, tables: types.ModuleType) -> list[Outcome]:
@@ -1960,10 +1989,12 @@ def _check_t3e5_row(
             "without an explicit recovery"
         )
         return [_nc_t3e5(sec_id, msg)]
-    spread_bps, spread_slack_bps = _resolve_t3e5_spread(ctx, row[cols["bench"]], tables)
+    spread_bps, spread_slack_bps, benchmark_error = _resolve_t3e5_spread(
+        ctx, row[cols["bench"]], tables
+    )
     if spread_bps is None:
         msg = f"no spread or benchmark yield available to check break-even default for {sec_id}"
-        return [_nc_t3e5(sec_id, msg)]
+        return [_nc_t3e5(sec_id, benchmark_error or msg)]
     horizon = _parse_horizon(row[cols["horizon"]], tables)
     implied_cell = row[cols["implied"]]
     try:

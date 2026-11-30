@@ -1195,3 +1195,79 @@ def test_r3_m1_and_l1_to_l3_regressions():
         t3e2_rows=["| B1 | 100.00 | 6.00% | — | 4.2 | — | OBS-1 |"],
     )
     assert _by_figure(ms.run("CP-3D", doc_conv_u))["YTM"].status == "agreed"
+
+
+def _benchmark_case(snapshot_bench, risk_bench, spread="+100 bps", breakeven="1.67% annual"):
+    return _handoff(
+        conventions="Day count: ACT/365F\nCompounding: semi-annual\nSettlement: coupon-date",
+        t3e1_rows=[
+            "| PAR | Fixture | EUR | 6.00% | 5y | Senior | Quote | 2025-06-15 | mid | Fresh |"
+        ],
+        t3e2_rows=[f"| PAR | 100.00 | YTM 6.00% | {spread} | — | {snapshot_bench} | OBS-1 |"],
+        t3e5_rows=[
+            f"| PAR | break-even default | 5y | 40% | {risk_bench} | {breakeven} | F-1 | Model |"
+        ],
+    )
+
+
+def test_cp3d_uses_selected_benchmark_yield_for_spread_and_break_even():
+    # 6% par yield less 5% gives +100 bps. 1% / (1 - 40%) gives 1.66667% per year.
+    for benchmark in (
+        "4.00% coupon Bund yielding 5.00%",
+        "4.00% coupon 5.00% yield",
+        "yield 5.00% coupon 4.00%",
+        "UST 4.00%; selected Bund 5.00%",
+        "UST 4.00% (not selected); selected Bund 5.00%",
+    ):
+        for snapshot, risk in ((benchmark, "—"), ("—", benchmark)):
+            doc = _benchmark_case(snapshot, risk)
+            outcomes = _by_figure(ms.run("CP-3D", doc))
+            assert outcomes["Break-even default (annual)"].status == "agreed"
+            assert abs(outcomes["Break-even default (annual)"].recomputed - 5 / 3) < 1e-6
+            wrong = _benchmark_case(snapshot, risk, "+200 bps", "3.33% annual")
+            rejected = _by_figure(ms.run("CP-3D", wrong))
+            assert rejected["Break-even default (annual)"].status == "disagreed"
+            if snapshot != "—":
+                assert outcomes["Spread"].recomputed == 100.0
+                assert rejected["Spread"].status == "disagreed"
+
+
+def test_cp3d_unresolved_benchmark_does_not_validate_a_claimed_spread_or_default_rate():
+    for bench in ("UST 4.00%; Bund 5.00%", "Bund coupon 4.00%"):
+        for snapshot, risk in ((bench, "—"), ("—", bench), ("5.00%", bench)):
+            outcomes = _by_figure(ms.run("CP-3D", _benchmark_case(snapshot, risk)))
+            assert outcomes["Break-even default"].status == "not checked"
+            assert "benchmark" in outcomes["Break-even default"].reason.lower()
+            if snapshot == bench:
+                assert outcomes["Spread"].status == "not checked"
+
+
+def test_cp3d_respects_quote_labels_and_the_risk_rows_own_benchmark():
+    # Ten semiannual payments of 3, plus principal of 100, price 101.
+    expected = _independent_semiannual_ytm(101, [(i, 103 if i == 10 else 3) for i in range(1, 11)])
+    assert abs(100 * expected - 5.766931249) < 1e-7
+    doc = _benchmark_case("4.00%", "5.00%", "+200 bps")
+    for ordered in ("mid 101.00 / bid 100.00 / ask 102.00", "ask 102.00 / bid 100.00 / mid 101.00"):
+        wrong = doc.replace("| 100.00 |", f"| {ordered} |")
+        outcomes = _by_figure(ms.run("CP-3D", wrong))
+        assert outcomes["YTM"].status == outcomes["Spread"].status == "disagreed"
+        assert outcomes["YTM"].recomputed == round(100 * expected, 4)
+        assert abs(outcomes["Spread"].recomputed - (expected - 0.04) * 10000) < 0.01
+    risk_doc = doc.replace("1.67% annual", "1.67% annual / 8.06% cumulative")
+    good = _by_figure(ms.run("CP-3D", risk_doc))
+    assert good["Spread"].recomputed == 200
+    assert good["Break-even default (annual)"].status == "agreed"
+    assert good["Break-even default (cumulative)"].status == "agreed"
+    wrong_risk = risk_doc.replace("1.67% annual / 8.06%", "3.33% annual / 15.59%")
+    bad = _by_figure(ms.run("CP-3D", wrong_risk))
+    assert bad["Break-even default (annual)"].status == "disagreed"
+    assert bad["Break-even default (cumulative)"].status == "disagreed"
+
+
+def test_cp3d_does_not_check_non_simple_spreads_as_yield_minus_benchmark():
+    for quote in ("OAS 200 bps", "discount margin 200 bps", "DM 200 bps", "Z-spread 200 bps"):
+        outcome = _by_figure(ms.run("CP-3D", _benchmark_case("4.00%", "—", quote)))["Spread"]
+        assert outcome.status == "not checked"
+        assert outcome.stated == quote and outcome.recomputed is None
+    spread = _by_figure(ms.run("CP-3D", _benchmark_case("4.00%", "—", "+200 bps")))["Spread"]
+    assert spread.status == "agreed" and spread.recomputed == 200
