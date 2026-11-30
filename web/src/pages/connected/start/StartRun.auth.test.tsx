@@ -245,7 +245,9 @@ it("keeps an authorized writer's draft mounted but inaccessible during run-acces
 
   expect(await screen.findByText("Refreshing run access…")).toBeVisible();
   expect(screen.getByLabelText("Issuer name")).not.toBeVisible();
-  expect(releaseContext).toBeDefined();
+  await waitFor(() => {
+    expect(releaseContext).toBeDefined();
+  });
   releaseContext?.(
     Response.json({
       ...context,
