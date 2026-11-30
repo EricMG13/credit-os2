@@ -16,6 +16,8 @@ from deploy_workflow.signal.feeds import Entry
 from deploy_workflow.signal.identity import User
 
 ADMIN_PATHS = (
+    ("GET", "/api/admin/sources/pending-count", None),
+    ("GET", "/api/admin/sources/pending", None),
     ("POST", "/api/admin/sources/1/approve", None),
     ("POST", "/api/admin/sources/1/pause", None),
     ("DELETE", "/api/admin/threads/1", None),
@@ -147,6 +149,66 @@ def test_admin_moderation_reuses_the_existing_domain_operations(app) -> None:
     assert _rows(root, "SELECT id FROM comments") == []
     assert _rows(root, "SELECT comment_id FROM reactions") == []
     assert _rows(root, "SELECT thread_id FROM read_marks") == []
+
+
+def test_admin_pending_count_includes_all_kinds_and_proposals_outside_the_ordinary_list(app):
+    live, root, cookies = app
+    db = store.open_db(root)
+    try:
+        with db:
+            db.executemany(
+                "INSERT INTO sources(name,kind,url,state,proposed_by,created_at)"
+                " VALUES(?,'news',?,'approved','Analyst','2026-11-24T00:00:00Z')",
+                [(f"Feed {n}", f"https://wire.example/{n}/feed") for n in range(201)],
+            )
+            filing = store.insert_source(
+                db, "Issuer filings", store.FILING, "https://example.com/filings", "Analyst"
+            )
+    finally:
+        db.close()
+    endpoint = "/api/admin/sources/pending-count"
+    cookie = cookies["admin"]
+    assert live.call("GET", endpoint, cookie=cookie)[2] == {"pending": 2}
+    _, _, snapshot = live.call("GET", "/api/snapshot?format=2", cookie=cookie)
+    rows = snapshot["scenes"][0]["snapshot"]["settings"]["sources"]
+    assert len(rows) == 200
+    assert all(row["state"] == "Approved" for row in rows)
+    _, _, pending = live.call("GET", "/api/admin/sources/pending", cookie=cookie)
+    assert pending == {
+        "sources": [
+            {"id": "1", "name": "Wire", "kind": "News", "by": "Admin"},
+            {"id": str(filing), "name": "Issuer filings", "kind": "Filings", "by": "Analyst"},
+        ],
+        "more": False,
+    }
+    assert live.call("POST", "/api/admin/sources/1/approve", cookie=cookie)[0] == 200
+    assert live.call("POST", f"/api/admin/sources/{filing}/pause", cookie=cookie)[0] == 200
+    assert live.call("GET", endpoint, cookie=cookie)[2] == {"pending": 0}
+
+
+def test_pending_sources_cursor_reaches_later_proposals_after_earlier_rows_are_resolved(app):
+    live, root, cookies = app
+    db = store.open_db(root)
+    try:
+        with db:
+            db.executemany(
+                "INSERT INTO sources(name,kind,url,state,proposed_by,created_at)"
+                " VALUES(?,'news',?,'proposed','Analyst','2026-11-24T00:00:00Z')",
+                [(f"Feed {n}", f"https://wire.example/{n}/feed") for n in range(50)],
+            )
+    finally:
+        db.close()
+    cookie = cookies["admin"]
+    endpoint = "/api/admin/sources/pending"
+    status, _, first = live.call("GET", endpoint, cookie=cookie)
+    assert status == 200 and first["more"] is True
+    assert [row["id"] for row in first["sources"]] == [str(n) for n in range(1, 51)]
+    assert live.call("POST", "/api/admin/sources/1/pause", cookie=cookie)[0] == 200
+    assert live.call("GET", endpoint + "?after=50", cookie=cookie)[2] == {
+        "sources": [{"id": "51", "name": "Feed 49", "kind": "News", "by": "Analyst"}],
+        "more": False,
+    }
+    assert live.call("GET", endpoint + "?after=-1", cookie=cookie)[0] == 400
 
 
 def test_group_cascade_requires_explicit_boolean_consent(app) -> None:

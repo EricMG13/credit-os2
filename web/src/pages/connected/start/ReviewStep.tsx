@@ -103,9 +103,9 @@ function CostLead({
         note: capText ? `A paid run is capped at ${capText}` : undefined,
       }
     : {
-        caption: "Spending cap",
+        caption: "Per-run spending cap",
         amount: capText ?? "Unavailable",
-        note: `Cap · ${pathwayName(pathway)}`,
+        note: pathwayName(pathway),
       };
   return (
     <>

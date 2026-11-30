@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AccountSettings } from "./AccountSettings";
 
@@ -30,10 +30,11 @@ it("shows the actual Reader, the access path, and working addresses for hosted p
 
 it("drops previous Admin controls during a profile refresh and shows the returned role", async () => {
   const fetch = vi
-    .fn()
+    .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(
       Response.json({ account: { ...account, profile_type: "admin", local: true } }),
     )
+    .mockResolvedValueOnce(Response.json({ pending: 0 }))
     .mockResolvedValueOnce(Response.json({ account: { ...account, profile_type: "analyst" } }));
   vi.stubGlobal("fetch", fetch);
   const page = render(<AccountSettings {...signedIn} />);
@@ -46,7 +47,7 @@ it("drops previous Admin controls during a profile refresh and shows the returne
   page.rerender(<AccountSettings {...signedIn} profileRevision={1} />);
   expect(screen.queryByRole("link", { name: "Manage accounts" })).toBeNull();
   expect(await screen.findByText("Casey · Analyst")).toBeVisible();
-  expect(screen.getByText(/review the summary and spending cap/i)).toBeVisible();
+  expect(screen.getByText(/review the summary and per-run spending cap/i)).toBeVisible();
 });
 
 it.each([
@@ -79,7 +80,62 @@ it("omits Signal settings when it is unavailable even for an authenticated Admin
   );
   render(<AccountSettings {...signedIn} signal={false} />);
   expect(await screen.findByText("Casey · Admin")).toBeVisible();
+  expect(screen.getByText(/pending source count are unavailable/)).toBeVisible();
   expect(screen.queryByRole("link")).toBeNull();
+});
+
+it.each([
+  [Response.json({ pending: 2 }), "2 awaiting review."],
+  [Response.json({ pending: 0 }), "0 awaiting review."],
+  [new Response(null, { status: 503 }), "Pending source count unavailable."],
+  [Response.json({ pending: null }), "Pending source count unavailable."],
+])(
+  "shows the live Admin count or its unavailability with all three destinations",
+  async (reply, expected) => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ account: { ...account, profile_type: "admin" } }))
+      .mockResolvedValueOnce(reply);
+    vi.stubGlobal("fetch", fetch);
+    render(<AccountSettings {...signedIn} />);
+    expect(await screen.findByText(expected)).toBeVisible();
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+      "/auth/me",
+      "/signal/api/admin/sources/pending-count",
+    ]);
+    for (const [label, section] of [
+      ["Manage accounts", "accounts"],
+      ["Review pending sources", "pending-sources"],
+      ["View AI spend", "ai"],
+    ] as const) {
+      expect(screen.getByRole("link", { name: label })).toHaveAttribute(
+        "href",
+        `/signal#/signal/main/settings/${section}`,
+      );
+    }
+    expect(screen.getByText(/Signal’s spending against its monthly AI cap/)).toBeVisible();
+  },
+);
+
+it("rechecks the profile and pending count when Back restores a cached settings page", async () => {
+  const admin = { account: { ...account, profile_type: "admin" } };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(admin))
+    .mockResolvedValueOnce(Response.json({ pending: 2 }))
+    .mockResolvedValueOnce(Response.json(admin))
+    .mockResolvedValueOnce(Response.json({ pending: 0 }));
+  vi.stubGlobal("fetch", fetch);
+  render(<AccountSettings {...signedIn} />);
+  expect(await screen.findByText("2 awaiting review.")).toBeVisible();
+  fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
+  expect(await screen.findByText("0 awaiting review.")).toBeVisible();
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    "/auth/me",
+    "/signal/api/admin/sources/pending-count",
+    "/auth/me",
+    "/signal/api/admin/sources/pending-count",
+  ]);
 });
 
 it("a missing profile offers no capabilities or administrative controls", async () => {

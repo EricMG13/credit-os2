@@ -130,7 +130,7 @@ describe("Review and start", () => {
     const cost = within(decision).getByRole("region", { name: "What it will cost" });
     const figure = within(cost).getByText("USD 30.00", { selector: "span" });
     expect(figure).toHaveClass("font-mono", "tabular-nums", "text-metric");
-    expect(cost).toHaveTextContent("Spending capUSD 30.00Cap · Full credit assessment");
+    expect(cost).toHaveTextContent("Per-run spending capUSD 30.00Full credit assessment");
     const leaves = within(decision).getByRole("heading", { name: "What leaves the building" });
     const search = within(decision).getByText(/The research module will search the web\./);
     const consent = within(decision).getByRole("checkbox", {

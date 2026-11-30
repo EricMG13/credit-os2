@@ -156,7 +156,8 @@ function AccountSettings({ scene, section, writer, state }: SettingsProps) {
   // A snapshot that says nothing of issuers has no Issuers section, for anyone.
   const held = SECTIONS.filter((s) => s.id !== "issuers" || settings.issuers !== null);
   const listed = held.filter(allowed);
-  const current = held.find((s) => s.id === section);
+  const pendingSources = section === "pending-sources";
+  const current = held.find((s) => s.id === (pendingSources ? "sources" : section));
 
   function content(): ReactNode {
     if (current === undefined) return state("No such settings section");
@@ -198,11 +199,14 @@ function AccountSettings({ scene, section, writer, state }: SettingsProps) {
           />
         );
       case "sources":
+        if (pendingSources && (!live || profileType !== "admin"))
+          return state("Only an Admin can review pending sources");
         return (
           <SourcesSection
             sources={settings.sources}
             weeksHeading={settings.sourceWeeksHeading}
             more={settings.sourcesMore}
+            pendingOnly={pendingSources}
             writer={writer}
           />
         );

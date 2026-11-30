@@ -17,6 +17,7 @@ import { useOpener } from "../parts/focus";
 import { FormDialog, type FormField } from "../parts/FormDialog";
 import { KINDS, writes } from "../writes";
 import { Section } from "./Section";
+import { PendingSources, ModerationActions } from "./PendingSources";
 import { SampleReason, useSampleOff } from "./SampleReason";
 
 const REASON_ID = "signal-sources-write-reason";
@@ -165,12 +166,14 @@ export function SourcesSection({
   weeksHeading,
   more,
   writer,
+  pendingOnly = false,
 }: {
   sources: SignalSource[];
   weeksHeading: string;
   /** The service's sentence for a cut list, drawn under the table; null when the list is whole. */
   more: string | null;
   writer: boolean;
+  pendingOnly?: boolean;
 }) {
   const [sort, setSort] = useState<SortDescriptor | undefined>();
   const [importingId, setImportingId] = useState<string | null>(null);
@@ -214,13 +217,14 @@ export function SourcesSection({
     }
   };
 
-  const moderateSource = (request: ReturnType<typeof writes.approveSource>, note: string) => {
+  const moderateSource = async (request: ReturnType<typeof writes.approveSource>, note: string) => {
     if (page === null) return;
-    void page.send(request).then((answer) => {
-      if (answer.status === 401 || answer.status === 403) actions?.refresh();
-      if (answer.refusal === null && answer.stale !== true) page.note(note);
-    });
+    const answer = await page.send(request);
+    if (answer.status === 401 || answer.status === 403) actions?.refresh();
+    if (answer.refusal === null && answer.stale !== true) page.note(note);
   };
+
+  if (pendingOnly && canModerate) return <PendingSources onModerate={moderateSource} />;
 
   return (
     <Section
@@ -241,6 +245,11 @@ export function SourcesSection({
         }}
       />
       <SampleReason id={REASON_ID}>Sample data: sources cannot be proposed here.</SampleReason>
+      {canModerate && more !== null && (
+        <Button color="link-color" href="#/signal/main/settings/pending-sources">
+          Review pending sources
+        </Button>
+      )}
       {sources.length === 0 ? (
         <p className="text-small text-text-tertiary">No sources yet.</p>
       ) : (
@@ -322,31 +331,7 @@ export function SourcesSection({
                       <Table.Cell>
                         <div className="flex flex-wrap gap-2">
                           {canModerate ? (
-                            <>
-                              <Button
-                                color="secondary"
-                                size="sm"
-                                isDisabled={source.state === "Approved"}
-                                onPress={() => {
-                                  moderateSource(
-                                    writes.approveSource(source.id),
-                                    "Source approved.",
-                                  );
-                                }}
-                              >
-                                Approve
-                              </Button>
-                              <Button
-                                color="secondary"
-                                size="sm"
-                                isDisabled={source.state === "Paused"}
-                                onPress={() => {
-                                  moderateSource(writes.pauseSource(source.id), "Source paused.");
-                                }}
-                              >
-                                Pause
-                              </Button>
-                            </>
+                            <ModerationActions source={source} onModerate={moderateSource} />
                           ) : null}
                           {canImport && canImportSource(source) ? (
                             <Button

@@ -87,6 +87,7 @@ from deploy_workflow.signal import (
 )
 from deploy_workflow.signal.identity import User
 from deploy_workflow.signal.store import FILING, KINDS, MARKET
+from deploy_workflow.signal.texts import SOURCE_KIND_LABELS as _KINDS
 from deploy_workflow.signal.texts import ago, day, initials, monogram, shortened
 from deploy_workflow.signal.texts import capital as _capital
 from deploy_workflow.signal.texts import plural as _plural
@@ -152,14 +153,6 @@ _KIND = {
     FILING: "Filing",
     MARKET: "Market",
 }
-_KINDS = {
-    "news": "News",
-    "regulator": "Regulatory cases",
-    "ratings": "Rating actions",
-    "research": "Research",
-    FILING: "Filings",
-    MARKET: "Market data",
-}  # in the order a list of kinds is drawn
 MARKET_TAG = "Market"
 MAX_STORY_ISSUERS = 6  # issuers a story carries, by name: a card's size stays bounded
 _ISSUER = "issuer:"  # the key of an issuer's view among the views a snapshot reads
