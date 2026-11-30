@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { PriorInputs, Reading } from "../api";
-import { intakeDocuments, storedForm } from "./intake";
+import { RequestError, type PriorInputs, type Reading } from "../api";
+import { intakeDocuments, lostDraftText, storedForm } from "./intake";
 
 const prior = (...names: string[]) => ({
   prior: { files: names.map((name) => ({ name, size: 1 })) } as unknown as PriorInputs,
@@ -39,5 +39,37 @@ describe("intakeDocuments earlier-run rows", () => {
       false,
     );
     expect(names(documentRows)).toEqual(["annual.pdf"]);
+  });
+});
+
+describe("a draft the service lost", () => {
+  const expired = new RequestError("unknown submission", 404);
+  const lost =
+    "This draft is unavailable and may have expired. Your answers and selected documents are still here. Continue the form or review the run again to create a new draft and re-upload the documents.";
+
+  it("says the SEC filings must be added again only when the draft held some", () => {
+    expect(lostDraftText(expired, true)).toBe(`${lost} Add the SEC filings again.`);
+    expect(lostDraftText(expired, false)).toBe(lost);
+  });
+
+  it("adds nothing to a refusal that is not a lost draft", () => {
+    expect(lostDraftText(new RequestError("a file is at most 50 MB", 400), true)).toBe(
+      "a file is at most 50 MB",
+    );
+  });
+});
+
+describe("the documents a draft holds", () => {
+  it("lists a fetched file whatever the reading says, once", () => {
+    const name = "SEC 10-Q 2026-10-27 czr-20260930.htm";
+    const reading: Reading = {
+      error: "",
+      documents: [{ source: `${name}.jsonl`, kind: "financial_report" }],
+      ignored: [],
+    };
+    const rows = (read?: Reading) =>
+      intakeDocuments(read, [], new Map(), undefined, [], false, {}, [name]).documentRows;
+    expect(rows(undefined)).toEqual([{ name, stored: name, file: undefined }]);
+    expect(rows(reading)).toEqual([{ name, stored: name, file: undefined }]);
   });
 });
