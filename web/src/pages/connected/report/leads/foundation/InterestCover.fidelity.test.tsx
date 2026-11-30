@@ -81,6 +81,15 @@ it("recognizes the three cover figures, including explicitly suffixed multiples"
   expect(
     [...cover.querySelectorAll('[data-part="value"]')].map((node) => node.textContent),
   ).toEqual(["3.1x", "3.2x", "3.3x"]);
+  const circles = [...cover.querySelectorAll("circle[data-mark]")];
+  const cxs = circles.map((node) => Number(node.getAttribute("cx")));
+  const cys = circles.map((node) => Number(node.getAttribute("cy")));
+  expect(cxs[0]).toBeLessThan(cxs[1] ?? 0);
+  expect(cxs[1]).toBeLessThan(cxs[2] ?? 0);
+  expect(cys[0]).toBeGreaterThan(cys[1] ?? Infinity);
+  expect(cys[1]).toBeGreaterThan(cys[2] ?? Infinity);
+  for (const text of cover.querySelectorAll("svg text"))
+    expect(Number(text.getAttribute("font-size") ?? 12)).toBeGreaterThanOrEqual(12);
   const tile = screen.getByRole("region", { name: "Periods" });
   expect(within(tile).getByText("Figures show FY2023, FY2024 and FY2025.")).toBeVisible();
   fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));

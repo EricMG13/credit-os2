@@ -29,7 +29,10 @@ const marks = (tile: HTMLElement) =>
     Number(mark.getAttribute("data-value")),
   ]);
 const parts = (tile: HTMLElement, part: string) =>
-  [...tile.querySelectorAll(`[data-part="${part}"]`)].map((node) => node.textContent);
+  [...tile.querySelectorAll(`[data-part="${part}"]`)].map((node) => {
+    const spans = [...node.querySelectorAll("tspan")];
+    return spans.length ? spans.map((span) => span.textContent).join(" ") : node.textContent;
+  });
 const legend = (tile: HTMLElement) =>
   [...tile.querySelectorAll("[data-legend]")].map((item) => [
     item.getAttribute("data-legend"),
@@ -53,7 +56,7 @@ describe("interest cover: the accepted CP-1, two periods", () => {
     );
   });
 
-  it("draws FY2023 as the ring and FY2024 as the dot, in proportion from zero, joined", () => {
+  it("draws FY2023 left and FY2024 right on X, with vertical cover from zero, joined", () => {
     const { tile } = draw(cp1Entry());
     expect(marks(tile)).toEqual([
       ["FY2023", "prior", 2.71],
@@ -61,12 +64,18 @@ describe("interest cover: the accepted CP-1, two periods", () => {
     ]);
     const cover = interestCover(cp1Entry());
     if (!cover) throw new Error("expected a cover");
-    const zero = coverLayout(cover, 600).x(0); // the test setup measures 600 px
-    const [ring, dot] = [...tile.querySelectorAll("circle[data-mark]")].map(
-      (mark) => Number(mark.getAttribute("cx")) - zero,
-    );
-    expect((dot ?? 0) / (ring ?? 1)).toBeCloseTo(3.29 / 2.71, 6);
+    const zero = coverLayout(cover, 600).y(0); // the test setup measures 600 px
+    const circles = [...tile.querySelectorAll("circle[data-mark]")];
+    const [ringCx, dotCx] = circles.map((mark) => Number(mark.getAttribute("cx")));
+    const [ringCy, dotCy] = circles.map((mark) => Number(mark.getAttribute("cy")));
+    expect(ringCx).toBeLessThan(dotCx ?? 0);
+    expect(dotCy).toBeLessThan(ringCy ?? 0);
+    expect(ringCy).toBeLessThan(zero);
+    expect((zero - (dotCy ?? 0)) / (zero - (ringCy ?? 1))).toBeCloseTo(3.29 / 2.71, 6);
+    const link = tile.querySelector('[data-part="link"]');
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(1);
+    expect(Number(link?.getAttribute("x1"))).toBeCloseTo(ringCx ?? 0, 6);
+    expect(Number(link?.getAttribute("x2"))).toBeCloseTo(dotCx ?? 0, 6);
     expect(parts(tile, "value")).toEqual(["2.71x", "3.29x"]);
     expect(legend(tile)).toEqual([
       ["ring", "FY2023"],
@@ -103,22 +112,67 @@ describe("interest cover: the accepted CP-1, two periods", () => {
 
   it("draws text at 12 px at the measured width (600 px in the test setup)", () => {
     const { svg } = draw(cp1Entry());
-    expect(svg?.getAttribute("data-layout")).toBe("wide");
+    expect(svg?.getAttribute("data-layout")).toBe("columns");
     expect(svg?.getAttribute("viewBox")).toMatch(/^0 0 600 /);
     for (const text of svg?.querySelectorAll("text") ?? [])
       expect(Number(text.getAttribute("font-size") ?? 12)).toBeGreaterThanOrEqual(12);
   });
 
-  it("lays out narrow below 520 px: each label above its mark, nothing past the width", () => {
-    const cover = interestCover(cp1Entry());
+  it("expands width for horizontal scroll at 358 px with many periods without label overlap", () => {
+    const cover = interestCover(mixedPeriodsCp1());
     if (!cover) throw new Error("expected a cover");
     const narrow = coverLayout(cover, 358);
-    expect(narrow.narrow).toBe(true);
-    expect(narrow.rows.every((row) => row.labelY < row.y - 6)).toBe(true);
-    // Each value is written 12 px right of its mark; the widest, "3.29x", fits inside 358 px.
-    expect(narrow.x(3.29) + 12 + 5 * 12 * 0.6).toBeLessThanOrEqual(358);
-    const wide = coverLayout(cover, 600);
-    expect(wide.rows.map((row) => row.labelY - row.y)).toEqual([4, 4]);
+    expect(narrow.layout).toBe("columns");
+    expect(narrow.width).toBeGreaterThan(358);
+    narrow.columns.forEach((col, i) => {
+      const maxHalf = Math.max(...col.labelLines.map((line) => line.length * 12 * 0.6)) / 2;
+      expect(col.x - maxHalf).toBeGreaterThanOrEqual(narrow.from);
+      expect(col.x + maxHalf).toBeLessThanOrEqual(narrow.to);
+      const prev = i > 0 ? narrow.columns[i - 1] : undefined;
+      if (prev) {
+        expect(col.x).toBeGreaterThan(prev.x);
+        const prevHalf = Math.max(...prev.labelLines.map((line) => line.length * 12 * 0.6)) / 2;
+        expect(col.x - maxHalf).toBeGreaterThan(prev.x + prevHalf);
+      }
+    });
+    const many = withRows(cp1Entry(), COVER, [
+      ["FY2019", "1.80", "x", "-"],
+      ["FY2020", "1.95", "x", "-"],
+      ["FY2021", "2.10", "x", "-"],
+      ["FY2022", "2.40", "x", "-"],
+      ["FY2023", "2.71", "x", "-"],
+      ["FY2024", "3.29", "x", "-"],
+      ["LTM Jun-2025", "3.40", "x", "-"],
+      ["PF FY2024", "3.05", "x", "-"],
+      ["FY2025E", "3.90", "x", "-"],
+    ]);
+    const { tile, svg } = draw(many);
+    const scrollRegion = within(tile).getByRole("region", {
+      name: "Interest cover figure, scrolls sideways",
+    });
+    expect(scrollRegion).toHaveAttribute("tabindex", "0");
+    expect(Number(svg?.getAttribute("width"))).toBeGreaterThan(600);
+  });
+
+  it("drops negative cover below y(0) with value label below dot and above X-axis labels", () => {
+    const entry = withRows(cp1Entry(), COVER, [
+      ["FY2023", "-1.25", "x", "-"],
+      ["FY2024", "2.50", "x", "-"],
+    ]);
+    const cover = interestCover(entry);
+    if (!cover) throw new Error("expected a cover");
+    const layout = coverLayout(cover, 600);
+    const { tile } = draw(entry);
+    const [negCircle, posCircle] = [...tile.querySelectorAll("circle[data-mark]")];
+    const [negValue, posValue] = [...tile.querySelectorAll('[data-part="value"]')];
+    const [negLabel] = [...tile.querySelectorAll('[data-part="label"]')];
+    const negCy = Number(negCircle?.getAttribute("cy"));
+    const posCy = Number(posCircle?.getAttribute("cy"));
+    expect(negCy).toBeGreaterThan(layout.y(0));
+    expect(posCy).toBeLessThan(layout.y(0));
+    expect(Number(negValue?.getAttribute("y"))).toBeGreaterThan(negCy);
+    expect(Number(negValue?.getAttribute("y"))).toBeLessThan(Number(negLabel?.getAttribute("y")));
+    expect(Number(posValue?.getAttribute("y"))).toBeLessThan(posCy);
   });
 });
 
