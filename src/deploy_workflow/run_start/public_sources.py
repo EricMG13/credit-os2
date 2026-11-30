@@ -7,10 +7,11 @@ A fetched file is stored through ``submissions.add_file``, so the uploads' name 
 reading and digest apply to it unchanged; nothing here starts a run or calls a model.
 
 Rules:
-- Only ``www.sec.gov`` and ``data.sec.gov`` are reached. Every address is built here; the browser
-  never sends an address. Each fetch is Signal's (``signal.fetch.fetch_document``): https only,
-  public addresses only, the connection pinned to the checked address, and a redirect to any
-  other host refused before it is looked up.
+- Only ``www.sec.gov`` and ``data.sec.gov`` are reached. Every address is built here from a
+  registrant number (1 to 10 digits), a filing number (``0001590895-26-000010``) and a document
+  name the filing's own index lists; the browser never sends an address. Each fetch is Signal's
+  (``signal.fetch.fetch_document``): https only, public addresses only, the connection pinned to
+  the checked address, and a redirect to any other host refused before it is looked up.
 - The SEC asks every automated client to say who is asking. The contact is the one the owner set
   for Signal (``signal filings contact``), sent to the SEC host only; with none set nothing is
   fetched. Every request takes Signal's one-per-second slot (``filings.claim_slot``), shared with
@@ -22,7 +23,8 @@ Rules:
   ask the SEC again. A desk makes at most ``SLOTS`` SEC requests at once and refuses the next. A
   document is fetched each time it is asked for.
 - A fetched file's origin (``public_origin.Origin``) is recorded beside the submission's files
-  (``MANIFEST``). An origin is shown only while the stored file still has the fetched bytes.
+  (``MANIFEST``) and, at Submit, kept for the run (``kept_for_run``). An origin is shown only
+  while the stored file still has the fetched bytes.
 
 Default selection (ruling, rule 6): the latest annual report filed by the as-of date, each
 quarterly report filed after it, and each 8-K with item 2.02 (results) filed after it. For such
@@ -43,7 +45,8 @@ import socket
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from html.parser import HTMLParser
@@ -65,6 +68,7 @@ __all__ = [
     "documents",
     "fetch_into",
     "filings_of",
+    "kept_for_run",
     "listed",
     "search",
     "status",
@@ -725,6 +729,39 @@ def listed(layout: Layout, sid: str) -> list[dict[str, str]]:
     """The fetched files the submission still holds as fetched, each with its stored name."""
     held = public_origin.submission_records(submissions.files_folder(layout, sid))
     return [{"name": origin.name, **origin.shown()} for origin in held]
+
+
+def carried(layout: Layout, sid: str, run_id: str) -> None:
+    """After a carry, the earlier run's origins for the files now held with the same bytes."""
+    earlier = public_origin.read_run(layout.engine, run_id)
+    if not earlier:
+        return
+    files = submissions.files_folder(layout, sid)
+    held = public_origin.still_held(earlier, files)
+    with _MANIFEST_LOCK:
+        names = {origin.name for origin in held}
+        kept = [origin for origin in _read_manifest(files.parent) if origin.name not in names]
+        if held:
+            public_origin.write_atomic(files.parent / MANIFEST, public_origin.dumps([*kept, *held]))
+
+
+@contextmanager
+def kept_for_run(layout: Layout, run_id: str, sealed: Path) -> Iterator[None]:
+    """Keep the origins of the sealed files that still hold the fetched bytes for a new run,
+    then run the body (which saves the run's record); if the body fails they are removed again.
+    Nothing is written when no fetched file is among them."""
+    held = public_origin.still_held(_read_manifest(sealed.parent), sealed)
+    if not held:
+        yield
+        return
+    path = public_origin.run_file(layout.engine, run_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    public_origin.write_atomic(path, public_origin.dumps(held))
+    try:
+        yield
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def ask_of(body: object) -> Ask:

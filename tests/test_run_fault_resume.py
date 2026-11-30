@@ -2064,3 +2064,54 @@ def test_run_activity_truncated_or_missing_events_agrees_resumable(
     reply_miss = run_activity.reply(lay, old.id).body
     assert ended_miss.get("resumable") is True
     assert reply_miss.get("resumable") is True
+
+
+def _kept_origin(lay: Any, run_id: str) -> str:
+    """A kept SEC origin for one of the run's drop files, as if it had been fetched (SYNTHETIC
+    record: the file is the synthetic issuer pack's; the address and filing number are made up)."""
+    from deploy_workflow import public_origin
+
+    drop = lay.drops / run_id
+    name = min(p.name for p in drop.iterdir() if p.is_file() and p.name != "context.json")
+    origin = public_origin.Origin(
+        name=name,
+        sha256=hashlib.sha256((drop / name).read_bytes()).hexdigest(),
+        provider=public_origin.PROVIDER_SEC,
+        url="https://www.sec.gov/Archives/edgar/data/1/000000000126000001/a.htm",
+        cik="0000000001",
+        accession="0000000001-26-000001",
+        form="10-K",
+        filed="2025-03-01",
+        document="a.htm",
+        document_type="10-K",
+        fetched_at="2026-11-30T09:15:00Z",
+    )
+    kept = public_origin.run_file(lay.engine, run_id)
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_bytes(public_origin.dumps([origin]))
+    return name
+
+
+def test_a_resume_keeps_the_fetched_files_origins_and_a_rollback_removes_them(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adversarial review M2: the real resume path (`stage_resume_files`) copies the kept origins
+    to the new run id with its drop folder; a resume whose record cannot be saved leaves none."""
+    from deploy_workflow import public_origin
+
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-2")
+    lay = layout(root)
+    name = _kept_origin(lay, old.id)
+    p = scheduler.issue_resume_preview(old.id)
+    with (
+        mock.patch.object(runs, "save", side_effect=OSError("disk full")),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
+    assert sorted(f.name for f in (lay.engine / public_origin.FOLDER).iterdir()) == [
+        f"{old.id}.json"
+    ]
+    p = scheduler.issue_resume_preview(old.id)
+    resumed = scheduler.resume(old.id, p["digest"], submitted_by="Alex M")
+    assert [o.name for o in public_origin.read_run(lay.engine, resumed.id)] == [name]
+    assert [o.name for o in public_origin.read_run(lay.engine, old.id)] == [name]
