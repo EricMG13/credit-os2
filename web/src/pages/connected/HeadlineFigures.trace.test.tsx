@@ -233,7 +233,7 @@ describe("the headline figures on Overview", () => {
         expect(controls[0]).toHaveAccessibleName(`Show sources for ${name}`);
         fireEvent.click(controls[0] as HTMLElement);
         const drawer = await screen.findByRole("dialog");
-        expect(drawer).toHaveTextContent(`Handoff line ${String(line)}`);
+        expect(drawer).toHaveTextContent(`Source table row ${String(line)}`);
         fireEvent.click(within(drawer).getAllByRole("button", { name: "Close" })[0] as HTMLElement);
         await waitFor(() => {
           expect(screen.queryByRole("dialog")).toBeNull();
@@ -254,7 +254,7 @@ describe("the headline figures on Overview", () => {
       expect(gap).not.toHaveTextContent(/\$0m|\b0\b/);
       const control = within(gap).getByRole("button", { name: "Show sources for Adjusted EBITDA" });
       fireEvent.click(control);
-      expect(await screen.findByRole("dialog")).toHaveTextContent("Handoff line 55");
+      expect(await screen.findByRole("dialog")).toHaveTextContent("Source table row 55");
     },
   );
 
@@ -269,7 +269,7 @@ describe("the headline figures on Overview", () => {
       fireEvent.click(
         within(net).getByRole("button", { name: "Show sources for Net debt / EBITDA" }),
       );
-      expect(await screen.findByRole("dialog")).toHaveTextContent("Handoff line 25");
+      expect(await screen.findByRole("dialog")).toHaveTextContent("Source table row 25");
       fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0] as HTMLElement);
       await waitFor(() => {
         expect(screen.queryByRole("dialog")).toBeNull();
@@ -279,7 +279,7 @@ describe("the headline figures on Overview", () => {
       fireEvent.click(
         within(gap).getByRole("button", { name: "Show sources for Adjusted EBITDA" }),
       );
-      expect(await screen.findByRole("dialog")).toHaveTextContent("Handoff line 55");
+      expect(await screen.findByRole("dialog")).toHaveTextContent("Source table row 55");
     },
   );
 
@@ -291,7 +291,7 @@ describe("the headline figures on Overview", () => {
     expect(gap).toHaveTextContent("FY2024: not shown here, the cell is not one figure");
     expect(gap).not.toHaveTextContent(/not supplied/i);
     fireEvent.click(within(gap).getByRole("button", { name: "Show sources for Adjusted EBITDA" }));
-    expect(await screen.findByRole("dialog")).toHaveTextContent("Handoff line 55");
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Source table row 55");
   });
 
   it(
@@ -347,7 +347,7 @@ describe("the headline figures on Overview", () => {
       fireEvent.click(
         within(gap).getByRole("button", { name: "Show sources for Adjusted EBITDA" }),
       );
-      expect(await screen.findByRole("dialog")).toHaveTextContent("Handoff line 55");
+      expect(await screen.findByRole("dialog")).toHaveTextContent("Source table row 55");
     },
   );
 });

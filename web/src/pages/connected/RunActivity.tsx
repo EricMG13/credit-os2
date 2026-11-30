@@ -180,7 +180,7 @@ export function RunActivity({ mode }: { mode?: Mode }) {
   const endedTotal = Math.max(read?.ended_total ?? 0, ended.length);
   const none = running.length + waiting.length + ended.length === 0;
   return (
-    <>
+    <div className="cs-ops-page">
       <PageHeader
         title="Run activity"
         badges={
@@ -197,10 +197,10 @@ export function RunActivity({ mode }: { mode?: Mode }) {
         role="region"
         aria-label="Runs"
         tabIndex={-1}
-        className="mt-6 grid min-w-0 gap-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        className="grid min-w-0 gap-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       >
         {read && !none && (
-          <dl className="flex flex-wrap items-baseline gap-x-8 gap-y-2">
+          <dl className="cs-ops-card grid grid-cols-1 gap-3 sm:grid-cols-3">
             {(
               [
                 ["Running", running.length],
@@ -208,7 +208,7 @@ export function RunActivity({ mode }: { mode?: Mode }) {
                 ["Ended without a report", endedTotal],
               ] as const
             ).map(([term, count]) => (
-              <div key={term} className="flex items-baseline gap-2">
+              <div key={term} className="cs-ops-kpi flex-row items-baseline justify-between gap-2">
                 <dt className="text-small text-text-tertiary">{term}</dt>
                 <dd>
                   <Figure className="text-h4 font-medium">{String(count)}</Figure>
@@ -220,7 +220,7 @@ export function RunActivity({ mode }: { mode?: Mode }) {
         {read === undefined && !failed && (
           <div role="status" aria-label="Loading run activity" className="grid gap-4">
             {["Running", "Ended without a report"].map((title) => (
-              <Tile key={title} span={12} label={`${title}, loading`}>
+              <Tile key={title} span={12} label={`${title}, loading`} className="cs-ops-card">
                 <Skeleton lines={4} />
               </Tile>
             ))}
@@ -242,7 +242,7 @@ export function RunActivity({ mode }: { mode?: Mode }) {
           </Alert>
         )}
         {failed && read === undefined && (
-          <Tile span={12} label="Runs unknown">
+          <Tile span={12} label="Runs unknown" className="cs-ops-card">
             <GapNote>Which runs are in flight, waiting or stopped is not known.</GapNote>
           </Tile>
         )}
@@ -267,11 +267,13 @@ export function RunActivity({ mode }: { mode?: Mode }) {
           )
         ) : null}
         {read && none && (
-          <Empty title={read.unreadable ? "No active runs listed" : "No run in progress"}>
-            {read.unreadable
-              ? "Other runs may be in progress if their records could not be read."
-              : "No run is running or waiting. Finished runs are in the library."}
-          </Empty>
+          <div className="cs-ops-card">
+            <Empty title={read.unreadable ? "No active runs listed" : "No run in progress"}>
+              {read.unreadable
+                ? "Other runs may be in progress if their records could not be read."
+                : "No run is running or waiting. Finished runs are in the library."}
+            </Empty>
+          </div>
         )}
         {running.length > 0 && (
           <RunGroup title="Running" group="running" count={running.length}>
@@ -324,6 +326,6 @@ export function RunActivity({ mode }: { mode?: Mode }) {
           </TextLink>
         )}
       </div>
-    </>
+    </div>
   );
 }

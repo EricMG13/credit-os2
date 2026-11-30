@@ -11,7 +11,7 @@ function serve() {
       Response.json(
         address === "/signal/api/snapshot?format=2"
           ? sample
-          : { catalogue: { real: [] }, workspace: {} },
+          : { catalogue: { real: [] }, workspace: { runs: {} } },
       ),
     ),
   );
@@ -48,9 +48,13 @@ describe("where the server hosts Signal", () => {
     ]);
     expect(rail().getByRole("link", { name: "Signal" })).toHaveAttribute("aria-current", "page");
     expect(rail().getByRole("link", { name: "Library" })).not.toHaveAttribute("aria-current");
-    // The frame fills the page region: the shell leaves its padding out, as in the design reference.
+    // The frame fills the page region: CleanShell bleed leaves padding out, and SignalLive reads the library bridge once.
+    expect(screen.getByRole("main")).toHaveClass("cs-main", "cs-main-bleed");
     expect(screen.getByRole("main").className).not.toMatch(/\bp-\d/);
-    expect(fetch.mock.calls.map(([address]) => address)).toEqual(["/signal/api/snapshot?format=2"]);
+    expect(fetch.mock.calls.map(([address]) => address)).toEqual([
+      "/signal/api/snapshot?format=2",
+      "/connected/library",
+    ]);
   });
 
   it("lists Signal on the other pages, where it is not the current area", async () => {
@@ -84,7 +88,8 @@ describe("without one", () => {
     render(<ConnectedApp path="/signal" mode="live" {...flags} />);
     expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
     expect(rail().queryByRole("link", { name: "Signal" })).toBeNull();
-    expect(screen.getByRole("main").className).toMatch(/\bp-4\b/);
+    expect(screen.getByRole("main")).toHaveClass("cs-main");
+    expect(screen.getByRole("main")).not.toHaveClass("cs-main-bleed");
     expect(fetch).not.toHaveBeenCalled();
   });
 });
