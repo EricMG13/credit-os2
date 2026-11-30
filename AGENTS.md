@@ -41,13 +41,14 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   a purpose report opened in the print dialog) and shows no contents of the files.
 - Analytical modules own analysis and inter-module Markdown communication.
   Markdown handoffs are intermediate artifacts, not completion of the user task.
-- CP-8 runs last in a run with an earlier listed run of the same issuer and pathway and compares
-  the two: values, periods, assumptions, conclusions, sources and limitations. A custom run is
-  compared only with an earlier custom run of the same issuer and the same completed modules; a
-  preset run is never the base of a custom run, nor the reverse. Its handoff is
-  shown in the issuer library's Changes page.
-  It explains material changes and unresolved differences. The imported investment
-  decision post-mortem/calibration task is superseded; it is not an input gate.
+- CP-8 runs last when the issuer has eligible completed history. D-01/R2 admits earlier listed
+  preset and purpose runs of the same issuer and case kind across pathways through the current
+  as-of date. A custom run admits only earlier custom runs with the same completed modules.
+  Compare the latest 25 eligible priors in chronological order, label every pathway, disclose
+  overflow and retain the immediate-prior comparison of values, periods, assumptions, conclusions,
+  sources and limitations. An explicit prior folder selects that single eligible run. `--prior none`
+  skips CP-8. Pin the history for resume. The issuer library's Changes page presents its handoff.
+  See `docs/rulings/2026-11-30-cp8-history.md` for the full rule.
 - CP-MEMO is replaced by the actual deliverables. Do not schedule a separate
   memo analytical module; the delivery process assembles outputs from handoffs.
 - The delivery process reads those handoffs and reuses Deploy Workflow's existing
