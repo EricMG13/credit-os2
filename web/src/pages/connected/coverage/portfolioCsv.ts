@@ -325,10 +325,10 @@ function readLatestNumericMetric(
   if (!run) return { value: null, period: null };
   const periods = periodsOf(data, [issuer], fieldId);
   if (periodsOrdered(data, [issuer], fieldId)) periods.reverse();
-  const reported = periods.filter((period) => periodPlace(period)?.reported);
-  const candidatePeriods = reported.length > 0 ? reported : periods;
+  // Stable sort keeps the time order within each group, with reported periods tried first.
+  periods.sort((a, b) => Number(Boolean(periodPlace(b)?.reported)) - Number(Boolean(periodPlace(a)?.reported)));
   const allFacts = factsOf(data, run.key, fieldId);
-  for (const period of candidatePeriods) {
+  for (const period of periods) {
     if (allFacts.filter((fact) => fact.period === period).length > 1) {
       return { value: null, period: null };
     }
