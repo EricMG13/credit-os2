@@ -91,7 +91,7 @@ describe("authenticated Settings sections", () => {
     const row = await screen.findByRole("row", { name: /Freight Monitor/ });
     fireEvent.click(within(row).getByRole("button", { name: "Approve" }));
     expect(await screen.findByText("Source approved.")).toBeInTheDocument();
-    expect(service.calls).toEqual([
+    expect(service.signalCalls()).toEqual([
       "GET /signal/api/snapshot?format=2",
       "POST /signal/api/admin/sources/6/approve",
       "GET /signal/api/snapshot?format=2",

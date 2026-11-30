@@ -168,7 +168,7 @@ function Header({
 function Note({ thread }: { thread: SignalThreadSummary }) {
   if (thread.note === null) throw new Error("a note item holds no note");
   return (
-    <article className="flex items-start gap-3 py-6">
+    <article className="cs-sig-card flex items-start gap-3 py-6">
       <Avatar size="sm" initials={thread.sharedBy.initials} />
       <div className="min-w-0 flex-1">
         <h2 className="text-small font-semibold text-text-primary">{thread.sharedBy.label}</h2>
@@ -261,7 +261,7 @@ export function GroupPage({
     <>
       <Header group={group} writer={writer} stories={scene.snapshot.feed.stories} />
       {group.threads.length === 0 ? (
-        <EmptyState className="py-12">
+        <EmptyState className="cs-sig-empty-card py-12">
           <EmptyState.Header>
             <EmptyState.FeaturedIcon />
           </EmptyState.Header>

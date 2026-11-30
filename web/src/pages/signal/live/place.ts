@@ -15,8 +15,11 @@ type Place = { matched: ReturnType<typeof matchRoute>; at: ViewAt | null };
  * group's home. The service delivers the one scene, so an address in any other matches nothing.
  */
 export function placeOf(hash: string): Place {
-  const bare = ["", "/signal"].includes(hash.endsWith("/") ? hash.slice(0, -1) : hash);
-  const matched = matchRoute(bare ? HOME : hash, signalRoutes);
+  const queryStart = hash.indexOf("?");
+  const rawPath = queryStart >= 0 ? hash.slice(0, queryStart) : hash;
+  const trimmed = rawPath.endsWith("/") ? rawPath.slice(0, -1) : rawPath;
+  const bare = ["", "/signal"].includes(trimmed) || (trimmed === "/feed" && queryStart >= 0);
+  const matched = matchRoute(bare ? HOME : rawPath, signalRoutes);
   if (matched === null || matched.params["scene"] !== LIVE_SCENE)
     return { matched: null, at: null };
   return { matched, at: viewAtOf(matched.params) };

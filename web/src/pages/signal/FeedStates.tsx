@@ -114,7 +114,7 @@ export function EmptyNote({
   children?: ReactNode;
 }) {
   return (
-    <EmptyState className="mt-4 py-12">
+    <EmptyState className="cs-sig-empty-card mt-4 p-8 py-12">
       <EmptyState.Header>
         <EmptyState.FeaturedIcon />
       </EmptyState.Header>

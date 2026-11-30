@@ -10,10 +10,12 @@ import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-m
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { CloseButton } from "@/components/base/buttons/close-button";
+import { LibraryUnfurlCard, useLibraryIssuer } from "./live/libraryBridge";
 import { PHONE_TARGETS } from "./parts/classes";
 
 export function ChannelPanel({
   place,
+  issuerName,
   unread,
   open,
   onOpenChange,
@@ -22,6 +24,8 @@ export function ChannelPanel({
 }: {
   /** The channel item the page is on, by its name in the list; null where the address names none. */
   place: string | null;
+  /** The issuer's name when the page is on an issuer room; null on every other route. */
+  issuerName: string | null;
   /** Something in the list carries an unread mark. */
   unread: boolean;
   open: boolean;
@@ -30,6 +34,7 @@ export function ChannelPanel({
   /** The channel list. */
   children: ReactNode;
 }) {
+  const libraryIssuer = useLibraryIssuer(issuerName ?? "");
   const label = ["Channels", place === null ? null : `: ${place}`, unread ? ". Unread" : null];
   return (
     // The strip stays at the top of the scrolling region, ahead of the padded page, as tall as the
@@ -63,6 +68,11 @@ export function ChannelPanel({
           dialogClassName={`gap-0 ${PHONE_TARGETS}`}
         >
           <CloseButton label="Close channels" className="absolute top-3 right-3 z-1" />
+          {libraryIssuer === null ? null : (
+            <div className="border-b border-border-hairline px-4 pt-12 pb-3">
+              <LibraryUnfurlCard issuer={libraryIssuer} />
+            </div>
+          )}
           {children}
         </SlideoutMenu>
       </SlideoutMenu.Trigger>

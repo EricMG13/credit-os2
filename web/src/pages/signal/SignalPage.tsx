@@ -274,6 +274,7 @@ function issuerFor({ scene, params, follow, save, writer }: FeedFor, live: boole
           keywords: [],
           library: held?.libraryKey == null ? null : LIBRARY[live ? "live" : "sample"],
         }}
+        issuerRoom
       />
     ),
   };
