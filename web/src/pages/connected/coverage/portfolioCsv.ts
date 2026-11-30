@@ -1,12 +1,13 @@
 import {
-  commonPeriod,
   factAt,
   factsOf,
   latestRun,
   periodsOf,
+  periodsOrdered,
   type Coverage,
   type Issuer,
 } from "../coverageData";
+import { periodPlace } from "../reportView";
 
 export type HoldingInput = {
   issuer: string;
@@ -322,11 +323,10 @@ function readLatestNumericMetric(
 ): { value: number | null; period: string | null } {
   const run = latestRun(issuer);
   if (!run) return { value: null, period: null };
-  const preferred = commonPeriod(data, [issuer], fieldId);
-  const ordered = periodsOf(data, [issuer], fieldId).reverse();
-  const candidatePeriods = preferred
-    ? [preferred, ...ordered.filter((period) => period !== preferred)]
-    : ordered;
+  const periods = periodsOf(data, [issuer], fieldId);
+  if (periodsOrdered(data, [issuer], fieldId)) periods.reverse();
+  const reported = periods.filter((period) => periodPlace(period)?.reported);
+  const candidatePeriods = reported.length > 0 ? reported : periods;
   const allFacts = factsOf(data, run.key, fieldId);
   for (const period of candidatePeriods) {
     if (allFacts.filter((fact) => fact.period === period).length > 1) {
