@@ -7,4 +7,4 @@ Run `final-audit-sweep-2026-11-30`, revision 1. Current GitHub main and fixed co
 - [x] Stage 2. Independently reviewed and integrated four selected repairs. Sealed `7fb40772add1510580b35aac7a97d9b87a88f7bc` after the changed-code gate and targeted checks.
 - [x] Stage 3. Rebuilt the sealed tree twice and captured fresh production, browser and scoped CI baselines. Two independent reviewers ranked one qualifying trial.
 - [x] Stage 4. Trialed PERF-001 and reverted it when the protected paired timing gate could not be verified. Final code candidate `a1faf4d3eb329bdc8779ea091fbca284f4def185` has the exact Stage 2 tree.
-- [ ] Stage 5. Final build, static gates, fast Python tests, merged Vitest, file gates, secrets, Chrome and Edge connected proof, and paired Forecast review passed. Independent whole-branch review was CLEAN, H0/M0/L0. Draft PR publication is underway.
+- [x] Stage 5. Final build, static gates, fast Python tests, merged Vitest, file gates, secrets, Chrome and Edge connected proof, and paired Forecast review passed. Independent whole-branch review was CLEAN, H0/M0/L0. [Draft PR #230](https://github.com/EricMG13/credit-os2/pull/230) is open.
