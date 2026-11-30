@@ -130,22 +130,22 @@ function stat(
   // the handoff on the page (headlineSources gives a row only when its cell equals the figure).
   if (!stated(figure) || !source || source.reason !== undefined)
     return { label: name, value: null, gap: gapWords(source), trace: trace(name, source) };
-  const direction = figure.change == null ? "none" : tone(key, figure.change);
+  const prior = figure.prior?.value.trim() ? figure.prior : undefined;
+  const direction =
+    prior && figure.change != null ? tone(key, figure.change, figure.value, prior.value) : "none";
   const basis = basisLine(figure);
   return {
     label: name,
     value: withUnit(figure.value, figure.unit),
-    ...(figure.prior && {
-      prior: `${withUnit(figure.prior.value, figure.unit)} in ${figure.prior.period}`,
+    ...(prior && {
+      prior: `${withUnit(prior.value, figure.unit)} in ${prior.period}`,
     }),
-    ...(figure.prior && figure.change != null && { delta: changeText(figure.change, figure.unit) }),
+    ...(prior && figure.change != null && { delta: changeText(figure.change, figure.unit) }),
     ...((direction === "better" || direction === "worse") && { tone: direction }),
     mark: (
       <span className="flex items-end justify-between gap-2">
         {basis && <span className="text-caption text-text-tertiary">{basis}</span>}
-        {figure.prior && (
-          <TwoPoint name={name} prior={figure.prior} current={figure} direction={direction} />
-        )}
+        {prior && <TwoPoint name={name} prior={prior} current={figure} direction={direction} />}
       </span>
     ),
     trace: trace(name, source),

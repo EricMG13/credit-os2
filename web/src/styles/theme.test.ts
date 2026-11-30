@@ -234,6 +234,16 @@ describe("theme.css", () => {
       .map((f) => path.relative(webRoot, f));
     expect(offenders).toEqual([]);
   });
+
+  it("is the only non-test file under web/src with raw rgb/rgba/hsl/hsla/oklch colour functions", () => {
+    const RAW_COLOR_FN = /\b(?:rgb|rgba|hsl|hsla|oklch)\s*\(/i;
+    const offenders = walk(path.resolve(webRoot, "src"))
+      .filter((f) => path.relative(here, f) !== "theme.css")
+      .filter((f) => !/\.(?:test|spec|fixture)\.[jt]sx?$/.test(f))
+      .filter((f) => RAW_COLOR_FN.test(readFileSync(f, "utf8")))
+      .map((f) => path.relative(webRoot, f));
+    expect(offenders).toEqual([]);
+  });
 });
 
 describe("signal scales", () => {
@@ -327,6 +337,17 @@ describe("signal scales", () => {
           ratio(hex, tokenHex("Surface", ground)),
           `${mark} on ${ground}`,
         ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("keeps coloured glyphs and ink text legible on the ruled direction tints", () => {
+    for (const direction of ["better", "worse"]) {
+      const token = (name: string) => need(rows.find((row) => row.token === name)?.hex, name);
+      const ground = token(`scale-${direction}-2`);
+      expect(ratio(token(`${direction}-mark`), ground)).toBeGreaterThanOrEqual(3);
+      for (const ink of ["text-primary", "text-secondary"]) {
+        expect(ratio(tokenHex("Text", ink), ground)).toBeGreaterThanOrEqual(4.5);
       }
     }
   });

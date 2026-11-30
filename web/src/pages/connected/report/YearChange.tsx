@@ -15,14 +15,18 @@ export function YearChange({
   change,
   unit,
   prior,
+  current,
+  priorValue,
 }: {
   metricKey: string;
   change: string;
   unit?: string | null;
   prior: string;
+  current?: string | number | null;
+  priorValue?: string | number | null;
 }) {
   const sign = changeSign(change);
-  const kind = tone(metricKey, change);
+  const kind = tone(metricKey, change, current ?? null, priorValue ?? null);
   return (
     <p
       className={`cs-num flex min-w-0 flex-wrap items-center gap-x-1 text-sm tabular-nums ${colour[kind]}`}

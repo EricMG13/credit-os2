@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../pages/connected/LibraryIndex";
 import { CleanShell, useRegisterQuickItems } from "./CleanShell";
-import { CommandPalette, type PaletteDestination } from "./CommandPalette";
+import { CommandPalette, safeHref, type PaletteDestination } from "./CommandPalette";
 
 afterEach(() => {
   cleanup();
@@ -386,5 +386,103 @@ describe("CleanShell", () => {
       </CleanShell>,
     );
     expect(screen.queryByRole("option", { name: /RV Book/ })).toBeNull();
+  });
+
+  it("sanitizes hrefs in safeHref, CleanShell links, and CommandPalette options", () => {
+    expect(safeHref("/")).toBe("/");
+    expect(safeHref("/coverage?tab=1")).toBe("/coverage?tab=1");
+    expect(safeHref("?q=atlas")).toBe("?q=atlas");
+    expect(safeHref("#main")).toBe("#main");
+    for (const bad of [
+      "",
+      "javascript:alert(1)",
+      "data:text/html,<script>",
+      "//evil.example/path",
+      "/\\evil.example/path",
+      "https://evil.example/",
+      "\n/coverage",
+      "\u0000/coverage",
+      "\u007f/coverage",
+    ]) {
+      expect(safeHref(bad), bad).toBe("#");
+    }
+
+    render(
+      <CleanShell
+        current="library"
+        sections={[{ area: "library", href: "javascript:alert(1)" }]}
+        action={{ href: "//evil.example", label: "Start run" }}
+        quickItems={[
+          {
+            id: "bad-item",
+            label: "Bad link",
+            href: "javascript:void(0)",
+            group: "Issuers",
+          },
+        ]}
+      >
+        <p>Body</p>
+      </CleanShell>,
+    );
+    expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("href", "#");
+    expect(screen.getByRole("link", { name: "Start run" })).toHaveAttribute("href", "#");
+    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    expect(screen.getByRole("option", { name: /Bad link/ })).toHaveAttribute("href", "#");
+  });
+
+  it("mounts zero listbox or empty-status DOM nodes when CommandPalette is closed and gates ARIA", () => {
+    const { container, rerender } = render(
+      <CommandPalette open={false} items={PALETTE_ITEMS} onClose={vi.fn()} />,
+    );
+    expect(container.querySelector("ul[role='listbox']")).toBeNull();
+    expect(container.querySelector("[role='option']")).toBeNull();
+    expect(container.querySelector("[role='status']")).toBeNull();
+    const input = container.querySelector("input[role='combobox']");
+    expect(input).toHaveAttribute("aria-expanded", "false");
+    expect(input).not.toHaveAttribute("aria-controls");
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+
+    rerender(<CommandPalette open={false} items={[]} onClose={vi.fn()} />);
+    expect(container.querySelector("[role='status']")).toBeNull();
+  });
+
+  it("groups options under headings and runs item-level onSelect on click or Enter without reload", () => {
+    const onClose = vi.fn();
+    const itemSelect = vi.fn();
+    const grouped: PaletteDestination[] = [
+      dest("lib", "Library"),
+      { id: "act", label: "Start run", href: "/start", group: "Actions" },
+      {
+        id: "iss-1",
+        label: "Draft Issuer",
+        href: "/?q=Draft",
+        group: "Issuers",
+        onSelect: itemSelect,
+      },
+    ];
+    const { rerender } = render(<CommandPalette open items={grouped} onClose={onClose} />);
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getAllByText("Destinations")).toHaveLength(2);
+    expect(within(listbox).getAllByText("Actions")).toHaveLength(2);
+    expect(within(listbox).getAllByText("Issuers")).toHaveLength(2);
+
+    const issuerOption = screen.getByRole("option", { name: /Draft Issuer/ });
+    // Modifier click preserves native link behaviour and does not trigger item.onSelect.
+    fireEvent.click(issuerOption, { metaKey: true });
+    expect(itemSelect).not.toHaveBeenCalled();
+
+    const normalClick = fireEvent.click(issuerOption);
+    expect(normalClick).toBe(false);
+    expect(itemSelect).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalled();
+
+    // Reopen the controlled dialog before exercising the keyboard journey.
+    rerender(<CommandPalette open={false} items={grouped} onClose={onClose} />);
+    rerender(<CommandPalette open items={grouped} onClose={onClose} />);
+    const combobox = screen.getByRole("combobox");
+    fireEvent.keyDown(combobox, { key: "ArrowDown" });
+    fireEvent.keyDown(combobox, { key: "ArrowDown" });
+    fireEvent.keyDown(combobox, { key: "Enter" });
+    expect(itemSelect).toHaveBeenCalledTimes(2);
   });
 });

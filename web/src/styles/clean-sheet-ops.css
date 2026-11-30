@@ -35,9 +35,9 @@
     border: 1px solid var(--cs-accent-edge);
     background-image: linear-gradient(
       135deg,
-      rgb(239 246 255 / 0.9) 0%,
-      rgb(255 255 255) 58%,
-      rgb(248 250 252) 100%
+      var(--cs-accent-soft) 0%,
+      var(--cs-surface) 58%,
+      var(--cs-surface-muted) 100%
     );
     padding: 28px;
     box-shadow: var(--cs-shadow-card);

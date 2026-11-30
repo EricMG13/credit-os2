@@ -5,7 +5,7 @@ import { LibraryMetricTile } from "@/pages/library/parts/MetricTile";
 import { ModelMetricTile } from "@/pages/model/parts/MetricTile";
 import { ProgressSteps } from "@/components/steps/ProgressSteps";
 import { Timeline } from "@/components/timeline/Timeline";
-it("uses the same40px metric token,12px radius,24px padding and shadow across all three metric cards", () => {
+it("uses the same 40px metric token, 8px radius, 24px padding and hairline border without shadow across all three metric cards", () => {
   render(
     <>
       <MetricCard label="Kit figure" value="0" />
@@ -34,7 +34,8 @@ it("uses the same40px metric token,12px radius,24px padding and shadow across al
   );
   for (const label of ["Kit figure", "Library figure", "Model figure"]) {
     const card = screen.getByText(label).closest("article,li");
-    expect(card).toHaveClass("rounded-ds-sm", "p-6", "shadow-xs");
+    expect(card).toHaveClass("rounded-ds-sm", "p-6", "border-border-subtle");
+    expect(card).not.toHaveClass("shadow-xs");
     expect(card?.querySelector(".text-metric")).not.toBeNull();
   }
   expect(screen.getByText("0")).toBeVisible();

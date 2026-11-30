@@ -84,7 +84,7 @@ export function MetricCard({
 }: MetricCardProps) {
   return (
     <Component
-      className={`group/trace relative min-w-0 rounded-ds-sm border border-border-subtle bg-surface-card p-6 shadow-xs${alignInGrid ? " lg:row-span-3 lg:grid lg:grid-rows-subgrid lg:gap-y-2" : ""}`}
+      className={`group/trace relative min-w-0 rounded-ds-sm border border-border-subtle bg-surface-card p-6${alignInGrid ? " lg:row-span-3 lg:grid lg:grid-rows-subgrid lg:gap-y-2" : ""}`}
     >
       <div className={`flex flex-col gap-2${alignInGrid ? " lg:contents" : ""}`}>
         <div className="flex items-start justify-between gap-2">

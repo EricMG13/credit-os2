@@ -262,10 +262,15 @@ const SIGNAL_KEY = new Map([
 ]);
 
 /** Better or worse only for a change that is printed, has a direction, and a measure the owner's table knows. */
-function toneOf(label: string, change: Change | null): Tone {
+function toneOf(
+  label: string,
+  change: Change | null,
+  current?: number | null,
+  prior?: number | null,
+): Tone {
   const key = SIGNAL_KEY.get(label.trim().replace(/\s+/g, " ").toLowerCase());
   if (!key || !change || change.sign === null) return "none";
-  return tone(key, `${change.sign < 0 ? "-" : ""}${String(change.magnitude)}`);
+  return tone(key, `${change.sign < 0 ? "-" : ""}${String(change.magnitude)}`, current, prior);
 }
 
 type PairInput = Omit<Pair, "change" | "tone" | "others"> & {
@@ -282,7 +287,12 @@ function pairOf({ unit, statedCell, others = [], ...parts }: PairInput): Pair {
     unit,
     statedCell,
   );
-  return { ...parts, change, tone: toneOf(parts.label, change), others };
+  return {
+    ...parts,
+    change,
+    tone: toneOf(parts.label, change, parts.current.value, parts.prior.value),
+    others,
+  };
 }
 
 const stated = (one: Side) => one.kind === "number";

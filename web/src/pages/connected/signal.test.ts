@@ -13,3 +13,22 @@ describe("signal answer key", () => {
     expect(tone(key, change)).toBe(expected);
   });
 });
+
+describe("negative multiples are neutral", () => {
+  it("returns none when current or prior multiple is negative", () => {
+    expect(tone("net_leverage", "-0.86", "-1.36", "-0.50")).toBe("none");
+    expect(tone("net_leverage", "-2.00", "-0.50", "1.50")).toBe("none");
+    expect(tone("net_leverage", "2.00", "1.50", "-0.50")).toBe("none");
+    expect(tone("leverage", "-0.50", "−1.20", "−0.70")).toBe("none");
+    expect(tone("coverage", "0.50", "-0.20", "-0.70")).toBe("none");
+  });
+
+  it("uses the positive-only leverage rule and the non-negative cover rule", () => {
+    expect(tone("net_leverage", "-0.75", "2.25", "3.00")).toBe("better");
+    expect(tone("net_leverage", "0.50", "0.50", "0.00")).toBe("none");
+    expect(tone("leverage", "-0.50", "0.00", "0.50")).toBe("none");
+    expect(tone("coverage", "0.50", "0.50", "0.00")).toBe("better");
+    expect(tone("leverage", "-0.50", "0.75", " ")).toBe("none");
+    expect(tone("leverage", "-0.50", "unknown", "0.75")).toBe("none");
+  });
+});

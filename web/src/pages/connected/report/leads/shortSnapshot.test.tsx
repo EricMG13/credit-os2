@@ -188,7 +188,7 @@ describe("shortSnapshotData: accounting negatives", () => {
     expect(tones(pair("Interest cover", "(2.9x)", "(3.3x)"))).toBe("none");
     expect(tones(pair("Total leverage", "4.88x", "(0.5x)"))).toBe("none");
     expect(tones(pair("Net leverage", "(0.5x)", "4.88x"))).toBe("none");
-    expect(tones(pair("Total leverage", "0.0x", "0.5x"))).toBe("worse");
+    expect(tones(pair("Total leverage", "0.0x", "0.5x"))).toBe("none");
     expect(tones(pair("Interest cover", "2.9x", "3.3x"))).toBe("better");
     // A measure that is not a multiple keeps its own rule: free cash flow across zero is still read.
     expect(tones(pair("Free cash flow", "(1,158)", "(1,160)"))).toBe("worse");

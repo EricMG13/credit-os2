@@ -200,12 +200,14 @@ export function HeadlineFigures({
                 <div className="cs-num font-display text-h3 whitespace-nowrap tabular-nums">
                   {withUnit(figure.value, figure.unit)}
                 </div>
-                {figure.prior && figure.change != null && (
+                {figure.prior?.value.trim() && figure.change != null && (
                   <YearChange
                     metricKey={key}
                     change={figure.change}
                     unit={figure.unit}
                     prior={figure.prior.period}
+                    current={figure.value}
+                    priorValue={figure.prior.value}
                   />
                 )}
                 {figure.period && (

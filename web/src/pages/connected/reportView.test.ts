@@ -585,8 +585,28 @@ describe("overview year-on-year comparator", () => {
   it("compares with the one row exactly a year earlier", () => {
     const m = measures(["Metric", "FY2023", "FY2024", "Unit"], ["4.2", "4.4"], ["300", "275"]);
     expect(change([periods(), m])).toEqual([
-      ["liquidity", { change: "-25", unit: "US$m", prior: "FY2023", key: "liquidity" }],
-      ["leverage", { change: "0.2", unit: "x", prior: "FY2023", key: "leverage" }],
+      [
+        "liquidity",
+        {
+          change: "-25",
+          unit: "US$m",
+          prior: "FY2023",
+          key: "liquidity",
+          current: "275",
+          priorValue: "300",
+        },
+      ],
+      [
+        "leverage",
+        {
+          change: "0.2",
+          unit: "x",
+          prior: "FY2023",
+          key: "leverage",
+          current: "4.4",
+          priorValue: "4.2",
+        },
+      ],
     ]);
   });
 
@@ -643,8 +663,28 @@ describe("overview comparator when the run period is a label", () => {
       metric.yearChange,
     ]);
   const found = [
-    ["liquidity", { change: "-25", unit: "US$m", prior: "FY2023", key: "liquidity" }],
-    ["leverage", { change: "0.2", unit: "x", prior: "FY2023", key: "leverage" }],
+    [
+      "liquidity",
+      {
+        change: "-25",
+        unit: "US$m",
+        prior: "FY2023",
+        key: "liquidity",
+        current: "275",
+        priorValue: "300",
+      },
+    ],
+    [
+      "leverage",
+      {
+        change: "0.2",
+        unit: "x",
+        prior: "FY2023",
+        key: "leverage",
+        current: "4.4",
+        priorValue: "4.2",
+      },
+    ],
   ];
   const none = [
     ["liquidity", undefined],
@@ -1266,6 +1306,8 @@ describe("overview tiles in the run's own reporting currency", () => {
       change: "150",
       unit: "GBPm",
       prior: "H1 2025",
+      current: "1250",
+      priorValue: "1100",
     });
   });
 
@@ -1354,7 +1396,14 @@ describe("overview tiles in the run's own reporting currency", () => {
       value: { kind: "value", at: null, text: "$1,250m" },
       note: "2026-06-30",
       trace: null,
-      yearChange: { key: "liquidity", change: "150", unit: "US$m", prior: "H1 2025" },
+      yearChange: {
+        key: "liquidity",
+        change: "150",
+        unit: "US$m",
+        prior: "H1 2025",
+        current: "1250",
+        priorValue: "1100",
+      },
     });
     expect(liquidity?.line).toBe(12);
   });

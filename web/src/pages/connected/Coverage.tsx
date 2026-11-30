@@ -941,7 +941,7 @@ function Dashboard({ data: served }: { data: Data }) {
       ) : (
         <TrendView data={data} issuers={shown} field={field} />
       )}
-      <p className="reading-copy max-w-3xl text-small text-text-secondary">
+      <p className="reading-copy text-small text-text-secondary">
         Every figure and sentence is as its module wrote it, except those marked computed, which
         this page works out from them by the ruled arithmetic. Views read each issuer’s newest run.
       </p>

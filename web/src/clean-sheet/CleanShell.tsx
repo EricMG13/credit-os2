@@ -18,7 +18,7 @@ import {
   Signal01,
 } from "@untitledui/icons";
 import type { Shell } from "../shell/Shell";
-import { CommandPalette, type PaletteDestination } from "./CommandPalette";
+import { CommandPalette, safeHref, type PaletteDestination } from "./CommandPalette";
 
 const DENSITY_KEY = "credit-os:density";
 
@@ -165,7 +165,7 @@ export function CleanShell(props: Props) {
               {visibleNav.map(({ area, label, href, icon: Icon }) => (
                 <li key={area} className="flex items-center">
                   <a
-                    href={href}
+                    href={safeHref(href)}
                     aria-current={area === props.current ? "page" : undefined}
                     className={`cs-nav-link${area === props.current ? " is-active" : ""}`}
                   >
@@ -217,7 +217,7 @@ export function CleanShell(props: Props) {
           </button>
           {props.headerExtra}
           {props.action && (
-            <a href={props.action.href} className="cs-primary-cta">
+            <a href={safeHref(props.action.href)} className="cs-primary-cta">
               {props.action.label}
             </a>
           )}
