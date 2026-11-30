@@ -2,7 +2,7 @@ import { cx } from "@/utils/cx";
 import { FigureTile, GapTile } from "../kit/LeadFrame";
 import { GapSlot, LINE, Measured, SIZE } from "../kit/marks";
 import { Legend } from "../kit/marks/Legend";
-import { Grid, HALO, HALO_CLASS, TickLabels } from "../kit/marks/parts";
+import { HALO, HALO_CLASS, XScrollFrame, YGrid } from "../kit/marks/parts";
 import type { LeadProps } from "../types";
 import {
   coverChange,
@@ -19,63 +19,79 @@ const LABEL = "Interest cover";
 /** The figure's width before the first measure (and in jsdom): the span-6 tile at 1128 px. */
 const FALLBACK = 508;
 
-function Row({ row, layout }: { row: CoverLayout["rows"][number]; layout: CoverLayout }) {
-  const { mark } = row;
+function Column({ col, layout }: { col: CoverLayout["columns"][number]; layout: CoverLayout }) {
+  const { mark } = col;
   const label = (
     <text
       data-part="label"
-      x="0"
-      y={row.labelY}
+      x={col.x}
+      y={layout.labelTop}
+      textAnchor="middle"
       fontSize={SIZE.label}
       className={cx(
         "font-body",
-        row.latest ? "fill-text-primary font-medium" : "fill-text-secondary",
+        col.latest ? "fill-text-primary font-medium" : "fill-text-secondary",
       )}
     >
-      {row.label}
-    </text>
-  );
-  if (mark.kind !== "value") {
-    const slot = mark.kind === "gap";
-    const first = row.y - 8 + (slot ? 16 : 0) + 12;
-    return (
-      <g data-period={row.label}>
-        {label}
-        {slot && (
-          <GapSlot
-            x={layout.plotLeft}
-            y={row.y - 6}
-            width={layout.plotRight - layout.plotLeft}
-            height={12}
-            reason={mark.reason}
-          />
-        )}
-        <text
-          data-part={slot ? "reason" : "words"}
-          x={layout.plotLeft}
-          y={first}
-          fontSize={SIZE.label}
-          className={cx("font-body", slot ? "fill-gap-text" : "fill-text-secondary")}
-        >
-          {row.lines.map((line, at) => (
-            <tspan key={`${String(at)}-${line}`} x={layout.plotLeft} y={first + at * LINE}>
+      {col.labelLines.length <= 1
+        ? col.label
+        : col.labelLines.map((line, at) => (
+            <tspan key={`${String(at)}-${line}`} x={col.x} y={layout.labelTop + at * LINE}>
               {line}
             </tspan>
           ))}
+    </text>
+  );
+  if (mark.kind === "gap") {
+    return (
+      <g data-period={col.label}>
+        {label}
+        <GapSlot
+          x={col.x - col.gapWidth / 2}
+          y={layout.base - col.gapHeight}
+          width={col.gapWidth}
+          height={col.gapHeight}
+          reason={mark.reason}
+          text={mark.reason}
+        />
+      </g>
+    );
+  }
+  if (mark.kind === "words") {
+    const first = layout.base - 8 - (col.lines.length - 1) * LINE;
+    return (
+      <g data-period={col.label}>
+        {label}
+        <text
+          data-part="words"
+          x={col.x}
+          y={first}
+          textAnchor="middle"
+          fontSize={SIZE.label}
+          className="fill-text-secondary font-body"
+        >
+          {col.lines.length <= 1
+            ? mark.text
+            : col.lines.map((line, at) => (
+                <tspan key={`${String(at)}-${line}`} x={col.x} y={first + at * LINE}>
+                  {line}
+                </tspan>
+              ))}
         </text>
       </g>
     );
   }
-  const cx_ = layout.x(mark.value);
+  const cy = layout.y(mark.value);
+  const valueY = mark.value < 0 ? cy + 19 : cy - 10;
   return (
-    <g data-period={row.label}>
+    <g data-period={col.label}>
       {label}
-      {row.latest ? (
+      {col.latest ? (
         <circle
           data-mark="current"
           data-value={mark.value}
-          cx={cx_}
-          cy={row.y}
+          cx={col.x}
+          cy={cy}
           r="6"
           className="fill-chart-1"
         />
@@ -83,8 +99,8 @@ function Row({ row, layout }: { row: CoverLayout["rows"][number]; layout: CoverL
         <circle
           data-mark="prior"
           data-value={mark.value}
-          cx={cx_}
-          cy={row.y}
+          cx={col.x}
+          cy={cy}
           r="5"
           strokeWidth="2"
           className="fill-surface-card stroke-chart-3"
@@ -92,14 +108,15 @@ function Row({ row, layout }: { row: CoverLayout["rows"][number]; layout: CoverL
       )}
       <text
         data-part="value"
-        x={cx_ + 12}
-        y={row.y + 4}
+        x={col.x}
+        y={valueY}
+        textAnchor="middle"
         fontSize={SIZE.value}
         {...HALO}
         className={cx(
           "font-mono",
           HALO_CLASS,
-          row.latest ? "fill-text-primary font-medium" : "fill-text-secondary",
+          col.latest ? "fill-text-primary font-medium" : "fill-text-secondary",
         )}
       >
         {mark.text}
@@ -108,39 +125,46 @@ function Row({ row, layout }: { row: CoverLayout["rows"][number]; layout: CoverL
   );
 }
 
-function CoverStrip({ cover, width }: { cover: InterestCover; width: number }) {
+function CoverPlot({ cover, width }: { cover: InterestCover; width: number }) {
   const layout = coverLayout(cover, width);
-  const bands = layout.narrow
-    ? layout.rows.map((row) => [row.y - 9, row.y + 9] as const)
-    : [[0, layout.plotBottom] as const];
+  const scrolls = layout.width > width + 1;
   return (
-    <svg
-      viewBox={`0 0 ${String(width)} ${String(layout.height)}`}
-      width="100%"
-      role="img"
-      aria-label={coverReading(cover)}
-      data-layout={layout.narrow ? "narrow" : "wide"}
-      className="block"
-    >
-      <Grid ticks={layout.ticks} x={layout.x} bands={bands} strong={0} />
-      {layout.links.map(({ from, to }) => (
+    <XScrollFrame scrolls={scrolls} label="Interest cover figure, scrolls sideways">
+      <svg
+        viewBox={`0 0 ${String(layout.width)} ${String(layout.height)}`}
+        width={scrolls ? layout.width : "100%"}
+        role="img"
+        aria-label={coverReading(cover)}
+        data-layout={layout.layout}
+        className="block"
+      >
+        <YGrid ticks={layout.ticks} from={layout.from} to={layout.to} strong={null} />
         <line
-          key={`${String(from[1])}-${String(to[1])}`}
-          data-part="link"
-          x1={from[0]}
-          y1={from[1]}
-          x2={to[0]}
-          y2={to[1]}
-          strokeWidth="1.5"
-          strokeDasharray="3 3"
-          className="stroke-chart-3"
+          data-part="baseline"
+          x1={layout.from}
+          y1={layout.base}
+          x2={layout.to}
+          y2={layout.base}
+          className="stroke-connector"
         />
-      ))}
-      {layout.rows.map((row) => (
-        <Row key={row.label} row={row} layout={layout} />
-      ))}
-      <TickLabels ticks={layout.ticks} x={layout.x} y={layout.plotBottom + 16} width={width} />
-    </svg>
+        {layout.links.map(({ from, to }) => (
+          <line
+            key={`${String(from[0])}-${String(from[1])}-${String(to[0])}-${String(to[1])}`}
+            data-part="link"
+            x1={from[0]}
+            y1={from[1]}
+            x2={to[0]}
+            y2={to[1]}
+            strokeWidth="1.5"
+            strokeDasharray="3 3"
+            className="stroke-chart-3"
+          />
+        ))}
+        {layout.columns.map((col) => (
+          <Column key={col.label} col={col} layout={layout} />
+        ))}
+      </svg>
+    </XScrollFrame>
   );
 }
 
@@ -189,7 +213,7 @@ export function InterestCoverTile({ lead }: { lead: LeadProps }) {
         </p>
       )}
       <Measured fallback={FALLBACK}>
-        {(width) => <CoverStrip cover={cover} width={width} />}
+        {(width) => <CoverPlot cover={cover} width={width} />}
       </Measured>
       {details.length > 0 && (
         <ul className="flex flex-col gap-1 text-caption text-text-secondary">
