@@ -235,7 +235,7 @@ _RUN = re.compile(rf"/api/runs/({_RUN_ID})")
 _RUN_INPUTS = re.compile(rf"/api/runs/({_RUN_ID})/inputs")
 _RUN_RESUME = re.compile(rf"/api/runs/({_RUN_ID})/resume")
 _ISSUER = re.compile(r"/api/issuers/([a-z0-9-]{1,40})")
-_PUBLIC = re.compile(r"/api/public-filings/(status|search)")
+_PUBLIC = re.compile(r"/api/public-filings/(status|search|filings|documents)")
 _NO_FILES = "that run has no stored documents"
 _RUN_FIELDS = (
     "id",
@@ -558,14 +558,28 @@ class Handler(http_base.Handler):
         return result
 
     def _public_get(self, action: str, query: str) -> dict[str, Any]:
-        """A public-filings lookup: whether filings can be fetched here, or a registrant search."""
+        """A public-filings lookup: whether filings can be fetched here, a registrant search, a
+        registrant's filings or one filing's documents. None fetches into a submission."""
         desk = self._service.public
         if action == "status":
             return public_sources.status(desk)
         if desk is None:
             raise refuse(400, public_sources.NOT_HOSTED)
-        text = self._query_value(query, "q")
-        return cast(dict[str, Any], self._guarded(lambda: public_sources.search(desk, text)))
+        if action == "search":
+            text = self._query_value(query, "q")
+            return cast(dict[str, Any], self._guarded(lambda: public_sources.search(desk, text)))
+        cik = self._query_value(query, "cik")
+        as_of = self._guarded(lambda: public_sources.as_of_date(self._query_value(query, "as_of")))
+        if action == "filings":
+            return cast(
+                dict[str, Any],
+                self._guarded(lambda: public_sources.filings_of(desk, cik, as_of)),
+            )
+        accession = self._query_value(query, "accession")
+        return cast(
+            dict[str, Any],
+            self._guarded(lambda: public_sources.documents(desk, cik, accession, as_of)),
+        )
 
     def _query_value(self, query: str, key: str) -> str:
         """The one value of ``key`` in the query string; 400 when it is absent or repeated."""
