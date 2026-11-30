@@ -43,7 +43,7 @@ const row = (date: string, precision: string, name: string, status = "Scheduled"
   "Wall",
 ];
 
-/** A browser window of this width: the axis switches at 720px, the table disclosure at 641px. */
+/** A browser window of this width: the table disclosure switches at 641px; the axis stays horizontal. */
 function mockViewport(width: number) {
   vi.stubGlobal(
     "matchMedia",
@@ -74,55 +74,50 @@ const december = [
   row("2026-12", "month", "December window"),
   row("2027-01-10", "day", "January event"),
 ];
-const rowsOf = (element: Element) => (element as HTMLElement).style.gridRow;
+const leftPct = (element: Element) => Number.parseFloat((element as HTMLElement).style.left);
 
-it("F5a: the as-of rule inside a period sits within the period's bracket", () => {
-  mockViewport(390);
-  draw(december, "2026-12-15");
-  const bracket = document.querySelector<HTMLElement>("[data-span-bracket]") as HTMLElement;
-  const rule = document.querySelector("[data-as-of-rule]")?.closest("li") as HTMLElement;
-  const [first, end] = rowsOf(bracket).split(" / ").map(Number);
-  const line = Number(rowsOf(rule));
-  expect(line).toBeGreaterThan(first ?? 0);
-  expect(line).toBeLessThan(end ?? 0);
-});
-
-it("F5a: a rule after the period's end does not stretch the bracket over it", () => {
-  mockViewport(390);
-  draw(december, "2027-01-05");
-  const bracket = document.querySelector<HTMLElement>("[data-span-bracket]") as HTMLElement;
-  const rule = document.querySelector("[data-as-of-rule]")?.closest("li") as HTMLElement;
-  expect(Number(rowsOf(rule))).toBeGreaterThanOrEqual(Number(rowsOf(bracket).split(" / ")[1]));
-});
-
-it("F5b: the as-of words start to the right of the period brackets", () => {
-  mockViewport(390);
-  draw(december, "2026-12-15");
-  const label = document.querySelector<HTMLElement>("[data-as-of-label]") as HTMLElement;
-  expect(label).toHaveTextContent("As of 15 December 2026");
-  expect(Number.parseFloat(label.style.marginLeft)).toBeGreaterThanOrEqual(10);
-  const rule = document.querySelector("[data-as-of-rule]");
-  expect(rule).toHaveClass("inset-x-0");
-});
-
-it("F5c: the sequence is a list; months are headings; each event row is a 44px target", () => {
+it("F5a: on a phone the as-of rule sits inside the period's horizontal span", () => {
   mockViewport(390);
   const axis = draw(december, "2026-12-15");
-  const list = axis.getByRole("list", { name: "Events in date order" });
-  const items = within(list).getAllByRole("listitem");
-  expect(items).toHaveLength(5);
-  expect(
-    within(list)
-      .getAllByRole("heading", { level: 4 })
-      .map((h) => h.textContent),
-  ).toEqual(["Dec 2026", "Jan 2027"]);
-  const buttons = within(list).getAllByRole("button");
+  const dec = axis.getByRole("button", { name: /^December window/ });
+  const rule = document.querySelector("[data-as-of-rule='2026-12-15']") as HTMLElement;
+  const start = leftPct(dec);
+  const end = start + Number.parseFloat(dec.style.width);
+  expect(leftPct(rule)).toBeGreaterThan(start);
+  expect(leftPct(rule)).toBeLessThan(end);
+});
+
+it("F5a: a rule after the period's end sits past the span and before the next event", () => {
+  mockViewport(390);
+  const axis = draw(december, "2027-01-05");
+  const dec = axis.getByRole("button", { name: /^December window/ });
+  const jan = axis.getByRole("button", { name: /^January event/ });
+  const rule = document.querySelector("[data-as-of-rule='2027-01-05']") as HTMLElement;
+  expect(leftPct(rule)).toBeGreaterThanOrEqual(leftPct(dec) + Number.parseFloat(dec.style.width));
+  expect(leftPct(rule)).toBeLessThan(leftPct(jan));
+});
+
+it("F5b: on a phone the as-of rule keeps its date label on the horizontal axis", () => {
+  mockViewport(390);
+  draw(december, "2026-12-15");
+  expect(screen.getByText("As of 15 December 2026")).toBeInTheDocument();
+  expect(document.querySelector("[data-as-of-rule='2026-12-15']")).not.toBeNull();
+});
+
+it("F5c: on a phone the horizontal X-axis stays inside a focusable scroll region with 44px targets", () => {
+  mockViewport(390);
+  const axis = draw(december, "2026-12-15");
+  const region = screen.getByTestId("event-axis");
+  expect(region).toHaveClass("w-full", "min-w-0", "overflow-x-auto");
+  expect(region).toHaveAttribute("tabindex", "0");
+  expect(region).toHaveAttribute("aria-label", expect.stringMatching(/^Events on a time axis/));
+  expect(region.firstElementChild).toHaveClass("min-w-[720px]");
+  expect(axis.queryByRole("list", { name: "Events in date order" })).toBeNull();
+  expect(axis.getByRole("group", { name: "Scheduled lane" })).toBeInTheDocument();
+  const buttons = axis.getAllByRole("button");
   expect(buttons).toHaveLength(2);
-  buttons.forEach((button) => {
-    expect(button.closest("li")).not.toBeNull();
-    expect(button).toHaveClass("min-h-11");
-  });
-  expect(axis.queryByRole("group", { name: /lane$/ })).toBeNull();
+  expect(buttons[0]).toHaveClass("h-11", "max-[480px]:min-w-11");
+  expect(buttons[1]).toHaveClass("h-11", "max-[480px]:w-11");
 });
 
 it("F5d: on a phone the table is behind a closed disclosure; a desktop has it open", () => {
@@ -157,11 +152,14 @@ it("F5d: choosing an event on a phone opens the table and focuses its row", () =
   expect(document.activeElement).toBe(target);
 });
 
-it("F5e: the axis runs down the page at 720px and across it from 721px", () => {
+it("F5e: the axis stays horizontal across 720px and 721px inside its scroll region", () => {
   mockViewport(720);
   draw(december);
-  expect(screen.getByRole("list", { name: "Events in date order" })).toBeInTheDocument();
-  expect(document.querySelector(".min-w-\\[720px\\]")).toBeNull();
+  expect(screen.queryByRole("list", { name: "Events in date order" })).toBeNull();
+  const at720 = screen.getByTestId("event-axis");
+  expect(at720).toHaveClass("overflow-x-auto", "min-w-0");
+  expect(at720).toHaveAttribute("tabindex", "0");
+  expect(at720.firstElementChild).toHaveClass("min-w-[720px]");
   cleanup();
   mockViewport(721);
   draw(december);
@@ -169,7 +167,7 @@ it("F5e: the axis runs down the page at 720px and across it from 721px", () => {
   expect(document.querySelector(".min-w-\\[720px\\]")).not.toBeNull();
 });
 
-it("F5e: a container narrower than the plot's 720px draws down the page at any viewport", () => {
+it("F5e: a container narrower than 720px keeps the horizontal X-axis inside a focusable scroll region", () => {
   mockViewport(1440);
   vi.stubGlobal(
     "ResizeObserver",
@@ -180,9 +178,15 @@ it("F5e: a container narrower than the plot's 720px draws down the page at any v
   );
   const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(700);
   draw(december);
-  expect(screen.getByRole("list", { name: "Events in date order" })).toBeInTheDocument();
+  expect(screen.queryByRole("list", { name: "Events in date order" })).toBeNull();
+  const narrow = screen.getByTestId("event-axis");
+  expect(narrow).toHaveClass("overflow-x-auto", "min-w-0");
+  expect(narrow).toHaveAttribute("tabindex", "0");
+  expect(narrow).toHaveAttribute("aria-label", expect.stringMatching(/^Events on a time axis/));
+  expect(narrow.firstElementChild).toHaveClass("min-w-[720px]");
   cleanup();
   width.mockReturnValue(720);
   draw(december);
   expect(screen.queryByRole("list", { name: "Events in date order" })).toBeNull();
+  expect(document.querySelector(".min-w-\\[720px\\]")).not.toBeNull();
 });

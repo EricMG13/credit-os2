@@ -654,7 +654,7 @@ it("draws the event axis above the numbered list for three events in a wide tile
   expect(rows[1]).toHaveFocus();
 });
 
-it("draws the list only for two events, or in a tile too narrow for the axis", () => {
+it("draws the list only for two events, and still mounts the horizontal axis in narrow tiles", () => {
   measured(1100);
   render(laneTile(2));
   expect(screen.queryByTestId("event-axis")).toBeNull();
@@ -662,7 +662,10 @@ it("draws the list only for two events, or in a tile too narrow for the axis", (
   cleanup();
   measured(500);
   render(laneTile(4));
-  expect(screen.queryByTestId("event-axis")).toBeNull();
+  const region = screen.getByTestId("event-axis");
+  expect(region).toHaveClass("w-full", "min-w-0", "overflow-x-auto");
+  expect(region).toHaveAttribute("tabindex", "0");
+  expect(region.firstElementChild).toHaveClass("min-w-[720px]");
   expect(
     within(screen.getByRole("list", { name: "Refinancing dates" })).getAllByRole("listitem"),
   ).toHaveLength(4);

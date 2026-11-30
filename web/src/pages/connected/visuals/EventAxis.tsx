@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { cx } from "@/utils/cx";
-import { VerticalAxis } from "./EventAxisVertical";
 import {
   endOf,
   EVENT_LANES,
@@ -35,10 +34,6 @@ const ROW_CAP = 3;
 const INSIDE_MIN_PX = 72;
 const TICK_GAP_PX = 72;
 const PAD_DAYS = 30;
-/** The least width the horizontal plot is drawn at; narrower than this the axis runs down the page. */
-const PLOT_MIN_PX = 720;
-/** The phone layout draws the axis down the page. */
-const PHONE_QUERY = `(max-width: ${String(PLOT_MIN_PX)}px)`;
 /** Padding a tick label carries left of its text (pl-1), plus a pixel of slack. */
 const TICK_PAD_PX = 5;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -538,43 +533,6 @@ function axisRange(events: EventRecord[], asOf: number | null) {
 type AsOf = { time: number; text: string; label?: string };
 type Range = ReturnType<typeof axisRange>;
 
-/**
- * Whether the axis runs down the page: when the viewport is 720px or narrower, or, once the
- * browser has measured it, whenever its container is narrower than the horizontal plot needs.
- */
-function useNarrow(container: RefObject<HTMLDivElement | null>) {
-  const [viewport, setViewport] = useState(
-    () => typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches,
-  );
-  const [measured, setMeasured] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia(PHONE_QUERY);
-    const read = () => {
-      setViewport(query.matches);
-    };
-    read();
-    query.addEventListener("change", read);
-    return () => {
-      query.removeEventListener("change", read);
-    };
-  }, []);
-  useEffect(() => {
-    const element = container.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const read = () => {
-      if (element.clientWidth > 0) setMeasured(element.clientWidth < PLOT_MIN_PX);
-    };
-    read();
-    const observer = new ResizeObserver(read);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, [container]);
-  return measured ?? viewport;
-}
-
 const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
 /**
@@ -648,7 +606,7 @@ function HorizontalAxis({
       <div
         role="group"
         aria-label={label}
-        className="overflow-x-auto"
+        className="w-full min-w-0 overflow-x-auto rounded-ds-sm outline-focus-ring focus-visible:outline-2"
         data-testid="event-axis"
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
@@ -765,7 +723,7 @@ function HorizontalAxis({
 /**
  * The calendar on one true time axis: a lane per recorded status category, x proportional to
  * date, every event labelled with its date and name. A day event is a mark; an event with only a
- * period is a span of the recorded width. On a phone the axis runs down the page instead.
+ * period is a span of the recorded width. Narrower containers scroll sideways inside the frame.
  */
 export function EventAxis({
   events,
@@ -780,8 +738,6 @@ export function EventAxis({
   onSelect: (index: number) => void;
 }) {
   const [hidden, setHidden] = useState<ReadonlySet<Category>>(new Set());
-  const frame = useRef<HTMLDivElement>(null);
-  const phone = useNarrow(frame);
   const toggle = (category: Category) => {
     setHidden((prev) => {
       const next = new Set(prev);
@@ -802,34 +758,23 @@ export function EventAxis({
   const label = `Events on a time axis: ${count}${words ? `, ${words.first} to ${words.last}` : ""}`;
   const shown = events.filter((event) => !hidden.has(event.category));
   return (
-    <div ref={frame} className="grid min-w-0 gap-3">
+    <div className="grid w-full min-w-0 gap-3">
       <Legend events={events} hidden={hidden} onToggle={toggle} />
       {shown.length ? null : (
         <p role="status" className="text-small text-text-secondary">
           No categories are selected.
         </p>
       )}
-      {phone ? (
-        <VerticalAxis
-          events={shown}
-          asOf={asOf}
-          label={label}
-          words={ends}
-          rowId={rowId}
-          onSelect={onSelect}
-        />
-      ) : (
-        <HorizontalAxis
-          events={events}
-          asOf={asOf}
-          hidden={hidden}
-          label={label}
-          range={range}
-          words={ends}
-          rowId={rowId}
-          onSelect={onSelect}
-        />
-      )}
+      <HorizontalAxis
+        events={events}
+        asOf={asOf}
+        hidden={hidden}
+        label={label}
+        range={range}
+        words={ends}
+        rowId={rowId}
+        onSelect={onSelect}
+      />
       {words && !ends ? (
         <p data-events-span="" className="text-caption text-text-secondary">
           {`Events from ${words.first} to ${words.last}`}
