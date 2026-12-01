@@ -2,17 +2,52 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { OutputEntry, PublishedRun } from "../../publishedReport";
+import type { OutputEntry, PublishedRun, Snapshot } from "../../publishedReport";
 import { entry, table } from "../overview/rows.fixture";
-import { LiquidityLead } from "./cp2d";
-import { bottomLine, EVENT_HEADERS, leadProps, tableSection } from "./lead.fixture";
+import type { buildReportView } from "../../reportView";
+import { Modules } from "../Modules";
+import { bottomLine, EVENT_HEADERS, tableSection } from "./lead.fixture";
 import { sectionsOf } from "./markdown.fixture";
 
 afterEach(cleanup);
 
+const SLOT_NAMES = [
+  "Liquidity bridge",
+  "Cash runway",
+  "Funding dates",
+  "Liquidity view",
+  "Findings",
+  "Statements and records",
+];
+
+function liquidityPage(entry: OutputEntry, asOf = "2025-03-31") {
+  const view: ReturnType<typeof buildReportView> = {
+    entries: [entry],
+    modules: [{ id: "CP-2D", name: "Liquidity", state: "Delivered", outputs: [entry] }],
+    catalogue: undefined,
+    lead: undefined,
+    models: [],
+  };
+  return (
+    <Modules
+      view={view}
+      run={{ folder: "run", issuer: "Issuer", asOf } as PublishedRun}
+      snapshot={{ chips: {} } as Snapshot}
+    />
+  );
+}
+
+function expectOrder() {
+  const labels = screen
+    .getAllByRole("region")
+    .map((node) => node.getAttribute("aria-label"))
+    .filter((label) => label !== null && SLOT_NAMES.includes(label));
+  expect(labels).toEqual(SLOT_NAMES);
+}
+
 const STEPS = ["Step", "Amount", "Reporting unit", "Basis and limitation"];
 
-// The synthetic proof handoff's bridge (proof/handoffs/CP-2D.md); no real CP-2D handoff is retained.
+// Independent bridge figures from the synthetic proof handoff.
 function liquidity(rows: string[][], extra: OutputEntry["sections"] = []) {
   const made = entry(
     "CP-2D",
@@ -64,7 +99,7 @@ const EVENTS = tableSection(
 );
 
 it("draws the bridge from opening to closing with each step as written, and its table", () => {
-  render(<LiquidityLead {...leadProps(liquidity(BRIDGE, [EVENTS]))} />);
+  render(liquidityPage(liquidity(BRIDGE, [EVENTS])));
   const tile = screen.getByRole("region", { name: "Liquidity bridge" });
   const figure = within(tile).getByRole("img");
   expect(figure).toHaveAccessibleName(/900.*570/);
@@ -92,7 +127,7 @@ it("draws the bridge from opening to closing with each step as written, and its 
 });
 
 it("lists the funding dates earliest first and claims no runway the handoff does not state", () => {
-  render(<LiquidityLead {...leadProps(liquidity(BRIDGE, [EVENTS]))} />);
+  render(liquidityPage(liquidity(BRIDGE, [EVENTS])));
   const dates = screen.getByRole("list", { name: "Funding dates" });
   expect(
     within(dates)
@@ -101,17 +136,19 @@ it("lists the funding dates earliest first and claims no runway the handoff does
   ).toEqual([expect.stringContaining("2025-03-31"), expect.stringContaining("2026")]);
   // The dated lane takes its own row, as on every module.
   expect(screen.getByRole("region", { name: "Funding dates" })).toHaveClass("lg:col-span-12");
-  // F1: the page reads no runway, so it says nothing about one; and no methodology note.
-  expect(screen.queryByRole("region", { name: "Runway" })).toBeNull();
-  expect(document.body.textContent).not.toMatch(/runway|methodology|Needs/i);
+  expectOrder();
+  const runway = within(screen.getByRole("region", { name: "Cash runway" }));
+  expect(runway.getByText("Value not available")).toBeVisible();
+  expect(runway.queryByText(/\d+ months/)).toBeNull();
 });
 
-it("says why when the module wrote no bridge, and draws nothing for a blocked module", () => {
+it("keeps the full template and gaps for empty and blocked reports", () => {
   const none = entry("CP-2D", [], []);
-  render(<LiquidityLead {...leadProps(none)} />);
+  render(liquidityPage(none));
+  expectOrder();
   expect(
     within(screen.getByRole("region", { name: "Liquidity bridge" })).getByText(
-      "This page could not read the liquidity bridge.",
+      "Value not available",
     ),
   ).toBeVisible();
   cleanup();
@@ -120,15 +157,18 @@ it("says why when the module wrote no bridge, and draws nothing for a blocked mo
     [],
     bottomLine("Not assessable: no cash flow statement was supplied."),
   );
-  const { container } = render(<LiquidityLead {...leadProps(stopped)} />);
-  expect(container).toBeEmptyDOMElement();
+  render(liquidityPage(stopped));
+  expectOrder();
+  expect(
+    within(screen.getByRole("region", { name: "Cash runway" })).getByText("Value not available"),
+  ).toBeVisible();
 });
 
 it("draws no source reference or module code in a bridge step's label or a gap's reason", () => {
   const named = BRIDGE.map((row) => [...row]);
   (named[1] as string[])[0] = "Free cash flow (CP-2G)";
   (named[2] as string[])[0] = "Repayment per indenture.pdf p. 7";
-  render(<LiquidityLead {...leadProps(liquidity(named))} />);
+  render(liquidityPage(liquidity(named)));
   const tile = screen.getByRole("region", { name: "Liquidity bridge" });
   expect(within(tile).getByRole("img")).toHaveAccessibleName(/Repayment -450/);
   expect(tile.textContent).not.toMatch(/indenture|CP-2G/);
@@ -137,7 +177,7 @@ it("draws no source reference or module code in a bridge step's label or a gap's
   cleanup();
   const gap = BRIDGE.map((row) => [...row]);
   (gap[1] as string[])[1] = "Not supplied: see cash_flow.xlsx tab 2";
-  render(<LiquidityLead {...leadProps(liquidity(gap))} />);
+  render(liquidityPage(liquidity(gap)));
   const again = screen.getByRole("region", { name: "Liquidity bridge" });
   expect(again.textContent).not.toMatch(/cash_flow\.xlsx/);
 });
@@ -148,7 +188,7 @@ it("keeps every step's figure in its own column, on screen whatever the bar's le
     ["Debt repayment", "-400", "US$m", "Synthetic."],
     ["Closing accessible liquidity", "600", "US$m", "Synthetic."],
   ];
-  render(<LiquidityLead {...leadProps(liquidity(full))} />);
+  render(liquidityPage(liquidity(full)));
   const figure = within(screen.getByRole("region", { name: "Liquidity bridge" })).getByRole("img");
   expect([...figure.querySelectorAll("[data-figure]")].map((label) => label.textContent)).toEqual([
     "1,000",
@@ -172,7 +212,7 @@ function withheld(row: number, amount: string) {
 }
 
 it("reads a bridge the store withheld from the handoff and says why it is not drawn", () => {
-  render(<LiquidityLead {...leadProps(withheld(3, "600"))} />);
+  render(liquidityPage(withheld(3, "600")));
   const tile = screen.getByRole("region", { name: "Liquidity bridge" });
   expect(within(tile).queryByRole("img")).toBeNull();
   expect(within(tile).getByText(/does not reconcile/)).toBeVisible();
@@ -184,7 +224,7 @@ it("reads a bridge the store withheld from the handoff and says why it is not dr
   fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
   expect(within(tile).getByRole("cell", { name: "600" })).toBeVisible();
   cleanup();
-  render(<LiquidityLead {...leadProps(withheld(1, "Not supplied: cash flow not stated"))} />);
+  render(liquidityPage(withheld(1, "Not supplied: cash flow not stated")));
   const gap = screen.getByRole("region", { name: "Liquidity bridge" });
   expect(
     within(gap).getByText("Free cash flow is not supplied: cash flow not stated"),
@@ -194,7 +234,7 @@ it("reads a bridge the store withheld from the handoff and says why it is not dr
 
 it("says only that it could not draw a withheld table whose own check passes", () => {
   // The handoff's bridge reconciles, yet no descriptor was published: the page says what it knows.
-  render(<LiquidityLead {...leadProps(withheld(0, "900"))} />);
+  render(liquidityPage(withheld(0, "900")));
   const tile = screen.getByRole("region", { name: "Liquidity bridge" });
   expect(within(tile).getByText("This page could not draw this table.")).toBeVisible();
   expect(within(tile).queryByRole("img")).toBeNull();
@@ -203,7 +243,7 @@ it("says only that it could not draw a withheld table whose own check passes", (
 it("keeps each row's own basis in the table view, and lists no detached basis under the figure", () => {
   const mixed = BRIDGE.map((row) => [...row]);
   (mixed[1] as string[])[3] = "Moody's-adjusted.";
-  render(<LiquidityLead {...leadProps(liquidity(mixed))} />);
+  render(liquidityPage(liquidity(mixed)));
   const tile = screen.getByRole("region", { name: "Liquidity bridge" });
   expect(within(tile).queryByText("Moody's-adjusted.")).toBeNull();
   fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
@@ -223,26 +263,10 @@ it("states a stated gap or a withheld table of another chart the module publishe
   made.output.chartGaps = [
     { title: "Cash runway", table: 99, gap: "no monthly cash flow supplied" },
   ];
-  render(<LiquidityLead {...leadProps(made)} />);
+  render(liquidityPage(made));
   const runway = screen.getByRole("region", { name: "Cash runway" });
   expect(within(runway).getByText("No monthly cash flow supplied")).toBeVisible();
-  // A short gap tile sits in the column beside the bridge; the dates take the last row.
-  const bridge = screen.getByRole("region", { name: "Liquidity bridge" });
-  expect(bridge.className).toMatch(/lg:col-span-8/);
-  const column = bridge.nextElementSibling as HTMLElement;
-  expect(column).toHaveClass("lg:col-span-4", "flex-col");
-  expect([...column.children].map((item) => item.getAttribute("aria-label"))).toEqual([
-    "Cash runway",
-  ]);
-  expect(screen.getByRole("region", { name: "Funding dates" })).toHaveClass("lg:col-span-12");
-});
-
-it("makes a bridge that is only a gap one full row, and the dates the next", () => {
-  render(<LiquidityLead {...leadProps(entry("CP-2D", [], []))} />);
-  expect(screen.getByRole("region", { name: "Liquidity bridge" }).className).toMatch(
-    /lg:col-span-12/,
-  );
-  expect(screen.getByRole("region", { name: "Funding dates" }).className).toMatch(/lg:col-span-12/);
+  expectOrder();
 });
 
 it("draws a dated lane of three rows on an axis with the run's as-of date", () => {
@@ -275,17 +299,12 @@ it("draws a dated lane of three rows on an axis with the run's as-of date", () =
       table(31, EVENT_HEADERS, [row("2025-03-31"), row("2025-09-30"), row("2026-03-31")]),
     ),
   ]);
-  const props = {
-    ...leadProps(made),
-    run: { folder: "run", asOf: "2025-06-30" } as PublishedRun,
-  };
-  const { container } = render(<LiquidityLead {...props} />);
+  const { container } = render(liquidityPage(made, "2025-06-30"));
   expect(container.querySelector("[data-as-of-rule='2025-06-30']")).not.toBeNull();
   vi.unstubAllGlobals();
 });
 
-// Review 6, V3: a chart or a lane the module wrote as prose only is the frame's to draw, in its words.
-it("draws nothing for a bridge or a lane the module wrote as prose with no table", () => {
+it("puts a prose-only bridge and funding reason into their named slots", () => {
   const made = entry(
     "CP-2D",
     [],
@@ -300,8 +319,134 @@ The module could not chart this: no cash flow statement is supplied.
 No dated financing event is stated for this run.
 `),
   );
-  render(<LiquidityLead {...leadProps(made)} />);
-  expect(screen.queryByRole("region", { name: "Liquidity bridge" })).toBeNull();
-  expect(screen.queryByRole("region", { name: "Funding dates" })).toBeNull();
-  expect(screen.queryByText(/This page could not read/)).toBeNull();
+  render(liquidityPage(made));
+  expectOrder();
+  const bridge = within(screen.getByRole("region", { name: "Liquidity bridge" }));
+  fireEvent.click(bridge.getByText("Chart data: Liquidity bridge", { selector: "summary" }));
+  expect(
+    bridge.getByText("The module could not chart this: no cash flow statement is supplied."),
+  ).toBeVisible();
+  const funding = within(screen.getByRole("region", { name: "Funding dates" }));
+  fireEvent.click(funding.getByText("Events: Financing", { selector: "summary" }));
+  expect(funding.getByText("No dated financing event is stated for this run.")).toBeVisible();
+});
+
+it("reads the older months-to-empty register with its own qualifier and trace", () => {
+  const older = tableSection(
+    "T2E.6 Months to empty",
+    table(
+      80,
+      ["Calculation", "Result", "Cash-Burn Basis", "Source Trace"],
+      [
+        [
+          "Months to Empty",
+          "23.46",
+          "T2E.5 bridge for the twelve months to 2025-09-30; distorted by the one-off dividend.",
+          "calculation L7",
+        ],
+      ],
+    ),
+  );
+  render(liquidityPage(liquidity(BRIDGE, [older])));
+  const runway = within(screen.getByRole("region", { name: "Cash runway" }));
+  expect(runway.getByText("23.46 months")).toBeVisible();
+  expect(
+    runway.getByText(
+      "bridge for the twelve months to 2025-09-30; distorted by the one-off dividend.",
+    ),
+  ).toBeVisible();
+  expect(runway.getByRole("link", { name: "Source for Cash runway" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-82$/),
+  );
+  expect(runway.queryByText(/calculation L7|T2E\.5/i)).toBeNull();
+});
+
+it("uses typed zero as stated, and a typed gap takes precedence over the old runway", () => {
+  const older = tableSection(
+    "T2E.6 Months to empty",
+    table(
+      80,
+      ["Calculation", "Result", "Cash-Burn Basis"],
+      [
+        [
+          "Months to Empty",
+          "23.46",
+          "T2E.5 bridge for the twelve months to 2025-09-30; distorted by the one-off dividend.",
+        ],
+      ],
+    ),
+  );
+  const coverage = (value: string) =>
+    tableSection(
+      "Coverage data",
+      table(
+        90,
+        ["Field", "Period", "Value", "Unit", "Basis"],
+        [["runway in months", "FY2025", value, "months", "Operating cash only."]],
+      ),
+    );
+  const { rerender } = render(liquidityPage(liquidity(BRIDGE, [older, coverage("0")])));
+  let runway = within(screen.getByRole("region", { name: "Cash runway" }));
+  expect(runway.getByText("0 months")).toBeVisible();
+  expect(runway.queryByText("23.46 months")).toBeNull();
+  rerender(
+    liquidityPage(liquidity(BRIDGE, [older, coverage("Not supplied: no minimum cash assessment")])),
+  );
+  runway = within(screen.getByRole("region", { name: "Cash runway" }));
+  expect(runway.queryByText(/0 months|23.46 months/)).toBeNull();
+  fireEvent.click(runway.getByRole("button", { name: /Sources/ }));
+  expect(screen.getByRole("dialog")).toHaveTextContent(/no minimum cash assessment/i);
+});
+
+it("keeps a financing event whose date could not be placed, with its source", () => {
+  const written = tableSection(
+    "Events: Financing",
+    table(31, EVENT_HEADERS, [
+      [
+        "2026",
+        "year",
+        "2024-11-07",
+        "Dated maturity",
+        "Scheduled — maturity",
+        "Filing p.1",
+        "Wall",
+      ],
+      ["TBD", "unknown", "—", "Unplaced event", "Scheduled — review", "Filing p.2", "Costs"],
+    ]),
+  );
+  const made = liquidity(BRIDGE, [written]);
+  delete made.output.events;
+  render(liquidityPage(made));
+  const funding = within(screen.getByRole("region", { name: "Funding dates" }));
+  expect(funding.getByText("Dated maturity")).toBeVisible();
+  expect(funding.getByRole("list", { name: /rows not placed/ })).toHaveTextContent(
+    "Unplaced event",
+  );
+  expect(funding.getByRole("link", { name: "Source for Unplaced event" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-34$/),
+  );
+});
+
+it("holds ambiguous and wrong-unit runway rows without borrowing an older amount", () => {
+  const coverage = (rows: string[][]) =>
+    tableSection("Coverage data", table(90, ["Field", "Period", "Value", "Unit", "Basis"], rows));
+  const days = ["runway in months", "FY2025", "25", "days", "Operating cash only."];
+  const { rerender } = render(liquidityPage(liquidity(BRIDGE, [coverage([days])])));
+  const runway = () => within(screen.getByRole("region", { name: "Cash runway" }));
+  expect(runway().getByText("Value not available")).toBeVisible();
+  expect(runway().queryByText(/25 days|25 months/)).toBeNull();
+  rerender(
+    liquidityPage(
+      liquidity(BRIDGE, [
+        coverage([
+          ["runway in months", "FY2025", "8", "months", ""],
+          ["runway in months", "FY2025", "10", "months", ""],
+        ]),
+      ]),
+    ),
+  );
+  expect(runway().getByText("Value not available")).toBeVisible();
+  expect(runway().queryByText(/8 months|10 months/)).toBeNull();
 });

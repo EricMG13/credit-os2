@@ -234,7 +234,7 @@ it("opens the records on the newly named table when the address changes within t
   expect(screen.getByText("Principal stated")).toBeInTheDocument();
 });
 
-const FIXED_MODULES = ["CP-1", "CP-1A", "CP-1B", "CP-1C", "CP-1D", "CP-2", "CP-DR"];
+const FIXED_MODULES = ["CP-1", "CP-1A", "CP-1B", "CP-1C", "CP-1D", "CP-2", "CP-DR", "CP-2D"];
 
 it.each(MODULE_CODES.filter((code) => !FIXED_MODULES.includes(code)))(
   "%s draws a drawing section written as prose once, in the module's words",
@@ -286,14 +286,17 @@ it("keeps the header, slots and Evidence link when a Fundamental credit handoff 
   ).toHaveAttribute("href", expect.stringContaining("#evidence/"));
 });
 
-it("draws no chart card for a chart descriptor and keeps its table under Chart tables", () => {
-  renderModule([
-    passage("Bottom line", 4),
-    passage("Key findings", 6),
-    passage(CONTRARY, 8),
-    passage("Limitations", 10),
-    LEVERAGE,
-  ]);
+it.each(["CP-2", "CP-2D"])("%s keeps unused chart descriptors under Chart tables", (module) => {
+  renderModule(
+    [
+      passage("Bottom line", 4),
+      passage("Key findings", 6),
+      passage(CONTRARY, 8),
+      passage("Limitations", 10),
+      LEVERAGE,
+    ],
+    module,
+  );
   expect(screen.queryByRole("heading", { name: "Leverage" })).toBeNull();
   // The navigator lists the page's sections, never a chart that is not drawn.
   const sections = within(screen.getByRole("list", { name: "On this page" }));
@@ -306,7 +309,7 @@ it("draws no chart card for a chart descriptor and keeps its table under Chart t
   expect(records.getByText("4.1x")).toBeInTheDocument();
 });
 
-it("draws Limitations straight after Contrary evidence, before the module's own sections (CP-2D)", () => {
+it("keeps the Liquidity limitations in the header drawer and the written view in its slot", () => {
   renderModule(
     [
       passage("Bottom line", 2),
@@ -317,7 +320,10 @@ it("draws Limitations straight after Contrary evidence, before the module's own 
     ],
     "CP-2D",
   );
-  const names = drawn();
-  expect(names.indexOf("Limitations of this module")).toBe(names.indexOf(CONTRARY) + 1);
-  expect(names.indexOf("Liquidity view")).toBe(names.indexOf("Limitations of this module") + 1);
+  const liquidity = within(screen.getByRole("region", { name: "Liquidity view" }));
+  fireEvent.click(liquidity.getByText("Liquidity view", { selector: "summary" }));
+  expect(liquidity.getByText("Liquidity view says so.")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /1 limitation/i }));
+  expect(within(screen.getByRole("dialog")).getByText(/Limitations says so/)).toBeVisible();
 });

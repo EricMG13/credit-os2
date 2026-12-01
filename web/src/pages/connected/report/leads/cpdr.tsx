@@ -1,12 +1,11 @@
 import { MissingValue } from "@/components/gap/MissingValue";
-import { FindingParagraph, findingBlocks, readFinding } from "../../ReportContent";
-import { evidencePath, type OutputEntry, type Row, type Section } from "../../publishedReport";
-import { traceKey } from "../../reportView";
+import type { OutputEntry, Row } from "../../publishedReport";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
 import { tableUnder } from "./kit/tables";
-import { LaneTile, statedGap, Trace } from "./parts";
-import { columnOf, drawsNothing, eventsOf, leadHref, readerCell, registerTable } from "./read";
+import { datedSlot, slotPassages } from "./kit/slotContent";
+import { Trace } from "./parts";
+import { columnOf, drawsNothing, leadHref, readerCell, registerTable } from "./read";
 import type { LeadProps, ModuleSlot } from "./types";
 
 type Answer = {
@@ -145,61 +144,9 @@ function WrittenAnswers({
   );
 }
 
-function ResearchPassage({ lead, section }: { lead: LeadProps; section: Section }) {
-  const { entry, run } = lead;
-  const paragraphs = section.blocks.filter((block) => block.type === "text");
-  // A legacy section gives all its paragraphs the same disclosure name. Open that section once.
-  const grouped =
-    paragraphs.length > 1 && paragraphs.every(({ text }) => !("lead" in readFinding(text)));
-  const content = paragraphs.map((block) => (
-    <FindingParagraph
-      key={block.line}
-      block={block}
-      disclosure={grouped ? undefined : section.heading}
-      href={evidencePath(run.folder, entry, block.line)}
-      trace={traceKey(entry, block.line)}
-      pathway={run.pathway}
-    />
-  ));
-  return grouped ? (
-    <details>
-      <summary className="min-h-8 cursor-pointer rounded-ds-xs py-1 text-body font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-focus">
-        {section.heading}
-      </summary>
-      <div className="grid gap-3 py-2">{content}</div>
-    </details>
-  ) : (
-    content
-  );
-}
-
-function researchProse(lead: LeadProps, headings: readonly string[]) {
-  const { entry } = lead;
-  const sections = findingBlocks(entry.sections, entry).filter(
-    ({ heading, blocks }) =>
-      headings.includes(heading.toLowerCase()) && blocks.some((block) => block.type === "text"),
-  );
-  if (!sections.length) return null;
-  return {
-    sectionLines: entry.sections.flatMap(({ line, blocks }) =>
-      sections.some((section) => section.line === line) &&
-      blocks.every((block) => block.type === "text")
-        ? [line]
-        : [],
-    ),
-    content: (
-      <div className="grid min-w-0 gap-2">
-        {sections.map((section) => (
-          <ResearchPassage key={section.line} lead={lead} section={section} />
-        ))}
-      </div>
-    ),
-  };
-}
-
 function questionsOf(lead: LeadProps) {
   const written = lockedQuestions(lead.entry) ?? executiveQuestions(lead.entry);
-  if (!written?.questions.length) return researchProse(lead, ["research synthesis"]);
+  if (!written?.questions.length) return slotPassages(lead, ["research synthesis"]);
   return {
     sectionLines: slotSections(
       lead.entry,
@@ -207,15 +154,6 @@ function questionsOf(lead: LeadProps) {
     ),
     content: <WrittenAnswers questions={written.questions} href={leadHref(lead)} />,
   };
-}
-
-function researchLane(entry: OutputEntry) {
-  const lane = eventsOf(entry, CATALYSTS);
-  if (lane?.state !== "ready" || lane.events.length || lane.unplaced.length !== 1) return lane;
-  const [row] = lane.unplaced;
-  if (!row || row.date !== row.event) return lane;
-  const gap = statedGap(row.event);
-  return gap ? { state: "gap" as const, line: row.line, reason: gap.reason } : lane;
 }
 
 const slots: readonly ModuleSlot[] = [
@@ -230,38 +168,20 @@ const slots: readonly ModuleSlot[] = [
     title: "Causal downside and monitoring",
     label: "Causal downside",
     read: (lead) =>
-      researchProse(lead, ["causal downside and monitoring", "causal synthesis and scenarios"]),
+      slotPassages(lead, ["causal downside and monitoring", "causal synthesis and scenarios"]),
   },
   {
     id: "research-catalysts",
     title: CATALYSTS,
     label: "Catalysts",
-    read: (lead) => {
-      const lane = researchLane(lead.entry);
-      if (!lane) return researchProse(lead, ["events: research catalysts"]);
-      return {
-        presentation: "tile",
-        sectionLines: slotSections(lead.entry, [lane.line]),
-        indicator: lane.state === "gap" ? "gap" : undefined,
-        content: (
-          <LaneTile
-            lane={lane}
-            span={12}
-            label={CATALYSTS}
-            title={CATALYSTS}
-            href={leadHref(lead)}
-            asOf={lead.run.asOf}
-          />
-        ),
-      };
-    },
+    read: (lead) => datedSlot(lead, CATALYSTS, CATALYSTS),
   },
   {
     id: "research-findings",
     title: "Findings",
     label: "Findings",
     read: (lead) =>
-      researchProse(lead, ["key findings", "contrary evidence and what would change the view"]),
+      slotPassages(lead, ["key findings", "contrary evidence and what would change the view"]),
   },
 ];
 
