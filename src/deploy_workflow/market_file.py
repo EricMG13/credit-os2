@@ -89,7 +89,10 @@ def validate_path(value: str | Path) -> Path:
 
 def validate_rv_book_path(value: str | Path) -> Path:
     """Apply validate_path's checks; the RV book must also be an .xlsx workbook."""
-    return validate_path(value)
+    path = validate_path(value)
+    if path.suffix.casefold() != ".xlsx":
+        raise MarketFileError("Use an XLSX workbook as the RV book.")
+    return path
 
 
 def _open_direct(path: Path) -> int:
