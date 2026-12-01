@@ -81,6 +81,150 @@ function issuerEntry(rows: string[][]): OutputEntry {
   };
 }
 
+describe("pinned Changes history", () => {
+  const runHistory = [
+    { run: "unpublished-code-a", as_of: "2024-02-01", pathway: "credit_snapshot" },
+    { run: "unpublished-code-b", as_of: "2025-01-01", pathway: "credit_screening" },
+    { run: "unpublished-code-c", as_of: "2025-03-31", pathway: "credit_snapshot" },
+  ] as const;
+  const history = {
+    schema: "cpos-changes/4",
+    run_history: [...runHistory],
+    overflow_count: 2,
+    measure_series: [
+      {
+        key: "cash",
+        label: "Cash",
+        points: [
+          { ...runHistory[0], value: "1200.50", unit: "CHF millions", period: "FY2023" },
+          { ...runHistory[1], value: null, reason: "Earlier screening did not state cash." },
+          { ...runHistory[2], value: "0.00", unit: "GBP millions", period: "FY2024" },
+        ],
+      },
+    ],
+    limitations_history: runHistory.map((item, index) => ({
+      ...item,
+      items: index === 2 ? [{ text: "The bank schedule was incomplete." }] : [],
+    })),
+  };
+
+  it("shows pinned dates, pathway labels, and overflow while tracing the exact written detail", async () => {
+    renderChanges({ pack: history });
+    const region = screen.getByRole("region", { name: "Run trajectory" });
+    const table = within(region).getByRole("table");
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((row) => within(row).getByRole("rowheader").textContent)).toEqual([
+      "1 Feb 2024",
+      "1 Jan 2025",
+      "31 Mar 2025",
+    ]);
+    const screening = within(table).getByRole("row", { name: /^1 Jan 2025/ });
+    const current = within(table).getByRole("row", { name: /^31 Mar 2025/ });
+    expect(within(screening).getByText("Credit screening")).toBeVisible();
+    expect(within(screening).getAllByText("–")).toHaveLength(2);
+    expect(within(current).getByText("£0m")).toBeVisible();
+    expect(
+      within(region).getByText("2 older eligible runs are outside this comparison."),
+    ).toBeVisible();
+    expect(within(region).queryByRole("img")).toBeNull();
+    expect(region).not.toHaveTextContent(
+      /unpublished-code|bank schedule|Earlier screening did not state/,
+    );
+    const button = within(current).getByRole("button", { name: "Sources · 1 limitation" });
+    expect(button).toHaveAccessibleDescription(/Sources for Cash/);
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog");
+    for (const exact of ["0.00", "GBP millions", "FY2024", "The bank schedule was incomplete."])
+      expect(within(dialog).getByText(exact, { exact: true })).toBeVisible();
+  });
+
+  it("keeps a missing observation between equally defined points as a visible gap", () => {
+    const definition = {
+      label: "Cash",
+      definition: "Unrestricted cash",
+      definition_resolved: false,
+    };
+    renderChanges({
+      pack: {
+        ...history,
+        measure_series: [
+          {
+            key: "cash",
+            label: "Cash",
+            points: [
+              {
+                ...runHistory[0],
+                ...definition,
+                value: "1200.50",
+                unit: "GBP millions",
+                period: "FY2023",
+              },
+              { ...runHistory[1], value: null },
+              {
+                ...runHistory[2],
+                ...definition,
+                value: "0.00",
+                unit: "GBP millions",
+                period: "FY2024",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const chart = screen.getByRole("img", { name: "Cash across pinned runs" });
+    expect(chart.querySelector("[data-gap]")).not.toBeNull();
+    expect(chart.querySelector("path")).toBeNull();
+  });
+
+  it.each([
+    ["definition", "Net", "FY2024"],
+    ["period type", "Gross", "LTM Q3 2024"],
+  ])(
+    "changes measures in place and omits the chart when the %s changes",
+    (_reason, definition, period) => {
+      const extra = {
+        key: "leverage",
+        label: "Leverage",
+        points: [
+          {
+            ...runHistory[0],
+            label: "Leverage",
+            value: "5.62",
+            unit: "x",
+            period: "FY2023",
+            definition_resolved: true,
+            definition: "Gross",
+          },
+          { ...runHistory[1], value: null },
+          {
+            ...runHistory[2],
+            label: "Leverage",
+            value: "3.16",
+            unit: "x",
+            definition_resolved: true,
+            definition,
+            period,
+          },
+        ],
+      };
+      renderChanges({ pack: { ...history, measure_series: [...history.measure_series, extra] } });
+      const region = screen.getByRole("region", { name: "Run trajectory" });
+      fireEvent.change(within(region).getByRole("combobox", { name: "Measure" }), {
+        target: { value: "leverage" },
+      });
+      expect(within(region).getByRole("columnheader", { name: "Leverage" })).toBeVisible();
+      expect(within(region).getByText("3.16x")).toBeVisible();
+      expect(within(region).queryByRole("img")).toBeNull();
+    },
+  );
+
+  it.each(["cpos-changes/2", "cpos-changes/3"])("keeps the immediate format for %s", (schema) => {
+    renderChanges({ pack: { ...history, schema } });
+    expect(screen.queryByRole("region", { name: "Run trajectory" })).toBeNull();
+  });
+});
+
 describe("connected report Changes", () => {
   it("compares published maturities without turning a missing earlier value into zero", () => {
     renderChanges({
