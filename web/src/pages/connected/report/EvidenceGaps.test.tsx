@@ -57,7 +57,7 @@ it("collects every gap row the handoffs wrote and filters by module", () => {
 });
 
 it("counts every gap, one with no written severity as Minor", () => {
-  render(<GapCounts items={registerGapRows(readGaps(entries))} />);
+  render(<GapCounts items={registerGapRows(readGaps(entries))} />); // G-16: was items={collectGaps(entries)}
   const strip = within(screen.getByLabelText("Gaps by severity"));
   for (const [severity, count] of [
     ["Critical", 1],
