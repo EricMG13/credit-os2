@@ -25,7 +25,7 @@ export type PeriodGroups = NonNullable<Coverage["periodGroups"]>;
 export type PeriodGroup = PeriodGroups["groups"][number];
 export type Peers = NonNullable<Coverage["peers"]>;
 type PeerEntry = Peers[string][string]["peers"][number];
-export type TypedState = NonNullable<Issuer["typed"]>[string];
+type TypedState = NonNullable<Issuer["typed"]>[string];
 export type Reply = Coverage & {
   /** Set when the desk cannot give market data; readers see only this text. */
   marketError?: string | null;
@@ -770,7 +770,7 @@ export const netLeverageUnit = (rows: readonly Row[], issuer: string): string =>
 };
 
 /** Why an issuer's module has no typed table, as the reply states it (`not in this run`, `not in pathway`). */
-export const typedState = (issuer: Issuer, module: string): TypedState | undefined =>
+const typedState = (issuer: Issuer, module: string): TypedState | undefined =>
   issuer.typed && Object.hasOwn(issuer.typed, module) ? issuer.typed[module] : undefined;
 
 const NO_FIGURE = "no figure in this period group";
