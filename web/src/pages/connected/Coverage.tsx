@@ -132,9 +132,9 @@ function Legend({ market }: { market: Market | null | undefined }) {
       </li>
       <li>△ above · ▽ below · ○ at the group median (computed; three or more)</li>
       <li>3Y DM marks count instruments (seniority, tenor, bucket, currency)</li>
-      <li>Δ = the change from a year earlier, computed; green better, orange worse</li>
+      <li>Δ = the change from a year earlier; green better, orange worse.</li>
       <li>▲ ▼ ● mark a Δ only (● no change); money shows growth, else difference</li>
-      <li>c = computed: composite rating; liquidity = cash + undrawn facilities</li>
+      <li>c = computed: composite rating, Δ; liquidity = cash + undrawn facilities</li>
     </ul>
   );
 }

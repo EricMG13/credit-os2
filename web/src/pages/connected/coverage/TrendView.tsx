@@ -85,6 +85,8 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
             );
             const first = have[0];
             const last = have[have.length - 1];
+            // One name for the card's figures, whether drawn as text or as a chart.
+            const summary = `${item.name}, ${label}, ${have.map(({ fact }) => `${periodLabel(fact.period ?? "")} ${draw(fact, unit)}`).join(", ")}`;
             return (
               <li key={item.run.key} className="cs-cov-card flex flex-col gap-1">
                 <a
@@ -96,17 +98,20 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
                 {have.length === 0 ? (
                   <p className="text-small text-text-secondary">No single figure for any period.</p>
                 ) : have.length < 3 ? (
-                  // R16-36 / DESIGN.md: fewer than three marks is a figure, not a chart. Compact period and figure, none clipped.
-                  <dl className="m-0 flex flex-col gap-1 text-small">
-                    {have.map(({ fact }) => (
-                      <div key={fact.line} className="flex items-baseline justify-between gap-3">
-                        <dt className="text-text-secondary">{periodLabel(fact.period ?? "")}</dt>
-                        <dd className="m-0 font-medium tabular-nums">{draw(fact, unit)}</dd>
-                      </div>
-                    ))}
-                  </dl>
+                  // R16-36 / DESIGN.md: fewer than three marks is a figure, not a chart. Compact period and figure, none clipped;
+                  // the figures keep the one accessible name the chart gives.
+                  <div role="img" aria-label={summary}>
+                    <dl className="m-0 flex flex-col gap-1 text-small">
+                      {have.map(({ fact }) => (
+                        <div key={fact.line} className="flex items-baseline justify-between gap-3">
+                          <dt className="text-text-secondary">{periodLabel(fact.period ?? "")}</dt>
+                          <dd className="m-0 font-medium tabular-nums">{draw(fact, unit)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
                 ) : (
-                  <svg width={W} height={H} viewBox={`0 0 ${String(W)} ${String(H)}`} role="img" aria-label={`${item.name}, ${label}, ${have.map(({ fact }) => `${periodLabel(fact.period ?? "")} ${draw(fact, unit)}`).join(", ")}`}>
+                  <svg width={W} height={H} viewBox={`0 0 ${String(W)} ${String(H)}`} role="img" aria-label={summary}>
                     <line x1={PAD.left} x2={W - PAD.right} y1={H - PAD.bottom} y2={H - PAD.bottom} className="cs-cov-grid" />
                     {drawn.ordered && have.length > 1 && (
                       <polyline

@@ -636,6 +636,10 @@ describe("R16-36: a Trend card with fewer than three points draws figures as tex
     expect(card.querySelector("svg")).toBeNull();
     expect(card.querySelector("polyline")).toBeNull();
     expect(card.textContent).toBe("Issuer AFY244.50x");
+    // The figures keep the one accessible name the chart gives a card.
+    expect(within(card).getByRole("img").getAttribute("aria-label")).toBe(
+      "Issuer A, net leverage, FY24 4.50x",
+    );
   });
 
   it("two points: both as text in period order, no line", async () => {
