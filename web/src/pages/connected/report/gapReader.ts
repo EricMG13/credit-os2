@@ -217,8 +217,8 @@ const NONE_SENTENCE = (blocks: Section["blocks"]) =>
 /**
  * What one handoff's gap lists read, as one set of source rows: the `Gaps` sections
  * (`collectGaps`) and every table the header reader of the clearance card reads (`gapRegister`),
- * a row both read being one row. Rows with no title are returned by line; a disposition-only
- * row of the header reader is no gap.
+ * a row both read being one row. Rows with no title are returned by line; a titled
+ * disposition row is a gap, as the gap lists read it.
  */
 function readEntry(entry: OutputEntry) {
   const byLine = new Map<number, Found>();
@@ -241,11 +241,6 @@ function readEntry(entry: OutputEntry) {
   if (gaps.state === "none") stated = true;
   if (gaps.state === "rows") {
     for (const issue of gaps.issues) {
-      if (issue.kind === "disposition") {
-        byLine.delete(issue.line);
-        untitled.delete(issue.line);
-        continue;
-      }
       const affected = Array.isArray(issue.affected) ? issue.affected.join(", ") : null;
       const known = byLine.get(issue.line);
       if (known) {

@@ -195,7 +195,7 @@ describe("register gap rows", () => {
     expect(rows[0]?.affected).toBe("Financial foundation");
   });
 
-  it("gives no row to a disposition-only row of the register", () => {
+  it("keeps a titled disposition row a gap, as the gap lists read it today", () => {
     const entry = entryOf("CP-5", [
       {
         heading: "Gaps",
@@ -220,7 +220,7 @@ describe("register gap rows", () => {
         ],
       },
     ]);
-    expect(readGaps([entry]).map((row) => row.reason)).toEqual(["Words one"]);
+    expect(readGaps([entry]).map((row) => row.reason)).toEqual(["Words one", "Words two"]);
   });
 });
 
@@ -382,10 +382,12 @@ describe("the TDG replay's gaps table", () => {
     const lines = rows.map((row) => row.line);
     expect(new Set(lines).size).toBe(lines.length);
     const tabled = rows.filter((row) => (row.line ?? 0) >= 224);
-    expect(tabled.map((row) => row.reason)).toEqual(written.map((cells) => cells[4]));
-    expect(gapCounts(tabled)).toEqual({ Critical: 1, Material: 1, Minor: 1, "Scope limit": 0 });
-    // The G1-G4 dispositions are no gap; the section's opening sentence is read as a prose gap
-    // by the section reader, as it is today (one Minor more than the table's rows).
+    expect(tabled.slice(0, 3).map((row) => row.reason)).toEqual(written.map((cells) => cells[4]));
+    expect(tabled.map((row) => row.line)).toHaveLength(7);
+    // G1-G4 are titled rows the gap lists read today: "Review boundary" is a Scope limit,
+    // the other three name no §3.2 word and are Minor.
+    expect(gapCounts(tabled)).toEqual({ Critical: 1, Material: 1, Minor: 4, "Scope limit": 1 });
+    // The section's opening sentence is read as a prose gap by the section reader, as today.
     expect(rows.filter((row) => (row.line ?? 0) < 224)).toHaveLength(1);
     expect(untitledGaps([entry])).toEqual([]);
   });
