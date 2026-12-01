@@ -895,6 +895,7 @@ def _screen_notifications(
         scope=lambda: _admitted_scope(layout, None),
         library=lambda: _library_issuers(layout),
         coverage=coverage.coverage,
+        desk=desk,
         read_at=lambda: desk.snapshot().read_at,
         signal_root=hosted.loop.root if hosted is not None else None,
         publication=layout.engine / "library" / "data.js",

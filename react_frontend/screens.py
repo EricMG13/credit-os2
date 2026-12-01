@@ -440,11 +440,12 @@ def fingerprint(*parts: object, links: object = None, hour: str = "") -> str:
 class Sources:
     """What the evaluator reads, as callables the application wires: the admitted scope, the
     Library's issuer identities, the coverage reply built from a scope, the market's last read
-    time, the Signal root (None where Signal holds no store) and the published library file."""
+    time, the market desk (None in preview), the Signal root (None where Signal holds no store) and the published library file."""
 
     scope: Callable[[], Any]
     library: Callable[[], list[issuers.LibraryIssuer]]
-    coverage: Callable[[Any], dict[str, Any] | None]
+    coverage: Callable[..., dict[str, Any] | None]
+    desk: Any
     read_at: Callable[[], str | None]
     signal_root: Path | None
     publication: Path
@@ -453,7 +454,8 @@ class Sources:
 def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """The coverage reply and the News by Library key, as a signed-in page reads them."""
     news = signal_news(sources.signal_root, sources.library(), datetime.now(UTC))
-    return sources.coverage(sources.scope()), news
+    reply = sources.coverage(sources.scope(), desk=sources.desk, signal_root=sources.signal_root)
+    return reply, news
 
 
 def probe(sources: Sources) -> str:

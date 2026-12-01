@@ -9,6 +9,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Collection, Mapping, Sequence
+from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from react_frontend import coverage_market, coverage_peers, coverage_periods, coverage_typed
 from react_frontend import market as market_desk
+from react_frontend import screens as screen_service
 from react_frontend.library_cards import _blocked, _bottom_line, _designated_output
 
 _LOG = logging.getLogger(__name__)
@@ -559,6 +561,17 @@ def _market(
         return None, MARKET_UNAVAILABLE
 
 
+def _news(snapshot: dict[str, Any], signal_root: Path | None) -> dict[str, Any] | None:
+    """Signal's News per Library issuer key (R17-5); None, so the reply has no `news`, where
+    Signal holds no store. An issuer with no linked Signal issuer is absent, never `count7d: 0`.
+    The page reads the three latest stories; the 7-day id list is the notifier's alone."""
+    library = screen_service.library_issuers(market_desk.issuer_identities(snapshot, None))
+    found = screen_service.signal_news(signal_root, library, datetime.now(UTC))
+    if found is None:
+        return None
+    return {key: {k: v for k, v in item.items() if k != "recent"} for key, item in found.items()}
+
+
 def coverage(
     snapshot: dict[str, Any] | None,
     *,
@@ -645,6 +658,7 @@ def coverage(
     buckets = {key: coverage_market.run_start_bucket(rows) for key, rows in start.items()}
     buckets.update({k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()})
     ordered = sorted(issuers.values(), key=lambda item: str(item["name"]).casefold())
+    news = _news(snapshot, signal_root)
     return {
         "columns": cols,
         "issuers": ordered,
@@ -655,4 +669,5 @@ def coverage(
         "marketError": market_error,
         "peers": coverage_peers.peers_reply(ordered, facts, groups, buckets, named),
         "preview": snapshot.get("preview"),
+        **({} if news is None else {"news": news}),
     }

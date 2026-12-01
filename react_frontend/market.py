@@ -329,7 +329,8 @@ def _text(value: object) -> str:
 def issuer_identities(
     publication: dict[str, Any] | None, signal_root: Path | None
 ) -> tuple[MarketIssuer, ...]:
-    """Use the admitted library identity and any explicit Signal link to it."""
+    """Use the admitted library identity and every Signal issuer linked to it (explicit key or
+    the automatic CIK, ticker, name link; an admin's unlink leaves it out)."""
     if publication is None:
         return ()
     run_index = publication["workspace"]["runs"].values()
@@ -351,17 +352,18 @@ def issuer_identities(
             MarketIssuer(key, name, _text(entry.get("cik")), _text(entry.get("ticker")), aliases)
         )
     if signal_root and (signal_root / "signal" / "signal.db").is_file():
+        library = [
+            signal_issuers.LibraryIssuer(i.key, i.name, i.cik, i.ticker, tuple(i.aliases))
+            for held in found.values()
+            for i in held
+        ]
         with closing(signal_store.open_db(signal_root)) as db:
             for linked in signal_issuers.every(db):
-                if linked.library_key in found:
-                    matches = found[linked.library_key]
-                    matches.append(
-                        MarketIssuer(
-                            linked.library_key,
-                            linked.name,
-                            linked.cik or "",
-                            aliases=linked.aliases,
-                        )
+                # An explicit key, else the automatic link; UNLINKED leaves it out (R17-6).
+                key = signal_issuers.link_key(linked, library)
+                if key in found:
+                    found[key].append(
+                        MarketIssuer(key, linked.name, linked.cik or "", aliases=linked.aliases)
                     )
     return tuple(issuer for listed in found.values() for issuer in listed)
 
