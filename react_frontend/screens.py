@@ -19,7 +19,7 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -434,6 +434,62 @@ def fingerprint(*parts: object, links: object = None, hour: str = "") -> str:
     the seven-day ageing of stories re-evaluates hourly)."""
     body = json.dumps([parts, links, hour], sort_keys=True, default=str)
     return hashlib.sha256(body.encode()).hexdigest()
+
+
+@dataclasses.dataclass(frozen=True)
+class Sources:
+    """What the evaluator reads, as callables the application wires: the admitted scope, the
+    Library's issuer identities, the coverage reply built from a scope, the market's last read
+    time, the Signal root (None where Signal holds no store) and the published library file."""
+
+    scope: Callable[[], Any]
+    library: Callable[[], list[issuers.LibraryIssuer]]
+    coverage: Callable[[Any], dict[str, Any] | None]
+    read_at: Callable[[], str | None]
+    signal_root: Path | None
+    publication: Path
+
+
+def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The coverage reply and the News by Library key, as a signed-in page reads them."""
+    news = signal_news(sources.signal_root, sources.library(), datetime.now(UTC))
+    return sources.coverage(sources.scope()), news
+
+
+def probe(sources: Sources) -> str:
+    """Changes when a publication is admitted, the market is read, Signal stores a story or its
+    links change (an issuer or Library identity edited), and each hour (stories age out of the
+    seven-day window)."""
+    scope = sources.scope()
+    published = [run["id"] for run in scope["catalogue"]["real"]] if scope else None
+    raw = http_base.read_regular(sources.publication)
+    digest = None if raw is None else hashlib.sha256(raw).hexdigest()
+    stories: int | None = None
+    links: list[Any] = []
+    if sources.signal_root is not None and (sources.signal_root / "signal" / "signal.db").is_file():
+        with closing(signal_store.open_db(sources.signal_root)) as db:
+            stories = db.execute("SELECT MAX(id) FROM stories").fetchone()[0]
+            links = [dataclasses.astuple(one) for one in issuers.every(db)]
+    library = [dataclasses.astuple(one) for one in sources.library()]
+    return fingerprint(
+        digest,
+        published,
+        sources.read_at(),
+        stories,
+        links=[links, library],
+        hour=datetime.now(UTC).strftime("%Y%m%d%H"),
+    )
+
+
+@contextmanager
+def notifications(store: store_mod.Store, sources: Sources) -> Iterator[Evaluator]:
+    """Run the evaluator on its own thread for the length of the block."""
+    evaluator = Evaluator(store, lambda: probe(sources), lambda: inputs(sources))
+    evaluator.start()
+    try:
+        yield evaluator
+    finally:
+        evaluator.close()
 
 
 # ---------------------------------------------------------------- HTTP

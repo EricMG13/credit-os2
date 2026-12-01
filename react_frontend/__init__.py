@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import gzip
-import hashlib
 import ipaddress
 import json
 import os
@@ -41,7 +40,6 @@ from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.run_start import public_sources, service, standing_portfolios
 from deploy_workflow.run_start.submissions import RunActor
 from deploy_workflow.signal import fetch as signal_fetch
-from deploy_workflow.signal import store as signal_store
 
 from . import (
     admission,
@@ -859,37 +857,6 @@ def _connected_scheduler(
     )
 
 
-def _screen_inputs(
-    layout: Layout, hosted: signal_host.SignalHost | None
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """The coverage reply and the News by Library key, as a signed-in page reads them."""
-    scope = _admitted_scope(layout, None)
-    library = _library_issuers(layout)
-    root = hosted.loop.root if hosted is not None else None
-    news = screens.signal_news(root, library, datetime.now(UTC))
-    return coverage.coverage(scope), news
-
-
-def _screen_probe(
-    layout: Layout, desk: market.Desk | None, hosted: signal_host.SignalHost | None
-) -> str:
-    """Changes when a publication is admitted, the market is read or Signal stores a story."""
-    scope = _admitted_scope(layout, None)
-    published = [run["id"] for run in scope["catalogue"]["real"]] if scope else None
-    read = desk.snapshot().read_at if desk is not None else None
-    stories = None
-    if hosted is not None and (hosted.loop.root / "signal" / "signal.db").is_file():
-        with closing(signal_store.open_db(hosted.loop.root)) as db:
-            stories = db.execute("SELECT MAX(id) FROM stories").fetchone()[0]
-    sha = _publication_digest(layout)
-    return screens.fingerprint(sha, published, read, stories)
-
-
-def _publication_digest(layout: Layout) -> str | None:
-    raw = http_base.read_regular(layout.engine / "library" / "data.js")
-    return None if raw is None else hashlib.sha256(raw).hexdigest()
-
-
 @contextmanager
 def _screen_notifications(
     store: screen_store.Store | None,
@@ -902,16 +869,16 @@ def _screen_notifications(
     if store is None or desk is None:
         yield
         return
-    evaluator = screens.Evaluator(
-        store,
-        lambda: _screen_probe(layout, desk, hosted),
-        lambda: _screen_inputs(layout, hosted),
+    sources = screens.Sources(
+        scope=lambda: _admitted_scope(layout, None),
+        library=lambda: _library_issuers(layout),
+        coverage=coverage.coverage,
+        read_at=lambda: desk.snapshot().read_at,
+        signal_root=hosted.loop.root if hosted is not None else None,
+        publication=layout.engine / "library" / "data.js",
     )
-    evaluator.start()
-    try:
+    with screens.notifications(store, sources):
         yield
-    finally:
-        evaluator.close()
 
 
 @contextmanager

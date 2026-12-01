@@ -495,9 +495,8 @@ def link_key(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str | None:
     wins, and the ``UNLINKED`` override leaves the issuer unmatched. Otherwise the first step that
     finds a Library issuer decides: CIK, then ticker, then an exact name or alias (case folded),
     never a fuzzy match. A step that finds two Library issuers is ambiguous and leaves the issuer
-    unmatched. Signal holds no ticker field, so the ticker step
-    reads the Signal issuer's aliases (they hold the ticker a writer gave) against the Library's
-    ticker, compared case folded."""
+    unmatched. Signal holds no ticker field, so the ticker step reads the Signal issuer's aliases
+    (they hold the ticker a writer gave) against the Library's ticker, compared case folded."""
     if issuer.library_key == UNLINKED:
         return None  # an admin unlinked the automatic link
     if issuer.library_key is not None:
