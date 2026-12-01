@@ -199,7 +199,9 @@ Prose (D-34, amended 2026-12-01 by
 paragraph with a lead is drawn as its lead, opening to the paragraph. With no lead, the Overview
 call is drawn open, and so is any other paragraph that repeats no figure shown on the page. A
 paragraph with no lead that does repeat one sits behind its section heading as the control (the
-ruling states the comparison). Delivery writes no lead of its own.
+ruling states the comparison). A module page's opening Bottom line paragraph with no lead is the
+module's call and is drawn open (ruling item 5, a controller application of the owner's ruling).
+Delivery writes no lead of its own.
 
 ### 3.2 What modules write (acceptance-checked; proved on the proof handoffs)
 
