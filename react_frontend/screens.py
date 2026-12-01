@@ -12,14 +12,15 @@ application.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import closing
-from datetime import UTC, datetime
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,8 @@ from deploy_workflow.accounts import store as account_store
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
+
+from .screen_periods import change_label
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -81,13 +84,17 @@ class _Reply:
         self.reply = reply
         groups = (reply.get("periodGroups") or {}).get("groups") or []
         self.group = group if group is not None else (reply.get("periodGroups") or {}).get("opens")
-        self.ends: dict[tuple[str, str], str] = {
-            (m["issuer"], g["id"]): m["end"] for g in groups for m in g.get("members", [])
+        self.periods: dict[tuple[str, str], str] = {
+            (m["issuer"], g["id"]): str(m["period"]) for g in groups for m in g.get("members", [])
         }
         self.labels = {f["id"]: f for f in reply.get("fields", [])}
         self.facts: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
         for fact in reply.get("facts", []):
-            if fact.get("row") is None and not fact.get("gap") and _number(fact.get("text")):
+            if (
+                fact.get("row") is None
+                and not fact.get("gap")
+                and _number(fact.get("text")) is not None  # a written 0 is a figure
+            ):
                 self.facts.setdefault((fact["field"], fact["issuer"]), []).append(fact)
         market = reply.get("market") or {}
         self.market_issuers: Mapping[str, Any] = market.get("issuers") or {}
@@ -116,17 +123,17 @@ class _Reply:
 
     def trend_word(self, field: str, issuer: str, span: str) -> str | None:
         """better, worse or no change between the group's figure and the one a year (YoY) or a
-        quarter (QoQ) earlier by period end date; None when either is not one figure."""
-        end = self.ends.get((issuer, self.group or ""))
+        quarter (QoQ) earlier, read from the written period labels (`change_label`); None when
+        either is not one figure or no period of the issuer stands in that relation."""
+        now_label = self.periods.get((issuer, self.group or ""))
         current = self.figure(field, issuer)
-        if end is None or current is None:
+        if now_label is None or current is None:
             return None
-        gap = 12 if span == "YoY" else 3
         earlier = {
             Decimal(f["text"].replace(",", ""))
             for f in self.facts.get((field, issuer), [])
-            if (at := self.ends.get((issuer, str(f.get("group"))))) is not None
-            and _months(at, end) == gap
+            if (label := self.periods.get((issuer, str(f.get("group"))))) is not None
+            and change_label(label, now_label) == span
         }
         if len(earlier) != 1:
             return None
@@ -140,14 +147,6 @@ class _Reply:
         if wanted == "lower" and (current < 0 or before < 0):
             return None  # a negative multiple has no better or worse
         return "better" if (change < 0) == (wanted == "lower") else "worse"
-
-
-def _months(earlier: str, current: str) -> int | None:
-    try:
-        a, b = datetime.fromisoformat(earlier), datetime.fromisoformat(current)
-    except ValueError:
-        return None
-    return (b.year - a.year) * 12 + (b.month - a.month)
 
 
 def _in_range(value: Decimal | None, bounds: Mapping[str, str | None]) -> bool:
@@ -234,21 +233,59 @@ def _needs_market(filters: Mapping[str, Any]) -> bool:
     )
 
 
+def _no_market(reply: Mapping[str, Any]) -> bool:
+    """True when the reply carries no market read: absent, or present with `readAt` null."""
+    market = reply.get("market")
+    return not market or market.get("readAt") is None
+
+
+def _published(text: object) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(str(text))
+    except ValueError:
+        _LOGGER.warning("A Signal story has an unreadable date %r; it is not told as new.", text)
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+def _recent_ids(item: Mapping[str, Any]) -> list[int]:
+    return [s["id"] for s in item.get("recent", item.get("stories", []))]
+
+
+def _new_stories(
+    item: Mapping[str, Any], old: Sequence[int], since: datetime | None
+) -> list[Mapping[str, Any]]:
+    """The item's stories not in the baseline's window ids and published inside the window the
+    baseline held (its time less seven days): a story that is only newly linked, or older, is not
+    new, and one that arrived late is."""
+    if since is None:
+        return []
+    return [
+        s
+        for s in item.get("recent", item.get("stories", []))
+        if s["id"] not in old and (when := _published(s.get("date"))) is not None and when >= since
+    ]
+
+
 def evaluate(
     screen: Mapping[str, Any],
     reply: Mapping[str, Any],
     news: Mapping[str, Any] | None,
     baseline: Mapping[str, Any] | None,
+    now: datetime | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, str]]] | None:
     """(new baseline, notifications) for one screen, or None when its inputs are not available
     (a market-dependent screen with no market read, a news-dependent one with no Signal): nothing
     is recorded then, so a gap in a source never reads as every issuer leaving. No baseline
-    (first evaluation, or after an edit) records one and notifies nothing."""
+    (first evaluation, or after an edit) records one and notifies nothing. The baseline holds the
+    time, the members with their names, the level figures and the story ids of each issuer's
+    seven-day window."""
     filters, notify = screen["filters"], screen["notify"]
-    if (_needs_market(filters) and not reply.get("market")) or (
+    if (_needs_market(filters) and _no_market(reply)) or (
         (filters["news7d"] or notify["news"]) and news is None
     ):
         return None
+    at = now if now is not None else datetime.now(UTC)
     view = _Reply(reply, screen.get("periodGroup"))
     names = {str(i["key"]): str(i["name"]) for i in reply.get("issuers", [])}
     now_members = members(screen, reply, news)
@@ -256,48 +293,43 @@ def evaluate(
         level["field"]: {k: t for k in names if (t := view.figure_text(level["field"], k))}
         for level in notify["levels"]
     }
-    stories = {
-        key: [s["id"] for s in item.get("stories", [])] for key, item in (news or {}).items()
-    }
     state = {
+        "at": at.isoformat(),
         "group": view.group,
         "members": sorted(now_members),
+        "names": {k: names[k] for k in sorted(now_members)},
         "values": values,
-        "stories": stories,
+        "stories": {key: _recent_ids(item) for key, item in (news or {}).items()},
     }
     if baseline is None:
         return state, []
     notes: list[dict[str, str]] = []
 
     def note(kind: str, issuer: str, message: str) -> None:
-        notes.append(
-            {
-                "kind": kind,
-                "issuer": issuer,
-                "issuerName": names.get(issuer, issuer),
-                "message": message,
-            }
-        )
+        said = names.get(issuer) or baseline.get("names", {}).get(issuer) or issuer
+        notes.append({"kind": kind, "issuer": issuer, "issuerName": said, "message": message})
 
     before = set(baseline["members"])
     if notify["membership"]:
         for key in sorted(now_members - before):
             note("entered", key, f"{names[key]} entered {screen['name']}")
         for key in sorted(before - now_members):
-            note("left", key, f"{names.get(key, key)} left {screen['name']}")
+            gone = names.get(key) or baseline.get("names", {}).get(key) or key
+            note("left", key, f"{gone} left {screen['name']}")
     if baseline.get("group") == view.group:  # a different period is not a crossing
         for key, message in _crossings(
-            notify["levels"], view.labels, values, baseline["values"], now_members
+            notify["levels"], view.labels, values, baseline["values"], now_members | before
         ):
             note("level", key, message)
     if notify["news"]:
+        since = _published(baseline.get("at"))
         for key in sorted(now_members):
             old = baseline["stories"].get(key)
-            fresh = [
-                s
-                for s in (news or {}).get(key, {}).get("stories", [])
-                if old is not None and s["id"] not in old
-            ]
+            fresh = (
+                _new_stories((news or {}).get(key, {}), old, since - timedelta(days=7))
+                if old is not None and since is not None
+                else []
+            )
             if fresh:
                 note("story", key, f"{names[key]} has a new Signal story: {fresh[0]['headline']}")
     return state, notes
@@ -308,14 +340,15 @@ def _crossings(
     labels: Mapping[str, Mapping[str, Any]],
     values: Mapping[str, Mapping[str, str]],
     before: Mapping[str, Mapping[str, str]],
-    now_members: set[str],
+    issuers_seen: set[str],
 ) -> Iterator[tuple[str, str]]:
-    """(issuer, message) for each member whose figure moved from not-on-the-side to the chosen
-    side of a level; the figure at the boundary, or a missing one, is not on either side."""
+    """(issuer, message) for each issuer that was a member before or is now, whose figure moved
+    from not-on-the-side to the chosen side of a level; the figure at the boundary, or a missing
+    one, is not on either side."""
     for level in levels:
         field, op, line = level["field"], level["op"], Decimal(level["level"])
         label = labels.get(field, {}).get("label", field)
-        for key in sorted(now_members):
+        for key in sorted(issuers_seen):
             new, old = values[field].get(key), before.get(field, {}).get(key)
             if new is None or old is None:
                 continue  # a missing figure is not a side
@@ -337,7 +370,7 @@ def evaluate_all(
         return 0
     stored = 0
     for item in store.to_evaluate():
-        found = evaluate(item["screen"], reply, news, item["baseline"])
+        found = evaluate(item["screen"], reply, news, item["baseline"], now)
         if found is None:
             continue
         state, notes = found
@@ -396,8 +429,67 @@ class Evaluator:
             self._worker.join(timeout=1)
 
 
-def fingerprint(*parts: object) -> str:
-    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+def fingerprint(*parts: object, links: object = None, hour: str = "") -> str:
+    """A digest of the inputs: the parts, the Signal issuers' links, and the current hour (so
+    the seven-day ageing of stories re-evaluates hourly)."""
+    body = json.dumps([parts, links, hour], sort_keys=True, default=str)
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+@dataclasses.dataclass(frozen=True)
+class Sources:
+    """What the evaluator reads, as callables the application wires: the admitted scope, the
+    Library's issuer identities, the coverage reply built from a scope, the market's last read
+    time, the Signal root (None where Signal holds no store) and the published library file."""
+
+    scope: Callable[[], Any]
+    library: Callable[[], list[issuers.LibraryIssuer]]
+    coverage: Callable[[Any], dict[str, Any] | None]
+    read_at: Callable[[], str | None]
+    signal_root: Path | None
+    publication: Path
+
+
+def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The coverage reply and the News by Library key, as a signed-in page reads them."""
+    news = signal_news(sources.signal_root, sources.library(), datetime.now(UTC))
+    return sources.coverage(sources.scope()), news
+
+
+def probe(sources: Sources) -> str:
+    """Changes when a publication is admitted, the market is read, Signal stores a story or its
+    links change (an issuer or Library identity edited), and each hour (stories age out of the
+    seven-day window)."""
+    scope = sources.scope()
+    published = [run["id"] for run in scope["catalogue"]["real"]] if scope else None
+    raw = http_base.read_regular(sources.publication)
+    digest = None if raw is None else hashlib.sha256(raw).hexdigest()
+    stories: int | None = None
+    links: list[Any] = []
+    if sources.signal_root is not None and (sources.signal_root / "signal" / "signal.db").is_file():
+        with closing(signal_store.open_db(sources.signal_root)) as db:
+            stories = db.execute("SELECT MAX(id) FROM stories").fetchone()[0]
+            links = [dataclasses.astuple(one) for one in issuers.every(db)]
+    library = [dataclasses.astuple(one) for one in sources.library()]
+    return fingerprint(
+        digest,
+        published,
+        sources.read_at(),
+        stories,
+        links=[links, library],
+        hour=datetime.now(UTC).strftime("%Y%m%d%H"),
+    )
+
+
+@contextmanager
+def notifications(store: store_mod.Store, sources: Sources) -> Iterator[Evaluator]:
+    """Run the evaluator on its own thread for the length of the block."""
+    evaluator = Evaluator(store, lambda: probe(sources), lambda: inputs(sources))
+    evaluator.start()
+    try:
+        yield evaluator
+    finally:
+        evaluator.close()
 
 
 # ---------------------------------------------------------------- HTTP
@@ -566,6 +658,20 @@ def links_reply(
     )
 
 
+def _unlink(db: sqlite3.Connection, current: issuers.Issuer, held: Sequence[Any]) -> None:
+    """Clear an explicit link; where an automatic link (CIK, ticker, name) would then apply, store
+    the "not linked" override so it does not."""
+    if current.library_key == issuers.UNLINKED:
+        raise http_base.refuse(409, "This issuer is already unlinked.")
+    bare = dataclasses.replace(current, library_key=None)
+    if issuers.link_key(bare, held) is not None:
+        issuers.unlink(db, current.id)
+    elif current.library_key is not None:
+        issuers.set_library_key(db, current.id, None)
+    else:
+        raise http_base.refuse(409, "This issuer has no link to remove.")
+
+
 def _write_link(db: sqlite3.Connection, body: Any, held: Sequence[issuers.LibraryIssuer]) -> None:
     if not isinstance(body, dict) or set(body) != {"issuer", "libraryKey"}:
         raise http_base.refuse(400, 'Send {"issuer": id, "libraryKey": key or null}.')
@@ -575,11 +681,9 @@ def _write_link(db: sqlite3.Connection, body: Any, held: Sequence[issuers.Librar
     try:
         current = issuers.get(db, issuer_id)
         if key is None:
-            if current.library_key is None:
-                raise http_base.refuse(
-                    409, "This link is automatic (CIK, ticker or name); it has nothing to unlink."
-                )
-        elif key not in {one.key for one in held}:
+            _unlink(db, current, held)
+            return
+        if key not in {one.key for one in held}:
             raise http_base.refuse(400, "That is not a Library issuer.")
         issuers.set_library_key(db, issuer_id, key)
     except signal_store.Missing:

@@ -67,6 +67,9 @@ FILING_URL = (
     "&owner=include&count=40&output=atom"
 )
 _CIK = re.compile(r"[0-9]{10}")
+# An admin's "not linked" override: stored as the library key, it stops the automatic link. The
+# parentheses and space keep it from ever being a Library key (those are slugs).
+UNLINKED = "(not linked)"
 
 
 @dataclass(frozen=True)
@@ -489,11 +492,13 @@ def _only(keys: set[str]) -> tuple[bool, str | None]:
 
 def link_key(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str | None:
     """The Library key `issuer` is linked to, or None (unmatched). An explicit ``library_key``
-    wins. Otherwise the first step that finds a Library issuer decides: CIK, then ticker, then an
-    exact name or alias (case folded), never a fuzzy match. A step that finds two Library issuers
-    is ambiguous and leaves the issuer unmatched. Signal holds no ticker field, so the ticker step
-    reads the Signal issuer's aliases (they hold the ticker a writer gave) against the Library's
-    ticker, compared case folded."""
+    wins, and the ``UNLINKED`` override leaves the issuer unmatched. Otherwise the first step that
+    finds a Library issuer decides: CIK, then ticker, then an exact name or alias (case folded),
+    never a fuzzy match. A step that finds two Library issuers is ambiguous and leaves the issuer
+    unmatched. Signal holds no ticker field, so the ticker step reads the Signal issuer's aliases
+    (they hold the ticker a writer gave) against the Library's ticker, compared case folded."""
+    if issuer.library_key == UNLINKED:
+        return None  # an admin unlinked the automatic link
     if issuer.library_key is not None:
         return issuer.library_key
     mine = _plain_cik(issuer.cik or "")
@@ -516,6 +521,12 @@ def link_key(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str | None:
         if decided:
             return key
     return None
+
+
+def unlink(db: sqlite3.Connection, issuer_id: int) -> None:
+    """Unlink an issuer: clear an explicit key, and keep the automatic link (CIK, ticker, name)
+    from applying again, by storing the ``UNLINKED`` override. A later explicit key replaces it."""
+    set_library_key(db, issuer_id, UNLINKED)
 
 
 def unmatched(issuers_held: Sequence[Issuer], library: Sequence[LibraryIssuer]) -> list[Issuer]:

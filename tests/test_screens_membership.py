@@ -141,7 +141,7 @@ def test_a_new_signal_story_notifies_for_a_member_only(tmp_path: Path) -> None:
     record = {**screen, "view": "grid", "columns": ["a"], "sort": None, "shared": False}
     store.create(1, admin=False, record=record, now=NOW)
     reply = _reply([_fact(LEV, "a", "3.0"), _fact(LEV, "b", "3.0")])
-    story = {"headline": "New thing", "date": "d", "kind": "news"}
+    story = {"headline": "New thing", "date": "2026-12-01T08:00:00+00:00", "kind": "news"}
     first = {k: {"count7d": 1, "stories": [{**story, "id": 1}]} for k in ("a", "b")}
     second = {
         k: {"count7d": 2, "stories": [{**story, "id": 2}, {**story, "id": 1}]} for k in ("a", "b")
@@ -174,6 +174,7 @@ def test_nothing_published_or_a_missing_market_never_reads_as_everyone_leaving(
     }
     store.create(1, admin=False, record=record, now=NOW)
     market = {
+        "readAt": "2026-12-01T08:00:00+00:00",
         "issuers": {"a": {"composite": "BB", "bucket": "BB", "agencies": []}},
         "instruments": [],
     }
