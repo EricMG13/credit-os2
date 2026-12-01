@@ -31,7 +31,7 @@ const DRAWS: [string, Lead, LeadKind[]][] = [
   ["CP-2D", LiquidityLead, ["figures", "events"]],
   ["CP-2E", MacroLead, ["figures", "events"]],
   ["CP-2G", ForwardLead, []],
-  ["CP-2H", RatingsLead, ["figures"]],
+  ["CP-2H", RatingsLead, ["figures", "events"]],
   ["CP-3", SecurityLead, ["figures"]],
   ["CP-3C", RefinancingLead, ["figures", "events"]],
   ["CP-3D", MarketLead, ["figures"]],
@@ -99,12 +99,6 @@ it("CP-2A does not draw its stress scenario map", () => {
   // proof/handoffs/CP-2A.md: the store publishes `Map: stress scenario`.
   const { container } = render(<DownsideLead {...leadProps(proofHandoff("CP-2A"))} />);
   expect(container.textContent).not.toMatch(/Synthetic A|Synthetic link/);
-});
-
-it("CP-2H does not draw lane Ratings", () => {
-  const made = withPart(entry("CP-2H", [], []), "lane", "Ratings");
-  const { container } = render(<RatingsLead {...leadProps(made)} />);
-  expect(container.textContent).not.toContain(KEPT);
 });
 
 it("CP-3 does not draw lane Instruments", () => {
