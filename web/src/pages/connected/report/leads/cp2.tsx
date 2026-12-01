@@ -57,18 +57,65 @@ type Item = {
   mechanism: string;
   why?: string;
   effect?: string;
+  /** The line the effect was read from, when it is another row than this one. */
+  effectLine?: number;
   figure?: string;
+  /** The driver's name as written, for matching one row to another; empty when none is written. */
+  name: string;
   line: number;
 };
 /**
  * `unplaced`: rows whose direction is neither side, as "<label> (<direction as written>)"; `words`:
- * each side's heading in the module's own word for it, as first written.
+ * each side's heading in the module's own word for it, as first written; `table`: the rows read,
+ * with the columns a reader may see; `oneSequence`: ranks run once across both sides, not per side.
  */
 type Ledger = {
   strengths: Item[];
   weaknesses: Item[];
   unplaced: string[];
   words: { strengths: string; weaknesses: string };
+  table: Table;
+  oneSequence: boolean;
+};
+
+type Table = Extract<OutputEntry["sections"][number]["blocks"][number], { type: "table" }>;
+
+/** The typed table's columns a reader may see; the rest are source identities held in Evidence. */
+const TYPED_READER = [
+  "direction",
+  "rank",
+  "label",
+  "mechanism",
+  "why",
+  "credit effect",
+  "figure",
+  "as_of",
+];
+
+function readerColumns(table: Table, names: readonly string[]): Table {
+  const kept = names.map((name) => columnOf(table, name)).filter((column) => column >= 0);
+  return {
+    ...table,
+    // A column key ("as_of") drawn as words ("As of").
+    headers: kept.map((column) =>
+      (table.headers[column] ?? "")
+        .replaceAll("_", " ")
+        .replace(/^./, (first) => first.toUpperCase()),
+    ),
+    rows: table.rows.map(({ cells, line }) => ({
+      line,
+      cells: kept.map((column) => cells[column] ?? ""),
+    })),
+  };
+}
+
+const nameOf = (text: string) => {
+  const name = text
+    .replace(/\*\*|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  return name === "—" || name === "-" ? "" : name;
 };
 
 const byRank = (a: Item, b: Item) => a.rank - b.rank;
@@ -120,12 +167,15 @@ function typedLedger(entry: LeadProps["entry"]): Ledger | null {
     weaknesses: [],
     unplaced: [],
     words: { strengths: "STRENGTH", weaknesses: "WEAKNESS" },
+    table: readerColumns(found, TYPED_READER),
+    oneSequence: false,
   };
   const sides = { strength: "strengths", weakness: "weaknesses" } as const;
   for (const { cells, line } of found.rows) {
     const item = {
       rank: rankOf(cells[columns.rank] ?? ""),
       label: labelOf(cells[columns.label] ?? ""),
+      name: nameOf(cells[columns.label] ?? ""),
       mechanism: written(cells[columns.mechanism] ?? ""),
       why: written(cells[columns.why] ?? ""),
       effect: written(cells[columns.effect] ?? ""),
@@ -154,12 +204,15 @@ function filterLedger(entry: LeadProps["entry"]): Ledger | null {
     weaknesses: [],
     unplaced: [],
     words: { strengths: "Positive", weaknesses: "Negative" },
+    table: found,
+    oneSequence: true,
   };
   const sides = { positive: "strengths", negative: "weaknesses" } as const;
   for (const { cells, line } of found.rows) {
     const item = {
       rank: rankOf(cells[at.rank] ?? ""),
       label: labelOf(cells[at.driver] ?? ""),
+      name: nameOf(cells[at.driver] ?? ""),
       why: written(cells[at.mechanic] ?? ""),
       effect: written(cells[at.implication] ?? ""),
       mechanism: [at.mechanic, at.implication]
@@ -220,9 +273,28 @@ function Column({
 
 const LEDGER = "Strengths and weaknesses";
 
+/**
+ * A typed row that states no credit effect takes the materiality filter's own, only where one typed
+ * row and one filter row on the same side write the same driver name. Anything looser stays a gap.
+ */
+function withFilterEffects(typed: Ledger, filter: Ledger | null): Ledger {
+  if (!filter) return typed;
+  const side = (key: "strengths" | "weaknesses") =>
+    typed[key].map((item) => {
+      if (item.effect || !item.name) return item;
+      const same = (other: Item) => other.name === item.name;
+      const [match, ...more] = filter[key].filter(same);
+      if (!match?.effect || more.length || typed[key].filter(same).length > 1) return item;
+      return { ...item, effect: match.effect, effectLine: match.line };
+    });
+  return { ...typed, strengths: side("strengths"), weaknesses: side("weaknesses") };
+}
+
 /** The ledger the page draws: the typed table, or the materiality filter, or none. */
 function ledgerOf(entry: LeadProps["entry"]) {
-  return typedLedger(entry) ?? filterLedger(entry) ?? null;
+  const filter = filterLedger(entry);
+  const typed = typedLedger(entry);
+  return typed ? withFilterEffects(typed, filter) : filter;
 }
 
 /** The ranked ledger's title when the module also wrote a passage under the plain one. */
@@ -564,21 +636,54 @@ const RANKS = [1, 2, 3] as const;
 const TRANSMISSION = "Credit-risk transmission";
 const OUTLOOK = "Outlook";
 
-function rankedItems(items: readonly Item[]) {
+/** One of a side's three places: the row drawn there, or why none is. */
+type Place = { rank?: number; item?: Item; reason: string };
+
+const ABSENT = "not in this run";
+
+/** A side whose ranks run from 1 on their own: each place is the one row written at its rank. */
+function sidePlaces(items: readonly Item[]): Place[] {
   return RANKS.map((rank) => {
-    const matches = items.filter((item) => item.rank === rank);
-    return matches.length === 1 ? matches[0] : undefined;
+    const [item, ...more] = items.filter((other) => other.rank === rank);
+    return more.length
+      ? { rank, reason: "More than one row is written at this rank; they are in Records." }
+      : { rank, item, reason: ABSENT };
   });
+}
+
+/**
+ * A side of one sequence shared with the other side: its first three rows in rank order, each under
+ * its written rank. A row with no rank, or one repeated on the side, takes no place.
+ */
+function sequencePlaces(items: readonly Item[]): Place[] {
+  const ranked = items
+    .filter(
+      (item) =>
+        Number.isFinite(item.rank) && items.filter(({ rank }) => rank === item.rank).length === 1,
+    )
+    .sort(byRank);
+  const reason =
+    ranked.length < items.length
+      ? "Rows on this side without one rank of their own are in Records."
+      : ABSENT;
+  return RANKS.map((_, at) => {
+    const item = ranked[at];
+    return { rank: item?.rank, item, reason };
+  });
+}
+
+function GapOr({ text, subject, href }: { text?: string; subject: string; href: string }) {
+  return text || <MissingValue subject={subject} reason={ABSENT} evidenceHref={href} />;
 }
 
 function RankedColumn({
   title,
-  items,
+  places,
   weakness = false,
   href,
 }: {
   title: string;
-  items: ReturnType<typeof rankedItems>;
+  places: readonly Place[];
   weakness?: boolean;
   href: ReturnType<typeof leadHref>;
 }) {
@@ -586,11 +691,11 @@ function RankedColumn({
     <div className="grid content-start gap-2 md:row-span-4 md:[grid-template-rows:subgrid]">
       <h4 className="font-medium text-text-primary">{title}</h4>
       <ol aria-label={title} className="grid gap-2 md:row-span-3 md:[grid-template-rows:subgrid]">
-        {RANKS.map((rank, at) => {
-          const item = items[at];
+        {places.map(({ rank, item, reason }, at) => {
+          const name = `${title}, ${rank === undefined ? "place" : "rank"} ${String(rank ?? at + 1)}`;
           return (
             <li
-              key={rank}
+              key={item?.line ?? `empty-${String(at)}`}
               className={cx(
                 "grid min-w-0 content-start gap-2 rounded-ds-sm border border-l border-border-subtle p-3",
                 weakness ? "border-l-[var(--color-worse-mark)]" : "border-l-action",
@@ -598,9 +703,11 @@ function RankedColumn({
             >
               <div className="flex min-w-0 items-start justify-between gap-2">
                 <div className="flex min-w-0 gap-2 text-small">
-                  <span className="shrink-0 font-mono font-medium text-text-secondary">
-                    #{rank}
-                  </span>
+                  {rank !== undefined && (
+                    <span className="shrink-0 font-mono font-medium text-text-secondary">
+                      #{rank}
+                    </span>
+                  )}
                   <span className="font-medium text-text-primary">{item?.label ?? "–"}</span>
                 </div>
                 {item ? (
@@ -608,12 +715,12 @@ function RankedColumn({
                 ) : (
                   <PublishedSource
                     href={href()}
-                    name={`${title}, rank ${String(rank)}`}
+                    name={name}
                     context={{
-                      heading: `${title}, rank ${String(rank)}`,
+                      heading: name,
                       statement: "",
                       details: [],
-                      notes: { gaps: ["not in this run"] },
+                      notes: { gaps: [reason] },
                     }}
                   >
                     Source
@@ -624,9 +731,24 @@ function RankedColumn({
                 <>
                   <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-small">
                     <dt className="font-medium text-text-secondary">Why</dt>
-                    <dd className="wrap-anywhere">{item.why || item.mechanism || "–"}</dd>
+                    <dd className="wrap-anywhere">
+                      <GapOr
+                        text={item.why || item.mechanism}
+                        subject={`${item.label}, why`}
+                        href={href(item.line)}
+                      />
+                    </dd>
                     <dt className="font-medium text-text-secondary">Credit effect</dt>
-                    <dd className="wrap-anywhere">{item.effect || "–"}</dd>
+                    <dd className="wrap-anywhere">
+                      <GapOr
+                        text={item.effect}
+                        subject={`${item.label}, credit effect`}
+                        href={href(item.line)}
+                      />
+                      {item.effectLine !== undefined && (
+                        <Trace href={href(item.effectLine)} name={`${item.label}: credit effect`} />
+                      )}
+                    </dd>
                   </dl>
                   {item.figure && (
                     <a
@@ -671,9 +793,11 @@ function CreditPassage({
 
 function rankedSlot(lead: LeadProps) {
   const ledger = ledgerOf(lead.entry);
-  const strengths = rankedItems(ledger?.strengths ?? []);
-  const weaknesses = rankedItems(ledger?.weaknesses ?? []);
-  const selected = [...strengths, ...weaknesses].flatMap((item) => item?.line ?? []);
+  const placesOf = ledger?.oneSequence ? sequencePlaces : sidePlaces;
+  const strengths = placesOf(ledger?.strengths ?? []);
+  const weaknesses = placesOf(ledger?.weaknesses ?? []);
+  const selected = [...strengths, ...weaknesses].flatMap(({ item }) => item?.line ?? []);
+  const unshown = ledger?.table.rows.filter(({ line }) => !selected.includes(line)) ?? [];
   const fallback = selected.length
     ? []
     : findingBlocks(lead.entry.sections, lead.entry)
@@ -682,11 +806,12 @@ function rankedSlot(lead: LeadProps) {
   return {
     sectionLines: slotSections(lead.entry, [...selected, ...fallback.map(({ line }) => line)]),
     indicator: selected.length ? undefined : ("gap" as const),
+    unshownRows: ledger && unshown.length ? [{ ...ledger.table, rows: unshown }] : undefined,
     content: (
       <div className="grid gap-4">
         <div className="grid min-w-0 gap-x-4 gap-y-2 md:grid-cols-2">
-          <RankedColumn title="Strengths" items={strengths} href={leadHref(lead)} />
-          <RankedColumn title="Weaknesses" items={weaknesses} href={leadHref(lead)} weakness />
+          <RankedColumn title="Strengths" places={strengths} href={leadHref(lead)} />
+          <RankedColumn title="Weaknesses" places={weaknesses} href={leadHref(lead)} weakness />
         </div>
         {fallback.map((block) => (
           <CreditPassage key={block.line} lead={lead} block={block} heading="Unranked findings" />
@@ -696,16 +821,39 @@ function rankedSlot(lead: LeadProps) {
   };
 }
 
+/** How a paragraph may open its range: "Over the next", "Over", "Within the coming". */
+const OVER = String.raw`(?:over|across|within|during|in|for)\s+(?:the\s+)?(?:(?:next|coming)\s+)?`;
+const TO = String.raw`\s*(?:[–—-]|\bto\b)\s*`;
+
+/**
+ * The openings that place a paragraph in a horizon (REF_CP-2 step 08: "Short-term outlook: 12-24
+ * months. Medium-term outlook: 3-5 years."): the horizon's range or its name. Nothing else places
+ * one; an unplaced paragraph is drawn beneath the horizons.
+ */
+function opening(from: string, to: string, unit: string, term: string) {
+  const range = `${from}(?:\\s*${unit})?${TO}${to}\\s*${unit}\\b`;
+  return new RegExp(
+    [
+      `^(?:${OVER}${range}`,
+      `${range}\\s*:`,
+      String.raw`(?:in|over)\s+the\s+${term}[- ]term\b`,
+      String.raw`(?:the\s+)?${term}[- ]term\s+outlook\b`,
+      String.raw`${term}[- ]term\s*(?:\([^)]*\)\s*)?:)`,
+    ].join("|"),
+    "i",
+  );
+}
+
 const HORIZONS = [
   {
     label: "12–24m",
-    heading: /^(?:12[–-]24m|near[- ]term outlook)$/i,
-    paragraph: /^over the next 12 months to 24 months\b/i,
+    heading: /^(?:12[–-]24m|(?:near|short)[- ]term outlook)$/i,
+    paragraph: opening("(?:12|twelve)", "(?:24|twenty[- ]four)", "months", "(?:near|short)"),
   },
   {
     label: "3–5y",
     heading: /^(?:3[–-]5y|medium[- ]term outlook)$/i,
-    paragraph: /^over three years to five years\b/i,
+    paragraph: opening("(?:3|three)", "(?:5|five)", "years", "medium"),
   },
   {
     label: "Downside",
@@ -719,6 +867,9 @@ const HORIZONS = [
   },
 ] as const;
 
+/** A section holding several horizons' paragraphs: the module's own, or step 08's name. */
+const OUTLOOK_SECTION = /^Outlook(?: and qualitative downside|, tailwinds (?:and|&) headwinds)?$/i;
+
 function outlookSlot(lead: LeadProps) {
   const sections = findingBlocks(lead.entry.sections, lead.entry);
   const horizons = HORIZONS.map(({ label, heading, paragraph }) => {
@@ -728,18 +879,22 @@ function outlookSlot(lead: LeadProps) {
           (block) =>
             block.type === "text" &&
             (heading.test(section.heading) ||
-              (/^Outlook(?: and qualitative downside)?$/i.test(section.heading) &&
-                paragraph.test(readFinding(block.text).body))),
+              (OUTLOOK_SECTION.test(section.heading) &&
+                paragraph.test(readFinding(block.text).body.replace(/^[*_]+/, "")))),
         ),
       )
       .filter((block) => block.type === "text");
     return { label, blocks };
   });
+  const placed = horizons.flatMap(({ blocks }) => blocks.map(({ line }) => line));
+  // The slot takes the whole section, so every paragraph of it is drawn here.
+  const others = sections
+    .filter(({ heading }) => OUTLOOK_SECTION.test(heading))
+    .flatMap(({ blocks }) => blocks)
+    .filter((block) => block.type === "text")
+    .filter(({ line }) => !placed.includes(line));
   return {
-    sectionLines: slotSections(
-      lead.entry,
-      horizons.flatMap(({ blocks }) => blocks.map(({ line }) => line)),
-    ),
+    sectionLines: slotSections(lead.entry, [...placed, ...others.map(({ line }) => line)]),
     indicator: horizons.some(({ blocks }) => blocks.length) ? undefined : ("gap" as const),
     content: (
       <div className="grid min-w-0 gap-3 md:grid-cols-2">
@@ -768,6 +923,18 @@ function outlookSlot(lead: LeadProps) {
             )}
           </section>
         ))}
+        {others.length > 0 && (
+          <div className="grid min-w-0 gap-2 md:col-span-2">
+            {others.map((block) => (
+              <CreditPassage
+                key={block.line}
+                lead={lead}
+                block={block}
+                heading="Other outlook passages"
+              />
+            ))}
+          </div>
+        )}
       </div>
     ),
   };

@@ -97,6 +97,7 @@ function pageOf(props: LeadProps) {
     filled: frame.parseError ? null : slot.read(props),
   }));
   const usedSections = fixed ? consumedSections(entry, fixed) : undefined;
+  const unshownRows = fixed?.flatMap(({ filled }) => filled?.unshownRows ?? []);
   const records = fixed ? undefined : moduleRecords(entry, pathway);
   const hasRecords = Boolean(records?.tables.length || records?.evidence.length);
   const limitationNotes = fixed ? writtenLimitations(frame) : undefined;
@@ -110,6 +111,7 @@ function pageOf(props: LeadProps) {
     hasRecords,
     fixed,
     usedSections,
+    unshownRows,
     limitationNotes,
   };
 }
@@ -332,6 +334,7 @@ function ModulePage({
           anchorId={ANCHOR.records}
           initiallyOpen={records}
           usedSections={usedSections}
+          unshownRows={page.unshownRows}
           initialTable={table}
         />
         <NextModule next={next} href={moduleHref} wide />
