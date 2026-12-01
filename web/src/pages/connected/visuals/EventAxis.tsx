@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { cx } from "@/utils/cx";
+import { periodLabel } from "@/utils/periodLabel";
 import {
   endOf,
+  eventDateLabel,
   EVENT_LANES,
   isPeriod,
   Legend,
@@ -27,7 +29,7 @@ const INSIDE_PAD_PX = 6;
 /** The least width worth drawing a truncated label in. */
 const MIN_LABEL_PX = 56;
 /** The widths a crowded lane's names are cut to, widest first; a cut is kept only if it saves a row. */
-const NARROW_PX = [160, 112, 84];
+const NARROW_PX = [160, 112, 84, 64];
 /** A lane taking more rows than this draws shorter labels. */
 const ROW_CAP = 3;
 /** A period bar this wide can carry its own label. */
@@ -129,7 +131,9 @@ function useTextWidth() {
 
 /** What a label takes: the date in mono, a gap, then the name (cut to `cap` when a lane is crowded). */
 const labelWidth = (event: EventRecord, measure: Measure, cap: number) =>
-  Math.ceil(measure(event.date, "mono") + 6 + Math.min(measure(event.event, "name"), cap)) + 2;
+  Math.ceil(
+    measure(eventDateLabel(event.date), "mono") + 6 + Math.min(measure(event.event, "name"), cap),
+  ) + 2;
 
 type Extent = { left: number; right: number };
 
@@ -347,7 +351,7 @@ function axisTicks(min: number, max: number, plotPx: number): Tick[] {
         key: `${String(year)}-${String(month + 1).padStart(2, "0")}`,
         label:
           kept[at - 1]?.year !== year
-            ? `${MONTHS[month] ?? ""} ${String(year)}`
+            ? periodLabel(`${String(year)}-${String(month + 1).padStart(2, "0")}`)
             : (MONTHS[month] ?? ""),
         time,
       }));
@@ -438,7 +442,7 @@ function EventLabel({
           side !== "inside" && "text-caption",
         )}
       >
-        {event.date}
+        {eventDateLabel(event.date)}
       </span>
       <span
         className={cx(
@@ -474,7 +478,7 @@ function EventButton({
   return (
     <button
       type="button"
-      aria-label={`${event.event}, ${date}, ${precision}, ${status}`}
+      aria-label={`${event.event}, ${eventDateLabel(date)}, ${precision}, ${status}`}
       aria-controls={rowId}
       data-event-category={category}
       data-event-precision={precision}
@@ -482,7 +486,7 @@ function EventButton({
       data-event-stop=""
       tabIndex={tabStop ? 0 : -1}
       onFocus={onFocus}
-      title={`${event.event} · ${date}`}
+      title={`${event.event} · ${eventDateLabel(date)}`}
       className={cx(
         "group absolute flex h-11 cursor-pointer items-center rounded-ds-sm focus-visible:ring-2 focus-visible:ring-focus",
         period
@@ -669,7 +673,7 @@ function HorizontalAxis({
                   )}
                   style={{ left: `${String(x(asOf.time))}%` }}
                 >
-                  {`As of ${asOf.label ?? asOf.text}`}
+                  {`As of ${asOf.label ?? periodLabel(asOf.text, { kind: "as-of" })}`}
                 </span>
               </div>
             </div>

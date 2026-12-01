@@ -147,6 +147,11 @@ function Row({
           <Code label="SEC number" value={issuer.cik} none="No SEC number" />
           <Code label="Library key" value={issuer.libraryKey} none="No library key" />
         </p>
+        {issuer.aiMatch && issuer.aiMatch.checked > 0 ? (
+          <p className="text-small text-text-secondary">
+            {issuer.aiMatch.doubted} of {issuer.aiMatch.checked} matched stories doubted by AI
+          </p>
+        ) : null}
         {issuer.source === null ? null : (
           <p className="max-w-[72ch] text-small text-text-secondary">
             Filings: {issuer.source.note}

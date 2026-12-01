@@ -59,7 +59,7 @@ from deploy_workflow.model.adapter import (
 )
 from deploy_workflow.model.budget import exact_sum
 from deploy_workflow.model.pricing import money_text
-from deploy_workflow.signal import ai_ledger, ai_price
+from deploy_workflow.signal import ai_ledger, ai_price, issuer_ai
 from deploy_workflow.signal.ai_ledger import CURRENCY
 
 RULING_PATTERN = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})-signal-ai-pass\.md", re.ASCII)
@@ -109,6 +109,7 @@ class Gate:
     cap: Decimal | None  # the owner's stored cap, when it is a valid one
     missing: tuple[str, ...]
     ruled_cap: Decimal | None = None  # the ruling's cap_usd:, when the ruling holds
+    issuer_scope: issuer_ai.Scope = ()
 
     @property
     def on(self) -> bool:
@@ -194,6 +195,7 @@ class _Ruled:
     config_id: str | None = None
     cap: Decimal | None = None
     problem: str | None = None
+    issuer_scope: issuer_ai.Scope = ()
 
 
 def _refused(name: str, why: str) -> _Ruled:
@@ -292,7 +294,7 @@ def _accepted(rulings_root: Path, name: str, day: date, text: str) -> _Ruled:
         if checked.date != day or cap is None:
             why = "its date: line is not the date in its name." if checked.date != day else None
             return _refused(name, why or _cap_problem(text))
-        return _Ruled(found, config_id, cap)
+        return _Ruled(found, config_id, cap, issuer_scope=issuer_ai.scope(header_lines(text)))
     return _refused(name, f"{problem}.")
 
 
@@ -356,7 +358,8 @@ def check(
             f"The pass was switched off because {reason}; only the owner can clear it"
             " (signal ai clear)."
         )
-    return Gate(ruled.ruling, ruled.config_id, limit, tuple(missing), ruled.cap)
+    scope = ruled.issuer_scope if not missing and environ.get(issuer_ai.SWITCH) == "1" else ()
+    return Gate(ruled.ruling, ruled.config_id, limit, tuple(missing), ruled.cap, scope)
 
 
 @dataclass(frozen=True)

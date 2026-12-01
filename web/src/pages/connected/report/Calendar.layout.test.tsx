@@ -116,7 +116,7 @@ function labelEdges(button: HTMLElement) {
 
 it("N5: a quarter that ends the axis keeps its label inside the plot and does not widen it", () => {
   const axis = draw(withQuarter);
-  const quarter = axis.getByRole("button", { name: /Annual report, 2026-Q4/ });
+  const quarter = axis.getByRole("button", { name: /Annual report, Q4-26/ }); // §1.1.
   const edges = labelEdges(quarter);
   expect(edges.side).not.toBe("right");
   expect(edges.left).toBeGreaterThanOrEqual(-MARGIN_PX);
@@ -199,7 +199,10 @@ it("N7: ten events two days apart keep their dates and take at most a row each",
   expect(tops.size).toBeLessThanOrEqual(buttons.length);
   expect(tops.size).toBeGreaterThan(1);
   buttons.forEach((button) => {
-    const date = /, (\d{4}-[\dQ-]+),/.exec(button.getAttribute("aria-label") ?? "")?.[1];
+    // §1.1 keeps day precision and compacts the quarter.
+    const date = /, (\d{1,2} [A-Z][a-z]{2} \d{4}|Q[1-4]-\d{2}),/.exec(
+      button.getAttribute("aria-label") ?? "",
+    )?.[1];
     expect(button.querySelector("[data-event-label]")).toHaveTextContent(date ?? "no date");
   });
 });
@@ -235,7 +238,7 @@ it("N7c: the as-of rule stops above the axis-range row so it never strikes a dat
   draw(withQuarter, "2026-09-10");
   const rule = document.querySelector("[data-as-of-rule]");
   expect(rule?.parentElement?.parentElement).toHaveClass("bottom-7");
-  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("2026-09-03");
+  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("3 Sep 2026"); // §1.1.
   expect(rule?.closest("[data-testid='event-axis']")).not.toBeNull();
 });
 
@@ -283,7 +286,7 @@ it("phone: each mark shows the date in mono and the name with a 44px hit area", 
   mockPhone(true);
   const axis = draw(phoneRows);
   const button = axis.getByRole("button", { name: /Sponsor exit case/ });
-  expect(button.querySelector(".font-mono")).toHaveTextContent("2026-10-15");
+  expect(button.querySelector(".font-mono")).toHaveTextContent("15 Oct 2026"); // §1.1.
   expect(button).toHaveTextContent("Sponsor exit case");
   expect(button).toHaveClass("h-11", "max-[480px]:w-11");
   expect(button).toHaveAttribute("data-event-category", "Scenario");
@@ -321,7 +324,7 @@ it("phone: the as-of rule sits chronologically between the events either side of
   const axis = draw(phoneRows, "2026-09-20");
   const rule = document.querySelector("[data-as-of-rule='2026-09-20']") as HTMLElement;
   expect(rule).not.toBeNull();
-  expect(screen.getByText("As of 20 September 2026")).toBeInTheDocument();
+  expect(screen.getByText("As of 20 Sep 2026")).toBeInTheDocument(); // §1.1.
   const before = axis.getByRole("button", { name: /^Covenant test/ });
   const after = axis.getByRole("button", { name: /^Annual report/ });
   expect(leftOf(rule)).toBeGreaterThan(leftOf(before));
@@ -345,6 +348,6 @@ it("phone: a mark opens its table row, and the axis range is still dated", () =>
   expect(document.activeElement).toBe(
     table.getByRole("rowheader", { name: "Review" }).closest("tr"),
   );
-  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("2026-01-20");
-  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("2026-Q4");
+  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("20 Jan 2026"); // §1.1.
+  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("Q4-26");
 });

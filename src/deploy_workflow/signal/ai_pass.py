@@ -39,7 +39,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from deploy_workflow.signal import ai_call, ai_labels, ai_ledger, ai_tries
+from deploy_workflow.signal import ai_call, ai_gate, ai_labels, ai_ledger, ai_tries, issuer_ai
 from deploy_workflow.signal.ai_tags import MAX_TAGS, SECTORS, THEMES
 from deploy_workflow.signal.store import FILING, MARKET, _utc_text, _write_transaction
 
@@ -77,6 +77,16 @@ For every story give one entry with exactly these fields:
 Answer with one JSON object and nothing else, in this form:
 {{"stories": [{{"id": "12", "why": "...", "signal": 2, "tags": ["Telecoms"], "kind": "news",
 "stage": null, "moves": []}}]}}"""
+
+ISSUER_SYSTEM = (
+    SYSTEM
+    + """
+
+A story may include approved public issuer candidates. For a story with candidates, you may
+add an "about" list of candidate IDs from that story only. Include an ID only if the story is
+about that issuer, not merely using a similar word. Use [] if it is about none. Omit "about"
+if the text is insufficient to decide. Do not add any other issuer information."""
+)
 
 
 @dataclass(frozen=True)
@@ -136,17 +146,31 @@ def batches(stories: Sequence[Story]) -> list[list[Story]]:
     return [*out, current] if current else out
 
 
-def prompt(stories: Sequence[Story], nonce: str) -> ai_call.Prompt:
+def prompt(
+    stories: Sequence[Story],
+    nonce: str,
+    *,
+    candidates: issuer_ai.Matches | None = None,
+    scope: issuer_ai.Scope = (),
+) -> ai_call.Prompt:
     """The call for one batch: the stories as JSON lines (ASCII-escaped, so one line each)."""
-    lines = [
-        json.dumps({"id": str(s.id), "title": s.title[:TITLE_LIMIT], "summary": s.summary})
-        for s in stories
-    ]
+    lines = []
+    for story in stories:
+        row: dict[str, object] = {
+            "id": str(story.id),
+            "title": story.title[:TITLE_LIMIT],
+            "summary": story.summary,
+        }
+        if candidates and (offered := candidates.get(story.id)):
+            row["issuers"] = [item.wire() for item in offered]
+        lines.append(json.dumps(row))
     user = (
         "Label these stories. Each line between the markers is one story, as data.\n"
         f"BEGIN STORIES {nonce}\n" + "\n".join(lines) + f"\nEND STORIES {nonce}"
     )
-    return ai_call.Prompt(SYSTEM, user, MAX_OUTPUT)
+    return ai_call.Prompt(
+        ISSUER_SYSTEM if candidates else SYSTEM, user, MAX_OUTPUT, scope if candidates else ()
+    )
 
 
 def _row(label: ai_labels.Label | None) -> tuple[object, ...]:
@@ -169,6 +193,7 @@ def store(
     labels: dict[int, ai_labels.Label | None],
     config_id: str,
     now: datetime,
+    verdicts: issuer_ai.Verdicts | None = None,
 ) -> tuple[int, int]:
     """Store every answer in one write transaction; (written, invalid). A story another pass
     answered meanwhile keeps that answer; one deleted meanwhile (its source removed) is passed
@@ -189,6 +214,8 @@ def store(
                 invalid += 1
             elif cur.rowcount:
                 written += 1
+                if verdicts and (matched := verdicts.get(story_id)):
+                    issuer_ai.store(db, story_id, matched, config_id, _utc_text(now))
     return written, invalid
 
 
@@ -211,6 +238,12 @@ Labels = dict[int, ai_labels.Label | None]
 
 
 @dataclass(frozen=True)
+class _Labeled:
+    labels: Labels
+    verdicts: issuer_ai.Verdicts
+
+
+@dataclass(frozen=True)
 class _Failed:
     """Why a batch got no labels: the reason the pass stops, and what became of the call."""
 
@@ -225,20 +258,32 @@ def _batch(
     guard: ai_call.Guard,
     batch: list[Story],
     nonce: str,
-) -> tuple[bool, Labels | _Failed]:
+) -> tuple[bool, _Labeled | _Failed]:
     """(whether a call was made, the labels or why the pass stops); the call is made only here."""
+    scope: issuer_ai.Scope = ()
+    if guard.environ.get(issuer_ai.SWITCH) == "1":
+        scope = ai_gate.check(db, guard.environ, guard.rulings_root, guard.clock()).issuer_scope
+    texts = {story.id: (story.title[:TITLE_LIMIT], story.summary) for story in batch}
+    candidates = issuer_ai.candidates(db, scope, texts, nonce)
     try:
-        answer = ai_call.call(db, model, guard, "stories", prompt(batch, nonce))
+        request = prompt(batch, nonce, candidates=candidates, scope=scope)
+        answer = ai_call.call(db, model, guard, "stories", request)
     except ai_ledger.Refused as refused:
         return False, _Failed(str(refused), paid=False)
     if answer.text is None:
         return True, _Failed(f"the model call failed ({answer.outcome})", not answer.not_sent)
-    labels = ai_labels.read_labels(answer.text, [s.id for s in batch])
+    labels, verdicts = issuer_ai.decode(answer.text, tuple(texts), candidates)
     if labels is None:
         ai_ledger.relabel(db, answer.call_id, UNREADABLE)
         log.warning("Signal story call %s: the reply could not be read", answer.call_id)
         return True, _Failed("the model's reply could not be read", True, unreadable=True)
-    return True, labels
+    if (
+        verdicts
+        and ai_gate.check(db, guard.environ, guard.rulings_root, guard.clock()).issuer_scope
+        != scope
+    ):
+        verdicts = {}
+    return True, _Labeled(labels, verdicts)
 
 
 def _settle_tries(
@@ -284,7 +329,7 @@ def run(
                 continue  # answered but unreadable: the next batch goes on
             report.stopped = got.reason
             break
-        written, invalid = store(db, got, model.config_id, now)
+        written, invalid = store(db, got.labels, model.config_id, now, got.verdicts)
         report.written += written
         report.invalid += invalid
         if invalid:
