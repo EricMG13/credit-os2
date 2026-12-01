@@ -66,7 +66,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
-from typing import Any
+from typing import Any, NamedTuple
 
 from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_workflow.changes import (
@@ -978,13 +978,52 @@ _RUN_SCOPE = re.compile(r"(?i)^(?:the )?(current|earlier|previous|prior) (?:run[
 _NAMED_RUN = re.compile(r"\b(?:current|earlier|previous|prior) run\b", re.IGNORECASE)
 
 
+def _slashed(text: str) -> str:
+    """`Total debt/EBITDA` and `Total debt / EBITDA` are one name."""
+    return re.sub(r"\s*/\s*", "/", text)
+
+
+def _measure_names(measure: Mapping[str, Any]) -> set[str]:
+    """What a sentence may call a pack measure or series: its label or its key in words."""
+    return {measure["label"].casefold(), measure["key"].replace("_", " ")}
+
+
+def _pack_names(pack: Mapping[str, Any]) -> set[str]:
+    records = (*pack["measures"], *pack["measure_series"])
+    return {name for record in records for name in _measure_names(record)}
+
+
+# A comparative in front of another quantity, in a reason (`eased on higher EBITDA`): it moves that
+# quantity, not the measure the sentence names. Every other direction or sign word beside a named
+# measure is a claim about it.
+# ponytail: only these lead words and comparatives; any other wording is read as being about the
+# named measure and refused.
+_OTHER_QUANTITY = re.compile(
+    r"\b(?:on|from|with|amid|after|due to|owing to|driven by|because of) "
+    r"(?:higher|lower|larger|smaller|increased|reduced) (?=\w)",
+    re.IGNORECASE,
+)
+
+
+def _moves(text: str, names: Iterable[str]) -> bool:
+    """Whether `text` has a direction or sign word that may be about one of the measure `names`."""
+    text = _slashed(text)
+    starts = tuple(_slashed(name).casefold() for name in names)
+
+    def excused(match: re.Match[str]) -> str:
+        return match[0] if text[match.end() :].casefold().startswith(starts) else " "
+
+    rest = _OTHER_QUANTITY.sub(excused, text)
+    return bool(_DIRECTION.search(rest) or _SIGN_WORDS.search(rest))
+
+
 def _names(text: str, labels: Iterable[str]) -> bool:
     """Whether `text` names one of the pack's `labels`; `Cash` is not named by `cash flow`,
     `cash interest`, `cash conversion` or `cash burn`."""
     return any(
         re.search(
-            rf"\b{re.escape(label)}\b(?![ -](?:flows?|interest|conversion|burn)\b)",
-            text,
+            rf"\b{re.escape(_slashed(label))}\b(?![ -](?:flows?|interest|conversion|burn)\b)",
+            _slashed(text),
             re.IGNORECASE,
         )
         for label in labels
@@ -1033,12 +1072,61 @@ def _opens_with_difference(claim: str, directions: set[str], labels: Iterable[st
     return False
 
 
+_RUN_WORD = {"prior": "earlier", "current": "current"}
+
+
+def _copy_text(sentence: str) -> str:
+    """A sentence as a copy is compared: no list marker or bold mark, first letter in any case
+    (a copy after `Current ` or `Earlier ` may start in lower case)."""
+    text = _plain(_unmarked(sentence))
+    return text[:1].casefold() + text[1:]
+
+
+def _copy_check(
+    sentence: str, claim: str, scope: re.Match[str] | None, cited: Mapping[str, set[str]]
+) -> tuple[bool, str]:
+    """(is a copy bound to its run, why a copy is refused). `cited` holds the sentences of the
+    handoffs the paragraph names, per run; `Run comparison` names neither. A `Current ` or
+    `Earlier ` sentence is matched, whole or without that word, against that run's alone. With both
+    runs cited, an unscoped copy holding a figure does not say whose it is."""
+    texts = {_copy_text(sentence)}
+    if scope:
+        side = "current" if scope[1].lower() == "current" else "prior"
+        texts.add(_copy_text(_plain(_unmarked(sentence))[scope.end() :]))
+        return bool(texts & cited.get(side, set())), ""
+    found = [side for side, sentences in cited.items() if texts & sentences]
+    if found and len(cited) > 1 and _figures(claim, counts=False):
+        runs = " and ".join(f"the {_RUN_WORD[side]} run" for side in sorted(found, reverse=True))
+        return False, (
+            f"A figure sentence copied from {runs} has no run scope while both runs are cited: "
+            "start it with `Current ` or `Earlier `."
+        )
+    return bool(found), ""
+
+
+class _Pair(NamedTuple):
+    """What an immediate-comparison sentence is checked against: each run's typed cells, the pack
+    differences, what its measures may be called, and the figure-free directions its printable
+    differences support."""
+
+    cells: Mapping[str, Mapping[str, str]]
+    directions: set[str]
+    names: set[str]
+    bare: set[str]
+
+
+def _typed_cell(claim: str, cells: Mapping[str, str]) -> bool:
+    """Whether `claim` is exactly one measure's name and value cell."""
+    for label, cell in cells.items():
+        for join in (": ", " is ", " was ", " stood at "):
+            prefix = label + join
+            if claim.casefold().startswith(prefix) and claim[len(prefix) :] == cell:
+                return True
+    return False
+
+
 def _immediate_statement_issue(
-    sentence: str,
-    cells: Mapping[str, Mapping[str, str]],
-    sides: set[str],
-    directions: set[str],
-    cited: set[str],
+    sentence: str, pair: _Pair, sides: set[str], cited: Mapping[str, set[str]]
 ) -> str | None:
     """None leaves a sentence under the general checks. An empty issue proves its typed cell."""
     text = _plain(_unmarked(sentence)).removesuffix(".")
@@ -1047,31 +1135,32 @@ def _immediate_statement_issue(
     if scope:
         side = "current" if scope[1].lower() == "current" else "prior"
     claim = text[scope.end() :] if scope else text
+    copied, refused = _copy_check(sentence, claim, scope, cited)
+    if copied or refused:
+        return refused or None  # A copy is still a passage: withholding, sign and evidence apply.
+    known = pair.names | set(pair.cells[side])
     if side in sides:
-        # With both runs cited, a copied figure with no run scope does not say whose it is.
-        unbound = len(sides) > 1 and not scope and _figures(claim, counts=False)
-        if _unmarked(sentence) in cited and not unbound:
-            return ""
-        if (
-            not scope
-            and side == "current"
-            and _opens_with_difference(claim, directions, cells[side])
+        if side == "current" and (
+            _slashed(claim).casefold() in pair.bare
+            or (not scope and _opens_with_difference(claim, pair.directions, known))
         ):
             return None  # The existing difference rules also enforce withholding and sign.
-        for label, cell in cells[side].items():
-            for join in (": ", " is ", " was ", " stood at "):
-                prefix = label + join
-                if claim.casefold().startswith(prefix) and claim[len(prefix) :] == cell:
-                    return ""
+        if _typed_cell(claim, pair.cells[side]):
+            return ""
     figures = _figures(claim)
-    named = _names(claim, cells[side])
+    named = _names(claim, known)
     if (
         _figures(claim, counts=False)
         or _word_claim(text)
         or ((scope or named) and figures)
-        or (named and (_DIRECTION.search(claim) or _SIGN_WORDS.search(claim)))
+        or (named and _moves(claim, known))
     ):
-        return f"The {side} observation must give its named measure's exact value, unit and period."
+        run = _RUN_WORD[side]
+        return (
+            f"The {run} run observation `{text}` must give its named measure's exact value, unit "
+            f"and period, be a direction the pack's printable difference supports, or copy a "
+            f"sentence of the cited {run} run handoff."
+        )
     return None
 
 
@@ -1081,25 +1170,27 @@ def _basis_sides(items: Sequence[str]) -> set[str]:
     return {"prior" if item.endswith(", earlier run") else "current" for item in items}
 
 
-def _cited_sentences(items: Sequence[str], sources: Mapping[tuple[str, str], str]) -> set[str]:
-    """The source sentences from the handoffs named by this paragraph."""
-    sentences: set[str] = set()
+def _cited_sentences(
+    items: Sequence[str], sources: Mapping[tuple[str, str], str]
+) -> dict[str, set[str]]:
+    """The source sentences of the handoffs named by this paragraph, per run named."""
+    sentences: dict[str, set[str]] = {}
     for item in items:
         earlier = BASIS_EARLIER_RUN.fullmatch(item)
         ref = earlier or BASIS_EARLIER_RUN.fullmatch(f"{item}, earlier run")
         if ref is None:
             continue
-        lines = sources.get(("prior" if earlier else "current", ref["code"]), "").splitlines()
+        side = "prior" if earlier else "current"
+        found = sentences.setdefault(side, set())
+        lines = sources.get((side, ref["code"]), "").splitlines()
         for indices, _ in _prose_paragraphs(lines):
             paragraph = " ".join(lines[i].strip() for i in indices)
-            sentences.update(_unmarked(sentence) for sentence in _sentences(paragraph))
+            found.update(_copy_text(sentence) for sentence in _sentences(paragraph))
     return sentences
 
 
 def _register_claims(
-    tables: Mapping[str, tuple[list[str], list[list[str]]]],
-    observations: Mapping[str, Mapping[str, str]],
-    directions: set[str],
+    tables: Mapping[str, tuple[list[str], list[list[str]]]], pair: _Pair
 ) -> list[str]:
     """Validate run-specific amounts and signed directions inside register prose cells."""
     issues = []
@@ -1114,7 +1205,7 @@ def _register_claims(
                     ):
                         continue
                     if issue := _immediate_statement_issue(
-                        sentence, observations, {"prior", "current"}, directions, set()
+                        sentence, pair, {"prior", "current"}, {}
                     ):
                         issues.append(issue)
     return issues
@@ -1125,14 +1216,21 @@ def _scoped_passages(
     pack: Mapping[str, Any],
     sources: Mapping[tuple[str, str], str],
     tables: Mapping[str, tuple[list[str], list[list[str]]]],
+    withheld: frozenset[str],
 ) -> tuple[list[str], list[str]]:
     """Historical figures are available only to the exact dated paragraph that cites them."""
     rows = pack["run_history"]
     by_basis = {basis: i for i, basis in enumerate(_trajectory_citations(rows))}
     observations = {side: _immediate_observations(pack, side) for side in ("prior", "current")}
-    directions = _compared_directions(pack)
+    pair = _Pair(
+        observations,
+        _compared_directions(pack),
+        _pack_names(pack),
+        _bare_directions(pack, withheld),
+    )
     ordinary = lines.copy()
-    issues = _register_claims(tables, observations, directions)
+    # A register cell supports no figure-free direction here: only prose does.
+    issues = _register_claims(tables, pair._replace(bare=set()))
     for indices, items in _prose_paragraphs(lines):
         selected = {by_basis[item] for item in items if item in by_basis}
         if len(selected) > 1:
@@ -1145,13 +1243,7 @@ def _scoped_passages(
                 if all(_trajectory_paragraph([sentence], rows[i], pack, i) for i in selected):
                     issues.append("The historical statement disagrees with its dated Basis.")
             else:
-                issue = _immediate_statement_issue(
-                    sentence,
-                    observations,
-                    _basis_sides(items),
-                    directions,
-                    cited,
-                )
+                issue = _immediate_statement_issue(sentence, pair, _basis_sides(items), cited)
                 if issue is None:
                     unchecked.append(sentence)
                 elif issue:
@@ -1271,12 +1363,25 @@ def _trajectory_observations(pack: Mapping[str, Any], index: int) -> tuple[set[s
     return statements, labels
 
 
-def _metric_claim(statement: str, labels: set[str]) -> bool:
-    """Each named measure or quantitative qualification needs a supported observation."""
+_ASSESSMENTS = ("confidence", "scorecard average")
+
+
+def _metric_claim(statement: str, names: set[str]) -> bool:
+    """A movement or `<name>:` form beside a named series, a named assessment, or a quantitative
+    qualification needs a supported observation; merely naming a series is no claim. (A figure
+    outside the observations is refused by the caller.)"""
     text = _plain(statement)
     moved = _SIGN_WORDS.search(text) or _DIRECTION.search(text)
+    labelled = any(
+        re.search(rf"\b{re.escape(_slashed(name))}\s*:", _slashed(text), re.IGNORECASE)
+        for name in names
+    )
     return bool(
-        _names(text, labels) or _word_claim(text) or (moved and _QUANTITY_NOUN.search(text))
+        labelled
+        or (_names(text, names) and (_figures(text) or _moves(text, names)))
+        or _names(text, _ASSESSMENTS)
+        or _word_claim(text)
+        or (moved and _QUANTITY_NOUN.search(text))
     )
 
 
@@ -1294,6 +1399,19 @@ def _compared_directions(pack: Mapping[str, Any]) -> set[str]:
     return statements
 
 
+def _bare_directions(pack: Mapping[str, Any], withheld: frozenset[str]) -> set[str]:
+    """`<name> rose`, `fell` or `was unchanged`, as the sign of each pack difference this handoff
+    does not withhold."""
+    statements: set[str] = set()
+    for m in pack["measures"]:
+        change = _signed(m["difference"])
+        if change is None or m["key"] in withheld:
+            continue
+        word = "rose" if change > 0 else "fell" if change < 0 else "was unchanged"
+        statements.update(_slashed(f"{name} {word}").casefold() for name in _measure_names(m))
+    return statements
+
+
 def _sentences(text: str) -> list[str]:
     """Split at a sentence end, also one closed by bold marks (`**We view ... elevated.**`)."""
     return re.split(r"(?:(?<=[.!?])|(?<=[.!?]\*\*))\s+", text)
@@ -1306,7 +1424,7 @@ def _trajectory_paragraph(
     if not lines:
         return [f"{where}: the dated paragraph is missing."]
     observations, labels = _trajectory_observations(pack, index)
-    labels.update(("confidence", "scorecard average"))
+    labels |= _pack_names(pack)
     observations.update(
         f"{label}: {row.get(key) or 'Not stated'}"
         for label, key in (("Confidence", "confidence"), ("Scorecard average", "scorecard_avg"))
@@ -1705,7 +1823,9 @@ def cp8_issues(
     if pack.get("schema") == "cpos-changes/4":
         trajectory, lines = _trajectory_sections(lines)
         issues.extend(_trajectory_issues(trajectory, pack))
-        scoped_issues, lines = _scoped_passages(lines, pack, source_handoffs or {}, tables)
+        scoped_issues, lines = _scoped_passages(
+            lines, pack, source_handoffs or {}, tables, _withheld(pack, said_nc)
+        )
         issues.extend(scoped_issues)
         if f"### {TRAJECTORY}" in (line.strip() for line in lines):
             issues.append("The cross-run trajectory belongs in Findings.")

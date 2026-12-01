@@ -666,3 +666,135 @@ def test_a_paragraph_citing_both_runs_must_scope_a_copied_figure():
     assert not issues(scoped, both)
     assert not issues(earlier, "Credit view (CP-2), earlier run")
     assert not issues(current, "Credit view (CP-2)")
+
+
+def _held_issues(claim, basis, sources, base=HANDOFF):
+    block = f"### Key findings\n\n{claim}\nBasis: {basis}\n\n"
+    text = base.replace("### Cross-run trajectory", block + "### Cross-run trajectory", 1)
+    return cp8_issues(text, HISTORY_PACK, tuple(sources.values()), source_handoffs=sources)
+
+
+@pytest.mark.parametrize(
+    ("claim", "withheld"),
+    [
+        ("Cash fell by 50 US$m over the year.", True),
+        ("Leverage fell by 0.90x over the year.", False),
+    ],
+)
+def test_a_copied_sentence_stays_under_the_passage_checks(claim, withheld):
+    base = HANDOFF
+    if withheld:
+        base = HANDOFF.replace(
+            "| Same definition: cash fell by 50 US$m. |",
+            "| Not comparable: the definition changed. |",
+        )
+        assert base != HANDOFF
+    sources = {("current", "CP-2"): f"## Findings\n\n{claim}\n"}
+    assert _held_issues(claim, "Credit view (CP-2)", sources, base)
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Current leverage rose.",
+        "Earlier leverage was lower.",
+        "Earlier leverage fell.",
+        "Leverage was unchanged.",
+        "Current Total debt/EBITDA rose.",
+        "Leverage has materially risen.",
+        "We view leverage as lower.",
+        "Leverage eased on lower cash.",
+        "Coverage rose.",
+        "- **Cash rose.**",
+    ],
+)
+def test_a_figure_free_direction_beside_a_pack_measure_must_match(claim):
+    assert cp8_issues(_key_findings(claim), HISTORY_PACK)
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Total debt / EBITDA fell.",
+        "Total debt/EBITDA fell.",
+        "Current leverage fell.",
+        "Cash fell.",
+        "- **Cash fell.**",
+        "Leverage eased on higher EBITDA.",
+    ],
+)
+def test_a_figure_free_direction_matching_a_printable_difference_passes(claim):
+    assert cp8_issues(_key_findings(claim), HISTORY_PACK) == ()
+
+
+def test_a_withheld_difference_supports_no_figure_free_direction():
+    text = _key_findings("Cash fell.").replace(
+        "| Same definition: cash fell by 50 US$m. |", "| Not comparable: the definition changed. |"
+    )
+    assert cp8_issues(text, HISTORY_PACK)
+
+
+def test_a_dated_paragraph_refuses_an_unobserved_measure_direction():
+    old = "The earliest assessment found elevated debt."
+    assert cp8_issues(HANDOFF.replace(old, old + " Leverage rose."), HISTORY_PACK)
+
+
+@pytest.mark.parametrize(
+    "claim", ["Net debt remained the main concern.", "Leverage drove the view."]
+)
+def test_a_dated_paragraph_may_name_a_series_without_claiming_about_it(claim):
+    text = HANDOFF.replace("The earliest assessment found elevated debt.", claim)
+    assert cp8_issues(text, HISTORY_PACK) == ()
+
+
+@pytest.mark.parametrize(
+    "claim", ["Net debt: elevated.", "Net debt stayed flat.", "Confidence was High."]
+)
+def test_a_dated_series_label_form_or_movement_is_still_a_claim(claim):
+    text = HANDOFF.replace("The earliest assessment found elevated debt.", claim)
+    assert cp8_issues(text, HISTORY_PACK)
+
+
+PAIR = {
+    ("prior", "CP-2"): "## Findings\n\nDisposals raised 811.40 GBP millions.\n",
+    ("current", "CP-2"): "## Findings\n\nDisposals raised 412.70 GBP millions.\n",
+}
+BOTH_RUNS = "Credit view (CP-2); Credit view (CP-2), earlier run"
+
+
+@pytest.mark.parametrize(
+    ("claim", "basis"),
+    [
+        ("Disposals raised 412.70 GBP millions.", "Credit view (CP-2); Run comparison"),
+        ("Current disposals raised 412.70 GBP millions.", BOTH_RUNS),
+        ("Earlier disposals raised 811.40 GBP millions.", BOTH_RUNS),
+    ],
+)
+def test_a_copy_bound_to_its_run_passes(claim, basis):
+    assert _held_issues(claim, basis, PAIR) == ()
+
+
+@pytest.mark.parametrize(
+    ("claim", "basis", "side"),
+    [
+        ("Current disposals raised 811.40 GBP millions.", BOTH_RUNS, "current"),
+        ("Earlier disposals raised 412.70 GBP millions.", BOTH_RUNS, "earlier"),
+        ("Disposals raised 412.70 GBP millions.", BOTH_RUNS, "current"),
+        ("Disposals raised 811.40 GBP millions.", BOTH_RUNS, "earlier"),
+        ("Current disposals raised 412.70 GBP millions.", "Run comparison", "current"),
+    ],
+)
+def test_a_copy_not_bound_to_its_run_is_refused_naming_the_side(claim, basis, side):
+    assert any(f"{side} run" in issue for issue in _held_issues(claim, basis, PAIR))
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("**Net debt / EBITDA is 4.88x.**", "Net debt / EBITDA is 4.88x."),
+        ("Net debt / EBITDA is 4.88x.", "**Net debt / EBITDA is 4.88x.**"),
+    ],
+)
+def test_bold_marks_do_not_break_a_copy(source, claim):
+    sources = {("current", "CP-2"): f"## Findings\n\n{source}\n"}
+    assert _held_issues(claim, "Credit view (CP-2)", sources) == ()
