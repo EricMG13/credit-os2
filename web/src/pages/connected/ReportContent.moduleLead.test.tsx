@@ -40,3 +40,14 @@ it("continues to show plain prose to callers outside the fixed layout", () => {
   renderFinding("Cash remains available.");
   expect(screen.getByText("Cash remains available.")).toBeVisible();
 });
+it("keeps a figure written only in the lead visible without a disclosure", () => {
+  renderFinding("Lead: Net leverage rose to 5.0x.\nLiquidity remains adequate.");
+  expect(screen.getByText("Net leverage rose to 5.0x.")).toBeVisible();
+  expect(screen.getByText("Liquidity remains adequate.")).toBeVisible();
+});
+
+it("keeps the lead when its only following line is a basis", () => {
+  renderFinding("Lead: Net leverage rose to 5.0x.\nBasis: statement.txt, page 2");
+  expect(screen.getByText("Net leverage rose to 5.0x.")).toBeVisible();
+  expect(screen.queryByText(/statement.txt/)).toBeNull();
+});

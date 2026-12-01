@@ -792,12 +792,14 @@ export function FindingParagraph({
   traceLabel?: string;
 }) {
   const finding = readFinding(block.text);
-  if (!finding.body) return null;
   const lead = "lead" in finding ? finding.lead : undefined;
+  if (!finding.body && !lead) return null;
   const visibleLead = lead && !containsReference(lead) ? readerText(lead, pathway) : "";
-  const body = (
+  const heldReference =
+    containsReference(finding.body) || Boolean(!finding.body && lead && !visibleLead);
+  const body = (finding.body || heldReference) && (
     <p className="reading-copy min-w-0 text-body text-text-secondary">
-      {containsReference(finding.body) ? (
+      {heldReference ? (
         <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
           Read this passage in Evidence
         </Button>
@@ -815,6 +817,11 @@ export function FindingParagraph({
           </summary>
           {body}
         </details>
+      ) : visibleLead ? (
+        <div className="min-w-0">
+          <p className="reading-copy text-body font-medium text-text-primary">{visibleLead}</p>
+          {body}
+        </div>
       ) : (
         body
       )}
