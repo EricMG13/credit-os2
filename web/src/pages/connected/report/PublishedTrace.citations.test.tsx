@@ -216,12 +216,75 @@ it("wires cleanSheet into traceForLine and TraceDrawer inside .cs-root for Chart
     </div>,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Show sources for leverage" }));
+  const source = screen.getByRole("button", { name: "Show sources for leverage" });
+  expect(source).toHaveAttribute("data-trace-state", "note");
+  fireEvent.click(source);
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByRole("heading", { level: 2, name: "Leverage" })).toBeVisible();
   expect(dialog).not.toHaveTextContent(/Chart data:/i);
-  const claim = within(dialog).getByText(/Period — FY2025/);
-  expect(claim.textContent).not.toContain("Basis and limitation");
+  const claim = within(dialog).getByRole("region", { name: "Findings" });
+  expect(within(claim).getByText("FY2025")).toBeVisible();
+  expect(within(claim).getByText("3.25x")).toBeVisible();
+  expect(claim).not.toHaveTextContent("Basis and limitation");
+  expect(within(dialog).getByText("Original filing page 4")).toBeVisible();
   expect(dialog.querySelector(".cs-limitation")).not.toBeNull();
   expect(dialog.querySelector(".gap-hatch")).toBeNull();
+});
+
+it("does not mark Revenue as missing when only Adj. EBITDA is missing on the same row", () => {
+  const chart: OutputEntry = {
+    ...entry,
+    sections: [
+      {
+        heading: "Chart data: revenue and EBITDA",
+        level: 3,
+        line: 20,
+        blocks: [
+          {
+            type: "table",
+            line: 21,
+            headers: [
+              "Period",
+              "Revenue",
+              "Adjusted EBITDA",
+              "Reporting unit",
+              "Basis and limitation",
+            ],
+            rows: [
+              {
+                line: 23,
+                cells: [
+                  "FY2024 / 2024-09-30",
+                  "0",
+                  "Not supplied: no EBITDA reconciliation",
+                  "USD millions",
+                  "Reported sales.",
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  render(
+    <PublishedTraceProvider snapshot={snapshot} folder="case" entries={[chart]} route="overview">
+      <PublishedSource href={evidenceHref("case", evidenceToken(chart, 23))} name="Revenue">
+        Revenue
+      </PublishedSource>
+      <PublishedSource href={evidenceHref("case", evidenceToken(chart, 23))} name="Adjusted EBITDA">
+        Adjusted EBITDA
+      </PublishedSource>
+    </PublishedTraceProvider>,
+  );
+  const revenue = screen.getByRole("button", { name: "Show sources for Revenue" });
+  const ebitda = screen.getByRole("button", { name: "Show sources for Adjusted EBITDA" });
+  expect(revenue).toHaveAttribute("data-trace-state", "note");
+  expect(ebitda).toHaveAttribute("data-trace-state", "gap");
+  fireEvent.click(revenue);
+  const pane = within(screen.getByRole("dialog"));
+  expect(pane.getByRole("region", { name: "Findings" }).querySelector("dl")?.textContent).toBe(
+    "Revenue0PeriodFY2024 / 2024-09-30Reporting unitUSD millions",
+  );
+  expect(pane.queryByText("Not supplied: no EBITDA reconciliation")).toBeNull();
 });

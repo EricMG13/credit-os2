@@ -11,7 +11,7 @@ export const TraceCitations = createContext<
 >(null);
 
 type Enrich = (trace: SourcedTrace) => SourcedTrace;
-const TraceMetadata = createContext<Enrich | null>(null);
+export const TraceMetadata = createContext<Enrich | null>(null);
 
 /** The trace with its citations: its own where it carries them, else the page's lookup by address. */
 export function useSourcedTrace(trace: SourcedTrace): SourcedTrace;

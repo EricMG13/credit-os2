@@ -200,7 +200,7 @@ function traced(entries: OutputEntry[], draw: (props: ReturnType<typeof rowProps
   const props = rowProps(entries, [{ cashflow: { columns: [], rows: [] } }]);
   render(
     <PublishedTraceProvider
-      snapshot={{} as Snapshot}
+      snapshot={{ chips: {} } as Snapshot}
       folder="run"
       entries={entries}
       route="overview"

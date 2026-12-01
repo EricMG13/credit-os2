@@ -47,7 +47,12 @@ function draw(sections: Section[], { selected = true }: { selected?: boolean } =
   // The provider resolves the control's Evidence address to a handoff block; the trace itself is
   // read only when the control is pressed.
   return render(
-    <PublishedTraceProvider snapshot={{} as never} folder="acme" entries={[entry]} route="m">
+    <PublishedTraceProvider
+      snapshot={{ chips: {} } as never}
+      folder="acme"
+      entries={[entry]}
+      route="m"
+    >
       <CompanyProfile entry={entry} folder="acme" />
     </PublishedTraceProvider>,
   ).container;

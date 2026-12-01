@@ -1,14 +1,16 @@
 import { displayColumns, unitLabel, type OutputEntry, type Table } from "../../../publishedReport";
+import { CollapsedRows } from "@/components/gap/CollapsedRows";
 import { statedInProse } from "../read";
 import type { LeadProps } from "../types";
 import { FigureTile, GapTile } from "./LeadFrame";
 import { GapChip } from "./marks/GapSlot";
 import { readCell } from "./numbers";
-import { IN_EVIDENCE, namesSource, reasonText, safeText } from "./reader";
+import { IN_EVIDENCE, namesSource, safeText } from "./reader";
 
 const PREFIX = "Chart data: ";
 /** Columns a stated-figures list does not draw: the unit is the kicker, the basis names sources. */
-const NOT_DRAWN = new Set(["reporting unit", "unit", "basis and limitation"]);
+const NOT_DRAWN = /^(?:reporting unit|unit|basis(?: and limitation)?|limitations?)$/;
+const MISSING = /^(?:[–—-]|n\.[am]\.|not (?:supplied|calculable|calculated|applicable))\.?$/i;
 
 /** A chart heading's title as the store publishes it: the heading after "Chart data: ", first letter raised. */
 const titleOf = (heading: string) => {
@@ -72,9 +74,9 @@ function visibleUnit(cell: string) {
 function listed(table: Table) {
   const headers = table.headers.map((header) => header.trim().toLowerCase());
   const [labelAt, ...valuesAt] = displayColumns(table.headers, false, table.rows).filter(
-    (at) => !NOT_DRAWN.has(headers[at] ?? ""),
+    (at) => !NOT_DRAWN.test(headers[at] ?? ""),
   );
-  if (labelAt === undefined || !table.rows.length) return null;
+  if (labelAt === undefined || !valuesAt.length || !table.rows.length) return null;
   const columns = valuesAt.map((at) => ({ header: (table.headers[at] ?? "").trim(), at }));
   const reportingUnitAt = headers.indexOf("reporting unit");
   const unitAt = reportingUnitAt >= 0 ? reportingUnitAt : headers.indexOf("unit");
@@ -85,12 +87,13 @@ function listed(table: Table) {
     label: safeText(row.cells[labelAt] ?? ""),
     line: row.line,
     cells: columns.map(({ header, at }) => {
-      const reading = readCell(row.cells[at] ?? "");
-      return reading.kind === "gap"
+      const written = row.cells[at] ?? "";
+      const reading = readCell(written);
+      return reading.kind === "gap" || !written.trim() || MISSING.test(written.trim())
         ? {
             header: safeText(header),
-            text: safeText(reading.text),
-            gap: reasonText(reading.reason),
+            text: "–",
+            gap: written || "No value was recorded.",
           }
         : { header: safeText(header), text: safeText(row.cells[at] ?? ""), gap: null };
     }),
@@ -108,11 +111,17 @@ function Unread({ lead, title, table }: { lead: LeadProps; title: string; table:
   const read = table ? listed(table) : null;
   if (!table || !read)
     return (
-      <GapTile span={6} label={title} kicker={title}>
+      <GapTile span={6} label={title} kicker={title} sourcePane>
         {`This page could not read ${title.charAt(0).toLowerCase()}${title.slice(1)}.`}
       </GapTile>
     );
   const perRow = read.unit === null && read.units.length > 0;
+  const present = read.rows.map(({ cells }) => cells.some((cell) => cell.gap === null));
+  const collapse = (children: React.ReactNode) => (
+    <CollapsedRows present={present} singular="row" plural="rows" description="no figure supplied">
+      {children}
+    </CollapsedRows>
+  );
   return (
     <FigureTile
       props={lead}
@@ -122,6 +131,8 @@ function Unread({ lead, title, table }: { lead: LeadProps; title: string; table:
       title={title}
       line={table.line}
       source={title.toLowerCase()}
+      sourcePane
+      wrapTable={collapse}
       table={{
         caption: title,
         headers: [read.labelHeader, ...read.columns, ...(perRow ? ["Unit"] : [])],
@@ -132,46 +143,48 @@ function Unread({ lead, title, table }: { lead: LeadProps; title: string; table:
         ]),
       }}
     >
-      <ul className="flex min-w-0 flex-col divide-y divide-border-hairline text-small">
-        {read.rows.map((row, at) => (
-          <li
-            key={`${String(at)}-${row.label}`}
-            data-row={row.label}
-            className="flex min-w-0 flex-col gap-1 py-2 first:pt-0 last:pb-0"
-          >
-            <p className="font-medium text-text-primary wrap-anywhere">
-              {row.label}
-              {perRow && read.units[at] ? (
-                <span className="font-normal text-text-tertiary">{` · ${read.units[at] ?? ""}`}</span>
-              ) : null}
-            </p>
-            <dl className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-              {row.cells.map((cell) => (
-                <div key={cell.header} className="flex min-w-0 items-center gap-1.5">
-                  <dt className="text-caption font-normal text-text-tertiary">{cell.header}</dt>
-                  <dd data-cell={cell.header}>
-                    {cell.gap === null ? (
-                      <span className="font-mono text-text-primary tabular-nums">{cell.text}</span>
-                    ) : (
-                      <GapChip reason={cell.gap} />
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </li>
-        ))}
-      </ul>
+      {collapse(
+        <ul className="flex min-w-0 flex-col divide-y divide-border-hairline text-small">
+          {read.rows.map((row, at) => (
+            <li
+              key={`${String(at)}-${row.label}`}
+              data-row={row.label}
+              className="flex min-w-0 flex-col gap-1 py-2 first:pt-0 last:pb-0"
+            >
+              <p className="font-medium text-text-primary wrap-anywhere">
+                {row.label}
+                {perRow && read.units[at] ? (
+                  <span className="font-normal text-text-tertiary">{` · ${read.units[at] ?? ""}`}</span>
+                ) : null}
+              </p>
+              <dl className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+                {row.cells.map((cell) => (
+                  <div key={cell.header} className="flex min-w-0 items-center gap-1.5">
+                    <dt className="text-caption font-normal text-text-tertiary">{cell.header}</dt>
+                    <dd data-cell={cell.header}>
+                      {cell.gap === null ? (
+                        <span className="font-mono text-text-primary tabular-nums">
+                          {cell.text}
+                        </span>
+                      ) : (
+                        <GapChip reason={cell.gap} />
+                      )}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </li>
+          ))}
+        </ul>,
+      )}
     </FigureTile>
   );
 }
 
 /**
  * The charts a lead does not draw itself: one tile per `Chart data:` section of the entry whose
- * title (case aside) is not in `drawn`, listing the stated rows as written (each cell under its
- * column's name, a stated gap as the hatched chip with its reason, the unit as the kicker). No
- * chart is drawn and nothing is summed; the basis column, which names sources, is left to
- * Evidence. A section written as prose is left to the frame, which draws the module's words.
+ * title (case aside) is not in `drawn`, listing the stated rows without inventing figures.
+ * Basis and missing-cell reasons are in the figure's source pane, not the list.
  * Null when the lead draws every chart.
  */
 export function UnreadFigures({ lead, drawn }: { lead: LeadProps; drawn: readonly string[] }) {

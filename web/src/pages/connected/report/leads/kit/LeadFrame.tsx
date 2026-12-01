@@ -1,6 +1,8 @@
 import { ArrowRight, ChevronDown, Table as TableIcon } from "@untitledui/icons";
 import {
   createContext,
+  Children,
+  useCallback,
   useContext,
   useId,
   useState,
@@ -9,12 +11,17 @@ import {
 } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Segmented } from "@/components/kit/Segmented";
+import { MissingValue } from "@/components/gap/MissingValue";
+import { TraceMetadata } from "@/pages/library/parts/TraceCitations";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../../../api";
 import { moduleSource } from "../../overview/figureData";
 import { FigureNotes, FigureSourceControl, Key } from "../../overview/figureParts";
 import { Bento, GapNote, Tile } from "../../overview/Tile";
+import { evidencePath } from "../../../publishedReport";
+import { PublishedSource } from "../../PublishedTrace";
 import type { LeadProps } from "../types";
+import { FigureGaps } from "./marks/GapSlot";
 import { Legend, type LegendEntry } from "./marks/Legend";
 import { useOverflows } from "./useWidth";
 
@@ -56,6 +63,7 @@ export function GapTile({
   kicker,
   className,
   children,
+  sourcePane,
 }: {
   span: ComponentProps<typeof Tile>["span"];
   label: string;
@@ -63,7 +71,16 @@ export function GapTile({
   kicker: string;
   className?: string;
   children: ReactNode;
+  sourcePane?: boolean;
 }) {
+  const evidence = useContext(LeadEvidence);
+  const published = useContext(TraceMetadata);
+  const reason = Children.toArray(children)
+    .filter(
+      (child): child is string | number => typeof child === "string" || typeof child === "number",
+    )
+    .join("");
+  if (!reason.trim()) return null;
   return (
     <Tile
       span={span}
@@ -71,8 +88,14 @@ export function GapTile({
       title={kicker}
       className={cx("cs-mod-card self-start", className)}
     >
-      <GapNote>{children}</GapNote>
-      <GapWayOn />
+      {sourcePane || published ? (
+        <MissingValue subject={kicker} reason={reason} evidenceHref={evidence ?? undefined} />
+      ) : (
+        <>
+          <GapNote>{children}</GapNote>
+          <GapWayOn />
+        </>
+      )}
     </Tile>
   );
 }
@@ -257,6 +280,8 @@ export function FigureTile({
   legend = [],
   notes = [],
   table,
+  wrapTable,
+  sourcePane,
   caption,
   children,
 }: {
@@ -274,14 +299,34 @@ export function FigureTile({
   legend?: readonly ({ tone: KeyTone; text: string } | LegendEntry)[];
   notes?: readonly string[];
   table?: TableViewData;
+  wrapTable?: (table: ReactNode) => ReactNode;
+  sourcePane?: boolean;
   /** A short line in the tile head under the kicker (which periods are drawn, a basis). */
   caption?: ReactNode;
   children: ReactNode;
 }) {
+  const published = useContext(TraceMetadata);
+  const inPane = sourcePane || Boolean(published);
   const [view, setView] = useState<string>("figure");
+  const [gaps, setGaps] = useState<Readonly<Record<string, string>>>({});
+  const registerGap = useCallback((key: string, reason: string | null) => {
+    setGaps((previous) => {
+      if (reason !== null)
+        return previous[key] === reason ? previous : { ...previous, [key]: reason };
+      if (!Object.hasOwn(previous, key)) return previous;
+      return Object.fromEntries(Object.entries(previous).filter(([id]) => id !== key));
+    });
+  }, []);
   const showing = table && view === "table" ? "table" : "figure";
   // The module's name over a figure on the module's own page says nothing: the header names it.
   const basis = kicker === moduleName(props.entry.output.module, props.run.pathway) ? "" : kicker;
+  if (children == null && !table) return null;
+  const gapsToShow = Object.values(gaps);
+  const tableView = table && (
+    <TableScroll label={`${table.caption}, table`}>
+      <Table {...table} />
+    </TableScroll>
+  );
   return (
     <Tile span={span} label={label} className="cs-mod-card">
       {/* One head for every lead tile: the subject, its basis under it, then the Figure / Table
@@ -308,12 +353,32 @@ export function FigureTile({
               onSelect={setView}
             />
           )}
-          <FigureSourceControl
-            folder={props.run.folder}
-            entry={props.entry}
-            line={line}
-            name={source}
-          />
+          {inPane ? (
+            <PublishedSource
+              href={evidencePath(props.run.folder, props.entry, line)}
+              name={source}
+              linkLabel={`Source for ${source}`}
+              context={
+                notes.length || gapsToShow.length
+                  ? {
+                      heading: title,
+                      statement: "",
+                      details: [],
+                      notes: { basis: notes, gaps: gapsToShow },
+                    }
+                  : undefined
+              }
+            >
+              View source
+            </PublishedSource>
+          ) : (
+            <FigureSourceControl
+              folder={props.run.folder}
+              entry={props.entry}
+              line={line}
+              name={source}
+            />
+          )}
         </div>
       </div>
       {/* Both views stay mounted, one of them hidden: a figure keeps its measured size, and the
@@ -323,7 +388,9 @@ export function FigureTile({
         hidden={showing !== "figure"}
         className={showing === "figure" ? "flex min-w-0 flex-col gap-4" : "hidden"}
       >
-        <FigureBody legend={legend}>{children}</FigureBody>
+        <FigureGaps.Provider value={inPane ? registerGap : null}>
+          <FigureBody legend={legend}>{children}</FigureBody>
+        </FigureGaps.Provider>
       </div>
       {table && (
         <div
@@ -334,12 +401,10 @@ export function FigureTile({
             showing !== "table" && "hidden",
           )}
         >
-          <TableScroll label={`${table.caption}, table`}>
-            <Table {...table} />
-          </TableScroll>
+          {wrapTable ? wrapTable(tableView) : tableView}
         </div>
       )}
-      <FigureNotes notes={notes} />
+      {!inPane && <FigureNotes notes={notes} />}
     </Tile>
   );
 }

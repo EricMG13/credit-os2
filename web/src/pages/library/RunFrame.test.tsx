@@ -289,6 +289,7 @@ describe("Trace drawer", () => {
       ),
     ).toBeVisible();
     expect(drawer.getAllByText("lender-presentation-nov-2026.pdf · p. 9").length).toBe(2);
+    // §1.3 keeps the written qualification under Limitations.
     const limitations = within(drawer.getByRole("region", { name: "Limitations" }));
     expect(
       limitations.getByText(

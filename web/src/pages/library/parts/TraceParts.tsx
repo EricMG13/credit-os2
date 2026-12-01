@@ -21,8 +21,9 @@ export type TraceCitation = {
 
 /** Reader-only additions to the stored trace. Nothing here changes an Evidence address or value. */
 type WrittenField = { label: string; value: string };
+export type WrittenGap = WrittenField & { rowLabel?: string };
 export type TraceNotes = {
-  gaps?: readonly (string | WrittenField)[];
+  gaps?: readonly (string | WrittenGap)[];
   limitations?: readonly string[];
   basis?: readonly string[];
   recorded?: readonly WrittenField[];
@@ -82,7 +83,7 @@ export function basisOf(trace: Partial<Pick<Trace, "derivation">>) {
 const INLINE_BASIS = /^\s*Basis(?:\s+and\s+limitation)?(?:\s+—\s*|:\s*)(\S.*)$/i;
 
 /** Whole references, not sentences that discuss a filing or qualify a number. */
-const isSourceReference = (text: string) =>
+export const isSourceReference = (text: string) =>
   /^(?:\[[A-Z]\d+(?:\.\d+)*\]|[\w./()-]+\.(?:pdf|jsonl?|xlsx?|html?)(?:[ ,]+(?:pp?\.|pages?)\s*[\d–-]+)?)\.?$/i.test(
     text.trim(),
   );
@@ -100,12 +101,16 @@ function paneNotes(trace: Partial<SourcedTrace>) {
     ...lines.map((line) => INLINE_BASIS.exec(line)?.[1]),
     ...(notes?.basis ?? []),
   ]);
-  const labelled = (notes?.gaps ?? []).filter(
-    (gap): gap is WrittenField => typeof gap !== "string",
-  );
+  const labelled = (notes?.gaps ?? []).filter((gap): gap is WrittenGap => typeof gap !== "string");
+  // A chart mark can repeat a written gap as "period: reason". Keep the written row once.
   const generic = (notes?.gaps ?? [])
     .filter((gap): gap is string => typeof gap === "string")
-    .filter((gap) => !labelled.some(({ value }) => value === gap));
+    .filter(
+      (gap) =>
+        !labelled.some(
+          ({ rowLabel, value }) => gap === (rowLabel ? `${rowLabel}: ${value}` : value),
+        ),
+    );
   return {
     findings: lines.filter((line) => !INLINE_BASIS.test(line)).join("\n"),
     gaps: [...labelled, ...distinct(generic)],
@@ -377,7 +382,7 @@ export function TraceBasis({
 }
 
 /** The supplied files a trace cites, named with their cited pages as plain text: never a link (decision 9). */
-export function CitedSources({ links }: { links: readonly { href: string }[] }) {
+function CitedSources({ links }: { links: readonly { href: string }[] }) {
   const names = citedSourceNames(links);
   if (names.length === 0) return null;
   return (
