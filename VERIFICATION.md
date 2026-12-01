@@ -993,6 +993,7 @@ focus and blur. The marker and row still receive their own activation callbacks.
 
 - Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
 
-## 2026-12-01 — Redo R10 Fundamental credit
+## 2026-12-01 — Redo R10
 
 - Fixed ranked findings, transmission and outlook slots from tested `370d6e6ed` on `19c34c417`. The retained TransDigm and synthetic Northbridge reports passed source, keyboard and layout checks in Chrome and Edge. The eight captures match the approved Kit. Redo N-63. USD 0.
+- N-76 verified Business & governance revenue mix at `5055770ce` on `b9698b811`. 96 tests and 12 offline Chrome and Edge checks covered reconciled segments, estimated end markets, YoY, written gaps and source focus. Eight Kit captures matched. USD 0. Corporate structure, capital allocation and operating-model work remains open.
