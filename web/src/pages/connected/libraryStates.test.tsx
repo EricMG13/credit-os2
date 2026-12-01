@@ -127,7 +127,9 @@ describe("a library with a report", () => {
     expect(
       screen.getByRole<HTMLOptionElement>("option", { name: "Old review (unavailable)" }).selected,
     ).toBe(true);
-    expect(screen.getByRole("status")).toHaveTextContent("No issuers match these filters.");
+    expect(
+      screen.getByText("No issuers match these filters.").closest('[role="status"]'),
+    ).not.toBeNull();
 
     fireEvent.click(clear);
     expect(screen.getByRole("searchbox", { name: "Search issuers" })).toHaveFocus();
