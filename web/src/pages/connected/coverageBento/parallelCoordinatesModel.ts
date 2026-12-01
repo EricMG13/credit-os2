@@ -1,4 +1,4 @@
-import { readDecimal } from "@/utils/decimalText";
+import { readDecimal, tenTo } from "@/utils/decimalText";
 import { isNotSupplied, type RvCell } from "./rvCell";
 
 export interface ParallelAxis {
@@ -28,7 +28,7 @@ function plotted(value: RvCell | undefined): Decimal | null {
   return readDecimal(value as string);
 }
 
-const atPlaces = ({ n, places }: Decimal, to: number) => n * 10n ** BigInt(to - places);
+const atPlaces = ({ n, places }: Decimal, to: number) => n * tenTo(to - places);
 
 /** Each line's value on the axis as a position in [0,1], or null for a gap. */
 function positions(axis: ParallelAxis, lines: readonly ParallelLine[]): (number | null)[] {
