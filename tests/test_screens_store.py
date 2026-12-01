@@ -79,6 +79,12 @@ def test_the_file_is_private_to_the_owner(store: Store, tmp_path: Path) -> None:
         {"filters": {"ranges": {"dm": {"min": 3, "max": None}}}},
         {"filters": {"ranges": {"dm": {"min": "5", "max": "4"}}}},
         {"filters": {"ranges": {"dm": {"min": "1"}}}},
+        {"filters": {"ranges": {"dm": {"min": "1", "max": None, "units": "US$m"}}}},
+        {"filters": {"ranges": {"dm": {"min": "1", "max": None, "unit": 5}}}},
+        {"filters": {"ranges": {"dm": {"min": "1", "max": None, "unit": ""}}}},
+        {"filters": {"ranges": {"dm": {"min": "1", "max": None, "unit": "US$m"}}}},
+        {"filters": {"ranges": {"spread": {"min": "1", "max": None, "unit": "bps"}}}},
+        {"filters": {"ranges": {"yield": {"min": "1", "max": None, "unit": "%"}}}},
         {"filters": {"tenor": ["soon"]}},
         {"filters": {"rating": {"basis": "dbrs", "values": []}}},
         {"filters": {"trend": {"field": "a", "span": "MoM", "word": "better"}}},
@@ -211,3 +217,34 @@ def test_an_edit_voids_the_baseline_and_a_stale_evaluation_stores_nothing(store:
 def test_screens_without_a_notification_switch_are_not_evaluated(store: Store) -> None:
     _create(store, 1, notify={})
     assert store.to_evaluate() == []
+
+
+def test_two_evaluators_of_one_baseline_store_its_change_once(tmp_path: Path) -> None:
+    """L2: two processes share one screens.db and both read the same baseline; the second to record
+    the move finds the stored baseline is not the one it evaluated against and stores nothing."""
+    one, two = Store(tmp_path), Store(tmp_path)
+    made = _create(one, 1, notify={"membership": True})
+    first = one.to_evaluate()[0]
+    assert one.record_evaluation(made["id"], first["revision"], {"members": ["a"]}, [], NOW)
+    read_one, read_two = one.to_evaluate()[0], two.to_evaluate()[0]
+    assert read_one["baseline"] == read_two["baseline"] == {"members": ["a"]}
+    note = {"kind": "left", "issuer": "a", "issuerName": "Alpha", "message": "Alpha left"}
+    rev = read_one["revision"]
+    assert one.record_evaluation(made["id"], rev, {"members": []}, [note], NOW) is True
+    assert two.record_evaluation(made["id"], rev, {"members": []}, [note], NOW) is False
+    assert [n["message"] for n in one.notifications(1)] == ["Alpha left"]
+    # The next read sees the new baseline, and recording against it works again.
+    again = two.to_evaluate()[0]
+    assert again["baseline"] == {"members": []}
+    assert two.record_evaluation(made["id"], rev, {"members": ["a"]}, [], NOW) is True
+
+
+def test_a_range_may_carry_a_unit_and_is_returned_with_it(store: Store) -> None:
+    """R17-27: `{min, max, unit}`; a range without one comes back without the key."""
+    ranges = {
+        "cp-1/coverage-data/revenue": {"min": "500", "max": None, "unit": "US$m"},
+        "dm": {"min": "300", "max": None},
+    }
+    made = _create(store, 1, filters={**GOOD["filters"], "ranges": ranges})
+    assert made["filters"]["ranges"] == ranges
+    assert store.listing(1)[0]["filters"]["ranges"] == ranges

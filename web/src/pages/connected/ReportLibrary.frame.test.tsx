@@ -350,7 +350,9 @@ it.each([false, undefined])(
     serve({ [SNAPSHOT]: () => json(fixture) });
     open();
     expect(
-      await screen.findByText(/A verified credit view is unavailable for this run/),
+      within(await screen.findByRole("region", { name: "The call" })).getByText(
+        /A verified credit view is unavailable for this run/,
+      ),
     ).toBeVisible();
     expect(document.body).not.toHaveTextContent("Add exposure");
 

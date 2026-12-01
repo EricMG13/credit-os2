@@ -139,7 +139,9 @@ function BottomLineText({
         trace={run && Object.hasOwn(run.traces, trace) ? trace : null}
         href={evidencePath(folder, entry, line)}
         pathway={pathway}
-        disclosure="Bottom line"
+        // The call of a module whose opening paragraph has no lead stays open (ruling
+        // 2026-12-01-lead-less-prose, item 5); a lead is the control for its paragraph.
+        disclosure={"lead" in readFinding(original.text) ? "Bottom line" : undefined}
         traceLabel="Show sources for the bottom line"
       />
     </div>

@@ -1250,8 +1250,8 @@ def _instructions(
         + (APPENDIX_HEADING_NOTE if _APPENDIX in methods else "")
         + voice_rules(run.pathway)
         + READER_METADATA_RULES
-        + coverage_instructions(module)
-        + split_cell_instructions(module)
+        + coverage_instructions(module, phases)
+        + split_cell_instructions(module, phases)
         + (RATE_GRID_RULE if module == "CP-2E" else "")
         + (MARKET_YIELD_RULE if module == "CP-3D" else "")
         + (CHART_NOTE_RULE if "### Chart data:" in selectors else "")

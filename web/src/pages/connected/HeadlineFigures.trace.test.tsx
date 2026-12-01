@@ -71,8 +71,8 @@ function periodTable(periods: [string, string]) {
 }
 
 type Variant = {
-  /** The Adjusted EBITDA FY2024 cell of the revenue chart. */
-  adjusted?: string;
+  /** The latest cash cell of the liquidity chart. */
+  cash?: string;
   /** The two Periods of the leverage, interest cover and liquidity charts (the latest second). */
   periods?: [string, string];
   /** Catalogue figures left out, as the builder leaves out one it could not quote. */
@@ -80,11 +80,7 @@ type Variant = {
 };
 
 /** A run whose CP-1 states the five headline figures and says Adjusted EBITDA FY2024 is not stated. */
-function snapshot({
-  adjusted = NOT_STATED,
-  periods = ["FY2023", "FY2024"],
-  omit = [],
-}: Variant = {}) {
+function snapshot({ cash = "275", periods = ["FY2023", "FY2024"], omit = [] }: Variant = {}) {
   const id = "northbridge-2026/outputs/CP-1.md";
   const figure = (value: string, unit: string) => ({ value, unit, period: periods[1] });
   const metrics: CatalogueRun["metrics"] = Object.fromEntries(
@@ -164,7 +160,7 @@ function snapshot({
             ["Cash"],
             [
               [44, periods[0], "300", "US$m", "Synthetic."],
-              [45, periods[1], "275", "US$m", "Synthetic."],
+              [45, periods[1], cash, "US$m", "Synthetic."],
             ],
           ),
           chart(
@@ -173,7 +169,7 @@ function snapshot({
             ["Revenue", "Adjusted EBITDA"],
             [
               [54, "FY2023", "2,100", "410", "US$m", "Synthetic."],
-              [55, "FY2024", "2,250", adjusted, "US$m", "Synthetic."],
+              [55, "FY2024", "2,250", NOT_STATED, "US$m", "Synthetic."],
             ],
           ),
         ],
@@ -193,9 +189,6 @@ function openOverview(variant?: Variant) {
   render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
 }
 
-/** One figure tile of the Overview, by the figure's name as the module's chart table heads it. */
-const tile = (name: string) => screen.getByRole("region", { name });
-
 /** One tile of the catalogue's headline figures (the Library's), by its term. */
 const catalogueTile = (name: string) => {
   const term = screen.getByText(name, { selector: "dt" });
@@ -214,25 +207,30 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-describe("the headline figures on Overview", () => {
+describe("the credit gauges on Overview", () => {
+  function gauge(name: string) {
+    const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
+    const parent = strip.getByText(name, { selector: "dt" }).parentElement;
+    if (!parent) throw new Error(`No gauge for ${name}`);
+    return within(parent);
+  }
+
+  async function openGauge(name: string) {
+    fireEvent.click(gauge(name).getByRole("button"));
+    return screen.findByRole("dialog");
+  }
+
   it(
-    "give each figure one trace control that opens the handoff row it is read from",
+    "keeps one source control for each displayed gauge and opens its own handoff row",
     READER,
     async () => {
       await opened();
-      const rows = {
-        "Net debt / EBITDA": 25,
-        "Total debt / EBITDA": 25,
-        "EBITDA / cash interest": 35,
-        Revenue: 55,
-        Cash: 45,
-      };
-      for (const [name, line] of Object.entries(rows)) {
-        const controls = within(tile(name)).getAllByRole("button");
-        expect(controls).toHaveLength(1);
-        expect(controls[0]).toHaveAccessibleName(`Show sources for ${name}`);
-        fireEvent.click(controls[0] as HTMLElement);
-        const drawer = await screen.findByRole("dialog");
+      for (const [name, line] of [
+        ["Gross leverage", 25],
+        ["Interest cover", 35],
+        ["Liquidity", 45],
+      ] as const) {
+        const drawer = await openGauge(name);
         expect(drawer).toHaveTextContent(`Source table row ${String(line)}`);
         fireEvent.click(within(drawer).getAllByRole("button", { name: "Close" })[0] as HTMLElement);
         await waitFor(() => {
@@ -243,113 +241,42 @@ describe("the headline figures on Overview", () => {
   );
 
   it(
-    "state a figure the module did not supply, with its reason and its source row",
-    READER,
-    async () => {
-      await opened();
-      const gap = tile("Adjusted EBITDA");
-      expect(within(gap).getByText("Not supplied", { selector: "span" })).toBeVisible();
-      expect(gap).not.toHaveTextContent("n.a.");
-      expect(gap).toHaveTextContent("FY2024: the measure is not stated");
-      expect(gap).not.toHaveTextContent(/\$0m|\b0\b/);
-      const control = within(gap).getByRole("button", { name: "Show sources for Adjusted EBITDA" });
-      fireEvent.click(control);
-      expect(await screen.findByRole("dialog")).toHaveTextContent("Source table row 55");
-    },
-  );
-
-  it(
-    "find the gap on the real period forms, a dated period beside a fiscal year",
+    "draws compact fiscal periods and retains the exact comparison periods in the drawer",
     READER,
     async () => {
       await opened({ periods: ["FY2023 / 2023-09-30", "FY2024 / 2024-09-30"] });
-      const net = tile("Net debt / EBITDA");
-      expect(net).toHaveTextContent("FY2024 / 2024-09-30");
-      expect(net).toHaveTextContent("from 3.00x in FY2023 / 2023-09-30");
-      fireEvent.click(
-        within(net).getByRole("button", { name: "Show sources for Net debt / EBITDA" }),
-      );
-      expect(await screen.findByRole("dialog")).toHaveTextContent("Source table row 25");
-      fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0] as HTMLElement);
-      await waitFor(() => {
-        expect(screen.queryByRole("dialog")).toBeNull();
-      });
-      const gap = tile("Adjusted EBITDA");
-      expect(gap).toHaveTextContent("FY2024: the measure is not stated");
-      fireEvent.click(
-        within(gap).getByRole("button", { name: "Show sources for Adjusted EBITDA" }),
-      );
-      expect(await screen.findByRole("dialog")).toHaveTextContent("Source table row 55");
+      expect(gauge("Gross leverage").getByText("2.80x")).toBeVisible();
+      expect(gauge("Gross leverage").getByText(/FY24 · Net 2\.25x/)).toBeVisible();
+      expect(gauge("Gross leverage").getByText("–0.95x YoY")).toBeVisible();
+      const drawer = await openGauge("Gross leverage");
+      expect(drawer).toHaveTextContent("FY2023 / 2023-09-30");
+      expect(drawer).toHaveTextContent("FY2024 / 2024-09-30");
+      expect(drawer).toHaveTextContent("Source table row 25");
     },
   );
 
-  it("do not say the module did not supply a figure it wrote in words", READER, async () => {
-    await opened({ adjusted: "approximately 410", omit: ["adjusted_ebitda"] });
-    const gap = tile("Adjusted EBITDA");
-    expect(within(gap).getByText("No figure", { selector: "span" })).toBeVisible();
-    expect(gap).not.toHaveTextContent("n.a.");
-    expect(gap).toHaveTextContent("FY2024: not shown here, the cell is not one figure");
-    expect(gap).not.toHaveTextContent(/not supplied/i);
-    fireEvent.click(within(gap).getByRole("button", { name: "Show sources for Adjusted EBITDA" }));
-    expect(await screen.findByRole("dialog")).toHaveTextContent("Source table row 55");
+  it(
+    "holds unreadable periods in the source table without using a catalogue value as the current reading",
+    READER,
+    async () => {
+      await opened({ periods: ["First half", "Second half"] });
+      expect(gauge("Gross leverage").getByText("–", { exact: true })).toBeVisible();
+      expect(gauge("Gross leverage").queryByText("2.80x")).toBeNull();
+      expect(await openGauge("Gross leverage")).toHaveTextContent(
+        "The reported periods could not be ordered",
+      );
+    },
+  );
+
+  it("keeps the written liquidity gap and its reference inside the pane", READER, async () => {
+    const gap = "Not supplied: not stated in northbridge-filing.txt page 4 [E3]";
+    await opened({ cash: gap });
+    expect(gauge("Liquidity").getByText("–", { exact: true })).toBeVisible();
+    expect(gauge("Liquidity").queryByText(/northbridge-filing|\$0m/)).toBeNull();
+    const drawer = await openGauge("Liquidity");
+    expect(drawer).toHaveTextContent("northbridge-filing.txt");
+    expect(drawer).toHaveTextContent("Source table row 45");
   });
-
-  it(
-    "draw each stated figure as written, with its period and its trace, where the chart cannot give a latest row",
-    READER,
-    async () => {
-      // Periods with no year: the period rule cannot place them, so no latest row is chosen.
-      await opened({ periods: ["First half", "Second half"], omit: ["net_leverage", "leverage"] });
-      for (const [name, earlier, latest] of [
-        ["Net debt / EBITDA", "3.00x in First half", "2.25x in Second half"],
-        ["Total debt / EBITDA", "3.75x in First half", "2.80x in Second half"],
-      ] as const) {
-        const shown = tile(name);
-        expect(within(shown).getByText(earlier)).toBeVisible();
-        expect(within(shown).getByText(latest)).toBeVisible();
-        expect(shown).not.toHaveTextContent(/n\.a\.|Not supplied|Better|Worse/);
-        const control = within(shown).getByRole("button", { name: `Show sources for ${name}` });
-        expect(control).toHaveAccessibleName(`Show sources for ${name}`);
-      }
-    },
-  );
-
-  it(
-    "read the figures from the module's own chart table, whatever the catalogue could quote",
-    READER,
-    async () => {
-      await opened({ omit: ["net_leverage", "leverage"] });
-      for (const [name, figure] of [
-        ["Net debt / EBITDA", "2.25x"],
-        ["Total debt / EBITDA", "2.80x"],
-      ] as const) {
-        const shown = tile(name);
-        expect(within(shown).getByText(figure, { selector: "span" })).toBeVisible();
-        expect(shown).toHaveTextContent("FY2024");
-        expect(
-          within(shown).getByRole("button", { name: `Show sources for ${name}` }),
-        ).toBeVisible();
-      }
-    },
-  );
-
-  it(
-    "draw Not supplied, not the reason, when the reason carries a source reference",
-    READER,
-    async () => {
-      const reference =
-        "Not supplied: not stated in northbridge-filing.txt page 4 [E3] CP-1-GAP-12 " +
-        "0123456789abcdef0123456789abcdef01234567";
-      await opened({ adjusted: reference });
-      const gap = tile("Adjusted EBITDA");
-      expect(gap).toHaveTextContent("FY2024: not supplied");
-      expect(gap).not.toHaveTextContent(/northbridge-filing|CP-1|GAP-12|0123456789abcdef/);
-      fireEvent.click(
-        within(gap).getByRole("button", { name: "Show sources for Adjusted EBITDA" }),
-      );
-      expect(await screen.findByRole("dialog")).toHaveTextContent("Source table row 55");
-    },
-  );
 });
 
 describe("a headline figure the catalogue does not carry", () => {

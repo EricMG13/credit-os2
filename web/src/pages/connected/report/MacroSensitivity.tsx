@@ -1,4 +1,6 @@
 import { BarCell } from "@/components/kit/BarCell";
+import { readDecimal } from "@/utils/decimalText";
+import { displayNumber, type NumberContext } from "@/utils/displayNumber";
 import {
   blocked,
   containsReference,
@@ -23,7 +25,7 @@ import {
   Trace,
   type LeadTable,
 } from "./leads/parts";
-import { readerCell } from "./leads/read";
+import { readerCell, registerTable } from "./leads/read";
 
 const RATE = [
   "Shock",
@@ -55,7 +57,7 @@ function canonicalTable(entry: OutputEntry, id: string, title: string, headers: 
   return signature === expected || signature === `${expected}|Source` ? matched : undefined;
 }
 
-function retainedRate(entry: OutputEntry) {
+export function retainedRate(entry: OutputEntry) {
   const ledger = canonicalTable(entry, "", "Calculations", [
     "ID",
     "Calculation",
@@ -137,14 +139,7 @@ function retainedRateRowsMatch(
   );
 }
 
-export function macroView(entry: OutputEntry) {
-  if (
-    entry.output.module !== "CP-2E" ||
-    entry.output.parseError ||
-    entry.output.state?.established === false ||
-    blocked(entry)
-  )
-    return null;
+export function macroCurrency(entry: OutputEntry) {
   const operands = canonicalTable(entry, "T2F.1", "Sourced operands", [
     "Operand",
     "Value",
@@ -152,9 +147,16 @@ export function macroView(entry: OutputEntry) {
   ]);
   const statedCurrency =
     namedRow(operands, ({ cells }) => cells[0] === "Reporting currency")?.cells[1] ?? "";
-  const currency = /^[A-Z]{3}$/.test(statedCurrency) ? statedCurrency : "";
-  const rate = canonicalTable(entry, "T2F.3", "Interest rate shock", RATE);
-  const fx = canonicalTable(entry, "T2F.4", "Currency shock", FX);
+  return /^[A-Z]{3}$/.test(statedCurrency) ? statedCurrency : "";
+}
+
+export function macroShockTable(entry: OutputEntry, measure: "rate" | "fx") {
+  return measure === "rate"
+    ? canonicalTable(entry, "T2F.3", "Interest rate shock", RATE)
+    : canonicalTable(entry, "T2F.4", "Currency shock", FX);
+}
+
+export function macroTerms(entry: OutputEntry) {
   const hedges =
     canonicalTable(entry, "T2F.5", "Hedging", ["Item", "Value", "Convention"]) ??
     namedTable(entry, "T2F.3 — Hedging register", [
@@ -166,13 +168,30 @@ export function macroView(entry: OutputEntry) {
       "Coverage Status",
       "Limitation",
       "Source",
-    ]);
-  const fxExposure = namedTable(entry, "T2F.6 — FX exposure and mismatch register", [
-    "Exposure Type",
-    "Natural Hedge?",
-    "Limitation",
-    "Source",
-  ]);
+    ]) ??
+    registerTable(entry, "T2F.3", ["Hedge Type", "Notional"]);
+  const fxExposure =
+    namedTable(entry, "T2F.6 — FX exposure and mismatch register", [
+      "Exposure Type",
+      "Natural Hedge?",
+      "Limitation",
+      "Source",
+    ]) ?? registerTable(entry, "T2F.6", ["Exposure Type", "Natural Hedge?", "Limitation"]);
+  return { hedges, fxExposure };
+}
+
+export function macroView(entry: OutputEntry) {
+  if (
+    entry.output.module !== "CP-2E" ||
+    entry.output.parseError ||
+    entry.output.state?.established === false ||
+    blocked(entry)
+  )
+    return null;
+  const currency = macroCurrency(entry);
+  const rate = macroShockTable(entry, "rate");
+  const fx = macroShockTable(entry, "fx");
+  const { hedges, fxExposure } = macroTerms(entry);
   const fxGap = foreignGap(entry);
   const retained = rate?.rows.length ? null : retainedRate(entry);
   if (
@@ -257,6 +276,28 @@ function rateRow(cells: readonly string[], currency: string) {
 
 const AFTER = "After hedges";
 
+const ONE_AMOUNT = /^([+−-]?)([A-Z]{3})\s*([+−-]?[\d,]+(?:\.\d+)?)\s*(?:million|m)$/;
+
+/**
+ * A shock cell that is one amount in the reporting currency's millions, in whole millions
+ * (D-18); any other cell as the reader reads it. The table view and the pane keep it as written.
+ */
+function drawnMillions(text: string, currency: string, context: NumberContext = "inline") {
+  const read = readerCell(text);
+  const [, sign = "", code, digits = ""] = ONE_AMOUNT.exec(read) ?? [];
+  const figure = `${sign}${digits}`;
+  return code === currency && readDecimal(figure)
+    ? displayNumber(figure, `${currency} millions`, context)
+    : read;
+}
+
+/** A cell that is one multiple, at two places (D-18); any other cell as the reader reads it. */
+function drawnMultiple(text: string, context: NumberContext) {
+  const read = readerCell(text);
+  const figure = /^(.*\d)\s*x$/.exec(read)?.[1] ?? "";
+  return readDecimal(figure) ? displayNumber(figure, "x", context) : read;
+}
+
 /** A row's after-hedges figure as written, or its stated gap as the one gap chip. */
 function AfterValue({ net, placed }: { net: string; placed: boolean }) {
   const text = readerCell(net);
@@ -302,7 +343,15 @@ function statedMoneyUnit(texts: readonly string[], currency: string) {
 }
 
 /** Fewer than three steps: each step's stated figures in words, with its trace; no chart. */
-function StatedSteps({ rows, href }: { rows: readonly RateRow[]; href: Href }) {
+function StatedSteps({
+  rows,
+  currency,
+  href,
+}: {
+  rows: readonly RateRow[];
+  currency: string;
+  href: Href;
+}) {
   return (
     <ul aria-label="Added annual interest by rate shock" className="flex flex-col">
       {rows.map((row) => (
@@ -310,19 +359,25 @@ function StatedSteps({ rows, href }: { rows: readonly RateRow[]; href: Href }) {
           key={row.line}
           className="flex items-start justify-between gap-3 border-t border-border-hairline py-2.5 first:border-t-0 first:pt-0"
         >
-          <span className="flex min-w-0 flex-col gap-1">
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="text-small font-medium text-text-primary">{row.step}</span>
             <KeyValues
               items={[
                 {
                   key: "Before hedges",
-                  value: <Figure className="text-small">{readerCell(row.gross)}</Figure>,
+                  value: (
+                    <Figure className="text-small">{drawnMillions(row.gross, currency)}</Figure>
+                  ),
                 },
                 {
                   key: AFTER,
                   value: (
                     <Figure className="text-small">
-                      <AfterValue net={row.net} placed={row.after !== null} />
+                      {row.after === null ? (
+                        <span aria-label="Value not available">–</span>
+                      ) : (
+                        drawnMillions(row.net, currency)
+                      )}
                     </Figure>
                   ),
                 },
@@ -347,11 +402,13 @@ export function RateLadderTile({
   currency,
   href,
   span,
+  title = "Added annual interest",
 }: {
   table: Table;
   currency: string;
   href: Href;
   span: Span;
+  title?: string;
 }) {
   const read = table.rows.map(({ cells, line }) => ({
     line,
@@ -370,7 +427,7 @@ export function RateLadderTile({
   const reading = drawn
     .map(
       ({ step, gross, net }) =>
-        `${step}: before hedges ${readerCell(gross)}, after hedges ${net ? readerCell(net) : "not stated"}`,
+        `${step}: before hedges ${drawnMillions(gross, currency)}, after hedges ${net ? drawnMillions(net, currency) : "not stated"}`,
     )
     .join("; ");
   const left = read
@@ -382,8 +439,8 @@ export function RateLadderTile({
   return (
     <LeadFigure
       span={span}
-      label="Added annual interest"
-      title="Added annual interest"
+      label={title}
+      title={title}
       basis={placed ? unit : undefined}
       legend={
         ladder && (
@@ -396,10 +453,11 @@ export function RateLadderTile({
           </>
         )
       }
-      trace={<Trace href={href(table.line)} name="Added annual interest" />}
+      // The ladder has no row control, so its pane carries every row as written (D-18).
+      trace={<Trace href={href(table.line)} name="Added annual interest" written={ladder} />}
       figure={
         placed && !ladder ? (
-          <StatedSteps rows={drawn} href={href} />
+          <StatedSteps rows={drawn} currency={currency} href={href} />
         ) : ladder ? (
           <Ladder
             label={`Added annual interest by rate shock, in ${unit}: ${reading}.`}
@@ -410,8 +468,8 @@ export function RateLadderTile({
               at: row.before / top,
               figure: (
                 <span className="flex flex-col items-end gap-0.5">
-                  <span>{readerCell(row.gross)}</span>
-                  <AfterHedges net={row.net} placed={row.after !== null} />
+                  <span>{drawnMillions(row.gross, currency)}</span>
+                  <AfterHedges net={drawnMillions(row.net, currency)} placed={row.after !== null} />
                 </span>
               ),
               bar: { "data-case": "Before hedges" },
@@ -465,7 +523,7 @@ function fxRows(table: Table, currency: string) {
         );
     const cells = table.rows.map(({ cells: row }) => {
       const text = row[column] ?? "";
-      return { text: readerCell(text), value: unit ? read(text) : null };
+      return { text, value: unit ? read(text) : null };
     });
     const placed = cells.flatMap(({ value }) => (value !== null && value >= 0 ? [value] : []));
     const top = Math.max(0, ...placed);
@@ -475,7 +533,7 @@ function fxRows(table: Table, currency: string) {
       measure: shown ? `${measure} (${shown})` : measure,
       bars,
       cells: cells.map(({ text, value }) => ({
-        text,
+        text: leverage ? drawnMultiple(text, "grid") : drawnMillions(text, currency, "grid"),
         share: value === null || value < 0 ? null : top > 0 ? value / top : 0,
       })),
     };
@@ -507,7 +565,8 @@ export function FxShocksTile({
       span={span}
       label={FX_TITLE}
       title={FX_TITLE}
-      trace={<Trace href={href(table.line)} name={FX_TITLE} />}
+      // The grid has no row control, so its pane carries every row as written (D-18).
+      trace={<Trace href={href(table.line)} name={FX_TITLE} written={readable} />}
       figure={
         readable ? (
           <table className="w-full max-w-3xl border-collapse text-small">
@@ -575,8 +634,8 @@ export function RetainedCoverTile({
   const shock = `+${bp} bp`;
   const measure = "Reported EBITDA over debt interest plus rent";
   const figures = [
-    { name: "Before the shock", text: `${before}x` },
-    { name: shock, text: `${after}x` },
+    { name: "Before the shock", text: displayNumber(before, "x") },
+    { name: shock, text: displayNumber(after, "x") },
   ];
   return (
     <LeadFigure
@@ -615,7 +674,7 @@ export function RetainedCoverTile({
           <span>
             Annual cash interest increases by{" "}
             <strong className="font-mono font-medium text-text-primary">
-              {currency} {money} million
+              {displayNumber(money, `${currency} millions`)}
             </strong>{" "}
             under the recorded shock.
           </span>
@@ -646,7 +705,7 @@ export function ForeignShareTile({
   return (
     <LeadGap
       span={span}
-      label="Foreign share"
+      label="Foreign-currency share"
       title="Foreign-currency share"
       reason={reason}
       trace={fxGap && <Trace href={href(fxGap.line)} name="Currency exposure limitation" />}
@@ -666,13 +725,14 @@ export function HedgeTermsTile({
 }) {
   const terms: LeadTable | undefined = hedges ? writtenTable(sourceOf(hedges), href) : undefined;
   const currency = exposures ? writtenTable(sourceOf(exposures), href) : undefined;
-  if (!terms && !currency) return null;
+  const line = hedges?.line ?? exposures?.line;
+  if ((!terms && !currency) || line === undefined) return null;
   return (
     <Tile
       span={12}
       label="Hedge terms"
       title="Hedge terms"
-      trace={hedges && <Trace href={href(hedges.line)} name="Hedge terms" />}
+      trace={<Trace href={href(line)} name="Hedge terms" />}
       className="w-full self-start"
     >
       {terms && <Disclosure label="Hedge terms" summary="Show the hedge terms" table={terms} />}

@@ -420,7 +420,7 @@ function codedSections() {
 }
 
 const CODED_VIEWS: [string, string][] = [
-  ["#overview", "Credit is stable"],
+  ["#overview", "A verified credit view is unavailable"],
   ["#changes", "Credit is stable"],
   ["#modules", "Cash runway"],
   ["#forecast", "Assumptions by case"],
@@ -478,7 +478,7 @@ describe.each(CODED_VIEWS)("module codes in handoff text on %s", (hash, marker) 
   });
 });
 
-describe("the overview carries every module's bottom line and the run's limitations", () => {
+describe("Overview credit view and run limitations", () => {
   const text = (line: number, body: string) => ({
     type: "text" as const,
     line,
@@ -536,7 +536,7 @@ describe("the overview carries every module's bottom line and the run's limitati
     await screen.findByRole("heading", { level: 1, name: "Northbridge" });
   }
 
-  it("lists a bottom line per other module and each limitation once, by plain names", async () => {
+  it("keeps other modules’ bottom lines off Overview and lists each limitation once", async () => {
     const { snapshot, run } = overviewSnapshot([
       ["CP-1", "Leverage is high; Liquidity (CP-2D) covers two years.", [BARE, "See debt.xlsx."]],
       ["CP-2D", "Not assessable: no liquidity schedule was supplied.", ["Blocked limitation."]],
@@ -547,41 +547,10 @@ describe("the overview carries every module's bottom line and the run's limitati
     ]);
     useSnapshot(snapshot);
     await showOverview();
-    const lines = await screen.findByRole("region", { name: "Bottom line by module" });
-    const bottomLines = within(lines).getByRole("list", { name: "Bottom lines" });
-    expect(within(lines).getByRole("link", { name: /^Liquidity/ })).toHaveAttribute(
-      "href",
-      "#modules/CP-2D",
+    expect(screen.queryByRole("region", { name: "Bottom line by module" })).toBeNull();
+    expect(document.body).not.toHaveTextContent(
+      /would watch the secured layer|Leverage is high; Liquidity covers/,
     );
-    expect(
-      within(within(lines).getByRole("link", { name: /^Liquidity/ })).getByText("Not assessable"),
-    ).toBeVisible();
-    expect(within(bottomLines).getByText(/no liquidity schedule was supplied/)).toBeVisible();
-    expect(
-      within(bottomLines).getByText(/Leverage is high; Liquidity covers two years\./),
-    ).toBeVisible();
-    // CP-2A wrote no bottom line: a gap. CP-4 wrote one that cites a file: a link, not a gap.
-    expect(within(bottomLines).getAllByText(/wrote no bottom line/)).toHaveLength(1);
-    // The committee's bottom line stays on its own page: no clearance is recorded for a decision.
-    expect(document.body).not.toHaveTextContent(/would watch the secured layer/);
-    expect(
-      within(bottomLines).getByText(
-        /This page does not show its bottom line: no clearance for it is recorded/,
-      ),
-    ).toBeVisible();
-    expect(
-      within(bottomLines).getByRole("link", { name: "Open Committee decision" }),
-    ).toHaveAttribute("href", "#modules/CP-6");
-    expect(
-      within(bottomLines).getByRole("link", { name: "Read this bottom line in Evidence" }),
-    ).toHaveAttribute(
-      "href",
-      expect.stringMatching(/^\/report\/northbridge-2026#evidence\/.*-11$/),
-    );
-    // One line per other module; the lead's own bottom line is the call's, not repeated here.
-    expect(within(bottomLines).getAllByRole("listitem")).toHaveLength(5);
-    expect(lines.textContent).not.toMatch(/CP-/);
-    expect(within(bottomLines).queryByText(/Credit is stable/)).toBeNull();
 
     const limits = screen.getByRole("region", { name: "What this run could not do" });
     const view = buildReportView(snapshot, "north", run);
@@ -621,10 +590,7 @@ describe("the overview carries every module's bottom line and the run's limitati
       ),
     ).toBeVisible();
     expect(within(limits).queryByRole("listitem")).toBeNull();
-    // The lone lead is the pipeline's one node and its bottom line is the call's, not a repeat.
-    const lines = screen.getByRole("region", { name: "Bottom line by module" });
-    expect(within(lines).queryByRole("list", { name: "Bottom lines" })).toBeNull();
-    expect(within(lines).queryByText("Credit is stable.")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Bottom line by module" })).toBeNull();
     expect(
       within(screen.getByRole("region", { name: "The call" })).getByText("Credit is stable."),
     ).toBeVisible();
@@ -656,8 +622,7 @@ describe("the overview carries every module's bottom line and the run's limitati
     ];
     useSnapshot(snapshot);
     await showOverview();
-    const lines = await screen.findByRole("region", { name: "Bottom line by module" });
-    expect(within(lines).getByText("Leverage is high.")).toBeVisible();
+    expect(screen.queryByText("Leverage is high.")).toBeNull();
     const limits = screen.getByRole("region", { name: "What this run could not do" });
     expect(within(limits).getByRole("link", { name: "Financial foundation" })).toHaveAttribute(
       "href",

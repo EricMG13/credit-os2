@@ -13,7 +13,8 @@ from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from test_cpos_launch import AS_OF, ISSUER, covenant_answer
+from canned_r07_tables import current_covenant_answer
+from test_cpos_launch import AS_OF, ISSUER
 
 from deploy_workflow.model.adapter import AdapterReply
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
@@ -139,7 +140,7 @@ def main(argv: list[str]) -> int:
         text = (
             cp8_answer(context, out)
             if context["module_id"] == "CP-8"
-            else covenant_answer(context, routes)
+            else current_covenant_answer(context, routes)
         )
         call = ToolCall("1", "write_handoff", {"markdown": text})
         turn = Turn(

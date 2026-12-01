@@ -2,7 +2,7 @@
  * The lead marks: one waterfall, one dumbbell, one bullet, one axis, one gap slot, one legend. Code against
  * this file; no lead keeps a private waterfall, dumbbell, bullet, `niceStep` or `GapSlot`. Import
  * the Overview marks (`../../overview/marks`: Slope, DotStrip, MiniSlope, Ruler, DeltaBar,
- * SplitBar, GapBar) where one fits; they are not redrawn here.
+ * SplitBar) where one fits; they are not redrawn here.
  *
  * Every mark draws ONE SVG at the measured width (`viewBox="0 0 {width} {height}"`, one unit one
  * pixel), so its text is its real size: 12 px labels and figures, 11 px ticks, never smaller.

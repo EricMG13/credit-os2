@@ -12,6 +12,7 @@ from test_cpos_launch import context_file, issuer_folder
 
 from deploy_workflow.owners import cpos_custom, cpos_launch
 from deploy_workflow.owners.cpos import HandoffTask, _retain_method_checks
+from deploy_workflow.owners.cpos_launch_tables import coverage_issues, split_cell_issues
 from tools import synthetic_portfolio_workbooks
 
 
@@ -238,6 +239,25 @@ def test_structural_priority_does_not_owe_unticked_phase_visuals(tmp_path: Path)
         assert all(heading not in issue for issue in issues)
     assert "Map: legal entities" in head
     assert any("Map: legal entities" in issue for issue in issues)
+
+
+@pytest.mark.parametrize("extra", ["CP-4B", "CP-4D"])
+def test_structural_scopes_are_not_told_to_use_covenant_capacity_work(
+    tmp_path: Path, extra: str
+) -> None:
+    """Without Covenant capacity, the typed CP-4 tables are asked as gaps, and the synthetic
+    Structural priority proof handoff, which writes them so, passes both typed checks."""
+    prepared = _prepare(tmp_path, "CP-4", extra)
+    head = _instructions(prepared, "CP-4").partition(cpos_launch.METHOD_MARK)[0]
+    assert (
+        "T4C."
+        not in head.partition("Coverage data contract R07 v1.")[2].partition("Report selectors")[0]
+    )
+    assert "Covenant testing and capacity are outside this analysis scope." in head
+    assert "one row named No basket assessed" in head
+    proof = Path(__file__).resolve().parents[1] / "proof/handoffs/CP-4-structural.md"
+    assert coverage_issues("CP-4", proof.read_text(), money="US$m") == ()
+    assert split_cell_issues("CP-4", proof.read_text()) == ()
 
 
 @pytest.mark.parametrize(

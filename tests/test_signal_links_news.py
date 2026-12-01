@@ -177,3 +177,21 @@ def test_flag_is_a_filing_or_a_rating_action_and_future_stories_do_not_count(db)
     found = issuer_view.news_by_library_key(db, NOW)["lib-a"]
     assert found["flag"] == "rating action"
     assert found["count7d"] == 2
+
+
+def test_two_different_ciks_never_link_by_name_alias_or_ticker(db) -> None:
+    """R17-30: both state a CIK and they differ -> two companies of one name; no automatic link."""
+    one = _add(db, "Acme Corp", "ACM", cik="0000000111")
+    by_name = [LibraryIssuer("acme", "Acme Corp", cik="0000000222")]
+    by_alias = [LibraryIssuer("acme", "Other Name", cik="0000000222", aliases=("Acme Corp",))]
+    by_ticker = [LibraryIssuer("acme", "Other Name", cik="0000000222", ticker="ACM")]
+    for library in (by_name, by_alias, by_ticker):
+        assert _link(db, one, library) is None
+        assert issuers.link_via(issuers.get(db, one.id), library) is None
+    # A Library issuer with no CIK (nothing contradicts) still links by name, and the same CIK
+    # (leading zeros aside) links by CIK; the contradicting one of two same-named drops out.
+    assert _link(db, one, [LibraryIssuer("acme", "Acme Corp")]) == "acme"
+    both = [LibraryIssuer("x", "Acme Corp", cik="222"), LibraryIssuer("y", "Acme Corp")]
+    assert _link(db, one, both) == "y"
+    same = [LibraryIssuer("z", "Different", cik="111")]
+    assert _link(db, one, same) == "z"

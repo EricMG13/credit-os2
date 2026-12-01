@@ -18,23 +18,28 @@ const DEFAULT_BANDS = {
 
 export type CreditBands = Readonly<Partial<Record<keyof typeof DEFAULT_BANDS, TemperatureBand>>>;
 
-/** Match against unrounded multiples or percentage points, never against the drawn figure. */
+/** Match an exact multiple or percentage, optionally expressed as numerator ÷ denominator. */
 export function creditTemperature(
   metric: keyof typeof DEFAULT_BANDS,
   value: string | null | undefined,
   bands: CreditBands = DEFAULT_BANDS,
+  denominator = "1",
 ): "none" | "warm" | "hot" {
   if (value == null) return "none";
   const { risk, warm, hot } = bands[metric] ?? DEFAULT_BANDS[metric];
   const valueDec = readDecimal(value);
+  const scale = readDecimal(denominator);
   const warmDec = readDecimal(warm);
   const hotDec = readDecimal(hot);
-  if (!valueDec || !warmDec || !hotDec) return "none";
+  if (!valueDec || !scale || scale.n <= 0n || !warmDec || !hotDec) return "none";
   if (compareDecimal(warmDec, hotDec) !== (risk === "higher" ? -1 : 1)) return "none";
-  const crossed = (threshold: typeof warmDec) =>
-    risk === "higher"
-      ? compareDecimal(valueDec, threshold) >= 0
-      : compareDecimal(valueDec, threshold) < 0;
+  const crossed = (threshold: typeof warmDec) => {
+    const order = compareDecimal(valueDec, {
+      n: threshold.n * scale.n,
+      places: threshold.places + scale.places,
+    });
+    return risk === "higher" ? order >= 0 : order < 0;
+  };
   if (crossed(hotDec)) return "hot";
   return crossed(warmDec) ? "warm" : "none";
 }

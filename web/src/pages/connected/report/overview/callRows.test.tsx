@@ -3,14 +3,9 @@ import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
 import { CallRow } from "./CallRow";
-import { FigureRow } from "./FigureRow";
 import { JudgementRow } from "./JudgementRow";
 
 afterEach(cleanup);
-
-/** A line by its whole text, where part of it (the change) sits in its own no-wrap span. */
-const wholeLine = (content: string) => (_: string, element: Element | null) =>
-  element?.tagName === "P" && element.textContent === content;
 
 let line = 0;
 const text = (heading: string, ...paragraphs: string[]): Section => ({
@@ -24,20 +19,6 @@ const text = (heading: string, ...paragraphs: string[]): Section => ({
     text: paragraph,
   })),
 });
-const table = (heading: string, headers: string[], ...rows: string[][]): Section => ({
-  heading,
-  level: 3,
-  line: (line += 1),
-  blocks: [
-    {
-      type: "table" as const,
-      line: (line += 1),
-      headers,
-      rows: rows.map((cells) => ({ line: (line += 1), cells })),
-    },
-  ],
-});
-
 function entry(
   module: string,
   sections: Section[],
@@ -139,40 +120,6 @@ const committee = () =>
     { value: 53, band: "Low" },
   );
 
-const foundation = () =>
-  entry("CP-1", [
-    table(
-      "Period table",
-      ["Period", "Start", "End"],
-      ["FY2023", "2023-01-01", "2023-12-31"],
-      ["FY2024", "2024-01-01", "2024-12-31"],
-    ),
-    table(
-      "Chart data: leverage",
-      ["Period", "Total debt / EBITDA", "Net debt / EBITDA", "Reporting unit", "Basis"],
-      ["FY2023", "3.75", "3.00", "x", "Stated."],
-      ["FY2024", "2.80", "2.25", "x", "Stated."],
-    ),
-    table(
-      "Chart data: interest cover",
-      ["Period", "EBITDA / cash interest", "Reporting unit", "Basis"],
-      ["FY2023", "3.20", "x", "Stated."],
-      ["FY2024", "4.00", "x", "Stated."],
-    ),
-    table(
-      "Chart data: liquidity",
-      ["Period", "Cash", "Undrawn committed facilities", "Reporting unit", "Basis"],
-      ["FY2023", "300", "450", "US$m", "Stated."],
-      ["FY2024", "275", "400", "US$m", "Stated."],
-    ),
-    table(
-      "Chart data: revenue and EBITDA",
-      ["Period", "Revenue", "Adjusted EBITDA", "Reporting unit", "Basis"],
-      ["FY2023", "2,100", "410", "US$m", "Stated."],
-      ["FY2024", "2,250", "Not supplied: the measure is not stated", "US$m", "Stated."],
-    ),
-  ]);
-
 it("draws the call: the published credit view, the decisions not shown, confidence, clearance and the changes sentence", () => {
   const lead = credit();
   const decision = committee();
@@ -205,9 +152,10 @@ it("draws the call: the published credit view, the decisions not shown, confiden
   expect(
     within(call).getByRole("heading", { name: "The call · Fundamental credit" }),
   ).toBeVisible();
+  // docs/rulings/2026-12-01-lead-less-prose.md: the call is always open.
   expect(
     within(call).getByText("Gross leverage rose to 6.53x despite stronger earnings."),
-  ).toHaveClass("lg:text-display");
+  ).toBeVisible();
   // No decision is drawn: no run records a clearance for one, so each says why.
   expect(screen.queryByText(/Watchlist|Requires more work|Pass with Remediation/)).toBeNull();
   const decisions = within(call).getByLabelText("Decisions");
@@ -285,129 +233,61 @@ it("starts the call at the published paragraph and names the passage it is from"
   expect(within(call).getByText("Leverage is the risk.")).toBeVisible();
 });
 
-it("draws the headline figures from the foundation's chart tables, each with its own mark", () => {
-  const cp1 = foundation();
-  render(<FigureRow snapshot={snapshot} run={run} view={view([cp1])} />);
-  const gross = screen.getByRole("region", { name: "Total debt / EBITDA" });
-  expect(within(gross).getByText("2.80x", { selector: "span" })).toBeVisible();
-  expect(within(gross).getByText(wholeLine("from 3.75x in FY2023 (-0.95x)"))).toBeVisible();
-  expect(within(gross).getByText("Better")).toBeVisible();
-  expect(
-    within(gross).getByRole("img", {
-      name: "Total debt / EBITDA: 3.75x in FY2023, 2.80x in FY2024.",
-    }),
-  ).toBeVisible();
-  const net = screen.getByRole("region", { name: "Net debt / EBITDA" });
-  expect(within(net).getByText("2.25x", { selector: "span" })).toBeVisible();
-  expect(
-    within(screen.getByRole("region", { name: "Revenue" })).getByText("$2,250m"),
-  ).toBeVisible();
-  const cash = screen.getByRole("region", { name: "Cash" });
-  expect(
-    within(cash).getByRole("img", {
-      name: "Cash $275m beside Undrawn committed facilities $400m in FY2024.",
-    }),
-  ).toBeVisible();
-  const marks = screen.getAllByRole("img").map((mark) => mark.getAttribute("viewBox"));
-  expect(marks).toHaveLength(5);
-});
-
-it("draws a figure the module did not supply as a gap in its own words, never as a number", () => {
-  render(<FigureRow snapshot={snapshot} run={run} view={view([foundation()])} />);
-  const ebitda = screen.getByRole("region", { name: "Adjusted EBITDA" });
-  expect(within(ebitda).getByText("Not supplied", { selector: "span" })).toBeVisible();
-  expect(within(ebitda).queryByText("n.a.")).toBeNull();
-  expect(within(ebitda).getByText("FY2024: the measure is not stated")).toBeVisible();
-  expect(within(ebitda).getByText("$410m in FY2023")).toBeVisible();
-  expect(within(ebitda).queryByRole("img")).toBeNull();
-  expect(within(ebitda).queryByText(/Better|Worse/)).toBeNull();
-  expect(within(ebitda).queryByText(/US\$0m|\$0m|NaN/)).toBeNull();
-});
-
-it("draws one gap for the whole row when the foundation did not run", () => {
-  render(<FigureRow snapshot={snapshot} run={run} view={view([])} />);
-  expect(
-    screen.getByText(
-      "Not established for this run: the financial foundation has no figures to draw.",
-    ),
-  ).toBeVisible();
-  expect(screen.queryByRole("img")).toBeNull();
-});
-
-it("draws a missing chart table as that tile's gap and keeps the others", () => {
-  const cp1 = foundation();
-  cp1.sections = cp1.sections.filter(({ heading }) => heading !== "Chart data: interest cover");
-  render(<FigureRow snapshot={snapshot} run={run} view={view([cp1])} />);
-  const cover = screen.getByRole("region", { name: "Interest cover" });
-  expect(
-    within(cover).getByText("The financial foundation has no 'interest cover' chart table."),
-  ).toBeVisible();
-  expect(cover).not.toHaveTextContent(/Not supplied/);
-  expect(screen.getByRole("region", { name: "Total debt / EBITDA" })).toBeVisible();
-});
-
-it("numbers the lead's findings in its own words and links a paragraph that cites a source", () => {
+it("keeps one source per finding and links paragraphs that cite a source", () => {
   const lead = committee();
   render(<JudgementRow snapshot={snapshot} run={run} view={view([lead], lead)} />);
-  const findings = screen.getByRole("region", { name: "Key findings" });
-  const items = within(findings).getAllByRole("listitem");
-  expect(items).toHaveLength(2);
-  expect(items[0]).toHaveTextContent("01Distributions exceed free cash flow.");
-  expect(within(findings).queryByText(/annual_report\.pdf/)).toBeNull();
-  expect(
-    within(findings).getByRole("link", { name: "Read this passage in Evidence" }),
-  ).toBeVisible();
-  const counter = screen.getByRole("region", {
-    name: "Contrary evidence and what would change the view",
-  });
-  expect(counter).toHaveClass("bg-info-fill");
-  expect(within(counter).getByText("Cash generation improved.")).toBeVisible();
-  expect(screen.queryByRole("region", { name: "What would change the view" })).toBeNull();
-  expect(
-    within(counter).getByText(
-      "The module does not separate the outcome resolved favourably from the one resolved adversely.",
-    ),
-  ).toBeVisible();
+  const findings = within(screen.getByRole("region", { name: "Key findings" }));
+  expect(findings.getAllByRole("listitem")).toHaveLength(2);
+  expect(findings.getByText("Distributions exceed free cash flow.")).toBeVisible();
+  expect(findings.queryByText(/annual_report\.pdf/)).toBeNull();
+  expect(findings.getByRole("link", { name: "Read this passage in Evidence" })).toBeVisible();
 });
 
-it("draws a passage the lead did not write as a gap, and nothing without a credit view", () => {
-  const lead = entry("CP-2", [text("Bottom line", "Credit is stable.")]);
-  const { unmount } = render(
-    <JudgementRow snapshot={snapshot} run={run} view={view([lead], lead)} />,
-  );
-  expect(
-    screen.getAllByText("Not established for this run. The module wrote no such passage."),
-  ).toHaveLength(2);
-  expect(screen.getByText(/does not separate the outcome resolved favourably/)).toBeVisible();
-  unmount();
-  const { container } = render(<JudgementRow snapshot={snapshot} run={run} view={view([])} />);
-  expect(container).toBeEmptyDOMElement();
+it("keeps all three reading slots when the run has no verified credit view", () => {
+  render(<JudgementRow snapshot={snapshot} run={run} view={view([])} />);
+  for (const name of ["Key findings", "Against the view", "What would change it"]) {
+    const slot = within(screen.getByRole("region", { name }));
+    expect(slot.getByText("A verified credit view is unavailable for this run.")).toBeVisible();
+  }
 });
 
-it("keeps the counter passage whole under its own heading, one trace per paragraph, and never splits it by position", () => {
-  const lead = entry("CP-6", [
+it("keeps a combined legacy passage intact and assigns explicitly labelled triggers to their own slot", () => {
+  const lead = entry("CP-2", [
     text(
       "Contrary evidence and what would change the view",
       "Cash generation improved.",
-      "Liquidity is thin.",
       "A refinancing of the 2028 notes would soften the view.",
+      "Lead: Lower leverage would support an upgrade\n**Upgrade triggers:** debt repayment in the coming year.",
     ),
   ]);
   render(<JudgementRow snapshot={snapshot} run={run} view={view([lead], lead)} />);
-  const counter = screen.getByRole("region", {
-    name: "Contrary evidence and what would change the view",
-  });
-  expect(within(counter).getByText("Cash generation improved.")).toBeVisible();
-  expect(within(counter).getByText("Liquidity is thin.")).toBeVisible();
-  expect(
-    within(counter).getByText("A refinancing of the 2028 notes would soften the view."),
-  ).toBeVisible();
-  expect(within(counter).getAllByRole("link", { name: /^Source for / })).toHaveLength(3);
-  expect(screen.queryByRole("region", { name: "What would change the view" })).toBeNull();
-  expect(within(counter).getAllByText(/Liquidity is thin/)).toHaveLength(1);
-  expect(
-    within(counter).getByText(/does not separate the outcome resolved favourably/),
-  ).toBeVisible();
+  const against = within(screen.getByRole("region", { name: "Against the view" }));
+  expect(against.getByText("Cash generation improved.")).toBeVisible();
+  expect(against.getByText("A refinancing of the 2028 notes would soften the view.")).toBeVisible();
+  expect(against.getAllByRole("link", { name: /^Source for / })).toHaveLength(2);
+  const triggers = within(screen.getByRole("region", { name: "What would change it" }));
+  expect(triggers.getByText("Lower leverage would support an upgrade")).toBeVisible();
+  expect(triggers.getByText(/debt repayment in the coming year/)).not.toBeVisible();
+  expect(triggers.getByRole("link", { name: "Source for What would change it 1" })).toBeVisible();
+});
+
+it("opens the authored bottom line with its original paragraph under the lead", () => {
+  const lead = entry("CP-2", [
+    text(
+      "Bottom line",
+      "Lead: Debt service remains covered\nOperating cash flow covers cash interest.",
+    ),
+  ]);
+  render(<CallRow snapshot={snapshot} run={published(run, lead)} view={view([lead], lead)} />);
+  const call = within(screen.getByRole("region", { name: "The call" }));
+  const summary = call.getByText("Debt service remains covered", { selector: "summary" });
+  const body = call.getByText("Operating cash flow covers cash interest.");
+  expect(summary).toBeVisible();
+  expect(body).not.toBeVisible();
+  const details = summary.closest("details");
+  if (!details) throw new Error("Missing call disclosure");
+  details.open = true;
+  expect(body).toBeVisible();
 });
 
 function compared(currentBias: string | null, priorBias: string | null, bottom: string) {
@@ -505,28 +385,4 @@ it("heads the confidence, clearance and since-earlier tiles with real headings",
     expect(
       within(screen.getByRole("region", { name })).getByRole("heading", { level: 3, name }),
     ).toBeVisible();
-});
-
-it("never prints a gap reason that cites a source, and never calls words the module wrote a missing figure", () => {
-  const cp1 = foundation();
-  const revenue = cp1.sections.find(({ heading }) => heading === "Chart data: revenue and EBITDA");
-  const block = revenue?.blocks[0];
-  if (block?.type !== "table") throw new Error("fixture");
-  const reference =
-    "Not supplied: not stated in northbridge-filing.txt page 4 [E3] CP-1-GAP-12 0123456789abcdef";
-  (block.rows[1] as { cells: string[] }).cells[2] = reference;
-  const { unmount } = render(<FigureRow snapshot={snapshot} run={run} view={view([cp1])} />);
-  const ebitda = screen.getByRole("region", { name: "Adjusted EBITDA" });
-  expect(within(ebitda).getByText("FY2024: not supplied")).toBeVisible();
-  expect(ebitda).not.toHaveTextContent(/northbridge-filing|CP-1|GAP-12|0123456789abcdef/);
-  unmount();
-  (block.rows[1] as { cells: string[] }).cells[2] = "approximately 410";
-  render(<FigureRow snapshot={snapshot} run={run} view={view([cp1])} />);
-  const words = screen.getByRole("region", { name: "Adjusted EBITDA" });
-  expect(within(words).getByText("No figure", { selector: "span" })).toBeVisible();
-  expect(within(words).queryByText("n.a.")).toBeNull();
-  expect(
-    within(words).getByText("FY2024: not shown here, the cell is not one figure"),
-  ).toBeVisible();
-  expect(words).not.toHaveTextContent(/not supplied/i);
 });

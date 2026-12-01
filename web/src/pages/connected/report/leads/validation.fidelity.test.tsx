@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { entry, table } from "../overview/rows.fixture";
-import { leadProps, tableSection } from "./lead.fixture";
-import { ClearanceLead } from "./validation";
+import { tableSection } from "./lead.fixture";
+import { renderValidationSlots } from "./validation.fixture";
 
 afterEach(cleanup);
 
@@ -21,7 +21,7 @@ function remediation(action: string, affected = "CP-1") {
       ),
     ],
   );
-  render(<ClearanceLead {...leadProps(handoff)} />);
+  renderValidationSlots(handoff);
   return within(screen.getByRole("region", { name: "Remediation" }));
 }
 
@@ -42,7 +42,7 @@ it.each([
 it("screens a grouped citation before parsing the affected-module list", () => {
   const tile = remediation("Reconcile reported balances", "CP-1 [E3, E4]; CP-2");
   expect(tile.getByText("Affects: Financial foundation, Fundamental credit")).toBeVisible();
-  expect(tile.getByRole("link", { name: /Source for/ })).toHaveAttribute(
+  expect(tile.getByRole("link", { name: "Source for the remediation list" })).toHaveAttribute(
     "href",
     "/report/run#evidence/run%2FCP-5~hash-CP-5-20",
   );

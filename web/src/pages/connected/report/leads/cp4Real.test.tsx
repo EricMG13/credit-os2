@@ -1,10 +1,9 @@
 // Verbatim excerpts of a real CP-4 handoff (offline replay of an issuer run): the covenant headroom
 // chart table with its closing note, and the capacity register. Expected text is typed from it.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
-import { LegalLead } from "./cp4";
-import { leadProps } from "./lead.fixture";
+import { legalPage } from "./legal.fixture";
 import { sectionsOf } from "./markdown.fixture";
 
 afterEach(cleanup);
@@ -62,30 +61,26 @@ function real(): OutputEntry {
   };
 }
 
-it("shows each test's condition and the chart's closing note under the figure, not only in the table", () => {
-  render(<LegalLead {...leadProps(real())} />);
-  const tile = screen.getByRole("region", { name: "Covenant headroom" });
-  const rows = within(tile).getAllByRole("listitem");
-  expect(rows[0]).toHaveTextContent(
-    "exposure must exceed 40%; acquisition alternative not assumed",
-  );
-  expect(rows[1]).toHaveTextContent("first four fiscal quarters after Material Acquisition only");
-  expect(
-    within(tile).getByText(
-      "Thresholds describe different legal quantities and conditional tests; absent current values mean the chart does not establish compliance or proximity to breach.",
-    ),
-  ).toBeVisible();
-  // The figure has a reading of its own for a reader who cannot see the bars.
-  const list = within(tile).getByRole("list", { name: "Covenant tests" });
-  expect(list).toHaveAccessibleDescription(
-    /Ordinary springing maintenance.*exposure must exceed 40%/,
-  );
+it("marks thresholds with missing certified ratios and retains exact conditions", () => {
+  render(legalPage(real()));
+  const tile = within(screen.getByRole("region", { name: "Covenant headroom" }));
+  const rows = within(tile.getByRole("list", { name: "Covenant tests" })).getAllByRole("listitem");
+  expect(rows).toHaveLength(3);
+  expect(rows[0]?.querySelector("[data-threshold]")).not.toBeNull();
+  expect(rows[0]?.querySelector("[data-tested-current]")).toBeNull();
+  expect(rows[0]).toHaveTextContent("7.50x");
+  expect(rows[0]).toHaveTextContent("Tested current –");
+  const condition = "exposure must exceed 40%; acquisition alternative not assumed";
+  expect(tile.queryByText(new RegExp(condition))).toBeNull();
+  fireEvent.click(tile.getByRole("button", { name: "Table" }));
+  expect(tile.getByText(new RegExp(condition))).toBeVisible();
 });
 
-it("shows each basket's formula as the module wrote it", () => {
-  render(<LegalLead {...leadProps(real())} />);
-  const tile = screen.getByRole("region", { name: "Baskets and capacity" });
-  expect(
-    within(tile).getByText("Grower: greater of USD 250 million and 10% general EBITDA"),
-  ).toBeVisible();
+it("shows the written grower and the unsupported legacy capacity and usage", () => {
+  render(legalPage(real()));
+  const tile = within(screen.getByRole("region", { name: "Baskets and capacity" }));
+  expect(tile.getByText("Grower: greater of USD 250 million and 10% general EBITDA")).toBeVisible();
+  expect(tile.getByText("$250m")).toBeVisible();
+  expect(tile.getByText("10.0%")).toBeVisible();
+  expect(tile.getAllByLabelText("Value not available")).toHaveLength(3);
 });

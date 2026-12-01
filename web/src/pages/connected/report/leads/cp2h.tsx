@@ -1,323 +1,197 @@
+import { MissingValue } from "@/components/gap/MissingValue";
+import { displayNumber } from "@/utils/displayNumber";
+import { readDecimal } from "@/utils/decimalText";
+import { ticks } from "../../visuals/visualData";
 import { Key } from "../overview/figureParts";
-import type { HeadroomTest } from "../overview/stressData";
-import { Bullets, leadTests, shown } from "./bullet";
-import { Bento, Figure } from "../overview/Tile";
+import { Bullets, leadTests, type LeadTest } from "./bullet";
 import { withDraws } from "./draws";
-import { onlyGaps, OtherCharts, rowBasis, sourceOf, writtenTable } from "./written";
-import { LeadFigure, LeadGap, Trace, Beside } from "./parts";
+import { slotSections } from "./foundation/financialSlots";
+import { datedSlot, slotPassages } from "./kit/slotContent";
+import { CompactGap, LeadFigure, statedGap, Trace } from "./parts";
+import { RatingRegister, REGISTER } from "./ratingRegister";
 import {
+  CELL_IN_EVIDENCE,
   chartOf,
-  columnOf,
+  drawsNothing,
   leadHref,
   readerCell,
   registerTable,
-  rowName,
   WITHHELD,
-  drawsNothing,
-  statedInProse,
 } from "./read";
-import type { Table } from "../../publishedReport";
-import { readerReason } from "../overview/reason";
-import type { LeadProps } from "./types";
+import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
+import { writtenTable } from "./written";
 
 const TRIGGERS = "Rating triggers";
-const REGISTER = "Rating register";
+type Trigger = { agency: string; test: LeadTest; line: number };
 
-type Trigger = { agency: string; test: HeadroomTest; line: number };
-
-type Href = (line?: number) => string;
-
-/** The trigger chart and its tests, or null tests when the page cannot read them. */
-function triggersOf(entry: LeadProps["entry"]) {
-  const chart = chartOf(entry, TRIGGERS);
-  const tests =
-    chart.state === "ready" ? leadTests(chart.table, { ...chart.descriptor, label: 1 }) : null;
-  return { chart, tests };
+function compactTest(test: LeadTest): LeadTest {
+  const unit = test.unit.trim();
+  const formatted = (cell: LeadTest["current"]) => {
+    if (cell.value === null) return { ...cell, text: "–" };
+    if (!unit) return { ...cell, value: null };
+    if (unit !== "x" && unit !== "%") return cell;
+    const number = cell.text.replace(/(?:x|%)(?=\)?$)/i, "");
+    if (!readDecimal(number)) return cell;
+    return { ...cell, text: displayNumber(number, unit) };
+  };
+  return {
+    ...test,
+    unit,
+    current: formatted(test.current),
+    threshold: formatted(test.threshold),
+    condition: "",
+    unitGap: undefined,
+    headroomGap: null,
+  };
 }
 
-const SUPERSEDED = /\b(?:superseded|withdrawn|replaced|historical)\b/i;
-
-/**
- * Each agency's ratings in force from the rating register, by agency name in any letter case:
- * "BB- · Negative watch" as written, the instrument before it when the agency states more than one.
- * A superseded or withdrawn row, or one with no rating, gives no chip.
- */
-function ratingsByAgency(found: Table | undefined) {
-  const by = new Map<string, { instrument: string; text: string }[]>();
-  if (!found) return by;
-  const at = (name: string) => columnOf(found, name);
-  const [agency, rating, outlook, issuer, status] = [
-    "agency",
-    "rating",
-    "outlook/watch",
-    "issuer/instrument",
-    "status",
-  ].map(at);
-  const cell = (cells: string[], column = -1) =>
-    column < 0 ? "" : readerCell(cells[column] ?? "");
-  for (const { cells } of found.rows) {
-    const name = cell(cells, agency).toLowerCase();
-    const stated = cell(cells, rating);
-    if (!name || !stated || SUPERSEDED.test(cell(cells, status))) continue;
-    const text = [stated, cell(cells, outlook)].filter(Boolean).join(" · ");
-    by.set(name, [...(by.get(name) ?? []), { instrument: cell(cells, issuer), text }]);
+/** Every agency shares the same axis for a unit. Incomplete rows contribute no guessed values. */
+function triggerAxes(triggers: readonly Trigger[]) {
+  const units = new Map<string, number[]>();
+  for (const { test } of triggers) {
+    if (test.current.value === null || test.threshold.value === null) continue;
+    const values = units.get(test.unit) ?? [];
+    values.push(test.current.value, test.threshold.value);
+    units.set(test.unit, values);
   }
-  return by;
+  return new Map([...units].map(([unit, values]) => [unit, ticks(values)]));
 }
 
-function Triggers({
-  entry,
-  register,
-  href,
-  span,
-}: {
-  entry: LeadProps["entry"];
-  register: Table | undefined;
-  href: Href;
-  span: 8 | 12;
-}) {
-  // A chart the module wrote as prose only is the frame's, in the module's words.
-  if (statedInProse(entry, `Chart data: ${TRIGGERS}`)) return null;
-  const { chart, tests } = triggersOf(entry);
-  // A chart the module declared it could not draw is stated once, with its reason, in the module's
-  // limitations (the frame): not again here.
-  if (chart.state === "gap") return null;
-  if (chart.state !== "ready" || !tests)
-    return (
-      <LeadGap
-        span={span}
-        label={TRIGGERS}
-        title={TRIGGERS}
-        reason={
-          chart.state === "ready"
-            ? "This page could not read each trigger's threshold and current value."
-            : chart.state === "withheld"
-              ? WITHHELD
-              : "This page could not read rating triggers."
-        }
-        trace={
-          chart.state === "withheld" ? (
-            <Trace href={href(chart.line)} name={TRIGGERS} />
-          ) : chart.state === "ready" ? (
-            <Trace href={href(chart.table.line)} name={TRIGGERS} />
-          ) : undefined
-        }
-      />
-    );
+type HeldChart = Extract<ReturnType<typeof chartOf>, { state: "ready" | "withheld" }>;
+
+function TriggerLadder({ chart, href }: { chart: HeldChart; href: ReturnType<typeof leadHref> }) {
   const { table } = chart;
-  const triggers = tests.map((test, at): Trigger => ({
-    agency: readerCell(table.rows[at]?.[0] ?? "") || "Agency not stated",
-    test,
-    line: table.rowLines?.[at] ?? table.line,
-  }));
-  const agencies = [...new Set(triggers.map((trigger) => trigger.agency))];
-  const basis = rowBasis(table);
-  const ratings = ratingsByAgency(register);
+  const tests =
+    chart.state === "ready" ? leadTests(table, { ...chart.descriptor, label: 1 }) : null;
+  const triggers =
+    tests?.map((test, at): Trigger => {
+      const word = readerCell(table.rows[at]?.[0] ?? "");
+      const agency =
+        word && word !== CELL_IN_EVIDENCE && !statedGap(word) && !/^[–—-]$/.test(word)
+          ? word
+          : "Agency not stated";
+      const read = compactTest(test);
+      return {
+        agency,
+        test:
+          agency === "Agency not stated"
+            ? {
+                ...read,
+                current: { ...read.current, value: null },
+                threshold: { ...read.threshold, value: null },
+              }
+            : read,
+        line: table.rowLines?.[at] ?? table.line,
+      };
+    }) ?? [];
+  const byAgency = new Map<string, Trigger[]>();
+  for (const row of triggers) {
+    const group = byAgency.get(row.agency) ?? [];
+    group.push(row);
+    byAgency.set(row.agency, group);
+  }
+  const axes = triggerAxes(triggers);
   return (
     <LeadFigure
-      span={span}
+      span={12}
       label={TRIGGERS}
       title={TRIGGERS}
       legend={
-        <>
-          <Key tone="primary">Current</Key>
-          <span className="flex items-center gap-1.5 text-caption text-text-secondary">
-            <span aria-hidden="true" className="h-2.5 w-0.5 bg-text-primary" />
-            Threshold
-          </span>
-        </>
+        axes.size > 0 && (
+          <>
+            <Key tone="primary">Current</Key>
+            <span className="flex items-center gap-1.5 text-caption text-text-secondary">
+              <span aria-hidden="true" className="h-2.5 w-0.5 bg-text-primary" />
+              Threshold
+            </span>
+          </>
+        )
       }
       trace={<Trace href={href(table.line)} name={TRIGGERS} />}
       figure={
-        <div className="flex flex-col gap-4">
-          {agencies.map((agency) => (
-            <div
-              key={agency}
-              role="group"
-              aria-label={agency}
-              className="flex flex-col gap-3 border-t border-border-hairline pt-4"
-            >
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <h4 className="text-h4 font-medium text-text-primary">{agency}</h4>
-                {(() => {
-                  const own = ratings.get(agency.toLowerCase()) ?? [];
-                  return own.map(({ instrument, text }, at) => (
-                    <span
-                      key={at}
-                      data-rating=""
-                      className="rounded-ds-xs border border-border-hairline px-1.5 font-mono text-caption text-text-secondary"
-                    >
-                      {own.length > 1 && instrument ? `${instrument}: ${text}` : text}
-                    </span>
-                  ));
-                })()}
-              </div>
-              {(() => {
-                const own = triggers.filter((trigger) => trigger.agency === agency);
-                return (
-                  <Bullets
-                    label={`${agency} triggers`}
-                    tests={own.map((trigger) => trigger.test)}
-                    href={(at) => href(own[at]?.line)}
-                  />
-                );
-              })()}
-            </div>
-          ))}
-        </div>
-      }
-      table={{
-        head: ["Trigger", "Agency", "Threshold", "Current", "Direction", ...basis.head],
-        rows: triggers.map(({ agency, test, line }, at) => ({
-          label: test.label,
-          cells: [
-            agency,
-            shown(test, test.threshold) || null,
-            shown(test, test.current) || null,
-            test.direction || null,
-            ...basis.cells(at),
-          ],
-          end: <Trace href={href(line)} name={test.label} />,
-        })),
-        endHeading: "Source",
-      }}
-      notes={basis.shared}
-    />
-  );
-}
-
-/**
- * The paragraph the module wrote directly under the register, as its words (the Basis line and any
- * source it cites are the trace's); none when it wrote none or the words cite a source.
- */
-function noteUnder(entry: LeadProps["entry"], register: Table) {
-  for (const { blocks } of entry.sections) {
-    const at = blocks.indexOf(register);
-    const next = at < 0 ? undefined : blocks[at + 1];
-    if (next?.type === "text") return readerReason(next.text);
-  }
-  return null;
-}
-
-/**
- * The rating register, every column drawn: each rating with its outlook, status and effective date
- * beside it (a superseded rating reads as superseded), the instrument under it, and the register as
- * written in the table view.
- */
-function Register({
-  entry,
-  found,
-  href,
-  span,
-}: {
-  entry: LeadProps["entry"];
-  found: Table | undefined;
-  href: Href;
-  span: 4 | 12;
-}) {
-  if (!found)
-    return (
-      <LeadGap
-        span={span}
-        label={REGISTER}
-        title={REGISTER}
-        reason="This page could not read the rating history."
-      />
-    );
-  const at = {
-    agency: columnOf(found, "agency"),
-    rating: columnOf(found, "rating"),
-    outlook: columnOf(found, "outlook/watch"),
-    issuer: columnOf(found, "issuer/instrument"),
-    date: columnOf(found, "effective date"),
-    status: columnOf(found, "status"),
-  };
-  const cell = (cells: string[], column: number) =>
-    column < 0 ? "" : readerCell(cells[column] ?? "");
-  return (
-    <LeadFigure
-      span={span}
-      label={REGISTER}
-      title={REGISTER}
-      trace={<Trace href={href(found.line)} name={REGISTER} />}
-      figure={
-        <ul aria-label={REGISTER} className="flex flex-col">
-          {found.rows.map(({ cells, line }, index) => {
-            const name = rowName(cell(cells, at.agency), index);
-            const chips = [cell(cells, at.outlook), cell(cells, at.status)].filter(Boolean);
-            const date = cell(cells, at.date);
-            return (
-              <li
-                key={line}
-                className="flex flex-col gap-1 border-t border-border-hairline py-3 first:border-t-0"
+        byAgency.size > 0 ? (
+          <div className="grid min-w-0 gap-4">
+            {[...byAgency].map(([agency, own]) => (
+              <div
+                key={agency}
+                role="group"
+                aria-label={agency}
+                className="grid min-w-0 gap-3 border-t border-border-hairline pt-4"
               >
-                <span className="flex items-start justify-between gap-2 text-caption text-text-tertiary">
-                  {name}
-                  <Trace href={href(line)} name={name} />
-                </span>
-                <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <Figure className="text-h3 font-medium">
-                    {cell(cells, at.rating) || "Not stated"}
-                  </Figure>
-                  {chips.map((chip, place) => (
-                    <span
-                      key={place}
-                      className="rounded-ds-xs border border-border-hairline px-1.5 text-caption text-text-secondary"
-                    >
-                      {chip}
-                    </span>
-                  ))}
-                </span>
-                {date && (
-                  <span className="flex flex-wrap items-baseline gap-x-1.5 text-caption">
-                    <span className="text-text-tertiary">Effective date</span>
-                    <span className="font-mono text-text-secondary tabular-nums">{date}</span>
-                  </span>
-                )}
-                {cell(cells, at.issuer) && (
-                  <span className="text-small wrap-anywhere text-text-secondary">
-                    {cell(cells, at.issuer)}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                <h4 className="text-h4 font-medium text-text-primary">{agency}</h4>
+                <Bullets
+                  label={`${agency} triggers`}
+                  tests={own.map(({ test }) => test)}
+                  href={(at) => href(own[at]?.line)}
+                  axes={axes}
+                />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <CompactGap>{WITHHELD}</CompactGap>
+        )
       }
-      table={writtenTable(sourceOf(found), href)}
-      notes={[noteUnder(entry, found)].filter((note) => note !== null)}
+      table={writtenTable(table, href)}
     />
   );
 }
 
-/** CP-2H: where each agency's triggers stand, and the ratings now in force. */
-export const RatingsLead = withDraws(
-  function RatingsLead(props: LeadProps) {
-    const { entry } = props;
-    if (drawsNothing(entry)) return null;
-    const href = leadHref(props);
-    const register = registerTable(entry, "T2R.1", ["agency", "rating", "outlook/watch"]);
-    const others = <OtherCharts entry={entry} module="CP-2H" href={href} drawn={[TRIGGERS]} />;
-    // A first tile that is only a gap spans the row; the ratings then take the next row whole.
-    if (!triggersOf(entry).tests)
-      return (
-        <Bento>
-          <Triggers entry={entry} register={register} href={href} span={12} />
-          <Register entry={entry} found={register} href={href} span={12} />
-          {others}
-        </Bento>
-      );
-    const short = onlyGaps(entry, [TRIGGERS]);
-    return (
-      <Bento>
-        <Triggers entry={entry} register={register} href={href} span={8} />
-        <Beside>
-          <Register entry={entry} found={register} href={href} span={4} />
-          {short && others}
-        </Beside>
-        {!short && others}
-      </Bento>
-    );
+function triggerSlot(lead: LeadProps): ModuleSlotContent | null {
+  const chart = chartOf(lead.entry, TRIGGERS);
+  if (chart.state === "absent") return slotPassages(lead, ["chart data: rating triggers"]);
+  const href = leadHref(lead);
+  if (chart.state === "gap") {
+    const line = lead.entry.output.chartGaps?.find((gap) => gap.title === TRIGGERS)?.table;
+    return {
+      sectionLines: slotSections(lead.entry, [line]),
+      indicator: "gap",
+      content: <MissingValue subject={TRIGGERS} reason={chart.reason} evidenceHref={href(line)} />,
+    };
+  }
+  return {
+    presentation: "tile",
+    sectionLines: slotSections(lead.entry, [chart.table.line]),
+    indicator: chart.state === "withheld" ? "gap" : undefined,
+    content: <TriggerLadder chart={chart} href={href} />,
+  };
+}
+
+const slots: readonly ModuleSlot[] = [
+  {
+    id: "rating-register",
+    title: REGISTER,
+    label: "Agency ratings",
+    read: (lead) => {
+      const table = registerTable(lead.entry, "T2R.1", ["agency", "rating", "outlook/watch"]);
+      return table?.rows.length
+        ? {
+            presentation: "tile",
+            sectionLines: slotSections(lead.entry, [table.line]),
+            content: <RatingRegister table={table} href={leadHref(lead)} />,
+          }
+        : null;
+    },
   },
-  ["figures"],
-);
+  { id: "rating-triggers", title: TRIGGERS, label: "Triggers", read: triggerSlot },
+  {
+    id: "rating-dates",
+    title: "Rating dates",
+    label: "Rating dates",
+    read: (lead) => datedSlot(lead, "Ratings", "Rating dates"),
+  },
+  {
+    id: "rating-findings",
+    title: "Findings",
+    label: "Findings",
+    read: (lead) =>
+      slotPassages(lead, ["key findings", "contrary evidence and what would change the view"]),
+  },
+];
+
+export const RatingsLead = withDraws(() => null, ["figures", "events"]);
+
+RatingsLead.slots = slots.map((slot) => ({
+  ...slot,
+  read: (lead) => (drawsNothing(lead.entry) ? null : slot.read(lead)),
+}));

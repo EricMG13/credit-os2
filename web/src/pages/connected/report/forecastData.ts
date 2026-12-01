@@ -38,6 +38,8 @@ export type MeasureCell = {
   end: string;
   /** The cell's display text, word for word. */
   display: string;
+  /** The cell's written decimal text, which a display figure is rounded from. */
+  exact: string;
   /** The cell's exact value when its status is a value; null otherwise (never zero). */
   value: number | null;
   reason: string;
@@ -91,12 +93,6 @@ export function drawnGapReason(reason: string) {
   return cites(why) ? (drawnAmount(why) ?? EVIDENCE_REASON) : why;
 }
 
-/**
- * A note the module wrote, as the page draws it: its words with a citing bracket set aside, else
- * the reason rule (which points to the evidence). Uncited text is unchanged.
- */
-export const drawnNote = (text: string) => drawnAmount(text) ?? drawnGapReason(text);
-
 /** Whether a cell with no parsed value is a gap the module wrote, not a stated level. */
 export const wroteGap = ({ text, reason }: { text: string; reason: string | null }) =>
   reason !== null || /^Not (?:supplied|calculated)\b/u.test(text.trim());
@@ -114,6 +110,7 @@ function measureCell(
     start: column.start,
     end: column.end,
     display: word(raw?.display),
+    exact: word(raw?.exact),
     value: status === "value" ? amount(word(raw?.exact)) : null,
     reason: word(raw?.reason),
   };
@@ -148,8 +145,8 @@ function measureRow(grid: Grid, pattern: RegExp, prefer?: RegExp) {
 
 const BASE = "Base case";
 const byBaseFirst = (a: string, b: string) => Number(b === BASE) - Number(a === BASE);
-const toEntry = ({ period, start, end, display, value, reason }: MeasureCell) =>
-  [period, { period, start, end, display, value, reason }] as const;
+const toEntry = ({ period, start, end, display, exact, value, reason }: MeasureCell) =>
+  [period, { period, start, end, display, exact, value, reason }] as const;
 
 const toPeriod = ({ period }: MeasureCell) => period;
 
@@ -366,8 +363,10 @@ export function modelLimitations(entry: OutputEntry | undefined): Limitation[] {
       const lines = block.text.split("\n");
       const items: { line: number; parts: string[] }[] = [];
       lines.forEach((line, at) => {
-        // A paragraph's Basis line belongs to its trace, never to its words.
+        // A paragraph's Basis line belongs to its trace, never to its words; its Lead is a field.
         if (/^\s*Basis:/u.test(line)) return;
+        if (at === 0 && /^\s*(?:(?:[-*]|\d+\.)\s+)?Lead: \S/u.test(line) && lines[1]?.trim())
+          return;
         const bullet = /^\s*[-*]\s+(.*)$/u.exec(line);
         const last = items.at(-1);
         if (bullet || !last) items.push({ line: block.line + at, parts: [bullet?.[1] ?? line] });

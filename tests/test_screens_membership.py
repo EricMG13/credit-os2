@@ -99,12 +99,13 @@ def _levels(*steps: str | None, tmp_path: Path) -> list[list[str]]:
 
 
 def test_a_figure_crossing_below_a_level_notifies_once(tmp_path: Path) -> None:
-    assert _levels("2.10", "1.95", tmp_path=tmp_path) == [[], ["interest cover crossed below 2.00"]]
+    got = _levels("2.10", "1.95", tmp_path=tmp_path)
+    assert got == [[], ["interest cover 1.95, crossed below 2.00"]]
 
 
 def test_previous_on_the_boundary_counts_as_not_below(tmp_path: Path) -> None:
     got = _levels("2.00", "1.95", tmp_path=tmp_path / "b")
-    assert got == [[], ["interest cover crossed below 2.00"]]
+    assert got == [[], ["interest cover 1.95, crossed below 2.00"]]
 
 
 def test_a_missing_figure_is_not_a_side(tmp_path: Path) -> None:
@@ -131,7 +132,8 @@ def test_above_a_level_and_exact_decimals(tmp_path: Path) -> None:
         ],
         tmp_path,
     )
-    assert got == [[], ["net leverage crossed above 4.0000000000000001"]]  # a float sees no change
+    # a float sees no change
+    assert got == [[], ["net leverage 4.0000000000000002, crossed above 4.0000000000000001"]]
 
 
 def test_a_new_signal_story_notifies_for_a_member_only(tmp_path: Path) -> None:
@@ -268,16 +270,17 @@ def test_rating_filter_by_composite_bucket_agency_and_nr() -> None:
     comp = lambda *v, basis="composite": _screen(rating={"basis": basis, "values": list(v)})
     assert _members(comp("BB"), reply) == {"a"}
     assert _members(comp("BB-"), reply) == {"a"}
-    assert _members(comp("NR"), reply) == {"b"}  # d is not in the market read: no rating known
+    assert _members(comp("NR"), reply) == {"b", "d"}  # d has no ratings entry: NR (R17-26)
     assert _members(comp("BB-", basis="sp"), reply) == {"a"}
-    assert _members(comp("NR", basis="sp"), reply) == {"b", "c"}
+    assert _members(comp("NR", basis="sp"), reply) == {"b", "c", "d"}
 
 
-def test_tenor_and_dm_ranges_apply_to_the_same_instrument() -> None:
+def test_dm_ranges_read_the_3y_instrument_and_tenor_any_instrument() -> None:
     reply = _reply([], also=["a", "b", "c"], market=_market())
     both = _screen(tenor=["3 to 5 years"], ranges={"dm": {"min": "400", "max": None}})
-    assert _members(both, reply) == set()  # a's 500 bps note is over 5 years
-    assert _members(_screen(ranges={"dm": {"min": "400", "max": None}}), reply) == {"a"}
+    assert _members(both, reply) == set()  # a's 3Y instrument is 350 bps
+    # R17-22: a range reads the 3Y instrument (350), not a's 500 bps note over 5 years
+    assert _members(_screen(ranges={"dm": {"min": "400", "max": None}}), reply) == set()
     assert _members(_screen(tenor=["3 to 5 years"]), reply) == {"a", "c"}
     assert _members(_screen(ranges={"dm": {"min": "0", "max": "1000"}}), reply) == {
         "a"

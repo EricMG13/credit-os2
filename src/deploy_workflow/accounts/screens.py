@@ -40,6 +40,7 @@ WORDS = ("better", "worse", "no change")
 OPS = ("above", "below")
 _DECIMAL = re.compile(r"-?[0-9]{1,30}(?:\.[0-9]{1,30})?", re.ASCII)
 _BUSY_SECONDS = 30
+_UNREAD: Any = object()  # no `to_evaluate` read of the screen to check against
 
 
 class ScreenError(ValueError):
@@ -109,13 +110,22 @@ def _optional(value: object, make: Any) -> Any:
     return None if value is None else make(value)
 
 
-def _range(value: object, what: str) -> dict[str, str | None]:
-    both = _keys(value, ("min", "max"), what, required=("min", "max"))
+MARKET_MEASURES = ("dm", "spread", "yield")
+
+
+def _range(value: object, what: str, field: str = "") -> dict[str, str | None]:
+    """`{min, max}` with an optional `unit` (R17-27): only a figure stated in exactly that unit is
+    compared; without one, any unit is. A market measure has a fixed unit (bps, %), so a `unit`
+    on `dm`, `spread` or `yield` is refused (R17-31)."""
+    both = _keys(value, ("min", "max", "unit"), what, required=("min", "max"))
     low = _optional(both["min"], lambda v: decimal_text(v, what))
     high = _optional(both["max"], lambda v: decimal_text(v, what))
     if low is not None and high is not None and Decimal(low) > Decimal(high):
         raise ScreenError(f"{what}: min is above max")
-    return {"min": low, "max": high}
+    if "unit" in both and field in MARKET_MEASURES:
+        raise ScreenError(f"{what}: {field} has a fixed unit, so a range takes no unit")
+    unit = {"unit": _text(both["unit"], f"{what} unit", 40)} if "unit" in both else {}
+    return {"min": low, "max": high, **unit}
 
 
 def _rating(value: object) -> dict[str, Any] | None:
@@ -152,7 +162,8 @@ def _filters(value: object) -> dict[str, Any]:
             _choice(t, TENORS, "a tenor") for t in _kind(one.get("tenor", []), list, "tenor")
         ],
         "ranges": {
-            _text(k, "a range field", MAX_ID): _range(v, "a range") for k, v in ranges.items()
+            _text(k, "a range field", MAX_ID): _range(v, "a range", str(k))
+            for k, v in ranges.items()
         },
         "trend": _trend(one.get("trend")),
         "pathway": _texts(one.get("pathway", []), "a pathway", MAX_NAME),
@@ -262,8 +273,13 @@ CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications(account, i
 """
 
 
-def _public(row: sqlite3.Row) -> dict[str, Any]:
+def _public(row: sqlite3.Row, viewer: int | None = None) -> dict[str, Any]:
+    """The screen as read by `viewer`. The owner's ``notify`` (the levels they watch) is theirs
+    alone: another account's read of a shared screen omits it. ``viewer=None`` is the owner's
+    own record, for the evaluator."""
     record = json.loads(row["record"])
+    if viewer is not None and viewer != row["owner"]:
+        record = {k: v for k, v in record.items() if k != "notify"}
     return {
         "id": row["id"],
         "owner": row["owner"],
@@ -278,6 +294,9 @@ class Store:
 
     def __init__(self, folder: Path) -> None:
         self._path = folder / FILE
+        # The baseline text each screen had at this Store's last `to_evaluate` (None: no current
+        # baseline). One evaluator thread per Store; `record_evaluation` checks against it.
+        self._read: dict[str, str | None] = {}
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
@@ -314,7 +333,7 @@ class Store:
                 " ORDER BY (owner = ?) DESC, desk_default DESC, created_at, id",
                 (account, account),
             ).fetchall()
-        return [_public(row) for row in rows]
+        return [_public(row, account) for row in rows]
 
     @staticmethod
     def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:
@@ -335,7 +354,7 @@ class Store:
                 raise ScreenError(f"an account keeps at most {MAX_SCREENS} screens")
             screen_id = uuid.uuid4().hex
             self._insert(db, screen_id, account, clean, now)
-            return _public(self._visible(db, account, screen_id))
+            return _public(self._visible(db, account, screen_id), account)
 
     @staticmethod
     def _insert(
@@ -369,23 +388,26 @@ class Store:
             if body == json.loads(row["record"]) and int(clean["shared"]) == row["shared"]:
                 # Only the desk-default mark moved: the owner's filters, revision and baseline stay.
                 db.execute("UPDATE screens SET desk_default=? WHERE id=?", (desk, screen_id))
-                return _public(self._visible(db, account, screen_id))
+                return _public(self._visible(db, account, screen_id), account)
             db.execute(
                 "UPDATE screens SET record=?, shared=?, desk_default=?, revision=revision+1,"
                 " updated_at=? WHERE id=?",
                 (json.dumps(body), int(clean["shared"]), desk, now.isoformat(), screen_id),
             )
             db.execute("DELETE FROM baselines WHERE screen_id = ?", (screen_id,))
-            return _public(self._visible(db, account, screen_id))
+            return _public(self._visible(db, account, screen_id), account)
 
     @staticmethod
     def _desk_only(row: sqlite3.Row, clean: dict[str, Any], *, admin: bool) -> dict[str, Any]:
         """Another account's shared screen: an Admin may change only its ``deskDefault``."""
         stored = _public(row)
-        same = all(clean[key] == stored[key] for key in clean if key != "deskDefault")
+        # The owner's notify is not shown to this account, so it is not compared; it stays stored.
+        same = all(
+            clean[key] == stored[key] for key in clean if key not in ("deskDefault", "notify")
+        )
         if not admin or not same:
             raise Forbidden("only the owner may change a shared screen")
-        return {**clean, "deskDefault": clean["deskDefault"]}
+        return {**clean, "notify": stored["notify"]}
 
     def delete(self, account: int, screen_id: str) -> None:
         with self._write() as db:
@@ -404,12 +426,14 @@ class Store:
                 " FROM screens s LEFT JOIN baselines b ON b.screen_id = s.id"
             ).fetchall()
         found = []
+        self._read = {}
         for row in rows:
             record = _public(row)
             notify = record["notify"]
             if not (notify["membership"] or notify["levels"] or notify["news"]):
                 continue
             current = row["baseline"] is not None and row["baseline_revision"] == row["revision"]
+            self._read[record["id"]] = row["baseline"] if current else None
             found.append(
                 {
                     "screen": record,
@@ -428,13 +452,23 @@ class Store:
         now: datetime,
     ) -> bool:
         """Store the new baseline and the notifications in one transaction, for the screen's
-        owner. False (nothing stored) when the screen was edited or deleted since it was read."""
+        owner. False (nothing stored) when the screen was edited or deleted since it was read, or
+        when the baseline this Store read for it (``to_evaluate``) is no longer the stored one:
+        another evaluator on the same file has recorded the change already."""
+        read = self._read.pop(screen_id, _UNREAD)
         with self._write() as db:
             row = db.execute(
                 "SELECT owner, revision, record FROM screens WHERE id = ?", (screen_id,)
             ).fetchone()
             if row is None or row["revision"] != revision:
                 return False
+            if read is not _UNREAD:
+                stored = db.execute(
+                    "SELECT state FROM baselines WHERE screen_id = ? AND revision = ?",
+                    (screen_id, revision),
+                ).fetchone()
+                if (stored["state"] if stored else None) != read:
+                    return False
             name = json.loads(row["record"])["name"]
             db.execute(
                 "INSERT OR REPLACE INTO baselines(screen_id, revision, state) VALUES(?, ?, ?)",

@@ -11,6 +11,12 @@ import {
 } from "../publishedReport";
 import type { buildReportView } from "../reportView";
 import { forecastCaseLabel, forecastCaseNames, gridOf, type Grid } from "../visuals/LegacyForecast";
+import {
+  actualForWritten,
+  forecastCoordinate,
+  writtenForecastOf,
+  writtenHistory,
+} from "../visuals/forecastWritten";
 import { isForecastPeriod } from "../visuals/scenarioPeriods";
 import { unitLabel } from "../moneyUnits";
 import { items, record, stringsIn, word } from "../visuals/visualData";
@@ -20,6 +26,7 @@ import type { PublishedTraceContext } from "./PublishedTrace";
 const TARGET_ROOM = "flex min-h-8 items-center max-[480px]:min-h-11";
 
 export type ForecastModel = ReturnType<typeof buildReportView>["models"][number];
+type TraceModel = { cashflow: unknown };
 
 function pathDetails(
   document: Record<string, unknown>,
@@ -35,14 +42,16 @@ function pathDetails(
 }
 
 export function forecastHandoff(model: ForecastModel, entries: OutputEntry[], folder: string) {
+  const sources = Array.isArray(model.sources) ? model.sources : [];
   const matches = entries.filter(
     ({ output }) =>
       output.module === "CP-2G" &&
-      (model.sources.some(
+      (sources.some(
         (item) => item.sha256 === output.sha256 && (!item.output || item.output === output.id),
       ) ||
-        (model.sources.length === 0 &&
+        (sources.length === 0 &&
           model.runFolder === folder &&
+          typeof model.download === "string" &&
           model.download.endsWith("/annual.md") &&
           output.href === model.download.replace(/annual\.md$/, "CP-2G.md"))),
   );
@@ -54,6 +63,9 @@ export type ForecastSelection = {
   rawGroup?: string;
   rawGroups?: string[];
   row?: string;
+  rows?: string[];
+  writtenRowId?: string;
+  coordinates?: string[];
   period?: string;
   periods?: string[];
   periodStart?: string;
@@ -61,6 +73,7 @@ export type ForecastSelection = {
   groups?: string[];
   text?: string;
   inputPath?: string[];
+  inputPaths?: string[][];
   recordedQualification?: string;
 };
 export type ForecastSource = (name: string, selection?: ForecastSelection) => ReactNode;
@@ -98,7 +111,7 @@ function atPath(value: Record<string, unknown>, path: string[]) {
   );
 }
 
-function rawGroups(model: ForecastModel) {
+function rawGroups(model: TraceModel) {
   const cashflow = record(model.cashflow);
   return [gridOf(cashflow), gridOf(cashflow.other)].flatMap((grid) => (grid ? [grid] : []));
 }
@@ -119,7 +132,7 @@ const DRIVER_FIELDS: Record<string, string[]> = {
 };
 
 /** The retained reader note distinguishes pre-ruling stress on base from stress on own drivers. */
-function caseDriverGroup(name: string, downsideNote: string) {
+export function caseDriverGroup(name: string, downsideNote: string) {
   if (name === "Base case") return "base_drivers";
   if (name === "Upside case") return "upside_drivers";
   if (name === "Downside drivers" || name === "Downside stress (shock on downside drivers)")
@@ -138,13 +151,15 @@ function includesCase(selection: ForecastSelection, group: string, name: string)
 }
 
 function includesPeriod(selection: ForecastSelection, column: Grid["columns"][number]) {
+  if (selection.coordinates && !selection.coordinates.includes(forecastCoordinate(column)))
+    return false;
   if (selection.period && selection.period !== column.label) return false;
   if (selection.periods && !selection.periods.includes(column.label)) return false;
   if (selection.periodStart && selection.periodStart !== column.start) return false;
   return !selection.periodEnd || selection.periodEnd === column.end;
 }
 
-function selectedValues(model: ForecastModel, rowName: string, selection: ForecastSelection) {
+function selectedValues(model: TraceModel, rowName: string, selection: ForecastSelection) {
   const cashflow = record(model.cashflow);
   const downside = stringsIn(cashflow.notes).find((note) => note.startsWith("Downside case is"));
   const names = forecastCaseNames(cashflow);
@@ -169,13 +184,71 @@ function selectedValues(model: ForecastModel, rowName: string, selection: Foreca
   });
 }
 
+function writtenTrace(
+  model: TraceModel,
+  name: string,
+  selection: ForecastSelection,
+): PublishedTraceContext {
+  const cashflow = record(model.cashflow);
+  const written = writtenForecastOf(cashflow.written);
+  const row = written?.rows.find(({ id }) => id === selection.writtenRowId);
+  const details: PublishedTraceContext["details"] = [];
+  const gaps = new Set<string>();
+  const names = forecastCaseNames(cashflow);
+  const main = gridOf(cashflow);
+  const history = main && writtenHistory(main);
+  if (main && history && row?.id && includesPeriod(selection, history.column)) {
+    const actual = actualForWritten(main, row.id, history);
+    if (actual) {
+      const reason = word(actual.reason);
+      const value =
+        actual.status === "value"
+          ? [word(actual.exact) || word(actual.display), word(cashflow.units)]
+              .filter(Boolean)
+              .join(" ")
+          : reason || word(actual.display);
+      details.push({ label: columnLabel(history.column, "Reported actual"), value });
+      if (actual.status !== "value" && reason) gaps.add(reason);
+    }
+  }
+  if (written && row)
+    written.columns.forEach((column, index) => {
+      const scenario = names.get(column.group) ?? column.group;
+      if (!includesCase(selection, column.group, scenario) || !includesPeriod(selection, column))
+        return;
+      const cell = row.cells[index];
+      const label = columnLabel(column, column.writtenGroup ?? scenario);
+      const exact = word(cell?.exact);
+      const reason = word(cell?.reason);
+      const basis = word(cell?.basis);
+      const line = word(cell?.line);
+      const value = exact ? `${exact} ${written.unit}` : null;
+      details.push({ label, value: value ?? (reason || null) });
+      if (!value && reason) gaps.add(reason);
+      if (basis) details.push({ label: `${label} basis`, value: basis });
+      if (line) details.push({ label: `${label} cost line`, value: line });
+    });
+  return {
+    heading: name,
+    statement: "Written forecast",
+    details,
+    notes: { gaps: [...gaps] },
+  };
+}
+
+function columnLabel(column: Grid["columns"][number], group: string) {
+  const span = column.start && column.end ? ` (${column.start} to ${column.end})` : "";
+  return `${group} · ${column.label}${span}`;
+}
+
 /** Exact retained fields for this figure's drawer; no forecast arithmetic is performed here. */
 export function forecastTraceContext(
-  model: ForecastModel,
+  model: TraceModel,
   document: Record<string, unknown>,
   name: string,
   selection: ForecastSelection,
 ): PublishedTraceContext {
+  if (selection.writtenRowId !== undefined) return writtenTrace(model, name, selection);
   if (selection.recordedQualification !== undefined) {
     const text = selection.recordedQualification;
     const index = items(document.scope_limits).indexOf(text);
@@ -183,6 +256,17 @@ export function forecastTraceContext(
       heading: name,
       statement: text,
       details: index < 0 ? [] : [{ label: `scope_limits.${String(index)}`, value: text }],
+    };
+  }
+  if (selection.rows) {
+    return {
+      heading: [name, selection.case, selection.period].filter(Boolean).join(" · "),
+      statement: "Calculated model cash movements",
+      details: selection.rows.map((row) => ({
+        label: row,
+        value: selectedValues(model, row, selection).join(" · ") || "No value published.",
+      })),
+      notes: {},
     };
   }
   const rowName = selection.row ?? (name.includes("Cash proxy") ? CASH_PROXY : name);
@@ -206,7 +290,7 @@ export function forecastTraceContext(
 }
 
 function forecastInputBasis(
-  model: ForecastModel,
+  model: TraceModel,
   document: Record<string, unknown>,
   rowName: string,
   selection: ForecastSelection,
@@ -216,7 +300,8 @@ function forecastInputBasis(
   const paths = new Set<string>();
   const add = pathDetails(document, details, paths);
   let missingBasis = false;
-  if (selection.inputPath) add(selection.inputPath);
+  if (selection.inputPaths) selection.inputPaths.forEach(add);
+  else if (selection.inputPath) add(selection.inputPath);
   else {
     missingBasis = addCaseDrivers(model, document, rowName, selection, downsideNote, add, details);
     addDownsideDetails(
@@ -232,7 +317,7 @@ function forecastInputBasis(
 }
 
 function addCaseDrivers(
-  model: ForecastModel,
+  model: TraceModel,
   document: Record<string, unknown>,
   rowName: string,
   selection: ForecastSelection,
@@ -251,7 +336,7 @@ function addCaseDrivers(
   return missingBasis;
 }
 
-function forecastCases(model: ForecastModel, downsideNote: string, selection: ForecastSelection) {
+function forecastCases(model: TraceModel, downsideNote: string, selection: ForecastSelection) {
   const available = rawGroups(model).flatMap((grid) =>
     grid.columns.filter((column) => isForecastPeriod(column.label)).map((column) => column.group),
   );

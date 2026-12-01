@@ -217,6 +217,13 @@ def _sentence_lines(body: list[tuple[int, str]], *, include_leads: bool = False)
     return out
 
 
+def without_lead_lines(body: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """The passage's lines as written, less the `Lead:` field lines `_sentence_lines` leaves out."""
+    leads = {line.number for line in _sentence_lines(body, include_leads=True)}
+    leads -= {line.number for line in _sentence_lines(body)}
+    return [(number, line) for number, line in body if number not in leads]
+
+
 def findings_sentences(text: str, title: str) -> list[str] | None:
     """The sentence text of the `## Findings` H3 section titled `title` (repeats pooled), one entry
     per non-blank line, list markers and Basis lines removed; None when there is no such section."""

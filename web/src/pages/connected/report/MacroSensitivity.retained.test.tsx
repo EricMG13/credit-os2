@@ -137,10 +137,14 @@ it("retains the checked reporting currency, shock tenor, money and cover values"
   if (!data) throw new Error("retained scenario was rejected");
   render(<MacroSensitivity data={data} href={(line) => `#evidence/${String(line)}`} />);
   const tile = screen.getByRole("region", { name: "All-in cover" });
+  // D-18 / spec 1.2, worked by hand: multiples at two places, money in whole millions.
   expect(within(tile).getByRole("img")).toHaveAccessibleName(
-    /Before the shock 3\.0x.*\+100 bp 2\.5x/,
+    "All-in cover: Before the shock 3.00x, +100 bp 2.50x.",
   );
-  expect(within(tile).getByText("USD 5.00 million")).toBeInTheDocument();
+  expect(within(tile).getByText("3.00x")).toBeInTheDocument();
+  expect(within(tile).getByText("2.50x")).toBeInTheDocument();
+  expect(within(tile).getByText("$5m")).toBeInTheDocument();
+  expect(tile).not.toHaveTextContent("USD 5.00 million");
   expect(within(tile).getByRole("link", { name: "Source for All-in cover" })).toHaveAttribute(
     "href",
     "#evidence/4",

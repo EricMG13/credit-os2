@@ -5,7 +5,7 @@ type Gauge = {
   label: string;
   value: string | null;
   temperature: "none" | "warm" | "hot";
-  detail?: string | null;
+  detail?: ReactNode;
   source?: ReactNode;
   change?: { text: string; direction: "better" | "worse" | "flat" };
 };

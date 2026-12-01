@@ -376,12 +376,15 @@ def _require_writable(read_only: bool) -> None:
         raise http_base.refuse(405, "read-only retained preview")
 
 
-def _connected_reply(
+def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only additions
     layout: Layout,
     url: SplitResult,
     context: dict[str, Any],
     caps: Mapping[PathwayId, str],
     run_access: dict[str, Any] | None = None,
+    *,
+    market_desk: market.Desk | None = None,
+    signal_root: Path | None = None,
 ) -> http_base.Reply | None:
     path = url.path
     if path == "/connected/context":
@@ -392,7 +395,7 @@ def _connected_reply(
     if match := RUN_ACTIVITY.fullmatch(path):  # one run by its ID, or the runs in progress
         return run_activity.reply(layout, match[1]) if match[1] else run_activity.listing(layout)
     if path == LIBRARY_PATH:
-        return _library_index(layout)
+        return _library_index(layout, signal_root)
     if path == "/connected/snapshot":
         folder = _scope_query(url.query)
         payload, _ = _visible_scope(layout, folder)
@@ -401,12 +404,23 @@ def _connected_reply(
         )
     if path.startswith(sources.PREFIX):
         return sources.reply(url, layout.runs, _admitted_scope(layout, None))
-    return _connected_report_reply(layout, path, url)
+    return _connected_report_reply(
+        layout, path, url, market_desk=market_desk, signal_root=signal_root
+    )
 
 
-def _connected_report_reply(layout: Layout, path: str, url: SplitResult) -> http_base.Reply | None:
-    if path == "/connected/coverage":
-        body = coverage.coverage(_admitted_scope(layout, None))
+def _connected_report_reply(
+    layout: Layout,
+    path: str,
+    url: SplitResult,
+    *,
+    market_desk: market.Desk | None = None,
+    signal_root: Path | None = None,
+) -> http_base.Reply | None:
+    if path == "/connected/coverage":  # Preview has no desk: the reply's market is null.
+        body = coverage.coverage(
+            _admitted_scope(layout, None), desk=market_desk, signal_root=signal_root
+        )
         return http_base.Reply(200, body, {"Cache-Control": "no-store"})
     if match := artifacts.GRAPH.fullmatch(path):
         snapshot = _admitted_scope(layout, None)
@@ -578,7 +592,12 @@ class _AppRoutes(NamedTuple):
 
 
 def _library_issuers(layout: Layout) -> list[Any]:
-    return screens.library_issuers(market.issuer_identities(_admitted_scope(layout, None), None))
+    scope = _admitted_scope(layout, None)
+    return screens.library_issuers(
+        market.issuer_identities(scope, None),
+        screens.library_details(scope),
+        screens.library_runs(scope),
+    )
 
 
 def _screens_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
@@ -636,10 +655,15 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     signal_host.divert(routes.signal, handler, url)
     _auth_me(handler.accounts, path, handler.account, local=handler.local_user_id is not None)
     run_access = _run_access(handler.accounts, handler.account)
-    if url.path == LIBRARY_PATH:  # the one connected reply that reads Signal's store
-        signal_root = routes.signal.loop.root if routes.signal is not None else None
-        raise _library_index(handler._layout, signal_root)
-    reply = _connected_reply(handler._layout, url, routes.context, routes.caps, run_access)
+    reply = _connected_reply(
+        handler._layout,
+        url,
+        routes.context,
+        routes.caps,
+        run_access,
+        market_desk=routes.market_desk,
+        signal_root=routes.signal.loop.root if routes.signal is not None else None,
+    )
     if reply is not None:
         raise reply
     if asset := _asset_path(routes.dist, path):
@@ -905,6 +929,7 @@ def _screen_notifications(
         scope=lambda: _admitted_scope(layout, None),
         library=lambda: _library_issuers(layout),
         coverage=coverage.coverage,
+        desk=desk,
         read_at=lambda: desk.snapshot().read_at,
         signal_root=hosted.loop.root if hosted is not None else None,
         publication=layout.engine / "library" / "data.js",

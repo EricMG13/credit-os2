@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Coverage, CoverageRun, Fact, Issuer } from "../coverageData";
-import { cohort, series } from "./cohort";
+import { cohort, groupStats, series } from "./cohort";
 import { DIRECTION } from "./direction";
 
 const FIELD = "cp-1/leverage/net-debt-ebitda";
@@ -246,5 +246,82 @@ describe("series on synthetic data", () => {
       ["FY2023", "5"],
       ["FY2025", "4.4"],
     ]);
+  });
+});
+
+describe("groupStats", () => {
+  it("leaves out an issuer with no figure and never counts it as zero", () => {
+    const g = groupStats([
+      { issuer: "a", value: "4.0" },
+      { issuer: "b", value: null },
+      { issuer: "c", value: "n.m." },
+      { issuer: "d", value: "5.0" },
+      { issuer: "e", value: "6.0" },
+    ]);
+    expect(g.left).toEqual(["b", "c"]);
+    expect(g.stats).toEqual({ count: 3, min: "4", q1: "4", median: "5", q3: "6", max: "6" });
+  });
+  it("honours pick.excluded as cohort does (left out by you)", () => {
+    const g = groupStats(
+      [
+        { issuer: "a", value: "1" },
+        { issuer: "b", value: "2" },
+        { issuer: "c", value: "3" },
+        { issuer: "d", value: "100" },
+      ],
+      { excluded: new Set(["d"]) },
+    );
+    expect(g.members.map((m) => m.issuer)).toEqual(["a", "b", "c"]);
+    expect(g.out).toEqual([{ issuer: "d", reason: "left out by you" }]);
+    expect(g.stats?.median).toBe("2");
+  });
+  it("gives no statistics under three figures", () => {
+    const g = groupStats([
+      { issuer: "a", value: "4.0" },
+      { issuer: "b", value: "5.0" },
+      { issuer: "c", value: null },
+    ]);
+    expect(g.stats).toBeNull();
+    expect(g.members).toHaveLength(2);
+  });
+});
+
+describe("groupStats follows rule 2 (R15-18)", () => {
+  const rev = (issuer: string, value: string | null, unit = "US$m", heading = "Revenue") => ({
+    issuer,
+    value,
+    unit,
+    heading,
+  });
+  it("revenues in US$m, GBPm and EURm give no statistic", () => {
+    const g = groupStats([rev("a", "6585", "US$m"), rev("b", "5000", "GBPm"), rev("c", "7940", "EURm")]);
+    expect(g.stats).toBeNull();
+    expect(g.out.map((o) => o.reason)).toEqual(["other unit", "other unit"]);
+  });
+  it("takes the commonest unit and leaves the others out with a reason", () => {
+    const g = groupStats([
+      rev("a", "100", "US$m"),
+      rev("b", "200", "US$m"),
+      rev("c", "300", "US$m"),
+      rev("d", "5000", "GBPm"),
+    ]);
+    expect(g.stats).toEqual({ count: 3, min: "100", q1: "100", median: "200", q3: "300", max: "300" });
+    expect(g.out).toEqual([{ issuer: "d", reason: "other unit" }]);
+    expect(g.left).toEqual(["d"]);
+  });
+  it("leaves out an issuer with two figures, both of them", () => {
+    const g = groupStats([rev("a", "4", "x"), rev("a", "4", "x"), rev("b", "9", "x"), rev("c", "7", "x"), rev("d", "8", "x")]);
+    expect(g.out).toEqual([{ issuer: "a", reason: "more than one figure" }]);
+    expect(g.members.map((m) => m.issuer)).toEqual(["b", "c", "d"]);
+  });
+  it("keeps headings apart", () => {
+    const g = groupStats([
+      rev("a", "1", "x", "Net"),
+      rev("b", "2", "x", "Net"),
+      rev("c", "3", "x", "Net"),
+      rev("d", "9", "x", "Gross"),
+    ]);
+    expect(g.out).toEqual([{ issuer: "d", reason: "other heading" }]);
+    expect(g.stats?.count).toBe(3);
   });
 });

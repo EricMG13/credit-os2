@@ -160,12 +160,22 @@ it("compares the cases on the stressed metrics although the table has a row per 
   expect(figure).toHaveAccessibleName(/EBITDA \/ net cash interest.*2\.57x/);
 });
 
-it("names the control once and says an undrawn measure is not drawn without claiming it was unreadable", () => {
+it("names the control once and draws the declared fraction on its scale", () => {
   render(<DownsideLead {...leadProps(real())} />);
   const tile = screen.getByRole("region", { name: "Downside scenarios" });
   expect(tile.textContent).not.toContain("controlcontrol");
   expect(tile.textContent).not.toContain("could not place");
-  expect(tile.textContent).toContain(
-    "FCF / debt, fraction is not drawn; the table has its cells as written.",
+  const chart = within(tile).getByRole("img");
+  expect(within(chart).getByText("7.6%")).toBeVisible();
+  expect(chart).toHaveAccessibleName(/Net leverage.*4\.88x · separate pro forma 6\.02x/);
+  const net = within(tile).getByRole("row", { name: /Net leverage/ });
+  expect(within(net).getByText("4.88x")).toBeVisible();
+  expect(within(net).getByText("PF 6.02x")).toBeVisible();
+  expect(within(net).getByRole("link", { name: "Source for Net leverage" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("#evidence/"),
   );
+  expect(tile.querySelector('[data-reference-value="8"]')).not.toBeNull();
+  expect(tile.querySelector('[data-reference-value="2"]')).not.toBeNull();
+  expect(tile.querySelector('[data-pro-forma="6.02x"]')).not.toBeNull();
 });

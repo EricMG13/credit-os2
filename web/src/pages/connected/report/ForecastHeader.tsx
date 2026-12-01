@@ -37,7 +37,15 @@ import { PublishedSource } from "./PublishedTrace";
 import type { ForecastSource } from "./ForecastRecord";
 
 /** A case the switch offers; `absent` is the lead's words for why a hatched case draws no path. */
-export type CaseChoice = { name: string; rawGroup: string; hatched: boolean; absent?: string };
+export type CaseChoice = {
+  key?: string;
+  name: string;
+  rawGroup: string;
+  label?: string;
+  hatched: boolean;
+  absent?: string;
+  mode?: "all" | "missing";
+};
 const CASE_NOTE_IN_EVIDENCE = "The model's note on this case is in Evidence.";
 type CaseOption = ReturnType<typeof forecastCaseOptions>[number];
 
@@ -81,7 +89,7 @@ function useStacked() {
   return { ref, stacked };
 }
 
-function CaseSwitch({
+export function ForecastCaseSwitch({
   cases,
   current,
   onSelect,
@@ -92,7 +100,9 @@ function CaseSwitch({
 }) {
   const { ref, stacked } = useStacked();
   if (cases.length < 2 || current === undefined) return null;
-  const hatchedNote = cases.find(({ hatched }) => hatched)?.absent;
+  const hatchedNote =
+    cases.find(({ key, mode }) => key === current && mode === "missing")?.absent ??
+    cases.find(({ hatched, mode }) => hatched && mode !== "missing")?.absent;
   return (
     <div ref={ref} className="flex w-full min-w-0 flex-col items-start gap-1.5 lg:items-end">
       <Segmented
@@ -100,12 +110,12 @@ function CaseSwitch({
         current={current}
         onSelect={onSelect}
         className={stacked ? STACKED : undefined}
-        segments={cases.map(({ name, hatched, absent }) => ({
-          key: name,
-          accessibleLabel: hatched ? `${name}: ${absent ?? ""}` : undefined,
+        segments={cases.map(({ key, name, label, hatched, absent }) => ({
+          key: key ?? name,
+          accessibleLabel: hatched ? `${name}: ${absent ?? ""}` : label ? name : undefined,
           label: (
             <>
-              <span className="min-w-0">{name}</span>
+              <span className="min-w-0">{label ?? name}</span>
               {hatched && (
                 <span
                   aria-hidden="true"
@@ -346,7 +356,7 @@ export function ForecastHeader({
         </div>
         <div className="flex min-w-0 flex-col items-start gap-3 lg:max-w-[60%] lg:items-end">
           {/* New case names are measured afresh, on one line. */}
-          <CaseSwitch
+          <ForecastCaseSwitch
             key={cases.map(({ name }) => name).join("\n")}
             cases={cases}
             current={current}

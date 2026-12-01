@@ -19,7 +19,10 @@ const caseFigure = () => screen.getByLabelText("Selected case cash proxy");
 const caseItem = (name: string) => {
   const button = within(screen.getByRole("group", { name: "Case" }))
     .getAllByRole("button")
-    .find((node) => node.textContent === name);
+    .find((node) => {
+      const label = node.getAttribute("aria-label") ?? node.textContent;
+      return label === name || label.startsWith(`${name}: `);
+    });
   if (!button) throw new Error(`No case named ${name}`);
   fireEvent.click(button);
   const figure = caseFigure();
@@ -449,7 +452,7 @@ it("binds a selected additional scenario row to its own case", () => {
   expect(drawer.queryByText(/Revenue.*Base case/)).toBeNull();
 });
 
-it("compares one period across cases and keeps accounts, ratios and growth rates separate", () => {
+it("compares one period across cases with credit stats and P&L rows in their lender sections", () => {
   const { view, model } = fixture();
   model.cashflow.rows.push(
     {
@@ -472,17 +475,19 @@ it("compares one period across cases and keeps accounts, ratios and growth rates
   );
   render(<Forecast view={view} run={run} />);
   const statement = () => within(screen.getByRole("table", { name: "Forecast grid" }));
+  fireEvent.click(caseButton("All"));
   fireEvent.click(
     within(screen.getByRole("group", { name: "Grid columns" })).getByRole("button", {
       name: "Compare one year",
     }),
   );
   fireEvent.click(
-    within(screen.getByRole("group", { name: "Year" })).getByRole("button", { name: "FY2026E" }),
+    // Spec 1.1: `FY2025E` is drawn `FY25E`.
+    within(screen.getByRole("group", { name: "Year" })).getByRole("button", { name: "FY26E" }),
   );
   expect(statement().getByRole("cell", { name: "1050" })).toBeInTheDocument();
   expect(statement().getByRole("cell", { name: "840" })).toBeInTheDocument();
-  expect(statement().queryByRole("columnheader", { name: "FY2027E" })).toBeNull();
+  expect(statement().queryByRole("columnheader", { name: "FY27E" })).toBeNull();
   // Accounts, ratios and growth rates are one table; each band heading names its kind.
   expect(statement().getByRole("cell", { name: "4.19x" })).toBeInTheDocument();
   expect(statement().getByRole("cell", { name: "n.a." })).toBeInTheDocument();
@@ -490,11 +495,14 @@ it("compares one period across cases and keeps accounts, ratios and growth rates
   expect(statement().getByRole("rowheader", { name: "Revenue" })).toBeInTheDocument();
   expect(statement().getByRole("cell", { name: "0.0%" })).toBeInTheDocument();
   expect(statement().getByRole("rowheader", { name: "Interest coverage" })).toBeInTheDocument();
-  expect(statement().getByRole("rowheader", { name: /^Credit metrics/ })).toHaveTextContent(
-    "Ratios",
+  const credit = statement().getByRole("rowheader", { name: "Credit stats" }).closest("tbody");
+  const earnings = statement().getByRole("rowheader", { name: "P&L" }).closest("tbody");
+  expect(credit).toContainElement(
+    statement().getByRole("rowheader", { name: "Interest coverage" }),
   );
-  expect(statement().getByRole("rowheader", { name: "Revenue Accounts" })).toBeInTheDocument();
-  expect(statement().getByRole("rowheader", { name: "Revenue Growth rates" })).toBeInTheDocument();
+  expect(earnings).toContainElement(
+    statement().getByRole("rowheader", { name: "Revenue YoY growth" }),
+  );
 });
 
 it("keeps differently dated partial years out of comparisons while retaining each case", () => {
@@ -510,14 +518,16 @@ it("keeps differently dated partial years out of comparisons while retaining eac
   expect(screen.getAllByRole("status").map((status) => status.textContent)).toContain(
     "Periods left out of the scenario comparison: FY2027E (recorded start and end dates do not match between cases, or are incomplete or invalid).",
   );
+  fireEvent.click(caseButton("All"));
   fireEvent.click(
     within(screen.getByRole("group", { name: "Grid columns" })).getByRole("button", {
       name: "Compare one year",
     }),
   );
   const periods = within(screen.getByRole("group", { name: "Year" }));
-  expect(periods.getByRole("button", { name: "FY2026E" })).toBeInTheDocument();
-  expect(periods.queryByRole("button", { name: "FY2027E" })).toBeNull();
+  // Spec 1.1: `FY2025E` is drawn `FY25E`.
+  expect(periods.getByRole("button", { name: "FY26E" })).toBeInTheDocument();
+  expect(periods.queryByRole("button", { name: "FY27E" })).toBeNull();
   expect(caseItem("Base case").textContent).toContain("FY2027E · 2026-04-01 to 2027-03-31");
   expect(caseItem("Downside shock").textContent).toContain("FY2027E · 2026-10-01 to 2027-03-31");
 });
@@ -584,20 +594,18 @@ it("withholds duplicated comparison periods and traces every retained date for t
   expect(screen.getAllByRole("status").map((status) => status.textContent)).toContain(
     "Periods left out of the scenario comparison: FY2027E (published more than once by a case).",
   );
+  fireEvent.click(caseButton("All"));
   fireEvent.click(
     within(screen.getByRole("group", { name: "Grid columns" })).getByRole("button", {
       name: "Compare one year",
     }),
   );
   const periods = within(screen.getByRole("group", { name: "Year" }));
-  expect(periods.getByRole("button", { name: "FY2026E" })).toBeInTheDocument();
-  expect(periods.queryByRole("button", { name: "FY2027E" })).toBeNull();
+  // Spec 1.1: `FY2025E` is drawn `FY25E`.
+  expect(periods.getByRole("button", { name: "FY26E" })).toBeInTheDocument();
+  expect(periods.queryByRole("button", { name: "FY27E" })).toBeNull();
   // The line item traced in the selected case's own years.
-  fireEvent.click(
-    within(screen.getByRole("group", { name: "Grid columns" })).getByRole("button", {
-      name: "Selected case",
-    }),
-  );
+  fireEvent.click(caseButton(/^Base case/u));
   traceRevenue();
   const trendDrawer = within(screen.getByRole("dialog"));
   expect(trendDrawer.getByText(/Base case.*FY2027E.*1092/)).toBeInTheDocument();
@@ -829,9 +837,12 @@ it("shows recorded drivers and the downside shock with a separate facilities not
   if (recorded) recorded.open = true;
   expect(screen.getByRole("table", { name: "Recorded forecast drivers" })).toBeInTheDocument();
   expect(screen.getByText("Recorded growth.")).toBeInTheDocument();
-  // The table shows the shock as recorded, the fraction 0.20; the recorded shock reads it as 20.00%.
+  fireEvent.click(caseButton(/^Downside shock/u));
+  // The planning grid draws the shock as a percent. The disclosure retains the written drivers.
   expect(
-    within(screen.getByRole("region", { name: "Assumptions by case table" })).getByText("0.20"),
+    within(screen.getByRole("region", { name: "Assumptions by case table" })).getAllByText(
+      "20.0%",
+    )[0],
   ).toBeInTheDocument();
   expect(
     within(screen.getByRole("region", { name: "Recorded downside shock" })).getByText("20.00%"),
@@ -962,4 +973,32 @@ it("lists a model-level limit that starts with a word and a colon which is no ro
   const tile = within(screen.getByRole("region", { name: "Scope and limits" }));
   expect(tile.getByText(scope)).toBeInTheDocument();
   expect(document.body.textContent).not.toContain(ledger);
+});
+
+it("keeps a missing case empty across the assumptions and model, then restores the published cases", () => {
+  const { view } = fixture();
+  render(<Forecast view={view} run={run} />);
+  expect(screen.queryByRole("group", { name: "Assumption cases" })).toBeNull();
+  fireEvent.click(caseButton("Upside: not in this run"));
+  expect(screen.getByText("Hatched: not in this run")).toBeInTheDocument();
+  expect(
+    within(screen.getByRole("region", { name: "Forecast grid" })).getByText(
+      "Upside · not in this run",
+    ),
+  ).toBeVisible();
+  for (const name of ["Assumptions by case", "Forecast grid"]) {
+    const tile = within(screen.getByRole("region", { name }));
+    expect(tile.getByText("Value not available")).toBeInTheDocument();
+    expect(
+      tile.queryByRole("table", { name: /^(Forecast assumptions by year|Forecast grid)$/u }),
+    ).toBeNull();
+  }
+  expect(screen.queryByLabelText("Selected case cash proxy")).toBeNull();
+  fireEvent.click(caseButton("All"));
+  const grid = within(screen.getByRole("table", { name: "Forecast grid" }));
+  for (const name of ["Forecast · Base case", "Forecast · Downside shock"]) {
+    expect(grid.getByRole("columnheader", { name })).toBeInTheDocument();
+  }
+  expect(grid.queryByRole("columnheader", { name: /Upside/ })).toBeNull();
+  expect(screen.queryByLabelText("Selected case cash proxy")).toBeNull();
 });

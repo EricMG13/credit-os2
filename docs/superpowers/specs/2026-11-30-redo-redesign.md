@@ -194,8 +194,14 @@ Every module page: header (name, state, limitations count, confidence), bottom l
 module's slots (§4), section contents (D-21: fixed short labels per module, current section
 marked), Records.
 
-Prose (D-34): each paragraph is drawn as its lead, opening to the paragraph. For a handoff with
-no lead the paragraph's section heading is the control; delivery writes no lead of its own.
+Prose (D-34, amended 2026-12-01 by
+[`docs/rulings/2026-12-01-lead-less-prose.md`](../../rulings/2026-12-01-lead-less-prose.md)): each
+paragraph with a lead is drawn as its lead, opening to the paragraph. With no lead, the Overview
+call is drawn open, and so is any other paragraph that repeats no figure shown on the page. A
+paragraph with no lead that does repeat one sits behind its section heading as the control (the
+ruling states the comparison). A module page's opening Bottom line paragraph with no lead is the
+module's call and is drawn open (ruling item 5, a controller application of the owner's ruling).
+Delivery writes no lead of its own.
 
 ### 3.2 What modules write (acceptance-checked; proved on the proof handoffs)
 
@@ -244,7 +250,7 @@ on it); only its drawing changes.
 
 Each line is a slot; the form is fixed. Decision numbers are in the ruling.
 
-**Overview.** The call (bottom line as a lead, opening); credit gauges strip (gross leverage
+**Overview.** The call (bottom line as a lead, opening; open where there is no lead, §3.1); credit gauges strip (gross leverage
 with net and PF beneath; cover; the tightest covenant level on a scale, the current ratio `–`
 when not supplied; liquidity), each with its YoY change, temperature tint and icon, and no
 figure repeated elsewhere on the page; key findings as leads; "Against the view" and "What would
@@ -297,9 +303,10 @@ Mat | Size | YTM | 3Y DM | Δ vs reference`, the issuer's instrument pinned firs
 benchmarks, Δ as a diverging bar) with a DM-against-maturity scatter; instrument matrix (terms
 in a header line, Fundamental, RV and Structural chips in blue, red or grey with their words, the
 final bucket a badge, rationale behind "Why"). **Ratings & triggers.** Agencies as columns;
-trigger ladder. **Market-implied risk, Liquidity, Rates, FX & hedging, Research questions,
-Source readiness, Evidence validation, Committee decision.** Their present leads on the fixed
-template, under §1.
+trigger ladder (a status naming a past action is marked or set apart:
+`docs/rulings/2026-12-01-unsettled-rating-status.md`). **Market-implied risk, Liquidity, Rates,
+FX & hedging, Research questions, Source readiness, Evidence validation, Committee decision.**
+Their present leads on the fixed template, under §1.
 
 ## 5. Evidence (D-44, D-45)
 
