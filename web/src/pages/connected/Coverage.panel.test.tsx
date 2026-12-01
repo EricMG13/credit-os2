@@ -598,16 +598,30 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
     expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
   });
 
-  it("shows the pathway's title and saves its id and the state word", async () => {
+  it("shows the pathway's title as the filter and filters on it", async () => {
+    serve(data());
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    fireEvent.click(screen.getByRole("button", { name: "Lite Credit Assessment" }));
+    expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Issuer B" })).toBeTruthy();
+  });
+
+  it("saves the pathway's id, not its title", async () => {
     const posts = serve(data());
     render(<Coverage />);
     await rowOf("Issuer A");
     fireEvent.click(screen.getByRole("button", { name: "Lite Credit Assessment" }));
-    fireEvent.click(screen.getByRole("button", { name: "Partial" }));
-    expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Issuer B" })).toBeTruthy();
     const { filters } = await save(posts);
     expect(filters.pathway).toEqual(["lite_credit_assessment"]);
+  });
+
+  it("saves the state word", async () => {
+    const posts = serve(data());
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    fireEvent.click(screen.getByRole("button", { name: "Partial" }));
+    const { filters } = await save(posts);
     expect(filters.state).toEqual(["Partial"]);
   });
 
@@ -635,18 +649,25 @@ describe("R16-11: below 1440 the drawer takes focus, closes on Escape and gives 
     }));
   };
 
-  it("moves focus to the panel's heading on open and back to the row's button on Escape", async () => {
+  it("moves focus to the panel's heading on open", async () => {
     stubWidth(true);
     serve(build(["a", "b"], []));
     render(<Coverage />);
-    const opener = await screen.findByRole("button", { name: "Open Issuer A panel" });
-    fireEvent.click(opener);
-    const panel = await screen.findByRole("complementary", { name: "Issuer A panel" });
+    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
+    const panel = await screen.findByLabelText("Issuer A panel");
     await waitFor(() => {
       expect(document.activeElement).toBe(within(panel).getByRole("heading", { name: "Issuer A" }));
     });
+  });
+
+  it("closes on Escape and gives focus back to the row's button", async () => {
+    stubWidth(true);
+    serve(build(["a", "b"], []));
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
+    await screen.findByLabelText("Issuer A panel");
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    expect(screen.queryByRole("complementary", { name: "Issuer A panel" })).toBeNull();
+    expect(screen.queryByLabelText("Issuer A panel")).toBeNull();
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Open Issuer A panel" }),
     );
@@ -672,5 +693,55 @@ describe("R16-11: below 1440 the drawer takes focus, closes on Escape and gives 
     expect(panel.contains(document.activeElement)).toBe(false);
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.getByRole("complementary", { name: "Issuer A panel" })).toBeTruthy();
+  });
+});
+
+describe("R16-14: below 1440 the drawer is a modal dialog; at 1440 and over it is a column", () => {
+  const stubWidth = (drawer: boolean) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: drawer && query.includes("1439"),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+  };
+  const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
+
+  it("is a named modal dialog and leaves nothing outside it reachable by Tab or Shift+Tab", async () => {
+    stubWidth(true);
+    serve(build(["a", "b"], []));
+    const { container } = render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
+    const panel = await screen.findByRole("dialog", { name: "Issuer A panel" });
+    expect(panel.getAttribute("aria-modal")).toBe("true");
+    expect(panel.closest("[inert]")).toBeNull();
+    const outside = [...container.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+      (node) => !panel.contains(node),
+    );
+    expect(outside.length).toBeGreaterThan(0);
+    for (const node of outside) expect(node.closest("[inert]")).not.toBeNull();
+    // the rows' buttons, which Shift+Tab from the heading used to reach
+    expect(outside.some((node) => node.hasAttribute("data-open-panel"))).toBe(true);
+  });
+
+  it("makes the page reachable again when the drawer closes", async () => {
+    stubWidth(true);
+    serve(build(["a", "b"], []));
+    const { container } = render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close panel" }));
+    expect(container.querySelector("[inert]")).toBeNull();
+  });
+
+  it("at 1440 and over is a side column: no dialog role, nothing inert", async () => {
+    stubWidth(false);
+    serve(build(["a", "b"], []));
+    const { container } = render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
+    const panel = await screen.findByRole("complementary", { name: "Issuer A panel" });
+    expect(panel.getAttribute("role")).toBeNull();
+    expect(panel.getAttribute("aria-modal")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(container.querySelector("[inert]")).toBeNull();
   });
 });

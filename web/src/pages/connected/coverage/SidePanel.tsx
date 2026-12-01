@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { XClose } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { displayNumber } from "@/utils/displayNumber";
@@ -99,8 +99,41 @@ function Quartiles({ data, rows, row, column }: { data: Reply; rows: readonly Ro
 }
 
 /** Below 1440 the panel is a drawer over the grid (clean-sheet-coverage.css; R16-7). */
-const isDrawer = () =>
-  typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1439px)").matches;
+const DRAWER = "(max-width: 1439px)";
+const hasMedia = () => typeof window.matchMedia === "function";
+const isDrawer = () => hasMedia() && window.matchMedia(DRAWER).matches;
+const watchDrawer = (notify: () => void) => {
+  if (!hasMedia()) return () => undefined;
+  const query = window.matchMedia(DRAWER);
+  query.addEventListener("change", notify);
+  return () => {
+    query.removeEventListener("change", notify);
+  };
+};
+
+/**
+ * R16-14: as a drawer the panel is modal, so the rest of the page (the app's navigation, the
+ * header, the rail and the grid) is inert while it is open: Tab and Shift+Tab stay inside it and
+ * cannot land on a row the drawer covers. Every sibling of the panel and of its ancestors up to
+ * the body is made inert, and only those this made inert are released.
+ */
+function useInertOutside(panel: React.RefObject<HTMLElement | null>, modal: boolean) {
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!modal || !node) return;
+    const made: Element[] = [];
+    for (let at: Element | null = node; at && at !== document.body; at = at.parentElement) {
+      for (const sibling of at.parentElement?.children ?? []) {
+        if (sibling === at || sibling.hasAttribute("inert")) continue;
+        sibling.setAttribute("inert", "");
+        made.push(sibling);
+      }
+    }
+    return () => {
+      for (const sibling of made) sibling.removeAttribute("inert");
+    };
+  }, [panel, modal]);
+}
 
 /** The button that opens an issuer's panel, so closing the panel can hand focus back to its row. */
 function openerOf(issuer: string): HTMLElement | undefined {
@@ -112,6 +145,9 @@ function openerOf(issuer: string): HTMLElement | undefined {
 export function SidePanel({ data, group, rows, row, onClose }: Props) {
   const { issuer } = row;
   const heading = useRef<HTMLHeadingElement>(null);
+  const aside = useRef<HTMLElement>(null);
+  const drawer = useSyncExternalStore(watchDrawer, isDrawer);
+  useInertOutside(aside, drawer);
   const close = () => {
     onClose();
     openerOf(issuer.key)?.focus();
@@ -123,7 +159,7 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
   // ... and Escape closes it, giving focus back to the row's button.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || !isDrawer()) return;
+      if (event.key !== "Escape" || event.defaultPrevented || !drawer) return;
       onClose();
       openerOf(issuer.key)?.focus();
     };
@@ -131,7 +167,7 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
     return () => {
       document.removeEventListener("keydown", onKey);
     };
-  }, [onClose, issuer.key]);
+  }, [onClose, issuer.key, drawer]);
   const run = issuer.runs[0];
   const rating = ratingOf(data, issuer.key);
   const columns: Column[] = ([
@@ -155,7 +191,13 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
   const stories = news?.stories.slice(0, 3) ?? [];
 
   return (
-    <aside className="cs-cov-card cs-cov-panel flex flex-col gap-5" aria-label={`${issuer.name} panel`}>
+    <aside
+      ref={aside}
+      className="cs-cov-card cs-cov-panel flex flex-col gap-5"
+      aria-label={`${issuer.name} panel`}
+      role={drawer ? "dialog" : undefined}
+      aria-modal={drawer ? true : undefined}
+    >
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 ref={heading} tabIndex={-1} className="font-display text-h3 wrap-anywhere focus:outline-none">
