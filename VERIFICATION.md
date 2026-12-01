@@ -975,6 +975,24 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Sources from tested `2f2e14152` on `5ade4134f`, integrated with the R06 candidate.
 - Retained and synthetic browser proof covers published forecast rows, legal and credit registers, typed gaps, case identity and exact source traces. The Redo run records the scoped proof and the two browser walkthroughs at N-46 and N-47. USD 0.
 
+## 2026-12-01 — Redo R09 · Financial foundation
+
+- Wave 2 base `0013432184c8382fd84d61b46af28a1bc6bc45b4` includes R04 #276 and R05 #277.
+  Tested local code `e090196eaf25e28110c111ca560d3ba9b4cea15b`. 521 targeted web tests passed.
+  Build, types, scoped lint, format, Python quality gate and Impeccable check passed.
+- Chrome and Edge at 1024, 1280 and 1440 px verified eight fixed slots, retained written values,
+  the TransDigm +21bps margin with 47.81% and 48.02% in its pane, $1,880m and $1,236m free cash
+  flow, and synthetic Northbridge's missing margin. Checked exact trace targets and return of focus.
+- Reviewed missing versus zero, periods, rounding, source identity and alternate outputs.
+  The in-chat rewrite review retained the existing readers and avoided repeated parsing.
+- N-61 holds the earlier proof. N-62 tests `7b28a3b8672db73e49010584a335c668746cae14` against
+  `c79c8e4ca`. 752 tests and 48 browser views passed across the four R09 modules and both issuers.
+  Checked exact results, leverage, support and peer gaps. Eight Kit images matched R04.
+  Build, typecheck, scoped lint, format, quality gate and Impeccable review passed. USD 0.
+  Candidate integration and the combined M2 review are pending.
+
+- Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
+
 ## 2026-12-01 — Redo R14 market settings
 
 - R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.

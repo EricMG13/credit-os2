@@ -1,0 +1,130 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import type { OutputEntry } from "../../../publishedReport";
+import { Modules } from "../../Modules";
+import { entry, section, table } from "../../overview/rows.fixture";
+import { cp1Entry, leadProps } from "../fixtures/load";
+
+afterEach(cleanup);
+
+function foundation(entry: OutputEntry) {
+  const { run, view, snapshot } = leadProps(entry);
+  return (
+    <Modules
+      run={run}
+      snapshot={{ ...snapshot, chips: {} }}
+      module="CP-1"
+      view={{
+        ...view,
+        modules: [
+          { id: "CP-1", name: "Financial foundation", state: "Delivered", outputs: [entry] },
+        ],
+      }}
+    />
+  );
+}
+
+function visibleSlots() {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>("[id^=module-slot-]"),
+    (node) => node.id,
+  );
+}
+
+const slots = [
+  "module-slot-gauges",
+  "module-slot-margins",
+  "module-slot-earnings-debt",
+  "module-slot-cash-conversion",
+  "module-slot-debt-stack",
+  "module-slot-maturities",
+  "module-slot-periods",
+  "module-slot-findings",
+];
+
+it("keeps the CP-1 template identical across populated and sparse publications", () => {
+  const first = render(foundation(cp1Entry()));
+  expect(visibleSlots()).toEqual(slots);
+  const earnings = screen.getByRole("region", { name: "Earnings and debt" });
+  expect(within(earnings).queryByText("Total debt / EBITDA", { exact: true })).toBeNull();
+  expect(earnings.parentElement).toHaveAttribute("id", "module-slot-earnings-debt");
+  expect(earnings.parentElement?.tagName).toBe("DIV");
+  first.unmount();
+
+  const sparse = entry(
+    "CP-1",
+    [],
+    [
+      { heading: "Findings", level: 2, line: 1, blocks: [] },
+      section("Unused detail", 10, table(11, ["Item"], [["Only in Records"]])),
+    ],
+  );
+  render(foundation(sparse));
+  expect(visibleSlots()).toEqual(slots);
+  const missing = within(screen.getByRole("region", { name: "Margins and KPIs" }));
+  expect(missing.getByText("–")).toBeVisible();
+  fireEvent.click(missing.getByRole("button", { name: /1 gap/ }));
+  expect(within(screen.getByRole("dialog")).getByText("not in this run")).toBeVisible();
+});
+
+it("uses the typed observation and carries its missing reason without substituting older chart data", () => {
+  const supplied = entry(
+    "CP-1",
+    [],
+    [
+      { heading: "Findings", level: 2, line: 1, blocks: [] },
+      section(
+        "Chart data: leverage",
+        10,
+        table(
+          11,
+          ["Period", "Total debt / EBITDA", "Net debt / EBITDA", "Reporting unit"],
+          [["FY2024", "3.50", "2.50", "x"]],
+        ),
+      ),
+      section(
+        "Coverage data",
+        22,
+        table(
+          23,
+          ["Field", "Period", "Value", "Unit", "Basis"],
+          [
+            ["gross leverage", "FY2024 / 2024-09-30", "6.53", "x", "Reported basis"],
+            [
+              "net leverage",
+              "FY2024 / 2024-09-30",
+              "Not supplied: cash unavailable.",
+              "x",
+              "Reported basis",
+            ],
+          ],
+        ),
+      ),
+      {
+        heading: "Key findings",
+        level: 3,
+        line: 40,
+        blocks: [
+          {
+            type: "text",
+            line: 41,
+            end: 42,
+            text: "Lead: Debt is high\nBorrowing outstrips EBITDA.",
+          },
+        ],
+      },
+    ],
+  );
+  render(foundation(supplied));
+  const gauges = within(screen.getByRole("region", { name: "Credit gauges" }));
+  expect(gauges.getByText("6.53x")).toBeVisible();
+  expect(gauges.getByText("Warm")).toBeVisible();
+  expect(gauges.queryByText("3.50x")).toBeNull();
+  expect(gauges.queryByText("2.50x")).toBeNull();
+  expect(screen.getByText("Debt is high")).toBeVisible();
+  const netLeverage = gauges.getByText("Net leverage", { selector: "dt" });
+  fireEvent.click(within(netLeverage).getByRole("button", { name: /1 gap/ }));
+  expect(
+    within(screen.getByRole("dialog")).getAllByText("Not supplied: cash unavailable.")[0],
+  ).toBeVisible();
+});

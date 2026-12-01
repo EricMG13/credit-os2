@@ -1,0 +1,90 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import { entry, section, table } from "../../overview/rows.fixture";
+import { leadProps } from "../fixtures/load";
+import { FoundationLead } from "./Foundation";
+
+afterEach(cleanup);
+
+function withMargins(headers: string[], rows: string[][]) {
+  return entry("CP-1", [], [section("T4.10 KPI dashboard", 40, table(41, headers, rows))]);
+}
+
+it("draws only margins in period order and computes basis points from the written values", () => {
+  const input = withMargins(
+    ["KPI Category", "Metric Name", "FY2024", "FY2023", "Analyst Note"],
+    [
+      ["Growth", "Revenue growth", "20.58%", "17.8%", "Excluded from this slot."],
+      ["Margin", "Reported EBITDA margin", "48.022670%", "47.805619%", "Reported EBITDA."],
+      ["Margin", "Gross margin", "60.00%", "40.00%", "Definition held."],
+      ["Margin", "Operating margin", "0%", "Not supplied: prior not disclosed.", ""],
+    ],
+  );
+  render(<FoundationLead {...leadProps(input)} />);
+  const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
+  expect(scope.getAllByRole("columnheader").map((item) => item.textContent.trim())).toEqual([
+    "Metric",
+    "FY23",
+    "FY24",
+    "Δ YoY",
+    "Sources",
+  ]);
+  const report = within(scope.getByRole("row", { name: /Reported EBITDA margin/ }));
+  expect(report.getByText("47.8%")).toBeVisible();
+  expect(report.getByText("48.0%")).toBeVisible();
+  expect(report.getByText("+22bps")).toBeVisible();
+  expect(report.queryByRole("img")).toBeNull();
+
+  const gross = within(scope.getByRole("row", { name: /Gross margin/ }));
+  expect(gross.getByRole("img", { name: /Gross margin/ })).toBeVisible();
+  const missing = within(scope.getByRole("row", { name: /Operating margin/ }));
+  expect(missing.getByText("0.0%")).toBeVisible();
+  expect(missing.getAllByText("–")).toHaveLength(2);
+  expect(scope.queryByText("Revenue growth")).toBeNull();
+  expect(scope.queryByText(/prior not disclosed/)).toBeNull();
+});
+
+it("shows fiscal levels without deriving a YoY change across a skipped year", () => {
+  const input = withMargins(
+    ["KPI Category", "Metric Name", "FY2022", "FY2024"],
+    [["Margin", "Gross margin", "40.00%", "60.00%"]],
+  );
+  render(<FoundationLead {...leadProps(input)} />);
+  const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
+  expect(scope.getByRole("columnheader", { name: "FY22" })).toBeVisible();
+  expect(scope.getByRole("columnheader", { name: "FY24" })).toBeVisible();
+  expect(scope.getByText("–")).toBeVisible();
+  expect(scope.queryByRole("img")).toBeNull();
+});
+
+it("retains an accounting negative and distinguishes it from an unstated percentage", () => {
+  const input = withMargins(
+    ["KPI Category", "Metric Name", "FY2023", "FY2024"],
+    [
+      ["Margin", "Operating margin", "(2.50%)", "0.0%"],
+      ["Margin", "Gross margin", "4.0%", "Not supplied: current year withheld."],
+    ],
+  );
+  render(<FoundationLead {...leadProps(input)} />);
+  const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
+  const operating = within(scope.getByRole("row", { name: /Operating margin/ }));
+  expect(operating.getByText("(2.5%)")).toBeVisible();
+  expect(operating.getByText("+250bps")).toBeVisible();
+  const gross = within(scope.getByRole("row", { name: /Gross margin/ }));
+  expect(gross.getAllByText("–")).toHaveLength(2);
+});
+
+it("collapses wholly absent margin rows and preserves their table on demand", () => {
+  const input = withMargins(
+    ["KPI Category", "Metric Name", "FY2023", "FY2024"],
+    [["Margin", "Operating margin", "Not supplied: prior unavailable.", ""]],
+  );
+  render(<FoundationLead {...leadProps(input)} />);
+  const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
+  const summary = scope.getByText("1 margin · no percentages supplied");
+  const disclosure = summary.closest("details");
+  expect(disclosure).not.toHaveAttribute("open");
+  fireEvent.click(summary);
+  expect(disclosure).toHaveAttribute("open");
+  expect(scope.getByRole("row", { name: /Operating margin/ })).toBeVisible();
+});

@@ -92,11 +92,11 @@ it("names the first table section by its own title when the module wrote no Key 
   ).toBeInTheDocument();
 });
 
-it("keeps the Key findings region on a module that wrote them, with the table in the records", () => {
+it("opens the written Key findings in the fixed Findings slot and keeps the table in Records", () => {
   renderModules([text("Bottom line", 4), text("Key findings", 6), FINANCIALS]);
-  expect(screen.getByRole("region", { name: "Key findings" })).toHaveTextContent(
-    "Key findings says so.",
-  );
+  const findings = within(screen.getByRole("region", { name: "Findings" }));
+  fireEvent.click(findings.getByText("Key findings", { selector: "summary" }));
+  expect(findings.getByText("Key findings says so.")).toBeVisible();
   openRecords();
   expect(
     records().getByRole("heading", { name: "Financials and credit metrics", level: 4 }),
