@@ -987,14 +987,15 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Review Lows left open: the stress panels draw "No figure" for the stated FCF / debt fractions (the values are in the notes beneath); the foreign-currency gap is found by keyword; the leading-multiple pattern and `NET_LEVERAGE` exist in more than one file; `forwardPath` finds forecast columns by label though the model flags them.
 - Not verified: no confidence-review or rewrite-tournament of the diff; trace drawers and most of the Evidence page; widths below 1024; any run but this replay; the Python suite beyond the launcher tests the merge touched (113 pass).
 
-## 2026-12-01 — Redo R09 · Financial foundation margin comparison
+## 2026-12-01 — Redo R09 · Financial foundation
 
-- Local Wave 2 stack `0013432184c8382fd84d61b46af28a1bc6bc45b4` contains R04 #276 and R05 #277.
-  Tested code `94c5986c45c2626dcf0ce4162eb523f40017ce74`. Scope is the Margins and KPIs view.
-- 529 targeted web tests passed. Lint, build, typecheck, quality and unused-code checks passed.
-  Chrome and Edge at 1024, 1280 and 1440 px verified the retained TransDigm result `+21bps`
-  from written `47.81%` and `48.02%`, exact trace, bar proportions and focus restoration.
-  The synthetic Northbridge publication kept its missing margin and reason in a gap pane.
-- Confidence review checked skipped years, accounting negatives, zero and missing cells.
-  Inline rewrite review reused the period, number and trace readers. The rendered review
-  separated bar lengths and kept the dumbbell threshold. N-60 holds the exact proof. USD 0.
+- Wave 2 base `0013432184c8382fd84d61b46af28a1bc6bc45b4` includes R04 #276 and R05 #277.
+  Tested local code `e090196eaf25e28110c111ca560d3ba9b4cea15b`. 521 targeted web tests passed.
+  Build, types, scoped lint, format, Python quality gate and Impeccable check passed.
+- Chrome and Edge at 1024, 1280 and 1440 px verified eight fixed slots, retained written values,
+  the TransDigm +21bps margin with 47.81% and 48.02% in its pane, $1,880m and $1,236m free cash
+  flow, and synthetic Northbridge's missing margin. Checked exact trace targets and return of focus.
+- Confidence review covered missing versus zero, dated versus pro forma periods, rounding, source
+  identity, alternate outputs and prose. The inline rewrite review retained shared readers and
+  dropped redundant scans. The eight Kit images match R04's reusable components baseline.
+- N-61 holds proof. USD 0. Remaining R09 module pages and the combined M2 review are pending.
