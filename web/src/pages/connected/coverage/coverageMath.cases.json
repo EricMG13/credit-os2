@@ -286,6 +286,8 @@
         "count": 5,
         "slope": "90",
         "intercept": "30",
+        "slopeExact": "90",
+        "interceptExact": "30",
         "r2": "0.81",
         "distances": [
           {
@@ -350,6 +352,8 @@
         "count": 5,
         "slope": "0.9",
         "intercept": "0.3",
+        "slopeExact": "9/10",
+        "interceptExact": "3/10",
         "r2": "0.81",
         "distances": [
           {
@@ -414,6 +418,8 @@
         "count": 5,
         "slope": "10",
         "intercept": "0",
+        "slopeExact": "10",
+        "interceptExact": "0",
         "r2": "1",
         "distances": [
           {

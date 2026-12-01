@@ -7,6 +7,7 @@ import {
   compare,
   dec,
   difference,
+  drawnCoefficient,
   fitLine,
   lineWords,
   marketGroup,
@@ -357,5 +358,38 @@ describe("a distance that rounds to nothing is not drawn as zero (R15-19)", () =
 describe("plain-object lookups ignore Object.prototype (R15-19)", () => {
   it("a tenor named toString is printed as written", () => {
     expect(marketTooltip("5", 3, "1L", "toString", "B")).toBe("+5bps vs median of 3 (1L · toString · B), computed");
+  });
+});
+
+describe("the line is drawn from its exact coefficients (R15-30)", () => {
+  // Hand key: x 1000..5000, y 10,10,10,10,11 (bps): slope 2000/1e7 = 1/5000, intercept 10.2 - 3000/5000 = 48/5,
+  // R2 = (2000^2/1e7)/0.8 = 0.5; distances 1/5, 0, -1/5, -2/5, 2/5 bps from y - (9.6 + x/5000).
+  const pts = [10, 10, 10, 10, 11].map((y, i) => ({ key: `k${String(i)}`, x: String((i + 1) * 1000), y: String(y) }));
+  it("returns exact slope and intercept beside the two-place text", () => {
+    const fit = fitLine(pts, "bps") as Fit;
+    expect(fit.slope).toBe("0");
+    expect(fit.slopeExact).toBe("1/5000");
+    expect(fit.intercept).toBe("9.6");
+    expect(fit.interceptExact).toBe("48/5");
+    expect(fit.r2).toBe("0.5");
+    expect(fit.distances.map((d) => d.exact)).toEqual(["1/5", undefined, "-1/5", "-2/5", "2/5"]);
+  });
+  it("draws a non-zero coefficient that rounds to zero as <0.01", () => {
+    expect(drawnCoefficient("0", "1/5000")).toBe("<0.01");
+    expect(drawnCoefficient("0", "-1/5000")).toBe("–<0.01");
+    expect(drawnCoefficient("0", "0")).toBe("0");
+    expect(drawnCoefficient("9.6", "48/5")).toBe("9.6");
+  });
+  it("drawn residuals from the exact coefficients equal the returned distances", () => {
+    const wide = [1200, 2500, 4000, 8000, 15000].map((x, i) => ({ key: `w${String(i)}`, x: String(x), y: ["450", "380", "300", "260", "180"][i] as string }));
+    const fit = fitLine(wide, "bps") as Fit;
+    const value = (f: string) => {
+      const [n, d] = f.split("/");
+      return Number(n) / Number(d ?? "1");
+    };
+    wide.forEach((p, i) => {
+      const drawn = Number(p.y) - (value(fit.interceptExact) + value(fit.slopeExact) * Number(p.x));
+      expect(Math.abs(Math.round(drawn) - Number((fit.distances[i] as { distance: string }).distance))).toBeLessThanOrEqual(1);
+    });
   });
 });
