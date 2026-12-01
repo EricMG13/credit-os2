@@ -170,7 +170,8 @@ it("draws findings, counter paragraphs and table cells without inline markers or
     ),
   );
   const findings = screen.getByRole("region", { name: "Key findings" });
-  expect(within(findings).getByText("Leverage is 6.5x.")).not.toBeVisible();
+  // docs/rulings/2026-12-01-lead-less-prose.md: the page draws no 6.5x, so it is open.
+  expect(within(findings).getByText("Leverage is 6.5x.")).toBeVisible();
   expect(
     within(findings).getByRole("link", { name: "Read this passage in Evidence" }),
   ).toBeVisible();

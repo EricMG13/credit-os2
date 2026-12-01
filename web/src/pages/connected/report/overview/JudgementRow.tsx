@@ -4,6 +4,7 @@ import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
 import { passageBlocks, type Passage, type PassageTable, type RowProps } from "./read";
 import { OverviewPassage } from "./OverviewPassage";
+import { drawnFigures, repeatsDrawn, type DrawnFigures } from "./drawnFigures";
 import { GapNote, Tile } from "./Tile";
 
 const CONTRARY = "Contrary evidence and what would change the view";
@@ -11,8 +12,8 @@ const AGAINST = "Against the view";
 const CHANGE = "What would change it";
 const MISSING = "The module wrote no separate passage.";
 
-/** One block of a passage: a paragraph or a table the module wrote there. */
-type Written = Passage | PassageTable;
+/** One block of a passage: a paragraph or a table the module wrote there, and under which heading. */
+type Written = (Passage | PassageTable) & { heading: string };
 type Drawn = Pick<RowProps, "run"> & { entry: OutputEntry; passage: Written };
 
 function Source({ run, entry, passage, name }: Drawn & { name: string }) {
@@ -98,8 +99,18 @@ function HeldColumns({
   );
 }
 
-/** The module's paragraph or table, or a link to it where it cites a source by name. */
-function Words({ run, entry, passage, className }: Drawn & { className: string }) {
+/**
+ * The module's paragraph or table, or a link to it where it cites a source by name. A paragraph
+ * with no lead sits behind its section heading only where it repeats a figure the page draws
+ * (docs/rulings/2026-12-01-lead-less-prose.md).
+ */
+function Words({
+  run,
+  entry,
+  passage,
+  className,
+  drawn,
+}: Drawn & { className: string; drawn: DrawnFigures }) {
   if ("table" in passage)
     return (
       <details className="min-w-0">
@@ -114,6 +125,7 @@ function Words({ run, entry, passage, className }: Drawn & { className: string }
       passage={passage}
       href={evidencePath(run.folder, entry, passage.line)}
       className={className}
+      control={repeatsDrawn(passage.text ?? "", drawn) ? passage.heading : undefined}
     />
   );
 }
@@ -124,7 +136,9 @@ function Passages({
   title,
   passages,
   span,
+  drawn,
 }: Pick<RowProps, "run"> & {
+  drawn: DrawnFigures;
   entry: OutputEntry | undefined;
   title: string;
   passages: Written[];
@@ -143,6 +157,7 @@ function Passages({
                 run={run}
                 entry={entry}
                 passage={passage}
+                drawn={drawn}
                 className="reading-copy text-body font-medium text-pretty text-text-primary"
               />
               <Source
@@ -173,7 +188,9 @@ function isTrigger(passage: Written) {
 
 export function JudgementRow({ run, view }: RowProps) {
   const entry = view.lead;
-  const blocks = (heading: string) => (entry ? passageBlocks(entry, heading) : []);
+  const blocks = (heading: string): Written[] =>
+    entry ? passageBlocks(entry, heading).map((block) => ({ ...block, heading })) : [];
+  const drawn = drawnFigures(view);
   const combined = blocks(CONTRARY);
   return (
     <>
@@ -182,6 +199,7 @@ export function JudgementRow({ run, view }: RowProps) {
         entry={entry}
         title="Key findings"
         passages={blocks("Key findings")}
+        drawn={drawn}
         span={12}
       />
       <Passages
@@ -189,6 +207,7 @@ export function JudgementRow({ run, view }: RowProps) {
         entry={entry}
         title={AGAINST}
         passages={[...blocks(AGAINST), ...combined.filter((passage) => !isTrigger(passage))]}
+        drawn={drawn}
         span={6}
       />
       <Passages
@@ -196,6 +215,7 @@ export function JudgementRow({ run, view }: RowProps) {
         entry={entry}
         title={CHANGE}
         passages={[...blocks(CHANGE), ...combined.filter(isTrigger)]}
+        drawn={drawn}
         span={6}
       />
     </>

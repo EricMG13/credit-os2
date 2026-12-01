@@ -3,12 +3,10 @@ import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
 import { localTrace, type TraceNotes } from "@/pages/library/parts/TraceParts";
 import { basisTag } from "@/utils/basisTag";
 import { creditTemperature } from "@/utils/creditColour";
-import { displayNumber } from "@/utils/displayNumber";
-import { moneyCode } from "@/utils/moneyNotation";
 import { periodLabel } from "@/utils/periodLabel";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
-import { overviewCovenant, overviewCreditReading, statedNetProForma } from "./creditGaugeData";
+import { overviewCovenant, overviewGauges, type overviewCreditReading } from "./creditGaugeData";
 import type { RowProps } from "./read";
 import { Tile } from "./Tile";
 
@@ -19,12 +17,6 @@ function caption(reading: Reading) {
   return [periodLabel(reading.latest.period), basisTag(reading.latest.basis)]
     .filter(Boolean)
     .join(" · ");
-}
-
-function value(reading: Reading, allowed: boolean) {
-  return !allowed || reading.latest?.figure == null
-    ? null
-    : displayNumber(reading.latest.figure, reading.unit);
 }
 
 function remarks(reading: Reading): TraceNotes {
@@ -74,9 +66,9 @@ function GaugeSource({
   );
 }
 
-const multiple = (reading: Reading) => /^x$/i.test(reading.unit ?? "");
+type Gauges = ReturnType<typeof overviewGauges>;
 
-function covenantGauge(run: RowProps["run"], view: RowProps["view"]) {
+function covenantGauge(run: RowProps["run"], view: RowProps["view"], values: Gauges["values"]) {
   const { entry, line, test, gap, numerator, denominator, qualifiers } = overviewCovenant(view);
   const label = "Covenant test";
   const current = test?.current.value ?? null;
@@ -86,13 +78,13 @@ function covenantGauge(run: RowProps["run"], view: RowProps["view"]) {
   const at = (value: number) => 3 + ((value - base) / (extent * 1.15)) * 94;
   return {
     label,
-    value: current === null ? null : displayNumber(test?.current.text.replace(/\s*x$/i, ""), "x"),
+    value: values.covenant,
     temperature: creditTemperature("covenantHeadroom", numerator, undefined, denominator),
     detail:
       limit === null ? null : (
         <>
           <span>
-            {test?.label} · level {displayNumber(test?.threshold.text.replace(/\s*x$/i, ""), "x")}
+            {test?.label} · level {values.limit}
           </span>
           <svg
             viewBox="0 0 100 10"
@@ -149,11 +141,8 @@ function covenantGauge(run: RowProps["run"], view: RowProps["view"]) {
 }
 
 export function OverviewCreditGauges({ run, view }: RowProps) {
-  const gross = overviewCreditReading(view, "gross");
-  const net = overviewCreditReading(view, "net");
-  const cover = overviewCreditReading(view, "cover");
-  const cash = overviewCreditReading(view, "cash");
-  const undrawn = overviewCreditReading(view, "undrawn");
+  const { readings, values, changes, pf } = overviewGauges(view);
+  const { gross, net, cover, cash, undrawn } = readings;
   const source = (label: string, reading: Reading, notes = remarks(reading)) => (
     <GaugeSource
       folder={run.folder}
@@ -163,9 +152,6 @@ export function OverviewCreditGauges({ run, view }: RowProps) {
       notes={notes}
     />
   );
-  const netValue = value(net, multiple(net));
-  const pf = multiple(net) ? statedNetProForma(net.latest) : null;
-  const undrawnValue = value(undrawn, Boolean(moneyCode(undrawn.unit ?? "")));
   const cashNote = remarks(cash);
   const undrawnFigure = undrawn.latest?.cell;
   return (
@@ -174,16 +160,16 @@ export function OverviewCreditGauges({ run, view }: RowProps) {
         gauges={[
           {
             label: "Gross leverage",
-            value: value(gross, multiple(gross)),
+            value: values.gross,
             detail: [
               caption(gross),
-              netValue && `Net ${netValue}`,
-              pf && `PF net ${displayNumber(pf, "x")}`,
+              values.net && `Net ${values.net}`,
+              values.pf && `PF net ${values.pf}`,
             ]
               .filter(Boolean)
               .join(" · "),
             temperature: creditTemperature("grossLeverage", gross.latest?.figure),
-            change: multiple(gross) ? gross.change : undefined,
+            change: changes.gross,
             source: source("Gross and net leverage", gross, {
               ...remarks(gross),
               basis: [
@@ -202,19 +188,19 @@ export function OverviewCreditGauges({ run, view }: RowProps) {
           },
           {
             label: "Interest cover",
-            value: value(cover, multiple(cover)),
+            value: values.cover,
             detail: caption(cover),
             temperature: creditTemperature("interestCover", cover.latest?.figure),
-            change: multiple(cover) ? cover.change : undefined,
+            change: changes.cover,
             source: source("Interest cover", cover),
           },
-          covenantGauge(run, view),
+          covenantGauge(run, view, values),
           {
             label: "Liquidity",
-            value: value(cash, Boolean(moneyCode(cash.unit ?? ""))),
-            detail: [caption(cash), `Undrawn ${undrawnValue ?? "–"}`].filter(Boolean).join(" · "),
+            value: values.cash,
+            detail: [caption(cash), `Undrawn ${values.undrawn ?? "–"}`].filter(Boolean).join(" · "),
             temperature: "none",
-            change: moneyCode(cash.unit ?? "") ? cash.change : undefined,
+            change: changes.cash,
             source: source("Liquidity", cash, {
               ...cashNote,
               gaps: [...(cashNote.gaps ?? []), ...(undrawn.gap ? [undrawn.gap] : [])],

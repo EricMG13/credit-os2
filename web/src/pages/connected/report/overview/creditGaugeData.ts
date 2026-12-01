@@ -1,4 +1,6 @@
 import { compareDecimal, decimalText, readDecimal } from "@/utils/decimalText";
+import { displayNumber } from "@/utils/displayNumber";
+import { moneyCode } from "@/utils/moneyNotation";
 import { blocked } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
 import { changeText, exactDifference, tone } from "../../signal";
@@ -145,5 +147,54 @@ export function overviewCovenant(view: ReportView) {
       : test.current.value === null
         ? test.current.text || "No tested current ratio was stated."
         : undefined,
+  };
+}
+
+type Reading = ReturnType<typeof overviewCreditReading>;
+
+const inMultiple = (reading: Reading) => /^x$/i.test(reading.unit ?? "");
+const inMoney = (reading: Reading) => Boolean(moneyCode(reading.unit ?? ""));
+
+function drawnValue(reading: Reading, allowed: boolean) {
+  return !allowed || reading.latest?.figure == null
+    ? null
+    : displayNumber(reading.latest.figure, reading.unit);
+}
+
+/** A covenant figure as the gauge draws it, in x. */
+const covenantText = (text: string | undefined) => displayNumber(text?.replace(/\s*x$/i, ""), "x");
+
+/**
+ * Every reading the credit gauges draw, with the text of each figure as drawn (null or undefined
+ * where none is). The strip draws from this, and so does the comparison in `drawnFigures.ts`.
+ */
+export function overviewGauges(view: ReportView) {
+  const gross = overviewCreditReading(view, "gross");
+  const net = overviewCreditReading(view, "net");
+  const cover = overviewCreditReading(view, "cover");
+  const cash = overviewCreditReading(view, "cash");
+  const undrawn = overviewCreditReading(view, "undrawn");
+  const covenant = overviewCovenant(view);
+  const pf = inMultiple(net) ? statedNetProForma(net.latest) : null;
+  const { test } = covenant;
+  const limit = test?.threshold.value ?? null;
+  return {
+    readings: { gross, net, cover, cash, undrawn },
+    pf,
+    values: {
+      gross: drawnValue(gross, inMultiple(gross)),
+      net: drawnValue(net, inMultiple(net)),
+      pf: pf ? displayNumber(pf, "x") : null,
+      cover: drawnValue(cover, inMultiple(cover)),
+      covenant: test?.current.value == null ? null : covenantText(test.current.text),
+      limit: limit === null ? null : covenantText(test?.threshold.text),
+      cash: drawnValue(cash, inMoney(cash)),
+      undrawn: drawnValue(undrawn, inMoney(undrawn)),
+    },
+    changes: {
+      gross: inMultiple(gross) ? gross.change : undefined,
+      cover: inMultiple(cover) ? cover.change : undefined,
+      cash: inMoney(cash) ? cash.change : undefined,
+    },
   };
 }
