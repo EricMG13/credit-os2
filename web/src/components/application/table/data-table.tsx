@@ -1,0 +1,161 @@
+import type { ReactElement, ReactNode } from "react";
+import type { SortDescriptor } from "react-aria-components";
+import { cx } from "@/utils/cx";
+import { Table } from "./table";
+
+export interface DataTableColumn<Row> {
+  /** Stable id. The sort state names a column by it. */
+  key: string;
+  /** The heading text. */
+  header: string;
+  /** "end" right-aligns the heading and its cells. Default "start"; `numeric` implies "end". */
+  align?: "start" | "end";
+  /** A figure column: tabular numerals, right-aligned (§1.4). */
+  numeric?: boolean;
+  /** The heading is a sort control and shows the sort direction. */
+  sortable?: boolean;
+  /** Keeps the column in view when the table scrolls sideways (Coverage's Issuer column, §6.3). */
+  pinned?: boolean;
+  /** The cell. `null`, `undefined` or "" is a missing figure and is drawn `–` (§1.2). */
+  cell: (row: Row) => ReactNode;
+}
+
+export interface DataTableSort {
+  column: string;
+  direction: "ascending" | "descending";
+}
+
+export interface DataTableProps<Row> {
+  /** The table's accessible name. */
+  label: string;
+  columns: readonly DataTableColumn<Row>[];
+  /** Drawn in the order given. The table never sorts, filters, groups or windows rows. */
+  rows: readonly Row[];
+  /** A stable id per row. */
+  rowId: (row: Row) => string;
+  /** The sorted column and its direction; `null` or omitted when no column is sorted. */
+  sort?: DataTableSort | null;
+  /** Called when a sortable heading is pressed. The caller reorders `rows`. */
+  onSortChange?: (sort: DataTableSort) => void;
+  /** A data row's height in px (§1.4): 40 report (default), 36 Library, 32 compact or Coverage. */
+  rowHeight?: 40 | 36 | 32;
+  /** The header row stays at the top of the scroll box, which the caller then owns. */
+  stickyHeader?: boolean;
+  /**
+   * A row for which this returns an element is drawn as one cell across every column, and
+   * `cell` is not called for it: a group header, or the open part of an expanded row. A full
+   * row is as tall as its content, not `rowHeight`.
+   */
+  fullRow?: (row: Row) => ReactNode;
+}
+
+const ROW_HEIGHT = { 40: "h-10", 36: "h-9", 32: "h-8" } as const;
+
+/** The `Table` wraps itself in an `overflow-x-auto` box; this table owns scrolling instead. */
+const WRAPPER = "[&>div]:overflow-visible";
+
+const PINNED = "sticky left-0 z-1 bg-surface-card";
+
+function isEnd<Row>(column: DataTableColumn<Row>): boolean {
+  return column.numeric === true || column.align === "end";
+}
+
+function isMissing(value: ReactNode): boolean {
+  return value === null || value === undefined || value === "";
+}
+
+/** The sort a press on `column` asks for: ascending first, descending on the next press. */
+function nextSort(sort: DataTableSort | null | undefined, column: string): DataTableSort {
+  const direction =
+    sort?.column === column && sort.direction === "ascending" ? "descending" : "ascending";
+  return { column, direction };
+}
+
+export function DataTable<Row>({
+  label,
+  columns,
+  rows,
+  rowId,
+  sort,
+  onSortChange,
+  rowHeight = 40,
+  stickyHeader = false,
+  fullRow,
+}: DataTableProps<Row>): ReactElement | null {
+  if (rows.length === 0) return null;
+
+  const sortDescriptor: SortDescriptor | undefined = sort
+    ? { column: sort.column, direction: sort.direction }
+    : undefined;
+
+  const table = (
+    <Table
+      aria-label={label}
+      sortDescriptor={sortDescriptor}
+      onSortChange={(descriptor) => onSortChange?.(nextSort(sort, String(descriptor.column)))}
+    >
+      <Table.Header>
+        {columns.map((column, index) => (
+          <Table.Head
+            key={column.key}
+            id={column.key}
+            isRowHeader={index === 0}
+            label={column.header}
+            numeric={isEnd(column)}
+            allowsSorting={column.sortable === true}
+            className={cx(
+              stickyHeader && "sticky top-0 z-2 bg-surface-subtle",
+              column.pinned && (stickyHeader ? "sticky left-0 z-3 bg-surface-subtle" : PINNED),
+            )}
+          />
+        ))}
+      </Table.Header>
+      <Table.Body>
+        {rows.map((row) => {
+          const open = fullRow?.(row);
+          const id = rowId(row);
+          if (open !== null && open !== undefined && open !== false) {
+            return (
+              <Table.Row key={id} id={id} className="h-auto">
+                <Table.Cell colSpan={columns.length}>{open}</Table.Cell>
+              </Table.Row>
+            );
+          }
+          return (
+            <Table.Row key={id} id={id} className={ROW_HEIGHT[rowHeight]}>
+              {columns.map((column) => {
+                const value = column.cell(row);
+                return (
+                  <Table.Cell
+                    key={column.key}
+                    numeric={column.numeric === true}
+                    className={cx(
+                      column.align === "end" && !column.numeric && "text-right",
+                      column.pinned && PINNED,
+                    )}
+                  >
+                    {isMissing(value) ? "–" : value}
+                  </Table.Cell>
+                );
+              })}
+            </Table.Row>
+          );
+        })}
+      </Table.Body>
+    </Table>
+  );
+
+  if (stickyHeader) return <div className={WRAPPER}>{table}</div>;
+
+  return (
+    <div
+      role="region"
+      aria-label={label}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+      className={cx("overflow-x-auto outline-focus-ring focus-visible:outline-2", WRAPPER)}
+    >
+      {table}
+    </div>
+  );
+}

@@ -1,5 +1,4 @@
 import type { ComponentPropsWithRef, Ref, TdHTMLAttributes, ThHTMLAttributes } from "react";
-import { createContext, useContext } from "react";
 import { ArrowDown, ChevronSelectorVertical } from "@untitledui/icons";
 import type {
   CellProps as AriaCellProps,
@@ -20,29 +19,25 @@ import {
 import { Missing } from "@/components/gap/Missing";
 import { cx } from "@/utils/cx";
 
-const TableContext = createContext<{ size: "sm" | "md" }>({ size: "md" });
-
 interface TableRootProps
   extends AriaTableProps, Omit<ComponentPropsWithRef<"table">, "className" | "slot" | "style"> {
-  /** Controls the density of the header, rows and cells. */
+  /** Kept for callers; header and rows are one height (40 px, §1.7.6). */
   size?: "sm" | "md";
 }
 
-const TableRoot = ({ className, size = "md", ...props }: TableRootProps) => {
+const TableRoot = ({ className, ...props }: TableRootProps) => {
   return (
-    <TableContext.Provider value={{ size }}>
-      <div className="overflow-x-auto">
-        <AriaTable
-          className={(state) =>
-            cx(
-              "w-full overflow-x-hidden",
-              typeof className === "function" ? className(state) : className,
-            )
-          }
-          {...props}
-        />
-      </div>
-    </TableContext.Provider>
+    <div className="overflow-x-auto">
+      <AriaTable
+        className={(state) =>
+          cx(
+            "w-full overflow-x-hidden",
+            typeof className === "function" ? className(state) : className,
+          )
+        }
+        {...props}
+      />
+    </div>
   );
 };
 TableRoot.displayName = "Table";
@@ -51,7 +46,7 @@ interface TableHeaderProps<T extends object>
   extends
     AriaTableHeaderProps<T>,
     Omit<ComponentPropsWithRef<"thead">, "children" | "className" | "slot" | "style"> {
-  /** Controls the height of the header row. Falls back to the size inherited from the table. */
+  /** Kept for callers; header and rows are one height (40 px, §1.7.6). */
   size?: "sm" | "md";
 }
 
@@ -59,22 +54,18 @@ const TableHeader = <T extends object>({
   columns,
   children,
   className,
-  size: sizeProp,
   ...props
 }: TableHeaderProps<T>) => {
-  const context = useContext(TableContext);
-  const size = sizeProp ?? context.size;
-
   return (
     <AriaTableHeader
       {...props}
       className={(state) =>
         cx(
-          "relative bg-secondary",
-          size === "sm" ? "h-9" : "h-11",
+          "relative bg-surface-subtle",
+          "h-10",
 
           // Row border—using an "after" pseudo-element to avoid the border taking up space.
-          "[&>tr>th]:after:pointer-events-none [&>tr>th]:after:absolute [&>tr>th]:after:inset-x-0 [&>tr>th]:after:bottom-0 [&>tr>th]:after:h-px [&>tr>th]:after:bg-border-secondary [&>tr>th]:focus-visible:after:bg-transparent",
+          "[&>tr>th]:after:pointer-events-none [&>tr>th]:after:absolute [&>tr>th]:after:inset-x-0 [&>tr>th]:after:bottom-0 [&>tr>th]:after:h-px [&>tr>th]:after:bg-border-hairline [&>tr>th]:focus-visible:after:bg-transparent",
 
           typeof className === "function" ? className(state) : className,
         )
@@ -97,15 +88,13 @@ interface TableHeadProps
 }
 
 const TableHead = ({ className, label, numeric, children, ...props }: TableHeadProps) => {
-  const { size } = useContext(TableContext);
-
   return (
     <AriaColumn
       {...props}
       className={(state) =>
         cx(
           "relative p-0 py-2 outline-hidden focus-visible:z-1 focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-bg-primary focus-visible:ring-inset",
-          size === "sm" ? "px-5" : "px-6",
+          "px-4",
           state.allowsSorting && "cursor-pointer",
           typeof className === "function" ? className(state) : className,
         )
@@ -147,7 +136,7 @@ interface TableRowProps<T extends object>
       ComponentPropsWithRef<"tr">,
       "children" | "className" | "onClick" | "slot" | "style" | "id"
     > {
-  /** Controls the height of the row. Falls back to the size inherited from the table. */
+  /** Kept for callers; header and rows are one height (40 px, §1.7.6). */
   size?: "sm" | "md";
 }
 
@@ -155,22 +144,18 @@ const TableRow = <T extends object>({
   columns,
   children,
   className,
-  size: sizeProp,
   ...props
 }: TableRowProps<T>) => {
-  const context = useContext(TableContext);
-  const size = sizeProp ?? context.size;
-
   return (
     <AriaRow
       {...props}
       className={(state) =>
         cx(
           "relative outline-focus-ring transition-colors after:pointer-events-none hover:bg-secondary focus-visible:outline-2 focus-visible:-outline-offset-2",
-          size === "sm" ? "h-14" : "h-18",
+          "h-10",
 
           // Row border—using an "after" pseudo-element to avoid the border taking up space.
-          "[&>td]:after:absolute [&>td]:after:inset-x-0 [&>td]:after:bottom-0 [&>td]:after:h-px [&>td]:after:w-full [&>td]:after:bg-border-secondary last:[&>td]:after:hidden [&>td]:focus-visible:after:opacity-0 focus-visible:[&>td]:after:opacity-0",
+          "[&>td]:after:absolute [&>td]:after:inset-x-0 [&>td]:after:bottom-0 [&>td]:after:h-px [&>td]:after:w-full [&>td]:after:bg-border-hairline last:[&>td]:after:hidden [&>td]:focus-visible:after:opacity-0 focus-visible:[&>td]:after:opacity-0",
 
           typeof className === "function" ? className(state) : className,
         )
@@ -193,16 +178,13 @@ interface TableCellProps
 
 /** Null, undefined and empty-string children are missing figures, and is drawn as "n.a." (never as 0). */
 const TableCell = ({ className, children, numeric, ...props }: TableCellProps) => {
-  const { size } = useContext(TableContext);
-
   return (
     <AriaCell
       {...props}
       className={(state) =>
         cx(
           "relative text-sm text-tertiary outline-focus-ring focus-visible:z-1 focus-visible:outline-2 focus-visible:-outline-offset-2",
-          size === "sm" && "px-5 py-3",
-          size === "md" && "px-6 py-4",
+          "px-4 py-2",
           numeric && "text-right tabular-nums",
 
           typeof className === "function" ? className(state) : className,
