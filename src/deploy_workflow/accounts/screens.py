@@ -262,8 +262,13 @@ CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications(account, i
 """
 
 
-def _public(row: sqlite3.Row) -> dict[str, Any]:
+def _public(row: sqlite3.Row, viewer: int | None = None) -> dict[str, Any]:
+    """The screen as read by `viewer`. The owner's ``notify`` (the levels they watch) is theirs
+    alone: another account's read of a shared screen omits it. ``viewer=None`` is the owner's
+    own record, for the evaluator."""
     record = json.loads(row["record"])
+    if viewer is not None and viewer != row["owner"]:
+        record = {k: v for k, v in record.items() if k != "notify"}
     return {
         "id": row["id"],
         "owner": row["owner"],
@@ -314,7 +319,7 @@ class Store:
                 " ORDER BY (owner = ?) DESC, desk_default DESC, created_at, id",
                 (account, account),
             ).fetchall()
-        return [_public(row) for row in rows]
+        return [_public(row, account) for row in rows]
 
     @staticmethod
     def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:
@@ -335,7 +340,7 @@ class Store:
                 raise ScreenError(f"an account keeps at most {MAX_SCREENS} screens")
             screen_id = uuid.uuid4().hex
             self._insert(db, screen_id, account, clean, now)
-            return _public(self._visible(db, account, screen_id))
+            return _public(self._visible(db, account, screen_id), account)
 
     @staticmethod
     def _insert(
@@ -369,23 +374,26 @@ class Store:
             if body == json.loads(row["record"]) and int(clean["shared"]) == row["shared"]:
                 # Only the desk-default mark moved: the owner's filters, revision and baseline stay.
                 db.execute("UPDATE screens SET desk_default=? WHERE id=?", (desk, screen_id))
-                return _public(self._visible(db, account, screen_id))
+                return _public(self._visible(db, account, screen_id), account)
             db.execute(
                 "UPDATE screens SET record=?, shared=?, desk_default=?, revision=revision+1,"
                 " updated_at=? WHERE id=?",
                 (json.dumps(body), int(clean["shared"]), desk, now.isoformat(), screen_id),
             )
             db.execute("DELETE FROM baselines WHERE screen_id = ?", (screen_id,))
-            return _public(self._visible(db, account, screen_id))
+            return _public(self._visible(db, account, screen_id), account)
 
     @staticmethod
     def _desk_only(row: sqlite3.Row, clean: dict[str, Any], *, admin: bool) -> dict[str, Any]:
         """Another account's shared screen: an Admin may change only its ``deskDefault``."""
         stored = _public(row)
-        same = all(clean[key] == stored[key] for key in clean if key != "deskDefault")
+        # The owner's notify is not shown to this account, so it is not compared; it stays stored.
+        same = all(
+            clean[key] == stored[key] for key in clean if key not in ("deskDefault", "notify")
+        )
         if not admin or not same:
             raise Forbidden("only the owner may change a shared screen")
-        return {**clean, "deskDefault": clean["deskDefault"]}
+        return {**clean, "notify": stored["notify"]}
 
     def delete(self, account: int, screen_id: str) -> None:
         with self._write() as db:

@@ -25,12 +25,17 @@ type TypedState = {
   reason?: string;
   unknownFields?: number;
 };
+/** The Library's run state word for a published run, computed by the server (R17-18). */
+type RunState = "Delivered" | "Partial" | "Test preview";
 export type CoverageRun = {
   key: string;
   folder: string;
   asOf: string | null;
   pathway: string | null;
   pathwayTitle: string | null;
+  /** The Library's state word for the run, always written by the server (R17-18); optional in the
+   * type so replies read before it was added still parse. Screens save and filter on it. */
+  state?: RunState;
   /** How many other runs of the issuer share this run's as-of date. */
   sharedWith?: number;
   cells: Record<string, Cell>;

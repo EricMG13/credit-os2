@@ -16,6 +16,7 @@ import dataclasses
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -33,6 +34,7 @@ from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
 
+from . import coverage_typed
 from .screen_periods import change_label
 
 if TYPE_CHECKING:
@@ -60,16 +62,27 @@ DIRECTION: Mapping[str, str] = {
     "cp-1/revenue-and-ebitda/adjusted-ebitda": "higher",
     "cp-3c/refinancing-need/committed-resources": "higher",
 }
-TYPED_DIRECTION: Mapping[str, str] = {
-    "net leverage": "lower",
-    "gross leverage": "lower",
-    "interest cover": "higher",
-    "undrawn committed facilities": "higher",
-    "revenue": "higher",
-    "EBITDA adjusted": "higher",
-    "tightest test headroom": "higher",
-    "notches to next trigger": "higher",
+# Typed fields, keyed by module then base name, exactly as `coverage/direction.ts` TYPED_DIRECTION
+# (R15-29): a module writes its own scale, so CP-2 levels and CP-2A stressed figures have none.
+# tests/test_screens_membership_cases.py fails on any difference between the two tables.
+TYPED_DIRECTION: Mapping[str, Mapping[str, str]] = {
+    "cp-1": {
+        "net leverage": "lower",
+        "gross leverage": "lower",
+        "interest cover": "higher",
+        "undrawn committed facilities": "higher",
+        "revenue": "higher",
+        "EBITDA adjusted": "higher",
+    },
+    "cp-4": {"tightest test headroom": "higher"},
+    "cp-2h": {"notches to next trigger": "higher"},
 }
+_SLUG = re.compile(r"[^a-z0-9]+")
+TENOR_3Y = "3 to 5 years"
+_SENIORITY = ("1l", "2l", "secured", "unsecured")
+LIQUIDITY = "liquidity"
+_CASH = "cp-1/coverage-data/cash"
+_UNDRAWN = "cp-1/coverage-data/undrawn-committed-facilities"
 
 # ---------------------------------------------------------------- reading the reply
 
@@ -109,21 +122,59 @@ class _Reply:
 
     def figure(self, field: str, issuer: str) -> Decimal | None:
         """The issuer's one figure for the field in the group; None when none or two disagree."""
-        found = {
-            _number(f["text"]) for f in self._in(self.facts.get((field, issuer), []), self.group)
-        }
-        return found.pop() if len(found) == 1 else None
+        return _number(self.figure_text(field, issuer))
 
     def figure_text(self, field: str, issuer: str) -> str | None:
         found = {f["text"] for f in self._in(self.facts.get((field, issuer), []), self.group)}
         figures = {_number(t) for t in found}
         return min(found) if len(figures) == 1 else None
 
-    def direction(self, field: str) -> str | None:
-        record = self.labels.get(field, {})
-        if record.get("typed"):
-            return TYPED_DIRECTION.get(str(record.get("label")))
-        return DIRECTION.get(field)
+    def _cell(self, field: str, issuer: str) -> tuple[Decimal, str] | None:
+        """The issuer's one figure for the field in the group, with its stated unit."""
+        found = {
+            (number, str(f.get("unit") or ""))
+            for f in self._in(self.facts.get((field, issuer), []), self.group)
+            if (number := _number(f["text"])) is not None
+        }
+        return found.pop() if len(found) == 1 else None
+
+    def liquidity(self, issuer: str) -> Decimal | None:
+        """Cash plus undrawn committed facilities in the group (R16-4, R17-22), summed exactly;
+        None where either is missing or their stated units differ."""
+        cash, undrawn = self._cell(_CASH, issuer), self._cell(_UNDRAWN, issuer)
+        if cash is None or undrawn is None or cash[1] != undrawn[1]:
+            return None
+        return cash[0] + undrawn[0]
+
+    def three_year(self, issuer: str) -> Mapping[str, Any] | None:
+        """The issuer's 3Y instrument (R16-1): within its most senior seniority, the instrument in
+        the `3 to 5 years` bucket (larger size, then earlier file row); None where there is none."""
+        held = [one for one in self.instruments if one.get("issuer") == issuer]
+        if not held:
+            return None
+        top = _rank(min(held, key=_senior))
+        same = [one for one in held if _rank(one) == top and one.get("tenor") == TENOR_3Y]
+        return min(same, key=_senior, default=None)
+
+    @staticmethod
+    def direction(field: str) -> str | None:
+        """The ruled direction of a field, as `direction.ts` `directionOf`: the chart table by id;
+        a typed id (`<module>/coverage-data/<slug>`) by its module's own table; a bare base name
+        in any module's."""
+        if field in DIRECTION:
+            return DIRECTION[field]
+        parts = field.split("/")
+        if len(parts) == 3 and parts[1] == "coverage-data":
+            table = TYPED_DIRECTION.get(parts[0], {})
+            return next(
+                (
+                    w
+                    for n, w in table.items()
+                    if _SLUG.sub("-", n.casefold()).strip("-") == parts[2]
+                ),
+                None,
+            )
+        return next((t[field] for t in TYPED_DIRECTION.values() if field in t), None)
 
     def trend_word(self, field: str, issuer: str, span: str) -> str | None:
         """better, worse or no change between the group's figure and the one a year (YoY) or a
@@ -161,28 +212,70 @@ def _in_range(value: Decimal | None, bounds: Mapping[str, str | None]) -> bool:
 
 
 def _rating_ok(view: _Reply, issuer: str, rating: Mapping[str, Any]) -> bool:
+    """What the page's `ratingFilterValue` compares (R17-21): composite, the A-6 bucket (the
+    composite symbol is kept as well); one agency, its rating without the watch mark (carried
+    separately, R15-27), `NR` where it gives none. An issuer the market read does not hold has no
+    rating known, and is no member."""
     found = view.market_issuers.get(issuer)
     if found is None:
         return False
     values = set(rating["values"])
     if rating["basis"] == "composite":
         return bool({found.get("composite"), found.get("bucket")} & values)
-    held = {a["agency"]: a["rating"] for a in found.get("agencies", [])}
-    given = held.get(_AGENCY[rating["basis"]])
-    return (given or "NR") in values
+    held = {a["agency"]: a for a in found.get("agencies", [])}.get(_AGENCY[rating["basis"]])
+    if held is None:
+        return "NR" in values
+    written, watch = str(held["rating"]), held.get("watch")
+    return (
+        written[: -len(watch)].rstrip() if watch and written.endswith(watch) else written
+    ) in values
+
+
+def _rank(instrument: Mapping[str, Any]) -> int:
+    """0 for 1L, 1 for 2L, 2 secured, 3 unsecured, 4 any other text, from the market's group."""
+    text = str(instrument.get("seniorityGroup") or instrument.get("seniority") or "")
+    word = text.strip().lower()
+    return _SENIORITY.index(word) if word in _SENIORITY else len(_SENIORITY)
+
+
+def _senior(instrument: Mapping[str, Any]) -> tuple[int, bool, Decimal, int]:
+    """More senior first, the larger size next (a missing size last), the earlier file row last."""
+    size = _number((instrument.get("size") or {}).get("text"))
+    return (
+        _rank(instrument),
+        size is None,
+        -size if size is not None else Decimal(0),
+        int(instrument.get("line", 0)),
+    )
+
+
+def _market_number(value: object) -> Decimal | None:
+    """A market value as written with one trailing percent sign removed; None when missing."""
+    if not isinstance(value, Mapping) or value.get("missing"):
+        return None
+    text = str(value.get("text") or "").strip()
+    return _number(text.removesuffix("%"))
 
 
 def _instrument_ok(view: _Reply, issuer: str, filters: Mapping[str, Any]) -> bool:
+    """A tenor filter keeps an issuer holding an instrument in a chosen bucket; a `dm`, `spread`
+    or `yield` range reads the issuer's 3Y instrument (R17-22), none being no figure."""
     ranges = {k: v for k, v in filters["ranges"].items() if k in MARKET_MEASURES}
-    tenor = filters["tenor"]
-    if not ranges and not tenor:
+    if filters["tenor"] and not any(
+        one.get("issuer") == issuer and one.get("tenor") in filters["tenor"]
+        for one in view.instruments
+    ):
+        return False
+    if not ranges:
         return True
-    for one in view.instruments:
-        if one.get("issuer") != issuer or (tenor and one.get("tenor") not in tenor):
-            continue
-        if all(_in_range(_number((one.get(m) or {}).get("text")), b) for m, b in ranges.items()):
-            return True
-    return False
+    held = view.three_year(issuer)
+    return held is not None and all(
+        _in_range(_market_number(held.get(m)), b) for m, b in ranges.items()
+    )
+
+
+def _range_figure(view: _Reply, issuer: str, field: str) -> Decimal | None:
+    return view.liquidity(issuer) if field == LIQUIDITY else view.figure(field, issuer)
 
 
 def _issuer_ok(
@@ -199,7 +292,7 @@ def _issuer_ok(
         not filters["news7d"] or (news.get(key) or {}).get("count7d", 0) >= 1,
         _instrument_ok(view, key, filters),
         all(
-            _in_range(view.figure(field, key), bounds)
+            _in_range(_range_figure(view, key, field), bounds)
             for field, bounds in filters["ranges"].items()
             if field not in MARKET_MEASURES
         ),
@@ -531,6 +624,27 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def level_fields() -> frozenset[str]:
+    """The ids a notification level may name (R17-2, R17-23): the typed Coverage data fields that
+    hold a number. Not `dm`, `spread` or `yield` (market measures, which no level reads), not a
+    text or date field and not a chart id."""
+    return frozenset(
+        coverage_typed.field_id(module, base)
+        for module, fields in coverage_typed.MODULE_FIELDS.items()
+        for base, family in fields.items()
+        if family not in coverage_typed.TEXT_UNITS
+    )
+
+
+def _check_levels(body: Any) -> None:
+    """400 for a level on an id that is not a numeric typed field; other faults are the store's."""
+    levels = _guard(lambda: store_mod.validate(body))["notify"]["levels"]
+    allowed = level_fields()
+    for level in levels:
+        if level["field"] not in allowed:
+            raise http_base.refuse(400, "a level takes a numeric Coverage data field id")
+
+
 def _screens_reply(
     handler: http_base.Handler, path: str, store: store_mod.Store, account: account_store.Account
 ) -> http_base.Reply:
@@ -540,6 +654,7 @@ def _screens_reply(
             return http_base.Reply(200, {"screens": store.listing(account.id)})
         if handler.command == "POST":
             body = handler.json_body(_MAX_BODY)
+            _check_levels(body)
             made = _guard(lambda: store.create(account.id, admin=admin, record=body, now=_now()))
             return http_base.Reply(200, made)
         raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
@@ -548,6 +663,7 @@ def _screens_reply(
         raise http_base.refuse(404, "no such screen")
     if handler.command == "PUT":
         body = handler.json_body(_MAX_BODY)
+        _check_levels(body)
         done = _guard(
             lambda: store.update(
                 account.id, admin=admin, screen_id=screen_id, record=body, now=_now()

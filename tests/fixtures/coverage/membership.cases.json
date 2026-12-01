@@ -1,0 +1,124 @@
+{
+  "about": "Shared answer key for saved-screen membership (R17-24). Each case: a reply fragment (the /connected/coverage fields the rules read), the screen's filters, and the issuer keys that must be members. Expected keys are written by hand from the rulings (R17-18..23), never computed. Run by tests/test_screens_membership_cases.py over screens.members now, and by a vitest over the page's filterRows when R16 merges R17.",
+  "cases": [
+    {
+      "name": "a-state-delivered-keeps-A-drops-B",
+      "reply": {
+        "issuers": [
+          {"key": "a", "name": "A", "sector": "Industrials", "runs": [{"key": "ra", "pathway": "credit_snapshot", "pathwayTitle": "Credit Snapshot", "state": "Delivered"}]},
+          {"key": "b", "name": "B", "sector": "Industrials", "runs": [{"key": "rb", "pathway": "lite_credit_assessment", "pathwayTitle": "Lite Credit Assessment", "state": "Partial"}]}
+        ],
+        "fields": [], "facts": [],
+        "periodGroups": {"groups": [], "opens": null}
+      },
+      "filters": {"state": ["Delivered"]},
+      "members": ["a"]
+    },
+    {
+      "name": "b-pathway-id-keeps-A-drops-B",
+      "reply": {
+        "issuers": [
+          {"key": "a", "name": "A", "sector": "Industrials", "runs": [{"key": "ra", "pathway": "credit_snapshot", "pathwayTitle": "Credit Snapshot", "state": "Delivered"}]},
+          {"key": "b", "name": "B", "sector": "Industrials", "runs": [{"key": "rb", "pathway": "lite_credit_assessment", "pathwayTitle": "Lite Credit Assessment", "state": "Partial"}]}
+        ],
+        "fields": [], "facts": [],
+        "periodGroups": {"groups": [], "opens": null}
+      },
+      "filters": {"pathway": ["credit_snapshot"]},
+      "members": ["a"]
+    },
+    {
+      "name": "c-trend-cp2a-interest-cover-has-no-direction",
+      "reply": {
+        "issuers": [{"key": "a", "name": "A", "sector": "Industrials", "runs": [{"key": "ra", "pathway": "credit_snapshot", "state": "Delivered"}]}],
+        "fields": [{"id": "cp-2a/coverage-data/interest-cover", "module": "CP-2A", "group": "Coverage data", "label": "interest cover", "kind": "number", "series": "period", "typed": true}],
+        "facts": [
+          {"field": "cp-2a/coverage-data/interest-cover", "issuer": "a", "run": "ra", "period": "FY2023", "row": null, "text": "2.0", "at": 2.0, "gap": false, "unit": "x", "group": "FY/2023-Q4"},
+          {"field": "cp-2a/coverage-data/interest-cover", "issuer": "a", "run": "ra", "period": "FY2024", "row": null, "text": "2.5", "at": 2.5, "gap": false, "unit": "x", "group": "FY/2024-Q4"}
+        ],
+        "periodGroups": {"groups": [
+          {"id": "FY/2024-Q4", "members": [{"issuer": "a", "period": "FY2024"}]},
+          {"id": "FY/2023-Q4", "members": [{"issuer": "a", "period": "FY2023"}]}
+        ], "opens": "FY/2024-Q4"}
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {"trend": {"field": "cp-2a/coverage-data/interest-cover", "span": "YoY", "word": "better"}},
+      "members": []
+    },
+    {
+      "name": "c-trend-cp1-interest-cover-higher-is-better",
+      "reply": {
+        "issuers": [{"key": "a", "name": "A", "sector": "Industrials", "runs": [{"key": "ra", "pathway": "credit_snapshot", "state": "Delivered"}]}],
+        "fields": [{"id": "cp-1/coverage-data/interest-cover", "module": "CP-1", "group": "Coverage data", "label": "interest cover", "kind": "number", "series": "period", "typed": true}],
+        "facts": [
+          {"field": "cp-1/coverage-data/interest-cover", "issuer": "a", "run": "ra", "period": "FY2023", "row": null, "text": "2.0", "at": 2.0, "gap": false, "unit": "x", "group": "FY/2023-Q4"},
+          {"field": "cp-1/coverage-data/interest-cover", "issuer": "a", "run": "ra", "period": "FY2024", "row": null, "text": "2.5", "at": 2.5, "gap": false, "unit": "x", "group": "FY/2024-Q4"}
+        ],
+        "periodGroups": {"groups": [
+          {"id": "FY/2024-Q4", "members": [{"issuer": "a", "period": "FY2024"}]},
+          {"id": "FY/2023-Q4", "members": [{"issuer": "a", "period": "FY2023"}]}
+        ], "opens": "FY/2024-Q4"}
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {"trend": {"field": "cp-1/coverage-data/interest-cover", "span": "YoY", "word": "better"}},
+      "members": ["a"]
+    },
+    {
+      "name": "d-moodys-b2-on-watch-keeps-the-symbol",
+      "reply": {
+        "issuers": [{"key": "a", "name": "A", "sector": "Industrials", "runs": [{"key": "ra", "pathway": "credit_snapshot", "state": "Delivered"}]}],
+        "fields": [], "facts": [],
+        "periodGroups": {"groups": [], "opens": null},
+        "market": {"readAt": "2026-12-01T09:00:00+00:00", "instruments": [],
+          "issuers": {"a": {"composite": "B", "bucket": "B", "agencies": [{"agency": "Moody's", "rating": "B2 *-", "date": null, "watch": "*-"}]}}}
+      },
+      "filters": {"rating": {"basis": "moodys", "values": ["B2"]}},
+      "members": ["a"]
+    },
+    {
+      "name": "e-liquidity-min-100-cash-plus-undrawn-same-unit",
+      "reply": {
+        "issuers": [
+          {"key": "a", "name": "A", "sector": "Industrials", "runs": [{"key": "ra", "pathway": "credit_snapshot", "state": "Delivered"}]},
+          {"key": "b", "name": "B", "sector": "Industrials", "runs": [{"key": "rb", "pathway": "credit_snapshot", "state": "Delivered"}]},
+          {"key": "c", "name": "C", "sector": "Industrials", "runs": [{"key": "rc", "pathway": "credit_snapshot", "state": "Delivered"}]}
+        ],
+        "fields": [
+          {"id": "cp-1/coverage-data/cash", "module": "CP-1", "group": "Coverage data", "label": "cash", "kind": "number", "series": "period", "typed": true},
+          {"id": "cp-1/coverage-data/undrawn-committed-facilities", "module": "CP-1", "group": "Coverage data", "label": "undrawn committed facilities", "kind": "number", "series": "period", "typed": true}
+        ],
+        "facts": [
+          {"field": "cp-1/coverage-data/cash", "issuer": "a", "run": "ra", "period": "FY2024", "row": null, "text": "60", "at": 60, "gap": false, "unit": "USD millions", "group": "FY/2024-Q4"},
+          {"field": "cp-1/coverage-data/undrawn-committed-facilities", "issuer": "a", "run": "ra", "period": "FY2024", "row": null, "text": "50", "at": 50, "gap": false, "unit": "USD millions", "group": "FY/2024-Q4"},
+          {"field": "cp-1/coverage-data/cash", "issuer": "b", "run": "rb", "period": "FY2024", "row": null, "text": "60", "at": 60, "gap": false, "unit": "USD millions", "group": "FY/2024-Q4"},
+          {"field": "cp-1/coverage-data/cash", "issuer": "c", "run": "rc", "period": "FY2024", "row": null, "text": "60", "at": 60, "gap": false, "unit": "USD millions", "group": "FY/2024-Q4"},
+          {"field": "cp-1/coverage-data/undrawn-committed-facilities", "issuer": "c", "run": "rc", "period": "FY2024", "row": null, "text": "50", "at": 50, "gap": false, "unit": "EUR millions", "group": "FY/2024-Q4"}
+        ],
+        "periodGroups": {"groups": [
+          {"id": "FY/2024-Q4", "members": [{"issuer": "a", "period": "FY2024"}, {"issuer": "b", "period": "FY2024"}, {"issuer": "c", "period": "FY2024"}]}
+        ], "opens": "FY/2024-Q4"}
+      },
+      "periodGroup": "FY/2024-Q4",
+      "filters": {"ranges": {"liquidity": {"min": "100", "max": null}}},
+      "members": ["a"]
+    },
+    {
+      "name": "f-dm-max-300-reads-the-3y-instrument",
+      "reply": {
+        "issuers": [
+          {"key": "a", "name": "A", "sector": "Industrials", "runs": [{"key": "ra", "pathway": "credit_snapshot", "state": "Delivered"}]},
+          {"key": "b", "name": "B", "sector": "Industrials", "runs": [{"key": "rb", "pathway": "credit_snapshot", "state": "Delivered"}]}
+        ],
+        "fields": [], "facts": [],
+        "periodGroups": {"groups": [], "opens": null},
+        "market": {"readAt": "2026-12-01T09:00:00+00:00", "issuers": {},
+          "instruments": [
+            {"issuer": "a", "line": 2, "instrument": "A 2029", "seniority": "1L", "seniorityGroup": "1L", "tenor": "3 to 5 years", "price": {"missing": true}, "size": {"text": "500"}, "dm": {"text": "250", "unit": "bps"}, "spread": {"missing": true, "unit": "bps"}, "yield": {"missing": true, "unit": "%"}},
+            {"issuer": "b", "line": 3, "instrument": "B 2033", "seniority": "1L", "seniorityGroup": "1L", "tenor": "over 5 years", "price": {"missing": true}, "size": {"text": "500"}, "dm": {"text": "250", "unit": "bps"}, "spread": {"missing": true, "unit": "bps"}, "yield": {"missing": true, "unit": "%"}}
+          ]}
+      },
+      "filters": {"ranges": {"dm": {"min": null, "max": "300"}}},
+      "members": ["a"]
+    }
+  ]
+}

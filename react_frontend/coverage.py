@@ -22,7 +22,7 @@ from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from react_frontend import coverage_market, coverage_peers, coverage_periods, coverage_typed
 from react_frontend import market as market_desk
 from react_frontend import screens as screen_service
-from react_frontend.library_cards import _blocked, _bottom_line, _designated_output
+from react_frontend.library_cards import _blocked, _bottom_line, _designated_output, lead_summary
 
 _LOG = logging.getLogger(__name__)
 MARKET_UNAVAILABLE = "market data unavailable"
@@ -400,6 +400,50 @@ def _run_cells(
     return entry, assessed_outputs
 
 
+_ASSESSMENT_PATHWAYS = ("credit_snapshot", "deep_credit_assessment", "lite_credit_assessment")
+_NOT_A_LEAD = ("CP-3", "CP-6", "CP-8")
+_SHA256 = re.compile(r"[a-f0-9]{64}")
+DELIVERED, PARTIAL, TEST_PREVIEW = "Delivered", "Partial", "Test preview"
+
+
+def _published_lead(
+    workspace: dict[str, Any], record: dict[str, Any], key: str
+) -> dict[str, Any] | None:
+    """The Library's `publishedLead` (issuerEntry.ts `leadIdentity`): the verified publication's
+    reader-visible lead, with a located passage and not a decision module's."""
+    if record.get("publicationVerified") is not True or record.get("pathway") == "relative_value":
+        return None
+    lead = lead_summary(workspace, record, key)
+    if (
+        lead is None
+        or type(lead.get("line")) is not int
+        or lead["line"] < 1
+        or not _SHA256.fullmatch(str(lead.get("sha256")))
+        or not lead.get("output")
+        or lead.get("module") in _NOT_A_LEAD
+    ):
+        return None
+    return lead
+
+
+def run_state(workspace: dict[str, Any], record: dict[str, Any], key: str, preview: bool) -> str:
+    """The Library's run state word for a published run (R17-18; `libraryRows/group.ts`
+    `runStateOf`): Test preview in a preview; Partial where the run's scope is partial or it is a
+    verified report that is not an issuer assessment (`isIssuerAssessment`); else Delivered."""
+    if preview:
+        return TEST_PREVIEW
+    verified = record.get("publicationVerified") is True
+    scope = (record.get("assessmentScope") or "unverified") if verified else "unverified"
+    lead = _published_lead(workspace, record, key)
+    standard = scope == "standard" and lead is not None
+    pathway = record.get("pathway")
+    assessment = standard and (
+        pathway in _ASSESSMENT_PATHWAYS
+        or (pathway == "custom" and lead is not None and lead["module"] == "CP-2")
+    )
+    return PARTIAL if scope == "partial" or (verified and not assessment) else DELIVERED
+
+
 def _run_facts(
     workspace: dict[str, Any],
     assessed_outputs: list[tuple[str, dict[str, Any]]],
@@ -614,6 +658,7 @@ def coverage(
         key, record = by_folder[catalogued["id"]]
         records[key] = record
         entry, assessed[key] = _run_cells(workspace, key, record, catalogued, fixed_columns)
+        entry["state"] = run_state(workspace, record, key, bool(snapshot.get("preview")))
         issuer_key = str(record.get("issuerKey") or record["folder"])
         issuer = issuers.setdefault(
             issuer_key,

@@ -273,11 +273,12 @@ def test_rating_filter_by_composite_bucket_agency_and_nr() -> None:
     assert _members(comp("NR", basis="sp"), reply) == {"b", "c"}
 
 
-def test_tenor_and_dm_ranges_apply_to_the_same_instrument() -> None:
+def test_dm_ranges_read_the_3y_instrument_and_tenor_any_instrument() -> None:
     reply = _reply([], also=["a", "b", "c"], market=_market())
     both = _screen(tenor=["3 to 5 years"], ranges={"dm": {"min": "400", "max": None}})
-    assert _members(both, reply) == set()  # a's 500 bps note is over 5 years
-    assert _members(_screen(ranges={"dm": {"min": "400", "max": None}}), reply) == {"a"}
+    assert _members(both, reply) == set()  # a's 3Y instrument is 350 bps
+    # R17-22: a range reads the 3Y instrument (350), not a's 500 bps note over 5 years
+    assert _members(_screen(ranges={"dm": {"min": "400", "max": None}}), reply) == set()
     assert _members(_screen(tenor=["3 to 5 years"]), reply) == {"a", "c"}
     assert _members(_screen(ranges={"dm": {"min": "0", "max": "1000"}}), reply) == {
         "a"

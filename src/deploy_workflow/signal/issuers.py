@@ -554,15 +554,15 @@ def unmatched(issuers_held: Sequence[Issuer], library: Sequence[LibraryIssuer]) 
 
 
 def set_library_key(db: sqlite3.Connection, issuer_id: int, key: str | None) -> None:
-    """Write (or clear, with None) an issuer's explicit library key; nothing else changes."""
-    old = get(db, issuer_id)
-    edit_issuer(
-        db,
-        issuer_id,
-        Form(old.name, old.aliases, old.cik, key),
-        "library link",
-        keep=frozenset({"aliases", "cik"}),
-    )
+    """Write (or clear, with None) an issuer's explicit library key; nothing else changes. Only
+    `library_key` is written, inside the write transaction, so a name or alias another writer
+    commits meanwhile is not reverted. The key is checked, then the id looked up (404), first."""
+    checked = _key(key)
+    get(db, issuer_id)
+    with _write_transaction(db):
+        done = db.execute("UPDATE issuers SET library_key=? WHERE id=?", (checked, issuer_id))
+        if done.rowcount == 0:  # removed since the lookup
+            raise Missing(f"no issuer with id {issuer_id}")
 
 
 def of_source(db: sqlite3.Connection, source_id: int) -> Issuer | None:
