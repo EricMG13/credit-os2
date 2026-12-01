@@ -11,6 +11,8 @@ const GROUP = "FY/2024-Q3";
 
 type Spec = {
   key: string;
+  cash?: [string, string];
+  undrawn?: [string, string];
   net?: string;
   cover?: string;
   dm?: { text: string; seniority?: string; tenor?: string; bucket?: string };
@@ -36,6 +38,8 @@ function build(specs: Spec[], more: Partial<Data> = {}): Data {
   const facts = specs.flatMap((s) => [
     ...(s.net ? [fact(s.key, NET, s.net, "x")] : []),
     ...(s.cover ? [fact(s.key, COVER, s.cover, "x")] : []),
+    ...(s.cash ? [fact(s.key, "cp-1/coverage-data/cash", s.cash[0], s.cash[1])] : []),
+    ...(s.undrawn ? [fact(s.key, "cp-1/coverage-data/undrawn-committed-facilities", s.undrawn[0], s.undrawn[1])] : []),
   ]);
   const instruments = specs.flatMap((s, at) =>
     s.dm
@@ -56,6 +60,8 @@ function build(specs: Spec[], more: Partial<Data> = {}): Data {
     fields: [
       { id: NET, module: "CP-1", group: "Coverage data", label: "net leverage", kind: "number", series: "period" },
       { id: COVER, module: "CP-1", group: "Coverage data", label: "interest cover", kind: "number", series: "period" },
+      { id: "cp-1/coverage-data/cash", module: "CP-1", group: "Coverage data", label: "cash", kind: "number", series: "period" },
+      { id: "cp-1/coverage-data/undrawn-committed-facilities", module: "CP-1", group: "Coverage data", label: "undrawn committed facilities", kind: "number", series: "period" },
     ],
     facts,
     periodGroups: {
@@ -93,7 +99,7 @@ function serve(body: Data, screens: unknown = null) {
         address.includes("/connected/screens")
           ? screens === null
             ? new Response("{}", { status: 404 })
-            : new Response(JSON.stringify(screens), { status: 200 })
+            : new Response(JSON.stringify({ screens }), { status: 200 })
           : new Response(JSON.stringify(body), { status: 200 }),
       ),
     ),
@@ -255,4 +261,21 @@ it("draws a dash for news until the reply carries it", async () => {
   render(<Coverage />);
   const cells = cellsOf(await rowOf("Issuer A"));
   expect(cells[cells.length - 2]?.textContent).toBe("–");
+});
+
+it("sums cash and undrawn facilities as computed liquidity; a missing figure or two units give a dash", async () => {
+  serve(
+    build([
+      { key: "a", cash: ["300", "US$m"], undrawn: ["450", "US$m"] },
+      { key: "b", undrawn: ["450", "US$m"] },
+      { key: "c", cash: ["300", "GBPm"], undrawn: ["450", "US$m"] },
+    ]),
+  );
+  render(<Coverage />);
+  const liquidity = async (name: string) => cellsOf(await rowOf(name))[6];
+  expect((await liquidity("Issuer A"))?.textContent).toContain("$750m");
+  expect((await liquidity("Issuer A"))?.textContent).toContain("computed");
+  expect((await liquidity("Issuer A"))?.querySelector("[title]")?.getAttribute("title")).toContain("cash $300m + undrawn committed facilities $450m, computed");
+  expect((await liquidity("Issuer B"))?.textContent).toBe("–");
+  expect((await liquidity("Issuer C"))?.textContent).toBe("–");
 });

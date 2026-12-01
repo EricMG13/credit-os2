@@ -2,10 +2,10 @@ import { XClose } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { displayNumber } from "@/utils/displayNumber";
 import {
-  cellOf,
   columnStats,
   F_COVER,
-  F_LIQ,
+  LIQUIDITY,
+  shownIn,
   F_NET,
   instrumentsOf,
   marketDrawn,
@@ -45,19 +45,20 @@ function Strip({ stats, value }: { stats: Stats; value: string }) {
   );
 }
 
-function Quartiles({ rows, row, column }: { rows: readonly Row[]; row: Row; column: Column }) {
-  const cell = cellOf(row, column.field ?? "", column.fieldLabel ?? "");
+function Quartiles({ data, rows, row, column }: { data: Reply; rows: readonly Row[]; row: Row; column: Column }) {
+  const shown = shownIn(data, row, column);
+  const cell = { value: shown.value, unit: shown.unit ?? shown.cell?.unit ?? "" };
   const stats = columnStats(rows, column)?.stats ?? null;
-  const unit = cell?.unit ?? "";
+  const unit = cell.unit;
   return (
     <li className="flex flex-col gap-1">
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-small text-text-secondary">{column.fieldLabel}</span>
         <span className="font-medium tabular-nums">
-          {cell?.value == null ? "–" : displayNumber(cell.value, unit, "inline")}
+          {cell.value === null ? "–" : displayNumber(cell.value, unit, "inline")}
         </span>
       </div>
-      {cell?.value != null && stats ? (
+      {cell.value !== null && stats ? (
         <>
           <Strip stats={stats} value={cell.value} />
           <p className="text-caption text-text-secondary">
@@ -67,7 +68,7 @@ function Quartiles({ rows, row, column }: { rows: readonly Row[]; row: Row; colu
         </>
       ) : (
         <p className="text-caption text-text-secondary">
-          {cell?.value == null ? "No figure in this period group." : "Fewer than three issuers have a figure; no quartiles."}
+          {cell.value === null ? "No figure in this period group." : "Fewer than three issuers have a figure; no quartiles."}
         </p>
       )}
     </li>
@@ -78,17 +79,17 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
   const { issuer } = row;
   const run = issuer.runs[0];
   const rating = ratingOf(data, issuer.key);
-  const columns: Column[] = [
+  const columns: Column[] = ([
     [F_NET, "net leverage"],
     [F_COVER, "interest cover"],
-    [F_LIQ, "undrawn committed facilities"],
-  ].map(([field, label]) => ({
-    id: `fact:${field ?? ""}`,
-    label: label ?? "",
+  ] as const).map(([field, label]) => ({
+    id: `fact:${field}`,
+    label,
     numeric: true,
-    field: field ?? "",
-    fieldLabel: label ?? "",
+    field,
+    fieldLabel: label,
   }));
+  columns.push({ id: LIQUIDITY, label: "Liquidity", numeric: true, fieldLabel: "liquidity (cash + undrawn, computed)" });
   const peers = peersOf(data.peers, group.id, issuer.key);
   const news = data.news && Object.hasOwn(data.news, issuer.key) ? data.news[issuer.key] : undefined;
   const held = threeYear(instrumentsOf(data.market, issuer.key));
@@ -124,7 +125,7 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
         <h3 className="mb-2 text-small font-semibold">Against the group</h3>
         <ul className="flex flex-col gap-4">
           {columns.map((column) => (
-            <Quartiles key={column.id} rows={rows} row={row} column={column} />
+            <Quartiles key={column.id} data={data} rows={rows} row={row} column={column} />
           ))}
           <li className="flex flex-col gap-1">
             <div className="flex items-baseline justify-between gap-2">

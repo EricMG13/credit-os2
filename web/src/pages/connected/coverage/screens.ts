@@ -47,8 +47,10 @@ export async function listScreens(signal: AbortSignal): Promise<ScreenRecord[] |
   if (response.status === 404) return null;
   if (!response.ok) throw new Error("Saved screens could not be loaded.");
   const body = (await response.json()) as unknown;
-  const list = Array.isArray(body) ? body : (body as { screens?: unknown } | null)?.screens;
-  return Array.isArray(list) ? (list as ScreenRecord[]) : [];
+  // R17a answers `{"screens": [...]}` (react_frontend/screens.py).
+  const list = (body as { screens?: unknown } | null)?.screens;
+  if (!Array.isArray(list)) throw new Error("Saved screens could not be read.");
+  return list as ScreenRecord[];
 }
 
 /** The record for a screen the reader is looking at (no id or owner: the service gives them). */

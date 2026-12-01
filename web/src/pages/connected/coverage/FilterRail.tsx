@@ -1,5 +1,5 @@
 import { Chip } from "@/components/kit/Chip";
-import { dataFields, F_COVER, F_LIQ, F_NET, TENOR_3Y, type Filters, type RatingBasis, type Reply } from "./model";
+import { dataFields, F_COVER, F_NET, LIQUIDITY, TENOR_3Y, type Filters, type RatingBasis, type Reply } from "./model";
 
 const BASES: readonly { id: RatingBasis; label: string }[] = [
   { id: "composite", label: "Composite" },
@@ -14,7 +14,7 @@ const RANGES = [
   ["yield", "3Y yield (%)"],
   [F_NET, "Net leverage (x)"],
   [F_COVER, "Interest cover (x)"],
-  [F_LIQ, "Liquidity: undrawn facilities"],
+  [LIQUIDITY, "Liquidity: cash + undrawn (computed)"],
 ] as const;
 const WORDS = ["better", "worse", "no change"] as const;
 

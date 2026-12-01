@@ -509,32 +509,3 @@ export function figure(fact: Fact): string {
 export function evidenceLink(run: CoverageRun, fact: Fact): string {
   return `/report/${encodeURIComponent(run.folder)}#evidence/${encodeURIComponent(fact.output)}~${fact.sha256}-${String(fact.line)}`;
 }
-
-const GROUPS_KEY = "credit-os-coverage-groups";
-export type SavedGroup = { name: string; issuers: string[] };
-
-/** Saved groups live in this browser only; unreadable storage is no groups. */
-export function readGroups(): SavedGroup[] {
-  try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(GROUPS_KEY) ?? "[]");
-    if (!Array.isArray(stored)) return [];
-    return stored.filter(
-      (item): item is SavedGroup =>
-        typeof item === "object" &&
-        item !== null &&
-        typeof (item as SavedGroup).name === "string" &&
-        Array.isArray((item as SavedGroup).issuers) &&
-        (item as SavedGroup).issuers.every((key) => typeof key === "string"),
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function writeGroups(groups: readonly SavedGroup[]): void {
-  try {
-    window.localStorage.setItem(GROUPS_KEY, JSON.stringify(groups));
-  } catch {
-    // The groups stay for this visit only.
-  }
-}

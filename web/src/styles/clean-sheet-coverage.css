@@ -253,3 +253,25 @@
     @apply sticky top-4 max-h-[calc(100vh-2rem)] overflow-y-auto;
   }
 }
+
+@layer components {
+  .cs-cov-table tbody td.cs-cov-clip {
+    @apply max-w-[180px] overflow-hidden text-ellipsis whitespace-nowrap;
+  }
+
+  .cs-cov-table tbody td.cs-cov-name {
+    @apply max-w-[220px] leading-tight;
+    display: table-cell;
+  }
+
+  .cs-cov-name a {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .cs-cov-c {
+    @apply ml-0.5 rounded-[var(--cs-radius-chip)] border border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] px-1 text-[10px] font-semibold leading-none text-[var(--cs-accent)];
+  }
+}

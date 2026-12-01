@@ -108,6 +108,7 @@ function Legend({ market }: { market: Market | null | undefined }) {
       <span className="cs-cov-warm">warm</span> and <span className="cs-cov-hot">hot</span> tint a credit figure:
       leverage warm from {x(lw)}, hot from {x(lh)}; interest cover warm under {x(cw)}, hot under {x(ch)}. ▲ ▼ mark a
       figure above or below its group median, computed over the issuers shown; none under three issuers.
+      {" "}c = computed composite of the agency ratings; Liquidity c = cash + undrawn committed facilities, computed.
     </p>
   );
 }

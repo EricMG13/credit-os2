@@ -12,7 +12,7 @@ import {
   type Issuer,
 } from "../coverageData";
 import { changeText } from "../signal";
-import { dec, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
+import { dec, sum, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
 import { groupStats, type GroupStats } from "./cohort";
 import { trend as trendOf, type Trend } from "./direction";
 
@@ -46,7 +46,9 @@ const seniorityOf = (item: MarketInstrument & { seniorityGroup?: string }) =>
 const DATA_GROUP = "Coverage data";
 export const F_NET = "cp-1/coverage-data/net-leverage";
 export const F_COVER = "cp-1/coverage-data/interest-cover";
-export const F_LIQ = "cp-1/coverage-data/undrawn-committed-facilities";
+const F_CASH = "cp-1/coverage-data/cash";
+const F_UNDRAWN = "cp-1/coverage-data/undrawn-committed-facilities";
+export const LIQUIDITY = "liquidity";
 
 export type Row = {
   issuer: Issuer;
@@ -238,7 +240,7 @@ export const DEFAULT_COLUMNS = [
   "mkt:dm",
   `fact:${F_NET}`,
   `fact:${F_COVER}`,
-  `fact:${F_LIQ}`,
+  LIQUIDITY,
   `delta:${F_NET}`,
   "news",
 ] as const;
@@ -255,6 +257,7 @@ export function allColumns(data: Coverage): Column[] {
     { id: "agency:sp", label: "S&P", numeric: false, agency: "sp" },
     { id: "agency:fitch", label: "Fitch", numeric: false, agency: "fitch" },
     { id: "sector", label: "Sector", numeric: false },
+    { id: LIQUIDITY, label: "Liquidity", numeric: true },
     ...MEASURES.map(
       (item): Column => ({ id: `mkt:${item.id}`, label: item.label, numeric: true, measure: item.id }),
     ),
@@ -288,7 +291,6 @@ export function allColumns(data: Coverage): Column[] {
 export const columnLabel = (column: Column) => {
   if (column.id === `fact:${F_NET}`) return "Net lev";
   if (column.id === `fact:${F_COVER}`) return "Int cover";
-  if (column.id === `fact:${F_LIQ}`) return "Liquidity";
   if (column.id === `delta:${F_NET}`) return "Δ Net lev YoY";
   return column.label;
 };
@@ -340,7 +342,7 @@ export function temperature(
 }
 
 /** What a column draws for a row, and the value it sorts and takes statistics on. */
-export type Shown = { text: string; value: Dec | null; cell?: Figure | null };
+export type Shown = { text: string; value: Dec | null; cell?: Figure | null; unit?: string; computedFrom?: string };
 
 export function shownIn(data: Reply, row: Row, column: Column): Shown {
   const key = row.issuer.key;
@@ -352,6 +354,17 @@ export function shownIn(data: Reply, row: Row, column: Column): Shown {
       return { text: row.issuer.sector ?? "–", value: null };
     case "rating":
       return { text: ratingValue(rating, "composite") ?? "NR", value: null };
+    case LIQUIDITY: {
+      const found = liquidityOf(row);
+      if (!found) return { text: "–", value: null };
+      const draw = (item: Figure) => displayNumber(item.value ?? "", item.unit, "grid");
+      return {
+        text: displayNumber(found.value, found.unit, "grid"),
+        value: found.value,
+        unit: found.unit,
+        computedFrom: `cash ${draw(found.cash)} + undrawn committed facilities ${draw(found.undrawn)}, computed`,
+      };
+    }
     case "news": {
       const entry = data.news && Object.hasOwn(data.news, key) ? data.news[key] : undefined;
       return entry
@@ -391,6 +404,21 @@ export function shownIn(data: Reply, row: Row, column: Column): Shown {
     return { text: found?.text ?? "–", value: found?.change ?? null };
   }
   return { text: "–", value: null };
+}
+
+type Liquidity = { value: Dec; unit: string; cash: Figure; undrawn: Figure };
+
+/**
+ * R16-4: liquidity is CP-1 cash plus undrawn committed facilities for the group's period, summed
+ * exactly (coverage-analytics rule 4); null where either is missing or the two units differ.
+ */
+function liquidityOf(row: Row): Liquidity | null {
+  const cash = cellOf(row, F_CASH, "cash");
+  const undrawn = cellOf(row, F_UNDRAWN, "undrawn committed facilities");
+  if (!cash || !undrawn || cash.value === null || undrawn.value === null) return null;
+  if (cash.unit !== undrawn.unit) return null;
+  const total = sum([cash.value, undrawn.value]);
+  return total === null ? null : { value: total, unit: cash.unit, cash, undrawn };
 }
 
 export type Delta = { text: string; change: Dec; trend: Trend; prior: Fact };
@@ -480,6 +508,7 @@ const rangeSource = (data: Reply, row: Row, key: string): Dec | null => {
     const held = threeYear(instrumentsOf(data.market, row.issuer.key));
     return held ? marketText(held[key]) : null;
   }
+  if (key === LIQUIDITY) return liquidityOf(row)?.value ?? null;
   const label = data.fields.find((item) => item.id === key)?.label ?? key;
   return cellOf(row, key, label)?.value ?? null;
 };
@@ -524,6 +553,14 @@ export const filterRows = (data: Reply, rows: readonly Row[], filters: Filters) 
 
 /** Statistics over one numeric column of the filtered group (rule 2); fewer than three gives none. */
 export function columnStats(rows: readonly Row[], column: Column): GroupStats | null {
+  if (column.id === LIQUIDITY) {
+    return groupStats(
+      rows.map((row) => {
+        const found = liquidityOf(row);
+        return { issuer: row.issuer.key, value: found?.value ?? null, unit: found?.unit ?? "", heading: "liquidity" };
+      }),
+    );
+  }
   if (!column.field || !column.numeric) return null;
   const entries = rows.map((row) => {
     const cell = cellOf(row, column.field ?? "", column.fieldLabel ?? "");

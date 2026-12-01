@@ -7,6 +7,7 @@ import {
   columnStats,
   deltaOf,
   instrumentsOf,
+  LIQUIDITY,
   marketPosition,
   ratingOf,
   shownIn,
@@ -77,6 +78,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
       return run ? (
         <a
           href={`/report/${encodeURIComponent(run.folder)}`}
+          title={row.issuer.name}
           className="font-medium text-text-link hover:underline"
           onClick={(event) => {
             event.stopPropagation();
@@ -94,7 +96,11 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
       return (
         <span className="inline-flex items-baseline gap-1.5">
           <span className="font-medium">{shown.text}</span>
-          {computed && <span className="cs-cov-computed">computed</span>}
+          {computed && (
+            <sup className="cs-cov-c" title="computed composite of the agency ratings">
+              c<span className="sr-only"> computed</span>
+            </sup>
+          )}
         </span>
       );
     }
@@ -124,6 +130,20 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
           <span aria-hidden="true">{arrow}</span>
           {found.text}
           <span className="sr-only">, {word}</span>
+        </span>
+      );
+    }
+    if (column.id === LIQUIDITY) {
+      const median = stats.get(column.id)?.stats?.median;
+      return shown.value === null ? (
+        "–"
+      ) : (
+        <span className="inline-flex items-baseline justify-end gap-1.5" title={shown.computedFrom}>
+          {shown.text}
+          <sup className="cs-cov-c">
+            c<span className="sr-only"> computed: {shown.computedFrom}</span>
+          </sup>
+          {median !== undefined && <Position value={shown.value} median={median} unit={shown.unit ?? ""} />}
         </span>
       );
     }
@@ -205,7 +225,10 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
                   return (
                     <td
                       key={column.id}
+                      title={column.id === "sector" ? row.issuer.sector ?? undefined : undefined}
                       className={cx(
+                        column.id === "sector" && "cs-cov-clip",
+                        column.id === "issuer" && "cs-cov-name",
                         column.numeric && "text-right tabular-nums",
                         tint === "warm" && "cs-cov-warm",
                         tint === "hot" && "cs-cov-hot",
