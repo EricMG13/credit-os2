@@ -5,8 +5,10 @@ the module's own; nothing is averaged, differenced or scored. ``at`` only sorts 
 
 from __future__ import annotations
 
+import logging
 import re
-from collections.abc import Sequence
+import sqlite3
+from collections.abc import Collection, Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,8 @@ from react_frontend import coverage_market, coverage_peers, coverage_periods, co
 from react_frontend import market as market_desk
 from react_frontend.library_cards import _blocked, _bottom_line, _designated_output
 
+_LOG = logging.getLogger(__name__)
+MARKET_UNAVAILABLE = "market data unavailable"
 BASE_PATHWAY = "credit_snapshot"
 NO_COLUMN = frozenset({"CP-MODEL"})  # The Model is a destination, not an analytical module.
 SUMMARY_FIELDS = (
@@ -528,6 +532,33 @@ def _named(workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]])
     return []
 
 
+def _market(
+    desk: market_desk.Desk | None,
+    snapshot: dict[str, Any],
+    signal_root: Path | None,
+    start: Mapping[str, Sequence[Mapping[str, str]]],
+    unread: Collection[str],
+) -> tuple[dict[str, Any] | None, str | None]:
+    """(market, error): null without a desk. A store error is logged and sent as
+    `market data unavailable` with the rest of the reply intact (R15-28, documented fail-open)."""
+    if desk is None:
+        return None, None
+    try:
+        return (
+            coverage_market.market_reply(
+                desk.snapshot(),
+                desk.bands(),
+                market_desk.issuer_identities(snapshot, signal_root),
+                start,
+                unread,
+            ),
+            None,
+        )
+    except (sqlite3.Error, OSError):
+        _LOG.exception("Coverage: the market store could not be read")
+        return None, MARKET_UNAVAILABLE
+
+
 def coverage(
     snapshot: dict[str, Any] | None,
     *,
@@ -563,7 +594,9 @@ def coverage(
             {
                 "key": issuer_key,
                 "name": catalogued.get("name") or record.get("issuer") or issuer_key,
-                "sector": record.get("sector") or None,
+                "sector": (
+                    record["sector"] if coverage_peers.sector_stated(record.get("sector")) else None
+                ),
                 "runs": [],
             },
         )
@@ -601,17 +634,16 @@ def coverage(
         matched = coverage_periods.match_label(fact["period"] or "", ends)
         if matched is not None and (fact.get("typed") or "mappedFrom" in fact):
             fact["group"] = where[(fact["issuer"], matched)][0]
-    market = (
-        None
-        if desk is None
-        else coverage_market.market_reply(
-            desk.snapshot(),
-            desk.bands(),
-            market_desk.issuer_identities(snapshot, signal_root),
-            start,
-        )
-    )
-    buckets = {k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()}
+    refused = {
+        str(text).split(": context not used", 1)[0]
+        for text in snapshot["catalogue"].get("issues") or ()
+        if ": context not used" in str(text)
+    }
+    unread = {key for key, run in newest_run.items() if records[run]["folder"] in refused}
+    market, market_error = _market(desk, snapshot, signal_root, start, unread)
+    # Rating bucket order (R15-6): the market's, else the run-start composite's.
+    buckets = {key: coverage_market.run_start_bucket(rows) for key, rows in start.items()}
+    buckets.update({k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()})
     ordered = sorted(issuers.values(), key=lambda item: str(item["name"]).casefold())
     return {
         "columns": cols,
@@ -620,6 +652,7 @@ def coverage(
         "facts": facts,
         "periodGroups": groups,
         "market": market,
+        "marketError": market_error,
         "peers": coverage_peers.peers_reply(ordered, facts, groups, buckets, named),
         "preview": snapshot.get("preview"),
     }

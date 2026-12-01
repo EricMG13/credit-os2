@@ -18,6 +18,12 @@ NET_LEVERAGE = coverage_typed.field_id("CP-1", "net leverage")
 _OWN_ROWS = frozenset({"borrower", "issuer"})
 _OUT = frozenset({"excluded", "not comparable"})
 _OUT_MARKS = ("excluded", "not comparable")
+_PLACEHOLDER_SECTOR = "unclassified"  # the store's stand-in for a run with no sector (R15-24)
+
+
+def sector_stated(text: object) -> bool:
+    """Whether a sector was stated: empty and the store's `Unclassified` stand-in are not."""
+    return bool(text) and str(text).strip().casefold() not in ("", _PLACEHOLDER_SECTOR)
 
 
 def _register_names(block: Mapping[str, Any]) -> list[str]:
@@ -98,7 +104,7 @@ def _fill(
     def order(k: str) -> tuple[bool, bool, Decimal, str]:
         near = abs(levers[k] - own) if own is not None else Decimal("Infinity")
         return (
-            sector is None or info[k].get("sector") != sector,
+            not sector_stated(sector) or info[k].get("sector") != sector,
             bucket in (None, "NR") or buckets.get(k) != bucket,
             near,
             str(info[k]["name"]).casefold(),

@@ -159,9 +159,13 @@ def test_tenor_boundaries(maturity: str, expected: str) -> None:
     assert cm.tenor(maturity, READ_AT) == (expected, None)
 
 
-@pytest.mark.parametrize("bad", ["", "soon", "2030-13-40", "2030/06/30"])
+@pytest.mark.parametrize("bad", ["soon", "2030-13-40", "2030/06/30"])
 def test_tenor_unparseable(bad: str) -> None:
-    assert cm.tenor(bad, READ_AT) == (None, "maturity not stated")
+    assert cm.tenor(bad, READ_AT) == (None, "maturity not read")  # R15-25: written, unreadable
+
+
+def test_tenor_empty_is_not_stated() -> None:
+    assert cm.tenor("", READ_AT) == (None, "maturity not stated")
 
 
 @pytest.mark.parametrize(
@@ -204,12 +208,87 @@ def test_tenor_property(read, days: int) -> None:
     assert bucket == want
 
 
-def test_bucket_edges() -> None:
-    assert [cm.bucket(s) for s in ("BB-", "B+", "CCC+", "CC", "AA", "SD")] == [
-        "BB",
-        "B",
-        "CCC",
-        "CCC",
-        "AA",
-        "D",
-    ]
+@pytest.mark.parametrize(
+    ("symbol", "want"),
+    [
+        ("AA", "BBB and above"),
+        ("BBB-", "BBB and above"),
+        ("BB+", "BB"),
+        ("B-", "B"),
+        ("CCC+", "CCC and below"),
+        ("SD", "CCC and below"),
+        ("NR", "NR"),
+    ],
+)
+def test_bucket_edges(symbol: str, want: str) -> None:
+    assert cm.bucket(symbol) == want  # R15-23 hand keys
+
+
+def _one(row: dict[str, str]) -> dict:
+    from deploy_workflow.market_file import MarketRow
+
+    base = {"issuer": "Northbridge Synthetic Group", "instrument": "x", "size": "100"}
+    snap = Snapshot(READ_AT, False, (MarketRow(2, {**base, **row}),))
+    return cm.market_reply(snap, {}, IDENTITIES, {})
+
+
+@pytest.mark.parametrize(
+    ("text", "tenor", "reason"),
+    [
+        ("30/06/2030", "3 to 5 years", None),
+        ("06/30/2030", "3 to 5 years", None),
+        ("05/03/2030", None, "maturity not read"),
+        ("", None, "maturity not stated"),
+        ("perpetual", None, "maturity not read"),
+    ],
+)
+def test_written_maturity_formats(text: str, tenor: str | None, reason: str | None) -> None:
+    item = _one({"maturity": text})["instruments"][0]  # read 2026-12-01
+    assert item["tenor"] == tenor
+    assert item["maturity"].get("reason") == reason
+
+
+def test_seniority_words_rank_and_the_written_text_stays() -> None:
+    from deploy_workflow.market_file import MarketRow
+
+    def rated(line: int, words: str, size: str, rating: str) -> MarketRow:
+        return MarketRow(
+            line,
+            {
+                "issuer": "Northbridge Synthetic Group",
+                "instrument": words,
+                "seniority": words,
+                "size": size,
+                "sp": rating,
+            },
+        )
+
+    rows = (
+        rated(2, "Sr Unsecured", "800", "CCC+"),
+        rated(3, "First Lien", "300", "B"),
+    )
+    out = cm.market_reply(Snapshot(READ_AT, False, rows), {}, IDENTITIES, {})
+    assert out["issuers"]["northbridge"]["instrument"] == "First Lien"
+    assert [i["seniority"] for i in out["instruments"]] == ["Sr Unsecured", "First Lien"]
+    for words, rank in [
+        ("1st lien", 0),
+        ("2ND LIEN", 1),
+        ("Senior Secured", 2),
+        ("sr unsecured", 3),
+    ]:
+        assert cm.seniority_rank(words) == rank
+    assert cm.seniority_rank("Subordinated") == cm.seniority_rank("") == 4
+
+
+def test_watch_marker_is_read_off_the_symbol() -> None:
+    agencies, unmapped, combined = cm._mapped(
+        [("Moody's", "B1 *-", None), ("S&P", "B", None), ("Fitch", "B+", None)]
+    )
+    assert combined == "B+"  # R15-27 hand key
+    assert agencies[0]["watch"] == "*-" and "watch" not in agencies[1]
+    assert unmapped == []
+    for written in ("(P)B2", "WR", "NR", "B1u"):
+        _, left, got = cm._mapped([("Moody's", written, None)])
+        assert got == "NR" and left[0]["reason"] == "not on the scale"
+    assert cm._mapped([("S&P", "B *", None)])[1] == []
+    assert cm._mapped([("S&P", "B *+", None)])[2] == "B"

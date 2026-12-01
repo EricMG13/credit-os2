@@ -87,3 +87,17 @@ def test_named_peers_read_the_older_peer_universe_register() -> None:
     }
     sections = [{"heading": "T4.1 Peer universe register", "blocks": [table]}]
     assert cp.named_peers(sections) == ["StandardAero, Inc.", "HEICO Corporation"]
+
+
+def test_unclassified_sector_is_not_stated_and_never_matches() -> None:
+    issuers, facts, groups, buckets = _inputs(["X", "P1", "P4"])
+    for issuer in issuers:  # X and P4 both carry the store's stand-in; P1 states sector A.
+        issuer["sector"] = "Unclassified" if issuer["key"] != "P1" else "A"
+    issuers[0]["sector"] = "Unclassified"
+    out = cp.peers_reply(issuers, facts, groups, buckets, {})[GID]["X"]
+    # 4.0: P1 4.5 (0.5) then P4 6.0 (2.0) by leverage; P4's placeholder gives it no sector edge.
+    assert [p["issuer"] for p in out["peers"]] == ["P1", "P4"]
+    issuers[1]["sector"] = "unclassified "
+    issuers[2]["sector"] = ""
+    assert not cp.sector_stated("Unclassified") and not cp.sector_stated(" ")
+    assert cp.sector_stated("Airlines")
