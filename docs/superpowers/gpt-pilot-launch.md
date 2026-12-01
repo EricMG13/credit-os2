@@ -1,11 +1,12 @@
 # GPT pilot: pinned route and launch command
 
 Model `gpt-6.2-sol`, `medium` effort, Standard `service_tier: default`. Enforced bounds per
-request: 64,000 input tokens, 4,000 output tokens. Input cost pin `2000` thousandths/M
-($2.00/M) and output pin `10000` thousandths/M ($10.00/M) give a conservative per-request
-reservation of `64_000 * 2.00/M + 4_000 * 10.00/M = 0.168` USD (168 thousandths), reserved
-against the attempt before any upstream byte and settled from attributable `response.completed`
-usage.
+request: 64,000 input tokens, 4,000 output tokens. The short-context Standard rates are
+$2.00/M fresh input, $0.10/M cache reads, $2.50/M 30-minute cache writes and $10.00/M output.
+The gateway pins a 30-minute cache lifetime and reserves
+`64_000 * 2.50/M + 4_000 * 10.00/M = 0.200` USD (200 thousandths) before forwarding.
+It settles the actual input partition and output at their respective rates, rounded up to
+one USD thousandth. Unverified model, tier, or usage keeps the full hold.
 
 ## Exact launch command (disposable, synthetic workspace only)
 
@@ -21,7 +22,7 @@ python tools/dev_ledger.py --db "$DB" metered-policy gpt-pilot "$POLICY" \
   --shown-policy "$SHOWN" --client openchamber
 python tools/dev_ledger.py --db "$DB" set-budget gpt-pilot 1000 1000      # $1.00 run + project cap
 python tools/dev_ledger.py --db "$DB" set-deadline gpt-pilot "$(( $(date +%s) + 900 ))"
-python tools/dev_ledger.py --db "$DB" launch gpt-pilot a 1 168 spec plan   # one attempt
+python tools/dev_ledger.py --db "$DB" launch gpt-pilot a 1 200 spec plan   # one attempt
 
 WORKER_TOKEN="$(uuidgen)"   # disposable; the worker presents this to the gateway
 
@@ -39,15 +40,19 @@ CREDIT_OS2_METERED_LOOPBACK=1 \
 ```
 
 The worker runs in `$WORKSPACE` against the gateway only, on the `gpt-6.2-sol`/`medium`
-route. On timeout or cancellation the worker process is stopped; any request whose usage was
+route. The synthetic upstream must return that model, `service_tier: default`, and the
+input/output counts and cache partition in its completion. A zero cache partition has
+`cached_tokens` and `cache_write_tokens` both set to `0` in `input_tokens_details`.
+On timeout or cancellation the worker process is stopped; any request whose usage was
 not received stays held in `metered_requests` (`accounted_for=0`) so the attempt cannot spend
 headroom it has not proven free. The gateway alone receives `GATEWAY_LOCAL_KEY`; the worker
 never sees it.
 
 ## Freeze
 
-- Reservation `168` thousandths ($0.168) per request at the 64k/4k bounds — asserted in
-  `tests/test_dev_meter_gateway.py::test_pilot_reservation_is_168_thousandths`.
-- The per-million Standard pin (`2.00/M` in, `10.00/M` out) is supplied for review; if the
-  owner's verified Standard price differs, adjust these two fields only, keeping the
-  aggregate reserve at $0.168.
+- Reservation `200` thousandths ($0.200) per request at the 64k/4k bounds, including the
+  maximum 30-minute cache-write charge — asserted in
+  `tests/test_dev_meter_gateway.py::test_sol_standard_reserves_and_settles_cache_writes`.
+- Before repricing the route, verify both the [Standard token rates](https://developers.openai.com/api/docs/pricing)
+  and [cache rates](https://developers.openai.com/api/docs/guides/prompt-caching) and update the
+  reservation and expected settlements together.
