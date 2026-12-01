@@ -48,7 +48,19 @@ export type IssuerGroup = {
   searched: CatalogueRun[];
   /** Published metadata by catalogue folder id, for same-day disambiguation and search. */
   runsById: ReadonlyMap<string, LibraryRun>;
+  /** Every run's own state, so a newer unpublished run reads "No report published" beside a delivered one. */
+  runStates: ReadonlyMap<string, RunState>;
 };
+
+/** One run's state: no published record, a test preview, a partial or non-assessment report, or delivered. */
+export function runStateOf(run: LibraryRun | undefined, preview: boolean): RunState {
+  if (!run) return "No report published";
+  if (preview) return "Test preview";
+  const partial =
+    run.assessmentScope === "partial" ||
+    (run.publicationVerified === true && !isIssuerAssessment(run));
+  return partial ? "Partial" : "Delivered";
+}
 
 export const RUN_STATES: readonly RunState[] = [
   "Delivered",
@@ -100,7 +112,7 @@ function publishedOrderKey(at: string | null | undefined): { ms: number; iso: st
   return { ms: parsed, iso: `${new Date(parsed).toISOString().slice(0, 19)}.${fraction}` };
 }
 
-function comparePublishedAt(a: string | null | undefined, b: string | null | undefined): number {
+export function comparePublishedAt(a: string | null | undefined, b: string | null | undefined): number {
   const left = publishedOrderKey(a);
   const right = publishedOrderKey(b);
   if (left.ms !== right.ms) return left.ms - right.ms;
@@ -140,13 +152,7 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
       Boolean(published) &&
       (published?.assessmentScope === "partial" ||
         (published?.publicationVerified === true && !isIssuerAssessment(published)));
-    const state: RunState = !published
-      ? "No report published"
-      : index.preview
-        ? "Test preview"
-        : isPartial
-          ? "Partial"
-          : "Delivered";
+    const state = runStateOf(published, Boolean(index.preview));
     return [
       {
         key,
@@ -165,6 +171,9 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
         ),
         searched: candidates.map(({ catalogue }) => catalogue),
         runsById,
+        runStates: new Map(
+          items.map(({ catalogue, run }) => [catalogue.id, runStateOf(run, Boolean(index.preview))]),
+        ),
       },
     ];
   });
