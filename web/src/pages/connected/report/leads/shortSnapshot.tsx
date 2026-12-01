@@ -1,17 +1,22 @@
+import { MissingMark } from "@/components/gap/MissingValue";
 import { cx } from "@/utils/cx";
 import { Ruler } from "../overview/marks";
+import { slotSections } from "./foundation/financialSlots";
 import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
-import { GapChip } from "./kit/marks";
-import { reasonText } from "./kit/reader";
+import { slotPassages } from "./kit/slotContent";
+import { LeadFigure, Trace } from "./parts";
+import { drawsNothing, leadHref } from "./read";
 import {
   readChangeScreen,
   readKeyFigures,
   readScreens,
+  snapshotAmount,
+  snapshotPeriod,
   type Figure,
   type KeyFigure,
   type Screen,
 } from "./shortSnapshotData";
-import type { Lead, LeadProps } from "./types";
+import type { Lead, LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 
 /*
  * CP-L10 short snapshot lead. Synthetic contract: built from src/deploy_vii/methods/cpl10.md (the
@@ -26,53 +31,66 @@ import type { Lead, LeadProps } from "./types";
 const signed = (sign: -1 | 0 | 1, size: string) =>
   sign === 1 ? `+${size}` : sign === -1 ? `\u2212${size}` : size;
 
-const stated = (figure: Figure) => (figure.kind === "value" ? figure.text : "not supplied");
-
+const amount = (figure: Figure) => (figure.kind === "gap" ? "–" : snapshotAmount(figure.text));
 const TONE_TEXT = { better: "text-better-mark", worse: "text-worse-mark" } as const;
 
-/** One key figure: label, value, then its change line, then its paired mark: the rows line up across a band. */
-function KeyFigureCell({ item }: { item: KeyFigure }) {
-  const { current, prior, change, marks } = item;
+function FigureTrace({
+  measure,
+  figure,
+  href,
+}: {
+  measure: string;
+  figure: Figure;
+  href: ReturnType<typeof leadHref>;
+}) {
+  return <Trace href={href(figure.line)} name={`${measure}, ${snapshotPeriod(figure.period)}`} />;
+}
+
+/** Label, value, change and ruler share row heights across the strip. */
+function KeyFigureCell({ item, href }: { item: KeyFigure; href: ReturnType<typeof leadHref> }) {
+  const { measure, current, prior, change, marks } = item;
+  const currentPeriod = snapshotPeriod(current.period);
+  const priorPeriod = prior ? snapshotPeriod(prior.period) : "";
+  const currentValue = amount(current);
+  const priorValue = prior ? amount(prior) : "";
   const word = change && (change.tone === "better" || change.tone === "worse") ? change.tone : null;
+  const label = `${measure}, ${currentPeriod}`;
   return (
     <li
-      data-figure={`${item.measure}, ${current.period}`}
-      className="row-span-4 grid min-w-0 grid-rows-subgrid gap-y-1.5 border-t border-l border-border-hairline p-4 -mt-px -ml-px sm:p-5"
+      data-figure={label}
+      className="row-span-4 grid min-w-0 grid-rows-subgrid gap-y-1.5 border-t border-l border-border-hairline p-4 -mt-px -ml-px"
     >
-      <p className="text-caption text-text-tertiary">{`${item.measure}, ${current.period}`}</p>
-      <div>
-        {current.kind === "gap" ? (
-          <GapChip reason={reasonText(current.reason)} />
-        ) : (
-          <span className="font-mono text-h3 font-medium wrap-anywhere text-text-primary tabular-nums">
-            {current.text}
-          </span>
-        )}
+      <p className="text-caption text-text-tertiary">{label}</p>
+      <div className="flex min-w-0 items-center justify-between gap-1">
+        <span className="text-h3 font-medium wrap-anywhere text-text-primary tabular-nums">
+          {current.kind === "gap" ? <MissingMark /> : currentValue}
+        </span>
+        <FigureTrace measure={measure} figure={current} href={href} />
       </div>
-      <p className="text-caption text-text-secondary">
+      <div className="text-caption text-text-secondary">
         {change && (
-          <span
-            data-part="change"
-            className={cx("font-mono tabular-nums", word && TONE_TEXT[word])}
-          >
+          <span data-part="change" className={cx("tabular-nums", word && TONE_TEXT[word])}>
             {signed(change.sign, change.size)}
             {word ? ` ${word}` : ""}
           </span>
         )}
-        {change && prior ? " \u00b7 " : ""}
-        {prior &&
-          (prior.kind === "value"
-            ? `from ${prior.text} in ${prior.period}`
-            : `${prior.period}: not supplied`)}
-      </p>
+        {prior && (
+          <div className="flex flex-wrap items-center gap-1">
+            <span>
+              from {prior.kind === "gap" ? <MissingMark /> : priorValue} in {priorPeriod}
+            </span>
+            <FigureTrace measure={measure} figure={prior} href={href} />
+          </div>
+        )}
+      </div>
       <div className="w-[184px] max-w-full">
         {prior && marks && change && (
           <Ruler
-            from={{ label: prior.period, value: marks.prior, text: stated(prior) }}
-            to={{ label: current.period, value: marks.current, text: stated(current) }}
+            from={{ label: priorPeriod, value: marks.prior, text: priorValue }}
+            to={{ label: currentPeriod, value: marks.current, text: currentValue }}
             tone={change.tone}
             suffix={marks.suffix}
-            label={`${item.measure}: ${stated(prior)} in ${prior.period}, ${stated(current)} in ${current.period}`}
+            label={`${measure}: ${priorValue} in ${priorPeriod}, ${currentValue} in ${currentPeriod}`}
           />
         )}
       </div>
@@ -80,102 +98,125 @@ function KeyFigureCell({ item }: { item: KeyFigure }) {
   );
 }
 
-function Strip({ props }: { props: LeadProps }) {
+function keyFiguresSlot(props: LeadProps): ModuleSlotContent | null {
   const read = readKeyFigures(props.entry);
-  if (read.state === "gap")
-    return (
-      <GapTile span={12} label="Key figures" kicker="Key figures">
-        {read.reason}
-      </GapTile>
-    );
-  return (
-    <FigureTile
-      props={props}
-      span={12}
-      label="Key figures"
-      kicker="Each figure in its stated period"
-      title="Key figures"
-      line={read.line}
-      source="the key figures"
-      table={{
-        caption: "Key figures",
-        headers: ["Measure", "Period", "Value", "Earlier period", "Earlier value", "Change"],
-        rows: read.figures.map((item) => [
-          item.measure,
-          item.current.period,
-          item.current.text,
-          item.prior?.period ?? "Not stated",
-          item.prior ? item.prior.text : "Not stated",
-          item.change ? signed(item.change.sign, item.change.size) : "Not stated",
-        ]),
-      }}
-    >
-      <ul
-        aria-label="Key figures"
-        className="grid min-w-0 grid-cols-1 overflow-hidden sm:grid-cols-2 rounded-ds-lg border border-border-subtle bg-surface-card md:grid-cols-3 xl:grid-cols-4"
-      >
-        {read.figures.map((item) => (
-          <KeyFigureCell key={`${String(item.line)}-${item.measure}`} item={item} />
-        ))}
-      </ul>
-    </FigureTile>
-  );
+  if (read.state === "gap") return read.absent ? null : gapSlot("Key figures", read.reason);
+  const href = leadHref(props);
+  return {
+    sectionLines: slotSections(props.entry, [read.line]),
+    indicator: read.figures.some(
+      ({ current, prior }) => current.kind === "gap" || prior?.kind === "gap",
+    )
+      ? "gap"
+      : undefined,
+    presentation: "tile",
+    content: (
+      <LeadFigure
+        span={12}
+        label="Key figures"
+        title="Key figures"
+        className="cs-mod-card"
+        table={{
+          head: ["Measure", "Period", "Value", "Earlier period", "Earlier value", "Change"],
+          endHeading: "Sources",
+          rows: read.figures.map(({ measure, current, prior, change }) => ({
+            label: measure,
+            cells: [
+              snapshotPeriod(current.period) || "–",
+              amount(current) || "–",
+              (prior && snapshotPeriod(prior.period)) || "–",
+              (prior && amount(prior)) || "–",
+              change ? signed(change.sign, change.size) : "–",
+            ],
+            end: (
+              <div className="flex">
+                <FigureTrace measure={measure} figure={current} href={href} />
+                {prior && <FigureTrace measure={measure} figure={prior} href={href} />}
+              </div>
+            ),
+          })),
+        }}
+        figure={
+          <ul
+            aria-label="Key figures"
+            className="grid min-w-0 grid-cols-1 overflow-hidden sm:grid-cols-2 rounded-ds-lg border border-border-subtle bg-surface-card md:grid-cols-3 xl:grid-cols-4"
+          >
+            {read.figures.map((item) => (
+              <KeyFigureCell key={item.current.line} item={item} href={href} />
+            ))}
+          </ul>
+        }
+      />
+    ),
+  };
 }
 
-function ChangeScreen({ props }: { props: LeadProps }) {
+function gapSlot(title: string, reason: string): ModuleSlotContent {
+  return {
+    sectionLines: [],
+    indicator: "gap",
+    presentation: "tile",
+    content: (
+      <GapTile span={12} label={title} kicker={title}>
+        {reason}
+      </GapTile>
+    ),
+  };
+}
+
+function changeScreenSlot(props: LeadProps): ModuleSlotContent | null {
   const read = readChangeScreen(props.entry);
   if (!read) return null;
-  if (read.state === "gap")
-    return (
-      <GapTile span={12} label="Change screen" kicker="Change screen">
-        {read.reason}
-      </GapTile>
-    );
-  return (
-    <FigureTile
-      props={props}
-      span={12}
-      label="Change screen"
-      kicker="Topic by topic, earlier to later"
-      title="Change screen"
-      line={read.line}
-      source="the change screen"
-      table={{
-        caption: "Change screen",
-        headers: ["Topic", "Prior", "Current", "Direction", "Reading"],
-        rows: read.items.map((item) => [
-          item.topic,
-          item.prior,
-          item.current,
-          item.direction ?? "Not stated",
-          item.text ?? "Not stated",
-        ]),
-      }}
-    >
-      <ul className="flex flex-col divide-y divide-border-hairline">
-        {read.items.map((item) => (
-          <li
-            key={`${item.topic}-${String(item.line)}`}
-            className="flex min-w-0 flex-col gap-1 py-3 first:pt-0 last:pb-0"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-              <p className="text-small font-medium text-text-primary">{item.topic}</p>
-              <p className="font-mono text-small text-text-secondary tabular-nums">
-                {item.prior} <span aria-hidden="true">{"→"}</span>
-                <span className="sr-only"> to </span> {item.current}
-                {item.direction && (
-                  <span className="ml-2 font-body text-caption text-text-primary">
-                    {item.direction}
-                  </span>
-                )}
-              </p>
-            </div>
-            {item.text && <p className="text-small text-text-secondary">{item.text}</p>}
-          </li>
-        ))}
-      </ul>
-    </FigureTile>
-  );
+  if (read.state === "gap") return gapSlot("Change screen", read.reason);
+  const href = leadHref(props);
+  return {
+    sectionLines: slotSections(props.entry, [read.line]),
+    presentation: "tile",
+    content: (
+      <LeadFigure
+        span={12}
+        label="Change screen"
+        title="Change screen"
+        className="cs-mod-card"
+        table={{
+          head: ["Topic", "Prior", "Current", "Direction", "Reading"],
+          endHeading: "Sources",
+          rows: read.items.map((item) => ({
+            label: item.topic,
+            cells: [item.prior || null, item.current || null, item.direction, item.text],
+            end: <Trace href={href(item.line)} name={item.topic} />,
+          })),
+        }}
+        figure={
+          <ul className="flex flex-col divide-y divide-border-hairline">
+            {read.items.map((item) => (
+              <li
+                key={item.line}
+                className="flex min-w-0 items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
+              >
+                <div className="grid min-w-0 flex-1 gap-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                    <p className="text-small font-medium text-text-primary">{item.topic}</p>
+                    <p className="text-small text-text-secondary tabular-nums">
+                      {item.prior} <span aria-hidden="true">{"→"}</span>
+                      <span className="sr-only"> to </span> {item.current}
+                      {item.direction && (
+                        <span className="ml-2 text-caption text-text-primary">
+                          {item.direction}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  {item.text && <p className="text-small text-text-secondary">{item.text}</p>}
+                </div>
+                <Trace href={href(item.line)} name={item.topic} />
+              </li>
+            ))}
+          </ul>
+        }
+      />
+    ),
+  };
 }
 
 /** The materiality word's mark: the table's own word, matched without regard to case, never recomputed. */
@@ -257,22 +298,34 @@ function Screens({ props }: { props: LeadProps }) {
   );
 }
 
-/** CP-L10: the key-figure strip, each figure prior to current where the table states both periods; then the change screen. */
-export const ShortSnapshotLead: Lead = function ShortSnapshotLead(props) {
-  // Ruling C7: in a credit screening run the module writes five screens, not key figures.
-  const screening = props.run.pathway === "credit_screening";
-  return (
-    <LeadFrame props={props}>
-      {screening ? (
-        <Screens props={props} />
-      ) : (
-        <>
-          <Strip props={props} />
-          <ChangeScreen props={props} />
-        </>
-      )}
-    </LeadFrame>
-  );
-};
-// This lead draws no typed figure, event lane or map of the module's own.
+/** CP-L10 in Credit Screening retains the legacy five-screen lead. */
+export const CreditScreeningLead: Lead = (props) => (
+  <LeadFrame props={props}>
+    <Screens props={props} />
+  </LeadFrame>
+);
+CreditScreeningLead.draws = [];
+
+const SLOTS: readonly ModuleSlot[] = [
+  { id: "key-figures", title: "Key figures", label: "Key figures", read: keyFiguresSlot },
+  { id: "change-screen", title: "Change screen", label: "Change screen", read: changeScreenSlot },
+  {
+    id: "findings",
+    title: "Findings",
+    label: "Findings",
+    read: (lead) =>
+      slotPassages(lead, [
+        "key findings",
+        "contrary evidence",
+        "contrary evidence and what would change the view",
+      ]),
+  },
+];
+
+/** The ordinary CP-L10 module is rendered by the shared fixed-slot frame. */
+export const ShortSnapshotLead: Lead = () => null;
 ShortSnapshotLead.draws = [];
+ShortSnapshotLead.slots = SLOTS.map((slot) => ({
+  ...slot,
+  read: (lead) => (drawsNothing(lead.entry) ? null : slot.read(lead)),
+}));

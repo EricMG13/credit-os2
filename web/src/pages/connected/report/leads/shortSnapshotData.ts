@@ -1,9 +1,13 @@
+import { displayNumber } from "@/utils/displayNumber";
+import { moneyCode } from "@/utils/moneyNotation";
+import { periodLabel } from "@/utils/periodLabel";
 import { parsePeriod } from "@/utils/periodOrder";
 import { SCREEN_TITLES, type OutputEntry } from "../../publishedReport";
+import { drawnSections } from "../evidenceDrawn";
 import { changeBetween, changePeriod, yearApart, type ChangePeriod } from "./kit/changes";
 import { group, readCell } from "./kit/numbers";
 import { citesSource, IN_EVIDENCE, reasonText, safeText } from "./kit/reader";
-import { allTables, tableWith } from "./kit/tables";
+import { allTables } from "./kit/tables";
 import { tone } from "../../signal";
 
 /*
@@ -15,15 +19,19 @@ import { tone } from "../../signal";
  * what was expected. Nothing else is read.
  */
 
+const snapshotTables = (entry: OutputEntry) =>
+  allTables({ ...entry, sections: drawnSections(entry) });
+
 const KEY_FIGURE_HEADERS = ["Measure", "Value", "Period", "Source"] as const;
 
-export type Figure =
-  | { kind: "value"; text: string; period: string }
-  | { kind: "gap"; text: string; reason: string; period: string };
+export type Figure = {
+  line: number;
+  text: string;
+  period: string;
+} & ({ kind: "value" } | { kind: "gap"; reason: string });
 
 export type KeyFigure = {
   measure: string;
-  line: number;
   current: Figure;
   /** The same measure in an earlier period, when the table states both. */
   prior: Figure | null;
@@ -162,19 +170,35 @@ function split(text: string) {
   return { prefix: (match[1] ?? "").trim(), number, suffix: suffix.trim() };
 }
 
-function figureOf(value: string, period: string): Figure {
-  const reading = readCell(value);
-  if (reading.kind === "gap")
-    return {
-      kind: "gap",
-      text: safeText(value),
-      reason: reasonText(reading.reason),
-      period,
-    };
-  return { kind: "value", text: safeText(value), period };
+/** Use compact notation without dropping basis text or repairing an invalid closing date. */
+export function snapshotPeriod(written: string) {
+  const dated = DATED_PERIOD.exec(written);
+  if (!dated) return periodLabel(written);
+  if (!dated[2] || !parsePeriod(dated[2])?.end) return written;
+  return periodLabel(dated[0]) + written.slice(dated[0].length);
 }
 
-type Row = { fig: Figure; comparison: ComparisonPeriod | null; line: number };
+/** Display only recognized units. Ambiguous amounts stay in the module's notation. */
+export function snapshotAmount(text: string) {
+  const parts = split(text);
+  if (!parts) return text;
+  const unit = parts.prefix
+    ? `${parts.prefix}${parts.suffix === "m" ? "" : " "}${parts.suffix}`
+    : parts.suffix;
+  return /^(?:x|%)$/i.test(unit) || moneyCode(unit)
+    ? displayNumber(parts.number, unit, "grid")
+    : text;
+}
+
+function figureOf(value: string, period: string, line: number): Figure {
+  const reading = readCell(value);
+  const written = { line, period, text: safeText(value) };
+  return reading.kind === "gap"
+    ? { ...written, kind: "gap", reason: reasonText(reading.reason) }
+    : { ...written, kind: "value" };
+}
+
+type Row = { fig: Figure; comparison: ComparisonPeriod | null };
 
 /** Two rows of one measure as prior and current, only when their periods are a year apart. */
 function pair(measure: string, a: Row, b: Row) {
@@ -220,7 +244,6 @@ function pair(measure: string, a: Row, b: Row) {
   }
   return {
     measure,
-    line: current.line,
     current: current.fig,
     prior: prior.fig,
     change,
@@ -229,15 +252,16 @@ function pair(measure: string, a: Row, b: Row) {
 }
 
 export type KeyFigures =
-  { state: "ready"; line: number; figures: KeyFigure[] } | { state: "gap"; reason: string };
+  | { state: "ready"; line: number; figures: KeyFigure[] }
+  | { state: "gap"; reason: string; absent?: true };
 
 /** The key figures, one per measure, with prior and current where the table states the measure in two periods. */
 export function readKeyFigures(entry: OutputEntry): KeyFigures {
-  const found = allTables(entry).filter(({ table }) =>
+  const found = snapshotTables(entry).filter(({ table }) =>
     KEY_FIGURE_HEADERS.every((name) => table.headers.includes(name)),
   );
   if (found.length === 0)
-    return { state: "gap", reason: "This page could not read the key figures." };
+    return { state: "gap", reason: "This page could not read the key figures.", absent: true };
   if (found.length > 1)
     return {
       state: "gap",
@@ -255,9 +279,8 @@ export function readKeyFigures(entry: OutputEntry): KeyFigures {
     const period = readFigurePeriod(row.cells[at("Period")] ?? "");
     return {
       measure: safeText(row.cells[at("Measure")] ?? ""),
-      fig: figureOf(row.cells[at("Value")] ?? "", period.visible),
+      fig: figureOf(row.cells[at("Value")] ?? "", period.visible, row.line),
       comparison: period.comparison,
-      line: row.line,
     };
   });
   const used = new Set<number>();
@@ -280,7 +303,6 @@ export function readKeyFigures(entry: OutputEntry): KeyFigures {
     } else
       figures.push({
         measure: row.measure,
-        line: row.line,
         current: row.fig,
         prior: null,
         change: null,
@@ -307,14 +329,18 @@ const TEXT_HEADERS = ["Change", "What changed", "Reading"];
 
 /** The change screen, when the handoff carries a table with a Topic column; nothing otherwise. */
 export function readChangeScreen(entry: OutputEntry): ChangeScreen {
-  const candidates = allTables(entry).filter(
+  const candidates = snapshotTables(entry).filter(
     ({ table }) =>
       table.headers.includes("Topic") &&
       !KEY_FIGURE_HEADERS.every((name) => table.headers.includes(name)),
   );
   if (candidates.length === 0) return null;
-  const table = tableWith(entry, ["Topic", "Prior", "Current"]);
-  if (candidates.length > 1 || !table)
+  const table = candidates[0]?.table;
+  if (
+    candidates.length !== 1 ||
+    !table?.headers.includes("Prior") ||
+    !table.headers.includes("Current")
+  )
     return {
       state: "gap",
       reason:

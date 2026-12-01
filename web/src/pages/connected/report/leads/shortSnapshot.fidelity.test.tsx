@@ -1,8 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { entry, section, table } from "../overview/rows.fixture";
-import { leadProps } from "./fixtures/load";
-import { ShortSnapshotLead } from "./shortSnapshot";
+import { renderSnapshotPage, SNAPSHOT_SHA } from "./shortSnapshot.fixture";
 import { readKeyFigures } from "./shortSnapshotData";
 
 afterEach(cleanup);
@@ -27,7 +26,7 @@ const snapshot = (first: [string, string], second: [string, string]) =>
   );
 
 function show(input: ReturnType<typeof snapshot>) {
-  render(<ShortSnapshotLead {...leadProps(input)} />);
+  renderSnapshotPage(input);
   const tile = screen.getByRole("region", { name: "Key figures" });
   return within(tile).getByRole("list", { name: "Key figures" });
 }
@@ -37,12 +36,16 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
     const tile = show(
       snapshot(["USD 100m", "FY2024 / 2024-09-30"], ["USD 120m", "FY2025 / 2025-12-31"]),
     );
-    expect(within(tile).getByText("Revenue, FY2024 / 2024-09-30")).toBeVisible();
-    expect(within(tile).getByText("Revenue, FY2025 / 2025-12-31")).toBeVisible();
-    expect(within(tile).getByText("USD 100m")).toBeVisible();
-    expect(within(tile).getByText("USD 120m")).toBeVisible();
+    expect(within(tile).getByText("Revenue, FY24")).toBeVisible();
+    expect(within(tile).getByText("Revenue, FY25")).toBeVisible();
+    expect(within(tile).getByText("$100m")).toBeVisible();
+    expect(within(tile).getByText("$120m")).toBeVisible();
     expect(tile.querySelector("[data-part=change]")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Table view: Key figures" }));
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Key figures" })).getByRole("button", {
+        name: "Table",
+      }),
+    );
     const readerTable = screen.getByRole("table", { name: "Key figures" });
     const rows = within(readerTable).getAllByRole("row").slice(1);
     expect(
@@ -50,11 +53,11 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
         within(row)
           .getAllByRole("cell")
           .map((cell) => cell.textContent)
-          .slice(1),
+          .slice(0, -1),
       ),
     ).toEqual([
-      ["FY2024 / 2024-09-30", "USD 100m", "Not stated", "Not stated", "Not stated"],
-      ["FY2025 / 2025-12-31", "USD 120m", "Not stated", "Not stated", "Not stated"],
+      ["FY24", "$100m", "–", "–", "–"],
+      ["FY25", "$120m", "–", "–", "–"],
     ]);
   });
 
@@ -89,8 +92,8 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
   ])(
     "preserves the comparable dates and qualifications around %s and %s",
     (first, second, visible) => {
-      const prior = `FY2024 / 2024-09-30${visible}`;
-      const current = `FY2025 / 2025-09-30${visible}`;
+      const prior = `FY24${visible}`;
+      const current = `FY25${visible}`;
       const tile = show(
         snapshot(
           ["USD 100m", `FY2024 / 2024-09-30${first}`],
@@ -98,21 +101,33 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
         ),
       );
       expect(within(tile).getByText(`Revenue, ${current}`)).toBeVisible();
-      expect(within(tile).getByText(`from USD 100m in ${prior}`, { exact: false })).toBeVisible();
+      expect(within(tile).getByText(`from $100m in ${prior}`, { exact: false })).toBeVisible();
       expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+USD 20m better");
       expect(tile.textContent).not.toContain("Annual p.");
       expect(tile.textContent).not.toContain("10-K");
-      expect(screen.getByRole("link", { name: "Source for the key figures" })).toHaveAttribute(
-        "href",
-        "/report/run#evidence/run%2FCP-L10~hash-CP-L10-11",
+      fireEvent.click(
+        within(tile).getByRole("button", { name: `Show sources for Revenue, ${current}` }),
       );
-      fireEvent.click(screen.getByRole("button", { name: "Table view: Key figures" }));
+      const drawer = within(screen.getByRole("dialog"));
+      expect(drawer.getByText(`FY2025 / 2025-09-30${second}`)).toBeVisible();
+      expect(drawer.getByText("USD 120m")).toBeVisible();
+      expect(drawer.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+        "href",
+        `/report/run#evidence/run%2FCP-L10~${SNAPSHOT_SHA}-14`,
+      );
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      fireEvent.click(
+        within(screen.getByRole("region", { name: "Key figures" })).getByRole("button", {
+          name: "Table",
+        }),
+      );
       const readerTable = screen.getByRole("table", { name: "Key figures" });
       expect(
         within(readerTable)
           .getAllByRole("cell")
-          .map((cell) => cell.textContent),
-      ).toEqual(["Revenue", current, "USD 120m", prior, "USD 100m", "+USD 20m"]);
+          .map((cell) => cell.textContent)
+          .slice(0, -1),
+      ).toEqual([current, "$120m", prior, "$100m", "+USD 20m"]);
     },
   );
 
@@ -123,8 +138,8 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
         ["USD 120m", "FY2025 / 2025-09-30 (restated per 10-K (p. 3))"],
       ),
     );
-    expect(within(tile).getByText("Revenue, FY2024 / 2024-09-30 (reported)")).toBeVisible();
-    expect(within(tile).getByText("Revenue, FY2025 / 2025-09-30 (restated)")).toBeVisible();
+    expect(within(tile).getByText("Revenue, FY24 (reported)")).toBeVisible();
+    expect(within(tile).getByText("Revenue, FY25 (restated)")).toBeVisible();
     expect(tile.querySelector("[data-part=change]")).toBeNull();
   });
 
@@ -135,8 +150,8 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
         ["USD 120m", "FY2025 / 2025-09-30 53 weeks Annual p. 3"],
       ),
     );
-    expect(within(tile).getByText("Revenue, FY2025 / 2025-09-30")).toBeVisible();
-    expect(within(tile).getByText("USD 120m")).toBeVisible();
+    expect(within(tile).getByText("Revenue, FY25")).toBeVisible();
+    expect(within(tile).getByText("$120m")).toBeVisible();
     expect(tile.querySelector("[data-part=change]")).toBeNull();
     expect(tile.textContent).not.toContain("Annual p.");
   });
@@ -148,7 +163,7 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
         ["USD 120m", "FY25 / 2025-09-30 (restated per 10-K (p. 3))"],
       ),
     );
-    expect(within(tile).getByText("Revenue, FY25 / 2025-09-30 (restated)")).toBeVisible();
+    expect(within(tile).getByText("Revenue, FY25 (restated)")).toBeVisible();
     expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+USD 20m better");
   });
 
@@ -166,7 +181,7 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
     const read = readKeyFigures(input);
     if (read.state !== "ready") throw new Error(read.reason);
     expect(read.figures[0]).toMatchObject({ change: null, marks: null });
-    expect(within(tile).getByText("from USD 100m in FY2024")).toBeVisible();
+    expect(within(tile).getByText("from $100m in FY24")).toBeVisible();
     expect(tile.querySelector("[data-part=change]")).toBeNull();
   });
 
@@ -175,9 +190,9 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
     ["FY2024 / 2024-09-30", "FY2025 / 2025-09-30"],
   ])("preserves valid grouping and compares comparable periods %s and %s", (prior, current) => {
     const tile = show(snapshot(["USD 1,000m", prior], ["USD 1,200m", current]));
-    expect(within(tile).getByText(`Revenue, ${current}`)).toBeVisible();
-    expect(within(tile).getByText("USD 1,200m")).toBeVisible();
+    expect(within(tile).getByText("Revenue, FY25")).toBeVisible();
+    expect(within(tile).getByText("$1,200m")).toBeVisible();
     expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+USD 200m better");
-    expect(within(tile).getByText(`from USD 1,000m in ${prior}`, { exact: false })).toBeVisible();
+    expect(within(tile).getByText("from $1,000m in FY24", { exact: false })).toBeVisible();
   });
 });

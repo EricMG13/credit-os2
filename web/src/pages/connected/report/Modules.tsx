@@ -77,7 +77,7 @@ function pageOf(props: LeadProps) {
   const { run, entry } = props;
   const pathway = run.pathway;
   const figures = moduleFigures(entry, run);
-  const Lead = leadFor(entry.output.module);
+  const Lead = leadFor(entry.output.module, pathway);
   const kinds = framed(Lead);
   const frame = moduleFrame(entry, {
     figureTableLines: figures.tableLines,
@@ -461,7 +461,7 @@ export function Modules({
   const entry = moduleOutput(current, output);
   const page =
     entry && pageOf({ snapshot, run, view, entry, entryIndex: view.entries.indexOf(entry) });
-  const emptySlots = entry ? undefined : leadFor(current.id)?.slots;
+  const emptySlots = entry ? undefined : leadFor(current.id, run.pathway)?.slots;
   const sections = page
     ? pageSections(page)
     : emptySlots &&
