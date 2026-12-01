@@ -8,35 +8,13 @@ import { sourceOf, writtenTable } from "./written";
 export const REGISTER = "Rating register";
 
 type Href = (line?: number) => string;
-const PAST_WORD = /\b(?:superseded|withdrawn|replaced|historical)\b/i;
-const CURRENT_START = /^(?:current|affirmed)\b/i;
-const CLAUSE_BREAK = /[;,.()–—]|\s-\s/;
-// The only clauses where a past word is about the outlook or watch. Each must match a whole clause,
-// so "rating and outlook withdrawn" or "outlook withdrawn with the rating" matches none.
-const PAST = "(?:superseded|withdrawn|replaced|historical)";
-const QUALIFIERS = "(?:(?:the|prior|previous|earlier|stable|positive|negative|developing)\\s+)*";
-const SUBJECT = `${QUALIFIERS}(?:rating\\s+)?(?:outlook|(?:credit\\s*)?watch)(?:\\s+(?:positive|negative|developing))?`;
-const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
-const DATED = `(?:\\s+(?:on|in|as of|since))?(?:\\s+\\d{1,2})?(?:\\s+${MONTH})?(?:\\s+\\d[\\d/-]*)?`;
-const OUTLOOK_PAST = [
-  `${SUBJECT}(?:\\s+(?:was|is|has been))?\\s+${PAST}(?:${DATED}|\\s+by\\s+(?:an?\\s+)?${SUBJECT})`,
-  `${PAST}\\s+${SUBJECT}`,
-].map((pattern) => new RegExp(`^(?:(?:with|but)\\s+)?${pattern}$`, "i"));
-
-/**
- * A past word anywhere makes the rating past, unless a Current or Affirmed status applies it to the
- * outlook or watch. Any other wording counts as past: the row stays under "Other rating records".
- * The store's `_PAST_RATING` is narrower: it reads only a status that starts with the word.
- */
-function pastRating(status: string) {
-  if (!PAST_WORD.test(status)) return false;
-  if (!CURRENT_START.test(status)) return true;
-  return status
-    .replace(CURRENT_START, "")
-    .split(CLAUSE_BREAK)
-    .map((clause) => clause.trim())
-    .some((clause) => PAST_WORD.test(clause) && !OUTLOOK_PAST.some((rule) => rule.test(clause)));
-}
+// Three states, read from the written status (docs/rulings/2026-12-01-unsettled-rating-status.md).
+// Past: the same pattern as the backend's `_PAST_RATING` (cpos_launch_tables.py), a status that
+// starts with the word.
+const PAST_RATING = /^(?:superseded|withdrawn|replaced|historical)\b/i;
+// Unsettled: not past, but a past action is named somewhere. The words are not interpreted further.
+// Any other status, an empty one included, is current.
+const UNSETTLED = /\b(?:supersed|withdr[ae]w|replac|histor|prior|previous|former|no longer)/i;
 const INDIRECT = /\b(?:secondary|unverified|unresolved)\b/i;
 const COMMON = ["Moody's", "S&P", "Fitch"];
 
@@ -63,6 +41,7 @@ function ratingRows(table: Table) {
     const date = present(cell(headers.date));
     const notches = (cells[headers.notches] ?? "").trim();
     const individual = agency !== "Agency not stated" && !agency.includes("/");
+    const past = PAST_RATING.test(written);
     return {
       line,
       agency,
@@ -74,7 +53,8 @@ function ratingRows(table: Table) {
       outlook: present(cell(headers.outlook)),
       notches: /^\d+$/.test(notches) ? notches : undefined,
       hasNotches: headers.notches >= 0,
-      other: !individual || pastRating(written) || INDIRECT.test(status),
+      other: !individual || past || INDIRECT.test(status),
+      unsettled: !past && UNSETTLED.test(written),
     };
   });
 }
@@ -100,6 +80,9 @@ function RatingLine({ row, href }: { row: Rating; href: Href }) {
         <dt className="text-text-tertiary">Effective date</dt>
         <dd className="tabular-nums">{row.dated || "–"}</dd>
       </dl>
+      {row.unsettled && !row.other && (
+        <p className="text-small font-medium text-text-secondary">Not read as current</p>
+      )}
       {present(row.status) && (
         <p className="text-small wrap-anywhere text-text-secondary">{row.status}</p>
       )}

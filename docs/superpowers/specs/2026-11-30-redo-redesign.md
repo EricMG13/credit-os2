@@ -301,9 +301,10 @@ Mat | Size | YTM | 3Y DM | Δ vs reference`, the issuer's instrument pinned firs
 benchmarks, Δ as a diverging bar) with a DM-against-maturity scatter; instrument matrix (terms
 in a header line, Fundamental, RV and Structural chips in blue, red or grey with their words, the
 final bucket a badge, rationale behind "Why"). **Ratings & triggers.** Agencies as columns;
-trigger ladder. **Market-implied risk, Liquidity, Rates, FX & hedging, Research questions,
-Source readiness, Evidence validation, Committee decision.** Their present leads on the fixed
-template, under §1.
+trigger ladder (a status naming a past action is marked or set apart:
+`docs/rulings/2026-12-01-unsettled-rating-status.md`). **Market-implied risk, Liquidity, Rates,
+FX & hedging, Research questions, Source readiness, Evidence validation, Committee decision.**
+Their present leads on the fixed template, under §1.
 
 ## 5. Evidence (D-44, D-45)
 
