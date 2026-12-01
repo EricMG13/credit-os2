@@ -401,7 +401,8 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
         Number(usdRects[i - 1]?.getAttribute("x")),
       );
       const basePrev =
-        Number(usdRects[i - 1]?.getAttribute("y")) + Number(usdRects[i - 1]?.getAttribute("height"));
+        Number(usdRects[i - 1]?.getAttribute("y")) +
+        Number(usdRects[i - 1]?.getAttribute("height"));
       const baseCurr =
         Number(usdRects[i]?.getAttribute("y")) + Number(usdRects[i]?.getAttribute("height"));
       expect(baseCurr).toBeCloseTo(basePrev, 6);
@@ -551,10 +552,12 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
     expect(Number(small?.querySelector("rect")?.getAttribute("height"))).toBeGreaterThan(0);
     expect(zero?.querySelector('[data-part="value"]')).toHaveTextContent("0.0%");
     expect(zero?.querySelector("rect")).toHaveAttribute("height", "0");
-    expect([...eurSvg.querySelectorAll('[data-part="tick"]')].map((tick) => tick.textContent)).toEqual(
-      ["0%", "0.02%", "0.04%"],
-    );
-    expect(within(wallsRegion).getByText("0.04% (Beta Holdings)", { exact: true, selector: "span" })).toBeVisible();
+    expect(
+      [...eurSvg.querySelectorAll('[data-part="tick"]')].map((tick) => tick.textContent),
+    ).toEqual(["0%", "0.02%", "0.04%"]);
+    expect(
+      within(wallsRegion).getByText("0.04% (Beta Holdings)", { exact: true, selector: "span" }),
+    ).toBeVisible();
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 
@@ -574,7 +577,10 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
         onSelect={vi.fn()}
       />,
     );
-    const rows = Array.from({ length: 12 }, (_, idx) => `Issuer ${String(idx)},0.012345,B,1L,USD,${String(2025 + idx)}`);
+    const rows = Array.from(
+      { length: 12 },
+      (_, idx) => `Issuer ${String(idx)},0.012345,B,1L,USD,${String(2025 + idx)}`,
+    );
     const csv = makeTextFile(
       "many-years.csv",
       ["issuer,weightPct,rating,seniority,currency,maturityYear", ...rows].join("\n"),
@@ -613,7 +619,7 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
     expect(within(viewBar).getByRole("button", { name: "RV Book" })).toBeVisible();
     expect(within(viewBar).getByRole("button", { name: "Portfolio" })).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
     expect(screen.getByRole("option", { name: /RV Book/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Portfolio/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close command palette" }));

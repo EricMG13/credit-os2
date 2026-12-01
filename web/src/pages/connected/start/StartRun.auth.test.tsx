@@ -112,7 +112,7 @@ it("shows a Reader the Start a run page without mounting any preparation request
 });
 
 it("refreshes run access after the same-page passcode upgrade before mounting intake", async () => {
-  let accountReads = 0;
+  let promoted = false;
   let contextReads = 0;
   const calls: string[] = [];
   vi.stubGlobal(
@@ -133,19 +133,20 @@ it("refreshes run access after the same-page passcode upgrade before mounting in
         );
       }
       if (path === "/auth/me") {
-        accountReads += 1;
         return Promise.resolve(
           Response.json({
             account: {
               id: 1,
               display_name: "Casey R",
-              profile_type: accountReads === 1 ? "reader" : "analyst",
+              profile_type: promoted ? "analyst" : "reader",
             },
           }),
         );
       }
-      if (path === "/auth/passcode" && init?.method === "POST")
+      if (path === "/auth/passcode" && init?.method === "POST") {
+        promoted = true;
         return Promise.resolve(Response.json({ profile_type: "analyst" }));
+      }
       if (path === "/api/reference-portfolios")
         return Promise.resolve(
           Response.json({
@@ -170,6 +171,7 @@ it("refreshes run access after the same-page passcode upgrade before mounting in
 
   expect(await screen.findByText(/Reader profile can view run setup/)).toBeVisible();
   expect(screen.queryByLabelText("Documents")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
   fireEvent.click(await screen.findByRole("button", { name: /Casey R · Reader/ }));
   fireEvent.change(screen.getByLabelText("Access passcode"), { target: { value: "promotion" } });
   fireEvent.click(screen.getByRole("button", { name: "Use passcode" }));
@@ -181,7 +183,7 @@ it("refreshes run access after the same-page passcode upgrade before mounting in
 });
 
 it("keeps an authorized writer's draft mounted but inaccessible during run-access refresh", async () => {
-  let accountReads = 0;
+  let promoted = false;
   let contextReads = 0;
   let releaseContext: ((response: Response) => void) | undefined;
   vi.stubGlobal(
@@ -202,19 +204,20 @@ it("keeps an authorized writer's draft mounted but inaccessible during run-acces
         );
       }
       if (path === "/auth/me") {
-        accountReads += 1;
         return Promise.resolve(
           Response.json({
             account: {
               id: 1,
               display_name: "Casey R",
-              profile_type: accountReads === 1 ? "analyst" : "admin",
+              profile_type: promoted ? "admin" : "analyst",
             },
           }),
         );
       }
-      if (path === "/auth/passcode" && init?.method === "POST")
+      if (path === "/auth/passcode" && init?.method === "POST") {
+        promoted = true;
         return Promise.resolve(Response.json({ profile_type: "admin" }));
+      }
       if (path === "/api/reference-portfolios")
         return Promise.resolve(
           Response.json({
@@ -239,6 +242,7 @@ it("keeps an authorized writer's draft mounted but inaccessible during run-acces
 
   const issuer = await screen.findByLabelText("Issuer name");
   fireEvent.change(issuer, { target: { value: "Northbridge" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
   fireEvent.click(await screen.findByRole("button", { name: /Casey R · Analyst/ }));
   fireEvent.change(screen.getByLabelText("Access passcode"), { target: { value: "promotion" } });
   fireEvent.click(screen.getByRole("button", { name: "Use passcode" }));

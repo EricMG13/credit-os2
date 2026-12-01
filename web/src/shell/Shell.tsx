@@ -6,7 +6,7 @@ import { UTILITY_AREAS } from "./utilityAreas";
 
 /** `kit` is a page of the shell with no bar item: #/kit is reached by its address only. */
 export type Area =
-  "library" | "coverage" | "model" | "run" | "signal" | "kit" | "settings" | "help";
+  "library" | "coverage" | "model" | "run" | "signal" | "kit" | "settings" | "help" | "admin";
 
 const ITEMS = [
   { area: "library", label: "Library", href: "#/", icon: BookOpen01 },
