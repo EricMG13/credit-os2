@@ -885,96 +885,29 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Consequence to know: an Unrated instrument against a breached "CCC and below" limit is not capped (the limit is shown as not read), so it can be the portfolio's result ahead of a rated instrument held to 3.
 - Not verified: mutation after the last, test-only commit; any real file or caller; Unrated wordings outside the closed word lists (they stay not read). Predates this change: "Max CCC and below, unrated excluded" reads breached for an Unrated instrument.
 
-## 2026-11-25 — Instruction and reference length: review and offline measures
+## 2026-12-01 — Redo report header and pinned Changes
 
-- Scope: review only; no method text, launcher, prompt or presentation changed, no provider
-  called. Added `docs/sweeps/2026-11-25-instruction-length/REPORT.md` with two baseline files,
-  `tools/instruction_metrics.py` and `tests/test_instruction_metrics.py`. Trimmed here: the two
-  oldest entries (2026-11-16), at the merge with `7391207`.
-- Checked: `tools/quality_gate.py` exit 0; `tests/test_instruction_metrics.py` 3 passed, expected
-  values counted by hand from a literal text. The tool's deep and lite totals (1,815,970 and
-  677,194 characters) equal `tools/cp1_check_proof.py --instructions` on the same tree.
-- Corrected while checking: a first count of unsent reference files (347) was wrong; they are
-  sections of bundles that are sent. The measure now excludes them (5, all CP-0).
-- Offline stage of the trial (third pass): `tools/instruction_trial.py` and
-  `tests/test_instruction_trial.py` (5 passed; gate exit 0), four restructured method texts under
-  `trial/arms/C/` written by agents, and `offline/` results. Groups A, B and C of CP-3, CP-4, CP-5
-  and CP-6 were prepared from the PR #87 bundles (TransDigm 2024-09-30, outdated) and run through
-  the real executor and check with a stand-in provider: no id dropped in any group; the retained
-  CP-3 handoff fails today's check in every group. No provider called; `live` mode never run;
-  the C texts were not read against their sources by a person; `rewrite-tournament` not run.
-- Fourth pass: reading lists for CP-3, CP-4, CP-5 and CP-6 under `trial/reading/` (75 items; 239
-  quoted source passages, each matched exactly to its page or handoff by script; expected values
-  not checked by a person), the pilot ruling `docs/rulings/2026-11-25-instruction-length-trial-pilot.md`
-  (`check_ruling` accepts it for `copilot-opus-high` only) and a trial-wide cap in the script
-  (gate exit 0). Nothing was run live. Then, on the owner's instruction ("model is anthropic api
-  opus high"; "Lift the guard yourself for this trial"), the ruling names `opus-high` and the
-  script alone calls the Anthropic API directly; the engine's Copilot-only guard is unchanged.
-  `tests/test_instruction_trial.py` 9 passed; the live path was dry-run with the network call
-  replaced, never sent.
-- Pilot (fifth pass), on the owner's instructions ("use key from here", "run all offline and live
-  test concurrently", "raise the turn limit if a run hits 32", "run the blind reading when the
-  runs finish"): fourteen live single-module runs on `opus-high`, 285 calls, none failed, USD
-  54.83 settled against the USD 54 limit; ten accepted handoffs scored blind against the fixed
-  lists by agents. Records in `docs/sweeps/2026-11-25-instruction-length/pilot/`. One run per
-  group: no difference between groups can be claimed. The key came from the launching
-  environment only; no key is in the repository (checked by search of the copied records).
-- Before the full trial (owner: "do the six fixes, then run the full trial"): CP-4's covenant
-  headroom rule now names the four Direction words (`cpos_launch_tables.py`); two pins in
-  `tests/test_cpos_launch.py` recomputed with the reason; that file 1,001 passed with the
-  end-to-end and every-pathway tests left out; gate exit 0. Reading lists version 2 (bundled
-  items split; 332 quoted passages matched by script). Ruling
-  `2026-11-25-instruction-length-trial-cp4.md`. CP-2H's rating-trigger rule had the same gap and
-  was given the same words afterwards (owner: "fix the CP-2H chart wording too"); no run showed it.
-- Full trial of CP-4 (sixth pass; owner: "do the six fixes, then run the full trial", "approved
-  for both", "apply the recommendations and re-test as group D and compare with prior runs"): 19
-  accepted live runs in four groups on `opus-high`, plus a first-pass reader on `claude-haiku-5-5`
-  for group D; USD 98.53 settled of USD 101. Every accepted handoff but D-1 scored blind twice
-  against the 61-item list; readers agreed on 98.5% of scores. Records and scores in
-  `docs/sweeps/2026-11-25-instruction-length/trial-cp4/`. `tests/test_instruction_trial.py` 12
-  passed; gate exit 0. Three to five runs a group on one case: leads, not findings. No person
-  has checked the readers' scores. Keys came from the launching environment only.
-- Applied (owner: "apply recommendations"): CP-4 is sent its method without the block's repeats
-  (`TRIMMED_METHODS`); its sent text equals trial group B's byte for byte (`cmp`); other modules'
-  instructions unchanged (`cmp` on CP-0, CP-3, CP-6). `tests/test_cpos_launch.py` less the
-  end-to-end and every-pathway tests, `test_instruction_trial.py`, `test_methodology_selection.py`,
-  `test_method_scripts.py`, `test_cpos_register_scope.py`: passed, four pins and assertions
-  changed on purpose with the reason beside each; gate exit 0. Not run: the end-to-end tests,
-  any live run of the applied text (group B's three runs stand for it).
-- Then every module (owner: "add now apply to all modules"): checked for all 22 method blocks by
-  script (no register or table id lost, every required register and file heading present); the
-  same test files plus `test_library_index.py` and `test_update_library.py`, 1,562 passed, the
-  end-to-end and every-pathway tests left out; 19 more method-block pins recomputed. No live run
-  of any module but CP-4 on the trimmed text.
-- Reading notes in the engine (owner: "CP-4 now, probe CP-0 and CP-1", "Copilot, add a cheap
-  model"): `owners/cpos_reader.py`, launcher `--reading-notes`, the library comparison;
-  `tests/test_cpos_reader.py` with the launcher, trial, method, register and library files,
-  1,571 passed (end-to-end and every-pathway tests left out); gate exit 0. Off by default. Then (owner: "gpt luna xhigh"; "probes no live
-  re-run") `owners/cpos_reader_run.py`, the reader on `copilot-luna-xhigh`: 6 tests with a stand-in
-  adapter. Never run on a provider (no Copilot login here); no live launch with notes; Luna is not
-  the reader the trial tested.
-- Readers for CP-0, CP-1, CP-2, CP-3 and CP-5 (owner: "add D to the other modules, run offline
-  test, then PR"); none for CP-6. Offline: `tests/test_cpos_reader.py`, `test_cpos_reader_run.py`,
-  `test_instruction_trial.py`, `test_library_index.py`, 86 passed; CP-4's brief and rule unchanged
-  (compared with the version before). No model run of any of the five; no run evidence for them.
-  Merged `main` at `bc0a025` (conflicts in this file and `.importlinter`; both sides kept).
-- Pre-merge review (`mx-architect`, code and instruction changes): no High, four Medium, five Low.
-  The four Medium (a live CP-5 rule dropped by the trim; reader notes lost for a source in a
-  subfolder; a missing or partial notes folder accepted; summarised or cut-off replies kept as
-  notes) fixed by `mx-feature`, only the first test-first for all cases by its own account;
-  rechecked here: 118 passed in six test files, CP-5 keeps the rule, gate exit 0. Not run in
-  this session (skills absent): `confidence-review`, `rewrite-tournament`, the refactoring sweep,
-  `adversarial-reviewer`.
-- Not verified (second pass adds the parts of one request and a trial review; nothing built):
-  any effect of length on module output (no model run); token figures are estimates; the overridden and requirement counts are keyword counts; guidance read
-  from search extracts where the report says so. `confidence-review` was a self-check of the
-  measures against the prepared instructions; `rewrite-tournament` was not run (one small tool).
-
+- Main base `6e3d952d71914d8c3102d63231730f9fdf847eb1`. Tested local code revisions are switcher
+  `a5e7a321bc72b1bcd738d6e4c6235dd36c288b29`, trajectory `51ac446c428ab6196f9a1dc698c671948444f19c`
+  and header `8841e7d83102f82969ef67a9e9dcc72a9a332214` on stack base `d9b0be1c4`.
+- Six browser checks opened the current report’s pinned pair with the exact CP-8 verdict. Python
+  checks covered older and /4 packs, cross-pathway authorization and custom scope. N-54 records
+  131 Python and 573 web passes. N-55 records 96 Python and 217 web passes and twelve browser checks
+  on two synthetic publications for chronology, overflow, units, missing versus zero, and source focus.
+- N-57 records 263 web tests and 36 Chrome/Edge header views at 1024, 1280 and 1440 px across Overview,
+  Evidence and Deliverables. The Northbridge fixture shows `As of 31 Mar 2025`, TransDigm shows
+  `As of 30 Sep 2024`, and both raw responses retain their written dates. Print-format tests passed.
+- Confidence and rewrite review kept the checks at the scoped publication, reused the existing date
+  formatter and retained the prior design. Quality, lint, typecheck and build passed. Impeccable
+  source checks returned no findings, and assembled captures were reviewed. Metered spend was USD 0.
 ## 2026-12-01 — Redo R09 · Financial foundation
 
 - N-61 and N-62 hold the fixed Financial foundation, Earnings changes, Earnings quality and Peer benchmark checks. Reference `7b28a3b86` on `c79c8e4ca` passed 752 tests, 48 Chrome and Edge views and eight Kit matches. The panes retained source units, periods, zero and gaps. USD 0.
 
 - Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
+- Integrated candidate `2f92c170a0fbe34bb22e7c24a50ff14e02bffd9e` on main `76e7c0878192cf1686eba7da42242bb01651df71`; merged as `1a34b7f2abfb837b347fae587336f79b855a5ec6`. Hosted quality, 14,903 fast tests, connected application checks and gitleaks passed.
+- The final candidate passed 38 focused tests, a production build, the scoped quality gate, and 48 Chrome and Edge module views. The renders covered exact units, reported versus adjusted leverage, source focus, missing margins and peer-range gaps.
+- Two rotated seven-sample comparisons used the same pinned TransDigm publication. Route medians were 293.9→278.8 ms and 302.1→291.4 ms; source-pane medians 39.6→40.5 ms and 48.4→36.2 ms. The retained sweep baseline was 234.5/244.2 ms for the route and 33.4/34.9 ms for the pane; the gap was already present on the immediate base. Evidence addresses matched.
 
 ## 2026-12-01 — Redo R10 Fundamental credit
 

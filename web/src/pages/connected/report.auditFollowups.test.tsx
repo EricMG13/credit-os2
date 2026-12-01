@@ -410,9 +410,9 @@ it("J5-005 preserves the ruled first-run sentence and explains its decision time
   ).toBeInTheDocument();
 });
 
-it("C1-023 uses the long as-of date on the report", () => {
-  expect(runTiming({ asOf: "2025-03-31", period: "FY2024" })).toBe("As of 31 March 2025 · FY2024");
-  expect(runTiming({ asOf: "2025-03-31", period: "As of 2025-03-31" })).toBe("As of 31 March 2025");
+it("C1-023 uses compact report-header notation under Redo §1.1", () => {
+  expect(runTiming({ asOf: "2025-03-31", period: "FY2024" })).toBe("As of 31 Mar 2025 · FY24");
+  expect(runTiming({ asOf: "2025-03-31", period: "As of 2025-03-31" })).toBe("As of 31 Mar 2025");
 });
 
 it("C4-013 uses canonical money units without altering digits or signs", () => {

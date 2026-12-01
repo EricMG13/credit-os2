@@ -22,11 +22,14 @@ import {
 describe("published handoff boundaries", () => {
   it("uses the actual pathway and displays one as-of date", () => {
     expect(runPathway({ pathway: "credit_snapshot" })).toBe("Full credit assessment");
-    expect(runTiming({ asOf: "2025-03-31", period: "As of 31 March 2025" })).toBe(
-      "As of 31 March 2025",
+    expect(runTiming({ asOf: "2024-09-30", period: "As of 30 September 2024" })).toBe(
+      "As of 30 Sep 2024",
     );
-    expect(runTiming({ asOf: "2025-03-31", period: "FY2024" })).toBe(
-      "As of 31 March 2025 · FY2024",
+    expect(runTiming({ asOf: "2025-03-31", period: "FY2024" })).toBe("As of 31 Mar 2025 · FY24");
+    expect(runTiming({ asOf: null, period: "As of 2024-09-30" })).toBe("As of 30 Sep 2024");
+    expect(runTiming({ asOf: "2025-03-31", period: "2025-03-31" })).toBe("As of 31 Mar 2025");
+    expect(runTiming({ asOf: "2025-03-31", period: "Unlabelled run period" })).toBe(
+      "As of 31 Mar 2025 · Unlabelled run period",
     );
   });
 
@@ -473,6 +476,32 @@ describe("published handoff boundaries", () => {
         problem: expect.any(String) as unknown,
       });
     }
+  });
+
+  it.each([
+    ["cpos-changes/4", "lite_credit_assessment", "credit_snapshot", true],
+    ["cpos-changes/4", "credit_snapshot", "credit_screening", true],
+    ["cpos-changes/3", "lite_credit_assessment", "credit_snapshot", false],
+    ["cpos-changes/4", "custom", "credit_snapshot", false],
+    ["cpos-changes/4", "credit_snapshot", "custom", false],
+  ])("checks %s across %s and %s", (schema, previous, pathway, allowed) => {
+    const earlier = {
+      folder: "earlier",
+      issuerKey: "issuer:alpha",
+      asOf: "2024-12-31",
+      pathway: previous,
+    } as PublishedRun;
+    const change = {
+      pack: {
+        schema,
+        prior: { run: "earlier", as_of: "2024-12-31", pathway: previous },
+        current: { as_of: "2025-03-31", pathway },
+      },
+    };
+    const current = { ...earlier, folder: "current", asOf: "2025-03-31", pathway, changes: change };
+    const checked = comparisonForRun(current, { earlier, current });
+    if (allowed) expect(checked).toBe(change);
+    else expect(checked).toMatchObject({ pack: null, problem: expect.any(String) as unknown });
   });
 });
 

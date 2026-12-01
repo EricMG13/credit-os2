@@ -1,0 +1,2471 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index a8f2623f..bd92a6d2 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -970,22 +970,28 @@ focus and blur. The marker and row still receive their own activation callbacks.
+   from search extracts where the report says so. `confidence-review` was a self-check of the
+   measures against the prepared instructions; `rewrite-tournament` was not run (one small tool).
+ 
+-## 2026-11-25 — Offline replay: four rendered failures fixed; 15 module pages and Forecast validated
+-
+-- Scope: branch `claude/replay-render-fixes` = `claude/screen-review-fable-agents-3cdf56` merged with `main` at `73912078` (PRs 81, 82), then the fixes. Real TDG Deep replay `20261125-162721-01` (USD 0, no provider call; a test assembly, not a delivery), viewed from a copy of its root (`~/cos-live/tdg-replay-copy-8f`; the original is held by the earlier viewer on 8767 and was not changed).
+-- Merge: eight conflicts resolved keeping both sides; the redesign's choices stand where they met `main`'s (no `DotStrip`, both leverage tiles on one mark). Five stale test expectations corrected (Segmented is buttons, Full cap USD 30, Maturity gap text, a fixture missing `unplaced`).
+-- Fixed: (1) Overview Forward path and the Forward credit model panels: `forwardPath` took a case from every column with a start date, so the real model's reported columns became cases "Fiscal year" and "Last twelve months"; cases are now forecast-period columns only, and a value label that would print over its neighbour is left out. (2) Forecast uses of cash: the outside labels of one bar are stacked a line apart ("0" stays stated). (3) Earnings changes: results and margins sit side by side only from 1280 px. (4) Found by the check after those: the Forecast path's period axis leaves out a label that would collide at 1024.
+-- Rendered check (`check-render.cjs --widths 1440,1280,1024`, Overview, Forecast, Changes, Evidence, Calendar and all 20 module pages): 75 of 75, no failures (63 of 72 before). Gates: tsc, eslint, prettier, knip exit 0; web tests 8,273 pass; quality gate 0 findings.
+-- Validation against the run's handoffs (four independent read-only reviews; every figure, period and stated gap checked matched; confidence scores recomputed and equal): 5 of 16 pages passed with notes only, 11 failed. The frontend findings were then fixed and re-reviewed by two further independent reviews (scoped to the findings fixed), with two more fix rounds for what those found.
+-- Fixed after validation, each with a test fed the real handoff text: appendix registers written at `###` (gap ledgers, source gates, evidence-id registers) go to Evidence, not Statements; "Evidence" and "Source / Limitation" columns that carry qualifications are kept; machine-keyed registers and raw key columns (`cp2.…`, `cpdr.adoptions`, `cp1_references`, `question_id`) are held in Evidence and "calculation R9"-style ids are not reader text; Limitations follows Contrary evidence. Lead tiles now read the real shapes instead of "This page could not read …": fulcrum class and no switch for scenarios that do not exist; peer levels and the instrument matrix; clearance sentence, gap register and actions; committee stance (no confidence invented) and the bear cross-examination; the foreign-currency gap in the module's words; the earnings quality bridge with each step's support as written (the challenged 15 not drawn as a rejection) and leverage on every basis with its delta; break points and stressed multiples (unitless long fractions stated as written, not drawn; a qualified cell labelled by its multiple with the whole cell as a note; cases named by the module, the control included). Fundamental credit's leverage card shows net beside total with its note; covenant tests carry their conditions, the chart note and basket formulas. Forecast assumptions say "As base" where the model inherits base; the Forward credit model chart draws the upside case.
+-- Whole-branch adversarial review (independent, on the 65 files changed after the merge): 0 High, 3 Medium, all fixed with the reviewer's probes run (P2a, P2b, P6a, P6c pass): module-written conclusions after the appendix heading stay on the module page (a section there is a register unless it is prose with no table); `downstream_use` and `consumer_module_id` columns are drawn nowhere again; a bridge step whose support the module states is not labelled "(support not read)". One Low taken: a bridge closes on its final total, never a subtotal. The five changed test expectations were judged acceptable. The fixes were confirmed on the real pages; they had no second review.
+-- Final state: rendered check 75 of 75; tsc, eslint, prettier, knip, duplication exit 0; quality gate 0 findings; web tests 8,317 of 8,317.
+-- Second merge of `main` at `51687adb` (PRs 84 to 95) for PR 97: one conflict (this file). `main`'s `start/standingPortfolios.ts` sat beside `StandingPortfolios.tsx`, one module on a case-insensitive disk, so it is renamed `standingPortfoliosModel.ts` (the branch's rule for such pairs); its comparison test now presses "Start no-cost test", the redesign's label. After it: tsc, eslint, prettier, knip, duplication exit 0; web tests 8,345 pass; repo-rule and React service tests 661 of 662 (`test_actual_adapter_classification…` fails here only because the macOS temp root is over the 80-character limit); quality gate against `main` 0 findings; gitleaks no leaks. The rendered check was not re-run after this merge.
+-- Third and fourth merges of `main` for PR 97 (PR 96, then PR 83 at `6eb2c01c`, Signal hosted by the application): conflicts in this file, `docs/design/screen-map.md` (both wordings kept), `ConnectedApp.tsx` (Signal route added to the redesign's not-found page; the preview wrapper kept with `bleed`), and `signal/web/signal.css` (deleted with the standalone Signal server it styled; the branch's blue there goes with it). After: tsc, eslint, prettier, knip, duplication, build exit 0; web tests 8,939 pass; repo-rule, React service and Signal tests 834 of 835 (the same macOS temp-root failure); quality gate 0 findings. Not checked: whether the hosted Signal pages from `main` follow the blue-accent ruling; the rendered check after these merges.
+-- Open (frontend): "Adj EBITDA" is a fixed label (`cashflow.py` history labels and five web matchers) where this model's basis is reported EBITDA; `modelLead.tsx` still omits the upside case; Validation still says it could not read a list of contradictions (the module wrote none as a register) and its remediation table's "Affects" column is empty; "Downside scenario S02", "Case description not recorded", a bare dash for a stated zero funding gap and "no quarter column Python can read" on Forecast; a bare "T4.10" is not matched as an id; a cell holding both a file reference and a limitation draws "In Evidence"; Ratings drops the note under its rating register and states one notice twice; Market-implied risk withholds its chart without saying so.
+-- Open (handoff, owner decision): the Forward credit model's downside tables hold interest flat (7.39x, cover 2.16x) while its machine block gives only a shock, so the published model draws 6.81x / 6.29x / 5.82x and 1.64x; both reach the reader. Validation ratios written to 37 decimals.
+-- Review Lows left open: the stress panels draw "No figure" for the stated FCF / debt fractions (the values are in the notes beneath); the foreign-currency gap is found by keyword; the leading-multiple pattern and `NET_LEVERAGE` exist in more than one file; `forwardPath` finds forecast columns by label though the model flags them.
+-- Not verified: no confidence-review or rewrite-tournament of the diff; trace drawers and most of the Evidence page; widths below 1024; any run but this replay; the Python suite beyond the launcher tests the merge touched (113 pass).
++## 2026-11-25 — Offline replay
++
++- PR 97 verified 75 TransDigm views across 15 module pages and Forecast. The final integrated web suite passed 8,939 checks. Git history retains the detailed run and test record.
++- The written downside interest basis differs from the calculation grid. Preserve both figures and trace their separate inputs.
++
++## 2026-12-01 — Redo R09 · Financial foundation
++
++- Wave 2 base `0013432184c8382fd84d61b46af28a1bc6bc45b4` includes R04 #276 and R05 #277.
++  Tested local code `e090196eaf25e28110c111ca560d3ba9b4cea15b`. 521 targeted web tests passed.
++  Build, types, scoped lint, format, Python quality gate and Impeccable check passed.
++- Chrome and Edge at 1024, 1280 and 1440 px verified eight fixed slots, retained written values,
++  the TransDigm +21bps margin with 47.81% and 48.02% in its pane, $1,880m and $1,236m free cash
++  flow, and synthetic Northbridge's missing margin. Checked exact trace targets and return of focus.
++- Reviewed missing versus zero, periods, rounding, source identity and alternate outputs.
++  The in-chat rewrite review retained the existing readers and avoided repeated parsing.
++- N-61 holds the earlier proof. N-62 tests `7b28a3b8672db73e49010584a335c668746cae14` against
++  `c79c8e4ca`. 752 tests and 48 browser views passed across the four R09 modules and both issuers.
++  Checked exact results, leverage, support and peer gaps. Eight Kit images matched R04.
++  Build, typecheck, scoped lint, format, quality gate and Impeccable review passed. USD 0.
++  Candidate integration and the combined M2 review are pending.
++
++- Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
+ 
+ ## 2026-12-01 — Redo R14 market settings
+ 
+diff --git a/web/src/components/metric/CreditGaugeStrip.module.css b/web/src/components/metric/CreditGaugeStrip.module.css
+index bc2d3aa7..79d98a46 100644
+--- a/web/src/components/metric/CreditGaugeStrip.module.css
++++ b/web/src/components/metric/CreditGaugeStrip.module.css
+@@ -57,3 +57,10 @@
+ .gauge[data-temperature="hot"] .temperature {
+   color: var(--color-error-text);
+ }
++
++.withSource {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 4px;
++}
+diff --git a/web/src/components/metric/CreditGaugeStrip.tsx b/web/src/components/metric/CreditGaugeStrip.tsx
+index f7c09292..e025f395 100644
+--- a/web/src/components/metric/CreditGaugeStrip.tsx
++++ b/web/src/components/metric/CreditGaugeStrip.tsx
+@@ -1,3 +1,4 @@
++import type { ReactNode } from "react";
+ import styles from "./CreditGaugeStrip.module.css";
+ 
+ type Gauge = {
+@@ -5,6 +6,7 @@ type Gauge = {
+   value: string | null;
+   temperature: "none" | "warm" | "hot";
+   detail?: string | null;
++  source?: ReactNode;
+   change?: { text: string; direction: "better" | "worse" | "flat" };
+ };
+ 
+@@ -12,13 +14,16 @@ type Gauge = {
+ export function CreditGaugeStrip({ gauges }: { gauges: readonly Gauge[] }) {
+   return (
+     <dl className={styles.gauges}>
+-      {gauges.map(({ label, value, temperature, detail, change }) => (
++      {gauges.map(({ label, value, temperature, detail, change, source }) => (
+         <div
+           key={label}
+           className={styles.gauge}
+           data-temperature={value === null ? "none" : temperature}
+         >
+-          <dt>{label}</dt>
++          <dt className={source ? styles.withSource : undefined}>
++            {label}
++            {source}
++          </dt>
+           <dd>
+             <strong>{value ?? "–"}</strong>
+             {value !== null && temperature !== "none" && (
+diff --git a/web/src/pages/connected/ReportContent.records.test.tsx b/web/src/pages/connected/ReportContent.records.test.tsx
+index 767458a1..91d54c94 100644
+--- a/web/src/pages/connected/ReportContent.records.test.tsx
++++ b/web/src/pages/connected/ReportContent.records.test.tsx
+@@ -181,7 +181,7 @@ describe("coded registers leave the module page", () => {
+     page(entry);
+     expect(screen.getByRole("heading", { name: "Statements and records" })).toBeInTheDocument();
+     const sections = within(screen.getByRole("list", { name: "On this page" }));
+-    expect(sections.getByRole("button", { name: "Statements and records" })).toBeInTheDocument();
++    expect(sections.getByRole("button", { name: "Records" })).toBeInTheDocument();
+     openRecords();
+     expect(screen.getByRole("heading", { name: "Income statement", level: 4 })).toBeInTheDocument();
+     expect(screen.getByRole("link", { name: "Confidence inputs" })).toHaveAttribute(
+diff --git a/web/src/pages/connected/report/ModuleFrame.tsx b/web/src/pages/connected/report/ModuleFrame.tsx
+index 56882704..61aae688 100644
+--- a/web/src/pages/connected/report/ModuleFrame.tsx
++++ b/web/src/pages/connected/report/ModuleFrame.tsx
+@@ -11,7 +11,7 @@ import { TRACE_HOST, TraceControl } from "@/pages/library/parts/TraceControl";
+ import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
+ import { localTrace } from "@/pages/library/parts/TraceParts";
+ import { cx } from "@/utils/cx";
+-import { FindingParagraph, PublishedTable } from "../ReportContent";
++import { FindingParagraph, PublishedTable, readFinding } from "../ReportContent";
+ import {
+   containsReference,
+   eachClauseOnce,
+@@ -129,10 +129,11 @@ function BottomLineText({
+   const run = useContext(RunContext);
+   const trace = traceKey(entry, line);
+   return (
+-    <div className="cs-mod-bottom-line grid min-w-0 gap-2">
+-      <span className="text-caption text-text-tertiary">
+-        <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>
+-      </span>
++    <div
++      id={ANCHOR.bottomLine}
++      tabIndex={-1}
++      className="cs-mod-bottom-line grid min-w-0 gap-2 scroll-mt-4 rounded-ds-xs outline-focus-ring focus-visible:outline-2"
++    >
+       <FindingParagraph
+         block={original}
+         trace={run && Object.hasOwn(run.traces, trace) ? trace : null}
+@@ -190,7 +191,7 @@ function Continuation({
+             trace={traceKey(entry, block.line)}
+             href={evidencePath(folder, entry, block.line)}
+             pathway={pathway}
+-            disclosure="Bottom line"
++            disclosure={"lead" in readFinding(block.text) ? "Read on" : undefined}
+           />
+         ))
+       : null;
+diff --git a/web/src/pages/connected/report/ModuleProse.tsx b/web/src/pages/connected/report/ModuleProse.tsx
+index 1dd26e5f..88bba808 100644
+--- a/web/src/pages/connected/report/ModuleProse.tsx
++++ b/web/src/pages/connected/report/ModuleProse.tsx
+@@ -218,6 +218,20 @@ export function FixedSlot({
+   filled: ModuleSlotContent | null;
+   href?: string;
+ }) {
++  if (filled?.presentation === "tile") {
++    return (
++      <div
++        id={ANCHOR.slot(slot.id)}
++        tabIndex={-1}
++        className={cx(
++          "min-w-0 scroll-mt-4 rounded-ds-sm focus-visible:outline-2 focus-visible:outline-focus",
++          slot.span === 6 ? "lg:col-span-6" : "lg:col-span-12",
++        )}
++      >
++        {filled.content}
++      </div>
++    );
++  }
+   return (
+     <Tile
+       id={ANCHOR.slot(slot.id)}
+diff --git a/web/src/pages/connected/report/Modules.currency.test.tsx b/web/src/pages/connected/report/Modules.currency.test.tsx
+index d0d6c26f..3f270035 100644
+--- a/web/src/pages/connected/report/Modules.currency.test.tsx
++++ b/web/src/pages/connected/report/Modules.currency.test.tsx
+@@ -30,7 +30,12 @@ it("draws the CP-1 page's structured money units as $m, not USD millions or US$m
+   // The basis line joins Currency and Unit.
+   const header = screen.getByRole("region", { name: "Financial foundation" });
+   expect(header.textContent).toContain("Fiscal year end September 30 · $m · US GAAP");
+-  // The handoff's prose and row labels carry no money-unit words here, so the whole page is checked.
+-  expect(document.body.textContent).toContain("$m");
+-  expect(document.body.textContent).not.toMatch(/USD millions|US\$m/);
++  for (const name of ["Earnings and debt", "Cash conversion", "Debt stack", "Debt maturities"]) {
++    const figures = screen.getByRole("region", { name });
++    expect(figures).toHaveTextContent("$m");
++    expect(figures).not.toHaveTextContent(/USD millions|US\$m/);
++  }
++  expect(screen.getByRole("region", { name: "Findings" })).toHaveTextContent(
++    "All money columns below are USD millions at the annual end.",
++  );
+ });
+diff --git a/web/src/pages/connected/report/Modules.navigator.test.tsx b/web/src/pages/connected/report/Modules.navigator.test.tsx
+index cb13e372..674fab71 100644
+--- a/web/src/pages/connected/report/Modules.navigator.test.tsx
++++ b/web/src/pages/connected/report/Modules.navigator.test.tsx
+@@ -92,11 +92,11 @@ it("names the first table section by its own title when the module wrote no Key
+   ).toBeInTheDocument();
+ });
+ 
+-it("keeps the Key findings region on a module that wrote them, with the table in the records", () => {
++it("opens the written Key findings in the fixed Findings slot and keeps the table in Records", () => {
+   renderModules([text("Bottom line", 4), text("Key findings", 6), FINANCIALS]);
+-  expect(screen.getByRole("region", { name: "Key findings" })).toHaveTextContent(
+-    "Key findings says so.",
+-  );
++  const findings = within(screen.getByRole("region", { name: "Findings" }));
++  fireEvent.click(findings.getByText("Key findings", { selector: "summary" }));
++  expect(findings.getByText("Key findings says so.")).toBeVisible();
+   openRecords();
+   expect(
+     records().getByRole("heading", { name: "Financials and credit metrics", level: 4 }),
+diff --git a/web/src/pages/connected/report/Modules.order.test.tsx b/web/src/pages/connected/report/Modules.order.test.tsx
+index cbaecafb..2bc8e4f4 100644
+--- a/web/src/pages/connected/report/Modules.order.test.tsx
++++ b/web/src/pages/connected/report/Modules.order.test.tsx
+@@ -231,7 +231,9 @@ it("opens the records on the newly named table when the address changes within t
+   expect(screen.getByText("Principal stated")).toBeInTheDocument();
+ });
+ 
+-it.each(MODULE_CODES)(
++const FIXED_FINANCIAL_MODULES = ["CP-1", "CP-1B", "CP-1C", "CP-1D"];
++
++it.each(MODULE_CODES.filter((code) => !FIXED_FINANCIAL_MODULES.includes(code)))(
+   "%s draws a drawing section written as prose once, in the module's words",
+   (module) => {
+     const words = "The issuer did not disclose the segment split, so no mix is drawn.";
+@@ -256,6 +258,21 @@ it.each(MODULE_CODES)(
+   },
+ );
+ 
++it.each(FIXED_FINANCIAL_MODULES)(
++  "%s lists an unused passage under the module's Records",
++  (module) => {
++    renderModule([passage("Bottom line", 4), passage("Chart data: segment mix", 40)], module);
++    expect(screen.queryByText("Chart data: segment mix says so.")).toBeNull();
++    const records = within(screen.getByRole("region", { name: "Statements and records" }));
++    fireEvent.click(records.getByRole("button", { name: "Show records" }));
++    const held = within(records.getByRole("list", { name: "Held in Evidence" }));
++    expect(held.getByRole("link", { name: /segment mix/i })).toHaveAttribute(
++      "href",
++      expect.stringMatching(/#evidence\/.+-40$/u),
++    );
++  },
++);
++
+ it("still draws the header and the way to Evidence when the handoff has no sections", () => {
+   renderModule([]);
+   expect(screen.getByRole("region", { name: "Credit analysis" })).toBeInTheDocument();
+diff --git a/web/src/pages/connected/report/Modules.signal.test.tsx b/web/src/pages/connected/report/Modules.signal.test.tsx
+index b87801fe..a0b87783 100644
+--- a/web/src/pages/connected/report/Modules.signal.test.tsx
++++ b/web/src/pages/connected/report/Modules.signal.test.tsx
+@@ -1,4 +1,4 @@
+-import { cleanup, render } from "@testing-library/react";
++import { cleanup, render, screen, within } from "@testing-library/react";
+ import { afterEach, expect, it } from "vitest";
+ import type { CatalogueRun, OutputEntry, PublishedRun, Snapshot, Table } from "../publishedReport";
+ import type { buildReportView } from "../reportView";
+@@ -18,8 +18,8 @@ const SECTIONS: OutputEntry["sections"] = [
+       {
+         type: "table",
+         line: 41,
+-        headers: ["Period", "Total debt / EBITDA", "Net debt / EBITDA"],
+-        rows: [{ line: 43, cells: ["FY2024", "6.53", "4.88"] }],
++        headers: ["Period", "Total debt / EBITDA", "Net debt / EBITDA", "Reporting unit"],
++        rows: [{ line: 43, cells: ["FY2024", "6.53", "4.88", "x"] }],
+       },
+     ],
+   },
+@@ -159,10 +159,17 @@ const SIGNAL = /better-mark|worse-mark|scale-better|scale-worse/;
+ const drawnSignal = (root: HTMLElement) =>
+   [...root.querySelectorAll("*")].filter((node) => SIGNAL.test(node.getAttribute("class") ?? ""));
+ 
+-// Colour-signal-build ruling R2: better and worse marks belong to a stated reading, never to Downside.
+-it("draws better and worse marks on the CP-1 page from the same catalogue (positive control)", () => {
+-  const { container } = page("CP-1");
+-  expect(drawnSignal(container).length).toBeGreaterThan(0);
++it("maps the written CP-1 figures to their own temperature bands", () => {
++  page("CP-1");
++  const gauges = within(screen.getByRole("region", { name: "Credit gauges" }));
++  expect(gauges.getByText("6.53x").closest("[data-temperature]")).toHaveAttribute(
++    "data-temperature",
++    "warm",
++  );
++  expect(gauges.getByText("4.88x").closest("[data-temperature]")).toHaveAttribute(
++    "data-temperature",
++    "none",
++  );
+ });
+ 
+ it("draws no better or worse mark on the CP-2A Downside page", () => {
+diff --git a/web/src/pages/connected/report/Modules.test.tsx b/web/src/pages/connected/report/Modules.test.tsx
+index 5fef496e..55a7d181 100644
+--- a/web/src/pages/connected/report/Modules.test.tsx
++++ b/web/src/pages/connected/report/Modules.test.tsx
+@@ -30,26 +30,37 @@ function fixture(outputs: OutputEntry[]) {
+   };
+ }
+ 
++function marginsGap() {
++  return within(screen.getByRole("region", { name: "Margins and KPIs" }));
++}
++
++function openMarginsEvidence() {
++  fireEvent.click(marginsGap().getByRole("button", { name: /1 gap/ }));
++  return within(screen.getByRole("dialog")).getByRole("link", { name: "Open in Evidence" });
++}
++
+ it("defaults to financial foundation and the designated output, retaining alternate trace identity", () => {
+   const props = fixture([output("a"), output("b", true)]);
+   const { rerender } = render(<Modules {...props} />);
+   expect(
+     screen.getByRole("heading", { level: 2, name: "Financial foundation" }),
+   ).toBeInTheDocument();
+-  expect(screen.getByRole("link", { name: "Open Evidence" })).toHaveAttribute(
++  expect(openMarginsEvidence()).toHaveAttribute(
+     "href",
+     `/report/retained%20case#evidence/b~${"b".repeat(64)}`,
+   );
++  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+   const saved = within(screen.getByRole("navigation", { name: "Saved outputs" }));
+   expect(saved.getByRole("link", { name: "Output used in report" })).toHaveAttribute(
+     "aria-current",
+     "page",
+   );
+   rerender(<Modules {...props} output="0" />);
+-  expect(screen.getByRole("link", { name: "Open Evidence" })).toHaveAttribute(
++  expect(openMarginsEvidence()).toHaveAttribute(
+     "href",
+     `/report/retained%20case#evidence/a~${"a".repeat(64)}`,
+   );
++  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+   expect(saved.getByRole("link", { name: "Saved output 1" })).toHaveAttribute(
+     "aria-current",
+     "page",
+@@ -61,7 +72,7 @@ it("defaults to financial foundation and the designated output, retaining altern
+ 
+ it("allows the sole retained output without a designation but withholds ambiguous multiples", () => {
+   const { rerender } = render(<Modules {...fixture([output("a")])} />);
+-  expect(screen.getByRole("link", { name: "Open Evidence" })).toBeInTheDocument();
++  expect(marginsGap().getByText("–")).toBeVisible();
+   rerender(<Modules {...fixture([output("a"), output("b")])} />);
+   expect(screen.getByRole("heading", { name: "Module output unavailable" })).toBeInTheDocument();
+   expect(screen.queryByRole("link", { name: "Open Evidence" })).toBeNull();
+@@ -235,7 +246,7 @@ it("skips no heading level on a module page that draws a relationship map", () =
+     selected: true,
+     output: {
+       id: "m",
+-      module: "CP-1",
++      module: "CP-2",
+       label: "m",
+       href: "",
+       sha256: "m".repeat(64),
+@@ -251,7 +262,10 @@ it("skips no heading level on a module page that draws a relationship map", () =
+       { heading: "Transmission", level: 3, line: 19, blocks: [map] },
+     ],
+   };
+-  const { container } = render(<Modules {...fixture([entry])} />);
++  const props = fixture([]);
++  props.view.modules[0] = { ...props.view.modules[0], outputs: [entry] } as View["modules"][number];
++  props.view.entries = [entry];
++  const { container } = render(<Modules {...props} module="CP-2" />);
+   expect(screen.getByRole("heading", { name: "Credit-risk transmission" })).toBeInTheDocument();
+   const levels = Array.from(container.querySelectorAll("h1,h2,h3,h4,h5,h6"), (node) =>
+     Number(node.tagName.slice(1)),
+diff --git a/web/src/pages/connected/report/leads/earningsDelta.tsx b/web/src/pages/connected/report/leads/earningsDelta.tsx
+index c3ca92e8..05e4f168 100644
+--- a/web/src/pages/connected/report/leads/earningsDelta.tsx
++++ b/web/src/pages/connected/report/leads/earningsDelta.tsx
+@@ -1,9 +1,18 @@
++import { periodLabel } from "@/utils/periodLabel";
++import { moneyCode } from "@/utils/moneyNotation";
++import { displayNumber } from "@/utils/displayNumber";
++import { evidencePath } from "../../publishedReport";
++import { PublishedSource } from "../PublishedTrace";
++import { financialTable, slotSections } from "./foundation/financialSlots";
++import { tableUnder } from "./kit/tables";
+ import { GapNote } from "../overview/Tile";
+ import {
+   NO_BRIDGE,
+   NO_KPIS,
+   NO_RESULTS,
++  bridges,
+   earningsDelta,
++  earningsResults,
+   hasVarianceRegister,
+   withMark,
+   type Bridge,
+@@ -13,7 +22,7 @@ import {
+   type Side,
+   type Unstated,
+ } from "./earningsDeltaData";
+-import { changePeriod } from "./kit/changes";
++import { changePeriod, yearApart } from "./kit/changes";
+ import { FigureTile, GapTile, LeadFrame, type TableViewData } from "./kit/LeadFrame";
+ import {
+   Dumbbell,
+@@ -26,7 +35,7 @@ import {
+ } from "./kit/marks";
+ import { group } from "./kit/numbers";
+ import { UnreadFigures } from "./kit/UnreadFigures";
+-import type { Lead, LeadProps } from "./types";
++import type { Lead, LeadProps, ModuleSlot } from "./types";
+ 
+ const RESULTS_NAME = "Prior and current results";
+ const KPIS_NAME = "Margins and KPIs";
+@@ -325,6 +334,22 @@ function bridgeTable(bridge: Shown): TableViewData {
+   };
+ }
+ 
++function BridgeFigure({ bridge }: { bridge: Shown }) {
++  return (
++    <Measured fallback={640}>
++      {(width) => (
++        <Waterfall
++          width={width}
++          unit={bridge.unit || "unit not read"}
++          axisStart="auto"
++          rows={waterfallRows(bridge)}
++          legend={{ level: "Opening", closing: "Closing" }}
++        />
++      )}
++    </Measured>
++  );
++}
++
+ function BridgeTile({ props, bridge }: { props: LeadProps; bridge: Shown }) {
+   return (
+     <FigureTile
+@@ -338,17 +363,7 @@ function BridgeTile({ props, bridge }: { props: LeadProps; bridge: Shown }) {
+       notes={bridge.notes}
+       table={bridgeTable(bridge)}
+     >
+-      <Measured fallback={640}>
+-        {(width) => (
+-          <Waterfall
+-            width={width}
+-            unit={bridge.unit || "unit not read"}
+-            axisStart="auto"
+-            rows={waterfallRows(bridge)}
+-            legend={{ level: "Opening", closing: "Closing" }}
+-          />
+-        )}
+-      </Measured>
++      <BridgeFigure bridge={bridge} />
+     </FigureTile>
+   );
+ }
+@@ -450,3 +465,137 @@ export const EarningsDeltaLead: Lead = (props) => {
+ 
+ // The lead draws the variance bridge and both pair figures itself; any other chart table is listed as stated.
+ EarningsDeltaLead.draws = ["figures"] as const;
++
++const RESULTS = "Results";
++const BRIDGE = "Variance bridge";
++
++function writtenResults(lead: LeadProps) {
++  const table = tableUnder(lead.entry, "Headline results");
++  if (!table) return null;
++  const [measure, prior, current, change] = table.headers;
++  if (!prior || !current || measure !== "Measure" || change !== "Change") return null;
++  if (!changePeriod(prior) || !changePeriod(current)) return null;
++  return financialTable(
++    lead,
++    {
++      ...table,
++      headers: [
++        measure,
++        periodLabel(prior),
++        periodLabel(current),
++        yearApart(prior, current) ? "Δ YoY" : change,
++      ],
++      rows: table.rows.map(({ line, cells }) => ({ line, cells: cells.slice(0, 4) })),
++    },
++    RESULTS,
++    new Set([1, 2, 3]),
++  );
++}
++
++function resultsSlot(lead: LeadProps) {
++  const written = writtenResults(lead);
++  if (written) return written;
++  const results = earningsResults(lead.entry);
++  if (results.kind !== "ready") return null;
++  const pairs = [
++    ...results.groups.flatMap(({ unit, drawn }) => drawn.map((pair) => ({ pair, unit }))),
++    ...results.unstated,
++  ].sort((a, b) => a.pair.line - b.pair.line);
++  const shared = sharedPeriods(pairs.map(({ pair }) => pair));
++  return financialTable(
++    lead,
++    {
++      type: "table",
++      line: results.line,
++      headers: [
++        "Measure",
++        shared ? periodLabel(shared.prior) : "Prior",
++        shared ? periodLabel(shared.current) : "Current",
++        shared && yearApart(shared.prior, shared.current) ? "Δ YoY" : "Change",
++      ],
++      rows: pairs.map(({ pair }) => {
++        const shown = (one: Side, period: string | null) => {
++          const value =
++            one.kind === "number"
++              ? (one.written ?? displayNumber(one.text, pair.sourceUnit, "table"))
++              : one.kind === "gap"
++                ? "–"
++                : one.text;
++          return shared || !period ? value : `${periodLabel(period)} · ${value}`;
++        };
++        return {
++          line: pair.line,
++          cells: [
++            pair.label,
++            shown(pair.prior, pair.priorPeriod),
++            shown(pair.current, pair.currentPeriod),
++            moneyCode(pair.sourceUnit)
++              ? displayNumber(pair.change?.text || "–", pair.sourceUnit, "table")
++              : (pair.change?.text ?? ""),
++          ],
++        };
++      }),
++    },
++    RESULTS,
++    new Set([1, 2, 3]),
++  );
++}
++
++const deltaSlots: readonly ModuleSlot[] = [
++  { id: "results", title: RESULTS, label: RESULTS, read: resultsSlot },
++  {
++    id: "variance-bridge",
++    title: BRIDGE,
++    label: BRIDGE,
++    read: (lead) => {
++      const items = bridges(lead.entry);
++      if (!items.length) return null;
++      const reconciled = items.filter((item) => item.kind === "bridge");
++      return {
++        sectionLines: slotSections(
++          lead.entry,
++          reconciled.map(({ line }) => line),
++        ),
++        indicator: reconciled.length ? undefined : "gap",
++        content: (
++          <div className="grid gap-6">
++            {items.map((bridge) =>
++              bridge.kind === "bridge" ? (
++                <div key={bridge.line} className="grid min-w-0 gap-2">
++                  <div className="flex items-start justify-between gap-2">
++                    <h4 className="text-small font-medium">{bridge.title}</h4>
++                    <PublishedSource
++                      href={evidencePath(lead.run.folder, lead.entry, bridge.line)}
++                      name={bridge.title}
++                    >
++                      Source
++                    </PublishedSource>
++                  </div>
++                  <BridgeFigure bridge={bridge} />
++                </div>
++              ) : (
++                <div key={bridge.line} className="flex items-start justify-between gap-2">
++                  <span>–</span>
++                  <PublishedSource
++                    href={evidencePath(lead.run.folder, lead.entry, bridge.line)}
++                    name={bridge.title}
++                    context={{
++                      heading: bridge.title,
++                      statement: "",
++                      details: [],
++                      notes: { gaps: [bridge.message] },
++                    }}
++                  >
++                    Source
++                  </PublishedSource>
++                </div>
++              ),
++            )}
++          </div>
++        ),
++      };
++    },
++  },
++];
++
++EarningsDeltaLead.slots = deltaSlots;
+diff --git a/web/src/pages/connected/report/leads/earningsDeltaData.ts b/web/src/pages/connected/report/leads/earningsDeltaData.ts
+index a50509c4..032c739f 100644
+--- a/web/src/pages/connected/report/leads/earningsDeltaData.ts
++++ b/web/src/pages/connected/report/leads/earningsDeltaData.ts
+@@ -68,6 +68,8 @@ type OtherPeriod = { period: string; text: string };
+ 
+ export type Pair = {
+   label: string;
++  /** The source unit keeps its currency identity after grouping the chart by display unit. */
++  sourceUnit: string;
+   line: number;
+   priorPeriod: string | null;
+   currentPeriod: string | null;
+@@ -426,6 +428,7 @@ function chartPairs(
+         prior: side(cell(row.cells, prior)),
+         current: side(cell(row.cells, current)),
+         unit: unitName,
++        sourceUnit: unitText,
+       }),
+     };
+   });
+@@ -502,7 +505,7 @@ function statement(entry: OutputEntry): Statement {
+   return {
+     kind: "table",
+     table,
+-    unit: stated ? unitLabel(stated) : null,
++    unit: stated ?? null,
+     prior,
+     current,
+     statedAgrees: annual.length === 2,
+@@ -544,7 +547,7 @@ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
+     if (figures.some((cell) => !percents.includes(cell)))
+       return { kind: "gap", reason: NO_PERCENT, line: table.line };
+   } else if (unit === null) return { kind: "gap", reason: NO_UNIT, line: table.line };
+-  const unitName = margins ? "%" : (unit ?? "");
++  const unitName = margins ? "%" : unitLabel(unit ?? "");
+   const pairs = rows.map((row, at) => {
+     const [priorCell, currentCell] = cells[at] ?? [];
+     const stateds = change < 0 || !read.statedAgrees ? undefined : row.cells[change];
+@@ -558,6 +561,7 @@ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
+         prior: margins ? percentSide(priorCell) : side(priorCell),
+         current: margins ? percentSide(currentCell) : side(currentCell),
+         unit: unitName,
++        sourceUnit: margins ? "%" : (unit ?? ""),
+         statedCell: stateds,
+         others: others.map((column) => ({
+           period: column.label,
+@@ -705,10 +709,14 @@ export type EarningsDelta = {
+   kpis: PairFigure;
+ };
+ 
++export function earningsResults(entry: OutputEntry) {
++  return chartPairs(entry, RESULTS, true, TWICE_RESULTS) ?? statementPairs(entry, false);
++}
++
+ export function earningsDelta(entry: OutputEntry): EarningsDelta {
+   return {
+     bridges: bridges(entry),
+-    movers: chartPairs(entry, RESULTS, true, TWICE_RESULTS) ?? statementPairs(entry, false),
++    movers: earningsResults(entry),
+     kpis: chartPairs(entry, KPIS, false, TWICE_KPIS) ?? statementPairs(entry, true),
+   };
+ }
+diff --git a/web/src/pages/connected/report/leads/earningsQuality.tsx b/web/src/pages/connected/report/leads/earningsQuality.tsx
+index ab33ec51..16239116 100644
+--- a/web/src/pages/connected/report/leads/earningsQuality.tsx
++++ b/web/src/pages/connected/report/leads/earningsQuality.tsx
+@@ -1,7 +1,17 @@
++import { useState } from "react";
++import { BarCell } from "@/components/kit/BarCell";
++import { Segmented } from "@/components/kit/Segmented";
++import { displayNumber } from "@/utils/displayNumber";
++import { PublishedTable } from "../../ReportContent";
++import { PublishedSource } from "../PublishedTrace";
++import { financialCell, slotSections } from "./foundation/financialSlots";
++import { rowLabelled, tableUnder } from "./kit/tables";
+ import {
+   chartTitleOf,
+   readBridge,
+   readLeverage,
++  qualityLadder,
++  qualityMoneyUnit,
+   type Bridge,
+   type Side,
+ } from "./earningsQualityData";
+@@ -14,11 +24,11 @@ import {
+   type LegendEntry,
+   type WaterfallRow,
+ } from "./kit/marks";
+-import { group } from "./kit/numbers";
++import { group, readCell } from "./kit/numbers";
+ import { splitMoneyUnit } from "../../moneyUnits";
+-import { unitLabel, writtenUnit } from "../../publishedReport";
++import { evidencePath, unitLabel, writtenUnit } from "../../publishedReport";
+ import { UnreadFigures } from "./kit/UnreadFigures";
+-import type { Lead, LeadProps } from "./types";
++import type { Lead, LeadProps, ModuleSlot } from "./types";
+ 
+ /*
+  * CP-1D earnings quality lead. Contract: the add-back bridge, assessment T1D.2 and T1D.6 leverage.
+@@ -333,3 +343,192 @@ export const EarningsQualityLead: Lead = function EarningsQualityLead(props) {
+ };
+ // The lead draws the module's bridge figure itself, with its own gap tile when it is absent.
+ EarningsQualityLead.draws = ["figures"];
++
++type Ladder = NonNullable<ReturnType<typeof qualityLadder>>;
++
++function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
++  const [choice, setChoice] = useState("0");
++  const selected = model.cases[Number(choice)] ?? model.cases[0];
++  if (!selected) return null;
++  const maximum = Math.max(
++    0,
++    ...model.cases.flatMap(({ rows }) =>
++      rows.map(({ leverage }) =>
++        "value" in leverage && Number.isFinite(leverage.value) ? leverage.value : 0,
++      ),
++    ),
++  );
++  const amount = (value: string) => displayNumber(value, model.unit, "table");
++  const sameDebt = choice === "0" || /^same debt\b/i.test(selected.label);
++  const debt = sameDebt ? model.debt : "";
++  // Each basis in a metric-shaped table shares the row's source, so the tile uses one
++  // source control for that comparison. In the basis-shaped table the control opens the table.
++  const line = selected.rows.every((row) => row.line === selected.rows[0]?.line)
++    ? selected.rows[0]?.line
++    : model.line;
++  return (
++    <div className="grid gap-4">
++      <div className="flex items-center justify-between gap-3">
++        {debt && <p className="text-small text-text-secondary">Carrying debt {amount(debt)}</p>}
++        <PublishedSource
++          href={evidencePath(lead.run.folder, lead.entry, line)}
++          name="Leverage ladder"
++        >
++          Source
++        </PublishedSource>
++      </div>
++      {model.cases.length > 1 && (
++        <Segmented
++          label="EBITDA case"
++          segments={model.cases.map(({ label }, at) => ({ key: String(at), label }))}
++          current={choice}
++          onSelect={setChoice}
++        />
++      )}
++      <table className="w-full border-collapse text-small">
++        <thead className="text-text-secondary">
++          <tr>
++            <th scope="col" className="py-2 text-left">
++              EBITDA basis
++            </th>
++            <th scope="col" className="px-2 py-2 text-right">
++              EBITDA
++            </th>
++            <th scope="col" className="w-2/5 px-2 py-2 text-left">
++              Leverage
++            </th>
++            <th scope="col" className="py-2 text-right">
++              vs reported
++            </th>
++          </tr>
++        </thead>
++        <tbody>
++          {selected.rows.map(({ label, ebitda, leverage, delta, line }, at) => {
++            const figure = "value" in leverage && Number.isFinite(leverage.value) ? leverage : null;
++            const value = figure?.value ?? null;
++            const share = value !== null && value >= 0 && maximum > 0 ? value / maximum : null;
++            return (
++              <tr key={`${String(line)}-${String(at)}`} className="border-t border-border-hairline">
++                <th scope="row" className="py-2 text-left font-medium">
++                  {label}
++                </th>
++                <td className="px-2 py-2 text-right tabular-nums">{amount(ebitda)}</td>
++                <td className="px-2 py-2">
++                  <BarCell
++                    text={
++                      figure
++                        ? displayNumber(figure.text.replace(/x$/i, ""), "x", "table")
++                        : "gap" in leverage && readCell(leverage.written).kind !== "gap"
++                          ? leverage.written || "–"
++                          : "–"
++                    }
++                    share={share}
++                    valueWidth="w-12"
++                  />
++                </td>
++                <td className="py-2 text-right tabular-nums">
++                  {delta ? financialCell(delta) : "–"}
++                </td>
++              </tr>
++            );
++          })}
++        </tbody>
++      </table>
++    </div>
++  );
++}
++
++function addBackSlot(lead: LeadProps) {
++  const register = tableUnder(lead.entry, "T1D.1 Add-Back Register");
++  const assessment = tableUnder(lead.entry, "T1D.2 Achievability Assessment");
++  if (!register) return null;
++  const cols = ["Add-Back ID", "Description", "Amount"].map((header) =>
++    register.headers.indexOf(header),
++  );
++  const [id = -1, name = -1, amount = -1] = cols;
++  if (cols.includes(-1)) return null;
++  const supportAt = assessment?.headers.indexOf("Assessment") ?? -1;
++  const idAt = assessment?.headers.indexOf("Add-Back ID") ?? -1;
++  const unit = qualityMoneyUnit(lead.entry);
++  const related = new Map<number, { verdict: string; line: number }>();
++  const rows = register.rows
++    .map(({ cells, line }) => {
++      const key = cells[id]?.trim() ?? "";
++      const assessed =
++        assessment && idAt >= 0 && key && rowLabelled(register, key, id)
++          ? rowLabelled(assessment, key, idAt)
++          : null;
++      const verdict = assessed && supportAt >= 0 ? (assessed.cells[supportAt] ?? "") : "";
++      if (verdict && assessed) related.set(line, { verdict, line: assessed.line });
++      const written = cells[amount] ?? "";
++      const money = splitMoneyUnit(written);
++      const value = money
++        ? displayNumber(money.amount, money.unit, "table")
++        : readCell(written).kind === "number" && unit
++          ? displayNumber(written, unit, "table")
++          : written;
++      const statedGroup =
++        /^(Partly supported|Not supported|Insufficient evidence|Not assessable|Rejected|Challenged|Supported)\b/i.exec(
++          verdict,
++        )?.[1];
++      return {
++        line,
++        cells: [cells[name] ?? "", financialCell(value), statedGroup ?? (verdict || "–")],
++      };
++    })
++    .sort((a, b) => (a.cells[2] ?? "").localeCompare(b.cells[2] ?? ""));
++  if (!rows.length) return null;
++  return {
++    sectionLines: slotSections(lead.entry, [
++      register.line,
++      ...[...related.values()].map(({ line }) => line),
++    ]),
++    content: (
++      <PublishedTable
++        table={{ ...register, headers: ["Add-back", "Amount", "Support"], rows }}
++        heading="Add-backs by support"
++        pathway={lead.run.pathway}
++        numeric={new Set([1])}
++        rowSource={(line, label) => {
++          const support = related.get(line);
++          return (
++            <PublishedSource
++              href={evidencePath(lead.run.folder, lead.entry, line)}
++              name={label}
++              context={{
++                heading: label,
++                statement: "",
++                details: support
++                  ? [{ label: "Achievability assessment", value: support.verdict }]
++                  : [],
++                notes: support ? {} : { gaps: ["not in this run"] },
++              }}
++            >
++              Source
++            </PublishedSource>
++          );
++        }}
++      />
++    ),
++  };
++}
++
++const qualitySlots: readonly ModuleSlot[] = [
++  {
++    id: "leverage-ladder",
++    title: "Leverage ladder",
++    label: "Leverage ladder",
++    read: (lead) => {
++      const model = qualityLadder(lead.entry);
++      return model
++        ? {
++            sectionLines: slotSections(lead.entry, [model.line]),
++            content: <LeverageLadder key={lead.entry.output.sha256} lead={lead} model={model} />,
++          }
++        : null;
++    },
++  },
++  { id: "add-backs", title: "Add-backs by support", label: "Add-backs", read: addBackSlot },
++];
++
++EarningsQualityLead.slots = qualitySlots;
+diff --git a/web/src/pages/connected/report/leads/earningsQualityData.ts b/web/src/pages/connected/report/leads/earningsQualityData.ts
+index a1c48dda..d3f7d805 100644
+--- a/web/src/pages/connected/report/leads/earningsQualityData.ts
++++ b/web/src/pages/connected/report/leads/earningsQualityData.ts
+@@ -1,7 +1,7 @@
+ import { readerText, type OutputEntry, type Table } from "../../publishedReport";
+ import { namesSource, reasonText, safeText } from "./kit/reader";
+ import { difference, group, readCell, signOf, sum } from "./kit/numbers";
+-import { allTables, normalLabel, tableName, tableWith } from "./kit/tables";
++import { allTables, normalLabel, tableName, tableUnder, tableWith } from "./kit/tables";
+ 
+ /*
+  * Reads what the CP-1D contract names (src/deploy_vii/bindings/cp1d.py, src/deploy_workflow/owners/cp1d.py):
+@@ -94,7 +94,7 @@ function stepTable(entry: OutputEntry): { table: Table; heading: string } | null
+ }
+ 
+ /** The currency and scale the module states for its monetary amounts ("USD millions"), or "". */
+-function statedUnit(entry: OutputEntry) {
++export function qualityMoneyUnit(entry: OutputEntry) {
+   const pattern =
+     /monetary (?:amounts|quantities) are (?:consolidated )?((?:[A-Z]{3}|US\$)\s+(?:thousands|millions|billions))/i;
+   for (const { blocks } of entry.sections)
+@@ -401,7 +401,9 @@ export function readBridge(entry: OutputEntry): Bridge | BridgeGap {
+     return gapOf("This page could not read two steps of the bridge.", stated, heading);
+   // Without a unit column the module's own statement of its monetary unit is the unit.
+   const units = new Set(
+-    table.rows.map((row) => (unitAt < 0 ? statedUnit(entry) : (row.cells[unitAt] ?? "").trim())),
++    table.rows.map((row) =>
++      unitAt < 0 ? qualityMoneyUnit(entry) : (row.cells[unitAt] ?? "").trim(),
++    ),
+   );
+   const [unit = ""] = units;
+   if (units.size !== 1 || !unit)
+@@ -653,3 +655,68 @@ export function chartTitleOf(heading: string) {
+   const name = heading.slice("Chart data: ".length).trim();
+   return name.charAt(0).toUpperCase() + name.slice(1);
+ }
++
++type LadderRow = {
++  label: string;
++  ebitda: string;
++  leverage: Side;
++  delta: string;
++  line: number;
++};
++
++type LadderCase = { label: string; rows: LadderRow[] };
++
++export function qualityLadder(entry: OutputEntry) {
++  const table = tableUnder(entry, "T1D.6 Leverage Sensitivity");
++  if (!table?.rows.length) return null;
++  const unit = qualityMoneyUnit(entry);
++  const total = table.headers.indexOf("Total leverage");
++  const ebitda = table.headers.indexOf("EBITDA");
++  const delta = table.headers.findIndex((header) => /^vs\.? reported$/i.test(header));
++  if (table.headers[0] === "Basis" && total >= 0) {
++    return {
++      line: table.line,
++      debt: "",
++      unit,
++      cases: [
++        {
++          label: "Leverage",
++          rows: table.rows.map(({ cells, line }) => ({
++            label: safeText(cells[0] ?? ""),
++            ebitda: cells[ebitda] ?? "",
++            leverage: sideOf(cells[total] ?? ""),
++            delta: cells[delta] ?? "",
++            line,
++          })),
++        },
++      ],
++    };
++  }
++
++  const reported = table.headers.indexOf("On Reported EBITDA");
++  const supported = table.headers.indexOf("On Quality-Adjusted EBITDA");
++  const [main] = table.rows;
++  if (table.headers[0] !== "Metric" || reported < 0 || supported < 0 || !main) return null;
++  const columns = table.headers.flatMap((label, at) =>
++    /^On .+EBITDA$/i.test(label) ? [{ label: label.slice(3), at }] : [],
++  );
++  const debt =
++    /\bcarrying debt ([-−]?\d[\d,.]*) \/ annual EBITDA\b/i.exec(main.cells[0] ?? "")?.[1] ?? "";
++  const cases: LadderCase[] = table.rows.map(({ cells, line }, at) => ({
++    label:
++      at === 0 && /\bsupported-only\b/i.test(cells[supported] ?? "")
++        ? "Supported-only"
++        : safeText(cells[0] ?? ""),
++    rows: columns.map(({ label, at }) => {
++      const cell = cells[at] ?? "";
++      return {
++        label,
++        ebitda: /\bdenominator ([-−]?\d[\d,.]*)\b/i.exec(cell)?.[1] ?? "",
++        leverage: leadingMultiple(cell),
++        delta: at === supported ? (cells[delta] ?? "") : "",
++        line,
++      };
++    }),
++  }));
++  return { line: table.line, debt, unit, cases };
++}
+diff --git a/web/src/pages/connected/report/leads/foundation/CashLadder.test.tsx b/web/src/pages/connected/report/leads/foundation/CashLadder.test.tsx
+index 511f0d0d..6f194a93 100644
+--- a/web/src/pages/connected/report/leads/foundation/CashLadder.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/CashLadder.test.tsx
+@@ -384,6 +384,27 @@ describe("cash ladder: other real handoffs and mutations", () => {
+     ]);
+   });
+ 
++  it("reads the retained cash flow statement's unqualified Free cash flow label", () => {
++    const entry = edited(cp1Entry(), (table, heading) =>
++      heading === CASH
++        ? {
++            ...table,
++            rows: table.rows.map((row) =>
++              row.cells[0] === "Levered free cash flow"
++                ? { ...row, cells: ["Free cash flow", ...row.cells.slice(1)] }
++                : row,
++            ),
++          }
++        : table,
++    );
++    const fcf = cashLadder(entry)?.steps.find((step) => step.key === "fcf");
++    expect(fcf?.label).toBe("Free cash flow");
++    expect(fcf?.values.map(({ cell }) => cell?.kind === "number" && cell.text)).toEqual([
++      "1236",
++      "1880",
++    ]);
++  });
++
+   it("keeps the cash statement and KPI values ahead of financial-metric fallbacks", () => {
+     const cashFirst = withFinancialMetrics(cp1Entry(), [
+       ["Cash flow after capital expenditure", "9000", "8000"],
+diff --git a/web/src/pages/connected/report/leads/foundation/EarningsDebt.tsx b/web/src/pages/connected/report/leads/foundation/EarningsDebt.tsx
+index 1dfc2bbf..7356f5d5 100644
+--- a/web/src/pages/connected/report/leads/foundation/EarningsDebt.tsx
++++ b/web/src/pages/connected/report/leads/foundation/EarningsDebt.tsx
+@@ -574,8 +574,15 @@ const absentText = (data: { absent: { reason: string }[] }) =>
+   [...new Set(data.absent.map((item) => item.reason))].join(" ");
+ 
+ /** Tile 1: earnings and gross debt on one US$ scale from zero, and leverage on its own scale. */
+-export function EarningsDebtTile({ lead }: { lead: LeadProps }) {
+-  const data = earningsAgainstDebt(lead.entry);
++export function EarningsDebtTile({
++  lead,
++  keepLeverage = true,
++}: {
++  lead: LeadProps;
++  keepLeverage?: boolean;
++}) {
++  const read = earningsAgainstDebt(lead.entry);
++  const data = !keepLeverage && read ? { ...read, leverage: null } : read;
+   if (!data)
+     return (
+       <GapTile span={12} label={LABEL} kicker={LABEL}>
+@@ -588,7 +595,7 @@ export function EarningsDebtTile({ lead }: { lead: LeadProps }) {
+       props={lead}
+       span={12}
+       label={LABEL}
+-      kicker={`${KICKER} · ${data.unit}, ${periodSpan(labels, data.ordered)}`}
++      kicker={`${keepLeverage ? KICKER + " · " : ""}${data.unit}, ${periodSpan(labels, data.ordered)}`}
+       title={LABEL}
+       line={data.tableLine}
+       source="the earnings and debt figures"
+@@ -602,25 +609,27 @@ export function EarningsDebtTile({ lead }: { lead: LeadProps }) {
+           "grid min-w-0 gap-6",
+           // Three or more periods are a small multiple, which needs the row to itself until the
+           // tile is wide enough for both: leverage then sits under it.
+-          data.periods.length > 2
+-            ? "xl:grid-cols-[minmax(0,1fr)_408px]"
+-            : "lg:grid-cols-[minmax(0,1fr)_408px]",
++          keepLeverage &&
++            (data.periods.length > 2
++              ? "xl:grid-cols-[minmax(0,1fr)_408px]"
++              : "lg:grid-cols-[minmax(0,1fr)_408px]"),
+         )}
+       >
+         {data.measures.length ? <Money data={data} /> : <GapNote>{absentText(data)}</GapNote>}
+-        {data.leverage ? (
+-          <Leverage
+-            leverage={data.leverage}
+-            basis={data.leverageBasis}
+-            comparison={data.comparison}
+-            ordered={data.ordered}
+-            pair={pairNamed(data)}
+-          />
+-        ) : (
+-          <p className="text-caption text-gap-text">
+-            This page could not read total debt / EBITDA.
+-          </p>
+-        )}
++        {keepLeverage &&
++          (data.leverage ? (
++            <Leverage
++              leverage={data.leverage}
++              basis={data.leverageBasis}
++              comparison={data.comparison}
++              ordered={data.ordered}
++              pair={pairNamed(data)}
++            />
++          ) : (
++            <p className="text-caption text-gap-text">
++              This page could not read total debt / EBITDA.
++            </p>
++          ))}
+       </div>
+       {data.measures.length > 0 && data.absent.length > 0 && (
+         <p data-absent className="text-caption wrap-anywhere text-gap-text">
+diff --git a/web/src/pages/connected/report/leads/foundation/Foundation.test.tsx b/web/src/pages/connected/report/leads/foundation/Foundation.test.tsx
+index 9965dc81..969b9a9a 100644
+--- a/web/src/pages/connected/report/leads/foundation/Foundation.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Foundation.test.tsx
+@@ -26,9 +26,11 @@ const regions = () => tiles().map((region) => region.getAttribute("aria-label"))
+ const spans = () => tiles().map((region) => /lg:col-span-(\d+)/.exec(region.className)?.[1]);
+ 
+ describe("the composition", () => {
+-  it("draws the eight tiles in rows of neighbours: 12, 7 + 5, 6 + 6, 6 + 6, then the wall across the row", () => {
++  it("draws Margins and KPIs before the existing figure rows", () => {
+     render(<FoundationLead {...leadProps(cp1Entry())} />);
++    // Redo D-23 places the margin comparison before the earnings figure.
+     expect(regions()).toEqual([
++      "Margins and KPIs",
+       "Earnings and debt",
+       "Cash conversion",
+       "Net debt",
+@@ -39,13 +41,13 @@ describe("the composition", () => {
+       "Debt maturities",
+     ]);
+     // The wall is the last, unpaired figure: it takes the whole row.
+-    expect(spans()).toEqual(["12", "7", "5", "6", "6", "6", "6", "12"]);
++    expect(spans()).toEqual(["12", "12", "7", "5", "6", "6", "6", "6", "12"]);
+   });
+ 
+   it("adds the periods tile beside the wall only for three periods (or another kind, or a gap)", () => {
+     render(<FoundationLead {...leadProps(threePeriodCp1())} />);
+     expect(regions().slice(-2)).toEqual(["Debt maturities", "Periods"]);
+-    expect(spans()).toEqual(["12", "7", "5", "6", "6", "6", "6", "6", "6"]);
++    expect(spans()).toEqual(["12", "12", "7", "5", "6", "6", "6", "6", "6", "6"]);
+   });
+ 
+   it("keeps every tile as tall as its content, never stretched to the tile beside it", () => {
+@@ -74,7 +76,7 @@ describe("the composition", () => {
+ describe("gaps", () => {
+   it("draws one plain gap for an absent figure, in that figure's place", () => {
+     render(<FoundationLead {...leadProps(dropTable(cp1Entry(), "Segment schedule"))} />);
+-    expect(regions()).toHaveLength(8);
++    expect(regions()).toHaveLength(9);
+     const segments = screen.getByRole("region", { name: "Segments" });
+     expect(segments.textContent).toBe("SegmentsThis page could not read the segment schedule.");
+     expect(segments.className).not.toMatch(/gap-hatch/);
+@@ -193,7 +195,7 @@ describe("every published chart of Financial foundation is drawn by the lead", (
+       expect(descriptorTitles(entry)).toEqual(expected);
+       render(<FoundationLead {...leadProps(entry)} />);
+       // Nothing is left to the stated-rows fallback: every chart is in one of the lead's own tiles.
+-      expect(regions()).toHaveLength(name === "three-period mutation" ? 9 : 8);
++      expect(regions()).toHaveLength(name === "three-period mutation" ? 10 : 9);
+       for (const title of expected) {
+         const drawn = DRAWN_BY[title];
+         expect(drawn, title).toBeDefined();
+diff --git a/web/src/pages/connected/report/leads/foundation/Foundation.tsx b/web/src/pages/connected/report/leads/foundation/Foundation.tsx
+index 83bc4086..46296480 100644
+--- a/web/src/pages/connected/report/leads/foundation/Foundation.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Foundation.tsx
+@@ -15,9 +15,11 @@ import {
+ } from "./foundationData";
+ import { InterestCoverTile } from "./InterestCover";
+ import { MaturityTile } from "./Maturity";
++import { MarginTile, readMargins } from "./Margins";
+ import { NetDebtTile } from "./NetDebt";
+ import { PeriodsTile } from "./Periods";
+ import { SegmentsTile } from "./Segments";
++import { foundationSlots } from "./template";
+ 
+ const FIGURES: readonly FoundationFigure[] = [
+   "earnings",
+@@ -70,34 +72,47 @@ function nothingToDraw(props: LeadProps) {
+  * figure draws one gap.
+  */
+ function Foundation(props: LeadProps) {
++  const margins = readMargins(props);
++  const noFigures = nothingToDraw(props);
+   return (
+     <LeadFrame props={props}>
+-      {nothingToDraw(props) ? (
++      {noFigures && !margins ? (
+         <GapTile span={12} label="Financial foundation" kicker="Financial foundation">
+           This page could not read a figure of the financial foundation.
+         </GapTile>
+       ) : (
+         <div className="contents lg:[&>section]:self-start">
+-          <EarningsDebtTile lead={props} />
+-          <CashLadderTile lead={props} />
+-          <NetDebtTile lead={props} />
+-          <EbitdaBridgeTile lead={props} />
+-          <SegmentsTile lead={props} />
+-          <InterestCoverTile lead={props} />
+-          <DebtStackTile lead={props} />
+-          {/* The wall takes the whole row when no periods tile shares it. */}
+-          <MaturityTile lead={props} span={showPeriodsTile(props.entry) ? 6 : 12} />
+-          {showPeriodsTile(props.entry) && <PeriodsTile lead={props} />}
+-          <UnreadFigures lead={props} drawn={drawn(props)} />
++          <MarginTile lead={props} data={margins} />
++          {!noFigures && <FoundationFigures {...props} />}
+         </div>
+       )}
+     </LeadFrame>
+   );
+ }
+ 
++function FoundationFigures(props: LeadProps) {
++  return (
++    <>
++      <EarningsDebtTile lead={props} />
++      <CashLadderTile lead={props} />
++      <NetDebtTile lead={props} />
++      <EbitdaBridgeTile lead={props} />
++      <SegmentsTile lead={props} />
++      <InterestCoverTile lead={props} />
++      <DebtStackTile lead={props} />
++      {/* The wall takes the whole row when no periods tile shares it. */}
++      <MaturityTile lead={props} span={showPeriodsTile(props.entry) ? 6 : 12} />
++      {showPeriodsTile(props.entry) && <PeriodsTile lead={props} />}
++      <UnreadFigures lead={props} drawn={drawn(props)} />
++    </>
++  );
++}
++
+ /**
+  * The kinds the lead draws itself, so the module frame does not draw them again: the lead draws
+  * the maturity wall (the module's typed figure) as its own tile.
+  */
+ export const FoundationLead: Lead = Foundation;
+ FoundationLead.draws = ["figures"];
++
++FoundationLead.slots = foundationSlots;
+diff --git a/web/src/pages/connected/report/leads/foundation/Gauges.tsx b/web/src/pages/connected/report/leads/foundation/Gauges.tsx
+new file mode 100644
+index 00000000..d86d46d4
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/foundation/Gauges.tsx
+@@ -0,0 +1,138 @@
++import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
++import { localTrace } from "@/pages/library/parts/TraceParts";
++import { CreditGaugeStrip } from "@/components/metric/CreditGaugeStrip";
++import { basisTag } from "@/utils/basisTag";
++import { creditTemperature } from "@/utils/creditColour";
++import { displayNumber } from "@/utils/displayNumber";
++import { periodLabel } from "@/utils/periodLabel";
++import { moneyCode } from "@/utils/moneyNotation";
++import { evidencePath } from "../../../publishedReport";
++import { PublishedSource } from "../../PublishedTrace";
++import { columnOf, latestReportedItem, tableUnder } from "../kit/tables";
++import { readCell } from "../kit/numbers";
++import type { LeadProps } from "../types";
++
++const FIELDS = [
++  {
++    field: "gross leverage",
++    label: "Gross leverage",
++    chart: "Chart data: leverage",
++    column: "Total debt / EBITDA",
++    temperature: "grossLeverage",
++  },
++  {
++    field: "net leverage",
++    label: "Net leverage",
++    chart: "Chart data: leverage",
++    column: "Net debt / EBITDA",
++    temperature: "netLeverage",
++  },
++  {
++    field: "interest cover",
++    label: "Interest cover",
++    chart: "Chart data: interest cover",
++    column: "EBITDA / cash interest",
++    temperature: "interestCover",
++  },
++  {
++    field: "cash",
++    label: "Cash",
++    chart: "Chart data: liquidity",
++    column: "Cash",
++    temperature: null,
++  },
++] as const;
++
++function points(lead: LeadProps, field: (typeof FIELDS)[number], typed: boolean) {
++  const table = tableUnder(lead.entry, typed ? "Coverage data" : field.chart);
++  if (!table) return [];
++  const period = columnOf(table, "Period");
++  const value = columnOf(table, typed ? "Value" : field.column);
++  const unit = columnOf(table, typed ? "Unit" : "Reporting unit");
++  const basis = columnOf(table, typed ? "Basis" : "Basis and limitation");
++  const key = columnOf(table, "Field");
++  if (period < 0 || value < 0 || unit < 0 || (typed && key < 0)) return [];
++  return table.rows
++    .filter(({ cells }) => !typed || cells[key]?.trim().toLowerCase() === field.field)
++    .map(({ cells, line }) => ({
++      period: cells[period] ?? "",
++      written: cells[value] ?? "",
++      unit: cells[unit] ?? "",
++      basis: cells[basis] ?? "",
++      line,
++      tableLine: table.line,
++    }));
++}
++
++export function foundationGauges(lead: LeadProps) {
++  const selected = FIELDS.map((field) => {
++    const typed = points(lead, field, true);
++    const current = latestReportedItem(
++      typed.length ? typed : points(lead, field, false),
++      (point) => point.period,
++    );
++    if (!current) return { label: field.label };
++    return { label: field.label, temperature: field.temperature, current };
++  });
++  const sectionLines = lead.entry.sections.flatMap((section) =>
++    section.blocks.some((block) =>
++      selected.some(({ current }) => current?.tableLine === block.line),
++    )
++      ? [section.line]
++      : [],
++  );
++  return {
++    sectionLines,
++    content: (
++      <CreditGaugeStrip
++        gauges={selected.map(({ label, temperature, current }) => {
++          const href = evidencePath(lead.run.folder, lead.entry, current?.line);
++          const unit = current?.unit.trim() ?? "";
++          const ratio = unit.toLowerCase() === "x";
++          const written = current?.written ?? "";
++          const reading = readCell(
++            ratio && /^[-−]?[\d,.]+\s*x$/iu.test(written.trim())
++              ? written.trim().replace(/\s*x$/iu, "")
++              : written,
++          );
++          const unitMatches = temperature ? ratio : Boolean(moneyCode(unit));
++          const place = reading.kind === "number" && unitMatches ? reading.text : null;
++          const absent = reading.kind === "gap" ? reading.text : "not in this run";
++          return {
++            label,
++            value: place === null ? null : displayNumber(place, current?.unit),
++            detail: current
++              ? [periodLabel(current.period), basisTag(current.basis)].filter(Boolean).join(" · ")
++              : undefined,
++            temperature: temperature && ratio ? creditTemperature(temperature, place) : "none",
++            source: current ? (
++              <PublishedSource
++                href={href}
++                name={label}
++                context={{
++                  heading: label,
++                  statement: "",
++                  details: [],
++                  notes: {
++                    recorded: [
++                      { label: "Period", value: current.period },
++                      { label: "Written figure", value: current.written },
++                      { label: "Unit", value: current.unit },
++                    ].filter(({ value }) => value !== ""),
++                    basis: current.basis ? [current.basis] : [],
++                    gaps: place === null ? [absent] : [],
++                  },
++                }}
++              >
++                Source
++              </PublishedSource>
++            ) : (
++              <LocalTrace trace={localTrace(label, { gaps: [absent] })} evidenceHref={href} />
++            ),
++          };
++        })}
++      />
++    ),
++    indicator: selected.some(({ current }) => current) ? undefined : ("gap" as const),
++  };
++}
+diff --git a/web/src/pages/connected/report/leads/foundation/Margins.test.tsx b/web/src/pages/connected/report/leads/foundation/Margins.test.tsx
+new file mode 100644
+index 00000000..9b344d30
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/foundation/Margins.test.tsx
+@@ -0,0 +1,90 @@
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { entry, section, table } from "../../overview/rows.fixture";
++import { leadProps } from "../fixtures/load";
++import { FoundationLead } from "./Foundation";
++
++afterEach(cleanup);
++
++function withMargins(headers: string[], rows: string[][]) {
++  return entry("CP-1", [], [section("T4.10 KPI dashboard", 40, table(41, headers, rows))]);
++}
++
++it("draws only margins in period order and computes basis points from the written values", () => {
++  const input = withMargins(
++    ["KPI Category", "Metric Name", "FY2024", "FY2023", "Analyst Note"],
++    [
++      ["Growth", "Revenue growth", "20.58%", "17.8%", "Excluded from this slot."],
++      ["Margin", "Reported EBITDA margin", "48.022670%", "47.805619%", "Reported EBITDA."],
++      ["Margin", "Gross margin", "60.00%", "40.00%", "Definition held."],
++      ["Margin", "Operating margin", "0%", "Not supplied: prior not disclosed.", ""],
++    ],
++  );
++  render(<FoundationLead {...leadProps(input)} />);
++  const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
++  expect(scope.getAllByRole("columnheader").map((item) => item.textContent.trim())).toEqual([
++    "Metric",
++    "FY23",
++    "FY24",
++    "Δ YoY",
++    "Sources",
++  ]);
++  const report = within(scope.getByRole("row", { name: /Reported EBITDA margin/ }));
++  expect(report.getByText("47.8%")).toBeVisible();
++  expect(report.getByText("48.0%")).toBeVisible();
++  expect(report.getByText("+22bps")).toBeVisible();
++  expect(report.queryByRole("img")).toBeNull();
++
++  const gross = within(scope.getByRole("row", { name: /Gross margin/ }));
++  expect(gross.getByRole("img", { name: /Gross margin/ })).toBeVisible();
++  const missing = within(scope.getByRole("row", { name: /Operating margin/ }));
++  expect(missing.getByText("0.0%")).toBeVisible();
++  expect(missing.getAllByText("–")).toHaveLength(2);
++  expect(scope.queryByText("Revenue growth")).toBeNull();
++  expect(scope.queryByText(/prior not disclosed/)).toBeNull();
++});
++
++it("shows fiscal levels without deriving a YoY change across a skipped year", () => {
++  const input = withMargins(
++    ["KPI Category", "Metric Name", "FY2022", "FY2024"],
++    [["Margin", "Gross margin", "40.00%", "60.00%"]],
++  );
++  render(<FoundationLead {...leadProps(input)} />);
++  const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
++  expect(scope.getByRole("columnheader", { name: "FY22" })).toBeVisible();
++  expect(scope.getByRole("columnheader", { name: "FY24" })).toBeVisible();
++  expect(scope.getByText("–")).toBeVisible();
++  expect(scope.queryByRole("img")).toBeNull();
++});
++
++it("retains an accounting negative and distinguishes it from an unstated percentage", () => {
++  const input = withMargins(
++    ["KPI Category", "Metric Name", "FY2023", "FY2024"],
++    [
++      ["Margin", "Operating margin", "(2.50%)", "0.0%"],
++      ["Margin", "Gross margin", "4.0%", "Not supplied: current year withheld."],
++    ],
++  );
++  render(<FoundationLead {...leadProps(input)} />);
++  const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
++  const operating = within(scope.getByRole("row", { name: /Operating margin/ }));
++  expect(operating.getByText("(2.5%)")).toBeVisible();
++  expect(operating.getByText("+250bps")).toBeVisible();
++  const gross = within(scope.getByRole("row", { name: /Gross margin/ }));
++  expect(gross.getAllByText("–")).toHaveLength(2);
++});
++
++it("collapses wholly absent margin rows and preserves their table on demand", () => {
++  const input = withMargins(
++    ["KPI Category", "Metric Name", "FY2023", "FY2024"],
++    [["Margin", "Operating margin", "Not supplied: prior unavailable.", ""]],
++  );
++  render(<FoundationLead {...leadProps(input)} />);
++  const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
++  const summary = scope.getByText("1 margin · no percentages supplied");
++  const disclosure = summary.closest("details");
++  expect(disclosure).not.toHaveAttribute("open");
++  fireEvent.click(summary);
++  expect(disclosure).toHaveAttribute("open");
++  expect(scope.getByRole("row", { name: /Operating margin/ })).toBeVisible();
++});
+diff --git a/web/src/pages/connected/report/leads/foundation/Margins.tsx b/web/src/pages/connected/report/leads/foundation/Margins.tsx
+new file mode 100644
+index 00000000..cf85e4d0
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/foundation/Margins.tsx
+@@ -0,0 +1,233 @@
++import { CollapsedRows } from "@/components/gap/CollapsedRows";
++import { decimalText, exactDifference, readDecimal } from "@/utils/decimalText";
++import { displayNumber } from "@/utils/displayNumber";
++import { periodLabel } from "@/utils/periodLabel";
++import { evidencePath } from "../../../publishedReport";
++import { changeText } from "../../../signal";
++import { PublishedSource } from "../../PublishedTrace";
++import { Tile } from "../../overview/Tile";
++import { MissingValue } from "@/components/gap/MissingValue";
++import { yearApart } from "../kit/changes";
++import { allTables, columnOf, isReported, statementColumns } from "../kit/tables";
++import type { LeadProps } from "../types";
++
++const TITLE = "Margins and KPIs";
++const DASH = "–";
++const HEADINGS = ["T4.10 KPI dashboard", "KPI dashboard"];
++
++function percent(written: string) {
++  const amount = written.replace(/%(\)?)$/u, "$1");
++  if (amount === written) return null;
++  const parsed = readDecimal(amount);
++  if (!parsed) return null;
++  const exact = decimalText(parsed.n, parsed.places);
++  const position = Number(exact);
++  return { exact, position: Number.isFinite(position) ? position : null };
++}
++
++export function readMargins({ entry }: Pick<LeadProps, "entry">) {
++  const matches = allTables(entry).filter(({ heading }) => HEADINGS.includes(heading));
++  const table = matches.length === 1 ? matches[0]?.table : undefined;
++  if (!table) return null;
++  const category = columnOf(table, "KPI Category");
++  const metric = columnOf(table, "Metric Name");
++  const note = columnOf(table, "Analyst Note");
++  const ordered = statementColumns(table);
++  if (category < 0 || metric < 0 || "reason" in ordered) return null;
++  const annual = ordered.periods.filter(
++    ({ period }) => period.kind === "annual" && isReported(period.label),
++  );
++  const form = annual.at(-1)?.period.form;
++  const columns = annual.filter(({ period }) => period.form === form).slice(-2);
++  if (!columns.length) return null;
++  const periods = columns.map(({ period }) => period.cell ?? period.label);
++  const [earlier, current] = columns;
++  const comparable = earlier && current && yearApart(earlier.period, current.period);
++  const rows = table.rows.flatMap(({ cells, line }) => {
++    const label = cells[metric]?.trim();
++    if (cells[category]?.trim().toLowerCase() !== "margin" || !label) return [];
++    const levels = columns.map(({ item }) => {
++      const written = cells[item]?.trim() ?? "";
++      return { written, read: percent(written) };
++    });
++    const [before, after] = levels.map(({ read }) => read);
++    const exact = comparable && before && after ? exactDifference(after.exact, before.exact) : null;
++    return [{ label, line, levels, note: cells[note]?.trim(), exact }];
++  });
++  return rows.length ? { periods, rows, tableLine: table.line } : null;
++}
++
++function MarginMark({
++  label,
++  positions: [earlier, current],
++  axis: [low, high],
++  changeScale,
++}: {
++  label: string;
++  positions: [number, number];
++  axis: [number, number];
++  changeScale: number;
++}) {
++  const range = high - low;
++  if (!Number.isFinite(range)) return null;
++  const percentAt = (value: number) => ((value - low) / range) * 100;
++  const from = percentAt(earlier);
++  const to = percentAt(current);
++  const width = Math.abs(to - from);
++  if (width === 0) return null;
++  if (width < 10)
++    return (
++      <span aria-hidden="true" className="grid h-2 w-12 items-center">
++        <span
++          data-margin-change-bar=""
++          className="h-1 min-w-px rounded-full bg-text-secondary"
++          style={{
++            width: `${String(Math.min(100, (Math.abs(current - earlier) / changeScale) * 100))}%`,
++          }}
++        />
++      </span>
++    );
++  return (
++    <span
++      role="img"
++      aria-label={`${label}, earlier and current on the margin scale`}
++      className="relative flex h-4 w-16 items-center"
++    >
++      <span className="absolute inset-x-0 h-px bg-border-hairline" />
++      <span
++        className="absolute h-0.5 bg-text-secondary"
++        style={{ left: `${String(Math.min(from, to))}%`, width: `${String(width)}%` }}
++      />
++      <span
++        className="absolute size-1.5 -translate-x-1/2 rounded-full border border-text-secondary bg-surface-card"
++        style={{ left: `${String(from)}%` }}
++      />
++      <span
++        className="absolute size-1.5 -translate-x-1/2 rounded-full bg-text-primary"
++        style={{ left: `${String(to)}%` }}
++      />
++    </span>
++  );
++}
++
++const CELL = "px-2 py-2";
++type Margins = NonNullable<ReturnType<typeof readMargins>>;
++
++function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
++  const { periods, rows } = data;
++  const plotted = rows.flatMap(({ levels }) =>
++    levels.flatMap(({ read }) => (read?.position == null ? [] : [read.position])),
++  );
++  const axis: [number, number] = [Math.min(0, ...plotted), Math.max(100, ...plotted)];
++  const changes = rows.map(({ exact }) => Math.abs(Number(exact))).filter(Number.isFinite);
++  const changeScale = Math.max(1, ...changes);
++  return (
++    <table className="w-full border-collapse text-left text-small">
++      <thead className="border-b border-border-hairline text-text-secondary">
++        <tr>
++          <th scope="col" className={CELL}>
++            Metric
++          </th>
++          {periods.map((period) => (
++            <th key={period} scope="col" className={`${CELL} text-right`}>
++              {periodLabel(period)}
++            </th>
++          ))}
++          <th scope="col" className={`${CELL} text-right`}>
++            Δ YoY
++          </th>
++          <th scope="col" className="w-12">
++            <span className="sr-only">Sources</span>
++          </th>
++        </tr>
++      </thead>
++      <tbody className="divide-y divide-border-hairline text-text-primary">
++        {rows.map(({ label, line, levels, note, exact }) => {
++          const [before, after] = levels;
++          const text =
++            exact === null
++              ? null
++              : changeText(exact, "%", {
++                  priorPeriod: periods[0],
++                  currentPeriod: periods[1],
++                })?.replace(/ YoY$/u, "");
++          return (
++            <tr key={line}>
++              <th scope="row" className={`${CELL} font-medium`}>
++                {label}
++              </th>
++              {levels.map(({ read }, index) => (
++                <td key={periods[index]} className={`${CELL} text-right tabular-nums`}>
++                  {displayNumber(read?.exact, "%", "table")}
++                </td>
++              ))}
++              <td className={`${CELL} text-right tabular-nums`}>
++                <span className="inline-flex items-center gap-3">
++                  {text ?? DASH}
++                  {exact !== null &&
++                    before?.read?.position != null &&
++                    after?.read?.position != null && (
++                      <MarginMark
++                        label={label}
++                        axis={axis}
++                        changeScale={changeScale}
++                        positions={[before.read.position, after.read.position]}
++                      />
++                    )}
++                </span>
++              </td>
++              <td className="px-2 text-right">
++                <PublishedSource
++                  href={evidencePath(lead.run.folder, lead.entry, line)}
++                  name={label}
++                  linkLabel={`Source for ${label}`}
++                  context={{
++                    heading: label,
++                    statement: "",
++                    details: [],
++                    notes: {
++                      recorded: levels.flatMap(({ written, read }, index) =>
++                        read ? [{ label: periods[index] ?? "", value: written }] : [],
++                      ),
++                      gaps: levels.flatMap(({ written, read }, index) =>
++                        read
++                          ? []
++                          : [{ label: periods[index] ?? "", value: written || "not in this run" }],
++                      ),
++                      basis: note ? [note] : [],
++                    },
++                  }}
++                >
++                  Source
++                </PublishedSource>
++              </td>
++            </tr>
++          );
++        })}
++      </tbody>
++    </table>
++  );
++}
++
++export function MarginTile({ lead, data }: { lead: LeadProps; data: Margins | null }) {
++  return (
++    <Tile span={12} label={TITLE} title={TITLE} tone={data ? "plain" : "gap"}>
++      {data ? (
++        <CollapsedRows
++          present={data.rows.map(({ levels }) => levels.some(({ read }) => read !== null))}
++          singular="margin"
++          plural="margins"
++          description="no percentages supplied"
++        >
++          <MarginTable lead={lead} data={data} />
++        </CollapsedRows>
++      ) : (
++        <MissingValue
++          subject={TITLE}
++          reason="not in this run"
++          evidenceHref={evidencePath(lead.run.folder, lead.entry)}
++        />
++      )}
++    </Tile>
++  );
++}
+diff --git a/web/src/pages/connected/report/leads/foundation/financialSlots.test.tsx b/web/src/pages/connected/report/leads/foundation/financialSlots.test.tsx
+new file mode 100644
+index 00000000..47af9a49
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/foundation/financialSlots.test.tsx
+@@ -0,0 +1,211 @@
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import type { OutputEntry } from "../../../publishedReport";
++import { Modules } from "../../Modules";
++import { entry, section, table } from "../../overview/rows.fixture";
++import { leadProps } from "../fixtures/load";
++
++afterEach(cleanup);
++
++function modulePage(entry: OutputEntry, name: string) {
++  const { run, view, snapshot } = leadProps(entry);
++  const module = entry.output.module;
++  return (
++    <Modules
++      run={run}
++      snapshot={{ ...snapshot, chips: {} }}
++      module={module}
++      view={{ ...view, modules: [{ id: module, name, state: "Delivered", outputs: [entry] }] }}
++    />
++  );
++}
++
++it("draws the stated year-over-year result and only reconciles complete bridge steps", () => {
++  render(
++    modulePage(
++      entry(
++        "CP-1B",
++        [],
++        [
++          section(
++            "Headline results",
++            10,
++            table(
++              11,
++              ["Measure", "FY2023", "FY2024", "Change", "Source"],
++              [
++                [
++                  "Revenue",
++                  "USD 6,585 million",
++                  "USD 7,940 million",
++                  "USD 1,355 million; 20.58%",
++                  "filing.pdf",
++                ],
++              ],
++            ),
++          ),
++          section(
++            "Chart data: EBITDA variance",
++            20,
++            table(
++              21,
++              ["Step", "Amount", "Reporting unit", "Basis and limitation"],
++              [
++                ["FY23 EBITDA", "100", "USD millions", ""],
++                ["Volume", "20", "USD millions", ""],
++                ["FY24 EBITDA", "120", "USD millions", ""],
++              ],
++            ),
++          ),
++        ],
++      ),
++      "Earnings changes",
++    ),
++  );
++  const results = within(screen.getByRole("region", { name: "Results" }));
++  expect(results.getByRole("columnheader", { name: "Δ YoY" })).toBeVisible();
++  expect(results.getByText("$7,940m")).toBeVisible();
++  expect(results.getByText("$1,355m; 20.6%")).toBeVisible();
++  expect(screen.getByRole("heading", { name: "EBITDA variance" })).toBeVisible();
++});
++
++it("switches between stated leverage cases and groups the written assessment for each add-back", () => {
++  render(
++    modulePage(
++      entry(
++        "CP-1D",
++        [],
++        [
++          section(
++            "T1D.6 Leverage Sensitivity",
++            10,
++            table(
++              11,
++              [
++                "Metric",
++                "On Reported EBITDA",
++                "On Adjusted EBITDA",
++                "On Quality-Adjusted EBITDA",
++                "Delta (turns)",
++              ],
++              [
++                [
++                  "FY2024 inherited carrying debt 24880 / annual EBITDA",
++                  "6.53x; denominator 3813",
++                  "5.96x; denominator 4173",
++                  "6.53x supported-only; denominator 3813",
++                  "+0.57x versus issuer-adjusted",
++                ],
++                [
++                  "Same debt if unresolved other is accepted",
++                  "6.53x reference",
++                  "5.96x reference",
++                  "6.50x; denominator 3828",
++                  "Not selected",
++                ],
++              ],
++            ),
++          ),
++          section(
++            "T1D.1 Add-Back Register",
++            20,
++            table(
++              21,
++              ["Add-Back ID", "Description", "Amount"],
++              [
++                ["AB-1", "Other", "15 US$m"],
++                ["AB-2", "Cost", "−10 US$m"],
++              ],
++            ),
++          ),
++          section(
++            "T1D.2 Achievability Assessment",
++            30,
++            table(
++              31,
++              ["Add-Back ID", "Assessment"],
++              [
++                ["AB-1", "Challenged; unresolved 15"],
++                ["AB-2", "Rejected as recurring"],
++              ],
++            ),
++          ),
++        ],
++      ),
++      "Earnings quality",
++    ),
++  );
++  const ladder = within(screen.getByRole("region", { name: "Leverage ladder" }));
++  expect(ladder.getByText("Carrying debt 24,880")).toBeVisible();
++  expect(ladder.queryByText(/0\.57x/)).toBeNull();
++  fireEvent.click(
++    ladder.getByRole("button", { name: "Same debt if unresolved other is accepted" }),
++  );
++  expect(ladder.getByText("6.50x")).toBeVisible();
++  expect(ladder.getByText("3,828")).toBeVisible();
++  const addBacks = within(screen.getByRole("region", { name: "Add-backs by support" }));
++  expect(addBacks.getByRole("row", { name: /Other.*\$15m.*Challenged/ })).toBeVisible();
++  expect(addBacks.getByRole("row", { name: /Cost.*\(\$10m\).*Rejected/ })).toBeVisible();
++});
++
++it("keeps the peer table in place when a range exists without published peer entities", () => {
++  render(
++    modulePage(
++      entry(
++        "CP-1C",
++        [],
++        [
++          section(
++            "Chart data: peer range — percent metrics",
++            10,
++            table(
++              11,
++              [
++                "Metric",
++                "Issuer",
++                "Peer low",
++                "Peer median",
++                "Peer high",
++                "Peer count",
++                "Reporting unit",
++              ],
++              [["EBITDA margin", "21.0", "12.0", "18.5", "26.0", "7", "%"]],
++            ),
++          ),
++        ],
++      ),
++      "Peer benchmark",
++    ),
++  );
++  expect(screen.getByRole("region", { name: "Peer range" })).toBeVisible();
++  expect(within(screen.getByRole("region", { name: "Peers" })).getByText("–")).toBeVisible();
++});
++
++it("keeps the raw currency when chart pairs supply the results", () => {
++  render(
++    modulePage(
++      entry(
++        "CP-1B",
++        [],
++        [
++          section(
++            "Chart data: prior and current results",
++            10,
++            table(
++              11,
++              ["Measure", "Prior period", "Prior", "Current period", "Current", "Reporting unit"],
++              [
++                ["Revenue", "FY2023", "2,100", "FY2024", "2,250", "US$m"],
++                ["Capital spending", "FY2023", "600", "FY2024", "570", "EUR millions"],
++              ],
++            ),
++          ),
++        ],
++      ),
++      "Earnings changes",
++    ),
++  );
++  const results = within(screen.getByRole("region", { name: "Results" }));
++  expect(results.getByRole("row", { name: /Revenue.*\$2,250m/ })).toBeVisible();
++  expect(results.getByRole("row", { name: /Capital spending.*€570m.*\(€30m\)/ })).toBeVisible();
++});
+diff --git a/web/src/pages/connected/report/leads/foundation/financialSlots.tsx b/web/src/pages/connected/report/leads/foundation/financialSlots.tsx
+new file mode 100644
+index 00000000..65a76fd8
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/foundation/financialSlots.tsx
+@@ -0,0 +1,60 @@
++import { displayNumber } from "@/utils/displayNumber";
++import { PublishedTable } from "../../../ReportContent";
++import { evidencePath, type OutputEntry, type Table } from "../../../publishedReport";
++import { traceKey } from "../../../reportView";
++import { readCell } from "../kit/numbers";
++import type { LeadProps, ModuleSlotContent } from "../types";
++
++export function slotSections(entry: OutputEntry, lines: readonly (number | null | undefined)[]) {
++  return entry.sections.flatMap(({ line, blocks }) =>
++    blocks.some(
++      (block) =>
++        lines.includes(block.line) ||
++        (block.type === "table" && block.rows.some((row) => lines.includes(row.line))),
++    )
++      ? [line]
++      : [],
++  );
++}
++
++/** Read the published money notation without changing magnitude, currency or sign. */
++export function financialCell(cell: string) {
++  if (readCell(cell).kind === "gap") return "–";
++  return cell
++    .split("; ")
++    .map((part) => {
++      const money = /^(USD|[A-Z]{3}) ([-−]?\d[\d,]*(?:\.\d+)?) millions?$/u.exec(part);
++      if (money?.[1] && money[2]) return displayNumber(money[2], `${money[1]} millions`, "table");
++      const ratio = /^([+−-]?\d+(?:\.\d+)?)(%|x)$/iu.exec(part);
++      return ratio?.[1] ? displayNumber(ratio[1], ratio[2], "table") : part;
++    })
++    .join("; ");
++}
++
++export function financialTable(
++  lead: LeadProps,
++  table: Table,
++  heading: string,
++  numeric: ReadonlySet<number>,
++  lines: readonly number[] = [table.line],
++): ModuleSlotContent | null {
++  if (table.rows.length === 0) return null;
++  return {
++    sectionLines: slotSections(lead.entry, lines),
++    content: (
++      <PublishedTable
++        table={table}
++        heading={`${heading} table`}
++        pathway={lead.run.pathway}
++        numeric={numeric}
++        region
++        traceAt={(line) => traceKey(lead.entry, line)}
++        rowHref={(line) => evidencePath(lead.run.folder, lead.entry, line)}
++        drawCell={(_column, cell) => {
++          const drawn = financialCell(cell);
++          return drawn === cell ? undefined : drawn;
++        }}
++      />
++    ),
++  };
++}
+diff --git a/web/src/pages/connected/report/leads/foundation/foundationData.ts b/web/src/pages/connected/report/leads/foundation/foundationData.ts
+index f07b4c4c..1e9b162b 100644
+--- a/web/src/pages/connected/report/leads/foundation/foundationData.ts
++++ b/web/src/pages/connected/report/leads/foundation/foundationData.ts
+@@ -657,9 +657,18 @@ function supplementalLevel(entry: OutputEntry, spec: LadderSpec): StatementRow |
+ function ladderRow(entry: OutputEntry, spec: LadderSpec, source: Statement | string) {
+   if (typeof source === "string") return source;
+   const row = rowStarting(source.table, spec.prefixes);
+-  if (row === "none" && spec.kind === "level" && spec.key !== "ebitda")
+-    return supplementalLevel(entry, spec);
+-  return findRow(source, spec.prefixes, spec.name);
++  if (row === "several") return BECAUSE(spec.name, "more than one row of the statement matches it");
++  if (row !== "none") return statementRow(source, row);
++  if (spec.kind !== "level" || spec.key === "ebitda") return NOT_IN(spec.name);
++  if (spec.key === "fcf") {
++    const rows = source.table.rows.filter(
++      ({ cells }) => normalLabel(cells[0] ?? "") === "free cash flow",
++    );
++    if (rows.length > 1) return BECAUSE(spec.name, "more than one row of the statement matches it");
++    const [stated] = rows;
++    if (stated) return statementRow(source, stated);
++  }
++  return supplementalLevel(entry, spec);
+ }
+ 
+ function readLadder(entry: OutputEntry): CashLadder | string {
+diff --git a/web/src/pages/connected/report/leads/foundation/template.test.tsx b/web/src/pages/connected/report/leads/foundation/template.test.tsx
+new file mode 100644
+index 00000000..031239eb
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/foundation/template.test.tsx
+@@ -0,0 +1,130 @@
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import type { OutputEntry } from "../../../publishedReport";
++import { Modules } from "../../Modules";
++import { entry, section, table } from "../../overview/rows.fixture";
++import { cp1Entry, leadProps } from "../fixtures/load";
++
++afterEach(cleanup);
++
++function foundation(entry: OutputEntry) {
++  const { run, view, snapshot } = leadProps(entry);
++  return (
++    <Modules
++      run={run}
++      snapshot={{ ...snapshot, chips: {} }}
++      module="CP-1"
++      view={{
++        ...view,
++        modules: [
++          { id: "CP-1", name: "Financial foundation", state: "Delivered", outputs: [entry] },
++        ],
++      }}
++    />
++  );
++}
++
++function visibleSlots() {
++  return Array.from(
++    document.querySelectorAll<HTMLElement>("[id^=module-slot-]"),
++    (node) => node.id,
++  );
++}
++
++const slots = [
++  "module-slot-gauges",
++  "module-slot-margins",
++  "module-slot-earnings-debt",
++  "module-slot-cash-conversion",
++  "module-slot-debt-stack",
++  "module-slot-maturities",
++  "module-slot-periods",
++  "module-slot-findings",
++];
++
++it("keeps the CP-1 template identical across populated and sparse publications", () => {
++  const first = render(foundation(cp1Entry()));
++  expect(visibleSlots()).toEqual(slots);
++  const earnings = screen.getByRole("region", { name: "Earnings and debt" });
++  expect(within(earnings).queryByText("Total debt / EBITDA", { exact: true })).toBeNull();
++  expect(earnings.parentElement).toHaveAttribute("id", "module-slot-earnings-debt");
++  expect(earnings.parentElement?.tagName).toBe("DIV");
++  first.unmount();
++
++  const sparse = entry(
++    "CP-1",
++    [],
++    [
++      { heading: "Findings", level: 2, line: 1, blocks: [] },
++      section("Unused detail", 10, table(11, ["Item"], [["Only in Records"]])),
++    ],
++  );
++  render(foundation(sparse));
++  expect(visibleSlots()).toEqual(slots);
++  const missing = within(screen.getByRole("region", { name: "Margins and KPIs" }));
++  expect(missing.getByText("–")).toBeVisible();
++  fireEvent.click(missing.getByRole("button", { name: /1 gap/ }));
++  expect(within(screen.getByRole("dialog")).getByText("not in this run")).toBeVisible();
++});
++
++it("uses the typed observation and carries its missing reason without substituting older chart data", () => {
++  const supplied = entry(
++    "CP-1",
++    [],
++    [
++      { heading: "Findings", level: 2, line: 1, blocks: [] },
++      section(
++        "Chart data: leverage",
++        10,
++        table(
++          11,
++          ["Period", "Total debt / EBITDA", "Net debt / EBITDA", "Reporting unit"],
++          [["FY2024", "3.50", "2.50", "x"]],
++        ),
++      ),
++      section(
++        "Coverage data",
++        22,
++        table(
++          23,
++          ["Field", "Period", "Value", "Unit", "Basis"],
++          [
++            ["gross leverage", "FY2024 / 2024-09-30", "6.53", "x", "Reported basis"],
++            [
++              "net leverage",
++              "FY2024 / 2024-09-30",
++              "Not supplied: cash unavailable.",
++              "x",
++              "Reported basis",
++            ],
++          ],
++        ),
++      ),
++      {
++        heading: "Key findings",
++        level: 3,
++        line: 40,
++        blocks: [
++          {
++            type: "text",
++            line: 41,
++            end: 42,
++            text: "Lead: Debt is high\nBorrowing outstrips EBITDA.",
++          },
++        ],
++      },
++    ],
++  );
++  render(foundation(supplied));
++  const gauges = within(screen.getByRole("region", { name: "Credit gauges" }));
++  expect(gauges.getByText("6.53x")).toBeVisible();
++  expect(gauges.getByText("Warm")).toBeVisible();
++  expect(gauges.queryByText("3.50x")).toBeNull();
++  expect(gauges.queryByText("2.50x")).toBeNull();
++  expect(screen.getByText("Debt is high")).toBeVisible();
++  const netLeverage = gauges.getByText("Net leverage", { selector: "dt" });
++  fireEvent.click(within(netLeverage).getByRole("button", { name: /1 gap/ }));
++  expect(
++    within(screen.getByRole("dialog")).getAllByText("Not supplied: cash unavailable.")[0],
++  ).toBeVisible();
++});
+diff --git a/web/src/pages/connected/report/leads/foundation/template.tsx b/web/src/pages/connected/report/leads/foundation/template.tsx
+new file mode 100644
+index 00000000..ed6d828b
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/foundation/template.tsx
+@@ -0,0 +1,168 @@
++import { FindingParagraph, findingBlocks, readFinding } from "../../../ReportContent";
++import { classifySections, evidencePath } from "../../../publishedReport";
++import { traceKey } from "../../../reportView";
++import { readableTitle } from "../../moduleRecordsModel";
++import { figureSource } from "../../overview/figureData";
++import type { LeadProps, ModuleSlot } from "../types";
++import { tableUnder } from "../kit/tables";
++import { CashLadderTile } from "./CashLadder";
++import { DebtStackTile } from "./DebtStack";
++import { EarningsDebtTile } from "./EarningsDebt";
++import { foundationGauges } from "./Gauges";
++import { MarginTile, readMargins } from "./Margins";
++import { MaturityTile } from "./Maturity";
++import { PeriodsTile } from "./Periods";
++import { cashLadder, debtStack, earningsAgainstDebt } from "./foundationData";
++import { slotSections } from "./financialSlots";
++import { periodStrip } from "./periodsData";
++
++const slotCaption = (id: string, title: string) => ({ id, title, label: title });
++
++function prose(lead: LeadProps) {
++  const written = new Set(
++    classifySections(lead.entry.sections).flatMap(({ section, role }) =>
++      role === "finding" || role === "passage" ? [section.line] : [],
++    ),
++  );
++  const sections = findingBlocks(lead.entry.sections, lead.entry, [], true)
++    .filter(
++      ({ heading, line }) => written.has(line) && !/^(?:Bottom line|Limitations)$/u.test(heading),
++    )
++    .flatMap(({ line, heading, blocks }) => {
++      const paragraphs = blocks.filter((block) => block.type === "text");
++      return paragraphs.length
++        ? [{ line, heading: readableTitle(heading, "Finding", lead.run.pathway), paragraphs }]
++        : [];
++    });
++  if (!sections.length) return null;
++  return {
++    sectionLines: sections.map(({ line }) => line),
++    content: (
++      <div className="grid gap-2">
++        {sections.map(({ line, heading, paragraphs }) => {
++          const useSectionLead =
++            paragraphs.length > 1 && paragraphs.every(({ text }) => !("lead" in readFinding(text)));
++          const content = paragraphs.map((block) => (
++            <FindingParagraph
++              key={block.line}
++              block={block}
++              trace={traceKey(lead.entry, block.line)}
++              href={evidencePath(lead.run.folder, lead.entry, block.line)}
++              pathway={lead.run.pathway}
++              disclosure={useSectionLead ? undefined : heading}
++            />
++          ));
++          return useSectionLead ? (
++            <details key={line}>
++              <summary className="min-h-8 cursor-pointer rounded-ds-xs py-1 text-body font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
++                {heading}
++              </summary>
++              <div className="grid gap-2">{content}</div>
++            </details>
++          ) : (
++            <div key={line} className="grid gap-2">
++              {content}
++            </div>
++          );
++        })}
++      </div>
++    ),
++  };
++}
++
++export const foundationSlots: readonly ModuleSlot[] = [
++  {
++    ...slotCaption("gauges", "Credit gauges"),
++    read: foundationGauges,
++  },
++  {
++    ...slotCaption("margins", "Margins and KPIs"),
++    read: (lead) => {
++      const data = readMargins(lead);
++      return data
++        ? {
++            presentation: "tile",
++            sectionLines: slotSections(lead.entry, [data.tableLine]),
++            content: <MarginTile lead={lead} data={data} />,
++          }
++        : null;
++    },
++  },
++  {
++    ...slotCaption("earnings-debt", "Earnings and debt"),
++    read: (lead) => {
++      const data = earningsAgainstDebt(lead.entry);
++      return data?.measures.length
++        ? {
++            presentation: "tile",
++            sectionLines: slotSections(
++              lead.entry,
++              data.measures.map(({ line }) => line),
++            ),
++            content: <EarningsDebtTile lead={lead} keepLeverage={false} />,
++          }
++        : null;
++    },
++  },
++  {
++    ...slotCaption("cash-conversion", "Cash conversion"),
++    read: (lead) => {
++      const data = cashLadder(lead.entry);
++      return data
++        ? {
++            presentation: "tile",
++            sectionLines: slotSections(lead.entry, [
++              data.line,
++              ...data.steps.map(({ line }) => line),
++            ]),
++            content: <CashLadderTile lead={lead} />,
++          }
++        : null;
++    },
++  },
++  {
++    ...slotCaption("debt-stack", "Debt stack"),
++    read: (lead) => {
++      const data = debtStack(lead.entry);
++      return data
++        ? {
++            presentation: "tile",
++            sectionLines: slotSections(lead.entry, [data.tableLine]),
++            content: <DebtStackTile lead={lead} />,
++          }
++        : null;
++    },
++  },
++  {
++    ...slotCaption("maturities", "Debt maturities"),
++    read: (lead) => {
++      const data = figureSource(lead.view, "CP-1", "Debt maturities", "Financial foundation");
++      return data.state === "gap"
++        ? null
++        : {
++            presentation: "tile",
++            sectionLines: slotSections(lead.entry, [
++              tableUnder(lead.entry, "Chart data: debt maturities")?.line,
++            ]),
++            content: <MaturityTile lead={lead} span={12} />,
++          };
++    },
++  },
++  {
++    ...slotCaption("periods", "Periods"),
++    read: (lead) => {
++      const data = periodStrip(lead.entry);
++      return data.axis.length
++        ? {
++            presentation: "tile",
++            sectionLines: slotSections(lead.entry, [data.line]),
++            content: <PeriodsTile lead={lead} />,
++          }
++        : null;
++    },
++  },
++  {
++    ...slotCaption("findings", "Findings"),
++    read: prose,
++  },
++];
+diff --git a/web/src/pages/connected/report/leads/peerBenchmark.tsx b/web/src/pages/connected/report/leads/peerBenchmark.tsx
+index 11f2e071..1884914e 100644
+--- a/web/src/pages/connected/report/leads/peerBenchmark.tsx
++++ b/web/src/pages/connected/report/leads/peerBenchmark.tsx
+@@ -1,3 +1,7 @@
++import { displayNumber } from "@/utils/displayNumber";
++import { PublishedSource } from "../PublishedTrace";
++import { financialTable, slotSections } from "./foundation/financialSlots";
++import { tableUnder } from "./kit/tables";
+ import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
+ import {
+   BAR,
+@@ -12,7 +16,7 @@ import {
+   type NiceAxis,
+ } from "./kit/marks";
+ import { UnreadFigures } from "./kit/UnreadFigures";
+-import { unitLabel } from "../../publishedReport";
++import { evidencePath, unitLabel } from "../../publishedReport";
+ import { safeText } from "./kit/reader";
+ import {
+   bandGapText,
+@@ -25,7 +29,7 @@ import {
+   type PeerRow,
+   type PeerTable,
+ } from "./peerBenchmarkData";
+-import type { Lead, LeadProps } from "./types";
++import type { Lead, LeadProps, ModuleSlot } from "./types";
+ 
+ /*
+  * CP-1C peer benchmark lead. Synthetic contract: built from the launcher's two range tables
+@@ -261,7 +265,15 @@ function Axis({ axis, width }: { axis: NiceAxis; width: number }) {
+   );
+ }
+ 
+-function Group({ group, showUnit }: { group: PeerGroup; showUnit: boolean }) {
++function Group({
++  group,
++  showUnit,
++  showIssuerWithoutBand = false,
++}: {
++  group: PeerGroup;
++  showUnit: boolean;
++  showIssuerWithoutBand?: boolean;
++}) {
+   const values = group.rows.flatMap(({ drawing }) =>
+     drawing.kind === "strip" ? [drawing.low, drawing.high, drawing.median, drawing.issuer] : [],
+   );
+@@ -292,6 +304,13 @@ function Group({ group, showUnit }: { group: PeerGroup; showUnit: boolean }) {
+                       {peersText(row)}
+                     </span>
+                   </div>
++                  {showIssuerWithoutBand &&
++                    row.drawing.kind !== "strip" &&
++                    row.issuer.kind === "number" && (
++                      <p className="text-small text-text-secondary">
++                        Issuer {displayNumber(row.issuer.text, row.unit)}
++                      </p>
++                    )}
+                   {row.drawing.kind === "conflict" && (
+                     <p className="text-caption text-gap-text">
+                       The stated values conflict, so no range is drawn.
+@@ -433,3 +452,78 @@ export const PeerBenchmarkLead: Lead = function PeerBenchmarkLead(props) {
+ };
+ // The peer range strips are the module's typed range figures, drawn by this lead.
+ PeerBenchmarkLead.draws = ["figures"];
++
++function rangeSlot(lead: LeadProps) {
++  const read = readPeerBenchmark(lead.entry);
++  if (!read.tables.length) return null;
++  return {
++    sectionLines: slotSections(
++      lead.entry,
++      read.tables.map(({ line }) => line),
++    ),
++    content: (
++      <div className="grid gap-6">
++        {read.tables.map((table) => (
++          <div key={table.line} className="grid min-w-0 gap-3">
++            <div className="flex items-start justify-between gap-2">
++              <h4 className="text-small font-medium text-text-primary">
++                {table.kind === "percent" ? "Percent metrics" : "Multiples"}
++              </h4>
++              <PublishedSource
++                href={evidencePath(lead.run.folder, lead.entry, table.line)}
++                name={`Peer range, ${KIND_NAME[table.kind]}`}
++                context={{
++                  heading: `Peer range, ${KIND_NAME[table.kind]}`,
++                  statement: "",
++                  details: [],
++                  notes: { limitations: [...new Set(table.rows.flatMap((row) => row.notes))] },
++                }}
++              >
++                Source
++              </PublishedSource>
++            </div>
++            {table.groups.map((group) => (
++              <Group
++                key={group.rows[0]?.line}
++                group={group}
++                showUnit={table.groups.length > 1}
++                showIssuerWithoutBand
++              />
++            ))}
++          </div>
++        ))}
++      </div>
++    ),
++  };
++}
++
++function peersSlot(lead: LeadProps) {
++  const table = tableUnder(lead.entry, "T4.1 Peer universe register");
++  if (!table) return null;
++  const fields = ["Entity Name", "Peer Category Label", "Usable For"];
++  const columns = fields.map((field) => table.headers.indexOf(field));
++  if (columns.some((index) => index < 0)) return null;
++  const category = table.headers.indexOf("Peer Category Label");
++  return financialTable(
++    lead,
++    {
++      ...table,
++      headers: ["Peer", "Category", "Use"],
++      rows: table.rows
++        .filter(
++          ({ cells }) =>
++            !/^(?:borrower\/issuer|excluded\/not comparable)$/i.test(cells[category]?.trim() ?? ""),
++        )
++        .map(({ line, cells }) => ({ line, cells: columns.map((at) => cells[at] ?? "") })),
++    },
++    "Peers",
++    new Set(),
++  );
++}
++
++const peerSlots: readonly ModuleSlot[] = [
++  { id: "peer-range", title: "Peer range", label: "Peer range", read: rangeSlot },
++  { id: "peers", title: "Peers", label: "Peers", read: peersSlot },
++];
++
++PeerBenchmarkLead.slots = peerSlots;
+diff --git a/web/src/pages/connected/report/leads/types.ts b/web/src/pages/connected/report/leads/types.ts
+index 493d2af1..e021e04b 100644
+--- a/web/src/pages/connected/report/leads/types.ts
++++ b/web/src/pages/connected/report/leads/types.ts
+@@ -17,6 +17,8 @@ export interface ModuleSlotContent {
+   /** Section heading lines consumed by the slot. */
+   sectionLines: readonly number[];
+   indicator?: "gap" | "limitation";
++  /** The supplied content already has its own chart tile and source control. */
++  presentation?: "tile";
+ }
+ 
+ /** A declared slot has the same place and identifier in every run of its module. */
