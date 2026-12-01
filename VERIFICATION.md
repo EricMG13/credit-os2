@@ -4,6 +4,20 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-01 — Redo R17 saved screens, notifications, Signal linking and News ledger (`claude/redo-r17-screens`)
+
+Synthetic and offline on R15 `b26142f69` (main `c21970951`); no issuer provider ran; USD 0. One PR for the slice although it is over the 800-line cap (owner, 2026-12-01: "One"). Reviews ran on Opus in place of Fable (owner, 2026-11-26). Merge after R15; `/coverage?issuer=` links land on the default issuer until R16 merges.
+
+- R17a saved screens store, membership, evaluator and notifications: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- R17b News join, Signal issuer links, notification drawer, Library bridge: agent=mx-feature fix-rounds=1 gates-first-pass=not recorded.
+- R15 integration and its Lows (News identity read inside the fail-open): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Parity round (one shared membership case file run by pytest and the page, direction table by module): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- Pre-merge fixes (only an Admin sets a Library link, a CIK conflict blocks name and ticker links, range units): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- Design round (bell count, one issuers list, link choices with pathway and date, notification links, following a notification marks it read): agent=mx-feature fix-rounds=2 gates-first-pass=y.
+- Main merge and one leading plus read as the same figure in screens (case k): agent=mx-feature fix-rounds=0 gates-first-pass=n (the quality gate first failed on the new test's format).
+- Reviews: mx-precise per task, mx-adversary on per-account data and on the Admin-only link, branch-level confidence review, rewrite tournament and sweep discovery, pre-merge `opus55-reviewer` (NOT PASS, fixed, security re-review PASS), Impeccable critique and re-critique, scoped reviews PASS after the design round and after the main merge.
+- Browser (Chromium, disposable fixture copy): following a notification posts one read mark and the bell drops by one; Settings Library select text, Unlink focus and Open in Library checked. Gates at the head: quality gate, 145 targeted pytest, 1,400 Signal and shell Vitest, pinned Fallow pass. Full pytest, full Vitest and CI were not run at this head.
+
 ## 2026-12-01 — Redo R15 Coverage data service ledger (`claude/redo-r15-coverage-service`)
 
 Synthetic and offline at `556b69196` (main `c21970951`); no issuer provider ran; USD 0. One PR for the slice although it is over the 800-line cap (owner, 2026-12-01: "One"). Reviews ran on Opus in place of Fable (owner, 2026-11-26).
@@ -825,50 +839,6 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Not verified: real Entra, browser navigation through Microsoft, live TLS rollout and native
   Windows (TODO item 15), all excluded by the owner. The browser proof used the integrated local
   provider. The full weekly suite and draft CI are separate from these local checks.
-
-## 2026-11-26 — Sign-in slice 2: sessions, the one check, the switch and `/auth/me` (PR #119)
-
-- Scope: `deploy_workflow.accounts` (sessions; folder rules and display names moved or fixed) and
-  `react_frontend` (the gate, the start-up switch, `/auth/me`, the sign-in meta) with their tests.
-  Sign-in stays off unless `make_server(sign_in=True, accounts_dir=...)` is used; nothing does yet.
-  No request to Microsoft, no model call, no live fetch, no new dependency. Stacked on #108.
-  Trimmed here: the seven oldest entries (all 2026-11-18, from "Desktop review follow-up after
-  PR #64" to "Connected desktop findings and Forecast proof").
-- Sessions: a `secrets.token_urlsafe(32)` token, only its SHA-256 stored, 12 real hours from
-  sign-in (UTC arithmetic; a London time across the clock change was 13 h before the fix); lookup
-  writes nothing; an unknown, expired, ended or malformed token, or a disabled account, gives no
-  session.
-- The check: after Host, `Sec-Fetch-Site` and `Origin`, before `Transfer-Encoding` and every route.
-  Only GET `/sign-in` and GET `/auth/me` pass without a session (exact method and path); app pages
-  and `/library` paths get a 303 to `/sign-in`; the rest get 401. The cookie counts only when its name
-  appears once across all `Cookie` headers; a store error is a 500, never "no session".
-- Start-up: sign-in refused in read-only and synthetic modes; the store's folder must be given,
-  absolute, private, outside `--root` by path and by file identity (case variants, the macOS
-  firmlink and `..` caught), and `--root` must exist. Linux POSIX ACLs refused; on Windows the folder
-  must be inside `%LOCALAPPDATA%` (simulated here). Display names: first free of three candidates,
-  at most 60 characters, "before accounts" reserved.
-- Checked: `tests/test_accounts_*.py` 147 and `tests/test_auth_*.py` 44 passed (440 with the server,
-  Signal-host, standing-portfolio and repo-rules tests); expected values are hand-written or come
-  from independent standard-library calls (`hashlib` for the stored hash, `os.path.realpath`);
-  `tools/quality_gate.py`, `lint-imports`, `mypy --strict` on the package, `ruff` exit 0. The
-  deny-by-default test sends every path the code names, 200 seeded hostile paths and all seven
-  methods: no route runs without a session, every route runs with one; with the gate call removed
-  22 tests fail. The log test finds no 8-character piece of any token and no stored hash anywhere.
-  Reviews: per-task `mx-precise` (four Mediums fixed), `mx-adversary` on the slice (two Mediums and
-  a Low fixed over two rounds, re-review passed), confidence review, rewrite tournament (incumbent
-  holds), sweep (3 Info), `mx-architect` pre-merge PASS, 2 Low and 3 Info (Opus 5.5 at xhigh: Fable
-  usage was exhausted).
-- Merge with refreshed slice 1 `1aecd0fe` and `main` `cebb1726`: 412 auth, accounts, frontend,
-  Signal-host and repo-rules tests passed on macOS, including deny-by-default positive controls
-  and the passcode and session log checks. The quality gate and all three import contracts
-  passed. The merge review confirmed the incoming deliverables route and all sign-in refusals
-  before Scheduler construction. The Windows work-PC check in TODO item 15 remains open.
-- Not verified: Windows and a real Linux ACL (both simulated); Linux bind mounts; SMB or OneDrive
-  ownership mapping; real browsers' cookies; concurrent load; the Ubuntu runner (the case-variant and
-  dot-dot tests skip there; nothing was run on Linux); routes whose path is built at run time (the
-  gate still runs before them); GitNexus (not indexed); CI on the PR head until it runs. The local
-  fast subset (2,611 passed) had one environmental failure, `test_react_runtime_identity` (a macOS
-  temp path of 125 characters, limit 80), and 156 skips for the missing web `node_modules`.
 
 ## 2026-11-26 — Credit Snapshot workbook: four sheets, download endpoint, fidelity check (PR #124)
 
