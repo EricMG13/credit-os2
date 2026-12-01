@@ -1,22 +1,23 @@
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { DerivationTree } from "./DerivationTree";
 import { useSourcedTrace } from "./TraceCitations";
+import { TraceButton, TraceLegend } from "./TraceControl";
 import {
   basisOf,
   CAPTION,
-  CitedSources,
   TraceBasis,
   TraceClaim,
-  TraceSourcePassage,
+  TraceLimitations,
+  TraceReferences,
+  traceState,
   withoutBasis,
   type SourcedTrace,
 } from "./TraceParts";
 
 /**
- * The sources of one figure, in the reviewer's order: the claim, the passage it rests on with its
- * location, the basis line, how it was derived, and one link into Evidence. The one place audit
- * material shows on a run page.
+ * The sources of one figure: findings, limitations, basis, then source references.
  */
 export function TraceDrawer({
   trace: given,
@@ -26,7 +27,7 @@ export function TraceDrawer({
   cleanSheet = false,
 }: {
   trace: SourcedTrace;
-  evidenceHref: string;
+  evidenceHref?: string;
   isOpen: boolean;
   onClose: () => void;
   cleanSheet?: boolean;
@@ -43,7 +44,8 @@ export function TraceDrawer({
       ? rawHeading.charAt(0).toUpperCase() + rawHeading.slice(1)
       : rawHeading;
   const derivation = withoutBasis(trace.derivation);
-  const hasRecordedBasis = basisOf(trace)?.kind === "recorded";
+  const hasRecordedBasis =
+    basisOf(trace)?.kind === "recorded" || Boolean(trace.notes?.basis?.length);
   const emptyDerivation =
     derivation.children.length === 0 && derivation.value?.trim() === "" && !derivation.note;
   return (
@@ -58,37 +60,78 @@ export function TraceDrawer({
       aria-label={trace.title}
     >
       <SlideoutMenu.Header
+        onClose={onClose}
         closeClassName={
           cleanSheet
             ? "rounded-[var(--cs-radius-chip)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] text-[var(--cs-ink-secondary)] hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)]"
             : undefined
         }
       >
-        <p className="pr-10 text-caption text-text-tertiary">{subtitle}</p>
+        {subtitle && <p className="pr-10 text-caption text-text-tertiary">{subtitle}</p>}
         <h2 className="pr-10 text-h4 text-balance wrap-anywhere text-text-primary">{heading}</h2>
       </SlideoutMenu.Header>
       <SlideoutMenu.Content>
-        <TraceClaim trace={trace} cleanSheet={cleanSheet} />
-        <TraceSourcePassage trace={trace} cleanSheet={cleanSheet} />
-        <CitedSources links={trace.sourceLinks ?? []} />
+        <TraceClaim trace={trace} />
+        <TraceLimitations trace={trace} />
         <TraceBasis trace={trace} cleanSheet={cleanSheet} />
-        <div className="flex flex-col gap-1.5 border-t border-border-hairline pt-4">
-          <span className={CAPTION}>How it was derived</span>
-          {cleanSheet && hasRecordedBasis && emptyDerivation ? (
-            <p className="text-small text-text-secondary">
-              Direct table value — no separate formula steps recorded.
-            </p>
-          ) : (
-            <DerivationTree node={derivation} cleanSheet={cleanSheet} />
-          )}
-        </div>
+        {(!emptyDerivation || (evidenceHref && !trace.notes)) && (
+          <div className="flex flex-col gap-1.5 border-t border-border-hairline pt-4">
+            <span className={CAPTION}>How it was derived</span>
+            {cleanSheet && hasRecordedBasis && emptyDerivation ? (
+              <p className="text-small text-text-secondary">
+                Direct table value — no separate formula steps recorded.
+              </p>
+            ) : (
+              <DerivationTree node={derivation} cleanSheet={cleanSheet} />
+            )}
+          </div>
+        )}
+        <TraceReferences trace={trace} cleanSheet={cleanSheet} />
+        <TraceLegend />
       </SlideoutMenu.Content>
-      {/* One forward action: the header's close control and Escape close the drawer. */}
-      <SlideoutMenu.Footer className="flex justify-end gap-3">
-        <Button href={evidenceHref} onPress={onClose} className="max-[480px]:min-h-11">
-          Open in Evidence
-        </Button>
-      </SlideoutMenu.Footer>
+      {evidenceHref && (
+        <SlideoutMenu.Footer className="flex justify-end gap-3">
+          <Button href={evidenceHref} onPress={onClose} className="max-[480px]:min-h-11">
+            Open in Evidence
+          </Button>
+        </SlideoutMenu.Footer>
+      )}
     </SlideoutMenu>
+  );
+}
+
+/** A pane for reader material without a line address of its own, or local details added to a trace. */
+export function LocalTrace({
+  trace,
+  evidenceHref,
+  children,
+}: {
+  trace: SourcedTrace;
+  evidenceHref?: string;
+  children?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <TraceButton
+        label={trace.title}
+        status={traceState(trace)}
+        open={() => {
+          setOpen(true);
+        }}
+      >
+        {children}
+      </TraceButton>
+      {open && (
+        <TraceDrawer
+          trace={trace}
+          evidenceHref={evidenceHref}
+          isOpen
+          onClose={() => {
+            setOpen(false);
+          }}
+        />
+      )}
+    </>
   );
 }

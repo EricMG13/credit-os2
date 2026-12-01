@@ -59,6 +59,11 @@
   /* Gap */
   --color-gap-text: #52525b;
 
+  /* Trace icons */
+  --color-trace-gap: var(--color-error-mark);
+  --color-trace-limitation: #b45309;
+  --color-trace-note: var(--color-action);
+
   /* Chart palette: six series in a fixed order, then Other */
   --color-chart-1: #1d4ed8;
   --color-chart-2: #341b55;
