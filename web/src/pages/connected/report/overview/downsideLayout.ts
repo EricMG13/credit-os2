@@ -1,3 +1,5 @@
+import { displayNumber } from "@/utils/displayNumber";
+import { moneyCode } from "@/utils/moneyNotation";
 import { ticks } from "../../visuals/visualData";
 import { textWidth, thinTicks, wrapText } from "./chartText";
 import { figureText } from "./notes";
@@ -23,6 +25,20 @@ export const DOWNSIDE = {
   swatchGap: 4,
 } as const;
 
+/**
+ * A cell's figure as the Overview draws it: a money measure through `displayNumber` (-5.1250 in
+ * "USD millions" is –$5m, as on the Downside page); every other measure as written. The written
+ * value stays in the trace drawer.
+ */
+export function stressFigure(measure: string, text: string) {
+  const figure = figureText(stressLabel(text));
+  const unit = /\(([^()]+)\)$/.exec(measure.trim())?.[1] ?? "";
+  if (!moneyCode(unit)) return figure;
+  // The written value leads and a rounded companion may follow in brackets: "-5.1250 (−USD 5.13 million)".
+  const written = (figure.split(/;| \(/u)[0] ?? figure).trim().replaceAll("−", "-");
+  return displayNumber(written, unit);
+}
+
 /** Where a case's name starts: after its swatch and the gap. */
 export const NAME_INDENT = DOWNSIDE.swatch + DOWNSIDE.swatchGap;
 
@@ -38,7 +54,7 @@ function panelLayout(panel: DownsidePanel, room: number) {
   const longest = Math.max(
     0,
     ...panel.cells.map((cell) =>
-      cell.value === null ? 0 : textWidth(figureText(stressLabel(cell.text)), "mono"),
+      cell.value === null ? 0 : textWidth(stressFigure(panel.measure, cell.text), "mono"),
     ),
   );
   const labels = Math.min(Math.max(DOWNSIDE.labels, longest + 8), room / 2);
@@ -52,7 +68,9 @@ function panelLayout(panel: DownsidePanel, room: number) {
     room,
     head: wrapText(panel.measure, room),
     values: panel.cells.map((cell) =>
-      cell.value === null ? [] : wrapText(figureText(stressLabel(cell.text)), labels - 8, "mono"),
+      cell.value === null
+        ? []
+        : wrapText(stressFigure(panel.measure, cell.text), labels - 8, "mono"),
     ),
     bars,
     zero,
