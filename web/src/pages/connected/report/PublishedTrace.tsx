@@ -4,7 +4,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -186,59 +185,49 @@ export function PublishedTraceProvider({
   if (selection.route !== route) setSelection({ route, trace: null });
   const active = selection.route === route ? selection.trace : null;
   const { hostRef, inCleanSheet } = useCleanSheetDrawer(Boolean(active));
-  const locate = useMemo(() => {
-    const prefix = evidenceHref(folder, "");
-    const cache = new Map<string, ReturnType<typeof findTraceLocation>>();
-    return (item: string) => {
+  const locate = useCallback(
+    (item: string) => {
+      const prefix = evidenceHref(folder, "");
       const token = item.startsWith(prefix) ? item.slice(prefix.length) : item;
-      if (!cache.has(token)) cache.set(token, findTraceLocation(entries, token));
-      return cache.get(token);
-    };
-  }, [folder, entries]);
-  const recordedTrace = useMemo(() => {
-    const cache = new Map<
-      string,
-      { at: NonNullable<ReturnType<typeof locate>>; stored: SourcedTrace }
-    >();
-    return (href: string) => {
-      const held = cache.get(href);
-      if (held) return held;
-      const at = locate(href);
-      if (!at) return null;
-      const base = traceForLine(snapshot, at.entry, at.index, at.line, pathway);
-      if (!base) return null;
-      const result = {
-        at,
-        stored: { ...base, citations: citationsAt(snapshot, at.entry, at.line) },
-      };
-      cache.set(href, result);
-      return result;
-    };
-  }, [locate, snapshot, pathway]);
+      return findTraceLocation(entries, token);
+    },
+    [folder, entries],
+  );
   const open = useCallback<OpenTrace>(
     (href, subject, context) => {
-      const prefix = evidenceHref(folder, "");
-      if (!href.startsWith(prefix)) return null;
-      const held = recordedTrace(href);
-      if (!held) return null;
-      const { at, stored } = held;
-      const isTable = at.found.block.type === "table";
-      const trace = readerTrace(
-        addContext(lineTraceNotes(stored, at.found, at.line, subject), context),
+      if (!href.startsWith(evidenceHref(folder, ""))) return null;
+      const at = locate(href);
+      if (!at) return null;
+      const { entry, index, line, found } = at;
+      const citations = citationsAt(snapshot, entry, line);
+      const prepare = (base: SourcedTrace) =>
+        readerTrace(
+          addContext(lineTraceNotes({ ...base, citations }, found, line, subject), context),
+          pathway,
+          {
+            cleanSheet: inCleanSheet,
+            isTable: found.block.type === "table",
+          },
+        );
+      // Icon state uses the same trace reader. Cross-section calculation trees are only needed
+      // when the pane opens; the selected section retains its findings, basis and references.
+      const preview = traceForLine(
+        snapshot,
+        { ...entry, sections: [found.section] },
+        index,
+        line,
         pathway,
-        { cleanSheet: inCleanSheet, isTable },
       );
+      if (!preview) return null;
       return {
-        status: traceState(trace),
+        status: traceState(prepare(preview)),
         open: () => {
-          setSelection({
-            route,
-            trace,
-          });
+          const held = traceForLine(snapshot, entry, index, line, pathway);
+          if (held) setSelection({ route, trace: prepare(held) });
         },
       };
     },
-    [folder, inCleanSheet, recordedTrace, pathway, route],
+    [folder, inCleanSheet, locate, snapshot, pathway, route],
   );
   const citationsFor = useCallback(
     (item: string) => {

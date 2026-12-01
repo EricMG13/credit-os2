@@ -9,7 +9,13 @@ const table = (headers: string[], cells: string[][]): Block => ({
   rows: cells.map((row, index) => ({ line: index + 7, cells: row })),
 });
 
-function paneFor(block: Block, subject: string, line = 5, heading = "Chart data: leverage") {
+function paneFor(
+  block: Block,
+  subject: string,
+  line = 5,
+  heading = "Chart data: leverage",
+  extra: OutputEntry["sections"] = [],
+) {
   const entry: OutputEntry = {
     selected: true,
     output: {
@@ -19,7 +25,7 @@ function paneFor(block: Block, subject: string, line = 5, heading = "Chart data:
       href: "CP-1.md",
       sha256: "a".repeat(64),
     },
-    sections: [{ heading, level: 3, line: 3, blocks: [block] }],
+    sections: [{ heading, level: 3, line: 3, blocks: [block] }, ...extra],
   };
   const snapshot = { chips: {} } as Snapshot;
   render(
@@ -57,6 +63,31 @@ it("keeps each chart row's written amounts, periods and units when the icon poin
   ])
     expect(figures.getByText(phrase)).toBeVisible();
   expect(figures.getAllByText("x")).toHaveLength(2);
+});
+
+it("keeps the whole derivation on opening even when the calculation lives in another section", () => {
+  const { pane } = paneFor(
+    { type: "text", line: 5, end: 6, text: "Free cash flow was 7.\nBasis: calculation C19." },
+    "free cash flow",
+    5,
+    "Findings",
+    [
+      {
+        heading: "Calculations",
+        line: 8,
+        level: 2,
+        blocks: [
+          {
+            type: "table",
+            line: 10,
+            headers: ["ID", "Calculation", "Operation", "Result", "Source"],
+            rows: [{ line: 12, cells: ["C19", "Free cash flow", "8 − 1", "7", "Annual.pdf"] }],
+          },
+        ],
+      },
+    ],
+  );
+  expect(pane.getByText(/C19 · Operation: 8 − 1/)).toBeVisible();
 });
 
 it("counts two identical stated reasons on different chart periods, without merging them", () => {
