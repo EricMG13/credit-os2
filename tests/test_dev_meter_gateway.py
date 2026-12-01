@@ -184,3 +184,37 @@ def test_effort_is_read_from_reasoning_or_top_level(tmp_path: Path, effort_body:
         cfg(db), {"model": "gpt-test", **effort_body, "input": "hi"}, forward=forward
     )
     assert status == 200
+
+
+def test_default_upstream_url_does_not_repeat_v1(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    seen: dict[str, str] = {}
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        seen["url"] = url
+        return 200, {"id": "resp", "usage": {"input_tokens": 1, "output_tokens": 1}}
+
+    handle_responses(cfg(db), {"model": "gpt-test", "input": "hi"}, forward=forward)
+    assert seen["url"] == "https://upstream.invalid/responses"  # upstream + "/responses", no /v1/v1
+
+
+def test_missing_usage_keeps_the_full_hold_instead_of_zero_cost(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        return 200, {"id": "resp"}  # completed but no usage block
+
+    status, _ = handle_responses(cfg(db), {"model": "gpt-test", "input": "hi"}, forward=forward)
+    assert status == 200
+    rows = ledgers(db)
+    assert len(rows) == 1
+    assert rows[0]["accounted_for"] == 0  # unattributable completion keeps its hold
+    assert rows[0]["actual"] is None
+    assert rows[0]["max_cost"] == 3000
