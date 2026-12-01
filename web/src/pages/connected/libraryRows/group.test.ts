@@ -233,9 +233,5 @@ it("marks a verified relative_value run with assessmentScope standard as Partial
   const [unfiltered] = groupIssuers(index, "all");
   const [filtered] = groupIssuers(index, "Relative Value");
   expect(unfiltered?.state).toBe("Partial");
-  expect(unfiltered?.partial).toBe(true);
-  expect(unfiltered?.assessmentUnavailable).toBe(true);
   expect(filtered?.state).toBe("Partial");
-  expect(filtered?.partial).toBe(true);
-  expect(filtered?.assessmentUnavailable).toBe(false);
 });

@@ -64,14 +64,14 @@ describe("issuer entry", () => {
     expect(leadIdentity(run)).toBeUndefined();
   });
 
-  it("prefers the newest standard Full or Deep and preserves an explicit specialist selection", () => {
+  it("stands the issuer's latest published run, whatever its pathway (R18-11)", () => {
     const full = caseRun("full", "2026-01-01");
     const deep = caseRun("deep", "2026-02-01", { pathway: "deep_credit_assessment" });
     const purpose = caseRun("earnings", "2026-04-01", { pathway: "earnings_update" });
     const partial = caseRun("partial", "2026-03-01", { assessmentScope: "partial" });
     const entries = [purpose, partial, deep, full];
-    expect(selectIssuerEntry(entries, false)).toBe(deep);
-    expect(selectIssuerEntry([purpose], true)).toBe(purpose);
+    expect(selectIssuerEntry(entries)).toBe(purpose);
+    expect(selectIssuerEntry([purpose])).toBe(purpose);
     expect(
       relatedIssuerReports(entries, deep).map(({ catalogue, timing }) => [catalogue.id, timing]),
     ).toEqual([
@@ -80,13 +80,14 @@ describe("issuer entry", () => {
     ]);
   });
 
-  it("prefers a verified standard Lite to a partial Full, then falls back to the latest admitted report", () => {
+  it("stands the latest admitted run, a partial or unreadable-lead one included (R18-11)", () => {
     const legacy = caseRun("legacy", "2026-04-01", { publicationVerified: undefined });
     const partial = caseRun("partial", "2026-03-01", { assessmentScope: "partial" });
     const lite = caseRun("lite", "2026-01-01", { pathway: "lite_credit_assessment" });
     const missing = caseRun("unknown", "2026-05-01", { lead: null });
-    expect(selectIssuerEntry([legacy, lite, partial, missing], false)).toBe(lite);
-    expect(selectIssuerEntry([legacy, partial, missing], false)).toBe(missing);
+    expect(selectIssuerEntry([legacy, lite, partial, missing])).toBe(missing);
+    expect(selectIssuerEntry([legacy, lite, partial])).toBe(legacy);
+    expect(selectIssuerEntry([legacy, partial, missing])).toBe(missing);
   });
 
   it("opens a credit screening when it is the only report, and never counts it as an issuer assessment", () => {
@@ -101,17 +102,15 @@ describe("issuer entry", () => {
       },
     });
     expect(isIssuerAssessment(screen.run)).toBe(false);
-    expect(selectIssuerEntry([screen], false)).toBe(screen);
-    expect(selectIssuerEntry([screen], true)).toBe(screen);
+    expect(selectIssuerEntry([screen])).toBe(screen);
   });
 
-  it("prefers a Full, then a Lite assessment to a newer credit screening", () => {
+  it("stands a newer credit screening over an older Full or Lite assessment (R18-11)", () => {
     const screen = caseRun("screen", "2026-05-01", { pathway: "credit_screening" });
     const lite = caseRun("lite", "2026-01-01", { pathway: "lite_credit_assessment" });
     const full = caseRun("full", "2026-02-01");
-    expect(selectIssuerEntry([screen, lite], false)).toBe(lite);
-    expect(selectIssuerEntry([screen, lite, full], false)).toBe(full);
-    expect(selectIssuerEntry([screen, lite], true)).toBe(screen);
+    expect(selectIssuerEntry([screen, lite])).toBe(screen);
+    expect(selectIssuerEntry([screen, lite, full])).toBe(screen);
   });
 
   describe("a custom run (PR 7a: Deep's modules, chosen by the analyst)", () => {
@@ -132,7 +131,7 @@ describe("issuer entry", () => {
       ).toBe(false);
     });
 
-    it("is listed without the unavailable-assessment note and shows its own scope", () => {
+    it("is listed as delivered under its own pathway name", () => {
       const { catalogue, run } = custom("c", "2026-01-01");
       const index: LibraryIndex = {
         catalogue: { real: [catalogue] },
@@ -140,19 +139,18 @@ describe("issuer entry", () => {
       };
       const [group] = groupIssuers(index);
       expect(group?.pathway).toBe("Custom selection");
-      expect(group?.assessmentUnavailable).toBe(false);
-      expect(group?.scope).toBe("Standard pathway scope");
+      expect(group?.state).toBe("Delivered");
     });
 
-    it("is the entry when no Full, Deep or Lite assessment is, but never displaces one", () => {
+    it("stands when it is the latest published run, and not when a newer report exists (R18-11)", () => {
       const chosen = custom("c", "2026-06-01");
-      const purpose = caseRun("earnings", "2026-07-01", { pathway: "earnings_update" });
+      const purpose = caseRun("earnings", "2026-05-01", { pathway: "earnings_update" });
       const full = caseRun("full", "2026-01-01");
       const lite = caseRun("lite", "2026-02-01", { pathway: "lite_credit_assessment" });
-      expect(selectIssuerEntry([purpose, chosen], false)).toBe(chosen);
-      expect(selectIssuerEntry([purpose, chosen, lite], false)).toBe(lite);
-      expect(selectIssuerEntry([purpose, chosen, lite, full], false)).toBe(full);
-      expect(selectIssuerEntry([purpose, chosen, full], true)).toBe(purpose);
+      expect(selectIssuerEntry([purpose, chosen])).toBe(chosen);
+      expect(selectIssuerEntry([purpose, chosen, lite, full])).toBe(chosen);
+      const newerPurpose = caseRun("earnings-new", "2026-07-01", { pathway: "earnings_update" });
+      expect(selectIssuerEntry([newerPurpose, chosen, full])).toBe(newerPurpose);
     });
 
     it("with a blocked Fundamental credit is not an assessment: another module's lead is published", () => {
@@ -161,10 +159,10 @@ describe("issuer entry", () => {
       });
       expect(isIssuerAssessment(blocked.run)).toBe(false);
       const newer = caseRun("cov", "2026-07-01", { pathway: "covenant_refinancing" });
-      expect(selectIssuerEntry([newer, blocked], false)).toBe(newer);
+      expect(selectIssuerEntry([newer, blocked])).toBe(newer);
     });
 
-    it("without Fundamental credit ranks as the purpose reports do (ruling C21)", () => {
+    it("without Fundamental credit ranks as the purpose reports do: by as-of date alone", () => {
       const covenant = custom("c", "2026-06-01", {
         lead: { module: "CP-4", output: "c/CP-4", sha256: SHA, line: 4, text: "Headroom is thin." },
       });
@@ -172,22 +170,22 @@ describe("issuer entry", () => {
       const newer = caseRun("cov", "2026-07-01", { pathway: "covenant_refinancing" });
       const older = caseRun("cov-old", "2026-05-01", { pathway: "covenant_refinancing" });
       // The newer purpose report is the entry, as it would be against another purpose report.
-      expect(selectIssuerEntry([covenant, newer], false)).toBe(newer);
-      expect(selectIssuerEntry([older, covenant], false)).toBe(covenant);
-      // A custom run with Fundamental credit still ranks above both.
+      expect(selectIssuerEntry([covenant, newer])).toBe(newer);
+      expect(selectIssuerEntry([older, covenant])).toBe(covenant);
+      // An older custom run with Fundamental credit no longer outranks a newer report.
       const credit = custom("k", "2026-01-01");
-      expect(selectIssuerEntry([newer, covenant, credit], false)).toBe(credit);
+      expect(selectIssuerEntry([newer, covenant, credit])).toBe(newer);
       const [group] = groupIssuers({
         catalogue: { real: [covenant.catalogue] },
         workspace: { runs: { c: covenant.run } },
       });
-      expect(group?.assessmentUnavailable).toBe(true);
+      expect(group?.state).toBe("Partial");
     });
 
     it("is not preferred when its scope is partial", () => {
       const partial = custom("c", "2026-06-01", { assessmentScope: "partial" });
       const purpose = caseRun("earnings", "2026-07-01", { pathway: "earnings_update" });
-      expect(selectIssuerEntry([purpose, partial], false)).toBe(purpose);
+      expect(selectIssuerEntry([purpose, partial])).toBe(purpose);
     });
   });
 
@@ -200,8 +198,8 @@ describe("issuer entry", () => {
       publishedAt: "2026-03-31T00:00:00.000002Z",
     });
     const unknownTime = caseRun("c-unknown-time", "2026-02-20");
-    expect(selectIssuerEntry([invalid, first, latest], false)).toBe(latest);
-    expect(selectIssuerEntry([latest, unknownTime, invalid, first], false)).toBe(first);
+    expect(selectIssuerEntry([invalid, first, latest])).toBe(latest);
+    expect(selectIssuerEntry([latest, unknownTime, invalid, first])).toBe(first);
     const related = relatedIssuerReports([first, invalid, latest, unknownTime], first);
     expect(related.map(({ catalogue, timing }) => [catalogue.id, timing])).toEqual([
       ["b-latest", "Newer report"],

@@ -9,7 +9,6 @@ import {
   issuerGroups,
   relatedIssuerReports,
   reportDate,
-  scopeLabel,
   selectIssuerEntry,
 } from "../issuerEntry";
 import { asOfDate, shortAsOfDate } from "../runFigures";
@@ -25,8 +24,9 @@ export type IssuerGroup = {
   /** Newest first. */
   entries: CatalogueRun[];
   /**
-   * The run the row draws: the newest verified Full or Deep assessment, else the newest verified
-   * Lite, else the newest published run; under a pathway filter, the newest run of that pathway.
+   * The run the row draws: the issuer's latest published run by as-of date (R18-11), of any
+   * pathway; under a pathway filter, the latest published run of that pathway. With nothing
+   * published, the newest run, which the row draws as having no report.
    */
   newest: CatalogueRun;
   /** The selected run when it has a published report to open, else the newest that has one. */
@@ -37,12 +37,6 @@ export type IssuerGroup = {
   published: LibraryRun | undefined;
   pathway: string;
   state: RunState;
-  /** Whether the selected run is a partial or non-assessment verified report, regardless of filter. */
-  partial: boolean;
-  /** The selected run's scope in words, when it is published. */
-  scope: string | undefined;
-  /** Unfiltered, the issuer has no verified assessment, so the row says so. */
-  assessmentUnavailable: boolean;
   related: RelatedReport[];
   /** The runs a search reads: every candidate run, as the selection had them. */
   searched: CatalogueRun[];
@@ -52,14 +46,16 @@ export type IssuerGroup = {
   runStates: ReadonlyMap<string, RunState>;
 };
 
+/** A partial report, or a verified report that is not an issuer assessment. */
+const isPartialRun = (run: LibraryRun) =>
+  run.assessmentScope === "partial" ||
+  (run.publicationVerified === true && !isIssuerAssessment(run));
+
 /** One run's state: no published record, a test preview, a partial or non-assessment report, or delivered. */
 function runStateOf(run: LibraryRun | undefined, preview: boolean): RunState {
   if (!run) return "No report published";
   if (preview) return "Test preview";
-  const partial =
-    run.assessmentScope === "partial" ||
-    (run.publicationVerified === true && !isIssuerAssessment(run));
-  return partial ? "Partial" : "Delivered";
+  return isPartialRun(run) ? "Partial" : "Delivered";
 }
 
 export const RUN_STATES: readonly RunState[] = [
@@ -140,7 +136,7 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
           ({ run, catalogue }) => runPathway(run ?? { pathway: null }, catalogue) === pathway,
         )
       : items;
-    const selected = selectIssuerEntry(candidates, filtered);
+    const selected = selectIssuerEntry(candidates);
     if (!selected) return [];
     const runsById = new Map<string, LibraryRun>();
     for (const { catalogue, run } of items) {
@@ -156,11 +152,6 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
       );
     const openable = new Set(items.flatMap(({ run, catalogue }) => (run ? [catalogue.id] : [])));
     const published = selected.run;
-    const assessmentUnavailable = !filtered && !isIssuerAssessment(published);
-    const isPartial =
-      Boolean(published) &&
-      (published?.assessmentScope === "partial" ||
-        (published?.publicationVerified === true && !isIssuerAssessment(published)));
     const state = runStateOf(published, Boolean(index.preview));
     return [
       {
@@ -172,9 +163,6 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
         published,
         pathway: runPathway(published ?? { pathway: null }, selected.catalogue),
         state,
-        partial: isPartial,
-        scope: published ? scopeLabel(published) : undefined,
-        assessmentUnavailable,
         related: relatedIssuerReports(items, selected).flatMap(({ catalogue, run, timing }) =>
           run ? [{ catalogue, run, timing }] : [],
         ),

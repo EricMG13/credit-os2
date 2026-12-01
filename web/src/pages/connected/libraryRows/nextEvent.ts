@@ -13,24 +13,36 @@ export type NextEvent = {
   name: string;
   /** The event's status as written, such as "Scheduled — Contract"; empty when none. */
   status: string;
-  /** The recorded period holds the as-of date, so the exact date is unresolved. */
+  /** The recorded period holds today, so the exact date is unresolved. */
   withinRecordedPeriod: boolean;
   href: string;
   /** Some event row of the report could not be placed on the Calendar, so an earlier date may exist. */
   unplaced: boolean;
 };
 
+/** A date's calendar day in the browser's own time zone, as YYYY-MM-DD. */
+export function localDay(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 /**
- * The first dated event after the run's as-of date, by the Calendar's own reader. "none" only when
- * the Calendar read every event table and none is upcoming; "unknown" when it could not say: no
- * readable as-of date, the report is not in the snapshot, or event rows could not be read or placed.
+ * The earliest dated event on or after `today` (YYYY-MM-DD, the browser's date), by the Calendar's
+ * own reader; the run's as-of date does not matter, so an event already past is never "next". "none"
+ * only when the Calendar read every event table and none is upcoming; "unknown" when it could not
+ * say: `today` is not a real date, the report is not in the snapshot, or event rows could not be
+ * read or placed.
  */
-export function nextDatedEvent(snapshot: Snapshot, folder: string): NextEvent | "none" | "unknown" {
+export function nextDatedEvent(
+  snapshot: Snapshot,
+  folder: string,
+  today: string,
+): NextEvent | "none" | "unknown" {
   const found = Object.entries(snapshot.workspace.runs).find(([, run]) => run.folder === folder);
   if (!found) return "unknown";
   const [routeKey, run] = found;
   const { rows, gaps } = buildCalendar(outputEntries(snapshot, run, routeKey), folder);
-  const upcoming = upcomingCalendarRows(rows, run.asOf);
+  const upcoming = upcomingCalendarRows(rows, today);
   if (upcoming === null) return "unknown";
   const first = upcoming[0];
   const date = first?.cells[0];
@@ -55,11 +67,11 @@ export type NextEventState =
   | { status: "found"; event: NextEvent };
 
 /**
- * The next dated event of each report asked for with `want`, read once per folder and kept. The
+ * The next dated event, on or after `today`, of each report asked for with `want`, read once per folder and kept. The
  * shelf asks for a row's report when the row comes into view or opens, and for every row's when it
  * sorts by next event, so the sort and the cell read the same answer.
  */
-export function useNextEvents(load: LoadSnapshot) {
+export function useNextEvents(load: LoadSnapshot, today: string) {
   const [wanted, setWanted] = useState<ReadonlySet<string>>(new Set());
   const [states, setStates] = useState<ReadonlyMap<string, NextEventState>>(new Map());
   // Folders already answered, a failure included: a failed read is not asked again as more rows
@@ -71,7 +83,7 @@ export function useNextEvents(load: LoadSnapshot) {
       if (answered.current.has(folder)) continue;
       void load(folder)
         .then((snapshot) => {
-          const event = snapshot ? nextDatedEvent(snapshot, folder) : "unknown";
+          const event = snapshot ? nextDatedEvent(snapshot, folder, today) : "unknown";
           return typeof event === "string"
             ? ({ status: event } as const)
             : ({ status: "found", event } as const);
@@ -86,7 +98,7 @@ export function useNextEvents(load: LoadSnapshot) {
     return () => {
       current = false;
     };
-  }, [wanted, load]);
+  }, [wanted, load, today]);
   const want = useCallback((folder: string) => {
     setWanted((previous) => (previous.has(folder) ? previous : new Set(previous).add(folder)));
   }, []);

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef } from "react";
 import { getSnapshot, type Snapshot } from "../publishedReport";
 
 /**
- * A row's scoped reports, each read at most once for the row's life: the next-event lookup and a
- * figure's trace share one request. A failed read is forgotten so the next ask tries again.
+ * The shelf's scoped reports, each read at most once while its request stands, so the next-event
+ * reads of every row share one request per report. A failed read is dropped from this cache; the
+ * next-event reads (`useNextEvents`) do not ask for it again, so it stays "Dates unavailable".
  */
 export function useScopedSnapshots() {
   const cache = useRef(new Map<string, Promise<Snapshot | null>>());

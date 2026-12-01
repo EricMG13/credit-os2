@@ -94,6 +94,13 @@ function publicationTime(run?: LibraryRun) {
   return Number.isFinite(Date.parse(value)) ? `${whole}.${fraction.padEnd(6, "0")}` : "";
 }
 
+/** On a tie of as-of date and publication time: Full, then Deep, then Lite, then the other pathways by name. */
+const TIE_ORDER = ["credit_snapshot", "deep_credit_assessment", "lite_credit_assessment"];
+const tieRank = (run?: LibraryRun) => {
+  const at = TIE_ORDER.indexOf(run?.pathway ?? "");
+  return at < 0 ? TIE_ORDER.length : at;
+};
+
 function ordered(entries: IssuerRun[]) {
   const withoutTimes = new Set(
     entries
@@ -105,6 +112,8 @@ function ordered(entries: IssuerRun[]) {
     return (
       reportDate(b.catalogue.date).localeCompare(date) ||
       (withoutTimes.has(date) ? 0 : publicationTime(b.run).localeCompare(publicationTime(a.run))) ||
+      tieRank(a.run) - tieRank(b.run) ||
+      (a.run?.pathway ?? "").localeCompare(b.run?.pathway ?? "") ||
       a.catalogue.id.localeCompare(b.catalogue.id)
     );
   });
@@ -134,24 +143,13 @@ export function isIssuerAssessment(run?: LibraryRun) {
 }
 
 /**
- * Filtered results open the selected pathway. The unfiltered entry prefers a standard assessment:
- * Full or Deep, then Lite, then a custom selection with a usable Fundamental credit (it never
- * displaces a whole assessment; ruling C21), then the latest admitted report.
+ * The run that stands for the issuer: its latest published run by as-of date (R18-11; spec §7), of
+ * whatever pathway; a tie goes to the later publication, then to Full, Deep, Lite. Where nothing is
+ * published, the newest run, which the row draws as having no report.
  */
-export function selectIssuerEntry(entries: IssuerRun[], explicitPathway: boolean) {
+export function selectIssuerEntry(entries: IssuerRun[]) {
   const admitted = entries.filter(({ run }) => run);
-  if (explicitPathway || admitted.length <= 1)
-    return ordered(admitted.length ? admitted : entries)[0];
-  const full = admitted.filter(
-    ({ run }) =>
-      (run?.pathway === "credit_snapshot" || run?.pathway === "deep_credit_assessment") &&
-      standardView(run),
-  );
-  const lite = admitted.filter(
-    ({ run }) => run?.pathway === "lite_credit_assessment" && standardView(run),
-  );
-  const chosen = admitted.filter(({ run }) => customAssessment(run));
-  return ordered(full.length ? full : lite.length ? lite : chosen.length ? chosen : admitted)[0];
+  return ordered(admitted.length ? admitted : entries)[0];
 }
 
 export function relatedIssuerReports(entries: IssuerRun[], selected: IssuerRun) {

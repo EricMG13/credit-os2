@@ -158,7 +158,7 @@ function NextEventCell({ group, next }: { group: IssuerGroup; next: NextEventSta
   if (next.status === "failed")
     return <span className="text-xs text-[var(--cs-ink-secondary)]">Dates unavailable</span>;
   if (next.status === "none")
-    return <span className="text-xs text-[var(--cs-ink-secondary)]">No dated event</span>;
+    return <span className="text-xs text-[var(--cs-ink-secondary)]">No upcoming event</span>;
   if (!("event" in next)) return null;
   const { event } = next;
   return (
@@ -214,26 +214,22 @@ function NewsCell({ count, issuer }: { count: number | undefined; issuer: string
 function Runs({ group }: { group: IssuerGroup }) {
   const labelOf = (e: CatalogueRun) =>
     runPathway(group.runsById.get(e.id) ?? { pathway: null }, e) || e.title || "Credit report";
+  /** What tells same-day runs apart: the pathway where they differ or no time does, then the time. */
+  const partsOf = (entry: CatalogueRun, same: readonly CatalogueRun[], time: string) =>
+    same.length > 1
+      ? [new Set(same.map(labelOf)).size > 1 || !time ? labelOf(entry) : "", time].filter(Boolean)
+      : [];
   const disambiguated = disambiguateTimes(
     group.entries,
     (a, b) => a.date === b.date,
     (entry) => group.runsById.get(entry.id)?.publishedAt,
-    (entry, same, time) => {
-      const label = labelOf(entry);
-      const parts =
-        same.length > 1
-          ? [new Set(same.map(labelOf)).size > 1 || !time ? label : "", time].filter(Boolean)
-          : [];
-      return `${entry.date}|${parts.join(", ")}`;
-    },
+    (entry, same, time) => `${entry.date}|${partsOf(entry, same, time).join(", ")}`,
   );
   return (
     <ol className="grid gap-2">
-      {disambiguated.map(({ item: entry, same, collides: sameDay, time, dup, pos }, index) => {
+      {disambiguated.map(({ item: entry, same, collides: sameDay, time, dup, pos }) => {
         const label = labelOf(entry);
-        const parts = sameDay
-          ? [new Set(same.map(labelOf)).size > 1 || !time ? label : "", time].filter(Boolean)
-          : [];
+        const parts = partsOf(entry, same, time);
         const qual = dup ? [...parts, ordinal(pos)].join(", ") : parts.join(", ");
         const identity = `${asOfDate(entry.date)}, ${label}${qual ? ` (${qual})` : ""}`;
         const state = group.runStates.get(entry.id) ?? "No report published";
@@ -256,7 +252,7 @@ function Runs({ group }: { group: IssuerGroup }) {
               <span className="cs-num text-text-secondary">{periodLabel(entry.period)}</span>
             )}
             <StateChip state={state} pathway={label} />
-            {index === 0 && <Badge color="gray">Latest</Badge>}
+            {group.published && entry.id === group.newest.id && <Badge color="gray">Latest</Badge>}
             {sameDay && <Badge color="gray">Same as-of date</Badge>}
             {time && (
               <span className="cs-num font-mono text-caption text-[var(--cs-ink-muted)]">
@@ -315,7 +311,8 @@ export function IssuerRow({
   const count = entries.length;
   const reportTitle = pathway || newest.title || "Credit report";
   const reportIdentity = `${reportTitle}, ${asOfDate(newest.date)}`;
-  const period = newest.period ? periodLabel(newest.period) : "";
+  // Nothing of an unpublished run stands for the issuer: no date, no period, only the state.
+  const period = published && newest.period ? periodLabel(newest.period) : "";
   const stories = newsCount(group, news);
   return (
     <li ref={row}>
@@ -343,10 +340,19 @@ export function IssuerRow({
           )}
         </div>
         <div className="flex min-w-0 flex-col text-xs leading-tight text-[var(--cs-ink-secondary)]">
-          {published && <span className="truncate">{reportTitle}</span>}
-          <time className="cs-num" dateTime={newest.date}>
-            {asOfDate(newest.date)}
-          </time>
+          {published ? (
+            <>
+              <span className="truncate">{reportTitle}</span>
+              <time className="cs-num" dateTime={newest.date}>
+                {asOfDate(newest.date)}
+              </time>
+            </>
+          ) : (
+            <span className="text-[var(--cs-ink-muted)]">
+              <span aria-hidden="true">–</span>
+              <span className="sr-only">No published report</span>
+            </span>
+          )}
         </div>
         <span className="cs-num text-xs text-[var(--cs-ink-secondary)]">
           {period || (

@@ -114,6 +114,7 @@ async function orderOf(cases: Case) {
       groupBy="none"
       news={undefined}
       slots={new Map()}
+      today="2026-03-31"
     />,
   );
   await waitFor(() => {

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import type { IssuerGroup, SectorSlot } from "./group";
 import { IssuerRow, ShelfHeader } from "./IssuerRow";
-import { useNextEvents } from "./nextEvent";
+import { localDay, useNextEvents } from "./nextEvent";
 import { useScopedSnapshots } from "./rowSnapshot";
 import { sectionsOf, sortGroups, type GroupBy, type ShelfIndex, type SortBy } from "./shelf";
 
@@ -16,15 +16,18 @@ export function ShelfList({
   groupBy,
   news,
   slots,
+  today = localDay(),
 }: {
   rows: readonly IssuerGroup[];
   sort: SortBy;
   groupBy: GroupBy;
   news: ShelfIndex["news"];
   slots: ReadonlyMap<string, SectorSlot>;
+  /** The day an event must be on or after to be "next" (YYYY-MM-DD); the browser's date unless a test sets it. */
+  today?: string;
 }) {
   const load = useScopedSnapshots();
-  const { stateOf, want } = useNextEvents(load);
+  const { stateOf, want } = useNextEvents(load, today);
   useEffect(() => {
     if (sort !== "next") return;
     for (const group of rows) if (group.linked) want(group.linked.id);

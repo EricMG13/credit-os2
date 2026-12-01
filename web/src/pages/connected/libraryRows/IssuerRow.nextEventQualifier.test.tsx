@@ -100,7 +100,14 @@ function drawWith(rows: string[][]) {
   const [group] = groupIssuers(library);
   if (!group) throw new Error("no group");
   render(
-    <ShelfList rows={[group]} sort="issuer" groupBy="none" news={undefined} slots={new Map()} />,
+    <ShelfList
+      rows={[group]}
+      sort="issuer"
+      groupBy="none"
+      news={undefined}
+      slots={new Map()}
+      today="2026-03-31"
+    />,
   );
   return screen.getByRole("listitem");
 }
