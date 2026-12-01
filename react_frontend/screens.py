@@ -1,0 +1,586 @@
+"""Saved screens in the live application: membership, notifications and the `/connected/...` routes.
+
+Docs: docs/superpowers/specs/2026-11-30-redo-redesign.md 6.3, 6.6, 6.7; ruling D-16, D-17.
+
+`members(screen, reply, news)` applies a screen's filters to the `/connected/coverage` reply with
+the page's rules, in Python on exact decimals: an issuer with no figure for a range or trend filter
+is not a member; a figure is the one non-gap period-series fact of the issuer for the field in the
+screen's period group (the group the reply opens on when the screen names none); two different
+figures, or none, is no figure. Nothing here calls a provider or sends anything out of the
+application.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import sqlite3
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from urllib.parse import SplitResult
+
+from deploy_workflow import http_base
+from deploy_workflow import screens as store_mod
+from deploy_workflow.accounts import store as account_store
+from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
+from deploy_workflow.signal import issuer_view, issuers
+from deploy_workflow.signal import store as signal_store
+
+_LOGGER = logging.getLogger(__name__)
+
+PREFIX = "/connected/screens"
+NOTIFICATIONS = "/connected/notifications"
+READ = "/connected/notifications/read"
+LINKS = "/connected/signal-links"
+_MAX_BODY = 64 * 1024
+MARKET_MEASURES = ("dm", "spread", "yield")
+_AGENCY = {"moodys": "Moody's", "sp": "S&P", "fitch": "Fitch"}
+
+# The ruled better/worse table, copied by hand from web/src/pages/connected/coverage/direction.ts:
+# exactly these fields and no cash.
+DIRECTION: Mapping[str, str] = {
+    "cp-1/leverage/total-debt-ebitda": "lower",
+    "cp-1/leverage/net-debt-ebitda": "lower",
+    "cp-1/interest-cover/ebitda-cash-interest": "higher",
+    "cp-1/liquidity/undrawn-committed-facilities": "higher",
+    "cp-1/revenue-and-ebitda/revenue": "higher",
+    "cp-1/revenue-and-ebitda/adjusted-ebitda": "higher",
+    "cp-3c/refinancing-need/committed-resources": "higher",
+}
+TYPED_DIRECTION: Mapping[str, str] = {
+    "net leverage": "lower",
+    "gross leverage": "lower",
+    "interest cover": "higher",
+    "undrawn committed facilities": "higher",
+    "revenue": "higher",
+    "EBITDA adjusted": "higher",
+    "tightest test headroom": "higher",
+    "notches to next trigger": "higher",
+}
+
+# ---------------------------------------------------------------- reading the reply
+
+
+def _number(text: object) -> Decimal | None:
+    """An exact figure from written text (the service's plain-amount form), else None."""
+    if not isinstance(text, str) or not text.isascii() or PLAIN_AMOUNT.fullmatch(text) is None:
+        return None
+    return Decimal(text.replace(",", ""))
+
+
+class _Reply:
+    """The reply indexed for one screen: figures by (field, issuer) in one period group."""
+
+    def __init__(self, reply: Mapping[str, Any], group: str | None) -> None:
+        self.reply = reply
+        groups = (reply.get("periodGroups") or {}).get("groups") or []
+        self.group = group if group is not None else (reply.get("periodGroups") or {}).get("opens")
+        self.ends: dict[tuple[str, str], str] = {
+            (m["issuer"], g["id"]): m["end"] for g in groups for m in g.get("members", [])
+        }
+        self.labels = {f["id"]: f for f in reply.get("fields", [])}
+        self.facts: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+        for fact in reply.get("facts", []):
+            if fact.get("row") is None and not fact.get("gap") and _number(fact.get("text")):
+                self.facts.setdefault((fact["field"], fact["issuer"]), []).append(fact)
+        market = reply.get("market") or {}
+        self.market_issuers: Mapping[str, Any] = market.get("issuers") or {}
+        self.instruments: list[Mapping[str, Any]] = market.get("instruments") or []
+
+    def _in(self, facts: Sequence[Mapping[str, Any]], group: str | None) -> list[Mapping[str, Any]]:
+        return [f for f in facts if group is None or f.get("group") == group]
+
+    def figure(self, field: str, issuer: str) -> Decimal | None:
+        """The issuer's one figure for the field in the group; None when none or two disagree."""
+        found = {
+            _number(f["text"]) for f in self._in(self.facts.get((field, issuer), []), self.group)
+        }
+        return found.pop() if len(found) == 1 else None
+
+    def figure_text(self, field: str, issuer: str) -> str | None:
+        found = {f["text"] for f in self._in(self.facts.get((field, issuer), []), self.group)}
+        figures = {_number(t) for t in found}
+        return min(found) if len(figures) == 1 else None
+
+    def direction(self, field: str) -> str | None:
+        record = self.labels.get(field, {})
+        if record.get("typed"):
+            return TYPED_DIRECTION.get(str(record.get("label")))
+        return DIRECTION.get(field)
+
+    def trend_word(self, field: str, issuer: str, span: str) -> str | None:
+        """better, worse or no change between the group's figure and the one a year (YoY) or a
+        quarter (QoQ) earlier by period end date; None when either is not one figure."""
+        end = self.ends.get((issuer, self.group or ""))
+        current = self.figure(field, issuer)
+        if end is None or current is None:
+            return None
+        gap = 12 if span == "YoY" else 3
+        earlier = {
+            Decimal(f["text"].replace(",", ""))
+            for f in self.facts.get((field, issuer), [])
+            if (at := self.ends.get((issuer, str(f.get("group"))))) is not None
+            and _months(at, end) == gap
+        }
+        if len(earlier) != 1:
+            return None
+        before = next(iter(earlier))
+        change = current - before
+        if change == 0:
+            return "no change"
+        wanted = self.direction(field)
+        if wanted is None:
+            return None
+        if wanted == "lower" and (current < 0 or before < 0):
+            return None  # a negative multiple has no better or worse
+        return "better" if (change < 0) == (wanted == "lower") else "worse"
+
+
+def _months(earlier: str, current: str) -> int | None:
+    try:
+        a, b = datetime.fromisoformat(earlier), datetime.fromisoformat(current)
+    except ValueError:
+        return None
+    return (b.year - a.year) * 12 + (b.month - a.month)
+
+
+def _in_range(value: Decimal | None, bounds: Mapping[str, str | None]) -> bool:
+    if value is None:
+        return False
+    low, high = bounds.get("min"), bounds.get("max")
+    return (low is None or value >= Decimal(low)) and (high is None or value <= Decimal(high))
+
+
+def _rating_ok(view: _Reply, issuer: str, rating: Mapping[str, Any]) -> bool:
+    found = view.market_issuers.get(issuer)
+    if found is None:
+        return False
+    values = set(rating["values"])
+    if rating["basis"] == "composite":
+        return bool({found.get("composite"), found.get("bucket")} & values)
+    held = {a["agency"]: a["rating"] for a in found.get("agencies", [])}
+    given = held.get(_AGENCY[rating["basis"]])
+    return (given or "NR") in values
+
+
+def _instrument_ok(view: _Reply, issuer: str, filters: Mapping[str, Any]) -> bool:
+    ranges = {k: v for k, v in filters["ranges"].items() if k in MARKET_MEASURES}
+    tenor = filters["tenor"]
+    if not ranges and not tenor:
+        return True
+    for one in view.instruments:
+        if one.get("issuer") != issuer or (tenor and one.get("tenor") not in tenor):
+            continue
+        if all(_in_range(_number((one.get(m) or {}).get("text")), b) for m, b in ranges.items()):
+            return True
+    return False
+
+
+def _issuer_ok(
+    view: _Reply, issuer: Mapping[str, Any], filters: Mapping[str, Any], news: Mapping[str, Any]
+) -> bool:
+    key = str(issuer["key"])
+    latest = (issuer.get("runs") or [{}])[0]
+    if filters["rating"] is not None and not _rating_ok(view, key, filters["rating"]):
+        return False
+    if filters["sector"] and (issuer.get("sector") or "").casefold() not in {
+        s.casefold() for s in filters["sector"]
+    }:
+        return False
+    if filters["pathway"] and latest.get("pathway") not in filters["pathway"]:
+        return False
+    if filters["state"] and latest.get("state") not in filters["state"]:
+        return False
+    if filters["news7d"] and (news.get(key) or {}).get("count7d", 0) < 1:
+        return False
+    if not _instrument_ok(view, key, filters):
+        return False
+    for field, bounds in filters["ranges"].items():
+        if field not in MARKET_MEASURES and not _in_range(view.figure(field, key), bounds):
+            return False
+    trend = filters["trend"]
+    return trend is None or view.trend_word(trend["field"], key, trend["span"]) == trend["word"]
+
+
+def members(
+    screen: Mapping[str, Any], reply: Mapping[str, Any], news: Mapping[str, Any] | None
+) -> set[str]:
+    """The issuer keys the screen's filters keep, applied to the coverage reply (and the News
+    by Library key). The reply is a plain dict, so either reply shape works."""
+    view = _Reply(reply, screen.get("periodGroup"))
+    filters = screen["filters"]
+    return {
+        str(issuer["key"])
+        for issuer in reply.get("issuers", [])
+        if _issuer_ok(view, issuer, filters, news or {})
+    }
+
+
+# ---------------------------------------------------------------- notifications
+
+
+def _side(op: str, value: Decimal, level: Decimal) -> bool:
+    return value < level if op == "below" else value > level
+
+
+def _needs_market(filters: Mapping[str, Any]) -> bool:
+    return bool(
+        filters["rating"] or filters["tenor"] or set(filters["ranges"]) & set(MARKET_MEASURES)
+    )
+
+
+def evaluate(
+    screen: Mapping[str, Any],
+    reply: Mapping[str, Any],
+    news: Mapping[str, Any] | None,
+    baseline: Mapping[str, Any] | None,
+) -> tuple[dict[str, Any], list[dict[str, str]]] | None:
+    """(new baseline, notifications) for one screen, or None when its inputs are not available
+    (a market-dependent screen with no market read, a news-dependent one with no Signal): nothing
+    is recorded then, so a gap in a source never reads as every issuer leaving. No baseline
+    (first evaluation, or after an edit) records one and notifies nothing."""
+    filters, notify = screen["filters"], screen["notify"]
+    if (_needs_market(filters) and not reply.get("market")) or (
+        (filters["news7d"] or notify["news"]) and news is None
+    ):
+        return None
+    view = _Reply(reply, screen.get("periodGroup"))
+    names = {str(i["key"]): str(i["name"]) for i in reply.get("issuers", [])}
+    now_members = members(screen, reply, news)
+    values = {
+        level["field"]: {k: t for k in names if (t := view.figure_text(level["field"], k))}
+        for level in notify["levels"]
+    }
+    stories = {
+        key: [s["id"] for s in item.get("stories", [])] for key, item in (news or {}).items()
+    }
+    state = {
+        "group": view.group,
+        "members": sorted(now_members),
+        "values": values,
+        "stories": stories,
+    }
+    if baseline is None:
+        return state, []
+    notes: list[dict[str, str]] = []
+
+    def note(kind: str, issuer: str, message: str) -> None:
+        notes.append(
+            {
+                "kind": kind,
+                "issuer": issuer,
+                "issuerName": names.get(issuer, issuer),
+                "message": message,
+            }
+        )
+
+    before = set(baseline["members"])
+    if notify["membership"]:
+        for key in sorted(now_members - before):
+            note("entered", key, f"{names[key]} entered {screen['name']}")
+        for key in sorted(before - now_members):
+            note("left", key, f"{names.get(key, key)} left {screen['name']}")
+    if baseline.get("group") == view.group:  # a different period is not a crossing
+        _crossings(screen, view, values, baseline, now_members, note)
+    if notify["news"]:
+        for key in sorted(now_members):
+            old = baseline["stories"].get(key)
+            fresh = [
+                s
+                for s in (news or {}).get(key, {}).get("stories", [])
+                if old is not None and s["id"] not in old
+            ]
+            if fresh:
+                note("story", key, f"{names[key]} has a new Signal story: {fresh[0]['headline']}")
+    return state, notes
+
+
+def _crossings(
+    screen: Mapping[str, Any],
+    view: _Reply,
+    values: Mapping[str, Mapping[str, str]],
+    baseline: Mapping[str, Any],
+    now_members: set[str],
+    note: Callable[[str, str, str], None],
+) -> None:
+    for level in screen["notify"]["levels"]:
+        field, op, line = level["field"], level["op"], Decimal(level["level"])
+        label = view.labels.get(field, {}).get("label", field)
+        for key in sorted(now_members):
+            new = values[field].get(key)
+            old = baseline["values"].get(field, {}).get(key)
+            if new is None or old is None:
+                continue  # a missing figure is not a side
+            if _side(op, Decimal(new.replace(",", "")), line) and not _side(
+                op, Decimal(old.replace(",", "")), line
+            ):
+                note("level", key, f"{label} crossed {op} {level['level']}")
+
+
+def evaluate_all(
+    store: store_mod.Store,
+    reply: Mapping[str, Any] | None,
+    news: Mapping[str, Any] | None,
+    now: datetime,
+) -> int:
+    """Evaluate every screen with a notification switched on; the notifications stored. Nothing
+    when nothing is published (`reply` is None)."""
+    if reply is None:
+        return 0
+    stored = 0
+    for item in store.to_evaluate():
+        found = evaluate(item["screen"], reply, news, item["baseline"])
+        if found is None:
+            continue
+        state, notes = found
+        if store.record_evaluation(item["screen"]["id"], item["revision"], state, notes, now):
+            stored += len(notes)
+    return stored
+
+
+class Evaluator:
+    """Evaluates after the inputs change: after a market read, a publication or a new Signal
+    story. `probe` is a cheap fingerprint of those three; `build` makes the reply and the News.
+    Both run on this thread, every `period` seconds."""
+
+    def __init__(
+        self,
+        store: store_mod.Store,
+        probe: Callable[[], str],
+        build: Callable[[], tuple[dict[str, Any] | None, dict[str, Any] | None]],
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._store, self._probe, self._build, self._clock = store, probe, build, clock
+        self._seen: str | None = None
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._worker: threading.Thread | None = None
+
+    def tick(self) -> int:
+        """Evaluate when the fingerprint changed since the last pass; the notifications stored."""
+        with self._lock:
+            fingerprint = self._probe()
+            if fingerprint == self._seen:
+                return 0
+            reply, news = self._build()
+            stored = evaluate_all(self._store, reply, news, self._clock())
+            self._seen = fingerprint
+            return stored
+
+    def _run(self, period: float) -> None:
+        while not self._stop.wait(period):
+            try:
+                self.tick()
+            except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+                # Fail-open, logged: a pass that cannot read its inputs is retried at the next
+                # tick; the baselines are untouched, so nothing is lost or invented.
+                _LOGGER.warning("Screen notifications could not be evaluated.", exc_info=True)
+
+    def start(self, period: float = 30.0) -> None:
+        self._worker = threading.Thread(
+            target=self._run, args=(period,), daemon=True, name="screen-notifications"
+        )
+        self._worker.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._worker is not None:
+            self._worker.join(timeout=1)
+
+
+def fingerprint(*parts: object) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+# ---------------------------------------------------------------- HTTP
+
+
+def _signed_in(account: account_store.Account | None) -> account_store.Account:
+    if account is None or account.disabled:
+        raise http_base.refuse(401, "Sign in first.")
+    return account
+
+
+def _guard(call: Callable[[], Any]) -> Any:
+    try:
+        return call()
+    except store_mod.ScreenError as error:
+        raise http_base.refuse(400, str(error)) from None
+    except store_mod.Forbidden as error:
+        raise http_base.refuse(403, str(error)) from None
+    except store_mod.Missing as error:
+        raise http_base.refuse(404, str(error)) from None
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _screens_reply(
+    handler: http_base.Handler, path: str, store: store_mod.Store, account: account_store.Account
+) -> http_base.Reply:
+    admin = account.profile_type == "admin"
+    if path == PREFIX:
+        if handler.command == "GET":
+            return http_base.Reply(200, {"screens": store.listing(account.id)})
+        if handler.command == "POST":
+            body = handler.json_body(_MAX_BODY)
+            made = _guard(lambda: store.create(account.id, admin=admin, record=body, now=_now()))
+            return http_base.Reply(200, made)
+        raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
+    screen_id = path[len(PREFIX) + 1 :]
+    if not screen_id.isalnum() or len(screen_id) > 64:
+        raise http_base.refuse(404, "no such screen")
+    if handler.command == "PUT":
+        body = handler.json_body(_MAX_BODY)
+        done = _guard(
+            lambda: store.update(
+                account.id, admin=admin, screen_id=screen_id, record=body, now=_now()
+            )
+        )
+        return http_base.Reply(200, done)
+    if handler.command == "DELETE":
+        _guard(lambda: store.delete(account.id, screen_id))
+        return http_base.Reply(200, {"deleted": screen_id})
+    raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "PUT, DELETE"})
+
+
+def _read_ids(body: Any) -> list[int] | None:
+    if not isinstance(body, dict) or set(body) not in ({"ids"}, {"all"}):
+        raise http_base.refuse(400, 'Send {"ids": [...]} or {"all": true}.')
+    if "all" in body:
+        if body["all"] is not True:
+            raise http_base.refuse(400, 'Send {"all": true}.')
+        return None
+    ids = body["ids"]
+    if not isinstance(ids, list) or len(ids) > 500 or any(type(i) is not int for i in ids):
+        raise http_base.refuse(400, "ids must be a list of at most 500 integers.")
+    return ids
+
+
+def reply(
+    handler: http_base.Handler,
+    url: SplitResult,
+    store: store_mod.Store | None,
+    account: account_store.Account | None,
+    signal_links: Callable[[], Mapping[str, Any]] | None = None,
+) -> http_base.Reply | None:
+    """The saved-screen and notification routes; None for any other path."""
+    path = url.path
+    mine = path == PREFIX or path.startswith(PREFIX + "/") or path in (NOTIFICATIONS, READ)
+    if not mine:
+        return None
+    if store is None:
+        raise http_base.refuse(404, "Saved screens are unavailable here.")
+    person = _signed_in(account)
+    if url.query or url.fragment:
+        raise http_base.refuse(400, "Invalid request.")
+    if path == NOTIFICATIONS:
+        if handler.command != "GET":
+            raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET"})
+        held = store.notifications(person.id)
+        return http_base.Reply(
+            200, {"notifications": held, "unread": sum(not n["read"] for n in held)}
+        )
+    if path == READ:
+        if handler.command != "POST":
+            raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "POST"})
+        changed = store.mark_read(person.id, _read_ids(handler.json_body(_MAX_BODY)))
+        return http_base.Reply(200, {"marked": changed})
+    return _screens_reply(handler, path, store, person)
+
+
+# ---------------------------------------------------------------- Signal links (admin)
+
+
+def library_issuers(identities: Sequence[Any]) -> list[issuers.LibraryIssuer]:
+    """Library issuers for linking from `market.issuer_identities(publication, None)`."""
+    return [
+        issuers.LibraryIssuer(i.key, i.name, i.cik, i.ticker, tuple(i.aliases)) for i in identities
+    ]
+
+
+def signal_news(
+    signal_root: Path | None, library: Sequence[issuers.LibraryIssuer], now: datetime
+) -> dict[str, Any] | None:
+    """News by Library key from Signal's store; None where Signal holds no store (preview)."""
+    if signal_root is None or not (signal_root / "signal" / "signal.db").is_file():
+        return None
+    with closing(signal_store.open_db(signal_root)) as db:
+        return issuer_view.news_by_library_key(db, now, library)
+
+
+def links_reply(
+    handler: http_base.Handler,
+    url: SplitResult,
+    account: account_store.Account | None,
+    signal_root: Path | None,
+    library: Callable[[], Sequence[issuers.LibraryIssuer]],
+) -> http_base.Reply | None:
+    """`/connected/signal-links`: GET the linked and unmatched Signal issuers (Admin); POST
+    ``{"issuer": id, "libraryKey": key | null}`` to link or unlink one."""
+    if url.path != LINKS:
+        return None
+    if signal_root is None or not (signal_root / "signal" / "signal.db").is_file():
+        raise http_base.refuse(404, "Signal is unavailable here.")
+    person = _signed_in(account)
+    if person.profile_type != "admin":
+        raise http_base.refuse(403, "Only an Admin can link Signal issuers.")
+    if url.query or url.fragment:
+        raise http_base.refuse(400, "Invalid request.")
+    if handler.command not in {"GET", "POST"}:
+        raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
+    held = list(library())
+    with closing(signal_store.open_db(signal_root)) as db:
+        if handler.command == "POST":
+            _write_link(db, handler.json_body(_MAX_BODY), held)
+        listed = issuers.every(db)
+    keys = {one.key: one.name for one in held}
+    linked = []
+    for one in listed:
+        key = issuers.link_key(one, held)
+        if key is not None:
+            how = "explicit" if one.library_key is not None else "automatic"
+            linked.append({"id": one.id, "name": one.name, "libraryKey": key, "how": how})
+    return http_base.Reply(
+        200,
+        {
+            "linked": linked,
+            "unmatched": [
+                {"id": one.id, "name": one.name, "aliases": list(one.aliases), "cik": one.cik}
+                for one in issuers.unmatched(listed, held)
+            ],
+            "library": [
+                {"key": k, "name": n}
+                for k, n in sorted(keys.items(), key=lambda p: p[1].casefold())
+            ],
+        },
+    )
+
+
+def _write_link(db: sqlite3.Connection, body: Any, held: Sequence[issuers.LibraryIssuer]) -> None:
+    if not isinstance(body, dict) or set(body) != {"issuer", "libraryKey"}:
+        raise http_base.refuse(400, 'Send {"issuer": id, "libraryKey": key or null}.')
+    issuer_id, key = body["issuer"], body["libraryKey"]
+    if type(issuer_id) is not int or not (key is None or isinstance(key, str)):
+        raise http_base.refuse(400, "issuer must be an id and libraryKey text or null.")
+    try:
+        current = issuers.get(db, issuer_id)
+        if key is None:
+            if current.library_key is None:
+                raise http_base.refuse(
+                    409, "This link is automatic (CIK, ticker or name); it has nothing to unlink."
+                )
+        elif key not in {one.key for one in held}:
+            raise http_base.refuse(400, "That is not a Library issuer.")
+        issuers.set_library_key(db, issuer_id, key)
+    except signal_store.Missing:
+        raise http_base.refuse(404, "no such Signal issuer") from None
+    except signal_store.StoreError as error:
+        raise http_base.refuse(400, str(error)) from None
