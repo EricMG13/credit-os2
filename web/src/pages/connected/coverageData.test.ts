@@ -194,7 +194,9 @@ test("groups are the delivered word, the sector or the pathway", () => {
 });
 
 test("a trend follows the module's periods, one line per issuer's newest run, in one unit", () => {
-  expect(fieldUnits(data, data.issuers, LEVERAGE)).toEqual(["US$m", "x"]);
+  // B7: the most common unit first (the trend opens on it); "x" is stated by more issuers than "US$m",
+  // which the alphabetical order this line held before put first.
+  expect(fieldUnits(data, data.issuers, LEVERAGE)).toEqual(["x", "US$m"]);
   const { periods, series } = trend(data, data.issuers, LEVERAGE, "x");
   expect(periods).toEqual(["FY2024", "FY2025"]);
   expect(series.map((s) => [s.name, s.run.key, s.points.map((p) => p?.text ?? null)])).toEqual([

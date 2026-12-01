@@ -7,7 +7,6 @@ import { AgencyMark } from "./AgencyMark";
 import {
   agencyOf,
   columnStats,
-  deltaOf,
   instrumentsOf,
   LIQUIDITY,
   marketPosition,
@@ -21,6 +20,7 @@ import {
   type ColumnStats,
   type Reply,
   type Row,
+  type Shown,
 } from "./model";
 import { columnLabel } from "./model";
 
@@ -60,6 +60,7 @@ function Position({ row, value, group, unit }: { row: Row; value: string; group:
 }
 
 const TEMP_WORD = { warm: "warm", hot: "hot" } as const;
+type Temperature = ReturnType<typeof temperature>;
 
 export function GridView({ data, rows, columns, sort, onSort, selected, onSelect }: Props) {
   const stats = useMemo(
@@ -71,8 +72,8 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     [rows, data.market],
   );
 
-  const cell = (row: Row, column: Column) => {
-    const shown = shownIn(data, row, column);
+  // One read per cell: the drawn value and its temperature serve both the cell's class and its content.
+  const cell = (row: Row, column: Column, shown: Shown, temp: Temperature) => {
     const run = row.issuer.runs[0];
     if (column.field && !shown.cell) {
       const module = data.fields.find((item) => item.id === column.field)?.module ?? "";
@@ -134,15 +135,21 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
       );
     }
     if (column.delta) {
-      const found = deltaOf(row, data, column.delta, column.fieldLabel ?? "", "YoY");
+      const found = shown.delta;
       if (!found) return "–";
       const { word } = found.trend;
       const tone = word === "better" ? "text-better-mark" : word === "worse" ? "text-worse-mark" : "text-text-secondary";
       const arrow = found.change.startsWith("-") ? "▼" : found.change === "0" ? "●" : "▲";
       return (
-        <span className={cx("inline-flex items-baseline justify-end gap-1.5", tone)} title={word}>
+        <span
+          className={cx("inline-flex items-baseline justify-end gap-1.5", tone)}
+          title={`${word}; ${found.computedFrom}`}
+        >
           <span aria-hidden="true">{arrow}</span>
           {found.text}
+          <sup className="cs-cov-c">
+            c<span className="sr-only"> {found.computedFrom}</span>
+          </sup>
           <span className="sr-only">, {word}</span>
         </span>
       );
@@ -161,7 +168,6 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
       );
     }
     if (column.field && column.numeric) {
-      const temp = temperature(shown.cell ?? null, column.fieldLabel ?? "", data.market);
       return (
         <span className="inline-flex items-baseline justify-end gap-1.5">
           {temp !== "none" && <span className="cs-cov-temp">{TEMP_WORD[temp]}</span>}
@@ -238,8 +244,9 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
                 }}
               >
                 {columns.map((column) => {
+                  const shown = shownIn(data, row, column);
                   const tint = column.field && column.numeric
-                    ? temperature(shownIn(data, row, column).cell ?? null, column.fieldLabel ?? "", data.market)
+                    ? temperature(shown.cell ?? null, column.fieldLabel ?? "", data.market)
                     : "none";
                   return (
                     <td
@@ -253,7 +260,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
                         tint === "hot" && "cs-cov-hot",
                       )}
                     >
-                      {cell(row, column)}
+                      {cell(row, column, shown, tint)}
                     </td>
                   );
                 })}

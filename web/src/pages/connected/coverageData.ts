@@ -476,12 +476,15 @@ export type TrendSeries = {
   points: (Fact | null)[];
 };
 
-/** The reporting units the issuers' newest runs state a field's figures in. */
+/** The reporting units the issuers' newest runs state a field's figures in: the most common first, ties by text. */
 export function fieldUnits(data: Coverage, issuers: readonly Issuer[], field: string): string[] {
-  const units = newestFacts(data, issuers, field)
-    .filter((fact) => fact.at !== null)
-    .map((fact) => fact.unit ?? "");
-  return [...new Set(units)].sort();
+  const counts = new Map<string, number>();
+  for (const fact of newestFacts(data, issuers, field)) {
+    if (fact.at !== null) counts.set(fact.unit ?? "", (counts.get(fact.unit ?? "") ?? 0) + 1);
+  }
+  return [...counts.keys()].sort(
+    (a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || (a < b ? -1 : a > b ? 1 : 0),
+  );
 }
 
 /**

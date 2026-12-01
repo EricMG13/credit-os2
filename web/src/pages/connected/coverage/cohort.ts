@@ -41,7 +41,7 @@ function valueOf(fact: Fact): Dec | null {
 }
 
 /** Most common key among the entries; a tie takes the first in issuer order. */
-function commonest(keys: readonly string[]): string | undefined {
+export function commonest(keys: readonly string[]): string | undefined {
   const counts = new Map<string, number>();
   for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
   let best: string | undefined;

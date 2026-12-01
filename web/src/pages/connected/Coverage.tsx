@@ -26,6 +26,7 @@ import {
   NO_FILTERS,
   ratingOf,
   ratingFilterValue,
+  agencyOrder,
   BUCKETS,
   rowsOf,
   sortRows,
@@ -122,7 +123,8 @@ function Legend({ market }: { market: Market | null | undefined }) {
       issuers shown; none under three issuers. 3Y DM marks count instruments, not issuers: an
       instrument is set against those of its seniority, tenor, rating bucket and currency. c =
       computed composite of the agency ratings; Liquidity c = cash + undrawn committed facilities,
-      computed.
+      computed. Δ = the change from a year earlier, computed from the two figures each cell names; a
+      money measure shows its growth.
     </p>
   );
 }
@@ -180,7 +182,7 @@ function Dashboard({ data: served }: { data: Reply }) {
                   ratingFilterValue(ratingOf(data, row.issuer.key), filters.ratingBasis),
                 ),
               ),
-            ].sort(),
+            ].sort(agencyOrder(filters.ratingBasis)),
       sectors: [...new Set(inGroup.flatMap((row) => row.issuer.sector ?? []))].sort(),
       pathways: pathwaysOf(inGroup),
     }),

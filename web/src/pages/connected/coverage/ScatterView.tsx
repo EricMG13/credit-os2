@@ -153,8 +153,9 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
           Fitted line
         </label>
         <p className="text-small text-text-secondary">
-          {points.length} of {rows.length} issuers have both figures
-          {total > points.length ? "; the rest are in another unit" : ""}
+          {total} of {rows.length} issuers have both figures
+          {total > points.length ? `; ${String(points.length)} plotted, ${String(total - points.length)} in another unit` : ""}
+          {rows.length > total ? `; ${String(rows.length - total)} missing a figure` : ""}
         </p>
       </div>
       {points.length === 0 ? (

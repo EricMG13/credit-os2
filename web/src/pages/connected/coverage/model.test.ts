@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  agencyOrder,
   allColumns,
   boundProblem,
   columnLabel,
@@ -12,9 +13,10 @@ import {
   NO_FILTERS,
   ratingFilterValue,
   rowsOf,
+  shownIn,
   sortRows,
 } from "./model";
-import { build, CASH, fact, instrument, NET, REVENUE, UNDRAWN } from "./replyFixture";
+import { build, CASH, fact, instrument, NET, REVENUE, UNDRAWN, type Rating } from "./replyFixture";
 
 function must<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("the fixture lacks this");
@@ -204,5 +206,131 @@ describe("R17 parity: a one-agency rating filter value is the rating without its
   it("strips a mark that is held only in `watch`", () => {
     const held = rating([{ agency: "Moody's", rating: "Ba2", date: null, watch: "*-" }]);
     expect(ratingFilterValue(held, "moodys")).toBe("Ba2");
+  });
+});
+
+describe("R16-15: a Δ column sorts on the figure it draws", () => {
+  const deltaColumn = (data: ReturnType<typeof build>, field: string) => columnOf(data, `delta:${field}`);
+  const order = (data: ReturnType<typeof build>, field: string, dir: "asc" | "desc") =>
+    keys(sortRows(data, rowsFor(data), deltaColumn(data, field), dir));
+
+  it("orders a money Δ by growth, not by the change in currency units (hand key: +5.0%, +20.0%, +200.0%)", () => {
+    // a 100 to 120 US$m is +20.0% (change 20); b 1000 to 1050 US$m is +5.0% (change 50);
+    // c 10 to 30 EUR millions is +200.0% (change 20, another currency: after the cohort's).
+    const data = build(["a", "b", "c"], [
+      fact("a", REVENUE, "100", "US$m", "FY2023", null),
+      fact("a", REVENUE, "120", "US$m", "FY2024"),
+      fact("b", REVENUE, "1000", "US$m", "FY2023", null),
+      fact("b", REVENUE, "1050", "US$m", "FY2024"),
+      fact("c", REVENUE, "10", "EUR millions", "FY2023", null),
+      fact("c", REVENUE, "30", "EUR millions", "FY2024"),
+    ]);
+    expect(order(data, REVENUE, "asc")).toEqual(["b", "a", "c"]);
+    expect(order(data, REVENUE, "desc")).toEqual(["a", "b", "c"]);
+  });
+
+  it("compares growth exactly, though the change in units says the opposite", () => {
+    // b: 3000000000000000000 to 4000000000000000000 is exactly 1/3 (change 1000000000000000000);
+    // a: 30 to 40.000000000000000001 is a little over 1/3 (change a little over 10). Both draw +33.3%.
+    // By growth b is below a; by the change in units, and as doubles, a would not be above b.
+    const data = build(["a", "b"], [
+      fact("a", REVENUE, "30", "US$m", "FY2023", null),
+      fact("a", REVENUE, "40.000000000000000001", "US$m", "FY2024"),
+      fact("b", REVENUE, "3000000000000000000", "US$m", "FY2023", null),
+      fact("b", REVENUE, "4000000000000000000", "US$m", "FY2024"),
+    ]);
+    expect(order(data, REVENUE, "asc")).toEqual(["b", "a"]);
+    expect(order(data, REVENUE, "desc")).toEqual(["a", "b"]);
+  });
+
+  it("orders a multiple's Δ by the drawn change and puts a row with no Δ last either way", () => {
+    // a 5.00x to 4.50x is (0.50x); b 4.00x to 4.75x is +0.75x; c has no earlier figure.
+    const data = build(["c", "a", "b"], [
+      fact("c", NET, "3.00", "x"),
+      fact("a", NET, "5.00", "x", "FY2023", null),
+      fact("a", NET, "4.50", "x"),
+      fact("b", NET, "4.00", "x", "FY2023", null),
+      fact("b", NET, "4.75", "x"),
+    ]);
+    expect(order(data, NET, "asc")).toEqual(["a", "b", "c"]);
+    expect(order(data, NET, "desc")).toEqual(["b", "a", "c"]);
+  });
+});
+
+describe("R16-16: a Δ is computed from two figures, which it names", () => {
+  it("names the periods and figures a money growth used", () => {
+    const data = build(["a"], [
+      fact("a", REVENUE, "100", "US$m", "FY2023", null),
+      fact("a", REVENUE, "120", "US$m", "FY2024"),
+    ]);
+    const shown = shownIn(data, must(rowsFor(data)[0]), columnOf(data, `delta:${REVENUE}`));
+    expect(shown.computedFrom).toBe("computed from FY2024 $120m and FY2023 $100m");
+  });
+
+  it("names the figures a multiple's change used", () => {
+    const data = build(["a"], [
+      fact("a", NET, "5.00", "x", "FY2023", null),
+      fact("a", NET, "4.50", "x", "FY2024"),
+    ]);
+    const shown = shownIn(data, must(rowsFor(data)[0]), columnOf(data, `delta:${NET}`));
+    expect(shown.computedFrom).toBe("computed from FY2024 4.50x and FY2023 5.00x");
+  });
+
+  it("names nothing where there is no Δ", () => {
+    const data = build(["a"], [fact("a", NET, "4.50", "x")]);
+    const shown = shownIn(data, must(rowsFor(data)[0]), columnOf(data, `delta:${NET}`));
+    expect(shown.text).toBe("–");
+    expect(shown.computedFrom).toBeUndefined();
+  });
+});
+
+describe("B4: 3Y size is a money amount in the instrument's currency", () => {
+  const data = () =>
+    build(["a", "b", "c"], [], {
+      instruments: [
+        instrument("a", 1, { size: { text: "600" }, currency: "USD" }),
+        instrument("b", 2, { size: { text: "500" }, currency: "EUR" }),
+        instrument("c", 3, { size: { text: "400" }, currency: "USD" }),
+      ],
+    });
+
+  it("draws each size with its currency", () => {
+    const d = data();
+    const column = columnOf(d, "mkt:size");
+    expect(rowsFor(d).map((row) => shownIn(d, row, column).text)).toEqual(["600 USD", "500 EUR", "400 USD"]);
+  });
+
+  it("sorts within the commonest currency first, the other currency after it", () => {
+    const d = data();
+    expect(keys(sortRows(d, rowsFor(d), columnOf(d, "mkt:size"), "asc"))).toEqual(["c", "a", "b"]);
+    expect(keys(sortRows(d, rowsFor(d), columnOf(d, "mkt:size"), "desc"))).toEqual(["a", "c", "b"]);
+  });
+});
+
+describe("B6: an agency's ratings sort on that agency's scale", () => {
+  const moodys = (rating: string) =>
+    ({
+      composite: "B",
+      bucket: "B",
+      source: "market",
+      instrument: null,
+      unmapped: [],
+      agencies: [{ agency: "Moody's", rating, date: "2026-11-30" }],
+    }) as unknown as Rating;
+  const data = () =>
+    build(["a", "b", "c", "d"], [], {
+      ratings: { a: moodys("B1"), b: moodys("Ba1"), c: moodys("B3"), d: moodys("Ba3") },
+    });
+
+  it("orders the Moody's column Ba1, Ba3, B1, B3 (not as text: B1 and B3 first)", () => {
+    const d = data();
+    const column = columnOf(d, "agency:moodys");
+    expect(keys(sortRows(d, rowsFor(d), column, "asc"))).toEqual(["b", "d", "a", "c"]);
+    expect(keys(sortRows(d, rowsFor(d), column, "desc"))).toEqual(["c", "a", "d", "b"]);
+  });
+
+  it("orders the chips' values on the scale, an unrated issuer's NR last", () => {
+    expect(["NR", "B1", "Ba3", "B3", "Ba1"].sort(agencyOrder("moodys"))).toEqual(["Ba1", "Ba3", "B1", "B3", "NR"]);
+    expect(["B-", "NR", "BBB+", "BB"].sort(agencyOrder("sp"))).toEqual(["BBB+", "BB", "B-", "NR"]);
   });
 });

@@ -15,6 +15,7 @@ import {
   fact,
   instrument,
   NET,
+  REVENUE,
   UNDRAWN,
   type Options,
   type Rating,
@@ -877,5 +878,133 @@ describe("R16-14 (third round): the drawer hands focus on in a browser, has a ba
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
     expect(screen.queryByRole("complementary", { name: "Issuer A panel" })).toBeNull();
     expect(document.activeElement).toBe(opener());
+  });
+});
+
+describe("R16-15/16: a Δ cell is computed from named figures and its column sorts on what it draws", () => {
+  const revenue = () =>
+    build(
+      ["a", "b", "c"],
+      [
+        fact("a", REVENUE, "100", "US$m", "FY2023", null),
+        fact("a", REVENUE, "120", "US$m", "FY2024"),
+        fact("b", REVENUE, "1000", "US$m", "FY2023", null),
+        fact("b", REVENUE, "1050", "US$m", "FY2024"),
+        fact("c", REVENUE, "10", "EUR millions", "FY2023", null),
+        fact("c", REVENUE, "30", "EUR millions", "FY2024"),
+      ],
+    );
+
+  it("labels the Δ cell computed, with both figures in the title and for a screen reader", async () => {
+    serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
+    render(<Coverage />);
+    const row = await rowOf("Issuer A");
+    const headers = screen.getAllByRole("columnheader").map((item) => item.textContent ?? "");
+    const cell = row.querySelectorAll("td")[
+      headers.findIndex((item) => item.startsWith("Δ Net lev YoY"))
+    ] as HTMLElement;
+    const words = "computed from FY2024 4.50x and FY2023 5.00x";
+    expect(cell.querySelector("[title]")?.getAttribute("title")).toContain(words);
+    expect(cell.textContent).toContain(`${words}`);
+    expect(within(cell).getByText(/^c$/, { selector: "sup" })).toBeTruthy();
+  });
+
+  it("explains Δ once, in the legend", async () => {
+    serve(revenue());
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    const text = document.body.textContent ?? "";
+    expect(text.split("Δ = the change from a year earlier").length - 1).toBe(1);
+  });
+
+  it("sorts the Δ revenue YoY header by growth: +5.0%, +20.0%, then the other currency", async () => {
+    serve(revenue());
+    render(<Coverage />);
+    fireEvent.click(await screen.findByText("Columns"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Δ revenue YoY" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Δ revenue YoY/ }));
+    const names = screen
+      .getAllByRole("link")
+      .map((item) => item.textContent)
+      .filter((text) => text?.startsWith("Issuer"));
+    expect(names).toEqual(["Issuer B", "Issuer A", "Issuer C"]);
+  });
+});
+
+describe("B5: the scatter caption counts what it plots, what is in another unit and what has no figure", () => {
+  it("says 3 of 4 have both figures, 2 plotted, 1 in another unit, 1 missing a figure", async () => {
+    const dm = (text: string) => ({ dm: { text, unit: "bps" } });
+    serve(
+      build(
+        ["a", "b", "c", "d"],
+        [fact("a", NET, "4.00", "x"), fact("b", NET, "5.00", "x"), fact("c", NET, "6.00", "times")],
+        {
+          instruments: [
+            instrument("a", 1, dm("200")),
+            instrument("b", 2, dm("300")),
+            instrument("c", 3, dm("400")),
+            instrument("d", 4, dm("500")),
+          ],
+        },
+      ),
+    );
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Scatter" }));
+    expect(
+      await screen.findByText(
+        "3 of 4 issuers have both figures; 2 plotted, 1 in another unit; 1 missing a figure",
+      ),
+    ).toBeTruthy();
+  });
+});
+
+describe("B6: one agency's chips follow its scale", () => {
+  it("lists Moody's Ba1, Ba3, B1, B3", async () => {
+    const moodys = (symbol: string): Rating =>
+      ({
+        composite: "B",
+        bucket: "B",
+        source: "market",
+        instrument: null,
+        unmapped: [],
+        agencies: [{ agency: "Moody's", rating: symbol, date: "2026-11-30" }],
+      }) as unknown as Rating;
+    serve(
+      build(["a", "b", "c", "d"], [], {
+        ratings: { a: moodys("B1"), b: moodys("Ba1"), c: moodys("B3"), d: moodys("Ba3") },
+      }),
+    );
+    render(<Coverage />);
+    fireEvent.change(await screen.findByLabelText("Rating basis"), { target: { value: "moodys" } });
+    const chips = within(screen.getByRole("group", { name: "Rating" })).getAllByRole("button");
+    expect(chips.map((item) => item.textContent)).toEqual(["Ba1", "Ba3", "B1", "B3"]);
+  });
+});
+
+describe("B7: Trend opens on the most common unit", () => {
+  it("draws the three US$m issuers, not the one in EUR m", async () => {
+    serve(
+      build(
+        ["a", "b", "c", "d"],
+        [
+          fact("a", REVENUE, "100", "US$m"),
+          fact("b", REVENUE, "200", "US$m"),
+          fact("c", REVENUE, "300", "US$m"),
+          fact("d", REVENUE, "400", "EUR m"),
+        ],
+      ),
+    );
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Trend" }));
+    fireEvent.change(await screen.findByLabelText("Measure"), { target: { value: REVENUE } });
+    const panels = screen
+      .getAllByRole("img")
+      .map((item) => item.getAttribute("aria-label") ?? "")
+      .filter((label) => label.includes("revenue"));
+    expect(panels.map((label) => label.split(",")[0])).toEqual([
+      "Issuer A",
+      "Issuer B",
+      "Issuer C",
+    ]);
   });
 });

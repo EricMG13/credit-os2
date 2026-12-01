@@ -1,4 +1,4 @@
-import { compareDecimal, decimalText, readDecimal } from "@/utils/decimalText";
+import { compareDecimal, decimalText, readDecimal, tenTo } from "@/utils/decimalText";
 import { creditTemperature, type CreditBands } from "@/utils/creditColour";
 import { displayNumber, fractionUnit } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
@@ -13,7 +13,7 @@ import {
 } from "../coverageData";
 import { changeText } from "../signal";
 import { dec, sum, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
-import { groupStats, type GroupEntry, type GroupStats } from "./cohort";
+import { commonest, groupStats, type GroupEntry, type GroupStats } from "./cohort";
 import { trend as trendOf, type Trend } from "./direction";
 
 /** The reply's own parts, read off `Coverage` (coverageData.ts holds them unexported). */
@@ -385,7 +385,25 @@ export function temperature(
 }
 
 /** What a column draws for a row, and the value it sorts and takes statistics on. */
-export type Shown = { text: string; value: Dec | null; cell?: Figure | null; unit?: string; computedFrom?: string };
+export type Shown = {
+  text: string;
+  value: Dec | null;
+  cell?: Figure | null;
+  unit?: string;
+  computedFrom?: string;
+  /** What a column sorts on where that is not `value` read as a decimal: a money Δ is its exact growth. */
+  rank?: Rank;
+  /** The change a Δ column draws, read once. */
+  delta?: Delta;
+};
+
+/** An exact fraction `n / d` with `d` positive: a figure to order by. */
+type Rank = { n: bigint; d: bigint };
+const rankOf = (value: { n: bigint; places: number }): Rank => ({ n: value.n, d: tenTo(value.places) });
+const compareRank = (a: Rank, b: Rank): number => {
+  const [x, y] = [a.n * b.d, b.n * a.d];
+  return x < y ? -1 : x > y ? 1 : 0;
+};
 
 export function shownIn(data: Reply, row: Row, column: Column): Shown {
   const key = row.issuer.key;
@@ -427,8 +445,12 @@ export function shownIn(data: Reply, row: Row, column: Column): Shown {
         value: marketText(instrument[column.measure], column.measure),
       };
     }
-    const held = part === "price" ? instrument.price : instrument.size;
-    return { text: marketDrawn(held), value: marketText(held) };
+    if (part === "price") return { text: marketDrawn(instrument.price), value: marketText(instrument.price) };
+    // R16-10 / B4: a size is an amount in the instrument's currency; the cell names it, the sort keeps one currency together.
+    const { size, currency } = instrument;
+    const value = marketText(size);
+    const drawn = marketDrawn(size);
+    return { text: value !== null && !size.unit && currency ? `${drawn} ${currency}` : drawn, value, unit: currency };
   }
   if (column.field) {
     const cell = cellOf(row, column.field, column.fieldLabel ?? "");
@@ -444,7 +466,15 @@ export function shownIn(data: Reply, row: Row, column: Column): Shown {
   }
   if (column.delta) {
     const found = deltaOf(row, data, column.delta, column.fieldLabel ?? "", "YoY");
-    return { text: found?.text ?? "–", value: found?.change ?? null };
+    if (!found) return { text: "–", value: null };
+    return {
+      text: found.text,
+      value: found.change,
+      unit: found.unit,
+      rank: found.rank,
+      computedFrom: found.computedFrom,
+      delta: found,
+    };
   }
   return { text: "–", value: null };
 }
@@ -464,7 +494,17 @@ function liquidityOf(row: Row): Liquidity | null {
   return total === null ? null : { value: total, unit: cash.unit, cash, undrawn };
 }
 
-export type Delta = { text: string; change: Dec; trend: Trend; prior: Fact };
+export type Delta = {
+  text: string;
+  change: Dec;
+  trend: Trend;
+  prior: Fact;
+  unit: string;
+  /** The figure the cell draws, exact: a money measure's growth, any other measure's change (R16-15). */
+  rank: Rank;
+  /** The two figures the change was computed from, drawn as the page draws figures (R16-16). */
+  computedFrom: string;
+};
 
 /**
  * One field in the group against the same field a year (`YoY`) or a quarter (`QoQ`) earlier, decided
@@ -480,7 +520,7 @@ export function deltaOf(
   const now = cellOf(row, field, fieldLabel);
   const run = latestRun(row.issuer);
   if (!now || now.value === null || !run || now.fact.period === null) return null;
-  const earlier: { prior: Fact; before: Dec; found: Trend }[] = [];
+  const earlier: { prior: Fact; period: string; before: Dec; found: Trend }[] = [];
   // Every figure the issuer holds for the field (the reply carries each issuer's newest run only), so
   // two for one period are seen as the duplicate they are (R17-28), as the service reads them.
   for (const prior of data.facts.filter((item) => item.issuer === row.issuer.key && item.field === field)) {
@@ -493,18 +533,34 @@ export function deltaOf(
       { value: now.value, period: now.fact.period },
       { value: before, period: prior.period },
     );
-    if (found?.apart === (span === "YoY" ? "year" : "quarter")) earlier.push({ prior, before, found });
+    if (found?.apart === (span === "YoY" ? "year" : "quarter")) earlier.push({ prior, period: prior.period, before, found });
   }
   // A period stated twice has no one figure to change from (rule 2): no change is drawn.
   const [only] = earlier;
   if (earlier.length !== 1 || !only) return null;
   const text = changeText(only.found.change, now.unit, {
-    priorPeriod: only.prior.period,
+    priorPeriod: only.period,
     currentPeriod: now.fact.period,
     priorValue: only.before,
     context: "grid",
   });
-  return text === null ? null : { text, change: only.found.change, trend: only.found, prior: only.prior };
+  const change = readDecimal(only.found.change);
+  const base = readDecimal(only.before);
+  if (text === null || !change || !base) return null;
+  // Growth is the change over the stated prior, as `changeText` draws it for money; its base is positive, as drawn.
+  const rank: Rank = moneyCode(now.unit)
+    ? { n: change.n * tenTo(base.places), d: base.n * tenTo(change.places) }
+    : rankOf(change);
+  const [shownNow, shownPrior] = [displayNumber(now.value, now.unit), displayNumber(only.prior.text, now.unit)];
+  return {
+    text,
+    change: only.found.change,
+    trend: only.found,
+    prior: only.prior,
+    unit: now.unit,
+    rank,
+    computedFrom: `computed from ${now.fact.period} ${shownNow} and ${only.period} ${shownPrior}`,
+  };
 }
 
 type Range = { min: string; max: string; unit?: string };
@@ -712,9 +768,26 @@ export const typedState = (issuer: Issuer, module: string): TypedState | undefin
 /** A composite's place on the rating scale, strongest first; -1 for `NR` or a symbol not on it. */
 const ratingPlace = (composite: string) => RATING_SCALE.findIndex((item) => item === composite);
 
+/** Moody's scale, strongest first; the other agencies write the S&P / Fitch scale. */
+const MOODYS_SCALE = [
+  ...["Aaa", "Aa1", "Aa2", "Aa3", "A1", "A2", "A3", "Baa1", "Baa2", "Baa3"],
+  ...["Ba1", "Ba2", "Ba3", "B1", "B2", "B3", "Caa1", "Caa2", "Caa3", "Ca", "C"],
+] as const;
+
+/** An agency symbol's place on that agency's scale; -1 for `NR` or a symbol not on it. */
+const agencyPlace = (basis: keyof typeof AGENCY, symbol: string) =>
+  (basis === "moodys" ? (MOODYS_SCALE as readonly string[]) : (RATING_SCALE as readonly string[])).indexOf(symbol);
+
+/** Orders one agency's symbols on its scale, strongest first; a symbol not on it after those that are, by text. */
+export const agencyOrder = (basis: keyof typeof AGENCY) => (a: string, b: string) => {
+  const [x, y] = [agencyPlace(basis, a), agencyPlace(basis, b)];
+  return x < 0 || y < 0 ? Number(x < 0) - Number(y < 0) || a.localeCompare(b) : x - y;
+};
+
 /**
  * Sort rows by a column: figures in the group's unit by value, then each other unit grouped by unit;
- * ratings on the rating scale; words by text. A row with none is always last (R16-10, L5).
+ * ratings on the rating scale; words by text. A row with none is always last (R16-10, L5). A Δ column
+ * orders on the figure it draws (R16-15), a size within its currency, an agency on its own scale.
  */
 export function sortRows(
   data: Reply,
@@ -723,23 +796,36 @@ export function sortRows(
   dir: "asc" | "desc",
 ): Row[] {
   const sign = dir === "asc" ? 1 : -1;
-  const home = columnStats(rows, column)?.unit ?? "";
+  // One key per row, read once: the sort compares keys, it does not redraw cells.
   const keyed = rows.map((row) => {
     const shown = shownIn(data, row, column);
-    return { row, shown, unit: shown.unit ?? shown.cell?.unit ?? "", place: column.id === "rating" ? ratingPlace(shown.text) : -1 };
+    const unit = shown.unit ?? shown.cell?.unit ?? "";
+    const symbol = column.agency ? (agencyOf(ratingOf(data, row.issuer.key), column.agency)?.symbol ?? null) : null;
+    const place = column.agency && symbol !== null ? agencyPlace(column.agency, symbol) : column.id === "rating" ? ratingPlace(shown.text) : -1;
+    const read = column.numeric && shown.value !== null ? readDecimal(shown.value) : null;
+    const rank = shown.rank ?? (read ? rankOf(read) : null);
+    const missing = column.id === "rating" ? place < 0 : column.agency ? symbol === null : column.numeric ? rank === null : shown.text === "–";
+    return { row, text: shown.text, unit, place, rank, missing };
   });
-  const missing = (item: (typeof keyed)[number]) =>
-    column.id === "rating" ? item.place < 0 : column.numeric ? item.shown.value === null : item.shown.text === "–";
-  return [...keyed]
+  type Key = (typeof keyed)[number];
+  // The unit the group's figures are in (rule 2); a column with no statistics takes its commonest unit.
+  const source: Column = column.delta
+    ? { id: `fact:${column.delta}`, label: column.label, numeric: true, field: column.delta, fieldLabel: column.fieldLabel }
+    : column;
+  const valued = keyed.filter((item) => item.rank !== null).map((item) => item.unit);
+  const home = columnStats(rows, source)?.unit ?? commonest(valued) ?? "";
+  const byUnit = (a: Key, b: Key) =>
+    a.unit === b.unit ? 0 : a.unit === home ? -1 : b.unit === home ? 1 : a.unit.localeCompare(b.unit);
+  return keyed
     .sort((a, b) => {
-      if (missing(a) || missing(b)) return Number(missing(a)) - Number(missing(b));
+      if (a.missing || b.missing) return Number(a.missing) - Number(b.missing);
       if (column.id === "rating") return sign * (a.place - b.place);
-      if (column.numeric) {
-        if (a.unit !== b.unit) return a.unit === home ? -1 : b.unit === home ? 1 : a.unit.localeCompare(b.unit);
-        const [x, y] = [readDecimal(a.shown.value ?? "0"), readDecimal(b.shown.value ?? "0")];
-        return x && y ? sign * compareDecimal(x, y) : 0;
+      if (column.agency) {
+        if (a.place < 0 || b.place < 0) return Number(a.place < 0) - Number(b.place < 0) || a.text.localeCompare(b.text);
+        return sign * (a.place - b.place);
       }
-      return sign * a.shown.text.localeCompare(b.shown.text);
+      if (!column.numeric) return sign * a.text.localeCompare(b.text);
+      return byUnit(a, b) || (a.rank && b.rank ? sign * compareRank(a.rank, b.rank) : 0);
     })
     .map((item) => item.row);
 }
