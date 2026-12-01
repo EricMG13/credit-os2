@@ -178,6 +178,9 @@ def _input_refusal(input_field: object) -> str | None:
             "function_call",
             "function_call_output",
             "output_text",
+            "reasoning",
+            "reasoning_text",
+            "summary_text",
         ):
             return f"input type {itype!r} is not priced by the metered policy"
     return None

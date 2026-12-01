@@ -500,6 +500,36 @@ def test_stream_without_a_completed_event_keeps_the_hold(tmp_path: Path) -> None
     assert rows[0]["actual"] is None
 
 
+def test_reasoning_history_item_is_forwarded_and_settled(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    seen: dict[str, object] = {}
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        seen["body"] = body
+        return 200, {"id": "resp", "usage": {"input_tokens": 4000, "output_tokens": 0}}
+
+    reasoning = {
+        "type": "reasoning",
+        "summary": [{"type": "summary_text", "text": "consider the diff"}],
+        "encrypted_content": "opaque-encrypted-payload",
+    }
+    user = {
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": "apply the patch"}],
+    }
+    status, _ = handle_responses(
+        cfg(db), {"model": "gpt-test", "input": [reasoning, user]}, forward=forward
+    )
+    assert status == 200
+    assert seen["body"]["input"] == [reasoning, user]  # opaque content preserved, not stripped
+    assert ledgers(db)[0]["accounted_for"] == 1
+
+
 def test_local_function_call_history_is_forwarded_and_settled(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
