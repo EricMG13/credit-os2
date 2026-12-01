@@ -260,3 +260,14 @@ it("R18-22: a row whose name is its own draws no same-name detail", () => {
   ]);
   expect(screen.queryByTestId("same-name-detail")).toBeNull();
 });
+
+it("R18-23: the Latest report pathway title wraps and is never truncated, the date on its own line", () => {
+  draw([{ id: "pub-1", key: "pub", name: "Published Co" }]);
+  const cell = within(screen.getByRole("listitem")).getAllByRole("cell")[1] as HTMLElement;
+  const title = within(cell).getByText(/full credit assessment/i);
+  expect(title.className).not.toContain("truncate");
+  expect(title.className).not.toContain("line-clamp");
+  expect(title.className).toContain("break-words");
+  expect(title.className).toContain("block");
+  expect(cell.querySelector("time")?.className).toContain("block");
+});

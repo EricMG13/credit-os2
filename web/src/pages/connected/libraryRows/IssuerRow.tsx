@@ -421,10 +421,10 @@ export function IssuerRow({
         >
           {published ? (
             <>
-              <span className="truncate" title={reportTitle}>
+              <span className="block break-words" title={reportTitle}>
                 {reportTitle}
               </span>
-              <time className="cs-num" dateTime={standing.date}>
+              <time className="cs-num block" dateTime={standing.date}>
                 {shortAsOfDate(standing.date)}
               </time>
             </>
