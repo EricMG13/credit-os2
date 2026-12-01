@@ -1,0 +1,200 @@
+"""Metered OpenChamber gateway: the request path that reserves, forwards and settles.
+
+This is the missing "worker route": a fresh OpenChamber session points its OpenAI
+provider ``baseURL`` at a local instance of this server, and every ``/v1/responses``
+call is admitted against the shared ledger before any upstream byte, forwarded to the
+real upstream through the launcher-held key, and settled to attributable usage exactly
+once. It is an opt-in surface: nothing is served (and no upstream request can happen)
+unless the launcher environment declares an approved run, attempt and key.
+
+The cost unit is integer USD thousandths (``3_000`` is USD 3.00), matching
+``tools/dev_meter``. The attempt's per-request ceiling is reserved at launch; each
+request reserves its own maximum against the attempt before forwarding, and a failed or
+disconnected upstream request keeps its full hold (unknown usage) rather than treating
+an error as zero spend.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.dev_ledger import connect, project_database
+from tools.dev_meter import Price, cost_snapshot, load_metered_policy, reserve, settle_request
+
+OPENAI_V1 = "https://api.openai.com/v1"
+PATH = "/v1/responses"
+
+
+@dataclass(frozen=True)
+class GatewayConfig:
+    """Resolution of one gateway process's approved route and ledger."""
+
+    db: Path
+    run: str
+    attempt: str
+    upstream: str
+    api_key: str
+
+
+def configuration() -> GatewayConfig:
+    """Read the metered route from the launching environment, never the repository."""
+    reserve_path = os.environ.get("CREDIT_OS2_METERED_DB")
+    run = os.environ.get("CREDIT_OS2_METERED_RUN", "").strip()
+    attempt = os.environ.get("CREDIT_OS2_METERED_ATTEMPT", "").strip()
+    key = os.environ.get("CREDIT_OS2_METERED_KEY", "").strip()
+    upstream = os.environ.get("CREDIT_OS2_METERED_UPSTREAM", "").strip() or OPENAI_V1
+    if not run or not attempt or not key:
+        raise ValueError("metered route requires run, attempt and key from the environment")
+    return GatewayConfig(
+        db=Path(reserve_path) if reserve_path else project_database(),
+        run=run,
+        attempt=attempt,
+        upstream=upstream,
+        api_key=key,
+    )
+
+
+def _request_effort(body: dict[str, Any]) -> str:
+    reasoning = body.get("reasoning")
+    if isinstance(reasoning, dict) and isinstance(reasoning.get("effort"), str):
+        return str(reasoning["effort"])
+    return str(body.get("effort", "high"))
+
+
+def _usage_cost(price: Price, usage: dict[str, Any], maximum: int) -> int:
+    def units(tokens: int, per_million: int) -> int:
+        return (tokens * per_million + 999_999) // 1_000_000
+
+    input_tokens = max(0, int(usage.get("input_tokens", 0) or 0))
+    output_tokens = max(0, int(usage.get("output_tokens", 0) or 0))
+    actual = units(input_tokens, price.input_usd_per_million) + units(
+        output_tokens, price.output_usd_per_million
+    )
+    return min(actual, maximum)
+
+
+def handle_responses(
+    cfg: GatewayConfig,
+    body: dict[str, Any],
+    *,
+    forward: Any = None,
+    read_key: Any = None,
+) -> tuple[int, dict[str, Any]]:
+    """Admit, forward and settle one ``/v1/responses`` request.
+
+    ``forward(headers, payload) -> (status, response_json_or_none)`` is injectable for
+    offline tests; the production default forwards through the repository's bounded
+    ``https_transport``. Returns ``(http_status, response_json)``; a refusal or an
+    upstream failure never releases the reservation (unknown usage keeps its hold).
+    """
+    model = str(body.get("model", ""))
+    effort = _request_effort(body)
+    if not model:
+        return 400, {"error": "request must carry a model"}
+    try:
+        with connect(cfg.db) as db:
+            policy = load_metered_policy(db, cfg.run, model, effort)
+    except ValueError as exc:
+        return 403, {"error": str(exc)}
+    price = Price(int(policy["input_usd_per_million"]), int(policy["output_usd_per_million"]))
+    _minimum, maximum = cost_snapshot(
+        price,
+        0,
+        0,
+        max_input_tokens=int(policy["max_input_tokens"]),
+        max_output_tokens=int(policy["max_output_tokens"]),
+    )
+    request_id = uuid.uuid4().hex
+    try:
+        with connect(cfg.db) as db:
+            reserve(db, cfg.run, cfg.attempt, request_id, max_cost=maximum)
+    except ValueError as exc:
+        return 403, {"error": str(exc)}
+
+    headers = {
+        "Authorization": f"Bearer {cfg.api_key}",
+        "Content-Type": "application/json",
+        "OpenAI-Beta": "responses=1",
+    }
+    upstream_url = f"{cfg.upstream.rstrip('/')}{PATH}"
+    if forward is None:
+        forward = _https_forward
+    try:
+        status, data = forward(upstream_url, headers, body)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return 502, {"error": f"upstream failed: {exc}"}
+    if (
+        status != 200
+        or not isinstance(data, dict)
+        or "id" not in data
+        or not isinstance(data["id"], str)
+    ):
+        return 502, {"error": "upstream response is missing data.id"}
+    actual = _usage_cost(price, data.get("usage") or {}, maximum)
+    with connect(cfg.db) as db:
+        settle_request(db, cfg.run, cfg.attempt, request_id, actual)
+    return 200, data
+
+
+def _https_forward(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
+    from deploy_workflow.model.transport import Request as HttpsRequest
+    from deploy_workflow.model.transport import https_transport
+
+    response = https_transport(HttpsRequest(url, headers, json.dumps(body).encode(), stream=False))
+    try:
+        data = json.loads(response.body)
+    except json.JSONDecodeError:
+        return response.status, None
+    return response.status, data
+
+
+def serve(port: int) -> None:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    cfg = configuration()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args: object) -> None:  # suppress request logging
+            return
+
+        def do_POST(self) -> None:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b""
+                body = json.loads(raw) if raw else {}
+                status, data = handle_responses(cfg, body)
+            except ValueError as exc:
+                status, data = 403, {"error": str(exc)}
+            self._reply(status, data)
+
+        def _reply(self, status: int, data: dict[str, Any]) -> None:
+            payload = json.dumps(data).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--port", type=int, default=0)
+    args = parser.parse_args()
+    serve(args.port)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
