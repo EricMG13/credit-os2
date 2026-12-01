@@ -17,7 +17,6 @@ Standard library only.
 from __future__ import annotations
 
 import http.client
-import io
 import json
 import logging
 import os
@@ -28,7 +27,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import IO, Any, Final
+from typing import IO, Any, Final, Protocol
 
 from deploy_vii.inputs.portfolio_export import FIGI as _FIGI_SHAPE
 from deploy_workflow.market_file import _name
@@ -137,7 +136,11 @@ def _opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
 
 
-def _read_capped(stream: io.BufferedIOBase, clock: Callable[[], float]) -> bytes:
+class _Readable(Protocol):
+    def read1(self, size: int = ..., /) -> bytes: ...
+
+
+def _read_capped(stream: _Readable, clock: Callable[[], float]) -> bytes:
     """Read at most MAX_REPLY_BYTES, within DEADLINE_SECONDS measured by `clock`."""
     started = clock()
     chunks: list[bytes] = []
