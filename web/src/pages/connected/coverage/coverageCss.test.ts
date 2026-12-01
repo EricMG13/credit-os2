@@ -19,6 +19,13 @@ function rules(selector: string): string {
   return found.join(";");
 }
 
+/** A rule's z-index, written as a declaration or as a Tailwind `z-N` utility in an @apply. */
+function zIndex(selector: string): number | null {
+  const body = rules(selector);
+  const found = /z-index:\s*(\d+)/u.exec(body) ?? /(?:^|\s)z-(\d+)(?:\s|;|$)/u.exec(body);
+  return found?.[1] === undefined ? null : Number(found[1]);
+}
+
 describe("R16-17: the Issuer column is sticky", () => {
   it("pins th and td at the left edge above scrolled cells, on a surface background", () => {
     for (const selector of [".cs-cov-table thead th.cs-cov-name", ".cs-cov-table tbody td.cs-cov-name"]) {
@@ -51,5 +58,36 @@ describe("R16-21 / L10: lines and dots", () => {
 
   it("a dot that is not a control has no pointer cursor", () => {
     expect(rules(".cs-cov-dot")).not.toMatch(/cursor:\s*pointer/u);
+  });
+});
+
+describe("R16-31: the pinned Issuer header stacks between the other headers and the Columns list", () => {
+  // Hand key (ruling: "above the other sticky headers and below the Columns list and popovers", e.g. 11).
+  it("is above the other sticky headers (10) and below the chooser's list", () => {
+    const pinned = zIndex(".cs-cov-table thead th.cs-cov-name");
+    const others = zIndex(".cs-cov-table thead th");
+    const list = zIndex(".cs-cov-chooser ul");
+    expect(others).toBe(10);
+    expect(list).toBe(20);
+    expect(pinned).not.toBeNull();
+    expect(pinned).toBeGreaterThan(10);
+    expect(pinned).toBeLessThan(20);
+  });
+});
+
+describe("R16-32: the side column sticks below the app top bar", () => {
+  it("starts 16px below the bar and loses the bar and both gaps from its height", () => {
+    const body = rules(".cs-cov-panel");
+    expect(body).toMatch(/top:\s*calc\(var\(--cs-topbar-h\) \+ 16px\)/u);
+    expect(body).toMatch(/max-height:\s*calc\(100vh - var\(--cs-topbar-h\) - 32px\)/u);
+  });
+});
+
+describe("R16-17: the scroll padding is the pinned column's width", () => {
+  it("scroll-padding-left equals the pinned Issuer column's width", () => {
+    const pad = /scroll-padding-left:\s*(\d+)px/u.exec(rules(".cs-cov-table-wrap"))?.[1];
+    const width = /(?:^|;|\s)width:\s*(\d+)px/u.exec(rules(".cs-cov-table thead th.cs-cov-name"))?.[1];
+    expect(pad).toBeDefined();
+    expect(pad).toBe(width);
   });
 });

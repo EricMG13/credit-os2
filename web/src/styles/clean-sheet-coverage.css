@@ -292,8 +292,11 @@
     grid-template-columns: repeat(auto-fill, 300px);
   }
 
+  /* R16-32: as the third column it sticks below the app's top bar (z 30), so its heading and Close are never under it. */
   .cs-cov-panel {
-    @apply sticky top-4 max-h-[calc(100vh-2rem)] overflow-y-auto;
+    @apply sticky overflow-y-auto;
+    top: calc(var(--cs-topbar-h) + 16px);
+    max-height: calc(100vh - var(--cs-topbar-h) - 32px);
   }
 }
 
@@ -317,8 +320,9 @@
     box-shadow: inset -1px 0 0 var(--cs-border);
   }
 
+  /* R16-31: above the other sticky headers (10), below the Columns list and its popovers (20). */
   .cs-cov-table thead th.cs-cov-name {
-    z-index: 20;
+    z-index: 11;
     background: var(--cs-surface-muted);
   }
 
