@@ -72,5 +72,5 @@ it("names a gap hit's module for the run's pathway", () => {
     },
   ]);
   const found = searchEvidence("facility", [cpl10], run("credit_screening"));
-  expect(found.gaps.map(({ detail }) => detail)).toEqual(["Credit screening · High"]);
+  expect(found.gaps.map(({ detail }) => detail)).toEqual(["Credit screening"]);
 });

@@ -1,0 +1,524 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import {
+  evidenceToken,
+  type OutputEntry,
+  type PublishedRun,
+  type ScriptCheckOutcome,
+  type Snapshot,
+} from "../publishedReport";
+import { ReportEvidence } from "./Evidence";
+import { PublishedTraceProvider } from "./PublishedTrace";
+import { leadProps } from "./leads/fixtures/load";
+import type { ReportView } from "../reportView";
+import { sourceCoverage } from "./evidenceCoverage";
+import { gapSeverity } from "./EvidenceGaps";
+import replay from "./leads/foundation/cp1_replay_tdg.json";
+
+afterEach(cleanup);
+
+const issuer = "retained-tdg";
+const markdown = readFileSync(
+  resolve(import.meta.dirname, "../../../../../tests/fixtures/live_2026_11_25/CP-1-replay-tdg.md"),
+  "utf8",
+);
+const digest = createHash("sha256").update(markdown).digest("hex");
+const entry: OutputEntry = {
+  output: {
+    id: `${issuer}/CP-1.md`,
+    module: "CP-1",
+    label: "Financial foundation",
+    href: "CP-1.md",
+    sha256: digest,
+  },
+  selected: true,
+  sections: replay.sections as OutputEntry["sections"],
+};
+const emptyEvidence = {
+  sources: [],
+  unused: [],
+  unrecorded: [],
+  handoffs: [],
+  zip: null,
+  downloads: [],
+  noSourcesModules: [],
+  record: { calls: [], instructions: [], hashes: [], cap: null },
+};
+const run = { folder: issuer, evidence: emptyEvidence } as unknown as PublishedRun;
+const emptySnapshot = { chips: {} } as Snapshot;
+
+function draw({
+  target,
+  entries = [entry],
+  picked = run,
+  snapshot = emptySnapshot,
+  view,
+}: {
+  target?: string;
+  entries?: OutputEntry[];
+  picked?: PublishedRun;
+  snapshot?: Snapshot;
+  view?: ReportView;
+} = {}) {
+  return render(
+    <PublishedTraceProvider
+      entries={entries}
+      folder={picked.folder}
+      snapshot={snapshot}
+      route={target ?? ""}
+    >
+      <ReportEvidence
+        entries={entries}
+        run={picked}
+        snapshot={snapshot}
+        target={target}
+        view={view}
+        mode="synthetic"
+      />
+    </PublishedTraceProvider>,
+  );
+}
+
+it("opens the retained TransDigm row at its exact written value and period, and restores search focus", async () => {
+  expect(markdown.split("\n")[378]).toMatch(
+    /^\| FY2024 \/ 2024-09-30 \| 6\.53 \| 4\.88 \| x \| Carrying-value debt/,
+  );
+  const search = draw({ target: "find" });
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "4.88x 2024-09-30" } });
+  const result = screen.getByText("FY2024 / 2024-09-30 · Handoff line 379").closest("li");
+  if (!result) throw new Error("Expected the exact retained row in search results");
+  const source = within(result).getByRole("button", {
+    name: /Show sources for Chart data: leverage/,
+  });
+  act(() => {
+    source.focus();
+  });
+  fireEvent.click(source);
+  const pane = within(await screen.findByRole("dialog"));
+  expect(pane.getByRole("region", { name: "Findings" })).toHaveTextContent("FY2024 / 2024-09-30");
+  expect(pane.getByRole("region", { name: "Findings" })).toHaveTextContent("4.88");
+  expect(pane.getByRole("region", { name: "Findings" })).toHaveTextContent(/Reporting unit\s*x/);
+  expect(pane.queryByText(/Cited page/)).toBeNull();
+  fireEvent.click(pane.getByRole("button", { name: /close/i }));
+  await waitFor(() => expect(source).toHaveFocus());
+  search.unmount();
+
+  draw({ target: evidenceToken(entry, 379) });
+  const saved = screen.getByRole("region", { name: "Financial foundation handoff" });
+  expect(within(saved).getByRole("cell", { name: "4.88" })).toBeVisible();
+  expect(within(saved).getByText("FY2024 / 2024-09-30")).toBeVisible();
+  expect(within(saved).queryByText("FY2023 / 2023-09-30")).toBeNull();
+});
+
+function output(id: string, module: string, gaps: string[][]): OutputEntry {
+  return {
+    output: {
+      id: `northbridge/${id}`,
+      module,
+      label: "Saved",
+      href: "handoff.md",
+      sha256: "a".repeat(64),
+    },
+    selected: true,
+    sections: [
+      {
+        heading: "Gaps",
+        level: 2,
+        line: 15,
+        blocks: [
+          {
+            type: "table",
+            line: 16,
+            headers: ["Severity", "Gap", "Area", "Reason", "Reporting period"],
+            rows: gaps.map((cells, index) => ({ cells, line: index + 17 })),
+          },
+        ],
+      },
+      { heading: "Findings", level: 2, line: 30, blocks: [] },
+      {
+        heading: "Limitations",
+        level: 3,
+        line: 31,
+        blocks: [
+          {
+            type: "text",
+            line: 32,
+            end: 33,
+            text: "Only consolidated accounts were reviewed.\nBasis: accounts.pdf, page 11",
+          },
+        ],
+      },
+    ],
+  };
+}
+
+const foundation = output("foundation", "CP-1", [
+  ["Critical", "Liquidity could not be established", "Cash", "Facility statement absent"],
+  ["High", "Legal perimeter is incomplete", "Debt", "Borrower not identified", "FY2024"],
+  ["Material", "", "Debt", "The row is missing its written title"],
+  ["Low", "Footnote unavailable", "Cash", ""],
+  ["Unrecognized", "No severity mapping", "Cash", ""],
+  ["", "Severity was omitted", "Cash", ""],
+  ["None", "Reporting dates missing", "Cash", ""],
+  ["Medium", "Earlier reporting period unavailable", "Cash", ""],
+]);
+const other = output("legal", "CP-4", [
+  ["Material", "Legal perimeter is incomplete", "Debt", ""],
+  ["Scope limit", "No recovery estimate", "Valuation", ""],
+]);
+const northbridge = { ...run, folder: "northbridge" };
+
+it("opens Trust with four fixed totals and shows at most five distinct gaps in rank order", () => {
+  draw({ entries: [foundation, other], picked: northbridge });
+  const tabs = within(screen.getByRole("navigation", { name: "Evidence sections" }));
+  expect(tabs.getAllByRole("link").map((link) => link.textContent)).toEqual([
+    "Trust",
+    "Find a figure",
+    "What's missing",
+    "Audit",
+  ]);
+  expect(tabs.getByRole("link", { name: "Trust" })).toHaveAttribute("aria-current", "page");
+  const counts = within(screen.getByLabelText("Gaps by severity"));
+  for (const [label, count] of [
+    ["Critical", 1],
+    ["Material", 2],
+    ["Minor", 3],
+    ["Scope limit", 1],
+  ] as const) {
+    expect(counts.getByText(label).closest("div")?.querySelector("dd")).toHaveTextContent(
+      String(count),
+    );
+  }
+  const list = within(screen.getByRole("region", { name: "Gaps summary" }));
+  expect(list.getAllByRole("listitem")).toHaveLength(5);
+  expect(list.getByText("2 with unclassified severity")).toBeVisible();
+  expect(list.queryByText("Severity was omitted")).toBeNull();
+  expect(list.getAllByRole("listitem")[0]).toHaveTextContent("Liquidity could not be established");
+  expect(list.getAllByRole("listitem")[1]).toHaveTextContent("Legal perimeter is incomplete");
+  expect(list.getAllByText("Legal perimeter is incomplete")).toHaveLength(1);
+  expect(screen.queryByRole("heading", { name: "Script checks" })).toBeNull();
+});
+
+it("cross-filters severity and module, puts untitled rows on Audit, and keeps the legacy wording in the pane", async () => {
+  const missing = draw({ target: "missing", entries: [foundation, other], picked: northbridge });
+  const initialLedger = within(screen.getByRole("table", { name: "Recorded gaps" }));
+  expect(initialLedger.getByRole("row", { name: /Severity was omitted/ })).toHaveTextContent(
+    "Unclassified",
+  );
+  const grid = within(screen.getByRole("table", { name: "Gap counts by severity and module" }));
+  const cell = grid.getByRole("button", { name: "Financial foundation, Material: 1" });
+  fireEvent.click(cell);
+  expect(cell).toHaveAttribute("aria-pressed", "true");
+  const ledger = within(screen.getByRole("table", { name: "Recorded gaps" }));
+  expect(ledger.getAllByRole("row")).toHaveLength(2);
+  expect(ledger.getByRole("row", { name: /Legal perimeter is incomplete/ })).toHaveTextContent(
+    "Material",
+  );
+  expect(screen.getByText("Only consolidated accounts were reviewed.")).toBeVisible();
+  fireEvent.click(
+    ledger.getByRole("button", { name: "Show sources for Legal perimeter is incomplete" }),
+  );
+  const pane = await screen.findByRole("dialog");
+  expect(pane).toHaveTextContent("High");
+  expect(pane).toHaveTextContent("Borrower not identified");
+  missing.unmount();
+
+  draw({ target: "audit", entries: [foundation, other], picked: northbridge });
+  const summary = screen.getByText("Audit records");
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  expect(screen.queryByRole("heading", { name: "Script checks" })).toBeNull();
+  fireEvent.click(summary);
+  const issue = await screen.findByText(/Gap title missing/);
+  expect(issue).toHaveTextContent("Financial foundation");
+  expect(within(issue).getByRole("link", { name: "Handoff line 19" })).toHaveAttribute(
+    "href",
+    `/report/northbridge#evidence/${evidenceToken(foundation, 19)}`,
+  );
+  expect(screen.getByRole("heading", { name: "Unused handoff sections" })).toBeVisible();
+});
+
+it("counts only completed checks and excludes not checked outcomes", () => {
+  const statuses = ["agreed", "not checked", "disagreed"];
+  const scriptChecks: NonNullable<PublishedRun["evidence"]["scriptChecks"]> = [
+    {
+      module: "CP-1",
+      attempt: 1,
+      response: null,
+      counts: [],
+      scripts: [],
+      outcomes: statuses.map((status): ScriptCheckOutcome => ({
+        figure: null,
+        register: null,
+        row: null,
+        status,
+        reason: null,
+        script: null,
+        stated: null,
+        recomputed: null,
+        recomputedLabel: null,
+        tolerance: null,
+        unit: null,
+      })),
+    },
+  ];
+  const picked: PublishedRun = { ...northbridge, evidence: { ...emptyEvidence, scriptChecks } };
+  draw({ entries: [foundation], picked });
+  const checks = screen.getByRole("region", { name: "Checks" });
+  expect(checks).toHaveTextContent("1 of 2");
+});
+
+it.each([
+  ["High (blocking)", "Material"],
+  ["Medium / High", "Material"],
+  ["Temporal fit / MATERIAL", "Material"],
+  ["Use restriction", "Scope limit"],
+  ["boundary / minor", "Scope limit"],
+  ["critical boundary", "Critical"],
+  ["Low", "Minor"],
+  [null, null],
+  ["unranked", null],
+] as const)("maps legacy severity %s to %s", (written, mapped) => {
+  expect(gapSeverity(written)).toBe(mapped);
+});
+
+it("uses the retained TransDigm source register period and leaves the explicit requirement missing", () => {
+  const groups = [
+    {
+      label: "Used by a module",
+      rows: [
+        {
+          name: "TDG_2024-09-30_10-K_0001260221-24-000083_tdg-20240930.htm.jsonl",
+          type: "htm.jsonl",
+          readBy: ["CP-1"],
+          sha256: "b".repeat(64),
+          documentDate: "2024-11-07",
+        },
+        {
+          name: "unknown.pdf",
+          type: "pdf",
+          readBy: [],
+          sha256: null,
+          documentDate: "2024-06-30",
+        },
+      ],
+    },
+  ];
+  expect(sourceCoverage(groups, [entry])).toEqual([
+    {
+      period: "FY2024 and FY2023 (income and cash flow also FY2022)",
+      type: "Annual report on Form 10-K, audited (Ernst & Young, opinion dated 2024-11-07)",
+      supplied: 1,
+      required: null,
+    },
+    { period: null, type: null, supplied: 1, required: null },
+  ]);
+});
+
+it("shows the verified document and page for exactly the result's line", async () => {
+  const file = "accounts.pdf";
+  const sha256 = "c".repeat(64);
+  const href = `/connected/sources/northbridge/${sha256}/${file}`;
+  const chips: Snapshot["chips"] = {
+    [`${foundation.output.id}:32`]: [
+      {
+        file,
+        sha256,
+        href,
+        pageHref: `${href}?page=11`,
+        label: null,
+        quote: null,
+        excerpt: null,
+        source: file,
+        reason: null,
+      },
+    ],
+  };
+  draw({
+    target: "find",
+    entries: [foundation],
+    picked: northbridge,
+    snapshot: { ...emptySnapshot, chips },
+  });
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "consolidated accounts" } });
+  expect(screen.getByText("accounts.pdf · Cited page 11")).toBeVisible();
+  const result = screen.getByText("Handoff line 32").closest("li");
+  if (!result) throw new Error("Expected the cited result");
+  fireEvent.click(within(result).getByRole("button", { name: "Show sources for Limitations" }));
+  const references = within(await screen.findByRole("dialog")).getByRole("region", {
+    name: "Source references",
+  });
+  expect(references).toHaveTextContent(file);
+  expect(references).toHaveTextContent("Cited page 11");
+  expect(within(references).queryByRole("link", { name: /open source/i })).toBeNull();
+});
+
+it("compares only explicitly matching requirements and distinguishes unknown supply", () => {
+  const readiness: OutputEntry = {
+    ...output("readiness", "CP-0", []),
+    sections: [
+      {
+        heading: "Source inventory",
+        level: 2,
+        line: 1,
+        blocks: [
+          {
+            type: "table",
+            line: 2,
+            headers: ["Document", "Document Type", "Period Coverage", "Required documents"],
+            rows: [
+              { line: 3, cells: ["current.pdf", "Annual filing", "FY2024", "2"] },
+              { line: 4, cells: ["", "Annual filing", "FY2023", "1"] },
+              { line: 5, cells: ["", "Quarterly filing", "Q1 FY2025", "1"] },
+              { line: 6, cells: ["", "Quarterly filing", "Q1 FY2025", "2"] },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const groups = [
+    {
+      label: "Used by a module",
+      rows: [
+        {
+          name: "current.pdf",
+          type: "pdf",
+          readBy: ["CP-0", "CP-1"],
+          sha256: null,
+          documentDate: null,
+        },
+      ],
+    },
+  ];
+  expect(sourceCoverage(groups, [readiness])).toEqual([
+    { period: "FY2023", type: "Annual filing", supplied: null, required: "1" },
+    { period: "FY2024", type: "Annual filing", supplied: 1, required: "2" },
+    { period: "Q1 FY2025", type: "Quarterly filing", supplied: null, required: null },
+  ]);
+  expect(sourceCoverage(groups, [readiness], "CP-0")).toEqual(sourceCoverage(groups, [readiness]));
+  expect(sourceCoverage(groups, [readiness, entry], "CP-1")).toEqual([
+    { period: "FY2024", type: "Annual filing", supplied: 1, required: null },
+  ]);
+});
+
+it("lists the unused fixed-module prose and excludes prose the module shows or holds for another module", async () => {
+  const fixed: OutputEntry = {
+    ...entry,
+    sections: [
+      { level: 2, line: 1, heading: "Findings", blocks: [] },
+      {
+        level: 3,
+        line: 2,
+        heading: "Bottom line",
+        blocks: [{ type: "text", line: 3, end: 3, text: "The reviewed measures are steady." }],
+      },
+      {
+        level: 3,
+        line: 4,
+        heading: "Operating stability",
+        blocks: [
+          { type: "text", line: 5, end: 5, text: "The operating position remained steady." },
+        ],
+      },
+      { level: 3, line: 6, heading: "Analytical appendix", blocks: [] },
+      {
+        level: 4,
+        line: 7,
+        heading: "Source register context",
+        blocks: [
+          {
+            type: "text",
+            line: 8,
+            end: 8,
+            text: "A supplementary scope explanation sits in the appendix.",
+          },
+        ],
+      },
+      {
+        level: 2,
+        line: 9,
+        heading: "Request",
+        blocks: [
+          { type: "text", line: 10, end: 10, text: "Hidden instruction to a downstream module." },
+        ],
+      },
+    ],
+  };
+  const { view } = leadProps(fixed);
+  draw({ target: "audit", entries: [fixed], view });
+  expect(screen.queryByRole("region", { name: "Unused handoff sections" })).toBeNull();
+  fireEvent.click(screen.getByText("Audit records"));
+  const unused = within(await screen.findByRole("region", { name: "Unused handoff sections" }));
+  expect(unused.getByRole("link", { name: "Source register context" })).toHaveAttribute(
+    "href",
+    `/report/${issuer}#evidence/${evidenceToken(fixed, 7)}`,
+  );
+  expect(unused.queryByRole("link", { name: "Bottom line" })).toBeNull();
+  expect(unused.queryByRole("link", { name: "Operating stability" })).toBeNull();
+  expect(unused.queryByRole("link", { name: "Request" })).toBeNull();
+  expect(screen.queryByText("Hidden instruction to a downstream module.")).toBeNull();
+});
+
+it("does not call the retained TransDigm module header's limitations or basis unused", async () => {
+  expect(markdown.split("\n")[84]).toBe("### Limitations");
+  const { view } = leadProps(entry);
+  draw({ target: "audit", view });
+  fireEvent.click(screen.getByText("Audit records"));
+  const unused = within(await screen.findByRole("region", { name: "Unused handoff sections" }));
+  expect(unused.queryByRole("link", { name: "Limitations" })).toBeNull();
+  expect(unused.queryByRole("link", { name: /Entity period key/i })).toBeNull();
+  expect(unused.getByRole("link", { name: /Source register/i })).toHaveAttribute(
+    "href",
+    `/report/${issuer}#evidence/${evidenceToken(entry, 89)}`,
+  );
+});
+
+it("finds a titled gap once and opens the exact row with its cited source", async () => {
+  const file = "accounts.pdf";
+  const sha256 = "c".repeat(64);
+  const href = `/connected/sources/northbridge/${sha256}/${file}`;
+  const chips: Snapshot["chips"] = {
+    [`${foundation.output.id}:18`]: [
+      {
+        file,
+        sha256,
+        href,
+        pageHref: `${href}?page=11`,
+        label: null,
+        quote: null,
+        excerpt: null,
+        source: file,
+        reason: null,
+      },
+    ],
+  };
+  draw({
+    target: "find",
+    entries: [foundation],
+    picked: northbridge,
+    snapshot: { ...emptySnapshot, chips },
+  });
+  const search = screen.getByRole("searchbox");
+  for (const query of ["legal perimeter", "financial foundation legal perimeter"]) {
+    fireEvent.change(search, { target: { value: query } });
+    expect(screen.getByRole("status")).toHaveTextContent("1 match");
+    expect(screen.queryByRole("region", { name: "Handoff lines" })).toBeNull();
+    const gaps = within(screen.getByRole("region", { name: "Gaps" }));
+    expect(gaps.getAllByRole("listitem")).toHaveLength(1);
+    expect(gaps.getByText("FY2024 · Handoff line 18")).toBeVisible();
+    expect(gaps.getByText("accounts.pdf · Cited page 11")).toBeVisible();
+  }
+  fireEvent.click(
+    screen.getByRole("button", { name: "Show sources for Legal perimeter is incomplete" }),
+  );
+  const pane = within(await screen.findByRole("dialog"));
+  expect(pane.getByRole("region", { name: "Findings" })).toHaveTextContent(
+    "Borrower not identified",
+  );
+  const references = within(pane.getByRole("region", { name: "Source references" }));
+  expect(references.getByText(/Cited page 11/)).toBeVisible();
+  expect(references.queryByRole("link", { name: /open source/i })).toBeNull();
+});

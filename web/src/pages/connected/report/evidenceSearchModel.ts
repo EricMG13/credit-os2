@@ -1,10 +1,28 @@
 import { moduleName } from "../api";
-import { evidencePath, readerText, type OutputEntry, type PublishedRun } from "../publishedReport";
+import {
+  evidencePath,
+  readerText,
+  type Block,
+  type OutputEntry,
+  type PublishedRun,
+  type Section,
+  type Snapshot,
+  type Table,
+} from "../publishedReport";
+import { handoffBlockAt, traceDetails } from "../ReportContent";
+import { citationsAt } from "./traceCitations";
 import { collectGaps } from "./EvidenceGaps";
 import { drawnSections } from "./evidenceDrawn";
 import { handoffName } from "./evidenceLabels";
 
-export type SearchHit = { key: string; title: string; detail: string; href: string };
+export type SearchHit = {
+  key: string;
+  title: string;
+  detail: string;
+  href: string;
+  location?: { module: string; line: number; period?: string; sources: string[] };
+  trace?: boolean;
+};
 
 const MARKS = /\*\*|`/g;
 // Reader text: a module code reads as the module's name, so a hit shows and matches the name.
@@ -22,13 +40,47 @@ function snippet(text: string, words: string[]) {
   return `${from > 0 ? "…" : ""}${plain.slice(from, from + 200)}${plain.length > from + 200 ? "…" : ""}`;
 }
 
+const keyFor = (entry: OutputEntry, line: number) => `${entry.output.id}:${String(line)}`;
+const periodColumn = (table: Table) =>
+  table.headers.findIndex((header) =>
+    /^(?:period|reporting period|period coverage|period end(?:ed| date)?|as of)$/i.test(
+      header.trim(),
+    ),
+  );
+
+function citedSources(
+  snapshot: Snapshot | undefined,
+  entry: OutputEntry,
+  section: Section,
+  block: Block | undefined,
+  line: number,
+) {
+  return snapshot && block
+    ? [
+        ...new Set(
+          citationsAt(
+            snapshot,
+            entry,
+            line,
+            traceDetails(snapshot, entry, section, block, line),
+          ).flatMap(({ file, pages }) => (file ? [[file, pages].filter(Boolean).join(" · ")] : [])),
+        ),
+      ]
+    : [];
+}
+
 /**
  * The run's handoff lines (designated handoffs only), source files and recorded gaps whose text
  * holds every typed word as a case-insensitive substring. Document order, no ranking, no fuzzy
  * matching. A table row matches on its cells together; a word is not looked for across a cell edge.
  * Text is matched as the reader sees it: a module is found by its name, not by its code.
  */
-export function searchEvidence(query: string, entries: OutputEntry[], run: PublishedRun) {
+export function searchEvidence(
+  query: string,
+  entries: OutputEntry[],
+  run: PublishedRun,
+  snapshot?: Snapshot,
+) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const none = {
     lines: [] as SearchHit[],
@@ -42,28 +94,77 @@ export function searchEvidence(query: string, entries: OutputEntry[], run: Publi
     const lower = text.toLowerCase();
     return words.every((word) => lower.includes(word));
   };
+  const gaps: SearchHit[] = collectGaps(entries).flatMap(({ entry, gap }) => {
+    const module = moduleName(entry.output.module, run.pathway);
+    const title = clean(gap.title);
+    if (!holds(`${title} ${module}`)) return [];
+    const found = handoffBlockAt(entry, gap.line);
+    if (!found) return [];
+    const { section, block } = found;
+    const period =
+      block.type === "table"
+        ? block.rows.find(({ line }) => line === gap.line)?.cells[periodColumn(block)]?.trim() ||
+          undefined
+        : undefined;
+    return [
+      {
+        key: keyFor(entry, gap.line),
+        title,
+        detail: handoffName(entry, run.pathway),
+        href: evidencePath(run.folder, entry, gap.line),
+        location: {
+          module,
+          line: gap.line,
+          period,
+          sources: citedSources(snapshot, entry, section, block, gap.line),
+        },
+        trace: true,
+      },
+    ];
+  });
+  const gapHrefs = new Set(gaps.map(({ href }) => href));
   const lines: SearchHit[] = [];
   for (const entry of entries.filter((item) => item.selected)) {
     const module = moduleName(entry.output.module, run.pathway);
     for (const section of drawnSections(entry)) {
       const heading = clean(section.heading);
-      const add = (line: number, title: string, text: string) => {
+      const add = (line: number, title: string, text: string, block?: Block, period?: string) => {
+        const href = evidencePath(run.folder, entry, line);
+        if (gapHrefs.has(href)) return;
+        const sources = citedSources(snapshot, entry, section, block, line);
         lines.push({
-          key: `${entry.output.id}:${String(line)}`,
+          key: keyFor(entry, line),
           title,
           detail: `${module} · ${snippet(text, words)}`,
-          href: evidencePath(run.folder, entry, line),
+          href,
+          location: { module, line, period, sources },
+          trace: block !== undefined,
         });
       };
       if (holds(heading)) add(section.line, heading, heading);
       for (const block of section.blocks) {
         if (block.type === "table") {
+          const column = (pattern: RegExp) =>
+            block.headers.findIndex((header) => pattern.test(header.trim()));
+          const periodAt = periodColumn(block);
+          const unitAt = column(/^(?:reporting unit|unit)$/i);
+          const context = clean([heading, ...block.headers].join(" "));
           for (const row of block.rows) {
             const text = clean(row.cells.join(" "));
-            if (holds(text)) add(row.line, `${heading} · ${clean(row.cells[0] ?? "")}`, text);
+            const unit = row.cells[unitAt]?.trim();
+            // Match compact finance notation without altering the authored value or unit shown.
+            const compact =
+              unit && /^(?:x|%)$/i.test(unit)
+                ? row.cells
+                    .filter((cell) => /^[+-]?\d[\d,.]*$/.test(cell.trim()))
+                    .map((cell) => `${cell.trim()}${unit}`)
+                : [];
+            const period = row.cells[periodAt]?.trim() || undefined;
+            if (holds([context, text, ...compact].join(" ")))
+              add(row.line, `${heading} · ${clean(row.cells[0] ?? "")}`, text, block, period);
           }
         } else if ("text" in block && block.text !== undefined && holds(clean(block.text)))
-          add(block.line, heading, clean(block.text));
+          add(block.line, heading, clean(block.text), block.type === "text" ? block : undefined);
       }
     }
   }
@@ -95,15 +196,5 @@ export function searchEvidence(query: string, entries: OutputEntry[], run: Publi
         : [];
     }),
   );
-  const gaps: SearchHit[] = collectGaps(entries)
-    .filter(({ entry, gap }) =>
-      holds(`${clean(gap.title)} ${moduleName(entry.output.module, run.pathway)}`),
-    )
-    .map(({ entry, gap }) => ({
-      key: `${entry.output.id}:${String(gap.line)}`,
-      title: clean(gap.title),
-      detail: `${handoffName(entry, run.pathway)}${gap.severity ? ` · ${gap.severity}` : ""}`,
-      href: evidencePath(run.folder, entry, gap.line),
-    }));
   return { lines, sources, gaps, words };
 }

@@ -214,6 +214,7 @@ it("Forecast is published for a custom run, as in Deep", async () => {
 it("Evidence renders for a custom run", async () => {
   open("#evidence");
   expect(await screen.findByRole("heading", { name: "Evidence" })).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "Run evidence" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Source coverage" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Trust" })).toHaveAttribute("aria-current", "page");
   expect(within(document.body).queryByText(/could not be loaded/)).toBeNull();
 });

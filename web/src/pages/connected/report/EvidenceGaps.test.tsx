@@ -1,5 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun } from "../publishedReport";
 import { collectGaps, GapCounts, GapSummary, EvidenceGaps } from "./EvidenceGaps";
 
@@ -55,162 +55,35 @@ it("collects every gap row the handoffs wrote and filters by module", () => {
   ]);
 });
 
-it("counts exactly by severity and adds Other or not stated only when something falls there", () => {
-  const items = collectGaps(entries);
-  render(<GapCounts items={items} />);
+it("counts only the gaps with a recognized written severity", () => {
+  render(<GapCounts items={collectGaps(entries)} />);
   const strip = within(screen.getByLabelText("Gaps by severity"));
-  expect(strip.getByText("High").closest("div")).toHaveTextContent("2");
-  expect(strip.getByText("Medium").closest("div")).toHaveTextContent("0");
-  expect(strip.getByText("Low").closest("div")).toHaveTextContent("1");
-  expect(strip.getByText("Critical").closest("div")).toHaveTextContent("1");
-  expect(strip.getByText("No severity stated").closest("div")).toHaveTextContent("1");
+  for (const [severity, count] of [
+    ["Critical", 1],
+    ["Material", 2],
+    ["Minor", 1],
+    ["Scope limit", 0],
+  ] as const) {
+    expect(strip.getByText(severity).closest("div")?.querySelector("dd")).toHaveTextContent(
+      String(count),
+    );
+  }
 });
 
-it("draws only the words the gaps carry", () => {
-  render(<GapCounts items={collectGaps([entry("CP-1", [["Only", "High", "x"]])])} />);
-  expect(screen.queryByText("No severity stated")).toBeNull();
-  expect(screen.queryByText("Critical")).toBeNull();
-});
-
-it("lists the Summary without the recorded detail, unranked words first", () => {
-  render(<GapSummary run={run} entries={entries} />);
-  const rows = [...document.querySelectorAll('th[scope="row"]')].map((cell) => cell.textContent);
-  expect(rows).toEqual(["Odd gap", "High gap", "Another high", "Low gap", "Unstated gap"]);
-  expect(screen.queryByText("Effect: y")).toBeNull();
-  expect(screen.getAllByRole("link", { name: "Open handoff line" })).toHaveLength(5);
-});
-
-it("shows no counts, only the empty state, when no module wrote a gap", () => {
-  render(<GapSummary run={run} entries={[]} />);
-  expect(screen.queryByLabelText("Gaps by severity")).toBeNull();
-  expect(screen.getByRole("heading", { name: "No gaps recorded" })).toBeVisible();
-});
-
-it("draws the recorded detail on the Gaps tab and labels an alternate handoff", () => {
-  render(
-    <EvidenceGaps run={run} entries={[entry("CP-1", [["G", "High", "Effect text"]], false)]} />,
-  );
-  expect(screen.getByText("Effect: Effect text")).toBeVisible();
-  expect(screen.getByText("Financial foundation · Saved")).toBeVisible();
-});
-
-const FIXTURE = [
-  "HIGH",
-  "High (blocking)",
-  " high ",
-  "Medium-High",
-  "High/Medium",
-  "Critical",
-  "critical",
-  "Not recorded",
-  "",
-];
-
-it("counts a word as High, Medium or Low only when the severity is that word", () => {
-  const items = collectGaps([
-    entry(
-      "CP-1",
-      FIXTURE.map((severity, i) => [`G${String(i)}`, severity, ""]),
-    ),
-  ]);
-  render(<GapCounts items={items} />);
-  const strip = within(screen.getByLabelText("Gaps by severity"));
-  expect(strip.getByText("High").closest("div")).toHaveTextContent("3");
-  expect(strip.getByText("Medium").closest("div")).toHaveTextContent("0");
-  expect(strip.getByText("Low").closest("div")).toHaveTextContent("0");
-  expect(strip.getByText("Medium-High").closest("div")).toHaveTextContent("1");
-  expect(strip.getByText("High/Medium").closest("div")).toHaveTextContent("1");
-  expect(strip.getByText("Critical").closest("div")).toHaveTextContent("2");
-  expect(strip.getByText("Not recorded").closest("div")).toHaveTextContent("1");
-  expect(strip.getByText("No severity stated").closest("div")).toHaveTextContent("1");
-});
-
-it("lists the words the page does not rank first, in the order written, then High, Medium, Low, then none stated", () => {
-  render(
-    <GapSummary
-      run={run}
-      entries={[
-        entry(
-          "CP-1",
-          FIXTURE.map((severity, i) => [`G${String(i)}`, severity, ""]),
-        ),
-      ]}
-    />,
-  );
-  const heads = [...document.querySelectorAll('th[scope="rowgroup"]')].map(
-    (cell) => cell.textContent,
-  );
-  expect(heads).toEqual([
-    "Medium-High1",
-    "High/Medium1",
-    "Critical2",
-    "Not recorded1",
-    "High3",
-    "No severity stated1",
-  ]);
-});
-
-it("keeps a written Not recorded and an empty severity as two groups with distinct keys", () => {
-  const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-  render(
-    <GapSummary
-      run={run}
-      entries={[
-        entry("CP-1", [
-          ["A", "Not recorded", ""],
-          ["B", "", ""],
-        ]),
-      ]}
-    />,
-  );
-  const heads = [...document.querySelectorAll('th[scope="rowgroup"]')].map(
-    (cell) => cell.textContent,
-  );
-  expect(heads).toEqual(["Not recorded1", "No severity stated1"]);
-  expect(spy).not.toHaveBeenCalled();
-  spy.mockRestore();
-});
-
-it("groups the qualified Highs together and shows the wording that differs", () => {
-  render(
-    <GapSummary
-      run={run}
-      entries={[
-        entry("CP-1", [
-          ["C", "High (blocking)", ""],
-          ["A", "HIGH", ""],
-        ]),
-      ]}
-    />,
-  );
+it("preserves an alternate handoff's name and precise row address in the flat gaps list", () => {
+  const alternate = entry("CP-1", [["An alternate gap", "High", "Effect text"]], false);
+  render(<EvidenceGaps run={run} entries={[alternate]} />);
+  const row = screen.getByRole("row", { name: /An alternate gap/ });
+  expect(row).toHaveTextContent("Financial foundation · Saved");
   expect(
-    [...document.querySelectorAll('th[scope="rowgroup"]')].map((cell) => cell.textContent),
-  ).toEqual(["High2"]);
-  expect(screen.getByText("Severity as written: High (blocking)")).toBeVisible();
-  expect(screen.getByText("Severity as written: HIGH")).toBeVisible();
+    within(row).getByRole("link", { name: "Show sources for An alternate gap" }),
+  ).toHaveAttribute("href", `/report/case#evidence/CP-1%2Fh.md~${"a".repeat(64)}-3`);
 });
 
-it("draws no High, Medium or Low count as a fact when no gap states a rank", () => {
-  render(
-    <GapCounts
-      items={collectGaps([
-        entry("CP-1", [
-          ["A", "", ""],
-          ["B", "Critical", ""],
-        ]),
-      ])}
-    />,
-  );
-  const strip = within(screen.getByLabelText("Gaps by severity"));
-  expect(strip.queryByText("High")).toBeNull();
-  expect(strip.getByText("Critical").closest("div")).toHaveTextContent("1");
-});
-
-it("names the order it draws", () => {
-  render(<GapSummary run={run} entries={entries} />);
-  expect(screen.getByRole("table")).toHaveAccessibleName(
-    /then High, Material, Medium, Low, Scope limit, then those with none stated/,
-  );
+it("shows the four zero counts when no module wrote a gap", () => {
+  render(<GapSummary run={run} entries={[]} />);
+  expect(within(screen.getByLabelText("Gaps by severity")).getAllByText("0")).toHaveLength(4);
+  expect(screen.getByText("No gaps recorded.")).toBeVisible();
 });
 
 // Shaped like TransDigm's Source readiness and Business & governance gap tables (test run): the
@@ -260,10 +133,8 @@ it("titles a gap whose Gap cell is only an id with the words beside it, and keep
   expect(tabled?.gap.severity).toBe("MATERIAL");
 });
 
-it("shows a gap written as text by its own words on the Summary, where no detail column is drawn", () => {
-  render(<GapSummary run={run} entries={[real]} />);
-  expect(
-    screen.getByRole("rowheader", { name: "No legal permission is inferred from payments." }),
-  ).toBeVisible();
-  expect(screen.queryByText("Gap recorded as text")).toBeNull();
+it("shows an unclassified prose gap by its own words in the ledger", () => {
+  render(<EvidenceGaps run={run} entries={[real]} />);
+  const row = screen.getByRole("row", { name: /No legal permission is inferred from payments/ });
+  expect(row).toHaveTextContent("Unclassified");
 });

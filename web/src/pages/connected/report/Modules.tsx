@@ -8,7 +8,7 @@ import { sectionTraces, traceForConfidence, traceForLine } from "../ReportConten
 import {
   evidenceHref,
   evidencePath,
-  passages,
+  sectionContainsLine,
   type OutputEntry,
   type PublishedRun,
   type Snapshot,
@@ -92,11 +92,8 @@ function pageOf(props: LeadProps) {
     frame.summaryLimitation ||
     gaps.length,
   );
-  const fixed = Lead?.slots?.map((slot) => ({
-    slot,
-    filled: frame.parseError ? null : slot.read(props),
-  }));
-  const usedSections = fixed ? consumedSections(entry, fixed) : undefined;
+  const fixed = readModuleSlots(props, Lead);
+  const usedSections = fixed ? consumedSections(entry, fixed, frame) : undefined;
   const records = fixed ? undefined : moduleRecords(entry, pathway);
   const hasRecords = Boolean(records?.tables.length || records?.evidence.length);
   const limitationNotes = fixed ? writtenLimitations(frame) : undefined;
@@ -114,14 +111,36 @@ function pageOf(props: LeadProps) {
   };
 }
 
+function readModuleSlots(props: LeadProps, lead: ReturnType<typeof leadFor>) {
+  return lead?.slots?.map((slot) => ({
+    slot,
+    filled: props.entry.output.parseError ? null : slot.read(props),
+  }));
+}
+
+/** The exact fixed sections used when this module output is drawn. */
+export function moduleConsumedSections(props: LeadProps) {
+  return leadFor(props.entry.output.module)?.slots ? pageOf(props).usedSections : undefined;
+}
+
 function consumedSections(
   entry: OutputEntry,
   slots: readonly { filled: ReturnType<ModuleSlot["read"]> }[],
+  frame: ReturnType<typeof moduleFrame>,
 ) {
-  const selected = slots.flatMap(({ filled }) => filled?.sectionLines ?? []);
-  const bottom = passages(entry.sections).find(({ heading }) => heading === "Bottom line");
-  if (bottom) selected.push(bottom.line);
-  return new Set(selected);
+  const selected = new Set(slots.flatMap(({ filled }) => filled?.sectionLines ?? []));
+  const bottom = frame.bottomLine;
+  const bottomLine = bottom?.kind === "passage" ? bottom.block.line : bottom?.line;
+  const headerLines = [
+    entry.output.parseError ? undefined : (bottomLine ?? frame.hollow["Bottom line"]?.line),
+    frame.limitations?.line,
+    frame.summaryLimitation?.line,
+    frame.basis?.kind === "entity" ? frame.basis.line : undefined,
+  ].filter((line) => line !== undefined);
+  for (const section of entry.sections) {
+    if (headerLines.some((line) => sectionContainsLine(section, line))) selected.add(section.line);
+  }
+  return selected;
 }
 
 function fixedSections(
