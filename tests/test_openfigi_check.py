@@ -517,3 +517,103 @@ def test_the_cap_line_is_logged_with_its_count(caplog: pytest.LogCaptureFixture)
     caplog.set_level("WARNING")
     _live(_entries(1001 * 10), Time(), transport=Recorder())
     assert any("10 FIGIs not sent" in message for message in caplog.messages)
+
+
+# --- Fix round 2 -------------------------------------------------------------------------------
+
+
+def test_a_bad_key_still_recomputes_two_issuers_and_records_every_listed_figi(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    monkeypatch.setenv(KEY_VARIABLE, "abc\n")
+    recorder = Recorder()
+    previous = {
+        FIGI: _result(FIGI, (NAME,), (NAME_DIFFERS,)),
+        "BBG000AAAA09": _result("BBG000AAAA09", ("Gone Co",), (NAME_DIFFERS,)),
+    }
+    entries = [
+        FigiEntry(FIGI, NAME, "aster"),
+        FigiEntry(FIGI, NAME, "other"),
+        FigiEntry("BBG000AAAA02", "Birch Co", "birch"),
+        FigiEntry("not a figi", "Cedar Co", "cedar"),
+    ]
+    result = run_check(
+        entries, enabled=True, previous=previous, options=Time().options(transport=recorder)
+    )
+    assert recorder.calls == [] and result.sent == ()
+    assert result.failures == ("check failed: key format",)
+    assert set(result.results) == {FIGI, "BBG000AAAA02", "not a figi"}
+    assert result.results[FIGI].flags == (NAME_DIFFERS, TWO_ISSUERS)
+    assert result.results[FIGI].failure == "check failed: key format"
+    assert result.results["BBG000AAAA02"].failure == "check failed: key format"
+    assert result.results["not a figi"].failure == "check failed: not a FIGI"
+    assert "abc" not in repr(result) + caplog.text
+
+
+def test_the_tls_context_ignores_sslkeylogfile(
+    network: Network, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+):
+    log = tmp_path / "keys.log"
+    monkeypatch.setenv("SSLKEYLOGFILE", str(log))
+    _live(_entries(1), Time())
+    context = network.contexts[0]
+    assert context is not None
+    assert context.keylog_filename is None and not log.exists()
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
+    assert context.minimum_version >= ssl.TLSVersion.TLSv1_2
+
+
+@pytest.mark.parametrize(("status", "calls"), [(429, 3), (401, 1)])
+def test_a_429_or_401_stops_the_run_and_marks_the_rest_not_sent(status: int, calls: int):
+    recorder = Recorder(lambda figis, call: Reply(status, {"retry-after": "1"}, b""))
+    entries = _entries(25)
+    old = _result(entries[24].figi, (NAME,), (NAME_DIFFERS,), failure="check failed: HTTP 500")
+    result = run_check(
+        entries,
+        enabled=True,
+        previous={old.figi: old},
+        options=Time().options(transport=recorder),
+    )
+    assert len(recorder.calls) == calls and len(result.sent) == 10
+    assert result.failures == (
+        f"check failed: HTTP {status}",
+        f"check failed: 15 FIGIs not sent (HTTP {status})",
+    )
+    assert result.results[entries[0].figi].failure == f"check failed: HTTP {status}"
+    for entry in entries[10:]:
+        assert result.results[entry.figi].failure == f"check failed: not sent (HTTP {status})"
+    assert result.results[old.figi].flags == (NAME_DIFFERS,)
+
+
+def test_a_stop_is_logged(caplog: pytest.LogCaptureFixture):
+    caplog.set_level("WARNING")
+    recorder = Recorder(lambda figis, call: Reply(401, {}, b""))
+    run_check(_entries(25), enabled=True, options=Time().options(transport=recorder))
+    assert any("15 FIGIs not sent" in message for message in caplog.messages)
+
+
+@pytest.mark.parametrize("name", ["x" * 513, "bad\udc80name"])
+def test_a_reply_string_that_is_too_long_or_not_utf8_fails_its_batch(name: str):
+    item = {"data": [{"name": name, "marketSector": "Corp"}]}
+    recorder = Recorder(lambda figis, call: Reply(200, {}, json.dumps([item]).encode()))
+    result = run_check(_entries(1), enabled=True, options=Time().options(transport=recorder))
+    assert result.failures == ("check failed: reply shape",)
+
+
+def test_a_reply_string_of_512_characters_is_kept():
+    item = {"data": [{"name": "x" * 512, "marketSector": "Corp"}]}
+    recorder = Recorder(lambda figis, call: Reply(200, {}, json.dumps([item]).encode()))
+    result = run_check(_entries(1), enabled=True, options=Time().options(transport=recorder))
+    assert result.failures == ()
+
+
+def test_only_a_true_bool_switches_the_check_on():
+    recorder = Recorder()
+    options = Time().options(transport=recorder)
+    result = run_check(_entries(1), enabled="false", options=options)  # type: ignore[arg-type]
+    assert result.ran is False and recorder.calls == []
+
+
+def test_the_session_repr_does_not_show_the_key():
+    session = openfigi_check._Session(Recorder(), CheckOptions(), "test-key-0000", 1.0)
+    assert "test-key-0000" not in repr(session)

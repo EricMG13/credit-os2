@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import IO, Any, Final, Protocol
 
 from deploy_vii.inputs.portfolio_export import FIGI as _FIGI_SHAPE
@@ -56,6 +56,8 @@ KEYED_SPACING: Final = 60 / 250
 UNKEYED_SPACING: Final = 60 / 25
 MAX_BATCHES: Final = 1000
 MAX_TRIES: Final = 3
+MAX_FIELD_CHARS: Final = 512
+_STOPS: Final = frozenset({"HTTP 429", "HTTP 401"})
 RETRY_CAP: Final = 60
 _CAP_FAILURE: Final = "check failed: not sent (cap)"
 _NOT_A_FIGI: Final = "check failed: not a FIGI"
@@ -132,7 +134,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _opener() -> urllib.request.OpenerDirector:
-    context = ssl.create_default_context()
+    # Not create_default_context(): that honours SSLKEYLOGFILE and would write TLS secrets to disk.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_default_certs()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     return urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
 
 
@@ -186,7 +191,7 @@ def _lower(items: Sequence[tuple[str, str]] | Any) -> dict[str, str]:
 class _Session:
     transport: Transport
     options: CheckOptions
-    key: str | None
+    key: str | None = field(repr=False)
     spacing: float
     last: float | None = None
 
@@ -223,12 +228,30 @@ def _attempt(body: bytes, headers: Mapping[str, str], session: _Session) -> Repl
     return reply
 
 
+def _string_ok(value: object) -> bool:
+    if not isinstance(value, str):
+        return True
+    if len(value) > MAX_FIELD_CHARS:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _element_ok(element: object) -> bool:
+    if not isinstance(element, dict):
+        return False
+    return all(_string_ok(element.get(name)) for name in ("name", "marketSector", "securityType"))
+
+
 def _item_ok(item: object) -> bool:
     if not isinstance(item, dict):
         return False
     data = item.get("data")
     if isinstance(data, list):
-        return all(isinstance(element, dict) for element in data)
+        return all(_element_ok(element) for element in data)
     return isinstance(item.get("warning"), str) or isinstance(item.get("error"), str)
 
 
@@ -302,12 +325,13 @@ def _run_batches(
     names: Mapping[str, tuple[str, ...]],
     previous: Mapping[str, FigiResult],
     session: _Session,
-) -> tuple[dict[str, FigiResult], list[str], list[str]]:
+) -> tuple[dict[str, FigiResult], list[str], list[str], dict[str, str]]:
+    """Outcomes, failure lines, FIGIs sent, and the FIGIs left unsent by a stop (with why)."""
     outcomes: dict[str, FigiResult] = {}
     failures: list[str] = []
     sent: list[str] = []
     accepted = session.options.accepted_types
-    for batch in batches[:MAX_BATCHES]:
+    for number, batch in enumerate(batches[:MAX_BATCHES], start=1):
         sent.extend(batch)
         try:
             items = _exchange(batch, session)
@@ -323,10 +347,20 @@ def _run_batches(
             failures.append(f"check failed: {reason}")
             for figi in batch:
                 outcomes[figi] = _failed(figi, names[figi], previous.get(figi), failures[-1])
+            if reason in _STOPS:
+                return outcomes, failures, sent, _stopped(batches[number:], reason, failures)
             continue
         for figi, item in zip(batch, items, strict=True):
             outcomes[figi] = _judge(figi, names[figi], item, accepted)
-    return outcomes, failures, sent
+    return outcomes, failures, sent, {}
+
+
+def _stopped(rest: Sequence[Sequence[str]], reason: str, failures: list[str]) -> dict[str, str]:
+    left = {figi: f"check failed: not sent ({reason})" for batch in rest for figi in batch}
+    if left:
+        failures.append(f"check failed: {len(left)} FIGIs not sent ({reason})")
+        logger.warning("OpenFIGI check stopped (%s): %d FIGIs not sent", reason, len(left))
+    return left
 
 
 def _group(entries: Sequence[FigiEntry]) -> tuple[dict[str, tuple[str, ...]], set[str]]:
@@ -362,6 +396,26 @@ def _read_key() -> tuple[str | None, bool]:
     return raw, _KEY_SHAPE.fullmatch(raw) is not None
 
 
+def _assemble(
+    names: Mapping[str, tuple[str, ...]],
+    shared: set[str],
+    outcomes: Mapping[str, FigiResult],
+    skipped: Mapping[str, str],
+    before: Mapping[str, FigiResult],
+) -> dict[str, FigiResult]:
+    """One result per listed FIGI, as stored: sent, skipped (with why) or carried."""
+    results: dict[str, FigiResult] = {}
+    for figi, found in names.items():
+        if not _FIGI_SHAPE.fullmatch(figi):
+            result = _failed(figi, found, before.get(figi), _NOT_A_FIGI)
+        elif figi in skipped:
+            result = _failed(figi, found, before.get(figi), skipped[figi])
+        else:
+            result = outcomes.get(figi) or before[figi]
+        results[figi] = _with_two_issuers(result, figi in shared)
+    return results
+
+
 def run_check(
     entries: Sequence[FigiEntry],
     *,
@@ -370,16 +424,19 @@ def run_check(
     options: CheckOptions = CheckOptions(),  # noqa: B008  (frozen, immutable)
 ) -> CheckResult:
     before = dict(previous or {})
-    if not enabled:
+    if enabled is not True:
         return CheckResult(False, before, (), ())
     key, key_ok = _read_key()
+    names, shared = _group(entries)
     if not key_ok:
         logger.warning("OpenFIGI check not run: %s has an unusable key format", KEY_VARIABLE)
-        return CheckResult(True, before, (KEY_FAILURE,), ())
-    names, shared = _group(entries)
-    valid = [figi for figi in names if _FIGI_SHAPE.fullmatch(figi)]
-    valid_set = set(valid)
-    to_send = [figi for figi in valid if _needs_sending(figi, names[figi], before)]
+        skipped = dict.fromkeys(names, KEY_FAILURE)
+        return CheckResult(True, _assemble(names, shared, {}, skipped, before), (KEY_FAILURE,), ())
+    to_send = [
+        figi
+        for figi in names
+        if _FIGI_SHAPE.fullmatch(figi) and _needs_sending(figi, names[figi], before)
+    ]
     size = _batch_size(key)
     batches = [to_send[start : start + size] for start in range(0, len(to_send), size)]
     transport = options.transport or (
@@ -388,18 +445,11 @@ def run_check(
     session = _Session(
         transport, options, key, KEYED_SPACING if key is not None else UNKEYED_SPACING
     )
-    outcomes, failures, sent = _run_batches(batches, names, before, session)
-    left_out = set(to_send[MAX_BATCHES * size :])
+    outcomes, failures, sent, skipped = _run_batches(batches, names, before, session)
+    left_out = to_send[MAX_BATCHES * size :] if not skipped else []
     if left_out:
         failures.append(f"check failed: {len(left_out)} FIGIs not sent (cap of {MAX_BATCHES})")
         logger.warning("OpenFIGI check: %d FIGIs not sent (cap)", len(left_out))
-    results: dict[str, FigiResult] = {}
-    for figi, found in names.items():
-        if figi not in valid_set:
-            result = _failed(figi, found, before.get(figi), _NOT_A_FIGI)
-        elif figi in left_out:
-            result = _failed(figi, found, before.get(figi), _CAP_FAILURE)
-        else:
-            result = outcomes.get(figi) or before[figi]
-        results[figi] = _with_two_issuers(result, figi in shared)
+        skipped = dict.fromkeys(left_out, _CAP_FAILURE)
+    results = _assemble(names, shared, outcomes, skipped, before)
     return CheckResult(True, results, tuple(failures), tuple(sent))
