@@ -217,16 +217,13 @@ def _issuer_rating(
 ) -> dict[str, Any]:
     picked = _senior(own)
     if picked is not None:
-        agencies, unmapped, combined = _mapped(
-            (a["agency"], a["rating"], a["date"]) for a in picked["ratings"]
-        )
         return {
-            "composite": combined,
-            "bucket": bucket(combined),
+            "composite": picked["composite"],
+            "bucket": picked["compositeBucket"],
             "source": "market",
             "instrument": picked["instrument"],
-            "agencies": agencies,
-            "unmapped": unmapped,
+            "agencies": picked["ratings"],
+            "unmapped": picked.get("unmapped", []),
         }
     written = [
         (r["agency"], r["rating"], r.get("as_of") or None)
@@ -236,7 +233,7 @@ def _issuer_rating(
     agencies, unmapped, combined = _mapped(written)
     out: dict[str, Any] = {
         "composite": combined,
-        "bucket": bucket(combined) if combined != NR else NR,
+        "bucket": bucket(combined),
         "source": RUN_START if combined != NR else None,
         "instrument": None,
         "agencies": agencies,

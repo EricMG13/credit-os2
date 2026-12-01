@@ -28,8 +28,19 @@ export const TYPED_DIRECTION: Readonly<Record<string, "lower" | "higher">> = {
   "notches to next trigger": "higher",
 };
 
+/** The slug `react_frontend/coverage_typed.field_id` writes for a name: casefold, runs of non-[a-z0-9] to "-", trimmed. */
+const slug = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+/** A typed field's reply id is `<module>/coverage-data/<slug of base>`; its base name, or the field as given. */
+function baseName(field: string): string {
+  const parts = field.split("/");
+  if (parts.length !== 3 || parts[1] !== "coverage-data") return field;
+  return Object.keys(TYPED_DIRECTION).find((base) => slug(base) === parts[2]) ?? field;
+}
+
 /** Null when the field has no ruled direction, or a "lower" field is negative at either end (a negative multiple). */
-export function verdict(field: string, value: Dec, change: Dec): "better" | "worse" | "none" | null {
+export function verdict(id: string, value: Dec, change: Dec): "better" | "worse" | "none" | null {
+  const field = baseName(id);
   const wanted = Object.hasOwn(DIRECTION, field)
     ? DIRECTION[field]
     : Object.hasOwn(TYPED_DIRECTION, field)

@@ -124,4 +124,10 @@ describe("trend reads the written period labels (R15-15)", () => {
     expect(verdict("toString", "4", "1")).toBeNull();
     expect(trend("constructor", at("5", "FY2024"), at("4", "FY2023"))?.word).toBe("up");
   });
+  it("a typed field named by its reply id maps back to its base name exactly", () => {
+    expect(trend("cp-1/coverage-data/net-leverage", at("3.0", "FY2024"), at("3.5", "FY2023"))?.word).toBe("better");
+    expect(verdict("cp-1/coverage-data/interest-cover", "4", "1")).toBe("better");
+    expect(verdict("cp-1/coverage-data/net-leverages", "4", "1")).toBeNull();
+    expect(verdict("cp-1/other-group/net-leverage", "4", "1")).toBeNull();
+  });
 });
