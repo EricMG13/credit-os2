@@ -979,11 +979,11 @@ _NAMED_RUN = re.compile(r"\b(?:current|earlier|previous|prior) run\b", re.IGNORE
 
 
 def _names(text: str, labels: Iterable[str]) -> bool:
-    """Whether `text` names one of the pack's `labels`; `Cash` is not named by `free cash flow`
-    or another longer measure."""
+    """Whether `text` names one of the pack's `labels`; `Cash` is not named by `cash flow`,
+    `cash interest`, `cash conversion` or `cash burn`."""
     return any(
         re.search(
-            rf"\b(?<!\bfree ){re.escape(label)}\b(?![ -](?:flows?|interest|conversion|burn)\b)",
+            rf"\b{re.escape(label)}\b(?![ -](?:flows?|interest|conversion|burn)\b)",
             text,
             re.IGNORECASE,
         )
