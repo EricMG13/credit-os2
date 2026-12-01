@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {"periods": [{"label": "FY2023"}, {"label": "FY2024"}], "kinds": ["FY"]},
+    {"periods": [{"label": "FY2024"}, {"label": "LTM Q1 2025"}, {"label": "Q1 2025"}, {"label": "Q4 2024"}], "kinds": ["FY", "LTM", "Quarter"]},
+    {"periods": [{"label": "Q1 2025"}, {"label": "H1 2025"}], "kinds": ["Quarter"]},
+    {"periods": [{"label": "FY2024"}, {"label": "not a period"}], "kinds": ["FY"]},
+    {"periods": [{"label": "Q1 2025"}, {"label": "FY2024"}, {"label": "LTM Q1 2025"}, {"label": "FY2023"}], "kinds": ["FY", "LTM", "Quarter"]},
+    {"periods": [{"label": "FY2025E"}, {"label": "FY2026E"}], "kinds": ["FY"]},
+    {"periods": [{"label": "Period A", "kind": "FY"}, {"label": "Period B", "kind": "LTM"}, {"label": "Period C", "kind": "Q"}], "kinds": ["FY", "LTM", "Quarter"]},
+    {"periods": [{"label": "FY2024", "kind": "H"}, {"label": "FY2023", "kind": "YTD"}], "kinds": []},
+    {"periods": [{"label": "Q1 2025", "kind": "Quarterly"}], "kinds": []},
+    {"periods": [{"label": "Q1 2025", "kind": null}, {"label": "FY2024", "kind": ""}], "kinds": ["FY", "Quarter"]},
+    {"periods": [{"label": "YTD Sep 2025"}, {"label": "PF FY2025"}, {"label": "Sep 2025"}], "kinds": []},
+    {"periods": [], "kinds": []},
+    {"periods": [{"label": "FY2024", "kind": "PF"}], "kinds": []}
+  ]
+}
