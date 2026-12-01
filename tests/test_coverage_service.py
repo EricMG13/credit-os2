@@ -161,3 +161,22 @@ def test_a_desk_store_error_sends_market_null_and_the_rest(
     assert reply["market"] is None and reply["marketError"] == "market data unavailable"
     assert [i["key"] for i in reply["issuers"]] == ["id:northbridge", "id:vsat"]
     assert "malformed" in caplog.text
+
+
+def test_a_signal_store_error_sends_market_null_and_the_rest(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """R15-31: the Signal store's StoreError is a market-side store error like sqlite's."""
+    from deploy_workflow.signal.store import StoreError
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise StoreError("signal store was not made by this build")
+
+    monkeypatch.setattr(coverage.market_desk, "issuer_identities", refuse)
+    desk = Desk(tmp_path, lambda: datetime(2026, 12, 1, 12, tzinfo=UTC))
+    with caplog.at_level("ERROR"):
+        reply = coverage.coverage(_publication(), desk=desk, signal_root=tmp_path)
+    assert reply is not None
+    assert reply["market"] is None and reply["marketError"] == "market data unavailable"
+    assert [i["key"] for i in reply["issuers"]] == ["id:northbridge", "id:vsat"]
+    assert "signal store" in caplog.text

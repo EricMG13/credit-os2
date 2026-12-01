@@ -261,6 +261,20 @@ describe("groupStats", () => {
     expect(g.left).toEqual(["b", "c"]);
     expect(g.stats).toEqual({ count: 3, min: "4", q1: "4", median: "5", q3: "6", max: "6" });
   });
+  it("honours pick.excluded as cohort does (left out by you)", () => {
+    const g = groupStats(
+      [
+        { issuer: "a", value: "1" },
+        { issuer: "b", value: "2" },
+        { issuer: "c", value: "3" },
+        { issuer: "d", value: "100" },
+      ],
+      { excluded: new Set(["d"]) },
+    );
+    expect(g.members.map((m) => m.issuer)).toEqual(["a", "b", "c"]);
+    expect(g.out).toEqual([{ issuer: "d", reason: "left out by you" }]);
+    expect(g.stats?.median).toBe("2");
+  });
   it("gives no statistics under three figures", () => {
     const g = groupStats([
       { issuer: "a", value: "4.0" },

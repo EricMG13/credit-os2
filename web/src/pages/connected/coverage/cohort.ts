@@ -178,7 +178,7 @@ export type GroupStats = {
 /**
  * Statistics over the issuers of one period group for one field, by the cohort rule 2: one (heading,
  * unit) pair chosen as in `cohort`, one stated figure per issuer under it. An issuer with none, with
- * two, or in another unit or heading is left out with a reason, never counted as zero; fewer than three
+ * two, in another unit or heading, or left out by the reader (`pick.excluded`, counted in the pair choice as in `cohort`) is left out with a reason, never counted as zero; fewer than three
  * figures give no statistics.
  */
 export function groupStats(entries: readonly GroupEntry[], pick: Pick = {}): GroupStats {
@@ -198,12 +198,14 @@ export function groupStats(entries: readonly GroupEntry[], pick: Pick = {}): Gro
     }
   }
   const [heading, unit] = choosePair(pairs, pick, "");
+  const excluded = pick.excluded ?? new Set<string>();
   const members: GroupStats["members"] = [];
   const out: GroupStats["out"] = [];
   for (const [issuer, rows] of byIssuer) {
     const under = rows.filter((e) => headingOf(e) === heading);
     const one = under.length === 1 ? under[0] : undefined;
-    if (under.length === 0) out.push({ issuer, reason: "other heading" });
+    if (excluded.has(issuer)) out.push({ issuer, reason: "left out by you" });
+    else if (under.length === 0) out.push({ issuer, reason: "other heading" });
     else if (!one) out.push({ issuer, reason: "more than one figure" });
     else {
       const value = one.value === null ? null : dec(one.value);

@@ -166,6 +166,12 @@ export type Fit = {
   /** Slope, intercept and R² to two places, half away from zero, from exact arithmetic. */
   slope: Dec;
   intercept: Dec;
+  /**
+   * The exact slope and intercept as reduced fractions ("9/10"; a whole number has no denominator; "0" for zero),
+   * for drawing the line so its distances agree with `distances` (R15-30).
+   */
+  slopeExact: string;
+  interceptExact: string;
   /** Null when every y is the same (R² is undefined, not one). */
   r2: Dec | null;
   /** Each point's distance from the line in whole basis points, in the order given. */
@@ -194,6 +200,22 @@ function fractionText(num: bigint, den: bigint): string | undefined {
   if (num === 0n) return undefined;
   const g = gcd(num < 0n ? -num : num, den);
   return `${(num / g).toString()}/${(den / g).toString()}`;
+}
+
+/** num/den (den > 0) as a reduced fraction text; "0" for zero and no denominator for a whole number. */
+function exactText(num: bigint, den: bigint): string {
+  const f = fractionText(num, den);
+  if (f === undefined) return "0";
+  return f.endsWith("/1") ? f.slice(0, -2) : f;
+}
+
+/**
+ * A coefficient as drawn (A-2): its two-place text, except a non-zero value that rounds to zero is
+ * "<0.01" (or "–<0.01" below zero), never "0". `exact` is the matching `slopeExact` / `interceptExact`.
+ */
+export function drawnCoefficient(rounded: Dec, exact: string): string {
+  if (rounded !== "0" || exact === "0") return rounded;
+  return exact.startsWith("-") ? "–<0.01" : "<0.01";
 }
 
 /**
@@ -239,6 +261,8 @@ export function fitLine(points: readonly FitPoint[], yUnit: "bps" | "percent"): 
     count: points.length,
     slope: roundedRatio(a, b, 2),
     intercept: roundedRatio(sy * b - a * sx, n * b * unit, 2),
+    slopeExact: exactText(a, b),
+    interceptExact: exactText(sy * b - a * sx, n * b * unit),
     r2: varY === 0n ? null : roundedRatio(a * a, b * varY, 2),
     distances,
   };

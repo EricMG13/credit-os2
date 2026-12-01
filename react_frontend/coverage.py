@@ -14,7 +14,9 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT, STATED_GAP
+from deploy_workflow.signal.store import StoreError
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from react_frontend import coverage_market, coverage_peers, coverage_periods, coverage_typed
@@ -557,7 +559,7 @@ def _market(
             ),
             None,
         )
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError, StoreError):
         _LOG.exception("Coverage: the market store could not be read")
         return None, MARKET_UNAVAILABLE
 
@@ -659,9 +661,9 @@ def coverage(
         if matched is not None and (fact.get("typed") or "mappedFrom" in fact):
             fact["group"] = where[(fact["issuer"], matched)][0]
     refused = {
-        str(text).split(": context not used", 1)[0]
+        str(text).split(CONTEXT_NOT_USED, 1)[0]
         for text in snapshot["catalogue"].get("issues") or ()
-        if ": context not used" in str(text)
+        if CONTEXT_NOT_USED in str(text)
     }
     unread = {key for key, run in newest_run.items() if records[run]["folder"] in refused}
     market, market_error = _market(desk, snapshot, signal_root, start, unread)
