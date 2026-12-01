@@ -1,7 +1,7 @@
 import path from "node:path";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { fixtureEntry } from "./markdown.fixture";
+import { fixtureEntry, sectionsOf } from "./markdown.fixture";
 import { renderValidationPage } from "./validation.fixture";
 
 afterEach(cleanup);
@@ -103,4 +103,74 @@ it("preserves the Northbridge register gap and written 3.1x without inferring cl
   expect(minor.parentElement).toHaveTextContent("Minor1");
   fireEvent.click(minor);
   expect(screen.getByRole("dialog")).toHaveTextContent("MINOR");
+});
+
+it("keeps unavailable clearance, the written register gap and authored counts in Table view", () => {
+  renderValidationPage(proof());
+  const clearance = within(region("Clearance"));
+  fireEvent.click(clearance.getByRole("button", { name: /Table view: Clearance status/ }));
+  const table = within(clearance.getByRole("table"));
+  const status = within(table.getByRole("row", { name: /Status/ }));
+  fireEvent.click(status.getByRole("button", { name: /sources.*gap/i }));
+  expect(screen.getByRole("dialog")).toHaveTextContent(
+    "This page could not read a clearance status.",
+  );
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+  const gaps = within(table.getByRole("row", { name: /Gap register/ }));
+  fireEvent.click(gaps.getByRole("button", { name: /sources.*gap/i }));
+  const register = within(screen.getByRole("dialog"));
+  expect(register.getByText("Not supplied: nothing to report")).toBeVisible();
+  expect(register.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    `/report/run#evidence/fixture%2FCP-5~${identity.sha256}-49`,
+  );
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+  for (const [severity, value, line] of [
+    ["Critical", "0", 41],
+    ["Material", "0", 42],
+    ["Minor", "1", 43],
+  ] as const) {
+    const row = within(table.getByRole("row", { name: new RegExp(severity) }));
+    expect(row.getByRole("cell", { name: value })).toBeVisible();
+    fireEvent.click(
+      row.getByRole("button", {
+        name: `Show sources for the recorded ${severity.toLowerCase()} count`,
+      }),
+    );
+    const drawer = within(screen.getByRole("dialog"));
+    expect(drawer.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+      "href",
+      `/report/run#evidence/fixture%2FCP-5~${identity.sha256}-${String(line)}`,
+    );
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  }
+});
+
+it("does not choose a standard None register over a second register in the legacy schema", () => {
+  const entry = proof();
+  entry.sections = sectionsOf(`## Findings
+### Bottom line
+Committee use is limited.
+
+### Integrity gaps
+| Gap | Why it matters | Affected modules | Severity | Action |
+| --- | --- | --- | --- | --- |
+| None | – | – | – | – |
+
+## Gaps
+| ID | Severity or disposition | Affected conclusion or decision | What remains unresolved and why it matters | Required correction or evidence |
+| --- | --- | --- | --- | --- |
+| Test-01 | CRITICAL; Open | Binding capacity | Governing agreement missing | Obtain the executed agreement |
+`);
+  renderValidationPage(entry);
+  const remediation = within(region("Remediation"));
+  expect(remediation.queryByText("No gap actions are listed.")).toBeNull();
+  fireEvent.click(remediation.getByRole("button", { name: /sources.*gap/i }));
+  const drawer = screen.getByRole("dialog");
+  expect(drawer).toHaveTextContent(
+    "This page found more than one list of gap actions and read none of them.",
+  );
+  expect(drawer).not.toHaveTextContent("Obtain the executed agreement");
 });

@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { moduleName } from "../../api";
 import { GapPattern } from "../overview/figureParts";
+import { PublishedSource } from "../PublishedTrace";
 import { Tile } from "../overview/Tile";
 import { slotSections } from "./foundation/financialSlots";
 import { FigureTile, GapTile } from "./kit/LeadFrame";
@@ -8,7 +9,7 @@ import { GapChip } from "./kit/marks/GapSlot";
 import { svgId } from "./kit/marks/text";
 import { IN_EVIDENCE } from "./kit/reader";
 import { slotPassages } from "./kit/slotContent";
-import { MapTile, Trace } from "./parts";
+import { MapTile, TableRegion, Trace } from "./parts";
 import { drawsNothing, leadHref, mapOf } from "./read";
 import type { Lead, LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 import {
@@ -169,27 +170,44 @@ function registerNote(name: string, state: string) {
   return null;
 }
 
-/** The note for the contradictions register: none when the module's own map of contradiction is drawn. */
-const contradictionsNote = (found: Issues) =>
-  found.mapped && found.contradictions.state === "absent"
-    ? null
-    : registerNote("contradictions", found.contradictions.state);
-
 function placeholderNote(placeholders: Issues["placeholders"]) {
   return placeholders.length
     ? ` It reads: ${placeholders.map(({ reason }) => reason).join("; ")}.`
     : "";
 }
 
-function registerNotes(found: Issues) {
-  const { gaps, contradictions, placeholders } = found;
+type RegisterNote = { label: string; reason: string; line?: number };
+
+function registerNotes({ gaps, contradictions, placeholders, mapped }: Issues): RegisterNote[] {
   const why = placeholderNote(placeholders);
-  if (gaps.state === "absent" && contradictions.state === "absent" && !found.mapped)
-    return [`This page could not read a list of gaps or contradictions.${why}`];
+  const gapLine =
+    gaps.state === "unreadable"
+      ? gaps.line
+      : gaps.state === "absent"
+        ? placeholders[0]?.line
+        : undefined;
+  if (gaps.state === "absent" && contradictions.state === "absent" && !mapped)
+    return [
+      {
+        label: "Issue registers",
+        reason: `This page could not read a list of gaps or contradictions.${why}`,
+        line: gapLine,
+      },
+    ];
+
+  const notes: RegisterNote[] = [];
   const missingGaps = registerNote("gaps", gaps.state);
-  return [missingGaps ? `${missingGaps}${why}` : null, contradictionsNote(found)].filter(
-    (note) => note !== null,
-  );
+  if (missingGaps)
+    notes.push({ label: "Gap register", reason: `${missingGaps}${why}`, line: gapLine });
+  const missingContradictions = registerNote("contradictions", contradictions.state);
+  if (missingContradictions && !(mapped && contradictions.state === "absent")) {
+    notes.push({
+      label: "Contradiction register",
+      reason: missingContradictions,
+      line: contradictions.state === "unreadable" ? contradictions.line : undefined,
+    });
+  }
+  return notes;
 }
 
 function emptyRegisters({ gaps, contradictions, total }: Issues) {
@@ -206,7 +224,7 @@ function IssueList({
   href,
 }: {
   found: Issues;
-  notes: string[];
+  notes: RegisterNote[];
   href: ReturnType<typeof leadHref>;
 }) {
   const empty = emptyRegisters(found);
@@ -259,21 +277,73 @@ function IssueList({
           ))}
         </ul>
       )}
-      {notes.map((note) => (
-        <GapChip key={note} reason={note} />
+      {notes.map(({ label, reason }) => (
+        <GapChip key={label} reason={reason} />
       ))}
     </div>
   );
 }
 
-/** The issues as table rows: the severity word, the kind and what the issue says. */
-const issueRows = (found: Issues) =>
+type ClearanceRow = {
+  label: string;
+  value: string | null;
+  line?: number;
+  reason?: string;
+  source?: string;
+};
+
+const CLEARANCE_TABLE = "Clearance status, issues and module integrity";
+const countSource = (severity: string) => `the recorded ${severity.toLowerCase()} count`;
+
+/** The severity, kind and written subject, with the register row's source. */
+const issueRows = (found: Issues): ClearanceRow[] =>
   found.groups.flatMap((group) =>
-    group.issues.map((issue) => [
-      group.severity.word,
-      `${KIND_WORD[issue.kind]}: ${issueWords(issue.text) ?? "Not stated"}`,
-    ]),
+    group.issues.map((issue) => {
+      const subject = issueWords(issue.text);
+      return {
+        label: group.severity.word,
+        value: `${KIND_WORD[issue.kind]}: ${subject ?? "Not stated"}`,
+        line: issue.line,
+        source: subject ?? KIND_WORD[issue.kind],
+      };
+    }),
   );
+
+function clearanceTable(rows: ClearanceRow[], href: ReturnType<typeof leadHref>) {
+  const head = ["Item", "Value"];
+  return {
+    // FigureTile keeps the same switch and source pane. Its table variant adds each row's trace.
+    table: {
+      caption: CLEARANCE_TABLE,
+      headers: head,
+      rows: rows.map(({ label, value }) => [label, value ?? "–"]),
+    },
+    wrapTable: () => (
+      <TableRegion
+        label={CLEARANCE_TABLE}
+        table={{
+          head,
+          endHeading: "Source",
+          rows: rows.map(({ label, value, line, source, reason }) => ({
+            label,
+            cells: [value],
+            end: reason ? (
+              <PublishedSource
+                href={href(line)}
+                name={source ?? label}
+                context={{ heading: label, statement: "", details: [], notes: { gaps: [reason] } }}
+              >
+                View source
+              </PublishedSource>
+            ) : line === undefined ? undefined : (
+              <Trace href={href(line)} name={source ?? label} />
+            ),
+          })),
+        }}
+      />
+    ),
+  };
+}
 
 function clearanceSlot(props: LeadProps): ModuleSlotContent {
   const { entry } = props;
@@ -287,18 +357,47 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
   // Confidence inputs even when the status is unavailable.
   const counts = verdict?.decisionSentence ? [] : writtenCounts(entry);
   const href = leadHref(props);
-  const rows = [
-    ...(verdict?.status
-      ? [["Status", [verdict.status, verdict.scope].filter(Boolean).join(" ")]]
+  const statusReason = gap?.reason ?? CLEARANCE_UNREAD;
+  const rows: ClearanceRow[] = [
+    verdict?.status
+      ? {
+          label: "Status",
+          value: [verdict.status, verdict.scope].filter(Boolean).join(" "),
+          line: verdict.line,
+        }
+      : { label: "Status", value: null, reason: statusReason, line: gap?.line },
+    ...(verdict?.evaluated ? [{ label: "Evaluated set", value: verdict.evaluated }] : []),
+    ...(verdict?.notEvaluated ? [{ label: "Not evaluated", value: verdict.notEvaluated }] : []),
+    ...(verdict?.limit ? [{ label: "Scope", value: verdict.limit }] : []),
+    ...(verdict?.after
+      ? [{ label: "Clearance note", value: verdict.after.text, line: verdict.after.line }]
       : []),
-    ...(verdict?.evaluated ? [["Evaluated set", verdict.evaluated]] : []),
-    ...(verdict?.notEvaluated ? [["Not evaluated", verdict.notEvaluated]] : []),
-    ...(verdict?.limit ? [["Scope", verdict.limit]] : []),
-    ...(verdict?.after ? [["Clearance note", verdict.after.text]] : []),
-    ...counts.map(({ severity, value }) => [severity, value]),
+    ...notes.map((note) => ({ ...note, value: null })),
+    ...(found.gaps.state === "none"
+      ? [{ label: "Gap register", value: "No gaps are listed.", line: found.gaps.line }]
+      : []),
+    ...(found.contradictions.state === "none"
+      ? [
+          {
+            label: "Contradiction register",
+            value: "No contradictions are listed.",
+            line: found.contradictions.line,
+          },
+        ]
+      : []),
+    ...counts.map(({ severity, value, line }) => ({
+      label: severity,
+      value,
+      line,
+      source: countSource(severity),
+    })),
     ...issueRows(found),
-    ...(integrity?.map((item) => [item.name, item.result]) ?? []),
+    ...(integrity?.map(({ name, result, line }) => ({ label: name, value: result, line })) ?? []),
   ];
+  const table =
+    verdict || found.total > 0 || counts.length > 0 || integrity
+      ? clearanceTable(rows, href)
+      : undefined;
   const registerLines = [found.gaps, found.contradictions].flatMap((register) =>
     "line" in register ? [register.line] : [],
   );
@@ -320,20 +419,12 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
         title="Clearance"
         line={verdict?.line ?? gap?.line ?? found.placeholders[0]?.line}
         source="the clearance status"
-        table={
-          rows.length
-            ? {
-                caption: "Clearance status, issues and module integrity",
-                headers: ["Item", "Value"],
-                rows,
-              }
-            : undefined
-        }
+        {...table}
       >
         {verdict ? (
           <ClearanceStatus verdict={verdict} href={href} />
         ) : (
-          <GapChip reason={gap?.reason ?? CLEARANCE_UNREAD} />
+          <GapChip reason={statusReason} />
         )}
         {counts.length > 0 && (
           <dl className="flex flex-wrap gap-x-6 gap-y-2">
@@ -341,7 +432,7 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
               <div key={severity} className="flex items-center gap-2">
                 <dt className="text-small text-text-secondary">{severity}</dt>
                 <dd className="text-small font-medium text-text-primary tabular-nums">{value}</dd>
-                <Trace href={href(line)} name={`the recorded ${severity.toLowerCase()} count`} />
+                <Trace href={href(line)} name={countSource(severity)} />
               </div>
             ))}
           </dl>

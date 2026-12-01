@@ -186,13 +186,14 @@ function affectedOf(cell: string | undefined, whole = false): Issue["affected"] 
 }
 
 function readRegister(entry: OutputEntry, specs: Spec[], kind: "gap" | "contradiction"): Register {
-  const located = specs.map((item) => ({ item, found: locate(entry, item.headers) }));
-  const hit = located.find(({ found }) => found.state !== "absent") ?? located[0];
-  const found = hit?.found;
-  const spec = hit?.item;
-  if (!found || !spec) return { state: "absent" };
-  if (found.state !== "found") return found;
-  const { table } = found;
+  const matching = allTables(entry).flatMap(({ table }) => {
+    const spec = specs.find(({ headers }) => headers.every((name) => table.headers.includes(name)));
+    return spec ? [{ spec, table }] : [];
+  });
+  if (matching.length > 1) return { state: "duplicate" };
+  const [only] = matching;
+  if (!only) return { state: "absent" };
+  const { spec, table } = only;
   const rows = table.rows.filter((row) => !noneRow(row));
   const [none] = table.rows.filter(noneRow);
   if (rows.length === 0)
