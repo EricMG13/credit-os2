@@ -1,7 +1,14 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { EVENT_HEADERS, eventLane, eventRecords } from "./EventLane";
-import { KEY_EVENTS, KEY_GAPS, KEY_ORDER, KEY_YEARS, type KeyEvent } from "./EventLane.fixture";
+import {
+  DATE_LABELS,
+  KEY_EVENTS,
+  KEY_GAPS,
+  KEY_ORDER,
+  KEY_YEARS,
+  type KeyEvent,
+} from "./EventLane.fixture";
 
 const cells = (e: KeyEvent) => [
   e.date,
@@ -40,6 +47,11 @@ function markerOf(index: number) {
 const strip = () => screen.getByRole("group", { name: "Events by year" });
 const list = () => screen.getByRole("group", { name: "Events in date order" });
 const yearLabel = (n: number) => (n === 1 ? "1 event" : `${String(n)} events`);
+const dateLabel = (date: string) => {
+  const label = DATE_LABELS[date];
+  if (label === undefined) throw new Error(`No display answer key for ${date}`);
+  return label;
+};
 
 it.each(["constructor", "toString", "valueOf"])(
   "ignores inherited precision name %s safely",
@@ -69,7 +81,7 @@ it("draws one marker and one list item per event, each marker pointing at a dist
 });
 
 it.each(KEY_EVENTS.map((event, index) => [event.event + " " + event.date, event, index] as const))(
-  "draws every module-written string of %s once, in the right year group",
+  "draws the wording and display dates of %s once, in the right year group",
   (_name, key, index) => {
     draw();
     const item = within(listItemOf(index));
@@ -78,16 +90,20 @@ it.each(KEY_EVENTS.map((event, index) => [event.event + " " + event.date, event,
     const panelEl = panelOf(index);
     const panel = within(panelEl);
     expect(panel.getAllByText(key.status, { exact: true })).toHaveLength(1);
-    expect(panel.getAllByText(`Published ${key.published}`, { exact: true })).toHaveLength(1);
+    expect(
+      panel.getAllByText(`Published ${dateLabel(key.published)}`, { exact: true }),
+    ).toHaveLength(1);
     expect(panel.getAllByText(key.source, { exact: true })).toHaveLength(1);
-    expect(item.getAllByText(`${key.date} · ${key.precision}`, { exact: true })).toHaveLength(1);
+    expect(
+      item.getAllByText(`${dateLabel(key.date)} · ${key.precision}`, { exact: true }),
+    ).toHaveLength(1);
     expect(
       item.queryAllByText(key.category, { exact: true }).filter((el) => !panelEl.contains(el)),
     ).toHaveLength(1);
     expect(listItemOf(index).querySelectorAll(".sr-only")).toHaveLength(0);
     const marker = markerOf(index);
     expect(marker).toHaveAccessibleName(
-      `${key.event}, ${key.date}, ${key.precision}, ${key.status}`,
+      `${key.event}, ${dateLabel(key.date)}, ${key.precision}, ${key.status}`,
     );
     expect(marker).toHaveAttribute("data-event-category", key.category);
     expect(marker).toHaveAttribute("data-event-precision", key.precision);
@@ -151,7 +167,7 @@ it("orders the markers inside each year group like the key", () => {
     expect(labels).toEqual(
       ordered
         .filter((e) => e.year === year)
-        .map((e) => `${e.event}, ${e.date}, ${e.precision}, ${e.status}`),
+        .map((e) => `${e.event}, ${dateLabel(e.date)}, ${e.precision}, ${e.status}`),
     );
   });
 });
