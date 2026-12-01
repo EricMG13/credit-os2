@@ -615,3 +615,59 @@ def test_loopback_forward_requires_flag_and_loopback_host(monkeypatch: pytest.Mo
     with pytest.raises(TransportError):
         # The opt-in loopback path is restricted to 127.0.0.1/localhost.
         _https_forward("http://example.com/v1/responses", {}, {"x": 1})
+
+
+def test_conflicting_service_tier_is_refused_before_upstream(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    called: list[object] = []
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        called.append(1)
+        return 200, {"id": "resp", "usage": {}}
+
+    status, _ = handle_responses(
+        cfg(db), {"model": "gpt-test", "input": "hi", "service_tier": "flex"}, forward=forward
+    )
+    assert status == 403
+    assert not called
+
+
+def test_service_tier_is_forced_to_standard(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    seen: dict[str, object] = {}
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        seen["body"] = body
+        return 200, {"id": "resp", "usage": {"input_tokens": 1, "output_tokens": 1}}
+
+    status, _ = handle_responses(cfg(db), {"model": "gpt-test", "input": "hi"}, forward=forward)
+    assert status == 200
+    assert seen["body"]["service_tier"] == "default"
+
+
+def test_pilot_reservation_is_168_thousandths() -> None:
+    from tools.dev_meter import Price, cost_snapshot
+
+    # gpt-6.2-sol Standard: $2.00/M in, $10.00/M out; 64k in / 4k out => $0.168.
+    _minimum, maximum = cost_snapshot(
+        Price(2_000, 10_000), 0, 0, max_input_tokens=64_000, max_output_tokens=4_000
+    )
+    assert maximum == 168
+
+
+def test_set_deadline_is_recorded(tmp_path: Path) -> None:
+    import time
+
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "0", "1").returncode == 0
+    expires = str(int(time.time()) + 15 * 60)
+    assert call(db, "set-deadline", "metered-run", expires).returncode == 0
+    assert call(db, "set-deadline", "metered-run", "1").returncode == 2  # past deadline refused

@@ -375,6 +375,23 @@ def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit({"ok": True, "run": args.run, "cap": args.cap, "project_cap": args.project_cap})
 
 
+def set_deadline(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    """Set (or replace) a run's wall-clock deadline; reject a past deadline."""
+    if args.expires <= int(time.time()):
+        raise ValueError("deadline must be in the future")
+    db.execute("BEGIN IMMEDIATE")
+    row = db.execute("SELECT id FROM runs WHERE id=?", (args.run,)).fetchone()
+    if row is None:
+        raise ValueError("unknown run")
+    db.execute(
+        "INSERT INTO deadlines VALUES(?,?) ON CONFLICT(run) DO UPDATE SET expires=excluded.expires",
+        (args.run, args.expires),
+    )
+    event(db, args.run, f"deadline:{args.run}", "deadline", {"expires": args.expires})
+    db.commit()
+    emit({"ok": True, "run": args.run, "expires": args.expires})
+
+
 def valid_route(route: object) -> bool:
     if not (
         isinstance(route, dict)
@@ -920,6 +937,9 @@ def arguments() -> argparse.Namespace:
     budget.add_argument("run")
     budget.add_argument("cap", type=int)
     budget.add_argument("project_cap", type=int)
+    deadline = sub.add_parser("set-deadline")
+    deadline.add_argument("run")
+    deadline.add_argument("expires", type=int)
     return parser.parse_args()
 
 
@@ -939,6 +959,7 @@ def main() -> int:
         "merged": merged_run,
         "metered-policy": add_metered_policy,
         "set-budget": set_budget,
+        "set-deadline": set_deadline,
     }
     try:
         args = arguments()
