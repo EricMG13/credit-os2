@@ -51,6 +51,16 @@ function draw(
   );
 }
 
+/** Axis labels grouped by the row (y) they are drawn on, each row left to right. */
+function byRow(nodes: Element[]) {
+  const rows = new Map<string, Element[]>();
+  for (const node of nodes) {
+    const y = node.getAttribute("y") ?? "";
+    rows.set(y, [...(rows.get(y) ?? []), node]);
+  }
+  return [...rows.values()];
+}
+
 it("joins a case only between consecutive published years and hatches the year it does not publish", () => {
   const { container } = draw(
     measureOf(
@@ -650,7 +660,7 @@ it("says a row with reported figures and no forecast period has no forecast peri
   expect(screen.getByText("The model's net leverage row has no forecast period.")).toBeVisible();
 });
 
-it("leaves out an axis period label that would print over a neighbour, keeping the first and the latest", () => {
+it("moves an axis period label that would print over a neighbour to another row, dropping none", () => {
   // The real replay run's axis: reported years, two last-twelve-months periods, then the forecast.
   const labels = [
     "FY2023",
@@ -688,19 +698,18 @@ it("leaves out an axis period label that would print over a neighbour, keeping t
     (node) => node.textContent !== "",
   );
   const names = shown.map((node) => node.getAttribute("data-axis-period"));
-  // The axis ends on the unplaced "Prior LTM"; the first period and that last one are kept.
-  expect(names).toContain("FY2023");
-  expect(names).toContain("Prior LTM");
-  expect(names.length).toBeLessThan(labels.length);
-  shown.slice(1).forEach((b, at) => {
-    const a = shown[at];
-    if (!a) throw new Error("no neighbour");
-    const half = (a.textContent.length + b.textContent.length) / 2;
-    // 12 px mono text advances 7 px a character (hand-written, below the real 7.2).
-    expect(Number(b.getAttribute("x")) - Number(a.getAttribute("x"))).toBeGreaterThanOrEqual(
-      half * 7,
-    );
-  });
+  expect([...names].sort()).toEqual([...labels].sort()); // S3-T12: no column label is dropped
+  // Labels on one row stay clear of each other: 12 px mono text advances 7 px a character.
+  for (const row of byRow(shown)) {
+    row.slice(1).forEach((b, at) => {
+      const a = row[at];
+      if (!a) throw new Error("no neighbour");
+      const half = (a.textContent.length + b.textContent.length) / 2;
+      expect(Number(b.getAttribute("x")) - Number(a.getAttribute("x"))).toBeGreaterThanOrEqual(
+        half * 7,
+      );
+    });
+  }
 });
 
 // Spec 1.1: row headers read `FY26E`. Spec 1.2: a multiple is drawn at two places, half-up on the
