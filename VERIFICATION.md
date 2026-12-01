@@ -970,11 +970,6 @@ focus and blur. The marker and row still receive their own activation callbacks.
   from search extracts where the report says so. `confidence-review` was a self-check of the
   measures against the prepared instructions; `rewrite-tournament` was not run (one small tool).
 
-## 2026-11-25 — Offline replay
-
-- PR 97 verified 75 TransDigm views across 15 module pages and Forecast. The final integrated web suite passed 8,939 checks. Git history retains the detailed run and test record.
-- The written downside interest basis differs from the calculation grid. Preserve both figures and trace their separate inputs.
-
 ## 2026-12-01 — Redo R09 · Financial foundation
 
 - Wave 2 base `0013432184c8382fd84d61b46af28a1bc6bc45b4` includes R04 #276 and R05 #277.
@@ -996,3 +991,7 @@ focus and blur. The marker and row still receive their own activation callbacks.
 ## 2026-12-01 — Redo R10 Fundamental credit
 
 - Fixed ranked findings, transmission and outlook slots from tested `370d6e6ed` on `19c34c417`. The retained TransDigm and synthetic Northbridge reports passed source, keyboard and layout checks in Chrome and Edge. The eight captures match the approved Kit. Redo N-63. USD 0.
+
+## 2026-12-01 — Redo R14 market settings
+
+- R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.

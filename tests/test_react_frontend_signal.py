@@ -3,7 +3,7 @@
 One process: each test starts the application's own server on a loopback port over a temporary
 shared folder and talks to ``/signal/api/*`` through that port; Signal's store is the one under
 that folder. No test starts Signal's background loop against the network: ``make_server`` starts no
-thread at all, and the tests of ``serve`` replace the loop's pass with a recorder. SYNTHETIC where
+Signal thread, and the tests of ``serve`` replace the loop's pass with a recorder. SYNTHETIC where
 the AI pass is concerned: the environments, the ruling folder and the model factory are fakes
 written here; no key is real and no model is built or called. Expected values are written by hand,
 never computed from the code under test.

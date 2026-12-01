@@ -3,6 +3,7 @@ import { PageHeader } from "../../shell/PageHeader";
 import { TextLink } from "../run/TextLink";
 import { profileName, readAccount } from "./account";
 import { request } from "./api";
+import { MarketFileSettings } from "./MarketFileSettings";
 import { useResource } from "./useResource";
 
 const sectionTitle = "font-display text-h3 text-text-primary";
@@ -135,6 +136,7 @@ function SignedInSettings({ signal }: { signal: boolean }) {
       </section>
       {signal && <SignalPreferences signedIn />}
       {signal && admin && <Administration local={account.local === true} />}
+      {admin && <MarketFileSettings />}
       {!signal && admin && (
         <p className={copy}>Signal administration and the pending source count are unavailable.</p>
       )}
