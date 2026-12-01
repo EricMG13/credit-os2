@@ -68,7 +68,14 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
-from deploy_workflow.changes import CHART_MEASURES, decimal, number, same_period
+from deploy_vii.period_order import PeriodClass, parse_period
+from deploy_workflow.changes import (
+    CHART_MEASURES,
+    FISCAL_YEAR_PERIOD,
+    decimal,
+    number,
+    same_period,
+)
 from deploy_workflow.credit_os_catalogue import definition_key, period_order
 from deploy_workflow.credit_os_chips import (
     BASIS_COMPARISON,
@@ -976,12 +983,24 @@ def _trajectory_citations(rows: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 # The balances: stated at a date, so periods of different length still compare. Every other label
-# (flows and the ratios built on them, and any label not listed) needs periods of one span.
+# (flows and the ratios built on them, and any label not listed) needs periods of one known length.
 _STOCK_LABELS = frozenset(
     column.casefold()
     for key, _, column in CHART_MEASURES
     if key in ("cash", "undrawn", "gross_debt", "net_debt")
 )
+
+
+def _flow_length(period: str) -> str | None:
+    """The length a period's written form states: a fiscal year (with or without its date), or
+    an explicit year, half or quarter. None where it states none: a bare date, a month label
+    (`9M` and `3M` both read as one) or any year-to-date label."""
+    if FISCAL_YEAR_PERIOD.fullmatch(period.strip()):
+        return "year"
+    parsed = parse_period(period)
+    if parsed is None or parsed.period_class is PeriodClass.YTD:
+        return None
+    return None if parsed.span in ("date", "month") else parsed.span
 
 
 def _observed_trend(previous: Mapping[str, Any], point: Mapping[str, Any]) -> str | None:
@@ -996,8 +1015,11 @@ def _observed_trend(previous: Mapping[str, Any], point: Mapping[str, Any]) -> st
     earlier, later = (period_order(period) for period in periods)
     if earlier is None or later is None or earlier[0] != later[0] or earlier[1:4] >= later[1:4]:
         return None
-    spans_differ = point["label"].casefold() not in _STOCK_LABELS and earlier[4] != later[4]
-    if same_period(*periods) or spans_differ:  # a restatement of one period is no movement
+    lengths = {_flow_length(period) for period in periods}
+    unmatched = point["label"].casefold() not in _STOCK_LABELS and (
+        None in lengths or len(lengths) > 1
+    )
+    if same_period(*periods) or unmatched:  # a restatement of one period is no movement
         return None
     if previous.get("value") is None or point.get("value") is None:
         return None

@@ -299,3 +299,50 @@ def test_the_trajectory_heading_is_counted_with_trailing_space():
     assert cp8_issues(spaced, HISTORY_PACK) == ()
     hidden = HANDOFF + "\n## Sources\n### Cross-run trajectory & summary \n"
     assert "The cross-run trajectory belongs in Findings." in cp8_issues(hidden, HISTORY_PACK)
+
+
+@pytest.mark.parametrize("label", ["Free cash flow", "Net debt / EBITDA", "EBITDA / cash interest"])
+@pytest.mark.parametrize(
+    ("earlier", "later"),
+    [
+        ("FY2024 / 2024-09-30", "2025-03-31"),  # fiscal year, then an interim date
+        ("FY2024", "2025-03-31"),
+        ("2024-03-31", "2025-03-31"),  # neither bare date states a length
+        ("2024-09-30", "FY2025 / 2025-09-30"),
+        ("9M 2024", "3M 2025"),  # one span name, two lengths
+        ("Q3 YTD 2024", "Q1 YTD 2025"),
+        ("YTD 2024", "YTD 2025"),
+    ],
+)
+def test_a_flow_series_supports_no_direction_where_lengths_are_not_known_to_match(
+    label, earlier, later
+):
+    text, pack = _last_two(
+        {"value": "400", "period": earlier}, {"value": "100", "period": later}, label
+    )
+    text = text.replace(f"{label} rose.", f"{label} fell.")
+    assert cp8_issues(text, pack)
+    assert cp8_issues(text.replace(f"{label} fell.", ""), pack) == ()
+
+
+@pytest.mark.parametrize(
+    ("earlier", "later"),
+    [
+        ("FY2024 / 2024-09-30", "FY2025 / 2025-09-30"),
+        ("FY2024", "FY2025 / 2025-09-30"),
+        ("FY2024 / 2024-09-30", "FY2025"),
+        ("H1 2024", "H1 2025"),
+    ],
+)
+def test_a_flow_series_supports_a_direction_between_periods_of_known_equal_length(earlier, later):
+    text, pack = _last_two(
+        {"value": "400", "period": earlier}, {"value": "100", "period": later}, "Free cash flow"
+    )
+    assert cp8_issues(text.replace("Free cash flow rose.", "Free cash flow fell."), pack) == ()
+
+
+def test_a_stock_series_supports_a_direction_from_a_fiscal_year_to_an_interim_date():
+    text, pack = _last_two(
+        {"value": "0", "period": "FY2024 / 2024-09-30"}, {"value": "60.00", "period": "2025-03-31"}
+    )
+    assert cp8_issues(text, pack) == ()
