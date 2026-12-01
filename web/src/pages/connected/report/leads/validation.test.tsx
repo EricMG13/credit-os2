@@ -10,7 +10,7 @@ import { cp5Entry } from "./fixtures/load";
 import { fixtureEntry } from "./markdown.fixture";
 import { ClearanceLead } from "./validation";
 import { renderValidationSlots } from "./validation.fixture";
-import { clearance, gapRegister, issues, moduleIntegrity } from "./validationData";
+import { clearance, gapRegister, issues, moduleIntegrity, withoutCounts } from "./validationData";
 
 afterEach(cleanup);
 
@@ -124,6 +124,60 @@ describe("clearance", () => {
   it("treats a stated gap in the Status row as no verdict", () => {
     const gap = cp5(tbl("V", ["Item", "Value"], ["Status", "Not supplied: not assessed"]));
     expect(clearance(gap)).toBeNull();
+  });
+});
+
+describe("the clearance decision's count clauses", () => {
+  const limit = (rest: string) =>
+    clearance(cp5(text("Clearance decision", "CLEARANCE DECISION: Fail. " + rest)))?.limit?.text;
+  it("cuts count clauses by span and keeps every other character as written", () => {
+    expect(limit("Cover is 3.1x. Critical Issues: 1.")).toBe("Cover is 3.1x.");
+    expect(limit("U.S. holders excluded. Minor Issues: 2.")).toBe("U.S. holders excluded.");
+    expect(limit("Cover is 3.1x.\nCritical Issues: 1.\nCommittee Use: Blocked.")).toBe(
+      "Cover is 3.1x. Committee Use: Blocked.",
+    );
+    expect(limit("Material Issues: 1 (covenant). Committee Use: Blocked.")).toBe(
+      "Committee Use: Blocked.",
+    );
+    expect(limit("Critical Issues: one. Committee Use: Blocked.")).toBe("Committee Use: Blocked.");
+    expect(limit("Critical Issues: 1; Material Issues: 1. Committee Use: Blocked.")).toBe(
+      "Committee Use: Blocked.",
+    );
+  });
+  it("keeps clauses that are not severity counts", () => {
+    expect(limit("Critical path: 3.")).toBe("Critical path: 3.");
+    expect(limit("Minor amendments were made.")).toBe("Minor amendments were made.");
+    expect(limit("Cover is 3.1x. Held for the U.S. notes; review again.")).toBe(
+      "Cover is 3.1x. Held for the U.S. notes; review again.",
+    );
+  });
+  it("draws no limit when only counts follow the status", () => {
+    expect(
+      clearance(
+        cp5(
+          text(
+            "Clearance decision",
+            "CLEARANCE DECISION: Fail. Critical Issues: 1. Material Issues: 1.",
+          ),
+        ),
+      )?.limit,
+    ).toBeNull();
+    expect(clearance(cp5(text("Clearance decision", REAL_CLEARANCE)))?.limit?.text).toBe(
+      "Committee Use: Blocked.",
+    );
+  });
+  it("withoutCounts rewrites nothing but the count clauses", () => {
+    expect(withoutCounts("Cover is 3.1x.\nCritical Issues: 1.\nCommittee Use: Blocked.")).toBe(
+      "Cover is 3.1x.\nCommittee Use: Blocked.",
+    );
+    const s = "Cover is 3.1x.  Held for the U.S. notes;\nreview again.";
+    expect(withoutCounts(s)).toBe(s);
+    expect(
+      withoutCounts("Critical Issues: 1 (cover 3.1x, U.S. notes). Committee Use: Blocked."),
+    ).toBe("Committee Use: Blocked.");
+    const held = "Critical Issues: 1 for U.S. holders. Committee Use: Blocked.";
+    expect(withoutCounts(held)).toBe(held);
+    expect(withoutCounts("Cover thin; Critical Issues: 1.")).toBe("Cover thin;");
   });
 });
 
