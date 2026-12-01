@@ -829,3 +829,31 @@ def test_stated_gaps_distinguishes_substantive_gaps_from_no_gap_placeholders(
     assert page is not None
     alpha = page["issuers"][0]["runs"][0]
     assert alpha["cells"]["CP-2"] == {"state": "assessed", "gaps": expected_gaps}
+
+
+def test_a_leading_lead_field_line_is_not_part_of_the_drawn_passage() -> None:
+    """Main's Python readers leave a `Lead:` field line out of a paragraph (prose_checks
+    `without_lead_lines`); the Coverage bottom line and findings read the same paragraph."""
+    snapshot = _snapshot()
+    cp2 = snapshot["workspace"]["outputs"]["a1/CP-2.md"]
+    del cp2["summary"]  # a current handoff states its call in Findings, not the Reader summary
+    snapshot["workspace"]["handoffs"][cp2["sha256"]] = [
+        {"heading": "Findings", "level": 2, "line": 1, "blocks": []},
+        {
+            "heading": "Bottom line",
+            "level": 3,
+            "line": 2,
+            "blocks": [
+                {
+                    "type": "text",
+                    "line": 3,
+                    "end": 5,
+                    "text": "Lead: Leverage is falling\nNet leverage fell to 4.8x.\nBasis: CP-2 table 1.",
+                }
+            ],
+        },
+    ]
+    page = coverage.coverage(snapshot)
+    assert page is not None
+    texts = [f["text"] for f in page["facts"] if f["field"] == "cp-2/reader-summary/bottomline"]
+    assert texts == ["Net leverage fell to 4.8x."]
