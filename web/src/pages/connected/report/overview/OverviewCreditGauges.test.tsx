@@ -1,6 +1,8 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
+import { statedNetProForma } from "./creditGaugeData";
 import { OverviewCreditGauges } from "./OverviewCreditGauges";
+import type { Point } from "./read";
 import { entry, rowProps, section, table } from "./rows.fixture";
 
 afterEach(cleanup);
@@ -188,4 +190,79 @@ it("uses unrounded written covenant cushions at the five-percent boundary", () =
   expect(gauge("Covenant test").getByText("Warm")).toBeVisible();
   rerender(<OverviewCreditGauges {...rowProps([handoff("0.2499999999999999x")])} />);
   expect(gauge("Covenant test").getByText("Hot")).toBeVisible();
+});
+
+it("keeps every covenant test's written basis and limitation in the gauge's trace, naming its tests", async () => {
+  render(
+    <OverviewCreditGauges
+      {...rowProps([
+        legal([
+          [
+            "Net leverage",
+            "5.00",
+            "4.80",
+            "0.20x",
+            "Passes at or below",
+            "x",
+            "Not the tested ratio",
+          ],
+          [
+            "Incurrence leverage",
+            "7.25",
+            "Not supplied",
+            "",
+            "Passes at or below",
+            "x",
+            "Conditional on new debt",
+          ],
+          [
+            "Cash level",
+            "100",
+            "150",
+            "50%",
+            "Passes at or above",
+            "US$m",
+            "Conditional on new debt",
+          ],
+        ]),
+      ])}
+    />,
+  );
+  const test = gauge("Covenant test");
+  expect(test.queryByText(/Not the tested ratio|Conditional on new debt/)).toBeNull();
+  fireEvent.click(test.getByRole("button", { name: /2 limitations/i }));
+  const pane = within(await screen.findByRole("dialog"));
+  const limitations = within(pane.getByRole("region", { name: "Limitations" }));
+  expect(limitations.getByText("Net leverage: Not the tested ratio")).toBeVisible();
+  expect(
+    limitations.getByText("Incurrence leverage, Cash level: Conditional on new debt"),
+  ).toBeVisible();
+});
+
+const netPoint = (basis: string) => ({ figure: "4.88", basis }) as Point;
+
+it.each([
+  "Net debt excludes leases; gross pro forma 5.10x",
+  "Net debt as reported; pro forma 2024.",
+  "Net debt as reported; pro forma 6.02",
+  "Net figure before dividend; gross pro forma 5.10x",
+  "Net figure before dividend, gross (pro forma 5.10)",
+  "Net figure before dividend (gross pro forma 5.10)",
+  "Pro forma net leverage not stated; pro forma 2024.",
+  "Pro forma net leverage 2024.",
+  "Pro forma net debt 22967.",
+  "Pro forma net debt 23.1bn",
+  "Pro forma net leverage 5.50x; net pro forma 6.02x",
+])("draws no PF net from a figure not labelled net pro forma: %s", (basis) => {
+  expect(statedNetProForma(netPoint(basis))).toBeNull();
+});
+
+it.each([
+  ["Carrying debt; net pro forma 6.02x after the dividend", "6.02"],
+  ["Pro forma net leverage of 5.50x.", "5.50"],
+  ["Pro forma net debt / EBITDA 6.02; reported EBITDA", "6.02"],
+  ["Net leverage pro forma: 5.55x", "5.55"],
+  ["Carrying debt; net figure before the 2024-10-18 dividend payment (pro forma 6.02)", "6.02"],
+])("reads a value labelled net pro forma: %s", (basis, expected) => {
+  expect(statedNetProForma(netPoint(basis))).toBe(expected);
 });

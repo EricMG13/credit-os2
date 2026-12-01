@@ -3,6 +3,7 @@ import { blocked } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
 import { changeText, exactDifference, tone } from "../../signal";
 import { figureSource } from "./figureData";
+import { basisNoteList } from "./notes";
 import { entryOf, readSeries, timeline, type Point } from "./read";
 import { headroomTests, type HeadroomTest } from "./stressData";
 
@@ -68,18 +69,21 @@ function yearChange(latest: Point, prior: Point | undefined, unit: string, direc
   return { text, direction: signal === "none" ? ("flat" as const) : signal };
 }
 
-/** In the legacy CP-1 leverage table the basis cell belongs to both leverage columns. */
+/** The written labels that make a pro forma figure a net one: the label names it directly, or the
+ * figure is bracketed inside the clause that is about the "net figure". The number is a multiple
+ * ("6x") or a decimal that ends its clause, so years and money amounts are not read. */
+const NET_PRO_FORMA = [
+  /\b(?:pro forma net (?:leverage|debt ?\/ ?EBITDA)|net pro forma(?: leverage)?|net leverage pro forma)(?:\s+(?:of|is)\b|\s*[:=])?\s*(\d{1,2}(?:\.\d+)?\s*x\b|\d{1,2}\.\d+(?=\s*(?:[);,]|\.(?!\d)|$)))/giu,
+  /\bnet figure\b(?:(?!\bgross\b)[^.;,()])*\(\s*pro forma\s+(\d{1,2}(?:\.\d+)?)(?:\s*x)?\s*\)/giu,
+];
+
+/** In the legacy CP-1 leverage table the basis cell belongs to both leverage columns, so only a
+ * value the text labels as net is read; any other pro forma figure stays in the trace. */
 export function statedNetProForma(point: Point | undefined) {
-  if (
-    !point?.basis ||
-    point.figure === null ||
-    !/\bnet (?:figure|leverage|debt)\b/i.test(point.basis)
-  )
-    return null;
-  const stated = [
-    ...point.basis.matchAll(/\bpro forma\s+(\d+(?:\.\d+)?)\s*(?:x\b|(?=[).;]|$))/giu),
-  ];
-  return stated.length === 1 ? (stated[0]?.[1] ?? null) : null;
+  const basis = point?.basis;
+  if (!basis || point.figure === null) return null;
+  const stated = NET_PRO_FORMA.flatMap((pattern) => [...basis.matchAll(pattern)]);
+  return stated.length === 1 ? (stated[0]?.[1]?.replace(/\s*x$/i, "") ?? null) : null;
 }
 
 const ordinaryMaintenance = (test: HeadroomTest) =>
@@ -109,7 +113,13 @@ function compareRoom(a: RelativeRoom, b: RelativeRoom) {
 export function overviewCovenant(view: ReportView) {
   const source = figureSource(view, "CP-4", "Covenant headroom", "Legal & covenants");
   if (source.state === "gap") return { entry: source.entry, gap: source.reason };
-  const tests = (headroomTests(source.table, source.descriptor) ?? []).filter(
+  const written = headroomTests(source.table, source.descriptor) ?? [];
+  // Every test's qualifier is kept, whichever test the gauge draws, and names the tests it is on.
+  const qualifiers = basisNoteList(source.table).map(({ text, rows }) => {
+    const names = rows.flatMap((at) => written[at]?.label ?? []).join(", ");
+    return names ? `${names}: ${text}` : text;
+  });
+  const tests = written.filter(
     (test) => /^x$/i.test(test.unit.trim()) && test.threshold.value !== null,
   );
   let closest: { test: HeadroomTest; room: RelativeRoom } | undefined;
@@ -126,6 +136,7 @@ export function overviewCovenant(view: ReportView) {
     entry: source.entry,
     line: test?.line ?? source.table.line,
     test,
+    qualifiers,
     numerator: closest && decimalText(closest.room.numerator.n, closest.room.numerator.places),
     denominator:
       closest && decimalText(closest.room.denominator.n, closest.room.denominator.places),

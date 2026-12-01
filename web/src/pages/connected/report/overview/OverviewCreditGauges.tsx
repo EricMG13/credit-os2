@@ -77,7 +77,7 @@ function GaugeSource({
 const multiple = (reading: Reading) => /^x$/i.test(reading.unit ?? "");
 
 function covenantGauge(run: RowProps["run"], view: RowProps["view"]) {
-  const { entry, line, test, gap, numerator, denominator } = overviewCovenant(view);
+  const { entry, line, test, gap, numerator, denominator, qualifiers } = overviewCovenant(view);
   const label = "Covenant test";
   const current = test?.current.value ?? null;
   const limit = test?.threshold.value ?? null;
@@ -131,6 +131,7 @@ function covenantGauge(run: RowProps["run"], view: RowProps["view"]) {
         label={label}
         notes={{
           gaps: gap ? [gap] : [],
+          limitations: qualifiers,
           recorded: test
             ? [
                 { label: "Test", value: test.label },
