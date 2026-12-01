@@ -60,9 +60,18 @@ const LIBRARY_PAYLOAD = {
   },
 };
 
+// The service's links for the sample's Signal issuers whose names the Library also carries.
+const LINKED_PAYLOAD = {
+  linked: [
+    { name: "Tessaly Telecom", libraryKey: "tessaly-telecom" },
+    { name: "Corvane Packaging", libraryKey: "corvane-packaging" },
+  ],
+};
+
 function serveWithLibrary(payload: unknown = LIBRARY_PAYLOAD) {
   const service = serve(format2With());
   service.replies.set("GET /connected/library", () => Response.json(payload));
+  service.replies.set("GET /connected/signal-linked", () => Response.json(LINKED_PAYLOAD));
   return service;
 }
 
@@ -129,6 +138,7 @@ describe("Signal <-> Library bridge", () => {
     });
     const service = serve(slice);
     service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () => Response.json(LINKED_PAYLOAD));
 
     showLive("#/signal/main/topic/2");
     await screen.findByRole("heading", { level: 1, name: "Tessaly Telecom" });
@@ -284,6 +294,48 @@ describe("Signal <-> Library bridge", () => {
     expect(menu.queryByLabelText(/Credit OS Library report/)).toBeNull();
   });
 
+  it("draws no card for a name the Library carries when the service leaves that issuer unlinked", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    // The Signal name equals the Library's, but an Admin unlinked it: the service's reply omits it.
+    const service = serve(format2With());
+    service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () => Response.json({ linked: [] }));
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Telecom" });
+    fireEvent.click(screen.getByRole("button", { name: /^Channels:/ }));
+    const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+    await waitFor(() => {
+      expect(service.calls).toContain("GET /connected/signal-linked");
+    });
+    expect(menu.queryByLabelText(/Credit OS Library report/)).toBeNull();
+  });
+
+  it("unfurls an issuer keyed by its run folder, which has no issuer key", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const folderKeyed = structuredClone(LIBRARY_PAYLOAD);
+    delete (folderKeyed.workspace.runs["run-tessaly"] as { issuerKey?: string }).issuerKey;
+    const service = serve(format2With());
+    service.replies.set("GET /connected/library", () => Response.json(folderKeyed));
+    service.replies.set("GET /connected/signal-linked", () =>
+      Response.json({ linked: [{ name: "Tessaly Telecom", libraryKey: "tessaly-2026" }] }),
+    );
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Telecom" });
+    fireEvent.click(screen.getByRole("button", { name: /^Channels:/ }));
+    const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+    expect(
+      await menu.findByLabelText("Credit OS Library report: Tessaly Telecom"),
+    ).toBeInTheDocument();
+  });
+
   it("fails open with console.warn when /connected/library fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const service = serve(format2With());
@@ -327,7 +379,7 @@ describe("Signal <-> Library bridge", () => {
     expect(dialog.getByRole("option", { name: /Tessaly Telecom/ })).toBeInTheDocument();
   });
 
-  it("matches diacritics (NFKD), NFC vs NFD, and prioritizes exact issuer names over ticker aliases", async () => {
+  it("reaches a linked issuer across diacritics (NFKD) and NFC vs NFD, by the service's Library key, not by a ticker", async () => {
     const slice = format2With((snapshot) => {
       const tessalyIssuer = snapshot.channels.issuers?.find((item) => item.id === "1");
       if (tessalyIssuer) tessalyIssuer.name = "Société Générale";
@@ -401,6 +453,15 @@ describe("Signal <-> Library bridge", () => {
             },
           },
         },
+      }),
+    );
+
+    service.replies.set("GET /connected/signal-linked", () =>
+      Response.json({
+        linked: [
+          { name: "Société Générale", libraryKey: "societe-generale" },
+          { name: "Cafe\u0301 Holdings", libraryKey: "cafe-holdings" },
+        ],
       }),
     );
 

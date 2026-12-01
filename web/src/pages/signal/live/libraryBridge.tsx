@@ -95,6 +95,7 @@ function rankOfRun(run: RawLibraryRun): number {
   return 0;
 }
 
+/** The best published run's summary of each Library issuer, by the service's Library key. */
 function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssuerSummary> {
   const runsByFolder = new Map<string, RawLibraryRun | undefined>();
   for (const run of Object.values(index.workspace.runs)) {
@@ -120,11 +121,10 @@ function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssu
   }
   const map = new Map<string, LibraryIssuerSummary>();
   const state: RunState = index.preview ? "Test preview" : "Delivered";
-  const ordered = [...bestByKey.entries()].sort(
-    (a, b) => b[1].rank - a[1].rank || b[1].catalogue.date.localeCompare(a[1].catalogue.date),
-  );
-  const prepared = ordered.map(([key, { catalogue, published }]) => {
-    const summary: LibraryIssuerSummary = {
+  for (const [key, { catalogue, published }] of bestByKey) {
+    // The service's Library key: the issuer key, else the run folder.
+    const libraryKey = published.issuerKey ? key.slice("issuer:".length) : published.folder;
+    map.set(libraryKey, {
       name: catalogue.name,
       href: `/report/${encodeURIComponent(published.folder)}`,
       libraryHref: `/?q=${encodeURIComponent(catalogue.name)}`,
@@ -136,24 +136,7 @@ function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssu
       coverage: metricText(catalogue.metrics["coverage"]),
       cash: metricText(catalogue.metrics["cash"]),
       state,
-    };
-    const primary = [
-      catalogue.name,
-      catalogue.issuer,
-      published.issuerKey ?? "",
-      key.startsWith("issuer:") ? key.slice("issuer:".length) : "",
-    ];
-    return { summary, primary, ticker: catalogue.ticker ?? "" };
-  });
-  const register = (candidate: string, summary: LibraryIssuerSummary) => {
-    const normalized = normalizeKey(candidate);
-    if (normalized && !map.has(normalized)) map.set(normalized, summary);
-  };
-  for (const { summary, primary } of prepared) {
-    for (const candidate of primary) register(candidate, summary);
-  }
-  for (const { summary, ticker } of prepared) {
-    register(ticker, summary);
+    });
   }
   return map;
 }
@@ -194,15 +177,15 @@ async function readLinks(signal: AbortSignal): Promise<readonly SignalLink[]> {
   return [];
 }
 
-/** The name map with each linked Signal issuer's name pointing at its linked Library issuer. */
+/** Each linked Signal issuer's name pointing at its linked Library issuer's summary; nothing else
+ * links a Signal issuer to the Library (the service decides: explicit link, SEC number, ticker, name). */
 function withLinks(
-  base: ReadonlyMap<string, LibraryIssuerSummary>,
+  byKey: ReadonlyMap<string, LibraryIssuerSummary>,
   links: readonly SignalLink[],
 ): ReadonlyMap<string, LibraryIssuerSummary> {
-  if (links.length === 0) return base;
-  const map = new Map(base);
+  const map = new Map<string, LibraryIssuerSummary>();
   for (const { name, libraryKey } of links) {
-    const hit = base.get(normalizeKey(libraryKey)); // the Library key is registered as a name
+    const hit = byKey.get(libraryKey);
     const key = normalizeKey(name);
     if (hit && key) map.set(key, hit);
   }
@@ -229,8 +212,8 @@ function inboundIssuerParam(
 export function SignalLibraryProvider({ route, children }: { route: string; children: ReactNode }) {
   const [base, setBase] = useState<ReadonlyMap<string, LibraryIssuerSummary>>(() => new Map());
   const [links, setLinks] = useState<readonly SignalLink[]>([]);
-  // A Signal issuer's name reaches its Library issuer through the service's link (explicit, or
-  // automatic by SEC number, ticker or exact name); the link wins over a name that matched alone.
+  // A Signal issuer's name reaches its Library issuer only through the service's link (explicit,
+  // or automatic by SEC number, ticker or exact name), so Signal and Coverage agree.
   const issuers = useMemo(() => withLinks(base, links), [base, links]);
 
   useEffect(() => {
