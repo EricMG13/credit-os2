@@ -13,7 +13,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Redo batch 1 notation fixes, 7f6862ce1: fidelity by hand-derived unit tests and the synthetic connected proof (Chrome and Edge); CP-2E also on the retained TransDigm FY2024 handoffs (outdated evidence); no paid run.
 
 ## 2026-12-01 — Redo batch 1 review fixes (lost or wrong data)
-- Business & governance: a twelve-month capital total is a stated gap when an event that is or may be in the window is not in it; repayments are not financing. Rating register: only a status that starts with a past word is past, as the store reads it. Evidence gaps: a written severity that no rule names, or none, counts as Minor (spec 3.2(2)).
+- Business & governance: a twelve-month capital total is a stated gap when an event that is or may be in the window is not in it; repayments are not financing. Rating register: a past word anywhere in a status makes the rating past, unless a Current or Affirmed status applies it to the outlook or watch (unclear wording counts as past; the row stays under Other rating records); the store's `_PAST_RATING` still reads only the first word and is unchanged. Evidence gaps: a written severity that no rule names, or none, counts as Minor (spec 3.2(2)).
 - Scope: offline jsdom with hand-written synthetic examples and the reviewer's probes. No retained issuer handoff, browser or Impeccable check.
 
 ## 2026-12-01 — Redo batch 1 integration

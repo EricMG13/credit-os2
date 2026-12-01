@@ -8,9 +8,35 @@ import { sourceOf, writtenTable } from "./written";
 export const REGISTER = "Rating register";
 
 type Href = (line?: number) => string;
-// The store's rule for a past rating (`_PAST_RATING`): the status starts with the word. "Current;
-// outlook withdrawn" is a current rating.
-const HISTORY = /^(?:superseded|withdrawn|replaced|historical)\b/i;
+const PAST_WORD = /\b(?:superseded|withdrawn|replaced|historical)\b/i;
+const CURRENT_START = /^(?:current|affirmed)\b/i;
+const CLAUSE_BREAK = /[;,.()–—]|\s-\s/;
+// The only clauses where a past word is about the outlook or watch. Each must match a whole clause,
+// so "rating and outlook withdrawn" or "outlook withdrawn with the rating" matches none.
+const PAST = "(?:superseded|withdrawn|replaced|historical)";
+const QUALIFIERS = "(?:(?:the|prior|previous|earlier|stable|positive|negative|developing)\\s+)*";
+const SUBJECT = `${QUALIFIERS}(?:rating\\s+)?(?:outlook|(?:credit\\s*)?watch)(?:\\s+(?:positive|negative|developing))?`;
+const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
+const DATED = `(?:\\s+(?:on|in|as of|since))?(?:\\s+\\d{1,2})?(?:\\s+${MONTH})?(?:\\s+\\d[\\d/-]*)?`;
+const OUTLOOK_PAST = [
+  `${SUBJECT}(?:\\s+(?:was|is|has been))?\\s+${PAST}(?:${DATED}|\\s+by\\s+(?:an?\\s+)?${SUBJECT})`,
+  `${PAST}\\s+${SUBJECT}`,
+].map((pattern) => new RegExp(`^(?:(?:with|but)\\s+)?${pattern}$`, "i"));
+
+/**
+ * A past word anywhere makes the rating past, unless a Current or Affirmed status applies it to the
+ * outlook or watch. Any other wording counts as past: the row stays under "Other rating records".
+ * The store's `_PAST_RATING` is narrower: it reads only a status that starts with the word.
+ */
+function pastRating(status: string) {
+  if (!PAST_WORD.test(status)) return false;
+  if (!CURRENT_START.test(status)) return true;
+  return status
+    .replace(CURRENT_START, "")
+    .split(CLAUSE_BREAK)
+    .map((clause) => clause.trim())
+    .some((clause) => PAST_WORD.test(clause) && !OUTLOOK_PAST.some((rule) => rule.test(clause)));
+}
 const INDIRECT = /\b(?:secondary|unverified|unresolved)\b/i;
 const COMMON = ["Moody's", "S&P", "Fitch"];
 
@@ -32,7 +58,7 @@ function ratingRows(table: Table) {
     const cell = (column: number) => readerCell(cells[column] ?? "");
     const agency = present(cell(headers.agency)) || "Agency not stated";
     const status = cell(headers.status);
-    // As the store reads it: the written cell without emphasis marks, before any reader screening.
+    // The written cell without emphasis marks, before any reader screening.
     const written = (cells[headers.status] ?? "").replaceAll("*", "").replaceAll("`", "").trim();
     const date = present(cell(headers.date));
     const notches = (cells[headers.notches] ?? "").trim();
@@ -48,7 +74,7 @@ function ratingRows(table: Table) {
       outlook: present(cell(headers.outlook)),
       notches: /^\d+$/.test(notches) ? notches : undefined,
       hasNotches: headers.notches >= 0,
-      other: !individual || HISTORY.test(written) || INDIRECT.test(status),
+      other: !individual || pastRating(written) || INDIRECT.test(status),
     };
   });
 }
