@@ -179,6 +179,7 @@ The synthetic issuer shows one observed item.
 | EBITDA margin | FY2023 | Not supplied: no EBITDA margin is stated in this module | % | Income statement |
 | capex | FY2023 | Not supplied: no capex is stated in the cash flow statement | US$m | Cash flow statement |
 | FCF | FY2023 | Not supplied: no period-specific FCF is stated | US$m | Cash flow statement |
+| working capital | FY2023 | 20 | US$m | Cash flow statement |
 | total debt | FY2023 | 1500 | US$m | Balance sheet carrying value |
 | net debt | FY2023 | 1200 | US$m | Net debt data |
 | gross leverage | FY2023 | 3.75 | x | Leverage table |
@@ -196,6 +197,7 @@ The synthetic issuer shows one observed item.
 | EBITDA margin | FY2024 | Not supplied: no EBITDA margin is stated in this module | % | Income statement |
 | capex | FY2024 | Not supplied: no capex is stated in the cash flow statement | US$m | Cash flow statement |
 | FCF | FY2024 | Not supplied: no period-specific FCF is stated | US$m | Cash flow statement |
+| working capital | FY2024 | -40 | US$m | Cash flow statement |
 | total debt | FY2024 | 1400 | US$m | Balance sheet carrying value |
 | net debt | FY2024 | 1125 | US$m | Net debt data |
 | gross leverage | FY2024 | 2.80 | x | Leverage table |
