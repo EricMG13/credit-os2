@@ -78,8 +78,7 @@ const clearanceCard = () => screen.getByRole("region", { name: "Clearance" });
 
 /** The Trust tab's "Gaps by severity" strip as numbers, by label. */
 function trustCounts() {
-  const strip = screen.getByRole("term", { name: "Critical" }).closest("dl");
-  if (!strip) throw new Error("no Gaps by severity strip");
+  const strip = screen.getByLabelText("Gaps by severity");
   return Object.fromEntries(
     [...strip.querySelectorAll("dt")].map((dt) => [
       dt.textContent.trim(),
