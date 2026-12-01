@@ -992,3 +992,7 @@ focus and blur. The marker and row still receive their own activation callbacks.
   Candidate integration and the combined M2 review are pending.
 
 - Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
+
+## 2026-12-01 — Redo R08 Overview
+
+- N-75 verified `0fba16935` on `2b5eacfd2` with 433 tests, a production build and 12 Chrome and Edge checks across the two declared reports. The checks covered the fixed reading order, handoff provenance, covenant level and missing current ratio, legacy disclosures and keyboard focus. Eight Kit images matched the approved baseline. USD 0.
