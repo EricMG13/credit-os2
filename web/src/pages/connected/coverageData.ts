@@ -8,10 +8,10 @@ import { DECISION_MODULES, periodPlace } from "./reportView";
  * Coverage's reply (`react_frontend/coverage.py`). Every `text` is the module's own; `at` only
  * sorts and screens. Nothing here averages, differences or scores a delivered value.
  */
-export type CellState =
+type CellState =
   "assessed" | "not-assessable" | "unreadable" | "no-handoff" | "not-in-pathway" | "plan-unknown";
 /** `gaps` counts what the handoff states as missing; `issue` is a fixed table not in its shape. */
-export type Cell = {
+type Cell = {
   state: CellState;
   gaps?: number;
   issue?: boolean;

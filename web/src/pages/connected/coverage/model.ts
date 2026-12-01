@@ -6,8 +6,6 @@ import { moduleName } from "../api";
 import {
   factsOf,
   latestRun,
-  type Cell as RunCell,
-  type CellState,
   type Coverage,
   type Field,
   type Fact,
@@ -18,14 +16,6 @@ import { dec, sum, marketGroup, marketTooltip, type Dec, type MarketPoint } from
 import { groupStats, type GroupEntry, type GroupStats } from "./cohort";
 import { trend as trendOf, type Trend } from "./direction";
 
-/** News for one issuer, as R17 adds it to the reply (R17 brief item 5). Absent until then. */
-type NewsEntry = {
-  count7d: number;
-  flag: "rating action" | "filing" | null;
-  latest: { headline: string; date: string } | null;
-  stories: readonly { headline: string; date: string; kind: string; id: string }[];
-  channel: string;
-};
 /** The reply's own parts, read off `Coverage` (coverageData.ts holds them unexported). */
 export type Market = NonNullable<Coverage["market"]>;
 export type MarketInstrument = Market["instruments"][number];
@@ -37,7 +27,6 @@ export type Peers = NonNullable<Coverage["peers"]>;
 type PeerEntry = Peers[string][string]["peers"][number];
 export type TypedState = NonNullable<Issuer["typed"]>[string];
 export type Reply = Coverage & {
-  news?: Record<string, NewsEntry>;
   /** Set when the desk cannot give market data; readers see only this text. */
   marketError?: string | null;
 };
@@ -492,7 +481,9 @@ export function deltaOf(
   const run = latestRun(row.issuer);
   if (!now || now.value === null || !run || now.fact.period === null) return null;
   const earlier: { prior: Fact; before: Dec; found: Trend }[] = [];
-  for (const prior of factsOf(data, run.key, field)) {
+  // Every figure the issuer holds for the field (the reply carries each issuer's newest run only), so
+  // two for one period are seen as the duplicate they are (R17-28), as the service reads them.
+  for (const prior of data.facts.filter((item) => item.issuer === row.issuer.key && item.field === field)) {
     if (prior.gap || prior.at === null || prior.period === null) continue;
     if ((prior.unit ?? "") !== now.unit) continue;
     const before = dec(prior.text);
@@ -526,7 +517,7 @@ export type Filters = {
   tenors: readonly string[];
   /**
    * Keyed by `dm`, `spread`, `yield`, `liquidity` or a Coverage data field id; decimal text as typed.
-   * `unit` is the unit the bounds are in (R16-10); without one, the group's unit for the field.
+   * `unit` is the unit the bounds are in (R16-10); without one, a figure in any unit (R17-27).
    */
   ranges: Readonly<Record<string, Range>>;
   trend: { field: string; span: "YoY" | "QoQ"; word: "better" | "worse" | "no change" } | null;
@@ -548,11 +539,17 @@ export const NO_FILTERS: Filters = {
   news7d: false,
 };
 
-/** Report state: every module the run's pathway asks for was delivered, or some was not. */
-function reportState(issuer: Issuer): "Complete" | "Incomplete" {
-  const cells: readonly RunCell[] = Object.values(latestRun(issuer)?.cells ?? {});
-  const asked = cells.filter((cell) => cell.state !== ("not-in-pathway" satisfies CellState));
-  return asked.length > 0 && asked.every((cell) => cell.state === "assessed") ? "Complete" : "Incomplete";
+/** The Library's report-state words a run carries (R17-18), in the order the rail offers them. */
+export const REPORT_STATES = ["Delivered", "Partial", "Test preview"] as const;
+
+/** The pathways the rows' newest runs follow: the id a screen saves (R17-19) and the title drawn. */
+export function pathwaysOf(rows: readonly Row[]): { id: string; title: string }[] {
+  const found = new Map<string, string>();
+  for (const { issuer } of rows) {
+    const run = latestRun(issuer);
+    if (run?.pathway) found.set(run.pathway, run.pathwayTitle ?? run.pathway);
+  }
+  return [...found].map(([id, title]) => ({ id, title })).sort((a, b) => a.title.localeCompare(b.title));
 }
 
 /** Why a typed bound cannot be applied, or null where it is empty or a plain number (L6). */
@@ -563,14 +560,14 @@ const isMarketKey = (key: string): key is Measure => key === "dm" || key === "sp
 
 /**
  * Whether a figure is in a range. A bound the page cannot read admits nobody (it is said beside the
- * box, never dropped); no figure, or a figure in another unit than the range's, is not in a range.
+ * box, never dropped); no figure, or a figure in another unit than the range's own unit (when it has one, R17-27), is not in a range.
  */
-function inRange(source: { value: Dec | null; unit: string }, range: Range | undefined, unit: string): boolean {
+function inRange(source: { value: Dec | null; unit: string }, range: Range | undefined): boolean {
   if (!range) return true;
   if (boundProblem(range.min) !== null || boundProblem(range.max) !== null) return false;
   const [min, max] = [dec(range.min.trim()), dec(range.max.trim())];
   if (min === null && max === null) return true;
-  if (source.value === null || source.unit !== (range.unit ?? unit)) return false;
+  if (source.value === null || (range.unit !== undefined && source.unit !== range.unit)) return false;
   const v = readDecimal(source.value);
   if (!v) return false;
   const [lo, hi] = [min === null ? null : readDecimal(min), max === null ? null : readDecimal(max)];
@@ -608,7 +605,7 @@ export function rangeUnit(data: Coverage, rows: readonly Row[], key: string): st
 export const savedRangeUnit = (unit: string): string | undefined =>
   moneyCode(unit) !== undefined || fractionUnit(unit) || /^(?:%|percent|percentage)$/i.test(unit) ? unit : undefined;
 
-function inFilters(data: Reply, row: Row, filters: Filters, units: ReadonlyMap<string, string>): boolean {
+function inFilters(data: Reply, row: Row, filters: Filters): boolean {
   const { issuer } = row;
   const run = latestRun(issuer);
   const wanted = filters.query.trim().toLowerCase();
@@ -626,7 +623,7 @@ function inFilters(data: Reply, row: Row, filters: Filters, units: ReadonlyMap<s
     if (!held.some((item) => item.tenor !== null && filters.tenors.includes(item.tenor))) return false;
   }
   for (const [key, range] of Object.entries(filters.ranges)) {
-    if (!inRange(rangeSource(data, row, key), range, units.get(key) ?? "")) return false;
+    if (!inRange(rangeSource(data, row, key), range)) return false;
   }
   if (filters.trend) {
     const { field, span, word } = filters.trend;
@@ -634,8 +631,9 @@ function inFilters(data: Reply, row: Row, filters: Filters, units: ReadonlyMap<s
     const found = deltaOf(row, data, field, label, span);
     if (!found || found.trend.word !== word) return false;
   }
-  if (filters.pathways.length > 0 && !filters.pathways.includes(run?.pathwayTitle ?? "")) return false;
-  if (filters.states.length > 0 && !filters.states.includes(reportState(issuer))) return false;
+  // R17-19: a pathway is its id; R17-18: a report state is the Library's word the server wrote on the run.
+  if (filters.pathways.length > 0 && !filters.pathways.includes(run?.pathway ?? "")) return false;
+  if (filters.states.length > 0 && !filters.states.includes(run?.state ?? "")) return false;
   if (filters.news7d) {
     const entry = data.news && Object.hasOwn(data.news, issuer.key) ? data.news[issuer.key] : undefined;
     if (!entry || entry.count7d < 1) return false;
@@ -643,10 +641,9 @@ function inFilters(data: Reply, row: Row, filters: Filters, units: ReadonlyMap<s
   return true;
 }
 
-/** The rows meeting every filter; a range with no unit is in the group's unit for its field, over all `rows`. */
+/** The rows meeting every filter; a range with no unit reads a figure in any unit (R17-27). */
 export function filterRows(data: Reply, rows: readonly Row[], filters: Filters): Row[] {
-  const units = new Map(Object.keys(filters.ranges).map((key) => [key, rangeUnit(data, rows, key)]));
-  return rows.filter((row) => inFilters(data, row, filters, units));
+  return rows.filter((row) => inFilters(data, row, filters));
 }
 
 /** The group's statistics for a column, with the unit and heading its members share (rule 2). */

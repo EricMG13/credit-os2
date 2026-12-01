@@ -135,6 +135,21 @@ describe("R16-5: nearest peers state their basis and their figure", () => {
     expect(text("Issuer F")).toContain("closest net leverage");
   });
 
+  it("R16-12: draws the basis as a tag beside the name and the figure on the right", async () => {
+    serve({ ...data("7.10"), facts: [...data("7.10").facts, fact("a", NET, "7.10", "x")] });
+    const items = within(await section()).getAllByRole("listitem");
+    const item = (name: string) => items.find((node) => node.textContent.includes(name));
+    const [named, figure] = Array.from(item("Issuer B")?.children ?? []);
+    expect(named?.textContent).toBe("Issuer Bnamed peer");
+    expect(named?.lastElementChild?.textContent).toBe("named peer");
+    expect(figure?.textContent).toBe("net leverage 8.34x");
+    // Where the tag already says "net leverage" the figure's words are not drawn a second time.
+    const closest = Array.from(item("Issuer F")?.children ?? []);
+    expect(closest[0]?.textContent).toContain("closest net leverage");
+    expect(closest[1]?.querySelector(".sr-only")?.textContent).toBe("net leverage ");
+    expect(closest[1]?.textContent).toBe("net leverage 6.00x");
+  });
+
   it("takes the unit from the field, never a fixed x", async () => {
     serve(data("7.10", "times"));
     const text = (await section()).textContent;
@@ -367,7 +382,11 @@ describe("L2: the page's states", () => {
     serve({ ...build(["a"], []), preview: { reason: "Retained preview of one run." } });
     render(<Coverage />);
     expect(await screen.findByText("Retained preview of one run.")).toBeTruthy();
-    expect(screen.getByText("Test preview")).toBeTruthy();
+    // The word is also a Report state chip (R17-18); the callout is the one outside a button.
+    const callouts = screen
+      .getAllByText("Test preview")
+      .filter((node) => node.closest("button") === null);
+    expect(callouts).toHaveLength(1);
   });
 
   it("offers the Library, not a run, when read-only with nothing published", async () => {
@@ -521,5 +540,137 @@ describe("Info: legend and saved-screen fall-back", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Old group" }));
     expect((await screen.findByRole("status")).textContent).toContain("Old group");
     expect(screen.getByRole("status").textContent).toContain("no longer");
+  });
+});
+
+describe("R17-18/19/31: report state and pathway filters, and a market range's record", () => {
+  const data = () => {
+    const base = build(["a", "b"], []);
+    const [a, b] = base.issuers;
+    if (!a?.runs[0] || !b?.runs[0]) throw new Error("the fixture lacks its runs");
+    return {
+      ...base,
+      issuers: [
+        {
+          ...a,
+          runs: [
+            {
+              ...a.runs[0],
+              pathway: "credit_snapshot",
+              pathwayTitle: "Credit Snapshot",
+              state: "Delivered" as const,
+            },
+          ],
+        },
+        {
+          ...b,
+          runs: [
+            {
+              ...b.runs[0],
+              pathway: "lite_credit_assessment",
+              pathwayTitle: "Lite Credit Assessment",
+              state: "Partial" as const,
+            },
+          ],
+        },
+      ],
+    };
+  };
+  const save = async (posts: Posted[]) => {
+    fireEvent.change(screen.getByLabelText("Name for this screen"), { target: { value: "S" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save screen" }));
+    await waitFor(() => {
+      expect(posts).toHaveLength(1);
+    });
+    return posts[0]?.body as { filters: Record<string, unknown> };
+  };
+
+  it("offers the Library's state words and filters on the run's state", async () => {
+    serve(data());
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    expect(screen.queryByRole("button", { name: "Complete" })).toBeNull();
+    for (const word of ["Delivered", "Partial", "Test preview"]) {
+      expect(screen.getByRole("button", { name: word })).toBeTruthy();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Delivered" }));
+    expect(screen.getByRole("link", { name: "Issuer A" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
+  });
+
+  it("shows the pathway's title and saves its id and the state word", async () => {
+    const posts = serve(data());
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    fireEvent.click(screen.getByRole("button", { name: "Lite Credit Assessment" }));
+    fireEvent.click(screen.getByRole("button", { name: "Partial" }));
+    expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Issuer B" })).toBeTruthy();
+    const { filters } = await save(posts);
+    expect(filters.pathway).toEqual(["lite_credit_assessment"]);
+    expect(filters.state).toEqual(["Partial"]);
+  });
+
+  it("saves a market range without a unit and notifications without levels", async () => {
+    const posts = serve(data());
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    fireEvent.change(screen.getByLabelText(/^3Y DM.* minimum$/), { target: { value: "100" } });
+    const body = (await save(posts)) as {
+      filters: { ranges: Record<string, unknown> };
+      notify: { levels: unknown[] };
+    };
+    expect(body.filters.ranges).toEqual({ dm: { min: "100", max: null } });
+    expect(body.notify.levels).toEqual([]);
+  });
+});
+
+describe("R16-11: below 1440 the drawer takes focus, closes on Escape and gives focus back", () => {
+  const stubWidth = (drawer: boolean) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: drawer && query.includes("1439"),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+  };
+
+  it("moves focus to the panel's heading on open and back to the row's button on Escape", async () => {
+    stubWidth(true);
+    serve(build(["a", "b"], []));
+    render(<Coverage />);
+    const opener = await screen.findByRole("button", { name: "Open Issuer A panel" });
+    fireEvent.click(opener);
+    const panel = await screen.findByRole("complementary", { name: "Issuer A panel" });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(within(panel).getByRole("heading", { name: "Issuer A" }));
+    });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "Issuer A panel" })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Open Issuer A panel" }),
+    );
+  });
+
+  it("gives focus back to the row's button when the close button is used", async () => {
+    stubWidth(true);
+    serve(build(["a", "b"], []));
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer B panel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close panel" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Open Issuer B panel" }),
+    );
+  });
+
+  it("neither takes focus nor closes on Escape where the panel is a column (1440 and over)", async () => {
+    stubWidth(false);
+    serve(build(["a", "b"], []));
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
+    const panel = await screen.findByRole("complementary", { name: "Issuer A panel" });
+    expect(panel.contains(document.activeElement)).toBe(false);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByRole("complementary", { name: "Issuer A panel" })).toBeTruthy();
   });
 });

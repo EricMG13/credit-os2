@@ -263,6 +263,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
                     className="cs-cov-open"
                     aria-label={`Open ${row.issuer.name} panel`}
                     aria-pressed={on}
+                    data-open-panel={row.issuer.key}
                     onClick={(event) => {
                       event.stopPropagation();
                       onSelect(row.issuer.key);

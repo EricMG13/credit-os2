@@ -21,6 +21,7 @@ import {
   columnLabel,
   DEFAULT_COLUMNS,
   filterRows,
+  pathwaysOf,
   groupOf,
   NO_FILTERS,
   ratingOf,
@@ -181,9 +182,7 @@ function Dashboard({ data: served }: { data: Reply }) {
               ),
             ].sort(),
       sectors: [...new Set(inGroup.flatMap((row) => row.issuer.sector ?? []))].sort(),
-      pathways: [
-        ...new Set(inGroup.flatMap((row) => row.issuer.runs[0]?.pathwayTitle ?? [])),
-      ].sort(),
+      pathways: pathwaysOf(inGroup),
     }),
     [data, inGroup, filters.ratingBasis],
   );

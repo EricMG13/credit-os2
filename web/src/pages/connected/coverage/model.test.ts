@@ -96,9 +96,9 @@ describe("R16-10: a range is in one unit", () => {
     ["usd", "jpy", "usd2", "eur"],
     [...money("usd", "600", "US$m"), ...money("jpy", "600", "JPYm"), ...money("usd2", "500", "US$m"), ...money("eur", "100", "EURm")],
   );
-  it("reads a range with no unit in the cohort's unit: yen is not compared with dollars", () => {
+  it("reads a range with no unit in any unit (R17-27, as the service); the rail always writes one", () => {
     const kept = filterRows(data, rowsFor(data), { ...NO_FILTERS, ranges: { [LIQUIDITY]: { min: "500", max: "" } } });
-    expect(keys(kept)).toEqual(["usd", "usd2"]);
+    expect(keys(kept)).toEqual(["usd", "jpy", "usd2"]);
   });
   it("reads a range that names its unit in that unit", () => {
     const kept = filterRows(data, rowsFor(data), {

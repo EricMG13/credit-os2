@@ -7,6 +7,7 @@ import {
   fieldNames,
   LIQUIDITY,
   rangeUnit,
+  REPORT_STATES,
   savedRangeUnit,
   TENOR_3Y,
   type Filters,
@@ -40,7 +41,7 @@ type Props = {
   filters: Filters;
   onChange: (next: Filters) => void;
   /** The values each filter offers, from the issuers of the chosen group. */
-  options: { ratings: readonly string[]; sectors: readonly string[]; pathways: readonly string[] };
+  options: { ratings: readonly string[]; sectors: readonly string[]; pathways: readonly { id: string; title: string }[] };
 };
 
 const toggle = (list: readonly string[], value: string) =>
@@ -225,15 +226,15 @@ export function FilterRail({ data, rows, filters, onChange, options }: Props) {
       {options.pathways.length > 0 && (
         <Group title="Pathway">
           <div className="flex flex-wrap gap-1.5">
-            {options.pathways.map((value) => (
+            {options.pathways.map(({ id, title }) => (
               <Chip
-                key={value}
-                pressed={filters.pathways.includes(value)}
+                key={id}
+                pressed={filters.pathways.includes(id)}
                 onPress={() => {
-                  set({ pathways: toggle(filters.pathways, value) });
+                  set({ pathways: toggle(filters.pathways, id) });
                 }}
               >
-                {value}
+                {title}
               </Chip>
             ))}
           </div>
@@ -241,7 +242,7 @@ export function FilterRail({ data, rows, filters, onChange, options }: Props) {
       )}
       <Group title="Report state">
         <div className="flex flex-wrap gap-1.5">
-          {["Complete", "Incomplete"].map((value) => (
+          {REPORT_STATES.map((value) => (
             <Chip
               key={value}
               pressed={filters.states.includes(value)}

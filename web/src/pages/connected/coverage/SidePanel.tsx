@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { XClose } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { displayNumber } from "@/utils/displayNumber";
@@ -97,8 +98,40 @@ function Quartiles({ data, rows, row, column }: { data: Reply; rows: readonly Ro
   );
 }
 
+/** Below 1440 the panel is a drawer over the grid (clean-sheet-coverage.css; R16-7). */
+const isDrawer = () =>
+  typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1439px)").matches;
+
+/** The button that opens an issuer's panel, so closing the panel can hand focus back to its row. */
+function openerOf(issuer: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>("[data-open-panel]")].find(
+    (node) => node.dataset.openPanel === issuer,
+  );
+}
+
 export function SidePanel({ data, group, rows, row, onClose }: Props) {
   const { issuer } = row;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const close = () => {
+    onClose();
+    openerOf(issuer.key)?.focus();
+  };
+  // R16-11: as a drawer the panel takes focus to its heading when it opens ...
+  useEffect(() => {
+    if (isDrawer()) heading.current?.focus();
+  }, []);
+  // ... and Escape closes it, giving focus back to the row's button.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || !isDrawer()) return;
+      onClose();
+      openerOf(issuer.key)?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [onClose, issuer.key]);
   const run = issuer.runs[0];
   const rating = ratingOf(data, issuer.key);
   const columns: Column[] = ([
@@ -125,7 +158,7 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
     <aside className="cs-cov-card cs-cov-panel flex flex-col gap-5" aria-label={`${issuer.name} panel`}>
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="font-display text-h3 wrap-anywhere">
+          <h2 ref={heading} tabIndex={-1} className="font-display text-h3 wrap-anywhere focus:outline-none">
             {run ? (
               <a
                 href={`/report/${encodeURIComponent(run.folder)}`}
@@ -141,7 +174,7 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
             {issuer.sector ?? "Sector not recorded"} · {group.label.split(" (")[0]}
           </p>
         </div>
-        <button type="button" className="cs-cov-open" aria-label="Close panel" onClick={onClose}>
+        <button type="button" className="cs-cov-open" aria-label="Close panel" onClick={close}>
           <XClose className="size-4" aria-hidden="true" />
         </button>
       </header>
@@ -201,18 +234,32 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
         )}
         {peers && peers.peers.length > 0 ? (
           <ul className="flex flex-col gap-1.5">
-            {peers.peers.map((peer) => (
-              <li key={peer.issuer} className="flex flex-col text-small">
-                <span className="min-w-0 wrap-anywhere">
-                  {peer.name} <span className="text-text-secondary">{peerWhy(data, issuer, peer)}</span>
-                </span>
-                <span className="tabular-nums text-text-secondary">
-                  {peer.netLeverage === null
-                    ? "no net leverage"
-                    : `net leverage ${displayNumber(peer.netLeverage, unitOfPeer(peer.issuer))}`}
-                </span>
-              </li>
-            ))}
+            {peers.peers.map((peer) => {
+              const why = peerWhy(data, issuer, peer);
+              // R16-12: the basis is a small tag beside the name and the figure sits on the right; where the
+              // tag already says "net leverage" the figure's words are kept for readers of the page only.
+              const words = why === "closest net leverage" ? "sr-only" : "";
+              return (
+                <li key={peer.issuer} className="flex items-baseline justify-between gap-2 text-small">
+                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                    <span className="min-w-0 wrap-anywhere">{peer.name}</span>
+                    <span className="rounded-ds-sm bg-surface-subtle px-1.5 py-0.5 text-caption text-text-secondary">
+                      {why}
+                    </span>
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap text-right tabular-nums text-text-secondary">
+                    {peer.netLeverage === null ? (
+                      "no net leverage"
+                    ) : (
+                      <>
+                        <span className={words}>net leverage </span>
+                        {displayNumber(peer.netLeverage, unitOfPeer(peer.issuer))}
+                      </>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="text-small text-text-secondary">No peers to name.</p>
