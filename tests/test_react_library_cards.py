@@ -341,7 +341,8 @@ def test_lead_summary_and_not_assessable_handle_missing_sha256() -> None:
 
 
 # R18: the shelf's news per issuer (answer key: a known count is that count; an issuer with no
-# linked Signal issuer is absent, never 0; another issuer's news is not carried; no Signal, no news).
+# linked Signal issuer is absent, never 0; another issuer's news is not carried; no Signal,
+# no news).
 SIGNAL_NEWS: dict[str, Any] = {
     "transdigm-group-incorporated": {
         "count7d": 3,
