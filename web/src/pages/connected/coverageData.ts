@@ -202,7 +202,8 @@ export async function getCoverage(signal: AbortSignal): Promise<Coverage | null>
   return (await response.json()) as Coverage | null;
 }
 
-export type Filters = {
+/** The filters `matchIssuers` reads. The page's own are `Filters` in coverage/model.ts (R16-30). */
+type MatchFilters = {
   query: string;
   sector: string;
   pathway: string;
@@ -215,18 +216,6 @@ export type Filters = {
   /** Bounds on the chosen number field, as typed; empty is open. */
   min: string;
   max: string;
-};
-
-export const NO_FILTERS: Filters = {
-  query: "",
-  sector: "all",
-  pathway: "all",
-  module: "all",
-  state: "all",
-  choice: "all",
-  word: "all",
-  min: "",
-  max: "",
 };
 
 /** The run every view reads for an issuer: its newest. The reply carries facts for that run only. */
@@ -355,7 +344,7 @@ export function readBound(text: string): { value: number | null; invalid: boolea
     : { value: null, invalid: true };
 }
 
-function within(fact: Fact | undefined, filters: Filters, unit: string | null): boolean {
+function within(fact: Fact | undefined, filters: MatchFilters, unit: string | null): boolean {
   const [min, max] = [readBound(filters.min).value, readBound(filters.max).value];
   if (min === null && max === null) return true;
   // A bound removes an issuer only after comparing its figure. A missing figure (never zero), a
@@ -383,7 +372,7 @@ function says(data: Coverage, issuer: Issuer, run: CoverageRun, query: string): 
 /** The issuers whose newest run passes every filter; the bounds read `field` at `period`. */
 export function matchIssuers(
   data: Coverage,
-  filters: Filters,
+  filters: MatchFilters,
   field: string | null,
   period: string | null = null,
   unit: string | null = null,

@@ -7,7 +7,6 @@ import {
   figure,
   groupKey,
   matchIssuers,
-  NO_FILTERS,
   readBound,
   periodsOf,
   rank,
@@ -17,6 +16,19 @@ import {
   type Fact,
   type Issuer,
 } from "./coverageData";
+
+// The open filters of `matchIssuers` (R16-30: coverageData no longer exports a second `NO_FILTERS`).
+const NO_FILTERS: Parameters<typeof matchIssuers>[1] = {
+  query: "",
+  sector: "all",
+  pathway: "all",
+  module: "all",
+  state: "all",
+  choice: "all",
+  word: "all",
+  min: "",
+  max: "",
+};
 
 const LEVERAGE = "cp-1/leverage/net";
 const CONFIDENCE = "cp-2/reader-summary/confidence";
@@ -510,4 +522,10 @@ test("commonPeriod ignores unrankable repeated rows when picking the most stated
     ],
   };
   expect(commonPeriod(unorderedRepeated, unorderedRepeated.issuers, LEVERAGE)).toBe("Second half");
+});
+
+it("exports no second NO_FILTERS or Filters: the page's filters are coverage/model's (R16-30)", async () => {
+  const exported = Object.keys(await import("./coverageData"));
+  expect(exported).not.toContain("NO_FILTERS");
+  expect(exported).not.toContain("Filters");
 });
