@@ -59,7 +59,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "ae2c10d826919adb4b3bba3bdc671e667a54556f",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "8e4cca0b0a75237ab756c07a8853c93a3e78e344",
+  "VERIFICATION.md": "8ec40e6df03c849d156105114ad8d36a7205a623",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -4403,8 +4403,8 @@
   "web/src/pages/connected/start/ModuleOptionsFields.tsx": "a786e972a448f68b303f275e7e28816d2e9f6c3a",
   "web/src/pages/connected/start/PublicFilings.review.test.tsx": "eefbe72b83854e4afab2ed70c7f6b4a5716799ba",
   "web/src/pages/connected/start/PublicFilings.state.test.tsx": "dae1b22c541e810adcc5c13c0bc4d13c2a82420e",
-  "web/src/pages/connected/start/PublicFilings.test.tsx": "332df9b8489011da063ddd4ca414a9bead617cca",
-  "web/src/pages/connected/start/PublicFilings.tsx": "bba97fd6e721cef6202755174661c336b5688da2",
+  "web/src/pages/connected/start/PublicFilings.test.tsx": "ec63db608a227d38943a8d37a069bda9ab052039",
+  "web/src/pages/connected/start/PublicFilings.tsx": "776b86cc914b192394be476addf5879fb0603a5d",
   "web/src/pages/connected/start/PurposeStep.capBars.test.tsx": "bdcfc8b9af9e5eb7854c47c8e4fcb17402961033",
   "web/src/pages/connected/start/PurposeStep.creditScreening.test.tsx": "20ec6b7886f1f6b9f813c3d5489404251a28bfdd",
   "web/src/pages/connected/start/PurposeStep.test.tsx": "faca53ef88ad8b062445203a8e6323259e9a937e",
@@ -4994,7 +4994,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "c3af3a275179c74c32cd59c3b8a52969957e9ddc",
- "head_date": "2026-12-01T02:01:36Z",
- "last_pack": 77
+ "head": "f09fa505a37c645a7f2c08b441104c58d70e4fd4",
+ "head_date": "2026-12-01T02:09:51Z",
+ "last_pack": 78
 }
