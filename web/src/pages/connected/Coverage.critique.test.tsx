@@ -814,7 +814,7 @@ describe("The scatter caption agrees in number", () => {
   });
 });
 
-describe("R16-45: the five #308 review fixes", () => {
+describe("R16-45: the PR 308 review fixes", () => {
   const two = () =>
     build(["amc", "aap"], [fact("amc", NET, "4.00", "x"), fact("aap", NET, "5.00", "x")]);
 
