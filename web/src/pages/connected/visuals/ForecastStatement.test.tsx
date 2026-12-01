@@ -1163,3 +1163,21 @@ it("leaves an unaligned ratio unavailable and excludes its other-date value from
   expect(grid().queryByText("7.00x")).toBeNull();
   expect(grid().queryByText(/2025-10-01/)).toBeNull();
 });
+
+// Spec 1.1: `FY2025E` is drawn `FY25E`; the lender grid's Year buttons and its one-year column
+// band read as its column headers do. The model keeps the written label.
+it("draws the lender grid's compared year in compact notation", () => {
+  render(
+    <ForecastStatement
+      model={model(
+        ["Base case", "Downside case"].flatMap((group) =>
+          ["FY2026E", "FY2027E"].map((label) => ({ label, group })),
+        ),
+      )}
+      caseMode="all"
+    />,
+  );
+  showColumns("Compare one year");
+  expect(yearButtons().map((button) => button.textContent)).toEqual(["FY26E", "FY27E"]);
+  expect(screen.getByRole("table", { name: "Forecast grid" })).not.toHaveTextContent("FY2026E");
+});

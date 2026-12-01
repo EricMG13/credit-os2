@@ -177,16 +177,17 @@ it("compares the shared periods and names the period left out, without saying th
   compareOneYear();
   expect(gridNotice().textContent).toBe(leftOut);
   const periods = within(screen.getByRole("group", { name: "Year" }));
+  // Spec 1.1: `FY2025E` is drawn `FY25E`.
   expect(periods.getAllByRole("button").map((option) => option.textContent)).toEqual([
-    "FY2026E",
-    "FY2027E",
+    "FY26E",
+    "FY27E",
   ]);
   // The shared years compared case by case: the cash proxy of each case, the Downside case's
   // own 5 and 6.
   expect(gridColumns()).toEqual(["Base case", "Downside case"]);
-  selectYear("FY2026E");
+  selectYear("FY26E");
   expect(gridCells(CASH_PROXY)).toEqual(["$10m", "$5m"]);
-  selectYear("FY2027E");
+  selectYear("FY27E");
   expect(gridCells(CASH_PROXY)).toEqual(["$11m", "$6m"]);
 });
 
@@ -253,11 +254,8 @@ it("marks a period a case does not publish apart from a figure it publishes as u
       expect(base).not.toBe("Not published");
       return cell;
     });
-  expect(downside(["FY2026E", "FY2027E", "FY2028E"])).toEqual([
-    "$5m",
-    "n.a. Not calculable",
-    "n.a.",
-  ]);
+  // Spec 1.1: the Year buttons read `FY26E`.
+  expect(downside(["FY26E", "FY27E", "FY28E"])).toEqual(["$5m", "n.a. Not calculable", "n.a."]);
   // Every case over every kept year: the years only the base case publishes read Not published
   // for the Downside case, apart from its figure, its recorded reason and its cell without one.
   allCases();
@@ -291,7 +289,8 @@ it("marks an unpublished period in the line-item comparison when no case is sele
       selectYear(year);
       return gridCells("Revenue");
     });
-  expect(revenue(["FY2026E", "FY2027E"])).toEqual([
+  // Spec 1.1: the Year buttons read `FY26E`.
+  expect(revenue(["FY26E", "FY27E"])).toEqual([
     ["$100m", "$80m"],
     ["$101m", "$81m"],
   ]);

@@ -1,5 +1,6 @@
 import { exactDifference } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
+import { moneyCode } from "@/utils/moneyNotation";
 import { containsReference, type OutputEntry, type Table } from "../publishedReport";
 import { namedTable } from "../reportView";
 import { amount } from "../visuals/visualData";
@@ -96,8 +97,23 @@ export function referencesFor(measure: string, levels: readonly DownsideReferenc
   return levels.filter((level) => level.metric === metric);
 }
 
-export function levelLabel(level: DownsideReference) {
-  const value = level.metric === "fcf" ? "0" : displayNumber(level.exact, "x", "inline");
+/** A fraction can be drawn as percent only where the measure declares that unit. */
+export const isFractionMeasure = (measure: string) =>
+  /(?:,\s*fraction|\(fraction\))$/iu.test(measure.trim());
+
+/**
+ * The unit a level and a distance are drawn in on `measure`: a cash measure's own money, fraction
+ * or percentage (none where it states none), a multiple for every other metric.
+ */
+function distanceUnit(metric: Metric, measure: string) {
+  if (metric !== "fcf" && metric !== "fcf-debt") return "x";
+  const written = /\(([^()]+)\)$/u.exec(measure.trim())?.[1] ?? "";
+  if (isFractionMeasure(measure)) return "fraction";
+  return moneyCode(written) || written === "%" ? written : "";
+}
+
+export function levelLabel(level: DownsideReference, measure: string) {
+  const value = displayNumber(level.exact, distanceUnit(level.metric, measure), "inline");
   const kind = /\bwatch\b/iu.test(level.label)
     ? " watch"
     : /\bcovenant\b/iu.test(level.label) && !/\bnot (?:a )?covenant\b/iu.test(level.label)
@@ -106,11 +122,17 @@ export function levelLabel(level: DownsideReference) {
   return `${value}${kind}`;
 }
 
-export function referenceCaption(level: DownsideReference) {
-  return level.label.match(MULTIPLE) ? level.label : `${level.label} · ${levelLabel(level)}`;
+export function referenceCaption(level: DownsideReference, measure: string) {
+  return level.label.match(MULTIPLE)
+    ? level.label
+    : `${level.label} · ${levelLabel(level, measure)}`;
 }
 
-export function nearestReference(value: number, levels: readonly DownsideReference[]) {
+export function nearestReference(
+  value: number,
+  levels: readonly DownsideReference[],
+  measure: string,
+) {
   const nearest = levels.reduce<DownsideReference | undefined>(
     (best, one) =>
       !best || Math.abs(value - one.value) < Math.abs(value - best.value) ? one : best,
@@ -122,10 +144,13 @@ export function nearestReference(value: number, levels: readonly DownsideReferen
     String(Math.min(value, nearest.value)),
   );
   if (delta === null) return "";
-  const amountUnit = nearest.metric === "fcf";
-  if (value === nearest.value) return `at ${levelLabel(nearest)}`;
-  const distance = displayNumber(delta, amountUnit ? "" : "x", "inline");
-  return `${value > nearest.value ? "+" : "−"}${distance} ${value > nearest.value ? "over" : "below"} ${levelLabel(nearest)}`;
+  const level = levelLabel(nearest, measure);
+  if (value === nearest.value) return `at ${level}`;
+  const unit = distanceUnit(nearest.metric, measure);
+  const distance = displayNumber(delta, unit, "inline");
+  if (value > nearest.value) return `+${distance} over ${level}`;
+  // A cash distance takes the minus sign its figure beside it takes (spec 1.2, A-1).
+  return `${unit === "x" ? "−" : "–"}${distance} below ${level}`;
 }
 
 export function reachedReference(value: number, levels: readonly DownsideReference[]) {
@@ -143,7 +168,3 @@ export function proFormaMark(measure: string, text: string) {
   const value = amount(label ?? "", "x");
   return label && value !== null ? { label, value } : undefined;
 }
-
-/** A fraction can be drawn as percent only where the measure declares that unit. */
-export const isFractionMeasure = (measure: string) =>
-  /(?:,\s*fraction|\(fraction\))$/iu.test(measure.trim());

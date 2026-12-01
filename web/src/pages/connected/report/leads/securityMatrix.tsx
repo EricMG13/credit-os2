@@ -7,6 +7,7 @@ import { Recommendation, SecurityBasis } from "../Securities";
 import { GapCell, LeadGap, Trace, statedGap } from "./parts";
 import {
   CELL_IN_EVIDENCE,
+  percentFigure,
   readerCell,
   rowName,
   sectionParagraphs,
@@ -70,7 +71,7 @@ function quote(
       present(amount) && qualifier && qualifier !== CELL_IN_EVIDENCE
         ? joined(qualifier, heading)
         : heading || measure,
-    text: withStatedUnit(amount, unit),
+    text: unit === "%" ? percentFigure(amount) : withStatedUnit(amount, unit),
   };
 }
 
@@ -78,7 +79,7 @@ function rates(fields: Record<string, string>) {
   const fixed = fields.Coupon ?? "";
   const floating = fields.Margin ?? "";
   const index = fields["Margin index"] ?? "";
-  const coupon = { label: "Coupon", text: withStatedUnit(fixed, "%") };
+  const coupon = { label: "Coupon", text: percentFigure(fixed) };
   const margin = {
     label: "Margin",
     text: joined(present(index) && present(floating) ? index : "", withStatedUnit(floating, "bp")),

@@ -67,7 +67,8 @@ it("pins the explicit issuer and separates peer and benchmark rows with exact si
   expect(within(table).getByText("+17", { exact: true })).toBeInTheDocument();
   expect(within(table).getByText("-10", { exact: true })).toBeInTheDocument();
   expect(within(table).getByText("€525m", { exact: true })).toBeInTheDocument();
-  expect(within(table).getByText("5.91%", { exact: true })).toBeInTheDocument();
+  // Spec 1.2: a percentage is drawn at one place, half-up (5.91 is 5.9%).
+  expect(within(table).getByText("5.9%", { exact: true })).toBeInTheDocument();
   expect(within(table).getByRole("columnheader", { name: "Fitch" })).toBeInTheDocument();
   expect(within(table).getByText("No Fitch rating")).toBeInTheDocument();
   expect(table.textContent).not.toContain("Test quote");
@@ -298,7 +299,8 @@ it("uses the instrument terms and shows the written decision and rationale once"
     "EURIBOR 250 bp",
     "€850m",
     "99.25 points",
-    "6.08%",
+    // Spec 1.2: a percentage is drawn at one place, half-up (6.08 is 6.1%); bp levels as written.
+    "6.1%",
     "260 bp",
     "B (high)",
     "Supportive",
@@ -323,4 +325,17 @@ it("keeps a price quote qualifier readable and its citation in the row trace", (
   expect(matrix.textContent).not.toContain("quotes.pdf");
   fireEvent.click(within(matrix).getByRole("button", { name: /Show sources for Reference loan/ }));
   expect(screen.getByRole("dialog").textContent).toContain("Bid (quotes.pdf p.4)");
+});
+
+// Spec 1.2: a percentage at one place, half-up on the written text; a negative one in parentheses
+// in a table (A-1) and with a minus sign elsewhere. The written value stays in the pane (D-18).
+it("draws coupons and yields at one place, from the written decimal text", () => {
+  publish(
+    COMPARISONS.replace("5.91 | 243", "-0.25 | 243"),
+    undefined,
+    INSTRUMENTS.replace("Not supplied: floating rate | 250", "7.0500 | 250"),
+  );
+  const matrix = screen.getByRole("region", { name: "Instrument matrix" });
+  expect(within(matrix).getByText("7.1%", { exact: true })).toBeInTheDocument();
+  expect(within(comparisons()).getByText("(0.3%)", { exact: true })).toBeInTheDocument();
 });

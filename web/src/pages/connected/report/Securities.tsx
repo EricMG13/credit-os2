@@ -14,6 +14,7 @@ import { namedTable } from "../reportView";
 import { amount, distinct } from "../visuals/visualData";
 import { GapCell, KeyValues, LeadFigure, statedGap, TableOrCards, Trace } from "./leads/parts";
 import {
+  percentFigure,
   readerCell,
   registerTable,
   rowName,
@@ -330,12 +331,16 @@ function LastTrade({
           </span>
         )}
         <span {...(marks && { "data-bar": "" })} className="block min-w-0">
-          <BarCell text={item.yieldText} share={item.share} />
+          <BarCell text={percentFigure(item.yieldText)} share={item.share} />
         </span>
       </span>
     );
   if (item.yieldText !== null)
-    return <span className="font-mono text-text-primary tabular-nums">{item.yieldText}</span>;
+    return (
+      <span className="font-mono text-text-primary tabular-nums">
+        {percentFigure(item.yieldText)}
+      </span>
+    );
   const stated = statedGap(item.cells[market] ?? "");
   return (
     <GapCell word={stated ? "Not supplied" : "Not stated"} reason={stated?.reason || NO_TRADE} />

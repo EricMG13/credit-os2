@@ -67,6 +67,13 @@ function compactMoney(amount: NonNullable<ReturnType<typeof leadingMillions>>) {
   return digits ? displayNumber(`${sign}${digits}`, `${amount.currency} millions`) : amount.written;
 }
 
+/** A ratio written at calculation precision: three or more decimal places. */
+const LONG_RATIO = /(?<![\d.,])([−-]?\d+\.\d{3,})(%|x\b)/g;
+
+/** Such a ratio at its display precision (spec 1.2); the table view and the pane keep the cell. */
+const shortRatios = (text: string) =>
+  text.replace(LONG_RATIO, (_, figure: string, unit: string) => displayNumber(figure, unit));
+
 /** A cash-impact cell that states a result: neither empty, a dash nor a stated gap. */
 const stated = (text: string) => Boolean(text) && !/^[—–-]$/.test(text) && !statedGap(text);
 
@@ -79,7 +86,7 @@ function sensitivityRows(table: Table) {
   const impact = uniqueColumnOf(table, "Estimated Cash Impact");
   const rows = table.rows.map(({ line, cells }) => {
     const written = cells[impact] ?? "";
-    const text = readerCell(written);
+    const text = shortRatios(readerCell(written));
     const shock = STEP.exec(cells[label] ?? "")?.[1];
     const single = singleAmount(written);
     return {
@@ -163,8 +170,8 @@ function StatedSteps({ read, href }: { read: Read; href: Href }) {
 /** CP-2E's own sensitivity table: the cash cost of each stated shock step, as written. */
 function SensitivityTile({ table, href }: { table: Table; href: Href }) {
   const read = sensitivityRows(table);
-  const trace = <Trace href={href(table.line)} name={LADDER} />;
   const { ladder } = read;
+  const trace = <Trace href={href(table.line)} name={LADDER} written={ladder !== null} />;
   const scale = ticks([0, ...(ladder ?? []).map(({ money }) => money.value)]);
   const top = scale.at(-1)?.value || 1;
   const words = ladder ? read.rows.filter((row) => row.step === null) : [];
@@ -181,7 +188,7 @@ function SensitivityTile({ table, href }: { table: Table; href: Href }) {
       figure={
         ladder ? (
           <Ladder
-            label={`${LADDER}: ${ladder.map((row) => `${row.name}: ${row.money.written}`).join("; ")}.`}
+            label={`${LADDER}: ${ladder.map((row) => `${row.name}: ${compactMoney(row.money)}`).join("; ")}.`}
             ticks={scale.map((tick) => ({ at: tick.value / top, label: tick.label }))}
             rungs={ladder.map((row) => ({
               key: row.line,

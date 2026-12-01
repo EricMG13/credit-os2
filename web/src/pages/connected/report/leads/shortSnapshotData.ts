@@ -41,11 +41,14 @@ export type KeyFigure = {
    */
   change: {
     text: string;
-    /** The size of the change with the figures' own unit text, no sign: "0.40x". */
+    /** The size of the change with the figures' own unit text, no sign: "150". */
     size: string;
     sign: -1 | 0 | 1;
     tone: "better" | "worse" | "flat" | "none";
-    /** A money change as growth with its period label ("+20.0% YoY"), by `changeText`; null for any other unit. */
+    /**
+     * The change in reader notation with its period label, by `changeText` (spec 1.2): money as
+     * growth ("+20.0% YoY"), a multiple in x, a percentage in bps; null for any other unit.
+     */
     growth: { inline: string; grid: string } | null;
   } | null;
   /** Both figures as numbers for a mark. */
@@ -223,12 +226,8 @@ function pair(measure: string, a: Row, b: Row) {
     );
     const key = TONE_KEYS[norm(measure)];
     if (made && made.sign !== null) {
-      // A percent measure's change is in percentage points, not a relative %; any other unit is its own.
       const amount = group(made.text.replace(/^-/, ""));
-      const size =
-        c.suffix === "%" && !c.prefix
-          ? `${amount} percentage points`
-          : `${c.prefix}${c.prefix ? " " : ""}${amount}${c.suffix}`;
+      const size = `${c.prefix}${c.prefix ? " " : ""}${amount}${c.suffix}`;
       // The owner's better/worse table is not meaningful for a ratio across a sign change.
       const ratio =
         key === "leverage" ||
@@ -238,7 +237,7 @@ function pair(measure: string, a: Row, b: Row) {
       const crossing = ratio && (marks.prior < 0 || marks.current < 0);
       const unit = `${c.prefix}${c.suffix === "m" ? "" : " "}${c.suffix}`;
       const growth = (context: "inline" | "grid") =>
-        moneyCode(unit)
+        moneyCode(unit) || /^(?:x|%)$/i.test(unit.trim())
           ? changeText(made.text, unit, {
               priorPeriod: priorPeriod.label,
               currentPeriod: currentPeriod.label,

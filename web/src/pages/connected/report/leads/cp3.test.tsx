@@ -149,7 +149,8 @@ it("draws a stated yield-to-worst and spread as written, and no spread gap", () 
 it("draws the yield bars where a last-trade yield reads, each against the largest", () => {
   render(securityPage(handoff(SYNTHETIC)));
   const secured = row("Synthetic secured notes");
-  expect(within(secured).getByText("7.0100%")).toBeInTheDocument();
+  // Spec 1.2: a percentage is drawn at one place (7.0100 is 7.0%).
+  expect(within(secured).getByText("7.0%")).toBeInTheDocument();
   expect(within(secured).getByText("Neutral")).toBeInTheDocument();
   expect(within(row("Synthetic unsecured notes")).getByText("Preferred")).toBeInTheDocument();
   const tile = screen.getByRole("region", { name: "Instrument decisions" });
@@ -166,7 +167,8 @@ it("withholds the bars when the run's date is before the last trades", () => {
   render(securityPage(handoff(SYNTHETIC), "2025-03-30"));
   const tile = screen.getByRole("region", { name: "Instrument decisions" });
   expect(tile.querySelectorAll("[data-bar]")).toHaveLength(0);
-  expect(within(row("Synthetic secured notes")).getByText("7.0100%")).toBeInTheDocument();
+  // Spec 1.2: a percentage is drawn at one place (7.0100 is 7.0%).
+  expect(within(row("Synthetic secured notes")).getByText("7.0%")).toBeInTheDocument();
   expect(
     within(tile).getByText("No pair of comparable last trades is supplied for this run."),
   ).toBeInTheDocument();

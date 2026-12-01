@@ -10,7 +10,13 @@ import { SecurityBasis } from "../Securities";
 import { Tile } from "../overview/Tile";
 import { difference, readCell } from "./kit/numbers";
 import { CompactGap, GapCell, Trace, statedGap } from "./parts";
-import { readerCell, sectionParagraphs, uniqueColumnOf, withStatedUnit } from "./read";
+import {
+  percentFigure,
+  readerCell,
+  sectionParagraphs,
+  uniqueColumnOf,
+  withStatedUnit,
+} from "./read";
 
 const GROUPS = { Issuer: "Issuer reference", Peer: "Peers", Benchmark: "Benchmarks" } as const;
 const IDENTITY_COLUMNS = ["Comparator", "Rank", "Moody's", "S&P", "Fitch"] as const;
@@ -254,7 +260,7 @@ function value(fields: Fields, column: Column) {
   if (column === "Mat" && day(text) !== null) return periodLabel(text);
   if (column === "Size" && !statedGap(fields["Size unit"]))
     return withStatedUnit(text, fields["Size unit"]);
-  if (column === "YTM") return withStatedUnit(text, "%");
+  if (column === "YTM") return percentFigure(text, "table");
   return text;
 }
 

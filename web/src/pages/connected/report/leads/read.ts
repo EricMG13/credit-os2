@@ -1,3 +1,5 @@
+import { readDecimal } from "@/utils/decimalText";
+import { displayNumber, type NumberContext } from "@/utils/displayNumber";
 import {
   blocked,
   containsReference,
@@ -141,6 +143,15 @@ export function withStatedUnit(text: string, unit: string) {
   if (BARE_NUMBER.test(written)) return withUnit(written, unit);
   const inner = BRACKETED_NUMBER.exec(written)?.[1];
   return inner ? `(${withUnit(inner, unit)})` : written;
+}
+
+/**
+ * A structured percentage cell at one place (spec 1.2), rounded from its written text; any other
+ * cell (a gap, a range, words) as `withStatedUnit` reads it. The pane keeps the written cell.
+ */
+export function percentFigure(text: string, context: NumberContext = "inline") {
+  const bare = text.trim().replace(/\s*%$/u, "");
+  return readDecimal(bare) ? displayNumber(bare, "%", context) : withStatedUnit(text, "%");
 }
 
 /** Text closed as a sentence: one full stop added unless it already ends with one ("n.m."). */
