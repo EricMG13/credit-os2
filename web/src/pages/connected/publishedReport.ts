@@ -135,6 +135,19 @@ type ModuleComparison = {
   prior_bottom_line: string | null;
   current_bottom_line: string | null;
 };
+type HistoryRun = Pick<ComparisonRun, "as_of" | "pathway"> & { run: string };
+type HistorySource = { module: string | null; sha256: string | null };
+export type HistoryPoint = HistoryRun & {
+  label?: string;
+  value: string | null;
+  period?: string | null;
+  unit?: string | null;
+  definition?: string | null;
+  definition_written?: string | null;
+  definition_resolved?: boolean;
+  reason?: string | null;
+  source?: HistorySource;
+};
 export type PublishedChanges = {
   first_run?: boolean | null;
   note?: string | null;
@@ -147,6 +160,12 @@ export type PublishedChanges = {
     current?: ComparisonRun;
     maturity_profile?: MaturityProfile;
     modules?: ModuleComparison[];
+    run_history?: HistoryRun[];
+    overflow_count?: number;
+    measure_series?: { key: string; label: string; points: HistoryPoint[] }[];
+    limitations_history?: (HistoryRun & {
+      items: { text: string; source?: HistorySource }[];
+    })[];
   } | null;
   verdicts?: {
     modules?: Record<string, { status: string; cause: string; why: string }>;

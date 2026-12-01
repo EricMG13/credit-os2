@@ -20,6 +20,7 @@ import { PublishedTable } from "../ReportContent";
 import { MaturityPair, usableProfile } from "./changes/MaturityPair";
 import { MeasureList } from "./changes/MeasureList";
 import { ModuleMatrix } from "./changes/ModuleMatrix";
+import { RunTrajectory } from "./changes/RunTrajectory";
 import {
   analysisRows,
   classifyMeasures,
@@ -472,6 +473,9 @@ function Comparison({
         pathway={run.pathway}
         traces={pack?.maturity_profile ? maturityTraces(snapshot, run, entries, change) : undefined}
       />
+      {pack?.schema === "cpos-changes/4" && Boolean(pack.run_history?.length) && (
+        <RunTrajectory pack={pack} evidenceHref={trace.handoff} key={folder} />
+      )}
       {entry && <Passages entry={entry} folder={folder} pathway={run.pathway} />}
       {entry && (
         <LedgerTile
