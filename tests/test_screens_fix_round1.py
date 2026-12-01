@@ -297,3 +297,30 @@ def test_the_fingerprint_changes_with_links_and_the_hour() -> None:
     assert a != screens.fingerprint("x", links=[(1, None)], hour="2026120109")
     assert a != screens.fingerprint("x", links=[(1, "k")], hour="2026120110")
     assert a == screens.fingerprint("x", links=[(1, "k")], hour="2026120109")
+
+
+def test_an_admin_unlinks_an_automatic_link_over_http_and_it_stays_unlinked(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+
+    class Handler(SimpleNamespace):
+        def json_body(self, _limit: int) -> Any:
+            return self.body
+
+    root = tmp_path / "r"
+    with sstore.open_db(root) as db:
+        issuers.add_issuer(db, Form("Alpha Holdings", cik="0000123456"), "t")
+    admin = SimpleNamespace(id=1, disabled=False, profile_type="admin")
+    library = [LibraryIssuer("lib-a", "Other", cik="0000123456")]
+
+    def call(command: str, body: Any = None) -> Any:
+        found = screens.links_reply(
+            Handler(command=command, body=body), urlsplit("/connected/signal-links"), admin, root, lambda: library
+        )
+        assert found is not None
+        return found.body
+
+    assert call("GET")["linked"][0]["how"] == "automatic"
+    after = call("POST", {"issuer": 1, "libraryKey": None})
+    assert after["linked"] == [] and [u["id"] for u in after["unmatched"]] == [1]
+    assert call("GET")["linked"] == []

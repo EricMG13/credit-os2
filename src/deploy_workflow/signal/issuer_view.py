@@ -116,18 +116,32 @@ SCENE = "main"
 
 def _story_rows(db: sqlite3.Connection, issuer_id: int, until: str) -> list[sqlite3.Row]:
     """The issuer's stories published up to `until`, newest first. `kind` is the AI pass's kind
-    where it wrote one, else the source's own kind; `filing` says the source is a filing source."""
+    where it wrote one, else "rating action" for a ratings source, else the source's own kind;
+    `filing` says the source is a filing source."""
     return db.execute(
         "SELECT s.id, s.title, s.published_at,"
-        " COALESCE(CASE WHEN a.outcome = 'written' THEN a.kind END, src.kind) AS kind,"
+        " COALESCE(CASE WHEN a.outcome = 'written' THEN a.kind END,"
+        " CASE WHEN src.kind = 'ratings' THEN ? END, src.kind) AS kind,"
         " (src.kind = ?) AS filing"
         " FROM issuer_stories l JOIN stories s ON s.id = l.story_id"
         " JOIN sources src ON src.id = s.source_id"
         " LEFT JOIN story_ai a ON a.story_id = s.id"
         " WHERE l.issuer_id = ? AND s.published_at <= ?"
         " ORDER BY s.published_at DESC, s.id DESC",
-        (FILING, issuer_id, until),
+        (RATING_ACTION, FILING, issuer_id, until),
     ).fetchall()
+
+
+def _drawn(chosen: Sequence[sqlite3.Row]) -> list[Json]:
+    return [
+        {
+            "headline": str(row["title"]),
+            "date": str(row["published_at"]),
+            "kind": str(row["kind"]),
+            "id": int(row["id"]),
+        }
+        for row in chosen
+    ]
 
 
 def news_by_library_key(
@@ -142,7 +156,9 @@ def news_by_library_key(
     published in the seven days up to `now`; ``flag`` is "rating action" when one of them is of
     that kind (the AI pass's), else "filing" when one came from the issuer's filing source, else
     None; ``latest`` and the three ``stories`` ({headline, date, kind, id}) are the newest up to
-    `now`, whatever their age; ``channel`` is the issuer's Signal page path. Several Signal issuers
+    `now`, whatever their age; ``recent`` is every story of the seven days (the same four fields,
+    newest first), which a screen's notification compares by id; ``channel`` is the issuer's page
+    in the hash router (``#/signal/main/issuer/<id>``). Several Signal issuers
     linked to one key are merged by story id (the channel is the first by name)."""
     now = now.astimezone(UTC)
     until = now.isoformat()
@@ -154,7 +170,7 @@ def news_by_library_key(
         if key is None:
             continue
         stories = held.setdefault(key, {})
-        channel.setdefault(key, f"/signal/{SCENE}/issuer/{one.id}")
+        channel.setdefault(key, f"#/signal/{SCENE}/issuer/{one.id}")
         for row in _story_rows(db, one.id, until):
             stories.setdefault(int(row["id"]), row)
     found: dict[str, Json] = {}
@@ -170,15 +186,7 @@ def news_by_library_key(
             if any(row["filing"] for row in recent)
             else None
         )
-        listed = [
-            {
-                "headline": str(row["title"]),
-                "date": str(row["published_at"]),
-                "kind": str(row["kind"]),
-                "id": int(row["id"]),
-            }
-            for row in rows[:NEWS_LATEST]
-        ]
+        listed = _drawn(rows[:NEWS_LATEST])
         found[key] = {
             "count7d": len(recent),
             "flag": flag,
@@ -186,6 +194,7 @@ def news_by_library_key(
             if listed
             else None,
             "stories": listed,
+            "recent": _drawn(recent),
             "channel": channel[key],
         }
     return found

@@ -136,7 +136,7 @@ def test_count7d_counts_only_the_stories_inside_seven_days(db) -> None:
         "date": (NOW - timedelta(days=6, hours=23)).isoformat(),
     }
     assert [s["headline"] for s in news["lib-a"]["stories"]] == ["inside", "outside"]
-    assert news["lib-a"]["channel"] == f"/signal/main/issuer/{one.id}"
+    assert news["lib-a"]["channel"] == f"#/signal/main/issuer/{one.id}"
 
 
 def test_an_unlinked_issuer_is_absent_and_a_linked_one_without_stories_is_zero(db) -> None:
