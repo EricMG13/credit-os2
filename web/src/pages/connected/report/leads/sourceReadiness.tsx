@@ -1,30 +1,39 @@
 import { moduleName } from "../../api";
-import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
+import { PublishedTable } from "../../ReportContent";
+import { evidencePath } from "../../publishedReport";
+import { traceKey } from "../../reportView";
+import { slotSections } from "./foundation/financialSlots";
+import { FigureTile } from "./kit/LeadFrame";
+import { datedSlot, slotPassages } from "./kit/slotContent";
+import { LeadFigure, Trace } from "./parts";
+import { drawsNothing, leadHref } from "./read";
 import {
   MARKS,
+  overallReadiness,
+  readinessEvidence,
   sourceReadiness,
   type ReadinessMark,
   type ReadinessRow,
 } from "./sourceReadinessData";
-import type { Lead, LeadProps } from "./types";
+import type { Lead, LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 
-const ABSENT = "No readiness-by-area table is present in this module.";
-const NOT_HERE = "This page could not read the key evidence located or the conflicts.";
+const OVERALL = "Overall source readiness";
+const AREAS = "Readiness by area";
+const EVIDENCE = "Key evidence located and conflicts";
 
-// The state columns of the matrix, by their grid line at lg and above; the last two lines hold the
-// reason, and "other" has a column only when a row states a word the page does not know.
+// The state columns of the matrix in a wide report rail. Reasons get the remaining space.
 const COLUMN: Record<ReadinessMark, string> = {
-  ready: "lg:col-start-2",
-  limited: "lg:col-start-3",
-  conditional: "lg:col-start-4",
-  blocked: "lg:col-start-5",
-  other: "lg:col-start-6",
+  ready: "@min-[52rem]:col-start-2",
+  limited: "@min-[52rem]:col-start-3",
+  conditional: "@min-[52rem]:col-start-4",
+  blocked: "@min-[52rem]:col-start-5",
+  other: "@min-[52rem]:col-start-6",
 };
 const COLUMNS = {
-  four: "lg:grid-cols-[minmax(9rem,1.1fr)_repeat(4,minmax(0,1fr))_minmax(12rem,2fr)]",
-  five: "lg:grid-cols-[minmax(9rem,1.1fr)_repeat(5,minmax(0,1fr))_minmax(12rem,2fr)]",
+  four: "@min-[52rem]:grid-cols-[minmax(8rem,1.2fr)_repeat(4,4rem)_minmax(0,3.6fr)]",
+  five: "@min-[52rem]:grid-cols-[minmax(8rem,1.2fr)_repeat(5,4rem)_minmax(0,3.6fr)]",
 } as const;
-const REASON_AT = { four: "lg:col-start-6", five: "lg:col-start-7" } as const;
+const REASON_AT = { four: "@min-[52rem]:col-start-6", five: "@min-[52rem]:col-start-7" } as const;
 const HEAD: Record<ReadinessMark, string> = {
   ready: "Ready",
   limited: "Ready with limitations",
@@ -93,141 +102,159 @@ function MatrixHead({ layout, reasonHeader }: { layout: Layout; reasonHeader: st
   return (
     <div
       aria-hidden="true"
-      className={`hidden gap-x-3 border-b border-border-hairline pb-2 text-caption text-text-tertiary lg:grid ${COLUMNS[layout]}`}
+      className={`hidden gap-x-3 border-b border-border-hairline pb-2 text-caption text-text-tertiary @min-[52rem]:grid ${COLUMNS[layout]}`}
     >
       <span>Area</span>
       {marks.map((mark) => (
-        <span key={mark}>{HEAD[mark]}</span>
+        <span key={mark} className="text-center">
+          {HEAD[mark]}
+        </span>
       ))}
       <span>{reasonHeader}</span>
     </div>
   );
 }
 
-function MatrixRow({ row, layout }: { row: ReadinessRow; layout: Layout }) {
+function MatrixRow({ row, layout, href }: { row: ReadinessRow; layout: Layout; href: string }) {
   return (
     <li
-      className={`grid min-h-11 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 border-b border-border-hairline py-2.5 last:border-b-0 lg:min-h-10 lg:gap-y-0 ${COLUMNS[layout]}`}
+      className={`grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-border-hairline py-2.5 last:border-b-0 @min-[52rem]:items-start ${COLUMNS[layout]}`}
     >
-      <span className="min-w-0 text-small font-medium wrap-anywhere text-text-primary lg:row-span-2 lg:row-start-1">
+      <span className="min-w-0 text-small font-medium wrap-anywhere text-text-primary @min-[52rem]:row-start-1">
         {row.area}
       </span>
       <span
         data-state={row.mark}
-        className={`flex items-center gap-2 text-small text-text-primary lg:row-start-1 ${COLUMN[row.mark]}`}
+        className={`flex min-w-0 items-center gap-2 text-small text-text-primary @min-[52rem]:row-start-1 @min-[52rem]:flex-col @min-[52rem]:gap-1 @min-[52rem]:text-center @min-[52rem]:text-caption ${COLUMN[row.mark]}`}
       >
         <ReadinessMarkShape mark={row.mark} />
-        {row.word}
+        <span className="wrap-anywhere">{row.word}</span>
       </span>
-      {row.hold && (
-        <span
-          data-hold
-          className={`col-span-2 min-w-0 text-caption wrap-anywhere text-text-secondary lg:col-span-1 lg:row-start-2 lg:mt-0.5 ${COLUMN[row.mark]}`}
-        >
-          {row.hold}
-        </span>
-      )}
-      <span
-        className={`col-span-2 min-w-0 text-small wrap-anywhere text-text-secondary lg:col-span-1 lg:row-span-2 lg:row-start-1 ${REASON_AT[layout]}`}
+      <div
+        className={`col-span-2 flex min-w-0 items-start justify-between gap-2 text-small text-text-secondary @min-[52rem]:col-span-1 @min-[52rem]:row-start-1 ${REASON_AT[layout]}`}
       >
-        {row.reason}
-      </span>
+        <div className="min-w-0 wrap-anywhere">
+          {row.hold && <p className="mb-1 text-caption font-medium">{row.hold}</p>}
+          <p>{row.reason}</p>
+        </div>
+        <Trace href={href} name={row.area} />
+      </div>
     </li>
   );
 }
 
-function Readiness(props: LeadProps) {
-  const result = sourceReadiness(props.entry);
-  const kicker = moduleName(props.entry.output.module);
-  return (
-    <LeadFrame props={props}>
-      {result.kind === "absent" && (
-        <GapTile span={12} label="Readiness by area" kicker="Readiness by area">
-          {ABSENT}
-        </GapTile>
-      )}
-      {result.kind === "overall" && (
-        <FigureTile
-          props={props}
-          span={12}
-          label="Overall source readiness"
-          kicker={kicker}
-          title="Overall source readiness"
-          line={result.line}
-          source="the objective and profile row"
-          table={{
-            caption: "Overall source readiness",
-            headers: result.headers,
-            rows: [result.cells],
-          }}
-        >
-          <div className="flex items-center gap-2 text-small text-text-primary">
-            <ReadinessMarkShape mark={result.mark} />
-            <span>{result.word}</span>
-          </div>
-          {result.context && (
-            <p className="mt-2 text-small text-text-secondary">{result.context}</p>
-          )}
-        </FigureTile>
-      )}
-      {result.kind === "ready" && (
-        <>
-          <FigureTile
-            props={props}
-            span={12}
-            label="Readiness by area"
-            kicker={kicker}
-            title="Readiness by area"
-            line={result.line}
-            source="the readiness table"
-            table={{
-              caption: "Readiness by area",
-              headers: [
-                "Area",
-                "Readiness",
-                result.reasonHeader,
-                ...(result.rows.some((row) => row.hold) ? ["On hold"] : []),
-              ],
-              rows: result.rows.map((row) => [
-                row.area,
-                row.word,
-                row.reason,
-                ...(result.rows.some((one) => one.hold) ? [row.hold ?? ""] : []),
-              ]),
-            }}
-          >
-            <div>
-              <MatrixHead
-                layout={result.rows.some((row) => row.mark === "other") ? "five" : "four"}
-                reasonHeader={result.reasonHeader}
-              />
-              <ul aria-label="Readiness by area" className="flex flex-col">
-                {result.rows.map((row) => (
-                  <MatrixRow
-                    key={row.line}
-                    row={row}
-                    layout={result.rows.some((one) => one.mark === "other") ? "five" : "four"}
-                  />
-                ))}
-              </ul>
-            </div>
-          </FigureTile>
-          {!result.hasEvidenceTable && (
-            <GapTile
-              span={12}
-              label="Key evidence located and conflicts"
-              kicker="Key evidence located and conflicts"
-            >
-              {NOT_HERE}
-            </GapTile>
-          )}
-        </>
-      )}
-    </LeadFrame>
-  );
+function overallSlot(lead: LeadProps): ModuleSlotContent | null {
+  const result = overallReadiness(lead.entry);
+  if (!result) return null;
+  return {
+    presentation: "tile",
+    sectionLines: slotSections(lead.entry, [result.line]),
+    content: (
+      <FigureTile
+        props={lead}
+        span={12}
+        label={OVERALL}
+        kicker={moduleName(lead.entry.output.module, lead.run.pathway)}
+        title={OVERALL}
+        line={result.line}
+        source="the overall readiness determination"
+        table={{ caption: OVERALL, headers: result.headers, rows: [result.cells] }}
+        sourcePane
+      >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-primary">
+          <ReadinessMarkShape mark={result.mark} />
+          <span className="font-medium">{result.word}</span>
+          {result.context && <span className="text-text-secondary">{result.context}</span>}
+        </div>
+      </FigureTile>
+    ),
+  };
 }
 
+function areaSlot(lead: LeadProps): ModuleSlotContent | null {
+  const result = sourceReadiness(lead.entry);
+  if (!result) return null;
+  const { rows, reasonHeader } = result;
+  const layout: Layout = rows.some(({ mark }) => mark === "other") ? "five" : "four";
+  const holds = rows.some(({ hold }) => hold !== null);
+  const href = leadHref(lead);
+  return {
+    presentation: "tile",
+    sectionLines: slotSections(lead.entry, [result.line]),
+    content: (
+      <LeadFigure
+        span={12}
+        label={AREAS}
+        title={AREAS}
+        table={{
+          head: ["Area", "Readiness", reasonHeader, ...(holds ? ["On hold"] : [])],
+          rows: rows.map((row) => ({
+            label: row.area,
+            cells: [row.word, row.reason, ...(holds ? [row.hold] : [])],
+            end: <Trace href={href(row.line)} name={row.area} />,
+          })),
+          endHeading: "Source",
+        }}
+        figure={
+          <div className="@container">
+            <MatrixHead layout={layout} reasonHeader={reasonHeader} />
+            <ul aria-label={AREAS} className="flex flex-col">
+              {rows.map((row) => (
+                <MatrixRow key={row.line} row={row} layout={layout} href={href(row.line)} />
+              ))}
+            </ul>
+          </div>
+        }
+      />
+    ),
+  };
+}
+
+function evidenceSlot(lead: LeadProps): ModuleSlotContent | null {
+  const table = readinessEvidence(lead.entry);
+  if (!table) return null;
+  return {
+    sectionLines: slotSections(lead.entry, [table.line]),
+    content: (
+      <PublishedTable
+        table={table}
+        heading={`${EVIDENCE} table`}
+        pathway={lead.run.pathway}
+        traceAt={(line) => traceKey(lead.entry, line)}
+        rowHref={(line) => evidencePath(lead.run.folder, lead.entry, line)}
+        region
+      />
+    ),
+  };
+}
+
+const SLOTS: readonly ModuleSlot[] = [
+  { id: "overall", label: "Overall", title: OVERALL, read: overallSlot },
+  { id: "readiness", label: "By area", title: AREAS, read: areaSlot },
+  { id: "source-evidence", label: "Evidence", title: EVIDENCE, read: evidenceSlot },
+  {
+    id: "source-dates",
+    label: "Dates",
+    title: "Source dates",
+    read: (lead) => datedSlot(lead, "Sources", "Source dates"),
+  },
+  {
+    id: "findings",
+    label: "Findings",
+    title: "Findings",
+    read: (lead) =>
+      slotPassages(lead, [
+        "key findings",
+        "analytical read-through",
+        "contrary evidence",
+        "contrary evidence and what would change the view",
+      ]),
+  },
+];
+
 /** Source readiness: which areas the evidence supports, in the states the handoff states. */
-export const SourceReadinessLead: Lead = Readiness;
-// The frame keeps drawing the module's own event lanes, maps and figures: this lead draws none.
-SourceReadinessLead.draws = [];
+export const SourceReadinessLead: Lead = () => null;
+SourceReadinessLead.slots = SLOTS.map((slot) => ({
+  ...slot,
+  read: (lead) => (drawsNothing(lead.entry) ? null : slot.read(lead)),
+}));

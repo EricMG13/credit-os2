@@ -2,13 +2,10 @@
 // the store publishes for it: the trigger chart table states a gap (reasons typed from the handoff).
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
-import { chartGaps, ModuleLimitations } from "../ModuleFrame";
-import { RunContext } from "../../../library/parts/RunContext";
-import { RatingsLead } from "./cp2h";
-import { leadProps } from "./lead.fixture";
+import { ratingsPage } from "./ratings.fixture";
 import { sectionsOf } from "./markdown.fixture";
 
 afterEach(cleanup);
@@ -39,36 +36,24 @@ function real(): OutputEntry {
   };
 }
 
-it("draws the note the module wrote under its rating register", () => {
-  const { container } = render(<RatingsLead {...leadProps(real())} />);
-  expect(container.textContent).toContain(
-    "Recovery ratings and publication dates of the underlying agency actions are not supplied.",
-  );
-  expect(container.textContent).toContain(
-    "is issuer risk language, not a rating action or an agency trigger.",
-  );
+it("keeps secondary facility labels available with no verified issuer rating inferred", () => {
+  render(ratingsPage(real()));
+  const register = within(screen.getByRole("region", { name: "Rating register" }));
+  const moodys = within(register.getByRole("region", { name: "Moody's" }));
+  expect(moodys.getByText("Value not available")).toBeVisible();
+  expect(moodys.queryByText("Ba3")).toBeNull();
+  fireEvent.click(register.getByText("Other rating records"));
+  expect(register.getAllByText("Ba3 / BB-")).toHaveLength(5);
+  expect(register.getAllByText(/Secondary/)).toHaveLength(5);
+  expect(register.getByText(/No issuer rating inferred/)).toBeVisible();
 });
 
-it("states the module's reason for the undrawn rating triggers once on the page, lead and limitations together", () => {
-  const entry = real();
-  // Any trace key the frame asks for is held: the test reads words, not traces.
-  const traces = new Proxy(
-    {},
-    { getOwnPropertyDescriptor: () => ({ value: {}, enumerable: true, configurable: true }) },
-  );
-  const { container } = render(
-    <RunContext.Provider value={{ traces, open: () => undefined }}>
-      <RatingsLead {...leadProps(entry)} />
-      <ModuleLimitations
-        owed={false}
-        gaps={chartGaps(entry)}
-        entry={entry}
-        folder="run"
-        span={12}
-      />
-    </RunContext.Provider>,
-  );
-  const said = container.textContent.split("no agency threshold established").length;
-  expect(said - 1).toBe(1);
-  expect(screen.getAllByText(/Rating triggers/).length).toBeGreaterThan(0);
+it("holds the exact written trigger gap in its source pane", () => {
+  render(ratingsPage(real()));
+  const trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
+  expect(trigger.getByText("Value not available")).toBeVisible();
+  expect(trigger.queryByRole("img")).toBeNull();
+  expect(trigger.queryByText(/no agency threshold established/i)).toBeNull();
+  fireEvent.click(trigger.getByRole("button", { name: /Sources/ }));
+  expect(screen.getByRole("dialog")).toHaveTextContent(/no agency threshold established/i);
 });

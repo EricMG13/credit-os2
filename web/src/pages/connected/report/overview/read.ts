@@ -1,8 +1,8 @@
 import {
+  classifySections,
   displayColumns,
   methodNote,
   passages,
-  readParagraph,
   type OutputEntry,
   type PublishedRun,
   type Row,
@@ -10,6 +10,7 @@ import {
   type Snapshot,
   type Table,
 } from "../../publishedReport";
+import { readFinding } from "../../ReportContent";
 import { withUnit } from "../../moneyUnits";
 import {
   latestReported,
@@ -28,7 +29,7 @@ export type RowProps = { snapshot: Snapshot; run: PublishedRun; view: ReportView
 export const entryOf = (view: ReportView, module: string) =>
   view.entries.find((entry) => entry.selected && entry.output.module === module);
 
-export type Passage = { line: number; text: string | null; cited?: true };
+export type Passage = { line: number; text: string | null; lead?: string; cited?: true };
 /**
  * A table the module wrote in a passage: a cell that cites a source is null; the columns that are
  * held in Evidence (sources, ids, text for another module) are named in `held`, never drawn.
@@ -43,9 +44,16 @@ const plain = (text: string) => text.replaceAll("**", "").replaceAll("`", "").tr
 
 /** A paragraph through the reader rule (`readerReason`); "" for one with no words at all. */
 function paragraphOf(line: number, text: string): Passage {
-  if (!plain(readParagraph(text).body)) return { line, text: "" };
-  const words = readerReason(text);
-  return words === null ? { line, text: null, cited: true } : { line, text: words };
+  const finding = readFinding(text);
+  const lead = "lead" in finding ? readerReason(finding.lead) : null;
+  if (!plain(finding.body) && !lead) return { line, text: "" };
+  const words = readerReason(finding.body);
+  return {
+    line,
+    text: words,
+    ...(lead ? { lead } : {}),
+    ...(words === null ? { cited: true } : {}),
+  };
 }
 
 /** A table as the Overview may draw it; a passage link where no column can be drawn here. */
@@ -73,9 +81,13 @@ function tableOf(table: Table): PassageTable | Passage {
  * `text` is null when it cites a source by name: the page links to it in Evidence instead.
  */
 export function passageBlocks(entry: OutputEntry, heading: string): (Passage | PassageTable)[] {
-  return passages(entry.sections)
-    .filter((section) => section.heading === heading)
-    .flatMap(sectionBlocks);
+  const sections =
+    heading === "Against the view" || heading === "What would change it"
+      ? classifySections(entry.sections).flatMap(({ section, role }) =>
+          role === "finding" ? [section] : [],
+        )
+      : passages(entry.sections);
+  return sections.filter((section) => section.heading === heading).flatMap(sectionBlocks);
 }
 
 /** What a module wrote under one section, as `passageBlocks` reads it. */

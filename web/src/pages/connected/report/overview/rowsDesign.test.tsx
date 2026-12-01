@@ -221,7 +221,7 @@ it("gives every stress tile a trace record the trace drawer resolves, ready or b
     ],
   ]) {
     traced(entries, (props) => <StressRow {...props} />);
-    for (const name of ["covenant headroom", "the downside scenarios", "the forward path"])
+    for (const name of ["the downside scenarios", "the forward path"])
       expect(screen.getByRole("button", { name: `Show sources for ${name}` })).toBeVisible();
     cleanup();
   }
@@ -267,12 +267,11 @@ it("sets the stress figures under the bottom line, and the row shares one height
     },
   };
   render(<StressRow {...rowProps([covenants("Net leverage")], [model])} />);
-  // Under the bottom line (36 or 44 px): the P2 headroom at h1, the P3 forward path at h2.
-  expect(screen.getByText("0.8x")).toHaveClass("text-h1");
+  // The forward path remains a secondary figure beneath the call.
   expect(screen.getByText("2.00x", { selector: "span" })).toHaveClass("text-h2");
   // The downside tile can be far taller than its neighbours: each ends under its own notes, so
   // no short figure is stretched over a dead band.
-  for (const name of ["Covenant headroom", "Downside scenarios", "Forward path"])
+  for (const name of ["Downside scenarios", "Forward path"])
     expect(screen.getByRole("region", { name })).toHaveClass("self-start");
 });
 
@@ -352,7 +351,7 @@ it("draws every downside label at 12 px or more, inside its figure, with ticks c
   }
 });
 
-it("draws the covenant bullet and the forward path at 12 px or more, inside their figures", () => {
+it("draws the forward path at 12 px or more, inside its figure", () => {
   const model = {
     cashflow: {
       columns: ["FY2025E", "FY2026E", "FY2027E"].map((label, at) => ({
@@ -378,13 +377,11 @@ it("draws the covenant bullet and the forward path at 12 px or more, inside thei
     const restore = measuredAt(frame);
     try {
       render(<StressRow {...rowProps([covenants("Net leverage")], [model])} />);
-      for (const name of ["Covenant headroom", "Forward path"]) {
-        const tile = screen.getByRole("region", { name });
-        expect(tile.querySelector('svg[role="img"]')?.getAttribute("viewBox")).toMatch(
-          new RegExp(`^0 0 ${String(frame)} `),
-        );
-        expectLegible(tile, frame);
-      }
+      const tile = screen.getByRole("region", { name: "Forward path" });
+      expect(tile.querySelector('svg[role="img"]')?.getAttribute("viewBox")).toMatch(
+        new RegExp(`^0 0 ${String(frame)} `),
+      );
+      expectLegible(tile, frame);
     } finally {
       restore();
       cleanup();

@@ -154,6 +154,20 @@ it("C1-014 C5-005 names the Evidence page and hides its ineffective source switc
   expect(screen.queryByRole("switch")).toBeNull();
 });
 
+it.each([
+  ["trust", "Trust"],
+  ["find", "Find a figure"],
+  ["missing", "What's missing"],
+  ["audit", "Audit"],
+])("names the Evidence %s view in the browser title", async (route, label) => {
+  const { snapshot } = fixture();
+  reader(snapshot, `#evidence/${route}`);
+  expect(await screen.findByRole("link", { name: label })).toHaveAttribute("aria-current", "page");
+  await waitFor(() => {
+    expect(document.title).toBe(`Evidence: ${label} — Acme — Credit OS`);
+  });
+});
+
 it("J3-017 reaches Runs from the issuer crumb, names the page Runs and the issuer in its breadcrumb", async () => {
   const { snapshot } = fixture();
   reader(snapshot, "#history");

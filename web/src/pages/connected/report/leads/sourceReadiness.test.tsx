@@ -6,9 +6,15 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { entry, section, table } from "../overview/rows.fixture";
-import { cp0Entry, leadProps } from "./fixtures/load";
-import { SourceReadinessLead } from "./sourceReadiness";
-import { readinessWord, sourceReadiness } from "./sourceReadinessData";
+import { bottomLine } from "./lead.fixture";
+import { cp0Entry } from "./fixtures/load";
+import { readinessPage } from "./readiness.fixture";
+import {
+  overallReadiness,
+  readinessEvidence,
+  readinessWord,
+  sourceReadiness,
+} from "./sourceReadinessData";
 
 afterEach(cleanup);
 
@@ -107,8 +113,8 @@ describe("readiness words", () => {
 describe("sourceReadiness data", () => {
   it("reads the retained handoff: two areas with their limitation, the source column left out", () => {
     const result = sourceReadiness(cp0Entry());
-    expect(result).toMatchObject({ kind: "ready", line: 9, reasonHeader: "Key limitation" });
-    if (result.kind !== "ready") throw new Error("expected rows");
+    expect(result).toMatchObject({ line: 9, reasonHeader: "Key limitation" });
+    if (!result) throw new Error("expected rows");
     expect(result.rows.map(({ area, word, mark, reason }) => [area, word, mark, reason])).toEqual([
       [
         "Financial statements",
@@ -120,7 +126,7 @@ describe("sourceReadiness data", () => {
     ]);
   });
   it("shows an explicit overall verdict without treating use-specific rows as readiness areas", () => {
-    const result = sourceReadiness(
+    const result = overallReadiness(
       entry(
         "CP-0",
         [],
@@ -148,12 +154,10 @@ describe("sourceReadiness data", () => {
       ),
     );
     expect(result).toMatchObject({
-      kind: "overall",
       word: "Ready with limitations",
       mark: "limited",
       context: "for the objective overall; usable historical financial evidence is present.",
     });
-    expect(result.kind === "ready" ? result.rows : []).toEqual([]);
   });
   it("does not guess the overall verdict from ambiguous or narrative-only gate rows", () => {
     const ambiguous = entry(
@@ -170,12 +174,12 @@ describe("sourceReadiness data", () => {
       [objectiveGate("Historical readiness was reviewed; availability remains limited.")],
     );
 
-    expect(sourceReadiness(ambiguous)).toEqual({ kind: "absent" });
-    expect(sourceReadiness(narrativeOnly)).toEqual({ kind: "absent" });
+    expect(overallReadiness(ambiguous)).toBeNull();
+    expect(overallReadiness(narrativeOnly)).toBeNull();
   });
   it("keeps the handoff's order and states, and carries no count of its own", () => {
     const result = sourceReadiness(readiness(FIVE));
-    if (result.kind !== "ready") throw new Error("expected rows");
+    if (!result) throw new Error("expected rows");
     expect(result.rows.map((row) => row.area)).toEqual(FIVE.map((row) => row[0]));
     expect(result.rows.map((row) => row.word)).toEqual([
       "Ready",
@@ -187,17 +191,22 @@ describe("sourceReadiness data", () => {
     expect(Object.keys(result)).not.toContain("counts");
   });
   it("is absent without the table, with another header, with no rows, or when two tables carry it", () => {
-    expect(sourceReadiness(entry("CP-0", [], []))).toEqual({ kind: "absent" });
-    expect(sourceReadiness(readiness(FIVE, ["Owner", "Readiness", "Key limitation"]))).toEqual({
-      kind: "absent",
-    });
-    expect(sourceReadiness(readiness([]))).toEqual({ kind: "absent" });
+    expect(sourceReadiness(entry("CP-0", [], []))).toBeNull();
+    expect(sourceReadiness(readiness(FIVE, ["Owner", "Readiness", "Key limitation"]))).toBeNull();
+    expect(sourceReadiness(readiness([]))).toBeNull();
     const twice = readiness(FIVE, HEADERS, [section("Other", 40, table(41, HEADERS, FIVE))]);
-    expect(sourceReadiness(twice)).toEqual({ kind: "absent" });
+    expect(sourceReadiness(twice)).toBeNull();
+  });
+  it("withholds a readiness table with competing state columns", () => {
+    const handoff = readiness(
+      [["Financial foundation", "READY", "Document gap.", "BLOCKED"]],
+      [...HEADERS, "readiness"],
+    );
+    expect(sourceReadiness(handoff)).toBeNull();
   });
   it("draws a row with another state word as written, and every other row as usual", () => {
     const result = sourceReadiness(readiness([...FIVE, ["Segments", "Mostly ready", "x"]]));
-    if (result.kind !== "ready") throw new Error("expected rows");
+    if (!result) throw new Error("expected rows");
     expect(result.rows).toHaveLength(6);
     expect(result.rows[5]).toMatchObject({ word: "Mostly ready", mark: "other" });
   });
@@ -213,7 +222,7 @@ describe("sourceReadiness data", () => {
         ["Source pack hash 0123456789abcdef0123456789abcdef", "READY", "Complete."],
       ]),
     );
-    if (result.kind !== "ready") throw new Error("expected rows");
+    if (!result) throw new Error("expected rows");
     expect(result.rows.map(({ area, reason }) => [area, reason])).toEqual([
       ["Financial foundation", "Reason is in Evidence."],
       ["Debt terms", "This page could not read a limitation for this area."],
@@ -224,28 +233,43 @@ describe("sourceReadiness data", () => {
     const result = sourceReadiness(
       readiness([["CP-8", "CONDITIONAL", "Needs a prior deliverable."]]),
     );
-    if (result.kind !== "ready") throw new Error("expected rows");
+    if (!result) throw new Error("expected rows");
     expect(result.rows[0]?.area).not.toMatch(/CP-/);
     expect(result.rows[0]?.area.length).toBeGreaterThan(3);
   });
-  it("sees a table with an Evidence or Conflict header, and nothing else, as the P2 items", () => {
-    const withEvidence = readiness(FIVE, HEADERS, [
-      section("Located", 30, table(31, ["Item", "Evidence located"], [["a", "b"]])),
-    ]);
-    const withConflicts = readiness(FIVE, HEADERS, [
-      section("Issues", 30, table(31, ["Conflict", "Severity"], [["a", "b"]])),
-    ]);
-    const neither = readiness(FIVE, HEADERS, [
-      section("Other", 30, table(31, ["Date", "Event"], [["a", "b"]])),
-    ]);
-    for (const [handoff, expected] of [
-      [withEvidence, true],
-      [withConflicts, true],
-      [neither, false],
-    ] as const) {
-      const result = sourceReadiness(handoff);
-      expect(result.kind === "ready" && result.hasEvidenceTable).toBe(expected);
-    }
+  it("draws located evidence and a conflict only from the published evidence trace", () => {
+    const unrelated = section("Other", 30, table(31, ["Conflict", "Evidence"], [["a", "b"]]));
+    expect(readinessEvidence(readiness(FIVE, HEADERS, [unrelated]))).toBeNull();
+    const trace = section(
+      "T6 evidence trace",
+      40,
+      table(
+        41,
+        ["Claim", "Material conclusion and lineage", "Exact evidence or located content", "Source"],
+        [
+          [
+            "C6",
+            "Principal amounts conflict. Conflicting.",
+            "Filed amount 1,699; sheet amount 3,544.",
+            "Filing p.59",
+          ],
+        ],
+      ),
+    );
+    expect(readinessEvidence(readiness(FIVE, HEADERS, [unrelated, trace]))).toEqual({
+      type: "table",
+      line: 41,
+      headers: ["Finding", "Evidence located"],
+      rows: [
+        {
+          line: 43,
+          cells: [
+            "Principal amounts conflict. Conflicting.",
+            "Filed amount 1,699; sheet amount 3,544.",
+          ],
+        },
+      ],
+    });
   });
 });
 
@@ -253,7 +277,7 @@ describe("the consumer shape of the readiness table", () => {
   const result = () => sourceReadiness(readiness(CONSUMER_ROWS, CONSUMER_HEADERS));
   it("reads the consumer as the area and the bounded limitation as the reason, under the handoff's own header", () => {
     const found = result();
-    if (found.kind !== "ready") throw new Error("expected rows");
+    if (!found) throw new Error("expected rows");
     expect(found.reasonHeader).toBe("Bounded limitations carried");
     expect(found.rows[0]).toMatchObject({
       word: "Ready with limitations",
@@ -269,7 +293,7 @@ describe("the consumer shape of the readiness table", () => {
   });
   it("keeps a READY row ready and shows its hold in the command's words, without the command syntax", () => {
     const found = result();
-    if (found.kind !== "ready") throw new Error("expected rows");
+    if (!found) throw new Error("expected rows");
     expect(found.rows[2]).toMatchObject({
       word: "Ready",
       mark: "ready",
@@ -289,7 +313,7 @@ describe("the consumer shape of the readiness table", () => {
         ["Canonical consumer", "Readiness", "Evidence demand and available support", "Command"],
       ),
     );
-    if (found.kind !== "ready") throw new Error("expected rows");
+    if (!found) throw new Error("expected rows");
     expect(found.reasonHeader).toBe("Evidence demand and available support");
     expect(found.rows[0]).toMatchObject({
       area: "Legal and covenant package",
@@ -300,7 +324,7 @@ describe("the consumer shape of the readiness table", () => {
   });
 });
 
-const lead = (handoff = cp0Entry()) => render(<SourceReadinessLead {...leadProps(handoff)} />);
+const lead = (handoff = cp0Entry()) => render(readinessPage(handoff));
 const matrix = () => screen.getByRole("list", { name: "Readiness by area" });
 const rowOf = (name: string) => within(matrix()).getByText(name).closest("li") as HTMLElement;
 
@@ -352,7 +376,7 @@ describe("SourceReadinessLead", () => {
     ]) {
       const mark = rowOf(area as string).querySelector("[data-state]") as HTMLElement;
       expect(mark.className).toContain(
-        `lg:col-start-${String(columns.indexOf(state as string) + 2)}`,
+        `@min-[52rem]:col-start-${String(columns.indexOf(state as string) + 2)}`,
       );
     }
   });
@@ -372,24 +396,38 @@ describe("SourceReadinessLead", () => {
     const { container } = lead(readiness(CONSUMER_ROWS, CONSUMER_HEADERS));
     expect(screen.getAllByText("Bounded limitations carried").length).toBeGreaterThan(0);
     expect(container.textContent).not.toContain("Key limitation");
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Readiness by area" })).getByRole("button", {
+        name: "Table",
+      }),
+    );
     const heads = [...container.querySelectorAll("thead th")].map((cell) => cell.textContent);
-    expect(heads).toEqual(["Area", "Readiness", "Bounded limitations carried", "On hold"]);
+    expect(heads).toEqual([
+      "Area",
+      "Readiness",
+      "Bounded limitations carried",
+      "On hold",
+      "Source",
+    ]);
   });
-  it("keeps one trace control and hides the shapes from assistive technology", () => {
+  it("keeps one exact trace control per row and hides the shapes from assistive technology", () => {
     const { container } = lead(readiness(FIVE));
-    expect(screen.getAllByRole("link", { name: /Source for/ })).toHaveLength(1);
-    expect(screen.getByRole("link", { name: /Source for/ })).toHaveAttribute(
+    const row = within(rowOf("Peer benchmark"));
+    expect(row.getAllByRole("link", { name: /Source for/ })).toHaveLength(1);
+    expect(row.getByRole("link", { name: "Source for Peer benchmark" })).toHaveAttribute(
       "href",
-      expect.stringContaining("/report/run#evidence/"),
+      "/report/run#evidence/run%2FCP-0~hash-CP-0-13",
     );
     const shapes = container.querySelectorAll("[data-shape]");
     expect(shapes.length).toBeGreaterThan(4);
     for (const shape of shapes) expect(shape.getAttribute("aria-hidden")).toBe("true");
   });
   it("carries a table view with every area, state and reason", () => {
-    const { container } = lead(readiness(FIVE));
-    const cells = [...container.querySelectorAll("tbody tr")].map((row) =>
-      [...row.querySelectorAll("td")].map((cell) => cell.textContent),
+    lead(readiness(FIVE));
+    const area = within(screen.getByRole("region", { name: "Readiness by area" }));
+    fireEvent.click(area.getByRole("button", { name: "Table" }));
+    const cells = [...area.getByRole("table").querySelectorAll("tbody tr")].map((row) =>
+      [...row.querySelectorAll("th, td")].slice(0, 3).map((cell) => cell.textContent),
     );
     expect(cells[2]).toEqual([
       "Peer benchmark",
@@ -405,30 +443,97 @@ describe("SourceReadinessLead", () => {
     expect(within(matrix()).getByText("Only the synthetic filing is available")).toBeVisible();
     expect(screen.queryByText("Filing p.1")).toBeNull();
   });
-  it("says in one gap tile that the key evidence located and the conflicts are not read", () => {
-    lead();
-    const tile = screen.getByRole("region", { name: "Key evidence located and conflicts" });
-    expect(tile).toHaveTextContent(
-      "This page could not read the key evidence located or the conflicts.",
-    );
-    expect(tile.className).not.toContain("border-dashed");
+  it("keeps the same ordered slots when the handoff has only area rows or has no tables", () => {
+    for (const handoff of [cp0Entry(), entry("CP-0", [], [])]) {
+      lead(handoff);
+      const titles = [
+        "Overall source readiness",
+        "Readiness by area",
+        "Key evidence located and conflicts",
+        "Source dates",
+        "Findings",
+      ];
+      const slots = titles.map((name) => screen.getByRole("region", { name }));
+      for (const [index, current] of slots.entries()) {
+        const next = slots[index + 1];
+        if (next)
+          expect(
+            current.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING,
+          ).toBeTruthy();
+      }
+      expect(slots[0]).toHaveTextContent("–");
+      expect(slots[2]).toHaveTextContent("–");
+      cleanup();
+    }
   });
-  it("does not say so when the handoff has a table that could hold them", () => {
+  it("shows the retained capability and objective scopes together", () => {
     lead(
-      readiness(FIVE, HEADERS, [
-        section("Located", 30, table(31, ["Item", "Evidence"], [["a", "b"]])),
-      ]),
+      entry(
+        "CP-0",
+        [],
+        [
+          section(
+            "T1 input gate",
+            6,
+            table(
+              7,
+              ["Required field", "Entry value or resolution", "Basis", "Readiness effect"],
+              [
+                ["Issuer", "TransDigm Group Incorporated", "Settings", "Present"],
+                [
+                  "Overall source determination",
+                  "READY_WITH_LIMITATIONS for retrospective analysis",
+                  "Coverage tables",
+                  "Missing peer evidence",
+                ],
+              ],
+            ),
+          ),
+          section(
+            "T4 content-to-module map",
+            14,
+            table(
+              15,
+              [
+                "Analytical capability",
+                "Located content and evidence demand",
+                "Source readiness",
+                "Restricted decision or remaining requirement",
+                "Source",
+              ],
+              [
+                [
+                  "Peer benchmark",
+                  "Market quote sheet",
+                  "CONDITIONAL",
+                  "No peer financial filings were supplied.",
+                  "Market quotes.md, page 1",
+                ],
+                [
+                  "Changes since the last run",
+                  "Not supplied: no prior assessment",
+                  "Inapplicable to this source-readiness scope",
+                  "Historical comparison cannot be made.",
+                  "",
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
     );
-    expect(screen.queryByText(/could not read the key evidence/)).toBeNull();
-    expect(matrix()).toBeInTheDocument();
-  });
-  it("draws one plain gap tile when the table is absent", () => {
-    lead(entry("CP-0", [], []));
-    const tile = screen.getByRole("region", { name: "Readiness by area" });
-    expect(tile).toHaveTextContent("No readiness-by-area table is present in this module.");
-    expect(tile.className).not.toContain("border-dashed");
-    expect(screen.queryByRole("img")).toBeNull();
-    expect(screen.queryByText(/could not read the key evidence/)).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "Overall source readiness" })).getByText(
+        "for retrospective analysis",
+      ),
+    ).toBeVisible();
+    expect(within(rowOf("Peer benchmark")).getByText("Conditional")).toBeVisible();
+    expect(
+      within(rowOf("Changes since the last run")).getByText(
+        "Inapplicable to this source-readiness scope",
+      ),
+    ).toBeVisible();
+    expect(document.body.textContent).not.toContain("Market quotes.md");
   });
   it("draws the objective-level state and preserves its row in the trace table", () => {
     lead(entry("CP-0", [], [objectiveGate("`READY_WITH_LIMITATIONS` for the objective overall.")]));
@@ -444,23 +549,32 @@ describe("SourceReadinessLead", () => {
     expect(within(tile).getByRole("table")).toHaveTextContent("Public deep credit assessment");
     expect(within(tile).queryByRole("cell", { name: "annual report, page 1" })).toBeNull();
   });
-  it("draws nothing for a module the frame reports as unreadable", () => {
+  it("keeps the slots while withholding unreadable handoff data", () => {
     const source = readiness(FIVE);
-    (source.output as { parseError?: string }).parseError = "unreadable";
-    const { container } = lead(source);
-    expect(container).toBeEmptyDOMElement();
+    source.output.parseError = "unreadable";
+    lead(source);
+    expect(screen.getByRole("region", { name: "Readiness by area" })).toHaveTextContent("–");
+    expect(screen.queryByRole("list", { name: "Readiness by area" })).toBeNull();
+    expect(
+      screen.getByText(/output could not be read into sections: unreadable/),
+    ).toBeInTheDocument();
   });
-  it("lists no figures, events or maps among what it draws itself", () => {
-    expect(SourceReadinessLead.draws).toEqual([]);
+  it("keeps the slots while withholding blocked rows", () => {
+    const source = readiness(FIVE);
+    source.sections.push(...bottomLine("Not assessable: no filings were supplied."));
+    source.output.state = { established: false, declared: null };
+    lead(source);
+    expect(screen.getByRole("region", { name: "Readiness by area" })).toHaveTextContent("–");
+    expect(screen.queryByRole("list", { name: "Readiness by area" })).toBeNull();
+    expect(screen.getByText(/no filings were supplied/)).toBeInTheDocument();
   });
   it("collapses to one chip column below lg and wraps the reason under the area", () => {
     lead(readiness(FIVE));
     const row = rowOf("Peer benchmark");
-    expect(row.className).toContain("grid-cols-[1fr_auto]");
-    expect(row.className).toContain("lg:grid-cols-");
+    expect(row.className).toContain("grid-cols-[minmax(0,1fr)_auto]");
+    expect(row.className).toContain("@min-[52rem]:grid-cols-");
     const reason = within(row).getByText("Peer financials were not supplied.");
-    expect(reason.className).toContain("col-span-2");
-    expect(reason.className).toContain("lg:col-span-1");
+    expect(reason.closest(".col-span-2")?.className).toContain("@min-[52rem]:col-span-1");
     // Text on a phone is the page's caption size or larger, never smaller.
     expect(row.querySelector("[class*='text-[']")).toBeNull();
   });

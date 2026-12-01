@@ -1,13 +1,14 @@
 // The credit screening lead (ruling C7): CP-L10 in a `credit_screening` run draws the five reader
 // tables of the synthetic handoff tests/fixtures/credit-screening/CP-L10.md, read from its published
 // form (fixtures/credit_screening_cpl10.json, built by fixtures/build_fixtures.py), cells verbatim.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun } from "../../publishedReport";
 import { traceDetails } from "../../ReportContent";
 import { creditScreeningEntry, leadProps } from "./fixtures/load";
 import { readScreens, SCREEN_HEADERS, SCREEN_TITLES } from "./shortSnapshotData";
-import { ShortSnapshotLead } from "./shortSnapshot";
+import { CreditScreeningLead } from "./shortSnapshot";
+import { renderSnapshotPage } from "./shortSnapshot.fixture";
 
 afterEach(cleanup);
 
@@ -120,7 +121,7 @@ describe("readScreens reader text", () => {
 
   it("draws the credit-screen finding and sends the filing locator to Evidence", () => {
     const entry = withCell("Credit screen", 0, 3, "Annual Form 10-K subsequent-events note");
-    render(<ShortSnapshotLead {...props(entry)} />);
+    render(<CreditScreeningLead {...props(entry)} />);
 
     const tile = screen.getByRole("region", { name: "Credit screen" });
     const [row] = within(tile).getAllByRole("listitem");
@@ -149,7 +150,7 @@ describe("readScreens reader text", () => {
       1,
       "Ratio [CET1] is 12.4% [H1, E3]; cash [USDm] is 0 [FY26E] [E3–E5/T4.4].",
     );
-    render(<ShortSnapshotLead {...props(entry)} />);
+    render(<CreditScreeningLead {...props(entry)} />);
 
     const tile = screen.getByRole("region", { name: "Credit screen" });
     const [row] = within(tile).getAllByRole("listitem");
@@ -166,7 +167,7 @@ describe("readScreens reader text", () => {
 
   it("gives a materiality such as constructor no class", () => {
     const entry = withCell("Credit screen", 0, 2, "constructor");
-    render(<ShortSnapshotLead {...props(entry)} />);
+    render(<CreditScreeningLead {...props(entry)} />);
     const tile = screen.getByRole("region", { name: "Credit screen" });
     const marks = within(tile)
       .getAllByText("constructor")
@@ -179,7 +180,7 @@ describe("readScreens reader text", () => {
 
 describe("the credit screening lead", () => {
   it("draws the five screens and every cell of the fixture, verbatim", () => {
-    render(<ShortSnapshotLead {...props(creditScreeningEntry())} />);
+    render(<CreditScreeningLead {...props(creditScreeningEntry())} />);
     for (const title of SCREEN_TITLES) {
       const table = screen.getByRole("table", { name: title, hidden: true });
       const header = within(table)
@@ -204,9 +205,29 @@ describe("the credit screening lead", () => {
     expect(text).not.toMatch(/source_ref|_module_id|TL\d\d?\.\d/);
   });
 
+  it("keeps the five screen tiles on the Credit Screening Modules route", () => {
+    const entry = without("Liquidity and forward-risk screen");
+    entry.sections = entry.sections.map((section) =>
+      SCREEN_TITLES.some((title) => section.heading === title)
+        ? { ...section, screen: true }
+        : section,
+    );
+    renderSnapshotPage(entry, "credit_screening");
+    expect(screen.getByRole("heading", { name: "Credit screening" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Key figures" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Change screen" })).toBeNull();
+    for (const title of SCREEN_TITLES)
+      expect(screen.getByRole("region", { name: title })).toBeVisible();
+    const gap = within(screen.getByRole("region", { name: "Liquidity and forward-risk screen" }));
+    fireEvent.click(gap.getByRole("button", { name: /sources.*gap/i }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "its table is missing or appears more than once",
+    );
+  });
+
   it("draws the gap tile, and only for that screen, when a screen is missing or its header differs", () => {
     const { unmount } = render(
-      <ShortSnapshotLead {...props(without("Liquidity and forward-risk screen"))} />,
+      <CreditScreeningLead {...props(without("Liquidity and forward-risk screen"))} />,
     );
     expect(screen.getAllByRole("table", { hidden: true })).toHaveLength(4);
     // The gap tile names its screen as its title (main's GapTile: a heading, not a chip span).
@@ -216,7 +237,7 @@ describe("the credit screening lead", () => {
     expect(screen.getByText(/could not read/i)).toBeInTheDocument();
     unmount();
     render(
-      <ShortSnapshotLead
+      <CreditScreeningLead
         {...props(withHeaders("Credit screen", ["Topic", "Finding", "Materiality", "Evidence"]))}
       />,
     );
@@ -225,8 +246,11 @@ describe("the credit screening lead", () => {
   });
 
   it("leaves the short snapshot's own reading for any other pathway", () => {
-    render(<ShortSnapshotLead {...props(creditScreeningEntry(), "short_snapshot")} />);
-    expect(screen.getAllByText(/could not read the key figures/i).length).toBeGreaterThan(0);
+    renderSnapshotPage(creditScreeningEntry(), "short_snapshot");
+    expect(screen.getByRole("region", { name: "Key figures" })).toHaveTextContent(
+      "Value not available",
+    );
+    expect(screen.queryByRole("region", { name: "Credit screen" })).toBeNull();
   });
 
   it("draws the next step at secondary strength with a visible label, and the materiality mark without regard to case", () => {
@@ -253,7 +277,7 @@ describe("the credit screening lead", () => {
           }
         : item,
     );
-    render(<ShortSnapshotLead {...props({ ...entry, sections })} />);
+    render(<CreditScreeningLead {...props({ ...entry, sections })} />);
     const tile = screen.getByRole("region", { name: "Credit screen" });
     const items = within(tile).getAllByRole("listitem");
     const marks = items.map((item) => item.querySelector("span.font-medium"));

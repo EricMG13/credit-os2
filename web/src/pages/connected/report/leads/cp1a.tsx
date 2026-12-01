@@ -1,156 +1,170 @@
-import { type Table } from "../../publishedReport";
+import { FindingParagraph, findingBlocks } from "../../ReportContent";
+import { classifySections, evidencePath, type Section } from "../../publishedReport";
+import { traceKey } from "../../reportView";
+import { FixedSlot } from "../ModuleProse";
 import { Bento } from "../overview/Tile";
+import { BusinessCapitalTimeline } from "./BusinessCapitalTimeline";
+import { BusinessOperating } from "./BusinessOperating";
+import { BusinessRevenueMix } from "./BusinessRevenueMix";
+import { BusinessStructure } from "./BusinessStructure";
+import { businessMixTable } from "./businessMix";
+import { businessStructure } from "./businessStructureData";
 import { withDraws } from "./draws";
-import {
-  GapCell,
-  KeyValues,
-  LaneTile,
-  LeadFigure,
-  LeadGap,
-  MapTile,
-  statedGap,
-  Trace,
-  type LeadTable,
-  Beside,
-} from "./parts";
-import { eventsOf, leadHref, mapOf, drawsNothing, statedInProse } from "./read";
-import type { LeadProps } from "./types";
-import { sourceOf, writtenTable } from "./written";
+import { slotSections } from "./foundation/financialSlots";
+import { drawsNothing, eventsOf, leadHref, mapOf } from "./read";
+import type { LeadProps, ModuleSlot } from "./types";
 
-type Href = (line?: number) => string;
-
-const MIX = "Revenue mix";
-
-/** The module's revenue and business mix register: the one table under its heading, as written. */
-function mixTable(entry: LeadProps["entry"]) {
-  const tables = entry.sections
-    .filter((section) => /^revenue_business_mix\b/i.test(section.heading.trim()))
-    .flatMap(({ blocks }) => blocks)
-    .filter((block): block is Table => block.type === "table");
-  return tables.length === 1 ? tables[0] : undefined;
+function writtenSections(lead: LeadProps, sections: Section[]) {
+  const { entry, run } = lead;
+  const paragraphs = sections.flatMap(({ blocks, heading }) =>
+    blocks.flatMap((block) => (block.type === "text" ? [{ block, heading }] : [])),
+  );
+  if (!paragraphs.length) return null;
+  return {
+    sectionLines: entry.sections.flatMap(({ line, blocks }) =>
+      sections.some((section) => section.line === line) &&
+      blocks.every((block) => block.type === "text")
+        ? [line]
+        : [],
+    ),
+    content: (
+      <div className="grid min-w-0 gap-2">
+        {paragraphs.map(({ block, heading }) => (
+          <FindingParagraph
+            key={block.line}
+            block={block}
+            trace={traceKey(entry, block.line)}
+            href={evidencePath(run.folder, entry, block.line)}
+            pathway={run.pathway}
+            disclosure={heading}
+          />
+        ))}
+      </div>
+    ),
+  };
 }
 
-/** A cell as written, or its stated gap ("Not supplied: …") as the one gap chip with its reason. */
-function MixCell({ text }: { text: string }) {
-  const gap = statedGap(text);
-  if (gap) return <GapCell word={gap.word} reason={gap.reason} />;
-  return text ? <span className="text-text-primary">{text}</span> : <GapCell word="Not stated" />;
-}
-
-/** The revenue mix as the module writes it, row by row with each cell, and the table as written. */
-function RevenueMix({ entry, href }: { entry: LeadProps["entry"]; href: Href }) {
-  const register = mixTable(entry);
-  const table = register ? writtenTable(sourceOf(register), href) : undefined;
-  if (!register || !table)
-    return (
-      <LeadGap
-        span={4}
-        label={MIX}
-        title={MIX}
-        reason="This page could not read the revenue mix."
-      />
-    );
-  const [, ...columns] = table.head;
-  return (
-    <LeadFigure
-      span={4}
-      label={MIX}
-      title={MIX}
-      trace={<Trace href={href(register.line)} name={MIX} />}
-      figure={
-        <ul aria-label={MIX} className="flex flex-col">
-          {table.rows.map((row, at) => (
-            <li
-              key={at}
-              className="flex items-start justify-between gap-3 border-t border-border-hairline py-2.5 first:border-t-0 first:pt-0"
-            >
-              {columns.length === 1 ? (
-                <KeyValues
-                  className="min-w-0 flex-1"
-                  items={[{ key: row.label, value: <MixCell text={cellText(row.cells[0])} /> }]}
-                />
-              ) : (
-                <span className="flex min-w-0 flex-1 flex-col gap-1">
-                  <span className="text-small font-medium text-text-primary">{row.label}</span>
-                  <KeyValues
-                    items={columns.map((name, column) => ({
-                      key: name,
-                      value: <MixCell text={cellText(row.cells[column])} />,
-                    }))}
-                  />
-                </span>
-              )}
-              {row.end}
-            </li>
-          ))}
-        </ul>
-      }
-      table={table}
-    />
+function findings(lead: LeadProps) {
+  const { entry } = lead;
+  const allowed = new Set(
+    classifySections(entry.sections).flatMap(({ section, role }) =>
+      (role === "finding" || role === "passage") &&
+      !/^(?:Bottom line|Limitations)$/i.test(section.heading)
+        ? [section.line]
+        : [],
+    ),
+  );
+  return writtenSections(
+    lead,
+    findingBlocks(entry.sections, entry).filter(({ line }) => allowed.has(line)),
   );
 }
 
-/** A written table's cell as text; a missing one reads as nothing. */
-const cellText = (cell: LeadTable["rows"][number]["cells"][number] | undefined) =>
-  typeof cell === "string" ? cell : "";
+function drawingProse(lead: LeadProps, headings: string[]) {
+  const sections = classifySections(lead.entry.sections).flatMap(({ role, section }) =>
+    role === "drawing" &&
+    headings.includes(section.heading.toLowerCase()) &&
+    section.blocks.every((block) => block.type === "text")
+      ? [section]
+      : [],
+  );
+  return writtenSections(lead, sections);
+}
 
-/** CP-1A: what the business is, who controls it, and what the deal changed. */
+const businessSlots: readonly ModuleSlot[] = [
+  {
+    id: "revenue-mix",
+    title: "Revenue mix",
+    label: "Revenue mix",
+    read: (lead) => {
+      const register = businessMixTable(lead.entry);
+      return register
+        ? {
+            presentation: "tile",
+            sectionLines: slotSections(lead.entry, [register.line]),
+            content: <BusinessRevenueMix register={register} href={leadHref(lead)} />,
+          }
+        : drawingProse(lead, ["chart data: revenue mix"]);
+    },
+  },
+  {
+    id: "corporate-structure",
+    title: "Corporate and debt structure",
+    label: "Structure",
+    read: (lead) => {
+      const data = businessStructure(lead.entry);
+      const mapLine = data.map.state === "absent" ? undefined : data.map.line;
+      if (data.map.state === "absent" && !data.instruments.length)
+        return drawingProse(lead, [
+          "map: ownership and control",
+          "map: corporate and debt structure",
+        ]);
+      return {
+        presentation: "tile",
+        sectionLines: slotSections(lead.entry, [mapLine, data.debtLine]),
+        indicator: data.map.state === "ready" ? undefined : "gap",
+        content: <BusinessStructure lead={lead} data={data} />,
+      };
+    },
+  },
+  {
+    id: "capital-allocation",
+    title: "Capital allocation",
+    label: "Capital allocation",
+    read: (lead) => {
+      const lane = eventsOf(lead.entry, "Issuer history");
+      return lane
+        ? {
+            presentation: "tile",
+            sectionLines: slotSections(lead.entry, [lane.line]),
+            indicator: lane.state === "gap" ? "gap" : undefined,
+            content: (
+              <BusinessCapitalTimeline
+                lane={lane}
+                entry={lead.entry}
+                href={leadHref(lead)}
+                asOf={lead.run.asOf}
+              />
+            ),
+          }
+        : drawingProse(lead, ["events: issuer history"]);
+    },
+  },
+  {
+    id: "operating-model",
+    title: "Operating model to credit",
+    label: "Operating model",
+    read: (lead) => {
+      const map = mapOf(lead.entry, "operating model to credit");
+      if (map.state === "absent") return drawingProse(lead, ["map: operating model to credit"]);
+      return {
+        presentation: "tile",
+        sectionLines: slotSections(lead.entry, [map.line]),
+        indicator: map.state === "gap" ? "gap" : undefined,
+        content: <BusinessOperating lead={lead} map={map} />,
+      };
+    },
+  },
+  { id: "findings", title: "Findings", label: "Findings", read: findings },
+];
+
+const slots = businessSlots.map((slot): ModuleSlot => ({
+  ...slot,
+  read: (lead) => (drawsNothing(lead.entry) ? null : slot.read(lead)),
+}));
+
 export const BusinessLead = withDraws(
-  function BusinessLead(props: LeadProps) {
-    const { entry, run } = props;
-    if (drawsNothing(entry)) return null;
-    const href = leadHref(props);
-    const operating = mapOf(entry, "operating model to credit");
-    const ownership = mapOf(entry, "ownership and control");
-    // A map or a lane the module wrote as prose only is the frame's, in the module's words.
-    const map = (read: typeof operating, name: string, absent: string) => (span: 8 | 12) =>
-      !statedInProse(entry, `Map: ${name}`) && (
-        <MapTile map={read} href={href} span={span} label={name} title={name} absent={absent} />
-      );
-    const opMap = map(
-      operating,
-      "Operating model to credit",
-      "This page could not read the operating model.",
-    );
-    const ownMap = map(
-      ownership,
-      "Ownership and control",
-      "This page could not read who owns and controls the issuer.",
-    );
-    const mix = <RevenueMix key="mix" entry={entry} href={href} />;
-    // The dated history takes a row of its own, after the maps: there it has the width for its
-    // time axis, and it never stacks a long list beside a short map.
-    const history = !statedInProse(entry, "Events: Issuer history") && (
-      <LaneTile
-        lane={eventsOf(entry, "Issuer history")}
-        span={12}
-        label="Issuer history"
-        title="Issuer history"
-        href={href}
-        asOf={run.asOf}
-      />
-    );
-    const column = <Beside>{mix}</Beside>;
-    // The first drawn map heads the page with the revenue mix beside it; a map that is only a gap
-    // is one full row.
+  function BusinessLead(lead: LeadProps) {
+    if (drawsNothing(lead.entry)) return null;
     return (
       <Bento>
-        {operating.state === "ready" ? (
-          <>
-            {opMap(8)}
-            {column}
-            {ownMap(12)}
-          </>
-        ) : (
-          <>
-            {opMap(12)}
-            {ownMap(ownership.state === "ready" ? 8 : 12)}
-            {ownership.state === "ready" ? column : mix}
-          </>
-        )}
-        {history}
+        {slots.map((slot) => (
+          <FixedSlot key={slot.id} slot={slot} filled={slot.read(lead)} href={leadHref(lead)()} />
+        ))}
       </Bento>
     );
   },
   ["maps", "events"],
 );
+
+BusinessLead.slots = slots;

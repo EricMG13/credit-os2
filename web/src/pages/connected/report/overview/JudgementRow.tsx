@@ -3,13 +3,17 @@ import { Button } from "@/components/base/buttons/button";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
 import { passageBlocks, type Passage, type PassageTable, type RowProps } from "./read";
-import { Figure, GapNote, GapSentence, Tile, Well } from "./Tile";
+import { OverviewPassage } from "./OverviewPassage";
+import { drawnFigures, repeatsDrawn, type DrawnFigures } from "./drawnFigures";
+import { GapNote, Tile } from "./Tile";
 
 const CONTRARY = "Contrary evidence and what would change the view";
-const MISSING = "Not established for this run. The module wrote no such passage.";
+const AGAINST = "Against the view";
+const CHANGE = "What would change it";
+const MISSING = "The module wrote no separate passage.";
 
-/** One block of a passage: a paragraph or a table the module wrote there. */
-type Written = Passage | PassageTable;
+/** One block of a passage: a paragraph or a table the module wrote there, and under which heading. */
+type Written = (Passage | PassageTable) & { heading: string };
 type Drawn = Pick<RowProps, "run"> & { entry: OutputEntry; passage: Written };
 
 function Source({ run, entry, passage, name }: Drawn & { name: string }) {
@@ -95,139 +99,125 @@ function HeldColumns({
   );
 }
 
-/** The module's paragraph or table, or a link to it where it cites a source by name. */
-function Words({ run, entry, passage, className }: Drawn & { className: string }) {
-  if ("table" in passage) return <PassageGrid run={run} entry={entry} passage={passage} />;
-  return passage.text === null ? (
-    <EvidenceLink href={evidencePath(run.folder, entry, passage.line)}>
-      Read this passage in Evidence
-    </EvidenceLink>
-  ) : (
-    <p className={className}>{passage.text}</p>
+/**
+ * The module's paragraph or table, or a link to it where it cites a source by name. A paragraph
+ * with no lead sits behind its section heading only where it repeats a figure the page draws
+ * (docs/rulings/2026-12-01-lead-less-prose.md).
+ */
+function Words({
+  run,
+  entry,
+  passage,
+  className,
+  drawn,
+}: Drawn & { className: string; drawn: DrawnFigures }) {
+  if ("table" in passage)
+    return (
+      <details className="min-w-0">
+        <summary className="min-h-8 cursor-pointer text-small font-medium text-text-primary">
+          Read the module's text
+        </summary>
+        <PassageGrid run={run} entry={entry} passage={passage} />
+      </details>
+    );
+  return (
+    <OverviewPassage
+      passage={passage}
+      href={evidencePath(run.folder, entry, passage.line)}
+      className={className}
+      control={repeatsDrawn(passage.text ?? "", drawn) ? passage.heading : undefined}
+    />
   );
 }
 
-function Findings({ run, entry }: Pick<RowProps, "run"> & { entry: OutputEntry }) {
-  const findings = passageBlocks(entry, "Key findings");
+function Passages({
+  run,
+  entry,
+  title,
+  passages,
+  span,
+  drawn,
+}: Pick<RowProps, "run"> & {
+  drawn: DrawnFigures;
+  entry: OutputEntry | undefined;
+  title: string;
+  passages: Written[];
+  span: 6 | 12;
+}) {
   return (
-    <Tile
-      span={7}
-      head="small"
-      label="Key findings"
-      title="Key findings"
-      kicker="In the module's own words"
-    >
-      {findings.length === 0 ? (
-        <GapNote>{MISSING}</GapNote>
-      ) : (
-        <ol className="flex flex-col">
-          {findings.map((passage, at) => (
+    <Tile span={span} head="small" label={title} title={title}>
+      {entry && passages.length ? (
+        <ul className="grid gap-2">
+          {passages.map((passage, index) => (
             <li
               key={passage.line}
-              className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-start gap-3 border-t border-border-hairline py-2.5"
+              className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-t border-border-hairline py-2"
             >
-              <Figure className="pt-0.5 text-caption text-text-tertiary">
-                {String(at + 1).padStart(2, "0")}
-              </Figure>
               <Words
                 run={run}
                 entry={entry}
                 passage={passage}
-                className="reading-copy text-body text-pretty text-text-primary"
+                drawn={drawn}
+                className="reading-copy text-body font-medium text-pretty text-text-primary"
               />
               <Source
                 run={run}
                 entry={entry}
                 passage={passage}
-                name={`finding ${String(at + 1)}`}
+                name={`${title} ${String(index + 1)}`}
               />
             </li>
           ))}
-        </ol>
-      )}
-    </Tile>
-  );
-}
-
-/** One paragraph of a passage in a well, with its own trace control. */
-function PassageWell({ run, entry, passage, name }: Drawn & { name: string }) {
-  return (
-    <Well className="flex items-start justify-between gap-2 border border-info-edge bg-surface-card">
-      <Words
-        run={run}
-        entry={entry}
-        passage={passage}
-        className="text-small text-pretty text-text-primary"
-      />
-      <Source run={run} entry={entry} passage={passage} name={name} />
-    </Well>
-  );
-}
-
-const NOT_TYPED =
-  "The module does not separate the outcome resolved favourably from the one resolved adversely.";
-
-/**
- * The counter-argument, under the module's own heading and on its own surface: the opening
- * paragraph as the quote, every further paragraph as written in its own well with its own trace.
- * What would change the view is written inside it; until the module types the two outcomes apart,
- * one stated line says so. Which paragraph names which outcome is the module's to say.
- */
-function Counter({
-  run,
-  entry,
-  paragraphs,
-}: Pick<RowProps, "run"> & { entry: OutputEntry; paragraphs: Written[] }) {
-  const [first, ...rest] = paragraphs;
-  return (
-    <Tile
-      span={5}
-      head="small"
-      label={CONTRARY}
-      title={CONTRARY}
-      tone="counter"
-      trace={
-        first && <Source run={run} entry={entry} passage={first} name="the contrary evidence" />
-      }
-    >
-      {first ? (
-        // The tinted surface marks the counter-argument; the quote needs no rule beside it.
-        <blockquote>
-          <Words
-            run={run}
-            entry={entry}
-            passage={first}
-            className="text-lead text-pretty text-text-primary"
-          />
-        </blockquote>
+        </ul>
       ) : (
-        <GapNote>{MISSING}</GapNote>
+        <GapNote>{entry ? MISSING : "A verified credit view is unavailable for this run."}</GapNote>
       )}
-      {rest.map((passage, at) => (
-        <PassageWell
-          key={passage.line}
-          run={run}
-          entry={entry}
-          passage={passage}
-          name={`paragraph ${String(at + 2)} of the contrary evidence`}
-        />
-      ))}
-      <GapSentence className="mt-auto">{NOT_TYPED}</GapSentence>
     </Tile>
   );
 }
 
-/**
- * Row 3: the judgement behind the call, in the lead module's words. Findings on the plain surface;
- * the counter-argument on its own surface so it reads as one. Nothing without a credit view: the
- * call tile already says there is none.
- */
+// Older combined passages stay intact. Move a paragraph only if the handoff labels it as a trigger.
+const TRIGGER =
+  /^(?:upgrade triggers?|downgrade triggers?|what would change (?:the view|it))\s*[:.—-]/i;
+
+function isTrigger(passage: Written) {
+  return (
+    "text" in passage && (TRIGGER.test(passage.lead ?? "") || TRIGGER.test(passage.text ?? ""))
+  );
+}
+
 export function JudgementRow({ run, view }: RowProps) {
-  if (!view.lead) return null;
+  const entry = view.lead;
+  const blocks = (heading: string): Written[] =>
+    entry ? passageBlocks(entry, heading).map((block) => ({ ...block, heading })) : [];
+  const drawn = drawnFigures(view);
+  const combined = blocks(CONTRARY);
   return (
     <>
-      <Findings run={run} entry={view.lead} />
-      <Counter run={run} entry={view.lead} paragraphs={passageBlocks(view.lead, CONTRARY)} />
+      <Passages
+        run={run}
+        entry={entry}
+        title="Key findings"
+        passages={blocks("Key findings")}
+        drawn={drawn}
+        span={12}
+      />
+      <Passages
+        run={run}
+        entry={entry}
+        title={AGAINST}
+        passages={[...blocks(AGAINST), ...combined.filter((passage) => !isTrigger(passage))]}
+        drawn={drawn}
+        span={6}
+      />
+      <Passages
+        run={run}
+        entry={entry}
+        title={CHANGE}
+        passages={[...blocks(CHANGE), ...combined.filter(isTrigger)]}
+        drawn={drawn}
+        span={6}
+      />
     </>
   );
 }

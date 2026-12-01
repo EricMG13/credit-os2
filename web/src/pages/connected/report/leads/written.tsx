@@ -1,17 +1,9 @@
 import type { ReactNode } from "react";
-import { displayColumns, type OutputEntry, type Table } from "../../publishedReport";
+import { displayColumns, type Table } from "../../publishedReport";
 import type { SourceTable } from "../../visuals/visualData";
 import { unitCells } from "../../moneyUnits";
-import { Tile } from "../overview/Tile";
-import { CompactGap, Disclosure, LeadGap, TableRegion, Trace, type LeadTable } from "./parts";
-import {
-  chartsStartingWith,
-  CELL_IN_EVIDENCE,
-  readerCell,
-  rowName,
-  WITHHELD,
-  type Chart,
-} from "./read";
+import { Disclosure, LeadGap, Trace, type LeadTable } from "./parts";
+import { CELL_IN_EVIDENCE, readerCell, rowName, WITHHELD, type Chart } from "./read";
 
 type Span = Parameters<typeof LeadGap>[0]["span"];
 type Href = (line?: number) => string;
@@ -110,82 +102,6 @@ export function ChartGap({
       {children}
     </LeadGap>
   );
-}
-
-/**
- * Whether the module's other charts are all short tiles (a stated gap or a withheld table): such
- * tiles may stack in the column beside a lead's first figure; a drawn table takes its own row.
- */
-/** How many charts the module publishes besides the ones a lead draws by name. */
-export function otherCharts(entry: OutputEntry, drawn: readonly string[]) {
-  return chartsStartingWith(entry, "").filter(({ title }) => !drawn.includes(title)).length;
-}
-
-export function onlyGaps(entry: OutputEntry, drawn: readonly string[]) {
-  return chartsStartingWith(entry, "")
-    .filter(({ title }) => !drawn.includes(title))
-    .every(({ chart }) => chart.state !== "ready");
-}
-
-/**
- * The module's charts a lead does not draw by name, in the handoff's order: a stated gap with its
- * reason, a table the store withheld with the page's reason and its trace, a published one as its
- * table. A lead that draws its module's figures draws these too, since the frame then draws none.
- */
-export function OtherCharts({
-  entry,
-  module,
-  href,
-  drawn,
-}: {
-  entry: OutputEntry;
-  /** The lead's own module: another module's handoff draws none of its charts here. */
-  module: string;
-  href: (line?: number) => string;
-  drawn: readonly string[];
-}) {
-  if (entry.output.module !== module) return null;
-  const charts = chartsStartingWith(entry, "").filter(({ title }) => !drawn.includes(title));
-  return charts.map(({ title, chart }) => {
-    const name = readerCell(title) || "Chart";
-    if (chart.state === "gap")
-      return (
-        <ChartGap
-          key={title}
-          chart={chart}
-          span={6}
-          label={name}
-          title={name}
-          href={href}
-          absent={WITHHELD}
-        />
-      );
-    if (chart.state === "withheld")
-      return (
-        <LeadGap
-          key={title}
-          span={6}
-          label={name}
-          title={name}
-          reason={WITHHELD}
-          trace={<Trace href={href(chart.line)} name={name} />}
-        />
-      );
-    if (chart.state !== "ready") return null;
-    const table = writtenTable(chart.table, href);
-    return (
-      <Tile
-        key={title}
-        span={12}
-        label={name}
-        title={name}
-        trace={<Trace href={href(chart.table.line)} name={name} />}
-        className="w-full self-start"
-      >
-        {table ? <TableRegion label={name} table={table} /> : <CompactGap>{WITHHELD}</CompactGap>}
-      </Tile>
-    );
-  });
 }
 
 const ROW_NOTES = [/^Reporting unit$/i, /^Basis and limitation$/i];

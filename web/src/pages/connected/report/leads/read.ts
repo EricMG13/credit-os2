@@ -1,3 +1,5 @@
+import { readDecimal } from "@/utils/decimalText";
+import { displayNumber, type NumberContext } from "@/utils/displayNumber";
 import {
   blocked,
   containsReference,
@@ -41,10 +43,6 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The register heading pattern for an id: "T2F.4 — Floating exposure", "#### t2f.4 — hedge register". */
 const registerHeading = (id: string) => new RegExp(`^[*\`]*${escaped(id)}(?![\\w.])`, "i");
 
-/** Whether the module wrote a section headed by the register id, read or not. */
-export const hasRegister = (entry: OutputEntry, id: string) =>
-  entry.sections.some((section) => registerHeading(id).test(section.heading.trim()));
-
 /**
  * A register the method names by id: the one table under a heading that starts with the id ("T2F.4 —
  * Floating exposure", "T2F.4 - Floating-rate exposure", "#### t2f.4 — hedge register") whose header
@@ -65,7 +63,7 @@ export function registerTable(entry: OutputEntry, id: string, headers: readonly 
 }
 
 /** A column's index by its header, in any letter case; -1 when the table has none or two. */
-export function columnOf(table: Pick<Table, "headers">, name: string) {
+export function uniqueColumnOf(table: Pick<Table, "headers">, name: string) {
   const at = table.headers.flatMap((header, index) =>
     header.trim().toLowerCase() === name.toLowerCase() ? [index] : [],
   );
@@ -145,6 +143,15 @@ export function withStatedUnit(text: string, unit: string) {
   if (BARE_NUMBER.test(written)) return withUnit(written, unit);
   const inner = BRACKETED_NUMBER.exec(written)?.[1];
   return inner ? `(${withUnit(inner, unit)})` : written;
+}
+
+/**
+ * A structured percentage cell at one place (spec 1.2), rounded from its written text; any other
+ * cell (a gap, a range, words) as `withStatedUnit` reads it. The pane keeps the written cell.
+ */
+export function percentFigure(text: string, context: NumberContext = "inline") {
+  const bare = text.trim().replace(/\s*%$/u, "");
+  return readDecimal(bare) ? displayNumber(bare, "%", context) : withStatedUnit(text, "%");
 }
 
 /** Text closed as a sentence: one full stop added unless it already ends with one ("n.m."). */
@@ -429,7 +436,7 @@ export function eventsOf(entry: OutputEntry, lane: string): Lane | null {
       line: table.rowLines?.[event.index] ?? table.line,
     }));
   const placed = new Set(records.map((event) => event.index));
-  const [date, event] = ["Event date", "Event"].map((name) => columnOf(table, name));
+  const [date, event] = ["Event date", "Event"].map((name) => uniqueColumnOf(table, name));
   const unplaced = table.rows.flatMap((cells, index) =>
     placed.has(index)
       ? []

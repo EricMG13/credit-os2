@@ -48,10 +48,9 @@ import { PublishedTraceProvider } from "./report/PublishedTrace";
 import { PortfolioBasisProvider } from "./report/PortfolioBasis";
 import { CallRow } from "./report/overview/CallRow";
 import { DatesRow } from "./report/overview/DatesRow";
-import { FigureRow } from "./report/overview/FigureRow";
+import { OverviewCreditGauges } from "./report/overview/OverviewCreditGauges";
 import { JudgementRow } from "./report/overview/JudgementRow";
 import { LimitsRow } from "./report/overview/LimitsRow";
-import { PipelineRow } from "./report/overview/PipelineRow";
 import { StressRow } from "./report/overview/StressRow";
 import { StructureRow } from "./report/overview/StructureRow";
 import { Bento } from "./report/overview/Tile";
@@ -128,6 +127,10 @@ function readerPageName(tab: Tab, parts: string[], pathway?: string | null) {
   if (tab === "modules" && parts[0] && parts[0] !== "CP-8") return moduleName(parts[0], pathway);
   if (tab === "evidence" && parts[0]) {
     const names: Record<string, string> = {
+      trust: "Trust",
+      find: "Find a figure",
+      missing: "What's missing",
+      audit: "Audit",
       summary: "Summary",
       trace: "Trace",
       sources: "Sources",
@@ -251,11 +254,7 @@ function ReportNav({ tab, modules }: { tab: Tab; modules: number }) {
   );
 }
 
-/**
- * The decision page: the tile rows on one 12-column bento in the mockup's order, rank as area.
- * Row 1 the call; 2 the headline figures; 3 the judgement; 4 structure; 5 stress; 6 what the run
- * could not do; 7 the pipeline and each module's bottom line; 8 dates to watch.
- */
+/** The credit view, its evidence, and key dates in the Redo reading order. */
 function Overview({
   snapshot,
   run,
@@ -268,7 +267,7 @@ function Overview({
   // The Overview's lead is the run's published credit view, never a decision module's passage.
   const reading = useMemo(() => overviewView(view, run), [view, run]);
   const previewLead = retainedPreviewLead(reading, run, Boolean(snapshot.preview));
-  const pipelineView = previewLead ? { ...reading, lead: previewLead } : reading;
+  const judgementView = previewLead ? { ...reading, lead: previewLead } : reading;
   const props = { snapshot, run, view: reading };
   return (
     <section aria-labelledby="overview-title" className="min-w-0">
@@ -277,13 +276,12 @@ function Overview({
       </h2>
       <Bento>
         <CallRow {...props} retainedPreview={Boolean(snapshot.preview)} />
-        <FigureRow {...props} />
-        <JudgementRow {...props} />
+        <OverviewCreditGauges {...props} />
+        <JudgementRow {...props} view={judgementView} />
         <StructureRow {...props} />
         <StressRow {...props} />
-        <LimitsRow {...props} />
-        <PipelineRow {...props} view={pipelineView} />
         <DatesRow {...props} />
+        <LimitsRow {...props} />
       </Bento>
     </section>
   );
@@ -404,6 +402,7 @@ const ReportPage = memo(function ReportPage({
               snapshot={snapshot}
               run={run}
               entries={view.entries}
+              view={view}
               models={view.models}
               target={parts.join("/")}
               mode={mode}

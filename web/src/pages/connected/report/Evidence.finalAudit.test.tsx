@@ -57,7 +57,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("states singular handoff counts, recorded gaps, performed checks and unlocated Basis", () => {
+it("shows Trust's gap with no written severity as Minor, passed checks and unlocated Basis", () => {
   const entry = output([
     {
       heading: "Gaps",
@@ -123,18 +123,19 @@ it("states singular handoff counts, recorded gaps, performed checks and unlocate
       ],
     },
   );
-  const holds = within(screen.getByLabelText("What this run holds"));
-  const figure = (label: string) => holds.getByText(label).closest("div");
-  expect(figure("designated handoff")).toHaveTextContent("1");
-  expect(figure("source files")).toHaveTextContent("0");
-  expect(figure("recorded gap")).toHaveTextContent("1");
-  expect(figure("script checks ran")).toHaveTextContent("1 of 2");
-  expect(screen.getByRole("link", { name: /Script checks.*1 of 2/ })).toBeVisible();
-  expect(figure("handoff with an unlocated Basis")).toHaveTextContent("1");
+  expect(
+    within(screen.getByLabelText("Gaps by severity")).getByText("Minor").closest("div"),
+  ).toHaveTextContent("1");
+  expect(screen.getByLabelText("Check totals")).toHaveTextContent("1 of 1");
+  expect(screen.getByRole("link", { name: "Review checks" })).toHaveAttribute(
+    "href",
+    "#evidence/checks",
+  );
+  expect(screen.getByText("1 handoff with an unlocated Basis")).toBeVisible();
 });
 
 it("marks every handoff evidence link with an underline and a chevron", () => {
-  show("summary", [output()]);
+  show("trace", [output()]);
   const link = screen.getByRole("link", { name: "Financial foundation" });
   expect(link).toHaveClass("underline");
   expect(link.querySelector("svg")).not.toBeNull();
@@ -151,10 +152,10 @@ it("renders recorded gap Markdown and names the destination handoff line", () =>
       },
     ]),
   ]);
-  const row = screen.getByRole("row", { name: /Gap recorded as text/ });
+  const row = screen.getByRole("row", { name: /Missing dated schedule/ });
   expect(row.querySelector("strong")?.textContent).toBe("dated");
   expect(row.querySelector("code")?.textContent).toBe("schedule");
-  expect(within(row).getByRole("link", { name: "Open handoff line" })).toHaveAttribute(
+  expect(within(row).getByRole("link", { name: /Show sources for Missing/ })).toHaveAttribute(
     "href",
     `/report/case#evidence/case%2FCP-1.md~${"a".repeat(64)}-5`,
   );
@@ -171,16 +172,15 @@ it("explains every absent download group rather than dropping it", () => {
   ).toBeVisible();
 });
 
-it("gives empty Sources and Gaps an icon, a title and an explanation", () => {
+it("explains empty Sources and gaps", () => {
   const sources = show("sources");
   const sourceTitle = screen.getByRole("heading", { name: "No source files recorded" });
   expect(sourceTitle.closest("section")?.querySelector("svg")).not.toBeNull();
   expect(screen.getByText("No issuer files listed in this run’s published record.")).toBeVisible();
   sources.unmount();
   show("gaps");
-  const gapTitle = screen.getByRole("heading", { name: "No gaps recorded" });
-  expect(gapTitle.closest("section")?.querySelector("svg")).not.toBeNull();
-  expect(screen.getByText("The module handoffs list no gaps.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Recorded gaps" })).toBeVisible();
+  expect(screen.getByText("No gaps for this selection.")).toBeVisible();
 });
 
 it("uses the ruled source groups and states missing dates, types and all-module readership", () => {

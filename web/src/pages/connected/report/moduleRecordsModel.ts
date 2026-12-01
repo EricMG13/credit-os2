@@ -113,6 +113,7 @@ export function moduleRecords(
   entry: OutputEntry,
   pathway?: string | null,
   usedSections?: ReadonlySet<number>,
+  unshownRows: readonly Table[] = [],
 ) {
   const charted = drawingLines(entry);
   const titles = descriptorTitles(entry);
@@ -152,6 +153,18 @@ export function moduleRecords(
       !evidence.some(({ line }) => line === section.line)
     ) {
       evidence.push({ title, line: section.line });
+    }
+    // Rows a slot read but did not draw, unless the whole table is already a record here.
+    for (const table of unshownRows) {
+      if (!own.some(({ line }) => line === table.line)) continue;
+      if (tables.some((record) => record.table.line === table.line)) continue;
+      tables.push({
+        kind: "registers",
+        title: `${title}: rows not shown in the ranking`,
+        section,
+        table,
+        notes: [],
+      });
     }
   }
   return { tables: distinctTitles(tables, " · table "), evidence: distinctTitles(evidence, " · ") };
@@ -250,7 +263,7 @@ function holdFigures(text: string) {
 }
 
 /** Whether a text cites a source file or page, a figure before a magnitude word not counted. */
-export const citesSource = (text: string) => containsReference(holdFigures(text).masked);
+export const citesFileOrPage = (text: string) => containsReference(holdFigures(text).masked);
 
 /** The title without its cited source: a parenthesised reference, then a trailing clause that
  * cites one, then any word that is one. */

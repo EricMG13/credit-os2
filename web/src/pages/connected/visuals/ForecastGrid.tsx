@@ -2,6 +2,7 @@ import { ChevronDown } from "@untitledui/icons";
 import { useState, type ReactNode } from "react";
 import { Segmented } from "@/components/kit/Segmented";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
+import { signColour } from "@/utils/creditColour";
 import { cx } from "@/utils/cx";
 import { containsReference, readerText } from "../publishedReport";
 import { drawnReason } from "./drawnQualifications";
@@ -10,6 +11,7 @@ import { word } from "./visualData";
 import { Sparkline } from "./signal/Sparkline";
 
 type Cell = Record<string, unknown>;
+type RowSource = (row: string, writtenRowId?: string) => ReactNode;
 
 export interface GridColumn {
   label: string;
@@ -26,7 +28,9 @@ export interface GridRow {
   family: string;
   total: boolean;
   cells: Cell[];
+  writtenRowId?: string;
   trend?: { values: (string | null)[]; label: string };
+  change?: { display: string; basis: string; sign: "positive" | "negative" | "zero" };
 }
 
 interface Gap {
@@ -124,20 +128,73 @@ function GapCell({ run, trend }: { run: CellRun & { gap: Gap }; trend?: GridRow[
 }
 
 function ValueCell({ cell, trend }: { cell: Cell; trend?: GridRow["trend"] }) {
+  const temperature = word(cell.temperature);
+  const warm = temperature === "warm";
+  const hot = temperature === "hot";
+  const signed = word(cell.signed);
   return (
     <td
-      className="px-3 py-1.5 text-right font-mono text-mono whitespace-nowrap tabular-nums"
-      title={word(cell.exact) || undefined}
+      className={cx(
+        "px-3 py-1.5 text-right font-mono text-mono whitespace-nowrap tabular-nums",
+        signed && signColour(signed),
+      )}
+      title={[word(cell.exact), word(cell.reportingUnit)].filter(Boolean).join(" ") || undefined}
     >
-      {trend ? (
-        <span className="inline-flex items-center gap-2">
-          {word(cell.display)}
+      <span
+        data-temperature={warm || hot ? temperature : undefined}
+        className={cx(
+          (warm || hot) && "inline-flex items-center gap-1 rounded-ds-xs px-1.5 py-0.5",
+          warm && "bg-warning-fill",
+          hot && "bg-error-fill",
+        )}
+      >
+        {(warm || hot) && (
+          <>
+            <span aria-hidden="true">{warm ? "◇" : "◆"}</span>
+            <span className="sr-only">{warm ? "Warm " : "Hot "}</span>
+          </>
+        )}
+        {word(cell.display)}
+      </span>
+      {trend && (
+        <span className="ml-2 inline-flex">
           <Sparkline values={trend.values} label={trend.label} />
         </span>
-      ) : (
-        word(cell.display)
       )}
     </td>
+  );
+}
+
+function AnalysisCells({ row }: { row: GridRow }) {
+  const { change, trend } = row;
+  const colour =
+    change?.sign === "positive"
+      ? "text-action"
+      : change?.sign === "negative"
+        ? "text-worse-mark"
+        : "text-text-secondary";
+  return (
+    <>
+      <td
+        title={change?.basis}
+        className={cx(
+          "border-l border-border-hairline px-3 py-1.5 text-right font-mono tabular-nums",
+          colour,
+        )}
+      >
+        {change ? (
+          <>
+            <span className="sr-only">{change.basis}. </span>
+            {change.display}
+          </>
+        ) : (
+          "–"
+        )}
+      </td>
+      <td className="px-3 py-1.5 text-right text-text-tertiary">
+        {trend ? <Sparkline values={trend.values} label={trend.label} /> : "–"}
+      </td>
+    </>
   );
 }
 
@@ -161,7 +218,15 @@ const HEAD_RULE = "shadow-[inset_0_-1px_0_var(--color-border-hairline)]";
 const namedOnce = (items: GridColumn[], band: string) =>
   items.length === 1 && items[0]?.label === band;
 
-function GridHead({ columns, traced }: { columns: GridColumn[]; traced: boolean }) {
+function GridHead({
+  columns,
+  traced,
+  analysis,
+}: {
+  columns: GridColumn[];
+  traced: boolean;
+  analysis: boolean;
+}) {
   const bands = spans(columns, ({ band }) => band);
   const once = new Set(bands.flatMap(({ key, items }) => (namedOnce(items, key) ? items : [])));
   return (
@@ -202,6 +267,24 @@ function GridHead({ columns, traced }: { columns: GridColumn[]; traced: boolean 
             </th>
           ),
         )}
+        {analysis && (
+          <>
+            <th
+              scope="col"
+              rowSpan={2}
+              className={cx(
+                HEAD,
+                HEAD_RULE,
+                "border-l border-border-hairline text-right whitespace-nowrap",
+              )}
+            >
+              Δ <span className="font-normal">computed</span>
+            </th>
+            <th scope="col" rowSpan={2} className={cx(HEAD, HEAD_RULE, "text-right")}>
+              Trend
+            </th>
+          </>
+        )}
         {traced && (
           <th
             scope="col"
@@ -236,7 +319,17 @@ function GridHead({ columns, traced }: { columns: GridColumn[]; traced: boolean 
 
 type DrawnRow = GridRow & { runs: CellRun[] };
 
-function MeasureRow({ row, source }: { row: DrawnRow; source?: (row: string) => ReactNode }) {
+function MeasureRow({
+  row,
+  source,
+  lender,
+  analysis,
+}: {
+  row: DrawnRow;
+  source?: RowSource;
+  lender: boolean;
+  analysis: boolean;
+}) {
   return (
     <tr className={cx(TRACE_HOST, "border-b border-border-hairline", row.total && "font-semibold")}>
       <th
@@ -246,17 +339,18 @@ function MeasureRow({ row, source }: { row: DrawnRow; source?: (row: string) => 
         {row.label}
       </th>
       {row.runs.map((run, index) => {
-        const trend = index === row.runs.length - 1 ? row.trend : undefined;
+        const trend = !lender && index === row.runs.length - 1 ? row.trend : undefined;
         return run.gap ? (
           <GapCell key={run.start} run={{ ...run, gap: run.gap }} trend={trend} />
         ) : (
           <ValueCell key={run.start} cell={run.cell} trend={trend} />
         );
       })}
+      {analysis && <AnalysisCells row={row} />}
       {source && (
         <td className="px-2 py-1">
           <div className="flex min-h-8 items-center justify-end max-[480px]:min-h-11">
-            {source(row.label)}
+            {source(row.label, row.writtenRowId)}
           </div>
         </td>
       )}
@@ -268,21 +362,25 @@ function GridBody({
   rows,
   width,
   source,
+  lender,
+  analysis,
 }: {
   rows: DrawnRow[];
   width: number;
-  source?: (row: string) => ReactNode;
+  source?: RowSource;
+  lender: boolean;
+  analysis: boolean;
 }) {
   return spans(rows, ({ band }) => band).map(({ key, items }, group) => (
     <tbody key={group}>
       <tr className="border-b border-border-hairline bg-surface-subtle">
         <PinnedCell width={width}>
-          {key && `${key} `}
-          <span className="font-normal text-text-secondary">{familyText(items)}</span>
+          {lender ? key : key && `${key} `}
+          {!lender && <span className="font-normal text-text-secondary">{familyText(items)}</span>}
         </PinnedCell>
       </tr>
       {items.map((row, index) => (
-        <MeasureRow key={index} row={row} source={source} />
+        <MeasureRow key={index} row={row} source={source} lender={lender} analysis={analysis} />
       ))}
     </tbody>
   ));
@@ -294,10 +392,14 @@ function BlankRows({
   rows,
   width,
   source,
+  lender,
+  analysis,
 }: {
   rows: DrawnRow[];
   width: number;
-  source?: (row: string) => ReactNode;
+  source?: RowSource;
+  lender: boolean;
+  analysis: boolean;
 }) {
   const [open, setOpen] = useState(false);
   if (!rows.length) return null;
@@ -321,7 +423,10 @@ function BlankRows({
           </button>
         </PinnedCell>
       </tr>
-      {open && rows.map((row, index) => <MeasureRow key={index} row={row} source={source} />)}
+      {open &&
+        rows.map((row, index) => (
+          <MeasureRow key={index} row={row} source={source} lender={lender} analysis={analysis} />
+        ))}
     </tbody>
   );
 }
@@ -366,10 +471,11 @@ const blank = ({ runs }: DrawnRow) => runs.length > 0 && runs.every(({ gap }) =>
 
 /** The rows the table draws in place, the blank rows it collapses (none where every row is blank),
  * and the key rows a long statement opens on (none where it is short or every row is key). */
-function rowSets(rows: DrawnRow[], keyRows: KeyRows | undefined) {
+function rowSets(rows: DrawnRow[], keyRows: KeyRows | undefined, keepEmptyRows: boolean) {
   const blanks = rows.filter(blank);
   // Where no row has a figure (a case the run did not compute), the gaps are the statement.
-  const collapsed = blanks.length >= BLANK_FROM && blanks.length < rows.length ? blanks : [];
+  const collapsed =
+    !keepEmptyRows && blanks.length >= BLANK_FROM && blanks.length < rows.length ? blanks : [];
   const drawn = rows.filter((row) => !collapsed.includes(row));
   const key = keyRows ? drawn.filter(keyRows.matches) : [];
   const keyed = drawn.length >= KEY_VIEW_FROM && key.length > 0 && key.length < drawn.length;
@@ -382,7 +488,9 @@ function RowSwitch({
   shown,
   total,
   description,
+  lender,
 }: {
+  lender: boolean;
   all: boolean;
   setAll: (all: boolean) => void;
   shown: number;
@@ -395,7 +503,7 @@ function RowSwitch({
         label="Grid rows"
         segments={[
           { key: "key", label: "Key rows" },
-          { key: "all", label: "All rows" },
+          { key: "all", label: lender ? "Show all rows" : "All rows" },
         ]}
         current={all ? "all" : "key"}
         onSelect={(key) => {
@@ -423,7 +531,13 @@ export function ForecastGrid({
   gapNotes,
   keyRows,
   source,
+  lender = false,
+  analysis = false,
+  keepEmptyRows = false,
 }: {
+  keepEmptyRows?: boolean;
+  lender?: boolean;
+  analysis?: boolean;
   name: string;
   columns: GridColumn[];
   rows: GridRow[];
@@ -431,13 +545,18 @@ export function ForecastGrid({
   gapNotes?: Readonly<Record<string, string>>;
   /** The rows a long statement opens on. */
   keyRows?: KeyRows;
-  source?: (row: string) => ReactNode;
+  source?: RowSource;
 }) {
   const [all, setAll] = useState(false);
   const rows = inputRows.map((row) => ({ ...row, runs: cellRuns(row.cells, columns) }));
-  const { collapsed, drawn, key } = rowSets(rows, keyRows);
+  const { collapsed, drawn, key } = rowSets(rows, keyRows, keepEmptyRows);
   const shown = key && !all ? key : drawn;
-  const width = columns.length + (source ? 2 : 1);
+  const width = columns.length + (source ? 2 : 1) + (analysis ? 2 : 0);
+  const showTemperature =
+    lender &&
+    shown.some(({ cells }) =>
+      cells.some(({ temperature }) => temperature === "warm" || temperature === "hot"),
+    );
   return (
     <div className="grid min-w-0 gap-3">
       {key && keyRows && (
@@ -447,6 +566,7 @@ export function ForecastGrid({
           shown={key.length}
           total={drawn.length + collapsed.length}
           description={keyRows.description}
+          lender={lender}
         />
       )}
       <div
@@ -458,11 +578,32 @@ export function ForecastGrid({
       >
         <table className="w-full border-collapse text-small">
           <caption className="sr-only">{name}</caption>
-          <GridHead columns={columns} traced={Boolean(source)} />
-          <GridBody rows={shown} width={width} source={source} />
-          <BlankRows rows={collapsed} width={width} source={source} />
+          <GridHead columns={columns} traced={Boolean(source)} analysis={analysis} />
+          <GridBody
+            rows={shown}
+            width={width}
+            source={source}
+            lender={lender}
+            analysis={analysis}
+          />
+          <BlankRows
+            rows={collapsed}
+            width={width}
+            source={source}
+            lender={lender}
+            analysis={analysis}
+          />
         </table>
       </div>
+      {showTemperature && (
+        <p
+          className="flex flex-wrap gap-x-3 text-caption text-text-secondary"
+          aria-label="Credit temperature"
+        >
+          <span className="rounded-ds-xs bg-warning-fill px-1.5">◇ Warm</span>
+          <span className="rounded-ds-xs bg-error-fill px-1.5">◆ Hot</span>
+        </p>
+      )}
       <GapKey words={gapWords([...shown, ...collapsed])} notes={gapNotes} />
     </div>
   );

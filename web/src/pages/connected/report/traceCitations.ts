@@ -25,6 +25,7 @@ export function lineTraceNotes(
   { section, block }: NonNullable<ReturnType<typeof handoffBlockAt>>,
   line: number,
   subject?: string,
+  showWrittenRows = false,
 ): SourcedTrace {
   if (block.type === "text") {
     const missing = STATED_GAP.test(trace.statement) || /^Gaps?\b/i.test(section.heading);
@@ -42,7 +43,7 @@ export function lineTraceNotes(
   }
   if (block.type !== "table") return trace;
   const chart = /^Chart data:/i.test(section.heading);
-  const notes = tableTraceNotes(block, line, subject, chart);
+  const notes = tableTraceNotes(block, line, subject, chart || showWrittenRows);
   if (line === block.line && chart)
     addChartNotes(notes, section.blocks.slice(section.blocks.indexOf(block) + 1));
   return {
@@ -82,7 +83,7 @@ function tableTraceNotes(
   block: Extract<NonNullable<ReturnType<typeof handoffBlockAt>>["block"], { type: "table" }>,
   line: number,
   subject?: string,
-  chart = false,
+  showWrittenRows = false,
 ): TraceNotes {
   const whole = line === block.line;
   const rows = whole ? block.rows : block.rows.filter((row) => row.line === line);
@@ -146,7 +147,7 @@ function tableTraceNotes(
     basis,
     references,
     recorded: whole ? undefined : records[0],
-    recordedRows: whole && chart ? records : undefined,
+    recordedRows: whole && showWrittenRows ? records : undefined,
     basisSeparated: Boolean(basis.length || limitations.length || references.length),
   };
 }

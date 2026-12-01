@@ -12,16 +12,15 @@ import {
 } from "../publishedReport";
 import { namedTable } from "../reportView";
 import { amount, distinct } from "../visuals/visualData";
+import { GapCell, KeyValues, LeadFigure, statedGap, TableOrCards, Trace } from "./leads/parts";
 import {
-  GapCell,
-  KeyValues,
-  LeadFigure,
-  Notes,
-  statedGap,
-  TableOrCards,
-  Trace,
-} from "./leads/parts";
-import { readerCell, registerTable, rowName, sectionParagraphs } from "./leads/read";
+  percentFigure,
+  readerCell,
+  registerTable,
+  rowName,
+  sectionParagraphs,
+  type Paragraph,
+} from "./leads/read";
 import { sourceOf, writtenTable } from "./leads/written";
 import { Key } from "./overview/figureParts";
 import { Bento, Tile } from "./overview/Tile";
@@ -165,7 +164,7 @@ function Written({ text, column }: { text: string; column: string }) {
   return <>{reader(text)}</>;
 }
 
-function Recommendation({ state }: { state: string }) {
+export function Recommendation({ state }: { state: string }) {
   const states = STATUS_SETS["Security recommendation"];
   return Object.hasOwn(states, state) ? (
     <span className="inline-flex whitespace-nowrap">
@@ -332,12 +331,16 @@ function LastTrade({
           </span>
         )}
         <span {...(marks && { "data-bar": "" })} className="block min-w-0">
-          <BarCell text={item.yieldText} share={item.share} />
+          <BarCell text={percentFigure(item.yieldText)} share={item.share} />
         </span>
       </span>
     );
   if (item.yieldText !== null)
-    return <span className="font-mono text-text-primary tabular-nums">{item.yieldText}</span>;
+    return (
+      <span className="font-mono text-text-primary tabular-nums">
+        {percentFigure(item.yieldText)}
+      </span>
+    );
   const stated = statedGap(item.cells[market] ?? "");
   return (
     <GapCell word={stated ? "Not supplied" : "Not stated"} reason={stated?.reason || NO_TRADE} />
@@ -489,7 +492,7 @@ export function InstrumentTable({ data, href }: { data: Instruments; href: Evide
 }
 
 /** The T3.6 fundamental value matrix, as written in the shared table, one trace per row. */
-export function ValueMatrix({ table, href }: { table: Table; href: EvidenceHref }) {
+function ValueMatrix({ table, href }: { table: Table; href: EvidenceHref }) {
   const label = "Credit and recovery rationale";
   const read = writtenTable(sourceOf(table), href);
   // The matrix's own column headings in sentence case, as every other heading on the page; the
@@ -548,6 +551,32 @@ export function hasRelativeValueNarrative(entry: OutputEntry) {
   return sectionParagraphs(entry, "Relative value").some(({ text }) => Boolean(text));
 }
 
+/** Authored qualifications that accompany the selection or comparisons. */
+export function SecurityBasis({
+  notes,
+  href,
+  label,
+}: {
+  notes: Paragraph[];
+  href: EvidenceHref;
+  label: string;
+}) {
+  return (
+    <div className="grid gap-2 text-small text-text-secondary empty:hidden">
+      {notes.flatMap(({ line, text }) =>
+        text ? (
+          <p key={line} className="flex flex-wrap items-baseline gap-x-2">
+            <span>{text}</span>
+            <Trace href={href(line)} name={label} />
+          </p>
+        ) : (
+          []
+        ),
+      )}
+    </div>
+  );
+}
+
 /** Peer and benchmark levels against the instrument, the module's passage and table as written. */
 export function PeerLevels({
   peers,
@@ -556,7 +585,7 @@ export function PeerLevels({
   peers: NonNullable<ReturnType<typeof peerLevels>>;
   href: EvidenceHref;
 }) {
-  const label = "Relative value against peers";
+  const label = "Comparables";
   const written = writtenTable(sourceOf(peers.table), href);
   return (
     <Tile
@@ -567,7 +596,7 @@ export function PeerLevels({
       className="cs-mod-card w-full self-start"
     >
       {written && <TableOrCards label={label} table={written} />}
-      <Notes notes={peers.notes.flatMap(({ text }) => (text ? [<p key={text}>{text}</p>] : []))} />
+      <SecurityBasis notes={peers.notes} href={href} label="Comparison basis" />
     </Tile>
   );
 }

@@ -2,8 +2,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { entry, section, table } from "../overview/rows.fixture";
-import { RestructuringLead } from "./cp4c";
-import { leadProps } from "./lead.fixture";
+import { recoveryPage } from "./recovery.fixture";
 
 const base = "Value allocation — base case";
 const downside = "Value allocation — downside case";
@@ -54,7 +53,7 @@ function scenarios(
 it.each([true, false])(
   "lets the reader switch distinct stated scenario gaps, with chartGaps metadata %s",
   (publishedAsGap) => {
-    render(<RestructuringLead {...leadProps(scenarios(publishedAsGap))} />);
+    render(recoveryPage(scenarios(publishedAsGap)));
     const tile = within(screen.getByRole("region", { name: "Value allocation" }));
     expect(
       tile.getAllByText(/base valuation was withheld pending the appraisal/i).length,
@@ -76,7 +75,7 @@ it.each([true, false])(
     const output = scenarios(publishedAsGap, [
       { title: downside, line: 4, gap: "Scenario not published" },
     ]);
-    render(<RestructuringLead {...leadProps(output)} />);
+    render(recoveryPage(output));
     const tile = within(screen.getByRole("region", { name: "Value allocation" }));
     expect(tile.getByText("Downside case")).toBeVisible();
     expect(tile.getAllByText("Scenario not published").length).toBeGreaterThan(0);

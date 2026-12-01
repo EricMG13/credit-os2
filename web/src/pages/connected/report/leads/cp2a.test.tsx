@@ -38,28 +38,36 @@ it("draws the break-point ladder in authored order on the fall-in-EBITDA axis, w
   );
 });
 
-it("compares every case on each measure, lists the measure it cannot place, and keeps the table", () => {
+it("keeps the fixed ratio rows and marks the unavailable case without dropping the other bars", () => {
   render(<DownsideLead {...leadProps(proof())} />);
   const tile = screen.getByRole("region", { name: "Downside scenarios" });
-  expect(tile.className).toMatch(/lg:col-span-12/);
   const figure = within(tile).getByRole("img");
   expect(figure).toHaveAccessibleName(
-    /All-in cover \(x\): Control \(unstressed\) \(control\) 3\.10, Cost shock 2\.00, Cost and rate shock 1\.40/,
+    /All-in cover \(x\): Control \(Unstressed\) 3\.10x, Cost Shock 2\.00x, Cost and Rate Shock 1\.40x/,
   );
-  expect(within(figure).getByText("-5.1250 (−USD 5.13 million)")).toBeInTheDocument();
-  expect(within(figure).queryByText(/Net leverage/)).toBeNull();
-  const note = within(tile).getByText("Net leverage (x) is not drawn.")
-    .parentElement as HTMLElement;
-  expect(note).toHaveTextContent(
-    "Net leverage (x) is not drawn.Cost and rate shockNot calculatedNet debt is missing",
+  expect(within(figure).getByText("–$5m")).toBeInTheDocument();
+  expect(figure).toHaveAccessibleName(
+    /Net leverage \(x\):.*1\.25x.*1\.30x.*Cost and Rate Shock missing/,
   );
-  expect(within(note).getByText("Not calculated")).toHaveClass("border-dashed");
-  expect(tile.textContent).not.toMatch(/: Not calculated:/);
-  fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
+  const table = within(tile).getByRole("table");
   expect(
-    within(tile).getByRole("cell", { name: "Not calculated: net debt is missing" }),
-  ).toBeVisible();
-  expect(within(tile).queryByRole("cell", { name: "Filing p.1" })).toBeNull();
+    within(table)
+      .getAllByRole("rowheader")
+      .map((cell) => cell.textContent),
+  ).toEqual([
+    "Assumptions",
+    "Basis · confidence",
+    "Net leverage",
+    "CoverAll-in cover",
+    "FCF / debt",
+  ]);
+  const net = within(table).getByRole("row", { name: /Net leverage/ });
+  expect(within(net).getByText("–")).toBeVisible();
+  expect(within(net).getByRole("link", { name: "Source for Net leverage" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("#evidence/"),
+  );
+  expect(tile).not.toHaveTextContent(/Filing p\.1|net debt is missing/);
 });
 
 it("draws the gaps truthfully on the retained real T2DS.1 tables, where the readers bind nothing", () => {
@@ -146,19 +154,12 @@ it("draws nothing for a handoff the store could not read, and words a wrong modu
   expect(screen.getByText("This page could not read the break points.")).toBeVisible();
 });
 
-it("puts each tile's own choice and its Figure / Table switch in one control row", () => {
+it("keeps the break-point basis and view switch together and shows the scenario table by default", () => {
   render(<DownsideLead {...leadProps(proof())} />);
   const scenarios = screen.getByRole("region", { name: "Downside scenarios" });
-  const cases = within(scenarios).getByRole("group", {
-    name: "Stress case to compare with the unstressed control",
-  });
-  const views = within(scenarios).getByRole("group", {
-    name: "Downside scenarios: figure or table",
-  });
-  expect(cases.parentElement).toBe(views.parentElement);
-  expect(within(scenarios).getByRole("heading", { level: 3 })).toHaveTextContent(
-    /^Downside scenarios$/,
-  );
+  expect(within(scenarios).getByRole("table")).toBeVisible();
+  expect(within(scenarios).getByRole("img")).toBeVisible();
+  expect(within(scenarios).queryByRole("button", { name: "Table" })).toBeNull();
   const ladder = screen.getByRole("region", { name: "EBITDA break points" });
   const basis = within(ladder).getByRole("group", { name: "Cash-interest basis" });
   const switch_ = within(ladder).getByRole("group", {

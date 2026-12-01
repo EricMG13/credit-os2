@@ -96,29 +96,32 @@ it("opens the claim and its source passage side by side, first, for an address f
   expect(source.compareDocumentPosition(handoff) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
-it("leads the Summary with three counts and the gap list, most severe first", () => {
+it("maps legacy High and Low gaps into the Trust severity counts", () => {
   show("summary");
   const counts = within(screen.getByLabelText("Gaps by severity"));
-  expect(counts.getByText("High").closest("div")).toHaveTextContent("1");
-  expect(counts.getByText("Medium").closest("div")).toHaveTextContent("0");
-  expect(counts.getByText("Low").closest("div")).toHaveTextContent("1");
-  const rows = [...document.querySelectorAll('th[scope="row"]')].map((cell) => cell.textContent);
-  expect(rows.slice(0, 2)).toEqual(["No facility schedule", "No peer data"]);
+  expect(counts.getByText("Critical").closest("div")).toHaveTextContent("0");
+  expect(counts.getByText("Material").closest("div")).toHaveTextContent("1");
+  expect(counts.getByText("Minor").closest("div")).toHaveTextContent("1");
+  expect(counts.getByText("Scope limit").closest("div")).toHaveTextContent("0");
+  const gaps = within(screen.getByRole("region", { name: "Gaps summary" }));
+  expect(gaps.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "MaterialNo facility schedule",
+    "MinorNo peer data",
+  ]);
 });
 
-it("keeps every section address on the segmented control", () => {
+it("keeps four section addresses on the segmented control and preserves the module", () => {
   show("summary/CP-2");
   const nav = within(screen.getByRole("navigation", { name: "Evidence sections" }));
   for (const [name, href] of [
-    ["Summary", "#evidence/summary/CP-2"],
-    ["Trace", "#evidence/trace/CP-2"],
-    ["Sources", "#evidence/sources/CP-2"],
-    ["Gaps", "#evidence/gaps/CP-2"],
-    ["Record", "#evidence/record/CP-2"],
+    ["Trust", "#evidence/trust/CP-2"],
+    ["Find a figure", "#evidence/find/CP-2"],
+    ["What's missing", "#evidence/missing/CP-2"],
+    ["Audit", "#evidence/audit/CP-2"],
   ])
     expect(nav.getByRole("link", { name })).toHaveAttribute("href", href);
-  expect(nav.getByRole("link", { name: "Summary" })).toHaveAttribute("aria-current", "page");
-  expect(nav.queryByRole("link", { name: /Script checks/ })).toBeNull();
+  expect(nav.getByRole("link", { name: "Trust" })).toHaveAttribute("aria-current", "page");
+  expect(nav.getAllByRole("link")).toHaveLength(4);
 });
 
 it("keeps the supplied-but-unused file in its own group on the Sources tab", () => {

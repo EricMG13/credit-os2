@@ -57,7 +57,7 @@ const snapshot = {
   chips: {},
 } as unknown as Snapshot;
 
-function show(target = "summary") {
+function show(target = "find") {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   render(
     <ReportEvidence
@@ -68,34 +68,34 @@ function show(target = "summary") {
       mode="synthetic"
     />,
   );
-  return screen.getByRole("searchbox", { name: "Search evidence" });
+  return screen.queryByRole("searchbox", { name: "Search evidence" });
 }
-const type = (box: HTMLElement, value: string) => fireEvent.change(box, { target: { value } });
+const type = (box: HTMLElement | null, value: string) => {
+  if (!box) throw new Error("Expected the Find a figure search field");
+  fireEvent.change(box, { target: { value } });
+};
 
-it("leads the page with the field, above the tabs, and shows the summary while it is empty", () => {
+it("keeps the four tabs before the search field and starts Find a figure empty", () => {
   const box = show();
   const tabs = screen.getByRole("navigation", { name: "Evidence sections" });
-  expect(box.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Run evidence" })).toBeVisible();
+  if (!box) throw new Error("Expected the Find a figure search field");
+  expect(tabs.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.queryByRole("heading", { name: /^Handoff lines/ })).toBeNull();
 });
-
 it("lists matches grouped by kind with counts, each opening its trace address or row", () => {
   type(show(), "leverage");
   const lines = within(screen.getByRole("region", { name: "Handoff lines" }));
   const gaps = within(screen.getByRole("region", { name: "Gaps" }));
-  expect(screen.getByRole("heading", { name: "Handoff lines (2)" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Handoff lines (1)" })).toBeVisible();
   expect(lines.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
     `/report/case#evidence/case%2FCP-2.md~${sha}-4`,
-    `/report/case#evidence/case%2FCP-2.md~${sha}-12`,
   ]);
   expect(screen.getByRole("heading", { name: "Gaps (1)" })).toBeVisible();
-  expect(gaps.getByRole("link", { name: "Leverage covenant not supplied" })).toHaveAttribute(
-    "href",
-    `/report/case#evidence/case%2FCP-2.md~${sha}-12`,
-  );
+  expect(
+    gaps.getByRole("link", { name: "Show sources for Leverage covenant not supplied" }),
+  ).toHaveAttribute("href", `/report/case#evidence/case%2FCP-2.md~${sha}-12`);
   expect(screen.queryByRole("heading", { name: /^Sources/ })).toBeNull();
-  expect(screen.queryByRole("heading", { name: "Run evidence" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Highest gaps" })).toBeNull();
 });
 
 it("finds a source by hash prefix and opens that file's row on Sources", () => {
@@ -107,27 +107,18 @@ it("finds a source by hash prefix and opens that file's row on Sources", () => {
   );
 });
 
-it("announces the result counts in a status region and says what is not searched", () => {
-  type(show(), "leverage");
-  expect(screen.getByRole("status")).toHaveTextContent(
-    "3 matches: 2 handoff lines, 0 sources, 1 gap",
-  );
-  expect(
-    screen.getByText(
-      /Not searched: script check outcomes, the run record, citation labels and cited passages, and the text of the source files\./,
-    ),
-  ).toBeVisible();
-});
-
-it("says so when nothing matches, and restores the summary when the field is cleared", () => {
+it("announces counts and shows an empty Find a figure after clearing", () => {
   const box = show();
+  type(box, "leverage");
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "2 matches: 1 handoff line, 0 sources, 1 gap",
+  );
   type(box, "zzz");
   expect(screen.getByRole("status")).toHaveTextContent("No match for “zzz”");
   type(box, "");
-  expect(screen.getByRole("heading", { name: "Run evidence" })).toBeVisible();
   expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  expect(screen.queryByRole("heading", { name: /^Handoff lines/ })).toBeNull();
 });
-
 it("caps a long list, says so, and keeps document order", () => {
   const many: OutputEntry = {
     ...entry,
@@ -151,7 +142,7 @@ it("caps a long list, says so, and keeps document order", () => {
       snapshot={snapshot}
       run={run}
       entries={[many]}
-      target="summary"
+      target="find"
       mode="synthetic"
     />,
   );
@@ -173,34 +164,28 @@ it("echoes at most 80 characters of a long query", () => {
 it("drops the query and shows the address when the address changes, as after a click on a result", () => {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   const props = { snapshot, run, entries: [entry], mode: "synthetic" as const };
-  const view = render(<ReportEvidence {...props} target="gaps" />);
+  const view = render(<ReportEvidence {...props} target="find" />);
   type(screen.getByRole("searchbox", { name: "Search evidence" }), "leverage");
-  expect(screen.getByRole("heading", { name: "Handoff lines (2)" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Handoff lines (1)" })).toBeVisible();
   view.rerender(<ReportEvidence {...props} target={`case%2FCP-2.md~${sha}-4`} />);
   expect(screen.getByRole("searchbox", { name: "Search evidence" })).toHaveValue("");
   expect(screen.queryByRole("heading", { name: /^Handoff lines/ })).toBeNull();
   expect(screen.getByRole("region", { name: "Fundamental credit handoff" })).toBeVisible();
   type(screen.getByRole("searchbox", { name: "Search evidence" }), "annual");
   view.rerender(<ReportEvidence {...props} target="sources" />);
-  expect(screen.getByRole("searchbox", { name: "Search evidence" })).toHaveValue("");
+  expect(screen.queryByRole("searchbox", { name: "Search evidence" })).toBeNull();
   expect(screen.getByRole("heading", { name: /^Used by a module/ })).toBeVisible();
 });
 
-it("says in the empty field what can be typed, and before the matches what was searched", () => {
-  const box = show();
-  expect(box).toHaveAttribute("placeholder", "A figure, a phrase, a file name or a hash");
-  type(box, "zzz");
-  expect(screen.getByText(/^Searched: the lines of the delivered handoffs/)).toBeVisible();
+it("shows possible terms in the search field", () => {
+  expect(show()).toHaveAttribute("placeholder", "A figure, a phrase, a file name or a hash");
 });
 
-it("steps the tabs and the module filter aside while a query is typed, and marks the typed words", () => {
+it("keeps the four tabs while searching and marks the typed words", () => {
   const box = show();
   const tabs = screen.getByRole("navigation", { name: "Evidence sections" });
-  expect(tabs).toBeVisible();
   type(box, "leverage rose");
-  // The matches replace the page whatever the tab or module: neither control applies to them.
-  expect(tabs).not.toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Module", hidden: true })).not.toBeVisible();
+  expect(tabs).toBeVisible();
   const first = within(screen.getByRole("region", { name: "Handoff lines" })).getAllByRole(
     "listitem",
   )[0];

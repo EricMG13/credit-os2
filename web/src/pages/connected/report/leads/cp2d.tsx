@@ -1,11 +1,13 @@
 import { unitLabel } from "../../publishedReport";
-import { Bento } from "../overview/Tile";
 import { Bridge, BridgeLegend, bridgeOf, stepTable, type Step } from "./bridge";
 import { withDraws } from "./draws";
-import { onlyGaps, otherCharts, OtherCharts, rowBasis } from "./written";
-import { CompactGap, LaneTile, LeadFigure, LeadGap, Trace, type LeadTable, Beside } from "./parts";
-import { chartOf, eventsOf, leadHref, drawsNothing, statedInProse } from "./read";
-import type { LeadProps } from "./types";
+import { rowBasis } from "./written";
+import { slotSections } from "./foundation/financialSlots";
+import { datedSlot, slotPassages } from "./kit/slotContent";
+import { RUNWAY, runwaySlot } from "./liquidityRunway";
+import { CompactGap, LeadFigure, LeadGap, Trace, type LeadTable } from "./parts";
+import { chartOf, leadHref, drawsNothing } from "./read";
+import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 
 const TITLE = "Liquidity bridge";
 
@@ -26,32 +28,17 @@ function bridgeTable(
 }
 
 function LiquidityBridge({
-  entry,
+  read,
   href,
-  span,
 }: {
-  entry: LeadProps["entry"];
-  href: (line?: number) => string;
-  span: 8 | 12;
+  read: NonNullable<ReturnType<typeof bridgeOf>>;
+  href: ReturnType<typeof leadHref>;
 }) {
-  const chart = chartOf(entry, TITLE);
-  const read = bridgeOf(chart);
-  if (!read)
-    return (
-      <LeadGap
-        span={12}
-        label={TITLE}
-        title={TITLE}
-        reason={
-          chart.state === "gap" ? chart.reason : "This page could not read the liquidity bridge."
-        }
-      />
-    );
   const { steps, unit, why, table } = read;
   const basis = rowBasis(table);
   return (
     <LeadFigure
-      span={span}
+      span={12}
       label={TITLE}
       title={TITLE}
       className="cs-lead-liquidity"
@@ -77,37 +64,70 @@ function LiquidityBridge({
   );
 }
 
-/** CP-2D: does cash last, and until when. */
-export const LiquidityLead = withDraws(
-  function LiquidityLead(props: LeadProps) {
-    const { entry, run } = props;
-    if (drawsNothing(entry)) return null;
-    const href = leadHref(props);
-    const drawn = Boolean(bridgeOf(chartOf(entry, TITLE)));
-    // A bridge or a lane the module wrote as prose only is the frame's, in the module's words.
-    const bridge = !statedInProse(entry, `Chart data: ${TITLE}`);
-    const dates = !statedInProse(entry, "Events: Financing") && (
-      <LaneTile
-        lane={eventsOf(entry, "Financing")}
-        span={12}
-        label="Funding dates"
-        title="Funding dates"
-        href={href}
-        absent="This page could not read dated financing events."
-        asOf={run.asOf}
-      />
-    );
-    const others = <OtherCharts entry={entry} module="CP-2D" href={href} drawn={[TITLE]} />;
-    // Short gap tiles stack beside a drawn bridge; with none the bridge takes the row. The dates
-    // always take a row of their own, where their time axis has room.
-    const beside = drawn && otherCharts(entry, [TITLE]) > 0 && onlyGaps(entry, [TITLE]);
-    return (
-      <Bento>
-        {bridge && <LiquidityBridge entry={entry} href={href} span={beside ? 8 : 12} />}
-        {beside ? <Beside>{others}</Beside> : others}
-        {dates}
-      </Bento>
-    );
+function bridgeSlot(lead: LeadProps): ModuleSlotContent | null {
+  const chart = chartOf(lead.entry, TITLE);
+  if (chart.state === "absent") return slotPassages(lead, ["chart data: liquidity bridge"]);
+  const href = leadHref(lead);
+  if (chart.state === "gap") {
+    const line = lead.entry.output.chartGaps?.find((gap) => gap.title === TITLE)?.table;
+    return {
+      presentation: "tile",
+      indicator: "gap",
+      sectionLines: slotSections(lead.entry, [line]),
+      content: (
+        <LeadGap
+          span={12}
+          label={TITLE}
+          title={TITLE}
+          reason={chart.reason}
+          trace={line === undefined ? undefined : <Trace href={href(line)} name={TITLE} />}
+        />
+      ),
+    };
+  }
+  const read = bridgeOf(chart);
+  return read
+    ? {
+        presentation: "tile",
+        indicator: read.why ? "gap" : undefined,
+        sectionLines: slotSections(lead.entry, [read.table.line]),
+        content: <LiquidityBridge read={read} href={href} />,
+      }
+    : null;
+}
+
+const slots: readonly ModuleSlot[] = [
+  { id: "liquidity-bridge", title: TITLE, label: "Bridge", read: bridgeSlot },
+  { id: "cash-runway", title: RUNWAY, label: "Runway", read: runwaySlot },
+  {
+    id: "funding-dates",
+    title: "Funding dates",
+    label: "Funding dates",
+    read: (lead) => datedSlot(lead, "Financing", "Funding dates"),
   },
-  ["figures", "events"],
-);
+  {
+    id: "liquidity-view",
+    title: "Liquidity view",
+    label: "Liquidity view",
+    read: (lead) =>
+      slotPassages(lead, [
+        "liquidity view",
+        "liquidity and cash runway",
+        "liquidity risk assessment",
+      ]),
+  },
+  {
+    id: "liquidity-findings",
+    title: "Findings",
+    label: "Findings",
+    read: (lead) =>
+      slotPassages(lead, ["key findings", "contrary evidence and what would change the view"]),
+  },
+];
+
+export const LiquidityLead = withDraws(() => null, ["figures", "events"]);
+
+LiquidityLead.slots = slots.map((slot) => ({
+  ...slot,
+  read: (lead) => (drawsNothing(lead.entry) ? null : slot.read(lead)),
+}));

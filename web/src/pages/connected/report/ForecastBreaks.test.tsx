@@ -1,9 +1,14 @@
-import { render, screen, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import type { OutputEntry } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import { WhatBreaks } from "./ForecastBreaks";
 import { readMeasure } from "./forecastData";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const value = (exact: string) => ({ status: "value", exact, display: exact });
 const LIQUIDITY = "Accessible liquidity";
@@ -369,9 +374,17 @@ it("draws the stress scenarios as one small multiple with each cell's figure and
   const reading = stress.getByRole("img").getAttribute("aria-label") ?? "";
   expect(reading).toContain("Control (unstressed): All-in cover (x) 3.10");
   expect(reading).toContain("Cost shock: All-in cover (x) 2.00, Net leverage (x) not calculated");
+  expect(stress.queryByText(/net debt is missing/)).toBeNull();
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Point-in-time stress" })).getByRole("button", {
+      name: /^Sources/iu,
+    }),
+  );
   expect(
-    stress.getByText(/Cost shock, Net leverage \(x\): net debt is missing/),
-  ).toBeInTheDocument();
+    within(screen.getByRole("dialog")).getByText(
+      /Cost shock, Net leverage \(x\): net debt is missing/,
+    ),
+  ).toBeVisible();
 });
 
 it("names why a part cannot be drawn: no downside module, no liquidity for the case", () => {
@@ -516,7 +529,15 @@ it("labels a figure with its leading multiple and keeps the module's qualificati
   );
   expect(labels).toContain("4.88x");
   expect(labels).not.toContain(QUALIFIED);
-  expect(stress.getByText(new RegExp(`Net leverage: ${QUALIFIED}`))).toBeInTheDocument();
+  expect(stress.getByRole("img").querySelector('[data-pro-forma="6.02x"]')).not.toBeNull();
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Point-in-time stress" })).getByRole("button", {
+      name: /^Sources/iu,
+    }),
+  );
+  expect(
+    within(screen.getByRole("dialog")).getByText(new RegExp(`Net leverage: ${QUALIFIED}`)),
+  ).toBeVisible();
 });
 
 // Verbatim rows of the replayed TDG refinancing handoff's "Funding gap" table: the Horizon row states a
@@ -690,4 +711,92 @@ it("preserves No value stated on blank maturity cells and avoids an inverted bre
   for (const line of debtSvg.querySelectorAll("line[stroke-dasharray]")) {
     expect(Number(line.getAttribute("y2"))).toBeGreaterThanOrEqual(Number(line.getAttribute("y1")));
   }
+});
+
+it("draws a stated threshold on its own measure's scale and traces its exact break row", () => {
+  const entry = downside();
+  entry.sections.push({
+    heading: "T2B.6 Break-point register",
+    level: 4,
+    line: 130,
+    blocks: [
+      table(
+        132,
+        ["Test", "Level", "Required EBITDA decline"],
+        [
+          ["All-in cover watch", "2.5x", "12.4%"],
+          ["Interest coverage watch", "1.0x", "38.7%"],
+          ["Net leverage watch level", "", "32%"],
+        ],
+      ),
+    ],
+  });
+  breaks([entry]);
+  const panel = within(screen.getByRole("group", { name: "Point-in-time stress" }));
+  const drawing = panel.getByRole("img");
+  const lines = [...drawing.querySelectorAll("[data-reference]")];
+  expect(lines.map((line) => line.getAttribute("data-reference-value"))).toEqual(["2.5"]);
+  expect(lines[0]).toHaveAttribute("stroke-dasharray", "3 3");
+  expect(drawing).toHaveAccessibleName(/\+0\.60x over 2\.50x watch/);
+  expect(drawing).toHaveAccessibleName(/−0\.50x below 2\.50x watch/);
+  expect(panel.getByRole("link", { name: "Source for All-in cover watch" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/134$/u) as string,
+  );
+  expect(panel.queryByText(/38\.7%|32%/)).toBeNull();
+});
+
+it("draws every maturity amount and label without a sideways scroll in a narrow column", () => {
+  // The six rows the 2026-12-01 browser check saw cut off ('12637' read '1263'), in the 267px
+  // column it measured at 1024px: six columns do not fit it. Expected texts are written by hand.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ width: 267 } as DOMRect);
+  const item = (label: string, text: string, number: number) => ({
+    year: Number(label.slice(2)) || 0,
+    label,
+    key: label,
+    cell: { text, value: number, reason: null },
+  });
+  const rows = [
+    ["FY2025", "93", 93],
+    ["FY2026", "92", 92],
+    ["FY2027", "92", 92],
+    ["FY2028", "6637", 6637],
+    ["FY2029", "4768", 4768],
+    ["Thereafter (FY2030 onward)", "12637", 12637],
+  ] as const;
+  render(
+    <WhatBreaks
+      view={view([])}
+      folder="current"
+      liquidity={readMeasure(model([]), "accessible liquidity", /^Accessible liquidity\b/)}
+      group="Base case"
+      caseName="Base case"
+      schedule={{
+        years: rows.slice(0, 5).map(([label, text, number]) => item(label, text, number)),
+        offAxis: rows.slice(5).map(([label, text, number]) => item(label, text, number)),
+        unit: "US$m",
+        reason: null,
+      }}
+    />,
+  );
+  const part = screen.getByRole("region", { name: "Debt maturing" });
+  expect(within(part).queryByRole("region", { name: /scrolls sideways/ })).toBeNull();
+  for (const svg of part.querySelectorAll("svg[width]"))
+    expect(Number(svg.getAttribute("width")) || 0).toBeLessThanOrEqual(267);
+  const drawn = [...part.querySelectorAll("[data-period]")].map((row) => [
+    row.querySelector('[data-part="label"]')?.textContent,
+    row.querySelector('[data-part="value"]')?.textContent,
+  ]);
+  expect(drawn).toEqual(rows.map(([label, text]) => [label, text]));
+  const widthOf = (label: string) =>
+    parseFloat(part.querySelector<HTMLElement>(`[data-bar="${label}"]`)?.style.width ?? "");
+  expect(widthOf("Thereafter (FY2030 onward)")).toBe(100);
+  expect(widthOf("FY2028")).toBeCloseTo((6637 / 12637) * 100, 1);
 });

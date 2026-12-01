@@ -130,17 +130,23 @@ describe("published evidence gaps", () => {
       ]),
     ]);
 
-    expect(screen.getByRole("heading", { name: "Gaps 1" })).toBeVisible();
-    expect(screen.getByText("Effect: Could increase liquidity pressure")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Recorded gaps" })).toBeVisible();
+    const ledger = within(screen.getByRole("table", { name: "Recorded gaps" }));
+    expect(ledger.getAllByRole("row")).toHaveLength(2);
+    expect(ledger.getByRole("row", { name: /Refinancing data unavailable/ })).toHaveTextContent(
+      "Material",
+    );
     expect(screen.getByText("Financial foundation · Saved alternate")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Open handoff line" })).toHaveAttribute(
+    expect(
+      ledger.getByRole("link", { name: "Show sources for Refinancing data unavailable" }),
+    ).toHaveAttribute(
       "href",
       `/report/case#evidence/${encodeURIComponent(saved.output.id)}~${saved.output.sha256}-7`,
     );
     expect(screen.queryByText("Different module gap.")).toBeNull();
   });
 
-  it("uses the gap text instead of a gap identifier and preserves unrecognized severity", () => {
+  it("uses the exact authored gap text in the flat Critical ledger", () => {
     const entry = evidenceEntry("CP-1", "CP-1/gaps.md", true, [
       {
         type: "table",
@@ -156,13 +162,11 @@ describe("published evidence gaps", () => {
       },
     ]);
     renderGaps([entry]);
-    expect(screen.getByRole("heading", { name: "Gaps 1" })).toBeVisible();
-    // The stated word is kept as written, as the heading of the group its row sits in.
-    const group = screen.getByRole("row", { name: /Missing covenant schedule/ }).closest("tbody");
-    expect(group?.querySelector('th[scope="rowgroup"]')?.textContent).toBe("Critical1");
-    expect(screen.getByRole("row", { name: /Could hide a breach/ })).toHaveTextContent(
-      "Effect: Could hide a breach",
+    const ledger = within(screen.getByRole("table", { name: "Recorded gaps" }));
+    expect(ledger.getByRole("row", { name: /Missing covenant schedule/ })).toHaveTextContent(
+      "Critical",
     );
+    expect(ledger.getAllByRole("row")).toHaveLength(2);
     expect(screen.queryByText("G-02")).toBeNull();
   });
 
@@ -181,15 +185,10 @@ describe("published evidence gaps", () => {
       },
     ]);
     renderGaps([entry]);
-    expect(screen.getByRole("heading", { name: "Gaps 2" })).toBeVisible();
-    const row = screen.getByRole("row", { name: /Missing debt/ });
-    expect(row.closest("tbody")?.querySelector('th[scope="rowgroup"]')?.textContent).toBe(
-      "Critical1",
-    );
-    expect(row).toHaveTextContent("ID: G-1 Amount: 0 Reason: Last");
-    expect(row).not.toHaveTextContent("Empty:");
-    expect(screen.getByRole("row", { name: /Sparse trailing cells/ })).toBeVisible();
-    const links = screen.getAllByRole("link", { name: "Open handoff line" });
+    const ledger = within(screen.getByRole("table", { name: "Recorded gaps" }));
+    expect(ledger.getByRole("row", { name: /Missing debt/ })).toHaveTextContent("Critical");
+    expect(ledger.getByRole("row", { name: /Sparse trailing cells/ })).toBeVisible();
+    const links = ledger.getAllByRole("link", { name: /Show sources for/ });
     expect(links.map((link) => link.getAttribute("href"))).toEqual(
       [6, 7].map(
         (line) =>
@@ -198,7 +197,7 @@ describe("published evidence gaps", () => {
     );
   });
 
-  it("keeps the first-column fallback and excludes only paired comparison ledgers", () => {
+  it("rejects ID-only rows and excludes only paired comparison ledgers", () => {
     expect(
       hasRecordedGap([
         {
@@ -208,7 +207,7 @@ describe("published evidence gaps", () => {
           rows: [{ line: 6, cells: ["0", "Low"] }],
         },
       ]),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       hasRecordedGap([
         {
@@ -223,7 +222,7 @@ describe("published evidence gaps", () => {
 
   it("handles empty lists and an unknown module filter without showing another module's rows", () => {
     const empty = renderGaps([]);
-    expect(screen.getByText("No module-written gaps for Financial foundation.")).toBeVisible();
+    expect(screen.getByText("No gaps for this selection.")).toBeVisible();
     empty.unmount();
     renderGaps(
       [
@@ -233,7 +232,7 @@ describe("published evidence gaps", () => {
       ],
       "CP-unknown",
     );
-    expect(screen.getByText("No module-written gaps for CP-unknown.")).toBeVisible();
+    expect(screen.getByText("No gaps for this selection.")).toBeVisible();
     expect(screen.queryByText("Different module gap.")).toBeNull();
   });
 });
@@ -252,7 +251,7 @@ it("does not repeat the retained-preview notice inside the Evidence page", () =>
   expect(screen.getByRole("heading", { name: "Evidence" })).toBeInTheDocument();
 });
 
-it("keeps filtered summary counts, alternate handoffs and source identities across evidence tabs", () => {
+it("keeps filtered Trust coverage, alternate handoffs and source identities across evidence tabs", () => {
   const entries = [
     evidenceEntry("CP-1", "selected", true, []),
     evidenceEntry("CP-1", "alternate", false, []),
@@ -272,14 +271,18 @@ it("keeps filtered summary counts, alternate handoffs and source identities acro
     unrecorded: [{ ...source, name: "Use unknown", sha256: null }],
   };
   const summary = renderEvidence(entries, "summary/CP-1", evidence);
-  const holds = within(screen.getByLabelText("What this run holds"));
-  expect(holds.getByText("designated handoff").closest("div")).toHaveTextContent("1");
-  expect(holds.getByText("source files").closest("div")).toHaveTextContent("2");
+  const coverage = within(
+    screen.getByRole("table", { name: "Document coverage by period and type" }),
+  );
+  expect(coverage.getByRole("rowheader", { name: "Period not recorded" })).toBeVisible();
+  expect(coverage.getByRole("row", { name: /Type not recorded/ })).toHaveTextContent("2");
+  summary.unmount();
+  const trace = renderEvidence(entries, "trace/CP-1", evidence);
   expect(
     screen.getByRole("link", { name: "Financial foundation · Saved alternate" }),
   ).toHaveAttribute("href", `/report/case#evidence/alternate~${"a".repeat(64)}`);
   expect(screen.queryByRole("link", { name: /Forward credit model/ })).toBeNull();
-  summary.unmount();
+  trace.unmount();
   const sources = renderEvidence(entries, "sources/CP-1", evidence);
   expect(screen.getByText("Issuer filing")).toBeVisible();
   expect(screen.getByText("source-digest")).toBeVisible();
@@ -390,7 +393,7 @@ it("preserves citation identity, warnings and cited pages without links or inven
 
 const CODE = /\(CP-[A-Za-z0-9]+\)/;
 
-it("drops the code of a named module from a gap row's recorded detail", () => {
+it("drops the code of a named module from a gap row's traced detail", () => {
   const entry = evidenceEntry("CP-1", "out", true, [
     {
       type: "table",
@@ -399,7 +402,7 @@ it("drops the code of a named module from a gap row's recorded detail", () => {
       rows: [{ line: 7, cells: ["No facility headroom", "High", "Limits Liquidity (CP-2D)"] }],
     },
   ]);
-  renderGaps([entry]);
+  renderEvidence([entry], `out~${entry.output.sha256}-7`);
   expect(document.body.textContent).toContain("Limits Liquidity");
   expect(document.body.textContent).not.toMatch(CODE);
 });
