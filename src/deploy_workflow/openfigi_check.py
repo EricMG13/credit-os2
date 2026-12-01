@@ -8,8 +8,11 @@ it is never logged, returned, put in an exception or reason, or written anywhere
 
 The check only raises flags. A returned FIGI never replaces a stored one. A batch that fails
 (status, network, TLS, bad reply) marks only its own FIGIs with "check failed: <reason>", the
-reason being a status or an exception class name, never the exception's text. Earlier batches and
-previous results are never altered. The fail-open (a failed batch lets the run go on) is logged.
+reason being a status or an exception class name, never the exception's text, and the run goes on
+with the next batch (a logged fail-open). Two statuses end the run: after HTTP 429 (its tries
+spent) or HTTP 401 the remaining FIGIs are not sent, keep their previous flags and are marked
+"check failed: not sent (<reason>)". A malformed key sends nothing. Earlier batches and previous
+results are never altered.
 
 Standard library only.
 """
@@ -95,7 +98,9 @@ class FigiResult:
 class CheckResult:
     ran: bool  # False when the switch is off
     results: Mapping[str, FigiResult]  # by FIGI as stored
-    failures: tuple[str, ...]  # one "check failed: <reason>" per failed batch
+    failures: tuple[
+        str, ...
+    ]  # "check failed: <reason>" per failed batch, plus any stop, cap or key-format line
     sent: tuple[str, ...]  # FIGIs sent, in order
 
 
@@ -138,6 +143,10 @@ def _opener() -> urllib.request.OpenerDirector:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
+    # The flags create_default_context() sets, which a bare SSLContext lacks.
+    context.verify_flags |= (
+        ssl.VERIFY_X509_STRICT | ssl.VERIFY_X509_TRUSTED_FIRST | ssl.VERIFY_X509_PARTIAL_CHAIN
+    )
     return urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
 
 
@@ -429,7 +438,7 @@ def run_check(
     key, key_ok = _read_key()
     names, shared = _group(entries)
     if not key_ok:
-        logger.warning("OpenFIGI check not run: %s has an unusable key format", KEY_VARIABLE)
+        logger.warning("OpenFIGI check sent nothing: %s has an unusable key format", KEY_VARIABLE)
         skipped = dict.fromkeys(names, KEY_FAILURE)
         return CheckResult(True, _assemble(names, shared, {}, skipped, before), (KEY_FAILURE,), ())
     to_send = [

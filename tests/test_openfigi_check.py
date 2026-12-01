@@ -561,6 +561,8 @@ def test_the_tls_context_ignores_sslkeylogfile(
     assert context.keylog_filename is None and not log.exists()
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
     assert context.minimum_version >= ssl.TLSVersion.TLSv1_2
+    assert context.verify_flags & ssl.VERIFY_X509_STRICT
+    assert context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
 
 
 @pytest.mark.parametrize(("status", "calls"), [(429, 3), (401, 1)])
