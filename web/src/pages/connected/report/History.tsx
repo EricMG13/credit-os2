@@ -10,6 +10,7 @@ import {
   Popover,
   SubmenuTrigger,
 } from "react-aria-components";
+import { periodLabel } from "@/utils/periodLabel";
 import { TextLink } from "../../run/TextLink";
 import { moduleName } from "../api";
 import {
@@ -18,13 +19,14 @@ import {
   runLabels,
   runPathway,
   type CatalogueRun,
+  type PublishedChanges,
   type PublishedRun,
   type Snapshot,
 } from "../publishedReport";
 import { buildReportView, moduleOrder } from "../reportView";
 import { reportDate, scopeLabel } from "../issuerEntry";
 import { decisionActions, type Action } from "./frontPage";
-import { asOfDate, shortAsOfDate } from "../runFigures";
+import { asOfDate } from "../runFigures";
 import { Bento, Tile } from "./overview/Tile";
 
 function runDetails(snapshot: Snapshot, key: string, run: PublishedRun) {
@@ -267,7 +269,7 @@ function issuerRuns(snapshot: Snapshot, run: PublishedRun) {
 }
 
 const caseDate = (run: PublishedRun) =>
-  run.asOf && reportDate(run.asOf) ? shortAsOfDate(run.asOf) : "";
+  run.asOf && reportDate(run.asOf) ? periodLabel(run.asOf, { kind: "as-of" }) : "";
 
 function runChoices(snapshot: Snapshot, run: PublishedRun) {
   return issuerRuns(snapshot, run).map(({ key, record, catalogue }) => {
@@ -276,6 +278,7 @@ function runChoices(snapshot: Snapshot, run: PublishedRun) {
     const state = snapshot.preview ? "Test preview" : "Finished";
     return {
       key,
+      folder: record.folder,
       href: reportPath(record.folder),
       pathway,
       date,
@@ -284,11 +287,12 @@ function runChoices(snapshot: Snapshot, run: PublishedRun) {
   });
 }
 
-function runMenuItems(choices: ReturnType<typeof runChoices>, tab: "overview" | "changes") {
+function runMenuItems(choices: ReturnType<typeof runChoices>, comparing = false) {
   return choices.map(({ key, href, pathway, date, state }) => (
     <MenuItem
       key={key}
-      href={`${href}#${tab}`}
+      href={comparing ? "#changes" : `${href}#overview`}
+      aria-label={`${pathway}, ${date}, ${state}`}
       textValue={`${pathway} ${date}`}
       className="cs-run-option"
     >
@@ -299,19 +303,24 @@ function runMenuItems(choices: ReturnType<typeof runChoices>, tab: "overview" | 
   ));
 }
 
-/** Point to published Changes for the selected run; do not compute a new comparison in delivery. */
+/** Compare against the prior named by this report’s published Changes. */
 export function RunSwitcher({
   snapshot,
   run,
   catalogue,
+  change,
 }: {
   snapshot: Snapshot;
   run: PublishedRun;
   catalogue: CatalogueRun | undefined;
+  change: PublishedChanges | null | undefined;
 }) {
   const choices = useMemo(() => runChoices(snapshot, run), [snapshot, run]);
+  const prior = change?.problem ? undefined : change?.pack?.prior?.run;
+  const comparisons = choices.filter(({ folder }) => folder === prior);
   const pathway = runPathway(run, catalogue).replace(/ credit assessment$/u, "") || "Credit report";
-  const triggerLabel = [pathway, caseDate(run)].filter(Boolean).join(" · ");
+  const month = run.asOf && reportDate(run.asOf) ? periodLabel(run.asOf) : "";
+  const triggerLabel = [pathway, month].filter(Boolean).join(" · ");
   return (
     <MenuTrigger>
       <Button className="cs-run-picker" aria-label={`Switch run: ${triggerLabel}`}>
@@ -322,20 +331,22 @@ export function RunSwitcher({
         <Menu aria-label="Switch run" className="cs-run-menu">
           <MenuSection>
             <Header className="cs-run-menu-heading">Published runs</Header>
-            {runMenuItems(choices, "overview")}
+            {runMenuItems(choices)}
           </MenuSection>
           <MenuSection className="cs-run-menu-actions" aria-label="Run actions">
-            <SubmenuTrigger>
-              <MenuItem className="cs-run-option cs-run-option-action">
-                Compare with…
-                <ChevronRight aria-hidden className="size-4" />
-              </MenuItem>
-              <Popover className="cs-run-popover">
-                <Menu aria-label="Compare with" className="cs-run-menu">
-                  {runMenuItems(choices, "changes")}
-                </Menu>
-              </Popover>
-            </SubmenuTrigger>
+            {comparisons.length > 0 && (
+              <SubmenuTrigger>
+                <MenuItem className="cs-run-option cs-run-option-action">
+                  Compare with…
+                  <ChevronRight aria-hidden className="size-4" />
+                </MenuItem>
+                <Popover className="cs-run-popover">
+                  <Menu aria-label="Compare with" className="cs-run-menu">
+                    {runMenuItems(comparisons, true)}
+                  </Menu>
+                </Popover>
+              </SubmenuTrigger>
+            )}
             <MenuItem href="#history" className="cs-run-option cs-run-option-action">
               All runs of this issuer
             </MenuItem>

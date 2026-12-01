@@ -593,7 +593,7 @@ function RankedColumn({
             <li
               key={rank}
               className={cx(
-                "grid min-w-0 content-start gap-2 rounded-ds-sm border border-l-2 border-border-subtle p-3",
+                "grid min-w-0 content-start gap-2 rounded-ds-sm border border-l border-border-subtle p-3",
                 weakness ? "border-l-[var(--color-worse-mark)]" : "border-l-action",
               )}
             >
