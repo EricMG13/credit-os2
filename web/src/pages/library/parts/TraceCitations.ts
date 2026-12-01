@@ -20,7 +20,8 @@ export function useSourcedTrace(trace: SourcedTrace | undefined) {
   const lookup = useContext(TraceCitations);
   const enrich = useContext(TraceMetadata);
   if (!trace) return undefined;
-  const result = trace.notes === undefined ? (enrich?.(trace) ?? trace) : trace;
+  const result =
+    trace.notes === undefined && trace.citations === undefined ? (enrich?.(trace) ?? trace) : trace;
   if (result.citations !== undefined || lookup === null) return result;
   const citations = lookup(result.evidenceItem);
   return citations === undefined ? result : { ...result, citations };

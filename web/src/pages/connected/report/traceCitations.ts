@@ -1,4 +1,9 @@
-import type { SourcedTrace, TraceCitation, TraceNotes } from "@/pages/library/parts/TraceParts";
+import {
+  isSourceReference,
+  type SourcedTrace,
+  type TraceCitation,
+  type TraceNotes,
+} from "@/pages/library/parts/TraceParts";
 import { handoffBlockAt, traceDetails } from "../ReportContent";
 import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
 import { displayColumns, readParagraph, type OutputEntry, type Snapshot } from "../publishedReport";
@@ -9,10 +14,9 @@ const QUALIFIED_BASIS =
   /\b(?:adjusted|mismatched basis|different bas(?:is|es)|not comparable|pro forma|run[- ]rate|not read|not stated|exclud(?:es|ing))\b/i;
 const BASIS = /^basis(?: (?:and|\/) limitation)?$/i;
 const LIMITATION = /^(?:limitations?|qualification)$/i;
+const MIXED_LIMITATION = /^sources?\s*\/\s*limitation$/i;
 const TABLE_LOCATOR =
   /^(?:sources?|source\(s\)|evidence|references?|citations?|locators?|sha256)$/i;
-const SOURCE_ONLY =
-  /^(?:\[[A-Z]\d+(?:\.\d+)*\]|[\w./()-]+\.(?:pdf|jsonl?|xlsx?|html?)(?:[ ,]+(?:pp?\.|pages?)\s*[\d–-]+)?)\.?$/i;
 
 /** Read explicit missing cells and qualifications, without treating a written zero as a gap. */
 export function lineTraceNotes(
@@ -36,13 +40,15 @@ export function lineTraceNotes(
     return trace;
   }
   if (block.type !== "table") return trace;
-  const notes = tableTraceNotes(block, line, subject);
-  if (line === block.line && /^Chart data:/i.test(section.heading))
+  const chart = /^Chart data:/i.test(section.heading);
+  const notes = tableTraceNotes(block, line, subject, chart);
+  if (line === block.line && chart)
     addChartNotes(notes, section.blocks.slice(section.blocks.indexOf(block) + 1));
   return {
     ...trace,
     statement:
-      notes.recorded?.length && section.heading !== "Forecast inputs (machine-readable)"
+      (notes.recorded?.length || notes.recordedRows?.length) &&
+      section.heading !== "Forecast inputs (machine-readable)"
         ? ""
         : trace.statement,
     notes: { ...trace.notes, ...notes },
@@ -63,18 +69,27 @@ function addChartNotes(notes: TraceNotes, following: OutputEntry["sections"][num
   notes.basis = bases;
 }
 
+function role(header: string, cell: string, visible: boolean) {
+  if (LIMITATION.test(header) || (MIXED_LIMITATION.test(header) && !isSourceReference(cell)))
+    return "limitation";
+  if (BASIS.test(header)) return QUALIFIED_BASIS.test(cell) ? "limitation" : "basis";
+  if (!visible || TABLE_LOCATOR.test(header) || MIXED_LIMITATION.test(header)) return "reference";
+  return STATED_GAP.test(cell) ? "gap" : "written";
+}
+
 function tableTraceNotes(
   block: Extract<NonNullable<ReturnType<typeof handoffBlockAt>>["block"], { type: "table" }>,
   line: number,
   subject?: string,
+  chart = false,
 ): TraceNotes {
   const whole = line === block.line;
   const rows = whole ? block.rows : block.rows.filter((row) => row.line === line);
-  const gaps: string[] = [];
+  const gaps: { label: string; value: string }[] = [];
   const limitations: string[] = [];
   const basis: string[] = [];
   const references: string[] = [];
-  const recorded: { label: string; value: string }[] = [];
+  const records: { label: string; value: string }[][] = [];
   const retained = displayColumns(block.headers, true, block.rows);
   const visible = new Set(displayColumns(block.headers, false, block.rows));
   const matching = retained.filter(
@@ -87,31 +102,46 @@ function tableTraceNotes(
     field === undefined
       ? retained
       : [...retained.filter(writtenFirst), ...retained.filter((at) => !writtenFirst(at))];
+  const rowLabelAt =
+    retained.find((at) => /^period$/i.test(block.headers[at]?.trim() ?? "")) ?? retained[0];
   for (const { cells } of rows) {
+    const recorded: { label: string; value: string }[] = [];
     for (const at of fields) {
       const label = block.headers[at] ?? "";
       const header = label.trim();
       const cell = cells[at];
       if (!cell?.trim()) continue;
-      if (STATED_GAP.test(cell)) {
-        if (field === undefined || at === field) gaps.push(cell);
-      } else if (LIMITATION.test(header)) limitations.push(cell);
-      else if (BASIS.test(header) && QUALIFIED_BASIS.test(cell)) limitations.push(cell);
-      else if (BASIS.test(header) && !SOURCE_ONLY.test(cell)) basis.push(cell);
-      else if (!visible.has(at) || TABLE_LOCATOR.test(header) || BASIS.test(header))
-        references.push(cell);
-      else if (!whole) {
-        if (at === field) recorded.unshift({ label, value: cell });
-        else recorded.push({ label, value: cell });
+      switch (role(header, cell, visible.has(at))) {
+        case "gap": {
+          if (field !== undefined && at !== field) break;
+          const rowLabel = rowLabelAt === undefined || rowLabelAt === at ? "" : cells[rowLabelAt];
+          gaps.push({ label: [rowLabel, label].filter(Boolean).join(" · "), value: cell });
+          break;
+        }
+        case "limitation":
+          limitations.push(cell);
+          break;
+        case "basis":
+          basis.push(cell);
+          break;
+        case "reference":
+          references.push(cell);
+          break;
+        case "written":
+          if (at === field) recorded.unshift({ label, value: cell });
+          else recorded.push({ label, value: cell });
+          break;
       }
     }
+    if (recorded.length) records.push(recorded);
   }
   return {
     gaps,
     limitations,
     basis,
     references,
-    recorded,
+    recorded: whole ? undefined : records[0],
+    recordedRows: whole && chart ? records : undefined,
     basisSeparated: Boolean(basis.length || limitations.length || references.length),
   };
 }

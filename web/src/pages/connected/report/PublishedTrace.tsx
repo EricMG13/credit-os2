@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -12,7 +13,7 @@ import { TraceButton } from "@/pages/library/parts/TraceControl";
 import { TraceCitations, TraceMetadata } from "@/pages/library/parts/TraceCitations";
 import { LocalTrace, TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import type { SourcedTrace } from "@/pages/library/parts/TraceParts";
-import { handoffBlockAt, traceDetails, traceForLine } from "../ReportContent";
+import { handoffBlockAt, traceForLine } from "../ReportContent";
 import { lineIsHidden } from "./evidenceDrawn";
 import { citationsAt, lineTraceNotes } from "./traceCitations";
 import type { TreeNode } from "@/pages/library/slice";
@@ -85,7 +86,11 @@ export function readerTrace<T extends SourcedTrace>(
     derivation: readerNode(trace.derivation, pathway, cleanSheet),
     notes: trace.notes && {
       ...trace.notes,
-      gaps: trace.notes.gaps?.map(format),
+      gaps: trace.notes.gaps?.map((gap) =>
+        typeof gap === "string"
+          ? format(gap)
+          : { label: format(gap.label), value: format(gap.value) },
+      ),
       limitations: trace.notes.limitations?.map(format),
       basis: trace.notes.basis?.map(format),
       references: trace.notes.references?.map((reference) => readerText(reference, pathway)),
@@ -93,6 +98,9 @@ export function readerTrace<T extends SourcedTrace>(
         label: format(label),
         value: format(value),
       })),
+      recordedRows: trace.notes.recordedRows?.map((row) =>
+        row.map(({ label, value }) => ({ label: format(label), value: format(value) })),
+      ),
     },
   };
 }
@@ -171,89 +179,80 @@ export function PublishedTraceProvider({
   const [selection, setSelection] = useState<{
     route: string;
     trace: SourcedTrace | null;
-    isTable: boolean;
   }>({
     route,
     trace: null,
-    isTable: false,
   });
-  if (selection.route !== route) setSelection({ route, trace: null, isTable: false });
+  if (selection.route !== route) setSelection({ route, trace: null });
   const active = selection.route === route ? selection.trace : null;
   const { hostRef, inCleanSheet } = useCleanSheetDrawer(Boolean(active));
+  const locate = useMemo(() => {
+    const prefix = evidenceHref(folder, "");
+    const cache = new Map<string, ReturnType<typeof findTraceLocation>>();
+    return (item: string) => {
+      const token = item.startsWith(prefix) ? item.slice(prefix.length) : item;
+      if (!cache.has(token)) cache.set(token, findTraceLocation(entries, token));
+      return cache.get(token);
+    };
+  }, [folder, entries]);
+  const recordedTrace = useMemo(() => {
+    const cache = new Map<
+      string,
+      { at: NonNullable<ReturnType<typeof locate>>; stored: SourcedTrace }
+    >();
+    return (href: string) => {
+      const held = cache.get(href);
+      if (held) return held;
+      const at = locate(href);
+      if (!at) return null;
+      const base = traceForLine(snapshot, at.entry, at.index, at.line, pathway);
+      if (!base) return null;
+      const result = {
+        at,
+        stored: { ...base, citations: citationsAt(snapshot, at.entry, at.line) },
+      };
+      cache.set(href, result);
+      return result;
+    };
+  }, [locate, snapshot, pathway]);
   const open = useCallback<OpenTrace>(
     (href, subject, context) => {
       const prefix = evidenceHref(folder, "");
       if (!href.startsWith(prefix)) return null;
-      const location = resolveEvidenceLocation(entries, href.slice(prefix.length));
-      const line = location?.line;
-      const found =
-        location && line !== undefined && !lineIsHidden(location.entry, line)
-          ? handoffBlockAt(location.entry, line)
-          : null;
-      if (!location || line === undefined || !found) return null;
-      const details = traceDetails(snapshot, location.entry, found.section, found.block, line);
-      const preview = localTrace(found.section.heading, {});
-      const citations = citationsAt(snapshot, location.entry, line, details);
-      const preliminary = lineTraceNotes(
-        {
-          ...preview,
-          notes: { basis: details.basis ? details.basis.split("\n") : [] },
-          statement: details.statement,
-          citations,
-        },
-        found,
-        line,
-        subject,
+      const held = recordedTrace(href);
+      if (!held) return null;
+      const { at, stored } = held;
+      const isTable = at.found.block.type === "table";
+      const trace = readerTrace(
+        addContext(lineTraceNotes(stored, at.found, at.line, subject), context),
+        pathway,
+        { cleanSheet: inCleanSheet, isTable },
       );
-      const status = traceState(addContext(preliminary, context));
-      const open = () => {
-        const base = traceForLine(
-          snapshot,
-          location.entry,
-          location.index,
-          line,
-          pathway,
-          inCleanSheet,
-        );
-        const trace =
-          base && addContext(lineTraceNotes({ ...base, citations }, found, line, subject), context);
-        if (trace)
+      return {
+        status: traceState(trace),
+        open: () => {
           setSelection({
             route,
-            isTable: found.block.type === "table",
             trace,
           });
+        },
       };
-      return { open, status };
     },
-    [snapshot, folder, pathway, entries, route, inCleanSheet],
+    [folder, inCleanSheet, recordedTrace, pathway, route],
   );
   const citationsFor = useCallback(
     (item: string) => {
-      const prefix = evidenceHref(folder, "");
-      const location = resolveEvidenceLocation(
-        entries,
-        item.startsWith(prefix) ? item.slice(prefix.length) : item,
-      );
-      return location?.line === undefined || lineIsHidden(location.entry, location.line)
-        ? undefined
-        : citationsAt(snapshot, location.entry, location.line);
+      const at = locate(item);
+      return at && citationsAt(snapshot, at.entry, at.line);
     },
-    [snapshot, folder, entries],
+    [snapshot, locate],
   );
   const metadataFor = useCallback(
     (trace: SourcedTrace) => {
-      const prefix = evidenceHref(folder, "");
-      const item = trace.evidenceItem;
-      const location = resolveEvidenceLocation(
-        entries,
-        item.startsWith(prefix) ? item.slice(prefix.length) : item,
-      );
-      if (!location?.line || lineIsHidden(location.entry, location.line)) return trace;
-      const found = handoffBlockAt(location.entry, location.line);
-      return found ? readerTrace(lineTraceNotes(trace, found, location.line), pathway) : trace;
+      const at = locate(trace.evidenceItem);
+      return at ? readerTrace(lineTraceNotes(trace, at.found, at.line), pathway) : trace;
     },
-    [folder, entries, pathway],
+    [locate, pathway],
   );
   return (
     <TraceContext.Provider value={open}>
@@ -263,15 +262,12 @@ export function PublishedTraceProvider({
           {children}
           {active && (
             <TraceDrawer
-              trace={readerTrace(active, pathway, {
-                cleanSheet: inCleanSheet,
-                isTable: selection.isTable,
-              })}
+              trace={active}
               evidenceHref={evidenceHref(folder, active.evidenceItem)}
               isOpen
               cleanSheet={inCleanSheet}
               onClose={() => {
-                setSelection({ route, trace: null, isTable: false });
+                setSelection({ route, trace: null });
               }}
             />
           )}
@@ -279,6 +275,13 @@ export function PublishedTraceProvider({
       </TraceCitations.Provider>
     </TraceContext.Provider>
   );
+}
+
+function findTraceLocation(entries: OutputEntry[], token: string) {
+  const at = resolveEvidenceLocation(entries, token);
+  if (at?.line === undefined || lineIsHidden(at.entry, at.line)) return undefined;
+  const found = handoffBlockAt(at.entry, at.line);
+  return found ? { ...at, line: at.line, found } : undefined;
 }
 
 export function PublishedSource({

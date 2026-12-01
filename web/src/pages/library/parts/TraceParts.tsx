@@ -20,11 +20,13 @@ export type TraceCitation = {
 };
 
 /** Reader-only additions to the stored trace. Nothing here changes an Evidence address or value. */
+type WrittenField = { label: string; value: string };
 export type TraceNotes = {
-  gaps?: readonly string[];
+  gaps?: readonly (string | WrittenField)[];
   limitations?: readonly string[];
   basis?: readonly string[];
-  recorded?: readonly { label: string; value: string }[];
+  recorded?: readonly WrittenField[];
+  recordedRows?: readonly (readonly WrittenField[])[];
   references?: readonly string[];
   /** When supplied, the basis and references were read separately from the written row. */
   basisSeparated?: boolean;
@@ -79,6 +81,12 @@ export function basisOf(trace: Partial<Pick<Trace, "derivation">>) {
 
 const INLINE_BASIS = /^\s*Basis(?:\s+and\s+limitation)?(?:\s+—\s*|:\s*)(\S.*)$/i;
 
+/** Whole references, not sentences that discuss a filing or qualify a number. */
+export const isSourceReference = (text: string) =>
+  /^(?:\[[A-Z]\d+(?:\.\d+)*\]|[\w./()-]+\.(?:pdf|jsonl?|xlsx?|html?)(?:[ ,]+(?:pp?\.|pages?)\s*[\d–-]+)?)\.?$/i.test(
+    text.trim(),
+  );
+
 const distinct = (lines: readonly (string | null | undefined)[]) => [
   ...new Set(lines.filter((line): line is string => Boolean(line?.trim()))),
 ];
@@ -87,15 +95,25 @@ function paneNotes(trace: Partial<SourcedTrace>) {
   const { notes, statement, qualification } = trace;
   const basis = basisOf(trace);
   const lines = (statement ?? "").split("\n");
+  const candidates = distinct([
+    ...(basis?.kind === "recorded" && !notes?.basisSeparated ? basis.text.split("\n") : []),
+    ...lines.map((line) => INLINE_BASIS.exec(line)?.[1]),
+    ...(notes?.basis ?? []),
+  ]);
+  const labelled = (notes?.gaps ?? []).filter(
+    (gap): gap is WrittenField => typeof gap !== "string",
+  );
+  const generic = (notes?.gaps ?? [])
+    .filter((gap): gap is string => typeof gap === "string")
+    .filter((gap) => !labelled.some(({ value }) => value === gap));
   return {
     findings: lines.filter((line) => !INLINE_BASIS.test(line)).join("\n"),
-    gaps: distinct(notes?.gaps ?? []),
+    gaps: [...labelled, ...distinct(generic)],
     limitations: distinct([qualification, ...(notes?.limitations ?? [])]),
-    basis: distinct([
-      ...(basis?.kind === "recorded" && !notes?.basisSeparated ? basis.text.split("\n") : []),
-      ...lines.map((line) => INLINE_BASIS.exec(line)?.[1]),
-      ...(notes?.basis ?? []),
-    ]).filter((line) => !notes?.limitations?.includes(line)),
+    basis: candidates.filter(
+      (line) => !isSourceReference(line) && !notes?.limitations?.includes(line),
+    ),
+    references: distinct([...(notes?.references ?? []), ...candidates.filter(isSourceReference)]),
     missingBasis: basis?.kind === "missing" && !notes?.basisSeparated,
   };
 }
@@ -104,7 +122,7 @@ export type TraceState = "gap" | "limitation" | "note" | "source";
 
 /** The highest state represented in the pane, and the number of entries at that state. */
 export function traceState(trace: Partial<SourcedTrace>): { state: TraceState; count: number } {
-  const { gaps, limitations, basis, missingBasis } = paneNotes(trace);
+  const { gaps, limitations, basis, missingBasis, references } = paneNotes(trace);
   if (gaps.length) return { state: "gap", count: gaps.length };
   if (limitations.length) return { state: "limitation", count: limitations.length };
   if (basis.length || missingBasis)
@@ -114,7 +132,7 @@ export function traceState(trace: Partial<SourcedTrace>): { state: TraceState; c
     count:
       trace.citations?.length ||
       trace.sourceLinks?.length ||
-      distinct(trace.notes?.references ?? []).length ||
+      references.length ||
       Number(Boolean(trace.excerpt)),
   };
 }
@@ -122,18 +140,24 @@ export function traceState(trace: Partial<SourcedTrace>): { state: TraceState; c
 /** The written values precede the findings; both are separate from basis and limitations. */
 export function TraceClaim({ trace }: { trace: SourcedTrace }) {
   const { findings } = paneNotes(trace);
-  if (!findings.trim() && !trace.notes?.recorded?.length) return null;
+  const { recorded = [], recordedRows = [] } = trace.notes ?? {};
+  if (!findings.trim() && !recorded.length && !recordedRows.length) return null;
   return (
     <section aria-label="Findings" className="flex min-w-0 flex-col gap-1.5">
-      {trace.notes?.recorded && (
-        <dl className="grid gap-1 text-small">
-          {trace.notes.recorded.map(({ label, value }, index) => (
-            <div key={`${String(index)}-${label}`} className="flex flex-wrap gap-x-2">
-              <dt className="text-text-secondary">{label}</dt>
-              <dd className="font-medium wrap-anywhere text-text-primary tabular-nums">{value}</dd>
-            </div>
-          ))}
-        </dl>
+      {recorded.length > 0 && <TraceFields fields={recorded} />}
+      {recordedRows.length > 0 && (
+        <details className="rounded-ds-sm border border-border-hairline px-3">
+          <summary className="min-h-8 cursor-pointer py-1.5 text-small font-medium text-text-primary">
+            Written figures · {recordedRows.length} rows
+          </summary>
+          <ul className="divide-y divide-border-hairline">
+            {recordedRows.map((fields, index) => (
+              <li key={index} className="py-2">
+                <TraceFields fields={fields} />
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {findings.trim() && (
         <>
@@ -147,17 +171,37 @@ export function TraceClaim({ trace }: { trace: SourcedTrace }) {
   );
 }
 
+function TraceFields({ fields }: { fields: readonly WrittenField[] }) {
+  return (
+    <dl className="grid gap-1 text-small">
+      {fields.map(({ label, value }, index) => (
+        <div key={`${String(index)}-${label}`} className="flex flex-wrap gap-x-2">
+          <dt className="text-text-secondary">{label}</dt>
+          <dd className="font-medium wrap-anywhere text-text-primary tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export function TraceLimitations({ trace }: { trace: SourcedTrace }) {
   const { gaps, limitations } = paneNotes(trace);
-  const items = distinct([...gaps, ...limitations]);
+  const items = [...gaps, ...limitations];
   if (!items.length) return null;
   return (
     <section aria-label="Limitations" className="flex min-w-0 flex-col gap-1.5">
       <span className={CAPTION}>Limitations</span>
       <ul className="grid gap-1.5 text-small wrap-anywhere whitespace-pre-line text-text-secondary">
-        {items.map((line) => (
-          <li key={line}>{line}</li>
-        ))}
+        {items.map((line, index) =>
+          typeof line === "string" ? (
+            <li key={index}>{line}</li>
+          ) : (
+            <li key={index}>
+              <span className="block font-medium text-text-primary">{line.label}</span>
+              <span>{line.value}</span>
+            </li>
+          ),
+        )}
       </ul>
     </section>
   );
@@ -170,7 +214,7 @@ export function TraceReferences({
   trace: SourcedTrace;
   cleanSheet?: boolean;
 }) {
-  const references = distinct(trace.notes?.references ?? []);
+  const { references } = paneNotes(trace);
   if (
     references.length === 0 &&
     trace.citations === undefined &&
