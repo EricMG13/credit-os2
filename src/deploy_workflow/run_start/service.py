@@ -56,7 +56,8 @@ failure is 500 ``{"error": "the service failed; see its log"}`` (its cause goes 
     forecast and the digest to approve (``omitted_titles`` is the reader-facing title of each
     id in ``omitted``, same order; ``changes`` says whether CP-8 will run, against which
     immediate earlier run (its pathway and as-of date), and how many the trajectory covers;
-    ``lookup`` is the launcher's own Lookup line and, when present, its SEC line, as the run Submit starts will have them; ``web_lookup`` is
+    ``lookup`` is the launcher's own Lookup line and, when present, its SEC line, as the run
+    Submit starts will have them; ``web_lookup`` is
     whether the research module will have the lookup tools in that run; ``prior`` is
     ``{"id", "as_of", "pathway"}`` of the immediate earlier run or null when CP-8 compares with
     none; ``prior_history`` lists every earlier run compared, oldest first, each in that shape,
