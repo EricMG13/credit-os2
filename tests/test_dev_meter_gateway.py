@@ -334,12 +334,9 @@ def test_overrun_beyond_the_reserved_maximum_is_never_clamped_or_released(tmp_pa
 @pytest.mark.parametrize(
     "extra",
     [
-        {"tools": [{"type": "web_search"}]},
         {"conversation": "conv-1"},
         {"previous_response_id": "r-1"},
         {"include": ["message.output_text"]},
-        {"store": True},
-        {"stream": True},
         {"reasoning": {"effort": "high", "summary": "auto"}},
     ],
 )
@@ -396,3 +393,108 @@ def test_instructions_are_billed_against_the_input_bound(tmp_path: Path) -> None
     assert status == 403  # instructions push the billable context over the 64-byte bound
     assert not called
     assert ledgers(db) == []
+
+
+def test_local_tools_are_forwarded_and_settled(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    seen: dict[str, object] = {}
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        seen["body"] = body
+        return 200, {"id": "resp", "usage": {"input_tokens": 10_000, "output_tokens": 0}}
+
+    tools = [
+        {
+            "type": "function",
+            "name": "edit_file",
+            "description": "edit a file",
+            "parameters": {"type": "object"},
+        }
+    ]
+    body = {"model": "gpt-test", "input": "hi", "tools": tools}
+    status, _ = handle_responses(cfg(db), body, forward=forward)
+    assert status == 200
+    assert seen["body"]["tools"] == tools  # local definitions are forwarded, not dropped
+    rows = ledgers(db)
+    assert len(rows) == 1
+    assert rows[0]["accounted_for"] == 1  # settled from the completion's usage
+
+
+def test_large_tool_definitions_count_toward_the_input_bound(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))  # max_input_tokens = 100_000
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    called: list[object] = []
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        called.append(1)
+        return 200, {"id": "resp", "usage": {}}
+
+    tools = [
+        {
+            "type": "function",
+            "name": f"tool_{i}",
+            "description": "d" * 50_000,
+            "parameters": {"type": "object"},
+        }
+        for i in range(3)
+    ]
+    status, _ = handle_responses(
+        cfg(db), {"model": "gpt-test", "input": "hi", "tools": tools}, forward=forward
+    )
+    assert status == 403  # tool definitions blow the 100k-byte input bound
+    assert not called
+    assert ledgers(db) == []
+
+
+def test_streaming_is_settled_from_the_completed_event(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    sse = (
+        b'data: {"type":"response.created","response":{"id":"r1"}}\n\n'
+        b'data: {"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":50000,"output_tokens":0}}}\n\n'
+        b"data: [DONE]\n\n"
+    )
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        return 200, sse
+
+    status, out = handle_responses(
+        cfg(db), {"model": "gpt-test", "input": "hi", "stream": True}, forward=forward
+    )
+    assert status == 200
+    assert out == sse  # the worker receives its stream unchanged
+    rows = ledgers(db)
+    assert len(rows) == 1
+    assert rows[0]["accounted_for"] == 1
+    assert rows[0]["actual"] == 1500  # 50k input tokens at $0.003 each
+
+
+def test_stream_without_a_completed_event_keeps_the_hold(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    sse = b'data: {"type":"response.created","response":{"id":"r1"}}\n\n'  # truncated, no completed
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        return 200, sse
+
+    status, _ = handle_responses(
+        cfg(db), {"model": "gpt-test", "input": "hi", "stream": True}, forward=forward
+    )
+    assert status == 200
+    rows = ledgers(db)
+    assert len(rows) == 1
+    assert rows[0]["accounted_for"] == 0  # no completed event -> unknown usage keeps its hold
+    assert rows[0]["actual"] is None
