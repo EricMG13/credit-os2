@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../pages/connected/ConnectedApp";
 import { AdminConsole } from "./AdminConsole";
@@ -151,6 +151,95 @@ describe("NotificationsBell", () => {
     expect(saved).toBeTruthy();
     expect(Number.isNaN(Date.parse(saved ?? ""))).toBe(false);
     expect(within(dialog).queryByLabelText("Unread")).toBeNull();
+  });
+});
+
+const SCREEN_NOTES = {
+  unread: 1,
+  notifications: [
+    {
+      id: 7,
+      screenId: "s1",
+      screenName: "Leverage watch",
+      kind: "left",
+      issuer: "northbridge",
+      issuerName: "Northbridge Holdco",
+      message: "Northbridge Holdco left Leverage watch",
+      at: "2026-11-28T09:55:00Z",
+      read: false,
+    },
+    {
+      id: 6,
+      screenId: "s1",
+      screenName: "Leverage watch",
+      kind: "level",
+      issuer: "harbour",
+      issuerName: "Harbour Midco",
+      message: "Harbour Midco interest cover crossed below 2.00",
+      at: "2026-11-27T09:55:00Z",
+      read: true,
+    },
+  ],
+};
+
+describe("NotificationsBell screen notifications", () => {
+  it("lists the account's screen notifications and marks them read on the server", async () => {
+    const posted: unknown[] = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
+      if (path === "/connected/activity") return Promise.resolve(Response.json(SAMPLE_ACTIVITY));
+      if (path === "/connected/notifications") return Promise.resolve(Response.json(SCREEN_NOTES));
+      if (path === "/connected/notifications/read") {
+        posted.push(JSON.parse(String(init?.body)));
+        return Promise.resolve(Response.json({ marked: 1 }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<NotificationsBell readOnly={false} signal={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+    const section = await within(dialog).findByRole("region", { name: "Screen notifications" });
+    expect(within(section).getByText("Northbridge Holdco left Leverage watch")).toBeVisible();
+    expect(
+      within(section).getByText("Harbour Midco interest cover crossed below 2.00"),
+    ).toBeVisible();
+    // One of the two is unread on the server.
+    expect(within(section).getAllByLabelText("Unread")).toHaveLength(1);
+    // Run activity is still there beside it.
+    expect(within(dialog).getByRole("link", { name: "Northbridge Holdco" })).toBeVisible();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
+    await waitFor(() => {
+      expect(within(section).queryByLabelText("Unread")).toBeNull();
+    });
+    expect(posted).toEqual([{ all: true }]);
+  });
+
+  it("says so when the notifications cannot be read, and hides the list when signed out", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    stubRoutes({
+      "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+      "/connected/notifications": () => Response.json({ error: "boom" }, { status: 500 }),
+    });
+    render(<NotificationsBell readOnly={false} signal={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Could not load screen notifications.",
+    );
+    expect(warn).toHaveBeenCalled();
+    cleanup();
+    stubRoutes({
+      "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+      "/connected/notifications": () => Response.json({ error: "Sign in first." }, { status: 401 }),
+    });
+    render(<NotificationsBell readOnly={false} signal={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    const second = await screen.findByRole("dialog", { name: "Notifications" });
+    await within(second).findByRole("link", { name: "Northbridge Holdco" });
+    expect(within(second).queryByRole("alert")).toBeNull();
+    expect(within(second).queryByRole("region", { name: "Screen notifications" })).toBeNull();
   });
 });
 

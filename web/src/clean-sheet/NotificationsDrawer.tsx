@@ -12,6 +12,11 @@ import {
 } from "../pages/connected/api";
 import { stamp } from "../pages/connected/runFigures";
 import { CleanEmptyState, CleanErrorState } from "./Limitations";
+import {
+  getScreenNotifications,
+  markScreenNotificationsRead,
+  type ScreenNotification,
+} from "./screenNotifications";
 
 const READ_AT_STORAGE_KEY = "credit-os:notifications-read-at";
 
@@ -107,6 +112,38 @@ function NotificationRunSection({
   );
 }
 
+const SCREEN_KIND: Record<ScreenNotification["kind"], string> = {
+  entered: "Entered",
+  left: "Left",
+  level: "Level crossed",
+  story: "New story",
+};
+
+function ScreenNotificationSection({ items }: { items: readonly ScreenNotification[] }) {
+  if (items.length === 0) return null;
+  return (
+    <section aria-label="Screen notifications" className="flex flex-col gap-2">
+      <h3 className="text-caption font-semibold text-[var(--cs-ink-muted)] uppercase">
+        Saved screens ({String(items.length)})
+      </h3>
+      <ul className="cs-ops-card flex flex-col divide-y divide-[var(--cs-border)] p-4">
+        {items.map((item) => (
+          <li key={item.id} className="cs-ops-row flex-col items-stretch gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-small font-semibold text-[var(--cs-ink)]">{item.message}</span>
+              {!item.read && <span aria-label="Unread" className="cs-ops-bell-dot" />}
+            </div>
+            <p className="text-caption text-[var(--cs-ink-secondary)]">
+              {SCREEN_KIND[item.kind]} · {item.screenName}
+              {item.at ? ` · ${stamp(item.at)}` : ""}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /**
  * Clean-sheet top-bar notifications trigger and SlideoutMenu drawer aggregating live run
  * activity and optional Signal feed jump. Fetches only when opened so closed pages make zero
@@ -118,6 +155,9 @@ export function NotificationsBell({ readOnly, signal }: { readOnly: boolean; sig
   const [activity, setActivity] = useState<Activity | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
+  // null: none to show (signed out, or no saved screens here); read from the server, not storage.
+  const [screens, setScreens] = useState<readonly ScreenNotification[] | null>(null);
+  const [screensError, setScreensError] = useState<string | null>(null);
   const [readAt, setReadAt] = useState<string | null>(() => readStoredReadAt());
   const abortRef = useRef<AbortController | null>(null);
 
@@ -127,6 +167,17 @@ export function NotificationsBell({ readOnly, signal }: { readOnly: boolean; sig
     abortRef.current = controller;
     setLoading(true);
     setError(false);
+    setScreensError(null);
+    void getScreenNotifications(controller.signal).then(
+      (found) => {
+        if (!controller.signal.aborted) setScreens(found);
+      },
+      (failure: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn("Notifications drawer could not read /connected/notifications", failure);
+        setScreensError("Could not load screen notifications.");
+      },
+    );
     try {
       const next = await getActivity(controller.signal);
       if (controller.signal.aborted) return;
@@ -156,15 +207,29 @@ export function NotificationsBell({ readOnly, signal }: { readOnly: boolean; sig
 
   const liveRuns = activity?.runs ?? [];
   const endedRuns = activity?.ended ?? [];
-  const unreadCount = activity
+  const screenItems = screens ?? [];
+  const screenUnread = screenItems.filter((item) => !item.read).length;
+  const runUnread = activity
     ? liveRuns.filter((run) => isAfterMarker(run.started_at, readAt)).length +
       endedRuns.filter((run) => isAfterMarker(run.ended_at, readAt)).length
     : 0;
+  const unreadCount = runUnread + screenUnread;
 
   const markAllRead = () => {
     const now = (activity?.updated && activity.updated.trim()) || new Date().toISOString();
     setReadAt(now);
     writeStoredReadAt(now);
+    if (screenUnread === 0) return;
+    // Screen notifications are marked on the server; the list shows them read only once it did.
+    markScreenNotificationsRead("all").then(
+      () => {
+        setScreens((held) => (held ?? []).map((item) => ({ ...item, read: true })));
+      },
+      (failure: unknown) => {
+        console.warn("Notifications drawer could not mark screen notifications read", failure);
+        setScreensError("Could not mark screen notifications read.");
+      },
+    );
   };
 
   return (
@@ -215,7 +280,7 @@ export function NotificationsBell({ readOnly, signal }: { readOnly: boolean; sig
                   size="sm"
                   color="secondary"
                   iconLeading={CheckDone01}
-                  isDisabled={!activity || unreadCount === 0}
+                  isDisabled={unreadCount === 0}
                   onPress={markAllRead}
                 >
                   Mark all read
@@ -262,7 +327,19 @@ export function NotificationsBell({ readOnly, signal }: { readOnly: boolean; sig
                 </p>
               )}
 
-              {!error && activity && liveRuns.length === 0 && endedRuns.length === 0 && (
+              {screensError !== null && (
+                <p role="alert" className="text-small text-[var(--cs-danger,var(--cs-ink))]">
+                  {screensError}
+                </p>
+              )}
+
+              <ScreenNotificationSection items={screenItems} />
+
+              {!error &&
+                activity &&
+                liveRuns.length === 0 &&
+                endedRuns.length === 0 &&
+                screenItems.length === 0 && (
                 <CleanEmptyState
                   icon={PlayCircle}
                   title="All caught up"
