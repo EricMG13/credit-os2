@@ -7,7 +7,8 @@ import {
   type Fact,
   type Issuer,
 } from "../coverageData";
-import { reportPath, tableBox, th } from "./shared";
+import { reportPath } from "../publishedReport";
+import { tableBox, th } from "./shared";
 
 const YIELD = "cp-3d/yield-against-maturity/yield";
 

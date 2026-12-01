@@ -10,10 +10,11 @@ import {
   type Issuer,
 } from "../coverageData";
 import { card, heading } from "../layout";
+import { reportPath } from "../publishedReport";
 import { DECISION_MODULES } from "../reportView";
 import { RunStates } from "./RunStates";
 import { stateWord } from "./StateMark";
-import { HIT, IN_EVIDENCE, moduleTitle, named, prose, reportPath, RunLine } from "./shared";
+import { HIT, IN_EVIDENCE, moduleTitle, named, prose, RunLine } from "./shared";
 
 /** One issuer: every run's states by stage and what its newest run says. */
 export function IssuerDetail({ data, issuer }: { data: Data; issuer: Issuer }) {

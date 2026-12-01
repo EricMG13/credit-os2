@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { cx } from "@/utils/cx";
 import { latestRun, type Coverage as Data, type CoverageRun, type Issuer } from "../coverageData";
+import { reportPath } from "../publishedReport";
 import { stageColumns, RunStates } from "./RunStates";
-import { named, reportPath, RunLine, runText, tableBox, th } from "./shared";
+import { named, RunLine, runText, tableBox, th } from "./shared";
 import { hasHandoff, LEGEND, LegendItem, StateShape, stateWord } from "./StateMark";
 import { useNarrow } from "./useNarrow";
 

@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-01 — Fallow scans Coverage and checks report links
+
+- Base `91e52d37a4075a8802e0e20a4bfa3bd7b67639a0`, confirmed twice against GitHub main. Tested implementation diff blob `128cb38831181a2d0e880dcebd3355794e953ef3`, browser source SHA-256 `8a161b093fe0e8151d5a19703299b0a26881c3df5e2d2226c0ec868342cc4adf`.
+- Fallow 3.51.0 listed all 52 tracked Coverage TypeScript files and CI dead-code passed with zero findings. Removing the override yielded zero of 52 and failed the file-list guard. A separate probe confirmed that genuinely unused type and value exports still fail. The expanded, unfiltered comparison went from one duplicate export to zero, with 19 clone groups in each. The changed audit inherited its complexity and clone findings and warned about the `jscpd` exception, verified against its direct CI invocation.
+- Quality gate and five Python import contracts passed. Web build, scoped ESLint, Prettier, knip, jscpd (2.89%) and 293 targeted Vitest tests passed. Confidence review checked imports and cycles, missing Coverage paths, the exception's scope and URL encoding with independently specified empty, ordinary and reserved-character folders.
+- Offline Chrome and Edge proof followed a Coverage matrix link to the published Financial foundation page and checked the candidate bundle manifest (2/2, `run-JQa4QK`). Owner skipped Impeccable.
+
 ## 2026-11-30 — SEC filings fetched at run start (Phases A and B)
 
 - Scope: base `origin/main` `98050ac99` (rebased from `aac499bc2`; one conflict, the imports and a neighbouring test in `EvidenceSources`, where main added a truncated, copyable SHA-256: both kept, and the fetched file's SHA-256 now uses the same control); ruling `docs/rulings/2026-11-30-public-filings-at-run-start.md`, spec `docs/superpowers/specs/2026-11-30-public-filings-at-run-start.md`. Delivered as nine stacked branches, each at most 800 changed lines without `tests/fixtures` and each passing its own gates: `feat/sec-filings-1-ruling` (181), `-2-search` (779), `-3-filings` (654, debt marks folded in from B1), `-4-fetch` (649), `-5-origins` (394), `-6-web-model` (539), `-7-web-hook` (513), `-8-web-panel` (778), `-9-web-start` (with this entry). The last one's tree is the reviewed tree (`feat/public-source-fetch` at `ef079b106`) on this base, plus a corrected module docstring, the panel's test harness moved to `publicFilingsTesting.tsx` with six of its twelve tests moved to `PublicFilings.state.test.tsx` (bodies unchanged) and that SHA-256 control. Offline only: no SEC request and no provider call was made.
@@ -987,13 +994,5 @@ focus and blur. The marker and row still receive their own activation callbacks.
   63 of 72: overlaps on CP-2G (all widths), #forecast "0"/"92" (all), #overview "5.12x"/"4.41x"
   (1280, 1024), CP-1B labels outside at 1024. Validation of those pages stopped unstarted (Fable
   limit). Done in the entry above.
-- To do (superseded by the line above for the Deep run): finish the Deep run (CP-2E, 2D, 2G, 2H, 3D, 3C, 4C, 3, 5, 6); validate its 13 further module pages, Forecast and Overview; scoped
-  re-review of the narrowed print citation rule (`export/printTable.ts`); final gates; replace this
-  entry with the result.
-- Found on real output, outside the frontend (not fixed): "Nine months ended …" periods match no
-  period-table row (CP-1 method); CP-0 writes a content map, not the readiness table; CP-2A states
-  no numerical stress; the builder's catalogue has no headline row for nine-month revenue;
-  `publishedReport.ts` `containsReference` misses a register id such as "T4.9"; the PDF capital
-  table omits "Cumulative leverage"; a liquidity trace shows pages with no passage;
-  `changes.py:832` can emit a code as a module title; Calendar prints "Published Not supplied" on
-  every row; Coverage has no Short snapshot column.
+- To do (superseded by the line above for the Deep run): finish the Deep run (CP-2E, 2D, 2G, 2H, 3D, 3C, 4C, 3, 5, 6); validate its 13 further module pages, Forecast and Overview; scoped re-review of the narrowed print citation rule (`export/printTable.ts`); final gates; replace this entry with the result.
+- Found on real output, outside the frontend (not fixed): "Nine months ended …" periods match no period-table row (CP-1 method); CP-0 writes a content map, not the readiness table; CP-2A states no numerical stress; the builder's catalogue has no headline row for nine-month revenue; `publishedReport.ts` `containsReference` misses a register id such as "T4.9"; the PDF capital table omits "Cumulative leverage"; a liquidity trace shows pages with no passage; `changes.py:832` can emit a code as a module title; Calendar prints "Published Not supplied" on every row; Coverage has no Short snapshot column.

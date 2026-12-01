@@ -23,7 +23,6 @@ export function prose(text: string | undefined): string | null {
 
 export const IN_EVIDENCE = "Read this in Evidence.";
 
-export const reportPath = (folder: string) => `/report/${encodeURIComponent(folder)}`;
 export const tableBox = "cs-cov-table-wrap overflow-x-auto";
 export const th = "p-3 text-left align-bottom font-medium text-text-secondary";
 
