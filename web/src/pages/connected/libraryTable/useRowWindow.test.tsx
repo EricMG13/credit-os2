@@ -1,4 +1,5 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
+import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useRowWindow } from "./useRowWindow";
 
@@ -64,8 +65,8 @@ describe("useRowWindow extras", () => {
       hook.result.current.scrollRef(second);
     });
     hook.unmount();
-    // Unmount does not call the ref in renderHook; the caller's ref(null) is the detach path.
-    expect(removeSecond).toHaveBeenCalledTimes(0);
+    // renderHook never calls the ref with null; the hook's own unmount cleanup detaches the box.
+    expect(removeSecond).toHaveBeenCalledTimes(1);
   });
 
   it("buffer widens the window on both sides", () => {
@@ -99,5 +100,45 @@ describe("useRowWindow extras", () => {
     hook.rerender({ height: 72 });
     expect(hook.result.current.end).toBe(5);
     expect(hook.result.current.after).toBe(95 * 72);
+  });
+
+  it("an inline merged callback ref does not loop and draws the right window", () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get: () => 360,
+    });
+    let seen: { start: number; end: number } | undefined;
+    function Box() {
+      const mine = useRef<HTMLElement | null>(null);
+      const w = useRowWindow({ count: 300, heightOf: () => 36, buffer: 0 });
+      seen = { start: w.start, end: w.end };
+      return (
+        <div
+          ref={(el) => {
+            mine.current = el;
+            w.scrollRef(el);
+          }}
+        />
+      );
+    }
+    try {
+      render(<Box />);
+      expect(seen).toEqual({ start: 0, end: 10 });
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, "clientHeight", original);
+      else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+    }
+  });
+
+  it("unmounting the hook's owner detaches the box", () => {
+    const hook = renderHook(() => useRowWindow({ count: 300, heightOf: () => 36 }));
+    const div = makeBox(360);
+    const remove = vi.spyOn(div, "removeEventListener");
+    act(() => {
+      hook.result.current.scrollRef(div);
+    });
+    hook.unmount();
+    expect(remove).toHaveBeenCalledWith("scroll", expect.any(Function));
   });
 });
