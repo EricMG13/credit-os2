@@ -202,6 +202,75 @@ it("shows only the comparable USD last trades and keeps their written precision 
   }
 });
 
+function unsecuredObservation(input: string, before: string, after: string) {
+  return input.replace(/^\| Synthetic unsecured notes \| 2032-12-31 .*$/m, (row) =>
+    row.replace(before, after),
+  );
+}
+
+const distinctCitation = unsecuredObservation(
+  R07,
+  "northbridge-filing.txt, line 5",
+  "northbridge-filing.txt, lines 3 and 5",
+);
+
+it.each([
+  ["with the typed observation register", distinctCitation],
+  ["with the legacy chart alone", distinctCitation.replace(/### T3E\.1[\s\S]*?(?=### T3E\.3)/, "")],
+])("keeps comparable USD yields when only the citation differs %s", (_, markdown) => {
+  render(marketPage(market(markdown)));
+  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  const placed = within(tile.getByRole("list", { name: "Instruments by maturity" }));
+  expect(placed.getByText("7.0%")).toBeVisible();
+  expect(placed.getByText("8.9%")).toBeVisible();
+  expect(tile.queryByText(/northbridge-filing/)).toBeNull();
+  fireEvent.click(
+    placed.getByRole("button", { name: "Show sources for Synthetic unsecured notes" }),
+  );
+  const trace = screen.getByRole("dialog");
+  expect(trace).toHaveTextContent("8.9000");
+  expect(trace).toHaveTextContent("northbridge-filing.txt, lines 3 and 5");
+});
+
+it("uses the authored typed yield basis when a row adds a liquidity qualification", () => {
+  const markdown = unsecuredObservation(
+    distinctCitation,
+    "Synthetic USD last trade (northbridge",
+    "Synthetic USD last trade. No observed size (northbridge",
+  );
+  render(marketPage(market(markdown)));
+  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  expect(tile.getByRole("list", { name: "Instruments by maturity" })).toHaveTextContent("8.9%");
+  expect(tile.getByText(/No observed size/)).toBeVisible();
+});
+
+it("retains meaningful words inside a source-bearing legacy parenthetical", () => {
+  const markdown = unsecuredObservation(
+    distinctCitation.replace(/### T3E\.1[\s\S]*?(?=### T3E\.3)/, ""),
+    "(northbridge-filing.txt, lines 3 and 5)",
+    "(indicative bid from northbridge-filing.txt, lines 3 and 5)",
+  );
+  render(marketPage(market(markdown)));
+  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  expect(
+    tile.getByText("The yields have different quote bases and cannot be compared here."),
+  ).toBeVisible();
+  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+});
+
+it("does not treat a typed yield-basis difference as citation-only", () => {
+  render(
+    marketPage(
+      market(unsecuredObservation(distinctCitation, "Yield basis: YTM", "Yield basis: YTC")),
+    ),
+  );
+  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  expect(
+    tile.getByText("The yields have different quote bases and cannot be compared here."),
+  ).toBeVisible();
+  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+});
+
 function equivalentChartBasis(input: string) {
   return input.replace(
     "| 2025-03-31 | Bid | % | The EUR bid and discount margin have separate bases (northbridge-filing.txt, line 6). |",

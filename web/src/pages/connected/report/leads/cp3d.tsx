@@ -75,6 +75,28 @@ const FILING_LINK = String.raw`(?:per|see|from|in)\s+`;
 const FILING_LABEL = new RegExp(String.raw`^(?:${FILING_LINK})?${FILING_NAME}[.,;]?$`, "i");
 const FILING_SUFFIX = new RegExp(String.raw`\s+${FILING_LINK}${FILING_NAME}(?=[.,;]?$)`, "i");
 
+const FILE_LOCATOR =
+  /^(?:(?:see|per|from|in|source:)\s+)?[\w./-]+\.(?:pdf|txt|md|jsonl?|xlsx?|html?)(?:[, ]+\s*(?:lines?|pp?\.|pages?|rows?)\s+\d+(?:(?:\s+and\s+|\s*[,–-]\s*)\d+)*)?[.,;]?$/i;
+const SOURCE_MARK = /\s*\[E\d+[a-z]?(?:\s*,\s*E\d+[a-z]?)*\]/gi;
+const citationOnly = (text: string) => FILE_LOCATOR.test(text) || FILING_LABEL.test(text);
+
+/** Compare the authored basis, removing only standalone citations and citation-only brackets. */
+function pricingWords(text: string) {
+  const withoutCitations = text
+    .replace(/\s*\(([^()]*)\)/g, (group, contents: string) =>
+      citationOnly(contents.trim()) ? "" : group,
+    )
+    .replace(SOURCE_MARK, "");
+  return clauses(withoutCitations)
+    .filter((clause) => !citationOnly(clause))
+    .join(" ")
+    .replace(/;$/, "")
+    .trim();
+}
+
+const declaredYieldBasis = (text: string) =>
+  /^yield basis:\s*([^.;]+)(?:[.;]|$)/i.exec(text)?.[1]?.trim();
+
 /** Keep each qualification beside its quote even if another clause names a source. */
 function quoteDetail(text: string) {
   const plain = text.replace(/\s*\(([^()]*)\)/g, (group, contents: string) =>
@@ -116,8 +138,8 @@ function quotes(table: SourceTable, sharedBasis: string) {
     ].filter((text) => text && text !== CELL_IN_EVIDENCE);
     return {
       instrument: row[name]?.trim() ?? "",
-      sourceClass: row[source]?.trim() ?? "",
-      observationBasis: row[basis]?.trim() ?? "",
+      sourceClass: pricingWords(row[source] ?? ""),
+      observationBasis: pricingWords(row[basis] ?? ""),
       name: readerCell(row[name] ?? "") || "Instrument not stated",
       maturity: readerCell(row[maturity] ?? ""),
       day: dayOf(row[maturity] ?? ""),
@@ -142,15 +164,22 @@ function comparisonGap(entry: LeadProps["entry"], candidates: readonly Placed[])
   const units = new Set(candidates.map(({ unit }) => unit));
   if (units.size > 1) return "The yields are stated in more than one unit.";
   if (units.has("")) return "A reporting unit was not stated for every yield.";
+  const register = registerTable(entry, "T3E.1", ["security_id", "currency", "quote_type"]);
+  const typedYieldBases = candidates.map(({ observationBasis }) =>
+    declaredYieldBasis(observationBasis),
+  );
+  const useTypedBasis = register && typedYieldBases.every(Boolean);
   if (
     candidates.some(
-      ({ sourceClass, observationBasis }) =>
-        sourceClass !== first.sourceClass || observationBasis !== first.observationBasis,
+      ({ sourceClass, observationBasis }, index) =>
+        sourceClass !== first.sourceClass ||
+        (useTypedBasis
+          ? typedYieldBases[index] !== typedYieldBases[0]
+          : observationBasis !== first.observationBasis),
     )
   )
     return DIFFERENT_BASES;
 
-  const register = registerTable(entry, "T3E.1", ["security_id", "currency", "quote_type"]);
   if (!register) return null;
   const instrumentAt = uniqueColumnOf(register, "security_id");
   const currencyAt = uniqueColumnOf(register, "currency");
