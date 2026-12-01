@@ -226,10 +226,10 @@ describe("issues", () => {
   });
   it("treats the synthetic Item | Value placeholders as no register, with their reason kept", () => {
     const found = issues(cp5Entry());
-    expect(found.gaps.state).toBe("absent");
+    expect(found.gaps.state).toBe("rows"); // G-16: was "absent"; the tracked CP-5 now has a register
     expect(found.contradictions.state).toBe("absent");
-    expect(found.total).toBe(0);
-    expect(found.placeholders).toEqual([{ line: 49, reason: "nothing to report" }]);
+    expect(found.total).toBe(2); // G-16: was 0
+    expect(found.placeholders).toEqual([{ line: 53, reason: "nothing to report" }]); // G-16: line 49 → 53, the fixture is rebuilt from the tracked CP-5 (lead lines)
   });
   it("refuses a duplicated register instead of choosing one", () => {
     const twice = cp5(CONTRADICTIONS, CONTRADICTIONS);
@@ -412,7 +412,12 @@ describe("ClearanceLead", () => {
     expect(tile.textContent).not.toMatch(/priority|first/i);
   });
   it("says the page could not read a list of issues, without inferring issue rows for the thin synthetic handoff", () => {
-    const { container } = render5(cp5Entry());
+    // G-16: the thin handoff is the tracked CP-5 as it was before O-5 (no register).
+    const thin = fixtureEntry(
+      "CP-5",
+      path.resolve(import.meta.dirname, "fixtures", "cp5_tracked_pre_g16.md"),
+    );
+    const { container } = render5(thin);
     expect(container.querySelectorAll("[data-pip]")).toHaveLength(0);
     expect(
       screen.getByText("This page could not read a list of gaps. It reads: nothing to report."),
