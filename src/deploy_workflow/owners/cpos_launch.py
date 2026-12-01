@@ -214,6 +214,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
 from deploy_workflow.owners.cpos_launch_tables import (
+    CASH_BRIDGE_PIN,
     CHART_BLOCKS,
     CHART_TABLES,
     CURRENCY_CODES,
@@ -2245,7 +2246,12 @@ def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
         issues += gap_severity_issues(task.module_id, text)
     if f"\n\n{coverage_pin(task.module_id)}.".encode() in instructions:
         source = text if task.module_id == "CP-1" else task.handoffs.get("CP-1", b"").decode()
-        issues += coverage_issues(task.module_id, text, money=money_unit(source))
+        issues += coverage_issues(
+            task.module_id,
+            text,
+            money=money_unit(source),
+            cash_bridge=f"\n\n{CASH_BRIDGE_PIN}.".encode() in instructions,
+        )
     if f"\n\n{SPLIT_CELLS_PIN}.".encode() in instructions:
         issues += split_cell_issues(task.module_id, text, as_of=task.run.as_of.isoformat())
     if task.module_id == "CP-3D" and f"\n\n{MARKET_YIELD_PIN}.".encode() in instructions:
