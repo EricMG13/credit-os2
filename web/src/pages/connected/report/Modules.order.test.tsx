@@ -235,6 +235,7 @@ it("opens the records on the newly named table when the address changes within t
 });
 
 const FIXED_MODULES = [
+  "CP-0",
   "CP-1",
   "CP-1A",
   "CP-1B",
