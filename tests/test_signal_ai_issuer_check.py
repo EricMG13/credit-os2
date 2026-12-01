@@ -12,7 +12,16 @@ import pytest
 from signal_ai_fakes import FakeModel, label, labels_reply, ok
 from signal_ai_fakes import guard as fake_guard
 
-from deploy_workflow.signal import ai_gate, ai_ledger, ai_pass, issuers, snapshot, store, topics
+from deploy_workflow.signal import (
+    ai_gate,
+    ai_ledger,
+    ai_pass,
+    issuer_ai,
+    issuers,
+    snapshot,
+    store,
+    topics,
+)
 from deploy_workflow.signal.feeds import Entry
 from deploy_workflow.signal.identity import User
 
@@ -85,6 +94,27 @@ def _scene(db, guard, role="writer"):
     user = User("Mara L", role)
     service = snapshot.Service(ai=_status(db, guard))
     return snapshot.build(db, user, NOW, fmt=2, service=service)["scenes"][0]["snapshot"]
+
+
+@pytest.mark.parametrize(
+    ("headline", "expected"),
+    [
+        ("sivnelo zavmip", "sivnelo zavmip"),
+        ("SIVNELO ZAVMIP", "SIVNELO ZAVMIP"),
+        ("ſivnelo zavmip", None),
+        ("sıvnelo zavmip", None),
+        ("sİvnelo zavmip", None),
+        ("ſivnelo zavmip; Sivnelo ZAVMIP", "Sivnelo ZAVMIP"),
+        ("xsivnelo zavmip; sivnelo zavmipy", None),
+    ],
+)
+def test_approved_phrase_requires_lowercase_equality(headline, expected):
+    assert issuer_ai._literal(("sivnelo zavmip",), (headline,)) == expected
+
+
+def test_approved_phrase_can_overlap_an_ineligible_occurrence():
+    approved = ("sivnelo", "sivnelo sivnelo")
+    assert issuer_ai._literal(approved, ("ſivnelo sivnelo SIVNELO",)) == "sivnelo SIVNELO"
 
 
 @pytest.mark.parametrize("enabled", [False, True])

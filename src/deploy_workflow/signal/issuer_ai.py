@@ -58,10 +58,14 @@ class Candidate:
 
 def _literal(approved: Iterable[str], texts: Sequence[str]) -> str | None:
     for phrase in sorted(approved, key=lambda item: (-len(item), item)):
-        pattern = re.compile(rf"(?<!\w){re.escape(phrase)}(?!\w)", re.IGNORECASE)
+        lowered_phrase = phrase.lower()
+        # A rejected match must not hide a valid occurrence that overlaps it.
+        pattern = re.compile(rf"(?<!\w)(?=({re.escape(phrase)})(?!\w))", re.IGNORECASE)
         for text in texts:
-            if match := pattern.search(text):
-                return match.group()
+            for match in pattern.finditer(text):
+                matched_phrase = match.group(1)
+                if matched_phrase.lower() == lowered_phrase:
+                    return matched_phrase
     return None
 
 
