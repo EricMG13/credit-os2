@@ -441,7 +441,8 @@ def fingerprint(*parts: object, links: object = None, hour: str = "") -> str:
 class Sources:
     """What the evaluator reads, as callables the application wires: the admitted scope, the
     Library's issuer identities, the coverage reply built from a scope, the market's last read
-    time, the market desk (None in preview), the Signal root (None where Signal holds no store) and the published library file."""
+    time, the market desk (None in preview), the Signal root (None where Signal holds no store)
+    and the published library file."""
 
     scope: Callable[[], Any]
     library: Callable[[], list[issuers.LibraryIssuer]]
@@ -641,19 +642,20 @@ def links_reply(
             _write_link(db, handler.json_body(_MAX_BODY), held)
         listed = issuers.every(db)
     keys = {one.key: one.name for one in held}
-    by_id = {one.id: one for one in listed}
+    via: dict[str, str | None] = {}
     linked = []
     for one in listed:
         key = issuers.link_key(one, held)
         if key is not None:
             how = "explicit" if one.library_key is not None else "automatic"
             linked.append({"id": one.id, "name": one.name, "libraryKey": key, "how": how})
+            via[str(one.id)] = issuers.link_via(one, held)
     return http_base.Reply(
         200,
         {
             "linked": linked,
             # How each link was made, by Signal issuer id: explicit, CIK, ticker or name.
-            "via": {str(one["id"]): issuers.link_via(by_id[one["id"]], held) for one in linked},
+            "via": via,
             "unmatched": [
                 {"id": one.id, "name": one.name, "aliases": list(one.aliases), "cik": one.cik}
                 for one in issuers.unmatched(listed, held)
