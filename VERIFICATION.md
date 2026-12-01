@@ -986,3 +986,15 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Open (handoff, owner decision): the Forward credit model's downside tables hold interest flat (7.39x, cover 2.16x) while its machine block gives only a shock, so the published model draws 6.81x / 6.29x / 5.82x and 1.64x; both reach the reader. Validation ratios written to 37 decimals.
 - Review Lows left open: the stress panels draw "No figure" for the stated FCF / debt fractions (the values are in the notes beneath); the foreign-currency gap is found by keyword; the leading-multiple pattern and `NET_LEVERAGE` exist in more than one file; `forwardPath` finds forecast columns by label though the model flags them.
 - Not verified: no confidence-review or rewrite-tournament of the diff; trace drawers and most of the Evidence page; widths below 1024; any run but this replay; the Python suite beyond the launcher tests the merge touched (113 pass).
+
+## 2026-12-01 — Redo R09 · Financial foundation margin comparison
+
+- Local Wave 2 stack `0013432184c8382fd84d61b46af28a1bc6bc45b4` contains R04 #276 and R05 #277.
+  Tested code `94c5986c45c2626dcf0ce4162eb523f40017ce74`. Scope is the Margins and KPIs view.
+- 529 targeted web tests passed. Lint, build, typecheck, quality and unused-code checks passed.
+  Chrome and Edge at 1024, 1280 and 1440 px verified the retained TransDigm result `+21bps`
+  from written `47.81%` and `48.02%`, exact trace, bar proportions and focus restoration.
+  The synthetic Northbridge publication kept its missing margin and reason in a gap pane.
+- Confidence review checked skipped years, accounting negatives, zero and missing cells.
+  Inline rewrite review reused the period, number and trace readers. The rendered review
+  separated bar lengths and kept the dumbbell threshold. N-60 holds the exact proof. USD 0.
