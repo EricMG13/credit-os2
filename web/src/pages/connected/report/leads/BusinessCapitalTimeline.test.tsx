@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it } from "vitest";
 import { entry, table } from "../overview/rows.fixture";
 import { EVENT_HEADERS, tableSection } from "./lead.fixture";
+import { eventsOf } from "./read";
+import type { OutputEntry } from "../../publishedReport";
 import { BusinessCapitalTimeline } from "./BusinessCapitalTimeline";
 
 afterEach(cleanup);
@@ -92,8 +94,14 @@ function handoff(
 
 const href = (line?: number) => `/report/acme#evidence/row-${String(line)}`;
 
+function view(entry: OutputEntry) {
+  const lane = eventsOf(entry, "Issuer history");
+  if (!lane) throw new Error("missing timeline fixture");
+  return <BusinessCapitalTimeline lane={lane} entry={entry} href={href} asOf="2024-09-30" />;
+}
+
 it("uses a 24-month axis, separates declared financing from payment, and reads the LTM aggregate from its source", () => {
-  render(<BusinessCapitalTimeline entry={handoff()} href={href} asOf="2024-09-30" />);
+  render(view(handoff()));
   const tile = within(screen.getByRole("region", { name: "Capital allocation" }));
   const axis = tile.getByRole("region", { name: "24-month capital timeline" });
   expect(within(axis).getByText("Sep-22")).toBeVisible();
@@ -123,13 +131,7 @@ it("uses a 24-month axis, separates declared financing from payment, and reads t
 });
 
 it("keeps disputed totals as gaps and leaves unreconciled events in Table", () => {
-  render(
-    <BusinessCapitalTimeline
-      entry={handoff("USD 200 million total", "USD 4,349 million total")}
-      href={href}
-      asOf="2024-09-30"
-    />,
-  );
+  render(view(handoff("USD 200 million total", "USD 4,349 million total")));
   const ltm = within(screen.getByRole("region", { name: "LTM capital allocation" }));
   expect(ltm.getByText("–")).toBeVisible();
   expect(ltm.queryByText("$200m")).toBeNull();
@@ -146,7 +148,7 @@ it("keeps cross-currency events distinct without using their amounts as a common
     line: 42,
     cells: historyRow("2024-06-01", "Other acquisition, GBP 80 million", "Historical — acquired"),
   });
-  render(<BusinessCapitalTimeline entry={report} href={href} asOf="2024-09-30" />);
+  render(view(report));
   const axis = screen.getByRole("region", { name: "24-month capital timeline" });
   expect(within(axis).getByText("£80m · Jun-24")).toBeVisible();
   expect(

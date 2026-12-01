@@ -249,7 +249,7 @@ function ModulePage({
           basis={frame.basis}
           limitations={page.limitationNotes}
           about={
-            !fixed && current.id === "CP-1A" ? (
+            current.id === "CP-1A" ? (
               <CompanyProfile entry={entry} folder={run.folder} pathway={run.pathway} />
             ) : undefined
           }

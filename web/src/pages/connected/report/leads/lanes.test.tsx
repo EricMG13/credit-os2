@@ -1,7 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { entry, table } from "../overview/rows.fixture";
-import { BusinessLead } from "./cp1a";
 import { LiquidityLead } from "./cp2d";
 import { MacroLead } from "./cp2e";
 import { RefinancingLead } from "./cp3c";
@@ -13,7 +12,6 @@ afterEach(cleanup);
 
 // Each lead with a dated lane: the lane's name in the handoff and the tile it is drawn in.
 const LANES: [string, Leads[string], string, string][] = [
-  ["CP-1A", BusinessLead, "Issuer history", "Issuer history"],
   ["CP-DR", ResearchLead, "Research catalysts", "Research catalysts"],
   ["CP-2D", LiquidityLead, "Financing", "Funding dates"],
   ["CP-2E", MacroLead, "Hedges", "Hedge dates"],

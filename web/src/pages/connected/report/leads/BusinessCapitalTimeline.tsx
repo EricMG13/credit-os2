@@ -4,7 +4,7 @@ import { periodLabel } from "@/utils/periodLabel";
 import type { OutputEntry } from "../../publishedReport";
 import { businessCapital } from "./businessCapital";
 import { LeadFigure, LeadGap, Trace, type LeadTable } from "./parts";
-import { eventsOf, type Lane } from "./read";
+import { type Lane } from "./read";
 
 type Href = (line?: number) => string;
 type Ready = Extract<Lane, { state: "ready" }>;
@@ -108,26 +108,19 @@ function CapitalFigures({ data, href }: { data: Capital | null; href: Href }) {
 }
 
 export function BusinessCapitalTimeline({
+  lane,
   entry,
   asOf,
   href,
 }: {
+  lane: Lane;
   entry: OutputEntry;
   asOf: string | null;
   href: Href;
 }) {
-  const lane = eventsOf(entry, "Issuer history");
-  const trace = lane ? <Trace href={href(lane.line)} name={TITLE} /> : undefined;
-  if (lane?.state !== "ready")
-    return (
-      <LeadGap
-        span={12}
-        label={TITLE}
-        title={TITLE}
-        reason={lane?.reason ?? "The handoff does not state a dated issuer history."}
-        trace={trace}
-      />
-    );
+  const trace = <Trace href={href(lane.line)} name={TITLE} />;
+  if (lane.state !== "ready")
+    return <LeadGap span={12} label={TITLE} title={TITLE} reason={lane.reason} trace={trace} />;
   return (
     <LeadFigure
       span={12}
