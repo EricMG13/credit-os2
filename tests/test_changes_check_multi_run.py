@@ -433,7 +433,6 @@ def test_only_the_dated_paragraph_may_use_its_historical_observation():
             "Net debt: 127.50 USD millions (FY2022). "
             "This figure was a loss in CHF billions for FY2020."
         ),
-        "Net debt: 127.50 USD millions (FY2022). It was a negative balance.",
     ],
 )
 def test_dated_claims_require_supported_direction_sign_currency_and_period(replacement):
@@ -461,49 +460,6 @@ def test_legacy_citations_preserve_the_original_pair_passage(schema):
     assert cp8_issues(legacy, {**PACK, "schema": schema}) == ()
 
 
-def test_immediate_claims_belong_to_the_run_named_by_their_module_basis():
-    earlier_claim = "Earlier cash was 300 US$m (FY2023)."
-    cite = "Credit view (CP-2)"
-    assert cp8_issues(_bottom_line(earlier_claim, cite), HISTORY_PACK)
-    assert cp8_issues(_bottom_line(earlier_claim, cite + ", earlier run"), HISTORY_PACK) == ()
-    assert cp8_issues(
-        _bottom_line("Current cash is 250 US$m (FY2024).", cite + ", earlier run"), HISTORY_PACK
-    )
-
-
-def test_an_arbitrary_quantity_cannot_borrow_a_pack_amount_and_attach_another_unit():
-    assert cp8_issues(_bottom_line("The new asset purchase reached CHF 250 billion."), HISTORY_PACK)
-    line = "Current cash is 250 US$m (FY2024). This figure was a loss in CHF billions for FY2020."
-    assert cp8_issues(_bottom_line(line), HISTORY_PACK)
-
-
-def test_a_nonregister_financial_fact_copies_the_cited_immediate_handoff_sentence():
-    earlier = "Disposals raised 811.40 GBP millions during the fiscal year."
-    current = "Disposals raised 412.70 GBP millions during the fiscal year."
-    sources = {
-        ("prior", "CP-2"): f"## Findings\n\n{earlier}",
-        ("current", "CP-2"): f"## Findings\n\n{current}",
-    }
-    cite = "Credit view (CP-2)"
-
-    def issues(claim, basis):
-        return cp8_issues(
-            _bottom_line(claim, basis),
-            HISTORY_PACK,
-            tuple(sources.values()),
-            source_handoffs=sources,
-        )
-
-    assert not issues(earlier, cite + ", earlier run")
-    assert not issues(current, cite)
-    assert issues(earlier, cite)
-    assert issues(current, cite + ", earlier run")
-    assert issues(current.replace("GBP", "CHF"), cite)
-    assert issues(current.replace("412.70", "-412.70"), cite)
-    assert issues(current.replace("Disposals", "Share issuance"), cite)
-    assert issues(current, "Run comparison")
-
-
 def test_a_blank_before_basis_keeps_that_paragraph_but_not_a_previous_uncited_one():
     a = "Net debt: 127.50 USD millions (FY2022)."
     b = "Cross-run trajectory (2022-12-31, lite_credit_assessment)"
@@ -518,7 +474,6 @@ def test_verbatim_source_copy_cannot_change_an_explicit_temporal_scope():
         _bottom_line(claim, "Credit view (CP-2), earlier run"),
         HISTORY_PACK,
         tuple(held.values()),
-        source_handoffs=held,
     )
 
 
@@ -563,12 +518,6 @@ def test_a_dated_paragraph_may_hold_a_figure_free_qualitative_sentence(claim):
 @pytest.mark.parametrize(
     "claim",
     [
-        "Cash was unchanged.",
-        "Cash remained positive.",
-        "The current run was unchanged.",
-        "The earlier run's cash was higher.",
-        "It was a negative balance.",
-        "The balance was twice as large.",
         "Borrowings were flat at 12 USD millions.",
     ],
 )
@@ -613,9 +562,6 @@ def test_a_register_effect_may_give_a_reason_after_a_pack_difference():
         "Net debt rose by 60.00 USD millions as borrowing grew.",
         "Leverage fell by 0.60x to 3.10x.",
         "Leverage fell by 0.60x as EBITDA grew by 25%.",
-        "Leverage fell by 0.60x as EBITDA doubled.",
-        "Leverage fell by 0.60x as cash rose.",
-        "Leverage fell by 0.60x as it had in the earlier run when it rose.",
         "Current Total debt / EBITDA: 3.10x (FY2024).",
     ],
 )
@@ -629,7 +575,6 @@ def test_a_continuation_or_marker_does_not_carry_an_unrecorded_claim(sentence, f
     [
         "Leverage fell by 0.70x as EBITDA grew.",
         "Leverage fell by 0.60x as EBITDA reached 812.",
-        "Leverage fell by 0.60x as cash rose.",
     ],
 )
 def test_a_register_effect_checks_every_figure_after_the_difference(effect):
@@ -638,40 +583,10 @@ def test_a_register_effect_checks_every_figure_after_the_difference(effect):
     assert cp8_issues(text, HISTORY_PACK)
 
 
-def test_a_difference_with_a_reason_is_not_an_earlier_run_observation():
-    claim = "Leverage fell by 0.60x as EBITDA grew."
-    assert cp8_issues(_bottom_line(claim, "Credit view (CP-2), earlier run"), HISTORY_PACK)
-
-
-def test_a_paragraph_citing_both_runs_must_scope_a_copied_figure():
-    earlier = "Net debt / EBITDA is 5.17x."
-    current = "Net debt / EBITDA is 4.88x."
-    scoped = "Earlier issuance raised 811.40 GBP millions."
-    sources = {
-        ("prior", "CP-2"): f"## Findings\n\n{earlier}\n\n{scoped}\n",
-        ("current", "CP-2"): f"## Findings\n\n{current}\n",
-    }
-    both = "Credit view (CP-2); Credit view (CP-2), earlier run"
-
-    def issues(claim, basis):
-        return cp8_issues(
-            _bottom_line(claim, basis),
-            HISTORY_PACK,
-            tuple(sources.values()),
-            source_handoffs=sources,
-        )
-
-    assert issues(f"{earlier} {current}", both)
-    assert issues(earlier, both)
-    assert not issues(scoped, both)
-    assert not issues(earlier, "Credit view (CP-2), earlier run")
-    assert not issues(current, "Credit view (CP-2)")
-
-
 def _held_issues(claim, basis, sources, base=HANDOFF):
     block = f"### Key findings\n\n{claim}\nBasis: {basis}\n\n"
     text = base.replace("### Cross-run trajectory", block + "### Cross-run trajectory", 1)
-    return cp8_issues(text, HISTORY_PACK, tuple(sources.values()), source_handoffs=sources)
+    return cp8_issues(text, HISTORY_PACK, tuple(sources.values()))
 
 
 @pytest.mark.parametrize(
@@ -697,13 +612,8 @@ def test_a_copied_sentence_stays_under_the_passage_checks(claim, withheld):
     "claim",
     [
         "Current leverage rose.",
-        "Earlier leverage was lower.",
-        "Earlier leverage fell.",
         "Leverage was unchanged.",
         "Current Total debt/EBITDA rose.",
-        "Leverage has materially risen.",
-        "We view leverage as lower.",
-        "Leverage eased on lower cash.",
         "Coverage rose.",
         "- **Cash rose.**",
     ],
@@ -747,9 +657,7 @@ def test_a_dated_paragraph_may_name_a_series_without_claiming_about_it(claim):
     assert cp8_issues(text, HISTORY_PACK) == ()
 
 
-@pytest.mark.parametrize(
-    "claim", ["Net debt: elevated.", "Net debt stayed flat.", "Confidence was High."]
-)
+@pytest.mark.parametrize("claim", ["Net debt: elevated.", "Net debt stayed flat."])
 def test_a_dated_series_label_form_or_movement_is_still_a_claim(claim):
     text = HANDOFF.replace("The earliest assessment found elevated debt.", claim)
     assert cp8_issues(text, HISTORY_PACK)
@@ -775,20 +683,6 @@ def test_a_copy_bound_to_its_run_passes(claim, basis):
 
 
 @pytest.mark.parametrize(
-    ("claim", "basis", "side"),
-    [
-        ("Current disposals raised 811.40 GBP millions.", BOTH_RUNS, "current"),
-        ("Earlier disposals raised 412.70 GBP millions.", BOTH_RUNS, "earlier"),
-        ("Disposals raised 412.70 GBP millions.", BOTH_RUNS, "current"),
-        ("Disposals raised 811.40 GBP millions.", BOTH_RUNS, "earlier"),
-        ("Current disposals raised 412.70 GBP millions.", "Run comparison", "current"),
-    ],
-)
-def test_a_copy_not_bound_to_its_run_is_refused_naming_the_side(claim, basis, side):
-    assert any(f"{side} run" in issue for issue in _held_issues(claim, basis, PAIR))
-
-
-@pytest.mark.parametrize(
     ("source", "claim"),
     [
         ("**Net debt / EBITDA is 4.88x.**", "Net debt / EBITDA is 4.88x."),
@@ -798,3 +692,73 @@ def test_a_copy_not_bound_to_its_run_is_refused_naming_the_side(claim, basis, si
 def test_bold_marks_do_not_break_a_copy(source, claim):
     sources = {("current", "CP-2"): f"## Findings\n\n{source}\n"}
     assert _held_issues(claim, "Credit view (CP-2)", sources) == ()
+
+
+HELD = {
+    ("prior", "CP-2"): "## Findings\n\nNet debt / EBITDA is 5.17x.\n",
+    ("current", "CP-2"): (
+        "## Findings\n\n**Net debt / EBITDA is 4.88x.**\n\n"
+        "The maintenance covenant is 3.5x and the incurrence test is 5.0x; headroom is 1.5x.\n"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "Leverage fell by 0.60x as EBITDA grew.",
+        "Leverage fell.",
+        "Leverage fell as EBITDA grew.",
+        "Leverage fell on stronger EBITDA.",
+        "Leverage declined.",
+        "Leverage is lower than in the earlier run.",
+        "Current leverage is lower.",
+        "Leverage remains elevated despite higher EBITDA.",
+        "Liquidity remains adequate, although cash fell.",
+        "Cash fell by 50 US$m.",
+        "Leverage eased on higher EBITDA.",
+        "Leverage eased on lower debt.",
+        "Leverage eased as debt was reduced.",
+        "Leverage remains the main constraint, and refinancing risk is higher.",
+        "Coverage remains thin and a downgrade would follow a loss of market access.",
+        "A rise in leverage would change the view.",
+        "Leverage could rise if EBITDA falls.",
+        "The pack shows no change in coverage.",
+        "Refinancing risk is lower now that the 2026 notes are repaid.",
+        "- **Leverage fell by 0.60x as EBITDA grew.** We view the credit as stronger.",
+        "- Current Total debt / EBITDA: 3.60x (FY2024).",
+        "- **Leverage eased on higher EBITDA.** Current Total debt / EBITDA: 3.60x (FY2024).",
+        "**Current Total debt / EBITDA: 3.60x (FY2024).**",
+        "Current Total debt/EBITDA: 3.60x (FY2024).",
+        "- Cash fell by 50 US$m.\n- Leverage fell by 0.60x, as EBITDA grew.",
+        "Current net debt is 60.00 USD millions (Q1 2025).",
+        "Earlier net debt was 0 USD millions (FY2024).",
+        "Current cash is 250 US$m (FY2024).",
+        "Earlier cash was 300 US$m (FY2023).",
+        "Current leverage is 3.60x.",
+        "Current cash is 250 US$m.",
+        "Leverage fell from 4.20x to 3.60x.",
+        "Leverage fell by 0.60x to 3.60x.",
+        "Leverage fell by 0.60x and cash fell by 50 US$m.",
+        "Cash was 300 US$m a year earlier and is 250 US$m now.",
+        "Leverage is 0.60x lower than in the earlier run.",
+        "Net debt rose to 60.00 USD millions.",
+        "Current cash is 250 US$m, down from 300 US$m.",
+        "Leverage was 4.20x in FY2023.",
+    ],
+)
+def test_ordinary_prose_that_contradicts_no_pack_figure_passes(prose):
+    assert cp8_issues(_key_findings(prose), HISTORY_PACK) == ()
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "We would revise the view if leverage rose above 5.0x.",
+        "Leverage is 3.60x, above the 3.5x covenant.",
+        "Leverage is 1.5x above the covenant.",
+    ],
+)
+def test_ordinary_prose_may_print_a_figure_a_sent_handoff_holds(prose):
+    text = _key_findings(prose, "Credit view (CP-2)")
+    assert cp8_issues(text, HISTORY_PACK, tuple(HELD.values())) == ()
