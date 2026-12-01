@@ -815,17 +815,22 @@ async function checkCalendar(report, artifacts, channel, page) {
 async function checkModuleRecords(report, page, modules) {
   await modules.getByRole("link", { name: /^Source readiness, Delivered/u }).click();
   const readiness = report.getByRole("region", { name: "Readiness by area", exact: true });
-  // 44ed8a0e draws readiness as one row per area, naming its state, in place of state columns,
-  // and gives the table one source control.
+  // 44ed8a0e draws readiness as one row per area, naming its state, in place of state columns;
+  // the fixed Source readiness layout gives each row its own source control.
   const area = (name) =>
     readiness.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
   await area("Financial statements").getByText("Ready with limitations", { exact: true }).waitFor();
   await area("Acquisition financing").getByText("Conditional", { exact: true }).waitFor();
-  await checkTraceFocus(
-    page,
-    readiness.getByRole("button", { name: "Show sources for the readiness table", exact: true }),
-    /Filing p\.1/u,
-  );
+  for (const [name, source] of [
+    ["Financial statements", /Filing p\.1/u],
+    ["Acquisition financing", /Filing p\.2/u],
+  ]) {
+    await checkTraceFocus(
+      page,
+      readiness.getByRole("button", { name: `Show sources for ${name}`, exact: true }),
+      source,
+    );
+  }
   await modules.getByRole("link", { name: /^Fundamental credit, Delivered/u }).click();
   // The fixed CP-2 view keeps this table in its on-demand records tile, outside the lead.
   const records = report.getByRole("region", { name: "Statements and records", exact: true });
@@ -1806,6 +1811,18 @@ async function waitForFinishedRun(page, endpoint, workspace, channel, run) {
   return open;
 }
 
+// The proof's call has an authored lead: the lead is drawn, opening to the paragraph (spec §3.1).
+async function checkLedCall(report) {
+  const lead = report.locator("summary").filter({ hasText: "One item was observed" }).first();
+  await lead.waitFor();
+  const body = report
+    .getByText("The synthetic issuer shows one observed item.", { exact: false })
+    .first();
+  assert.equal(await body.isVisible(), false);
+  await lead.click();
+  await body.waitFor();
+}
+
 async function checkFinishedReport(page, open, scriptRequests, channel, run) {
   await open.click();
   await page.waitForURL((url) => url.pathname === `/report/${run}`);
@@ -1816,15 +1833,9 @@ async function checkFinishedReport(page, open, scriptRequests, channel, run) {
   const report = page.locator("main");
   await report.getByText("Full credit assessment", { exact: true }).waitFor();
   await report.getByText("As of 31 Mar 2025", { exact: true }).waitFor();
-  await report
-    .getByText("The synthetic issuer shows one observed item.", { exact: false })
-    .first()
-    .waitFor();
+  await checkLedCall(report);
   await page.reload();
-  await report
-    .getByText("The synthetic issuer shows one observed item.", { exact: false })
-    .first()
-    .waitFor();
+  await checkLedCall(report);
   await page.screenshot({
     path: path.join(artifacts, `${channel}-finished-report.png`),
     fullPage: true,
