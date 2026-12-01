@@ -1,0 +1,560 @@
+Written by mx-architect (Fable 5.2, high), 2026-12-01, revising the Opus 5.5 fallback draft.
+
+# Design grill: tiles, changes, caveats, bento layouts, RV book market data, Library, Coverage and the Thesis composer
+
+by: user
+date: 2026-12-01
+
+This is a decision record. It does not lift the paid-run pause and carries no `lifts:` or
+`configs:` line. No provider was called in writing it. The owner reviewed screenshots of the
+latest redo build (folder `~/Desktop/bad design/`: `fix`, `replace`, `boring`, `bad design redo`;
+file names are the owner's complaint) and the notes in
+`~/Desktop/bad design/user notes/design notes.rtf`, and answered a grilling session. The rulings
+below (G-1 to G-31) are taken from the session's relay,
+`design-grill/00-rulings-input.md`. That relay does not carry the owner's exact words, so none is
+quoted here; the wording is the recording session's. It approves rules, not a build. The spec
+text changes are in `02-spec-amendments.md`; the plan is `03-plan.md`.
+
+Once committed this record lives on `design/base` at
+`docs/superpowers/design-grill/01-ruling-design-grill.md`, beside `02-spec-amendments.md`,
+`03-plan.md` and `briefs/`. Whether it also needs an entry under `docs/rulings/`, where the
+repo's other decision records sit, is O-23.
+
+It amends `docs/rulings/2026-11-30-redo-review.md` (decisions `D-n`) and
+`docs/superpowers/specs/2026-11-30-redo-redesign.md` (sections `§n`), both read at
+`origin/design/base` `cb32b513d`. That copy of the spec already carries two amendments of
+2026-12-01: `docs/rulings/2026-12-01-lead-less-prose.md` (§3.1 Prose) and
+`docs/rulings/2026-12-01-unsettled-rating-status.md` (§4 Ratings & triggers). G-4 meets the first
+of them; see O-20.
+
+## Where the evidence came from (read before testing)
+
+- The screenshots were taken from a local preview workspace,
+  `/private/tmp/claude-501/cos-review-r16/`, run `20261201-123926-01` ("Northbridge Synthetic
+  Group", as of 2024-12-31, pathway `credit_snapshot`). Its delivered handoffs are in
+  `_engine/library/downloads/20261201-123926-01/`. They are richer than the tracked synthetic
+  handoffs in `proof/handoffs/` on `design/base` (for example CP-5 there carries a
+  `Clearance verdict` and a `Gaps register`; the tracked CP-5 does not). They are in no tracked
+  commit. They were still on disk when this record was revised (2026-12-01). `/private/tmp` is
+  cleared on reboot. See Open item O-5.
+- The reproducible "Northbridge synthetic run" of the repo is `proof.serve` plus
+  `docs/design/preview/drive-synthetic-run.cjs`, which publishes `proof/handoffs/*.md`. Expected
+  values in the briefs are written from those tracked handoffs; where the evidence run differs,
+  the brief says so.
+- The workspace name suggests the build behind the screenshots was the local R16 review build,
+  not `claude/redo-batch-1`. This is not recorded anywhere; it is not verified.
+
+## What it amends
+
+| Earlier rule | Where | Amended by |
+|---|---|---|
+| A warm or hot credit metric gets an amber or red tint, and a word or mark always accompanies the colour | spec §1.5, D-43 | G-3: neutral tile; a small pastel dot beside the figure, the band in a tooltip; the word "Warm" and the tint are removed |
+| Each prose paragraph is drawn as its lead, opening to the paragraph | spec §3.1, D-34 | G-4: Bottom line and Key findings are always open, 1–3 numbered leads each with a source icon |
+| A slot nothing fills is drawn as `–` with the gap icon | spec §3.1, D-49, D-22 | G-5: nothing collected, nothing drawn; the gap is in the icon count and Evidence › What's missing |
+| A module page is an ordered list of slots | spec §3.1 | G-6: the same slots, arranged as a bento grid sized by content type |
+| A change is text, a small bar, and words such as "up, better" | spec §1.2, §1.5, D-23 | G-7: one delta badge everywhere |
+| Limitation rows and "What this run could not do" are drawn on the page | spec §1.3, §4 Overview; `DESIGN.md` Information architecture item 1 | G-8: off the page; carried by the source icon; the grid moves to Evidence › What's missing |
+| Toggles share one style | spec §2, §4; `DESIGN.md` "Figures" | G-10: three styles (page tabs, card Figure/Table, period/case chips) |
+| Market data is a flat file of one row per instrument | spec §6.2, D-5, D-6, D-8 | G-21: the RV book workbook read as it is |
+| Issuers match by CIK, then ticker, then exact name or alias | spec §6.2 | G-22: Borrower Name exact, then Company, then admin alias; stored Bloomberg ID and FIGI |
+| Coverage is a filter rail with Grid, Scatter and Trend views | spec §6.3, D-7 | G-24: a 12-column bento terminal |
+| Library is a shelf | spec §7, D-48 | G-19: a sortable, filterable, virtualised table |
+| Deliverables and any workbook are out of scope | spec "Scope" | G-25, G-26: Thesis composer and distribution, built last on the work PC |
+| Light theme only; cards carry no shadow | `DESIGN.md` "Tokens", "Shape" | G-27: Light, Dark, Dim; soft depth |
+| Components come from the sources `DESIGN.md` lists | spec §1.6, D-27; `DESIGN.md` "Component sources" | G-2: 21st.dev added, limited to the components in the owner's notes |
+
+## Decisions
+
+### Sequencing and sources
+
+**G-1 Sequencing.** Work builds on the redo stack, not on `main`. The integration branch is
+`design/base` (`cb32b513d` when this record was revised). It holds the redo stack and redo batch
+tip `9e5ee278e`, the head of open PR 298. Before each brief is dispatched, the coordinator
+re-reads the latest build and does not override work in flight. The batch may move again before
+PR 298 merges. The PR manager owns `claude/redo-batch-1` and announces each new tip; the lead
+coordinator merges it into `design/base` with a merge commit, never a rebase. A session that
+designs on Forecast, Fundamental credit, Downside or any module's Bottom line first confirms that
+`design/base` contains the announced tip. Evidence: delivery model in the relay. Amends: the spec
+header's base (`origin/main` `98050ac`) and D-51's delivery. Acceptance: each brief names the
+SHA it was written against; `git merge-base --is-ancestor <announced batch tip>
+origin/design/base` exits 0 before a session starts; and the coordinator's pre-dispatch check
+finds no open PR or local branch touching the brief's owned files that the brief does not name.
+
+**G-2 Sources.** 21st.dev joins the approved component sources, limited to the components named
+in the owner's design notes. Each is re-styled to `DESIGN.md` tokens, its licence is read before
+use, and any new dependency gets a decision record. Evidence: `user notes/design notes.rtf`.
+Amends: spec §1.6, D-27, `DESIGN.md` "Component sources". Acceptance: `DESIGN.md` lists 21st.dev
+with the allowed component URLs; every adopted component names its URL and licence in the PR
+body; `web/package.json` gains no dependency without a decision record.
+
+### Display rules
+
+**G-3 Tiles.** Tiles are neutral. Colour sits only on the year-on-year change. A warm or hot
+figure gets a small pastel dot beside it, with the band in a tooltip ("5.5x–7.0x warm band"). The
+word "Warm" and whole-tile tints are removed. The bands themselves stay. Evidence:
+`fix/remove warm.png`. Amends: spec §1.5 "Credit temperature" row, D-43's word requirement.
+Acceptance: a tile with gross leverage 6.57x shows no tint and no word, a warm dot, and the
+tooltip "5.5x–7.0x warm band"; 2.80x shows no dot.
+
+**G-4 Findings.** Bottom line and Key findings are always open. They show 1–3 lead sentences,
+numbered, each with its source icon in the 21st.dev ai-tool-call style. The full paragraph is
+behind "Read more". A run with no lead shows the paragraph's first sentence (this meets the
+lead-less prose ruling of the same day, which draws a lead-less call open in full; O-20). Evidence:
+`fix/key sentence or 1-3 max but should never be collapsed .png`,
+`fix/should not be collapsed.png`, `fix/should not be collapsed copy.png`. Amends: spec §3.1
+"Prose", D-34. Acceptance: on Northbridge Financial foundation, Key findings shows "1. Total
+leverage fell from 3.75x to 2.80x." and "2. Interest cover rose from 3.20x to 4.00x." without a
+click, each with a source icon (evidence run text; the tracked run writes other leads).
+
+**G-5 Empty rule.** If nothing was collected, the card or section is not drawn. The gap shows in
+the source-icon count and in Evidence › What's missing. Evidence:
+`fix/no yoy comparator.png` ("Funding gap: No figure read…"). Amends: spec §3.1 "a slot nothing
+fills is drawn in place as `–`", D-49 and D-22's empty slot. Acceptance: a slot whose every value
+is "Not supplied" draws no card; its gap is listed in What's missing and counted on the module's
+source icon.
+
+**G-6 Bento.** Module pages are a bento grid that fills the width. A card's size follows its
+content type: a metric 1 cell; a short list or small chart 2 cells wide; a table or wide chart a
+full row; prose 2×2. Layout is CSS grid with dense packing, no library. Chart and table cards
+have an expand button that widens them to a full row; the state is not kept. Evidence:
+`fix/use the space card is big but empty.png`,
+`boring/white card within cards and weak design.png`; notes ("Cards - too flat", "bento").
+Amends: spec §3.1 Layout, `DESIGN.md` "Shape". Acceptance: at 1440, 1280 and 1024 px no module
+page has an empty column gap wider than one cell beside a card, and no sideways scroll; expand
+widens a chart card to the full row and a reload returns it to its size.
+
+**G-7 Changes.** One delta badge everywhere (21st.dev serafimcloud badge-delta). Money is %
+growth (`+7.1% YoY`), margins and rates in bps, multiples in x. Pastel green for better, red for
+worse, with an up or down arrow. Inline delta bars and the words "up, better" are removed. The
+dumbbell in Earnings and debt stays; its right column becomes the badge. Evidence:
+`fix/YoY % and colour as a signal.png`, `fix/use % not absolute number.png`,
+`fix/remove the bars and colour as signal.png`, `replace/Screenshot 2026-12-01 at 10.34.01.png`.
+Amends: spec §1.2 "Changes", §1.5 "A number that moved", §4 Financial foundation Margins table,
+D-23. Acceptance: Northbridge revenue $2,100m → $2,250m reads `+7.1% YoY`, green, up arrow, in
+both the Earnings and debt dumbbell and the results table; no "+150" and no "up, better".
+
+**G-8 Caveats.** Caveat sentences, "Synthetic data: …" limitation rows and the "What this run
+could not do" grid come off the page. The source icon carries them by colour: red triangle for a
+missing figure, amber diamond (21st.dev diamond icon) for a limitation or adjustment, blue "i"
+for a basis, grey for sources; the chip shows the count. The pane groups caveats by figure, one
+line per figure, not per period. The limitation grid moves to Evidence › What's missing;
+Overview keeps one "N limitations" link. Evidence:
+`fix/should be reachable but through source icon.png`, `replace/should be inside source chip.png`,
+`fix/put bullet point or something not just grey empty box.png`,
+`boring/Screenshot 2026-12-01 at 12.02.25.png`,
+`bad design redo/Screenshot 2026-12-01 at 10.28.52.png`. Amends: spec §1.3, §4 Overview, §5,
+D-19, D-20, D-22; `DESIGN.md` Information architecture item 1. Acceptance: Overview has no
+"What this run could not do" block and one link "N limitations" that opens What's missing; the
+forecast pane lists "Distributions" once with its periods, not seven lines.
+
+**G-9 Confidence.** A ring gauge of about 64 px (21st.dev designali-in Gauge, MIT) with the
+number inside and the module's status word beside it. Ring colour by status: High green, Medium
+amber, Low or "Needs work" red. Placeholder bands ≥75 / 50–74 / <50 apply only when the module
+writes no word. It sits in the module header and as one bento cell on Overview. A second marker
+moves to the tooltip. Evidence:
+`replace/use less space use circle with number and test in the middle.png`. Amends: spec §3.1
+header "confidence". Acceptance: a module publishing 89 with band "High" shows "89" inside a
+green ring and "High" beside it; no horizontal bar and no "/ 100".
+
+**G-10 Toggles.** Three styles. Main page tabs: 21st.dev anubra266 tabs (underline; no counts,
+no navy shadow, no dot). Card Figure/Table: balick segmented control, small, in the card's
+corner. Period and case: sean0205 toggle-group chips, one row per card; Forward model's four
+controls merge into one bar. Evidence: `replace/remove navy shadow on the botton, every other
+button does not use this .png`, `replace/Screenshot 2026-12-01 at 12.03.50.png`,
+`replace/provides nothing .png`; notes ("Sub toggle main app toggle and card toggle should
+differ"). Amends: spec §2 report header, §4 Forward credit model, `DESIGN.md` "Figures".
+Acceptance: the report tabs read "Overview Changes Modules Forecast Evidence Calendar" with no
+number and an underline on the current tab; Forward model shows one control row.
+
+**G-12 Recommendation and RV colours.** Pastel chips that keep the word. Recommendation: OW
+green, modest OW light green, MW grey, modest UW light red, UW red; "Requires more work" amber as
+a separate state. RV: Attractive green, Fair grey, Unclear amber, Expensive red. Evidence:
+`bad design redo/too cultered, cramped and repetitive use one yield with seperate column for
+yield and price.png`, `boring/Screenshot 2026-12-01 at 10.29.58.png`. Amends: spec §1.5 (new
+rows), §4 Security selection chips, D-33 for these chips. Acceptance: Northbridge's "Requires
+More Work" chips are amber with the words; "Fair" is grey. "Neutral" is O-8.
+
+**G-15 Metric tile.** One layout everywhere, adapted from 21st.dev stats-cards-with-links: label
+and source icon; a large value; `period · basis tag` and the delta badge. Comparator: actuals
+YoY (QoQ for quarters); forecast years against the last actual (`0.29x · –1.96x vs LTM`). No
+figure, no tile. Soft shadow. The "Better" pill and the "from X in FY23" line are removed.
+Evidence: `replace/Screenshot 2026-12-01 at 10.34.01.png`, `fix/no yoy comparator.png`,
+`fix/remove warm.png`. Amends: spec §4 Overview gauges strip, §1.3 caption, D-32. Acceptance:
+Northbridge total leverage tile reads "2.80x", "FY24", badge `–0.95x YoY` green with a down
+arrow; no "Better", no "Synthetic.", no "from 3.75x in FY2023".
+
+**G-27 Themes.** Light, Dark and Dim (warm mid-grey ground, off-white text, muted pastels, AA).
+System default; a switch in the account menu; kept per browser. One pastel token set across
+themes; signature blue, saturated, for primary actions only. Depth: light = soft two-layer shadow,
+hairline, hover lift on clickable cards; dark and dim = lighter surfaces. Every text-on-pastel
+pair meets AA in all themes, checked by the contrast test. Evidence: notes ("Need dark mode",
+"pastel colours", "Cards - too flat"). Amends: `DESIGN.md` "Tokens" (light only), "Shape" (no
+shadow), spec §2 account menu. Acceptance: the contrast test passes every token pair in three
+themes; switching theme in the account menu survives a reload in the same browser.
+
+**G-28 Periods.** A chip group FY · LTM · Quarter on Financial foundation, Earnings changes and
+Forward model. It offers only the periods the run holds. YoY or QoQ follows the chip; there is
+no separate toggle and no module count beside it. Quarterly and LTM columns in module output are
+a separate data task (G-29). Evidence: notes ("Allow for toggling between FY and quarters", "No
+need to show number of modules completed next to modules"). Amends: spec §4 Financial
+foundation, §1.2. Acceptance: Northbridge (FY2023, FY2024 only) offers FY and no LTM or Quarter
+chip; badges read YoY.
+
+**G-31 Miscellany from the notes.** "Chart tables for this run" moves from Forecast to Evidence.
+Search uses 21st.dev aadixc0de keyboard-shortcuts. Selects use jolbol1 select. Evidence and
+source icons take the apple-dock look. Tables take the HeroUI shape. Collapsed long-text
+sections may use the nyxbui timeline. The issuer report gets a jump menu (sean0205
+navigation-menu). Evidence: notes; `fix/Screenshot 2026-12-01 at 10.24.00.png` (select).
+Amends: spec §4 Forecast, §5, §2. Acceptance: Forecast has no "Chart tables from this run"
+section; Evidence › Audit holds it.
+
+### Module layouts
+
+**G-11 Instrument table.** Security selection "Recommendation by instrument" is a HeroUI-style
+table: `Instrument | Rank | Price | Yield | RV | Recommendation | ⓘ`. Single values, tabular
+figures, yield to 2 dp. No bars and no "rounded" text. "Prices as of <date>" in the header. A
+missing price is `–` with a red source icon. Rank in short form (1L, SU). Evidence:
+`bad design redo/too cultered, cramped and repetitive use one yield with seperate column for
+yield and price.png`. Amends: spec §4 Security selection, D-38. Acceptance (tracked Northbridge):
+rows "Synthetic secured notes | 1L | 93.80 | 7.01% | Fair | Neutral", "Synthetic unsecured notes |
+SU | 88.12 | 8.90% | Unclear | Requires More Work", "Synthetic term loan | 1L | 99.25 | 6.08% |
+Unclear | Requires More Work"; header "Prices as of 31 Mar 2025".
+
+**G-13 Structure card.** Legal entities, Intercreditor and the evidence support map merge into
+one card. Left: the entity chain (holdings → borrower → guarantors) with pastel, labelled links
+(Ownership, Guarantee, Payment rank) and no white boxes. Right: the capital structure ladder
+extended to Cash (negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV, each with
+amount, cumulative leverage and % of EV (SSIM style). EV and equity are hidden until the module
+writes them. Who works out % of EV is O-9: delivery adds no analysis (`AGENTS.md`), so either the
+module writes it or the owner approves one more ruled computation. A stacked bar, not a bump chart. Evidence:
+`boring/white card within cards and weak design.png`,
+`fix/needs EV equity and cash for complete cap table, check SSIM credit snapshot.png`. Amends:
+spec §4 Legal & covenants and Business & governance structure chart, D-26, D-29. Acceptance:
+Legal & covenants shows one Structure card; the ladder shows no EV or Equity row on Northbridge
+(not written) and no empty placeholder for them. Which "evidence support map" is meant is O-9.
+
+**G-14 Rates, FX & hedging.** Rate shock as grouped bars per shock (before and after hedges,
+labelled), the hedge benefit as a delta badge. The hedged and unhedged split bar stays, in
+pastel. Hedge terms are an always-open table (`Instrument | Covered | Rate/strike | Maturity`).
+All-in cover and currency share are hidden when not collected. Evidence:
+`boring/Screenshot 2026-12-01 at 11.43.44.png`, `fix/Screenshot 2026-12-01 at 11.44.00.png`.
+Amends: spec §4 "Rates, FX & hedging … their present leads". The wording and colour of the hedge-benefit badge are O-10 and O-19. Acceptance (tracked
+Northbridge): +100 bp bars $8m before and $5m after; +200 bp shows only the $16m before bar and a
+red source icon; hedged $300m and unhedged $500m of $800m; the hedge terms row "Rate swap | Illustrative
+USD floating debt | 4.00% | 2026" is visible without a click.
+
+**G-16 Gap-count bug (fix first).** The Clearance card shows "Material 0" while listing a
+Material gap, and Evidence › Trust shows "No gaps recorded". Counts must use the same reader as
+the list (spec §3.2 item 2 mapping). Fixed test-first. Cause as read from source at
+`e7161a96f` and re-read at `cb32b513d` (not run): the Clearance counts come from
+`writtenCounts()` in
+`web/src/pages/connected/report/leads/validationData.ts`, which copies the module's own
+"Confidence inputs" table (the evidence run's CP-5 writes `MATERIAL 0`, `MINOR 1`), while the
+list comes from the module's "Gaps register" (one Minor, one Material). Evidence › Trust's
+"No gaps recorded" comes from `EvidenceGaps.tsx` (line 259 at `cb32b513d`); why it misses the
+CP-5 register is not established. An earlier batch commit, `b58582ba0`, already changed how
+`EvidenceGaps.tsx` maps severity words, so the fix starts by reproducing the fault on the current
+base. The relay's guess ("typed severity field against written words") does not match
+what the source shows. Evidence: `fix/use the space card is big but empty.png`; evidence run
+CP-5 lines 111–125. Amends: spec §3.2 item 2, §5 Trust, D-44. Acceptance: on a CP-5 holding the
+evidence run's "Gaps register", the Clearance card counts Material 1 and Minor 1, and Trust
+lists both gaps. Disagreeing written counts are O-6.
+
+**G-17 Clearance card.** Two cells: the status as a status badge (21st.dev arihantcodes) on the
+left; Critical, Material and Minor counts as pastel chips on the right, each opening its gaps in
+the pane. Evidence: `fix/use the space card is big but empty.png`. Amends: spec §4 "Evidence
+validation … present leads". Acceptance: the evidence run's card shows a "Restricted" badge and
+chips "Critical 0 · Material 1 · Minor 1"; clicking "Material 1" opens the pane on
+"Acquisition financing terms are absent". Scope limit is O-7.
+
+**G-18 Quick-win batch (ships first).** The logo moves into the 56 px rail as an icon; "Credit
+OS" appears when the rail opens. Delete the "1 issuer · 1 published" pill, the Library State
+filter, the Periods card, the "Synthetic." footers, the navy shadow on buttons and the tab
+counts. Small grey text is darkened to near-black. Grey empty squares become a bullet or icon.
+"Open the forecast" becomes a button. The 21st.dev diamond icon replaces the current one, same
+colour. "Used by" shows the count only. Overview's downside label uses the `–$5m` formatter.
+Evidence: `fix/move logo to same side as others, with credit OS only appearing when mouse moves
+to uncollapse.png`, `replace/not relevant or required.png`, `replace/if run fails it does not
+appear in library, so why even have the filter. .png`, `replace/provides nothing .png`,
+`replace/remove navy shadow on the botton, every other button does not use this .png`,
+`fix/put bullet point or something not just grey empty box.png`,
+`fix/chanve to view forecast.png`, `replace/replace with provided icon keep colour  .png`,
+`fix/SHA should never be visible repetiive "used by" number is fine or 18:18.png`,
+`fix/Screenshot 2026-12-01 at 10.28.25.png`. Amends: spec §2, §7, D-47; `DESIGN.md` "Shell" and
+text tokens. Acceptance: listed per item in `briefs/S1-foundation.md` and, for the items that
+sit in the kit's files (the "Synthetic." footers, grey squares, diamond glyph, "Open the
+forecast", tab counts and tab shadow), in `briefs/S2-display-kit.md`; the removed "Synthetic."
+text stays readable in the source pane.
+
+### Market data, Library and Coverage
+
+**G-19 Library.** Replaces R18's shelf (R18's own fate is O-4). A sortable, filterable table: rows about 36 px, sticky
+header, groups by Sector L1 that collapse and show counts, virtualised rows for hundreds of
+issuers. Columns: Issuer, Sector L1, Sector L2, Report, Total lev, Senior lev, Net lev, Int
+cover (each with a YoY delta badge), Rating, Next event, Open. No liquidity. Filters: sector,
+pathway, rating, period; search. A row expands to its runs (Changes, Deliverables). "View in
+Coverage". A missing figure is `–` and sorts last. Evidence: `replace/not relevant or
+required.png`, `replace/if run fails…png`. Amends: replaces spec §7 and D-48. Acceptance: with
+300 synthetic issuers the DOM holds no more rows than fit the viewport plus a buffer; sorting
+Net lev puts `–` last in both directions.
+
+**G-20 Sectors.** BICS, not BCLASS. L1 is the BICS Sector, L2 the BICS Industry Group (the
+owner's list in `00-rulings-input.md`). Source: two pasted-value BDP columns added to the RV
+book (`BICS_LEVEL_1_SECTOR_NAME`, `BICS_LEVEL_2_INDUSTRY_GROUP_NAME`), added on the work PC.
+Fallback: a mapping table from RV-book tab to L1/L2. L3 is the RV book Sub-Sector. Sub-Group is
+kept for peer matching. Evidence: notes ("Standardise sector classification"),
+`~/Desktop/RV book/Screenshot 2026-11-27 at 15.42.52.png`. Amends: spec §6.3 sector filter, D-7.
+Acceptance: an issuer row with both BDP columns filled takes L1/L2 from them; with them blank it
+takes the tab mapping; with neither it is "Unclassified".
+
+**G-21 Market data source.** The RV book workbook, read as it is. No Bloomberg API. The desk
+refreshes formulas (ideally one sheet); the app never triggers a refresh and reads only the saved
+file. The reader takes every sector tab's issuer table by header name (Company, Borrower Name,
+Core Business Description, Sub-Sector, Sub-Group, Public/Private, Bloomberg, FIGI, Loan Type,
+Ranking, Rating, Size, Margin, Maturity, Bid, Ask, Δ1D…ΔYTD, Mid YTM, Mid 3Y DM). `#N/A N/A`
+is "not supplied". A changed header keeps the last good data and is reported to the admin.
+Index-stat and sector-average blocks feed Coverage panels. Evidence: relay; RV book screenshots.
+Amends: replaces spec §6.2's file layout (D-5, D-6, D-8 keep the interval, admin-only control
+and last-good-data rule). Acceptance: on a workbook built at test time from the sector sheets in
+`tests/fixtures/market-data/` the reader returns the row counts `schema.json` states for
+issuer-layout sectors (entertainment 16, telecoms 40, it-services 35, software 80) and treats
+every `#N/A N/A` as not supplied, never zero. The fixtures are CSV; the repo allows only two
+tracked workbooks (`tests/test_repo_rules.py`), so no `.xlsx` fixture is committed.
+
+**G-22 Issuer matching.** Borrower Name exact, then Company; an admin alias list; the matched
+row's Bloomberg ID and FIGI are stored for later reads. Unmatched rows go to "Unclassified" and
+an admin list. No fuzzy match. Amends: spec §6.2 matching. Acceptance: "Acme Holdings Inc" does
+not match "Acme Holdings, Inc." without an alias; adding the alias matches it and stores its FIGI.
+
+**G-23 OpenFIGI.** The public Bloomberg-run identifier API (not the Terminal), approved by the
+owner. An admin-run, batched check after each RV book read, of new or changed FIGIs only. The
+API key is a server secret. Flags: FIGI not found; name differs from Borrower Name; one FIGI
+under two issuers; marketSector not Corp or type not loan or bond. It never corrects; flagged
+rows get an amber source icon; an admin can switch it off. Purpose: cross-check FIGI accuracy
+across the app and the RV sheet. Amends: new section after spec §6.2. Acceptance: with the
+network call replaced by a recorded response, each of the four flag cases sets its flag and no
+stored FIGI changes.
+
+**G-24 Coverage.** Replaces R16's layout, starting from R16 as the Wave 4 session finishes it
+(O-4). A 12-column bento with 32 px rows. Top strip: saved
+screens, "RV book · read hh:mm", period group, search, filter chips (21st.dev andrewlu0
+filters). Main 8 columns: the issuer grid (Issuer, L1/L2, rating, 3Y DM, Δ DM 1M, YTM,
+net/total/senior lev with badges, cover, news; sort, column chooser, pinned header). Side 4
+columns, stacked: scatter against DM, RV-book sector averages, index stats, the selected
+issuer's quartiles and peers; each expands to 12 columns and has a compact/detailed depth
+toggle. Trend is a panel. The legend lives in header tooltips (no paragraph; no warm or hot
+words). Charts: 21st.dev paceui TanStack pinned tooltip and parallel coordinates; force network
+and treemap later. RV-book market metrics live in Coverage and the L3 drill-down, not Library.
+Evidence: notes ("bento terminal", "depth toggle"). Amends: replaces spec §6.3's layout (D-7);
+§6.4–§6.6 rules stand. Acceptance: at 1440, 1280 and 1024 px the grid holds 8 of 12 columns and
+the side panels 4, with no sideways page scroll.
+
+### Later phase (work PC)
+
+**G-25 Thesis composer.** Credit Snapshot becomes the Thesis composer on the Deliverables tab.
+The analyst writes the recommendation (G-12 scale), a 3–5 sentence thesis, up to 6 strengths and
+6 weaknesses (label | line), and an optional historical-performance note. Module findings are
+offered as suggestions only. The app fills Financials, Balance sheet and Credit metrics
+read-only from the run. Preview in the SSIM layout (reference
+`~/Desktop/Enterprise data/credit snapshot/Screenshot 2026-11-13 at 10.43.56.png`). Export Excel
+and PDF stamped with run, author and date. The thesis is saved on the run with versions.
+Evidence: notes ("Credit snapshot - should be excel canvas app design in bento style report").
+Amends: spec "Scope" (Deliverables and any workbook were out); and, if the owner confirms,
+`docs/rulings/2026-11-25-deliverables-and-recommendations.md` R1, R2, R3 and R5 and two
+`AGENTS.md` lines (O-8, O-21). Acceptance:
+saving twice keeps two versions; an export carries run ID, author and date; a seventh strength
+cannot be added.
+
+**G-26 Distribution.** Primary: an Outlook draft file (`.eml` marked unsent, with attachments and
+recipients from the app's users) opened in the user's Outlook (enterprise M365, classic Outlook
+on the work PC; new Outlook untested). Fallback: in-app share (a notification and a Deliverables
+entry; reads logged). Graph-created drafts only later, with an IT app registration. Every send is
+logged on the run. Amends: spec "Scope". Acceptance: the downloaded `.eml` opens in classic
+Outlook as an unsent draft with the attachments and recipients (work-PC test, O-3).
+
+**G-29 Data tasks.** Module output gains a working-capital line so cash conversion reaches FCF;
+EV, equity and cash for the capital structure; quarterly and LTM columns. Evidence:
+`fix/missing WC to achieve FCF.png`,
+`fix/needs EV equity and cash for complete cap table, check SSIM credit snapshot.png`,
+`replace/should be inside source chip.png`. Amends: spec §3.2 items 3 and 4. Acceptance: on the
+proof handoffs, Financial foundation's cash conversion steps from EBITDA through working capital
+to FCF with no unexplained residual.
+
+**G-30 Landing, login and Signal.** Built last on the work PC. Landing and login: 21st.dev
+animated-beam (module pipeline), data-connector-showcase, gradient-wave, grid-pulse,
+floating-icons hero, provably; premium-verification-widget as a how-it-works intro. Signal:
+messaging-people-list, use-tags, onboarding-05, timeline-05, c-input-group-32, alert-badge,
+creator-community-arc. Collect components, design notes and spec first; the work-PC prompt is
+staged so each stage proves function before visuals. Amends: spec "Scope" (Signal screens out).
+Acceptance: none yet; a spec is a stage output.
+
+## Already fixed, do not change
+
+- The Downside scenario table.
+- The assumptions grid in % by year, with the case control.
+- Security selection's instrument matrix with chips.
+- The baskets table.
+- Evidence opens on Trust, with hashes under Audit.
+- `–$5m` formatting inside Downside.
+
+## Open / waiting on owner
+
+- **O-1 BICS confirmation of the RV-book tab mapping.** A draft mapping is in
+  `briefs/S4-market-data.md` for confirmation. Several tabs are ambiguous (Healthcare IT, Life
+  Sciences, Energy, Industrials, the truncated "Comm…" tab), and the screenshot may not show
+  every tab.
+- **O-2 Closed.** `design/base` exists on GitHub at `cb32b513d` and holds redo batch tip
+  `9e5ee278e` (local and GitHub agree; it is the head of open PR 298). The standing rule is in
+  G-1.
+- **O-3 Work-PC Outlook test.** Whether classic Outlook (and new Outlook) opens the `.eml` as an
+  editable unsent draft with attachments and recipients.
+
+Found while writing (owner to decide):
+
+- **O-4 R15–R18 and the Wave 4 coverage session.** `claude/redo-r15-coverage-service`
+  (`c3b2a09f4`), `claude/redo-r16-coverage-page` (`f88d44a18`; it holds R15, R17 and R17b),
+  `claude/redo-r17-screens` (`220e66019`), `claude/redo-r17b` (`d8183f8b7`) and
+  `claude/redo-r18-library-shelf` (`aac6904e6`) are local only: not on GitHub and not in
+  `design/base`. All five fork from `96c21c0bc` and were 140 commits behind `design/base` when
+  read. The owner has lifted the hold on the Wave 4 coverage session (coordinator's relay,
+  2026-12-01). That session finishes R16 (the Coverage page) on its present layout, closes the
+  R16 critique and pre-merge findings listed in the relay's addendum, and fixes R15's Fallow
+  failure (duplicate `trend` export, `direction.ts` against `coverageData.ts`). It opens no PR
+  until the integration batch lands. S4, S5 and S6 are follow-on work to R16. Under the owner's
+  later ruling they start with the other sessions, but only on files R16 does not change; the
+  work that touches R16's files waits until Wave 4 reports R16 done (`03-plan.md` §4, §5). S6
+  starts from R16's final layout and changes it to G-24's bento; it checks that each finding is
+  closed and does not fix them again. Owner to confirm: the branch
+  or commit that is "R16 done"; how R15, R16 and R17 reach `design/base`; and what happens to
+  R18 (its shelf layout is replaced by G-19, but it also changes
+  `react_frontend/library_cards.py`). The Wave 4 session left owner items open: the period-group
+  labels R15 writes ("Q · Q3-26"; 25 groups, 17 with two issuers or fewer), a trend that joins
+  different period kinds, two notations for a negative ("–180bps" and "(0.40x)"), and the peers
+  `coverage_peers` lists for an issuer with no net leverage (D-14).
+- **O-5 The evidence run is in `/private/tmp`.** Owner to decide: (a) freeze its 17 delivered
+  handoffs into the repo as a design fixture (after a scan for names and paths), or (b) add the
+  evidence run's CP-5 "Clearance verdict" and "Gaps register" sections to
+  `proof/handoffs/CP-5.md` so the tracked run reproduces G-16 and G-17. Recommendation: (b), as
+  the smaller change.
+- **O-6 Written counts that disagree with the list.** Under G-16 the count follows the list. Owner
+  to decide whether a module's disagreeing written count is shown (for example as an amber
+  limitation in the pane) or only kept in Evidence › Audit.
+- **O-7 Scope limit.** Spec §3.2 has four severities; G-17 names three chips. Owner to decide
+  whether Scope limit gets a chip.
+- **O-8 Recommendation words.** CP-3 writes "Neutral" and "Requires More Work"; G-12's scale has
+  no "Neutral". Owner to decide the mapping (for example Neutral → MW, word kept). The
+  2026-11-25 ruling names the ends of the scale "Strong OW" and "Strong UW"; G-12 says "OW" and
+  "UW". Owner to decide which words are drawn. Also whether the Thesis composer offers the
+  proposed recommendation of the 2026-11-25 ruling (R5, R6) as a suggestion, and whether G-25
+  replaces that ruling's R1 (Deliverables shows no contents), R2 (thesis left blank in the
+  workbook), R3 (the Credit Snapshot PDF dropped) and R5 (the analyst confirms in the workbook).
+- **O-9 Structure card.** Which "evidence support map" G-13 means (the build's only support map
+  is Evidence validation's "Map: support and contradiction"; Legal & covenants draws "Legal
+  entities" and "Intercreditor" only), which module writes EV and equity (book or market value),
+  and whether the module writes % of EV or the page may compute it under a new `AGENTS.md`
+  exception.
+- **O-10 Direction table.** G-7 colours better and worse by `DESIGN.md`'s direction table, which
+  lists neither margins nor added interest from a rate shock. Unlisted measures stay grey. Owner
+  to decide whether to add "EBITDA margin: higher" and "added interest: lower".
+- **O-11 Hedge terms.** Whether the always-open table adds a Notional column (the module writes
+  one).
+- **O-12 Closed.** The repo copies were refreshed in `e76462640`, which `design/base` holds:
+  `mx-architect` Fable at high, `mx-advisor` Opus at high, and the project `CLAUDE.md` says the
+  same. The coordinator still runs the drift check in the project `CLAUDE.md` before the first
+  cloud session.
+- **O-13 Peer-layout tabs.** `tests/fixtures/market-data/schema.json` records a second RV-book
+  layout ("peers": no Borrower Name, Sub-Sector or FIGI). G-21 names only the issuer layout.
+- **O-14 Later reads.** G-22 stores Bloomberg ID and FIGI "for later reads". Owner to confirm that
+  later reads match the stored FIGI first, then Borrower Name, Company, alias.
+- **O-15 OpenFIGI limits.** The relay's "5/min unkeyed, 20/min keyed" match, from memory, the
+  search and filter endpoints; checking a FIGI uses the mapping endpoint, which has different
+  limits. The controller fetches current docs before S4.
+- **O-16 The per-run RV refresh.** `src/deploy_workflow/sector_rv_refresh.py` orchestrates a
+  work-PC refresh command per run. G-21 says the app never triggers a refresh. Owner to decide
+  whether G-21 retires that adapter or covers only Coverage's read.
+- **O-17 Evidence with no ruling.** `boring/Screenshot 2026-12-01 at 11.48.04.png` (covenant
+  headroom ladders) and `boring/Screenshot 2026-12-01 at 12.02.02.png` (Overview module grid)
+  are filed as "boring" but no ruling names them, apart from G-18's grey squares and
+  "Synthetic." text.
+- **O-18 Library columns.** Which field "Senior lev" reads (Financial foundation writes
+  "secured leverage"), and whether "Rating" is the computed composite or the index rating.
+- **O-19 Proposed sizes and words.** `02-spec-amendments.md` gives proposed px values and a few
+  proposed words where the rulings are silent (bento cell, badge, chips, shadow, rank short
+  forms, the hot-band tooltip, the hedge-benefit badge). Owner to approve them on the S1 and S3
+  mock-ups.
+- **O-20 Lead-less call.** G-4 shows a lead-less paragraph's first sentence with "Read more".
+  `docs/rulings/2026-12-01-lead-less-prose.md` (same day) draws the Overview call and a module's
+  lead-less opening Bottom line open in full, and says module prose is never truncated; batch tip
+  `9e5ee278e` built that. Owner to decide which holds for a lead-less Bottom line and Key
+  finding. Until then S2 leaves the built lead-less behaviour alone and applies G-4 only to
+  paragraphs that carry a `Lead:` line.
+- **O-21 `AGENTS.md` and the Thesis composer.** `AGENTS.md` says the Deliverables page is "tiles
+  only" and "shows no contents of the files", allows exactly one generated workbook (the Credit
+  Snapshot, enforced by `tests/test_repo_rules.py`) and the 2026-11-25 ruling dropped its PDF.
+  G-25 shows a preview on the Deliverables tab and exports Excel and PDF. Owner to approve the
+  `AGENTS.md` wording below and to confirm that the Thesis export is the Credit Snapshot workbook
+  changed, not a second workbook.
+- **O-22 The run's own sector.** Library and Coverage read a sector from each run's catalogue
+  today (the notes call it "more of level 3"). G-20 sets L1 and L2 from BICS and L3 from the RV
+  book Sub-Sector. Owner to decide what is shown for an issuer the RV book does not hold: only
+  "Unclassified", or the run's own sector as L3.
+- **O-23 Where these documents live.** The project `CLAUDE.md` says briefs live in
+  `.superpowers/sdd/<plan>/` and are never committed. This plan commits them under
+  `docs/superpowers/design-grill/` so cloud sessions can read them. Owner to confirm, and to say
+  whether this record also needs an entry under `docs/rulings/`.
+- **O-24 Landing a session.** The relay says the coordinator merges into `design/base` "only on
+  the owner's word". The start instruction requires the owner's word only for `main`. Owner to
+  decide whether each session's cherry-pick onto `design/base` needs a separate word. Until
+  ruled, the coordinator asks before each one.
+- **O-25 Signature blue.** G-27 keeps saturated blue for primary actions only. Links, the focus
+  ring, the current-tab underline and positive figures in models and Forecast use the same blue
+  today. Owner to decide on the S1 mock-up which of them move to a pastel ink.
+- **O-26 Codex sandbox and approval setting.** Raised in the owner's session; with the owner. No
+  brief depends on it.
+- **O-27 OpenCode `ultrafast`.** Raised in the owner's session; with the owner. No brief depends
+  on it.
+- **O-28 The two BDP columns.** The owner adds `BICS_LEVEL_1_SECTOR_NAME` and
+  `BICS_LEVEL_2_INDUSTRY_GROUP_NAME` to the RV book on the work PC as pasted values
+  (`briefs/WP-work-pc.md` stage 0). Until then L1 and L2 come from the tab mapping (O-1).
+- **O-29 Virtualised rows.** G-19 asks for virtualised rows. `web/package.json` has no windowing
+  package. Owner to decide: in-house windowing, or a package with a decision record.
+- **O-30 "Δ DM 1M".** G-24's grid lists "Δ DM 1M". The RV book's Δ columns (Δ1D to ΔYTD) are
+  price changes in the synthetic sheets written from the owner's screenshots, and the application
+  keeps no history of DM. Owner to decide: draw the book's Δ 1M as written, under the book's own
+  header, or keep a history of reads so a DM change can be drawn. Until ruled, S6 draws the
+  book's Δ 1M as written and does not call it a DM change.
+- **O-31 Delivery rulings.** The owner's rulings on running all cloud sessions at once, on the
+  Wave 4 session and on how the coordinator watches progress are recorded in `03-plan.md` §0 as
+  relayed. They change delivery, not a design rule above.
+
+## The `AGENTS.md` change this needs (for the owner to approve)
+
+Three changes. The wording is the recording session's. `AGENTS.md` is 194 lines and
+`tests/test_repo_rules.py` caps it at 200, so each is a replacement, not an addition.
+
+1. The delivery bullet's third exception names "the admin's market file". Proposed replacement
+   for that clause: "Coverage may also read the desk's RV book workbook as saved, map its sector
+   tabs to BICS by an admin-edited table, and record OpenFIGI flags without changing any
+   identifier".
+2. The reader bullet says the Deliverables page "is tiles only (a file download, or a purpose
+   report opened in the print dialog) and shows no contents of the files". Proposed replacement:
+   "is tiles and the Thesis composer: the analyst's own thesis text and a preview of the Credit
+   Snapshot filled from the run; other files are downloads and their contents are not shown".
+   The completion bullet's "(tiles only, no contents shown)" changes to match.
+3. The Excel bullet allows "exactly one generated workbook", the Credit Snapshot. It stands if
+   the Thesis export is that workbook (O-21). A PDF export of it needs the owner's word, because
+   R3 of the 2026-11-25 ruling dropped the Credit Snapshot PDF.
+
+None is applied until the owner approves it. Changes 2 and 3 wait for the work-PC phase.
+
+## Evidence scope
+
+Decisions were taken on screenshots of a synthetic run and the owner's notes. No decision was
+tested on a completed live report. The RV book was seen only in screenshots; its real header row
+and tab list are not verified. Paid execution stays a separate, explicit action.
+
+Not verified: the build that served the screenshots; the cause of Evidence › Trust's "No gaps
+recorded"; whether G-16 still reproduces on `cb32b513d` (source was read, nothing was run); the
+OpenFIGI limits and the BDP field names; any 21st.dev page or licence (none was opened); whether
+the tracked Northbridge run shows each acceptance value as written (no browser was run); the
+order in which the owner made G-4 and the lead-less prose ruling.
