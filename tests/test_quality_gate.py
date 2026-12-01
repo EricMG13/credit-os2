@@ -1,10 +1,13 @@
 """tools/quality_gate.py: which files it takes into scope."""
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import quality_gate
@@ -546,3 +549,430 @@ def test_ruff_pure_inserts_anchor_to_an_input_line(tmp_path, monkeypatch):
         quality_gate, "_run", lambda *args: subprocess.CompletedProcess([], 1, stdout=diff)
     )
     assert quality_gate.format_lines(tmp_path, sys.executable, "input.py") == {1, 7}
+
+
+# --- security check: answer key from the plan, hand-written (not produced by bandit or the gate)
+REPO = Path(__file__).resolve().parents[1]
+TARGETS = ["src/a.py", "src/b.py"]
+BASE_RESULTS = [("src/a.py", "B101", 3), ("src/a.py", "B608", 9)]
+BASELINE = {"nosec": 0, "skipped_tests": 0, "counts": {"src/a.py": {"B101": 1, "B608": 1}}}
+BANDIT_JSON = "tools/bandit-baseline.json"
+GONE = [("src/a.py", "B101", 3)]
+SYNTAX = [{"filename": "src/b.py", "reason": "syntax error while parsing AST from file"}]
+
+
+def bandit_doc(results, errors=(), nosec=0, skipped=0, scanned=("src/a.py", "src/b.py")):
+    rows = [{"filename": f, "test_id": t, "line_number": n} for f, t, n in results]
+    return {
+        "errors": list(errors),
+        "metrics": {
+            "_totals": {"nosec": nosec, "skipped_tests": skipped},
+            **{f: {"nosec": 0} for f in scanned},
+        },
+        "results": rows,
+    }
+
+
+def keyed(findings):
+    return [(f.tool, f.path, f.line, f.code) for f in findings]
+
+
+@pytest.mark.parametrize(
+    ("doc", "baseline", "expected", "words"),
+    [
+        (bandit_doc(BASE_RESULTS), BASELINE, [], ()),
+        (
+            bandit_doc([*BASE_RESULTS, ("src/a.py", "B608", 20)]),
+            BASELINE,
+            [("bandit", "src/a.py", 0, "B608")],
+            ("new", "9", "20"),
+        ),
+        (
+            bandit_doc([*BASE_RESULTS, ("src/b.py", "B105", 4)]),
+            BASELINE,
+            [("bandit", "src/b.py", 0, "B105")],
+            ("new",),
+        ),
+        (
+            bandit_doc(GONE),
+            BASELINE,
+            [("bandit", "src/a.py", 0, "B608")],
+            ("stale", "--write-bandit-baseline"),
+        ),
+        (
+            bandit_doc(BASE_RESULTS, scanned=("src/a.py",)),
+            BASELINE,
+            [("bandit", "src/b.py", 0, "FLOOR")],
+            ("not scanned",),
+        ),
+        (
+            bandit_doc(BASE_RESULTS, scanned=("src/a.py", "src/b.py", "src/c.py")),
+            BASELINE,
+            [("bandit", "src/c.py", 0, "FLOOR")],
+            ("not a tracked target",),
+        ),
+        (
+            bandit_doc(BASE_RESULTS, errors=SYNTAX),
+            BASELINE,
+            [("bandit", "src/b.py", 0, "ERROR")],
+            ("syntax error while parsing",),
+        ),
+        (
+            bandit_doc(BASE_RESULTS, nosec=1),
+            BASELINE,
+            [("bandit", BANDIT_JSON, 0, "NOSEC")],
+            ("new",),
+        ),
+        (
+            bandit_doc(BASE_RESULTS, skipped=1),
+            BASELINE,
+            [("bandit", BANDIT_JSON, 0, "SKIPPED")],
+            ("new",),
+        ),
+        (
+            bandit_doc(BASE_RESULTS),
+            {**BASELINE, "nosec": 1},
+            [("bandit", BANDIT_JSON, 0, "NOSEC")],
+            ("stale",),
+        ),
+    ],
+    ids=[
+        "clean",
+        "more",
+        "new-file",
+        "stale",
+        "unscanned",
+        "stray",
+        "error",
+        "nosec",
+        "skipped",
+        "nosec-stale",
+    ],
+)
+def test_bandit_findings(doc, baseline, expected, words):
+    found = quality_gate.bandit_findings(doc, baseline, TARGETS)
+    assert keyed(found) == expected
+    assert all(word in found[0].message for word in words)
+
+
+def test_baseline_counts_and_text_round_trip():
+    doc = bandit_doc([*BASE_RESULTS, ("src/a.py", "B101", 7)])
+    expected = {"nosec": 0, "skipped_tests": 0, "counts": {"src/a.py": {"B101": 2, "B608": 1}}}
+    baseline = quality_gate.bandit_baseline(doc)
+    assert baseline == expected
+    text = quality_gate.render_baseline(baseline)
+    assert json.loads(text) == baseline
+    assert sum('"src/a.py"' in line for line in text.splitlines()) == 1
+
+
+def test_bandit_paths_are_normalised_in_one_place():
+    doc = bandit_doc(BASE_RESULTS, errors=[{"filename": "src/b.py", "reason": "r"}])
+    dotted = {
+        **doc,
+        "metrics": {(k if k == "_totals" else f"./{k}"): v for k, v in doc["metrics"].items()},
+        "results": [{**r, "filename": f"./{r['filename']}"} for r in doc["results"]],
+        "errors": [{"filename": "./src/b.py", "reason": "r"}],
+    }
+    out = quality_gate.normalise_bandit(dotted)
+    assert set(out["metrics"]) == {"_totals", "src/a.py", "src/b.py"}
+    assert keyed(quality_gate.bandit_findings(out, BASELINE, TARGETS)) == [
+        ("bandit", "src/b.py", 0, "ERROR")
+    ]
+
+
+def test_real_bandit_reports_normalised_paths(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/a.py").write_text("assert 1\n", encoding="utf-8")
+    (tmp_path / "src/b.py").write_text("x = 1\n", encoding="utf-8")
+    out = quality_gate.bandit_report(tmp_path, sys.executable, TARGETS)
+    assert set(out["metrics"]) - {"_totals"} == {"src/a.py", "src/b.py"}
+    assert [(r["filename"], r["test_id"]) for r in out["results"]] == [("src/a.py", "B101")]
+    assert out["errors"] == []
+
+
+PINS = {("pypdf", "6.21.2"), ("ok", "1.0")}
+VULN = {"id": "CVE-2026-119203", "fix_versions": ["6.21.4"], "aliases": ["GHSA-5849-834g-hvw5"]}
+AUDIT = {
+    "dependencies": [
+        {"name": "pypdf", "version": "6.21.2", "vulns": [VULN]},
+        {"name": "ok", "version": "1.0", "vulns": []},
+    ],
+    "fixes": [],
+}
+CVE_ROW = ("pip-audit", "uv.lock", 0, "CVE-2026-119203")
+FLOOR_ROW = ("pip-audit", "uv.lock", 0, "FLOOR")
+EXPORT = "colorama==0.4.6 ; sys_platform == 'win32' \\\n    --hash=sha256:ab\n"
+EXPORT += "plain==1.0 \\\n    --hash=sha256:cd\n# via x\n"
+NO_PROD = {"auditReportVersion": 2, "vulnerabilities": {}, "metadata": {}}
+NPM_OK = {**NO_PROD, "metadata": {"dependencies": {"prod": 61, "dev": 539, "total": 599}}}
+NPM_HIGH = {**NPM_OK, "vulnerabilities": {"lodash": {"severity": "high", "range": "<4.17.21"}}}
+NPM_ROW = ("npm-audit", "web/package-lock.json", 0)
+
+
+def test_audit_findings_report_vulnerabilities_with_their_fix():
+    found = quality_gate.audit_findings(AUDIT, PINS)
+    assert keyed(found) == [CVE_ROW]
+    assert "pypdf 6.21.2" in found[0].message
+    assert "6.21.4" in found[0].message
+
+
+@pytest.mark.parametrize(
+    ("doc", "pins", "rows", "words"),
+    [
+        (
+            {
+                "dependencies": [
+                    {"name": "pypdf", "version": "6.21.2", "vulns": []},
+                    {"name": "ok", "skip_reason": "could not resolve"},
+                ],
+                "fixes": [],
+            },
+            PINS,
+            [("pip-audit", "uv.lock", 0, "SKIPPED"), FLOOR_ROW],
+            ("could not resolve", "ok==1.0"),
+        ),
+        (
+            {"dependencies": [], "fixes": []},
+            PINS,
+            [FLOOR_ROW, FLOOR_ROW],
+            ("pypdf==6.21.2", "ok==1.0"),
+        ),
+        (
+            {"dependencies": AUDIT["dependencies"][:1]},
+            PINS,
+            [CVE_ROW, FLOOR_ROW],
+            ("ok==1.0 not audited",),
+        ),
+        (AUDIT, {("pypdf", "6.21.2")}, [CVE_ROW, FLOOR_ROW], ("ok==1.0 not in the export",)),
+    ],
+    ids=["skipped", "empty", "missing", "extra"],
+)
+def test_audit_floor_and_skips(doc, pins, rows, words):
+    found = quality_gate.audit_findings(doc, pins)
+    assert sorted(keyed(found)) == sorted(rows)
+    assert all(any(word in f.message for f in found) for word in words)
+
+
+def test_markers_are_stripped_and_pins_read():
+    stripped = EXPORT.replace(" ; sys_platform == 'win32'", "")
+    assert quality_gate.strip_markers(EXPORT) == stripped
+    pins = quality_gate.export_pins(EXPORT + "Typing_Extensions==4.16.0 \\\n")
+    assert pins == {("colorama", "0.4.6"), ("plain", "1.0"), ("typing-extensions", "4.16.0")}
+
+
+@pytest.mark.parametrize(
+    ("doc", "expected"),
+    [
+        (NPM_OK, []),
+        ({**NPM_OK, "metadata": {"dependencies": {"prod": 0}}}, [(*NPM_ROW, "FLOOR")]),
+        (NO_PROD, [(*NPM_ROW, "FLOOR")]),
+        (NPM_HIGH, [(*NPM_ROW, "high")]),
+    ],
+    ids=["clean", "no-prod", "no-metadata", "high"],
+)
+def test_npm_findings(doc, expected):
+    found = quality_gate.npm_findings(doc)
+    assert keyed(found) == expected
+    assert (
+        not expected
+        or expected[0][3] != "high"
+        or {"lodash", "<4.17.21"} <= set(found[0].message.split())
+    )
+
+
+def test_an_npm_error_report_is_a_gate_error():
+    with pytest.raises(quality_gate.GateError):
+        quality_gate.npm_findings({"error": {"code": "ENOLOCK", "summary": "x"}})
+
+
+@pytest.mark.parametrize("content", [None, "not json", "[1]"])
+def test_an_unreadable_report_is_a_gate_error(tmp_path, content):
+    path = tmp_path / "r.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    with pytest.raises(quality_gate.GateError):
+        quality_gate.load_report(path, "bandit")
+
+
+def test_a_gate_without_uv_exits_2(monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    assert quality_gate.main(["--root", str(REPO), "--checks", "security"]) == 2
+    assert "uv" in capsys.readouterr().err
+
+
+def test_a_missing_interpreter_is_a_gate_error(tmp_path):
+    with pytest.raises(quality_gate.GateError):
+        quality_gate.run_gate(REPO, "HEAD", python=str(tmp_path / "no-python"), checks="security")
+
+
+def test_an_unknown_check_exits_2():
+    with pytest.raises(SystemExit) as stop:
+        quality_gate.main(["--checks", "nonsense"])
+    assert stop.value.code == 2
+
+
+class Tools:
+    """A stand-in for ``_run``: records each argv and answers by tool, writing the canned report
+    to the path after ``-o`` and capturing the file after ``-r`` while it exists."""
+
+    def __init__(self, monkeypatch, replies):
+        self.argvs, self.req, self.replies = [], None, replies
+        self.real = quality_gate._run
+        monkeypatch.setattr(quality_gate, "_run", self)
+        monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
+
+    def __call__(self, argv, cwd, env=None):
+        if argv[0] == "git":  # the repository is real; only the tools are canned
+            return self.real(argv, cwd, env)
+        self.argvs.append(argv)
+        key = next((k for k in ("bandit", "pip_audit", "export") if k in argv), argv[0][-3:])
+        quiet = (0, "", "", None)  # a `--version` probe always succeeds
+        rc, stdout, stderr, payload = quiet if "--version" in argv else self.replies.get(key, quiet)
+        if payload is not None and "-o" in argv:
+            body = payload if isinstance(payload, str) else json.dumps(payload)
+            Path(argv[argv.index("-o") + 1]).write_text(body, encoding="utf-8")
+        if "-r" in argv:
+            self.req = Path(argv[argv.index("-r") + 1]).read_text(encoding="utf-8")
+        return subprocess.CompletedProcess(argv, rc, stdout, stderr)
+
+    def scans(self):
+        return [a for a in self.argvs if "--version" not in a]
+
+
+EXPORT_RAW = "pypdf==6.21.2 ; python_version >= '3.9' \\\n    --hash=sha256:ab\n"
+AUDIT_OK = {"dependencies": [{"name": "pypdf", "version": "6.21.2", "vulns": []}], "fixes": []}
+
+
+def test_bandit_argv_and_exit_codes(monkeypatch):
+    tools = Tools(monkeypatch, {"bandit": (0, "", "", bandit_doc(BASE_RESULTS))})
+    quality_gate.bandit_report(REPO, "py", TARGETS)
+    argv = tools.argvs[0]
+    assert argv[:7] == ["py", "-m", "bandit", "-q", "-f", "json", "-o"]
+    assert argv[7].endswith(".json")
+    assert argv[8:] == TARGETS
+    Tools(monkeypatch, {"bandit": (2, "", "x", bandit_doc(BASE_RESULTS))})
+    with pytest.raises(quality_gate.GateError):
+        quality_gate.bandit_report(REPO, "py", TARGETS)
+
+
+def test_pip_audit_argv_and_stripped_requirements(monkeypatch):
+    tools = Tools(
+        monkeypatch, {"export": (0, "", "", EXPORT_RAW), "pip_audit": (0, "", "", AUDIT_OK)}
+    )
+    report, pins = quality_gate.pip_audit_report(REPO, "py")
+    export, audit = tools.argvs
+    flags = ["--locked", "--all-extras", "--all-groups", "--no-emit-project"]
+    assert export[:2] == ["/bin/uv", "export"]
+    assert export[2:6] == flags
+    assert export[6:9] == ["--format", "requirements-txt", "-q"]
+    assert export[9] == "-o"
+    assert audit[:9] == [
+        "py",
+        "-m",
+        "pip_audit",
+        "--strict",
+        "--disable-pip",
+        "--require-hashes",
+        "--progress-spinner",
+        "off",
+        "-f",
+    ]
+    assert audit[9] == "json"
+    assert audit[10] == "-o"
+    assert audit[12] == "-r"
+    assert " ; " not in tools.req
+    assert (report, pins) == (AUDIT_OK, {("pypdf", "6.21.2")})
+
+
+@pytest.mark.parametrize(
+    ("reply", "words"),
+    [
+        ((1, "", "boom", None), "boom"),
+        ((2, "", "bad", AUDIT_OK), "exit 2"),
+        ((1, "", "quiet", AUDIT_OK), "nothing to report"),
+    ],
+    ids=["no-report", "exit-2", "empty-exit-1"],
+)
+def test_pip_audit_failures_carry_the_reason(monkeypatch, reply, words):
+    Tools(monkeypatch, {"export": (0, "", "", EXPORT_RAW), "pip_audit": reply})
+    with pytest.raises(quality_gate.GateError, match=words):
+        quality_gate.pip_audit_report(REPO, "py")
+
+
+@pytest.mark.parametrize(
+    ("rc", "doc", "ok"),
+    [(0, NPM_OK, True), (1, NPM_OK, False), (3, NPM_OK, False), (0, [1], False)],
+    ids=["clean", "exit-1-empty", "exit-3", "not-an-object"],
+)
+def test_npm_argv_and_exit_codes(monkeypatch, rc, doc, ok):
+    tools = Tools(monkeypatch, {"npm": (rc, json.dumps(doc), "", None)})
+    if ok:
+        assert quality_gate.npm_report(REPO) == NPM_OK
+        assert tools.argvs[0] == ["/bin/npm", "--prefix", "web", "audit", "--omit=dev", "--json"]
+    else:
+        with pytest.raises(quality_gate.GateError):
+            quality_gate.npm_report(REPO)
+
+
+def _tracked_repo(tmp_path, names):
+    repo = _repo(tmp_path)
+    for name in names:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    return repo
+
+
+def test_no_tracked_python_file_is_a_gate_error(tmp_path):
+    with pytest.raises(quality_gate.GateError):
+        quality_gate.bandit_targets(_repo(tmp_path))
+    assert quality_gate.bandit_targets(_tracked_repo(tmp_path, ["src/b.py", "src/a.py"])) == TARGETS
+
+
+@pytest.mark.parametrize(
+    ("doc", "expected"),
+    [
+        (bandit_doc(BASE_RESULTS, scanned=("src/a.py",)), [("bandit", "src/b.py", 0, "FLOOR")]),
+        (bandit_doc(BASE_RESULTS, errors=SYNTAX), [("bandit", "src/b.py", 0, "ERROR")]),
+    ],
+    ids=["unscanned", "error"],
+)
+def test_a_broken_scan_writes_no_baseline(monkeypatch, tmp_path, doc, expected):
+    repo = _tracked_repo(tmp_path, TARGETS)
+    Tools(monkeypatch, {"bandit": (1, "", "", doc)})
+    assert keyed(quality_gate.write_bandit_baseline(repo, "py")) == expected
+    assert not (repo / BANDIT_JSON).exists()
+
+
+def test_a_sound_scan_writes_the_baseline(monkeypatch, tmp_path):
+    repo = _tracked_repo(tmp_path, [*TARGETS, "tools/x.py"])
+    Tools(
+        monkeypatch,
+        {"bandit": (1, "", "", bandit_doc(BASE_RESULTS, scanned=(*TARGETS, "tools/x.py")))},
+    )
+    assert quality_gate.write_bandit_baseline(repo, "py") == []
+    assert json.loads((repo / BANDIT_JSON).read_text(encoding="utf-8")) == BASELINE
+
+
+def test_security_findings_run_every_tool_and_keep_every_finding(monkeypatch, tmp_path):
+    repo = _tracked_repo(tmp_path, TARGETS)
+    (repo / "tools").mkdir()
+    (repo / BANDIT_JSON).write_text(json.dumps(BASELINE), encoding="utf-8")
+    new = bandit_doc([*BASE_RESULTS, ("src/a.py", "B608", 20)])
+    tools = Tools(
+        monkeypatch,
+        {
+            "bandit": (1, "", "", new),
+            "export": (0, "", "", "pypdf==6.21.2 \\\n    --hash=sha256:ab\nok==1.0 \\\n"),
+            "pip_audit": (1, "", "", AUDIT),
+            "npm": (1, json.dumps(NPM_HIGH), "", None),
+        },
+    )
+    found = quality_gate.security_findings(repo, "py")
+    assert [
+        next(a for a in argv if a in ("bandit", "export", "pip_audit") or "npm" in a)
+        for argv in tools.scans()
+    ] == ["bandit", "export", "pip_audit", "/bin/npm"]
+    assert sorted(keyed(found)) == sorted(
+        [("bandit", "src/a.py", 0, "B608"), CVE_ROW, (*NPM_ROW, "high")]
+    )

@@ -9,6 +9,7 @@ existing code. It runs on pull requests (`.github/workflows/checks.yml`), by han
 uv run python tools/quality_gate.py            # compares with origin/main
 uv run python tools/quality_gate.py --base main --json
 uv run python tools/quality_gate.py --checks code      # or imports; all is the default
+uv run python tools/quality_gate.py --checks security  # whole tree; network; not in all
 ```
 
 ## Scope: changed code, not changed files
@@ -70,6 +71,47 @@ offending import chains. Every import counts: module level, inside a function an
   may only shrink.
 - Not covered: the declared run-time cycle between `deploy_workflow` and the issuer library.
 
+## Security (whole tree, on request and in CI)
+
+`uv run python tools/quality_gate.py --checks security` runs three tools over the whole tree.
+It reads live advisory data, so it needs network and npm, and `all` (`code` plus `imports`)
+does not include it. In CI it is the `security` job ("bandit (floor, ratchet), pip-audit and
+npm audit") of `checks.yml`. Exit 1 when a finding remains, 2 when a tool is missing, a report
+cannot be read or a tool exits with a code it does not document. Rationale:
+`docs/rulings/2026-12-01-security-gates.md`.
+
+- **bandit** scans the tracked Python files under `src`, `react_frontend`, `apps` and `tools`,
+  passed as an explicit list from `git ls-files` so a stray file is not scanned (bandit prefixes
+  `./` to such paths; the gate normalises them once). `python -m bandit -q -f json -o <file>`
+  exits 0 or 1 with a report; any other code is exit 2.
+- **pip-audit** runs `--strict --disable-pip --require-hashes` over
+  `uv export --locked --all-extras --all-groups --no-emit-project`. pip-audit skips a requirement
+  whose environment marker is false on the runner (the Windows-only `colorama` was never audited),
+  so the gate strips each requirement's `; <marker>` first and keeps the hashes.
+- **npm audit** is `npm --prefix web audit --omit=dev --json` over `web/package-lock.json`; no
+  `npm ci` is needed.
+
+Floors, so that an empty scan cannot pass (caos-databricks once had a bandit/interpreter
+mismatch that skipped every file and exited 0):
+
+- bandit's scanned set equals the tracked targets, and its `errors` list is empty;
+- pip-audit's audited (name, version) set equals the export's;
+- npm audits at least one production dependency.
+
+Count baseline and ratchet: `tools/bandit-baseline.json` holds, per file and test id, the number
+of findings accepted today, and the `nosec` and `skipped_tests` totals (a blanket `# nosec` and a
+test-scoped `# nosec B101` respectively). A count above the baseline is a new finding. A count
+below it is stale and also fails, so the baseline only tightens. Regenerate with
+`uv run python tools/quality_gate.py --write-bandit-baseline`, which refuses to write while the
+floor fails. A raised count is justified in the PR description, as a `noqa` is. Suppression
+totals may only fall.
+
+The ratchet's blind spot: it counts, so it cannot see one finding swapped for another of the
+same test in the same file. Review the diff, not the count.
+
+A new advisory against a locked package fails every open PR until its pin is bumped to the fixed
+version (one small PR; there is no ignore list). A registry outage shows as exit 2: re-run.
+
 ## Baseline this gate does not try to clear
 
 Measured in EricMG13/final-workflow, from which this repository's engine was copied.
@@ -115,8 +157,8 @@ npm --prefix web test
   the component tests, the build and the script tests. The pinned Fallow check verifies that
   the Coverage source is in its file list before running `dead-code --root web`.
   Its configuration keeps type exports used in their declaring file and accounts for `jscpd`'s
-  direct invocation via `web/scripts/duplication.mjs`. `npm audit` and the browser file check
-  stay local (`npm --prefix web run gates`).
+  direct invocation via `web/scripts/duplication.mjs`. `npm audit --omit=dev` runs in the
+  `security` job (see Security); the browser file check stays local (`npm --prefix web run gates`).
 - Recommended local skips: once the `web` job has passed on your latest commit, do not repeat its
   steps locally. Run only `npm --prefix web run gates:local` (audit, then the browser file
   check, which builds first). While working, run only the affected test files. A local pass never

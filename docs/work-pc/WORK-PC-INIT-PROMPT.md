@@ -91,6 +91,8 @@ npm 11.9.0. The exact requirements follow.
 | 13 | mypy | `2.4.0` | `pyproject.toml` `[dependency-groups] dev`; `uv.lock`; installed by `uv sync --locked` | `tools/quality_gate.py`: strict type check on changed code. |
 | 14 | hypothesis | `6.170.5` | `pyproject.toml` `[dependency-groups] dev`; `uv.lock`; installed by `uv sync --locked` | Property tests in 13 files under `tests/`. |
 | 15 | import-linter | `2.16` | `pyproject.toml` `[dependency-groups] dev`; `uv.lock`; installed by `uv sync --locked` | `tools/quality_gate.py --checks imports`: `lint-imports` on `.importlinter`. |
+| 15a | bandit | `1.9.4` | `pyproject.toml` `[dependency-groups] dev`; `uv.lock`; installed by `uv sync --locked` | `tools/quality_gate.py --checks security`: scan floor and count ratchet against `tools/bandit-baseline.json`. |
+| 15b | pip-audit | `2.10.1` | `pyproject.toml` `[dependency-groups] dev`; `uv.lock`; installed by `uv sync --locked` | `tools/quality_gate.py --checks security`: audit of the locked export (`uv export`). |
 
 **Python build tools (fetched during `uv sync --locked`, not locked)**
 
