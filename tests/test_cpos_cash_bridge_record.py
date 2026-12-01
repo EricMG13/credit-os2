@@ -274,17 +274,18 @@ def test_a_reconciling_single_period_leaves_no_note(pinned):
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(
-    st.integers(-10_000, 10_000),
-    st.integers(0, 5_000),
-    st.integers(0, 5_000),
-    st.integers(-10_000, 10_000),
-    st.integers(-10_000, 10_000),
-    st.integers(-10_000, 10_000),
+    st.tuples(
+        st.integers(-10_000, 10_000),
+        st.integers(0, 5_000),
+        st.integers(0, 5_000),
+        st.integers(-10_000, 10_000),
+        st.integers(-10_000, 10_000),
+        st.integers(-10_000, 10_000),
+    ),
     st.sampled_from([-7, -1, 1, 7, 250]),
 )
-def test_any_bridge_moved_beyond_half_is_still_accepted_with_a_note(
-    pinned, adjusted, interest, taxes, wc, other, capex, delta
-):
+def test_any_bridge_moved_beyond_half_is_still_accepted_with_a_note(pinned, drawn, delta):
+    adjusted, interest, taxes, wc, other, capex = drawn
     ocf = adjusted - interest - taxes + wc + other  # the brief's hand rule, not production code
     case = {
         "reported": "500",

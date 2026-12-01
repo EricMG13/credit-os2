@@ -6,15 +6,16 @@ The API this file specifies (it exists after S7-T1; until then this file fails a
 - `cash_bridge_flags(text: str) -> tuple[BridgeFlag, ...]` reads the `### T4.5 Cash flow statement`
   table of a CP-1 handoff and, per period, checks two sums on the written figures:
   Net Cash from Operating Activities = Adjusted EBITDA - interest - taxes + working capital + other,
-  and Free Cash Flow = Net Cash from Operating Activities + capex. A written total more than 0.5 away
-  from the sum is a flag. The check does not run for a period where an input is missing or not a
-  number, or where Adjusted EBITDA is not stated (never run on Reported EBITDA). It never raises.
+  and Free Cash Flow = Net Cash from Operating Activities + capex. A written total more than 0.5
+  away from the sum is a flag. The check does not run for a period where an input is missing or not
+  a number, or where Adjusted EBITDA is not stated (never run on Reported EBITDA). It never raises.
 - `BridgeFlag` is a frozen dataclass: `period: str`, `total: str` (exactly
   `"Net Cash from Operating Activities"` or `"Free Cash Flow"`), `computed: Decimal`,
   `written: Decimal` and a `text` property, a sentence holding the period, the total's name and both
   numbers as plain numbers.
-- `coverage_issues(module, text, *, money, cash_bridge=False)`: with `cash_bridge=True` (a new launch)
-  CP-1 owes a `working capital` coverage row per period; with the default, the old contract, it does not.
+- `coverage_issues(module, text, *, money, cash_bridge=False)`: with `cash_bridge=True`
+  (a new launch) CP-1 owes a `working capital` coverage row per period; with the default, the old
+  contract, it does not.
   A flag is never a rejection: the coverage check does not see the bridge.
 
 Every expected value below is hand-worked in the S7-T0 brief and copied here; none is computed by

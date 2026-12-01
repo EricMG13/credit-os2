@@ -37,11 +37,12 @@ PROOF = {
 NOT_STATED = "Not supplied: not stated"
 
 
-def cells(reported, adjusted, interest, taxes, wc, other, ocf, capex, fcf) -> dict[str, str]:
-    return {
-        "reported": reported, "adjusted": adjusted, "interest": interest, "taxes": taxes,
-        "wc": wc, "other": other, "ocf": ocf, "capex": capex, "fcf": fcf,
-    }  # fmt: skip
+_CELL_KEYS = ("reported", "adjusted", "interest", "taxes", "wc", "other", "ocf", "capex", "fcf")
+
+
+def cells(*values: str) -> dict[str, str]:
+    """The nine cells in order: reported, adjusted, interest, taxes, wc, other, ocf, capex, fcf."""
+    return dict(zip(_CELL_KEYS, values, strict=True))
 
 
 def handoff(periods: dict[str, dict[str, str]], working_capital: str | None = None) -> str:
