@@ -70,9 +70,10 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   the unit. A third exception (`docs/rulings/2026-11-30-redo-review.md`): outside Evidence and
   the trace drawer, delivery may draw a period in compact notation and round a figure for
   display, the written value kept in the trace drawer; a module page has a fixed layout whatever
-  the shape of its handoff; Coverage may also read the admin's market file, group periods by the
-  calendar quarter they end in, and draw a composite rating and one fitted line, each labelled
-  computed; and Legal & covenants may mark Financial foundation's reported leverage against its
+  the shape of its handoff; Coverage may also read the desk's RV book workbook as saved, map its
+  sector tabs to BICS by an admin-edited table, and record OpenFIGI flags without changing any
+  identifier, group periods by the calendar quarter they end in, and draw a composite rating
+  and one fitted line, each labelled computed; and Legal & covenants may mark Financial foundation's reported leverage against its
   tests, labelled as not the tested ratio.
 - Completion requires the issuer library's Overview, Changes, Modules, Forecast and Evidence
   pages for the run populated from its actual module handoffs and checked against

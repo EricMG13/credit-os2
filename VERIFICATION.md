@@ -4,6 +4,20 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-01 — Design grill S0 ledger (docs on `design/base`, before S1–S7)
+
+Docs only on `design/base` (`fa18b0081`, `e025093e0`, this commit); landing log
+`docs/superpowers/design-grill/landings.md`. Requested `mx-architect` Fable 5.2 high, observed
+unverified; cost: subscription. Gate: `tests/test_repo_rules.py` exit 0 each round.
+
+- S0-T1 documents copied, plan records, `VERIFICATION.md` trim: agent=mx-architect fix-rounds=0 gates-first-pass=y (a first `mx-scaffold` attempt was stopped when the owner routed docs to Fable).
+- S0-T2 spec revision 2: agent=mx-architect fix-rounds=0 gates-first-pass=y.
+- S0-T3a spec contracts §1.9.8–§1.9.9 and rulings: agent=mx-architect fix-rounds=1 gates-first-pass=y.
+- S0-T3b plan and briefs after `/advisor` (`mx-advisor` Opus 5.5 high: 4 High, 7 Medium, 5 Low, all ruled): agent=mx-architect fix-rounds=1 gates-first-pass=y.
+- S0-T4 batched `mx-feature` docs review (0 High, 3 Medium, 9 Low) fixed: agent=mx-architect fix-rounds=1 gates-first-pass=y.
+- `AGENTS.md` delivery exception: Coverage's market-file clause replaced by the RV book, BICS mapping and OpenFIGI wording the owner approved (2026-12-01), other permissions kept; applied by the lead coordinator.
+- Not verified: Markdown rendering; spec contracts against code; cloud `/goal`; 21st.dev from the cloud (refused by the container's network policy, S1).
+
 ## 2026-12-01 — Redo batch 1 ledger (PR #298, lands #280–#297)
 
 Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in place of Fable (owner, 2026-11-26). Waived for this PR only (owner, 2026-12-01): confidence-review, rewrite-tournament, sweep discovery and /code-review. Builders of the original slices were OpenChamber sessions; the lines below are the review-fix tasks dispatched for this batch.

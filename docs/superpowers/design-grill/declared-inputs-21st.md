@@ -23,7 +23,7 @@ WP (work-PC) pages were not fetched.
 | S6 later chart | https://21st.dev/@amankaushik481/components/treemap-chart | 200 | Treemap Chart | squarified SVG treemap, header strips, labels hidden in small cells, tooltip on hover or focus | MIT | none |
 | S6 filters (G-24) | https://21st.dev/@andrewlu0/components/filters | 200 | Filters | Linear-style add/edit filters | mit | motion, lucide-react |
 | S2 page tabs (G-10) | https://21st.dev/@anubra266/components/tabs-component | 200 | Tabs Component | tabs | unknown | @ark-ui/react |
-| S3 status badge (G-17) | https://21st.dev/@arihantcodes_1f7b8c4d/components/status-badge | 200 | Status Badge | status badge | unknown | lucide-react |
+| S2 status badge (G-17; kit) | https://21st.dev/@arihantcodes_1f7b8c4d/components/status-badge | 200 | Status Badge | status badge | unknown | lucide-react |
 | S2 card toggle (G-10) | https://21st.dev/@balick/components/segmented-control | 200 | Segmented Control | radio-group switch with a sliding pill | MIT | motion |
 | S2 gauge (G-9) | https://21st.dev/@designali-in/components/gauge/gauge | **404** | — | not available | not available | not available |
 | S2 findings icon (G-4) | https://21st.dev/@educalvolpz/components/ai-tool-call | 200 | AI Tool Call | tool-call card, collapsed while running, expands to arguments and result; success, running, error states; respects reduced motion | mit | lucide-react, framer-motion |

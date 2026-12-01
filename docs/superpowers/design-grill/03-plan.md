@@ -194,7 +194,7 @@ Landings (the names every brief uses):
 | L-S5a | S5 table model and row windowing; not wired | — |
 | L-S6a | S6 panel components and layout model; not wired | — |
 | L-S2a | S2 kit: delta badge, metric tile, source icon look, chips, empty rule, bento, table shape and select (§1.9.2 to §1.9.8) | L-S1a |
-| L-S2b | S2 pages: Overview, tiles on pages, findings, gauge, caveats, toggles, timeline | L-S2a, L-S3a |
+| L-S2b | S2 pages: Overview, tiles on pages, findings, gauge, caveats, toggles, timeline | L-S2a, L-S3a; L-S1b for its one change in `StressRow.tsx` (§5) |
 | L-S7b | S7 web readers for the new fields | L-S1b, L-S7a |
 | L-R16 | R16 as Wave 4 finishes it (owner to confirm branch or commit, and how it lands) | Wave 4's report |
 | L-S4b | S4 wired into the service, the Coverage reply and the admin page | L-R16, L-S1a, L-S2a, L-S4a |
@@ -246,12 +246,14 @@ and the second touches it only in Phase B after the first has landed. Paths were
 | Files | Phase A owner | Later, in Phase B |
 |---|---|---|
 | `web/src/styles/theme.css`, `clean-sheet.css`, `web/src/index.css`, `theme.test.ts`, `chart-lightness.test.ts`, `docs/design/design-system.md`, `DESIGN.md`, `web/scripts/kit-chrome.mjs`, `classes.mjs`, `docs/design/preview/check-render.cjs`, `screenshot.cjs`, `web/index.html` | S1 | nobody (a missing token is reported to S1) |
-| `web/src/shell/*`, `web/src/clean-sheet/CleanShell.tsx`, `CommandPalette.tsx`, `web/src/pages/connected/AccountControl.tsx`, `AccountSettings.tsx`, `web/src/components/base/buttons/button.tsx`, `report/EvidenceSources.tsx`, `report/overview/{StressRow.tsx,stressData.ts,downsideLayout.ts}` | S1 | — |
+| `web/src/shell/*`, `web/src/clean-sheet/CleanShell.tsx`, `CommandPalette.tsx`, `web/src/pages/connected/AccountControl.tsx`, `AccountSettings.tsx`, `web/src/components/base/buttons/button.tsx`, `report/EvidenceSources.tsx`, `report/overview/{StressRow.tsx,stressData.ts,downsideLayout.ts}` | S1 | S2 (`report/overview/StressRow.tsx` only, after L-S1b, for T6's `FigureTile` → `MetricTile` change and nothing else) |
 | `report/leads/foundation/{Periods.tsx,periodsData.ts,template.tsx,Foundation.tsx,foundationData.ts}` | S1 (the Periods card only) | S7 (`foundationData.ts`, after L-S1b), then S3 (`template.tsx`, `Foundation.tsx`, after L-S7b) |
 | `web/src/pages/connected/LibraryIndex.tsx` | S1 (the pill and the State filter only) | S5, after L-S1b and L-R16 |
 | `web/src/components/{kit,metric,status,gap}/*`, `components/application/{tabs,table}/*`, `components/base/select/*`, `components/chart/ChartFrame.tsx`, `web/src/pages/library/parts/{TraceControl,TraceDrawer,TraceParts}.tsx`, `report/{Confidence,ModuleFrame,ModuleProse,ForecastHeader,ForecastGaps}.tsx`, `report/leads/kit/*` except `changes.ts`, `report/overview/{Tile,figureTile,OverviewCreditGauges,LimitsRow,CallRow,OverviewPassage}.tsx`, `overview/creditGaugeData.ts`, `leads/foundation/{Gauges,Margins,EarningsDebt}.tsx`, `leads/earningsDelta.tsx`, `leads/modelLead.tsx`, `leads/securityMatrix.tsx`, `visuals/{ChartQualifications.tsx,drawnQualifications.ts}`, `web/src/utils/creditColour.ts`, `web/src/pages/connected/ReportLibrary.tsx` | S2 | S3 (`ForecastHeader.tsx`, `ReportLibrary.tsx`, after L-S2b) |
+| `report/overview/{figureParts.tsx,figureData.ts,StructureRow.tsx,DatesRow.tsx,JudgementRow.tsx,marks.tsx}` | S2, by the first-in-Phase-A rule ("Overview's other files", below) | — |
 | `report/leads/{validation.tsx,validationData.ts}`, `report/EvidenceGaps.tsx`, `report/EvidenceTrust.tsx`, the new `report/gapReader.ts` (§1.9.9), `proof/handoffs/CP-5.md`, and the output regenerated from that handoff: CP-5's files under `report/leads/fixtures/` and CP-5's entry in `report/leads/proof.fixture.ts` | S3 (G-16) | S2 (`EvidenceGaps.tsx`, the limitations grid, after L-S3a) |
 | `report/{Forecast.tsx,RunCharts.tsx,Evidence.tsx,EvidenceAudit.tsx,Modules.tsx,MacroSensitivity.tsx,Securities.tsx}`, every `report/leads/*.tsx` not listed above, `components/chart/*` except `ChartFrame.tsx`, `web/src/styles/clean-sheet-modules.css`, `clean-sheet-report.css` (classes only) | S3 | — |
+| `web/src/pages/library/parts/ModuleNav.tsx` (`StageNav`, the report's "On this page" list; `pages/library/Module.tsx` mounts its `ModuleNav`) | S3 (T10, the jump menu; coordinator ruling, 2026-12-01) | — |
 | `report/leads/foundation/CashLadder.tsx` (S7's new ladder steps reach it through `foundationData.ts`; a change the card needs to draw them is S3's, in L-S3b), `InterestCover.tsx` (it draws a change word: S3's T11), `DebtStack.tsx`, `EbitdaBridge.tsx`, `Maturity.tsx`, `NetDebt.tsx`, `Segments.tsx` (slot sizes: S3's T4), with their `*Geometry.ts` files and tests | S3 for each of the seven; no session edits them in Phase A (S2 changes how the kit draws their notes, not these files) | — |
 | `report/leads/kit/changes.ts` | nobody: frozen as built, with `changeText` (§5a) | nobody |
 | `src/deploy_workflow/market_file.py`, new RV book, BICS, matching and OpenFIGI modules under `src/deploy_workflow/`, their tests, `tests/fixtures/market-data/`, `tools/synthetic_market_data.py` | S4 | — |
@@ -261,6 +263,35 @@ and the second touches it only in Phase B after the first has landed. Paths were
 | new folder `web/src/pages/connected/coverageBento/` (name proposed) | S6 | — |
 | `web/src/pages/connected/Coverage.tsx`, `coverage/**`, `coverageData.ts`, `web/src/styles/clean-sheet-coverage.css`, the Coverage check in `web/scripts/connected-proof.mjs`, the Fallow guard in `.github/workflows/checks.yml` | Wave 4 until L-R16 | S6, in Phase B |
 | `src/deploy_workflow/owners/cpos_launch_tables.py`, `src/deploy_workflow/credit_os/handoff_fields.py`, `proof/handoffs/*.md` except `CP-5.md`, the output regenerated from S7's handoff edits (`report/leads/fixtures/**` except CP-5's files, and the entries of `report/leads/proof.fixture.ts` other than CP-5's), the module method texts (paths not confirmed; S7's controller locates them), new `web/src/utils/periodKinds.ts` | S7 | — |
+
+**Overview's other files** (coordinator ruling on the S0 review, 2026-12-01). Six files
+under `report/overview/` had no owner. S2 is the first session whose Phase A work reaches
+them and no other session has a task that edits one, so all six are S2's:
+
+- What S2's T6 tiles need: `StructureRow.tsx`, which draws Overview's two figure tiles
+  ("Maturity wall" and "Capital structure by rank") through S2's `figureTile.tsx`;
+  `figureParts.tsx`, the source control, key and gap note those tiles carry; `figureData.ts`,
+  the readers they take their figures from; and `marks.tsx`, which holds the `Slope` that
+  S2's `leads/foundation/EarningsDebt.tsx` draws (T6 replaces that card's right column; its
+  marks stay).
+- Not T6: `DatesRow.tsx` and `JudgementRow.tsx`. They draw through S2's `Tile.tsx`, and
+  `JudgementRow.tsx` through `OverviewPassage.tsx`, so they are S2's where T7 (caveats,
+  the grey empty squares) or T8 (findings) needs a change in them.
+
+S1's `StressRow.tsx` and `stressData.ts` and S3's lead files import from `figureParts.tsx`,
+`figureData.ts` and `marks.tsx`, so their export names and signatures stay as built; a need
+to change one is reported, not made. The S2 brief lists the six.
+
+`StressRow.tsx` draws through `FigureTile` too. It is S1's in Phase A and S2's in Phase B,
+after L-S1b, for T6's `FigureTile` → `MetricTile` change and nothing else; so L-S2b needs
+L-S1b as well (§4).
+
+The thirteen other source files under `report/overview/` have no owner:
+`category.ts`, `chartText.ts`, `decision.ts`, `drawnFigures.ts`, `markLayout.ts`,
+`notes.tsx`, `pathLayout.ts`, `read.ts`, `reason.tsx`, `structureData.ts`, `svgScale.ts`,
+`traceLine.ts` and `useFrameWidth.ts`. A session that needs to change
+one reports it and the coordinator assigns it; until then no session edits one. Importing
+from them needs no owner.
 
 **Regenerated answer-key inputs** (coordinator ruling after `/advisor`). The session that edits
 a proof handoff owns the output regenerated from it and nothing else there: S3 for `CP-5.md`, S7
@@ -400,6 +431,14 @@ name, so a new export name is checked with `git grep` before it is added.
    A conflict goes to `mx-feature` under a short brief. A landing that fails a check or is not
    green gets no row in the log: the coordinator messages the session with the finding, and a
    fault already pushed is repaired by a new commit (`mx-feature`), never by a force-push.
+
+   **`AGENTS.md` change 1 is approved (owner, 2026-12-01; relayed by the lead coordinator from
+   the owner's card answer).** Its wording is in `01-ruling-design-grill.md`, "The
+   `AGENTS.md` change this needs", item 1. The hold the S0 review put on L-S4b and L-S6b is
+   lifted: both land on green like any other landing. The lead coordinator puts the approved
+   wording into `AGENTS.md` on `design/base` before L-S4b lands;
+   `grep -n 'RV book workbook as saved' AGENTS.md` shows whether it is in. No session edits
+   `AGENTS.md`.
 5. **Order (contract first).** S0 docs (done, the first row of `landings.md`); L-S1a; then, as
    each is ready, L-S1b, L-S3a, L-S7a, L-S4a, L-S5a, L-S6a; L-S2a; L-S2b; L-S7b; L-R16 when
    Wave 4 reports and the owner confirms; L-S4b; L-S3b and L-S5b; L-S6b last. If L-S1a and
@@ -411,10 +450,13 @@ name, so a new export name is checked with `git grep` before it is added.
    the `design/base` diff (fixes to `mx-feature`); the Impeccable critique of the rendered
    pages; the fidelity check, recorded in `VERIFICATION.md`; then the one whole-branch pre-merge
    review (§8). PR 298 is on `main` (`656cc6b67`), so nothing waits on it: merge `origin/main`
-   into `design/base`, delete `docs/superpowers/design-grill/reports/` from `design/base` if any
-   report reached it (the final PR carries none), rerun the gates and the browser proof, open
-   the final PR `design/base` → `main`, run `/code-review` on it and act only on High or Medium
-   findings. The PR manager merges on the owner's word.
+   into `design/base`; remove `docs/superpowers/design-grill/briefs/`, `landings.md` and, if any
+   report reached it, `reports/` from `design/base` (O-23, owner, 2026-12-01: keep rulings,
+   drop briefs; `01`, `02` and `03` stay as the decision record, and
+   `declared-inputs-21st.md`, which they cite and the ruling does not name, stays unless the
+   owner says otherwise); rerun the gates and the browser proof, open the final PR
+   `design/base` → `main`, run `/code-review` on it and act only on High or Medium findings.
+   The PR manager merges on the owner's word.
 
 The 800-line PR cap of the global rules cannot hold for the final PR; owner to decide whether
 it is exempt. Each task still aims to stay small.
@@ -521,9 +563,10 @@ An empty search does not prove nothing exists.
 - The work-PC Outlook `.eml` test (O-3).
 - The two BDP columns on the work PC (O-28).
 - "R16 done": the branch or commit, the route onto `design/base`, and R18 (O-4).
-- Every other open item in `01-ruling-design-grill.md` (O-7 to O-11, O-13 to O-23, O-25, O-29;
-  O-5, O-6 and O-24 are ruled, §0), the `AGENTS.md` wording there, and the proposed values
-  marked in `02-spec-amendments.md`.
+- Every other open item in `01-ruling-design-grill.md` (O-7 to O-11, O-13 to O-22, O-25, O-29;
+  O-5, O-6 and O-24 are ruled, §0, and O-23, §6 step 7), `AGENTS.md` changes 2 and 3 there
+  (the first is approved, §6 step 4), and the proposed values marked in
+  `02-spec-amendments.md`.
 - Whether S7's reconciliation check ever does more than record a flag (§0 point 13: the interim
   rule stands until the owner says otherwise).
 - The deferred PR 298 findings that no ruling covers (§2a).
@@ -543,8 +586,9 @@ default, the brief says stop.
 4. The whole-branch review has no open High or Medium finding. Low and Info findings are fixed
    in one batch or listed for the owner.
 5. PR 298 is on `main` (done: `656cc6b67`, 2026-12-01); `origin/main` is merged into
-   `design/base`; the final PR carries no `reports/` folder and has passed `/code-review`; the
-   owner has given the word; the PR manager has merged it.
+   `design/base`; the final PR carries `01`, `02` and `03` of `docs/superpowers/design-grill/`
+   and no `briefs/`, `reports/` or `landings.md` (O-23, §6 step 7), and has passed
+   `/code-review`; the owner has given the word; the PR manager has merged it.
 6. Every task has its ledger line and `VERIFICATION.md` is under its cap.
 7. The work-PC pack has passed each stage in order, function before visuals, including the
    Outlook test.

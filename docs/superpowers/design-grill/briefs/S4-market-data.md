@@ -64,6 +64,13 @@ Merge `origin/design/base` into your branch first and state "merge conflicts: ye
 
 Phase B lands as **L-S4b**. S5 and S6 wait for it.
 
+**`AGENTS.md` change 1 is approved (owner, 2026-12-01; relayed by the lead coordinator).** It
+is the delivery bullet's clause that lets Coverage read the desk's RV book workbook as saved,
+map its sector tabs to BICS by an admin-edited table and record OpenFIGI flags without
+changing any identifier (`01-ruling-design-grill.md`, "The `AGENTS.md` change this needs",
+item 1). L-S4b lands on green like any other landing. The lead coordinator puts the wording
+into `AGENTS.md` on `design/base`; you do not edit `AGENTS.md`.
+
 Owner rulings and their defaults until ruled:
 
 | Open | Default you build |
@@ -76,13 +83,14 @@ Owner rulings and their defaults until ruled:
 | when the check runs | an admin button after a read; nothing automatic; the switch is off until an admin turns it on |
 | the name comparison | trimmed and case-folded equality, as `market_file._name` does today; no punctuation or suffix stripping |
 | `.xlsm` | not accepted |
-| `.csv` | not accepted: ruled by spec §6.2 (G-21), not a default |
+| `.csv` | not accepted as the RV book: ruled by spec §6.2 (G-21), not a default. The check is the new `validate_rv_book_path` (T1); the old flat read keeps `.csv` until T5 |
 
 ## Owned files
 
 Phase A:
 
-- `src/deploy_workflow/market_file.py`
+- `src/deploy_workflow/market_file.py` (additions only in Phase A: `validate_path`,
+  `read_market_file` and `match_market_rows` keep today's behaviour until T5; see T1)
 - new modules under `src/deploy_workflow/` for the RV book reader, the BICS mapping, matching and
   the OpenFIGI client (names yours; put them in the report)
 - their tests under `tests/`, including a helper that builds a workbook at test time
@@ -92,6 +100,8 @@ Phase A:
 Phase B:
 
 - `react_frontend/market.py`, `react_frontend/coverage_market.py` (additive reply fields)
+- `tests/test_market_file.py`, `tests/test_market_desk.py` (T5 only, where the flat read is
+  removed; not edited in Phase A)
 - `web/src/pages/connected/MarketFileSettings.tsx`, `web/src/clean-sheet/AdminConsole.tsx`
 
 ## Must not touch
@@ -125,16 +135,31 @@ shows "unknown" or "no-license", and never a version built from memory. Report i
    - Open through the existing validated, read-only path (absolute, a regular file, no link,
      size cap). Read each cell's saved value with `reading(cached_formulas=True)`. Never
      recalculate, refresh or write.
-   - The RV book path takes a workbook only (spec §6.2): a `.csv` path is rejected.
-     `validate_path` in `market_file.py` accepts `.csv` today, so this starts with a test that
-     fails because a `.csv` RV book path is accepted; then it raises `MarketFileError`. The
-     `.csv` sheets under `tests/fixtures/market-data/` only feed the workbook a test builds;
-     none is read as the RV book.
-   - Whether the old flat-file read (one row per instrument) is removed follows G-21, which
-     replaces that layout: what G-21 replaces goes, with the tests that pinned it changed only
-     where G-21 is named beside them. `react_frontend/market.py` calls it and is closed until
-     L-R16, so where a closed file still needs the old path in Phase A, leave it in place,
-     remove it in T5 and say so in your report.
+   - The RV book path takes a workbook only (spec §6.2): a `.csv` path is rejected. The check
+     is a new function in `src/deploy_workflow/market_file.py`, proposed name
+     `validate_rv_book_path` (coordinator ruling on the S0 review, 2026-12-01). It makes
+     `validate_path`'s checks (absolute, no parent traversal, no link, a regular file) and
+     accepts `.xlsx` only: a `.csv` path, in any letter case, raises `MarketFileError`. Key
+     item 13's test is written first and targets this function. The `.csv` sheets under
+     `tests/fixtures/market-data/` only feed the workbook a test builds; none is read as the
+     RV book.
+   - `validate_path` itself does not change in Phase A: it still accepts `.csv` and `.xlsx`.
+     Its callers at `ad26de050`
+     (`git grep -n 'def validate_path\|validate_path(' -- src react_frontend tests`):
+     - `react_frontend/market.py:208`, in `Desk.configure` (closed until L-R16);
+     - `src/deploy_workflow/market_file.py:217`, in `read_market_file`, the old flat read,
+       which `react_frontend/market.py:160` (`_store_result`) calls;
+     - `src/deploy_workflow/market_file.py:110`, in `_read_bytes`, the same-file check on
+       Windows;
+     - `tests/test_market_file.py:134` and `:136`
+       (`test_path_must_be_absolute_regular_and_have_no_link_components`).
+
+     `tests/test_market_desk.py` reaches it through `Desk`, with `.csv` files (lines 23, 67,
+     68 and 97). So in Phase A `validate_path`, `read_market_file` and
+     `react_frontend/market.py` keep today's behaviour, and `tests/test_market_file.py` and
+     `tests/test_market_desk.py` are not edited. G-21 replaces the flat read (one row per
+     instrument): it goes in T5 (Phase B), together with `validate_path`'s `.csv` branch and
+     these callers, and your report says so.
    - For every sheet, find the issuer table by header name (`02` §6.2: the header list and the
      forms that count as one header). Return per tab either its rows or one stated result:
      "no issuer table", "peer layout: not read", or "header changed: missing <headers>".
@@ -150,7 +175,9 @@ shows "unknown" or "no-license", and never a version built from memory. Report i
 3. **T3 Matching (G-22).** `mx-feature`. Borrower Name, then Company, then an admin alias; no
    fuzzy match; a name that matches two issuers stays unmatched. The matched row's Bloomberg ID
    and FIGI are returned for storing. This replaces the CIK and ticker steps of
-   `match_market_rows` for RV book rows.
+   `match_market_rows` for RV book rows. It is a new function: `match_market_rows` itself is
+   not changed in Phase A, because `react_frontend/market.py:311` (closed until L-R16) and
+   `tests/test_market_file.py:188` call it.
 4. **T4 OpenFIGI client (G-23).** `mx-feature`; `mx-precise` then `mx-adversary`.
    - Standard library only. A fixed endpoint constant; no URL from input. TLS verification on;
      a timeout; no redirect to another host; a cap on response size; the reply's shape checked
@@ -174,6 +201,13 @@ shows "unknown" or "no-license", and never a version built from memory. Report i
    the reason; a file that cannot be read keeps all last good data and records the error; a
    value is stale after one missed read. The application never triggers a refresh of the
    workbook.
+   This task also removes what G-21 replaces and Phase A left in place (T1): the flat read
+   (`read_market_file` and the flat-file readers behind it) and `validate_path`'s `.csv`
+   branch. Their uses in `react_frontend/market.py` (`Desk.configure` at line 208,
+   `_store_result` at 160, the `match_market_rows` call at 311; line numbers at
+   `ad26de050`) move to `validate_rv_book_path`, the RV book reader and T3's matching.
+   `tests/test_market_file.py` and `tests/test_market_desk.py` change here and nowhere
+   earlier, each changed expectation with G-21 named beside it.
 6. **T6 Reply fields.** `mx-feature`. Add to the Coverage reply, additively: sector L1, L2, L3
    and Sub-Group per issuer; the RV-book market fields; the sector-average and index-statistics
    blocks; the read time. Put every field name in your report: S5 and S6 build on them.
@@ -287,7 +321,10 @@ A workbook built at test time from `tests/fixtures/market-data/*.csv`, one sheet
     workbook writer under `src/`, no credential file).
 13. A path ending `.csv`, in any letter case, given as the RV book raises `MarketFileError` and
     nothing is read; the same sheets built into an `.xlsx` read as item 1 says. The test is
-    written first and fails on today's `validate_path`.
+    written first, in a new test file, and targets `validate_rv_book_path` (T1). Its first
+    run must fail because a `.csv` path is accepted (the function at that point making only
+    `validate_path`'s checks), not because the name is missing. `validate_path`,
+    `tests/test_market_file.py` and `tests/test_market_desk.py` are not changed for it.
 
 ## Acceptance (browser; Phase B)
 
@@ -302,12 +339,17 @@ RV book through the admin page, at 1440, 1280 and 1024 px, in Light, Dark and Di
   Communications · Telecommunications.
 - A reader account sees no admin section and no file path anywhere.
 - The render check, once per theme, exits 0; you look at the PNGs in `<dir>` and name them in
-  the report. The admin page is not a report page: give its own path. Phase B starts after
-  L-S1a, so `--theme` exists.
+  the report. The admin page is not a report page. Its path is `/settings#market-file`:
+  Account & settings is `/settings` (`web/src/pages/connected/ConnectedApp.tsx`), and its
+  admin-only section, `MarketFileSettings`, carries the id `market-file`
+  (`AccountSettings.tsx` mounts it for an admin). `/admin` is the Admin console
+  (`web/src/clean-sheet/AdminConsole.tsx`), which today holds only a link to that section;
+  if T7 draws anything on `/admin`, pass that path too. Phase B starts after L-S1a, so
+  `--theme` exists.
 
   ```bash
   node docs/design/preview/check-render.cjs --out <dir> --widths 1440,1280,1024 --stress \
-    --theme <theme> "<the admin page's path>"
+    --theme <theme> "/settings#market-file"
   ```
 
 The Impeccable critique is required by `AGENTS.md`; if the skill is absent, say so and the
@@ -439,5 +481,8 @@ Not verified: the real RV book (seen only in screenshots: its file type, header 
 and second layout); the BDP field names; R15's reply shape, which Phase B
 extends (not on `design/base` when this was written); whether `mutmut` is available in the cloud
 container; the OpenFIGI docs were read from one page that shows no version date, and its text and
-sample disagree on the key for a not-found job; which callers and tests still use the flat-file
-read that G-21 replaces; which L2 the owner's two Financials names take.
+sample disagree on the key for a not-found job; that the callers of `validate_path`, the flat
+read and `match_market_rows` named in T1, T3 and T5 are still the only ones when Phase B
+starts (read at `ad26de050`; R16 changes `react_frontend/market.py`); that the render check
+reaches `/settings#market-file` signed in as an admin (the section is drawn for an admin
+only; not run); which L2 the owner's two Financials names take.

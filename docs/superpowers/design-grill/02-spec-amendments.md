@@ -742,9 +742,9 @@ In item 2 (**Gap severity**), append:
 > One gap reader serves every count and list: the module's source icon, the Clearance card,
 > Evidence › Trust and What's missing. A count is the number of rows that reader returns for a
 > severity. A count the module writes (for example in "Confidence inputs") is never drawn as the
-> count; how a disagreeing written count is shown is owner to decide (O-6). The reader reads
-> every table that any of these lists reads on `design/base` when the fix starts (the union), so no gap
-> listed today drops out.
+> count; a written count that disagrees is not drawn on any page and is kept in Evidence › Audit
+> only (O-6, owner, 2026-12-01). The reader reads every table that any of these lists reads on
+> `design/base` when the fix starts (the union), so no gap listed today drops out.
 
 In item 3's table, Financial foundation row, add: "working capital; enterprise value; equity
 value" (which module writes EV and equity, on what basis, and whether it also writes each
@@ -1137,8 +1137,13 @@ Owner rulings of 2026-12-01 applied:
   Adjusted EBITDA, or from Reported EBITDA, labelled as such, in a year with no Adjusted
   EBITDA)".
 
-Not verified: every 21st.dev URL and licence (none opened); the OpenFIGI endpoint, header name
-and limits; the BDP field names; the RV book's real file type, header rows and tab list; the
+Not verified: 21st.dev component source code and props (the S1 to S7 pages were fetched on
+2026-12-01, `declared-inputs-21st.md`; none showed source code or props; the gauge page
+returned 404 and the work-PC pages were not fetched) and the licences shown there as
+"unknown" or "no-license"; the OpenFIGI endpoint, header name and limits against a live
+request (they were fetched on 2026-12-01 into S4's Declared inputs,
+`briefs/S4-market-data.md`, from one page that shows no version date; no request was made);
+the BDP field names; the RV book's real file type, header rows and tab list; the
 proposed px values on a rendered page; that the existing contrast test can hold three themes
 without restructuring; R16's final layout (not finished when this was written). For the S0
 corrections: no code was run against §1.9.8 or §1.9.9 (that `DataTable` can be built on `Table`

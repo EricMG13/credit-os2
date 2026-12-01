@@ -11,4 +11,4 @@ A landing a session waits for has landed when its row is here. The SHA is the ti
 
 | Landing | design/base SHA | Date | Notes |
 |---|---|---|---|
-| S0 | (this commit) | 2026-12-01 | design-grill documents committed |
+| S0 | `ad26de050` | 2026-12-01 | design-grill documents committed; the tip after the S0 fixes (`e025093e0`) and the merge of `origin/main` `c21970951` |

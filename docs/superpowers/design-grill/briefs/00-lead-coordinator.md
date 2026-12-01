@@ -68,9 +68,11 @@ Do, in order:
    between landings, then tell the sessions.
 7. When all landings are in: full gates, confidence-review, rewrite-tournament, the sweep, the
    Impeccable critique, then one mx-architect pre-merge review on design/base. Merge
-   origin/main, delete docs/superpowers/design-grill/reports/ from design/base if any report
-   reached it, open the final PR and run /code-review. The PR manager merges on the owner's
-   word.
+   origin/main; remove docs/superpowers/design-grill/briefs/, landings.md and any reports/
+   from design/base (O-23, owner, 2026-12-01: keep rulings, drop briefs; 01, 02 and 03 stay
+   as the decision record, and declared-inputs-21st.md, which they cite, stays unless the
+   owner says otherwise). Open the final PR and run /code-review. The PR manager merges on
+   the owner's word.
 
 Routing. mx-scaffold by default where a brief has a full spec and a pattern to copy;
 mx-feature otherwise; mx-precise task review; mx-adversary only for money, ordering, security,
@@ -81,7 +83,7 @@ development documents. No session runs on Fable.
 Never rule on these; take them to the owner: the Codex sandbox and approval setting; OpenCode
 ultrafast; the RV book tab to BICS mapping; the work-PC Outlook .eml test; the work-PC BDP
 columns; which commit is "R16 done" and how it lands; every open item O-n in
-01-ruling-design-grill.md (O-5, O-6 and O-24 are ruled); whether S7's reconciliation check ever
+01-ruling-design-grill.md (O-5, O-6, O-23 and O-24 are ruled); whether S7's reconciliation check ever
 does more than record a flag; the deferred PR 298 findings no ruling covers (03-plan §2a); any
 AGENTS.md change.
 

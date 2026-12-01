@@ -18,8 +18,9 @@ text changes are in `02-spec-amendments.md`; the plan is `03-plan.md`.
 
 Once committed this record lives on `design/base` at
 `docs/superpowers/design-grill/01-ruling-design-grill.md`, beside `02-spec-amendments.md`,
-`03-plan.md` and `briefs/`. Whether it also needs an entry under `docs/rulings/`, where the
-repo's other decision records sit, is O-23.
+`03-plan.md` and `briefs/`. O-23 is ruled (owner, 2026-12-01): this record, `02` and `03` stay
+on `main` as the decision record, and `briefs/`, `reports/` and `landings.md` are removed from
+`design/base` before the final PR. The ruling names no entry under `docs/rulings/`.
 
 It amends `docs/rulings/2026-11-30-redo-review.md` (decisions `D-n`) and
 `docs/superpowers/specs/2026-11-30-redo-redesign.md` (sections `§n`), both read at
@@ -504,10 +505,14 @@ Found while writing (owner to decide):
   today (the notes call it "more of level 3"). G-20 sets L1 and L2 from BICS and L3 from the RV
   book Sub-Sector. Owner to decide what is shown for an issuer the RV book does not hold: only
   "Unclassified", or the run's own sector as L3.
-- **O-23 Where these documents live.** The project `CLAUDE.md` says briefs live in
-  `.superpowers/sdd/<plan>/` and are never committed. This plan commits them under
-  `docs/superpowers/design-grill/` so cloud sessions can read them. Owner to confirm, and to say
-  whether this record also needs an entry under `docs/rulings/`.
+- **O-23 Ruled (owner, 2026-12-01): keep rulings, drop briefs.** `01-ruling-design-grill.md`,
+  `02-spec-amendments.md` and `03-plan.md` stay on `main` as the decision record. `briefs/`,
+  `reports/` and `landings.md` are removed from `design/base` before the final PR. The
+  question was that the project `CLAUDE.md` says briefs live in `.superpowers/sdd/<plan>/`
+  and are never committed, while this plan commits them under
+  `docs/superpowers/design-grill/` so cloud sessions can read them. The ruling names neither
+  `declared-inputs-21st.md`, which these three documents cite, nor an entry under
+  `docs/rulings/`. Relayed by the lead coordinator from the owner's card answer.
 - **O-24 Ruled (owner, 2026-12-01): land on green.** The lead coordinator lands each ready
   landing on `design/base` once its diff read, answer-key check, ownership and drift checks pass
   and its gates exit 0, then reports it. No separate word is needed for a landing. Merging
@@ -554,7 +559,11 @@ Three changes. The wording is the recording session's. `AGENTS.md` is 194 lines 
 1. The delivery bullet's third exception names "the admin's market file". Proposed replacement
    for that clause: "Coverage may also read the desk's RV book workbook as saved, map its sector
    tabs to BICS by an admin-edited table, and record OpenFIGI flags without changing any
-   identifier".
+   identifier". **Approved as worded (owner, 2026-12-01)**; relayed by the lead coordinator
+   from the owner's card answer. Putting it into `AGENTS.md` is the lead coordinator's step
+   (`03-plan.md` §6 step 4); `grep -n 'RV book workbook as saved' AGENTS.md` shows whether it
+   is in. The same clause of `AGENTS.md` also carries the period-group, composite-rating and
+   fitted-line permissions, which change 1 neither names nor removes.
 2. The reader bullet says the Deliverables page "is tiles only (a file download, or a purpose
    report opened in the print dialog) and shows no contents of the files". Proposed replacement:
    "is tiles and the Thesis composer: the analyst's own thesis text and a preview of the Credit
@@ -564,7 +573,8 @@ Three changes. The wording is the recording session's. `AGENTS.md` is 194 lines 
    the Thesis export is that workbook (O-21). A PDF export of it needs the owner's word, because
    R3 of the 2026-11-25 ruling dropped the Credit Snapshot PDF.
 
-None is applied until the owner approves it. Changes 2 and 3 wait for the work-PC phase.
+Change 1 is approved (item 1). Changes 2 and 3 are not approved and are not applied; they
+wait for the work-PC phase.
 
 ## Evidence scope
 
@@ -574,6 +584,11 @@ and tab list are not verified. Paid execution stays a separate, explicit action.
 
 Not verified: the build that served the screenshots; the cause of Evidence › Trust's "No gaps
 recorded"; whether G-16 still reproduces on `cb32b513d` (source was read, nothing was run); the
-OpenFIGI limits and the BDP field names; any 21st.dev page or licence (none was opened); whether
+BDP field names; the OpenFIGI limits against a live request (they were fetched on 2026-12-01
+into S4's Declared inputs, `briefs/S4-market-data.md`, from one page that shows no version
+date; no request was made); 21st.dev component source code and props (the S1 to
+S7 pages were fetched on 2026-12-01, `declared-inputs-21st.md`; none showed source code or
+props; the gauge page returned 404 and the work-PC pages were not fetched) and the licences
+shown there as "unknown" or "no-license"; whether
 the tracked Northbridge run shows each acceptance value as written (no browser was run); the
 order in which the owner made G-4 and the lead-less prose ruling.

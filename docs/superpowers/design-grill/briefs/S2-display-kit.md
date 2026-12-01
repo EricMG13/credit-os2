@@ -59,6 +59,7 @@ Merge `origin/design/base` into your branch first and state "merge conflicts: ye
 | Waits for | Then you |
 |---|---|
 | **L-S1a** (S1 tokens and themes) | run the full web gates and the render check in three themes; fix what they find; mark **L-S2a** ready (tasks T1 to T5 and T12) |
+| **L-S1b** (S1 quick wins) | make T6's `FigureTile` → `MetricTile` change in `report/overview/StressRow.tsx`, and nothing else in that file (it is S1's until then); **L-S2b** is not ready before this is in |
 | **L-S3a** (S3 gap reader) | take the module's gap and limitation counts from S3's reader (its rows are §1.9.9; its export names are in `reports/S3.md`); take your CP-5 snapshot (L-S3a adds two sections to the tracked `CP-5.md`); move the limitations grid into `report/EvidenceGaps.tsx`; mark **L-S2b** ready (tasks T6 to T11 and T13) |
 
 You supply L-S2a, which S3, S4, S5 and S6 wait for, and L-S2b, which S3 waits for. L-S2a is on
@@ -79,6 +80,14 @@ the critical path: finish T1 to T5 and T12 first.
   built, with `changeText`)
 - `web/src/pages/connected/report/overview/{Tile,figureTile,OverviewCreditGauges,LimitsRow,CallRow,OverviewPassage}.tsx`,
   `overview/creditGaugeData.ts`
+- `web/src/pages/connected/report/overview/{figureParts.tsx,figureData.ts,StructureRow.tsx,DatesRow.tsx,JudgementRow.tsx,marks.tsx}`
+  (coordinator ruling on the S0 review, 2026-12-01; `03-plan.md` §5 says which task needs
+  which). S1's and S3's files import from `figureParts.tsx`, `figureData.ts` and `marks.tsx`:
+  their export names and signatures stay as built, and a need to change one is reported, not
+  made. The other helpers under `report/overview/` have no owner: report a need to change
+  one and the coordinator assigns it.
+- Phase B only, after L-S1b: `web/src/pages/connected/report/overview/StressRow.tsx`, for
+  T6's `FigureTile` → `MetricTile` change and nothing else (S1's in Phase A).
 - `web/src/pages/connected/report/leads/foundation/{Gauges,Margins,EarningsDebt}.tsx`,
   `report/leads/earningsDelta.tsx`, `report/leads/modelLead.tsx`
 - `web/src/pages/connected/report/leads/securityMatrix.tsx` (chip colours only; its structure is
