@@ -565,7 +565,9 @@ class _AppRoutes(NamedTuple):
 def _library_issuers(layout: Layout) -> list[Any]:
     scope = _admitted_scope(layout, None)
     return screens.library_issuers(
-        market.issuer_identities(scope, None), screens.library_details(scope)
+        market.issuer_identities(scope, None),
+        screens.library_details(scope),
+        screens.library_runs(scope),
     )
 
 

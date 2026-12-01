@@ -426,7 +426,7 @@ def evaluate(
             note("left", key, f"{gone} left {screen['name']}")
     if baseline.get("group") == view.group:  # a different period is not a crossing
         for key, message in _crossings(
-            notify["levels"], view.labels, values, baseline["values"], now_members | before
+            notify["levels"], view, values, baseline["values"], now_members | before
         ):
             note("level", key, message)
     if notify["news"]:
@@ -443,19 +443,30 @@ def evaluate(
     return state, notes
 
 
+def _unit_suffix(unit: str) -> str:
+    """How a figure's stated unit follows its number: x and % tight, MULTIPLE read as x, any other
+    unit as written after a space, none as nothing."""
+    if unit in ("x", "%"):
+        return unit
+    if unit == "MULTIPLE":
+        return "x"
+    return f" {unit}" if unit else ""
+
+
 def _crossings(
     levels: Sequence[Mapping[str, str]],
-    labels: Mapping[str, Mapping[str, Any]],
+    view: _Reply,
     values: Mapping[str, Mapping[str, str]],
     before: Mapping[str, Mapping[str, str]],
     issuers_seen: set[str],
 ) -> Iterator[tuple[str, str]]:
     """(issuer, message) for each issuer that was a member before or is now, whose figure moved
     from not-on-the-side to the chosen side of a level; the figure at the boundary, or a missing
-    one, is not on either side."""
+    one, is not on either side. The message names the figure now and the level, in the figure's
+    stated unit: "interest cover 1.95x, crossed below 2.00x"."""
     for level in levels:
         field, op, line = level["field"], level["op"], Decimal(level["level"])
-        label = labels.get(field, {}).get("label", field)
+        label = view.labels.get(field, {}).get("label", field)
         for key in sorted(issuers_seen):
             new, old = values[field].get(key), before.get(field, {}).get(key)
             if new is None or old is None:
@@ -463,7 +474,9 @@ def _crossings(
             if _side(op, Decimal(new.replace(",", "")), line) and not _side(
                 op, Decimal(old.replace(",", "")), line
             ):
-                yield key, f"{label} crossed {op} {level['level']}"
+                cell = view.cell(field, key)
+                unit = _unit_suffix(cell[1]) if cell is not None else ""
+                yield key, f"{label} {new}{unit}, crossed {op} {level['level']}{unit}"
 
 
 def evaluate_all(
@@ -736,21 +749,30 @@ def reply(
 
 
 def library_issuers(
-    identities: Sequence[Any], details: Mapping[str, str] | None = None
+    identities: Sequence[Any],
+    details: Mapping[str, str] | None = None,
+    runs: Mapping[str, tuple[str, str]] | None = None,
 ) -> list[issuers.LibraryIssuer]:
     """Library issuers for linking from `market.issuer_identities(publication, None)`; `details`
-    (`library_details`) says by key which run each stands for."""
+    (`library_details`) says by key which run each stands for, and `runs` (`library_runs`) the
+    same run's pathway id and date apart."""
     return [
         issuers.LibraryIssuer(
-            i.key, i.name, i.cik, i.ticker, tuple(i.aliases), (details or {}).get(i.key, "")
+            i.key,
+            i.name,
+            i.cik,
+            i.ticker,
+            tuple(i.aliases),
+            (details or {}).get(i.key, ""),
+            *(runs or {}).get(i.key, ("", "")),
         )
         for i in identities
     ]
 
 
-def library_details(publication: Mapping[str, Any] | None) -> dict[str, str]:
-    """For each Library key, `pathway, as of date` of its latest published run: what tells two
-    issuers of one name apart in the Admin's link choices."""
+def library_runs(publication: Mapping[str, Any] | None) -> dict[str, tuple[str, str]]:
+    """For each Library key, the (pathway id, as-of date) of its latest published run; the date
+    is empty where the catalogue has none, and the pathway reads "pathway not recorded"."""
     if publication is None:
         return {}
     by_folder = {row["folder"]: row for row in publication["workspace"]["runs"].values()}
@@ -763,9 +785,15 @@ def library_details(publication: Mapping[str, Any] | None) -> dict[str, str]:
         date = str(entry.get("date") or "")
         if key not in latest or date > latest[key][0]:
             latest[key] = (date, str(record.get("pathway") or "pathway not recorded"))
+    return {key: (pathway, date) for key, (date, pathway) in latest.items()}
+
+
+def library_details(publication: Mapping[str, Any] | None) -> dict[str, str]:
+    """For each Library key, `pathway, as of date` of its latest published run: what tells two
+    issuers of one name apart in the Admin's link choices."""
     return {
         key: f"{pathway}, as of {date}" if date else pathway
-        for key, (date, pathway) in latest.items()
+        for key, (pathway, date) in library_runs(publication).items()
     }
 
 
@@ -775,6 +803,8 @@ def library_choices(held: Sequence[issuers.LibraryIssuer]) -> list[dict[str, str
     names = [one.name.casefold() for one in held]
     return [
         {"key": one.key, "name": one.name}
+        | ({"pathway": one.pathway} if one.pathway else {})
+        | ({"asOf": one.as_of} if one.as_of else {})
         | (
             {"detail": ", ".join(p for p in (one.key, one.detail) if p)}
             if names.count(one.name.casefold()) > 1
@@ -837,7 +867,13 @@ def links_reply(
             # How each link was made, by Signal issuer id: explicit, CIK, ticker or name.
             "via": via,
             "unmatched": [
-                {"id": one.id, "name": one.name, "aliases": list(one.aliases), "cik": one.cik}
+                {
+                    "id": one.id,
+                    "name": one.name,
+                    "aliases": list(one.aliases),
+                    "cik": one.cik,
+                    "why": issuers.unmatched_reason(one, held),
+                }
                 for one in issuers.unmatched(listed, held)
             ],
             "library": library_choices(list(once.values())),

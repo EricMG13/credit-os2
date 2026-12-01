@@ -480,6 +480,8 @@ class LibraryIssuer:
     ticker: str = ""
     aliases: tuple[str, ...] = ()
     detail: str = ""  # the latest run's pathway and date; tells issuers of one name apart
+    pathway: str = ""  # that run's pathway id and its as-of date, apart, for the link choices
+    as_of: str = ""
 
 
 def _plain_cik(text: str) -> str:
@@ -508,11 +510,8 @@ def link_via(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str | None:
     return _linked(issuer, library)[1]
 
 
-def _linked(issuer: Issuer, library: Sequence[LibraryIssuer]) -> tuple[str | None, str | None]:
-    if issuer.library_key == UNLINKED:
-        return None, None  # an admin unlinked the automatic link
-    if issuer.library_key is not None:
-        return issuer.library_key, "explicit"
+def _steps(issuer: Issuer, library: Sequence[LibraryIssuer]) -> tuple[tuple[str, set[str]], ...]:
+    """The automatic steps in order, each with the Library keys it finds: CIK, ticker, name."""
     mine = _plain_cik(issuer.cik or "")
 
     def contradicts(one: LibraryIssuer) -> bool:
@@ -520,7 +519,7 @@ def _linked(issuer: Issuer, library: Sequence[LibraryIssuer]) -> tuple[str | Non
         theirs = _plain_cik(one.cik)
         return bool(mine and theirs and theirs != mine)
 
-    steps = (
+    return (
         (
             "CIK",
             {one.key for one in library if mine and _plain_cik(one.cik) == mine},
@@ -546,11 +545,35 @@ def _linked(issuer: Issuer, library: Sequence[LibraryIssuer]) -> tuple[str | Non
             },
         ),
     )
-    for via, keys in steps:
+
+
+def _linked(issuer: Issuer, library: Sequence[LibraryIssuer]) -> tuple[str | None, str | None]:
+    if issuer.library_key == UNLINKED:
+        return None, None  # an admin unlinked the automatic link
+    if issuer.library_key is not None:
+        return issuer.library_key, "explicit"
+    for via, keys in _steps(issuer, library):
         decided, key = _only(keys)
         if decided:
             return key, (via if key is not None else None)
     return None, None
+
+
+_WHAT = {"CIK": "SEC number", "ticker": "ticker", "name": "name"}
+
+
+def unmatched_reason(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str:
+    """The sentence saying why an unmatched issuer has no Library issuer: an Admin unlinked it, a
+    step found several Library issuers (the first such step decides, as in `link_key`), or none."""
+    if issuer.library_key == UNLINKED:
+        return "An Admin unlinked it."
+    for via, keys in _steps(issuer, library):
+        if len(keys) > 1:
+            count = "Two" if len(keys) == 2 else str(len(keys))
+            return f"{count} Library issuers have this {_WHAT[via]}."
+        if keys:
+            break
+    return "No Library issuer has this SEC number, ticker or name."
 
 
 def unlink(db: sqlite3.Connection, issuer_id: int) -> None:

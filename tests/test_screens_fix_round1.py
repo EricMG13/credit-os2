@@ -87,7 +87,7 @@ def test_a_figure_moving_from_minus_two_to_zero_crosses_above_minus_one(tmp_path
     }
     state, _ = screens.evaluate(one, reply([fact(LEV, "a", "-2")]), {}, None)
     _, notes = screens.evaluate(one, reply([fact(LEV, "a", "0")]), {}, state)
-    assert [n["message"] for n in notes] == ["net leverage crossed above -1"]
+    assert [n["message"] for n in notes] == ["net leverage 0, crossed above -1"]
 
 
 # ---- R17-9: trend by the written period labels
@@ -257,7 +257,7 @@ def test_a_crossing_is_told_when_the_same_move_takes_the_issuer_out(tmp_path: Pa
     store.create(1, admin=False, record=record(ranges=MAX4, notify=notify), now=NOW)
     screens.evaluate_all(store, reply([fact(LEV, "a", "3.9")]), {}, NOW)
     screens.evaluate_all(store, reply([fact(LEV, "a", "4.1")]), {}, NOW)
-    assert [n["message"] for n in store.notifications(1)] == ["net leverage crossed above 4.0"]
+    assert [n["message"] for n in store.notifications(1)] == ["net leverage 4.1, crossed above 4.0"]
 
 
 def test_a_market_reply_with_no_read_counts_as_no_market() -> None:
