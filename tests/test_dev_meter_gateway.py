@@ -498,3 +498,61 @@ def test_stream_without_a_completed_event_keeps_the_hold(tmp_path: Path) -> None
     assert len(rows) == 1
     assert rows[0]["accounted_for"] == 0  # no completed event -> unknown usage keeps its hold
     assert rows[0]["actual"] is None
+
+
+def test_reasoning_encrypted_content_is_allowed(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    seen: dict[str, object] = {}
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        seen["body"] = body
+        return 200, {"id": "resp", "usage": {"input_tokens": 1000, "output_tokens": 0}}
+
+    status, _ = handle_responses(
+        cfg(db),
+        {"model": "gpt-test", "input": "hi", "include": ["reasoning.encrypted_content"]},
+        forward=forward,
+    )
+    assert status == 200
+    assert seen["body"]["include"] == ["reasoning.encrypted_content"]  # preserved, not stripped
+    assert ledgers(db)[0]["accounted_for"] == 1
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"tools": [{"type": "web_search"}]},
+        {"tools": [{"type": "computer_use_preview"}]},
+        {"tools": [{"type": "mcp", "server_label": "s"}]},
+        {"input": [{"type": "input_image", "image_url": "https://x/y.png"}]},
+        {
+            "input": [
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_file", "file_id": "f-1"}],
+                }
+            ]
+        },
+    ],
+)
+def test_hosted_tools_and_remote_media_are_refused(tmp_path: Path, extra: object) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    called: list[object] = []
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        called.append(1)
+        return 200, {"id": "resp", "usage": {}}
+
+    status, _ = handle_responses(cfg(db), {"model": "gpt-test", **extra}, forward=forward)
+    assert status == 403
+    assert not called
+    assert ledgers(db) == []
