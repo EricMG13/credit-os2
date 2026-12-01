@@ -8,6 +8,8 @@ import type { LeadProps, ModuleSlotContent } from "./types";
 
 const BASKETS = "Baskets and capacity";
 const CORE = ["Basket", "Type", "Floor", "Share of EBITDA", "Ratio test"] as const;
+const BASKET_HEADERS = [...CORE, "Capacity", "Usage"];
+const VISIBLE = BASKET_HEADERS.map((_name, at) => at);
 const GROWER =
   /^(?:Grower:\s*)?greater of ([A-Z]{3} [\d,.]+ millions?) and (\d+(?:\.\d+)?%)(?: (?:of )?(?:general )?EBITDA)$/i;
 const QUANTITY = /^([\d,]+(?:\.\d+)?) ([A-Z]{3}) (millions?)$/;
@@ -23,8 +25,8 @@ function stated(cell: string) {
 
 function valueOf(cell: string) {
   const value = stated(cell);
-  const amount = QUANTITY.exec(value);
-  return financialCell(amount ? `${amount[2]} ${amount[1]} ${amount[3]}` : value);
+  const [, figure, currency, scale] = QUANTITY.exec(value) ?? [];
+  return financialCell(figure && currency && scale ? `${currency} ${figure} ${scale}` : value);
 }
 
 function legacyFacts(formula: string) {
@@ -43,7 +45,7 @@ function basketTable(entry: OutputEntry): Table | null {
     uniqueColumnOf(table, name),
   );
   if (columns.slice(0, names.length).some((at) => at < 0)) return null;
-  const headers = [...CORE, "Capacity", "Usage", ...(typed ? [] : ["Written formula"])];
+  const headers = [...BASKET_HEADERS, ...(typed ? [] : ["Written formula"])];
   return {
     ...table,
     headers,
@@ -65,9 +67,10 @@ function basketTable(entry: OutputEntry): Table | null {
           valueOf(share),
           stated(test),
           stated(capacity).toLowerCase() === formula.toLowerCase() ? "" : valueOf(capacity),
-          valueOf(usage),
-          ...(typed ? [] : [formula]),
-        ].map((cell) => cell || "–"),
+          /\bnot (?:allocated|attributed|classified) to\b/i.test(usage) ? "" : valueOf(usage),
+        ]
+          .map((cell) => cell || "–")
+          .concat(typed ? [] : [test ? "" : formula]),
       };
     }),
   };
@@ -77,6 +80,9 @@ export function covenantBaskets(lead: LeadProps): ModuleSlotContent | null {
   const { entry } = lead;
   const table = basketTable(entry);
   if (!table) return null;
+  const formulas = new Map(
+    table.rows.map(({ line, cells }) => [line, cells[BASKET_HEADERS.length]]),
+  );
   return {
     sectionLines: slotSections(entry, [table.line]),
     content: (
@@ -84,12 +90,20 @@ export function covenantBaskets(lead: LeadProps): ModuleSlotContent | null {
         <PublishedTable
           table={table}
           heading={`${BASKETS} table`}
+          columns={VISIBLE}
           numeric={new Set([2, 3, 5, 6])}
           traceAt={(line) => traceKey(entry, line)}
           pathway={lead.run.pathway}
-          drawCell={(_column, cell) =>
-            cell === "–" ? <span aria-label="Value not available">–</span> : null
-          }
+          drawCell={(column, cell, line) => {
+            if (cell === "–") return <span aria-label="Value not available">–</span>;
+            const formula = column === 0 ? formulas.get(line) : undefined;
+            return formula ? (
+              <span className="grid gap-1">
+                <span className="font-medium">{cell}</span>
+                <span className="text-caption text-text-secondary">{formula}</span>
+              </span>
+            ) : undefined;
+          }}
           region
         />
         <p className="text-caption text-text-secondary">
