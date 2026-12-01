@@ -469,7 +469,7 @@ def link_story(db: sqlite3.Connection, story_id: int) -> list[int]:
 @dataclass(frozen=True)
 class LibraryIssuer:
     """A Library issuer as linking sees it: the key the application links by, and the names and
-    identifiers the Library holds (Signal itself never reads the Library; the caller supplies it)."""
+    identifiers the Library holds (Signal never reads the Library; the caller supplies it)."""
 
     key: str
     name: str

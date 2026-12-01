@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from deploy_workflow import screens
-from deploy_workflow.screens import Forbidden, Missing, ScreenError, Store
+from deploy_workflow.accounts import screens
+from deploy_workflow.accounts.screens import Forbidden, Missing, ScreenError, Store
 
 NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 GOOD: dict[str, Any] = {

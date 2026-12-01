@@ -17,7 +17,7 @@ import json
 import logging
 import sqlite3
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -26,7 +26,7 @@ from typing import Any
 from urllib.parse import SplitResult
 
 from deploy_workflow import http_base
-from deploy_workflow import screens as store_mod
+from deploy_workflow.accounts import screens as store_mod
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
@@ -187,25 +187,24 @@ def _issuer_ok(
 ) -> bool:
     key = str(issuer["key"])
     latest = (issuer.get("runs") or [{}])[0]
-    if filters["rating"] is not None and not _rating_ok(view, key, filters["rating"]):
-        return False
-    if filters["sector"] and (issuer.get("sector") or "").casefold() not in {
-        s.casefold() for s in filters["sector"]
-    }:
-        return False
-    if filters["pathway"] and latest.get("pathway") not in filters["pathway"]:
-        return False
-    if filters["state"] and latest.get("state") not in filters["state"]:
-        return False
-    if filters["news7d"] and (news.get(key) or {}).get("count7d", 0) < 1:
-        return False
-    if not _instrument_ok(view, key, filters):
-        return False
-    for field, bounds in filters["ranges"].items():
-        if field not in MARKET_MEASURES and not _in_range(view.figure(field, key), bounds):
-            return False
-    trend = filters["trend"]
-    return trend is None or view.trend_word(trend["field"], key, trend["span"]) == trend["word"]
+    sectors = {s.casefold() for s in filters["sector"]}
+    checks = (
+        filters["rating"] is None or _rating_ok(view, key, filters["rating"]),
+        not sectors or (issuer.get("sector") or "").casefold() in sectors,
+        not filters["pathway"] or latest.get("pathway") in filters["pathway"],
+        not filters["state"] or latest.get("state") in filters["state"],
+        not filters["news7d"] or (news.get(key) or {}).get("count7d", 0) >= 1,
+        _instrument_ok(view, key, filters),
+        all(
+            _in_range(view.figure(field, key), bounds)
+            for field, bounds in filters["ranges"].items()
+            if field not in MARKET_MEASURES
+        ),
+        filters["trend"] is None
+        or view.trend_word(filters["trend"]["field"], key, filters["trend"]["span"])
+        == filters["trend"]["word"],
+    )
+    return all(checks)
 
 
 def members(
@@ -287,7 +286,10 @@ def evaluate(
         for key in sorted(before - now_members):
             note("left", key, f"{names.get(key, key)} left {screen['name']}")
     if baseline.get("group") == view.group:  # a different period is not a crossing
-        _crossings(screen, view, values, baseline, now_members, note)
+        for key, message in _crossings(
+            notify["levels"], view.labels, values, baseline["values"], now_members
+        ):
+            note("level", key, message)
     if notify["news"]:
         for key in sorted(now_members):
             old = baseline["stories"].get(key)
@@ -302,25 +304,25 @@ def evaluate(
 
 
 def _crossings(
-    screen: Mapping[str, Any],
-    view: _Reply,
+    levels: Sequence[Mapping[str, str]],
+    labels: Mapping[str, Mapping[str, Any]],
     values: Mapping[str, Mapping[str, str]],
-    baseline: Mapping[str, Any],
+    before: Mapping[str, Mapping[str, str]],
     now_members: set[str],
-    note: Callable[[str, str, str], None],
-) -> None:
-    for level in screen["notify"]["levels"]:
+) -> Iterator[tuple[str, str]]:
+    """(issuer, message) for each member whose figure moved from not-on-the-side to the chosen
+    side of a level; the figure at the boundary, or a missing one, is not on either side."""
+    for level in levels:
         field, op, line = level["field"], level["op"], Decimal(level["level"])
-        label = view.labels.get(field, {}).get("label", field)
+        label = labels.get(field, {}).get("label", field)
         for key in sorted(now_members):
-            new = values[field].get(key)
-            old = baseline["values"].get(field, {}).get(key)
+            new, old = values[field].get(key), before.get(field, {}).get(key)
             if new is None or old is None:
                 continue  # a missing figure is not a side
             if _side(op, Decimal(new.replace(",", "")), line) and not _side(
                 op, Decimal(old.replace(",", "")), line
             ):
-                note("level", key, f"{label} crossed {op} {level['level']}")
+                yield key, f"{label} crossed {op} {level['level']}"
 
 
 def evaluate_all(

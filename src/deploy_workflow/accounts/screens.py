@@ -65,7 +65,7 @@ def _kind(value: object, kind: type, what: str) -> Any:
 
 def _keys(
     value: object, allowed: Sequence[str], what: str, *, required: Sequence[str] = ()
-) -> dict:
+) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ScreenError(f"{what} must be an object")
     unknown = sorted(set(value) - set(allowed))
@@ -78,7 +78,7 @@ def _keys(
 
 
 def _text(value: object, what: str, limit: int) -> str:
-    text = _kind(value, str, what)
+    text: str = _kind(value, str, what)
     if not text or len(text) > limit or any(unicodedata.category(c)[0] == "C" for c in text):
         raise ScreenError(f"{what} must be 1 to {limit} printable characters")
     return text
@@ -93,7 +93,7 @@ def _texts(value: object, what: str, limit: int, size: int = MAX_VALUES) -> list
 
 def decimal_text(value: object, what: str) -> str:
     """A decimal as text (optional minus, digits, optional fraction); ScreenError otherwise."""
-    text = _kind(value, str, what)
+    text: str = _kind(value, str, what)
     if _DECIMAL.fullmatch(text) is None:
         raise ScreenError(f"{what} must be a decimal such as 4.0")
     return text

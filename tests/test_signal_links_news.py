@@ -167,7 +167,8 @@ def test_flag_is_a_filing_or_a_rating_action_and_future_stories_do_not_count(db)
     with db:
         db.execute(
             "INSERT INTO story_ai(story_id, outcome, why, signal, tags, kind, moves, config_id,"
-            " written_at, month) VALUES(?, 'written', 'w', 2, '[]', 'rating action', '[]', 'c', ?, '2026-11')",
+            " written_at, month) VALUES(?, 'written', 'w', 2, '[]', 'rating action', '[]', 'c',"
+            " ?, '2026-11')",
             (story, NOW.isoformat()),
         )
     _story(db, one.id, "future", NOW + timedelta(hours=1))

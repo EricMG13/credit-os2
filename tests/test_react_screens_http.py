@@ -1,5 +1,5 @@
 """R17a: the saved-screen, notification and Signal-link routes over the live HTTP server, and the
-per-account boundary. Expected statuses are the brief's (401 unsigned, 403 forbidden, 404 unseen)."""
+per-account boundary. Expected statuses: 401 unsigned, 403 forbidden, 404 unseen."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from signal_app import Live
 
-from deploy_workflow import screens as store_mod
+from deploy_workflow.accounts import screens as store_mod
 from deploy_workflow.signal import issuers, store
 from deploy_workflow.signal.issuers import Form, LibraryIssuer
 from react_frontend import screens

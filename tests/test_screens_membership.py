@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from deploy_workflow.screens import Store
+from deploy_workflow.accounts.screens import Store
 from react_frontend import screens
 
 NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
