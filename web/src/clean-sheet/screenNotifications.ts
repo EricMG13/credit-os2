@@ -45,3 +45,14 @@ export async function markScreenNotificationsRead(ids: readonly number[] | "all"
     postJson(ids === "all" ? { all: true } : { ids }),
   );
 }
+
+/**
+ * Marks one notification read as its link is followed (R17-41). `keepalive` lets the request
+ * finish after the page navigates away; the caller does not wait for it, and says so on a failure.
+ */
+export async function markScreenNotificationReadOnLeave(id: number): Promise<void> {
+  await request<{ marked: number }>(`${NOTIFICATIONS}/read`, {
+    ...postJson({ ids: [id] }),
+    keepalive: true,
+  });
+}

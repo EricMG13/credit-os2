@@ -182,13 +182,15 @@ class _Reply:
         either is not one figure or no period of the issuer stands in that relation."""
         now_label = self.periods.get((issuer, self.group or ""))
         current = self.figure(field, issuer)
-        if now_label is None or current is None:
+        now = self.cell(field, issuer)
+        if now_label is None or current is None or now is None:
             return None
         earlier = [  # every prior figure, so two for one period (a duplicate) are no trend (R17-28)
             Decimal(f["text"].replace(",", ""))
             for f in self.facts.get((field, issuer), [])
             if (label := self.periods.get((issuer, str(f.get("group"))))) is not None
             and change_label(label, now_label) == span
+            and str(f.get("unit") or "") == now[1]  # a prior in another unit is no prior (R17-40)
         ]
         if len(earlier) != 1:
             return None

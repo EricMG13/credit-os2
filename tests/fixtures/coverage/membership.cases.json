@@ -1065,6 +1065,140 @@
       "members": [
         "b"
       ]
+    },
+    {
+      "name": "j-prior-in-another-unit-is-no-trend",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/interest-cover",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "interest cover",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2023",
+            "row": null,
+            "text": "100",
+            "at": 100.0,
+            "gap": false,
+            "unit": "EURm",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "120",
+            "at": 120.0,
+            "gap": false,
+            "unit": "US$m",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "b",
+            "run": "rb",
+            "period": "FY2023",
+            "row": null,
+            "text": "100",
+            "at": 100.0,
+            "gap": false,
+            "unit": "US$m",
+            "group": "FY/2023-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/interest-cover",
+            "issuer": "b",
+            "run": "rb",
+            "period": "FY2024",
+            "row": null,
+            "text": "120",
+            "at": 120.0,
+            "gap": false,
+            "unit": "US$m",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "b",
+                  "period": "FY2024"
+                }
+              ]
+            },
+            {
+              "id": "FY/2023-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2023"
+                },
+                {
+                  "issuer": "b",
+                  "period": "FY2023"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "filters": {
+        "trend": {
+          "field": "cp-1/coverage-data/interest-cover",
+          "span": "YoY",
+          "word": "better"
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "members": [
+        "b"
+      ]
     }
   ]
 }

@@ -128,7 +128,7 @@ function ReadOnlyLibrary({ name }: { name: string }) {
   const found = useLibraryIssuer(name);
   if (!bridge) return null;
   return (
-    <span>
+    <p className="text-small text-text-tertiary wrap-anywhere">
       Library:{" "}
       {found === null ? (
         "not linked"
@@ -137,7 +137,7 @@ function ReadOnlyLibrary({ name }: { name: string }) {
           {[found.name, found.pathway, shortDate(found.date)].join(" · ")}
         </span>
       )}
-    </span>
+    </p>
   );
 }
 
@@ -176,8 +176,8 @@ function Row({
         )}
         <p className="flex flex-wrap gap-x-4 gap-y-1 text-small text-text-tertiary">
           <Code label="SEC number" value={issuer.cik} none="No SEC number" />
-          {links === null && <ReadOnlyLibrary name={issuer.name} />}
         </p>
+        {links === null && <ReadOnlyLibrary name={issuer.name} />}
         {issuer.aiMatch && issuer.aiMatch.checked > 0 ? (
           <p className="text-small text-text-secondary">
             {issuer.aiMatch.doubted} of {issuer.aiMatch.checked} matched stories doubted by AI

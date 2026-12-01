@@ -572,7 +572,18 @@ def unmatched_reason(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str:
             count = "Two" if len(keys) == 2 else str(len(keys))
             return f"{count} Library issuers have this {_WHAT[via]}."
         if keys:
-            break
+            return "No Library issuer has this SEC number, ticker or name."
+    mine = _plain_cik(issuer.cik or "")
+    mine_names = {p.casefold() for p in issuer.phrases}
+    for one in library:
+        theirs = _plain_cik(one.cik)
+        if (
+            mine
+            and theirs
+            and theirs != mine
+            and mine_names & {p.casefold() for p in (one.name, *one.aliases)}
+        ):
+            return "A Library issuer has this name with another SEC number."
     return "No Library issuer has this SEC number, ticker or name."
 
 

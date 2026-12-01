@@ -3,7 +3,7 @@
 // and the controls of that, drawn inside each issuer's row (one list, R17-34): the Library issuer
 // the row reaches, how the link was made, and Link or Unlink. Nothing here is fetched for anyone
 // but an Admin, and every read of the list is the service's current answer.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Select } from "@/components/base/select/select";
 import { postJson, pathwayName, request } from "../../connected/api";
@@ -123,6 +123,16 @@ export function LibraryCell({
 }) {
   const { reply } = links;
   const [key, setKey] = useState("");
+  const choice = useRef<HTMLDivElement>(null);
+  const afterUnlink = useRef(false);
+  const unmatched = reply?.unmatched.some((one) => one.id === id) === true;
+  // After Unlink the row's Library select takes focus: the Unlink button it was on is gone.
+  useEffect(() => {
+    if (unmatched && afterUnlink.current) {
+      afterUnlink.current = false;
+      choice.current?.querySelector("button")?.focus();
+    }
+  }, [unmatched]);
   const items = useMemo(
     () => (reply?.library ?? []).map((one) => ({ id: one.key, label: choiceLabel(one) })),
     [reply],
@@ -131,6 +141,7 @@ export function LibraryCell({
   const done = (libraryKey: string | null) => {
     void links.change(id, libraryKey).then((accepted) => {
       if (accepted) {
+        afterUnlink.current = libraryKey === null;
         setKey("");
         onChanged();
       }
@@ -168,12 +179,12 @@ export function LibraryCell({
   if (missing === undefined) return null;
   return (
     <>
-      <div className="min-w-0 flex-1 basis-64">
+      <div ref={choice} className="min-w-0 flex-1 basis-64">
         <p className="text-small text-text-primary">Library: not linked</p>
         <p className="text-small text-text-tertiary">{missing.why}</p>
         <Select
           aria-label={`Library issuer for ${name}`}
-          className="mt-1.5 w-full max-w-80 min-w-0"
+          className="mt-1.5 w-full max-w-80 min-w-0 [&_p]:text-small"
           placeholder="Choose a Library issuer"
           items={items}
           value={key === "" ? null : key}

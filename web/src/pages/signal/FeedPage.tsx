@@ -5,7 +5,7 @@
 // the pill's Show is the one exception: the service's page folds the waiting stories into the list
 // it supplies, so the next ones to arrive wait behind a pill of their own.
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { ArrowUpRight, MessageSquare01, Star01 } from "@untitledui/icons";
+import { MessageSquare01, Star01 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { useSignalActions } from "./actions";
@@ -98,7 +98,6 @@ function FeedHeader({
             color="link-color"
             size="sm"
             href={library}
-            iconTrailing={ArrowUpRight}
             // A text link's own box is 20px tall; a control is 32px.
             className="min-h-8"
           >

@@ -15,6 +15,7 @@ import { stamp } from "../pages/connected/runFigures";
 import { CleanEmptyState, CleanErrorState } from "./Limitations";
 import {
   getScreenNotifications,
+  markScreenNotificationReadOnLeave,
   markScreenNotificationsRead,
   type ScreenNotification,
 } from "./screenNotifications";
@@ -124,7 +125,13 @@ function screenTitle(item: ScreenNotification): string {
   return item.kind === "level" ? `${item.issuerName}: ${item.message}` : item.message;
 }
 
-function ScreenNotificationSection({ items }: { items: readonly ScreenNotification[] }) {
+function ScreenNotificationSection({
+  items,
+  onFollow,
+}: {
+  items: readonly ScreenNotification[];
+  onFollow: (item: ScreenNotification) => void;
+}) {
   if (items.length === 0) return null;
   return (
     <section aria-label="Screen notifications" className="flex flex-col gap-2">
@@ -137,6 +144,9 @@ function ScreenNotificationSection({ items }: { items: readonly ScreenNotificati
             <div className="flex items-center justify-between gap-2">
               <a
                 href={coverageHref(item.issuer)}
+                onClick={() => {
+                  onFollow(item);
+                }}
                 className="text-small font-semibold text-[var(--cs-ink)] no-underline hover:text-[var(--cs-accent)]"
               >
                 {screenTitle(item)}
@@ -284,6 +294,22 @@ export function NotificationsBell({
     );
   };
 
+  // Following a link marks that notification read (R17-41): the request is sent with keepalive
+  // and not waited for; the list shows it read now, and unread again if the server refused.
+  const follow = (item: ScreenNotification) => {
+    if (item.read) return;
+    const show = (read: boolean) => {
+      setScreens((held) =>
+        (held ?? []).map((one) => (one.id === item.id ? { ...one, read } : one)),
+      );
+    };
+    show(true);
+    markScreenNotificationReadOnLeave(item.id).catch((failure: unknown) => {
+      console.warn("Notifications drawer could not mark a followed notification read", failure);
+      show(false);
+    });
+  };
+
   return (
     <>
       <button
@@ -391,7 +417,7 @@ export function NotificationsBell({
                 </p>
               )}
 
-              <ScreenNotificationSection items={screenItems} />
+              <ScreenNotificationSection items={screenItems} onFollow={follow} />
 
               {!error &&
                 activity &&
