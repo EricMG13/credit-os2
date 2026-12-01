@@ -218,3 +218,78 @@ def test_missing_usage_keeps_the_full_hold_instead_of_zero_cost(tmp_path: Path) 
     assert rows[0]["accounted_for"] == 0  # unattributable completion keeps its hold
     assert rows[0]["actual"] is None
     assert rows[0]["max_cost"] == 3000
+
+
+def test_output_bound_is_enforced_on_the_outgoing_request(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))  # max_output_tokens = 1
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    called: list[object] = []
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        called.append(1)
+        return 200, {"id": "resp", "usage": {"input_tokens": 1, "output_tokens": 1}}
+
+    status, _ = handle_responses(
+        cfg(db), {"model": "gpt-test", "input": "hi", "max_output_tokens": 5000}, forward=forward
+    )
+    assert status == 403  # the request asks for more output than the approved ceiling
+    assert not called
+    assert ledgers(db) == []
+
+
+def test_missing_output_is_filled_from_the_approved_ceiling(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    seen: dict[str, object] = {}
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        seen["body"] = body
+        return 200, {"id": "resp", "usage": {"input_tokens": 1, "output_tokens": 1}}
+
+    status, _ = handle_responses(cfg(db), {"model": "gpt-test", "input": "hi"}, forward=forward)
+    assert status == 200
+    assert seen["body"]["max_output_tokens"] == 1  # approved ceiling, not the client's absence
+
+
+def test_input_above_the_approved_byte_bound_is_refused(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))  # max_input_tokens = 100_000
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    called: list[object] = []
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        called.append(1)
+        return 200, {"id": "resp", "usage": {}}
+
+    status, _ = handle_responses(
+        cfg(db), {"model": "gpt-test", "input": "x" * 200_000}, forward=forward
+    )
+    assert status == 403
+    assert not called
+    assert ledgers(db) == []
+
+
+def test_overrun_beyond_the_reserved_maximum_is_never_clamped_or_released(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        # The (misbehaving) upstream reports usage beyond the reserved maximum.
+        return 200, {"id": "resp", "usage": {"input_tokens": 200_000, "output_tokens": 0}}
+
+    status, _ = handle_responses(cfg(db), {"model": "gpt-test", "input": "hi"}, forward=forward)
+    assert status == 200  # the completion is delivered, but it is not settled to $0 or clamped
+    rows = ledgers(db)
+    assert len(rows) == 1
+    assert rows[0]["accounted_for"] == 0  # held for reconciliation, never silently released
+    assert rows[0]["actual"] is None

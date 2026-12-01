@@ -71,14 +71,13 @@ def _request_effort(body: dict[str, Any]) -> str:
     return str(body.get("effort", "high"))
 
 
-def _usage_cost(price: Price, input_tokens: int, output_tokens: int, maximum: int) -> int:
+def _usage_cost(price: Price, input_tokens: int, output_tokens: int) -> int:
     def units(tokens: int, per_million: int) -> int:
         return (tokens * per_million + 999_999) // 1_000_000
 
-    actual = units(input_tokens, price.input_usd_per_million) + units(
+    return units(input_tokens, price.input_usd_per_million) + units(
         output_tokens, price.output_usd_per_million
     )
-    return min(actual, maximum)
 
 
 def _attributable_usage(usage: object) -> tuple[int, int] | None:
@@ -123,12 +122,40 @@ def handle_responses(
     except ValueError as exc:
         return 403, {"error": str(exc)}
     price = Price(int(policy["input_usd_per_million"]), int(policy["output_usd_per_million"]))
+    max_output_tokens = int(policy["max_output_tokens"])
+    max_input_tokens = int(policy["max_input_tokens"])
+
+    # Enforce the approved bounds on the outgoing request before admitting it: the
+    # reservation below prices these limits, so the request must not exceed them.
+    input_field = body.get("input")
+    if not input_field:
+        return 400, {"error": "request must carry input"}
+    if len(json.dumps(input_field).encode()) > max_input_tokens:
+        # A token is at least one byte, so the byte count is a guaranteed upper bound on
+        # the input token count; refuse anything that cannot fit the approved ceiling.
+        return 403, {"error": "request input exceeds the approved data bound"}
+
+    outgoing: dict[str, Any] = dict(body)
+    requested_output = outgoing.get("max_output_tokens")
+    if requested_output is None:
+        outgoing["max_output_tokens"] = max_output_tokens
+    else:
+        try:
+            requested = int(requested_output)
+        except (TypeError, ValueError):
+            return 400, {"error": "max_output_tokens must be an integer"}
+        if requested <= 0:
+            return 400, {"error": "max_output_tokens must be positive"}
+        if requested > max_output_tokens:
+            return 403, {"error": "request output bound exceeds the approved ceiling"}
+        outgoing["max_output_tokens"] = requested
+
     _minimum, maximum = cost_snapshot(
         price,
         0,
         0,
-        max_input_tokens=int(policy["max_input_tokens"]),
-        max_output_tokens=int(policy["max_output_tokens"]),
+        max_input_tokens=max_input_tokens,
+        max_output_tokens=max_output_tokens,
     )
     request_id = uuid.uuid4().hex
     try:
@@ -146,7 +173,7 @@ def handle_responses(
     if forward is None:
         forward = _https_forward
     try:
-        status, data = forward(upstream_url, headers, body)
+        status, data = forward(upstream_url, headers, outgoing)
     except (OSError, RuntimeError, ValueError) as exc:
         return 502, {"error": f"upstream failed: {exc}"}
     if (
@@ -162,7 +189,11 @@ def handle_responses(
         # headroom it has not proven free (spec: unknown usage keeps its hold).
         return 200, data
     input_tokens, output_tokens = usage
-    actual = _usage_cost(price, input_tokens, output_tokens, maximum)
+    actual = _usage_cost(price, input_tokens, output_tokens)
+    if actual > maximum:
+        # An overrun beyond the reserved maximum must be reconciled, never silently
+        # settled at the ceiling; keep the full hold and leave the request unaccounted.
+        return 200, data
     with connect(cfg.db) as db:
         settle_request(db, cfg.run, cfg.attempt, request_id, actual)
     return 200, data
