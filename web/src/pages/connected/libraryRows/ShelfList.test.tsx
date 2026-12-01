@@ -150,7 +150,7 @@ it("draws one row per issuer with ticker, sector, latest report pathway, period 
   expect(td.getByText("TDG · Aerospace")).toBeVisible();
   expect(td.getByText("Deep credit assessment")).toBeVisible();
   expect(td.getByText("FY24")).toBeVisible();
-  expect(td.getByText("30 September 2024")).toBeVisible();
+  expect(td.getByText("30 Sept 2024")).toBeVisible();
   expect(td.getByText("Delivered")).toBeVisible();
   expect(td.getByText("1 run")).toBeVisible();
   expect(td.getByRole("link", { name: /^Open/ })).toHaveAttribute("href", `/report/${TD}`);
@@ -159,7 +159,7 @@ it("draws one row per issuer with ticker, sector, latest report pathway, period 
     "/coverage?issuer=transdigm-group-incorporated",
   );
   const nb = within(rowOf("Northbridge Synthetic Group"));
-  expect(nb.getByText("31 March 2025")).toBeVisible();
+  expect(nb.getByText("31 Mar 2025")).toBeVisible();
   expect(nb.getByRole("link", { name: /^Open/ })).toHaveAttribute("href", `/report/${NB}`);
   expect(nb.getByRole("link", { name: /^View in Coverage/ })).toHaveAttribute(
     "href",

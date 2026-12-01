@@ -1,13 +1,15 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { BarChartSquare01, ChevronDown, ChevronRight, Rss01 } from "@untitledui/icons";
+import { ChevronDown, ChevronRight, Rss01 } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
+import { Button } from "@/components/base/buttons/button";
+import { Skeleton } from "@/components/gap/Skeleton";
 import { StatusShape } from "@/components/status/shapes";
 import { cx } from "@/utils/cx";
 import { periodLabel } from "@/utils/periodLabel";
 import { useHasSignal } from "../../../clean-sheet/CleanShell";
 import { textLinkClass } from "../../run/TextLink";
 import { reportPath, runPathway, type CatalogueRun } from "../publishedReport";
-import { asOfDate } from "../runFigures";
+import { asOfDate, shortAsOfDate } from "../runFigures";
 import type { IssuerGroup, RunState, SectorSlot } from "./group";
 import { useSeen, type NextEventState } from "./nextEvent";
 import { coverageHref, newsCount, type ShelfIndex } from "./shelf";
@@ -17,7 +19,7 @@ import { coverageHref, newsCount, type ShelfIndex } from "./shelf";
  * news, links. Rows are dense list rows (40px minimum), not cards.
  */
 export const ROW_GRID =
-  "lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_5.25rem_8.5rem_5.5rem_minmax(0,1.9fr)_3rem_5.75rem]";
+  "lg:grid-cols-[minmax(14rem,1.6fr)_minmax(0,1.1fr)_5.25rem_7.5rem_5rem_minmax(0,1.5fr)_3rem_7rem]";
 
 /** The column names, in grid order; the last column (Open, View in Coverage) is named for a screen reader only. */
 const COLUMNS = [
@@ -91,10 +93,16 @@ export const shortPathway = (label: string) =>
 /** A machine date only for a full calendar day; any other module-written date is text alone. */
 const isoDay = (date: string) => (/^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined);
 
-/** An exact date keeps its day, month and year; a month, quarter or year draws in period notation. */
-const eventDateLabel = (date: string) => (isoDay(date) ? asOfDate(date) : periodLabel(date));
+/**
+ * An exact date draws in the as-of form, "22 Jan 2027" (R18-21); a month, quarter or year draws in
+ * period notation.
+ */
+const eventDateLabel = (date: string) => (isoDay(date) ? shortAsOfDate(date) : periodLabel(date));
 
-/** One run's state as a chip: the shape and the word say it, never colour alone. */
+/**
+ * One run's state as a chip: the shape and the state word say it, never colour alone. The word
+ * alone is drawn (R18-18); a partial report's pathway is in its title and in the Latest report cell.
+ */
 function StateChip({ state, pathway }: { state: RunState; pathway: string }) {
   if (state === "Delivered") {
     return (
@@ -118,7 +126,7 @@ function StateChip({ state, pathway }: { state: RunState; pathway: string }) {
       : state === "Test preview"
         ? "triangle"
         : "half-filled circle";
-  const label = state === "Partial" ? `Partial · ${shortPathway(pathway) || "Specialist"}` : state;
+  const reason = state === "Partial" ? `Partial · ${shortPathway(pathway) || "Specialist"}` : state;
   return (
     <Badge
       size="sm"
@@ -129,8 +137,8 @@ function StateChip({ state, pathway }: { state: RunState; pathway: string }) {
         state === "Partial" ? "gap-1.5 pl-2" : "gap-1 text-text-primary",
       )}
     >
-      <span className="truncate" title={label}>
-        {label}
+      <span className="truncate" title={reason}>
+        {state}
       </span>
     </Badge>
   );
@@ -180,15 +188,18 @@ const UNPLACED =
 function NextEventCell({ group, next }: { group: IssuerGroup; next: NextEventState }) {
   if (!group.linked)
     return <span className="text-xs text-[var(--cs-ink-muted)]">No report to read dates from</span>;
-  if (next.status === "idle")
+  // Not read yet: a skeleton in the shape of the date and name, never a dash (R18-20).
+  if (next.status === "idle" || next.status === "loading")
     return (
-      <span className="text-xs text-[var(--cs-ink-muted)]">
-        <span aria-hidden="true">–</span>
-        <span className="sr-only">Dates are read when the row comes into view</span>
-      </span>
+      <div className="w-32 max-w-full">
+        <Skeleton lines={1} />
+        <span className="sr-only">
+          {next.status === "idle"
+            ? "Dates are read when the row comes into view"
+            : "Checking dates…"}
+        </span>
+      </div>
     );
-  if (next.status === "loading")
-    return <span className="text-xs text-[var(--cs-ink-muted)]">Checking dates…</span>;
   if (next.status === "unknown")
     return (
       <span className="text-xs text-[var(--cs-ink-secondary)]">Calendar dates unverified</span>
@@ -201,10 +212,10 @@ function NextEventCell({ group, next }: { group: IssuerGroup; next: NextEventSta
   const { event } = next;
   return (
     <div className="flex min-w-0 flex-col" title={event.name}>
-      <p className="m-0 flex min-w-0 items-baseline gap-x-1.5 text-xs">
+      <p className="m-0 grid min-w-0 grid-cols-[5.25rem_minmax(0,1fr)] items-baseline gap-x-1.5 text-xs">
         <time
           dateTime={isoDay(event.date)}
-          className="cs-num shrink-0 font-medium whitespace-nowrap text-[var(--cs-ink)]"
+          className="cs-num font-medium whitespace-nowrap text-[var(--cs-ink)]"
         >
           {eventDateLabel(event.date)}
         </time>
@@ -325,6 +336,7 @@ export function IssuerRow({
   news,
   next,
   wantNext,
+  sameName,
 }: {
   group: IssuerGroup;
   /** The sector's category slot (1 to 8) for its dot; none, no dot. */
@@ -335,6 +347,8 @@ export function IssuerRow({
   next: NextEventState;
   /** Asks the shelf to read that report's dates. */
   wantNext?: (folder: string) => void;
+  /** What tells this row from another of the same name (R18-22), drawn under the name; none where the name is its own. */
+  sameName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const panel = useId();
@@ -359,8 +373,17 @@ export function IssuerRow({
         className={`grid min-h-10 grid-cols-1 items-center gap-x-3 gap-y-1 px-3 py-1.5 hover:bg-[var(--cs-surface-muted)] sm:grid-cols-2 ${ROW_GRID}`}
       >
         <Cell className="flex min-w-0 flex-col">
-          <h3 className="truncate font-display text-[14px] leading-tight font-semibold text-text-primary">
-            {standing.name}
+          <h3
+            className="line-clamp-2 font-display text-[14px] leading-tight font-semibold break-words text-text-primary"
+            title={standing.name}
+          >
+            {published ? (
+              <a href={reportPath(standing.id)} className="cs-name-link">
+                {standing.name}
+              </a>
+            ) : (
+              standing.name
+            )}
           </h3>
           {(standing.ticker || standing.sector) && (
             <p className="truncate text-caption text-[var(--cs-ink-muted)]">
@@ -377,6 +400,15 @@ export function IssuerRow({
               {standing.sector}
             </p>
           )}
+          {sameName && (
+            <p
+              data-testid="same-name-detail"
+              className="truncate text-caption text-[var(--cs-ink-secondary)]"
+              title={sameName}
+            >
+              {sameName}
+            </p>
+          )}
         </Cell>
         <Cell
           label="Latest report"
@@ -384,9 +416,11 @@ export function IssuerRow({
         >
           {published ? (
             <>
-              <span className="truncate">{reportTitle}</span>
+              <span className="truncate" title={reportTitle}>
+                {reportTitle}
+              </span>
               <time className="cs-num" dateTime={standing.date}>
-                {asOfDate(standing.date)}
+                {shortAsOfDate(standing.date)}
               </time>
             </>
           ) : (
@@ -439,21 +473,17 @@ export function IssuerRow({
         <Cell>
           <NewsCell count={stories} issuer={standing.name} />
         </Cell>
-        <Cell className="flex items-center justify-end gap-2">
+        <Cell className="flex items-center justify-end gap-3">
           {published && (
-            <a href={reportPath(standing.id)} className="cs-report-link">
-              <span>
-                Open <span className="sr-only">{`— ${standing.name}, ${reportIdentity}`}</span>
-              </span>
-            </a>
+            <Button href={reportPath(standing.id)} color="link-color" size="sm">
+              Open <span className="sr-only">{`— ${standing.name}, ${reportIdentity}`}</span>
+            </Button>
           )}
-          <a
-            href={coverageHref(group)}
-            title="View in Coverage"
-            className={cx(textLinkClass(), QUIET_LINK, "justify-center")}
-          >
-            <BarChartSquare01 aria-hidden="true" className="size-4" />
-            <span className="sr-only">{`View in Coverage for ${standing.name}`}</span>
+          <a href={coverageHref(group)} className={cx(textLinkClass(), QUIET_LINK)}>
+            <span>
+              <span className="sr-only">View in</span> <span data-text>Coverage</span>{" "}
+              <span className="sr-only">{`for ${standing.name}`}</span>
+            </span>
           </a>
         </Cell>
       </div>

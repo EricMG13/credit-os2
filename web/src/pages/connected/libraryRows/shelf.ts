@@ -1,4 +1,5 @@
 import type { LibraryIndex } from "../publishedReport";
+import { shortAsOfDate } from "../runFigures";
 import { comparePublishedAt, type IssuerGroup } from "./group";
 import type { NextEventState } from "./nextEvent";
 
@@ -107,4 +108,28 @@ export function sectionsOf(
   return [...sections]
     .sort(([a], [b]) => Number(unrecorded.has(a)) - Number(unrecorded.has(b)) || a.localeCompare(b))
     .map(([heading, rows]) => ({ heading, groups: rows }));
+}
+
+/**
+ * What tells a row from another row of the same issuer name (R18-22), by group key. A row whose
+ * ticker is its own among them is told apart by that ticker, which the row already draws; any other
+ * row gets its pathway and as-of date. A name that is no other row's gets nothing, and no key is
+ * ever drawn.
+ */
+export function sameNameDetails(groups: readonly IssuerGroup[]): Map<string, string> {
+  const byName = new Map<string, IssuerGroup[]>();
+  for (const group of groups) {
+    byName.set(group.standing.name, [...(byName.get(group.standing.name) ?? []), group]);
+  }
+  const details = new Map<string, string>();
+  for (const same of byName.values()) {
+    if (same.length < 2) continue;
+    for (const group of same) {
+      const ticker = group.standing.ticker;
+      if (ticker && same.filter((other) => other.standing.ticker === ticker).length === 1) continue;
+      const pathway = group.pathway || group.standing.title || "Credit report";
+      details.set(group.key, `${pathway} · ${shortAsOfDate(group.standing.date)}`);
+    }
+  }
+  return details;
 }

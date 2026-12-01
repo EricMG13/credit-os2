@@ -127,5 +127,5 @@ it("excludes an event before today, shows No upcoming event, and sorts that issu
   await waitFor(() => {
     expect(within(zeta as HTMLElement).getByText("No upcoming event")).toBeInTheDocument();
   });
-  expect(within(alpha as HTMLElement).getByText("1 February 2027")).toBeInTheDocument();
+  expect(within(alpha as HTMLElement).getByText("1 Feb 2027")).toBeInTheDocument();
 });

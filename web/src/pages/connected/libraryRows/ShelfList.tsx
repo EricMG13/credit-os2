@@ -3,7 +3,14 @@ import type { IssuerGroup, SectorSlot } from "./group";
 import { IssuerRow, ShelfHeader } from "./IssuerRow";
 import { localDay, useNextEvents } from "./nextEvent";
 import { useScopedSnapshots } from "./rowSnapshot";
-import { sectionsOf, sortGroups, type GroupBy, type ShelfIndex, type SortBy } from "./shelf";
+import {
+  sameNameDetails,
+  sectionsOf,
+  sortGroups,
+  type GroupBy,
+  type ShelfIndex,
+  type SortBy,
+} from "./shelf";
 
 /**
  * The shelf: one row per issuer, sorted and grouped as asked. It owns the next-event reads so a
@@ -32,6 +39,7 @@ export function ShelfList({
     if (sort !== "next") return;
     for (const group of rows) if (group.linked) want(group.linked.id);
   }, [sort, rows, want]);
+  const sameName = sameNameDetails(rows);
   const sections = sectionsOf(
     sortGroups(rows, sort, (group) => stateOf(group.linked?.id)),
     groupBy,
@@ -56,6 +64,7 @@ export function ShelfList({
                   news={news}
                   next={stateOf(group.linked?.id)}
                   wantNext={want}
+                  sameName={sameName.get(group.key)}
                 />
               ))}
             </ul>

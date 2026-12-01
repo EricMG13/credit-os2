@@ -133,7 +133,7 @@ it("a month-precision date sorts inside its month and draws as Dec-26", async ()
     }),
   ).toEqual(["charlie", "alpha", "bravo"]);
   expect(cell("alpha")).toBe("Dec-26");
-  expect(cell("bravo")).toBe("31 July 2027");
+  expect(cell("bravo")).toBe("31 Jul 2027");
 });
 
 it("a quarter-precision date sorts from its first day, ahead of a later day inside it, and draws as Q4-26", async () => {

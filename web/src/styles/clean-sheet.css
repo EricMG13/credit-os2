@@ -378,6 +378,16 @@
 .cs-quiet-link {
   @apply inline-flex min-h-8 min-w-8 items-center text-left text-xs font-medium whitespace-normal text-[var(--cs-accent)] no-underline max-[480px]:min-h-11 max-[480px]:min-w-11;
 }
+.cs-name-link {
+  color: inherit;
+  text-decoration: none;
+}
+.cs-name-link:hover {
+  color: var(--cs-accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--cs-accent) 38%, transparent);
+  text-underline-offset: 2px;
+}
 .cs-inline-link {
   @apply inline text-left text-xs font-medium whitespace-normal text-[var(--cs-accent)] no-underline;
 }
@@ -437,9 +447,6 @@
 .cs-figure-cell[data-tone="worse"]:not([data-metric="cash"]) {
   border-color: var(--color-scale-worse-3);
   background-color: var(--color-scale-worse-2);
-}
-.cs-report-link {
-  @apply inline-flex min-h-9 items-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--cs-accent)] px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--cs-accent-hover)] hover:no-underline max-[480px]:min-h-11;
 }
 :where([data-density="compact"]) .cs-filter-bar {
   padding: 6px;

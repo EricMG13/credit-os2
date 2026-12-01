@@ -112,10 +112,10 @@ describe("Library batch findings", () => {
     }
   });
 
-  it("C1-023 and C1-014 use the long case date and identify the Library browser tab", async () => {
+  it("C1-023 and C1-014 use the as-of date form (R18-21) and identify the Library browser tab", async () => {
     reply(library);
     render(<ReportLibrary />);
-    expect(await screen.findByText("31 March 2026")).toBeVisible();
+    expect(await screen.findByText("31 Mar 2026")).toBeVisible();
     expect(document.title).toBe("Library — Credit OS");
   });
 

@@ -96,13 +96,13 @@ it("R18-15: an opened run panel is a cell of its own row of the table and stays 
   expect(button).toHaveAttribute("aria-expanded", "true");
 });
 
-it("R18-16: a long State chip truncates inside its track, its full text kept in its title", () => {
+it("R18-18: the State chip draws the state word alone, its reason in the title, inside its track", () => {
   draw(index("Distressed & Restructuring", "distressed_restructuring", "FY2026"));
-  const full = "Partial · Distressed & Restructuring";
-  const label = screen.getByText(full);
-  expect(label).toHaveAttribute("title", full);
+  const label = screen.getByText("Partial");
+  expect(label).toHaveAttribute("title", "Partial · Distressed & Restructuring");
   expect(label).toHaveClass("truncate");
   expect(label.parentElement).toHaveClass("max-w-full", "min-w-0");
+  expect(screen.queryByText(/Partial ·/)).toBeNull();
 });
 
 it("R18-16: a compact period label never breaks", () => {
