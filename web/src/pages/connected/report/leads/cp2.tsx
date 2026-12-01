@@ -93,7 +93,7 @@ const TYPED_READER = [
 ];
 
 function readerColumns(table: Table, names: readonly string[]): Table {
-  const kept = names.map((name) => columnOf(table, name)).filter((column) => column >= 0);
+  const kept = names.map((name) => uniqueColumnOf(table, name)).filter((column) => column >= 0);
   return {
     ...table,
     // A column key ("as_of") drawn as words ("As of").
