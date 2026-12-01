@@ -30,6 +30,24 @@ Basis: northbridge-credit-agreement.txt, opening parties paragraph and sections 
 | Borrower | Northbridge Synthetic Group |
 | Instrument balances and security rank | Not supplied: the agreement gives no balances or security package |
 
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| tightest test | 2025-03-31 | Not supplied: covenant testing outside Structural priority | text | Approved scope |
+| tightest test level | 2025-03-31 | Not supplied: covenant testing outside Structural priority | x | Approved scope |
+| tightest test headroom | 2025-03-31 | Not supplied: covenant testing outside Structural priority | x | Approved scope |
+| restricted-payment basket capacity | 2025-03-31 | Not supplied: capacity outside Structural priority | US$m | Approved scope |
+| debt basket capacity | 2025-03-31 | Not supplied: capacity outside Structural priority | US$m | Approved scope |
+| MFN | 2025-03-31 | Not supplied: pricing protection outside Structural priority | text | Approved scope |
+| blocker (Not assessed) | 2025-03-31 | Not supplied: no transaction-specific blocker assessed | yes/no | Approved scope |
+
+### Covenant baskets
+
+| Basket | Type | Floor | Share of EBITDA | Ratio test |
+| --- | --- | --- | --- | --- |
+| No basket assessed | Not supplied: outside Structural priority | Not supplied: outside Structural priority | Not supplied: outside Structural priority | Not supplied: outside Structural priority |
+
 ### Events: Legal
 
 | Event date | Date precision | Published | Event | Status | Source | Credit relevance |

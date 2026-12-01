@@ -946,16 +946,16 @@ async function checkMacro(report, modules, artifacts, channel, page) {
     .waitFor();
   await first
     .getByRole("definition")
-    .filter({ hasText: /^8\.00$/u })
+    .filter({ hasText: /^USD 8\.00m$/u })
     .waitFor();
   await first
     .getByRole("definition")
-    .filter({ hasText: /^5\.00$/u })
+    .filter({ hasText: /^USD 5\.00m$/u })
     .waitFor();
   const second = shock("+200 bp");
   await second
     .getByRole("definition")
-    .filter({ hasText: /^16\.00$/u })
+    .filter({ hasText: /^USD 16\.00m$/u })
     .waitFor();
   await second
     .getByRole("definition")
@@ -963,11 +963,11 @@ async function checkMacro(report, modules, artifacts, channel, page) {
     .waitFor();
   await rates.screenshot({ path: path.join(artifacts, `${channel}-rate-shocks.png`) });
   await showTable(rates, "Added annual interest");
-  await rates.getByRole("cell", { name: "5.00", exact: true }).waitFor();
+  await rates.getByRole("cell", { name: "USD 5.00m", exact: true }).waitFor();
   await checkTraceFocus(
     page,
     rates.getByRole("button", { name: "Show sources for Added annual interest", exact: true }),
-    /Filing p\.1/u,
+    /northbridge-filing\.txt/u,
   );
   const currency = report.getByRole("region", {
     name: "Foreign-currency strengthening",
@@ -981,10 +981,10 @@ async function checkMacro(report, modules, artifacts, channel, page) {
     moves
       .getByRole("rowgroup")
       .filter({ has: page.getByRole("columnheader", { name, exact: true }) });
-  const debt = measure("Change in debt (USD)").getByRole("cell");
-  assert.deepEqual(await debt.allInnerTexts(), ["0.00", "0.00"]);
-  const ebitda = measure("Change in EBITDA (USD)").getByRole("cell");
-  assert.deepEqual(await ebitda.allInnerTexts(), ["2.00", "4.00"]);
+  const debt = measure("Change in debt ($m)").getByRole("cell");
+  assert.deepEqual(await debt.allInnerTexts(), ["USD 0.00m", "USD 0.00m"]);
+  const ebitda = measure("Change in EBITDA ($m)").getByRole("cell");
+  assert.deepEqual(await ebitda.allInnerTexts(), ["USD 2.00m", "USD 4.00m"]);
 }
 
 async function checkRateMethod(workspace, run) {
@@ -1029,19 +1029,22 @@ async function checkSecurities(report, modules, artifacts, channel, page) {
     table.getByRole("row").filter({ has: page.getByRole("rowheader", { name, exact: true }) });
   const loan = row("Synthetic term loan");
   await loan.waitFor();
-  // Each expected cell by its column header; the fixture states the loan's missing quote once
-  // (proof/handoffs/CP-3.md), and the page repeats it in the two market columns.
+  // The loan's EUR bid stays in the market column. The last-trade view has no loan mark.
   const squash = (texts) => texts.map((text) => text.replace(/\s+/gu, " ").trim());
   const headers = squash(await table.getByRole("columnheader").allInnerTexts());
   const cells = squash(await loan.getByRole("cell").allInnerTexts());
   const at = (header) => cells[headers.indexOf(header) - 1];
-  assert.match(at("Market level (31 Mar 2025)"), /^Not supplied No loan observation$/u);
-  assert.match(at("Last-trade price and yield Price Yield"), /^Not supplied No loan observation$/u);
+  assert.equal(at("Market level (31 Mar 2025)"), "99.25 points bid; YTM 6.08%; 3Y DM 260 bp");
+  assert.equal(
+    at("Last-trade price and yield Price Yield"),
+    "Not stated This page could not read a last trade.",
+  );
+  assert.equal(await loan.locator("[data-bar]").count(), 0);
   assert.equal(at("Recommendation"), "Requires More Work");
   await checkTraceFocus(
     page,
     loan.getByRole("button", { name: "Show sources for Synthetic term loan", exact: true }),
-    /Filing p\.3/u,
+    /Synthetic filing, line 6/u,
   );
   const secured = row("Synthetic secured notes");
   await secured.getByRole("cell", { name: "$93.80 7.0100%", exact: true }).waitFor();
@@ -1080,6 +1083,7 @@ async function checkCharts(report, artifacts, channel, page, run) {
   await modules.getByRole("link", { name: /^Liquidity, Delivered/u }).waitFor();
   await modules.getByRole("link", { name: /^Refinancing & LME, Delivered/u }).waitFor();
   await checkModuleRecords(report, page, modules);
+  await checkFundingModules(report, page, modules, artifacts, channel);
   await checkDownside(report, modules, artifacts, channel, page);
   await checkMacro(report, modules, artifacts, channel, page);
   await checkSecurities(report, modules, artifacts, channel, page);
@@ -1091,6 +1095,22 @@ async function checkCharts(report, artifacts, channel, page, run) {
   await checkReadingLayout(report, page, channel);
   await checkForecastRunCharts(report, page, sourceHref);
   await checkReportEvidence(report, page, channel, run);
+}
+
+async function checkFundingModules(report, page, modules, artifacts, channel) {
+  await modules.getByRole("link", { name: /^Liquidity, Delivered/u }).click();
+  const liquidity = report.getByRole("region", { name: "Liquidity bridge", exact: true });
+  await showTable(liquidity, "Liquidity bridge");
+  await liquidity.getByRole("cell", { name: "570", exact: true }).waitFor();
+  await liquidity.screenshot({ path: path.join(artifacts, `${channel}-liquidity.png`) });
+  await modules.getByRole("link", { name: /^Refinancing & LME, Delivered/u }).click();
+  const need = report.getByRole("region", { name: "Refinancing need", exact: true });
+  await showTable(need, "Refinancing need");
+  await need.getByRole("cell", { name: "1,250", exact: true }).waitFor();
+  await need
+    .getByRole("cell", { name: "Not supplied: no commitment is stated", exact: true })
+    .waitFor();
+  await need.screenshot({ path: path.join(artifacts, `${channel}-refinancing.png`) });
 }
 
 export async function checkCompactModules(report, page, captureMobile) {
@@ -1469,6 +1489,9 @@ async function checkPublishedScriptChecks(report, page, channel, run) {
   );
   assert.equal(snapshot.status(), 200);
   const { workspace } = await snapshot.json();
+  checkWrittenForecast(workspace);
+  checkFundingHandoffs(workspace);
+  checkRiskHandoffs(workspace);
   const published = Object.values(workspace.runs).find((item) => item.folder === run);
   assert.ok(published);
   const record = published.evidence.scriptChecks?.find((item) => item.module === "CP-2E");
@@ -1501,6 +1524,69 @@ async function checkPublishedScriptChecks(report, page, channel, run) {
     path: path.join(artifacts, `${channel}-evidence-script-checks.png`),
     fullPage: true,
   });
+}
+
+function checkWrittenForecast(workspace) {
+  const [model] = workspace.models.filter((entry) => entry.cashflow);
+  const written = model.cashflow.written;
+  assert.equal(written.units, "USD millions");
+  const base = written.columns.findIndex(
+    (column) => column.case === "REFERENCE" && column.label === "FY2026E",
+  );
+  assert.ok(base >= 0);
+  const revenue = written.rows.find((row) => row.id === "revenue").cells[base];
+  assert.equal(revenue.exact, "1050.00");
+  assert.equal(
+    revenue.basis,
+    "Synthetic FY2025 revenue of 1000 increased by the 5% revenue assumption.",
+  );
+  const fcf = written.rows.find((row) => row.id === "fcf").cells[base];
+  assert.equal(fcf.exact, null);
+  assert.equal(fcf.reason, "No independently stated amount in this proof case.");
+}
+
+function publishedHandoffTable(workspace, module, heading) {
+  const output = Object.values(workspace.outputs).find((entry) => entry.module === module);
+  return workspace.handoffs[output.sha256]
+    .find((section) => section.heading === heading)
+    .blocks.find((block) => block.type === "table");
+}
+
+function checkFundingHandoffs(workspace) {
+  const liquidity = publishedHandoffTable(workspace, "CP-2D", "Coverage data");
+  assert.deepEqual(liquidity.rows[0].cells, [
+    "runway in months",
+    "2025-03-31",
+    "Not supplied: the synthetic liquidity bridge has no minimum cash assessment",
+    "months",
+    "Chart data: liquidity bridge",
+  ]);
+  const paths = publishedHandoffTable(workspace, "CP-3C", "Refinancing paths");
+  assert.deepEqual(paths.headers, ["Path", "Feasibility", "Likelihood"]);
+  assert.deepEqual(
+    paths.rows.map((row) => row.cells),
+    [["No path assessed", "Not assessed", "Not assessed"]],
+  );
+}
+
+function checkRiskHandoffs(workspace) {
+  const credit = publishedHandoffTable(workspace, "CP-2", "Coverage data");
+  assert.equal(credit.rows.length, 17);
+  const leverage = credit.rows.find((row) => row.cells[0] === "Leverage");
+  assert.deepEqual(leverage.cells.slice(0, 4), ["Leverage", "2025-03-31", "4", "level"]);
+  const downside = publishedHandoffTable(workspace, "CP-2A", "Coverage data");
+  assert.equal(downside.rows.length, 9);
+  const stress = downside.rows.find((row) => row.cells[0] === "interest cover (Cost shock)");
+  assert.deepEqual(stress.cells.slice(0, 4), [
+    "interest cover (Cost shock)",
+    "LTM to 2025-03-31",
+    "2.00",
+    "x",
+  ]);
+  const gap = downside.rows.find(
+    (row) => row.cells[0] === "stressed net leverage (Cost and rate shock)",
+  );
+  assert.equal(gap.cells[2], "Not supplied: net debt is missing");
 }
 
 async function checkOutcomeValues(rate, rateCheck) {

@@ -19,7 +19,13 @@ from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.model.adapter import KEY_VARIABLES
 from deploy_workflow.run_start import submissions
 from proof import DUMMY_KEY, launcher, launcher_command
-from proof.admission import submission_blocker
+from proof.admission import (
+    MARKET_MODULES,
+    RATINGS_MODULES,
+    RECOVERY_MODULES,
+    RECOVERY_NOTICE,
+    submission_blocker,
+)
 from proof.launcher import AGREEMENT, FILING, HANDOFFS, canned_handoff, verify_upload
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -124,7 +130,8 @@ def finished_run(scheduler: Scheduler, submitted: Record) -> Record:
 
 def run_full_assessment(scheduler: Scheduler, legal: str, model: str, effort: str) -> Record:
     """Submit and finish the offline Example Synthetic Group case dated 2025-04-30."""
-    sid = upload_case(scheduler, FILING)
+    files = (FILING, AGREEMENT) if legal == "executed" else (FILING,)
+    sid = upload_case(scheduler, *files)
     data = json.loads((PROJECT / "cases/context/research-minimal.json").read_text())
     data["run"].update(
         pathway="credit_snapshot", as_of="2025-04-30", cutoff="", case_kind="synthetic"
@@ -207,6 +214,129 @@ def test_real_scheduler_exports_only_the_approved_structural_phase(
     assert_scoped_report(layout, record.id)
 
 
+def submit_filing_only_proof(scheduler: Scheduler, module: str) -> Record:
+    sid = upload_case(scheduler, FILING)
+    data = json.loads((PROJECT / "cases/context/research-minimal.json").read_text())
+    data["run"].update(pathway="custom", as_of="2025-04-30", cutoff="", case_kind="synthetic")
+    data["identity"].update(issuer_name="Example Synthetic Group", issuer_id="example")
+    data["attachments"]["legal_documents"] = "none"
+    answers = submissions.validated(
+        {
+            "context": data,
+            "modules": [module],
+            "max_turns": 32,
+            "level": "advanced",
+            "model": "gpt",
+            "effort": "balanced",
+            "submitted_by": "Proof T",
+        }
+    )
+    summary = scheduler.issue_summary(sid, answers)
+    assert not summary["error"], summary["error"]
+    assert "synthetic_blocker" not in summary
+    return finished_run(scheduler, scheduler.submit(sid, answers, summary["digest"]))
+
+
+def submit_ratings_proof(scheduler: Scheduler) -> Record:
+    return submit_filing_only_proof(scheduler, "CP-2H")
+
+
+def test_real_scheduler_publishes_dated_market_risk(offline_scheduler: Scheduler) -> None:
+    record = submit_filing_only_proof(offline_scheduler, "CP-3D")
+    workflow = offline_scheduler.layout.runs / record.id / "workflow.json"
+    assert json.loads(workflow.read_text())["run"]["requested_modules"] == list(MARKET_MODULES)
+    [request_path] = workflow.parent.glob("requests/CP-3D/*/1.request.json")
+    instructions = json.loads(request_path.read_text())["instructions"]
+    assert "\n\nMarket yield chart contract R07 v1." in instructions
+    text = (offline_scheduler.layout.engine / "library/data.js").read_text()
+    workspace = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))[
+        "workspace"
+    ]
+    published = published_table(workspace, "CP-3D", "Chart data: yield against maturity")
+    [secured, unsecured, loan] = [row["cells"] for row in published["rows"]]
+    assert secured[:3] == ["Synthetic secured notes", "2030-06-30", "7.0100"]
+    assert unsecured[:3] == ["Synthetic unsecured notes", "2032-12-31", "8.9000"]
+    assert secured[4:7] == ["2025-03-31", "Last trade", "%"]
+    assert loan[2] == "Not supplied: the EUR bid is outside the USD last-trade comparison"
+    [outcome] = [x for x in workspace["outputs"].values() if x["module"] == "CP-3D"]
+    assert all(
+        section["heading"] != "Coverage data"
+        for section in workspace["handoffs"][outcome["sha256"]]
+    )
+
+
+def test_real_scheduler_publishes_scoped_ratings_coverage(offline_scheduler: Scheduler) -> None:
+    record = submit_ratings_proof(offline_scheduler)
+    assert record.modules == ("CP-2H",)
+    workflow = offline_scheduler.layout.runs / record.id / "workflow.json"
+    assert json.loads(workflow.read_text())["run"]["requested_modules"] == list(RATINGS_MODULES)
+    text = (offline_scheduler.layout.engine / "library/data.js").read_text()
+    export = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
+    coverage = published_table(export["workspace"], "CP-2H", "Coverage data")
+    rows = {row["cells"][0]: row["cells"][1:4] for row in coverage["rows"]}
+    assert len(rows) == 8
+    assert rows["rating (Example Ratings / Issuer)"] == ["2025-04-30", "B2", "text"]
+    assert rows["notches to next trigger (Example Ratings / Issuer)"] == [
+        "2025-04-30",
+        "1",
+        "notches",
+    ]
+    assert rows["rating (Example Ratings / Term Loan B)"] == ["2025-04-30", "B1", "text"]
+    assert rows["rating date (Example Ratings / Term Loan B)"] == [
+        "2025-04-30",
+        "Not supplied: observation date only",
+        "date",
+    ]
+
+
+def submit_recovery_proof(scheduler: Scheduler) -> Record:
+    sid = upload_case(scheduler, FILING, AGREEMENT, RECOVERY_NOTICE)
+    data = json.loads((PROJECT / "cases/context/research-minimal.json").read_text())
+    data["run"].update(pathway="custom", as_of="2025-04-30", cutoff="", case_kind="synthetic")
+    data["identity"].update(
+        issuer_name="Northbridge Synthetic Group", issuer_id="northbridge-synthetic-group"
+    )
+    data["attachments"]["legal_documents"] = "executed"
+    answers = submissions.validated(
+        {
+            "context": data,
+            "modules": ["CP-4C"],
+            "max_turns": 32,
+            "level": "advanced",
+            "model": "gpt",
+            "effort": "balanced",
+            "submitted_by": "Proof T",
+        }
+    )
+    summary = scheduler.issue_summary(sid, answers)
+    assert not summary["error"], summary["error"]
+    assert "synthetic_blocker" not in summary
+    return finished_run(scheduler, scheduler.submit(sid, answers, summary["digest"]))
+
+
+def test_real_scheduler_publishes_recovery_coverage(offline_scheduler: Scheduler) -> None:
+    record = submit_recovery_proof(offline_scheduler)
+    workflow = offline_scheduler.layout.runs / record.id / "workflow.json"
+    assert json.loads(workflow.read_text())["run"]["requested_modules"] == list(RECOVERY_MODULES)
+    [request_file] = workflow.parent.glob("requests/CP-4C/*/1.request.json")
+    request = json.loads(request_file.read_text())
+    assert (
+        request["sources"][RECOVERY_NOTICE.name]
+        == hashlib.sha256(RECOVERY_NOTICE.read_bytes()).hexdigest()
+    )
+    text = (offline_scheduler.layout.engine / "library/data.js").read_text()
+    export = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
+    coverage = published_table(export["workspace"], "CP-4C", "Coverage data")
+    assert [row["cells"][:4] for row in coverage["rows"]] == [
+        ["recovery (Base / Senior secured term loan)", "2025-04-30", "100.00", "%"],
+        ["recovery (Base / Senior unsecured notes)", "2025-04-30", "37.50", "%"],
+        ["recovery (Downside / Senior secured term loan)", "2025-04-30", "75.00", "%"],
+        ["recovery (Downside / Senior unsecured notes)", "2025-04-30", "0.00", "%"],
+        ["fulcrum class (Base)", "2025-04-30", "Senior unsecured notes", "text"],
+        ["fulcrum class (Downside)", "2025-04-30", "Senior secured term loan", "text"],
+    ]
+
+
 @pytest.mark.parametrize(
     ("case", "message"),
     [
@@ -221,6 +351,7 @@ def test_real_scheduler_exports_only_the_approved_structural_phase(
         ("no_agreement", "Structural priority"),
         ("unexecuted", "Structural priority"),
         ("extra_portfolio", "Structural priority"),
+        ("recovery_notice_in_full", "belongs to the Recovery walkthrough"),
     ],
 )
 def test_exploration_can_review_but_direct_submit_never_registers(
@@ -229,6 +360,7 @@ def test_exploration_can_review_but_direct_submit_never_registers(
     layout = offline_scheduler.layout
     data = json.loads((PROJECT / "cases/context/research-minimal.json").read_text())
     pathways = {
+        "recovery_notice_in_full": "credit_snapshot",
         "lite": "lite_credit_assessment",
         "prior": "credit_snapshot",
         "changed": "credit_snapshot",
@@ -248,6 +380,8 @@ def test_exploration_can_review_but_direct_submit_never_registers(
     files = [FILING] if case == "no_agreement" else [FILING, AGREEMENT]
     if case == "extra_portfolio":
         files.append(launcher.PORTFOLIO)
+    if case == "recovery_notice_in_full":
+        files.append(RECOVERY_NOTICE)
     sid = upload_case(offline_scheduler, *files)
     sources = submissions.files_folder(layout, sid)
     if case == "extra":
@@ -326,17 +460,20 @@ def assert_scoped_report(layout: Layout, run_id: str) -> None:
     assert (layout.engine / "library" / legal["href"]).read_text() == response
 
 
+def published_table(workspace: dict[str, Any], module: str, heading: str) -> dict[str, Any]:
+    [output] = [entry for entry in workspace["outputs"].values() if entry["module"] == module]
+    [selected] = [
+        section
+        for section in workspace["handoffs"][output["sha256"]]
+        if section["heading"] == heading
+    ]
+    [table] = [block for block in selected["blocks"] if block["type"] == "table"]
+    return table
+
+
 def assert_published_coverage(workspace: dict[str, Any]) -> None:
     """The publication keeps the authored fields, exact digits, periods, units and gaps."""
-    [financials] = [
-        output for output in workspace["outputs"].values() if output["module"] == "CP-1"
-    ]
-    [coverage] = [
-        section
-        for section in workspace["handoffs"][financials["sha256"]]
-        if section["heading"] == "Coverage data"
-    ]
-    [table] = [block for block in coverage["blocks"] if block["type"] == "table"]
+    table = published_table(workspace, "CP-1", "Coverage data")
     assert table["headers"] == ["Field", "Period", "Value", "Unit", "Basis"]
     rows = [row["cells"] for row in table["rows"]]
     assert ["net leverage", "FY2024", "2.25", "x", "Leverage table"] in rows
@@ -348,6 +485,153 @@ def assert_published_coverage(workspace: dict[str, Any]) -> None:
         "US$m",
         "Cash flow statement",
     ] in rows
+
+
+def assert_forward_coverage(workspace: dict[str, Any]) -> None:
+    table = published_table(workspace, "CP-2G", "Coverage data")
+    rows = [row["cells"][:4] for row in table["rows"]]
+    assert ["net leverage (Downside)", "FY2026E", "1.80", "x"] in rows
+    assert ["interest cover (Base)", "FY2027E", "10.26", "x"] in rows
+    assert {period for _, period, _, _ in rows} == {"FY2026E", "FY2027E"}
+
+
+def assert_credit_and_downside(workspace: dict[str, Any]) -> None:
+    credit = published_table(workspace, "CP-2", "Coverage data")
+    levels = [row["cells"] for row in credit["rows"]]
+    assert len(levels) == 17
+    assert ["Leverage", "2025-04-30", "4", "level", "Filing p.2; synthetic record"] in levels
+    downside = published_table(workspace, "CP-2A", "Coverage data")
+    stresses = [row["cells"] for row in downside["rows"]]
+    assert len(stresses) == 9
+    assert [
+        "interest cover (Cost shock)",
+        "LTM to 2025-03-31",
+        "2.00",
+        "x",
+        "T2DS.4 all-in cover; Filing p.1",
+    ] in stresses
+    assert [
+        "stressed net leverage (Cost and rate shock)",
+        "LTM to 2025-03-31",
+        "Not supplied: net debt is missing",
+        "x",
+        "T2DS.4; Filing p.1",
+    ] in stresses
+
+
+def assert_liquidity_and_refinancing(workspace: dict[str, Any]) -> None:
+    liquidity = published_table(workspace, "CP-2D", "Coverage data")
+    assert [
+        "runway in months",
+        "2025-04-30",
+        "Not supplied: the synthetic liquidity bridge has no minimum cash assessment",
+        "months",
+        "Chart data: liquidity bridge",
+    ] in [row["cells"] for row in liquidity["rows"]]
+    refinancing = published_table(workspace, "CP-3C", "Coverage data")
+    assert [
+        "maturities in the next 24 months",
+        "2025-04-30",
+        "Not supplied: FY2027 maturities have no within-year dates",
+        "US$m",
+        "Chart data: refinancing need",
+    ] in [row["cells"] for row in refinancing["rows"]]
+    paths = published_table(workspace, "CP-3C", "Refinancing paths")
+    assert paths["headers"] == ["Path", "Feasibility", "Likelihood"]
+    assert [row["cells"] for row in paths["rows"]] == [
+        [
+            "No path assessed",
+            "Not assessed",
+            "Not assessed",
+        ]
+    ]
+
+
+def assert_legal_coverage(workspace: dict[str, Any], legal: str) -> None:
+    coverage = published_table(workspace, "CP-4", "Coverage data")
+    baskets = published_table(workspace, "CP-4", "Covenant baskets")
+    assert baskets["headers"] == ["Basket", "Type", "Floor", "Share of EBITDA", "Ratio test"]
+    values = {row["cells"][0]: row["cells"][2:4] for row in coverage["rows"]}
+    if legal == "none":
+        assert len(values) == 7
+        assert all(
+            value == "Not supplied: no executed governing document" for value, _ in values.values()
+        )
+        assert [row["cells"] for row in baskets["rows"]] == [
+            ["No basket assessed", *(["Not supplied: no executed governing document"] * 4)]
+        ]
+        return
+    assert values["tightest test level"] == ["2.0", "x"]
+    assert values["tightest test headroom"] == ["0.6", "x"]
+    assert values["MFN"] == [
+        "Applies to qualifying new loans until the first anniversary",
+        "text",
+    ]
+    assert values["debt basket capacity"] == [
+        "Not supplied: legal EBITDA and current debt basket usage unavailable",
+        "US$m",
+    ]
+    assert [row["cells"] for row in baskets["rows"]] == [
+        [
+            "General debt basket",
+            "Grower",
+            "250 USD million",
+            "10%",
+            "Secured leverage at or below 4.75x",
+        ]
+    ]
+
+
+def assert_security_coverage(workspace: dict[str, Any]) -> None:
+    coverage = published_table(workspace, "CP-3", "Coverage data")
+    rows = {row["cells"][0]: row["cells"][1:4] for row in coverage["rows"]}
+    assert len(rows) == 39
+    assert rows["yield (Synthetic secured notes)"] == ["2025-04-30", "7.0100", "%"]
+    assert rows["size (Synthetic term loan)"] == ["2025-04-30", "850", "EUR million"]
+    assert rows["rating (Synthetic unsecured notes / DBRS)"] == ["2025-04-30", "B (high)", "text"]
+    assert rows["DM (Synthetic term loan)"] == ["2025-04-30", "260", "bp"]
+    assert rows["spread (Synthetic term loan)"] == [
+        "2025-04-30",
+        "Not supplied: no separately quoted credit spread",
+        "bp",
+    ]
+    comparables = published_table(workspace, "CP-3", "Descriptive peer and benchmark evidence")
+    assert [row["cells"][:3] for row in comparables["rows"]] == [
+        ["Synthetic term loan", "Issuer", "Synthetic term loan"],
+        ["Example Peer Term Loan", "Peer", "Synthetic term loan"],
+        ["EUR Loan Index", "Benchmark", "Synthetic term loan"],
+    ]
+    assert [row["cells"][12] for row in comparables["rows"]] == [
+        "Not supplied: reference observation",
+        "+17",
+        "-10",
+    ]
+
+
+def assert_macro_sensitivity(workspace: dict[str, Any]) -> None:
+    rates = published_table(workspace, "CP-2E", "Interest rate shock")
+    first, second = [row["cells"][1:9] for row in rates["rows"]]
+    assert first == [
+        "100 bp",
+        "USD 8.00m",
+        "USD 5.00m",
+        "USD 85.00m",
+        "3.06x",
+        "-0.19x",
+        "USD 45.00m",
+        "1.92%",
+    ]
+    assert second == [
+        "200 bp",
+        "USD 16.00m",
+        "Not supplied: no hedge sensitivity retained",
+        *(["Not supplied: no after-hedge interest"] * 5),
+    ]
+    currency = published_table(workspace, "CP-2E", "Currency shock")
+    assert [row["cells"][1:6] for row in currency["rows"]] == [
+        ["5%", "USD 0.00m", "USD 800.00m", "USD 2.00m", "3.05x"],
+        ["10%", "USD 0.00m", "USD 800.00m", "USD 4.00m", "3.03x"],
+    ]
 
 
 def assert_exported_report(layout: Layout, run_id: str, legal: str) -> None:
@@ -363,6 +647,12 @@ def assert_exported_report(layout: Layout, run_id: str, legal: str) -> None:
     assert report["name"] == "Example Synthetic Group"
     assert report["date"] == "2025-04-30"
     assert_published_coverage(export["workspace"])
+    assert_forward_coverage(export["workspace"])
+    assert_credit_and_downside(export["workspace"])
+    assert_liquidity_and_refinancing(export["workspace"])
+    assert_legal_coverage(export["workspace"], legal)
+    assert_security_coverage(export["workspace"])
+    assert_macro_sensitivity(export["workspace"])
     [reader] = export["workspace"]["runs"].values()
     assert reader["folder"] == run_id
     [evidence] = [row for row in reader["evidence"]["handoffs"] if row["module"] == "CP-2"]
@@ -375,6 +665,30 @@ def assert_exported_report(layout: Layout, run_id: str, legal: str) -> None:
     [model] = [model for model in export["workspace"]["models"] if model["cashflow"]]
     [revenue] = [row for row in model["cashflow"]["rows"] if row["label"] == "Revenue"]
     assert "1050" in [cell["exact"] for cell in revenue["cells"]]
+    statement = model["cashflow"]["written"]
+    assert statement["units"] == "USD millions"
+    [column] = [
+        index
+        for index, entry in enumerate(statement["columns"])
+        if (entry["case"], entry["label"]) == ("REFERENCE", "FY2026E")
+    ]
+    rows = {row["id"]: row["cells"][column] for row in statement["rows"]}
+    assert rows["revenue"]["exact"] == "1050.00"
+    assert rows["revenue"]["basis"] == (
+        "Synthetic FY2025 revenue of 1000 increased by the 5% revenue assumption."
+    )
+    assert rows["fcf"]["reason"] == "No independently stated amount in this proof case."
+    [exact] = (output / "deliveries").glob("*/forecast_exact.json")
+    written = json.loads(exact.read_text())["written_forecast"]
+    assert written["unit"] == "USD millions"
+    [reference] = [
+        year for year in written["years"] if (year["case"], year["year"]) == ("REFERENCE", 2026)
+    ]
+    assert reference["lines"]["revenue"]["amount"] == "1050.00"
+    assert reference["lines"]["fcf"]["amount"] is None
+    assert (
+        reference["lines"]["fcf"]["reason"] == "No independently stated amount in this proof case."
+    )
     [research] = [row for row in reader["evidence"]["handoffs"] if row["module"] == "CP-DR"]
     published = (layout.engine / "library" / research["href"]).read_bytes()
     [response] = (output / "requests").glob("CP-DR/*/1.response.md")
@@ -428,6 +742,16 @@ def test_synthetic_earnings_quality_copies_the_bridge_ids():
         headings, rows = table
         column = headings.index("Add-Back ID")
         assert [row[column] for row in rows] == ["AB-1", "AB-2"]
+
+
+def test_march_security_assessment_keeps_the_observation_date_and_terms():
+    context = request_context("CP-3")
+    march = canned_handoff({**context, "run": {"as_of": "2025-03-31"}}, "Case.")
+    april = canned_handoff({**context, "run": {"as_of": "2025-04-30"}}, "Case.")
+    assert april == canned("CP-3")
+    assert "| yield (Synthetic secured notes) | 2025-03-31 | 7.0100 | % |" in march
+    assert "| +17 | 2025-03-31 | Synthetic filing, line 7 |" in march
+    assert "| Bid | 6.08 | YTM | 260 | 3Y |" in march
 
 
 def capital_structure_of_cp4(handoffs=HANDOFFS):

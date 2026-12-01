@@ -11,7 +11,8 @@ from datetime import date
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from typing import Any, cast
 
-from deploy_workflow import confidence
+from deploy_workflow import confidence, method_scripts, method_scripts_cp2e
+from deploy_workflow import cp2_scorecard as scorecard
 from deploy_workflow.changes import same_period
 from deploy_workflow.credit_os_catalogue import (
     carries_date,
@@ -21,8 +22,9 @@ from deploy_workflow.credit_os_catalogue import (
 )
 from deploy_workflow.handoff_delivery import MarkdownRoute
 from deploy_workflow.markdown_delivery import STRIP_FIGURES
-from deploy_workflow.method_scripts import heading_table
+from deploy_workflow.method_scripts import _plain, blocked, heading_table, register_table
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
+from deploy_workflow.owners import cpos_forecast, cpos_security_tables
 from deploy_workflow.owners.cpos_cp1_statements import _findings
 from deploy_workflow.owners.cpos_launch_methods import _SCORE, METHODS, pathway_method
 from deploy_workflow.prose_checks import ISO_4217, _strip_comments
@@ -51,8 +53,49 @@ PLAIN_NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 
 
 COVERAGE_PIN = "Coverage data contract R06 v1"
+COVERAGE_R07_PIN = "Coverage data contract R07 v1"
+SPLIT_CELLS_PIN = "Split cell contract R07 v1"
+RATE_GRID_PIN = "Rate shock chart contract R07 v1"
+RATE_GRID_RULE = (
+    f"{RATE_GRID_PIN}. If you include Interest rate shock, its 100 bp after-hedge cash cost "
+    "must copy the magnitude of the written T2F.5 +100 bps cash-interest impact with its "
+    "currency and scale. An unsupported after-hedge amount is a reasoned gap. Keep any "
+    "issuer-reported sensitivity distinct.\n\n"
+)
+MARKET_YIELD_PIN = "Market yield chart contract R07 v1"
+MARKET_YIELD_HEADING = "Chart data: yield against maturity"
+MARKET_YIELD_RULE = (
+    f"{MARKET_YIELD_PIN}. For a numeric Yield use % and start Basis and limitation with "
+    "`Yield basis: YTM.`, `Yield basis: YTW.`, or `Yield basis: YTC.`. Use one basis "
+    "across plotted yields. Use the T3E.1 security_id as Instrument. Begin its timestamp "
+    "with the observed ISO date. Copy that date to Quote date, within the evidence cutoff. "
+    "Copy the exact T3E.2 yield, e.g. YTM 6.20%. Separate different yield measures "
+    "with semicolons. "
+    "When the source supplies no dated observation or only an assigned test date, write "
+    "a gap for Yield and keep the source-reported figure in the analytical register.\n\n"
+)
 COVERAGE_HEADING = "Coverage data"
 COVERAGE_COLUMNS = ("Field", "Period", "Value", "Unit", "Basis")
+REFINANCING_PATH_HEADING = "Refinancing paths"
+REFINANCING_PATH_COLUMNS = ("Path", "Feasibility", "Likelihood")
+PATH_LEVELS = ("Low", "Medium", "High", "Not assessed")
+NO_ASSESSED_PATH = "No path assessed"
+LEGAL_BASKETS_HEADING = "Covenant baskets"
+LEGAL_BASKETS_COLUMNS = ("Basket", "Type", "Floor", "Share of EBITDA", "Ratio test")
+NO_ASSESSED_BASKET = "No basket assessed"
+LEGAL_TEST = "tightest test"
+LEGAL_LEVEL = "tightest test level"
+LEGAL_HEADROOM = "tightest test headroom"
+LEGAL_CAPACITY_FIELDS = ("restricted-payment basket capacity", "debt basket capacity")
+LEGAL_BLOCKER = re.compile(r"blocker \((\S(?:.*\S)?)\)")
+NO_ASSESSED_BLOCKER = "blocker (Not assessed)"
+RECOVERY_BY_CLASS = "Chart data: recovery by class"
+RECOVERY_FIELD = "recovery"
+FULCRUM_FIELD = "fulcrum class"
+RECOVERY_NO_SCOPE = "Not assessed"
+DISTRESS_NOT_MET = re.compile(
+    r"^(?:not met|not applicable|not triggered|does not qualify)\b", re.IGNORECASE
+)
 COVERAGE_PERIOD_KINDS = ("FY", "LTM", "Q", "H", "9M", "YTD", "PYTD", "PF")
 COVERAGE_FIELDS: dict[str, dict[str, str]] = {
     "CP-1": {
@@ -87,28 +130,192 @@ COVERAGE_FIELDS: dict[str, dict[str, str]] = {
         "quality-adjusted leverage": "x",
     },
 }
+R07_COVERAGE_FIELDS = {
+    "CP-2": dict.fromkeys(scorecard.FACTORS, "level"),
+    "CP-2A": {"stressed net leverage": "x", "interest cover": "x", "FCF / debt": "fraction or %"},
+    "CP-2D": {"runway in months": "months", "FCF / debt": "%", "cash conversion": "%"},
+    "CP-2G": {
+        "net leverage (Base)": "x",
+        "interest cover (Base)": "x",
+        "net leverage (Downside)": "x",
+        "interest cover (Downside)": "x",
+    },
+    "CP-2H": {
+        "rating": "text",
+        "outlook": "text",
+        "rating date": "date",
+        "notches to next trigger": "notches",
+    },
+    "CP-3": {
+        **{
+            col.lower() if col != "DM" else col: unit
+            for col, unit in cpos_security_tables.UNITS.items()
+        },
+        "rating": "text",
+    },
+    "CP-3C": {
+        "maturities in the next 24 months": MONEY,
+        "maturities over liquidity": "x",
+        "LME likelihood": "text",
+    },
+    "CP-4": {
+        LEGAL_TEST: "text",
+        LEGAL_LEVEL: "x",
+        LEGAL_HEADROOM: "x",
+        **dict.fromkeys(LEGAL_CAPACITY_FIELDS, MONEY),
+        "MFN": "text",
+    },
+    "CP-4C": {RECOVERY_FIELD: "%", FULCRUM_FIELD: "text"},
+}
+
+
+def coverage_pin(module: str) -> str:
+    return COVERAGE_R07_PIN if module in R07_COVERAGE_FIELDS else COVERAGE_PIN
+
+
+def _coverage_fields(module: str) -> dict[str, str] | None:
+    return COVERAGE_FIELDS.get(module) or R07_COVERAGE_FIELDS.get(module)
+
+
+LEGAL_COVERAGE_PERIOD_RULE = (
+    "Use one Period for the current assessment. Name the tightest applicable test "
+    "with the exact Test label in Chart data: covenant headroom. Copy its Threshold, "
+    "signed Headroom and Reporting unit. Use x for gap units if no test can be named. "
+    "Copy the stated currently available restricted-payment and debt capacity. "
+    "For each known amount, record the Coverage Field as its exact Basket / Test label "
+    "on a T4C.5 summary row, with Remaining Capacity as amount and reporting unit "
+    "(e.g. 0 US$m). Give the method's overlap and usage basis. A floor, possible "
+    "ratio route, or estimated ceiling is not available room. "
+    "Keep the MFN qualifier and status as written. Give explicit gaps for missing "
+    "evidence or out-of-scope work. If the source gate blocks analysis, all values "
+    "are gaps with the gate reason. "
+)
+
+
+def _coverage_period_rule(module: str) -> str:
+    if module == "CP-1":
+        return (
+            "Use the exact Period labels and End dates of your Period table. "
+            f"Use period kind from {', '.join(COVERAGE_PERIOD_KINDS)}. "
+        )
+    if module == "CP-2":
+        return (
+            "Use one assessment period for the scorecard in T2.13. Copy each written level "
+            "as an integer from 1 to 5, with its basis. For Not scored, give the missing "
+            "evidence as a gap reason. "
+        )
+    if module == "CP-2G":
+        return (
+            "Use the first two fiscal years in the inputs block as `FYyyyyE`. If the block "
+            "gives no dated horizon, use `Not supplied` as the period with an explicit gap "
+            "for each field. Give the exact ratio as written for each case, with its basis. "
+        )
+    if module == "CP-2D":
+        return (
+            "Use the period of your liquidity assessment. For a runway that is not reached "
+            "within the assessed horizon, give that horizon in the gap reason. State the "
+            "numerator and denominator basis for each ratio and keep the written sign. "
+        )
+    if module == "CP-3C":
+        return (
+            "Use the start date of the 24-month window as your Period. Keep a reported and "
+            "a distinct pro-forma window on different Period labels. State the exact "
+            "maturities and matching liquidity basis for the multiple. Give the module's "
+            "LME likelihood in its written words. State a gap if no complete window is assessed. "
+        )
+    return "Use the stated period of your finding or the current period with an explicit gap. "
 
 
 def coverage_instructions(module: str) -> str:
-    fields = COVERAGE_FIELDS.get(module)
+    fields = _coverage_fields(module)
     if fields is None:
         return ""
+    period_rule = _coverage_period_rule(module)
+    count = "Each period has each field once"
+    if module == "CP-2A":
+        count = (
+            "Each period has each field once per T2DS.1 case. Append its exact name in "
+            "parentheses to each Field. Use (Not assessed) with gaps only when T2DS.1 gives no "
+            "cases. Use net leverage and cover as written. Preserve FCF / debt's unit and sign. "
+            "Required fields"
+        )
+    if module == "CP-2H":
+        count = (
+            "Use one Period for this assessment. Give each current agency and rated scope "
+            "its own set of fields, each suffixed with (Agency / Scope) as named in the "
+            "T2R.1 or T2R.2 rating register. Keep issuer and instrument ratings separate. "
+            "Use (Not assessed) with gaps when there is no current named scope. A rating "
+            "date is the effective action date. If the evidence explicitly states the "
+            "distance to the next rating trigger, record it in the register's `Notches to "
+            "next trigger` column and copy it. Give a gap when it is unavailable. Neither "
+            "financial metric headroom nor agency divergence supplies this distance. "
+            "Required fields"
+        )
+    if module == "CP-4":
+        period_rule = LEGAL_COVERAGE_PERIOD_RULE
+        fields = {**fields, **dict.fromkeys((LEGAL_LEVEL, LEGAL_HEADROOM), "test unit")}
+        count = (
+            "For each named blocker write one `blocker (Name)` row, Unit `yes/no`, "
+            "with Yes when present, No when ruled out, or an evidence gap. If none are named, "
+            "write one `blocker (Not assessed)` row with the reason as a gap. Other fields"
+        )
+    if module == "CP-4C":
+        count = (
+            "Use one Period for the assessment. Write one recovery field suffixed with "
+            "(Scenario / Class) for each named pair in Chart data: recovery by class. "
+            "Copy its Recovery % exactly. Write one fulcrum class field suffixed with "
+            "(Scenario/EV range) as named in T4E.6 and copy the whole written class or range. "
+            "Keep a documented no-fulcrum result as written. Use (Not assessed) for either "
+            "field with a gap when its source has no named scope. No distress gate means "
+            "reasoned gaps for both fields. Required fields"
+        )
+    if module == "CP-3":
+        count = (
+            "Copy each Instrument data row's Period and values exactly, using the native Size "
+            "unit or money unit for an unknown size with unknown currency. Suffix each Field "
+            "with (Instrument) and use rating (Instrument / Agency) for each agency column. "
+            "Copy the row's Basis. Keep written gaps and precise digits. Required fields"
+        )
     units = "; ".join(f"{field} ({unit})" for field, unit in fields.items())
-    periods = (
-        "Use the exact Period labels and End dates of your Period table. "
-        f"Use period kind from {', '.join(COVERAGE_PERIOD_KINDS)}. "
-        if module == "CP-1"
-        else "Use the stated period of your finding or the current period with an explicit gap. "
-    )
     return (
-        f"{COVERAGE_PIN}. In Findings write one `### {COVERAGE_HEADING}` table headed "
-        f"`| {' | '.join(COVERAGE_COLUMNS)} |`. Each period has each field once: {units}. "
-        f"{periods}"
+        f"{coverage_pin(module)}. In Findings write one `### {COVERAGE_HEADING}` table headed "
+        f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. "
+        f"{period_rule}"
         "Use a plain decimal for numeric fields, a nonnegative integer for count, text for text "
         "and YYYY-MM-DD for date. Use the stated money unit in millions (e.g. US$m or EURm), "
         "or write the money unit in Unit only for a gap when the currency is not established. "
         "Write Not supplied: <reason> for an unstated value. Basis is the source column: "
         "keep exact quantities, qualifications and their source.\n\n"
+    )
+
+
+def split_cell_instructions(module: str) -> str:
+    if module == "CP-3":
+        return f"{SPLIT_CELLS_PIN}. {cpos_security_tables.INSTRUCTIONS}\n\n"
+    if module == "CP-4":
+        return (
+            f"{SPLIT_CELLS_PIN}. In Findings write one `### {LEGAL_BASKETS_HEADING}` "
+            f"table headed `| {' | '.join(LEGAL_BASKETS_COLUMNS)} |`. Use one named basket "
+            "per row, identified as in T4C.5. Keep the floor solely as a nonnegative amount "
+            "followed by its ISO currency code and stated scale (e.g. 250 USD million). "
+            "Share of EBITDA is the written percentage (e.g. 10%); the ratio cell holds its "
+            "written test, with comparator and qualifications. Give Not supplied: <reason> "
+            "in any unstated or inapplicable cell. Keep formula, conditions, available room, "
+            "usage and sources in T4C.5. If no basket is assessable, write one row named "
+            f"{NO_ASSESSED_BASKET} and give reasons as gaps in its other cells.\n\n"
+        )
+    if module != "CP-3C":
+        return ""
+    return (
+        f"{SPLIT_CELLS_PIN}. In Findings write one `### {REFINANCING_PATH_HEADING}` table "
+        f"headed `| {' | '.join(REFINANCING_PATH_COLUMNS)} |`. This table also serves the "
+        "Refinancing paths report selector when requested. Write one named path per row "
+        "using the same names as your path assessment. Feasibility and Likelihood each use "
+        f"one of {', '.join(PATH_LEVELS)}. Keep direction, evidence and qualifications in "
+        "T3D.6. If the evidence supports only a direction or a level is unassessed, write "
+        f"`Not assessed` for that level. If there are no applicable paths, write one row "
+        f"`| {NO_ASSESSED_PATH} | Not assessed | Not assessed |` and give the reason in "
+        "Limitations. Keep the T3D.6 register with its method evidence.\n\n"
     )
 
 
@@ -742,7 +949,7 @@ OWNER_TABLES |= {
     ),
     "CP-3D": (
         OwnerTable(
-            "Chart data: yield against maturity",
+            MARKET_YIELD_HEADING,
             (),
             "",
             rules=(
@@ -796,7 +1003,7 @@ def _allocation(scenario: int) -> OwnerTable:
 
 OWNER_TABLES["CP-4C"] = (
     OwnerTable(
-        "Chart data: recovery by class",
+        RECOVERY_BY_CLASS,
         (),
         "",
         rules=(
@@ -1617,8 +1824,23 @@ def _coverage_value_issue(field: str, value: str, unit: str) -> str | None:
         return None if known else f"choose a period kind from {', '.join(COVERAGE_PERIOD_KINDS)}"
     if unit == "date":
         return None if _iso_date(value) else "write a valid ISO date (YYYY-MM-DD)"
-    if unit == "count":
+    if unit == "yes/no":
+        return None if value in {"Yes", "No"} else "write Yes, No, or a reasoned gap"
+    return _coverage_quantity_issue(field, value, unit)
+
+
+def _coverage_quantity_issue(field: str, value: str, unit: str) -> str | None:
+    if unit == "level":
+        return None if value in ("1", "2", "3", "4", "5") else "copy a level from 1 to 5"
+    if unit in ("count", "notches"):
         return None if re.fullmatch(r"[0-9]+", value) else "write a nonnegative whole count"
+    if unit == "months":
+        months = _decimal(value)
+        return None if months is not None and months >= 0 else "write nonnegative months"
+    if field == "maturities in the next 24 months":
+        maturities = _decimal(value)
+        if maturities is not None and maturities < 0:
+            return "write a nonnegative amount for maturities"
     return (
         None
         if PLAIN_NUMBER.fullmatch(value)
@@ -1634,7 +1856,8 @@ def _coverage_row_issue(row: list[str], fields: dict[str, str], money: str | Non
     if not period or not basis:
         return "write both the Period and Basis"
     expected_unit = money or MONEY if expected == MONEY else expected
-    if unit != expected_unit:
+    units = ("fraction", "%") if expected_unit == "fraction or %" else (expected_unit,)
+    if unit not in units:
         return f"write Unit as `{expected_unit}`"
     if expected_unit == MONEY and not value.startswith(NOT_SUPPLIED):
         return NO_MONEY
@@ -1669,22 +1892,756 @@ def _coverage_findings(text: str) -> list[str]:
     return visible
 
 
+def _forecast_coverage_period_issues(text: str, values: dict[str, dict[str, str]]) -> list[str]:
+    periods = cpos_forecast.coverage_periods(text)
+    if periods:
+        if values.keys() == set(periods):
+            return []
+        return [f"write the first two forecast periods: {' and '.join(periods)}"]
+    if values.keys() == {"Not supplied"} and all(
+        value.startswith(NOT_SUPPLIED) for value in values["Not supplied"].values()
+    ):
+        return []
+    return ["use `Not supplied` as Period and give a reason for each gap without a dated horizon"]
+
+
+def _scorecard_coverage_issues(text: str, values: dict[str, dict[str, str]]) -> list[str]:
+    if len(values) != 1:
+        return ["use one assessment period for the T2.13 scorecard"]
+    try:
+        assessment = None if blocked(text) else scorecard.parse_scorecard(text)
+    except scorecard.ScorecardError:
+        return ["repair T2.13 and T2.14 before copying the scorecard levels"]
+    levels = {} if assessment is None else {row.factor: row.level for row in assessment.factors}
+    issues = []
+    for factor, value in next(iter(values.values())).items():
+        level = levels.get(factor)
+        if level is None and not value.startswith(NOT_SUPPLIED):
+            issues.append(f"`{factor}` has no written level in T2.13; give a reason for the gap")
+        elif level is not None and value != str(level):
+            issues.append(f"`{factor}` must match the written T2.13 level `{level}`")
+    return issues
+
+
+_STRESS_CASE_HEADERS = ("name", "case", "scenario", "scenario id")
+_STRESS_METRICS = {
+    "net leverage": ("stressed net leverage", "x"),
+    "net leverage (x)": ("stressed net leverage", "x"),
+    "all-in cover (x)": ("interest cover", "x"),
+    "interest cover (x)": ("interest cover", "x"),
+    "ebitda / net cash interest": ("interest cover", "x"),
+    "fcf / debt, fraction": ("FCF / debt", "fraction"),
+    "fcf / debt (%)": ("FCF / debt", "%"),
+}
+
+
+def _downside_cases(findings: str) -> tuple[tuple[str, str], ...]:
+    table = register_table(findings, "T2DS.1", raw_cells=True)
+    if isinstance(table, str):
+        return ()
+    written, rows = table
+    header = [_plain(cell).casefold() for cell in written]
+    for column in _STRESS_CASE_HEADERS:
+        if column in header:
+            at = header.index(column)
+            return tuple(
+                (label, _downside_case_id(header, row, label))
+                for row in rows
+                if (label := _plain(row[at]))
+            )
+    return ()
+
+
+def _downside_coverage_fields(fields: dict[str, str], cases: tuple[str, ...]) -> dict[str, str]:
+    return {
+        f"{field} ({case})": unit
+        for case in cases or ("Not assessed",)
+        for field, unit in fields.items()
+    }
+
+
+def _downside_case_id(header: list[str], row: list[str], label: str) -> str:
+    if "scenario id" in header:
+        return _plain(row[header.index("scenario id")])
+    prefix = label.partition(" ")[0]
+    return prefix if re.fullmatch(r"s\d+", prefix) else label
+
+
+def _downside_recorded_metrics(
+    findings: str, cases: tuple[tuple[str, str], ...]
+) -> dict[str, set[tuple[str, str]]]:
+    table = register_table(findings, "T2DS.4")
+    if isinstance(table, str):
+        return {}
+    header, rows = table
+    if header[0].casefold() in _STRESS_CASE_HEADERS:
+        header, *rows = map(list, zip(header, *rows, strict=True))
+    aliases = {label: label for label, _ in cases}
+    aliases.update({ident: label for label, ident in cases if ident})
+    cells: dict[str, set[tuple[str, str]]] = {}
+    for metric, *values in rows:
+        spec = _STRESS_METRICS.get(metric.casefold())
+        if spec is None:
+            continue
+        field, unit = spec
+        for key, source_value in zip(header[1:], values, strict=True):
+            if (case := aliases.get(key)) is not None:
+                cells.setdefault(f"{field} ({case})", set()).add((source_value, unit))
+    return cells
+
+
+def _downside_metric_issue(value: str, unit: str, recorded: tuple[str, str]) -> str | None:
+    written, written_unit = recorded
+    if written.casefold().startswith(("not supplied:", "not calculated:", "not calculable:")):
+        reason = written.partition(":")[2].strip()
+        copied = value.startswith(NOT_SUPPLIED) and _plain(value[len(NOT_SUPPLIED) :]) == reason
+        return None if copied else "give the written T2DS.4 gap"
+    numeric = written.removesuffix(written_unit).strip()
+    if PLAIN_NUMBER.fullmatch(numeric) and (numeric, written_unit) != (value, unit):
+        return f"copy the T2DS.4 amount `{numeric}` in `{written_unit}`"
+    return None
+
+
+def _downside_case_issues(
+    findings: str, cases: tuple[tuple[str, str], ...], rows: list[list[str]]
+) -> list[str]:
+    names = {label for label, _ in cases}
+    if len(cases) != len(names):
+        return ["give each scenario in T2DS.1 a distinct name"]
+    keys = [ident for _, ident in cases if ident]
+    if len(keys) != len(set(keys)):
+        return ["give each scenario in T2DS.1 a distinct identifier"]
+    if len({row[1] for row in rows}) != 1:
+        return ["use one assessment period for the T2DS.1 scenarios"]
+    if not cases and any(not row[2].startswith(NOT_SUPPLIED) for row in rows):
+        return ["without a named case, give a gap reason for each metric"]
+    recorded = _downside_recorded_metrics(findings, cases)
+    return [
+        f"`{field}`: {issue}"
+        for field, _, value, unit, _ in rows
+        if len(cells := recorded.get(field, set())) == 1
+        and (issue := _downside_metric_issue(value, unit, next(iter(cells))))
+    ]
+
+
+_RATING_COLUMNS = {
+    "agency": ("agency",),
+    "scope": ("issuer/instrument", "instrument", "rated scope"),
+    "rating": ("rating",),
+    "outlook": ("outlook/watch", "outlook"),
+    "rating date": ("effective date", "rating date", "date"),
+    "notches to next trigger": ("notches to next trigger",),
+    "status": ("status",),
+}
+_PAST_RATING = re.compile(r"^(?:superseded|withdrawn|replaced|historical)\b", re.IGNORECASE)
+_ABSENT_RATING = {"", "—", "–", "n/a", "not stated", "not assessed", "insufficient information"}
+
+
+def _rating_columns(header: list[str]) -> dict[str, int]:
+    labels = [_plain(cell).casefold() for cell in header]
+    return {
+        field: labels.index(label)
+        for field, aliases in _RATING_COLUMNS.items()
+        if (label := next((name for name in aliases if name in labels), None)) is not None
+    }
+
+
+def _current_ratings(findings: str) -> list[dict[str, str]]:
+    for register in ("T2R.1", "T2R.2"):
+        table = register_table(findings, register)
+        if isinstance(table, str):
+            continue
+        columns = _rating_columns(table[0])
+        if not {"agency", "scope", "rating"} <= columns.keys():
+            continue
+        records = [{field: row[at] for field, at in columns.items()} for row in table[1]]
+        if current := [record for record in records if _is_rating_scope(record)]:
+            return current
+    return []
+
+
+def _is_rating_scope(record: dict[str, str]) -> bool:
+    return (
+        not _PAST_RATING.search(record.get("status", ""))
+        and not _missing_rating(record["agency"])
+        and not _missing_rating(record["scope"])
+    )
+
+
+def _missing_rating(value: str) -> bool:
+    return value.casefold().strip("[]") in _ABSENT_RATING or value.casefold().startswith(
+        "not supplied:"
+    )
+
+
+def _rating_value_issue(field: str, value: str, written: str) -> str | None:
+    if _missing_rating(written):
+        return _rating_gap_issue(value, written)
+    if field == "notches to next trigger":
+        written = written.removesuffix(" notches").removesuffix(" notch")
+        if not re.fullmatch(r"[0-9]+", written):
+            written = ""
+    if field == "rating date" and not _iso_date(written):
+        written = ""
+    if _missing_rating(written):
+        return _rating_gap_issue(value, written)
+    return None if _plain(value) == written else f"copy the rating register cell `{written}`"
+
+
+def _rating_gap_issue(value: str, written: str) -> str | None:
+    if not value.startswith(NOT_SUPPLIED):
+        return "give a gap for undated or absent evidence"
+    reason = written.partition(":")[2].strip()
+    if reason and _plain(value[len(NOT_SUPPLIED) :]) != reason:
+        return "copy the rating register's stated gap reason"
+    return None
+
+
+def _rating_scope_issues(records: list[dict[str, str]], scopes: list[str]) -> list[str]:
+    issues = []
+    if len(scopes) != len({scope.casefold() for scope in scopes}):
+        issues.append("give each current agency and rated scope one register row")
+    if any(" / " in row["agency"] and " / " in row["rating"] for row in records):
+        issues.append("separate combined agency and rating cells when the evidence identifies each")
+    return issues
+
+
+def _ratings_coverage_issues(
+    findings: str, rows: list[list[str]], fields: dict[str, str], money: str | None
+) -> list[str]:
+    records = _current_ratings(findings)
+    scopes = [f"{row['agency']} / {row['scope']}" for row in records]
+    wanted = {
+        f"{field} ({scope})": (field, unit, source.get(field, ""))
+        for scope, source in zip(scopes or ["Not assessed"], records or [{}], strict=True)
+        for field, unit in fields.items()
+    }
+    periods, issues = _coverage_rows(rows, {key: spec[1] for key, spec in wanted.items()}, money)
+    if len(periods) != 1:
+        issues.append("use one assessment Period for the current ratings")
+    issues += _rating_scope_issues(records, scopes)
+    for key, _, value, _, _ in rows:
+        if key in wanted:
+            field, _, written = wanted[key]
+            if issue := _rating_value_issue(field, value, written):
+                issues.append(f"`{key}`: {issue}")
+    return issues
+
+
+def _recovery_scope_named(label: str) -> bool:
+    return (
+        bool(label)
+        and label.casefold() != RECOVERY_NO_SCOPE.casefold()
+        and not label.casefold().startswith(("not supplied:", "not activated:", "not applicable:"))
+    )
+
+
+def _owner_source_rows(
+    table: tuple[list[str], list[list[str]]] | str, columns: tuple[str, ...]
+) -> list[tuple[str, ...]]:
+    if isinstance(table, str):
+        return []
+    header, rows = table
+    labels = [re.sub(r"\s+", "", column.casefold()) for column in header]
+    if any(labels.count(column) != 1 for column in columns):
+        return []
+    indices = [labels.index(column) for column in columns]
+    return [tuple(row[index] for index in indices) for row in rows]
+
+
+def _recovery_scoped_values(
+    field: str, selections: list[tuple[str, ...]], unit: str
+) -> list[tuple[str, str, str]]:
+    named = [
+        (f"{field} ({' / '.join(scope)})", unit, value)
+        for *scope, value in selections
+        if all(_recovery_scope_named(label) for label in scope)
+    ]
+    if named:
+        return named
+    reasons = {row[-1] for row in selections if _stated_gap(row[-1])}
+    written = next(iter(reasons)) if len(reasons) == 1 else ""
+    return [(f"{field} ({RECOVERY_NO_SCOPE})", unit, written)]
+
+
+def _recovery_coverage_issues(
+    findings: str, rows: list[list[str]], fields: dict[str, str], money: str | None
+) -> list[str]:
+    recoveries = _owner_source_rows(
+        heading_table(findings, RECOVERY_BY_CLASS), ("scenario", "class", "recovery%")
+    )
+    fulcrums = _owner_source_rows(
+        register_table(findings, "T4E.6"), ("scenario/evrange", "fulcrumclass/range")
+    )
+    source = _recovery_scoped_values(RECOVERY_FIELD, recoveries, fields[RECOVERY_FIELD])
+    source += _recovery_scoped_values(FULCRUM_FIELD, fulcrums, fields[FULCRUM_FIELD])
+    expected = {key: (unit, written) for key, unit, written in source}
+    periods, issues = _coverage_rows(rows, {key: spec[0] for key, spec in expected.items()}, money)
+    if len(periods) != 1:
+        issues.append("use one Period for the recovery assessment")
+    if len({key.casefold() for key, _, _ in source}) != len(source):
+        issues.append("give each class/scenario and fulcrum range a distinct source label")
+    for field, _, value, _, _ in rows:
+        if field not in expected:
+            continue
+        written = expected[field][1]
+        if not written and not _stated_gap(value):
+            issues.append(f"`{field}` needs a gap when its source states no value")
+        if written and _plain(value) != written:
+            issues.append(f"`{field}` must copy the written value `{written}`")
+    statuses = _owner_source_rows(register_table(findings, "T4E.1"), ("status",))
+    if (
+        statuses
+        and all(DISTRESS_NOT_MET.match(status) for (status,) in statuses)
+        and any(not _stated_gap(value) for _, _, value, _, _ in rows)
+    ):
+        issues.append("a documented inactive distress gate permits only reasoned gaps")
+    return issues
+
+
+def _legal_test_values(findings: str, test: str) -> tuple[str, str, str] | None:
+    table = heading_table(findings, "Chart data: covenant headroom")
+    if isinstance(table, str):
+        return None
+    header, records = table
+    wanted = ("Test", "Threshold", "Headroom", "Reporting unit")
+    if not set(wanted) <= set(header):
+        return None
+    name, threshold, headroom, unit = (header.index(label) for label in wanted)
+    matches = [row for row in records if row[name] == test]
+    if len(matches) != 1:
+        return None
+    point = matches[0]
+    reporting = point[unit]
+    headroom_value = point[headroom]
+    if reporting not in {"x", "%", "bp", "bps", "pp"} and not _millions_of(
+        reporting, CURRENCY_CODES
+    ):
+        return None
+    if not _stated_gap(headroom_value):
+        headroom_value = headroom_value.removesuffix(reporting).strip()
+    return point[threshold], headroom_value, reporting
+
+
+def _legal_test_issues(findings: str, values: dict[str, str], fields: dict[str, str]) -> list[str]:
+    test = values.get(LEGAL_TEST, "")
+    paired = (LEGAL_LEVEL, LEGAL_HEADROOM)
+    if _stated_gap(test):
+        return [
+            f"`{field}` needs a gap when no tightest test is named"
+            for field in paired
+            if not _stated_gap(values.get(field, ""))
+        ]
+    recorded = _legal_test_values(findings, _plain(test))
+    if recorded is None:
+        return ["name one exact, distinct tightest test from Chart data: covenant headroom"]
+    threshold, headroom, unit = recorded
+    fields.update(dict.fromkeys(paired, unit))
+    return [
+        f"`{field}` must copy the covenant headroom table's `{written}`"
+        for field, written in zip(paired, (threshold, headroom), strict=True)
+        if _plain(values.get(field, "")) != written
+    ]
+
+
+def _legal_coverage_issues(
+    text: str, findings: str, rows: list[list[str]], fields: dict[str, str], money: str | None
+) -> list[str]:
+    values = {field: value for field, _, value, _, _ in rows}
+    blockers = {field for field in values if LEGAL_BLOCKER.fullmatch(field)}
+    scoped = {**fields, **dict.fromkeys(blockers or {NO_ASSESSED_BLOCKER}, "yes/no")}
+    issues = _legal_test_issues(findings, values, scoped)
+    issues += _legal_capacity_issues(findings, rows)
+    periods, row_issues = _coverage_rows(rows, scoped, money)
+    issues += row_issues
+    if len(periods) != 1:
+        issues.append("use one Period for the current covenant assessment")
+    if len(blockers) != len({" ".join(_plain(key).casefold().split()) for key in blockers}):
+        issues.append("give each blocker one distinct name")
+    if NO_ASSESSED_BLOCKER in blockers and (
+        len(blockers) != 1 or not _stated_gap(values[NO_ASSESSED_BLOCKER])
+    ):
+        issues.append("use the unassessed blocker only as a sole blocker with a reasoned gap")
+    if blocked(text) and any(not _stated_gap(value) for value in values.values()):
+        issues.append("the source gate requires a gap for every covenant value")
+    return issues
+
+
+def _legal_capacity_issues(findings: str, rows: list[list[str]]) -> list[str]:
+    table = register_table(findings, "T4C.5")
+    remaining: dict[str, list[str]] = {}
+    if not isinstance(table, str):
+        header, register = table
+        if {"Basket / Test", "Remaining Capacity"} <= set(header):
+            label, capacity = (
+                header.index(column) for column in ("Basket / Test", "Remaining Capacity")
+            )
+            for row in register:
+                remaining.setdefault(row[label], []).append(row[capacity])
+    return [
+        f"`{field}` must copy one T4C.5 Remaining Capacity summary in the same unit"
+        for field, _, value, unit, _ in rows
+        if field in LEGAL_CAPACITY_FIELDS
+        and not _stated_gap(value)
+        and remaining.get(field) != [f"{value} {unit}"]
+    ]
+
+
+def _refinancing_path_row_issues(rows: list[list[str]]) -> list[str]:
+    seen: set[str] = set()
+    issues = []
+    for at, (path, feasibility, likelihood) in enumerate(rows, 1):
+        name = " ".join(_plain(path).casefold().split())
+        if not name or path.startswith(NOT_SUPPLIED):
+            issues.append(f"row {at}: name the path")
+        elif name in seen:
+            issues.append(f"row {at}: `{path}` repeats a path")
+        elif name == NO_ASSESSED_PATH.casefold() and (
+            path != NO_ASSESSED_PATH
+            or len(rows) != 1
+            or (feasibility, likelihood) != ("Not assessed", "Not assessed")
+        ):
+            issues.append(f"row {at}: use `{NO_ASSESSED_PATH}` only as the sole unassessed row")
+        seen.add(name)
+        for column, value in zip(
+            REFINANCING_PATH_COLUMNS[1:], (feasibility, likelihood), strict=True
+        ):
+            if value not in PATH_LEVELS:
+                issues.append(f"row {at}: {column} must be one of {', '.join(PATH_LEVELS)}")
+    return issues
+
+
+_LEGAL_FLOOR = re.compile(r"(.+) ([A-Z]{3}) (?:units?|thousand|million|billion)")
+
+
+def _legal_floor(cell: str) -> bool:
+    floor = _LEGAL_FLOOR.fullmatch(cell)
+    return bool(
+        floor
+        and floor[2] in CURRENCY_CODES
+        and not floor[1].startswith("-")
+        and PLAIN_NUMBER.fullmatch(floor[1])
+    )
+
+
+def _legal_share(cell: str) -> bool:
+    return bool(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?%", cell))
+
+
+def _legal_basket_issue(row: list[str]) -> str | None:
+    basket, kind, floor, share, ratio = row
+    if not basket or basket.startswith(NOT_SUPPLIED):
+        return "name the basket"
+    if (
+        not kind
+        or not ratio
+        or any(
+            cell.casefold().startswith("not supplied") and not _stated_gap(cell)
+            for cell in (kind, ratio)
+        )
+    ):
+        return "give Type and Ratio test or explicit gaps"
+    if not (_legal_floor(floor) or _stated_gap(floor)):
+        return "give Floor as a nonnegative amount, ISO currency code and scale, or a reasoned gap"
+    if not (_legal_share(share) or _stated_gap(share)):
+        return "give Share of EBITDA as a nonnegative percentage or a reasoned gap"
+    return None
+
+
+def _legal_basket_names(findings: str) -> set[str]:
+    table = register_table(findings, "T4C.5")
+    if isinstance(table, str):
+        return set()
+    header, rows = table
+    columns = [column.casefold() for column in header]
+    if "basket / test" not in columns:
+        return set()
+    at = columns.index("basket / test")
+    return {row[at] for row in rows}
+
+
+def _legal_basket_issues(text: str, findings: str, rows: list[list[str]]) -> list[str]:
+    stated = [_plain(row[0]) for row in rows]
+    names = [" ".join(name.casefold().split()) for name in stated]
+    issues = [
+        f"row {at}: {issue}"
+        for at, row in enumerate(rows, 1)
+        if (issue := _legal_basket_issue(row)) is not None
+    ]
+    if len(names) != len(set(names)):
+        issues.append("give each basket a distinct name")
+    no_basket = len(rows) == 1 and rows[0][0] == NO_ASSESSED_BASKET
+    if blocked(text) or NO_ASSESSED_BASKET.casefold() in names:
+        if not no_basket or not all(_stated_gap(cell) for cell in rows[0][1:]):
+            issues.append(f"use `{NO_ASSESSED_BASKET}` as the sole row and give explicit gaps")
+    else:
+        unknown = set(stated) - _legal_basket_names(findings)
+        if unknown:
+            issues.append(f"use basket names from T4C.5: {', '.join(sorted(unknown))}")
+    return issues
+
+
+def _typed_findings_table(
+    text: str, name: str, columns: tuple[str, ...], where: str
+) -> tuple[str, list[list[str]]] | str:
+    lines = _coverage_findings(text)
+    if lines.count(f"### {name}") != 1:
+        return f"{where}: write one table under this exact heading in Findings."
+    findings = "\n".join(lines)
+    table = heading_table(findings, name, raw_cells=True)
+    if isinstance(table, str):
+        return f"{where}: {table}."
+    header, rows = table
+    if tuple(header) != columns or not rows:
+        return f"{where} needs populated rows headed `| {' | '.join(columns)} |`."
+    return findings, rows
+
+
+_RATE_GRID_HEADINGS = ("Interest rate shock", "T2F.3 Interest rate shock")
+_HUNDRED_BP = re.compile(r"\+?100(?:\s*bp(?:s)?)?", re.IGNORECASE)
+
+
+def _cash_amount(cell: str) -> Decimal | None:
+    figure = method_scripts.bare(cell)
+    if figure.startswith("(") and figure.endswith(")"):
+        return _decimal(f"-{figure[1:-1]}")
+    return _decimal(figure.lstrip("+"))
+
+
+def _rate_grid_copy_issue(findings: str, value: str) -> str | None:
+    if _stated_gap(value):
+        return None
+    try:
+        source = method_scripts_cp2e._shock_cell(
+            findings, method_scripts._loaded(method_scripts_cp2e.RATE_FX).tables
+        )
+    except method_scripts._NotChecked:
+        return "give a reasoned gap without one readable T2F.5 +100 bps impact"
+    currency = method_scripts.currency_of(value)
+    scale = method_scripts.scale_of(value)
+    amount = _cash_amount(value)
+    written = _cash_amount(source.cell)
+    if (
+        not currency
+        or not scale
+        or source.value is None
+        or source.unit != f"{currency} {scale}"
+        or written is None
+        or amount != written.copy_abs()
+    ):
+        return (
+            "copy the T2F.5 +100 bps impact magnitude in the same currency and scale or give a gap"
+        )
+    return None
+
+
+def rate_grid_issues(text: str) -> tuple[str, ...]:
+    """Reconcile an optional report view to the method's settled rate register."""
+    lines = _coverage_findings(text)
+    headings = [
+        name for name in _RATE_GRID_HEADINGS for line in lines if line.rstrip() == f"### {name}"
+    ]
+    where = "CP-2E `### Interest rate shock`"
+    if not headings:
+        return ()
+    if len(headings) != 1:
+        return (f"{where}: write one interest-rate shock table in Findings.",)
+    findings = "\n".join(lines)
+    table = heading_table(findings, headings[0])
+    if isinstance(table, str):
+        return (f"{where}: {table}.",)
+    cells = _owner_source_rows(table, ("rateshock", "addedannualinterestafterhedges"))
+    if not cells:
+        return (f"{where}: supply rows with Rate shock and Added annual interest after hedges.",)
+    selected = [value for step, value in cells if _HUNDRED_BP.fullmatch(step)]
+    if len(selected) > 1:
+        return (f"{where}: write one 100 bp row for the assessed hedge basis.",)
+    issue = _rate_grid_copy_issue(findings, selected[0]) if selected else None
+    return (f"{where}: {issue}.",) if issue else ()
+
+
+_YIELD_BASIS = re.compile(r"^Yield basis: (YTM|YTW|YTC)\.(?:\s|$)")
+_MARKET_DATE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?=T\d|\s|$)")
+_ASSIGNED_DATE = re.compile(r"\b(?:assigned|test date|testing only|unverified)\b", re.IGNORECASE)
+_STATED_YIELD = re.compile(
+    rf"(?:mid |bid |ask |last |evaluated )?(YTM|YTW|YTC)\s+({PLAIN_NUMBER.pattern})\s*%",
+    re.IGNORECASE,
+)
+
+
+def _market_observation_dates(findings: str) -> dict[str, str]:
+    observed = _owner_source_rows(register_table(findings, "T3E.1"), ("security_id", "timestamp"))
+    counts = Counter(name for name, _ in observed)
+    return {
+        name: date_match[1]
+        for name, stamp in observed
+        if counts[name] == 1
+        and not _ASSIGNED_DATE.search(stamp)
+        and (date_match := _MARKET_DATE.match(stamp))
+    }
+
+
+def _market_observation_yields(findings: str) -> dict[tuple[str, str], list[str]]:
+    observations = _owner_source_rows(register_table(findings, "T3E.2"), ("security_id", "yield"))
+    stated: dict[tuple[str, str], list[str]] = {}
+    for name, value in observations:
+        if _stated_gap(value):
+            continue
+        for clause in value.split(";"):
+            if match := _STATED_YIELD.fullmatch(clause.strip()):
+                stated.setdefault((name, match[1].upper()), []).append(match[2])
+    return stated
+
+
+def _market_point_issues(row: list[str], as_of: str, observed: str | None) -> list[str]:
+    name, _, _, _, quote_date, _, unit, _ = row
+    issues = []
+    if unit != "%":
+        issues.append(f"{name}: use % for numeric Yield")
+    if not _iso_date(quote_date) or quote_date > as_of:
+        issues.append(f"{name}: cite an actual Quote date on or before {as_of} or leave a gap")
+    elif observed != quote_date:
+        issues.append(f"{name}: Quote date needs one matching dated T3E.1 observation")
+    return issues
+
+
+def market_yield_issues(text: str, as_of: str) -> tuple[str, ...]:
+    """Check the usable points without rewriting the underlying market register."""
+    where = f"CP-3D `### {MARKET_YIELD_HEADING}`"
+    columns = (*YIELD_COLUMNS, "Reporting unit", "Basis and limitation")
+    checked = _typed_findings_table(text, MARKET_YIELD_HEADING, columns, where)
+    if isinstance(checked, str):
+        return (checked,)
+    findings, rows = checked
+    observed = _market_observation_dates(findings)
+    stated = _market_observation_yields(findings)
+    issues: list[str] = []
+    conventions: set[str] = set()
+    for row in rows:
+        name, _, value, _, _, _, _, basis = row
+        if not PLAIN_NUMBER.fullmatch(value):
+            continue
+        issues += _market_point_issues(row, as_of, observed.get(_plain(name)))
+        if (match := _YIELD_BASIS.match(basis)) is None:
+            issues.append(f"{name}: name the yield basis at the start of Basis and limitation")
+        else:
+            conventions.add(match[1])
+            if stated.get((_plain(name), match[1])) != [value]:
+                issues.append(f"{name}: copy one exact labelled yield from T3E.2")
+    if len(conventions) > 1:
+        issues.append("use one yield basis across numeric points")
+    return tuple(f"{where}: {issue}." for issue in issues)
+
+
+def split_cell_issues(module: str, text: str, *, as_of: str | None = None) -> tuple[str, ...]:
+    if module == "CP-3":
+        return _security_split_issues("\n".join(_coverage_findings(text)), as_of)
+    schemas = {
+        "CP-3C": (REFINANCING_PATH_HEADING, REFINANCING_PATH_COLUMNS),
+        "CP-4": (LEGAL_BASKETS_HEADING, LEGAL_BASKETS_COLUMNS),
+    }
+    if module not in schemas:
+        return ()
+    name, columns = schemas[module]
+    heading = f"### {name}"
+    where = f"{module} `{heading}`"
+    checked = _typed_findings_table(text, name, columns, where)
+    if isinstance(checked, str):
+        return (checked,)
+    findings, rows = checked
+    issues = (
+        _refinancing_path_row_issues(rows)
+        if module == "CP-3C"
+        else _legal_basket_issues(text, findings, rows)
+    )
+    return tuple(f"{where}: {issue}." for issue in issues)
+
+
+def _security_split_issues(findings: str, as_of: str | None) -> tuple[str, ...]:
+    tables = cpos_security_tables
+    instruments = tables.table_rows(findings, tables.INSTRUMENTS)
+    peers = tables.table_rows(findings, tables.COMPARABLES)
+    instruments_issues = (
+        [instruments]
+        if isinstance(instruments, str)
+        else tables.instrument_issues(findings, instruments, as_of)
+    )
+    peer_issues = (
+        [peers]
+        if isinstance(peers, str)
+        else tables.comparable_issues(peers, [] if isinstance(instruments, str) else instruments)
+    )
+    return tuple(
+        f"CP-3 `### {name}`: {issue}."
+        for name, issues in (
+            (tables.INSTRUMENTS, instruments_issues),
+            (tables.COMPARABLES, peer_issues),
+        )
+        for issue in issues
+    )
+
+
+def _security_coverage_issues(findings: str, rows: list[list[str]]) -> list[str]:
+    instruments = cpos_security_tables.table_rows(findings, cpos_security_tables.INSTRUMENTS)
+    if isinstance(instruments, str):
+        return ["write the typed Instrument data before copying its Coverage fields"]
+    wanted = cpos_security_tables.coverage_values(instruments)
+    _, issues = _coverage_rows(rows, {key: value[2] for key, value in wanted.items()}, None)
+    issues.extend(
+        f"`{field}` must copy Instrument data's Period, Value, Unit and Basis"
+        for field, period, value, unit, basis in rows
+        if field in wanted and (period, _plain(value), unit, _plain(basis)) != wanted[field]
+    )
+    return issues
+
+
 def coverage_issues(module: str, text: str, *, money: str | None) -> tuple[str, ...]:
-    fields = COVERAGE_FIELDS.get(module)
-    if fields is None:
+    if _coverage_fields(module) is None:
         return ()
     heading = f"### {COVERAGE_HEADING}"
     where = f"{module} `{heading}`"
-    lines = _coverage_findings(text)
-    if lines.count(heading) != 1:
-        return (f"{where}: write one table under this exact heading in Findings.",)
-    findings = "\n".join(lines)
-    table = heading_table(findings, COVERAGE_HEADING, raw_cells=True)
-    if isinstance(table, str):
-        return (f"{where}: {table}.",)
-    header, rows = table
-    if tuple(header) != COVERAGE_COLUMNS or not rows:
-        return (f"{where} needs populated rows headed `| {' | '.join(COVERAGE_COLUMNS)} |`.",)
+    checked = _typed_findings_table(text, COVERAGE_HEADING, COVERAGE_COLUMNS, where)
+    if isinstance(checked, str):
+        return (checked,)
+    findings, rows = checked
+    issues = _coverage_details(module, text, findings, rows, money)
+    return tuple(f"{where}: {issue}." for issue in issues)
+
+
+def _coverage_details(
+    module: str,
+    text: str,
+    findings: str,
+    rows: list[list[str]],
+    money: str | None,
+) -> list[str]:
+    fields = _coverage_fields(module) or {}
+    if module == "CP-2H":
+        return _ratings_coverage_issues(findings, rows, fields, money)
+    if module == "CP-3":
+        return _security_coverage_issues(findings, rows)
+    if module == "CP-4":
+        return _legal_coverage_issues(text, findings, rows, fields, money)
+    if module == "CP-4C":
+        return _recovery_coverage_issues(findings, rows, fields, money)
+    cases = _downside_cases(findings) if module == "CP-2A" else ()
+    if module == "CP-2A":
+        fields = _downside_coverage_fields(fields, tuple(label for label, _ in cases))
+    by_period, issues = _coverage_rows(rows, fields, money)
+    if module == "CP-1":
+        issues += _coverage_period_issues(_coverage_periods(findings), by_period)
+    if module == "CP-2G":
+        issues += _forecast_coverage_period_issues(text, by_period)
+    if module == "CP-2":
+        issues += _scorecard_coverage_issues(text, by_period)
+    if module == "CP-2A":
+        issues += _downside_case_issues(findings, cases, rows)
+    return issues
+
+
+def _coverage_rows(
+    rows: list[list[str]], fields: dict[str, str], money: str | None
+) -> tuple[dict[str, dict[str, str]], list[str]]:
     by_period: dict[str, dict[str, str]] = {}
     issues = []
     for at, row in enumerate(rows, 1):
@@ -1698,6 +2655,4 @@ def coverage_issues(module: str, text: str, *, money: str | None) -> tuple[str, 
     for period, seen in by_period.items():
         if missing := fields.keys() - seen.keys():
             issues.append(f"`{period}` needs {', '.join(sorted(missing))}")
-    if module == "CP-1":
-        issues += _coverage_period_issues(_coverage_periods(findings), by_period)
-    return tuple(f"{where}: {issue}." for issue in issues)
+    return by_period, issues

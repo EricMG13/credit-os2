@@ -14,6 +14,7 @@ from test_cpos_launch import (
     good_task,
     issuer_folder,
     named_forecast_block,
+    use_legacy_handoff_contracts,
 )
 
 from deploy_workflow.owners import cpos_launch
@@ -39,8 +40,12 @@ def _forecast(repayments: tuple[str, str, str], net_leverage: str = "1.80x") -> 
 
 
 def test_overpayment_with_readable_downside_table_withholds_only_forecast(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    use_legacy_handoff_contracts(monkeypatch)
     prepared = cpos_launch.prepare(
         context_file(tmp_path, "distressed_restructuring"),
         issuer_folder(tmp_path),

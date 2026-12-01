@@ -58,6 +58,14 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | MATERIAL | 0 |
 | MINOR | 1 |
 
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| runway in months | 2025-04-30 | Not supplied: the synthetic liquidity bridge has no minimum cash assessment | months | Chart data: liquidity bridge |
+| FCF / debt | 2025-04-30 | Not supplied: the bridge does not state a matching FCF period and debt basis | % | Chart data: liquidity bridge |
+| cash conversion | 2025-04-30 | Not supplied: no matching earnings denominator is assessed | % | Chart data: liquidity bridge |
+
 ## Calculations
 
 | Item | Value |

@@ -15,13 +15,29 @@ from typing import Any
 from unittest.mock import patch
 
 from proof import DUMMY_KEY
-
-from proof.admission import AGREEMENT, FILING, PORTFOLIO, verify_case, verify_upload
+from proof.admission import (
+    AGREEMENT,
+    FILING,
+    PORTFOLIO,
+    RATINGS_MODULES,
+    RECOVERY_MODULES,
+    RECOVERY_NOTICE,
+    verify_case,
+    verify_upload,
+)
 
 __all__ = ["AGREEMENT", "FILING", "PORTFOLIO", "verify_upload"]
 
 HANDOFFS = Path(__file__).with_name("handoffs")
 STRUCTURAL_SCOPE = "Analysis scope: Core analysis and Structural priority."
+CUSTOM_SELECTORS = {
+    "CP-2A": {
+        "Downside stress": "See the synthetic static stress in T2DS.4.",
+        "Break points": "See the synthetic watch levels in T2DS.6.",
+    },
+    "CP-2G": {"Forward credit path": "See the synthetic case drivers in the forecast inputs."},
+    "CP-4": {"Covenant tests and headroom": "See the synthetic agreement's two tested ratios."},
+}
 
 NO_DOCUMENT = "Not supplied: no executed governing document"
 EDGES = ("From", "Relationship", "Edge type", "To", "Evidence")
@@ -37,8 +53,8 @@ EVENTS = (
 CHART = ("Test", "Threshold", "Current", "Headroom", "Direction", "Reporting unit")
 
 
-def _table(head: tuple[str, ...], row: tuple[str, ...]) -> str:
-    return "\n".join(f"| {' | '.join(cells)} |" for cells in (head, ("---",) * len(head), row))
+def _table(head: tuple[str, ...], *rows: tuple[str, ...]) -> str:
+    return "\n".join(f"| {' | '.join(cells)} |" for cells in (head, ("---",) * len(head), *rows))
 
 
 # What a model writes when CP-4's source gate stops it (`cpos_launch._SOURCE_GATE`): front matter
@@ -52,6 +68,25 @@ BLOCKED_SECTIONS = {
     ),
     "Chart data: covenant headroom": _table(
         (*CHART, "Basis and limitation"), (*[NO_DOCUMENT] * 5, "x", "Not assessable.")
+    ),
+    "Coverage data": _table(
+        ("Field", "Period", "Value", "Unit", "Basis"),
+        *(
+            (field, "Not assessed", NO_DOCUMENT, unit, "Source gate")
+            for field, unit in (
+                ("tightest test", "text"),
+                ("tightest test level", "x"),
+                ("tightest test headroom", "x"),
+                ("restricted-payment basket capacity", "US$m"),
+                ("debt basket capacity", "US$m"),
+                ("MFN", "text"),
+                ("blocker (Not assessed)", "yes/no"),
+            )
+        ),
+    ),
+    "Covenant baskets": _table(
+        ("Basket", "Type", "Floor", "Share of EBITDA", "Ratio test"),
+        ("No basket assessed", *(NO_DOCUMENT,) * 4),
     ),
     "Events: Legal": _table(EVENTS, (NO_DOCUMENT,) * len(EVENTS)),
     "Confidence inputs": _table(("Input", "Value"), ("Not assessable", NO_DOCUMENT)),
@@ -97,6 +132,14 @@ def reject_network(*_args: object, **_kwargs: object) -> None:
     raise RuntimeError("outbound network is disabled in the synthetic CP-OS launcher")
 
 
+def _custom_selectors(module: str, findings: str) -> str:
+    sections = "".join(
+        f"### {title}\n\n{_table(('Item', 'Reading'), ('Scope', scope))}\n\n"
+        for title, scope in CUSTOM_SELECTORS.get(module, {}).items()
+    )
+    return findings.replace("## Calculations", sections + "## Calculations", 1)
+
+
 def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -> str:
     """The synthetic reply for one module: its canned handoff. In a run that declares no legal
     documents (``gated``), CP-4 gets the blocked handoff its source gate requires and CP-3, which
@@ -111,8 +154,20 @@ def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -
     }
     fixture = "CP-4-structural" if structural else module
     findings = BLOCKED_CP4 if blocked else (HANDOFFS / f"{fixture}.md").read_text(encoding="utf-8")
+    # These Period cells name the simulated assessment. The March walkthrough uses the
+    # March portfolio snapshot, while the standalone proof uses April. Keep observation dates.
+    if (
+        module in {"CP-2", "CP-2D", "CP-3", "CP-3C", "CP-4"}
+        and context.get("run", {}).get("as_of") == "2025-03-31"
+    ):
+        findings = findings.replace("| 2025-04-30 |", "| 2025-03-31 |")
     if structural:
         case += f"\n\n{STRUCTURAL_SCOPE}"
+    if tuple(context.get("run", {}).get("requested_modules", ())) in (
+        RATINGS_MODULES,
+        RECOVERY_MODULES,
+    ):
+        findings = _custom_selectors(module, findings)
     if module == "CP-3" and gated:
         findings = findings.replace(
             "\n## Calculations", f"\n{capital_structure()}\n## Calculations", 1
@@ -150,7 +205,7 @@ def run_engine(argv: list[str]) -> int:
     )
     gated = no_legal_documents(submitted_context)
     source_digests = {FILING.name: digest}
-    for fixture in (PORTFOLIO, AGREEMENT):
+    for fixture in (PORTFOLIO, AGREEMENT, RECOVERY_NOTICE):
         uploaded = args.sources / fixture.name
         if uploaded.is_file():
             source_digests[fixture.name] = hashlib.sha256(fixture.read_bytes()).hexdigest()
@@ -164,6 +219,7 @@ def run_engine(argv: list[str]) -> int:
             cap=args.cap,
             modules=args.modules,
             prior="none",
+            high_modules=cpos_launch.BALANCED_HIGH_MODULES if args.balanced else args.high_modules,
         )
     run = prepared.plan.run
 

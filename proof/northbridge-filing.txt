@@ -1,1 +1,12 @@
-Synthetic Northbridge filing for the browser proof.
+Synthetic Northbridge filing for the browser proof. The securities and quote sheet below are fictional.
+Synthetic secured notes: first lien, coupon 6.25%, maturity 2030-06-30, USD 550 million face. Moody's Ba3 and S&P B+. No Fitch rating is supplied.
+Synthetic unsecured notes: senior unsecured, coupon 7.50%, maturity 2032-12-31, USD 400 million face. Moody's B2, S&P B and DBRS B (high). No Fitch rating is supplied.
+Synthetic term loan: first lien, EURIBOR +250 bp, maturity 2031-09-30, EUR 850 million face. Moody's B1 and S&P B+. No Fitch rating is supplied.
+Synthetic secondary observations on 2025-03-31: last prices and YTM were 93.80 points and 7.0100% for the secured notes, and 88.12 points and 8.9000% for the unsecured notes. No comparable option-adjusted spread was retained on either note.
+The synthetic term loan bid was 99.25 points on 2025-03-31, with YTM 6.08% and 3Y DM 260 bp. No separate credit spread was supplied. No valid 3Y DM was supplied for either note.
+The EUR Example Peer Term Loan is first lien, B1/B+ at Moody's/S&P, matures 2031-12-31, EUR 525 million face, quoted YTM 5.91% and 3Y DM 243 bp on 2025-03-31. The synthetic sheet reports issuer minus peer as +17 bp.
+The EUR Loan Index is an aggregate benchmark with YTM 6.32% and 3Y DM 270 bp on 2025-03-31. The synthetic sheet reports issuer minus benchmark as -10 bp. The aggregate has no single rank, instrument rating, maturity or face size.
+An independent synthetic macro illustration assumes USD 800 million of floating debt and a USD 300 million rate swap at 4.00% maturing in 2026.
+The synthetic macro baseline assumes USD 260 million EBITDA, USD 80 million annual cash interest and USD 50 million free cash flow. Rates are the only variable in its interest shock.
+In the illustration the USD 300 million swap offsets the first 100 bp move on its notional. No after-hedge result is provided for the 200 bp move.
+In a separate synthetic currency illustration all USD 800 million of debt stays in USD. Only USD 40 million of the USD 260 million EBITDA baseline moves with the stronger foreign currency.

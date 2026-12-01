@@ -35,6 +35,25 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | Interest cover | 2.0 | 2.6 | 0.6x | Passes at or above | x | Synthetic. |
 | Minimum liquidity | 100 | Not supplied: not stated | Not supplied: no current | Passes at or above | US$m | Synthetic. |
 
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| tightest test | 2025-04-30 | Interest cover | text | Chart data: covenant headroom; Agreement §2 |
+| tightest test level | 2025-04-30 | 2.0 | x | Chart data: covenant headroom; Agreement §2 |
+| tightest test headroom | 2025-04-30 | 0.6 | x | Chart data: covenant headroom; Agreement §2 |
+| restricted-payment basket capacity | 2025-04-30 | Not supplied: no restricted-payment usage ledger | US$m | Agreement §4; missing usage |
+| debt basket capacity | 2025-04-30 | Not supplied: legal EBITDA and current debt basket usage unavailable | US$m | T4C.5; Agreement §3 |
+| MFN | 2025-04-30 | Applies to qualifying new loans until the first anniversary | text | Agreement §4 |
+| blocker (Continuing payment default) | 2025-04-30 | Not supplied: current payment status is not evidenced | yes/no | Agreement §4 |
+| blocker (Secured leverage above 4.75x) | 2025-04-30 | Not supplied: the tested secured leverage is not certified | yes/no | Agreement §3 |
+
+### Covenant baskets
+
+| Basket | Type | Floor | Share of EBITDA | Ratio test |
+| --- | --- | --- | --- | --- |
+| General debt basket | Grower | 250 USD million | 10% | Secured leverage at or below 4.75x |
+
 ### Events: Legal
 
 | Event date | Date precision | Published | Event | Status | Source | Credit relevance |
@@ -221,9 +240,9 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 
 ### T4C.5 - Register
 
-| Item | Value |
-| --- | --- |
-| Observed | Not supplied: nothing to report |
+| Capacity Type | Basket / Test | Formula | Conditions | Usage | Estimated Capacity | Remaining Capacity | Status | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Debt | General debt basket | Greater of USD 250 million and 10% of covenant EBITDA | Secured leverage at or below 4.75x | Not supplied: allocations unavailable | Not supplied: covenant EBITDA unavailable | Not supplied: usage unavailable | Formula Extracted Only | Agreement §3 |
 
 ### T4C.6 - Register
 
