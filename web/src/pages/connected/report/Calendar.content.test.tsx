@@ -90,11 +90,14 @@ const groupName = () =>
 it("C8: a year-only first event prints its own text, not a computed 2025-01-01", () => {
   mockViewport(1440);
   draw([row("2025", "year", "Plan year"), row("2026-Q3", "quarter", "Window")]);
-  expect(ends()).toEqual({ start: "2025", end: "2026-Q3" });
-  expect(reading()).toBe("2 dated events, 2025 to 2026-Q3");
-  expect(groupName()).toBe("Events on a time axis: 2 events, 2025 to 2026-Q3");
+  // §1.1 compacts calendar quarters without inventing a date to represent a period.
+  expect(ends()).toEqual({ start: "2025", end: "Q3-26" });
+  expect(reading()).toBe("2 dated events, 2025 to Q3-26");
+  expect(groupName()).toBe("Events on a time axis: 2 events, 2025 to Q3-26");
   expect(document.body.textContent).not.toContain("2025-01-01");
+  expect(document.body.textContent).not.toContain("1 Jan 2025");
   expect(document.body.textContent).not.toContain("2026-09-30 to");
+  expect(document.body.textContent).not.toContain("30 Sep 2026 to");
 });
 
 it("C8: a single event prints no axis range and none of its padding", () => {
@@ -110,8 +113,8 @@ it("C8: a single event prints no axis range and none of its padding", () => {
 it("C8: a year-only last event is printed as 2026, never 2026-12-31", () => {
   mockViewport(1440);
   draw([row("2025-03-01", "day", "Notes issued"), row("2026", "year", "Plan year")]);
-  expect(ends()).toEqual({ start: "2025-03-01", end: "2026" });
-  expect(reading()).toBe("2 dated events, 2025-03-01 to 2026");
+  expect(ends()).toEqual({ start: "1 Mar 2025", end: "2026" }); // §1.1 day notation.
+  expect(reading()).toBe("2 dated events, 1 Mar 2025 to 2026");
 });
 
 it("C8: the quarter that reaches furthest ends the range, though a day event starts later", () => {
@@ -121,13 +124,13 @@ it("C8: the quarter that reaches furthest ends the range, though a day event sta
     row("2026-Q3", "quarter", "Window"),
     row("2026-08-01", "day", "Inside the window"),
   ]);
-  expect(ends()).toEqual({ start: "2026-02-10", end: "2026-Q3" });
+  expect(ends()).toEqual({ start: "10 Feb 2026", end: "Q3-26" }); // §1.1.
 });
 
 it("C8: the phone axis prints the same recorded words", () => {
   mockViewport(390);
   draw([row("2025", "year", "Plan year"), row("2026-Q3", "quarter", "Window")]);
-  expect(ends()).toEqual({ start: "2025", end: "2026-Q3" });
+  expect(ends()).toEqual({ start: "2025", end: "Q3-26" }); // §1.1.
 });
 
 // C12

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Printer } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { ChartPrintContext } from "@/components/chart/ChartPrintContext";
+import { periodLabel } from "@/utils/periodLabel";
 import { containsReference } from "../publishedReport";
 import { asOfDate } from "../runFigures";
 import { containsRunIdentifier, exportRoute, type ReportExport } from "./reportExport";
@@ -145,6 +146,14 @@ function PrintPaper({
   ]
     .filter(Boolean)
     .join(" · ");
+  const previewIdentity = [
+    paper.ticker,
+    paper.pathway,
+    `As of ${periodLabel(paper.date, { kind: "as-of" })}`,
+    paper.period && `Financial period ${periodLabel(paper.period)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const footerIdentity = `${paper.issuer} · ${name} · ${identity}`;
   const footerScope = [scope, ...paper.restrictions].join(" · ");
   useEffect(() => {
@@ -233,7 +242,10 @@ function PrintPaper({
           </p>
           <h1 id="report-export-title">{paper.issuer}</h1>
           <p>
-            {identity} · {scope}
+            <span className="print:hidden">{previewIdentity}</span>
+            <span className="hidden print:inline">{identity}</span>
+            {" · "}
+            {scope}
           </p>
           {previewNote && <p>{previewNote}</p>}
         </header>

@@ -1,0 +1,1225 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 8ec40e6d..032b9f59 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,16 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-11-30 — Signal issuer-match check (offline)
++
++- Base `06802c658`; tested code `2ec7a68ef`. 567 targeted Python tests with the React
++  snapshot reader enabled; 117 targeted Vitest tests; build and changed-code gate passed.
++- Chrome 158 at 1024, 1280 and 1440 px: synthetic Copilot-shaped replies kept the issuer
++  link, marked only doubtful matches, and showed 2 of 5 checked in Settings. Impeccable
++  in-session assessment: the restrained text badge is distinct from the link, the count
++  sits with issuer metadata, and neither view overflowed. Independent review is pending.
++- Not verified: live Copilot quality or billing, rollout, and the separate reader/screening trials.
++
+ ## 2026-11-30 — SEC filings fetched at run start (Phases A and B)
+ 
+ - Scope: base `origin/main` `98050ac99` (rebased from `aac499bc2`; one conflict, the imports and a neighbouring test in `EvidenceSources`, where main added a truncated, copyable SHA-256: both kept, and the fetched file's SHA-256 now uses the same control); ruling `docs/rulings/2026-11-30-public-filings-at-run-start.md`, spec `docs/superpowers/specs/2026-11-30-public-filings-at-run-start.md`. Delivered as nine stacked branches, each at most 800 changed lines without `tests/fixtures` and each passing its own gates: `feat/sec-filings-1-ruling` (181), `-2-search` (779), `-3-filings` (654, debt marks folded in from B1), `-4-fetch` (649), `-5-origins` (394), `-6-web-model` (539), `-7-web-hook` (513), `-8-web-panel` (778), `-9-web-start` (with this entry). The last one's tree is the reviewed tree (`feat/public-source-fetch` at `ef079b106`) on this base, plus a corrected module docstring, the panel's test harness moved to `publicFilingsTesting.tsx` with six of its twelve tests moved to `PublicFilings.state.test.tsx` (bodies unchanged) and that SHA-256 control. Offline only: no SEC request and no provider call was made.
+@@ -945,55 +955,3 @@ focus and blur. The marker and row still receive their own activation callbacks.
+ - Open (handoff, owner decision): the Forward credit model's downside tables hold interest flat (7.39x, cover 2.16x) while its machine block gives only a shock, so the published model draws 6.81x / 6.29x / 5.82x and 1.64x; both reach the reader. Validation ratios written to 37 decimals.
+ - Review Lows left open: the stress panels draw "No figure" for the stated FCF / debt fractions (the values are in the notes beneath); the foreign-currency gap is found by keyword; the leading-multiple pattern and `NET_LEVERAGE` exist in more than one file; `forwardPath` finds forecast columns by label though the model flags them.
+ - Not verified: no confidence-review or rewrite-tournament of the diff; trace drawers and most of the Evidence page; widths below 1024; any run but this replay; the Python suite beyond the launcher tests the merge touched (113 pass).
+-
+-## 2026-11-25 — IN PROGRESS: live Sol screen test on real output (handover)
+-
+-- Ruling `docs/rulings/2026-11-25-tdg-all-modules-copilot-sol.md` (owner: three runs, cap USD 70 in
+-  all, `copilot-sol-medium`; SEC contact set by the owner in `~/.zshenv`; test-only adaptations:
+-  re-dated quotes read as current, CP-4C told to assume distress). Plan: scratch
+-  `live-sol-plan.md` summarised here. Runs live in `~/cos-live/tdg-all-sol-20261125/_engine/runs`
+-  (outside the repo; inputs are copies, originals' hashes unchanged).
+-- Done: `test-tdg-lite-sol-b1` Lite, 5 of 5 accepted, USD 2.23; `test-tdg-lite-sol-b2` Lite plus
+-  CP-L10 compared with b1, 7 of 7 accepted (CP-8 included), USD 2.55.
+-- `test-tdg-deep-sol-a`, Deep preset, 20 modules, cap USD 40, `--test-assume-distress`: **stopped
+-  at CP-2E turn 3, 10 of 20 accepted** (CP-0, 1, 1A, 1B, DR, 1C, 1D, 2, 4, 2A), USD 5.71 settled.
+-  Cause: the gh account's GitHub Copilot **monthly quota is exhausted** (`quota: You have exceeded
+-  your monthly quota`), recorded as `sent_unknown`, so one call hold (USD 7.17) stays counted
+-  against the cap (`model/loop.py`). Relaunch only once a gh account with Copilot quota is signed
+-  in (`gh auth status`), with the same command and cap; accepted modules are not re-sent:
+-  `COPILOT_USE_GH_LOGIN=1 COPILOT_CLI_PATH=~/Library/Caches/github-copilot-sdk/cli/1.0.105/prebuilds/darwin-arm64/copilot-runtime
+-  uv run python -m deploy_workflow.owners.cpos_launch --context ~/cos-live/tdg-all-sol-20261125/context.json
+-  --sources ~/cos-live/tdg-all-sol-20261125/sources --config copilot-sol-medium --cap 40 --prior none
+-  --ruling docs/rulings/2026-11-25-tdg-all-modules-copilot-sol.md --test-assume-distress
+-  --out ~/cos-live/tdg-all-sol-20261125/_engine/runs/test-tdg-deep-sol-a --live`
+-- New engine code: `--test-assume-distress` (off by default; refused without the ruling's grant, from
+-  the run start service and without live permission; recorded as `test_adaptations`; such a run is
+-  scope `partial` and never a comparison base). Adversarial review: pass after one fix round;
+-  launcher tests 1,116 pass; quality gate 0 findings.
+-- Screens on the real Lite output (viewer: `python -m react_frontend --root
+-  ~/cos-live/tdg-all-sol-20261125 --port 8766`, started without the Copilot variables): Overview,
+-  Changes, Calendar, History, Evidence, export and seven module pages checked against the accepted
+-  handoffs and fixed; web tests 8,021 pass; rendered check 43 of 45 at 1440/1280/1024 (open: on
+-  `#modules/CP-1` an axis "0" touches a period label at 1440 and 1024; a fix was in progress and
+-  may be half-applied in `report/leads/foundation/`).
+-- Owner, after the quota stop: "use what you have no further runs or use offline data". Offline
+-  replay, USD 0: the no-cost proof engine (a scratch copy of `proof/`, repo untouched) fed the real
+-  retained answers (Sol: today's 10 Deep modules and the 16 Nov subset's 2H, 3D, 3C, 4C, 3, 5, 6;
+-  Opus: CP-1, 2E, 2D, 2G) for a full Deep TDG report, root `~/cos-live/tdg-replay-20261125`, run
+-  `20261125-162721-01`, start script `SP/replay/start.sh` (SP = this session's scratchpad; lost on
+-  reboot). Test assembly, not a delivery: pins are restated by the proof launcher. Sol's CP-1 was
+-  refused by CP-2G ("no table cell of CP-1 is at row `Net sales`": Sol writes `NET SALES`; the
+-  cross-module row match is case-sensitive, an engine finding), so CP-1 is Opus's. Rendered check
+-  63 of 72: overlaps on CP-2G (all widths), #forecast "0"/"92" (all), #overview "5.12x"/"4.41x"
+-  (1280, 1024), CP-1B labels outside at 1024. Validation of those pages stopped unstarted (Fable
+-  limit). Done in the entry above.
+-- To do (superseded by the line above for the Deep run): finish the Deep run (CP-2E, 2D, 2G, 2H, 3D, 3C, 4C, 3, 5, 6); validate its 13 further module pages, Forecast and Overview; scoped
+-  re-review of the narrowed print citation rule (`export/printTable.ts`); final gates; replace this
+-  entry with the result.
+-- Found on real output, outside the frontend (not fixed): "Nine months ended …" periods match no
+-  period-table row (CP-1 method); CP-0 writes a content map, not the readiness table; CP-2A states
+-  no numerical stress; the builder's catalogue has no headline row for nine-month revenue;
+-  `publishedReport.ts` `containsReference` misses a register id such as "T4.9"; the PDF capital
+-  table omits "Cumulative leverage"; a liquidity trace shows pages with no passage;
+-  `changes.py:832` can emit a code as a module title; Calendar prints "Published Not supplied" on
+-  every row; Coverage has no Short snapshot column.
+diff --git a/docs/signal/issuer-match-check.md b/docs/signal/issuer-match-check.md
+new file mode 100644
+index 00000000..51135247
+--- /dev/null
++++ b/docs/signal/issuer-match-check.md
+@@ -0,0 +1,24 @@
++# Signal issuer-match check
++
++Signal can flag an existing issuer match when an approved public phrase may refer to
++something else. The mark does not remove the story, change its rank or alter its watchlist
++links, followers' feeds or digest coverage. An issuer's Settings count is over checked
++matches only. A missing or malformed verdict does not count as a doubt.
++
++The default remains off. This change uses the existing `copilot-luna-xhigh` story batch
++through GitHub Copilot CLI, with the same call count, cost holds and monthly cap. It adds
++no OpenAI or OpenRouter runtime, does not send filing or market stories for enrichment,
++and does not grant permission to use live issuer data.
++
++Activation requires both `CREDIT_OS_SIGNAL_ISSUER_CHECK=1` and an owner-approved
++`issuer_check_public:` line in the accepted Signal AI ruling's machine-readable header.
++Its value is one JSON object from public issuer names to lists of permitted phrases, for
++example `{"Next plc":["Next"]}`. Names and phrases must match the watchlist as configured;
++a phrase must appear in the exact title or summary being sent. The additional payload
++contains only the public name, the matched words and a batch-local ID. The existing hosted
++AI switch and provider gates still apply. Do not add the header or set the switch in a
++live environment without the separate owner approval.
++
++Editing issuer matching rules clears their previous verdicts. Old stories are not sent
++again just because their verdicts were cleared. Live activation and relevance measurement
++are not covered by synthetic fixture proofs.
+diff --git a/src/deploy_workflow/signal/ai_call.py b/src/deploy_workflow/signal/ai_call.py
+index 181f7cbe..7a3185c3 100644
+--- a/src/deploy_workflow/signal/ai_call.py
++++ b/src/deploy_workflow/signal/ai_call.py
+@@ -187,6 +187,7 @@ def _reserve(  # noqa: PLR0913 -- the call's store, guard, purpose, configuratio
+     usd: Decimal,
+     owner: str | None,
+     claim: ai_ledger.DigestClaim | None,
++    prompt: Prompt,
+ ) -> int:
+     """The gate checked again, then the hold; ai_ledger.Refused (nothing held) when it is off or
+     no longer names `config_id`, or a limit refuses it."""
+@@ -196,6 +197,8 @@ def _reserve(  # noqa: PLR0913 -- the call's store, guard, purpose, configuratio
+         raise ai_ledger.Refused(f"the AI pass is off: {gate.missing[0] if gate.missing else ''}")
+     if gate.config_id != config_id:
+         raise ai_ledger.Refused(f"the ruling no longer allows {config_id}")
++    if prompt.issuer_scope and prompt.issuer_scope != gate.issuer_scope:
++        raise ai_ledger.Refused("the approved issuer-match scope changed before reservation")
+     return ai_ledger.reserve(
+         db, purpose, config_id, usd, now, ruled_cap=gate.ruled_cap, owner=owner, claim=claim
+     )
+@@ -289,7 +292,7 @@ def call(  # noqa: PLR0913 -- one call: its store, model, guard, purpose, prompt
+     homes = Path.cwd() / HOMES  # where the adapter makes this exchange's home
+     try:
+         store_id = ai_ledger.store_id(db)  # read first: nothing may fail between hold and call
+-        call_id = _reserve(db, guard, purpose, model.config_id, usd, owner, claim)
++        call_id = _reserve(db, guard, purpose, model.config_id, usd, owner, claim, prompt)
+     except sqlite3.OperationalError as error:
+         if not ai_ledger.is_busy(error):
+             raise
+diff --git a/src/deploy_workflow/signal/ai_gate.py b/src/deploy_workflow/signal/ai_gate.py
+index 39bd26ee..5e9b84a7 100644
+--- a/src/deploy_workflow/signal/ai_gate.py
++++ b/src/deploy_workflow/signal/ai_gate.py
+@@ -59,7 +59,7 @@ from deploy_workflow.model.adapter import (
+ )
+ from deploy_workflow.model.budget import exact_sum
+ from deploy_workflow.model.pricing import money_text
+-from deploy_workflow.signal import ai_ledger, ai_price
++from deploy_workflow.signal import ai_ledger, ai_price, issuer_ai
+ from deploy_workflow.signal.ai_ledger import CURRENCY
+ 
+ RULING_PATTERN = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})-signal-ai-pass\.md", re.ASCII)
+@@ -109,6 +109,7 @@ class Gate:
+     cap: Decimal | None  # the owner's stored cap, when it is a valid one
+     missing: tuple[str, ...]
+     ruled_cap: Decimal | None = None  # the ruling's cap_usd:, when the ruling holds
++    issuer_scope: issuer_ai.Scope = ()
+ 
+     @property
+     def on(self) -> bool:
+@@ -194,6 +195,7 @@ class _Ruled:
+     config_id: str | None = None
+     cap: Decimal | None = None
+     problem: str | None = None
++    issuer_scope: issuer_ai.Scope = ()
+ 
+ 
+ def _refused(name: str, why: str) -> _Ruled:
+@@ -292,7 +294,7 @@ def _accepted(rulings_root: Path, name: str, day: date, text: str) -> _Ruled:
+         if checked.date != day or cap is None:
+             why = "its date: line is not the date in its name." if checked.date != day else None
+             return _refused(name, why or _cap_problem(text))
+-        return _Ruled(found, config_id, cap)
++        return _Ruled(found, config_id, cap, issuer_scope=issuer_ai.scope(header_lines(text)))
+     return _refused(name, f"{problem}.")
+ 
+ 
+@@ -356,7 +358,8 @@ def check(
+             f"The pass was switched off because {reason}; only the owner can clear it"
+             " (signal ai clear)."
+         )
+-    return Gate(ruled.ruling, ruled.config_id, limit, tuple(missing), ruled.cap)
++    scope = ruled.issuer_scope if not missing and environ.get(issuer_ai.SWITCH) == "1" else ()
++    return Gate(ruled.ruling, ruled.config_id, limit, tuple(missing), ruled.cap, scope)
+ 
+ 
+ @dataclass(frozen=True)
+diff --git a/src/deploy_workflow/signal/ai_labels.py b/src/deploy_workflow/signal/ai_labels.py
+index f2d491fe..354cb01e 100644
+--- a/src/deploy_workflow/signal/ai_labels.py
++++ b/src/deploy_workflow/signal/ai_labels.py
+@@ -263,16 +263,17 @@ def read_labels(text: str, ids: Sequence[int]) -> dict[int, Label | None] | None
+     body = load_object(text)
+     if body is None or set(body) != {"stories"} or not isinstance(body["stories"], list):
+         return None
++    return labels_from_entries(body["stories"], ids)
++
++
++def labels_from_entries(entries: list[Any], ids: Sequence[int]) -> dict[int, Label | None]:
+     wanted = {str(n): n for n in ids}
+-    entries: dict[int, list[Any]] = {n: [] for n in ids}
+-    for entry in body["stories"]:
++    grouped: dict[int, list[Any]] = {n: [] for n in ids}
++    for entry in entries:
+         named = entry.get("id") if isinstance(entry, dict) else None
+         if isinstance(named, str) and named in wanted:
+-            entries[wanted[named]].append(entry)
+-    labels: dict[int, Label | None] = {}
+-    for story_id, found in entries.items():
+-        labels[story_id] = _one(found)
+-    return labels
++            grouped[wanted[named]].append(entry)
++    return {story_id: _one(found) for story_id, found in grouped.items()}
+ 
+ 
+ def _one(found: list[Any]) -> Label | None:
+diff --git a/src/deploy_workflow/signal/ai_pass.py b/src/deploy_workflow/signal/ai_pass.py
+index f0e772c0..d9af3c6d 100644
+--- a/src/deploy_workflow/signal/ai_pass.py
++++ b/src/deploy_workflow/signal/ai_pass.py
+@@ -39,7 +39,7 @@ from collections.abc import Callable, Sequence
+ from dataclasses import dataclass
+ from datetime import datetime, timedelta
+ 
+-from deploy_workflow.signal import ai_call, ai_labels, ai_ledger, ai_tries
++from deploy_workflow.signal import ai_call, ai_gate, ai_labels, ai_ledger, ai_tries, issuer_ai
+ from deploy_workflow.signal.ai_tags import MAX_TAGS, SECTORS, THEMES
+ from deploy_workflow.signal.store import FILING, MARKET, _utc_text, _write_transaction
+ 
+@@ -78,6 +78,16 @@ Answer with one JSON object and nothing else, in this form:
+ {{"stories": [{{"id": "12", "why": "...", "signal": 2, "tags": ["Telecoms"], "kind": "news",
+ "stage": null, "moves": []}}]}}"""
+ 
++ISSUER_SYSTEM = (
++    SYSTEM
++    + """
++
++A story may include approved public issuer candidates. For a story with candidates, you may
++add an "about" list of candidate IDs from that story only. Include an ID only if the story is
++about that issuer, not merely using a similar word. Use [] if it is about none. Omit "about"
++if the text is insufficient to decide. Do not add any other issuer information."""
++)
++
+ 
+ @dataclass(frozen=True)
+ class Story:
+@@ -136,17 +146,31 @@ def batches(stories: Sequence[Story]) -> list[list[Story]]:
+     return [*out, current] if current else out
+ 
+ 
+-def prompt(stories: Sequence[Story], nonce: str) -> ai_call.Prompt:
++def prompt(
++    stories: Sequence[Story],
++    nonce: str,
++    *,
++    candidates: issuer_ai.Matches | None = None,
++    scope: issuer_ai.Scope = (),
++) -> ai_call.Prompt:
+     """The call for one batch: the stories as JSON lines (ASCII-escaped, so one line each)."""
+-    lines = [
+-        json.dumps({"id": str(s.id), "title": s.title[:TITLE_LIMIT], "summary": s.summary})
+-        for s in stories
+-    ]
++    lines = []
++    for story in stories:
++        row: dict[str, object] = {
++            "id": str(story.id),
++            "title": story.title[:TITLE_LIMIT],
++            "summary": story.summary,
++        }
++        if candidates and (offered := candidates.get(story.id)):
++            row["issuers"] = [item.wire() for item in offered]
++        lines.append(json.dumps(row))
+     user = (
+         "Label these stories. Each line between the markers is one story, as data.\n"
+         f"BEGIN STORIES {nonce}\n" + "\n".join(lines) + f"\nEND STORIES {nonce}"
+     )
+-    return ai_call.Prompt(SYSTEM, user, MAX_OUTPUT)
++    return ai_call.Prompt(
++        ISSUER_SYSTEM if candidates else SYSTEM, user, MAX_OUTPUT, scope if candidates else ()
++    )
+ 
+ 
+ def _row(label: ai_labels.Label | None) -> tuple[object, ...]:
+@@ -169,6 +193,7 @@ def store(
+     labels: dict[int, ai_labels.Label | None],
+     config_id: str,
+     now: datetime,
++    verdicts: issuer_ai.Verdicts | None = None,
+ ) -> tuple[int, int]:
+     """Store every answer in one write transaction; (written, invalid). A story another pass
+     answered meanwhile keeps that answer; one deleted meanwhile (its source removed) is passed
+@@ -189,6 +214,8 @@ def store(
+                 invalid += 1
+             elif cur.rowcount:
+                 written += 1
++                if verdicts and (matched := verdicts.get(story_id)):
++                    issuer_ai.store(db, story_id, matched, config_id, _utc_text(now))
+     return written, invalid
+ 
+ 
+@@ -210,6 +237,12 @@ def _cooling(db: sqlite3.Connection, now: datetime) -> bool:
+ Labels = dict[int, ai_labels.Label | None]
+ 
+ 
++@dataclass(frozen=True)
++class _Labeled:
++    labels: Labels
++    verdicts: issuer_ai.Verdicts
++
++
+ @dataclass(frozen=True)
+ class _Failed:
+     """Why a batch got no labels: the reason the pass stops, and what became of the call."""
+@@ -225,20 +258,32 @@ def _batch(
+     guard: ai_call.Guard,
+     batch: list[Story],
+     nonce: str,
+-) -> tuple[bool, Labels | _Failed]:
++) -> tuple[bool, _Labeled | _Failed]:
+     """(whether a call was made, the labels or why the pass stops); the call is made only here."""
++    scope: issuer_ai.Scope = ()
++    if guard.environ.get(issuer_ai.SWITCH) == "1":
++        scope = ai_gate.check(db, guard.environ, guard.rulings_root, guard.clock()).issuer_scope
++    texts = {story.id: (story.title[:TITLE_LIMIT], story.summary) for story in batch}
++    candidates = issuer_ai.candidates(db, scope, texts, nonce)
+     try:
+-        answer = ai_call.call(db, model, guard, "stories", prompt(batch, nonce))
++        request = prompt(batch, nonce, candidates=candidates, scope=scope)
++        answer = ai_call.call(db, model, guard, "stories", request)
+     except ai_ledger.Refused as refused:
+         return False, _Failed(str(refused), paid=False)
+     if answer.text is None:
+         return True, _Failed(f"the model call failed ({answer.outcome})", not answer.not_sent)
+-    labels = ai_labels.read_labels(answer.text, [s.id for s in batch])
++    labels, verdicts = issuer_ai.decode(answer.text, tuple(texts), candidates)
+     if labels is None:
+         ai_ledger.relabel(db, answer.call_id, UNREADABLE)
+         log.warning("Signal story call %s: the reply could not be read", answer.call_id)
+         return True, _Failed("the model's reply could not be read", True, unreadable=True)
+-    return True, labels
++    if (
++        verdicts
++        and ai_gate.check(db, guard.environ, guard.rulings_root, guard.clock()).issuer_scope
++        != scope
++    ):
++        verdicts = {}
++    return True, _Labeled(labels, verdicts)
+ 
+ 
+ def _settle_tries(
+@@ -284,7 +329,7 @@ def run(
+                 continue  # answered but unreadable: the next batch goes on
+             report.stopped = got.reason
+             break
+-        written, invalid = store(db, got, model.config_id, now)
++        written, invalid = store(db, got.labels, model.config_id, now, got.verdicts)
+         report.written += written
+         report.invalid += invalid
+         if invalid:
+diff --git a/src/deploy_workflow/signal/ai_price.py b/src/deploy_workflow/signal/ai_price.py
+index 2c259d9c..3cce8021 100644
+--- a/src/deploy_workflow/signal/ai_price.py
++++ b/src/deploy_workflow/signal/ai_price.py
+@@ -13,6 +13,7 @@ from dataclasses import dataclass
+ from decimal import Decimal
+ 
+ from deploy_workflow.model.pricing import price_of, request_reservation_usd
++from deploy_workflow.signal.issuer_ai import Scope
+ 
+ FRAMING_TOKENS = 4096
+ 
+@@ -22,6 +23,7 @@ class Prompt:
+     system: str
+     user: str
+     max_output: int  # tokens
++    issuer_scope: Scope = ()
+ 
+ 
+ def reservation_usd(config_id: str, prompt: Prompt) -> Decimal:
+diff --git a/src/deploy_workflow/signal/issuer_ai.py b/src/deploy_workflow/signal/issuer_ai.py
+new file mode 100644
+index 00000000..d87a969b
+--- /dev/null
++++ b/src/deploy_workflow/signal/issuer_ai.py
+@@ -0,0 +1,182 @@
++"""Advisory issuer matches for existing Signal story batches, never membership changes."""
++
++from __future__ import annotations
++
++import json
++import re
++import sqlite3
++from collections.abc import Iterable, Sequence
++from dataclasses import dataclass
++from typing import Any
++
++from deploy_workflow.signal import ai_labels
++from deploy_workflow.signal.store import FILING, MARKET
++
++SWITCH = "CREDIT_OS_SIGNAL_ISSUER_CHECK"
++HEADER = "issuer_check_public:"
++Scope = tuple[tuple[str, tuple[str, ...]], ...]
++
++
++def scope(lines: Iterable[str]) -> Scope:
++    """A single header containing explicit public names and approved literal phrases."""
++    rows = [line.removeprefix(HEADER).strip() for line in lines if line.startswith(HEADER)]
++    if len(rows) != 1 or len(rows[0]) > 16_384:
++        return ()
++    obj = ai_labels.load_object(rows[0])
++    if not obj or len(obj) > 100:
++        return ()
++    if not all(_public_text(name) and _phrases(values) for name, values in obj.items()):
++        return ()
++    return tuple(sorted((name, tuple(sorted(values))) for name, values in obj.items()))
++
++
++def _public_text(value: object) -> bool:
++    return (
++        isinstance(value, str)
++        and 0 < len(value) <= 120
++        and value == value.strip()
++        and ai_labels.plain(value)
++        and any(ch.isalnum() for ch in value)
++    )
++
++
++def _phrases(values: object) -> bool:
++    return isinstance(values, list) and 0 < len(values) <= 9 and all(map(_public_text, values))
++
++
++@dataclass(frozen=True)
++class Candidate:
++    issuer: int
++    revision: int
++    opaque_id: str
++    name: str
++    phrase: str
++
++    def wire(self) -> dict[str, str]:
++        return {"id": self.opaque_id, "name": self.name, "phrase": self.phrase}
++
++
++def _literal(approved: Iterable[str], texts: Sequence[str]) -> str | None:
++    for phrase in sorted(approved, key=lambda item: (-len(item), item)):
++        lowered_phrase = phrase.lower()
++        # A rejected match must not hide a valid occurrence that overlaps it.
++        pattern = re.compile(rf"(?<!\w)(?=({re.escape(phrase)})(?!\w))", re.IGNORECASE)
++        for text in texts:
++            for match in pattern.finditer(text):
++                matched_phrase = match.group(1)
++                if matched_phrase.lower() == lowered_phrase:
++                    return matched_phrase
++    return None
++
++
++def candidates(
++    db: sqlite3.Connection, allowed: Scope, texts: dict[int, tuple[str, str]], nonce: str
++) -> dict[int, list[Candidate]]:
++    """Read only existing text links and select at most six approved issuers per story."""
++    if not allowed or not texts:
++        return {}
++    marks = ",".join("?" for _ in texts)
++    rows = db.execute(
++        f"""SELECT l.story_id, i.id, i.name, i.aliases, i.match_revision
++              FROM issuer_stories l JOIN issuers i ON i.id=l.issuer_id
++              JOIN stories s ON s.id=l.story_id JOIN sources src ON src.id=s.source_id
++             WHERE l.story_id IN ({marks}) AND src.kind NOT IN (?,?)""",
++        (*texts, FILING, MARKET),
++    ).fetchall()
++    rules = dict(allowed)
++    result: dict[int, list[Candidate]] = {}
++    number = 0
++    for row in sorted(rows, key=lambda item: (str(item["name"]).casefold(), int(item["id"]))):
++        sid, name = int(row["story_id"]), str(row["name"])
++        if name not in rules or len(result.get(sid, ())) >= 6:
++            continue
++        known = {name, *json.loads(row["aliases"])}
++        phrase = _literal(known.intersection(rules[name]), texts[sid])
++        if phrase is not None:
++            number += 1
++            token = f"m-{nonce}-{number}"
++            result.setdefault(sid, []).append(
++                Candidate(int(row["id"]), int(row["match_revision"]), token, name, phrase)
++            )
++    return result
++
++
++Matches = dict[int, list[Candidate]]
++Verdicts = dict[int, list[tuple[Candidate, bool]]]
++Labels = dict[int, ai_labels.Label | None]
++
++
++def decode(text: str, ids: Sequence[int], sent: Matches) -> tuple[Labels | None, Verdicts]:
++    if not sent:
++        return ai_labels.read_labels(text, ids), {}
++    body = ai_labels.load_object(text)
++    if body is None or set(body) != {"stories"} or not isinstance(body["stories"], list):
++        return None, {}
++    entries: list[Any] = []
++    extensions: dict[str, object] = {}
++    for entry in body["stories"]:
++        if isinstance(entry, dict) and isinstance(entry.get("id"), str):
++            extensions[entry["id"]] = entry.get("about")
++            entries.append({key: value for key, value in entry.items() if key != "about"})
++        else:
++            entries.append(entry)
++    labels = ai_labels.labels_from_entries(entries, ids)
++    verdicts: Verdicts = {}
++    for sid, offered in sent.items():
++        if labels[sid] is not None:
++            verdict = _verdict(extensions.get(str(sid)), offered)
++            if verdict is not None:
++                verdicts[sid] = verdict
++    return labels, verdicts
++
++
++def _verdict(value: object, candidates: list[Candidate]) -> list[tuple[Candidate, bool]] | None:
++    if not isinstance(value, list) or len(value) > len(candidates):
++        return None
++    if not all(isinstance(item, str) for item in value):
++        return None
++    ids = set(value)
++    if len(ids) != len(value) or not ids <= {item.opaque_id for item in candidates}:
++        return None
++    return [(item, item.opaque_id in ids) for item in candidates]
++
++
++def store(
++    db: sqlite3.Connection,
++    sid: int,
++    verdicts: list[tuple[Candidate, bool]],
++    config: str,
++    stamp: str,
++) -> None:
++    db.executemany(
++        """INSERT INTO issuer_story_ai(issuer_id,story_id,about,config_id,written_at)
++           SELECT i.id,l.story_id,?,?,? FROM issuers i JOIN issuer_stories l ON l.issuer_id=i.id
++           WHERE i.id=? AND i.match_revision=? AND l.story_id=?""",
++        [(int(about), config, stamp, item.issuer, item.revision, sid) for item, about in verdicts],
++    )
++
++
++def doubts(db: sqlite3.Connection, ids: Sequence[int]) -> set[tuple[int, int]]:
++    result: set[tuple[int, int]] = set()
++    for start in range(0, len(ids), 500):
++        part = ids[start : start + 500]
++        marks = ",".join("?" for _ in part)
++        rows = db.execute(
++            f"""SELECT story_id,issuer_id FROM issuer_story_ai
++                WHERE about=0 AND story_id IN ({marks})""",
++            part,
++        )
++        result.update((int(row["story_id"]), int(row["issuer_id"])) for row in rows)
++    return result
++
++
++def counts(db: sqlite3.Connection) -> dict[int, dict[str, int]]:
++    rows = db.execute(
++        """SELECT a.issuer_id,count(*) AS checked,sum(1-a.about) AS doubted
++           FROM issuer_story_ai a JOIN issuer_stories l USING(issuer_id,story_id)
++           GROUP BY a.issuer_id"""
++    )
++    return {
++        int(row["issuer_id"]): {"checked": int(row["checked"]), "doubted": int(row["doubted"])}
++        for row in rows
++    }
+diff --git a/src/deploy_workflow/signal/issuers.py b/src/deploy_workflow/signal/issuers.py
+index 291f3e55..003b1e5e 100644
+--- a/src/deploy_workflow/signal/issuers.py
++++ b/src/deploy_workflow/signal/issuers.py
+@@ -278,6 +278,8 @@ def _query(phrases: Sequence[str]) -> str:
+ def _rematch(db: sqlite3.Connection, issuer: Issuer) -> None:
+     """Hold exactly the stories the issuer's rule names: its phrases over every story but filings
+     and market posts (one index query), and its filing source's stories."""
++    db.execute("UPDATE issuers SET match_revision=match_revision+1 WHERE id=?", (issuer.id,))
++    db.execute("DELETE FROM issuer_story_ai WHERE issuer_id=?", (issuer.id,))
+     db.execute("DELETE FROM issuer_stories WHERE issuer_id=?", (issuer.id,))
+     db.execute(
+         "INSERT OR IGNORE INTO issuer_stories(issuer_id, story_id)"
+diff --git a/src/deploy_workflow/signal/snapshot.py b/src/deploy_workflow/signal/snapshot.py
+index 9f9df4d9..b5855d85 100644
+--- a/src/deploy_workflow/signal/snapshot.py
++++ b/src/deploy_workflow/signal/snapshot.py
+@@ -77,6 +77,7 @@ from deploy_workflow.signal import (
+     feedview,
+     group_view,
+     ingest,
++    issuer_ai,
+     issuer_view,
+     issuers,
+     logos,
+@@ -209,6 +210,7 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
+         read = _Read(db, user, now, fmt)
+         checked = _checked(read)
+         held = _Cards(db, user, now, ai_on=on, fmt=fmt)
++        held.issuer_check = _issuer_check_active(ai)
+         parts = group_view.build(
+             db, user, now, focus=focus.thread, story_cost=held.cost, stories=reading.condition
+         )
+@@ -285,6 +287,8 @@ def _lists(
+         settings["issuers"] = issuer_view.settings(
+             db, {row["id"]: (row, h) for row, h in checked}, now
+         )
++        if _issuer_check_active(ai) and user is not None and user.role in ("writer", "owner"):
++            _add_issuer_counts(db, settings["issuers"])
+         settings["filings"] = issuer_view.filings_line(db)
+         held = logos.logo_ids(db)
+         for row in settings["sources"]:
+@@ -292,6 +296,17 @@ def _lists(
+     return channels, settings
+ 
+ 
++def _issuer_check_active(ai: ai_gate.Status | None) -> bool:
++    return ai is not None and ai.state == "on" and bool(ai.gate.issuer_scope)
++
++
++def _add_issuer_counts(db: sqlite3.Connection, rows: list[Json]) -> None:
++    counts = issuer_ai.counts(db)
++    for row in rows:
++        if (count := counts.get(int(row["id"]))) is not None:
++            row["aiMatch"] = count
++
++
+ def _feed(
+     read: _Read, checked: Checked, service: Service, stories: list[Json], views: dict[str, Json]
+ ) -> Json:
+@@ -456,12 +471,19 @@ def _story(cards: _Cards, card: feedview.Card, threaded: Json) -> Json:
+     if cards.read.fmt == 2:
+         story["source"].update(id=str(card.source_id), logo=card.source_id in cards.logos)
+         named = cards.issuers.get(card.id, [])[:MAX_STORY_ISSUERS]
+-        story["issuers"] = [{"id": str(n), "name": name} for n, name in named]
++        story["issuers"] = [_issuer_match(cards, card.id, n, name) for n, name in named]
+         table = cards.tables.get(card.id) if card.kind == MARKET else None
+         story["market"] = None if table is None else market.delivered(*table, cards.now)
+     return story
+ 
+ 
++def _issuer_match(cards: _Cards, story_id: int, issuer_id: int, name: str) -> Json:
++    row: Json = {"id": str(issuer_id), "name": name}
++    if (story_id, issuer_id) in cards.doubted:
++        row["doubt"] = True
++    return row
++
++
+ class _Cards:
+     """The viewer's story cards, read once each; `cost` is a card's bytes for the group part.
+     While the AI pass is on (`ai_on`) each card carries what the pass wrote for its story; in
+@@ -481,6 +503,8 @@ class _Cards:
+         self.found: dict[int, feedview.Card] = {}
+         self.ai: dict[int, ai_view.StoryAi] = {}
+         self.issuers: dict[int, list[tuple[int, str]]] = {}
++        self.issuer_check = False
++        self.doubted: set[tuple[int, int]] = set()
+         self.tables: dict[int, tuple[date, list[market.Row]]] = {}
+         self.rank: group_view.Ranker | None = None  # the Top order, once the stories are chosen
+         self.logos = logos.logo_ids(db) if fmt == 2 else frozenset()  # sources with a logo
+@@ -495,6 +519,8 @@ class _Cards:
+         if self.read.fmt == 2:
+             self.issuers.update(issuers.of_stories(self.db, missing))
+             self.tables.update(market.tables(self.db, missing))
++            if self.issuer_check:
++                self.doubted.update(issuer_ai.doubts(self.db, missing))
+ 
+     def story(self, story_id: int, threaded: Json) -> Json | None:
+         card = self.found.get(story_id)
+diff --git a/src/deploy_workflow/signal/store.py b/src/deploy_workflow/signal/store.py
+index 3ed10296..0de0c5c5 100644
+--- a/src/deploy_workflow/signal/store.py
++++ b/src/deploy_workflow/signal/store.py
+@@ -537,6 +537,19 @@ AFTER UPDATE OF id,name,kind,url,state,proposed_by,created_at ON sources BEGIN
+ END;
+ """
+ 
++_MIGRATION_11 = """
++ALTER TABLE issuers ADD COLUMN match_revision INTEGER NOT NULL DEFAULT 0;
++CREATE TABLE issuer_story_ai(
++    issuer_id INTEGER NOT NULL REFERENCES issuers(id) ON DELETE CASCADE,
++    story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
++    about INTEGER NOT NULL CHECK(about IN (0,1)),
++    config_id TEXT NOT NULL,
++    written_at TEXT NOT NULL,
++    PRIMARY KEY(issuer_id, story_id)
++);
++CREATE INDEX idx_issuer_story_ai_story ON issuer_story_ai(story_id);
++"""
++
+ # Ordered; later slices append. Index i holds the script that brings the schema to version i + 1.
+ MIGRATIONS = [
+     _MIGRATION_1,
+@@ -549,6 +562,7 @@ MIGRATIONS = [
+     _MIGRATION_8,
+     _MIGRATION_9,
+     _MIGRATION_10,
++    _MIGRATION_11,
+ ]
+ _BUSY_SECONDS = 30
+ RELEASED = 2  # versions a released build made, before stores recorded their scripts' hash
+diff --git a/tests/test_auth_signal_migration.py b/tests/test_auth_signal_migration.py
+index af57cf8d..fcf9a0ef 100644
+--- a/tests/test_auth_signal_migration.py
++++ b/tests/test_auth_signal_migration.py
+@@ -524,7 +524,7 @@ def test_existing_version_eight_store_is_backed_up_before_typed_users_are_delete
+     _version_eight_store(tmp_path)
+ 
+     with closing(store.open_db(tmp_path)) as current:
+-        assert store.get_meta(current, "schema_version") == "10"
++        assert store.get_meta(current, "schema_version") == "11"
+         assert current.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+         assert current.execute("PRAGMA foreign_key_check").fetchall() == []
+ 
+@@ -564,7 +564,7 @@ def test_snapshot_digest_classifies_actual_composite_without_rowid_tables(
+         db.commit()
+ 
+     with closing(store.open_db(tmp_path)) as active:
+-        assert store.get_meta(active, "schema_version") == "10"
++        assert store.get_meta(active, "schema_version") == "11"
+         assert [tuple(row) for row in active.execute("SELECT value FROM retained_default")] == [
+             ("WITHOUT ROWID",),
+             ("kept",),
+@@ -590,7 +590,7 @@ def test_snapshot_digest_classifies_actual_composite_without_rowid_tables(
+ 
+ def test_fresh_store_reaches_current_version_without_a_typed_state_backup(tmp_path: Path) -> None:
+     with closing(store.open_db(tmp_path)) as current:
+-        assert store.get_meta(current, "schema_version") == "10"
++        assert store.get_meta(current, "schema_version") == "11"
+         assert current.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+ 
+     assert sorted(path.name for path in (tmp_path / "signal").iterdir()) == ["signal.db"]
+@@ -619,7 +619,7 @@ def test_orphan_stage_never_substitutes_for_the_final_backup(tmp_path: Path) ->
+     orphan.write_bytes(b"partial database from an interrupted attempt")
+ 
+     with closing(store.open_db(tmp_path)) as current:
+-        assert store.get_meta(current, "schema_version") == "10"
++        assert store.get_meta(current, "schema_version") == "11"
+ 
+     backup = folder / "signal.db.before-accounts"
+     assert backup.is_file() and backup.read_bytes() != orphan.read_bytes()
+@@ -642,7 +642,7 @@ def test_upgrade_snapshot_includes_committed_rows_still_in_wal(tmp_path: Path) -
+         assert wal_path.is_file() and wal_path.stat().st_size > 0
+ 
+         with closing(store.open_db(tmp_path)) as current:
+-            assert store.get_meta(current, "schema_version") == "10"
++            assert store.get_meta(current, "schema_version") == "11"
+ 
+         backup = live_path.with_name("signal.db.before-accounts")
+         with closing(sqlite3.connect(f"file:{backup}?mode=ro", uri=True)) as snapshot:
+@@ -689,8 +689,8 @@ def test_simultaneous_fresh_public_openers_finish_current_version_without_a_back
+             assert competing_entered.wait(10)
+         finally:
+             release_creator.set()
+-        assert competing.result(timeout=20) == "10"
+-        assert creator.result(timeout=20) == "10"
++        assert competing.result(timeout=20) == "11"
++        assert creator.result(timeout=20) == "11"
+ 
+     assert not (tmp_path / "signal" / "signal.db.before-accounts").exists()
+ 
+@@ -735,8 +735,8 @@ def test_simultaneous_v8_public_openers_share_one_backup_after_locked_migration(
+             assert competing_entered_v9.wait(10)
+         finally:
+             release_migrator.set()
+-        assert migrator.result(timeout=20) == "10"
+-        assert competing.result(timeout=20) == "10"
++        assert migrator.result(timeout=20) == "11"
++        assert competing.result(timeout=20) == "11"
+ 
+     backup = tmp_path / "signal" / "signal.db.before-accounts"
+     assert (backup.read_bytes(), backup.stat().st_dev, backup.stat().st_ino) == backup_identity[0]
+@@ -894,7 +894,7 @@ def test_admitted_version_two_failure_leaves_a_resumable_version_eight_checkpoin
+ 
+     monkeypatch.setattr(store, "_backup_before_accounts", original_backup)
+     with closing(store.open_db(tmp_path)) as current:
+-        assert store.get_meta(current, "schema_version") == "10"
++        assert store.get_meta(current, "schema_version") == "11"
+         assert current.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+     assert (backup.read_bytes(), backup.stat().st_dev, backup.stat().st_ino) == published[0]
+     with closing(sqlite3.connect(f"file:{backup}?mode=ro", uri=True)) as snapshot:
+@@ -1023,7 +1023,7 @@ def test_failed_partial_sqlite_backup_copy_leaves_v8_and_no_publication(
+ 
+     monkeypatch.setattr(store, "_copy_snapshot", original_copy)
+     with closing(store.open_db(tmp_path)) as current:
+-        assert store.get_meta(current, "schema_version") == "10"
++        assert store.get_meta(current, "schema_version") == "11"
+ 
+ 
+ def test_unexpected_retained_foreign_key_refuses_user_deletion_without_data_loss(
+@@ -1082,7 +1082,7 @@ def test_directory_sync_failure_keeps_v8_and_verified_copy_for_retry(
+         assert backup.execute("SELECT name,role FROM users").fetchall() == [("Test Owner", "owner")]
+ 
+     with closing(store.open_db(tmp_path)) as current:
+-        assert store.get_meta(current, "schema_version") == "10"
++        assert store.get_meta(current, "schema_version") == "11"
+     assert backup_path.is_file()
+ 
+ 
+@@ -1180,7 +1180,7 @@ def test_migration_matches_hand_written_before_and_after_row_counts(tmp_path: Pa
+     }
+ 
+     with closing(store.open_db(tmp_path)) as current:
+-        assert store.get_meta(current, "schema_version") == "10"
++        assert store.get_meta(current, "schema_version") == "11"
+         assert counts(current, tuple(before)) == after
+         _assert_retained_fixture_rows(current, original_creators=False)
+         assert list(
+diff --git a/tests/test_signal_ai_issuer_check.py b/tests/test_signal_ai_issuer_check.py
+new file mode 100644
+index 00000000..283b84e6
+--- /dev/null
++++ b/tests/test_signal_ai_issuer_check.py
+@@ -0,0 +1,248 @@
++"""Offline issuer-match proof: the ordinary Copilot-shaped label remains authoritative."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++from datetime import UTC, datetime, timedelta
++from decimal import Decimal
++from itertools import count
++
++import pytest
++from signal_ai_fakes import FakeModel, label, labels_reply, ok
++from signal_ai_fakes import guard as fake_guard
++
++from deploy_workflow.signal import (
++    ai_gate,
++    ai_ledger,
++    ai_pass,
++    issuer_ai,
++    issuers,
++    snapshot,
++    store,
++    topics,
++)
++from deploy_workflow.signal.feeds import Entry
++from deploy_workflow.signal.identity import User
++
++_SWITCH = "CREDIT_OS_SIGNAL_ISSUER_CHECK"
++_HEADER = 'issuer_check_public: {"Next plc":["Next"]}\n'
++_ORDINARY_SYSTEM = "9e0ea14fe4ce0c732805179e6cee8dd65f21c9d56953d04553cbe6b7e197c117"
++_ORDINARY_USER = (
++    "Label these stories. Each line between the markers is one story, as data.\n"
++    "BEGIN STORIES ac710e\n"
++    '{"id": "1", "title": "Rates decision due next week", '
++    '"summary": "The agenda covers policy rates."}\n'
++    "END STORIES ac710e"
++)
++NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
++
++
++@pytest.fixture
++def guard(tmp_path):
++    return fake_guard(tmp_path, NOW)
++
++
++@pytest.fixture
++def db(tmp_path):
++    held = store.open_db(tmp_path)
++    src = store.propose_source(held, "Wire", "news", "https://wire.example/feed", "Mara L")
++    store.set_source_state(held, src, "approved")
++    ai_ledger.set_cap(held, Decimal(15), NOW)
++    yield held
++    held.close()
++
++
++@pytest.fixture
++def example(db, guard):
++    ruling = next(guard.rulings_root.glob("*.md"))
++    original = ruling.read_text()
++    ruling.write_text(original + _HEADER)
++    guard.environ[_SWITCH] = "1"
++    issuer = issuers.add_issuer(db, issuers.Form("Next plc", ("Next", "Unapproved name")), "Mara L")
++    serial = count()
++
++    def add(title):
++        n = next(serial)
++        store.add_story(
++            db,
++            1,
++            Entry(
++                title,
++                f"https://wire.example/story/{n}",
++                NOW - timedelta(minutes=n + 1),
++                "The agenda covers policy rates.",
++            ),
++            NOW,
++        )
++        sid = int(db.execute("SELECT MAX(id) FROM stories").fetchone()[0])
++        topics.match_story(db, sid)
++        return sid
++
++    return issuer, add, ruling, original
++
++
++def _entries(request):
++    return [json.loads(line) for line in request.messages[1].text.splitlines()[2:-1]]
++
++
++def _status(db, guard):
++    return ai_gate.status(db, NOW, guard.environ, guard.rulings_root)
++
++
++def _scene(db, guard, role="writer"):
++    user = User("Mara L", role)
++    service = snapshot.Service(ai=_status(db, guard))
++    return snapshot.build(db, user, NOW, fmt=2, service=service)["scenes"][0]["snapshot"]
++
++
++@pytest.mark.parametrize(
++    ("headline", "expected"),
++    [
++        ("sivnelo zavmip", "sivnelo zavmip"),
++        ("SIVNELO ZAVMIP", "SIVNELO ZAVMIP"),
++        ("ſivnelo zavmip", None),
++        ("sıvnelo zavmip", None),
++        ("sİvnelo zavmip", None),
++        ("ſivnelo zavmip; Sivnelo ZAVMIP", "Sivnelo ZAVMIP"),
++        ("xsivnelo zavmip; sivnelo zavmipy", None),
++    ],
++)
++def test_approved_phrase_requires_lowercase_equality(headline, expected):
++    assert issuer_ai._literal(("sivnelo zavmip",), (headline,)) == expected
++
++
++def test_approved_phrase_can_overlap_an_ineligible_occurrence():
++    approved = ("sivnelo", "sivnelo sivnelo")
++    assert issuer_ai._literal(approved, ("ſivnelo sivnelo SIVNELO",)) == "sivnelo SIVNELO"
++
++
++@pytest.mark.parametrize("enabled", [False, True])
++def test_original_wire_when_disabled_or_unapproved(db, guard, example, enabled):
++    _, add, ruling, original = example
++    if enabled:
++        ruling.write_text(original)
++    else:
++        guard.environ.pop(_SWITCH)
++    story = add("Rates decision due next week")
++    model = FakeModel([ok(labels_reply([label(story)]))])
++    report = ai_pass.run(db, model, guard, NOW, nonce=lambda: "ac710e")
++    (request,) = model.requests
++    assert report.written == 1
++    assert hashlib.sha256(request.messages[0].text.encode()).hexdigest() == _ORDINARY_SYSTEM
++    assert request.messages[1].text == _ORDINARY_USER
++    assert (request.max_output_tokens, request.effort, request.tools) == (6000, "xhigh", ())
++
++
++def test_doubt_does_not_remove_links_and_only_public_matches_leave(db, guard, example):
++    issuer, add, _, _ = example
++    private = issuers.add_issuer(db, issuers.Form("Confidential Holdings"), "Mara L")
++    wrong = add("Rates due next week near Confidential Holdings and Unapproved name")
++    right = add("Next plc raises profit guidance")
++    alias_only = add("Unapproved name raises profit guidance")
++    issuers.follow(db, "Mara L", issuer)
++
++    def answer(request):
++        rows = _entries(request)
++        false_candidate = rows[0]["issuers"][0]
++        true_candidate = rows[1]["issuers"][0]
++        assert false_candidate["name"] == "Next plc" and false_candidate["phrase"] == "next"
++        assert true_candidate["name"] == "Next plc" and true_candidate["phrase"] == "Next"
++        assert false_candidate["id"] != true_candidate["id"]
++        assert false_candidate["id"] not in (str(issuer), str(private))
++        assert set(false_candidate) == {"id", "name", "phrase"}
++        assert "issuers" not in rows[2]
++        return ok(
++            labels_reply(
++                [
++                    label(wrong, about=[]),
++                    label(right, about=[true_candidate["id"]]),
++                    label(alias_only),
++                ]
++            )
++        )
++
++    report = ai_pass.run(db, FakeModel(answer=answer), guard, NOW)
++    assert (report.calls, report.written) == (1, 3)
++    assert issuers.of_stories(db, [wrong])[wrong] == [
++        (private, "Confidential Holdings"),
++        (issuer, "Next plc"),
++    ]
++    scene = _scene(db, guard)
++    story = next(row for row in scene["feed"]["stories"] if row["id"] == str(wrong))
++    assert story["issuers"][-1] == {"id": str(issuer), "name": "Next plc", "doubt": True}
++    issuer_row = next(row for row in scene["settings"]["issuers"] if row["id"] == str(issuer))
++    assert issuer_row["aiMatch"] == {"checked": 2, "doubted": 1}
++    assert all("aiMatch" not in row for row in _scene(db, guard, "reader")["settings"]["issuers"])
++    guard.environ.pop(_SWITCH)
++    scene = _scene(db, guard)
++    assert all("aiMatch" not in row for row in scene["settings"]["issuers"])
++    assert all("doubt" not in match for row in scene["feed"]["stories"] for match in row["issuers"])
++
++
++@pytest.mark.parametrize("bad", [None, 42, ["another-story"], ["same", "same"]])
++def test_invalid_extension_does_not_invalidate_original_label(db, guard, example, bad):
++    issuer, add, _, _ = example
++    story = add("Rates decision due next week")
++    extra = {} if bad is None else {"about": bad}
++    result = ai_pass.run(db, FakeModel([ok(labels_reply([label(story, **extra)]))]), guard, NOW)
++    assert (result.written, result.invalid) == (1, 0)
++    settings = _scene(db, guard)["settings"]["issuers"]
++    assert "aiMatch" not in next(row for row in settings if row["id"] == str(issuer))
++
++
++def test_revoked_payload_never_reaches_the_adapter(db, guard, example, monkeypatch):
++    _, add, ruling, original = example
++    add("Rates decision due next week")
++    call = ai_pass.ai_call.call
++
++    def withdraw(*args, **kwargs):
++        ruling.write_text(original)
++        return call(*args, **kwargs)
++
++    monkeypatch.setattr(ai_pass.ai_call, "call", withdraw)
++    model = FakeModel([])
++    ai_pass.run(db, model, guard, NOW)
++    assert model.requests == []
++    assert db.execute("SELECT COUNT(*) FROM ai_usage").fetchone()[0] == 0
++
++
++def test_issuer_edit_does_not_publish_a_stale_verdict(db, guard, example):
++    issuer, add, _, _ = example
++    story = add("Rates decision due next week")
++
++    def edit(request):
++        assert _entries(request)[0]["issuers"]
++        issuers.edit_issuer(db, issuer, issuers.Form("Next plc", ("New alias",)))
++        issuers.edit_issuer(db, issuer, issuers.Form("Next plc", ("Next", "Unapproved name")))
++        return ok(labels_reply([label(story, about=[])]))
++
++    assert ai_pass.run(db, FakeModel(answer=edit), guard, NOW).written == 1
++    assert "aiMatch" not in _scene(db, guard)["settings"]["issuers"][0]
++
++
++def test_scope_removed_during_call_does_not_publish_a_verdict(db, guard, example):
++    _, add, ruling, original = example
++    story = add("Rates decision due next week")
++
++    def withdraw(request):
++        assert _entries(request)[0]["issuers"]
++        ruling.write_text(original)
++        return ok(labels_reply([label(story, about=[])]))
++
++    assert ai_pass.run(db, FakeModel(answer=withdraw), guard, NOW).written == 1
++    assert db.execute("SELECT COUNT(*) FROM issuer_story_ai").fetchone()[0] == 0
++
++
++def test_story_deletion_cascades_and_spend_cap_hides_doubt(db, guard, example):
++    _, add, _, _ = example
++    story = add("Rates decision due next week")
++    ai_pass.run(db, FakeModel([ok(labels_reply([label(story, about=[])]))]), guard, NOW)
++    assert db.execute("SELECT COUNT(*) FROM issuer_story_ai").fetchone()[0] == 1
++    ai_ledger.set_cap(db, Decimal("0.25"), NOW)
++    scene = _scene(db, guard)
++    assert scene["settings"]["ai"]["state"] == "capped"
++    assert "doubt" not in scene["feed"]["stories"][0]["issuers"][0]
++    store.remove_source(db, 1, with_stories=True)
++    assert db.execute("SELECT COUNT(*) FROM issuer_story_ai").fetchone()[0] == 0
++    assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+diff --git a/tests/test_signal_store.py b/tests/test_signal_store.py
+index 93924d6e..0992142c 100644
+--- a/tests/test_signal_store.py
++++ b/tests/test_signal_store.py
+@@ -155,7 +155,7 @@ def test_concurrent_first_open_all_succeed(tmp_path: Path) -> None:
+             parent.close()
+         for p in procs:
+             p.join(30)
+-        assert got == ["ok 10"] * 4  # every migration, 1 to 10
++        assert got == ["ok 11"] * 4  # every migration, 1 to 11
+ 
+ 
+ def test_fts_follows_title_update_and_delete(tmp_path: Path) -> None:
+@@ -344,8 +344,8 @@ def test_a_released_version_two_store_is_upgraded_and_records_its_hash(tmp_path)
+     db.close()
+     open_db(tmp_path).close()
+     held = _meta(tmp_path)
+-    assert held["schema_version"] == "10"
+-    assert held["schema_hash"] == store.scripts_hash(10)
++    assert held["schema_version"] == "11"
++    assert held["schema_hash"] == store.scripts_hash(11)
+     backup = sqlite3.connect(tmp_path / "signal" / "signal.db.before-accounts")
+     try:
+         assert backup.execute("SELECT name FROM users").fetchall() == [("Mara L",)]
+@@ -402,7 +402,7 @@ _OTHER = "was made by another build of Signal whose migrations differ from this
+         ("4", None, f"the store at schema version 4 {_OTHER}"),  # an earlier commit, no hash
+         ("5", "0" * 64, f"the store at schema version 5 {_OTHER}"),
+         ("3", "made-elsewhere", f"the store at schema version 3 {_OTHER}"),
+-        ("11", None, "the store is at schema version 11, later than this build's 10"),
++        ("12", None, "the store is at schema version 12, later than this build's 11"),
+     ],
+ )
+ def test_a_store_another_build_made_is_refused_with_its_remedy(tmp_path, version, recorded, says):
+diff --git a/web/src/pages/signal/StoryCard.tsx b/web/src/pages/signal/StoryCard.tsx
+index cfeafc2f..59d76960 100644
+--- a/web/src/pages/signal/StoryCard.tsx
++++ b/web/src/pages/signal/StoryCard.tsx
+@@ -123,19 +123,25 @@ function HeadlineBlock({ story, link }: { story: SignalStory; link: string | nul
+  */
+ function AboutRow({ story, scene }: { story: SignalStory; scene: SignalScene }) {
+   if (story.issuers.length === 0) return null;
++  const ordered = [...story.issuers].sort((a, b) => Number(!!a.doubt) - Number(!!b.doubt));
+   return (
+     <div className="mt-3 flex flex-wrap items-center gap-x-2 text-small text-text-tertiary">
+       <span aria-hidden="true">About:</span>
+       <ul aria-label="About" className="flex flex-wrap items-center gap-x-2">
+-        {story.issuers.map((issuer, index) => (
+-          <li key={issuer.id}>
++        {ordered.map((issuer, index) => (
++          <li key={issuer.id} className="inline-flex flex-wrap items-center gap-x-1">
+             <a
+               href={sceneHref(scene, `issuer/${encodeURIComponent(issuer.id)}`)}
+               className={`rounded-ds-xs hover:underline ${LINK}`}
+             >
+               {issuer.name}
+             </a>
+-            {index < story.issuers.length - 1 ? <span aria-hidden="true">,</span> : null}
++            {issuer.doubt ? (
++              <span className="rounded-ds-xs border border-border-hairline px-2 text-text-secondary">
++                AI: may be another meaning
++              </span>
++            ) : null}
++            {index < ordered.length - 1 ? <span aria-hidden="true">,</span> : null}
+           </li>
+         ))}
+       </ul>
+diff --git a/web/src/pages/signal/issuers-slice.test.ts b/web/src/pages/signal/issuers-slice.test.ts
+index d7a5e5cd..424a0218 100644
+--- a/web/src/pages/signal/issuers-slice.test.ts
++++ b/web/src/pages/signal/issuers-slice.test.ts
+@@ -40,6 +40,24 @@ const drop = (holder: object, key: string) => {
+ };
+ 
+ describe("format 2 as the service delivers it", () => {
++  it("preserves advisory matches and rejects inconsistent counts", () => {
++    const marked = format2With((snapshot) => {
++      const row = snapshot.feed.stories.find((one) => one.id === "2")?.issuers[0];
++      if (!row || !snapshot.settings.issuers?.[0]) throw new Error("missing issuer fixture");
++      row.doubt = true;
++      snapshot.settings.issuers[0].aiMatch = { checked: 5, doubted: 2 };
++    });
++    const snapshot = read(marked);
++    expect(story(snapshot, "2").issuers[0]?.doubt).toBe(true);
++    expect(snapshot.settings.issuers?.[0]?.aiMatch).toEqual({ checked: 5, doubted: 2 });
++    expect(
++      refusal((other) => {
++        if (!other.settings.issuers?.[0]) throw new Error("missing settings issuer fixture");
++        other.settings.issuers[0].aiMatch = { checked: 1, doubted: 2 };
++      }),
++    ).toBe(`${AT}.settings.issuers[0].aiMatch: expected doubted no greater than checked`);
++  });
++
+   it("is read whole: both new kinds, the issuers and the market table", () => {
+     const snapshot = read(format2With());
+     expect(snapshot.feed.stories.map((one) => [one.id, one.kind, one.kindLabel])).toEqual([
+diff --git a/web/src/pages/signal/settings/IssuersSection.tsx b/web/src/pages/signal/settings/IssuersSection.tsx
+index f13ba307..3a314663 100644
+--- a/web/src/pages/signal/settings/IssuersSection.tsx
++++ b/web/src/pages/signal/settings/IssuersSection.tsx
+@@ -147,6 +147,11 @@ function Row({
+           <Code label="SEC number" value={issuer.cik} none="No SEC number" />
+           <Code label="Library key" value={issuer.libraryKey} none="No library key" />
+         </p>
++        {issuer.aiMatch && issuer.aiMatch.checked > 0 ? (
++          <p className="text-small text-text-secondary">
++            {issuer.aiMatch.doubted} of {issuer.aiMatch.checked} matched stories doubted by AI
++          </p>
++        ) : null}
+         {issuer.source === null ? null : (
+           <p className="max-w-[72ch] text-small text-text-secondary">
+             Filings: {issuer.source.note}
+diff --git a/web/src/pages/signal/slice.ts b/web/src/pages/signal/slice.ts
+index 500a33cf..38c51c6b 100644
+--- a/web/src/pages/signal/slice.ts
++++ b/web/src/pages/signal/slice.ts
+@@ -95,7 +95,7 @@ export type SignalStory = {
+   /** Rating moves as delivered (from, to and the word); an affirmed rating keeps from equal to to. */
+   ratingMoves: { from: string; to: string; word: string }[];
+   /** The watchlist issuers the story belongs to. Optional as delivered: absent reads as none. */
+-  issuers: { id: string; name: string }[];
++  issuers: { id: string; name: string; doubt?: boolean }[];
+   /** A market post's table (the reader checks: on a story of kind market, and only there). Optional as delivered: absent reads as null. */
+   market: SignalMarket | null;
+ };
+@@ -346,6 +346,7 @@ export type SignalSettingsIssuer = {
+   cik: string | null;
+   libraryKey: string | null;
+   source: { id: string; state: string; note: string } | null;
++  aiMatch?: { checked: number; doubted: number } | null;
+ };
+ /** An AI part's switch (as delivered: it is not changed here) with its label and optional hint. */
+ export type SignalAiPart = { id: string; label: string; hint: string | null; on: boolean };
+@@ -414,6 +415,17 @@ const id: Reader<string> = (v, path) => {
+ };
+ const bool: Reader<boolean> = (v, path) =>
+   typeof v === "boolean" ? good(v) : bad(path, "true or false");
++const count: Reader<number> = (v, path) =>
++  typeof v === "number" && Number.isSafeInteger(v) && v >= 0
++    ? good(v)
++    : bad(path, "a non-negative integer");
++const issuerMatchCounts: Reader<{ checked: number; doubted: number }> = (v, path) => {
++  const got = shape({ checked: count, doubted: count })(v, path);
++  if (!got.ok) return got;
++  return got.value.doubted <= got.value.checked
++    ? got
++    : bad(path, "doubted no greater than checked");
++};
+ const strOrNull: Reader<string | null> = (v, path) =>
+   typeof v === "string" || v === null ? good(v) : bad(path, "a string or null");
+ 
+@@ -612,7 +624,7 @@ const storyShape = shape<SignalStory>({
+     }),
+   ),
+   ratingMoves: list(shape({ from: str, to: str, word: str })),
+-  issuers: optional(list(shape({ id, name: str })), []),
++  issuers: optional(list(shape({ id, name: str, doubt: optional(bool, undefined) })), []),
+   market: optional(orNull(marketTable), null),
+ });
+ /**
+@@ -1296,6 +1308,7 @@ const settings = shape<SignalSettings>({
+         cik: strOrNull,
+         libraryKey: strOrNull,
+         source: orNull(shape({ id: str, state: str, note: str })),
++        aiMatch: optional(orNull(issuerMatchCounts), undefined),
+       }),
+     ),
+     null,

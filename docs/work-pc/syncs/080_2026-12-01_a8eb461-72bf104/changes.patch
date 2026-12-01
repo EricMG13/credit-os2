@@ -1,0 +1,968 @@
+diff --git a/web/scripts/connected-proof.mjs b/web/scripts/connected-proof.mjs
+index 86c17fb2..6b1b209d 100644
+--- a/web/scripts/connected-proof.mjs
++++ b/web/scripts/connected-proof.mjs
+@@ -788,7 +788,7 @@ async function checkCalendar(report, artifacts, channel, page) {
+   // the year grouping and category toggles, and shows the events table in its own tile.
+   const scenario = events.getByRole("group", { name: "Scenario lane", exact: true });
+   const marker = scenario
+-    .getByRole("button", { name: /Synthetic review, 2025-Q3, quarter/u })
++    .getByRole("button", { name: /Synthetic review, Q3-25, quarter/u })
+     .first();
+   await marker.waitFor();
+   assert.equal(await marker.getAttribute("data-event-category"), "Scenario");
+diff --git a/web/src/pages/connected/export/ReportExportPreview.test.tsx b/web/src/pages/connected/export/ReportExportPreview.test.tsx
+index 5d053b4c..5251952f 100644
+--- a/web/src/pages/connected/export/ReportExportPreview.test.tsx
++++ b/web/src/pages/connected/export/ReportExportPreview.test.tsx
+@@ -160,6 +160,12 @@ it("prints the exact qualified scoped read after fonts and layout, without addin
+   expect(screen.getByText(finding)).toBeInTheDocument();
+   expect(screen.getByText("Qualified retained evidence only.")).toBeInTheDocument();
+   expect(screen.getByText(/Partial assessment.*Earlier methods.*Test preview/)).toBeInTheDocument();
++  // §1.1: the screen is compact; the exact period remains in the print-only header.
++  expect(screen.getByText(/As of 4 Feb 2025.*Financial period FY25/)).toHaveClass("print:hidden");
++  expect(screen.getByText(/As of 4 February 2025.*Financial period FY 2025/)).toHaveClass(
++    "hidden",
++    "print:inline",
++  );
+   expect(screen.getByText(/Turn off/)).toHaveTextContent("Headers and footers");
+   await waitFor(() => {
+     expect(document.title).toBe("Earnings Update — Example Credit — Credit OS");
+diff --git a/web/src/pages/connected/export/ReportExportPreview.tsx b/web/src/pages/connected/export/ReportExportPreview.tsx
+index 3bb4b1e1..cf899d15 100644
+--- a/web/src/pages/connected/export/ReportExportPreview.tsx
++++ b/web/src/pages/connected/export/ReportExportPreview.tsx
+@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
+ import { Printer } from "@untitledui/icons";
+ import { Button } from "@/components/base/buttons/button";
+ import { ChartPrintContext } from "@/components/chart/ChartPrintContext";
++import { periodLabel } from "@/utils/periodLabel";
+ import { containsReference } from "../publishedReport";
+ import { asOfDate } from "../runFigures";
+ import { containsRunIdentifier, exportRoute, type ReportExport } from "./reportExport";
+@@ -145,6 +146,14 @@ function PrintPaper({
+   ]
+     .filter(Boolean)
+     .join(" · ");
++  const previewIdentity = [
++    paper.ticker,
++    paper.pathway,
++    `As of ${periodLabel(paper.date, { kind: "as-of" })}`,
++    paper.period && `Financial period ${periodLabel(paper.period)}`,
++  ]
++    .filter(Boolean)
++    .join(" · ");
+   const footerIdentity = `${paper.issuer} · ${name} · ${identity}`;
+   const footerScope = [scope, ...paper.restrictions].join(" · ");
+   useEffect(() => {
+@@ -233,7 +242,10 @@ function PrintPaper({
+           </p>
+           <h1 id="report-export-title">{paper.issuer}</h1>
+           <p>
+-            {identity} · {scope}
++            <span className="print:hidden">{previewIdentity}</span>
++            <span className="hidden print:inline">{identity}</span>
++            {" · "}
++            {scope}
+           </p>
+           {previewNote && <p>{previewNote}</p>}
+         </header>
+diff --git a/web/src/pages/connected/report/Calendar.axis.test.tsx b/web/src/pages/connected/report/Calendar.axis.test.tsx
+index 19d8ed2c..4d0ddf16 100644
+--- a/web/src/pages/connected/report/Calendar.axis.test.tsx
++++ b/web/src/pages/connected/report/Calendar.axis.test.tsx
+@@ -61,12 +61,13 @@ const widthOf = (button: HTMLElement) =>
+ 
+ it("draws a period-only event as a span of its recorded width and a day event as a mark", () => {
+   const axis = draw();
+-  const day = axis.getByRole("button", { name: "Day event, 2027-06-30, day, Scheduled" });
++  // §1.1 changes the spoken labels, not the widths or raw placement dates.
++  const day = axis.getByRole("button", { name: "Day event, 30 Jun 2027, day, Scheduled" });
+   expect(day).toHaveAttribute("data-event-shape", "mark");
+   expect(day.querySelector("[data-span-bar]")).toBeNull();
+   const spans = [
+-    axis.getByRole("button", { name: "Quarter event, 2027-Q2, quarter, Scheduled" }),
+-    axis.getByRole("button", { name: "Month event, 2026-11, month, Scenario — Conditional" }),
++    axis.getByRole("button", { name: "Quarter event, Q2-27, quarter, Scheduled" }),
++    axis.getByRole("button", { name: "Month event, Nov-26, month, Scenario — Conditional" }),
+     axis.getByRole("button", { name: "Year event, 2028, year, Historical" }),
+   ];
+   spans.forEach((span) => {
+@@ -94,7 +95,7 @@ it("positions events in proportion to their dates", () => {
+ 
+ it("draws the as-of rule only for a valid date", () => {
+   draw("2027-01-15");
+-  expect(screen.getByText("As of 15 January 2027")).toBeInTheDocument();
++  expect(screen.getByText("As of 15 Jan 2027")).toBeInTheDocument(); // §1.1 as-of notation.
+   expect(document.querySelector("[data-as-of-rule='2027-01-15']")).not.toBeNull();
+ });
+ 
+@@ -153,7 +154,7 @@ it("hides a lane when its legend entry is turned off", () => {
+   draw();
+   fireEvent.click(screen.getByRole("button", { name: "Scenario, 1 event" }));
+   expect(screen.queryByRole("group", { name: "Scenario lane" })).toBeNull();
+-  expect(screen.queryByRole("button", { name: /Month event, 2026-11/ })).toBeNull();
++  expect(screen.queryByRole("button", { name: /Month event, Nov-26/ })).toBeNull(); // §1.1.
+   expect(screen.getByRole("button", { name: "Scenario, 1 event" })).toHaveAttribute(
+     "aria-pressed",
+     "false",
+@@ -185,8 +186,9 @@ const oneYear = [
+ 
+ it("labels both axis ends and ticks months when every event is in one year", () => {
+   const axis = draw(undefined, oneYear);
+-  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("2026-01-15");
+-  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("2026-10-01");
++  // §1.1 keeps the complete day, month and year in display notation.
++  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("15 Jan 2026");
++  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("1 Oct 2026");
+   const ticks = Array.from(document.querySelectorAll("[data-axis-tick]")).map((tick) =>
+     tick.getAttribute("data-axis-tick"),
+   );
+@@ -194,7 +196,7 @@ it("labels both axis ends and ticks months when every event is in one year", ()
+   expect(ticks).toEqual(expect.arrayContaining(["2026-02", "2026-06"]));
+   expect(ticks).not.toContain("2026-01");
+   expect(axis.getByRole("button", { name: /Notes issued/ })).toBeInTheDocument();
+-  expect(screen.getByRole("group", { name: /2026-01-15 to 2026-10-01/ })).toBeInTheDocument();
++  expect(screen.getByRole("group", { name: /15 Jan 2026 to 1 Oct 2026/ })).toBeInTheDocument();
+ });
+ 
+ it("ticks years once the range passes two years", () => {
+@@ -216,7 +218,7 @@ it("pads a single event for geometry only and prints no padded end", () => {
+ it("draws each event's date and name beside its mark", () => {
+   const axis = draw(undefined, oneYear);
+   const button = axis.getByRole("button", { name: /Covenant test/ });
+-  expect(button).toHaveTextContent("2026-06-30");
++  expect(button).toHaveTextContent("30 Jun 2026"); // §1.1 Calendar day notation.
+   expect(button).toHaveTextContent("Covenant test");
+ });
+ 
+@@ -246,8 +248,8 @@ it("draws the calendar the same way with and without an as-of date", () => {
+   render(<Calendar calendar={buildCalendar([handoff(oneYear)], "current")} asOf="2026-08-01" />);
+   expect(screen.getByRole("table", { name: "Published events" })).toBeInTheDocument();
+   expect(document.querySelector("[data-as-of-rule='2026-08-01']")).not.toBeNull();
+-  expect(screen.getByText("As of 1 August 2026")).toBeInTheDocument();
+-  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("2026-01-15");
++  expect(screen.getByText("As of 1 Aug 2026")).toBeInTheDocument(); // §1.1.
++  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("15 Jan 2026");
+ });
+ 
+ // Rewritten (E4): the old test expected the events' first and last dates under "Axis range" at the
+@@ -257,21 +259,21 @@ it("outside the events, the axis prints no range ends but a line of the events'
+   draw("2027-03-01", oneYear);
+   expect(document.body.textContent).not.toContain("Axis range");
+   expect(document.querySelector("[data-axis-end]")).toBeNull();
+-  expect(screen.getByText("Events from 2026-01-15 to 2026-10-01")).toBeInTheDocument();
+-  expect(screen.getByText("As of 1 March 2027")).toBeInTheDocument();
++  expect(screen.getByText("Events from 15 Jan 2026 to 1 Oct 2026")).toBeInTheDocument(); // §1.1.
++  expect(screen.getByText("As of 1 Mar 2027")).toBeInTheDocument();
+ });
+ 
+ it("an as-of date before the events gets the same caption and no range ends", () => {
+   draw("2025-11-01", oneYear);
+   expect(document.body.textContent).not.toContain("Axis range");
+   expect(document.querySelector("[data-axis-end]")).toBeNull();
+-  expect(screen.getByText("Events from 2026-01-15 to 2026-10-01")).toBeInTheDocument();
++  expect(screen.getByText("Events from 15 Jan 2026 to 1 Oct 2026")).toBeInTheDocument(); // §1.1.
+ });
+ 
+ it("an as-of date inside the events keeps the range ends and prints no caption", () => {
+   draw("2026-08-01", oneYear);
+   expect(screen.getByText("Axis range")).toBeInTheDocument();
+-  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("2026-10-01");
++  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("1 Oct 2026"); // §1.1.
+   expect(document.body.textContent).not.toContain("Events from");
+ });
+ 
+diff --git a/web/src/pages/connected/report/Calendar.content.test.tsx b/web/src/pages/connected/report/Calendar.content.test.tsx
+index e24e00a8..427be108 100644
+--- a/web/src/pages/connected/report/Calendar.content.test.tsx
++++ b/web/src/pages/connected/report/Calendar.content.test.tsx
+@@ -90,11 +90,14 @@ const groupName = () =>
+ it("C8: a year-only first event prints its own text, not a computed 2025-01-01", () => {
+   mockViewport(1440);
+   draw([row("2025", "year", "Plan year"), row("2026-Q3", "quarter", "Window")]);
+-  expect(ends()).toEqual({ start: "2025", end: "2026-Q3" });
+-  expect(reading()).toBe("2 dated events, 2025 to 2026-Q3");
+-  expect(groupName()).toBe("Events on a time axis: 2 events, 2025 to 2026-Q3");
++  // §1.1 compacts calendar quarters without inventing a date to represent a period.
++  expect(ends()).toEqual({ start: "2025", end: "Q3-26" });
++  expect(reading()).toBe("2 dated events, 2025 to Q3-26");
++  expect(groupName()).toBe("Events on a time axis: 2 events, 2025 to Q3-26");
+   expect(document.body.textContent).not.toContain("2025-01-01");
++  expect(document.body.textContent).not.toContain("1 Jan 2025");
+   expect(document.body.textContent).not.toContain("2026-09-30 to");
++  expect(document.body.textContent).not.toContain("30 Sep 2026 to");
+ });
+ 
+ it("C8: a single event prints no axis range and none of its padding", () => {
+@@ -110,8 +113,8 @@ it("C8: a single event prints no axis range and none of its padding", () => {
+ it("C8: a year-only last event is printed as 2026, never 2026-12-31", () => {
+   mockViewport(1440);
+   draw([row("2025-03-01", "day", "Notes issued"), row("2026", "year", "Plan year")]);
+-  expect(ends()).toEqual({ start: "2025-03-01", end: "2026" });
+-  expect(reading()).toBe("2 dated events, 2025-03-01 to 2026");
++  expect(ends()).toEqual({ start: "1 Mar 2025", end: "2026" }); // §1.1 day notation.
++  expect(reading()).toBe("2 dated events, 1 Mar 2025 to 2026");
+ });
+ 
+ it("C8: the quarter that reaches furthest ends the range, though a day event starts later", () => {
+@@ -121,13 +124,13 @@ it("C8: the quarter that reaches furthest ends the range, though a day event sta
+     row("2026-Q3", "quarter", "Window"),
+     row("2026-08-01", "day", "Inside the window"),
+   ]);
+-  expect(ends()).toEqual({ start: "2026-02-10", end: "2026-Q3" });
++  expect(ends()).toEqual({ start: "10 Feb 2026", end: "Q3-26" }); // §1.1.
+ });
+ 
+ it("C8: the phone axis prints the same recorded words", () => {
+   mockViewport(390);
+   draw([row("2025", "year", "Plan year"), row("2026-Q3", "quarter", "Window")]);
+-  expect(ends()).toEqual({ start: "2025", end: "2026-Q3" });
++  expect(ends()).toEqual({ start: "2025", end: "Q3-26" }); // §1.1.
+ });
+ 
+ // C12
+diff --git a/web/src/pages/connected/report/Calendar.dense.test.tsx b/web/src/pages/connected/report/Calendar.dense.test.tsx
+index 808989a1..b6c753ea 100644
+--- a/web/src/pages/connected/report/Calendar.dense.test.tsx
++++ b/web/src/pages/connected/report/Calendar.dense.test.tsx
+@@ -81,7 +81,7 @@ it("F1: six day events after an earlier one keep their dates and full names", ()
+     ...names.map((name, at) => row(`2026-12-${String(21 + at)}`, "day", name)),
+   ]);
+   names.forEach((name, at) => {
+-    const date = `2026-12-${String(21 + at)}`;
++    const date = `${String(21 + at)} Dec 2026`; // §1.1 Calendar day notation.
+     const button = axis.getByRole("button", { name: new RegExp(`^${name},`) });
+     expect(labelOf(button)).toHaveTextContent(date);
+     expect(labelOf(button)).toHaveTextContent(name);
+@@ -108,13 +108,16 @@ it("F1: a label inside a quarter span may use the span's full width", () => {
+     row("2026-08-15", "day", "Closing"),
+     ...others,
+   ]);
+-  const quarter = axis.getByRole("button", { name: /^Refinancing of the term loan, 2026-Q2/ });
++  const quarter = axis.getByRole("button", { name: /^Refinancing of the term loan, Q2-26/ }); // §1.1.
+   const label = labelOf(quarter);
+   expect(label).toHaveAttribute("data-label-side", "inside");
+   expect(maxOf(quarter)).toBeGreaterThan(500);
+-  expect(maxOf(quarter)).toBeGreaterThanOrEqual(needed("2026-Q2", "Refinancing of the term loan"));
++  expect(maxOf(quarter)).toBeGreaterThanOrEqual(needed("Q2-26", "Refinancing of the term loan"));
+   axis.getAllByRole("button").forEach((button) => {
+-    const date = /, (\d{4}-[\dQ-]+),/.exec(button.getAttribute("aria-label") ?? "")?.[1] ?? "";
++    const date = /, (\d{1,2} [A-Z][a-z]{2} \d{4}|Q[1-4]-\d{2}),/.exec(
++      button.getAttribute("aria-label") ?? "",
++    )?.[1];
++    if (!date) throw new Error("Expected a day or quarter label");
+     expect(labelOf(button)).toHaveTextContent(date);
+   });
+ });
+@@ -137,7 +140,7 @@ it("F1: narrowing the names is kept only when it saves rows, and the dates stay"
+     row("2026-06-01", "day", "Rating review"),
+   ]);
+   const first = loose.getByRole("button", { name: /^Annual report publication/ });
+-  expect(maxOf(first)).toBeGreaterThanOrEqual(needed("2026-02-01", "Annual report publication"));
++  expect(maxOf(first)).toBeGreaterThanOrEqual(needed("1 Feb 2026", "Annual report publication")); // §1.1.
+ });
+ 
+ /** Pixels from the plot's left edge to the far edge of a tick label, from its drawn position. */
+@@ -166,9 +169,10 @@ it("writes the year on the first tick of each calendar year, also when the step
+   const text = (key: string) =>
+     document.querySelector(`[data-axis-tick-label='${key}']`)?.textContent;
+   expect(document.querySelector("[data-axis-tick-label='2026-01']")).toBeNull();
+-  expect(text("2025-04")).toBe("Apr 2025");
++  // §1.1 compacts first-in-year tick text; tick keys stay written.
++  expect(text("2025-04")).toBe("Apr-25");
+   expect(text("2025-06")).toBe("Jun");
+-  expect(text("2026-02")).toBe("Feb 2026");
++  expect(text("2026-02")).toBe("Feb-26");
+   expect(text("2026-04")).toBe("Apr");
+ });
+ 
+diff --git a/web/src/pages/connected/report/Calendar.layout.test.tsx b/web/src/pages/connected/report/Calendar.layout.test.tsx
+index aeda6b36..b6dcc94e 100644
+--- a/web/src/pages/connected/report/Calendar.layout.test.tsx
++++ b/web/src/pages/connected/report/Calendar.layout.test.tsx
+@@ -116,7 +116,7 @@ function labelEdges(button: HTMLElement) {
+ 
+ it("N5: a quarter that ends the axis keeps its label inside the plot and does not widen it", () => {
+   const axis = draw(withQuarter);
+-  const quarter = axis.getByRole("button", { name: /Annual report, 2026-Q4/ });
++  const quarter = axis.getByRole("button", { name: /Annual report, Q4-26/ }); // §1.1.
+   const edges = labelEdges(quarter);
+   expect(edges.side).not.toBe("right");
+   expect(edges.left).toBeGreaterThanOrEqual(-MARGIN_PX);
+@@ -199,7 +199,10 @@ it("N7: ten events two days apart keep their dates and take at most a row each",
+   expect(tops.size).toBeLessThanOrEqual(buttons.length);
+   expect(tops.size).toBeGreaterThan(1);
+   buttons.forEach((button) => {
+-    const date = /, (\d{4}-[\dQ-]+),/.exec(button.getAttribute("aria-label") ?? "")?.[1];
++    // §1.1 keeps day precision and compacts the quarter.
++    const date = /, (\d{1,2} [A-Z][a-z]{2} \d{4}|Q[1-4]-\d{2}),/.exec(
++      button.getAttribute("aria-label") ?? "",
++    )?.[1];
+     expect(button.querySelector("[data-event-label]")).toHaveTextContent(date ?? "no date");
+   });
+ });
+@@ -235,7 +238,7 @@ it("N7c: the as-of rule stops above the axis-range row so it never strikes a dat
+   draw(withQuarter, "2026-09-10");
+   const rule = document.querySelector("[data-as-of-rule]");
+   expect(rule?.parentElement?.parentElement).toHaveClass("bottom-7");
+-  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("2026-09-03");
++  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("3 Sep 2026"); // §1.1.
+   expect(rule?.closest("[data-testid='event-axis']")).not.toBeNull();
+ });
+ 
+@@ -283,7 +286,7 @@ it("phone: each mark shows the date in mono and the name with a 44px hit area",
+   mockPhone(true);
+   const axis = draw(phoneRows);
+   const button = axis.getByRole("button", { name: /Sponsor exit case/ });
+-  expect(button.querySelector(".font-mono")).toHaveTextContent("2026-10-15");
++  expect(button.querySelector(".font-mono")).toHaveTextContent("15 Oct 2026"); // §1.1.
+   expect(button).toHaveTextContent("Sponsor exit case");
+   expect(button).toHaveClass("h-11", "max-[480px]:w-11");
+   expect(button).toHaveAttribute("data-event-category", "Scenario");
+@@ -321,7 +324,7 @@ it("phone: the as-of rule sits chronologically between the events either side of
+   const axis = draw(phoneRows, "2026-09-20");
+   const rule = document.querySelector("[data-as-of-rule='2026-09-20']") as HTMLElement;
+   expect(rule).not.toBeNull();
+-  expect(screen.getByText("As of 20 September 2026")).toBeInTheDocument();
++  expect(screen.getByText("As of 20 Sep 2026")).toBeInTheDocument(); // §1.1.
+   const before = axis.getByRole("button", { name: /^Covenant test/ });
+   const after = axis.getByRole("button", { name: /^Annual report/ });
+   expect(leftOf(rule)).toBeGreaterThan(leftOf(before));
+@@ -345,6 +348,6 @@ it("phone: a mark opens its table row, and the axis range is still dated", () =>
+   expect(document.activeElement).toBe(
+     table.getByRole("rowheader", { name: "Review" }).closest("tr"),
+   );
+-  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("2026-01-20");
+-  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("2026-Q4");
++  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("20 Jan 2026"); // §1.1.
++  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("Q4-26");
+ });
+diff --git a/web/src/pages/connected/report/Calendar.phone.test.tsx b/web/src/pages/connected/report/Calendar.phone.test.tsx
+index d2c52209..dc9408da 100644
+--- a/web/src/pages/connected/report/Calendar.phone.test.tsx
++++ b/web/src/pages/connected/report/Calendar.phone.test.tsx
+@@ -100,7 +100,7 @@ it("F5a: a rule after the period's end sits past the span and before the next ev
+ it("F5b: on a phone the as-of rule keeps its date label on the horizontal axis", () => {
+   mockViewport(390);
+   draw(december, "2026-12-15");
+-  expect(screen.getByText("As of 15 December 2026")).toBeInTheDocument();
++  expect(screen.getByText("As of 15 Dec 2026")).toBeInTheDocument(); // §1.1.
+   expect(document.querySelector("[data-as-of-rule='2026-12-15']")).not.toBeNull();
+ });
+ 
+diff --git a/web/src/pages/connected/report/Calendar.test.tsx b/web/src/pages/connected/report/Calendar.test.tsx
+index 2b5e2216..d56a2191 100644
+--- a/web/src/pages/connected/report/Calendar.test.tsx
++++ b/web/src/pages/connected/report/Calendar.test.tsx
+@@ -65,18 +65,17 @@ it("keeps same-date contributions distinct with their original row traces and se
+   const figure = within(document.body);
+   const markers = within(figure.getByRole("group", { name: /^Events on a time axis/ }));
+   const table = within(figure.getByRole("table", { name: "Published events" }));
+-  expect(table.getAllByText("2027-Q2")).toHaveLength(2);
++  expect(table.getAllByText("Q2-27")).toHaveLength(2); // §1.1 labels only; traces keep the row.
+   expect(table.getAllByText("quarter")).toHaveLength(2);
+-  expect(table.getByText("2027-04-15")).toBeInTheDocument();
+-  const notes = markers.getAllByRole("button", { name: /Notes due, 2027-Q2, quarter/ });
++  expect(table.getByText("15 Apr 2027")).toBeInTheDocument();
++  const notes = markers.getAllByRole("button", { name: /Notes due, Q2-27, quarter/ }); // §1.1.
+   expect(notes).toHaveLength(2);
+   notes.forEach((note) => {
+     expect(note).toHaveAttribute("data-event-category", "Scheduled");
+   });
+-  expect(markers.getByRole("button", { name: /Consent outcome, 2027-04-15, day/ })).toHaveAttribute(
+-    "data-event-category",
+-    "Scenario",
+-  );
++  expect(
++    markers.getByRole("button", { name: /Consent outcome, 15 Apr 2027, day/ }),
++  ).toHaveAttribute("data-event-category", "Scenario");
+   expect(table.getByRole("link", { name: "Source for Notes due · Liquidity" })).toHaveAttribute(
+     "href",
+     `/report/retained%20case#evidence/CP-2D-1~${"2".repeat(64)}-22`,
+@@ -85,7 +84,7 @@ it("keeps same-date contributions distinct with their original row traces and se
+     table.getByRole("link", { name: "Source for Notes due · Refinancing & LME" }),
+   ).toHaveAttribute("href", `/report/retained%20case#evidence/CP-3C-2~${"3".repeat(64)}-22`);
+   expect(figure.queryByText(/approval\.pdf|agreement\.pdf|Earlier revision/)).toBeNull();
+-  expect(table.getAllByText("2026-09-30")).toHaveLength(2);
++  expect(table.getAllByText("30 Sep 2026")).toHaveLength(2); // §1.1 day notation.
+   expect(table.getByText("Not supplied: publication date was absent")).toBeInTheDocument();
+ });
+ 
+diff --git a/web/src/pages/connected/report/Calendar.tsx b/web/src/pages/connected/report/Calendar.tsx
+index c8f53ca5..10cdefca 100644
+--- a/web/src/pages/connected/report/Calendar.tsx
++++ b/web/src/pages/connected/report/Calendar.tsx
+@@ -17,11 +17,11 @@ import { EventAxis } from "../visuals/EventAxis";
+ import {
+   EVENT_HEADERS,
+   EVENT_LANES,
++  eventDateLabel,
+   eventRecords,
+   recordedRange,
+   type EventRecord,
+ } from "../visuals/EventLane";
+-import { asOfDate } from "../runFigures";
+ import { publishedTables, word } from "../visuals/visualData";
+ import { Bento, GapNote, Tile, Well } from "./overview/Tile";
+ import { PublishedSource } from "./PublishedTrace";
+@@ -302,7 +302,7 @@ function DateCell({ cells }: { cells: string[] }) {
+     <td data-label="Date" className={CELL}>
+       <span className="min-w-0">
+         <span className="cs-num font-mono whitespace-nowrap tabular-nums">
+-          {cells[0] || <Missing />}
++          {cells[0] ? eventDateLabel(cells[0]) : "–"}
+         </span>{" "}
+         <span className="text-text-tertiary">{cells[1]}</span>
+         <span className="text-caption text-text-tertiary">
+@@ -310,7 +310,7 @@ function DateCell({ cells }: { cells: string[] }) {
+           <span
+             className={published && /^\d/.test(published) ? "cs-num whitespace-nowrap" : undefined}
+           >
+-            {published || <Missing />}
++            {published ? eventDateLabel(published) : "–"}
+           </span>
+         </span>
+       </span>
+@@ -450,7 +450,7 @@ function CalendarFigure({ rows, asOf }: { rows: CalendarRow[]; asOf: string | nu
+         <figure aria-label="Published events" className="grid min-w-0 gap-3">
+           <EventAxis
+             events={events}
+-            asOf={time === null || !asOf ? null : { time, text: asOf, label: asOfDate(asOf) }}
++            asOf={time === null || !asOf ? null : { time, text: asOf }}
+             rowId={rowId}
+             onSelect={(index) => {
+               if (table.current) table.current.open = true;
+diff --git a/web/src/pages/connected/visuals/EventAxis.tsx b/web/src/pages/connected/visuals/EventAxis.tsx
+index adb6ab65..29a714b6 100644
+--- a/web/src/pages/connected/visuals/EventAxis.tsx
++++ b/web/src/pages/connected/visuals/EventAxis.tsx
+@@ -1,7 +1,9 @@
+ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+ import { cx } from "@/utils/cx";
++import { periodLabel } from "@/utils/periodLabel";
+ import {
+   endOf,
++  eventDateLabel,
+   EVENT_LANES,
+   isPeriod,
+   Legend,
+@@ -27,7 +29,7 @@ const INSIDE_PAD_PX = 6;
+ /** The least width worth drawing a truncated label in. */
+ const MIN_LABEL_PX = 56;
+ /** The widths a crowded lane's names are cut to, widest first; a cut is kept only if it saves a row. */
+-const NARROW_PX = [160, 112, 84];
++const NARROW_PX = [160, 112, 84, 64];
+ /** A lane taking more rows than this draws shorter labels. */
+ const ROW_CAP = 3;
+ /** A period bar this wide can carry its own label. */
+@@ -129,7 +131,9 @@ function useTextWidth() {
+ 
+ /** What a label takes: the date in mono, a gap, then the name (cut to `cap` when a lane is crowded). */
+ const labelWidth = (event: EventRecord, measure: Measure, cap: number) =>
+-  Math.ceil(measure(event.date, "mono") + 6 + Math.min(measure(event.event, "name"), cap)) + 2;
++  Math.ceil(
++    measure(eventDateLabel(event.date), "mono") + 6 + Math.min(measure(event.event, "name"), cap),
++  ) + 2;
+ 
+ type Extent = { left: number; right: number };
+ 
+@@ -347,7 +351,7 @@ function axisTicks(min: number, max: number, plotPx: number): Tick[] {
+         key: `${String(year)}-${String(month + 1).padStart(2, "0")}`,
+         label:
+           kept[at - 1]?.year !== year
+-            ? `${MONTHS[month] ?? ""} ${String(year)}`
++            ? periodLabel(`${String(year)}-${String(month + 1).padStart(2, "0")}`)
+             : (MONTHS[month] ?? ""),
+         time,
+       }));
+@@ -438,7 +442,7 @@ function EventLabel({
+           side !== "inside" && "text-caption",
+         )}
+       >
+-        {event.date}
++        {eventDateLabel(event.date)}
+       </span>
+       <span
+         className={cx(
+@@ -474,7 +478,7 @@ function EventButton({
+   return (
+     <button
+       type="button"
+-      aria-label={`${event.event}, ${date}, ${precision}, ${status}`}
++      aria-label={`${event.event}, ${eventDateLabel(date)}, ${precision}, ${status}`}
+       aria-controls={rowId}
+       data-event-category={category}
+       data-event-precision={precision}
+@@ -482,7 +486,7 @@ function EventButton({
+       data-event-stop=""
+       tabIndex={tabStop ? 0 : -1}
+       onFocus={onFocus}
+-      title={`${event.event} · ${date}`}
++      title={`${event.event} · ${eventDateLabel(date)}`}
+       className={cx(
+         "group absolute flex h-11 cursor-pointer items-center rounded-ds-sm focus-visible:ring-2 focus-visible:ring-focus",
+         period
+@@ -669,7 +673,7 @@ function HorizontalAxis({
+                   )}
+                   style={{ left: `${String(x(asOf.time))}%` }}
+                 >
+-                  {`As of ${asOf.label ?? asOf.text}`}
++                  {`As of ${asOf.label ?? periodLabel(asOf.text, { kind: "as-of" })}`}
+                 </span>
+               </div>
+             </div>
+diff --git a/web/src/pages/connected/visuals/EventLane.fixture.ts b/web/src/pages/connected/visuals/EventLane.fixture.ts
+index dad81fb6..e06fe9ac 100644
+--- a/web/src/pages/connected/visuals/EventLane.fixture.ts
++++ b/web/src/pages/connected/visuals/EventLane.fixture.ts
+@@ -211,3 +211,30 @@ export const KEY_ORDER = [
+   "Secured notes due",
+   "Initial term of the master lease expires",
+ ];
++
++// §1.1 display labels keyed by the original date, independent of the placement/trace keys.
++export const DATE_LABELS: Readonly<Record<string, string>> = {
++  "2027-Q2": "Q2-27",
++  "2026-09-30": "30 Sep 2026",
++  "1998": "1998",
++  "2026-07-28": "28 Jul 2026",
++  "2026-11-03": "3 Nov 2026",
++  "2026-10-02": "2 Oct 2026",
++  "2024-02": "Feb-24",
++  "2024-03-01": "1 Mar 2024",
++  "2026-07-01": "1 Jul 2026",
++  "2026-02-17": "17 Feb 2026",
++  "2027-04-15": "15 Apr 2027",
++  "Not supplied: the 8-K states its date of report but not its filing date":
++    "Not supplied: the 8-K states its date of report but not its filing date",
++  "2026-12": "Dec-26",
++  "2024-11-25": "25 Nov 2024",
++  "2040": "2040",
++  "2026-Q1": "Q1-26",
++  "2026-05-28": "28 May 2026",
++  "2024-06-30": "30 Jun 2024",
++  "2024-08-23": "23 Aug 2024",
++  "2031-01-15": "15 Jan 2031",
++  "2026-07-29": "29 Jul 2026",
++  "2027-10": "Oct-27",
++};
+diff --git a/web/src/pages/connected/visuals/EventLane.test.tsx b/web/src/pages/connected/visuals/EventLane.test.tsx
+index 63c270cf..20eeeb0e 100644
+--- a/web/src/pages/connected/visuals/EventLane.test.tsx
++++ b/web/src/pages/connected/visuals/EventLane.test.tsx
+@@ -1,7 +1,14 @@
+ import { fireEvent, render, screen, within } from "@testing-library/react";
+ import { expect, it } from "vitest";
+ import { EVENT_HEADERS, eventLane, eventRecords } from "./EventLane";
+-import { KEY_EVENTS, KEY_GAPS, KEY_ORDER, KEY_YEARS, type KeyEvent } from "./EventLane.fixture";
++import {
++  DATE_LABELS,
++  KEY_EVENTS,
++  KEY_GAPS,
++  KEY_ORDER,
++  KEY_YEARS,
++  type KeyEvent,
++} from "./EventLane.fixture";
+ 
+ const cells = (e: KeyEvent) => [
+   e.date,
+@@ -40,6 +47,11 @@ function markerOf(index: number) {
+ const strip = () => screen.getByRole("group", { name: "Events by year" });
+ const list = () => screen.getByRole("group", { name: "Events in date order" });
+ const yearLabel = (n: number) => (n === 1 ? "1 event" : `${String(n)} events`);
++const dateLabel = (date: string) => {
++  const label = DATE_LABELS[date];
++  if (label === undefined) throw new Error(`No display answer key for ${date}`);
++  return label;
++};
+ 
+ it.each(["constructor", "toString", "valueOf"])(
+   "ignores inherited precision name %s safely",
+@@ -69,7 +81,7 @@ it("draws one marker and one list item per event, each marker pointing at a dist
+ });
+ 
+ it.each(KEY_EVENTS.map((event, index) => [event.event + " " + event.date, event, index] as const))(
+-  "draws every module-written string of %s once, in the right year group",
++  "draws the wording and display dates of %s once, in the right year group",
+   (_name, key, index) => {
+     draw();
+     const item = within(listItemOf(index));
+@@ -78,16 +90,20 @@ it.each(KEY_EVENTS.map((event, index) => [event.event + " " + event.date, event,
+     const panelEl = panelOf(index);
+     const panel = within(panelEl);
+     expect(panel.getAllByText(key.status, { exact: true })).toHaveLength(1);
+-    expect(panel.getAllByText(`Published ${key.published}`, { exact: true })).toHaveLength(1);
++    expect(
++      panel.getAllByText(`Published ${dateLabel(key.published)}`, { exact: true }),
++    ).toHaveLength(1);
+     expect(panel.getAllByText(key.source, { exact: true })).toHaveLength(1);
+-    expect(item.getAllByText(`${key.date} · ${key.precision}`, { exact: true })).toHaveLength(1);
++    expect(
++      item.getAllByText(`${dateLabel(key.date)} · ${key.precision}`, { exact: true }),
++    ).toHaveLength(1);
+     expect(
+       item.queryAllByText(key.category, { exact: true }).filter((el) => !panelEl.contains(el)),
+     ).toHaveLength(1);
+     expect(listItemOf(index).querySelectorAll(".sr-only")).toHaveLength(0);
+     const marker = markerOf(index);
+     expect(marker).toHaveAccessibleName(
+-      `${key.event}, ${key.date}, ${key.precision}, ${key.status}`,
++      `${key.event}, ${dateLabel(key.date)}, ${key.precision}, ${key.status}`,
+     );
+     expect(marker).toHaveAttribute("data-event-category", key.category);
+     expect(marker).toHaveAttribute("data-event-precision", key.precision);
+@@ -151,7 +167,7 @@ it("orders the markers inside each year group like the key", () => {
+     expect(labels).toEqual(
+       ordered
+         .filter((e) => e.year === year)
+-        .map((e) => `${e.event}, ${e.date}, ${e.precision}, ${e.status}`),
++        .map((e) => `${e.event}, ${dateLabel(e.date)}, ${e.precision}, ${e.status}`),
+     );
+   });
+ });
+diff --git a/web/src/pages/connected/visuals/EventLane.tsx b/web/src/pages/connected/visuals/EventLane.tsx
+index 902acca1..d7f405bf 100644
+--- a/web/src/pages/connected/visuals/EventLane.tsx
++++ b/web/src/pages/connected/visuals/EventLane.tsx
+@@ -3,6 +3,7 @@ import { useId, useState, type ReactNode } from "react";
+ import { Button } from "@/components/base/buttons/button";
+ import { StatusShape } from "@/components/status/shapes";
+ import { cx } from "@/utils/cx";
++import { periodLabel } from "@/utils/periodLabel";
+ import type { SourceTable } from "./visualData";
+ 
+ export const EVENT_HEADERS = [
+@@ -24,8 +25,11 @@ export const isPeriod = (event: { from: number; to: number }) => event.to > even
+ export const endOf = (event: { from: number; to: number }) =>
+   isPeriod(event) ? event.to + DAY : event.from;
+ 
++/** A day retains its day precision; dates and spans used for placement remain as recorded. */
++export const eventDateLabel = (date: string) => periodLabel(date, { kind: "event" });
++
+ /**
+- * The range the events cover, in the events' own recorded date text: the first event's date and
++ * The range the events cover, in display notation: the first event's date and
+  * the date of the event that reaches furthest. Null when they read the same, so a lone event
+  * prints no range. No computed or padded date is ever returned.
+  */
+@@ -43,7 +47,9 @@ export function recordedRange(events: { date: string; from: number; to: number }
+         : best,
+     null,
+   );
+-  return first && last && first.date !== last.date ? { first: first.date, last: last.date } : null;
++  return first && last && first.date !== last.date
++    ? { first: eventDateLabel(first.date), last: eventDateLabel(last.date) }
++    : null;
+ }
+ 
+ /** How a span is drawn, by recorded status category. */
+@@ -228,7 +234,7 @@ function Marker({
+     <button
+       type="button"
+       tabIndex={-1}
+-      aria-label={`${event.event}, ${date}, ${precision}, ${status}`}
++      aria-label={`${event.event}, ${eventDateLabel(date)}, ${precision}, ${status}`}
+       aria-controls={rowId}
+       data-event-category={category}
+       data-event-precision={precision}
+@@ -396,7 +402,7 @@ function EventRow({
+     >
+       <div className="flex items-center gap-2 @3xl:contents">
+         <span className="tabular-nums text-text-secondary">
+-          {event.date} · {event.precision}
++          {eventDateLabel(event.date)} · {event.precision}
+         </span>
+         <span className="flex items-center gap-1 self-center text-text-secondary @3xl:h-[22px] @3xl:self-start">
+           <Mark category={event.category} />
+@@ -429,7 +435,7 @@ function EventRow({
+         className={cx("grid gap-0.5 text-text-secondary @3xl:col-start-3 @3xl:col-end-[-1]", wide)}
+       >
+         <p>{event.status}</p>
+-        <p>Published {event.published}</p>
++        <p>Published {eventDateLabel(event.published)}</p>
+         {showSource ? <p>{event.source}</p> : null}
+       </div>
+     </li>
+diff --git a/web/src/pages/connected/visuals/LegacyVisuals.test.tsx b/web/src/pages/connected/visuals/LegacyVisuals.test.tsx
+index 4ae467e4..7c2c88af 100644
+--- a/web/src/pages/connected/visuals/LegacyVisuals.test.tsx
++++ b/web/src/pages/connected/visuals/LegacyVisuals.test.tsx
+@@ -394,7 +394,7 @@ it("renders a published time lane and relationship without inferring exact dates
+     />,
+   );
+   const event = within(screen.getByRole("figure", { name: "Maturities" }));
+-  expect(event.getByText(/2028-Q2 · quarter/)).toBeInTheDocument();
++  expect(event.getByText(/Q2-28 · quarter/)).toBeInTheDocument();
+   const map = within(screen.getByRole("figure", { name: "legal entities" }));
+   expect(map.getByRole("list", { name: "Connection key" })).toHaveTextContent(
+     "guarantees debt for",
+@@ -498,12 +498,12 @@ it("draws dated points and coarse intervals as year markers and dated rows with
+   );
+   const markers = within(screen.getByRole("group", { name: "Events by year" }));
+   const rows = within(screen.getByRole("group", { name: "Events in date order" }));
+-  const point = markers.getByRole("button", { name: /Bond retired.*2028-03-31.*day/ });
+-  const range = markers.getByRole("button", { name: /Refinancing scenario.*2028-Q2.*quarter/ });
++  const point = markers.getByRole("button", { name: /Bond retired.*31 Mar 2028.*day/ });
++  const range = markers.getByRole("button", { name: /Refinancing scenario.*Q2-28.*quarter/ });
+   expect(point).toHaveAttribute("data-event-category", "Historical");
+   expect(range).toHaveAttribute("data-event-category", "Scenario");
+-  expect(rows.getByText("2028-03-31 · day")).toBeInTheDocument();
+-  expect(rows.getByText("2028-Q2 · quarter")).toBeInTheDocument();
++  expect(rows.getByText("31 Mar 2028 · day")).toBeInTheDocument();
++  expect(rows.getByText("Q2-28 · quarter")).toBeInTheDocument();
+ });
+ 
+ it("draws each named node once and connects published parallel, return and self edges", () => {
+diff --git a/web/src/utils/periodLabel.cases.json b/web/src/utils/periodLabel.cases.json
+new file mode 100644
+index 00000000..d18fa553
+--- /dev/null
++++ b/web/src/utils/periodLabel.cases.json
+@@ -0,0 +1,53 @@
++[
++  ["FY2024 / 2024-09-30", { "kind": "FY" }, "FY24"],
++  ["FY2024", { "kind": "FY" }, "FY24"],
++  ["FY2025E", { "kind": "forecast" }, "FY25E"],
++  ["FY2026 / 2026-07-31", { "kind": "FY" }, "FY26"],
++  ["Q3 2025", { "kind": "quarter" }, "Q3-25"],
++  [
++    "2024-06-29",
++    { "kind": "quarter", "end": "2024-06-29", "fiscalYearEnd": "2024-09-30" },
++    "Q3-24"
++  ],
++  ["2024-06-29", { "kind": "flow" }, "Jun-24"],
++  ["2024-09-30", { "kind": "balance" }, "Sep-24"],
++  ["H1 2025", null, "H1-25"],
++  ["9M 2025", null, "9M-25"],
++  ["Nine months ended 2024-06-29", null, "9M-24"],
++  ["LTM Q3 2025", null, "LTM Q3-25"],
++  ["LTM FY2024", null, "LTM FY24"],
++  ["LTM to 2026-09-30", null, "LTM Sep-26"],
++  ["YTD (9M 2025)", null, "YTD 9M-25"],
++  ["PYTD (9M 2024)", null, "PYTD 9M-24"],
++  ["PF LTM", null, "PF LTM"],
++  ["Prior LTM", null, "Prior LTM"],
++  ["FY2030 onward", null, "FY30+"],
++  ["Thereafter (FY2030 onward)", null, "FY30+"],
++  ["Thereafter", null, "Thereafter"],
++  ["2026-Q3", { "kind": "event" }, "Q3-26"],
++  ["  Unread period  ", null, "  Unread period  "],
++  ["FY2023 → FY2024", null, "FY23 → FY24"],
++  ["FY2025E–FY2027E", null, "FY25E–FY27E"],
++  ["Q3 2024", { "end": "2024-06-29", "showEndMonth": true }, "Q3-24 · Jun-24"],
++  ["2024-09-30", { "kind": "as-of" }, "30 Sep 2024"],
++  ["2026-01-03", { "kind": "event" }, "3 Jan 2026"],
++  ["2026-01", { "kind": "event" }, "Jan-26"],
++  ["2026", { "kind": "event" }, "2026"],
++  ["2024-12-31", { "kind": "quarter", "fiscalYearEnd": "2025-09-30" }, "Q1-25"],
++  ["2024-06-29", { "kind": "quarter" }, "Jun-24"],
++  ["2024-02-30", { "kind": "event" }, "2024-02-30"],
++  ["FY2024 / 2024-02-30", null, "FY2024 / 2024-02-30"],
++  ["FY2024 / 2023-12-31", null, "FY24"],
++  ["2025", { "kind": "forecast" }, "FY25E"],
++  [
++    "Forecast",
++    {
++      "kind": "forecast-span",
++      "start": "2024-10-01",
++      "end": "2027-09-30",
++      "fiscalYearEnd": "09-30"
++    },
++    "FY25E–FY27E"
++  ],
++  ["Forecast", { "kind": "forecast-span", "start": "2024-10-01", "end": "2027-09-30" }, "Forecast"]
++]
+diff --git a/web/src/utils/periodLabel.test.ts b/web/src/utils/periodLabel.test.ts
+new file mode 100644
+index 00000000..c68e7284
+--- /dev/null
++++ b/web/src/utils/periodLabel.test.ts
+@@ -0,0 +1,31 @@
++import fc from "fast-check";
++import { expect, it } from "vitest";
++import cases from "./periodLabel.cases.json";
++import { periodLabel, type PeriodNotation } from "./periodLabel";
++import { orderPeriods } from "./periodOrder";
++
++const answerKey = cases as [string, PeriodNotation | null, string][];
++
++it.each(answerKey)("draws %s (%j) as %s", (written, notation, expected) => {
++  expect(periodLabel(written, notation ?? undefined)).toBe(expected);
++});
++
++it("orders the untouched written labels even when a compact label loses an exact date", () => {
++  const labels = fc.oneof(
++    fc.integer({ min: 1900, max: 2099 }).map((year) => `FY${String(year)}`),
++    fc.constantFrom(...answerKey.map(([written]) => written)),
++    fc.string(),
++  );
++  fc.assert(
++    fc.property(labels, labels, (a, b) => {
++      const original = [a, b];
++      const drawn = orderPeriods(
++        original.map((written) => ({ written, label: periodLabel(written) })),
++        ({ written }) => written,
++      );
++      const exactly = orderPeriods(original, (written) => written);
++      expect(drawn.ordered.map(({ written }) => written)).toEqual(exactly.ordered);
++      expect(drawn.gaps.map(({ written }) => written)).toEqual(exactly.gaps);
++    }),
++  );
++});
+diff --git a/web/src/utils/periodLabel.ts b/web/src/utils/periodLabel.ts
+new file mode 100644
+index 00000000..436eba7f
+--- /dev/null
++++ b/web/src/utils/periodLabel.ts
+@@ -0,0 +1,150 @@
++import { parsePeriod } from "./periodOrder";
++
++export type PeriodNotation = {
++  kind?: string | null;
++  start?: string | null;
++  end?: string | null;
++  /** An ISO date or an MM-DD fiscal year end. Never assume a calendar fiscal year. */
++  fiscalYearEnd?: string | null;
++  /** Compare issuers whose otherwise identical labels end in different months. */
++  showEndMonth?: boolean;
++};
++
++type End = NonNullable<NonNullable<ReturnType<typeof parsePeriod>>["end"]>;
++
++const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
++const DAY = /^\d{4}-\d{2}-\d{2}$/;
++const ISO_MONTH = /^\d{4}-\d{2}$/;
++const ABBREVIATED_COUNT = [
++  [/\bthree months\b/i, "3M"],
++  [/\bsix months\b/i, "6M"],
++  [/\bnine months\b/i, "9M"],
++] as const;
++const FISCAL_YEAR = /\bFY(?:E)?(?=\s*\d|\s+(?:to|ended|end)\b)/i;
++const FORWARD = /^(?:Thereafter\s*\(\s*)?(FY\s*\d{2,4})\s+onward\s*\)?$/i;
++
++const shortYear = (year: number) => String(year % 100).padStart(2, "0");
++const monthOf = (month: number) => MONTHS[month - 1];
++
++function monthLabel([year, month]: End) {
++  return `${monthOf(month) ?? ""}-${shortYear(year)}`;
++}
++
++function dateOf(text: string | null | undefined) {
++  if (!text || !DAY.test(text)) return null;
++  return parsePeriod(text)?.end ?? null;
++}
++
++function fiscalEnd(written?: string | null) {
++  return dateOf(written?.length === 5 ? `2000-${written}` : written);
++}
++
++/** Split only a written, valid date suffix; periods and keys continue to use the original cell. */
++function writtenPeriodName(written: string) {
++  const [name, end, extra] = written.trim().split(/\s+\/\s+/);
++  return !extra && name && dateOf(end) ? name : written.trim();
++}
++
++function datedLabel(end: End, kind: string, fiscalYearEnd?: string | null) {
++  const [year, month, day] = end;
++  if (kind === "event" || kind === "as-of")
++    return `${String(day)} ${monthOf(month) ?? ""} ${String(year)}`;
++  if (kind === "fy" || kind === "fiscal-year") return `FY${shortYear(year)}`;
++  if (kind === "forecast" || kind === "forecast-year") return `FY${shortYear(year)}E`;
++  if (kind === "quarter" || kind === "q") {
++    const fye = fiscalEnd(fiscalYearEnd);
++    if (fye) {
++      const endMonth = fye[1];
++      const back = (endMonth - month + 12) % 12;
++      return `Q${String(4 - Math.floor(back / 3))}-${shortYear(year + (month > endMonth ? 1 : 0))}`;
++    }
++  }
++  return monthLabel(end);
++}
++
++function prefix(text: string) {
++  const found = [...text.matchAll(/\b(PF|PRO[ -]?FORMA|LTM|TTM|PYTD|YTD|NTM)(?![A-Z])/gi)];
++  return found
++    .map(([word]) =>
++      /^pro/i.test(word) ? "PF" : word.toUpperCase() === "TTM" ? "LTM" : word.toUpperCase(),
++    )
++    .join(" ");
++}
++
++function labelBody(
++  name: string,
++  parsed: NonNullable<ReturnType<typeof parsePeriod>> & { end: End },
++  notation: PeriodNotation,
++) {
++  const [year, month] = parsed.end;
++  const yy = shortYear(year);
++  const kind = notation.kind?.toLowerCase() ?? "";
++  const annual = kind === "fy" || kind === "fiscal-year";
++  const forecast =
++    parsed.periodClass === "forecast" || kind === "forecast" || kind === "forecast-year";
++  const count = /\b([369]M)(?![A-Z])/i.exec(name)?.[1]?.toUpperCase();
++  if (count) return `${count}-${yy}`;
++  if (parsed.span === "quarter") return `Q${String(month / 3)}-${yy}`;
++  if (parsed.span === "half") return `H${String(month / 6)}-${yy}`;
++  if (parsed.span === "date") return datedLabel(parsed.end, kind, notation.fiscalYearEnd);
++  if (parsed.span === "month") return monthLabel(parsed.end);
++  const suffix = /\d([EFBP])$/i.exec(name)?.[1]?.toUpperCase();
++  const estimate = suffix ?? (forecast ? "E" : "");
++  if (/^CY\s*\d/i.test(name)) return `CY${yy}${estimate}`;
++  if (FISCAL_YEAR.test(name) || annual || forecast) return `FY${yy}${estimate}`;
++  return String(year);
++}
++
++function singleLabel(written: string, notation: PeriodNotation): string | null {
++  const name = writtenPeriodName(written);
++  const dated = ABBREVIATED_COUNT.reduce(
++    (line, [words, short]) => line.replace(words, short),
++    name,
++  );
++  const parsed = parsePeriod(ISO_MONTH.test(dated) ? `${dated}-01` : dated);
++  if (!parsed?.end) return null;
++  // Only a real day, not an ISO month expanded for parsing, can draw with day precision.
++  const options = ISO_MONTH.test(dated) ? { ...notation, kind: undefined } : notation;
++  const body = labelBody(dated, { ...parsed, end: parsed.end }, options);
++  const hint = prefix(dated);
++  const end = dateOf(notation.end ?? written.trim().split(/\s+\/\s+/)[1]);
++  const month = end ? monthLabel(end) : null;
++  const qualifier = notation.showEndMonth && month && month !== body ? ` · ${month}` : "";
++  return `${hint ? `${hint} ` : ""}${body}${qualifier}`;
++}
++
++function rangeLabel(written: string, notation: PeriodNotation) {
++  const explicit = written.split(/\s*→\s*|\s*–\s*|\s+to\s+/i);
++  const isForecast = notation.kind === "forecast-span";
++  const [first, last] = explicit;
++  if (explicit.length !== 2 || !first || !last)
++    return isForecast ? datedForecastSpan(notation) : null;
++  if (isForecast && DAY.test(first) && DAY.test(last))
++    return datedForecastSpan({ ...notation, start: first, end: last });
++  const options = isForecast ? { kind: "forecast" } : {};
++  const a = singleLabel(first, options);
++  const b = singleLabel(last, options);
++  if (!a || !b) return null;
++  const separator = /E$/.test(a) && /E$/.test(b) ? "–" : " → ";
++  return `${a}${separator}${b}`;
++}
++
++/** A date-only span needs a fiscal year end before dates can be named as fiscal years. */
++function datedForecastSpan({ start, end, fiscalYearEnd }: PeriodNotation) {
++  const first = dateOf(start);
++  const last = dateOf(end);
++  const fye = fiscalEnd(fiscalYearEnd);
++  if (!first || !last || !fye || !start || !end || start > end) return null;
++  const fiscalYear = ([year, month, day]: End) =>
++    year + (month > fye[1] || (month === fye[1] && day > fye[2]) ? 1 : 0);
++  return `FY${shortYear(fiscalYear(first))}E–FY${shortYear(fiscalYear(last))}E`;
++}
++
++/** Compact the display label, never the written key. With insufficient information, keep the text. */
++export function periodLabel(written: string, notation: PeriodNotation = {}): string {
++  const onward = FORWARD.exec(written.trim())?.[1];
++  const maturity = onward && singleLabel(onward, {});
++  return maturity
++    ? `${maturity}+`
++    : (rangeLabel(written, notation) ?? singleLabel(written, notation) ?? written);
++}

@@ -160,6 +160,12 @@ it("prints the exact qualified scoped read after fonts and layout, without addin
   expect(screen.getByText(finding)).toBeInTheDocument();
   expect(screen.getByText("Qualified retained evidence only.")).toBeInTheDocument();
   expect(screen.getByText(/Partial assessment.*Earlier methods.*Test preview/)).toBeInTheDocument();
+  // §1.1: the screen is compact; the exact period remains in the print-only header.
+  expect(screen.getByText(/As of 4 Feb 2025.*Financial period FY25/)).toHaveClass("print:hidden");
+  expect(screen.getByText(/As of 4 February 2025.*Financial period FY 2025/)).toHaveClass(
+    "hidden",
+    "print:inline",
+  );
   expect(screen.getByText(/Turn off/)).toHaveTextContent("Headers and footers");
   await waitFor(() => {
     expect(document.title).toBe("Earnings Update — Example Credit — Credit OS");

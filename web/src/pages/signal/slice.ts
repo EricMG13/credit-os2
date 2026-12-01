@@ -95,7 +95,7 @@ export type SignalStory = {
   /** Rating moves as delivered (from, to and the word); an affirmed rating keeps from equal to to. */
   ratingMoves: { from: string; to: string; word: string }[];
   /** The watchlist issuers the story belongs to. Optional as delivered: absent reads as none. */
-  issuers: { id: string; name: string }[];
+  issuers: { id: string; name: string; doubt?: boolean }[];
   /** A market post's table (the reader checks: on a story of kind market, and only there). Optional as delivered: absent reads as null. */
   market: SignalMarket | null;
 };
@@ -346,6 +346,7 @@ export type SignalSettingsIssuer = {
   cik: string | null;
   libraryKey: string | null;
   source: { id: string; state: string; note: string } | null;
+  aiMatch?: { checked: number; doubted: number } | null;
 };
 /** An AI part's switch (as delivered: it is not changed here) with its label and optional hint. */
 export type SignalAiPart = { id: string; label: string; hint: string | null; on: boolean };
@@ -414,6 +415,17 @@ const id: Reader<string> = (v, path) => {
 };
 const bool: Reader<boolean> = (v, path) =>
   typeof v === "boolean" ? good(v) : bad(path, "true or false");
+const count: Reader<number> = (v, path) =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+    ? good(v)
+    : bad(path, "a non-negative integer");
+const issuerMatchCounts: Reader<{ checked: number; doubted: number }> = (v, path) => {
+  const got = shape({ checked: count, doubted: count })(v, path);
+  if (!got.ok) return got;
+  return got.value.doubted <= got.value.checked
+    ? got
+    : bad(path, "doubted no greater than checked");
+};
 const strOrNull: Reader<string | null> = (v, path) =>
   typeof v === "string" || v === null ? good(v) : bad(path, "a string or null");
 
@@ -612,7 +624,7 @@ const storyShape = shape<SignalStory>({
     }),
   ),
   ratingMoves: list(shape({ from: str, to: str, word: str })),
-  issuers: optional(list(shape({ id, name: str })), []),
+  issuers: optional(list(shape({ id, name: str, doubt: optional(bool, undefined) })), []),
   market: optional(orNull(marketTable), null),
 });
 /**
@@ -1296,6 +1308,7 @@ const settings = shape<SignalSettings>({
         cik: strOrNull,
         libraryKey: strOrNull,
         source: orNull(shape({ id: str, state: str, note: str })),
+        aiMatch: optional(orNull(issuerMatchCounts), undefined),
       }),
     ),
     null,

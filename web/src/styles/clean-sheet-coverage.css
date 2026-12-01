@@ -7,11 +7,14 @@
   }
 
   .cs-cov-kpi-grid {
-    @apply grid gap-[var(--cs-gap)] sm:grid-cols-2 lg:grid-cols-4;
+    @apply grid sm:grid-cols-2 lg:grid-cols-4;
+    gap: var(--cs-gap-card);
   }
 
   .cs-cov-kpi {
-    @apply flex flex-col gap-1 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] px-4 py-3.5 shadow-[var(--cs-shadow-card)];
+    @apply flex flex-col rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
+    gap: var(--cs-gap-label);
+    padding: var(--cs-pad-card);
   }
 
   .cs-cov-kpi-label {
@@ -19,7 +22,7 @@
   }
 
   .cs-cov-kpi-value {
-    @apply font-mono text-[22px] leading-tight font-semibold text-[var(--cs-ink)];
+    @apply font-body text-[22px] leading-tight font-semibold text-[var(--cs-ink)];
     font-variant-numeric: tabular-nums lining-nums;
   }
 
@@ -116,7 +119,7 @@
     background: var(--cs-surface);
   }
   .cs-cov-kpi-grid > .cs-cov-kpi {
-    padding: 8px 16px;
+    padding: var(--cs-pad-card);
     border: 0;
     border-radius: 0;
     box-shadow: none;
@@ -126,12 +129,12 @@
   }
   .cs-cov-filter-toggle {
     display: flex;
-    min-height: 36px;
-    padding: 0 16px;
+    min-height: var(--cs-row-h);
+    padding: 0 var(--cs-pad-card);
     border-bottom: 1px solid var(--cs-border);
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: var(--cs-gap-label);
     color: var(--cs-accent);
     cursor: pointer;
     font-size: 14px;
@@ -143,9 +146,6 @@
 }
 
 @media (min-width: 1024px) and (max-width: 1199px) {
-  .cs-cov-table[aria-label="Monitor"] :is(th, td) {
-    padding-inline: 6px;
-  }
   .cs-cov-table[aria-label="Monitor"] td > span.flex {
     flex-direction: column;
     align-items: flex-start;

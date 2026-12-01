@@ -8,37 +8,29 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import {
-  AlignJustify,
-  BarChartSquare02,
-  BookOpen01,
-  Cube01,
-  PlayCircle,
-  SearchLg,
-  Signal01,
-} from "@untitledui/icons";
-import { UTILITY_AREAS } from "../shell/utilityAreas";
+import { SearchLg } from "@untitledui/icons";
+import { NavigationRail, railLinks } from "../shell/NavigationRail";
 import type { Shell } from "../shell/Shell";
 import { CommandPalette, safeHref, type PaletteDestination } from "./CommandPalette";
 
 const DENSITY_KEY = "credit-os:density";
+const PIN_KEY = "credit-os:navigation-pinned";
 
-function readSavedDensity(): "comfortable" | "compact" {
+function readPreference(key: string) {
   try {
-    return window.localStorage.getItem(DENSITY_KEY) === "compact" ? "compact" : "comfortable";
+    return window.localStorage.getItem(key);
   } catch (error) {
-    // Fail open to comfortable density when storage is blocked or throws in restricted environments.
-    console.warn("Could not access localStorage for density preference", error);
-    return "comfortable";
+    console.warn(`Could not read display preference ${key}`, error);
+    return null;
   }
 }
 
-function writeSavedDensity(value: "comfortable" | "compact") {
+function writePreference(key: string, value: string) {
   try {
-    window.localStorage.setItem(DENSITY_KEY, value);
+    window.localStorage.setItem(key, value);
   } catch (error) {
     // Fail open if storage quota or privacy mode rejects writes; keep in-memory toggle working.
-    console.warn("Could not access localStorage for density preference", error);
+    console.warn(`Could not save display preference ${key}`, error);
   }
 }
 
@@ -48,7 +40,7 @@ const QuickItemsContext = createContext<((items: readonly PaletteDestination[]) 
 
 const HasSignalContext = createContext(false);
 
-/** Whether the hosting CleanShell lists Signal in its top-bar navigation (`area === "signal"`). */
+/** Whether the hosting ConnectedApp explicitly offers Signal. */
 export function useHasSignal(): boolean {
   return useContext(HasSignalContext);
 }
@@ -65,14 +57,6 @@ export function useRegisterQuickItems(items: readonly PaletteDestination[]) {
   }, [register, items]);
 }
 
-const NAV_ITEMS = [
-  { area: "library", label: "Library", href: "/", icon: BookOpen01 },
-  { area: "coverage", label: "Coverage", href: "/coverage", icon: BarChartSquare02 },
-  { area: "model", label: "Model", href: "#/model", icon: Cube01 },
-  { area: "run", label: "Run activity", href: "/runs", icon: PlayCircle },
-  { area: "signal", label: "Signal", href: "/signal", icon: Signal01 },
-] as const;
-
 const isPaletteShortcut = (event: globalThis.KeyboardEvent) => {
   if (event.repeat || event.altKey || event.shiftKey) return false;
   if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return false;
@@ -87,25 +71,19 @@ type Props = ComponentProps<typeof Shell> & {
   headerExtra?: ReactNode;
 };
 
-/** Clean-sheet light rounded-bento top-bar shell with Cmd/Ctrl+K CommandPalette and density toggle. */
+/** Connected workspace chrome; the page still scrolls in the window. */
 export function CleanShell(props: Props) {
   const mainRef = useRef<HTMLElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [density, setDensity] = useState<"comfortable" | "compact">(readSavedDensity);
+  const [compact, setCompact] = useState(() => readPreference(DENSITY_KEY) === "compact");
+  const [pinned, setPinned] = useState(() => readPreference(PIN_KEY) === "true");
   const [registeredItems, setRegisteredItems] = useState<readonly PaletteDestination[]>([]);
 
-  const visibleNav = props.sections
-    ? [...NAV_ITEMS, ...UTILITY_AREAS].flatMap((navItem) => {
-        const section = props.sections?.find((entry) => entry.area === navItem.area);
-        return section
-          ? [{ ...navItem, href: section.href, label: section.label ?? navItem.label }]
-          : [];
-      })
-    : NAV_ITEMS.filter((navItem) => navItem.area !== "model");
+  const links = railLinks(props.sections);
   const hasSignal = Boolean(props.sections?.some((entry) => entry.area === "signal"));
   const paletteItems: PaletteDestination[] = [
-    ...visibleNav.map((navItem) => ({
+    ...[...links.primary, ...links.utilities, ...links.admin].map((navItem) => ({
       id: `nav-${navItem.area}`,
       label: navItem.label,
       href: navItem.href,
@@ -142,9 +120,8 @@ export function CleanShell(props: Props) {
     setPaletteOpen(false);
   }, []);
 
-  const isCompact = density === "compact";
   return (
-    <div className="cs-root" data-density={density}>
+    <div className="cs-root" data-density={compact ? "compact" : "comfortable"}>
       <a
         href="#main"
         onClick={(event) => {
@@ -155,95 +132,67 @@ export function CleanShell(props: Props) {
       >
         Skip to content
       </a>
-      <header className="cs-topbar max-sm:px-2!">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5 max-xl:contents">
-          <div className="inline-flex min-h-9 shrink-0 items-center gap-2.5 px-1">
+      <NavigationRail
+        links={links}
+        current={props.current}
+        pinned={pinned}
+        togglePinned={() => {
+          writePreference(PIN_KEY, String(!pinned));
+          setPinned(!pinned);
+        }}
+        compact={compact}
+        toggleDensity={() => {
+          writePreference(DENSITY_KEY, compact ? "comfortable" : "compact");
+          setCompact(!compact);
+        }}
+        account={props.account}
+      />
+      <div className="cs-workspace">
+        <header className="cs-topbar">
+          <a href="/coverage" className="cs-brand" aria-label="Credit OS home">
             <img src={props.symbol ?? "./symbol.svg"} alt="" className="size-6" />
-            <span className="whitespace-nowrap text-[15px] font-semibold max-sm:sr-only">
-              Credit OS
-            </span>
-          </div>
-          <nav
-            aria-label="Areas"
-            className="ml-2 flex min-w-0 items-center max-xl:order-last max-xl:basis-full max-xl:ml-0"
-          >
-            <ul className="m-0 flex list-none flex-wrap items-center gap-1 p-0">
-              {visibleNav.map(({ area, label, href, icon: Icon }) => (
-                <li key={area} className="flex items-center">
-                  <a
-                    href={safeHref(href)}
-                    aria-current={area === props.current ? "page" : undefined}
-                    className={`cs-nav-link${area === props.current ? " is-active" : ""}`}
-                  >
-                    <Icon aria-hidden className="size-4 shrink-0" />
-                    <span>{label}</span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2.5 max-sm:gap-1">
+            <span>Credit OS</span>
+          </a>
           <button
             ref={triggerRef}
             type="button"
             onClick={() => {
               setPaletteOpen(true);
             }}
-            title="Quick jump"
+            title="Search or jump to a page"
             aria-keyshortcuts="Meta+K Control+K"
             aria-haspopup="dialog"
             aria-expanded={paletteOpen}
-            className="cs-util-btn max-sm:justify-center max-sm:px-2!"
+            className="cs-util-btn cs-search"
           >
             <SearchLg aria-hidden className="size-4 text-[var(--cs-ink-muted)]" />
-            <span className="max-sm:sr-only">
-              Quick jump<span className="sr-only">, open command palette</span>
+            <span>
+              Search<span className="sr-only">, open command palette</span>
             </span>
-            <kbd className="cs-kbd max-sm:hidden!" aria-hidden="true">
+            <kbd className="cs-kbd" aria-hidden="true">
               ⌘K
             </kbd>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setDensity((prev) => {
-                const next = prev === "comfortable" ? "compact" : "comfortable";
-                writeSavedDensity(next);
-                return next;
-              });
-            }}
-            title="Compact layout"
-            aria-pressed={isCompact}
-            className="cs-util-btn max-sm:justify-center max-sm:px-2!"
-          >
-            <AlignJustify
-              aria-hidden
-              className={`size-4 shrink-0 ${isCompact ? "text-[var(--cs-accent)]" : "text-[var(--cs-ink-muted)]"}`}
-            />
-            <span className="max-sm:sr-only">Compact</span>
-          </button>
-          {props.headerExtra}
           {props.action && (
-            <a href={safeHref(props.action.href)} className="cs-primary-cta max-sm:px-2.5!">
+            <a href={safeHref(props.action.href)} className="cs-primary-cta">
               {props.action.label}
             </a>
           )}
-          {props.account}
-        </div>
-      </header>
-      <main
-        id="main"
-        ref={mainRef}
-        tabIndex={-1}
-        className={props.bleed ? "cs-main cs-main-bleed" : "cs-main"}
-      >
-        <HasSignalContext.Provider value={hasSignal}>
-          <QuickItemsContext.Provider value={setRegisteredItems}>
-            {props.children}
-          </QuickItemsContext.Provider>
-        </HasSignalContext.Provider>
-      </main>
+          {props.headerExtra}
+        </header>
+        <main
+          id="main"
+          ref={mainRef}
+          tabIndex={-1}
+          className={props.bleed ? "cs-main cs-main-bleed" : "cs-main"}
+        >
+          <HasSignalContext.Provider value={hasSignal}>
+            <QuickItemsContext.Provider value={setRegisteredItems}>
+              {props.children}
+            </QuickItemsContext.Provider>
+          </HasSignalContext.Provider>
+        </main>
+      </div>
       <CommandPalette
         open={paletteOpen}
         onClose={closePalette}

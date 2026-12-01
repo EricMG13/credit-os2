@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../pages/connected/LibraryIndex";
 import { CleanShell, useRegisterQuickItems } from "./CleanShell";
@@ -7,12 +7,13 @@ import { CommandPalette, safeHref, type PaletteDestination } from "./CommandPale
 afterEach(() => {
   cleanup();
   window.localStorage.removeItem("credit-os:density");
+  window.localStorage.removeItem("credit-os:navigation-pinned");
   vi.unstubAllGlobals();
 });
 const SECTIONS = [
   { area: "library", href: "/" },
   { area: "coverage", href: "/coverage" },
-  { area: "run", href: "/runs", label: "Run activity" },
+  { area: "run", href: "/runs" },
   { area: "signal", href: "/signal" },
 ] as const;
 const dest = (id: string, label: string): PaletteDestination => ({
@@ -37,16 +38,18 @@ describe("CleanShell", () => {
     const banner = screen.getByRole("banner");
     expect(banner.querySelector("img")?.getAttribute("src")).toBe("./symbol.svg");
     expect(within(banner).getByText("Credit OS")).toBeVisible();
-    const nav = within(banner).getByRole("navigation", { name: "Areas" });
+    expect(within(banner).queryByRole("navigation")).toBeNull();
+    expect(within(banner).queryByRole("button", { name: "Compact" })).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "Areas" });
     const navLinks = within(nav).getAllByRole("link");
     expect(navLinks.map((el) => [el.textContent, el.getAttribute("href")])).toEqual([
-      ["Library", "/"],
       ["Coverage", "/coverage"],
-      ["Run activity", "/runs"],
+      ["Library", "/"],
       ["Signal", "/signal"],
+      ["Runs", "/runs"],
     ]);
-    expect(navLinks[0]).toHaveAttribute("aria-current", "page");
-    expect(navLinks[1]).not.toHaveAttribute("aria-current");
+    expect(navLinks[1]).toHaveAttribute("aria-current", "page");
+    expect(navLinks[0]).not.toHaveAttribute("aria-current");
     expect(nav).not.toContainElement(within(banner).getByRole("link", { name: "Start run" }));
     const main = screen.getByRole("main");
     expect(main).toHaveClass("cs-main");
@@ -54,6 +57,54 @@ describe("CleanShell", () => {
     fireEvent.click(screen.getByRole("link", { name: "Skip to content" }));
     expect(main).toHaveFocus();
     expect(rendered.container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
+  it("announces automatic expansion, keeps the rail open inside it, and remembers the pin", () => {
+    const view = () => (
+      <CleanShell current="coverage" sections={SECTIONS}>
+        <p>Page</p>
+      </CleanShell>
+    );
+    const first = render(view());
+    const rail = screen.getByRole("navigation", { name: "Areas" });
+    const pin = within(rail).getByRole("button", { name: "Pin navigation" });
+    const coverage = within(rail).getByRole("link", { name: "Coverage" });
+    const library = within(rail).getByRole("link", { name: "Library" });
+    // jsdom does not calculate the focus-visible pseudo-class. Chromium exercises real Tab.
+    const focusTests = [coverage, library].map((link) =>
+      vi.spyOn(link, "matches").mockImplementation((selector) => selector === ":focus-visible"),
+    );
+    expect(pin).toHaveAttribute("aria-expanded", "false");
+    expect(within(rail).getByRole("status")).toHaveTextContent("Navigation collapsed");
+    act(() => {
+      coverage.focus();
+    });
+    expect(pin).toHaveAttribute("aria-expanded", "true");
+    act(() => {
+      library.focus();
+    });
+    expect(within(rail).getByRole("status")).toHaveTextContent("Navigation expanded");
+    act(() => {
+      screen.getByRole("main").focus();
+    });
+    expect(pin).toHaveAttribute("aria-expanded", "false");
+    focusTests.forEach((mock) => {
+      mock.mockRestore();
+    });
+    fireEvent.pointerEnter(rail, { pointerType: "mouse" });
+    expect(pin).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(pin);
+    fireEvent.pointerLeave(rail);
+    expect(pin).toHaveAttribute("aria-expanded", "true");
+    first.unmount();
+
+    render(view());
+    const restored = screen.getByRole("button", { name: "Pin navigation" });
+    expect(restored).toHaveAttribute("aria-pressed", "true");
+    expect(restored).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(restored);
+    expect(restored).toHaveAttribute("aria-pressed", "false");
+    expect(restored).toHaveAttribute("aria-expanded", "false");
   });
 
   it("hides Start run when omitted and toggles density without rebinding dialog listeners", () => {
@@ -67,6 +118,7 @@ describe("CleanShell", () => {
     const root = rendered.container.querySelector(".cs-root");
     expect(screen.queryByRole("link", { name: "Start run" })).toBeNull();
     expect(root).toHaveAttribute("data-density", "comfortable");
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
     const densityButton = screen.getByRole("button", { name: "Compact" });
     expect(densityButton).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(densityButton);
@@ -87,6 +139,7 @@ describe("CleanShell", () => {
         <p>Page</p>
       </CleanShell>,
     );
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
     fireEvent.click(screen.getByRole("button", { name: "Compact" }));
     first.unmount();
     const second = render(
@@ -95,6 +148,7 @@ describe("CleanShell", () => {
       </CleanShell>,
     );
     expect(second.container.querySelector(".cs-root")).toHaveAttribute("data-density", "compact");
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
     expect(screen.getByRole("button", { name: "Compact" })).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -118,7 +172,7 @@ describe("CleanShell", () => {
     fireEvent.keyDown(combobox, { key: "k", ctrlKey: true });
     expect(dialog).not.toHaveAttribute("open");
     expect(filterInput).toHaveFocus();
-    const searchButton = screen.getByRole("button", { name: "Quick jump, open command palette" });
+    const searchButton = screen.getByRole("button", { name: "Search, open command palette" });
     searchButton.focus();
     fireEvent.click(searchButton);
     expect(dialog).toHaveAttribute("open");
@@ -251,10 +305,10 @@ describe("CleanShell", () => {
       </CleanShell>,
     );
     await screen.findByRole("heading", { name: "Atlas Components" });
-    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
     const combobox = within(dialog).getByRole("combobox");
-    expect(combobox).toHaveAttribute("placeholder", "Jump to Library, Coverage, or issuer...");
+    expect(combobox).toHaveAttribute("placeholder", "Jump to Coverage, Library, or issuer...");
     fireEvent.change(combobox, { target: { value: "Atlas" } });
     const atlasOptions = within(dialog).getAllByRole("option", { name: /Atlas Components/ });
     expect(atlasOptions).toHaveLength(2);
@@ -340,7 +394,7 @@ describe("CleanShell", () => {
       </CleanShell>,
     );
     await screen.findByRole("heading", { name: "Atlas Components" });
-    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
     fireEvent.change(within(screen.getByRole("dialog")).getByRole("combobox"), {
       target: { value: "31 March 2026" },
     });
@@ -377,7 +431,7 @@ describe("CleanShell", () => {
         <Child active />
       </CleanShell>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
     expect(screen.getByRole("option", { name: /RV Book/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Portfolio/ })).toBeInTheDocument();
     rerender(
@@ -426,7 +480,7 @@ describe("CleanShell", () => {
     );
     expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("href", "#");
     expect(screen.getByRole("link", { name: "Start run" })).toHaveAttribute("href", "#");
-    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
     expect(screen.getByRole("option", { name: /Bad link/ })).toHaveAttribute("href", "#");
   });
 

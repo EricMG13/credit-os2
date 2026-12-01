@@ -290,9 +290,9 @@ describe("Trace drawer", () => {
     ).toBeVisible();
     expect(drawer.getAllByText("lender-presentation-nov-2026.pdf · p. 9").length).toBe(2);
     // §1.3 keeps the written qualification under Limitations.
-    expect(drawer.getByRole("region", { name: "Limitations" })).toBeVisible();
+    const limitations = within(drawer.getByRole("region", { name: "Limitations" }));
     expect(
-      drawer.getByText(
+      limitations.getByText(
         "EBITDA is on the company-adjusted basis. The reported figure is not established for this run.",
       ),
     ).toBeVisible();

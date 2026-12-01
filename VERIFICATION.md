@@ -4,6 +4,16 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-11-30 — Signal issuer-match check (offline)
+
+- Base `06802c658`; tested code `2ec7a68ef`. 567 targeted Python tests with the React
+  snapshot reader enabled; 117 targeted Vitest tests; build and changed-code gate passed.
+- Chrome 158 at 1024, 1280 and 1440 px: synthetic Copilot-shaped replies kept the issuer
+  link, marked only doubtful matches, and showed 2 of 5 checked in Settings. Impeccable
+  in-session assessment: the restrained text badge is distinct from the link, the count
+  sits with issuer metadata, and neither view overflowed. Independent review is pending.
+- Not verified: live Copilot quality or billing, rollout, and the separate reader/screening trials.
+
 ## 2026-11-30 — SEC filings fetched at run start (Phases A and B)
 
 - Scope: base `origin/main` `98050ac99` (rebased from `aac499bc2`; one conflict, the imports and a neighbouring test in `EvidenceSources`, where main added a truncated, copyable SHA-256: both kept, and the fetched file's SHA-256 now uses the same control); ruling `docs/rulings/2026-11-30-public-filings-at-run-start.md`, spec `docs/superpowers/specs/2026-11-30-public-filings-at-run-start.md`. Delivered as nine stacked branches, each at most 800 changed lines without `tests/fixtures` and each passing its own gates: `feat/sec-filings-1-ruling` (181), `-2-search` (779), `-3-filings` (654, debt marks folded in from B1), `-4-fetch` (649), `-5-origins` (394), `-6-web-model` (539), `-7-web-hook` (513), `-8-web-panel` (778), `-9-web-start` (with this entry). The last one's tree is the reviewed tree (`feat/public-source-fetch` at `ef079b106`) on this base, plus a corrected module docstring, the panel's test harness moved to `publicFilingsTesting.tsx` with six of its twelve tests moved to `PublicFilings.state.test.tsx` (bodies unchanged) and that SHA-256 control. Offline only: no SEC request and no provider call was made.
@@ -945,55 +955,3 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Open (handoff, owner decision): the Forward credit model's downside tables hold interest flat (7.39x, cover 2.16x) while its machine block gives only a shock, so the published model draws 6.81x / 6.29x / 5.82x and 1.64x; both reach the reader. Validation ratios written to 37 decimals.
 - Review Lows left open: the stress panels draw "No figure" for the stated FCF / debt fractions (the values are in the notes beneath); the foreign-currency gap is found by keyword; the leading-multiple pattern and `NET_LEVERAGE` exist in more than one file; `forwardPath` finds forecast columns by label though the model flags them.
 - Not verified: no confidence-review or rewrite-tournament of the diff; trace drawers and most of the Evidence page; widths below 1024; any run but this replay; the Python suite beyond the launcher tests the merge touched (113 pass).
-
-## 2026-11-25 — IN PROGRESS: live Sol screen test on real output (handover)
-
-- Ruling `docs/rulings/2026-11-25-tdg-all-modules-copilot-sol.md` (owner: three runs, cap USD 70 in
-  all, `copilot-sol-medium`; SEC contact set by the owner in `~/.zshenv`; test-only adaptations:
-  re-dated quotes read as current, CP-4C told to assume distress). Plan: scratch
-  `live-sol-plan.md` summarised here. Runs live in `~/cos-live/tdg-all-sol-20261125/_engine/runs`
-  (outside the repo; inputs are copies, originals' hashes unchanged).
-- Done: `test-tdg-lite-sol-b1` Lite, 5 of 5 accepted, USD 2.23; `test-tdg-lite-sol-b2` Lite plus
-  CP-L10 compared with b1, 7 of 7 accepted (CP-8 included), USD 2.55.
-- `test-tdg-deep-sol-a`, Deep preset, 20 modules, cap USD 40, `--test-assume-distress`: **stopped
-  at CP-2E turn 3, 10 of 20 accepted** (CP-0, 1, 1A, 1B, DR, 1C, 1D, 2, 4, 2A), USD 5.71 settled.
-  Cause: the gh account's GitHub Copilot **monthly quota is exhausted** (`quota: You have exceeded
-  your monthly quota`), recorded as `sent_unknown`, so one call hold (USD 7.17) stays counted
-  against the cap (`model/loop.py`). Relaunch only once a gh account with Copilot quota is signed
-  in (`gh auth status`), with the same command and cap; accepted modules are not re-sent:
-  `COPILOT_USE_GH_LOGIN=1 COPILOT_CLI_PATH=~/Library/Caches/github-copilot-sdk/cli/1.0.105/prebuilds/darwin-arm64/copilot-runtime
-  uv run python -m deploy_workflow.owners.cpos_launch --context ~/cos-live/tdg-all-sol-20261125/context.json
-  --sources ~/cos-live/tdg-all-sol-20261125/sources --config copilot-sol-medium --cap 40 --prior none
-  --ruling docs/rulings/2026-11-25-tdg-all-modules-copilot-sol.md --test-assume-distress
-  --out ~/cos-live/tdg-all-sol-20261125/_engine/runs/test-tdg-deep-sol-a --live`
-- New engine code: `--test-assume-distress` (off by default; refused without the ruling's grant, from
-  the run start service and without live permission; recorded as `test_adaptations`; such a run is
-  scope `partial` and never a comparison base). Adversarial review: pass after one fix round;
-  launcher tests 1,116 pass; quality gate 0 findings.
-- Screens on the real Lite output (viewer: `python -m react_frontend --root
-  ~/cos-live/tdg-all-sol-20261125 --port 8766`, started without the Copilot variables): Overview,
-  Changes, Calendar, History, Evidence, export and seven module pages checked against the accepted
-  handoffs and fixed; web tests 8,021 pass; rendered check 43 of 45 at 1440/1280/1024 (open: on
-  `#modules/CP-1` an axis "0" touches a period label at 1440 and 1024; a fix was in progress and
-  may be half-applied in `report/leads/foundation/`).
-- Owner, after the quota stop: "use what you have no further runs or use offline data". Offline
-  replay, USD 0: the no-cost proof engine (a scratch copy of `proof/`, repo untouched) fed the real
-  retained answers (Sol: today's 10 Deep modules and the 16 Nov subset's 2H, 3D, 3C, 4C, 3, 5, 6;
-  Opus: CP-1, 2E, 2D, 2G) for a full Deep TDG report, root `~/cos-live/tdg-replay-20261125`, run
-  `20261125-162721-01`, start script `SP/replay/start.sh` (SP = this session's scratchpad; lost on
-  reboot). Test assembly, not a delivery: pins are restated by the proof launcher. Sol's CP-1 was
-  refused by CP-2G ("no table cell of CP-1 is at row `Net sales`": Sol writes `NET SALES`; the
-  cross-module row match is case-sensitive, an engine finding), so CP-1 is Opus's. Rendered check
-  63 of 72: overlaps on CP-2G (all widths), #forecast "0"/"92" (all), #overview "5.12x"/"4.41x"
-  (1280, 1024), CP-1B labels outside at 1024. Validation of those pages stopped unstarted (Fable
-  limit). Done in the entry above.
-- To do (superseded by the line above for the Deep run): finish the Deep run (CP-2E, 2D, 2G, 2H, 3D, 3C, 4C, 3, 5, 6); validate its 13 further module pages, Forecast and Overview; scoped
-  re-review of the narrowed print citation rule (`export/printTable.ts`); final gates; replace this
-  entry with the result.
-- Found on real output, outside the frontend (not fixed): "Nine months ended …" periods match no
-  period-table row (CP-1 method); CP-0 writes a content map, not the readiness table; CP-2A states
-  no numerical stress; the builder's catalogue has no headline row for nine-month revenue;
-  `publishedReport.ts` `containsReference` misses a register id such as "T4.9"; the PDF capital
-  table omits "Cumulative leverage"; a liquidity trace shows pages with no passage;
-  `changes.py:832` can emit a code as a module title; Calendar prints "Published Not supplied" on
-  every row; Coverage has no Short snapshot column.

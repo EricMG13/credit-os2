@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefAttributes } from "react";
 import type {
   ButtonProps as AriaButtonProps,
   TooltipProps as AriaTooltipProps,
@@ -134,7 +134,7 @@ export const Tooltip = ({
   );
 };
 
-type TooltipTriggerProps = AriaButtonProps;
+type TooltipTriggerProps = AriaButtonProps & RefAttributes<HTMLButtonElement>;
 
 export const TooltipTrigger = ({ children, className, ...buttonProps }: TooltipTriggerProps) => {
   return (

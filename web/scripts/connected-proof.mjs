@@ -788,7 +788,7 @@ async function checkCalendar(report, artifacts, channel, page) {
   // the year grouping and category toggles, and shows the events table in its own tile.
   const scenario = events.getByRole("group", { name: "Scenario lane", exact: true });
   const marker = scenario
-    .getByRole("button", { name: /Synthetic review, 2025-Q3, quarter/u })
+    .getByRole("button", { name: /Synthetic review, Q3-25, quarter/u })
     .first();
   await marker.waitFor();
   assert.equal(await marker.getAttribute("data-event-category"), "Scenario");
@@ -1438,9 +1438,8 @@ async function checkListedSourceFiles(report, page) {
 }
 
 async function checkReportEvidence(report, page, channel, run) {
-  // 0bda8bca moved the report-history destination out of the section control into the header's
-  // "Earlier runs" link.
-  await report.getByRole("link", { name: "Earlier runs", exact: true }).click();
+  await report.getByRole("button", { name: /^Switch run:/u }).click();
+  await page.getByRole("menuitem", { name: "All runs of this issuer", exact: true }).click();
   await page.waitForURL((url) => url.hash === "#history");
   await report
     .getByRole("heading", { name: "Runs of Northbridge Synthetic Group", exact: true })
@@ -1871,7 +1870,7 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       layout.forecast,
       "conditional base-case qualification immediately precedes cases, scope expands and the all-case comparison remains visible",
       ...layout.modules,
-      "chart source control visible on hover with Highlight source icons off",
+      "chart source control visible on hover without a Highlight source icons switch",
       "shared Base and Downside case selection updates cash proxy and exact model values",
       "evidence bookmark retains identity after reorder and rejects old ordinal addresses",
       "forecast run figures and original module",

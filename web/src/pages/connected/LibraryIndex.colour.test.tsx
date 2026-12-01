@@ -184,7 +184,7 @@ it("allows the filter bar to wrap at 1024px and keeps clean-sheet CSS tokens ref
     path.resolve(import.meta.dirname, "../../styles/clean-sheet.css"),
     "utf8",
   );
-  expect(css).not.toContain("#");
+  expect(css).not.toMatch(/#[\da-f]{3}(?:[\da-f]{1,5})?\b/i);
   expect(css).toContain(".cs-topbar");
   expect(css).toMatch(/\.cs-topbar\s*\{[^}]*z-30/);
   expect(css).not.toMatch(/\.cs-filter-bar\s*\{[^}]*lg:flex-nowrap/);
