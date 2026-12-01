@@ -133,7 +133,9 @@ it("C1-014 names the chosen module in the browser title", async () => {
   const { snapshot } = fixture();
   reader(snapshot, "#modules/CP-2");
   await screen.findByRole("heading", { name: "Fundamental credit" });
-  expect(document.title).toBe("Fundamental credit — Acme — Credit OS");
+  await waitFor(() => {
+    expect(document.title).toBe("Fundamental credit — Acme — Credit OS");
+  });
 });
 
 it("C3-012 keeps an earlier comparison-module address on Changes", async () => {

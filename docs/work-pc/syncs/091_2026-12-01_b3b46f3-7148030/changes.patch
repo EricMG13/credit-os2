@@ -1,0 +1,1689 @@
+diff --git a/.importlinter b/.importlinter
+index 06166e21..efb16735 100644
+--- a/.importlinter
++++ b/.importlinter
+@@ -34,7 +34,7 @@ exhaustive = true
+ exhaustive_ignores =
+     owners
+ layers =
+-    run_start : inbox : signal : reference_fetch : accounts
++    run_start : inbox : signal : reference_fetch : accounts : market_file
+     owners.cpos_reader_run : owners.cpos_launch : owners.cpos_custom : method_scripts_completeness : owners.cpos_reader : owners.cpos_launch_prompts : owners.cpos_launch_review : owners.cpos_launch_tables : owners.cpos
+     library_index : changes : changes_publication : changes_check : credit_os_catalogue : credit_os_chips : markdown_delivery : handoff_delivery : model_handoff_delivery : reader_summary : owners.cpos_cp1_check : credit_snapshot : credit_snapshot_formulas : credit_snapshot_workbook : credit_os : update_library
+     owner_workflow : earnings_workflow : earnings : financial_workflow : owners.cp0_attachments : owners.cp1a : owners.cp1b : owners.cp1c : owners.cp1d : owners.cp2 : owners.cp2a : owners.cp2d : owners.cp2e : owners.cp2g : owners.cp2h : owners.cp3 : owners.cp3c : owners.cp3d : owners.cp4 : owners.cp4c : owners.cp5 : owners.cp6 : owners.cp8 : owners.cpdr : owners.cpl10 : owners.cpos_forecast : owners.cpos_facilities : owners.cpos_periods : owners.blank : owners.page_unit : owners.valuation_basis : owners.period_basis : host : workflow : model : prompts : research : tools : run_inputs : run_events
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 482ecbfc..a8f2623f 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -986,3 +986,7 @@ focus and blur. The marker and row still receive their own activation callbacks.
+ - Open (handoff, owner decision): the Forward credit model's downside tables hold interest flat (7.39x, cover 2.16x) while its machine block gives only a shock, so the published model draws 6.81x / 6.29x / 5.82x and 1.64x; both reach the reader. Validation ratios written to 37 decimals.
+ - Review Lows left open: the stress panels draw "No figure" for the stated FCF / debt fractions (the values are in the notes beneath); the foreign-currency gap is found by keyword; the leading-multiple pattern and `NET_LEVERAGE` exist in more than one file; `forwardPath` finds forecast columns by label though the model flags them.
+ - Not verified: no confidence-review or rewrite-tournament of the diff; trace drawers and most of the Evidence page; widths below 1024; any run but this replay; the Python suite beyond the launcher tests the merge touched (113 pass).
++
++## 2026-12-01 — Redo R14 market settings
++
++- R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index af917b91..255d2e0d 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -10,7 +10,7 @@ import re
+ import sys
+ import threading
+ from collections.abc import Iterator, Mapping
+-from contextlib import contextmanager
++from contextlib import closing, contextmanager
+ from datetime import UTC, datetime
+ from functools import partialmethod
+ from pathlib import Path
+@@ -47,6 +47,7 @@ from . import (
+     auth_routes,
+     coverage,
+     deliverables,
++    market,
+     portfolio,
+     run_activity,
+     signal_host,
+@@ -541,11 +542,28 @@ class _AppRoutes(NamedTuple):
+     caps: Mapping[PathwayId, str]
+     signal: signal_host.SignalHost | None
+     rv_configured: bool | None
++    market_desk: market.Desk | None
++
++
++def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
++    reply = market.admin_reply(
++        handler,
++        url,
++        routes.market_desk,
++        handler.account,
++        lambda: market.issuer_identities(
++            _admitted_scope(handler._layout, None),
++            routes.signal.loop.root if routes.signal is not None else None,
++        ),
++    )
++    if reply is not None:
++        raise reply
+ 
+ 
+ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+     path = url.path
+     handler._auth_get(url)
++    _market_request(handler, url, routes)
+     if path == "/connected/sector-rv/status":
+         if routes.rv_configured is None:
+             raise http_base.refuse(404, "Bloomberg runner status is unavailable")
+@@ -617,6 +635,7 @@ def _handler(
+ 
+         def _post(self, url: SplitResult) -> None:
+             self._auth_post(url)
++            _market_request(self, url, routes)
+             _only_get(self.accounts, url.path)
+             _require_run_preparer(self, "POST", url.path)
+             signal_host.divert(signal, self, url)
+@@ -624,6 +643,7 @@ def _handler(
+             super()._post(url)
+ 
+         def _delete(self, url: SplitResult) -> None:
++            _market_request(self, url, routes)
+             _only_get(self.accounts, url.path)
+             _require_run_preparer(self, "DELETE", url.path)
+             signal_host.divert(signal, self, url)
+@@ -646,6 +666,7 @@ class Server(service._Server):
+     read-only preview and in synthetic mode)."""
+ 
+     signal: signal_host.SignalHost | None = None
++    market_desk: market.Desk | None = None
+     auth_config: EntraRuntimeConfig | None = None
+ 
+ 
+@@ -877,16 +898,17 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+     context["copilot_models"] = scheduler.model_choices
+     caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
+     rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
+-    handler = _handler(
+-        _AppRoutes(dist, page, context, caps, hosted, rv_configured), read_only=read_only
+-    )
+-    handler.accounts = accounts
+-    handler.local_user_id = local_user_id
+-    handler.auth_config = auth_config
+-    handler.auth_routes = (
+-        auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else None
+-    )
+-    try:
++    with closing(scheduler), market.running_desk(root, live=not preview) as market_desk:
++        handler = _handler(
++            _AppRoutes(dist, page, context, caps, hosted, rv_configured, market_desk),
++            read_only=read_only,
++        )
++        handler.accounts = accounts
++        handler.local_user_id = local_user_id
++        handler.auth_config = auth_config
++        handler.auth_routes = (
++            auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else None
++        )
+         with Server(("127.0.0.1", port), handler) as server:
+             _apply_https_origin(server, https_origin)
+             server.scheduler, server.signal, server.auth_config = scheduler, hosted, auth_config
+@@ -895,9 +917,8 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+             )
+             # SEC filings are fetched with Signal's contact and pacing: only where it is hosted.
+             server.public = None if hosted is None else public_sources.Desk(root)
++            server.market_desk = market_desk
+             yield server
+-    finally:
+-        scheduler.close()
+ 
+ 
+ def serve(  # noqa: PLR0913 - match the server options
+diff --git a/react_frontend/market.py b/react_frontend/market.py
+new file mode 100644
+index 00000000..6a007649
+--- /dev/null
++++ b/react_frontend/market.py
+@@ -0,0 +1,385 @@
++"""The live application's local market-file reader and its retained snapshots."""
++
++from __future__ import annotations
++
++import json
++import logging
++import sqlite3
++import threading
++from collections.abc import Callable, Iterator, Mapping, Sequence
++from contextlib import closing, contextmanager
++from dataclasses import asdict, dataclass, field
++from datetime import UTC, datetime, timedelta
++from math import isfinite
++from pathlib import Path
++from types import MappingProxyType
++from typing import Any, cast
++from urllib.parse import SplitResult
++
++from deploy_workflow import http_base
++from deploy_workflow.accounts import store as account_store
++from deploy_workflow.market_file import (
++    MarketFileError,
++    MarketIssuer,
++    MarketRow,
++    match_market_rows,
++    read_market_file,
++    validate_path,
++)
++from deploy_workflow.signal import issuers as signal_issuers
++from deploy_workflow.signal import store as signal_store
++
++_LOGGER = logging.getLogger(__name__)
++
++ADMIN_PATH = "/connected/admin/market"
++_MAX_SETTINGS_BYTES = 8192
++
++DEFAULT_BANDS: Mapping[str, tuple[float, float]] = MappingProxyType(
++    {
++        "leverage": (5.5, 7.0),
++        "cover": (2.5, 2.0),
++        "fcf_debt": (5.0, 0.0),
++        "liquidity": (1.5, 1.0),
++        "covenant_headroom": (15.0, 5.0),
++    }
++)
++_SCHEMA = """
++CREATE TABLE IF NOT EXISTS options (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);
++CREATE TABLE IF NOT EXISTS reads (
++    id INTEGER PRIMARY KEY,
++    read_at TEXT NOT NULL,
++    path TEXT NOT NULL,
++    row_count INTEGER,
++    error TEXT
++);
++CREATE TABLE IF NOT EXISTS retained (
++    id INTEGER PRIMARY KEY CHECK (id = 1),
++    path TEXT NOT NULL,
++    read_at TEXT NOT NULL,
++    rows_json TEXT NOT NULL
++);
++"""
++
++
++@dataclass(frozen=True)
++class Options:
++    path: str = ""
++    interval_minutes: int = 60
++    enabled: bool = False
++    bands: dict[str, tuple[float, float]] = field(default_factory=lambda: dict(DEFAULT_BANDS))
++
++
++@dataclass(frozen=True)
++class Snapshot:
++    read_at: str | None
++    stale: bool
++    rows: tuple[MarketRow, ...] = ()
++
++
++def _band(key: str, value: object) -> tuple[float, float]:
++    if not isinstance(value, (list, tuple)) or len(value) != 2:
++        raise MarketFileError(f"Two temperature boundaries are required for {key}.")
++    warm, hot = value
++    if type(warm) not in {int, float} or type(hot) not in {int, float}:
++        raise MarketFileError(f"Temperature boundaries for {key} must be numbers.")
++    try:
++        finite = isfinite(warm) and isfinite(hot)
++    except OverflowError:
++        finite = False
++    ordered = warm < hot if key == "leverage" else warm > hot
++    if not finite or not ordered:
++        raise MarketFileError(f"Temperature boundaries for {key} must be finite and ordered.")
++    return float(warm), float(hot)
++
++
++def parse_options(value: object) -> Options:
++    if not isinstance(value, dict) or value.keys() != {
++        "path",
++        "interval_minutes",
++        "enabled",
++        "bands",
++    }:
++        raise MarketFileError(
++            "Supply the market path, interval, enabled state and temperature bands."
++        )
++    path, interval, enabled, bands = (
++        value[key] for key in ("path", "interval_minutes", "enabled", "bands")
++    )
++    if not isinstance(path, str) or len(path) > 4096:
++        raise MarketFileError("Invalid market file path.")
++    if type(interval) is not int or not 15 <= interval <= 1440:
++        raise MarketFileError("Read interval must be 15 to 1,440 minutes.")
++    if type(enabled) is not bool or (enabled and not path):
++        raise MarketFileError("Select a market file before enabling reads.")
++    if not isinstance(bands, dict) or bands.keys() != DEFAULT_BANDS.keys():
++        raise MarketFileError("Supply all five credit temperature bands.")
++    return Options(path, interval, enabled, {key: _band(key, bands[key]) for key in DEFAULT_BANDS})
++
++
++def _read_options(db: sqlite3.Connection) -> Options:
++    found = db.execute("SELECT value FROM options WHERE id = 1").fetchone()
++    if found is None:
++        return Options()
++    raw = json.loads(found["value"])
++    return Options(
++        raw["path"],
++        raw["interval_minutes"],
++        raw["enabled"],
++        {key: tuple(value) for key, value in raw["bands"].items()},
++    )
++
++
++def _retained(
++    db: sqlite3.Connection, options: Options, previous: sqlite3.Row | None, now: datetime
++) -> Snapshot:
++    found = db.execute("SELECT path, read_at, rows_json FROM retained WHERE id = 1").fetchone()
++    if found is None:
++        return Snapshot(None, False)
++    expired = now >= datetime.fromisoformat(found["read_at"]) + timedelta(
++        minutes=options.interval_minutes
++    )
++    stale = expired or found["path"] != options.path or bool(previous and previous["error"])
++    rows = tuple(
++        MarketRow(entry["line"], MappingProxyType(entry["values"]))
++        for entry in json.loads(found["rows_json"])
++    )
++    return Snapshot(found["read_at"], stale, rows)
++
++
++def _last_read(db: sqlite3.Connection) -> sqlite3.Row | None:
++    return cast(
++        "sqlite3.Row | None",
++        db.execute(
++            "SELECT read_at, path, row_count, error FROM reads ORDER BY id DESC LIMIT 1"
++        ).fetchone(),
++    )
++
++
++def _store_result(db: sqlite3.Connection, path: str, at: str) -> None:
++    try:
++        rows = read_market_file(path)
++    except MarketFileError as error:
++        db.execute(
++            "INSERT INTO reads (read_at, path, error) VALUES (?, ?, ?)", (at, path, str(error))
++        )
++    else:
++        payload = json.dumps([{"line": row.line, "values": dict(row.values)} for row in rows])
++        db.execute(
++            "INSERT OR REPLACE INTO retained (id, path, read_at, rows_json) VALUES (1, ?, ?, ?)",
++            (path, at, payload),
++        )
++        db.execute(
++            "INSERT INTO reads (read_at, path, row_count) VALUES (?, ?, ?)", (at, path, len(rows))
++        )
++
++
++class Desk:
++    """One worker per live application. Failures keep the last committed instrument table."""
++
++    def __init__(
++        self, root: Path, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
++    ) -> None:
++        self._store = root / "_engine" / "market.sqlite"
++        self._clock = clock
++        self._lock = threading.Lock()
++        self._wake = threading.Event()
++        self._stopped = threading.Event()
++        self._worker: threading.Thread | None = None
++        self._refresh_now = False
++
++    def _connect(self) -> sqlite3.Connection:
++        self._store.parent.mkdir(parents=True, exist_ok=True)
++        db = sqlite3.connect(self._store)
++        try:
++            db.row_factory = sqlite3.Row
++            db.executescript(_SCHEMA)
++        except BaseException:
++            db.close()
++            raise
++        return db
++
++    def configure(self, options: Options) -> None:
++        with self._lock:
++            with closing(self._connect()) as db, db:
++                before = _read_options(db)
++                changed = before.path != options.path
++                enabling = options.enabled and not before.enabled
++                if options.path and (changed or enabling):
++                    validate_path(options.path)
++                db.execute(
++                    "INSERT OR REPLACE INTO options (id, value) VALUES (1, ?)",
++                    (json.dumps(asdict(options)),),
++                )
++            self._refresh_now |= options.enabled and (changed or enabling)
++        self._wake.set()
++
++    def snapshot(self) -> Snapshot:
++        with self._lock:
++            if not self._store.exists():
++                return Snapshot(None, False)
++            with closing(self._connect()) as db:
++                return _retained(db, _read_options(db), _last_read(db), self._clock())
++
++    def admin_status(self, issuers: Sequence[MarketIssuer] = ()) -> dict[str, object]:
++        with self._lock:
++            if not self._store.exists():
++                return _admin_status(Options(), Snapshot(None, False), [], issuers)
++            with closing(self._connect()) as db:
++                options = _read_options(db)
++                snapshot = _retained(db, options, _last_read(db), self._clock())
++                reads = [
++                    dict(row)
++                    for row in db.execute(
++                        "SELECT read_at, row_count, error FROM reads ORDER BY id DESC"
++                    )
++                ]
++        return _admin_status(options, snapshot, reads, issuers)
++
++    def refresh_due(self) -> None:
++        with self._lock:
++            if not self._store.exists():
++                return
++            with closing(self._connect()) as db, db:
++                options = _read_options(db)
++                if not options.enabled:
++                    return
++                now = self._clock()
++                previous = _last_read(db)
++                if previous and previous["path"] == options.path and not self._refresh_now:
++                    due = datetime.fromisoformat(previous["read_at"]) + timedelta(
++                        minutes=options.interval_minutes
++                    )
++                    if now < due:
++                        return
++                _store_result(db, options.path, now.isoformat())
++            self._refresh_now = False
++
++    def _run(self) -> None:
++        while not self._stopped.is_set():
++            self._wake.clear()
++            try:
++                self.refresh_due()
++            except (OSError, sqlite3.Error):
++                _LOGGER.warning("Market reader could not update its local state.")
++            self._wake.wait(10)
++
++    def start(self) -> None:
++        self._worker = threading.Thread(target=self._run, daemon=True, name="market-file-reader")
++        self._worker.start()
++
++    def close(self) -> None:
++        self._stopped.set()
++        self._wake.set()
++        if self._worker is not None:
++            self._worker.join(timeout=1)
++
++
++@contextmanager
++def running_desk(root: Path, *, live: bool) -> Iterator[Desk | None]:
++    if not live:
++        yield None
++        return
++    desk = Desk(root)
++    desk.start()
++    try:
++        yield desk
++    finally:
++        desk.close()
++
++
++def _admin_status(
++    options: Options,
++    snapshot: Snapshot,
++    reads: list[dict[str, object]],
++    issuers: Sequence[MarketIssuer],
++) -> dict[str, object]:
++    return {
++        "options": asdict(options),
++        "last_read": snapshot.read_at,
++        "last_error": reads[0]["error"] if reads else None,
++        "row_count": len(snapshot.rows) if snapshot.read_at else None,
++        "stale": snapshot.stale,
++        "history": reads,
++        "unmatched": [
++            {
++                "line": item.row.line,
++                "issuer": item.row.values["issuer"],
++                "ticker": item.row.values.get("ticker", ""),
++                "cik": item.row.values.get("cik", ""),
++                "instrument": item.row.values["instrument"],
++            }
++            for item in match_market_rows(snapshot.rows, issuers)
++            if item.issuer is None
++        ],
++    }
++
++
++def _text(value: object) -> str:
++    return value if isinstance(value, str) else ""
++
++
++def issuer_identities(
++    publication: dict[str, Any] | None, signal_root: Path | None
++) -> tuple[MarketIssuer, ...]:
++    """Use the admitted library identity and any explicit Signal link to it."""
++    if publication is None:
++        return ()
++    run_index = publication["workspace"]["runs"].values()
++    by_folder = {row["folder"]: row for row in run_index}
++    found: dict[str, list[MarketIssuer]] = {}
++    for entry in publication["catalogue"]["real"]:
++        record = by_folder.get(entry["id"])
++        if record is None:
++            continue
++        key = record.get("issuerKey") or record["folder"]
++        name = _text(entry.get("name")) or _text(record.get("issuer"))
++        terms = record.get("issuerTerms")
++        aliases = (
++            tuple(text for text in terms if isinstance(text, str))
++            if isinstance(terms, (list, tuple))
++            else ()
++        )
++        found.setdefault(key, []).append(
++            MarketIssuer(key, name, _text(entry.get("cik")), _text(entry.get("ticker")), aliases)
++        )
++    if signal_root and (signal_root / "signal" / "signal.db").is_file():
++        with closing(signal_store.open_db(signal_root)) as db:
++            for linked in signal_issuers.every(db):
++                if linked.library_key in found:
++                    matches = found[linked.library_key]
++                    matches.append(
++                        MarketIssuer(
++                            linked.library_key,
++                            linked.name,
++                            linked.cik or "",
++                            aliases=linked.aliases,
++                        )
++                    )
++    return tuple(issuer for listed in found.values() for issuer in listed)
++
++
++def admin_reply(
++    handler: http_base.Handler,
++    url: SplitResult,
++    desk: Desk | None,
++    account: account_store.Account | None,
++    identities: Callable[[], Sequence[MarketIssuer]],
++) -> http_base.Reply | None:
++    if url.path != ADMIN_PATH:
++        return None
++    if desk is None:
++        raise http_base.refuse(404, "Market file settings are unavailable here.")
++    if account is None or account.disabled:
++        raise http_base.refuse(401, "Sign in first.")
++    if account.profile_type != "admin":
++        raise http_base.refuse(403, "Only an Admin can manage the market file.")
++    if url.query or url.fragment:
++        raise http_base.refuse(400, "Invalid market settings request.")
++    if handler.command not in {"GET", "POST"}:
++        raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
++    if handler.command == "POST":
++        try:
++            desk.configure(parse_options(handler.json_body(_MAX_SETTINGS_BYTES)))
++        except MarketFileError as error:
++            raise http_base.refuse(400, str(error)) from None
++    return http_base.Reply(200, desk.admin_status(identities()))
+diff --git a/src/deploy_workflow/market_file.py b/src/deploy_workflow/market_file.py
+new file mode 100644
+index 00000000..ede1dfbc
+--- /dev/null
++++ b/src/deploy_workflow/market_file.py
+@@ -0,0 +1,303 @@
++"""Read the admin's desk market file without refreshing or modifying it."""
++
++from __future__ import annotations
++
++import csv
++import io
++import os
++import stat
++from collections.abc import Mapping, Sequence
++from contextlib import ExitStack
++from dataclasses import dataclass
++from pathlib import Path
++from types import MappingProxyType
++from xml.etree.ElementTree import ParseError
++from zipfile import BadZipFile
++from zlib import error as CompressionError
++
++from deploy_vii.inputs import portfolio_export as workbook
++from deploy_vii.inputs.csv_text import decode_csv_text
++from deploy_vii.platform_io import flags, regular_open
++from deploy_vii.preparation import MAX_BYTES
++
++
++class MarketFileError(ValueError):
++    """A rejected market input. Messages can be displayed without its path."""
++
++
++@dataclass(frozen=True)
++class MarketRow:
++    line: int
++    values: Mapping[str, str]
++
++
++_HEADER_LABELS: Mapping[str, str] = {
++    "Issuer name": "issuer",
++    "Ticker": "ticker",
++    "CIK": "cik",
++    "Instrument": "instrument",
++    "Seniority": "seniority",
++    "Currency": "currency",
++    "Maturity": "maturity",
++    "Size": "size",
++    "Price": "price",
++    "Yield": "yield",
++    "DM": "dm",
++    "Spread": "spread",
++    "Moody's": "moodys",
++    "S&P": "sp",
++    "Fitch": "fitch",
++    "Moody's date": "moodys_date",
++    "S&P date": "sp_date",
++    "Fitch date": "fitch_date",
++}
++_COLUMNS = {label.casefold(): key for label, key in _HEADER_LABELS.items()}
++_TITLES = {key: label for label, key in _HEADER_LABELS.items()}
++_IDENTITY = {"ticker", "cik"}
++_REQUIRED = set(_COLUMNS.values()) - _IDENTITY
++_READ_FLAGS = os.O_RDONLY | flags("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC", "O_BINARY")
++
++
++def _linked(status: os.stat_result) -> bool:
++    return stat.S_ISLNK(status.st_mode) or bool(
++        getattr(status, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
++    )
++
++
++def validate_path(value: str | Path) -> Path:
++    """Require an absolute, direct path to a regular CSV or XLSX file."""
++    path = Path(value)
++    if not path.is_absolute() or ".." in path.parts:
++        raise MarketFileError("Use an absolute market file path without parent traversal.")
++    if path.suffix.casefold() not in {".csv", ".xlsx"}:
++        raise MarketFileError("Use a CSV or XLSX market file.")
++    try:
++        for item in (*reversed(path.parents), path):
++            status = item.lstat()
++            if _linked(status):
++                raise MarketFileError("Market file paths cannot use links.")
++    except FileNotFoundError as error:
++        raise MarketFileError("Market file was not found.") from error
++    except MarketFileError:
++        raise
++    except (OSError, ValueError) as error:
++        raise MarketFileError("Market file path could not be read.") from error
++    if not stat.S_ISREG(status.st_mode):
++        raise MarketFileError("Market file must be a regular file.")
++    return path
++
++
++def _open_direct(path: Path) -> int:
++    if os.open not in os.supports_dir_fd or not flags("O_NOFOLLOW"):
++        return regular_open(path, _READ_FLAGS)
++    # Keep every lookup relative to an opened directory so no changed path component
++    # can turn into a followed link between validation and the final open.
++    directory_flags = _READ_FLAGS | flags("O_DIRECTORY")
++    with ExitStack() as stack:
++        parent = os.open(path.anchor, directory_flags)
++        stack.callback(os.close, parent)
++        for name in path.parts[1:-1]:
++            parent = os.open(name, directory_flags, dir_fd=parent)
++            stack.callback(os.close, parent)
++        return os.open(path.name, _READ_FLAGS, dir_fd=parent)
++
++
++def _read_bytes(path: Path) -> bytes:
++    with os.fdopen(_open_direct(path), "rb") as stream:
++        opened = os.fstat(stream.fileno())
++        if not stat.S_ISREG(opened.st_mode):
++            raise MarketFileError("Market file must be a regular file.")
++        if os.name == "nt" and not os.path.samestat(opened, validate_path(path).lstat()):
++            raise MarketFileError("Market file changed during the read.")
++        if opened.st_size > MAX_BYTES:
++            raise MarketFileError("Market file exceeds the input size limit.")
++        raw = stream.read(MAX_BYTES + 1)
++        finished = os.fstat(stream.fileno())
++    if (opened.st_size, opened.st_mtime_ns) != (finished.st_size, finished.st_mtime_ns):
++        raise MarketFileError("Market file changed during the read.")
++    if len(raw) > MAX_BYTES:
++        raise MarketFileError("Market file exceeds the input size limit.")
++    return raw
++
++
++def _column_name(text: str) -> str:
++    heading = workbook.folded(text.replace("’", "'"))
++    return heading.replace(" rating date", " date").removesuffix(" rating")
++
++
++def _column_indices(head: Sequence[str]) -> dict[str, int]:
++    columns: dict[str, int] = {}
++    for position, name in enumerate(head):
++        key = _COLUMNS.get(_column_name(name))
++        if key is None:
++            continue
++        if key in columns:
++            raise MarketFileError(f"Repeated market column: {_TITLES[key]}.")
++        columns[key] = position
++    missing = _REQUIRED - columns.keys()
++    if not _IDENTITY & columns.keys():
++        missing.add("ticker or cik")
++    if missing:
++        absent = ", ".join(
++            sorted((_TITLES.get(key, "Ticker or CIK") for key in missing), key=str.casefold)
++        )
++        raise MarketFileError(f"Missing market columns: {absent}.")
++    return columns
++
++
++def _records(
++    rows: Sequence[tuple[int, Sequence[str]]], columns: Mapping[str, int]
++) -> tuple[MarketRow, ...]:
++    found: list[MarketRow] = []
++    for line, cells in rows:
++        if not any(cells):
++            continue
++        values = {key: cells[index] if index < len(cells) else "" for key, index in columns.items()}
++        if not values["instrument"]:
++            raise MarketFileError(f"Market row {line} has no instrument.")
++        found.append(MarketRow(line, MappingProxyType(values)))
++    return tuple(found)
++
++
++def _csv_records(raw: bytes) -> tuple[MarketRow, ...]:
++    text = decode_csv_text(raw).removeprefix("\ufeff")
++    if "\0" in text:
++        raise MarketFileError("Market CSV contains a NUL character.")
++    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
++    rows: list[tuple[int, list[str]]] = []
++    while True:
++        start = reader.line_num + 1
++        cells = next(reader, None)
++        if cells is None:
++            break
++        stripped = [cell.strip() for cell in cells]
++        if any(stripped):
++            rows.append((start, stripped))
++    if not rows:
++        raise MarketFileError("Market CSV does not contain a header.")
++    return _records(rows[1:], _column_indices(rows[0][1]))
++
++
++def _workbook_text(cell: workbook.Cell) -> str:
++    if cell.date_format:
++        day = workbook.read_date(cell)
++        return cell.text if day is None else day.isoformat()
++    return workbook.percent_text(cell.text, None) if cell.percent_format else cell.text
++
++
++def _xlsx_records(raw: bytes) -> tuple[MarketRow, ...]:
++    tables: list[tuple[workbook.Rows, dict[str, int]]] = []
++    last_error: MarketFileError | None = None
++    with workbook.reading(cached_formulas=True):
++        for title in workbook.book(raw).sheets:
++            rows = workbook.sheet_rows(raw, title, exact=True) or []
++            first = next(
++                (i for i, (_, cells) in enumerate(rows) if any(c.text for c in cells)), None
++            )
++            if first is None:
++                continue
++            try:
++                columns = _column_indices([cell.text for cell in rows[first][1]])
++            except MarketFileError as error:
++                last_error = error
++                continue
++            tables.append((rows[first + 1 :], columns))
++    if not tables:
++        raise last_error or MarketFileError("Market workbook does not contain a header.")
++    if len(tables) != 1:
++        raise MarketFileError("Market workbook must contain one instrument table.")
++    rows, columns = tables[0]
++    return _records(
++        [(line, [_workbook_text(cell) for cell in cells]) for line, cells in rows], columns
++    )
++
++
++def read_market_file(value: str | Path) -> tuple[MarketRow, ...]:
++    """Read one snapshot. Blank cells stay blank and stored zeroes stay zeroes."""
++    path = validate_path(value)
++    try:
++        raw = _read_bytes(path)
++    except OSError as error:
++        raise MarketFileError("Market file could not be opened read-only.") from error
++    parse = _csv_records if path.suffix.casefold() == ".csv" else _xlsx_records
++    try:
++        return parse(raw)
++    except MarketFileError:
++        raise
++    except (
++        BadZipFile,
++        CompressionError,
++        ParseError,
++        OSError,
++        KeyError,
++        IndexError,
++        ValueError,
++        RuntimeError,
++        csv.Error,
++    ) as error:
++        raise MarketFileError("Market file could not be parsed.") from error
++
++
++@dataclass(frozen=True)
++class MarketIssuer:
++    """A Library issuer and the identifiers held for it."""
++
++    key: str
++    name: str
++    cik: str = ""
++    ticker: str = ""
++    aliases: tuple[str, ...] = ()
++
++
++@dataclass(frozen=True)
++class MatchedMarketRow:
++    row: MarketRow
++    issuer: str | None
++
++
++def _cik(text: str) -> str:
++    return text.lstrip("0") if text.isascii() and text.isdigit() and len(text) <= 10 else ""
++
++
++def _name(text: str) -> str:
++    return text.strip().casefold()
++
++
++def _add_identity(index: dict[str, set[str]], value: str, key: str) -> None:
++    if value:
++        index.setdefault(value, set()).add(key)
++
++
++def _row_issuer(indices: Sequence[tuple[Mapping[str, set[str]], str]]) -> str | None:
++    for index, value in indices:
++        hits = index.get(value)
++        if hits:
++            return next(iter(hits)) if len(hits) == 1 else None
++    return None
++
++
++def match_market_rows(
++    rows: Sequence[MarketRow], issuers: Sequence[MarketIssuer]
++) -> tuple[MatchedMarketRow, ...]:
++    """Join by CIK, then ticker, then exact name or alias. Ambiguity stays unmatched."""
++    cik: dict[str, set[str]] = {}
++    ticker: dict[str, set[str]] = {}
++    name: dict[str, set[str]] = {}
++    for issuer in issuers:
++        _add_identity(cik, _cik(issuer.cik), issuer.key)
++        _add_identity(ticker, _name(issuer.ticker), issuer.key)
++        for text in (issuer.name, *issuer.aliases):
++            _add_identity(name, _name(text), issuer.key)
++    return tuple(
++        MatchedMarketRow(
++            row,
++            _row_issuer(
++                (
++                    (cik, _cik(row.values.get("cik", ""))),
++                    (ticker, _name(row.values.get("ticker", ""))),
++                    (name, _name(row.values["issuer"])),
++                ),
++            ),
++        )
++        for row in rows
++    )
+diff --git a/tests/test_market_desk.py b/tests/test_market_desk.py
+new file mode 100644
+index 00000000..aa011aac
+--- /dev/null
++++ b/tests/test_market_desk.py
+@@ -0,0 +1,121 @@
++from __future__ import annotations
++
++import json
++from dataclasses import asdict
++from datetime import UTC, datetime, timedelta
++from pathlib import Path
++
++import pytest
++from signal_app import Live
++
++from deploy_workflow.market_file import MarketFileError, MarketIssuer
++from react_frontend.market import ADMIN_PATH, DEFAULT_BANDS, Desk, Options, parse_options
++from tests.test_market_file import HEADERS, ROW, _csv
++from tests.test_react_frontend_signal import call
++
++
++def test_failed_read_keeps_the_last_good_table_and_marks_it_stale(tmp_path: Path) -> None:
++    now = datetime(2026, 12, 1, 10, tzinfo=UTC)
++    desk = Desk(tmp_path, lambda: now)
++    owner = MarketIssuer("known", "Library name", "12345")
++    assert desk.admin_status()["options"] == asdict(Options())
++    assert list(tmp_path.iterdir()) == []
++    source = _csv(tmp_path / "desk.csv", HEADERS, ROW)
++    desk.configure(Options(str(source), enabled=True))
++    desk.refresh_due()
++    first = desk.snapshot()
++    assert first.read_at == "2026-12-01T10:00:00+00:00"
++    assert not first.stale
++    assert desk.admin_status([owner])["unmatched"] == []
++    assert desk.admin_status()["unmatched"] == [
++        {
++            "line": 2,
++            "issuer": "Example Industrial, Inc.",
++            "ticker": "EXM",
++            "cik": "0000012345",
++            "instrument": "Term loan B",
++        }
++    ]
++
++    source.write_bytes(b"Instrument\r\nIncomplete row\r\n")
++    now += timedelta(minutes=59)
++    desk.refresh_due()
++    assert not desk.snapshot().stale
++    assert len(desk.admin_status()["history"]) == 1
++    now += timedelta(minutes=1)
++    desk.refresh_due()
++    stale = Desk(tmp_path, lambda: now).snapshot()
++    assert stale.stale and stale.read_at == first.read_at and stale.rows == first.rows
++    assert str(source) not in repr(stale)
++    assert desk.admin_status()["last_error"].startswith("Missing market columns")
++    desk.refresh_due()
++    assert len(desk.admin_status()["history"]) == 2
++
++    _csv(source, HEADERS)
++    now += timedelta(minutes=60)
++    desk.refresh_due()
++    recovery = desk.admin_status()
++    assert recovery["row_count"] == 0
++    assert recovery["last_error"] is None
++    assert recovery["last_read"] == "2026-12-01T12:00:00+00:00"
++    assert not recovery["stale"]
++
++
++def test_path_change_is_due_after_restart_and_off_prevents_reads(tmp_path: Path) -> None:
++    now = datetime(2026, 12, 1, 10, tzinfo=UTC)
++    desk = Desk(tmp_path, lambda: now)
++    old = _csv(tmp_path / "old.csv", HEADERS, ROW)
++    new = _csv(tmp_path / "new.csv", HEADERS)
++    desk.configure(Options(str(old), 15, True))
++    desk.refresh_due()
++    desk.configure(Options(str(new), 15, True))
++    restarted = Desk(tmp_path, lambda: now)
++    assert restarted.snapshot().stale
++    restarted.refresh_due()
++    assert restarted.admin_status()["row_count"] == 0
++
++    new.unlink()
++    restarted.configure(Options(str(new), 15, False))
++    now += timedelta(minutes=16)
++    restarted.refresh_due()
++    assert len(restarted.admin_status()["history"]) == 2
++
++
++@pytest.mark.parametrize("interval", [True, 14, 1441, "60"])
++def test_settings_validate_type_and_interval(interval: object) -> None:
++    with pytest.raises(MarketFileError, match="15 to 1,440"):
++        parse_options({**asdict(Options()), "interval_minutes": interval})
++
++
++def test_settings_validate_boundary_direction_and_finiteness() -> None:
++    for cover in ((2.0, 2.5), (float("inf"), 2.0), (True, 0.0)):
++        with pytest.raises(MarketFileError, match="boundaries"):
++            parse_options({**asdict(Options()), "bands": {**DEFAULT_BANDS, "cover": cover}})
++
++
++def test_actual_http_gate_keeps_market_options_admin_only(tmp_path: Path) -> None:
++    source = _csv(tmp_path / "private-desk.csv", HEADERS, ROW)
++    with Live(tmp_path, signed_in=True) as app:
++        _, admin = app.create_account_session("Market Admin", "admin")
++        _, analyst = app.create_account_session("Market Analyst", "analyst")
++        _, reader = app.create_account_session("Market Reader", "reader")
++        admin_cookie = {"Cookie": f"credit_os_session={admin}"}
++        response = call(app.server, ADMIN_PATH, headers=admin_cookie)
++        assert response[0] == 200
++        assert json.loads(response[1])["options"]["interval_minutes"] == 60
++
++        body = json.dumps(asdict(Options(str(source), 30, True)))
++        response = call(app.server, ADMIN_PATH, "POST", headers=admin_cookie, body=body)
++        assert response[0] == 200
++        assert json.loads(response[1])["options"]["path"] == str(source)
++        for token in (analyst, reader):
++            headers = {"Cookie": f"credit_os_session={token}"}
++            for method, payload in (("GET", None), ("POST", "not JSON")):
++                status, reply, _ = call(
++                    app.server, ADMIN_PATH, method, headers=headers, body=payload
++                )
++                assert status == 403
++                assert str(source).encode() not in reply
++        assert call(app.server, ADMIN_PATH)[0] == 401
++        origin = {**admin_cookie, "Origin": "https://foreign.invalid"}
++        assert call(app.server, ADMIN_PATH, "POST", headers=origin, body=body)[0] == 403
+diff --git a/tests/test_market_file.py b/tests/test_market_file.py
+new file mode 100644
+index 00000000..3981ad46
+--- /dev/null
++++ b/tests/test_market_file.py
+@@ -0,0 +1,191 @@
++from __future__ import annotations
++
++import csv
++import io
++from datetime import date
++from pathlib import Path
++
++import pytest
++from openpyxl import Workbook
++
++from deploy_workflow.market_file import (
++    MarketFileError,
++    MarketIssuer,
++    MarketRow,
++    match_market_rows,
++    read_market_file,
++    validate_path,
++)
++
++HEADERS = [
++    "Issuer name",
++    "Ticker",
++    "CIK",
++    "Instrument",
++    "Seniority",
++    "Currency",
++    "Maturity",
++    "Size",
++    "Price",
++    "Yield",
++    "DM",
++    "Spread",
++    "Moody’s rating",
++    "S&P",
++    "Fitch",
++    "Moody’s rating date",
++    "S&P date",
++    "Fitch date",
++]
++ROW = [
++    "Example Industrial, Inc.",
++    "EXM",
++    "0000012345",
++    "Term loan B",
++    "1L",
++    "USD",
++    "2029-12-01",
++    "35.00",
++    "100.2500",
++    "7.65%",
++    "0",
++    "",
++    "Ba2",
++    "BB-",
++    "",
++    "2026-03-20",
++    "2026-01-15",
++    "",
++]
++
++
++def _csv(path: Path, header: list[str], *rows: list[str]) -> Path:
++    target = path.resolve()
++    out = io.StringIO(newline="")
++    csv.writer(out).writerows([header, *rows])
++    target.write_bytes(out.getvalue().encode("utf-8-sig"))
++    return target
++
++
++def test_csv_preserves_exact_notation_and_distinguishes_blank_from_zero(tmp_path: Path) -> None:
++    path = _csv(tmp_path / "desk.CSV", HEADERS, [], ROW)
++    (row,) = read_market_file(path)
++    assert row.line == 3
++    assert row.values == {
++        "issuer": "Example Industrial, Inc.",
++        "ticker": "EXM",
++        "cik": "0000012345",
++        "instrument": "Term loan B",
++        "seniority": "1L",
++        "currency": "USD",
++        "maturity": "2029-12-01",
++        "size": "35.00",
++        "price": "100.2500",
++        "yield": "7.65%",
++        "dm": "0",
++        "spread": "",
++        "moodys": "Ba2",
++        "sp": "BB-",
++        "fitch": "",
++        "moodys_date": "2026-03-20",
++        "sp_date": "2026-01-15",
++        "fitch_date": "",
++    }
++
++
++def test_single_identity_column_and_empty_table_are_supported(tmp_path: Path) -> None:
++    path = _csv(tmp_path / "empty.csv", [label for label in HEADERS if label != "Ticker"])
++    assert read_market_file(path) == ()
++
++
++@pytest.mark.parametrize(
++    ("header", "message"),
++    [
++        ([label for label in HEADERS if label not in {"Ticker", "CIK"}], "Ticker or CIK"),
++        ([label for label in HEADERS if label != "Fitch date"], "Fitch date"),
++        ([*HEADERS, "Moody's"], "Repeated market column"),
++    ],
++)
++def test_rejects_an_incomplete_or_ambiguous_column_layout(
++    tmp_path: Path, header: list[str], message: str
++) -> None:
++    path = _csv(tmp_path / "incomplete.csv", header, ROW)
++    with pytest.raises(MarketFileError, match=message):
++        read_market_file(path)
++
++
++def test_rejects_a_damaged_file_instead_of_publishing_a_partial_read(tmp_path: Path) -> None:
++    path = _csv(tmp_path / "desk.csv", HEADERS, ROW)
++    path.write_bytes(path.read_bytes() + b'"unterminated\n')
++    with pytest.raises(MarketFileError, match="could not be parsed"):
++        read_market_file(path)
++
++
++def test_path_must_be_absolute_regular_and_have_no_link_components(tmp_path: Path) -> None:
++    direct = tmp_path.resolve()
++    written = _csv(direct / "desk.csv", HEADERS, ROW)
++    linked = direct / "linked.csv"
++    linked.symlink_to(written)
++    elsewhere = direct / "another-directory"
++    elsewhere.symlink_to(direct, target_is_directory=True)
++    directory = direct / "folder.csv"
++    directory.mkdir()
++    with pytest.raises(MarketFileError, match="absolute"):
++        validate_path("desk.csv")
++    with pytest.raises(MarketFileError, match="regular file"):
++        validate_path(directory)
++    for invalid in (linked, elsewhere / "desk.csv"):
++        with pytest.raises(MarketFileError, match="cannot use links"):
++            read_market_file(invalid)
++
++
++def test_workbook_reads_cached_cells_and_formats_native_dates_and_percentages(
++    tmp_path: Path,
++) -> None:
++    path = (tmp_path / "desk.xlsx").resolve()
++    book = Workbook()
++    cover = book.active
++    assert cover is not None
++    cover["A1"] = "Desk snapshot"
++    sheet = book.create_sheet("Instruments")
++    sheet.append(HEADERS)
++    sheet.append(ROW)
++    sheet["G2"] = date(2029, 12, 1)
++    sheet["J2"] = 0.0765
++    sheet["J2"].number_format = "0.00%"
++    sheet["L2"] = "=1+1"
++    book.save(path)
++    before = path.read_bytes()
++
++    (row,) = read_market_file(path)
++
++    assert row.line == 2
++    assert row.values["maturity"] == "2029-12-01"
++    assert row.values["yield"] == "7.65%"
++    assert row.values["spread"] == ""
++    assert path.read_bytes() == before
++
++
++def test_exact_issuer_matching_uses_precedence_and_rejects_ambiguity() -> None:
++    issuers = [
++        MarketIssuer("alpha", "Exact Alpha", "0000012345", "ALP", ("Alias Alpha",)),
++        MarketIssuer("beta", "Exact Beta", "0000098765", "DUP", ("Shared Company",)),
++        MarketIssuer("gamma", "Exact Gamma", "", "DUP", ("Shared Company",)),
++    ]
++    keys = [
++        ("Exact Beta", "DUP", "12345"),
++        ("Exact Beta", "ALP", "99999"),
++        ("alias alpha", "", ""),
++        ("Exact Alpha Ltd.", "", ""),
++        ("Exact Alpha", "DUP", ""),
++        ("Shared Company", "", ""),
++    ]
++    rows = [
++        MarketRow(i, {"issuer": name, "ticker": ticker, "cik": cik})
++        for i, (name, ticker, cik) in enumerate(keys, 2)
++    ]
++
++    matched = match_market_rows(rows, issuers)
++
++    assert [item.issuer for item in matched] == ["alpha", "alpha", "alpha", None, None, None]
++    assert [item.row for item in matched] == rows
+diff --git a/tests/test_react_frontend_signal.py b/tests/test_react_frontend_signal.py
+index 61041f04..ef81e860 100644
+--- a/tests/test_react_frontend_signal.py
++++ b/tests/test_react_frontend_signal.py
+@@ -3,7 +3,7 @@
+ One process: each test starts the application's own server on a loopback port over a temporary
+ shared folder and talks to ``/signal/api/*`` through that port; Signal's store is the one under
+ that folder. No test starts Signal's background loop against the network: ``make_server`` starts no
+-thread at all, and the tests of ``serve`` replace the loop's pass with a recorder. SYNTHETIC where
++Signal thread, and the tests of ``serve`` replace the loop's pass with a recorder. SYNTHETIC where
+ the AI pass is concerned: the environments, the ruling folder and the model factory are fakes
+ written here; no key is real and no model is built or called. Expected values are written by hand,
+ never computed from the code under test.
+diff --git a/web/src/clean-sheet/AdminConsole.tsx b/web/src/clean-sheet/AdminConsole.tsx
+index 9cfdeacc..fbc439d8 100644
+--- a/web/src/clean-sheet/AdminConsole.tsx
++++ b/web/src/clean-sheet/AdminConsole.tsx
+@@ -10,6 +10,8 @@ import {
+ } from "../pages/connected/api";
+ import { CleanErrorState, InlineLimitation } from "./Limitations";
+ import { formatCapUsd } from "./opsData";
++import { readAccount } from "../pages/connected/account";
++import { useResource } from "../pages/connected/useResource";
+ 
+ type ContextSnapshot = {
+   caps: Record<string, string>;
+@@ -29,6 +31,19 @@ function runtimeModeLabel(mode: Mode, readOnly: boolean): string {
+   return mode === "live" ? "Live service" : "Synthetic (no-cost test)";
+ }
+ 
++function MarketFileShortcut() {
++  const { value } = useResource(readAccount);
++  if (value?.profile_type !== "admin") return null;
++  return (
++    <a
++      href="/settings#market-file"
++      className="self-start rounded-ds-sm text-small font-semibold text-text-link hover:underline focus-visible:outline-2 focus-visible:outline-focus"
++    >
++      Market file settings
++    </a>
++  );
++}
++
+ /**
+  * Clean-sheet Operations & Governance console at `/admin` reading real `/connected/context`
+  * runtime metadata, pathway USD caps, model configuration, and session permissions.
+@@ -125,6 +140,8 @@ export function AdminConsole({
+         </div>
+       </header>
+ 
++      {signIn && mode === "live" && !readOnly && <MarketFileShortcut />}
++
+       {readOnly && (
+         <InlineLimitation tone="warning" label="Read-only preview">
+           This preview serves static reports without a writable run-start engine. Run submission and
+diff --git a/web/src/pages/connected/AccountSettings.test.tsx b/web/src/pages/connected/AccountSettings.test.tsx
+index d4b3b90c..1f635777 100644
+--- a/web/src/pages/connected/AccountSettings.test.tsx
++++ b/web/src/pages/connected/AccountSettings.test.tsx
+@@ -5,6 +5,27 @@ import { AccountSettings } from "./AccountSettings";
+ const signedIn = { signIn: true, readOnly: false, signal: true, profileRevision: 0 };
+ const account = { id: 4, display_name: "Casey", profile_type: "reader" };
+ 
++const market = {
++  options: {
++    path: "",
++    interval_minutes: 60,
++    enabled: false,
++    bands: {
++      leverage: [5.5, 7],
++      cover: [2.5, 2],
++      fcf_debt: [5, 0],
++      liquidity: [1.5, 1],
++      covenant_headroom: [15, 5],
++    },
++  },
++  last_read: null,
++  last_error: null,
++  row_count: null,
++  stale: false,
++  history: [],
++  unmatched: [],
++};
++
+ afterEach(() => {
+   cleanup();
+   vi.unstubAllGlobals();
+@@ -26,6 +47,7 @@ it("shows the actual Reader, the access path, and working addresses for hosted p
+     );
+   }
+   expect(screen.queryByRole("link", { name: "Manage accounts" })).toBeNull();
++  expect(screen.queryByRole("heading", { name: "Market file" })).toBeNull();
+ });
+ 
+ it("drops previous Admin controls during a profile refresh and shows the returned role", async () => {
+@@ -35,6 +57,7 @@ it("drops previous Admin controls during a profile refresh and shows the returne
+       Response.json({ account: { ...account, profile_type: "admin", local: true } }),
+     )
+     .mockResolvedValueOnce(Response.json({ pending: 0 }))
++    .mockResolvedValueOnce(Response.json(market))
+     .mockResolvedValueOnce(Response.json({ account: { ...account, profile_type: "analyst" } }));
+   vi.stubGlobal("fetch", fetch);
+   const page = render(<AccountSettings {...signedIn} />);
+@@ -76,7 +99,10 @@ it.each([
+ it("omits Signal settings when it is unavailable even for an authenticated Admin", async () => {
+   vi.stubGlobal(
+     "fetch",
+-    vi.fn().mockResolvedValue(Response.json({ account: { ...account, profile_type: "admin" } })),
++    vi
++      .fn()
++      .mockResolvedValueOnce(Response.json({ account: { ...account, profile_type: "admin" } }))
++      .mockResolvedValueOnce(Response.json(market)),
+   );
+   render(<AccountSettings {...signedIn} signal={false} />);
+   expect(await screen.findByText("Casey · Admin")).toBeVisible();
+@@ -95,13 +121,15 @@ it.each([
+     const fetch = vi
+       .fn<typeof globalThis.fetch>()
+       .mockResolvedValueOnce(Response.json({ account: { ...account, profile_type: "admin" } }))
+-      .mockResolvedValueOnce(reply);
++      .mockResolvedValueOnce(reply)
++      .mockResolvedValueOnce(Response.json(market));
+     vi.stubGlobal("fetch", fetch);
+     render(<AccountSettings {...signedIn} />);
+     expect(await screen.findByText(expected)).toBeVisible();
+     expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+       "/auth/me",
+       "/signal/api/admin/sources/pending-count",
++      "/connected/admin/market",
+     ]);
+     for (const [label, section] of [
+       ["Manage accounts", "accounts"],
+@@ -123,8 +151,10 @@ it("rechecks the profile and pending count when Back restores a cached settings
+     .fn<typeof globalThis.fetch>()
+     .mockResolvedValueOnce(Response.json(admin))
+     .mockResolvedValueOnce(Response.json({ pending: 2 }))
++    .mockResolvedValueOnce(Response.json(market))
+     .mockResolvedValueOnce(Response.json(admin))
+-    .mockResolvedValueOnce(Response.json({ pending: 0 }));
++    .mockResolvedValueOnce(Response.json({ pending: 0 }))
++    .mockResolvedValueOnce(Response.json(market));
+   vi.stubGlobal("fetch", fetch);
+   render(<AccountSettings {...signedIn} />);
+   expect(await screen.findByText("2 awaiting review.")).toBeVisible();
+@@ -133,8 +163,10 @@ it("rechecks the profile and pending count when Back restores a cached settings
+   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+     "/auth/me",
+     "/signal/api/admin/sources/pending-count",
++    "/connected/admin/market",
+     "/auth/me",
+     "/signal/api/admin/sources/pending-count",
++    "/connected/admin/market",
+   ]);
+ });
+ 
+@@ -144,3 +176,46 @@ it("a missing profile offers no capabilities or administrative controls", async
+   expect(await screen.findByRole("alert")).toHaveTextContent("Your account could not be loaded.");
+   expect(screen.queryByRole("link")).toBeNull();
+ });
++
++it("saves the admin's read settings and renders retained status after a failed reading", async () => {
++  const fetch = vi
++    .fn<typeof globalThis.fetch>()
++    .mockResolvedValueOnce(Response.json({ account: { ...account, profile_type: "admin" } }))
++    .mockResolvedValueOnce(Response.json(market))
++    .mockResolvedValueOnce(
++      Response.json({
++        ...market,
++        last_read: "2026-12-01T10:00:00+00:00",
++        last_error: "Missing market columns: Fitch date.",
++        row_count: 0,
++        stale: true,
++        history: [],
++      }),
++    );
++  vi.stubGlobal("fetch", fetch);
++  render(<AccountSettings {...signedIn} signal={false} />);
++  fireEvent.change(await screen.findByLabelText(/^Market file path/), {
++    target: { value: "/desk/market.csv" },
++  });
++  fireEvent.change(screen.getByLabelText("Read interval (minutes)"), { target: { value: "30" } });
++  fireEvent.click(screen.getByRole("checkbox", { name: "Enable scheduled reads" }));
++  fireEvent.click(screen.getByText("Credit temperature bands"));
++  fireEvent.change(screen.getByLabelText("Gross or net leverage (x) hot"), {
++    target: { value: "7.25" },
++  });
++  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
++
++  expect(await screen.findByText("Market file settings saved.")).toBeVisible();
++  expect(screen.getByText("Stale")).toBeVisible();
++  expect(screen.getByText("Last read failed. Missing market columns: Fitch date.")).toBeVisible();
++  const [path, init] = fetch.mock.calls[2] ?? [];
++  expect(path).toBe("/connected/admin/market");
++  expect(init?.method).toBe("POST");
++  expect(JSON.parse(typeof init?.body === "string" ? init.body : "")).toEqual({
++    ...market.options,
++    path: "/desk/market.csv",
++    interval_minutes: 30,
++    enabled: true,
++    bands: { ...market.options.bands, leverage: [5.5, 7.25] },
++  });
++});
+diff --git a/web/src/pages/connected/AccountSettings.tsx b/web/src/pages/connected/AccountSettings.tsx
+index 3a9d9ac0..5a2cf39d 100644
+--- a/web/src/pages/connected/AccountSettings.tsx
++++ b/web/src/pages/connected/AccountSettings.tsx
+@@ -3,6 +3,7 @@ import { PageHeader } from "../../shell/PageHeader";
+ import { TextLink } from "../run/TextLink";
+ import { profileName, readAccount } from "./account";
+ import { request } from "./api";
++import { MarketFileSettings } from "./MarketFileSettings";
+ import { useResource } from "./useResource";
+ 
+ const sectionTitle = "font-display text-h3 text-text-primary";
+@@ -135,6 +136,7 @@ function SignedInSettings({ signal }: { signal: boolean }) {
+       </section>
+       {signal && <SignalPreferences signedIn />}
+       {signal && admin && <Administration local={account.local === true} />}
++      {admin && <MarketFileSettings />}
+       {!signal && admin && (
+         <p className={copy}>Signal administration and the pending source count are unavailable.</p>
+       )}
+diff --git a/web/src/pages/connected/MarketFileSettings.tsx b/web/src/pages/connected/MarketFileSettings.tsx
+new file mode 100644
+index 00000000..d7273d35
+--- /dev/null
++++ b/web/src/pages/connected/MarketFileSettings.tsx
+@@ -0,0 +1,299 @@
++import { useEffect, useState } from "react";
++import { Button } from "@/components/base/buttons/button";
++import { request } from "./api";
++import { useResource } from "./useResource";
++
++const API = "/connected/admin/market";
++const BAND_LABELS = {
++  leverage: "Gross or net leverage (x)",
++  cover: "Interest cover (x)",
++  fcf_debt: "Free cash flow / debt (%)",
++  liquidity: "Liquidity / near-term debt (x)",
++  covenant_headroom: "Covenant headroom (%)",
++} as const;
++type Band = keyof typeof BAND_LABELS;
++type Options = {
++  path: string;
++  interval_minutes: number;
++  enabled: boolean;
++  bands: Record<Band, [number, number]>;
++};
++type Read = { read_at: string; row_count: number | null; error: string | null };
++type Status = {
++  options: Options;
++  last_read: string | null;
++  last_error: string | null;
++  row_count: number | null;
++  stale: boolean;
++  history: Read[];
++  unmatched: { line: number; issuer: string; ticker: string; cik: string; instrument: string }[];
++};
++
++const FIELD =
++  "min-h-10 w-full rounded-ds-sm border border-border-control bg-surface-card px-3 py-2 text-body text-text-primary outline-focus-ring focus-visible:outline-2";
++const LABEL = "grid min-w-0 gap-1 text-small font-medium text-text-primary";
++const GROUP = "grid gap-3 rounded-ds-md border border-border-subtle p-4";
++const SUMMARY =
++  "cursor-pointer rounded-ds-xs text-small font-medium text-text-primary outline-focus-ring focus-visible:outline-2";
++const read = (signal: AbortSignal) => request<Status>(API, { signal });
++
++function when(value: string | null) {
++  if (!value) return "No successful read";
++  return new Date(value).toLocaleString("en-GB", {
++    dateStyle: "medium",
++    timeStyle: "short",
++    timeZone: "UTC",
++  });
++}
++
++function TemperatureBands({
++  bands,
++  update,
++}: {
++  bands: Options["bands"];
++  update: (key: Band, index: 0 | 1, value: number) => void;
++}) {
++  const keys = Object.keys(BAND_LABELS) as Band[];
++  return (
++    <details className={GROUP}>
++      <summary className={SUMMARY}>Credit temperature bands</summary>
++      <div className="mt-3 grid gap-3">
++        {keys.map((key) => (
++          <fieldset key={key} className="grid min-w-0 grid-cols-2 gap-3">
++            <legend className="mb-1 text-small font-semibold text-text-primary">
++              {BAND_LABELS[key]}
++            </legend>
++            {(["Warm", "Hot"] as const).map((label, index) => {
++              const position = index === 0 ? 0 : 1;
++              const value = bands[key][position];
++              return (
++                <label className={LABEL} key={label}>
++                  {label}
++                  <input
++                    className={FIELD}
++                    aria-label={BAND_LABELS[key] + " " + label.toLowerCase()}
++                    required
++                    type="number"
++                    step="any"
++                    value={Number.isFinite(value) ? value : ""}
++                    onChange={(event) => {
++                      update(key, position, event.currentTarget.valueAsNumber);
++                    }}
++                  />
++                </label>
++              );
++            })}
++          </fieldset>
++        ))}
++      </div>
++    </details>
++  );
++}
++
++function MarketReadStatus({ status }: { status: Status }) {
++  return (
++    <div className="grid min-w-0 gap-3">
++      <dl className="grid grid-cols-2 gap-3 border-t border-border-hairline pt-3 text-small">
++        <div>
++          <dt className="text-text-tertiary">Last successful read (UTC)</dt>
++          <dd className="font-medium text-text-primary">
++            {when(status.last_read)}
++            {status.stale && <span className="ml-2 text-warning-text">Stale</span>}
++          </dd>
++        </div>
++        <div>
++          <dt className="text-text-tertiary">Instrument rows</dt>
++          <dd className="font-medium tabular-nums">{status.row_count ?? "–"}</dd>
++        </div>
++      </dl>
++      {status.last_error && (
++        <p className="text-small text-error-text">Last read failed. {status.last_error}</p>
++      )}
++      {status.history.length > 0 && (
++        <details className={GROUP}>
++          <summary className={SUMMARY}>Read history</summary>
++          <ul className="mt-2 grid divide-y divide-border-hairline">
++            {status.history.map((item, index) => (
++              <li className="grid gap-1 py-2 text-small" key={item.read_at + String(index)}>
++                <span>{when(item.read_at)} UTC</span>
++                <span className={item.error ? "text-error-text" : "text-text-secondary"}>
++                  {item.error ??
++                    `${String(item.row_count)} instrument ${item.row_count === 1 ? "row" : "rows"}`}
++                </span>
++              </li>
++            ))}
++          </ul>
++        </details>
++      )}
++      {status.unmatched.length > 0 && (
++        <details className={GROUP}>
++          <summary className={SUMMARY}>Unmatched instruments · {status.unmatched.length}</summary>
++          <ul className="mt-2 divide-y divide-border-hairline">
++            {status.unmatched.map(({ line, issuer, ticker, cik, instrument }) => (
++              <li key={line} className="py-2 text-small wrap-anywhere">
++                {[issuer, ticker, cik, instrument, `Row ${String(line)}`]
++                  .filter(Boolean)
++                  .join(" · ")}
++              </li>
++            ))}
++          </ul>
++        </details>
++      )}
++    </div>
++  );
++}
++
++function MarketForm({ initial }: { initial: Status }) {
++  const [draft, setDraft] = useState(initial.options);
++  const [status, setStatus] = useState(initial);
++  const [pending, setPending] = useState<"save" | "refresh" | null>(null);
++  const [message, setMessage] = useState("");
++  const [error, setError] = useState("");
++  const update = async (action: "save" | "refresh") => {
++    setPending(action);
++    setError("");
++    setMessage("");
++    try {
++      const updated = await request<Status>(
++        API,
++        action === "save"
++          ? {
++              method: "POST",
++              headers: { "Content-Type": "application/json" },
++              body: JSON.stringify(draft),
++            }
++          : undefined,
++      );
++      setStatus(updated);
++      if (action === "save") setMessage("Market file settings saved.");
++      else setMessage("Market file status refreshed.");
++    } catch (failure) {
++      setError(
++        failure instanceof Error ? failure.message : "Could not update market file settings.",
++      );
++    } finally {
++      setPending(null);
++    }
++  };
++  return (
++    <>
++      <form
++        onSubmit={(event) => {
++          event.preventDefault();
++          void update("save");
++        }}
++        className="grid gap-4"
++      >
++        <label className={LABEL}>
++          Market file path
++          <input
++            className={FIELD}
++            type="text"
++            autoComplete="off"
++            spellCheck={false}
++            maxLength={4096}
++            required={draft.enabled}
++            value={draft.path}
++            onChange={(event) => {
++              setDraft({ ...draft, path: event.currentTarget.value });
++            }}
++          />
++          <span className="text-caption font-normal text-text-tertiary">
++            Absolute path to a CSV or XLSX file.
++          </span>
++        </label>
++        <div className="flex flex-wrap items-end gap-4">
++          <label className={LABEL}>
++            Read interval (minutes)
++            <input
++              className={FIELD}
++              type="number"
++              required
++              min={15}
++              max={1440}
++              value={Number.isFinite(draft.interval_minutes) ? draft.interval_minutes : ""}
++              onChange={(event) => {
++                setDraft({ ...draft, interval_minutes: event.currentTarget.valueAsNumber });
++              }}
++            />
++          </label>
++          <label className="flex min-h-10 items-center gap-2 text-small font-medium">
++            <input
++              type="checkbox"
++              checked={draft.enabled}
++              className="size-4 accent-action"
++              onChange={(event) => {
++                setDraft({ ...draft, enabled: event.currentTarget.checked });
++              }}
++            />
++            Enable scheduled reads
++          </label>
++        </div>
++        <TemperatureBands
++          bands={draft.bands}
++          update={(key, position, value) => {
++            const pair = [...draft.bands[key]] as [number, number];
++            pair[position] = value;
++            setDraft({ ...draft, bands: { ...draft.bands, [key]: pair } });
++          }}
++        />
++        <div className="flex flex-wrap items-center gap-3">
++          <Button type="submit" size="sm" isDisabled={pending !== null}>
++            {pending === "save" ? "Saving…" : "Save settings"}
++          </Button>
++          <Button
++            type="button"
++            size="sm"
++            color="secondary"
++            isDisabled={pending !== null}
++            onPress={() => void update("refresh")}
++          >
++            {pending === "refresh" ? "Refreshing…" : "Refresh status"}
++          </Button>
++          <span role="status" className="text-small text-text-secondary">
++            {message}
++          </span>
++        </div>
++        {error && (
++          <p role="alert" className="text-small text-error-text">
++            {error}
++          </p>
++        )}
++      </form>
++      <MarketReadStatus status={status} />
++    </>
++  );
++}
++
++export function MarketFileSettings() {
++  const { value, error, retry } = useResource(read);
++  useEffect(() => {
++    if (window.location.hash === "#market-file")
++      document.getElementById("market-file")?.scrollIntoView();
++  }, []);
++  return (
++    <section
++      aria-labelledby="market-file"
++      className="grid min-w-0 gap-4 border-t border-border-hairline pt-5"
++    >
++      <h2 id="market-file" className="scroll-mt-16 font-display text-h3 text-text-primary">
++        Market file
++      </h2>
++      {value ? (
++        <MarketForm initial={value} />
++      ) : !error ? (
++        <p role="status" className="text-small text-text-secondary">
++          Loading market file settings…
++        </p>
++      ) : null}
++      {error && (
++        <p role="alert" className="text-small text-error-text">
++          {error}{" "}
++          <Button color="link-gray" onPress={retry}>
++            Try again
++          </Button>
++        </p>
++      )}
++    </section>
++  );
++}

@@ -437,7 +437,7 @@ export function runPathway(run: Pick<PublishedRun, "pathway">, catalogue?: Catal
   return run.pathway ? pathwayName(run.pathway) : catalogue?.title || "";
 }
 
-export function runTiming({ asOf, period }: Pick<PublishedRun, "asOf" | "period">) {
+export function runTiming({ asOf, period = "" }: Pick<PublishedRun, "asOf"> & { period?: string }) {
   const date = asOf ? `As of ${periodLabel(asOf, { kind: "as-of" })}` : "";
   if (asOf && period === `As of ${asOfDate(asOf)}`) return date;
   if (/^As of\s/i.test(period))
