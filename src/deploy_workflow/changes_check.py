@@ -1304,7 +1304,9 @@ def _trajectory_observations(pack: Mapping[str, Any], index: int) -> tuple[set[s
 # A figure written in words: in a dated paragraph it must not replace an observation.
 _AMOUNT_LEAD = (
     r"(?:\d[\d,.]*|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
-    r"|twenty|thirty|forty|fifty|hundred|several|few|half|(?-i:[A-Z]{3}|US\$|[$€£]))"
+    r"|twenty|thirty|forty|fifty|hundred|several|few|half"
+    r"|(?:hundreds|tens|thousands|many|multi|(?:single|double|triple)-digit)(?:\s+of)?"
+    r"|(?-i:[A-Z]{3}|US\$|[$€£]))"
 )
 # A unit word is a figure only beside a digit, number word or currency code ("USD 3 billion",
 # "5 percent"); bare "millions of customers" is prose.
@@ -1342,7 +1344,9 @@ def _trajectory_paragraph(
     )
     quoted = str(row.get("bottom_line") or "")
     quotations = set(_sentences(quoted))
-    sentences = _sentences(" ".join(lines))
+    # The reader-metadata rule may lead the paragraph with a `Lead:` line; it is not a claim here.
+    body = lines[1:] if lines[0].startswith("Lead:") else lines
+    sentences = _sentences(" ".join(body))
     issues = []
     for sentence in sentences:
         statement = sentence.rstrip(".")

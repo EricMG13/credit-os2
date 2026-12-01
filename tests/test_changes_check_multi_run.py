@@ -887,3 +887,43 @@ def test_a_lowercase_word_before_a_unit_word_is_not_a_currency() -> None:
 
     assert not _metric_claim("The millions of users and the billions of events.", {"leverage"})
     assert _metric_claim("Cash was CHF billions.", {"leverage"})
+
+
+_DATED = "The earnings update provided no debt observation."
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "The issuer carried hundreds of millions of debt.",
+        "The issuer carried tens of billions of debt.",
+        "The issuer ran a multi-billion programme.",
+        "Margins moved by a double-digit percent.",
+        "Margins moved by a single-digit percent.",
+        "Capex ran to many millions.",
+        "The issuer carried two billion of debt.",
+        "The issuer ran a billion-dollar programme.",
+        "Debt stood at USD billions.",
+    ],
+)
+def test_a_worded_figure_in_a_dated_paragraph_is_refused(claim):
+    assert cp8_issues(HANDOFF.replace(_DATED, f"{_DATED} {claim}"), HISTORY_PACK)
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "Millions of customers depend on the network.",
+        "Billions of events were processed.",
+        "The percent sign is not used.",
+    ],
+)
+def test_worded_unit_prose_without_a_figure_is_accepted(prose):
+    assert cp8_issues(HANDOFF.replace(_DATED, f"{_DATED} {prose}"), HISTORY_PACK) == ()
+
+
+@pytest.mark.parametrize("lead", ["Debt was elevated", "Net debt 127.50 USD millions (FY2022)"])
+def test_a_lead_line_leading_a_dated_paragraph_is_not_a_claim(lead):
+    first = "The earliest assessment found elevated debt."
+    assert first in HANDOFF
+    assert cp8_issues(HANDOFF.replace(first, f"Lead: {lead}\n{first}", 1), HISTORY_PACK) == ()
