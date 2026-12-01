@@ -13,7 +13,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT, STATED_GAP
+from deploy_workflow.credit_os.handoff_fields import STATED_GAP
 from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
@@ -165,7 +165,7 @@ def _cell(
 
 
 def _number(text: str) -> float | None:
-    return float(text.replace(",", "")) if PLAIN_AMOUNT.fullmatch(text) else None
+    return coverage_typed.number(text)
 
 
 def _slug(*parts: str) -> str:

@@ -135,8 +135,10 @@ def read(module: str, sections: list[dict[str, Any]]) -> Read:
 
 
 def number(text: str) -> float | None:
-    """Sort-only, as for every fact: never shown, never summed."""
-    return float(text.replace(",", "")) if PLAIN_AMOUNT.fullmatch(text) else None
+    """Sort-only, as for every fact: never shown, never summed. One leading `+` is the same positive
+    number (R15-33); any other sign form is no number."""
+    plain = text[1:] if text.startswith("+") and not text.startswith("+-") else text  # R15-33
+    return float(plain.replace(",", "")) if PLAIN_AMOUNT.fullmatch(plain) else None
 
 
 def facts(module: str, typed: Read) -> list[tuple[dict[str, Any], dict[str, Any]]]:
