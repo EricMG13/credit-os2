@@ -927,3 +927,9 @@ def test_a_lead_line_leading_a_dated_paragraph_is_not_a_claim(lead):
     first = "The earliest assessment found elevated debt."
     assert first in HANDOFF
     assert cp8_issues(HANDOFF.replace(first, f"Lead: {lead}\n{first}", 1), HISTORY_PACK) == ()
+
+
+@pytest.mark.parametrize("lead", ["Net debt was 999 USD millions", "Net debt fell sharply"])
+def test_a_wrong_lead_line_in_a_dated_paragraph_is_refused(lead):
+    first = "The earliest assessment found elevated debt."
+    assert cp8_issues(HANDOFF.replace(first, f"Lead: {lead}\n{first}", 1), HISTORY_PACK)

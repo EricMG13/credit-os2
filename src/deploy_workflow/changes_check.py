@@ -1344,8 +1344,14 @@ def _trajectory_paragraph(
     )
     quoted = str(row.get("bottom_line") or "")
     quotations = set(_sentences(quoted))
-    # The reader-metadata rule may lead the paragraph with a `Lead:` line; it is not a claim here.
-    body = lines[1:] if lines[0].startswith("Lead:") else lines
+    # A `Lead:` line the model wrote anyway is checked as an ordinary sentence of the paragraph.
+    # A terse Lead may drop the colon of a recorded observation (`Net debt 127.50 ...`).
+    lead = lines[0].removeprefix("Lead:").lstrip() if lines[0].startswith("Lead:") else lines[0]
+    if lead != lines[0]:
+        lead = next((o for o in observations if o.replace(": ", " ", 1) == lead.rstrip(".")), lead)
+    if lead != lines[0] and not lead.endswith((".", "!", "?")):
+        lead += "."  # the Lead line is a sentence of its own, not the start of the next one
+    body = [lead, *lines[1:]]
     sentences = _sentences(" ".join(body))
     issues = []
     for sentence in sentences:
