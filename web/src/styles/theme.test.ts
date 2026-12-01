@@ -32,6 +32,17 @@ function declared(name: string): string | undefined {
   return m?.[1]?.trim();
 }
 
+// A declared value with a whole-value var(--x) chain followed through the @theme block.
+function resolvedDecl(name: string): string | undefined {
+  let value = declared(name);
+  for (let hops = 0; hops < 8 && value !== undefined; hops++) {
+    const next = /^var\(--([a-z0-9_-]+)\)$/.exec(value)?.[1];
+    if (next === undefined) break;
+    value = declared(next);
+  }
+  return value;
+}
+
 function need(value: string | undefined, what: string): string {
   if (value === undefined) throw new Error(`missing ${what}`);
   return value;
@@ -304,7 +315,8 @@ describe("signal scales", () => {
   it("declares every register row in theme.css with the register's hex", () => {
     expect(rows).toHaveLength(ROWS);
     for (const { token, hex } of rows) {
-      expect(declared(`color-${token}`)?.toUpperCase(), token).toBe(hex.toUpperCase());
+      // better-mark and worse-mark are aliases of the pastel inks: the alias's resolved value counts
+      expect(resolvedDecl(`color-${token}`)?.toUpperCase(), token).toBe(hex.toUpperCase());
     }
   });
 
@@ -359,5 +371,198 @@ describe("browser surfaces", () => {
     expect(rule).toMatch(/background-color:\s*var\(--color-action-subtle(?:-hover)?\)/);
     expect(rule).toMatch(/(?<![\w-])color:\s*var\(--color-text-primary\)/);
     expect(rule).not.toMatch(HEX);
+  });
+});
+
+// The three themes (02-spec-amendments sections 1.8 and 1.9.1): Light is the @theme block, Dark and
+// Dim are the `:root[data-theme]` blocks, and the register's "Theme values" table carries all three.
+describe("themes", () => {
+  type Theme = "light" | "dark" | "dim";
+  const THEMES: Theme[] = ["light", "dark", "dim"];
+  const ROLES = [
+    "green",
+    "green-soft",
+    "grey",
+    "red-soft",
+    "red",
+    "amber",
+    "blue",
+    "violet",
+    "teal",
+  ];
+  const ROW =
+    /^\|\s*`([a-z0-9_-]+)`\s*\|\s*`(#[0-9A-Fa-f]{6})`\s*\|\s*`(#[0-9A-Fa-f]{6})`\s*\|\s*`(#[0-9A-Fa-f]{6})`\s*\|/;
+
+  const table = new Map<string, Record<Theme, string>>();
+  for (const line of section("Theme values", "##").split("\n")) {
+    const m = ROW.exec(line);
+    if (m === null) continue;
+    const token = need(m[1], "token");
+    expect(table.has(token), `${token} listed twice in Theme values`).toBe(false);
+    table.set(token, {
+      light: need(m[2], "light").toLowerCase(),
+      dark: need(m[3], "dark").toLowerCase(),
+      dim: need(m[4], "dim").toLowerCase(),
+    });
+  }
+
+  function blockOf(name: "dark" | "dim"): Map<string, string> {
+    const m = new RegExp(`:root\\[data-theme="${name}"\\]\\s*\\{([^}]*)\\}`).exec(theme);
+    const body = need(m?.[1], `the ${name} block`);
+    return new Map(
+      [...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((d) => [
+        need(d[1], "name"),
+        need(d[2], "value").trim(),
+      ]),
+    );
+  }
+  const blocks = { dark: blockOf("dark"), dim: blockOf("dim") };
+
+  const hexOf = (token: string, t: Theme): string =>
+    need(table.get(token)?.[t], `${token} in the Theme values table`);
+
+  function ratio(a: string, b: string): number {
+    const light = (hex: string): number => {
+      const [r = 0, g = 0, bl = 0] = [1, 3, 5].map((i) => {
+        const v = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
+        return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+    };
+    const [hi = 0, lo = 0] = [light(a), light(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  function atLeast(t: Theme, fg: string, bg: string, floor = 4.5): void {
+    const value = ratio(hexOf(fg, t), hexOf(bg, t));
+    expect(value, `${fg} on ${bg} in ${t}: ${value.toFixed(2)}`).toBeGreaterThanOrEqual(floor);
+  }
+
+  it("lists every pastel role, the two new surface and text tokens and the signal scales", () => {
+    for (const role of ROLES) {
+      expect(table.has(`pastel-${role}-fill`), `pastel-${role}-fill`).toBe(true);
+      expect(table.has(`pastel-${role}-ink`), `pastel-${role}-ink`).toBe(true);
+    }
+    for (const token of ["surface-raised", "text-small-strong", "surface-card", "text-primary"]) {
+      expect(table.has(token), token).toBe(true);
+    }
+    expect([...table.keys()].filter((t) => t.startsWith("scale-"))).toHaveLength(20);
+  });
+
+  it("declares each Light value in @theme as the register says", () => {
+    for (const [token, values] of table) {
+      expect(resolvedDecl(`color-${token}`)?.toLowerCase(), `${token} in light`).toBe(values.light);
+    }
+  });
+
+  it.each(["dark", "dim"] as const)(
+    "declares each %s value in its block as the register says",
+    (name) => {
+      for (const [token, values] of table) {
+        expect(blocks[name].get(`--color-${token}`)?.toLowerCase(), `${token} in ${name}`).toBe(
+          values[name],
+        );
+      }
+    },
+  );
+
+  it("draws no card shadow in Dark and Dim and two layers in Light", () => {
+    for (const name of ["dark", "dim"] as const) {
+      for (const prop of [
+        "--shadow-card",
+        "--shadow-card-hover",
+        "--depth-card",
+        "--depth-card-hover",
+      ]) {
+        expect(blocks[name].get(prop), `${prop} in ${name}`).toBe("none");
+      }
+    }
+    expect(declared("shadow-card")).toBe("var(--depth-card)");
+    expect(declared("shadow-card-hover")).toBe("var(--depth-card-hover)");
+    const layers = need(/:root\s*\{[^}]*--depth-card:\s*([^;]+);/.exec(theme)?.[1], "depth-card");
+    expect(layers.split("),").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps color-scheme with the theme and sets no colour by prefers-color-scheme", () => {
+    expect(/:root\s*\{[^}]*color-scheme:\s*light;/.test(theme)).toBe(true);
+    for (const name of ["dark", "dim"]) {
+      expect(theme, `${name} block`).toMatch(
+        new RegExp(`:root\\[data-theme="${name}"\\]\\s*\\{\\s*color-scheme:\\s*dark;`),
+      );
+    }
+    expect(theme).not.toMatch(/@media[^{]*prefers-color-scheme/);
+  });
+
+  it("aliases the trace and direction names to the pastel inks", () => {
+    expect(declared("color-trace-gap")).toBe("var(--color-pastel-red-ink)");
+    expect(declared("color-trace-limitation")).toBe("var(--color-pastel-amber-ink)");
+    expect(declared("color-trace-note")).toBe("var(--color-pastel-blue-ink)");
+    expect(declared("color-better-mark")).toBe("var(--color-pastel-green-ink)");
+    expect(declared("color-worse-mark")).toBe("var(--color-pastel-red-ink)");
+  });
+
+  describe.each(THEMES)("contrast in %s", (t) => {
+    it("keeps each pastel ink at 4.5:1 on its fill and on the card, raised and subtle grounds", () => {
+      for (const role of ROLES) {
+        atLeast(t, `pastel-${role}-ink`, `pastel-${role}-fill`);
+        for (const ground of ["surface-card", "surface-raised", "surface-subtle"]) {
+          atLeast(t, `pastel-${role}-ink`, ground);
+        }
+      }
+    });
+
+    it("keeps each text token at 4.5:1 on card, raised, subtle and canvas", () => {
+      for (const text of [
+        "text-primary",
+        "text-secondary",
+        "text-tertiary",
+        "text-small-strong",
+        "text-link",
+        "text-disabled",
+      ]) {
+        for (const ground of [
+          "surface-card",
+          "surface-raised",
+          "surface-subtle",
+          "surface-canvas",
+        ]) {
+          atLeast(t, text, ground);
+        }
+      }
+    });
+
+    it("keeps the label on action, each status text on its fill and the focus ring legible", () => {
+      atLeast(t, "text-on-action", "action");
+      atLeast(t, "text-on-action", "bg-error-solid");
+      for (const status of ["success", "warning", "error", "info"]) {
+        atLeast(t, `${status}-text`, `${status}-fill`);
+        atLeast(t, `${status}-text`, "surface-card");
+      }
+      atLeast(t, "focus", "surface-card", 3);
+      atLeast(t, "gap-text", "surface-card");
+      atLeast(t, "text-link", "action-subtle");
+    });
+
+    it("keeps text-primary at 4.5:1 on every scale step that carries text", () => {
+      for (const token of table.keys()) {
+        if (token.startsWith("scale-")) atLeast(t, "text-primary", token);
+      }
+    });
+
+    it("keeps the better and worse marks at 3:1 on their ruled tints", () => {
+      atLeast(t, "pastel-green-ink", "scale-better-2", 3);
+      atLeast(t, "pastel-red-ink", "scale-worse-2", 3);
+    });
+  });
+
+  it("makes small text near-black in Light, equal to text-tertiary in each theme", () => {
+    expect(
+      ratio(hexOf("text-tertiary", "light"), hexOf("surface-card", "light")),
+    ).toBeGreaterThanOrEqual(12);
+    for (const t of THEMES) expect(hexOf("text-small-strong", t)).toBe(hexOf("text-tertiary", t));
+    expect(hexOf("surface-raised", "light")).toBe(hexOf("surface-card", "light"));
+    for (const t of ["dark", "dim"] as const) {
+      expect(hexOf("surface-raised", t)).not.toBe(hexOf("surface-card", t));
+    }
   });
 });

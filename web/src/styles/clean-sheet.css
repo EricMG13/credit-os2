@@ -15,7 +15,7 @@
   --cs-accent-hover: var(--color-action-hover);
   --cs-accent-soft: var(--color-action-subtle);
   --cs-accent-edge: var(--color-brand-200);
-  --cs-shadow-card: var(--shadow-1);
+  --cs-shadow-card: var(--shadow-card);
   --cs-shadow-float: var(--shadow-2);
   --cs-radius-card: var(--radius-ds-md);
   --cs-radius-control: var(--radius-ds-sm);
@@ -445,10 +445,9 @@
   padding: 6px;
 }
 
-/* Desktop work surfaces use rules for grouping and reserve elevation for overlays. */
+/* Desktop work surfaces: the card shadow follows the theme (Light draws it, Dark and Dim do not). */
 @media (min-width: 1024px) {
   .cs-root {
-    --cs-shadow-card: none;
     --cs-radius-card: 12px;
   }
   .cs-util-btn:not([aria-pressed="true"]) {
