@@ -4,6 +4,16 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-01 — Redo R16 Coverage page ledger (`claude/redo-r16-coverage-page`)
+
+Synthetic and offline on R17 `5379378fc` (main merged); no issuer provider ran; USD 0. One PR for the slice although it is over the 800-line cap (owner, 2026-12-01: "One"). Reviews ran on Opus in place of Fable (owner, 2026-11-26). Merge after R17. Fix rounds are counted per review stage; R16 had two stages of three rounds each, both third rounds run from an mx-autonomous root-cause plan (raised to the owner).
+
+- R16a build and task-review stage (grid, panel, Scatter, Trend, computed marks, modal drawer below 1440): agent=mx-feature fix-rounds=3 gates-first-pass=n (unused exports failed first).
+- R16b design critique and pre-merge stage (clipping, focus under the pinned column and header, 3Y DM market group over every matched instrument, viewport-bounded scroll box, scroll arithmetic in place of scroll padding): agent=mx-feature fix-rounds=3 gates-first-pass=n (lint failed first on new tests).
+- R17 merges (cases j and k, main): agent=mx-scaffold and coordinator fix-rounds=0 gates-first-pass=y.
+- Reviews: mx-precise per task, mx-adversary on computed figures, branch-level confidence review, rewrite tournament and sweep discovery, pre-merge mx-architect on Opus (NOT PASS, fixed), Impeccable critique 25 → 28 → 29 → 33/40, final scoped re-review PASS with Lows parked (header can pass under the top bar when the page scrolls, R16-44).
+- Browser (Chromium, disposable fixture copy with the M3 synthetic market file): 48 graded probes exit 0; unmodified check-render at 1440, 1280 and 1024, panel open and closed. Gates at the merged head: lint, types, unused, format, duplication, build, script tests, 6,522 connected Vitest, quality gate and offline `proof:connected` all exit 0. Full pytest and CI were not run at this head.
+
 ## 2026-12-01 — Redo R17 saved screens, notifications, Signal linking and News ledger (`claude/redo-r17-screens`)
 
 Synthetic and offline on R15 `b26142f69` (main `c21970951`); no issuer provider ran; USD 0. One PR for the slice although it is over the 800-line cap (owner, 2026-12-01: "One"). Reviews ran on Opus in place of Fable (owner, 2026-11-26). Merge after R15; `/coverage?issuer=` links land on the default issuer until R16 merges.
@@ -32,6 +42,21 @@ Synthetic and offline at `556b69196` (main `c21970951`); no issuer provider ran;
 - Main merge, `Lead:` lines kept out of drawn passages, one leading plus read as the same figure: agent=mx-feature fix-rounds=0 gates-first-pass=n (the quality gate first failed on the new test's line width).
 - Reviews: mx-precise per task, mx-adversary on T1a, T1b and T2, branch-level confidence review, rewrite tournament and sweep discovery, pre-merge `opus55-reviewer` (NOT PASS, fixed, then PASS), scoped re-reviews PASS after the Fallow fix and after the main merge.
 - Gates at `556b69196`: quality gate, 365 targeted pytest, 357 Coverage Vitest, web lint, types, format, Knip, duplication, build and pinned Fallow pass. Full pytest, full Vitest, browser checks (the page is R16) and CI were not run at this head.
+
+## 2026-12-01 — CP-8 history stack ledger (PRs #300–#303, integrated on `claude/cp8-history-wiring`)
+
+Owner (2026-12-01): merge #300–#303; size over cap approved; confidence-review, rewrite-tournament,
+sweep, the separate /code-review and the Impeccable critique waived for this stack only. Integrated
+with main c21970951 (merge commit; `.importlinter` keeps `owners.cpos_history` and
+`owners.cpos_security_tables`). Rulings: `docs/rulings/2026-12-01-cp8-trajectory-lead-exemption.md`;
+the frozen key `tests/test_cp8_history_launch_publish.py` had its inputs (not outcomes) updated to
+main's format (diff against 28a851ef0 kept for the reviewer).
+
+- S1 (PR #300): agent=mx-feature fix-rounds=2+root-cause gates-first-pass=y.
+- S2 (PR #301): agent=mx-feature fix-rounds=2+root-cause+owner-extra gates-first-pass=n.
+- U (PR #302): agent=mx-feature fix-rounds=0 gates-first-pass=n.
+- S3 (PR #303): agent=mx-feature fix-rounds=1 gates-first-pass=n.
+- Integration (main merge, `_WORDED_AMOUNT`, trajectory Lead rule): agent=mx-feature fix-rounds=2 gates-first-pass=n (Opus re-review: worded-figure regression and prompt/checker Lead conflict, then an unchecked Lead line; PASS at 7b8ad1bc9; Lows L1 section-keyed Lead exemption and L2 three-capital currency code parked for the end batch).
 
 ## 2026-12-01 — Redo batch 1 ledger (PR #298, lands #280–#297)
 

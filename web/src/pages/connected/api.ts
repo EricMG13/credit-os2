@@ -151,6 +151,10 @@ export type Summary = Reading & {
   /** Why this reviewed draft cannot launch in the local walkthrough service. */
   synthetic_blocker?: string;
   prior?: { id: string; as_of: string; pathway: string } | null;
+  /** Every earlier run compared, the immediate prior included; absent from an older service. */
+  prior_history?: { id: string; as_of: string; pathway: string }[];
+  /** Eligible earlier runs too old for the comparison window; sent with `prior_history`. */
+  overflow_count?: number;
   model: string;
   effort: string;
   /** Server-authoritative analyst name for a signed-in summary; absent in off mode. */
