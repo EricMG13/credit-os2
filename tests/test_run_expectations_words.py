@@ -69,7 +69,12 @@ WORDS = {
             "No agreement is chosen among the documents, so CP-4 stops with "
             '"No executed governing document".'
         ),
-        "Add the executed agreement and choose it under Legal documents, or leave out CP-4.",
+        # Changed for the SEC filings panel (ruling 2026-11-30-public-filings-at-run-start).
+        (
+            "Add the executed agreement (where SEC filings are available, its filed EX-4 or "
+            "EX-10 exhibit can be added there) and choose it under Legal documents, or leave out "
+            "CP-4."
+        ),
     ),
     "cp4-declared-executed-none-recognised": (
         (

@@ -55,6 +55,8 @@ SCOPE = ("--", ".", f":(exclude){PACK_DIR}")
 PACK_NAME = re.compile(r"^(\d{3,})_(\d{4}-\d{2}-\d{2})_")
 KEEP_DAYS = 14
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+SPLIT_BYTES = 64 * 1024 * 1024  # split a patch at/above this into parts no larger than this
+MAX_FILE_BYTES = 100 * 1024 * 1024  # GitHub's upload limit: refuse any generated file at/above
 
 
 def run_git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -264,6 +266,22 @@ def blob_hash(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
+def sha256_hex(data: bytes) -> str:
+    """Plain SHA-256 digest, used by the pack metadata and the work PC to verify a part."""
+    return hashlib.sha256(data, usedforsecurity=False).hexdigest()
+
+
+def split_patch(data: bytes) -> list[bytes] | None:
+    """Numbered parts when the patch is at/above the split threshold, else ``None``.
+
+    The first part is ``changes.patch.1``. Concatenating the parts in index order
+    reproduces ``data`` exactly (including CRLF and binary bytes).
+    """
+    if len(data) < SPLIT_BYTES:
+        return None
+    return [data[start : start + SPLIT_BYTES] for start in range(0, len(data), SPLIT_BYTES)]
+
+
 def packs(syncs: Path) -> tuple[list[tuple[int, date, Path]], list[Path]]:
     """Pack folders as (number, date, folder), and the entries not named like a pack."""
     named, other = [], []
@@ -360,7 +378,39 @@ def write_pack(root: Path, base: str, head: str) -> Path:
         if patch.returncode:
             err = patch.stderr.decode("utf-8", "replace").strip()
             raise SystemExit(f"git diff failed: {err}")
-        (stage / "changes.patch").write_bytes(patch.stdout)
+        patch_bytes = patch.stdout
+        parts = split_patch(patch_bytes)
+        if parts is None:
+            (stage / "changes.patch").write_bytes(patch_bytes)
+            sync["patch"] = "changes.patch"
+        else:
+            width = len(str(len(parts)))
+            entry = []
+            for index, part in enumerate(parts, start=1):
+                name = f"changes.patch.{index:0{width}d}"
+                (stage / name).write_bytes(part)
+                entry.append(
+                    {
+                        "file": name,
+                        "offset": (index - 1) * SPLIT_BYTES,
+                        "length": len(part),
+                        "sha256": sha256_hex(part),
+                    }
+                )
+            (stage / "changes.patch.json").write_text(
+                json.dumps(
+                    {
+                        "format": "split",
+                        "total_length": len(patch_bytes),
+                        "sha256": sha256_hex(patch_bytes),
+                        "parts": entry,
+                    },
+                    indent=1,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            sync["patch"] = "changes.patch.json"
         (stage / "SYNC.json").write_text(json.dumps(sync, indent=2) + "\n", encoding="utf-8")
         record = {
             "head": head,
@@ -369,6 +419,20 @@ def write_pack(root: Path, base: str, head: str) -> Path:
             "files": manifest(root, head),
         }
         manifest_text = json.dumps(record, indent=1, sort_keys=True) + "\n"
+        oversized = sorted(
+            entry.name for entry in stage.iterdir() if entry.stat().st_size > MAX_FILE_BYTES
+        )
+        if oversized:
+            raise SystemExit(
+                "refusing to publish: a generated file exceeds the "
+                f"{MAX_FILE_BYTES} byte upload limit: {', '.join(oversized)}"
+            )
+        manifest_size = len(manifest_text.encode("utf-8"))
+        if manifest_size > MAX_FILE_BYTES:
+            raise SystemExit(
+                "refusing to publish: manifest.json is "
+                f"{manifest_size} bytes, over the {MAX_FILE_BYTES} byte upload limit"
+            )
         stage.rename(out)
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)

@@ -68,11 +68,67 @@ def connect(path: Path) -> sqlite3.Connection:
             kind TEXT NOT NULL, result TEXT NOT NULL, created INTEGER NOT NULL,
             PRIMARY KEY(run, id)
         );
+        CREATE TABLE IF NOT EXISTS metered_policies (
+            run TEXT NOT NULL REFERENCES runs(id), model TEXT NOT NULL,
+            effort TEXT NOT NULL, client TEXT NOT NULL, provider TEXT NOT NULL,
+            input_usd_per_million INTEGER NOT NULL CHECK(input_usd_per_million >= 0),
+            output_usd_per_million INTEGER NOT NULL CHECK(output_usd_per_million >= 0),
+            max_output_tokens INTEGER NOT NULL CHECK(max_output_tokens > 0),
+            max_input_tokens INTEGER NOT NULL CHECK(max_input_tokens > 0),
+            approved_data TEXT NOT NULL,
+            admission TEXT NOT NULL,
+            PRIMARY KEY(run, model, effort)
+        );
+        CREATE TABLE IF NOT EXISTS metered_requests (
+            run TEXT NOT NULL, attempt TEXT NOT NULL, request_id TEXT NOT NULL,
+            admitted INTEGER NOT NULL, max_cost INTEGER NOT NULL CHECK(max_cost >= 0),
+            actual INTEGER, accounted_for INTEGER NOT NULL DEFAULT 0
+                CHECK(accounted_for IN (0, 1)),
+            PRIMARY KEY(run, attempt, request_id),
+            FOREIGN KEY(run, attempt) REFERENCES attempts(run, id)
+        );
+        CREATE TABLE IF NOT EXISTS attempt_settlements (
+            run TEXT NOT NULL, attempt TEXT NOT NULL,
+            actual INTEGER NOT NULL CHECK(actual >= 0),
+            PRIMARY KEY(run, attempt),
+            FOREIGN KEY(run, attempt) REFERENCES attempts(run, id)
+        );
         """
     )
     columns = {row["name"] for row in db.execute("PRAGMA table_info(runs)")}
     if "base_sha" not in columns:
         db.execute("ALTER TABLE runs ADD COLUMN base_sha TEXT")
+    # A request can use any approved OpenAI model at any approved effort, so a run may hold
+    # several rows. Migrate the single-row-per-run shape to one-row-per-(model, effort).
+    policy_pk = [
+        row["name"] for row in db.execute("PRAGMA table_info(metered_policies)") if row["pk"]
+    ]
+    if policy_pk == ["run"]:
+        db.executescript(
+            """
+            ALTER TABLE metered_policies RENAME TO metered_policies_legacy;
+            CREATE TABLE metered_policies (
+                run TEXT NOT NULL REFERENCES runs(id), model TEXT NOT NULL,
+                effort TEXT NOT NULL, client TEXT NOT NULL, provider TEXT NOT NULL,
+                input_usd_per_million INTEGER NOT NULL CHECK(input_usd_per_million >= 0),
+                output_usd_per_million INTEGER NOT NULL CHECK(output_usd_per_million >= 0),
+                max_output_tokens INTEGER NOT NULL CHECK(max_output_tokens > 0),
+                max_input_tokens INTEGER NOT NULL CHECK(max_input_tokens > 0),
+                approved_data TEXT NOT NULL,
+                admission TEXT NOT NULL,
+                PRIMARY KEY(run, model, effort)
+            );
+            INSERT OR IGNORE INTO metered_policies
+                (run, model, effort, client, provider, input_usd_per_million,
+                 output_usd_per_million, max_output_tokens, max_input_tokens,
+                 approved_data, admission)
+                SELECT run, model, effort, client, provider, input_usd_per_million,
+                       output_usd_per_million, max_output_tokens, max_input_tokens,
+                       approved_data, admission
+                FROM metered_policies_legacy;
+            DROP TABLE metered_policies_legacy;
+            """
+        )
     return db
 
 
@@ -185,6 +241,155 @@ def approved_policy(args: argparse.Namespace) -> str | None:
     ):
         raise ValueError("allowlist valid model and effort pairs, with medium for Astra and Fable")
     return json.dumps(policy, sort_keys=True)
+
+
+def _positive_int(name: str, value: object) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+    return value
+
+
+METERED_POLICY_FIELDS = {
+    "client",
+    "provider",
+    "model",
+    "effort",
+    "input_usd_per_million",
+    "output_usd_per_million",
+    "max_output_tokens",
+    "max_input_tokens",
+    "approved_data",
+    "admission",
+}
+
+
+def metered_policy_json(args: argparse.Namespace) -> str:
+    """Validate a metered route policy and return its canonical JSON."""
+    if args.client != "openchamber":
+        raise ValueError("metered dispatch requires the OpenChamber client")
+    raw = args.policy.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != args.shown_policy:
+        raise ValueError("metered policy differs from the approved card")
+    policy = json.loads(raw)
+    if not isinstance(policy, dict) or set(policy) != METERED_POLICY_FIELDS:
+        raise ValueError("invalid metered policy fields")
+    if not all(
+        isinstance(policy[f], str) and policy[f].strip()
+        for f in ("provider", "model", "effort", "approved_data", "admission")
+    ):
+        raise ValueError("metered policy must name provider, model, effort, data and admission")
+    if policy["provider"] != "openai":
+        raise ValueError("only the verified direct OpenAI Responses route is supported")
+    max_output = _positive_int("max_output_tokens", policy["max_output_tokens"])
+    max_input = _positive_int("max_input_tokens", policy["max_input_tokens"])
+    if max_output == 0 or max_input == 0:
+        raise ValueError("token bounds must be strictly positive")
+    if policy["admission"] != "responses-v1":
+        raise ValueError("admission must bind the Responses transport")
+    _positive_int("input_usd_per_million", policy["input_usd_per_million"])
+    _positive_int("output_usd_per_million", policy["output_usd_per_million"])
+    return json.dumps(policy, sort_keys=True)
+
+
+def add_metered_policy(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    policy = metered_policy_json(args)
+    body: dict[str, object] = json.loads(policy)
+    db.execute("BEGIN IMMEDIATE")
+    row = db.execute("SELECT id FROM runs WHERE id=?", (args.run,)).fetchone()
+    if row is None:
+        raise ValueError("unknown run")
+    prior = db.execute(
+        "SELECT * FROM metered_policies WHERE run=? AND model=? AND effort=?",
+        (args.run, body["model"], body["effort"]),
+    ).fetchone()
+    if prior is not None:
+        same = all(
+            prior[field] == body[field] for field in METERED_POLICY_FIELDS if field != "admission"
+        )
+        if not same or prior["admission"] != body["admission"]:
+            raise ValueError("run already approved a different policy for this model and effort")
+        db.rollback()
+        emit(
+            {
+                "ok": True,
+                "run": args.run,
+                "model": body["model"],
+                "effort": body["effort"],
+                "replayed": True,
+            }
+        )
+        return
+    db.execute(
+        """INSERT INTO metered_policies VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            args.run,
+            body["model"],
+            body["effort"],
+            body["client"],
+            body["provider"],
+            body["input_usd_per_million"],
+            body["output_usd_per_million"],
+            body["max_output_tokens"],
+            body["max_input_tokens"],
+            body["approved_data"],
+            body["admission"],
+        ),
+    )
+    event(
+        db,
+        args.run,
+        f"metered-policy:{args.run}:{body['model']}:{body['effort']}",
+        "metered-policy",
+        {"model": body["model"], "effort": body["effort"], "provider": body["provider"]},
+    )
+    db.commit()
+    emit({"ok": True, "run": args.run, "model": body["model"], "effort": body["effort"]})
+
+
+def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    """Record a run's total cap and raise the shared project cap to cover it.
+
+    The ledger checks both the run and project caps, so a metered budget must set both.
+    The project cap only ever rises here (a shared ceiling cannot be silently lowered past
+    other runs); the run cap is set exactly. Units are the run's cost unit (USD thousandths
+    for metered dispatch). The API key stays in the launcher environment, never here.
+    """
+    if args.cap < 0 or args.project_cap < 0:
+        raise ValueError("cap and project cap must be non-negative")
+    if args.project_cap < args.cap:
+        raise ValueError("project cap must be at least the run cap")
+    db.execute("BEGIN IMMEDIATE")
+    row = db.execute("SELECT revision FROM runs WHERE id=?", (args.run,)).fetchone()
+    if row is None:
+        raise ValueError("unknown run")
+    db.execute("UPDATE runs SET cap=? WHERE id=?", (args.cap, args.run))
+    db.execute("UPDATE project_limits SET cap=?, workers=workers WHERE id=1", (args.project_cap,))
+    event(
+        db,
+        args.run,
+        f"budget:{args.run}",
+        "budget",
+        {"cap": args.cap, "project_cap": args.project_cap},
+    )
+    db.commit()
+    emit({"ok": True, "run": args.run, "cap": args.cap, "project_cap": args.project_cap})
+
+
+def set_deadline(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    """Set (or replace) a run's wall-clock deadline; reject a past deadline."""
+    if args.expires <= int(time.time()):
+        raise ValueError("deadline must be in the future")
+    db.execute("BEGIN IMMEDIATE")
+    row = db.execute("SELECT id FROM runs WHERE id=?", (args.run,)).fetchone()
+    if row is None:
+        raise ValueError("unknown run")
+    db.execute(
+        "INSERT INTO deadlines VALUES(?,?) ON CONFLICT(run) DO UPDATE SET expires=excluded.expires",
+        (args.run, args.expires),
+    )
+    event(db, args.run, f"deadline:{args.run}", "deadline", {"expires": args.expires})
+    db.commit()
+    emit({"ok": True, "run": args.run, "expires": args.expires})
 
 
 def valid_route(route: object) -> bool:
@@ -723,6 +928,18 @@ def arguments() -> argparse.Namespace:
     merged = sub.add_parser("merged")
     for field in ("run", "id", "candidate", "merged_sha", "target"):
         merged.add_argument(field)
+    metered = sub.add_parser("metered-policy")
+    metered.add_argument("run")
+    metered.add_argument("policy", type=Path)
+    metered.add_argument("--shown-policy", required=True)
+    metered.add_argument("--client", default="openchamber")
+    budget = sub.add_parser("set-budget")
+    budget.add_argument("run")
+    budget.add_argument("cap", type=int)
+    budget.add_argument("project_cap", type=int)
+    deadline = sub.add_parser("set-deadline")
+    deadline.add_argument("run")
+    deadline.add_argument("expires", type=int)
     return parser.parse_args()
 
 
@@ -740,6 +957,9 @@ def main() -> int:
         "status": status_run,
         "accept": accept_run,
         "merged": merged_run,
+        "metered-policy": add_metered_policy,
+        "set-budget": set_budget,
+        "set-deadline": set_deadline,
     }
     try:
         args = arguments()

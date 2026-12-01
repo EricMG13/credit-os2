@@ -15,6 +15,8 @@ import {
   getSummary,
   issuerSlug,
   RequestError,
+  fetchPublicDocument,
+  type PublicAsk,
   submit,
   upload,
   type Answers,
@@ -79,8 +81,9 @@ import {
   issuerFieldsEdited,
   reviewIssuerNote,
   contextFormValues,
-  draftErrorText,
+  lostDraftText,
   lostSubmitText,
+  REFETCH,
   startingContext,
   carriedLegal,
   carriedModules,
@@ -97,6 +100,7 @@ import {
 import { IntakePanels } from "./start/IntakePanels";
 import { useComparisonPortfolio } from "./start/referencePortfolio";
 import { useStandingPortfolios } from "./start/standingPortfoliosModel";
+import { usePublicFilings, type Held, type Outcome } from "./start/publicFilingsModel";
 import {
   useStepHistory,
   useLeaveWarning,
@@ -149,6 +153,8 @@ function useIntakeDocumentsState(initial?: { run: string; prior: PriorInputs }) 
   }, [files]);
   const [reading, setReading] = useState<Reading>();
   const [uploaded, setUploaded] = useState(new Map<File, string>());
+  /** The files fetched from the SEC into the draft, as the page draws them. */
+  const [fetched, setFetched] = useState<readonly Held[]>([]);
   const [documentsCopied, setDocumentsCopied] = useState(false);
   const [ignoredCopies, setIgnoredCopies] = useState<string[]>([]);
   /** Earlier file -> the upload with its bytes: the carry did not copy it. */
@@ -166,6 +172,8 @@ function useIntakeDocumentsState(initial?: { run: string; prior: PriorInputs }) 
     setReading,
     uploaded,
     setUploaded,
+    fetched,
+    setFetched,
     documentsCopied,
     setDocumentsCopied,
     ignoredCopies,
@@ -511,6 +519,8 @@ function IntakeForm({
     setReading,
     uploaded,
     setUploaded,
+    fetched,
+    setFetched,
     documentsCopied,
     setDocumentsCopied,
     ignoredCopies,
@@ -588,6 +598,7 @@ function IntakeForm({
       accepted,
       newestOverride,
       reading,
+      fetched,
       ignoredCopies,
       chosen: modules,
       effort,
@@ -597,6 +608,12 @@ function IntakeForm({
     clearProblem("reference_portfolio");
   });
   const standing = useStandingPortfolios();
+  const publicFilings = usePublicFilings({
+    asOf: context.run.as_of,
+    busy: busy !== undefined,
+    held: fetched,
+    fetchAll: addPublicDocuments,
+  });
   const effectiveSubmittedBy = signIn ? (runAccess?.analyst_name ?? "") : submittedBy.trim();
 
   function clearProblem(...fields: FieldKey[]) {
@@ -660,14 +677,17 @@ function IntakeForm({
         setStep(stepOfField(failure.field));
         return;
       }
+      // A draft the service no longer has took its fetched files with it; uploads are re-sent.
+      const heldFetched = (draftRef.current?.fetched.size ?? 0) > 0;
       if (failure instanceof RequestError && failure.status === 404) {
         draftRef.current = null;
         setDocumentsCopied(false);
         setSameContent({});
         setUploaded(new Map());
+        setFetched([]);
         setReading(undefined);
       }
-      setError(draftErrorText(failure));
+      setError(lostDraftText(failure, heldFetched));
     } finally {
       activeRef.current = false;
       setBusy(undefined);
@@ -705,13 +725,15 @@ function IntakeForm({
       const result = await upload(draft.id, file, name);
       const collisionKey = nameKey(result.name);
       if ([...draft.uploaded.values()].some((stored) => nameKey(stored) === collisionKey)) {
+        const lostFetched = draft.fetched.size > 0;
         draftRef.current = null;
         setDocumentsCopied(false);
         setSameContent({});
         setUploaded(new Map());
+        setFetched([]);
         setReading(undefined);
         throw new Error(
-          "Two documents have the same stored name. Remove one or rename it before continuing.",
+          `Two documents have the same stored name. Remove one or rename it before continuing.${lostFetched ? REFETCH : ""}`,
         );
       }
       draft.uploaded.set(file, result.name);
@@ -728,11 +750,40 @@ function IntakeForm({
     return { draft, result: await readDocuments(draft) };
   }
 
+  /**
+   * Fetches each SEC document into the draft in turn, reporting what became of each; a refusal of
+   * one document is its outcome and the rest still run. The documents are read again after.
+   */
+  async function addPublicDocuments(
+    asks: readonly PublicAsk[],
+    report: (ask: PublicAsk, outcome: Outcome) => void,
+  ) {
+    let ran = false;
+    await withDraft("documents", async () => {
+      ran = true;
+      const draft = await openDraft();
+      for (const ask of asks) {
+        try {
+          const got = await fetchPublicDocument(draft.id, ask);
+          draft.fetched.add(got.name);
+          const held = { name: got.name, filed: got.origin.filed };
+          setFetched((previous) => [...previous.filter((f) => f.name !== got.name), held]);
+          report(ask, { name: got.name });
+        } catch (failure) {
+          if (!(failure instanceof RequestError) || failure.status === 404) throw failure;
+          report(ask, { problem: asSentence(failure.message) });
+        }
+      }
+      if (draft.fetched.size > 0) await readDocuments(draft);
+    });
+    return ran;
+  }
+
   /** The draft the uploads go to, made on first need. */
   async function openDraft() {
     if (!draftRef.current) {
       const { id } = await createSubmission();
-      draftRef.current = { id, uploaded: new Map(), copied: false };
+      draftRef.current = { id, uploaded: new Map(), copied: false, fetched: new Set() };
     }
     return draftRef.current;
   }
@@ -769,13 +820,15 @@ function IntakeForm({
       // An earlier file the carry did not copy (same bytes as an upload) is not on the service.
       const onService = file
         ? stored !== undefined
-        : draft?.copied === true && !(name in sameContent);
+        : (draft?.copied === true && !(name in sameContent)) || draft?.fetched.has(name) === true;
       if (draft && stored && onService) {
         await removeDocument(draft.id, stored);
         if (file) {
           draft.uploaded.delete(file);
           setUploaded(new Map(draft.uploaded));
         }
+        draft.fetched.delete(stored);
+        setFetched((previous) => previous.filter((f) => f.name !== stored));
       }
       // Only a carried name is ignored; a removed upload was never on the earlier run.
       const carried = copy?.prior.files.find(
@@ -802,7 +855,8 @@ function IntakeForm({
         const carriedLeft =
           !copy?.prior.error &&
           (copy?.prior.files ?? []).some((item) => !dropped.has(nameKey(item.name)));
-        if (draft.uploaded.size > 0 || (draft.copied && carriedLeft)) await readDocuments(draft);
+        if (draft.uploaded.size > 0 || draft.fetched.size > 0 || (draft.copied && carriedLeft))
+          await readDocuments(draft);
         else if (carriedLeft) setReading(undefined);
         else setReading({ documents: [], ignored: [], error: "" });
       }
@@ -884,6 +938,7 @@ function IntakeForm({
     setDocumentsCopied(false);
     setSameContent({});
     setUploaded(new Map());
+    setFetched([]);
   }
 
   async function copyLatest() {
@@ -1189,11 +1244,14 @@ function IntakeForm({
         navigate(`/run/${encodeURIComponent(id)}`);
       } catch (failure) {
         if (failure instanceof RequestError && [400, 404].includes(failure.status)) {
+          // A draft the service lost took its fetched files with it; uploads are re-sent.
+          const heldFetched = (draftRef.current?.fetched.size ?? 0) > 0;
           if (failure.status === 404) {
             draftRef.current = null;
             setDocumentsCopied(false);
             setSameContent({});
             setUploaded(new Map());
+            setFetched([]);
             setReading(undefined);
           }
           setReview(undefined);
@@ -1204,7 +1262,7 @@ function IntakeForm({
           const taken = await idProblem(failure);
           if (taken) throw taken;
           setError(
-            `${asSentence(draftErrorText(failure))} Review the run again before submitting.`,
+            `${asSentence(lostDraftText(failure, heldFetched))} Review the run again before submitting.`,
           );
         } else {
           uncertainRef.current = true;
@@ -1308,6 +1366,7 @@ function IntakeForm({
     setDocumentsCopied(false);
     setSameContent({});
     setUploaded(new Map());
+    setFetched([]);
   }
 
   function toggleModule(code: string, checked: boolean) {
@@ -1349,6 +1408,7 @@ function IntakeForm({
     ignoredCopies,
     documentsCopied,
     sameContent,
+    fetched.map((file) => file.name),
   );
 
   const { title, previous, next } = FORM_STEPS[step];
@@ -1490,6 +1550,7 @@ function IntakeForm({
         }),
     },
     standing,
+    publicFilings,
     inspectDocuments,
     discardDocument: (name, file) => void discardDocument(name, file),
     changeIdentity,
