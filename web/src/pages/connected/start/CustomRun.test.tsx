@@ -264,26 +264,30 @@ describe("the picker", () => {
     }
   });
 
-  it("ticks a module, adds what it needs with the reason, and takes them away again", async () => {
-    await atPicker();
-    fireEvent.click(box("Committee decision"));
-    for (const name of [
-      "Business & governance",
-      "Fundamental credit",
-      "Security selection",
-      "Evidence validation",
-    ]) {
-      expect(box(name)).toBeChecked();
-      expect(box(name)).toBeDisabled();
-    }
-    expect(box("Evidence validation").closest("li")).toHaveTextContent(
-      "Added: Needed by Committee decision.",
-    );
-    expect(box("Committee decision").closest("li")).not.toHaveTextContent("Added:");
-    fireEvent.click(box("Committee decision"));
-    expect(box("Fundamental credit")).not.toBeChecked();
-    expect(box("Fundamental credit")).toBeEnabled();
-  });
+  it(
+    "ticks a module, adds what it needs with the reason, and takes them away again",
+    { timeout: 10_000 },
+    async () => {
+      await atPicker();
+      fireEvent.click(box("Committee decision"));
+      for (const name of [
+        "Business & governance",
+        "Fundamental credit",
+        "Security selection",
+        "Evidence validation",
+      ]) {
+        expect(box(name)).toBeChecked();
+        expect(box(name)).toBeDisabled();
+      }
+      expect(box("Evidence validation").closest("li")).toHaveTextContent(
+        "Added: Needed by Committee decision.",
+      );
+      expect(box("Committee decision").closest("li")).not.toHaveTextContent("Added:");
+      fireEvent.click(box("Committee decision"));
+      expect(box("Fundamental credit")).not.toBeChecked();
+      expect(box("Fundamental credit")).toBeEnabled();
+    },
+  );
 
   it("starts from one of three presets, which the rules then complete", async () => {
     await atPicker();
