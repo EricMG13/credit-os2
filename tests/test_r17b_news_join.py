@@ -7,10 +7,11 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from test_coverage_service import _desk, _publication
+
 from deploy_workflow.signal import issuers, store
 from deploy_workflow.signal.issuers import Form
 from react_frontend import coverage, market
-from test_coverage_service import _desk, _publication
 
 
 def _signal(root: Path, name: str, *aliases: str, library_key: str | None = None) -> int:
@@ -117,7 +118,7 @@ def test_the_evaluator_reads_coverage_with_the_desk_and_signal_root(tmp_path: Pa
     desk = _desk(tmp_path, read=False)
     sources = screens.Sources(
         scope=lambda: "scope",
-        library=lambda: [],
+        library=list,
         coverage=read,
         desk=desk,
         read_at=lambda: None,
