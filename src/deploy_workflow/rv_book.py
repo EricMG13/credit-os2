@@ -251,7 +251,8 @@ def _at(cells: Sequence[workbook.Cell], position: int) -> workbook.Cell:
 
 
 def _is_error(text: str) -> bool:
-    return text.upper() in _ERROR_CODES or _NOT_AVAILABLE.fullmatch(text) is not None
+    spaced = " ".join(text.split())
+    return spaced.upper() in _ERROR_CODES or _NOT_AVAILABLE.fullmatch(spaced) is not None
 
 
 def _bounded(text: str) -> bool:
@@ -287,7 +288,7 @@ def _value(name: str, cell: workbook.Cell) -> RvValue:
     if name in _NUMERIC:
         return _number(cell)
     if name == "Maturity":
-        bounded = not cell.date_format or _bounded(cell.text)
+        bounded = len(cell.text) <= _MAX_LEXEME and (not cell.date_format or _bounded(cell.text))
         day = workbook.read_date(cell) if bounded else None
         return RvValue(None, token=cell.text) if day is None else RvValue(day)
     return RvValue(_shown(cell))

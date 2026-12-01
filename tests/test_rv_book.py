@@ -574,20 +574,25 @@ def header_rows(count: int, spans: int, *, data: int = 0) -> CountingRows:
 
 
 def work(rows: CountingRows) -> tuple[int, int]:
-    """Profile events (Python and C calls) of reading the tab, and the elements sliced."""
-    calls = 0
+    """Line events run in rv_book's own code reading the tab, and the elements sliced."""
+    lines = 0
+    own = rv_book.__file__
 
-    def count(frame: Any, event: str, arg: Any) -> None:
-        nonlocal calls
-        calls += event in ("call", "c_call")
+    def local(frame: Any, event: str, arg: Any) -> Any:
+        nonlocal lines
+        lines += event == "line"
+        return local
+
+    def trace(frame: Any, event: str, arg: Any) -> Any:
+        return local if frame.f_code.co_filename == own else None
 
     CountingRows.copied = 0
-    sys.setprofile(count)
+    sys.settrace(trace)
     try:
         rv_book._tab("t", rows, ONE)
     finally:
-        sys.setprofile(None)
-    return calls, CountingRows.copied
+        sys.settrace(None)
+    return lines, CountingRows.copied
 
 
 @pytest.mark.parametrize(("rows", "spans"), [(200, 1), (20, 50)])
@@ -598,3 +603,51 @@ def test_the_header_scan_grows_linearly_with_the_headers_and_copies_no_rows(rows
     assert copied_small == copied_rows == copied_spans == 0
     assert double_rows < small * 2.5
     assert double_spans < small * 2.5
+
+
+def test_no_numeric_text_over_the_bound_reaches_a_reader(monkeypatch: pytest.MonkeyPatch):
+    from deploy_vii.inputs import portfolio_export
+
+    calls: list[str] = []
+
+    def record(name: str) -> Any:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            calls.append(name)
+            raise AssertionError(name)
+
+        return call
+
+    monkeypatch.setattr(portfolio_export, "read_date", record("read_date"))
+    monkeypatch.setattr(portfolio_export, "percent_text", record("percent_text"))
+    monkeypatch.setattr(rv_book, "Decimal", record("Decimal"))
+    for length in (41, 1_000_000):
+        text = "9" * length
+        for cell in (
+            portfolio_export.Cell(text, numeric=True, date_format=True),
+            portfolio_export.Cell(text, numeric=True, percent_format=True),
+            portfolio_export.Cell(text, numeric=True),
+            portfolio_export.Cell(text),
+        ):
+            assert rv_book._value("Maturity", cell) == RvValue(None, token=text)
+            assert rv_book._value("Bid", cell) == RvValue(None, token=text)
+    assert calls == []
+
+
+def test_a_maturity_text_over_the_bound_is_not_parsed_as_a_date(monkeypatch: pytest.MonkeyPatch):
+    from deploy_vii.inputs import portfolio_export
+
+    seen: list[str] = []
+    monkeypatch.setattr(portfolio_export, "read_date", lambda cell: seen.append(cell.text))
+    for length in (41, 1_000_000):
+        text = "1" * length
+        value = rv_book._value("Maturity", portfolio_export.Cell(text))
+        assert value == RvValue(None, token=text)
+    assert seen == []
+    rv_book._value("Maturity", portfolio_export.Cell("14-Feb-28"))
+    assert seen == ["14-Feb-28"]
+
+
+def test_a_token_with_extra_spaces_is_still_a_token_and_is_kept_as_written():
+    text = "#N/A Field  Not Applicable"
+    row = parse_rv_book(one_row(Company=text), read_at=ONE).tab("tab").rows[0]
+    assert row.values["Company"] == RvValue(None, token=text)
