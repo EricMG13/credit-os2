@@ -1048,7 +1048,9 @@ def _immediate_statement_issue(
         side = "current" if scope[1].lower() == "current" else "prior"
     claim = text[scope.end() :] if scope else text
     if side in sides:
-        if _unmarked(sentence) in cited:
+        # With both runs cited, a copied figure with no run scope does not say whose it is.
+        unbound = len(sides) > 1 and not scope and _figures(claim, counts=False)
+        if _unmarked(sentence) in cited and not unbound:
             return ""
         if (
             not scope

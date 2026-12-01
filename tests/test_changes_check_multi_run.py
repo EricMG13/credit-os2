@@ -641,3 +641,28 @@ def test_a_register_effect_checks_every_figure_after_the_difference(effect):
 def test_a_difference_with_a_reason_is_not_an_earlier_run_observation():
     claim = "Leverage fell by 0.60x as EBITDA grew."
     assert cp8_issues(_bottom_line(claim, "Credit view (CP-2), earlier run"), HISTORY_PACK)
+
+
+def test_a_paragraph_citing_both_runs_must_scope_a_copied_figure():
+    earlier = "Net debt / EBITDA is 5.17x."
+    current = "Net debt / EBITDA is 4.88x."
+    scoped = "Earlier issuance raised 811.40 GBP millions."
+    sources = {
+        ("prior", "CP-2"): f"## Findings\n\n{earlier}\n\n{scoped}\n",
+        ("current", "CP-2"): f"## Findings\n\n{current}\n",
+    }
+    both = "Credit view (CP-2); Credit view (CP-2), earlier run"
+
+    def issues(claim, basis):
+        return cp8_issues(
+            _bottom_line(claim, basis),
+            HISTORY_PACK,
+            tuple(sources.values()),
+            source_handoffs=sources,
+        )
+
+    assert issues(f"{earlier} {current}", both)
+    assert issues(earlier, both)
+    assert not issues(scoped, both)
+    assert not issues(earlier, "Credit view (CP-2), earlier run")
+    assert not issues(current, "Credit view (CP-2)")
