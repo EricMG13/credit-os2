@@ -617,6 +617,40 @@ def test_loopback_forward_requires_flag_and_loopback_host(monkeypatch: pytest.Mo
         _https_forward("http://example.com/v1/responses", {}, {"x": 1})
 
 
+def test_invalid_worker_credential_is_refused_before_spend(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    gated = GatewayConfig(
+        db=db,
+        run="metered-run",
+        attempt="a",
+        upstream="https://up.invalid",
+        api_key="k",
+        worker_token="secret",
+    )
+    called: list[object] = []
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        called.append(1)
+        return 200, {"id": "resp", "usage": {"input_tokens": 1, "output_tokens": 1}}
+
+    status, _ = handle_responses(
+        gated, {"model": "gpt-test", "input": "hi"}, forward=forward, presented_token="wrong"
+    )
+    assert status == 401
+    assert not called
+    assert ledgers(db) == []  # nothing reserved
+
+    status, _ = handle_responses(
+        gated, {"model": "gpt-test", "input": "hi"}, forward=forward, presented_token="secret"
+    )
+    assert status == 200
+    assert called
+
+
 def test_conflicting_service_tier_is_refused_before_upstream(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0

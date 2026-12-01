@@ -23,12 +23,16 @@ python tools/dev_ledger.py --db "$DB" set-budget gpt-pilot 1000 1000      # $1.0
 python tools/dev_ledger.py --db "$DB" set-deadline gpt-pilot "$(( $(date +%s) + 900 ))"
 python tools/dev_ledger.py --db "$DB" launch gpt-pilot a 1 168 spec plan   # one attempt
 
-# Gateway holds the key; the worker gets only a disposable local credential and the gateway
-# URL. No other provider is configured, so the worker cannot fall back to direct access.
+WORKER_TOKEN="$(uuidgen)"   # disposable; the worker presents this to the gateway
+
+# Gateway holds the provider key and validates the worker's disposable credential. The
+# worker's OpenAI provider points baseURL at the gateway and uses WORKER_TOKEN as its
+# apiKey, so it cannot fall back to a direct provider.
 CREDIT_OS2_METERED_DB="$DB" \
 CREDIT_OS2_METERED_RUN=gpt-pilot \
 CREDIT_OS2_METERED_ATTEMPT=a \
 CREDIT_OS2_METERED_KEY="$GATEWAY_LOCAL_KEY" \
+CREDIT_OS2_METERED_WORKER_TOKEN="$WORKER_TOKEN" \
 CREDIT_OS2_METERED_UPSTREAM="http://127.0.0.1:<synthetic-upstream>/v1" \
 CREDIT_OS2_METERED_LOOPBACK=1 \
   python tools/dev_meter_gateway.py --port <gateway-port>
