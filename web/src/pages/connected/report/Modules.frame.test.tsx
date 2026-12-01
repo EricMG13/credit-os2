@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot, Table } from "../publishedReport";
 import type { ReportView } from "../reportView";
-import type { LeadProps } from "./leads/types";
+import type { LeadProps, ModuleSlot } from "./leads/types";
 import { Modules } from "./Modules";
 
 const lead = vi.hoisted(() => ({
@@ -106,6 +106,10 @@ it("draws the frame in reading order: header, findings beside the counter, limit
     if (at)
       expect(order[at - 1]?.compareDocumentPosition(item)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   const header = screen.getByRole("region", { name: "Fundamental credit" });
+  expect(within(header).getByText("The credit is sound but thin.")).not.toBeVisible();
+  within(header)
+    .getAllByText("Bottom line", { selector: "summary" })
+    .forEach((summary) => fireEvent.click(summary));
   expect(within(header).getByText("The credit is sound but thin.")).toBeVisible();
   expect(within(header).getByText("Cover is the risk.")).toBeVisible();
   expect(within(header).getByText("Credit · stage 3 of 5")).toBeVisible();
@@ -115,10 +119,15 @@ it("numbers the key findings and puts contrary evidence on the counter surface",
   page(written);
   const findings = screen.getByRole("region", { name: "Key findings" });
   const items = within(findings).getAllByRole("listitem");
-  expect(items.map((item) => item.textContent)).toEqual([
-    expect.stringMatching(/^01Cover is 3\.1x\./),
-    expect.stringMatching(/^02Liquidity lasts to 2028\./),
-  ]);
+  const bodies = ["Cover is 3.1x.", "Liquidity lasts to 2028."];
+  items.forEach((item, index) => {
+    const content = within(item);
+    expect(content.getByText(String(index + 1).padStart(2, "0"))).toBeVisible();
+    const body = content.getByText(bodies[index] ?? "");
+    expect(body).not.toBeVisible();
+    fireEvent.click(content.getByText("Key findings", { selector: "summary" }));
+    expect(body).toBeVisible();
+  });
   expect(screen.getByRole("region", { name: /^Contrary evidence/ })).toHaveClass("bg-info-fill");
 });
 
@@ -177,6 +186,7 @@ it("draws a blocked module as not assessable with the reason as written", () => 
   const header = screen.getByRole("region", { name: "Fundamental credit" });
   expect(header).toHaveClass("border-dashed");
   expect(within(header).getByText("Not assessable")).toBeVisible();
+  fireEvent.click(within(header).getByText("Bottom line", { selector: "summary" }));
   expect(
     within(header).getByText("Not assessable: the executed documents were not supplied."),
   ).toBeVisible();
@@ -280,4 +290,114 @@ it("draws no empty well for a limitation that holds only its Basis line", () => 
   const limits = screen.getByRole("region", { name: "Limitations of this module" });
   expect(within(limits).getAllByRole("listitem")).toHaveLength(1);
   expect(within(limits).getByText("One period only.")).toBeVisible();
+});
+
+it("keeps a declared module's slots in order across handoff shapes and lists unused sections in Records", () => {
+  const slots: ModuleSlot[] = [
+    {
+      id: "leverage",
+      label: "Leverage",
+      title: "Net leverage",
+      read({ entry }) {
+        const selected = entry.sections.find(({ heading }) =>
+          ["Metric table", "Legacy leverage"].includes(heading),
+        );
+        const block = selected?.blocks.find((item) => item.type === "table");
+        return selected && block
+          ? { content: block.rows[0]?.cells[1], sectionLines: [selected.line] }
+          : null;
+      },
+    },
+    {
+      id: "outlook",
+      label: "Outlook",
+      title: "Outlook by horizon",
+      read: () => null,
+    },
+  ];
+  lead.current = Object.assign(() => <p>Legacy body</p>, { slots });
+  const assertOrder = () => {
+    const nav = within(screen.getByRole("list", { name: "On this page" }));
+    return nav.getAllByRole("button").map((button) => button.querySelector("span")?.textContent);
+  };
+  const first = page(written);
+  const header = screen.getByRole("region", { name: "Fundamental credit" });
+  const limitation = within(header).getByRole("button", { name: "1 limitation" });
+  expect(limitation).toHaveAttribute("data-trace-state", "limitation");
+  fireEvent.click(limitation);
+  const pane = within(screen.getByRole("dialog"));
+  expect(pane.getByText("Only one period was supplied.")).toBeVisible();
+  expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-31$/),
+  );
+  fireEvent.click(pane.getByRole("button", { name: "Close" }));
+  expect(screen.getByRole("region", { name: "Net leverage" })).toHaveTextContent("4.2x");
+  expect(screen.getByRole("region", { name: "Outlook by horizon" })).toHaveTextContent("–");
+  const outlook = screen.getByRole("button", { name: "Outlook · gap" });
+  fireEvent.click(outlook);
+  expect(outlook).toHaveAttribute("aria-current", "location");
+  expect(screen.getByRole("region", { name: "Outlook by horizon" })).toHaveFocus();
+  const gap = within(screen.getByRole("region", { name: "Outlook by horizon" }));
+  fireEvent.click(gap.getByRole("button", { name: /1 gap/ }));
+  expect(within(screen.getByRole("dialog")).getByText("not in this run")).toBeVisible();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show records" }));
+  expect(screen.getByRole("link", { name: "Key findings" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-5$/),
+  );
+  expect(screen.queryByText("Cover is 3.1x.")).toBeNull();
+  expect(screen.queryByText("Legacy body")).toBeNull();
+  expect(assertOrder()).toEqual(["Bottom line", "Leverage", "Outlook", "Records"]);
+
+  first.unmount();
+  page([
+    section("Findings", 2, 1),
+    section("Legacy leverage", 3, 42, [table(43, ["Metric", "FY2023"], [["Leverage", "5x"]])]),
+    section("Historical footnote", 3, 51, [text(52, "Only audited periods are included.")]),
+  ]);
+  expect(assertOrder()).toEqual(["Bottom line", "Leverage", "Outlook", "Records"]);
+  expect(screen.getByRole("region", { name: "Net leverage" })).toHaveTextContent("5x");
+  expect(screen.getByRole("button", { name: "Bottom line · gap" })).toBeVisible();
+  expect(screen.getByText("0 limitations")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Show records" }));
+  expect(screen.getByRole("link", { name: "Historical footnote" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-51$/),
+  );
+});
+
+it("counts the written limitations shown in the pane and preserves their basis", () => {
+  lead.current = Object.assign(() => null, { slots: [] });
+  page([
+    ...written.filter(({ heading }) => heading !== "Limitations"),
+    section("Limitations", 3, 30, [
+      text(
+        31,
+        "Lead: One period only\nOnly one period was supplied.\nBasis: annual-report.pdf, page 9",
+      ),
+      text(35, "Only one period was supplied."),
+      text(37, "Basis: archive.pdf, page 4"),
+      text(39, "The forward case has no refinancing assumptions."),
+    ]),
+  ]);
+
+  const header = within(screen.getByRole("region", { name: "Fundamental credit" }));
+  expect(header.queryByText("Only one period was supplied.")).toBeNull();
+  fireEvent.click(header.getByRole("button", { name: "2 limitations" }));
+
+  const pane = within(screen.getByRole("dialog"));
+  const limitations = within(pane.getByRole("region", { name: "Limitations" }));
+  expect(limitations.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "Only one period was supplied.",
+    "The forward case has no refinancing assumptions.",
+  ]);
+  const sources = within(pane.getByRole("region", { name: "Source references" }));
+  expect(sources.getByText("annual-report.pdf, page 9")).toBeVisible();
+  expect(pane.queryByText("archive.pdf, page 4")).toBeNull();
+  expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-31$/),
+  );
 });

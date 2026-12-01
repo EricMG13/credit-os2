@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../publishedReport";
 import type { ReportView } from "../reportView";
@@ -43,12 +43,17 @@ function draw(pathway: string) {
 it("names CP-L10 by the credit screening pathway's own name in the module's findings", () => {
   draw("credit_screening");
   const findings = screen.getByRole("region", { name: "Key findings" });
+  fireEvent.click(within(findings).getByText("Key findings", { selector: "summary" }));
   expect(within(findings).getByText("Credit screening flags cover.")).toBeVisible();
+  screen
+    .getAllByText("Bottom line", { selector: "summary" })
+    .forEach((summary) => fireEvent.click(summary));
   expect(screen.getByText("Credit screening sets the screen.")).toBeVisible();
   expect(screen.queryByText(/Short credit snapshot/)).toBeNull();
 });
 
 it("keeps the default name on another pathway", () => {
   draw("lite");
+  fireEvent.click(screen.getByText("Key findings", { selector: "summary" }));
   expect(screen.getByText("Short credit snapshot flags cover.")).toBeVisible();
 });
