@@ -15,14 +15,16 @@ const held = (on: boolean, path: string): SignalWrite => (on ? post(path) : remo
 export type TopicRule = { name: string; keywords: string[]; kinds: string[] };
 
 /**
- * An issuer of the watchlist as a writer gives it. An edit replaces all four, so each is always
- * sent: no aliases is an empty list, and no SEC number or library key is null.
+ * An issuer of the watchlist as a writer gives it. An Admin's edit replaces all four, so each is
+ * sent: no aliases is an empty list, and no SEC number or library key is null. A writer's form has no
+ * library key: the service keeps the stored one.
  */
 export type IssuerForm = {
   name: string;
   aliases: string[];
   cik: string | null;
-  libraryKey: string | null;
+  /** Left out by a writer: only an Admin sets, changes or clears the link, and the service keeps the stored one. */
+  libraryKey?: string | null;
 };
 
 /** The kinds of story and source a writer chooses among: the label the page draws and the key the service takes. */
