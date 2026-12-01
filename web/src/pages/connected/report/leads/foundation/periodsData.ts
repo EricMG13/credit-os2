@@ -25,12 +25,12 @@ export const dashed = (text: string) =>
 export const written = (text: string) => dashed(handoffWords(text));
 
 /** How one figure (or the lead) states one period. */
-export type PeriodState =
+type PeriodState =
   { kind: "figures" } | { kind: "gap"; reasons: string[] } | { kind: "words" } | { kind: "none" };
 
 type FigurePeriods = { figure: string; states: Record<string, PeriodState> };
 
-export type StripPeriod = {
+type StripPeriod = {
   label: string;
   year: number;
   /** "unstated": a year between two stated years that no table states. */
@@ -140,7 +140,7 @@ function figureCells(entry: OutputEntry): FigureCells[] {
 }
 
 /** A period's state from its cells: numbers, else only gaps (their words, each once), else words. */
-export function stateOf(cells: readonly (Reading | null)[]): PeriodState {
+function stateOf(cells: readonly (Reading | null)[]): PeriodState {
   const stated = cells.filter((cell): cell is Reading => cell !== null);
   if (stated.some((cell) => cell.kind === "number")) return { kind: "figures" };
   const gaps = stated.flatMap((cell) => (cell.kind === "gap" ? [written(cell.text)] : []));
