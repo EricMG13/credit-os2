@@ -6,15 +6,17 @@ import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import type { Trace } from "@/pages/library/slice";
 import { sectionTraces, traceForConfidence, traceForLine } from "../ReportContent";
 import {
+  CONFIDENCE_INPUTS,
   evidenceHref,
   evidencePath,
+  resolveEvidenceLocation,
   sectionContainsLine,
   type OutputEntry,
   type PublishedRun,
   type Snapshot,
 } from "../publishedReport";
 import { moduleState, traceKey, type ReportView } from "../reportView";
-import { CompanyProfile } from "./CompanyProfile";
+import { CompanyProfile, companyProfileContent } from "./CompanyProfile";
 import { ModuleConfidence } from "./Confidence";
 import { leadFor } from "./leads";
 import type { LeadProps, ModuleSlot } from "./leads/types";
@@ -54,7 +56,13 @@ function moduleOutput(current: ModuleItem, output: string | undefined) {
   return /^(?:0|[1-9]\d*)$/.test(output) ? current.outputs[Number(output)] : undefined;
 }
 
-function pageTraces(snapshot: Snapshot, entry: OutputEntry, index: number, pathway: string | null) {
+function pageTraces(
+  snapshot: Snapshot,
+  entry: OutputEntry,
+  index: number,
+  pathway: string | null,
+  confidence: Trace | undefined,
+) {
   const traces: Record<string, Trace> = sectionTraces(snapshot, entry, entry.sections, pathway);
   const extra = [entry.output.summary?.line, ...chartGaps(entry).map(({ line }) => line)];
   for (const line of extra) {
@@ -62,7 +70,6 @@ function pageTraces(snapshot: Snapshot, entry: OutputEntry, index: number, pathw
     const trace = traceForLine(snapshot, entry, index, line, pathway);
     if (trace) traces[traceKey(entry, line)] = trace;
   }
-  const confidence = traceForConfidence(snapshot, entry, pathway);
   if (confidence) traces[CONFIDENCE_TRACE] = confidence;
   return traces;
 }
@@ -74,7 +81,7 @@ function nextModule(view: ReportView, id: string): FrameModule | undefined {
 
 /** Everything the page draws for one module output, read once per render. */
 function pageOf(props: LeadProps) {
-  const { run, entry } = props;
+  const { run, entry, snapshot } = props;
   const pathway = run.pathway;
   const figures = moduleFigures(entry, run);
   const Lead = leadFor(entry.output.module);
@@ -93,7 +100,13 @@ function pageOf(props: LeadProps) {
     gaps.length,
   );
   const fixed = readModuleSlots(props, Lead);
-  const usedSections = fixed ? consumedSections(entry, fixed, frame) : undefined;
+  const confidenceTrace =
+    entry.output.confidence && moduleState(entry) !== "Not assessable"
+      ? traceForConfidence(snapshot, entry, pathway)
+      : undefined;
+  const usedSections = fixed
+    ? consumedSections(entry, fixed, frame, profileLines(entry, pathway), confidenceTrace)
+    : undefined;
   const records = fixed ? undefined : moduleRecords(entry, pathway);
   const hasRecords = Boolean(records?.tables.length || records?.evidence.length);
   const limitationNotes = fixed ? writtenLimitations(frame) : undefined;
@@ -108,6 +121,7 @@ function pageOf(props: LeadProps) {
     fixed,
     usedSections,
     limitationNotes,
+    confidenceTrace,
   };
 }
 
@@ -123,10 +137,18 @@ export function moduleConsumedSections(props: LeadProps) {
   return leadFor(props.entry.output.module)?.slots ? pageOf(props).usedSections : undefined;
 }
 
+function profileLines(entry: OutputEntry, pathway?: string | null) {
+  if (entry.output.module !== "CP-1A") return [];
+  const profile = companyProfileContent(entry, pathway);
+  return profile.kind === "available" ? [profile.described?.line, profile.sector?.line] : [];
+}
+
 function consumedSections(
   entry: OutputEntry,
   slots: readonly { filled: ReturnType<ModuleSlot["read"]> }[],
   frame: ReturnType<typeof moduleFrame>,
+  profile: readonly (number | undefined)[],
+  confidenceTrace: Trace | undefined,
 ) {
   const selected = new Set(slots.flatMap(({ filled }) => filled?.sectionLines ?? []));
   const bottom = frame.bottomLine;
@@ -136,9 +158,17 @@ function consumedSections(
     frame.limitations?.line,
     frame.summaryLimitation?.line,
     frame.basis?.kind === "entity" ? frame.basis.line : undefined,
+    ...profile,
   ].filter((line) => line !== undefined);
+  const confidenceLine =
+    confidenceTrace && resolveEvidenceLocation([entry], confidenceTrace.evidenceItem)?.line;
   for (const section of entry.sections) {
-    if (headerLines.some((line) => sectionContainsLine(section, line))) selected.add(section.line);
+    const confidenceInputs =
+      confidenceLine !== undefined &&
+      section.heading === CONFIDENCE_INPUTS &&
+      sectionContainsLine(section, confidenceLine);
+    if (confidenceInputs || headerLines.some((line) => sectionContainsLine(section, line)))
+      selected.add(section.line);
   }
   return selected;
 }
@@ -248,7 +278,7 @@ function ModulePage({
   const [open, setOpen] = useState<string | null>(null);
   const { figures, Lead, kinds, frame, gaps, fixed, usedSections } = page;
   const index = view.entries.indexOf(entry);
-  const traces = pageTraces(snapshot, entry, index, run.pathway);
+  const traces = pageTraces(snapshot, entry, index, run.pathway, page.confidenceTrace);
   const module = { ...current, state: moduleState(entry) };
   const next = nextModule(view, current.id);
   const active = open === null ? undefined : traces[open];

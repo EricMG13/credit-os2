@@ -17,7 +17,7 @@ import { handoffName } from "./evidenceLabels";
 import { moduleFrame } from "./moduleFrameModel";
 import { PublishedSource } from "./PublishedTrace";
 
-export const SEVERITIES = ["Critical", "Material", "Minor", "Scope limit"] as const;
+const SEVERITIES = ["Critical", "Material", "Minor", "Scope limit"] as const;
 type Severity = (typeof SEVERITIES)[number];
 type GapRecord = {
   line: number;

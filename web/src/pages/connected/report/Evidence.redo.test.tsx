@@ -522,3 +522,79 @@ it("finds a titled gap once and opens the exact row with its cited source", asyn
   expect(references.getByText(/Cited page 11/)).toBeVisible();
   expect(references.queryByRole("link", { name: /open source/i })).toBeNull();
 });
+
+it("keeps the retained TransDigm profile register out of Audit only for the selected header", async () => {
+  // TransDigm FY2024 retained replay, run 20261125-162721-01, CP-1A lines 152–156.
+  const profile: OutputEntry = {
+    ...entry,
+    output: {
+      ...entry.output,
+      id: `${issuer}/CP-1A.md`,
+      module: "CP-1A",
+      label: "Business & governance",
+      sha256: "824a503671d272fc54993a79022bfa981e138a74fa41215693c3e1b6e5a3eb11",
+    },
+    sections: [
+      {
+        heading: "company_description",
+        line: 152,
+        level: 3,
+        blocks: [
+          {
+            type: "table",
+            line: 154,
+            headers: ["Issuer", "Business description", "Country", "Sector", "Source"],
+            rows: [
+              {
+                line: 156,
+                cells: [
+                  "TransDigm Group Incorporated",
+                  "Designs, produces and supplies engineered aircraft components through TransDigm Inc. and controlled subsidiaries; Power & Control, Airframe and Non-aviation reporting segments",
+                  "United States",
+                  "Aerospace and defense components",
+                  "TDG_2024-09-30_10-K_0001260221-24-000083_tdg-20240930.htm.jsonl, pages 4–6; d887611dex101.htm.jsonl, page 1",
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const saved = { ...profile, selected: false };
+  for (const item of [profile, saved]) {
+    const audit = draw({ target: "audit", entries: [item], view: leadProps(item).view });
+    fireEvent.click(screen.getByText("Audit records"));
+    const unused = within(await screen.findByRole("region", { name: "Unused handoff sections" }));
+    const register = unused.queryByRole("link", { name: "company_description" });
+    if (item.selected) expect(register).toBeNull();
+    else
+      expect(register).toHaveAttribute(
+        "href",
+        `/report/${issuer}#evidence/${evidenceToken(saved, 152)}`,
+      );
+    audit.unmount();
+  }
+});
+
+it("keeps the retained TransDigm confidence inputs out of Audit only when the header uses them", async () => {
+  expect(markdown.split("\n")[446]).toBe("### Confidence inputs");
+  const scored: OutputEntry = {
+    ...entry,
+    output: { ...entry.output, confidence: { value: 56, band: "Low" } },
+  };
+  const unreadable = { ...scored, output: { ...scored.output, parseError: "Cannot read handoff" } };
+  for (const item of [scored, entry, unreadable]) {
+    const audit = draw({ target: "audit", entries: [item], view: leadProps(item).view });
+    fireEvent.click(screen.getByText("Audit records"));
+    const unused = within(await screen.findByRole("region", { name: "Unused handoff sections" }));
+    const inputs = unused.queryByRole("link", { name: "Confidence inputs" });
+    if (item === scored) expect(inputs).toBeNull();
+    else
+      expect(inputs).toHaveAttribute(
+        "href",
+        `/report/${issuer}#evidence/${evidenceToken(item, 447)}`,
+      );
+    audit.unmount();
+  }
+});
