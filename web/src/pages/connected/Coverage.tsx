@@ -8,7 +8,7 @@ import { displayNumber } from "@/utils/displayNumber";
 import { CleanEmptyState, CleanErrorState } from "../../clean-sheet/Limitations";
 import { PageHeader } from "../../shell/PageHeader";
 import { serviceText } from "./api";
-import { getCoverage, type Market } from "./coverageData";
+import { getCoverage } from "./coverageData";
 import { useCanStart } from "./startAction";
 import { useResource } from "./useResource";
 import { FilterRail } from "./coverage/FilterRail";
@@ -29,6 +29,7 @@ import {
   rowsOf,
   sortRows,
   type Filters,
+  type Market,
   type Reply,
 } from "./coverage/model";
 import {
@@ -74,7 +75,8 @@ const WHEN = new Intl.DateTimeFormat("en-GB", {
 });
 
 /** "As of": the market read time, with a mark when a read was missed. */
-function AsOf({ market }: { market: Market | null | undefined }) {
+function AsOf({ market, error }: { market: Market | null | undefined; error: string | null | undefined }) {
+  if (error) return <p className="cs-cov-asof">{error}</p>;
   if (!market) return <p className="cs-cov-asof">Market data: not available here</p>;
   if (market.readAt === null) return <p className="cs-cov-asof">Market data: not read yet</p>;
   return (
@@ -247,7 +249,7 @@ function Dashboard({ data: served }: { data: Reply }) {
             </span>
           )}
         </div>
-        <AsOf market={data.market} />
+        <AsOf market={data.market} error={data.marketError} />
         <label className="cs-cov-search">
           <SearchLg className="size-4" aria-hidden="true" />
           <input

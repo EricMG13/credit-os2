@@ -14,10 +14,10 @@ import {
   ratingOf,
   threeYear,
   type Column,
+  type PeriodGroup,
   type Reply,
   type Row,
 } from "./model";
-import type { PeriodGroup } from "../coverageData";
 import type { Stats } from "./coverageMath";
 
 type Props = {
@@ -112,6 +112,7 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
           <p className="text-small text-text-secondary">
             {issuer.sector ?? "Sector not recorded"} · {group.label.split(" (")[0]}
             {rating && rating.composite !== "NR" ? ` · ${rating.composite} (composite, computed)` : ""}
+            {rating?.reason ? ` · ${rating.reason}` : ""}
           </p>
         </div>
         <button type="button" className="cs-cov-open" aria-label="Close panel" onClick={onClose}>

@@ -10,15 +10,6 @@ import {
   type Field,
   type Fact,
   type Issuer,
-  type IssuerRating,
-  type Market,
-  type MarketInstrument,
-  type MarketValue,
-  type PeerEntry,
-  type Peers,
-  type PeriodGroup,
-  type PeriodGroups,
-  type TypedState,
 } from "../coverageData";
 import { changeText } from "../signal";
 import { dec, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
@@ -33,7 +24,24 @@ type NewsEntry = {
   stories: readonly { headline: string; date: string; kind: string; id: string }[];
   channel: string;
 };
-export type Reply = Coverage & { news?: Record<string, NewsEntry> };
+/** The reply's own parts, read off `Coverage` (coverageData.ts holds them unexported). */
+export type Market = NonNullable<Coverage["market"]>;
+export type MarketInstrument = Market["instruments"][number];
+export type MarketValue = MarketInstrument["dm"];
+export type IssuerRating = Market["issuers"][string];
+export type PeriodGroups = NonNullable<Coverage["periodGroups"]>;
+export type PeriodGroup = PeriodGroups["groups"][number];
+export type Peers = NonNullable<Coverage["peers"]>;
+type PeerEntry = Peers[string][string]["peers"][number];
+export type TypedState = NonNullable<Issuer["typed"]>[string];
+export type Reply = Coverage & {
+  news?: Record<string, NewsEntry>;
+  /** Set when the desk cannot give market data; readers see only this text. */
+  marketError?: string | null;
+};
+/** Seniority as the market groups it (`seniorityGroup`), else as written. */
+const seniorityOf = (item: MarketInstrument & { seniorityGroup?: string }) =>
+  item.seniorityGroup ?? item.seniority;
 
 const DATA_GROUP = "Coverage data";
 export const F_NET = "cp-1/coverage-data/net-leverage";
@@ -104,7 +112,7 @@ const sizeOf = (item: MarketInstrument): Dec | null =>
 
 /** More senior first; the larger size next; the earlier file row last (R15-6 order). */
 function bySenior(a: MarketInstrument, b: MarketInstrument) {
-  const rank = seniorityRank(a.seniority) - seniorityRank(b.seniority);
+  const rank = seniorityRank(seniorityOf(a)) - seniorityRank(seniorityOf(b));
   if (rank !== 0) return rank;
   const [x, y] = [sizeOf(a), sizeOf(b)];
   if (x !== null && y !== null) {
@@ -125,7 +133,7 @@ export function threeYear(instruments: readonly MarketInstrument[]): MarketInstr
   const top = [...instruments].sort(bySenior)[0];
   if (!top) return null;
   const same = instruments.filter(
-    (item) => seniorityRank(item.seniority) === seniorityRank(top.seniority) && item.tenor === TENOR_3Y,
+    (item) => seniorityRank(seniorityOf(item)) === seniorityRank(seniorityOf(top)) && item.tenor === TENOR_3Y,
   );
   return same.sort(bySenior)[0] ?? null;
 }
@@ -161,7 +169,7 @@ export function marketPosition(
   if (target.tenor === null) return null;
   const point = (item: MarketInstrument): MarketPoint => ({
     key: `${item.issuer}#${String(item.line)}`,
-    seniority: item.seniority,
+    seniority: seniorityOf(item),
     tenor: item.tenor ?? "",
     bucket: item.compositeBucket,
     currency: item.currency,
@@ -174,7 +182,7 @@ export function marketPosition(
   const text = marketTooltip(
     member.distance,
     group.count,
-    target.seniority,
+    seniorityOf(target),
     target.tenor,
     target.compositeBucket,
     marketUnit(measure),
@@ -195,8 +203,12 @@ export const ratingOf = (data: Reply, issuer: string): IssuerRating | undefined 
 /** The rating as one agency wrote it, or null; for `composite` the computed composite (`NR` if none). */
 function ratingValue(rating: IssuerRating | undefined, basis: RatingBasis): string | null {
   if (basis === "composite") return rating?.composite ?? "NR";
-  const found = rating?.agencies.find((item) => AGENCY[basis].test(item.agency));
-  return found?.rating ?? null;
+  const found: { rating: string; watch?: string } | undefined = rating?.agencies.find((item) =>
+    AGENCY[basis].test(item.agency),
+  );
+  if (!found) return null;
+  // The watch marker is drawn beside the rating as written (R15-27), once.
+  return found.watch && !found.rating.includes(found.watch) ? `${found.rating} ${found.watch}` : found.rating;
 }
 
 /** The five composite buckets (A-6), as the reply writes them. */
