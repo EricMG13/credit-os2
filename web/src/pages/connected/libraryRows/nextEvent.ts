@@ -7,6 +7,9 @@ import type { LoadSnapshot } from "./rowSnapshot";
 export type NextEvent = {
   /** The date as the module wrote it. */
   date: string;
+  /** The Calendar's own interval for the date, as it sorts its rows (a month, quarter or year spans its days). */
+  from: number;
+  to: number;
   name: string;
   /** The event's status as written, such as "Scheduled — Contract"; empty when none. */
   status: string;
@@ -35,6 +38,8 @@ export function nextDatedEvent(snapshot: Snapshot, folder: string): NextEvent | 
   if (first && date && name)
     return {
       date,
+      from: first.from,
+      to: first.to,
       // A module code in the event's words is drawn as the module's name, never as the code.
       name: serviceText(name),
       status: serviceText(first.cells[4] ?? ""),

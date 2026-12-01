@@ -58,6 +58,9 @@ export const shortPathway = (label: string) =>
 /** A machine date only for a full calendar day; any other module-written date is text alone. */
 const isoDay = (date: string) => (/^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined);
 
+/** An exact date keeps its day, month and year; a month, quarter or year draws in period notation. */
+const eventDateLabel = (date: string) => (isoDay(date) ? asOfDate(date) : periodLabel(date));
+
 /** One run's state as a chip: the shape and the word say it, never colour alone. */
 function StateChip({ state, pathway }: { state: RunState; pathway: string }) {
   if (state === "Delivered") {
@@ -165,7 +168,7 @@ function NextEventCell({ group, next }: { group: IssuerGroup; next: NextEventSta
           dateTime={isoDay(event.date)}
           className="cs-num shrink-0 font-medium whitespace-nowrap text-[var(--cs-ink)]"
         >
-          {asOfDate(event.date)}
+          {eventDateLabel(event.date)}
         </time>
         <span className="truncate text-[var(--cs-ink-secondary)]">{event.name}</span>
       </p>
@@ -346,7 +349,12 @@ export function IssuerRow({
           </time>
         </div>
         <span className="cs-num text-xs text-[var(--cs-ink-secondary)]">
-          {period || <span aria-label="Period not stated">–</span>}
+          {period || (
+            <>
+              <span aria-hidden="true">–</span>
+              <span className="sr-only">Period not stated</span>
+            </>
+          )}
         </span>
         <div>
           <StateChip state={group.state} pathway={pathway} />

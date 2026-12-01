@@ -67,6 +67,8 @@ it("is the earliest upcoming dated event with its date as written and its eviden
   );
   expect(found).toEqual({
     date: "2026-09-15",
+    from: Date.UTC(2026, 8, 15),
+    to: Date.UTC(2026, 8, 15),
     name: "Notes call date",
     status: "Scheduled — Contract",
     withinRecordedPeriod: false,

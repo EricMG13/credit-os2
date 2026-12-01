@@ -1,5 +1,4 @@
 import type { LibraryIndex } from "../publishedReport";
-import { reportDate } from "../issuerEntry";
 import { comparePublishedAt, type IssuerGroup } from "./group";
 import type { NextEventState } from "./nextEvent";
 
@@ -58,15 +57,11 @@ function updatedAt(group: IssuerGroup): string {
 const byName = (a: IssuerGroup, b: IssuerGroup) =>
   a.newest.name.localeCompare(b.newest.name) || a.key.localeCompare(b.key);
 
-/** The next event's calendar day, only where the module wrote a full day; otherwise none. */
-function eventDay(state: NextEventState | undefined) {
-  return state?.status === "found" ? reportDate(state.event.date) : "";
-}
-
 /**
  * The groups ordered for the shelf. "issuer": by name. "updated": newest publication first, an issuer
- * with none last. "next": earliest next event first, equal dates by the event's label then issuer;
- * an issuer with no upcoming date, or one the module wrote without a full day, last by name.
+ * with none last. "next": earliest next event first by the Calendar's own interval (from, then to, so a
+ * month, quarter or year sorts inside its span), equal intervals by the event's label then issuer; an
+ * issuer with no upcoming date last, by name.
  */
 export function sortGroups(
   groups: readonly IssuerGroup[],
@@ -77,16 +72,20 @@ export function sortGroups(
   if (by === "issuer") return sorted.sort(byName);
   if (by === "updated")
     return sorted.sort((a, b) => comparePublishedAt(updatedAt(b), updatedAt(a)) || byName(a, b));
+  const eventOf = (group: IssuerGroup) => {
+    const state = nextOf(group);
+    return state?.status === "found" ? state.event : undefined;
+  };
   return sorted.sort((a, b) => {
-    const left = eventDay(nextOf(a));
-    const right = eventDay(nextOf(b));
-    if (left !== right) return left === "" ? 1 : right === "" ? -1 : left.localeCompare(right);
-    if (left === "") return byName(a, b);
-    const names = (g: IssuerGroup) => {
-      const state = nextOf(g);
-      return state?.status === "found" ? state.event.name : "";
-    };
-    return names(a).localeCompare(names(b)) || byName(a, b);
+    const left = eventOf(a);
+    const right = eventOf(b);
+    if (!left || !right) return left ? -1 : right ? 1 : byName(a, b);
+    return (
+      left.from - right.from ||
+      left.to - right.to ||
+      left.name.localeCompare(right.name) ||
+      byName(a, b)
+    );
   });
 }
 
@@ -104,7 +103,8 @@ export function sectionsOf(
         : group.pathway || group.newest.title || "Pathway not recorded";
     sections.set(heading, [...(sections.get(heading) ?? []), group]);
   }
+  const unrecorded = new Set(["Sector not recorded", "Pathway not recorded"]);
   return [...sections]
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => Number(unrecorded.has(a)) - Number(unrecorded.has(b)) || a.localeCompare(b))
     .map(([heading, rows]) => ({ heading, groups: rows }));
 }

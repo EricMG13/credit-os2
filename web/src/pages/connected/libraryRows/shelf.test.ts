@@ -82,9 +82,20 @@ const index = (news?: ShelfIndex["news"]): ShelfIndex => ({
 
 const groups = (news?: ShelfIndex["news"]) => groupIssuers(index(news));
 const named = (list: ReturnType<typeof groups>) => list.map((group) => group.newest.name);
-const found = (date: string, name: string): NextEventState => ({
+// The Calendar's interval for the written date, as hand-written UTC milliseconds.
+const day = (y: number, m: number, d: number) => Date.UTC(y, m - 1, d);
+const found = (date: string, name: string, from: number, to = from): NextEventState => ({
   status: "found",
-  event: { date, name, status: "", withinRecordedPeriod: false, href: "", unplaced: false },
+  event: {
+    date,
+    from,
+    to,
+    name,
+    status: "",
+    withinRecordedPeriod: false,
+    href: "",
+    unplaced: false,
+  },
 });
 
 it("links each row to Coverage with its issuer key selected", () => {
@@ -154,8 +165,8 @@ it("sorts by last updated, newest publication first, an issuer with none publish
 it("sorts by next event date; equal dates by label then issuer; unavailable and unreadable dates last", () => {
   const next = (group: { newest: { name: string } }): NextEventState | undefined =>
     ({
-      "TransDigm Group Incorporated": found("2026-12-15", "Maturity"),
-      "Northbridge Synthetic Group": found("2026-12-15", "Coupon"),
+      "TransDigm Group Incorporated": found("2026-12-15", "Maturity", day(2026, 12, 15)),
+      "Northbridge Synthetic Group": found("2026-12-15", "Coupon", day(2026, 12, 15)),
       "Halden Aerostructures": { status: "none" },
     })[group.newest.name] as NextEventState;
   expect(named(sortGroups(groups(), "next", next))).toEqual([
@@ -165,14 +176,27 @@ it("sorts by next event date; equal dates by label then issuer; unavailable and 
   ]);
   const earlier = (group: { newest: { name: string } }): NextEventState | undefined =>
     group.newest.name === "Halden Aerostructures"
-      ? found("2026-12-01", "Call")
-      : found("2027-01-10", "Maturity");
+      ? found("2026-12-01", "Call", day(2026, 12, 1))
+      : found("2027-01-10", "Maturity", day(2027, 1, 10));
   expect(named(sortGroups(groups(), "next", earlier))[0]).toBe("Halden Aerostructures");
   const written = (group: { newest: { name: string } }): NextEventState | undefined =>
     group.newest.name === "Halden Aerostructures"
-      ? found("2026", "Year only")
-      : found("2027-01-10", "Maturity");
-  expect(named(sortGroups(groups(), "next", written)).at(-1)).toBe("Halden Aerostructures");
+      ? found("2027", "Year only", day(2027, 1, 1), day(2027, 12, 31))
+      : found("2027-01-10", "Maturity", day(2027, 1, 10));
+  // 2027 spans 1 Jan to 31 Dec 2027: it starts before 10 Jan 2027, so it sorts first.
+  expect(named(sortGroups(groups(), "next", written))[0]).toBe("Halden Aerostructures");
+  // The same from: the shorter span first.
+  const tie = (group: { newest: { name: string } }): NextEventState | undefined =>
+    group.newest.name === "Halden Aerostructures"
+      ? found("2027-Q1", "Quarter", day(2027, 1, 1), day(2027, 3, 31))
+      : group.newest.name === "Northbridge Synthetic Group"
+        ? found("2027-01-01", "Day", day(2027, 1, 1))
+        : found("2027", "Year", day(2027, 1, 1), day(2027, 12, 31));
+  expect(named(sortGroups(groups(), "next", tie))).toEqual([
+    "Northbridge Synthetic Group",
+    "Halden Aerostructures",
+    "TransDigm Group Incorporated",
+  ]);
 });
 
 it("groups by sector and by pathway with interleaved issuers, keeping the chosen sort inside each", () => {
@@ -218,4 +242,30 @@ it("gives every run its own state: published runs delivered, a run with no publi
   ]);
   const preview = groupIssuers({ ...unpublishedNewer, preview: { reason: "Test preview." } });
   expect(preview.flatMap((group) => [...group.runStates])[1]).toEqual(["h-2025", "Test preview"]);
+});
+
+it("puts the not-recorded group last when grouped by sector or by pathway", () => {
+  const list = groups();
+  const blank = list.map((group) => ({
+    ...group,
+    pathway: "",
+    newest: {
+      ...group.newest,
+      title: "",
+      sector: group.newest.name.startsWith("H") ? "" : "Zebra",
+    },
+  }));
+  expect(sectionsOf(blank, "sector").map(({ heading }) => heading)).toEqual([
+    "Zebra",
+    "Sector not recorded",
+  ]);
+  expect(sectionsOf(blank, "pathway").map(({ heading }) => heading)).toEqual([
+    "Pathway not recorded",
+  ]);
+  const mixed = list.map((group, i) => ({
+    ...group,
+    pathway: i === 0 ? "" : group.pathway,
+    newest: { ...group.newest, title: i === 0 ? "" : group.newest.title },
+  }));
+  expect(sectionsOf(mixed, "pathway").at(-1)?.heading).toBe("Pathway not recorded");
 });
