@@ -403,3 +403,67 @@ def test_with_news_adds_the_key_only_when_signal_answered() -> None:
     answered = library_cards.with_news(payload, SIGNAL_NEWS)
     assert answered["news"]["transdigm-group-incorporated"]["count7d"] == 3
     assert "news" not in payload
+
+
+# R18-3: the `/connected/library` reply carries Signal's news where a Signal store links an issuer.
+def _signal_store(root: Any, linked_key: str | None, stories: int) -> None:
+    from contextlib import closing
+    from datetime import UTC, datetime, timedelta
+
+    from deploy_workflow.signal import issuers, store
+
+    with closing(store.open_db(root)) as db:
+        issuer = issuers.add_issuer(
+            db, issuers.Form("Signal Name Differs", (), library_key=linked_key), "Mara L"
+        )
+        with db:
+            source = db.execute(
+                "INSERT INTO sources(name, kind, url, state, proposed_by, created_at)"
+                " VALUES('S', 'news', 'https://n.example/', 'approved', 'x', ?)",
+                (datetime.now(UTC).isoformat(),),
+            ).lastrowid
+            for number in range(stories):
+                at = (datetime.now(UTC) - timedelta(days=1, minutes=number)).isoformat()
+                story = db.execute(
+                    "INSERT INTO stories(source_id, title, link, link_key, title_key,"
+                    " published_at, fetched_at, summary) VALUES(?, ?, ?, ?, ?, ?, ?, '')",
+                    (
+                        source,
+                        f"t{number}",
+                        f"https://n.example/{number}",
+                        f"l{number}",
+                        f"t{number}",
+                        at,
+                        at,
+                    ),
+                ).lastrowid
+                db.execute(
+                    "INSERT INTO issuer_stories(issuer_id, story_id) VALUES(?, ?)",
+                    (issuer, story),
+                )
+
+
+def test_library_reply_carries_news_for_an_issuer_a_signal_store_links(tmp_path: Any) -> None:
+    layout = publication(tmp_path / "pub", [("CP-2", "Stable.")])
+    signal_root = tmp_path / "sig"
+    _signal_store(signal_root, "issuer", stories=2)
+    body = _library_index(layout, signal_root).body
+    assert body["news"] == {
+        "issuer": {
+            "count7d": 2,
+            "flag": None,
+            "latest": body["news"]["issuer"]["latest"],
+        }
+    }
+    assert body["news"]["issuer"]["latest"]["headline"] == "t0"
+
+
+def test_library_reply_has_no_news_for_an_unlinked_issuer_or_without_a_store(
+    tmp_path: Any,
+) -> None:
+    layout = publication(tmp_path / "pub", [("CP-2", "Stable.")])
+    signal_root = tmp_path / "sig"
+    _signal_store(signal_root, None, stories=2)
+    assert _library_index(layout, signal_root).body["news"] == {}
+    assert "news" not in _library_index(layout, tmp_path / "no-store").body
+    assert "news" not in _library_index(layout).body

@@ -128,7 +128,13 @@ export function comparePublishedAt(
  */
 export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[] {
   const filtered = pathway !== "all";
-  return [...issuerGroups(index)].flatMap(([key, items]) => {
+  return [...issuerGroups(index)].flatMap(([key, group]) => {
+    // A run the service has not verified as published stays in its issuer's row, with its own
+    // state, but has no report to open or to stand for the issuer.
+    const items = group.map(({ catalogue, run }) => ({
+      catalogue,
+      run: run?.publicationVerified === false ? undefined : run,
+    }));
     const candidates = filtered
       ? items.filter(
           ({ run, catalogue }) => runPathway(run ?? { pathway: null }, catalogue) === pathway,

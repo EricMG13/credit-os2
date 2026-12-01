@@ -55,6 +55,7 @@ from . import (
     signal_host,
     sources,
 )
+from . import library_cards
 from .library_cards import lead_summary, not_assessable_modules
 
 PROJECT = Path(__file__).resolve().parent.parent
@@ -135,7 +136,10 @@ def _report_metadata(workspace: dict[str, Any], record: dict[str, Any], key: str
     }
 
 
-def _library_index(layout: Layout) -> http_base.Reply:
+LIBRARY_PATH = "/connected/library"
+
+
+def _library_index(layout: Layout, signal_root: Path | None = None) -> http_base.Reply:
     snapshot = admission.published(layout)
     if snapshot is None:
         return http_base.Reply(200, None)
@@ -153,14 +157,15 @@ def _library_index(layout: Layout) -> http_base.Reply:
         {field: value for field, value in run.items() if field != "files"}
         for run in visible["catalogue"].get("real", [])
     ]
+    payload = {
+        "catalogue": {"real": listed},
+        "workspace": {"runs": runs},
+        "preview": visible.get("preview"),
+    }
+    # News by Library key where Signal holds a store (live mode); no store, no `news` key.
+    news = screens.signal_news(signal_root, _library_issuers(layout), datetime.now(UTC))
     return http_base.Reply(
-        200,
-        {
-            "catalogue": {"real": listed},
-            "workspace": {"runs": runs},
-            "preview": visible.get("preview"),
-        },
-        {"Cache-Control": "no-store"},
+        200, library_cards.with_news(payload, news), {"Cache-Control": "no-store"}
     )
 
 
@@ -362,7 +367,7 @@ def _connected_reply(
         return http_base.Reply(200, answer)
     if match := RUN_ACTIVITY.fullmatch(path):  # one run by its ID, or the runs in progress
         return run_activity.reply(layout, match[1]) if match[1] else run_activity.listing(layout)
-    if path == "/connected/library":
+    if path == LIBRARY_PATH:
         return _library_index(layout)
     if path == "/connected/snapshot":
         folder = _scope_query(url.query)
@@ -607,6 +612,9 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     signal_host.divert(routes.signal, handler, url)
     _auth_me(handler.accounts, path, handler.account, local=handler.local_user_id is not None)
     run_access = _run_access(handler.accounts, handler.account)
+    if url.path == LIBRARY_PATH:  # the one connected reply that reads Signal's store
+        signal_root = routes.signal.loop.root if routes.signal is not None else None
+        raise _library_index(handler._layout, signal_root)
     reply = _connected_reply(handler._layout, url, routes.context, routes.caps, run_access)
     if reply is not None:
         raise reply
