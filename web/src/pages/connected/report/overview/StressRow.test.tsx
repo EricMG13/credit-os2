@@ -654,9 +654,10 @@ it("gives other pages the base fixture's panels, cases and notes in this shape",
   expect(data?.line).toBe(106);
 });
 
-// Verbatim from the replayed TDG CP-2A stressed-metrics table: FCF / debt is stated as a unitless
-// fraction under no unit bracket, so it is stated and not drawn.
-it("says a stated unitless fraction is stated and not drawn, with no empty axis", () => {
+// Verbatim from the replayed TDG CP-2A stressed-metrics table: "FCF / debt, fraction" declares its
+// unit, so it is drawn on its own scale as the Downside page draws it. A bare number under a
+// label with no unit stays "Stated, not drawn" (StressRow.round1.test.tsx, C4-1).
+it("draws a fraction the handoff declares, as the Downside page does", () => {
   render(
     <StressRow
       {...rowProps([
@@ -676,18 +677,14 @@ it("says a stated unitless fraction is stated and not drawn, with no empty axis"
   const tile = downsideTile();
   const panel = tile.querySelector('[data-panel="FCF / debt, fraction"]');
   expect(panel).not.toBeNull();
-  expect(panel).not.toHaveTextContent("No figure");
-  expect(panel).toHaveTextContent("Stated, not drawn");
+  expect(panel).not.toHaveTextContent(/No figure|Stated, not drawn/);
   const readings = within(tile)
     .getAllByRole("img")
     .map((figure) => figure.getAttribute("aria-label") ?? "")
     .join(" ");
-  expect(readings).toContain("FCF / debt, fraction stated, not drawn");
-  expect(readings).not.toMatch(/FCF \/ debt, fraction no figure/);
+  expect(readings).not.toMatch(/FCF \/ debt, fraction (?:stated, not drawn|no figure)/);
   // The full value stays in the note beneath.
   expect(tile).toHaveTextContent("0.075562700964630225080385852090032154341");
-  // No scale is drawn for a panel with nothing placed on it.
-  expect(panel?.querySelectorAll("[data-axis] text")).toHaveLength(0);
 });
 
 it("S17-2-1 says why a case named in the key has no figure", () => {
