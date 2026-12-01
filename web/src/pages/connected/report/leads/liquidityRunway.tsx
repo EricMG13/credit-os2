@@ -10,7 +10,7 @@ import { statedGap, TableRegion, Trace } from "./parts";
 import {
   CELL_IN_EVIDENCE,
   chartOf,
-  columnOf,
+  uniqueColumnOf,
   leadHref,
   readerCell,
   registerTable,
@@ -21,7 +21,7 @@ import type { LeadProps, ModuleSlotContent } from "./types";
 export const RUNWAY = "Cash runway";
 
 function namedRow(table: Table, id: string, name: string) {
-  const at = columnOf(table, id);
+  const at = uniqueColumnOf(table, id);
   return table.rows.filter(({ cells }) => cells[at]?.trim().toLowerCase() === name);
 }
 
@@ -35,7 +35,7 @@ function runwayReading(entry: OutputEntry) {
   const [row] = chosen;
   if (!row) return null;
   if (chosen.length !== 1) return { line: table.line, gap: "More than one cash runway is stated." };
-  const cell = (name: string) => row.cells[columnOf(table, name)]?.trim() ?? "";
+  const cell = (name: string) => row.cells[uniqueColumnOf(table, name)]?.trim() ?? "";
   const written = cell(fromCoverage ? "Value" : "Result");
   const unit = fromCoverage ? cell("Unit") : "months";
   const reading = readCell(written);

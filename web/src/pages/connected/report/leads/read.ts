@@ -65,7 +65,7 @@ export function registerTable(entry: OutputEntry, id: string, headers: readonly 
 }
 
 /** A column's index by its header, in any letter case; -1 when the table has none or two. */
-export function columnOf(table: Pick<Table, "headers">, name: string) {
+export function uniqueColumnOf(table: Pick<Table, "headers">, name: string) {
   const at = table.headers.flatMap((header, index) =>
     header.trim().toLowerCase() === name.toLowerCase() ? [index] : [],
   );
@@ -429,7 +429,7 @@ export function eventsOf(entry: OutputEntry, lane: string): Lane | null {
       line: table.rowLines?.[event.index] ?? table.line,
     }));
   const placed = new Set(records.map((event) => event.index));
-  const [date, event] = ["Event date", "Event"].map((name) => columnOf(table, name));
+  const [date, event] = ["Event date", "Event"].map((name) => uniqueColumnOf(table, name));
   const unplaced = table.rows.flatMap((cells, index) =>
     placed.has(index)
       ? []

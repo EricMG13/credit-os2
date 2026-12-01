@@ -23,7 +23,7 @@ import {
 import {
   chartOf,
   chartsStartingWith,
-  columnOf,
+  uniqueColumnOf,
   leadHref,
   readerCell,
   readerCellOf,
@@ -73,8 +73,8 @@ function unpublishedPlaceholder(title: string, chart: Chart, read: BridgeRead) {
 /** The fulcrum as the module's register states it (a figure or its own stated gap), else null. */
 function Fulcrum({ entry }: { entry: Entry }) {
   const table = registerTable(entry, "T4E.6", ["fulcrum class/range"]);
-  const at = table ? columnOf(table, "fulcrum class/range") : -1;
-  const range = table ? columnOf(table, "scenario/EV range") : -1;
+  const at = table ? uniqueColumnOf(table, "fulcrum class/range") : -1;
+  const range = table ? uniqueColumnOf(table, "scenario/EV range") : -1;
   // Each fulcrum is stated for its own scenario or value range: print that range with it.
   const stated = (table?.rows ?? [])
     .map(({ cells }) => ({
@@ -183,7 +183,7 @@ const NO_RECOVERY = "This page could not read the recovery by class.";
 const RECOVERY_COLUMNS = ["Class", "Scenario", "Claim", "Recovery", "Recovery %"] as const;
 
 function recoveries(table: SourceTable) {
-  const at = RECOVERY_COLUMNS.map((name) => columnOf(table, name));
+  const at = RECOVERY_COLUMNS.map((name) => uniqueColumnOf(table, name));
   if (at.some((column) => column < 0)) return null;
   const [name = 0, scenario = 1, claim = 2, recovery = 3, percent = 4] = at;
   const scope = table.rows.flatMap((row) => [row[claim] ?? "", row[recovery] ?? ""]);
@@ -344,8 +344,8 @@ function PlanTreatment({ entry, href, span }: { entry: Entry; href: Href; span: 
         reason="This page could not read the plan treatment."
       />
     );
-  const path = columnOf(table, "path");
-  const fields = PLAN_FIELDS.map((field) => ({ field, at: columnOf(table, field) })).filter(
+  const path = uniqueColumnOf(table, "path");
+  const fields = PLAN_FIELDS.map((field) => ({ field, at: uniqueColumnOf(table, field) })).filter(
     ({ at }) => at >= 0,
   );
   return (

@@ -25,7 +25,7 @@ import { slotSections } from "./foundation/financialSlots";
 import { datedSlot, slotPassages } from "./kit/slotContent";
 import { displayNumber } from "@/utils/displayNumber";
 import {
-  columnOf,
+  uniqueColumnOf,
   leadHref,
   leadingMillions,
   readerCell,
@@ -75,8 +75,8 @@ const stated = (text: string) => Boolean(text) && !/^[—–-]$/.test(text) && !
  * The headline is the first row that states a result.
  */
 function sensitivityRows(table: Table) {
-  const label = columnOf(table, "Sensitivity");
-  const impact = columnOf(table, "Estimated Cash Impact");
+  const label = uniqueColumnOf(table, "Sensitivity");
+  const impact = uniqueColumnOf(table, "Estimated Cash Impact");
   const rows = table.rows.map(({ line, cells }) => {
     const written = cells[impact] ?? "";
     const text = readerCell(written);
@@ -216,8 +216,8 @@ const HEDGED = "Hedged and unhedged floating-rate debt";
 
 /** T2F.4's hedged and unhedged floating-rate debt: one bar of the two stated amounts. */
 function HedgedTile({ table, href }: { table: Table; href: Href }) {
-  const metric = columnOf(table, "Metric");
-  const amount = columnOf(table, "Amount");
+  const metric = uniqueColumnOf(table, "Metric");
+  const amount = uniqueColumnOf(table, "Amount");
   const row = (name: string) => {
     const matches = table.rows.filter(
       ({ cells }) => cells[metric]?.trim().toLowerCase() === name.toLowerCase(),

@@ -8,7 +8,7 @@ import { MarkSwatch, SWATCH } from "./kit/marks/Legend";
 import { Beside, KeyValues, LeadFigure, LeadGap, MapTile, Trace } from "./parts";
 import {
   chartOf,
-  columnOf,
+  uniqueColumnOf,
   leadHref,
   mapOf,
   readerCell,
@@ -138,8 +138,8 @@ function Baskets({ entry, href, span }: { entry: LeadProps["entry"]; href: Href;
         reason="This page could not read the baskets and capacity."
       />
     );
-  const name = columnOf(table, "Basket / Test");
-  const fields = BASKET_FIELDS.map((field) => ({ field, at: columnOf(table, field) })).filter(
+  const name = uniqueColumnOf(table, "Basket / Test");
+  const fields = BASKET_FIELDS.map((field) => ({ field, at: uniqueColumnOf(table, field) })).filter(
     ({ at }) => at >= 0,
   );
   return (

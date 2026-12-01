@@ -5,7 +5,7 @@ import { slotSections } from "./foundation/financialSlots";
 import { tableUnder } from "./kit/tables";
 import { datedSlot, slotPassages } from "./kit/slotContent";
 import { Trace } from "./parts";
-import { columnOf, drawsNothing, leadHref, readerCell, registerTable } from "./read";
+import { uniqueColumnOf, drawsNothing, leadHref, readerCell, registerTable } from "./read";
 import type { LeadProps, ModuleSlot } from "./types";
 
 type Answer = {
@@ -33,13 +33,13 @@ function lockedQuestions(entry: OutputEntry) {
   const results = registerTable(entry, "TDR.3", ["question_id", "answer_state", "answer"]);
   if (!brief || !results) return null;
 
-  const idAt = columnOf(brief, "question_id");
-  const textAt = columnOf(brief, "text");
-  const answerIdAt = columnOf(results, "question_id");
-  const answerAt = columnOf(results, "answer");
-  const stateAt = columnOf(results, "answer_state");
-  const contraryAt = columnOf(results, "contrary");
-  const uncertaintyAt = columnOf(results, "uncertainty");
+  const idAt = uniqueColumnOf(brief, "question_id");
+  const textAt = uniqueColumnOf(brief, "text");
+  const answerIdAt = uniqueColumnOf(results, "question_id");
+  const answerAt = uniqueColumnOf(results, "answer");
+  const stateAt = uniqueColumnOf(results, "answer_state");
+  const contraryAt = uniqueColumnOf(results, "contrary");
+  const uncertaintyAt = uniqueColumnOf(results, "uncertainty");
   if ([idAt, textAt, answerIdAt, answerAt, stateAt].some((index) => index < 0)) return null;
 
   const indexed = new Map<string, Row | null>();
@@ -80,8 +80,8 @@ function lockedQuestions(entry: OutputEntry) {
 function executiveQuestions(entry: OutputEntry) {
   const table = tableUnder(entry, "Executive answer");
   if (!table) return null;
-  const questionAt = columnOf(table, "Question");
-  const answerAt = columnOf(table, "Answer");
+  const questionAt = uniqueColumnOf(table, "Question");
+  const answerAt = uniqueColumnOf(table, "Answer");
   if (questionAt < 0 || answerAt < 0) return null;
   const questions = table.rows.flatMap((row): Question[] => {
     const text = value(row, questionAt);

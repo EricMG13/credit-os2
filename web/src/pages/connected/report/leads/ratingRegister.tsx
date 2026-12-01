@@ -2,7 +2,7 @@ import { MissingValue } from "@/components/gap/MissingValue";
 import { periodLabel } from "@/utils/periodLabel";
 import type { Table } from "../../publishedReport";
 import { LeadFigure, statedGap, Trace } from "./parts";
-import { CELL_IN_EVIDENCE, columnOf, readerCell } from "./read";
+import { CELL_IN_EVIDENCE, uniqueColumnOf, readerCell } from "./read";
 import { sourceOf, writtenTable } from "./written";
 
 export const REGISTER = "Rating register";
@@ -18,13 +18,13 @@ function present(text: string) {
 
 function ratingRows(table: Table) {
   const headers = {
-    agency: columnOf(table, "agency"),
-    scope: columnOf(table, "issuer/instrument"),
-    rating: columnOf(table, "rating"),
-    outlook: columnOf(table, "outlook/watch"),
-    date: columnOf(table, "effective date"),
-    status: columnOf(table, "status"),
-    notches: columnOf(table, "notches to next trigger"),
+    agency: uniqueColumnOf(table, "agency"),
+    scope: uniqueColumnOf(table, "issuer/instrument"),
+    rating: uniqueColumnOf(table, "rating"),
+    outlook: uniqueColumnOf(table, "outlook/watch"),
+    date: uniqueColumnOf(table, "effective date"),
+    status: uniqueColumnOf(table, "status"),
+    notches: uniqueColumnOf(table, "notches to next trigger"),
   };
   return table.rows.map(({ cells, line }) => {
     const cell = (column: number) => readerCell(cells[column] ?? "");
