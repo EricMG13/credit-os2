@@ -132,3 +132,32 @@ def test_peers_rate_bucket_falls_back_to_the_run_start_composite(
     monkeypatch.setattr(coverage.coverage_peers, "peers_reply", spy)
     assert coverage.coverage(_publication()) is not None  # preview: no desk, no market
     assert seen["buckets"] == {"id:northbridge": "B", "id:vsat": "NR"}  # B+ -> bucket B
+
+
+def test_placeholder_sector_is_sent_as_null() -> None:
+    publication = _publication()
+    publication["workspace"]["runs"]["nb1"]["sector"] = "Unclassified"
+    publication["workspace"]["runs"]["vs1"]["sector"] = "Satellites"
+    reply = coverage.coverage(publication)
+    assert reply is not None
+    assert {i["key"]: i["sector"] for i in reply["issuers"]} == {
+        "id:northbridge": None,
+        "id:vsat": "Satellites",
+    }
+
+
+def test_a_desk_store_error_sends_market_null_and_the_rest(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import sqlite3
+
+    class Broken:
+        def snapshot(self) -> None:
+            raise sqlite3.DatabaseError("database disk image is malformed")
+
+    with caplog.at_level("ERROR"):
+        reply = coverage.coverage(_publication(), desk=Broken(), signal_root=Path("."))  # type: ignore[arg-type]
+    assert reply is not None
+    assert reply["market"] is None and reply["marketError"] == "market data unavailable"
+    assert [i["key"] for i in reply["issuers"]] == ["id:northbridge", "id:vsat"]
+    assert "malformed" in caplog.text

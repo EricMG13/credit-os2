@@ -13,12 +13,14 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from deploy_vii.inputs.portfolio_export import Cell, read_date
 from deploy_workflow.market_file import MarketIssuer, MarketRow, match_market_rows
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
 
 NR = "NR"
 RUN_START = "entered at run start"
 NO_MATURITY = "maturity not stated"
+UNREAD_MATURITY = "maturity not read"
 NO_READ_TIME = "read time not stated"
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
 # The agencies, the file's columns for each, and the written unit of each measure.
@@ -31,17 +33,45 @@ _UNITS = {"yield": "%", "dm": "bps", "spread": "bps"}
 _PLAIN = ("price", "size")
 # One position is one notch; Moody's and S&P/Fitch share positions 1-21, so the S&P list names them.
 _SYMBOL = {n: s for s, n in COMBINED_SCALE["S&P"].items()}
-_SENIORITY = {"1l": 0, "2l": 1, "secured": 2, "unsecured": 3}
+# R15-26: the written words that mean each seniority, whole text, case-insensitive.
+_SENIORITY_WORDS = {
+    "1L": ("1l", "1st lien", "first lien"),
+    "2L": ("2l", "2nd lien", "second lien"),
+    "secured": ("secured", "senior secured", "sr secured"),
+    "unsecured": ("unsecured", "senior unsecured", "sr unsecured"),
+}
+_SENIORITY = {
+    word: (rank, name)
+    for rank, (name, words) in enumerate(_SENIORITY_WORDS.items())
+    for word in words
+}
 _OTHER = 4
+_WATCH = re.compile(r"(?P<symbol>\S+)\s+(?P<mark>\*[+-]?)")
+
+
+def seniority_rank(written: str) -> int:
+    """0 for 1L, 1 for 2L, 2 secured, 3 unsecured, 4 any other wording (R15-26)."""
+    return _SENIORITY.get(written.strip().casefold(), (_OTHER, ""))[0]
+
+
+def seniority_group(written: str) -> str:
+    """The market-group label of a written seniority: 1L, 2L, secured or unsecured for the words
+    that mean them, else the text as written (R15-26)."""
+    return _SENIORITY.get(written.strip().casefold(), (_OTHER, written))[1]
 
 
 def bucket(symbol: str) -> str:
-    """The rating bucket of an S&P/Fitch symbol: its letters without `+`/`-`; CCC, CC and C are
-    one bucket, SD and D another."""
+    """The rating bucket of an S&P/Fitch symbol (R15-23): `BBB and above` (AAA to BBB-), `BB`,
+    `B`, `CCC and below` (CCC+ to D, CC, C, SD, RD), else `NR`."""
     letters = symbol.rstrip("+-")
-    if letters in ("CC", "C"):
-        return "CCC"
-    return "D" if letters == "SD" else letters
+    if letters in ("BB", "B"):
+        return letters
+    if letters in ("CCC", "CC", "C", "SD", "RD", "D"):
+        return "CCC and below"
+    return "BBB and above" if letters in _INVESTMENT_GRADE else NR
+
+
+_INVESTMENT_GRADE = frozenset({"AAA", "AA", "A", "BBB"})
 
 
 def composite(ratings: Sequence[tuple[str, str]]) -> str:
@@ -62,9 +92,14 @@ def _mapped(
     unmapped: list[dict[str, Any]] = []
     mapped: list[tuple[str, str]] = []
     for agency, rating, at in written:
-        agencies.append({"agency": agency, "rating": rating, "date": at})
-        if rating in COMBINED_SCALE.get(agency, {}):
-            mapped.append((agency, rating))
+        entry: dict[str, Any] = {"agency": agency, "rating": rating, "date": at}
+        symbol = rating
+        if (marked := _WATCH.fullmatch(rating.strip())) is not None:
+            symbol = marked["symbol"]  # R15-27: the marker is recorded, the symbol is mapped
+            entry["watch"] = marked["mark"]
+        agencies.append(entry)
+        if symbol in COMBINED_SCALE.get(agency, {}):
+            mapped.append((agency, symbol))
         else:
             unmapped.append({"agency": agency, "rating": rating, "reason": "not on the scale"})
     return agencies, unmapped, composite(mapped)
@@ -87,13 +122,14 @@ def _add_years(day: date, years: int) -> date:
 
 def tenor(maturity: str, read_at: str | None) -> tuple[str | None, str | None]:
     """(bucket, reason). Under 3 years: maturity before read date + 3 calendar years; 3 to 5
-    years: from that date to read date + 5 years inclusive; over 5 years: after (R15-9)."""
-    if not _ISO.fullmatch(maturity):
+    years: from that date to read date + 5 years inclusive; over 5 years: after (R15-9). The
+    maturity is read by the repository's portfolio date reader (R15-25): empty is not stated, a
+    date it cannot read unambiguously is not read."""
+    if not maturity.strip():
         return None, NO_MATURITY
-    try:
-        due = date.fromisoformat(maturity)
-    except ValueError:
-        return None, NO_MATURITY
+    due = read_date(Cell(maturity.strip()))
+    if due is None:
+        return None, UNREAD_MATURITY
     if not read_at or not _ISO.match(read_at):
         return None, NO_READ_TIME
     try:
@@ -125,6 +161,7 @@ def _instrument(
         "line": row.line,
         "instrument": values["instrument"],
         "seniority": values.get("seniority", ""),
+        "seniorityGroup": seniority_group(values.get("seniority", "")),
         "currency": values.get("currency", ""),
         "maturity": maturity,
         "tenor": bucket_,
@@ -144,7 +181,7 @@ def _instrument(
         size: Decimal | None = parsed if parsed.is_finite() else None
     except InvalidOperation:
         size = None
-    return item, (_SENIORITY.get(values.get("seniority", "").casefold(), _OTHER), size)
+    return item, (seniority_rank(values.get("seniority", "")), size)
 
 
 def _senior(
