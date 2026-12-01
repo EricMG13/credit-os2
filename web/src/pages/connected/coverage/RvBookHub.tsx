@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BarChartSquare02, RefreshCw01, Upload01 } from "@untitledui/icons";
 import { CleanEmptyState, InlineLimitation } from "../../../clean-sheet/Limitations";
-import { getStandingPortfolios } from "../api";
+import { request } from "../api";
 import {
   evidenceLink,
   factsOf,
@@ -27,12 +27,35 @@ const MONTHLY_ID_LOW = 4_000;
 const MONTHLY_ID_HIGH = 7_000;
 
 type RefreshCadence = "manual" | "eod" | "2x" | "4x";
-const CADENCE_META: Record<RefreshCadence, { label: string; runsPerDay: number; note: string }> = {
-  manual: { label: "Manual only (on-demand)", runsPerDay: 1, note: "1 manual pull on demand" },
-  eod: { label: "EOD (1×/day)", runsPerDay: 1, note: "Bounded end-of-day loop (1×/day)" },
-  "2x": { label: "2×/day", runsPerDay: 2, note: "Bounded twice-daily loop" },
-  "4x": { label: "4×/day", runsPerDay: 4, note: "Bounded 4× daily loop" },
+const CADENCE_META: Record<RefreshCadence, { label: string; runsPerDay: number }> = {
+  manual: { label: "Manual only (on-demand)", runsPerDay: 1 },
+  eod: { label: "EOD (1×/day)", runsPerDay: 1 },
+  "2x": { label: "2×/day", runsPerDay: 2 },
+  "4x": { label: "4×/day", runsPerDay: 4 },
 };
+
+const RUNNER_STATUS = {
+  configured:
+    "Bloomberg runner is configured. The next authorized run using the maintained workbook performs the refresh.",
+  unconfigured: "Bloomberg runner is not configured.",
+  unavailable: "Bloomberg runner status could not be checked.",
+};
+type RunnerStatus = keyof typeof RUNNER_STATUS;
+
+async function getRunnerStatus(signal: AbortSignal): Promise<RunnerStatus> {
+  const status = await request<unknown>("/connected/sector-rv/status", { signal }).catch(
+    () => null,
+  );
+  if (
+    typeof status === "object" &&
+    status !== null &&
+    "configured" in status &&
+    typeof status.configured === "boolean"
+  ) {
+    return status.configured ? "configured" : "unconfigured";
+  }
+  return "unavailable";
+}
 
 type RvRow = {
   issuer: Issuer;
@@ -186,11 +209,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
   const [monthlyIds, setMonthlyIds] = useState(620);
   const [inspection, setInspection] = useState<CsvInspection | null>(null);
   const [checkingRefresh, setCheckingRefresh] = useState(false);
-  const [refreshReport, setRefreshReport] = useState<{
-    tone: "neutral" | "warning" | "breach";
-    summary: string;
-    detail: string;
-  } | null>(null);
+  const [runnerStatus, setRunnerStatus] = useState<RunnerStatus | null>(null);
   const refreshAbortRef = useRef<AbortController | null>(null);
 
   useEffect(
@@ -286,7 +305,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
       realtimeBdpCells: null,
       uniquePairs: null,
       bloombergErrors: [],
-      note: "XLSX workbook attached. Browser inspection reads file size only; export sheet as CSV for formula-cell counting or trigger Work PC runner via CREDIT_OS_SECTOR_RV_REFRESH_CMD.",
+      note: "XLSX workbook attached. Browser inspection reads file size only. Export the sheet as CSV to count formula cells.",
     });
   };
 
@@ -296,29 +315,10 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
     const controller = new AbortController();
     refreshAbortRef.current = controller;
     setCheckingRefresh(true);
+    setRunnerStatus(null);
     try {
-      const [contextRes, portfoliosRes] = await Promise.allSettled([
-        fetch("/connected/context", { cache: "no-store", signal: controller.signal }),
-        getStandingPortfolios(controller.signal),
-      ]);
-      if (controller.signal.aborted) return;
-      const contextStatus =
-        contextRes.status === "fulfilled"
-          ? `HTTP ${String(contextRes.value.status)}`
-          : "unreachable";
-      const standingCount =
-        portfoliosRes.status === "fulfilled" ? portfoliosRes.value.portfolios.length : null;
-      if (contextRes.status === "rejected") {
-        console.warn("RvBookHub context readiness check failed:", contextRes.reason);
-      }
-      if (portfoliosRes.status === "rejected") {
-        console.warn("RvBookHub standing portfolio check failed:", portfoliosRes.reason);
-      }
-      setRefreshReport({
-        tone: "warning",
-        summary: `Work PC Bloomberg runner (CREDIT_OS_SECTOR_RV_REFRESH_CMD) is not configured on this web server — zero market figures were modified.`,
-        detail: `Server check: /connected/context (${contextStatus}); standing portfolios (${standingCount !== null ? `${String(standingCount)} registered` : "unavailable"}). Planned loop (${meta.note}) requires ${plannedDailyHits.toLocaleString("en-US")} hits/day against the 500,000/day Desktop API limit.`,
-      });
+      const status = await getRunnerStatus(controller.signal);
+      if (!controller.signal.aborted) setRunnerStatus(status);
     } finally {
       if (!controller.signal.aborted) setCheckingRefresh(false);
     }
@@ -439,8 +439,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
             <p className="m-0 text-small text-[var(--cs-ink-secondary)]">
               Recommended cadence:{" "}
               <strong>on-demand manual refresh or bounded EOD / 1–4× daily loop</strong> with static
-              Paste-Values snapshots. Runner env:{" "}
-              <code className="font-mono text-caption">CREDIT_OS_SECTOR_RV_REFRESH_CMD</code>.
+              Paste-Values snapshots.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -466,23 +465,25 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
               onClick={() => {
                 void handleRefreshCheck();
               }}
-              disabled={checkingRefresh}
-              className="cs-util-btn"
+              aria-disabled={checkingRefresh}
+              className="cs-util-btn aria-disabled:opacity-50"
             >
               <RefreshCw01 aria-hidden className="size-4" />
-              <span>{checkingRefresh ? "Checking runner…" : "Refresh Bloomberg Formulas"}</span>
+              <span>{checkingRefresh ? "Checking runner…" : "Check Bloomberg runner"}</span>
             </button>
           </div>
         </div>
 
-        {refreshReport && (
-          <InlineLimitation
-            tone={refreshReport.tone === "neutral" ? "scope" : "warning"}
-            label="Refresh status"
-          >
-            {refreshReport.summary} {refreshReport.detail}
-          </InlineLimitation>
-        )}
+        <div role="status">
+          {runnerStatus && (
+            <InlineLimitation
+              tone={runnerStatus === "configured" ? "scope" : "warning"}
+              label="Bloomberg runner status"
+            >
+              {RUNNER_STATUS[runnerStatus]}
+            </InlineLimitation>
+          )}
+        </div>
 
         <div className="grid gap-3 md:grid-cols-3">
           {quotaCards.map((card) => (

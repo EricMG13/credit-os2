@@ -138,14 +138,9 @@ afterEach(() => {
 describe("RvBookHub (Page #4)", () => {
   it("shows truthful CleanEmptyState when no RV market rows exist and never fakes a Bloomberg refresh", async () => {
     const data = makeCoverage(false);
-    const fetchMock = vi.fn((url: string) => {
-      if (url.includes("/api/reference-portfolios")) {
-        return Promise.resolve(new Response(JSON.stringify({ portfolios: [] }), { status: 200 }));
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify({ run: { pathway: "full" } }), { status: 200 }),
-      );
-    });
+    const fetchMock = vi.fn<(path: string, init: RequestInit) => Promise<Response>>(() =>
+      Promise.resolve(Response.json({ configured: false })),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const { container } = render(
@@ -166,13 +161,35 @@ describe("RvBookHub (Page #4)", () => {
     });
     expect(screen.getByText("> 3,000 subs warning")).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh Bloomberg Formulas" }));
-    expect(
-      await screen.findByText(
-        /CREDIT_OS_SECTOR_RV_REFRESH_CMD.*is not configured.*zero market figures were modified/i,
-      ),
-    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Check Bloomberg runner" }));
+    expect(await screen.findByText("Bloomberg runner is not configured.")).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [path, init] = fetchMock.mock.calls[0] ?? [];
+    expect(path).toBe("/connected/sector-rv/status");
+    expect(init?.method).toBeUndefined();
+    expect(init?.cache).toBe("no-store");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(screen.getByText("No RV book or market rows in this snapshot")).toBeVisible();
+  });
+
+  it.each([
+    [200, { configured: true }, /Bloomberg runner is configured.*next authorized run/],
+    [200, { configured: "false" }, /Bloomberg runner status could not be checked/],
+    [404, { error: "unavailable" }, /Bloomberg runner status could not be checked/],
+  ])("reports endpoint status %i without changing RV rows", async (status, result, message) => {
+    const data = makeCoverage(true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(result, { status }))),
+    );
+    render(<RvBookHub data={data} issuers={data.issuers} selected={null} onSelect={vi.fn()} />);
+    const rows = screen.getByRole("table", {
+      name: "RV book instruments and identifier reconciliation",
+    });
+    const before = rows.textContent;
+    fireEvent.click(screen.getByRole("button", { name: "Check Bloomberg runner" }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(rows.textContent).toBe(before);
   });
 
   it("renders RV instrument rows with FIGI/trace/links and inspects local CSV Bloomberg formulas", async () => {

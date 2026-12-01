@@ -4,6 +4,25 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-01 — WPC-01 Bloomberg status and Windows PDF bounds
+
+- Tested against GitHub main `91e52d37a4075a8802e0e20a4bfa3bd7b67639a0`, with candidate source SHA-256
+  `4415347e8305358f64696197a75b9dece180c93050673503201552f064984bd9`. Active workspace files match the candidate.
+- Bound the Coverage check to the launch configuration. macOS Chrome 158 and Edge 158 passed all four status scenarios,
+  empty-root access, constant figures, no command execution or external request, and keyboard focus after the response.
+  Both also passed the full synthetic connected proof. Evidence is in the local WPC-01 run directory.
+- 198 Python and 46 frontend tests passed. Build, changed-file ESLint, formatting, import and quality gates passed.
+  Windows-targeted mypy passed. The two native Windows kernel cases skipped on macOS. No live provider or Bloomberg ran.
+- Confidence review fixed fresh-root access and keyboard focus, and checked denial before parsing and status/data separation.
+  Rewrite review retained kernel job enforcement over sampling and a GET status endpoint over using run context or invoking the runner.
+- The owner waived Impeccable. Windows service-account and licensed refresh evidence are pending the work-PC instructions.
+- PR integration rechecked on main `68443530b02868565e05f7e929f5ec2c20e0df59`, candidate source SHA-256
+  `ec58e64a7e300cebd97a46ab8bee9ae4f0e11291567c0ade481cf03682709d99`. The fix files were carried byte for byte.
+  Quality, import and Win32 type checks, focused lint and formatting, and Fallow passed. 256 Python and 87 frontend
+  tests passed, with two expected Windows skips. macOS Chrome and Edge each passed all four Bloomberg states
+  and the synthetic intake-to-published-report workflow on the integrated build.
+  The separately checksummed source handoff records the earlier tested base and remains local.
+
 ## 2026-11-30 — Signal issuer-match check (offline)
 
 - Base `06802c658`; tested code `2ec7a68ef`. 567 targeted Python tests with the React

@@ -34,6 +34,7 @@ from signal_app import PAGE, Live, short_folder, start_serving
 import react_frontend
 from deploy_workflow.accounts import sessions as account_sessions
 from deploy_workflow.accounts import store as account_store
+from deploy_workflow.sector_rv_refresh import REFRESH_CMD_ENV
 from deploy_workflow.signal import ai_ledger, ai_run, digests, feedview, store, topics
 from deploy_workflow.signal import service as signal_service
 from deploy_workflow.signal.feeds import Entry
@@ -181,6 +182,42 @@ def call(
         return reply.status, reply.read(), reply.getheaders()
     finally:
         connection.close()
+
+
+@pytest.mark.parametrize(
+    ("setting", "mode", "expected"),
+    [
+        (None, "live", False),
+        ("[", "live", False),
+        ("probe", "live", True),
+        ("probe", "preview", None),
+        ("probe", "synthetic", None),
+    ],
+)
+def test_bloomberg_runner_status_is_configuration_only(
+    root: Path,
+    web: Path,
+    setting: str | None,
+    mode: str,
+    expected: bool | None,
+) -> None:
+    marker = root / "runner-started"
+    program = f"from pathlib import Path; Path({str(marker)!r}).touch()"
+    env = {REFRESH_CMD_ENV: setting} if setting is not None else {}
+    if setting == "probe":
+        env[REFRESH_CMD_ENV] = json.dumps([sys.executable, "-c", program])
+    with react(
+        root, web, read_only=mode == "preview", synthetic=mode == "synthetic", environ=env
+    ) as server:
+        path = "/connected/sector-rv/status"
+        status, raw, headers = call(server, path)
+        assert dict(headers)["Cache-Control"] == "no-store"
+        if expected is None:
+            assert status == 404
+        else:
+            assert (status, json.loads(raw)) == (200, {"configured": expected})
+        assert call(server, path, "POST")[0] in (404, 405)
+    assert not marker.exists()
 
 
 def raw_call(server: Server, data: bytes, *, half_close: bool = False) -> bytes:

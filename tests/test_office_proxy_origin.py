@@ -287,6 +287,19 @@ def test_standalone_run_start_refuses_an_office_address() -> None:
     assert service.main(["--root", ".", "--host", "192.0.2.56"]) == 2
 
 
+def test_bloomberg_status_requires_office_session(
+    root: Path, proxy_web: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = "/connected/sector-rv/status"
+    with _office_app(root, proxy_web, tmp_path, monkeypatch) as (server, provider, _):
+        assert _request_status(server, "GET", path, OFFICE) == 401
+        token, _, _ = _complete_oauth_login(server, provider)
+        status, _, body = _request(
+            server, "GET", path, headers=[("Cookie", f"__Host-credit_os_session={token}")]
+        )
+        assert (status, json.loads(body)) == (200, {"configured": False})
+
+
 def test_https_proxy_full_oauth_flow_uses_host_cookies_and_ignores_plain_cookie(
     root: Path, proxy_web: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
