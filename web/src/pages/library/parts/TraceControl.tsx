@@ -1,5 +1,5 @@
 import { AlertTriangle, Diamond01, FileSearch02, InfoCircle } from "@untitledui/icons";
-import { useContext, useId, type ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { cx } from "@/utils/cx";
 import { RunContext } from "./RunContext";
@@ -110,14 +110,16 @@ export function TraceButton({
     state === "source" && count < 2
       ? label
       : `Sources · ${String(count)} ${LOOK[state].name}${count === 1 ? "" : "s"}`;
-  const descriptionId = useId();
   const description = summary === label || children ? undefined : labelWithState ? label : summary;
   return (
     <Tooltip title={summary} placement={TIP}>
       <TooltipTrigger
         type="button"
         aria-label={children ? undefined : labelWithState ? summary : label}
-        aria-describedby={description ? descriptionId : undefined}
+        ref={(button) => {
+          if (description) button?.setAttribute("aria-description", description);
+          else button?.removeAttribute("aria-description");
+        }}
         aria-haspopup="dialog"
         data-trace-state={state}
         onPress={open}
@@ -133,11 +135,6 @@ export function TraceButton({
         )}
       >
         <TraceGlyph state={state} />
-        {description && (
-          <span id={descriptionId} hidden>
-            {description}
-          </span>
-        )}
         {children ??
           (count > 1 && (
             <span
