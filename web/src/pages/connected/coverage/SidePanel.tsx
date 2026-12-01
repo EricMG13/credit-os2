@@ -6,14 +6,12 @@ import { AgencyMark } from "./AgencyMark";
 import {
   agenciesOf,
   columnStats,
-  dmReason,
+  dmMark,
   F_COVER,
   LIQUIDITY,
   shownIn,
   F_NET,
-  instrumentsOf,
   marketDrawn,
-  marketPosition,
   missingWhy,
   netLeverageUnit,
   peersOf,
@@ -21,7 +19,6 @@ import {
   ratingOf,
   rowsOf,
   RUN_START,
-  threeYear,
   type Column,
   type ColumnStats,
   type PeriodGroup,
@@ -205,10 +202,8 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
   const peers = peersOf(data.peers, group.id, issuer.key);
   const everyone = rowsOf(data, group);
   const unitOfPeer = (key: string) => netLeverageUnit(everyone, key);
-  const held = threeYear(instrumentsOf(data.market, issuer.key));
+  const { held, place, why } = dmMark(data, issuer.key);
   const news = data.news && Object.hasOwn(data.news, issuer.key) ? data.news[issuer.key] : undefined;
-  const all = rows.flatMap((item) => instrumentsOf(data.market, item.issuer.key));
-  const place = held ? marketPosition(all, held, "dm") : null;
   const stories = news?.stories.slice(0, 3) ?? [];
 
   return (
@@ -293,7 +288,7 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
               <span className="text-small text-text-secondary">3Y DM</span>
               <span className="font-medium tabular-nums">{held ? marketDrawn(held.dm) : "–"}</span>
             </div>
-            <p className="text-caption text-text-secondary">{place ? place.text : dmReason(held, place)}</p>
+            <p className="text-caption text-text-secondary">{place ? place.text : why}</p>
           </li>
         </ul>
       </section>

@@ -8,16 +8,13 @@ import { scrollClear } from "./scrollClear";
 import {
   agencyOf,
   columnStats,
-  dmReason,
-  instrumentsOf,
+  dmMark,
   LIQUIDITY,
-  marketPosition,
   missingWhy,
   RUN_START,
   ratingOf,
   shownIn,
   temperature,
-  threeYear,
   type Column,
   type ColumnStats,
   type Reply,
@@ -81,10 +78,6 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
   const stats = useMemo(
     () => new Map(columns.map((column) => [column.id, columnStats(rows, column)])),
     [columns, rows],
-  );
-  const instruments = useMemo(
-    () => rows.flatMap((row) => instrumentsOf(data.market, row.issuer.key)),
-    [rows, data.market],
   );
 
   // One read per cell: the drawn value and its temperature serve both the cell's class and its content.
@@ -150,10 +143,8 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
       return found ? <AgencyMark item={found} stacked /> : "–";
     }
     if (column.measure === "dm") {
-      const held = threeYear(instrumentsOf(data.market, row.issuer.key));
-      const place = held ? marketPosition(instruments, held, "dm") : null;
       // R16-35: where no mark is drawn the cell says why, as the panel does.
-      const why = dmReason(held, place);
+      const { place, why } = dmMark(data, row.issuer.key);
       return (
         <span className="inline-flex items-baseline justify-end gap-1.5" title={why ?? undefined}>
           {shown.text}

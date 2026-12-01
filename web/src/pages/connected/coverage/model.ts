@@ -132,17 +132,40 @@ export function threeYear(instruments: readonly MarketInstrument[]): MarketInstr
 }
 
 /**
- * R16-35: why a 3Y DM carries no mark against a market group, in the words the grid's cell and the panel share.
- * `held` is the issuer's 3Y instrument, `place` its position over the group (null where there is none to draw).
- * Null where a mark is drawn, so nothing is explained that is not missing.
+ * R16-35, R16-40: why a 3Y DM carries no mark against a market group, in the words the grid's cell and the panel
+ * share. `own` is every instrument the issuer holds, `held` its 3Y instrument, `place` its position over the group
+ * (null where there is none to draw). Null where a mark is drawn, so nothing is explained that is not missing.
  */
-export function dmReason(
+function dmReason(
+  own: readonly MarketInstrument[],
   held: MarketInstrument | null,
   place: { text: string } | null,
 ): string | null {
-  if (!held) return "No 3–5 year instrument for this issuer.";
+  if (!held) {
+    const top = [...own].sort(bySenior)[0];
+    return top && own.some((item) => item.tenor === TENOR_3Y)
+      ? `No 3–5 year instrument at its most senior seniority (${seniorityOf(top)}).`
+      : "No 3–5 year instrument for this issuer.";
+  }
   if (marketText(held.dm, "dm") === null) return "The market file gives no DM for this instrument.";
   return place ? null : "No market group of three to compare with.";
+}
+
+function noMarketRead(data: Reply): string | null {
+  if (data.marketError) return data.marketError;
+  if (!data.market) return "Market data is not set up.";
+  if (data.market.readAt === null) return "Market file not read yet.";
+  return null;
+}
+
+/** R16-38: the issuer's 3Y DM mark over every matched instrument in the reply (spec §6.5), never the rows, filters or search shown. R16-41: no reason is claimed where no market was read. */
+export function dmMark(data: Reply, issuer: string) {
+  const unread = noMarketRead(data);
+  if (unread !== null || !data.market) return { held: null, place: null, why: unread };
+  const own = instrumentsOf(data.market, issuer);
+  const held = threeYear(own);
+  const place = held ? marketPosition(data.market.instruments, held, "dm") : null;
+  return { held, place, why: dmReason(own, held, place) };
 }
 
 export type Measure = "dm" | "spread" | "yield";
@@ -171,7 +194,7 @@ export function marketDrawn(value: MarketValue, measure?: Measure): string {
 }
 
 /** The instrument's distance from its market group's median over the given instruments. */
-export function marketPosition(
+function marketPosition(
   instruments: readonly MarketInstrument[],
   target: MarketInstrument,
   measure: Measure,

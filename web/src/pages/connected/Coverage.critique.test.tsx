@@ -623,6 +623,117 @@ describe("R16-35: the 3Y DM line gives the real reason", () => {
   });
 });
 
+describe("R16-38: the 3Y DM mark is placed over every matched instrument", () => {
+  const MARK_TITLE = (move: string) => `${move} vs median of 3 (1L · 3–5y · B), computed`;
+  const cohort = () => [
+    instrument("n", 1, dm("140")),
+    instrument("amc", 2, dm("180")),
+    instrument("aap", 3, dm("202")),
+  ];
+  const markOf = (row: HTMLElement) =>
+    cellsOf(row)[COL.dm]?.querySelector(".cs-cov-position")?.getAttribute("title");
+  const panelNote = async (name: string) => {
+    const panel = within(await screen.findByRole("complementary", { name: `${name} panel` }));
+    return (panel.getByText("3Y DM").closest("li") as HTMLElement).querySelector("p")?.textContent;
+  };
+
+  it("a period group of two still places AMC and AAP against the median of three", async () => {
+    serve(
+      build(["amc", "aap"], [fact("amc", NET, "4.00", "x"), fact("aap", NET, "5.00", "x")], {
+        instruments: cohort(),
+      }),
+    );
+    render(<Coverage />);
+    const amc = await rowOf("Issuer AMC");
+    expect(markOf(amc)).toBe(MARK_TITLE("0bps"));
+    expect(markOf(await rowOf("Issuer AAP"))).toBe(MARK_TITLE("+22bps"));
+    fireEvent.click(within(amc).getByRole("button", { name: "Open Issuer AMC panel" }));
+    expect(await panelNote("Issuer AMC")).toBe(MARK_TITLE("0bps"));
+  });
+
+  it("a search narrowing the grid to AMC leaves the mark over the median of three", async () => {
+    serve(
+      build(
+        ["n", "amc", "aap"],
+        [fact("n", NET, "3.00", "x"), fact("amc", NET, "4.00", "x"), fact("aap", NET, "5.00", "x")],
+        {
+          instruments: cohort(),
+        },
+      ),
+    );
+    render(<Coverage />);
+    await rowOf("Issuer AMC");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search issuers" }), {
+      target: { value: "Issuer AMC" },
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("link", { name: "Issuer AAP" })).toBeNull();
+    });
+    const amc = await rowOf("Issuer AMC");
+    expect(markOf(amc)).toBe(MARK_TITLE("0bps"));
+    fireEvent.click(within(amc).getByRole("button", { name: "Open Issuer AMC panel" }));
+    expect(await panelNote("Issuer AMC")).toBe(MARK_TITLE("0bps"));
+  });
+});
+
+describe("R16-40: an issuer holding a 3–5 year instrument only below its top seniority says so", () => {
+  const BELOW = "No 3–5 year instrument at its most senior seniority (1L).";
+  it("grid title and panel name the seniority", async () => {
+    serve(
+      build(["a", "b", "c"], [], {
+        instruments: [
+          instrument("a", 1, { tenor: "over 5 years", ...dm("300") }),
+          instrument("a", 2, { seniority: "Unsecured", seniorityGroup: "unsecured", ...dm("410") }),
+          instrument("b", 3, dm("110")),
+          instrument("c", 4, dm("120")),
+        ],
+      }),
+    );
+    render(<Coverage />);
+    const row = await rowOf("Issuer A");
+    expect(
+      (cellsOf(row)[COL.dm] as HTMLElement).querySelector("[title]")?.getAttribute("title"),
+    ).toBe(BELOW);
+    fireEvent.click(within(row).getByRole("button", { name: "Open Issuer A panel" }));
+    const panel = within(await screen.findByRole("complementary", { name: "Issuer A panel" }));
+    expect(
+      (panel.getByText("3Y DM").closest("li") as HTMLElement).querySelector("p")?.textContent,
+    ).toBe(BELOW);
+  });
+});
+
+describe("R16-41: no 3Y reason is claimed about an issuer when no market was read", () => {
+  const states: [string, (data: Data) => Data, string][] = [
+    ["market null", (data) => ({ ...data, market: null }), "Market data is not set up."],
+    [
+      "readAt null",
+      (data) => ({
+        ...data,
+        market: { ...(data.market as NonNullable<Data["market"]>), readAt: null, instruments: [] },
+      }),
+      "Market file not read yet.",
+    ],
+    [
+      "marketError",
+      (data) => ({ ...data, market: null, marketError: "market data unavailable" }),
+      "market data unavailable",
+    ],
+  ];
+  it.each(states)("%s: the grid title and the panel say %#", async (_name, shape, words) => {
+    serve(shape(build(["a", "b", "c"], [fact("a", NET, "4.00", "x")])));
+    render(<Coverage />);
+    const row = await rowOf("Issuer A");
+    expect(
+      (cellsOf(row)[COL.dm] as HTMLElement).querySelector("[title]")?.getAttribute("title"),
+    ).toBe(words);
+    fireEvent.click(within(row).getByRole("button", { name: "Open Issuer A panel" }));
+    const panel = within(await screen.findByRole("complementary", { name: "Issuer A panel" }));
+    expect(
+      (panel.getByText("3Y DM").closest("li") as HTMLElement).querySelector("p")?.textContent,
+    ).toBe(words);
+  });
+});
+
 describe("R16-36: a Trend card with fewer than three points draws figures as text", () => {
   const cardOf = async () => {
     fireEvent.click(await screen.findByRole("button", { name: "Trend" }));
