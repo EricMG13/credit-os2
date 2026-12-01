@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export const MAX_WINDOW_ROWS = 10_000;
 
@@ -24,13 +24,13 @@ export type RowWindow = {
   /** Px kept above and below the drawn rows; the caller draws a spacer of each outside the table. */
   before: number;
   after: number;
-  /** Writes the box's scrollTop so row `index` sits just under the header, and updates the window at once. */
+  /**
+   * Writes the box's scrollTop so row `index` sits just under the header, and updates the window at once.
+   * The index is clamped to [0, count-1], a deliberate guard beyond the spec: an index outside the list
+   * scrolls to the nearest row.
+   */
   scrollToIndex: (index: number) => void;
 };
-
-type View = { scrollTop: number; clientHeight: number };
-
-const NO_BOX: View = { scrollTop: 0, clientHeight: 0 };
 
 /** Smallest i in [0, count) for which `holds(i)` is true (`holds` is monotone false->true), else count. */
 function firstWhere(count: number, holds: (index: number) => boolean): number {
@@ -65,23 +65,28 @@ export function useRowWindow(options: RowWindowOptions): RowWindow {
     return sums;
   }, [count, heightOf]);
 
-  const [view, setView] = useState<View>(NO_BOX);
+  // Two primitives, so an equal read bails out and an inline ref cannot loop (no box: s = 0, h = 0).
+  const [s, setScrollTop] = useState(0);
+  const [h, setClientHeight] = useState(0);
   const elementRef = useRef<HTMLElement | null>(null);
   const detachRef = useRef<(() => void) | null>(null);
 
+  /**
+   * Callback ref for the scroll box. Best passed stable: directly, or merged inside a
+   * `useCallback`. An inline merged ref also works (equal reads keep state identity).
+   */
   const scrollRef = useCallback((element: HTMLElement | null) => {
     detachRef.current?.();
     detachRef.current = null;
     elementRef.current = element;
     if (element === null) {
-      setView(NO_BOX);
+      setScrollTop(0);
+      setClientHeight(0);
       return;
     }
     const read = () => {
-      const next = { scrollTop: element.scrollTop, clientHeight: element.clientHeight };
-      setView((prev) =>
-        prev.scrollTop === next.scrollTop && prev.clientHeight === next.clientHeight ? prev : next,
-      );
+      setScrollTop(element.scrollTop);
+      setClientHeight(element.clientHeight);
     };
     element.addEventListener("scroll", read, { passive: true });
     // ResizeObserver is absent in some environments (jsdom); without it the box is still read on scroll.
@@ -94,6 +99,14 @@ export function useRowWindow(options: RowWindowOptions): RowWindow {
     read();
   }, []);
 
+  useEffect(
+    () => () => {
+      detachRef.current?.();
+      detachRef.current = null;
+    },
+    [],
+  );
+
   const total = top[count] ?? 0;
   const topOf = (i: number) => top[i] ?? 0;
 
@@ -103,10 +116,10 @@ export function useRowWindow(options: RowWindowOptions): RowWindow {
     const clamped = Math.min(Math.max(index, 0), Math.max(count - 1, 0));
     const target = Math.min(topOf(clamped), Math.max(0, offset + total - element.clientHeight));
     element.scrollTop = target;
-    setView({ scrollTop: element.scrollTop, clientHeight: element.clientHeight });
+    setScrollTop(element.scrollTop);
+    setClientHeight(element.clientHeight);
   };
 
-  const { scrollTop: s, clientHeight: h } = view;
   const first = firstWhere(count, (i) => offset + topOf(i + 1) > s);
   const last = firstWhere(count, (i) => offset + topOf(i) >= s + h) - 1;
   const start = Math.max(0, first - buffer);
