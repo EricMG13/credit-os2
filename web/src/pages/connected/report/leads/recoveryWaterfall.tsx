@@ -269,12 +269,15 @@ export function AllocationCases({
   const active = input.cases.find(({ key }) => key === chosen) ?? input.cases[0];
   if (!active) return null;
   const chart = active.chart;
+  const caption = [input.cases.length === 1 ? active.name : "", chart ? unitLabel(chart.unit) : ""]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <LeadFigure
       span={12}
       label={TITLE}
       title={TITLE}
-      basis={chart ? unitLabel(chart.unit) : undefined}
+      basis={caption || undefined}
       controls={
         input.cases.length > 1 ? (
           <Segmented

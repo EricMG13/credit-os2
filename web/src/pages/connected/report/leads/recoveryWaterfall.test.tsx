@@ -35,6 +35,17 @@ function page(markdown = REGISTER) {
 
 const allocation = () => screen.getByRole("region", { name: "Value allocation" });
 
+it("names the written scenario when no case switch is needed", () => {
+  page(
+    REGISTER.split("\n")
+      .filter((line) => !line.startsWith("| Downside |"))
+      .join("\n"),
+  );
+  const box = within(allocation());
+  expect(box.getByText("Base · $m")).toBeVisible();
+  expect(box.queryByRole("group", { name: "Scenario" })).toBeNull();
+});
+
 it("marks the class only in its stated scenario and preserves the written zero", () => {
   page();
   const box = within(allocation());
