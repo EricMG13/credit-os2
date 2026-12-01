@@ -4,18 +4,20 @@ import { unitLabel } from "../../publishedReport";
 import { ticks, word, type SourceTable } from "../../visuals/visualData";
 import { basisNotes, readFigureCell, type Cell } from "../overview/figureData";
 import { Key } from "../overview/figureParts";
-import { Bento, Tile } from "../overview/Tile";
+import { PublishedSource } from "../PublishedTrace";
+import { Tile } from "../overview/Tile";
 import { Bridge, BridgeLegend, bridgeOf, rises } from "./bridge";
 import { spoken } from "./cp3c";
 import { withDraws } from "./draws";
+import { slotSections } from "./foundation/financialSlots";
+import { slotPassages } from "./kit/slotContent";
+import { AllocationCases, recoveryWaterfall } from "./recoveryWaterfall";
 import {
   BarRow,
-  Beside,
   CompactGap,
   GapCell,
   KeyValues,
   LeadFigure,
-  LeadGap,
   statedGap,
   TableRegion,
   Trace,
@@ -31,10 +33,9 @@ import {
   rowName,
   drawsNothing,
   withStatedUnit,
-  statedInProse,
   type Chart,
 } from "./read";
-import type { LeadProps } from "./types";
+import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 import { ChartGap, writtenTable } from "./written";
 
 type Href = (line?: number) => string;
@@ -105,20 +106,24 @@ function Fulcrum({ entry }: { entry: Entry }) {
   );
 }
 
-function ValueAllocation({ entry, href }: { entry: Entry; href: Href }) {
-  const scenarios = chartsStartingWith(entry, TITLE)
+function legacyAllocations(entry: Entry) {
+  return chartsStartingWith(entry, TITLE)
     .map((item) => ({ ...item, read: bridgeOf(item.chart) }))
     .filter(({ title, chart, read }) => !unpublishedPlaceholder(title, chart, read));
+}
+
+function ValueAllocation({
+  entry,
+  href,
+  scenarios,
+}: {
+  entry: Entry;
+  href: Href;
+  scenarios: ReturnType<typeof legacyAllocations>;
+}) {
   const [chosen, choose] = useState(scenarios[0]?.title ?? "");
   const current = scenarios.find((item) => item.title === chosen) ?? scenarios[0];
-  // An allocation the module wrote as prose only is the frame's, in the module's words.
-  const prose = entry.sections.some(
-    ({ heading }) =>
-      heading.trim().toLowerCase().startsWith(`chart data: ${TITLE.toLowerCase()}`) &&
-      statedInProse(entry, heading),
-  );
-  if (!current)
-    return prose ? null : <LeadGap span={12} label={TITLE} title={TITLE} reason={NO_ALLOCATION} />;
+  if (!current) return null;
   const { chart, read } = current;
   const table = read ? writtenTable(read.table, href) : undefined;
   const scenario = scenarios.length > 1 && (
@@ -129,12 +134,28 @@ function ValueAllocation({ entry, href }: { entry: Entry; href: Href }) {
       onSelect={choose}
     />
   );
-  const trace = read && <Trace href={href(read.table.line)} name={current.title} />;
+  const line =
+    read?.table.line ?? entry.output.chartGaps?.find(({ title }) => title === current.title)?.table;
+  const notes = read ? basisNotes(read.table) : [];
+  const trace =
+    line === undefined ? undefined : (
+      <PublishedSource
+        href={href(line)}
+        name={current.title}
+        context={
+          notes.length
+            ? { heading: current.title, statement: "", details: [], notes: { basis: notes } }
+            : undefined
+        }
+      >
+        View source
+      </PublishedSource>
+    );
   // The scenario's own name above the subject; nothing when the title names no scenario.
   const named = scenarioName(current.title);
   return (
     <LeadFigure
-      span={8}
+      span={12}
       label={TITLE}
       kicker={named === current.title ? undefined : named}
       title={TITLE}
@@ -173,7 +194,6 @@ function ValueAllocation({ entry, href }: { entry: Entry; href: Href }) {
         </div>
       }
       table={table}
-      notes={read ? basisNotes(read.table) : []}
     />
   );
 }
@@ -256,16 +276,13 @@ function AmountRow({
   );
 }
 
-function RecoveryByClass({ entry, href, span }: { entry: Entry; href: Href; span: 6 | 12 }) {
-  // A chart the module wrote as prose only is the frame's, in the module's words.
-  if (statedInProse(entry, `Chart data: ${RECOVERY}`)) return null;
-  const chart = chartOf(entry, RECOVERY);
+function RecoveryByClass({ chart, href }: { chart: Chart; href: Href }) {
   const rows = chart.state === "ready" ? recoveries(chart.table) : null;
   if (chart.state !== "ready" || !rows?.length)
     return (
       <ChartGap
         chart={chart}
-        span={span}
+        span={12}
         label={RECOVERY}
         title={RECOVERY}
         href={href}
@@ -286,7 +303,7 @@ function RecoveryByClass({ entry, href, span }: { entry: Entry; href: Href; span
     .join(" ")}`;
   return (
     <LeadFigure
-      span={span}
+      span={12}
       label={RECOVERY}
       title={RECOVERY}
       basis={unit ? `${unitLabel(unit)} · recovery % as stated` : undefined}
@@ -298,7 +315,20 @@ function RecoveryByClass({ entry, href, span }: { entry: Entry; href: Href; span
           </>
         )
       }
-      trace={<Trace href={href(chart.table.line)} name={RECOVERY} />}
+      trace={
+        <PublishedSource
+          href={href(chart.table.line)}
+          name={RECOVERY}
+          context={{
+            heading: RECOVERY,
+            statement: "",
+            details: [],
+            notes: { basis: basisNotes(chart.table) },
+          }}
+        >
+          View source
+        </PublishedSource>
+      }
       figure={
         !oneUnit ? (
           <CompactGap>The claims and recoveries are stated in more than one unit.</CompactGap>
@@ -325,31 +355,26 @@ function RecoveryByClass({ entry, href, span }: { entry: Entry; href: Href; span
         )
       }
       table={writtenTable(chart.table, href)}
-      notes={basisNotes(chart.table)}
     />
   );
 }
 
 const PLAN_FIELDS = ["class treatment", "consent/vote", "probability class"] as const;
 
-function PlanTreatment({ entry, href, span }: { entry: Entry; href: Href; span: 6 | 12 }) {
+function PlanTreatment({
+  table,
+  href,
+}: {
+  table: NonNullable<ReturnType<typeof registerTable>>;
+  href: Href;
+}) {
   const label = "Plan treatment";
-  const table = registerTable(entry, "T4E.4", ["path", "class treatment"]);
-  if (!table?.rows.length)
-    return (
-      <LeadGap
-        span={span}
-        label={label}
-        title={label}
-        reason="This page could not read the plan treatment."
-      />
-    );
   const path = uniqueColumnOf(table, "path");
   const fields = PLAN_FIELDS.map((field) => ({ field, at: uniqueColumnOf(table, field) })).filter(
     ({ at }) => at >= 0,
   );
   return (
-    <Tile span={span} label={label} title={label} className="w-full self-start">
+    <Tile span={12} label={label} title={label} className="w-full self-start">
       <ul aria-label={label} className="flex flex-col">
         {table.rows.map(({ line, cells }, index) => {
           const name = rowName(readerCell(cells[path] ?? ""), index);
@@ -378,33 +403,85 @@ function PlanTreatment({ entry, href, span }: { entry: Entry; href: Href; span: 
   );
 }
 
-/**
- * CP-4C: who is paid from the value in a restructuring, class by class. Recovery and plan
- * treatment stack beside the allocation, each as tall as its content; an allocation that is only a
- * gap is one full row, the two beneath it side by side.
- */
-export const RestructuringLead = withDraws(
-  function RestructuringLead(props: LeadProps) {
-    const { entry } = props;
-    if (drawsNothing(entry)) return null;
-    const href = leadHref(props);
-    if (!chartsStartingWith(entry, TITLE).length)
-      return (
-        <Bento>
-          <ValueAllocation entry={entry} href={href} />
-          <RecoveryByClass entry={entry} href={href} span={6} />
-          <PlanTreatment entry={entry} href={href} span={6} />
-        </Bento>
-      );
-    return (
-      <Bento>
-        <ValueAllocation entry={entry} href={href} />
-        <Beside>
-          <RecoveryByClass entry={entry} href={href} span={12} />
-          <PlanTreatment entry={entry} href={href} span={12} />
-        </Beside>
-      </Bento>
-    );
+function allocationSlot(lead: LeadProps): ModuleSlotContent | null {
+  const { entry } = lead;
+  const href = leadHref(lead);
+  const structured = recoveryWaterfall(entry);
+  if (structured)
+    return {
+      presentation: "tile",
+      sectionLines: slotSections(entry, [structured.line, ...structured.fulcrumLines]),
+      content: <AllocationCases input={structured} href={href} />,
+    };
+  const scenarios = legacyAllocations(entry);
+  if (!scenarios.length) {
+    const prose = entry.sections
+      .map(({ heading }) => heading.toLowerCase())
+      .filter((heading) => heading.startsWith("chart data: value allocation"));
+    return slotPassages(lead, prose);
+  }
+  const lines = scenarios.map(({ chart, read, title }) =>
+    chart.state === "gap"
+      ? entry.output.chartGaps?.find((row) => row.title === title)?.table
+      : read?.table.line,
+  );
+  const fulcrum = registerTable(entry, "T4E.6", ["fulcrum class/range"]);
+  return {
+    presentation: "tile",
+    sectionLines: slotSections(entry, [...lines, fulcrum?.line]),
+    indicator: scenarios.every(({ chart, read }) => chart.state === "gap" || !read || read.why)
+      ? "gap"
+      : undefined,
+    content: <ValueAllocation entry={entry} href={href} scenarios={scenarios} />,
+  };
+}
+
+function recoverySlot(lead: LeadProps): ModuleSlotContent | null {
+  const { entry } = lead;
+  const chart = chartOf(entry, RECOVERY);
+  if (chart.state === "absent") return slotPassages(lead, ["chart data: recovery by class"]);
+  const line =
+    chart.state === "gap"
+      ? entry.output.chartGaps?.find(({ title }) => title === RECOVERY)?.table
+      : chart.table.line;
+  return {
+    presentation: "tile",
+    indicator: chart.state === "ready" ? undefined : "gap",
+    sectionLines: slotSections(entry, [line]),
+    content: <RecoveryByClass chart={chart} href={leadHref(lead)} />,
+  };
+}
+
+function planSlot(lead: LeadProps): ModuleSlotContent | null {
+  const table = registerTable(lead.entry, "T4E.4", ["path", "class treatment"]);
+  if (!table?.rows.length) return null;
+  return {
+    presentation: "tile",
+    sectionLines: slotSections(lead.entry, [table.line]),
+    content: <PlanTreatment table={table} href={leadHref(lead)} />,
+  };
+}
+
+const SLOTS: readonly ModuleSlot[] = [
+  { id: "allocation", label: "Allocation", title: TITLE, read: allocationSlot },
+  { id: "class-recovery", label: "Recovery", title: RECOVERY, read: recoverySlot },
+  { id: "plan-treatment", label: "Plan", title: "Plan treatment", read: planSlot },
+  {
+    id: "findings",
+    label: "Findings",
+    title: "Findings",
+    read: (lead) =>
+      slotPassages(lead, [
+        "key findings",
+        "contrary evidence",
+        "contrary evidence and what would change the view",
+        "restructuring view",
+      ]),
   },
-  ["figures"],
-);
+];
+
+export const RestructuringLead = withDraws(() => null, ["figures"]);
+RestructuringLead.slots = SLOTS.map((slot) => ({
+  ...slot,
+  read: (lead) => (drawsNothing(lead.entry) ? null : slot.read(lead)),
+}));
