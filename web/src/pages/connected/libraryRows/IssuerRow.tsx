@@ -364,7 +364,7 @@ export function IssuerRow({
   }, [seen, open, linkedId, wantNext]);
   const count = entries.length;
   const reportTitle = pathway || standing.title || "Credit report";
-  const reportIdentity = `${reportTitle}, ${asOfDate(standing.date)}`;
+  const reportIdentity = `${reportTitle} · ${shortAsOfDate(standing.date)}`;
   // Nothing of an unpublished run stands for the issuer: no date, no period, only the state.
   const period = published && standing.period ? periodLabel(standing.period) : "";
   const stories = newsCount(group, news);
@@ -486,7 +486,7 @@ export function IssuerRow({
               size="sm"
               className="min-h-8 min-w-9 justify-center"
             >
-              Open <span className="sr-only">{`— ${standing.name}, ${reportIdentity}`}</span>
+              Open <span className="sr-only">{`${reportIdentity} — ${standing.name}`}</span>
             </Button>
           )}
           <a href={coverageHref(group)} className={cx(textLinkClass(), QUIET_LINK)}>

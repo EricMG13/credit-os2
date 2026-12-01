@@ -85,9 +85,9 @@ it("draws a newer published Lite over an older published Full", () => {
   });
   const text = row.textContent;
   expect(text).toContain("Lite credit assessment");
-  expect(text).toContain("31 March 2026");
+  expect(text).toContain("31 Mar 2026");
   expect(text).toContain("FY26");
-  expect(text).not.toContain("31 December 2025");
+  expect(text).not.toContain("31 Dec 2025");
   expect(text).toContain("Delivered");
   expect(within(row).getByRole("link", { name: /^Open/ }).getAttribute("href")).toBe(
     "/report/lite",
@@ -107,8 +107,8 @@ it("lets a newer run that is not published stand aside, and lists it in the run 
     },
   });
   const collapsed = row.textContent;
-  expect(collapsed).toContain("31 March 2026");
-  expect(collapsed).not.toContain("30 June 2026");
+  expect(collapsed).toContain("31 Mar 2026");
+  expect(collapsed).not.toContain("30 Jun 2026");
   fireEvent.click(within(row).getByRole("button", { name: /Show runs/ }));
   const panel = within(row).getByRole("region", { name: "Runs, Halden Aerostructures" });
   const items = within(panel).getAllByRole("listitem");

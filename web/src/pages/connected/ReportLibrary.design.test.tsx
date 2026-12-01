@@ -134,8 +134,8 @@ describe("connected library and report design", () => {
     if (!northRow) throw new Error("Expected a row for the selected pathway");
     expect(
       within(northRow).getByRole("link", {
-        // R18: the shelf link reads "Open"; the report it opens is named after the dash.
-        name: "Open — Northbridge, Lite credit assessment, 31 October 2025",
+        // R18-25: the report's identity comes before the dash, the issuer's name after it.
+        name: "Open Lite credit assessment · 31 Oct 2025 — Northbridge",
       }),
     ).toHaveAttribute("href", "/report/northbridge-2025");
     choose("Sector", "All");
