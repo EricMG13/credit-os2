@@ -2217,7 +2217,7 @@
   "docs/rulings/2026-11-30-public-filings-at-run-start.md": "981049066d03a1df2e4f9ed44f0072675ea1778f",
   "docs/rulings/2026-11-30-redo-review.md": "304d0f0fbb9907adc5b956301a9e2dfc74342cad",
   "docs/signal/sources.json": "48a8dcc9338eeb96a502835f6ecffe57ebec25aa",
-  "docs/superpowers/gpt-pilot-launch.md": "4b0f5d466bb1fe833329a0560bd9930537f117d5",
+  "docs/superpowers/gpt-pilot-launch.md": "b6ebb53ab25b2afc9e2936c30e97ca3669cf0913",
   "docs/superpowers/gpt-pilot-policy.json": "31dfb5005023dd9c61f418a76ff0c5af6711208a",
   "docs/superpowers/openchamber-metered-optin.md": "21a7522930d9e32d8dbbf6179abd261b26dcf762",
   "docs/superpowers/plans/2026-11-12-forecast-named-rows-and-units.md": "380e92dc626e1ba64ec0ff605b5b56dd63da6307",
@@ -3278,7 +3278,7 @@
   "tests/test_dev_dispatch.py": "7c191511239fee039c9fb3ddf0b7996ee716e946",
   "tests/test_dev_ledger.py": "550d2e1e95b4b3ee35b1a3437afada3d27fa79a4",
   "tests/test_dev_meter.py": "7de7d2327d6321b0407faa1c5197c98a0bd30bc8",
-  "tests/test_dev_meter_gateway.py": "57fd54e00dcc3dcac50d8d629aab33323a741c43",
+  "tests/test_dev_meter_gateway.py": "ede7641458e5bea6a3563db72f660605185881af",
   "tests/test_dev_observe.py": "d9e0b1e9274e0fbabb177d5eb3b656bf9b240242",
   "tests/test_dev_route.py": "e5be80c1f0deccb0e4626a5fc641caff24d2204a",
   "tests/test_document_key.py": "e9b39caffb6e0c3b3fd4b6bdd58af943d2a0fe34",
@@ -3498,7 +3498,8 @@
   "tools/dev_dispatch.py": "b590b656cf47e9ee5ad274831e70ffc46c14db16",
   "tools/dev_ledger.py": "214c5cdd2f3140f824409f368139f2ad5c71c499",
   "tools/dev_meter.py": "aa8be6aa342e2a0aa338269c6a47bf72ff41722b",
-  "tools/dev_meter_gateway.py": "2217a2c02ae79219247d4dcc05f9feb90178ffbc",
+  "tools/dev_meter_gateway.py": "39a44136a40bcfe184bff3b19eed64567f5229b9",
+  "tools/dev_meter_sol.py": "351b64b71c6fc9d02b110034adbfe862cb55a905",
   "tools/dev_observe.py": "20f20d2c59f200940ee67b6706cd9e9d90530ad7",
   "tools/dev_route.py": "2b473a37e77d52f2cdae6fe10c739029174e068f",
   "tools/gitleaks_pr_history.sh": "517bf934dd26c256fe4feffccddb5db1f8073059",
@@ -4994,7 +4995,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "f09fa505a37c645a7f2c08b441104c58d70e4fd4",
- "head_date": "2026-12-01T02:09:51Z",
- "last_pack": 78
+ "head": "a8eb4618e970c95fb3de2b0fd37944960bd0e4e7",
+ "head_date": "2026-12-01T03:00:15Z",
+ "last_pack": 79
 }
