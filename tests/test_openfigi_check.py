@@ -425,12 +425,12 @@ def test_a_figi_is_sent_when_new_when_its_check_failed_or_when_its_names_changed
     assert result.results["BBG000AAAA04"] == previous["BBG000AAAA04"]
 
 
-def test_a_previous_result_for_a_figi_no_longer_listed_is_kept():
+def test_a_previous_result_for_a_figi_no_longer_listed_is_not_carried_over():
     old = _result("BBG000AAAA09", ("Gone Co",), (NAME_DIFFERS,))
     result = run_check(
         [], enabled=True, previous={old.figi: old}, options=Time().options(transport=Recorder())
     )
-    assert result.results == {old.figi: old}
+    assert result.results == {}
 
 
 @pytest.mark.parametrize(
@@ -469,3 +469,51 @@ def test_the_default_transport_is_used_when_none_is_given(monkeypatch: pytest.Mo
     monkeypatch.setattr(openfigi_check, "_post", fake)
     result = run_check(_entries(1), enabled=True, options=Time().options())
     assert result.failures == () and len(seen) == 1
+
+
+# --- Fix round 1 -------------------------------------------------------------------------------
+
+
+def test_deeply_nested_json_fails_only_its_batch_and_keeps_earlier_results():
+    nested = b"[" * 200_000 + b"]" * 200_000
+
+    def answer(figis: list[str], call: int) -> Reply:
+        return Reply(200, {}, nested) if call == 2 else _ok(figis)
+
+    entries = _entries(15)
+    result = _live(entries, Time(), transport=Recorder(answer))
+    assert result.failures == ("check failed: RecursionError",)
+    assert all(result.results[e.figi].failure is None for e in entries[:10])
+    assert all(result.results[e.figi].failure for e in entries[10:])
+
+
+class _Drip:
+    """A raw stream: `read` must not be used; `read1` gives one byte per call."""
+
+    def read(self, size: int = -1) -> bytes:
+        raise AssertionError("read blocks until the whole chunk arrives; use read1")
+
+    def read1(self, size: int = -1) -> bytes:
+        return b"x"
+
+
+def test_the_deadline_is_checked_between_socket_reads_not_between_chunks():
+    ticks = iter(range(0, 1000, 10))
+    with pytest.raises(TimeoutError):
+        openfigi_check._read_capped(_Drip(), lambda: float(next(ticks)))  # type: ignore[arg-type]
+
+
+def test_a_key_format_refusal_is_logged_without_the_key(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    monkeypatch.setenv(KEY_VARIABLE, "bad key\r\n")
+    caplog.set_level("WARNING")
+    result = run_check(_entries(1), enabled=True, options=Time().options(transport=Recorder()))
+    assert result.failures == ("check failed: key format",)
+    assert "key format" in caplog.text and "bad key" not in caplog.text
+
+
+def test_the_cap_line_is_logged_with_its_count(caplog: pytest.LogCaptureFixture):
+    caplog.set_level("WARNING")
+    _live(_entries(1001 * 10), Time(), transport=Recorder())
+    assert any("10 FIGIs not sent" in message for message in caplog.messages)
