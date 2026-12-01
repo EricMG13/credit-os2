@@ -772,6 +772,12 @@ def coverage_section(module: str) -> list[str]:
     return ["### Coverage data", coverage, ""]
 
 
+def without_coverage_section(raw: str) -> str:
+    return re.sub(
+        r"^### Coverage data\n.*?(?=^### |^## |\Z)", "", raw, flags=re.MULTILINE | re.DOTALL
+    )
+
+
 def answer(context: dict, plan_routes: list) -> str:
     # A context a test writes by hand carries no `run`: its pathway is then unnamed (None).
     pathway = context.get("run", {}).get("pathway")
@@ -2169,7 +2175,7 @@ def test_checker_accepts_a_complete_handoff(tmp_path):
 
 def test_coverage_is_checked_only_against_the_task_instruction_pin(tmp_path):
     prepared, old, context = good_task(tmp_path, "CP-1")
-    raw = answer(context, list(prepared.plan.layout.routes)).encode()
+    raw = without_coverage_section(answer(context, list(prepared.plan.layout.routes))).encode()
     new = dataclasses.replace(
         old,
         instructions=(prepared.directory / prepared.plan.instructions["CP-1"].path).read_bytes(),
@@ -2232,7 +2238,6 @@ def test_the_checker_repairs_typed_coverage_rows(tmp_path, old, new, complaint):
     coverage = canned.split("### Coverage data", 1)[1].split("## Calculations", 1)[0]
     assert old in coverage
     raw = answer(context, list(prepared.plan.layout.routes))
-    raw = raw.replace("## Calculations", "### Coverage data" + coverage + "## Calculations", 1)
     pinned = (prepared.directory / prepared.plan.instructions["CP-1"].path).read_bytes()
     task = dataclasses.replace(task, instructions=pinned)
     check = checker(prepared.layout)
@@ -2270,7 +2275,9 @@ def test_pinned_reader_metadata_checks_paragraphs_and_gap_titles(
     prepared, task, context = good_task(tmp_path, "CP-0")
     raw = answer(context, list(prepared.plan.layout.routes))
     raw = raw.replace(
-        READER_BOTTOM_LINE, (f"Lead: {lead}\n" if lead is not None else "") + READER_BOTTOM_LINE, 1
+        "Lead: One item was observed",
+        f"Lead: {lead}" if lead is not None else "",
+        1,
     )
     gaps = f"| Severity | Gap |\n| --- | --- |\n| {severity} | {title} |\n\n"
     raw = re.sub(r"## Gaps\n.*?(?=^## )", f"## Gaps\n\n{gaps}", raw, flags=re.MULTILINE | re.DOTALL)
@@ -2731,7 +2738,10 @@ def test_the_checker_rejects_a_missing_bottom_line(tmp_path):
     issues = prose_issues_of(
         tmp_path,
         "CP-4",
-        lambda raw: raw.replace("### Bottom line\n\n" + READER_BOTTOM_LINE + "\n\n", ""),
+        lambda raw: raw.replace(
+            "### Bottom line\n\nLead: One item was observed\n" + READER_BOTTOM_LINE + "\n\n",
+            "",
+        ),
     )
     assert any(i.startswith("Prose check 1") for i in issues), issues
 
@@ -9869,7 +9879,13 @@ def test_each_method_posture_is_accepted(tmp_path, posture):
     ("old", "new", "complaint"),
     [
         # The section is missing (a handoff written to the old scope).
-        ("### Portfolio posture\n\n" + CP6A_POSTURE + "\n", "", "under `### Portfolio posture`"),
+        (
+            "### Portfolio posture\n\nLead: The sizing posture requires more work\n"
+            + CP6A_POSTURE
+            + "\n",
+            "",
+            "under `### Portfolio posture`",
+        ),
         # The heading is renamed.
         ("### Portfolio posture", "### Portfolio view", "under `### Portfolio posture`"),
         # The section is empty.
@@ -9883,7 +9899,7 @@ def test_each_method_posture_is_accepted(tmp_path, posture):
         # Lower-case wording is not the method's formulation.
         ("Final Sizing Posture: ", "final sizing posture: ", "the method's formulation"),
         # Only a Basis line: alone it ends no paragraph, so it is read as a sentence.
-        (CP6A_POSTURE, "Basis: annual.txt, page 2", "the method's formulation"),
+        (CP6A_POSTURE, "Basis: annual.txt, page 2", "portfolio debate's posture"),
         # A CP-6A register is left out.
         ("### T6E.7 - Register", "### Decision matrix", "Missing registers: T6E.7"),
     ],
