@@ -535,3 +535,42 @@ def test_two_dated_runs_cannot_jointly_authorize_an_ambiguous_historical_figure(
         "Cross-run trajectory (2024-12-31, full_credit_assessment)"
     )
     assert cp8_issues(_bottom_line("Net debt: 127.50 USD millions (FY2022).", cite), HISTORY_PACK)
+
+
+QUALITATIVE = [
+    "**We view the credit as unchanged since the last review.**",
+    "The outlook remains negative.",
+    "Free cash flow stayed positive.",
+    "The issuer returned to profit.",
+    "Covenant headroom remained steady.",
+    "We view refinancing risk as lower.",
+    "Current trading is weaker and covenant headroom is lower.",
+    "On balance the outlook remains negative.",
+]
+
+
+@pytest.mark.parametrize("claim", QUALITATIVE)
+def test_a_figure_free_qualitative_sentence_is_no_numeric_claim(claim):
+    assert cp8_issues(_bottom_line(claim), HISTORY_PACK) == ()
+
+
+@pytest.mark.parametrize("claim", [*QUALITATIVE, "The credit view was unchanged."])
+def test_a_dated_paragraph_may_hold_a_figure_free_qualitative_sentence(claim):
+    text = HANDOFF.replace("The earliest assessment found elevated debt.", claim)
+    assert cp8_issues(text, HISTORY_PACK) == ()
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Cash was unchanged.",
+        "Cash remained positive.",
+        "The current run was unchanged.",
+        "The earlier run's cash was higher.",
+        "It was a negative balance.",
+        "The balance was twice as large.",
+        "Borrowings were flat at 12 USD millions.",
+    ],
+)
+def test_a_qualitative_word_with_a_measure_run_or_figure_is_still_a_claim(claim):
+    assert cp8_issues(_bottom_line(claim), HISTORY_PACK)

@@ -64,7 +64,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -958,6 +958,52 @@ def _immediate_observations(pack: Mapping[str, Any], side: str) -> dict[str, str
     return observations
 
 
+# Amounts written as words or units: a claim wherever they stand.
+_FIGURE_WORDS = re.compile(
+    rf"{_CURR_TOKEN}|%|\b(?:zero|nil|double[ds]?|doubl(?:ing|e)|tripled?|halved?|half|twice"
+    r"|millions?|billions?|trillions?|thousands?|basis points?|percent|multiplied)\b",
+    re.IGNORECASE,
+)
+# Words that qualify a view as often as an amount: a claim only beside a measure the pack names, a
+# run, a figure, or a noun that points at one.
+_SIGN_WORDS = re.compile(
+    r"\b(?:unchanged|flat|steady|negative|positive|loss|gain|profit|larger|smaller"
+    r"|surged?|climbed?|jumped?)\b",
+    re.IGNORECASE,
+)
+_QUANTITY_NOUN = re.compile(
+    r"\b(?:figures?|amounts?|(?<!\bon )balances?(?![ -]sheet))\b", re.IGNORECASE
+)
+_RUN_SCOPE = re.compile(r"(?i)^(?:the )?(current|earlier|previous|prior) (?:run['’]s )?")
+_NAMED_RUN = re.compile(r"\b(?:current|earlier|previous|prior) run\b", re.IGNORECASE)
+
+
+def _names(text: str, labels: Iterable[str]) -> bool:
+    """Whether `text` names one of the pack's `labels`; `Cash` is not named by `free cash flow`
+    or another longer measure."""
+    return any(
+        re.search(
+            rf"\b(?<!\bfree ){re.escape(label)}\b(?![ -](?:flows?|interest|conversion|burn)\b)",
+            text,
+            re.IGNORECASE,
+        )
+        for label in labels
+    )
+
+
+def _word_claim(text: str) -> bool:
+    """Whether the wording of `text`, with no pack label, still states an amount, a period or a
+    run's movement."""
+    sign = _SIGN_WORDS.search(text)
+    moved = sign or _DIRECTION.search(text)
+    return bool(
+        _FIGURE_WORDS.search(text)
+        or _EXEMPT.search(text)
+        or (sign and (_RUN_SCOPE.match(text) or _QUANTITY_NOUN.search(text)))
+        or (moved and (_NAMED_RUN.search(text) or _figures(text)))
+    )
+
+
 def _immediate_statement_issue(
     sentence: str,
     cells: Mapping[str, Mapping[str, str]],
@@ -967,7 +1013,7 @@ def _immediate_statement_issue(
 ) -> str | None:
     """None leaves a sentence under the general checks. An empty issue proves its typed cell."""
     text = sentence.strip().removesuffix(".")
-    scope = re.match(r"(?i)^(?:the )?(current|earlier|previous|prior) (?:run['’]s )?", text)
+    scope = _RUN_SCOPE.match(text)
     side = "prior" if sides == {"prior"} else "current"
     if scope:
         side = "current" if scope[1].lower() == "current" else "prior"
@@ -983,15 +1029,12 @@ def _immediate_statement_issue(
                 if claim.casefold().startswith(prefix) and claim[len(prefix) :] == cell:
                     return ""
     figures = _figures(claim)
-    named = any(
-        re.search(rf"\b{re.escape(label)}\b", claim, re.IGNORECASE) for label in cells[side]
-    )
+    named = _names(claim, cells[side])
     if (
         _figures(claim, counts=False)
-        or _QUANTITATIVE_WORDS.search(claim)
-        or _EXEMPT.search(claim)
-        or ((scope or named) and (figures or _DIRECTION.search(claim)))
-        or (_DIRECTION.search(claim) and figures)
+        or _word_claim(text)
+        or ((scope or named) and figures)
+        or (named and (_DIRECTION.search(claim) or _SIGN_WORDS.search(claim)))
     ):
         return f"The {side} observation must give its named measure's exact value, unit and period."
     return None
@@ -1193,21 +1236,12 @@ def _trajectory_observations(pack: Mapping[str, Any], index: int) -> tuple[set[s
     return statements, labels
 
 
-_QUANTITATIVE_WORDS = re.compile(
-    rf"{_CURR_TOKEN}|%|\b(?:zero|nil|double[ds]?|doubl(?:ing|e)|tripled?|halved?|half|twice"
-    r"|unchanged|flat|steady|millions?|billions?|trillions?|thousands?|basis points?|percent"
-    r"|negative|positive|loss|gain|profit|larger|smaller|surged?|climbed?|jumped?|multiplied)\b",
-    re.IGNORECASE,
-)
-
-
 def _metric_claim(statement: str, labels: set[str]) -> bool:
     """Each named measure or quantitative qualification needs a supported observation."""
+    text = _plain(statement)
+    moved = _SIGN_WORDS.search(text) or _DIRECTION.search(text)
     return bool(
-        _QUANTITATIVE_WORDS.search(statement)
-        or _DIRECTION.search(statement)
-        or _EXEMPT.search(statement)
-        or any(re.search(rf"\b{re.escape(label)}\b", statement, re.IGNORECASE) for label in labels)
+        _names(text, labels) or _word_claim(text) or (moved and _QUANTITY_NOUN.search(text))
     )
 
 
