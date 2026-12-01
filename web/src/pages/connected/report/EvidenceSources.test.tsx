@@ -109,7 +109,7 @@ it("states a source's missing type, date and hash instead of leaving the cell bl
   expect(screen.getByText("No hash recorded")).toBeVisible();
 });
 
-it("names a file read by every module once", () => {
+it("draws a file read by every module as its count alone", () => {
   render(
     <EvidenceSources
       folder="case"

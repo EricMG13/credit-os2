@@ -773,3 +773,28 @@ it("colours a bar by its case, so a gap in the middle case leaves the other two 
   ]);
   expect(panel("Net leverage (x)")).toEqual(["var(--color-category-1)", "var(--color-category-4)"]);
 });
+
+// Delivery may round a figure for display but keeps every qualification the module wrote.
+const fcfNotes = (cell: string) => {
+  render(
+    <StressRow
+      {...rowProps([downsideWith([["Stressed FCF (USD millions)", "10.00", "0.00", cell, "F"]])])}
+    />,
+  );
+  return downsideTile().textContent;
+};
+
+it.each([
+  ["a bracketed qualification", "-5.1250 (estimate, before disposal)", "estimate, before disposal"],
+  [
+    "a qualification after a semicolon",
+    "-5.1250; before disposal proceeds",
+    "before disposal proceeds",
+  ],
+])("lists a money cell with %s in the notes with its words", (_, cell, words) => {
+  expect(fcfNotes(cell)).toContain(words);
+});
+
+it("adds no note for a money cell that holds only its rounded companion", () => {
+  expect(fcfNotes("-5.1250 (−USD 5.13 million)")).not.toMatch(/Cost and rate shock, Stressed FCF/);
+});

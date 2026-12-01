@@ -60,8 +60,8 @@ function nothingToDraw(props: LeadProps) {
  * ladder beside net debt (7 + 5); the EBITDA bridge beside segments (6 + 6); interest cover beside
  * the debt stack, the pair of credit-structure figures (6 + 6); the maturity wall last, on the
  * full row. Every tile is as tall as its content, never stretched to its neighbour. A published
- * chart none of these tiles draws follows as its stated rows (kit `UnreadFigures`); a handoff with no drawable
- * figure draws one gap.
+ * chart none of these tiles draws follows as its stated rows (kit `UnreadFigures`); a handoff with no
+ * drawable figure draws one gap.
  */
 function Foundation(props: LeadProps) {
   const margins = readMargins(props);

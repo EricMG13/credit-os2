@@ -6,7 +6,8 @@ import { overviewGauges } from "./creditGaugeData";
 import { figureSource, moduleSource, unitOf } from "./figureData";
 import { figureText } from "./notes";
 import { multiple, stackRows, wallSlots } from "./structureData";
-import { downsidePanels, forwardPath, stressLabel } from "./stressData";
+import { stressFigure } from "./downsideLayout";
+import { downsidePanels, forwardPath } from "./stressData";
 
 /**
  * The figures the Overview's structured parts draw (gauges, maturity wall, debt stack, downside
@@ -99,7 +100,7 @@ function downsideFigures(view: ReportView) {
   return (data?.panels ?? []).flatMap(({ measure, cells }) => {
     const unit = /\(([^()]+)\)$/.exec(measure.trim())?.[1] ?? "";
     return cells.flatMap((cell) =>
-      cell.value === null ? [] : inUnit(figureText(stressLabel(cell.text)), unit),
+      cell.value === null ? [] : inUnit(stressFigure(measure, cell.text), unit),
     );
   });
 }
