@@ -21,6 +21,7 @@ from pypdf.errors import PyPdfError
 
 from deploy_workflow import credit_os_chips as native
 from deploy_workflow import http_base
+from deploy_workflow.changes import HISTORY_SCHEMA
 from deploy_workflow.library_index import Refused, read_inside
 from deploy_workflow.model.handoff import _pages
 
@@ -212,6 +213,36 @@ def _history_details(
     }
 
 
+def _matches_published_comparison(
+    earlier: dict[str, Any], current: dict[str, Any], pack: dict[str, Any]
+) -> bool:
+    """Bind the accepted comparison's two identities to the visible publication."""
+    prior = pack["prior"]
+    current_ref = pack.get("current")
+    prior_pathway = earlier.get("pathway")
+    current_pathway = current.get("pathway")
+    # Publication has already checked the history pack against CP-8's case and scope rules.
+    pathways_match = prior_pathway == current_pathway or (
+        pack.get("schema") == HISTORY_SCHEMA
+        and all(
+            isinstance(pathway, str) and pathway and pathway != "custom"
+            for pathway in (prior_pathway, current_pathway)
+        )
+    )
+    issuer = current.get("issuerKey")
+    return bool(
+        issuer
+        and earlier.get("issuerKey") == issuer
+        and earlier.get("folder") != current.get("folder")
+        and earlier.get("asOf") == prior.get("as_of")
+        and prior_pathway == prior.get("pathway")
+        and pathways_match
+        and isinstance(current_ref, dict)
+        and current.get("asOf") == current_ref.get("as_of")
+        and current_pathway == current_ref.get("pathway")
+    )
+
+
 def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
     """Keep report history metadata and the selected run's validated Changes dependency."""
     workspace = snapshot["workspace"]
@@ -228,9 +259,9 @@ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
     }
     full_keys = {key}
     change = current.get("changes")
-    pack = change.get("pack") if isinstance(change, dict) else None
+    pack = change.get("pack") if isinstance(change, dict) and not change.get("problem") else None
     prior = pack.get("prior") if isinstance(pack, dict) else None
-    if isinstance(prior, dict) and isinstance(prior.get("run"), str):
+    if isinstance(pack, dict) and isinstance(prior, dict) and isinstance(prior.get("run"), str):
         matches = [
             (run_key, run) for run_key, run in records.items() if run.get("folder") == prior["run"]
         ]
@@ -239,17 +270,7 @@ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
             related.update((run_key, run) for run_key, run in matches)
         else:
             prior_key, earlier = matches[0]
-            current_ref = pack.get("current") if isinstance(pack, dict) else None
-            if (
-                issuer
-                and earlier.get("issuerKey") == issuer
-                and earlier.get("folder") != folder
-                and earlier.get("asOf") == prior.get("as_of")
-                and earlier.get("pathway") == prior.get("pathway") == current.get("pathway")
-                and isinstance(current_ref, dict)
-                and current.get("asOf") == current_ref.get("as_of")
-                and current.get("pathway") == current_ref.get("pathway")
-            ):
+            if _matches_published_comparison(earlier, current, pack):
                 related[prior_key] = earlier
                 full_keys.add(prior_key)
 
