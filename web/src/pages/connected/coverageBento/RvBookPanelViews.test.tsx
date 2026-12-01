@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { render, screen } from "@testing-library/react";
 import {
   INDEX_STATISTICS_COLUMNS,
@@ -17,7 +18,7 @@ import type {
   SectorAverageColumn,
   SectorAverageRow,
 } from "./rvBookPanels";
-import { IndexStatisticsPanel, SectorAveragesPanel } from "./RvBookPanels";
+import { IndexStatisticsPanel, SectorAveragesPanel } from "./RvBookPanelViews";
 
 interface Schema {
   index_columns: string[];
@@ -25,7 +26,21 @@ interface Schema {
   ratings_average_buckets: string[];
 }
 const schema = JSON.parse(
-  readFileSync("../tests/fixtures/market-data/schema.json", "utf8"),
+  readFileSync(
+    path.resolve(
+      import.meta.dirname,
+      "..",
+      "..",
+      "..",
+      "..",
+      "..",
+      "tests",
+      "fixtures",
+      "market-data",
+      "schema.json",
+    ),
+    "utf8",
+  ),
 ) as Schema;
 
 describe("column constants follow the schema", () => {
@@ -61,6 +76,11 @@ describe("rvBookPanels extra cases", () => {
   it("an absent bucket is not drawn", () => {
     const table = sectorAveragesTable([{ bucket: "WR", values: { "# Issuers": "1" } }], "compact");
     expect(table?.rows.map((r) => r.label)).toEqual(["WR"]);
+  });
+
+  it("a bucket outside the rating buckets throws an error naming it", () => {
+    const rows = [{ bucket: "NR" as RatingBucket, values: { "# Issuers": "1" } }];
+    expect(() => sectorAveragesTable(rows, "compact")).toThrow(/NR/);
   });
 
   it("components return null for an all-not-supplied input and draw a table otherwise", () => {
