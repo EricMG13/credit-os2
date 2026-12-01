@@ -97,3 +97,46 @@ python tools/work_pc_delta.py prune --keep-days 14       # remove them (14 is th
 
 `prune` never removes the newest pack, and leaves alone and reports anything in `syncs/`
 not named `NNN_YYYY-MM-DD_...`. The window is `KEEP_DAYS` in `tools/work_pc_delta.py`; the workflow uses that default.
+
+## A large patch is split into numbered parts
+
+A `changes.patch` of 64 MiB or more is split into parts of at most 64 MiB each, named
+`changes.patch.1`, `changes.patch.2`, …, plus `changes.patch.json` metadata:
+
+```json
+{
+  "format": "split",
+  "total_length": <exact byte length of the whole patch>,
+  "sha256": "<SHA-256 of the whole patch>",
+  "parts": [
+    { "file": "changes.patch.1", "offset": 0, "length": <bytes>, "sha256": "<SHA-256>" },
+    { "file": "changes.patch.2", "offset": 67108864, "length": <bytes>, "sha256": "<SHA-256>" }
+  ]
+}
+```
+
+Every part is listed in `offset` order. Concatenating the parts in that order reproduces
+the exact `changes.patch` bytes, including binary data and CRLF. `SYNC.json` records
+`"patch": "changes.patch"` for a single file or `"patch": "changes.patch.json"` for a
+split pack. A generated file at or over GitHub's 100 MiB limit is refused and the pack is
+not published: the previous pack and `manifest.json` are left untouched.
+
+### Reassemble and verify on a Windows work PC (no Git)
+
+In PowerShell, from the pack folder, in filename order:
+
+```powershell
+Get-Content changes.patch.1, changes.patch.2, changes.patch.3 -Raw -Encoding Byte |
+  Set-Content -Path changes.patch -AsByteStream -NoNewline
+(Get-FileHash changes.patch -Algorithm SHA256).Hash.ToLower()   # matches changes.patch.json "sha256"
+```
+
+Or in `cmd`, concatenate the parts in index order with `copy /b`:
+
+```bat
+copy /b changes.patch.1+changes.patch.2+changes.patch.3 changes.patch
+certutil -hashfile changes.patch SHA256
+```
+
+Then apply `changes.patch` as usual (`git apply` or a patch tool) and check the folder with
+`python tools/work_pc_delta.py check <copy>`.

@@ -1,0 +1,786 @@
+"""SEC filings fetched into a submission before Submit, as source files.
+
+Ruling: ``docs/rulings/2026-11-30-public-filings-at-run-start.md``. An Analyst or Admin finds a
+registrant (``search``), lists its filings up to the run's as-of date (``filings_of``), lists one
+filing's documents (``documents``) and fetches one document into the submission (``fetch_into``).
+A fetched file is stored through ``submissions.add_file``, so the uploads' name rules, limits,
+reading and digest apply to it unchanged; nothing here starts a run or calls a model.
+
+Rules:
+- Only ``www.sec.gov`` and ``data.sec.gov`` are reached. Every address is built here from a
+  registrant number (1 to 10 digits), a filing number (``0001590895-26-000010``) and a document
+  name the filing's own index lists; the browser never sends an address. Each fetch is Signal's
+  (``signal.fetch.fetch_document``): https only, public addresses only, the connection pinned to
+  the checked address, and a redirect to any other host refused before it is looked up.
+- The SEC asks every automated client to say who is asking. The contact is the one the owner set
+  for Signal (``signal filings contact``), sent to the SEC host only; with none set nothing is
+  fetched. Every request takes Signal's one-per-second slot (``filings.claim_slot``), shared with
+  Signal's own filing fetches across processes. So the feature exists only where Signal is hosted
+  (the live application): elsewhere the service holds no ``Desk`` and ``status`` says why.
+- A filing filed after the as-of date is neither listed nor fetched.
+- The company list, a registrant's filing list and a filing's index are kept for
+  ``CACHE_SECONDS`` (at most ``CACHE_ENTRIES`` and ``CACHE_BYTES``), so choosing filings does not
+  ask the SEC again. A desk makes at most ``SLOTS`` SEC requests at once and refuses the next. A
+  document is fetched each time it is asked for.
+- A fetched file's origin (``public_origin.Origin``) is recorded beside the submission's files
+  (``MANIFEST``) and, at Submit, kept for the run (``kept_for_run``). An origin is shown only
+  while the stored file still has the fetched bytes.
+
+Default selection (ruling, rule 6): the latest annual report filed by the as-of date, each
+quarterly report filed after it, and each 8-K with item 2.02 (results) filed after it. For such
+an 8-K the file wanted is its earnings release, the filing's EX-99.1 exhibit (``release``).
+Debt documents (rule 7) are a filing's EX-4 and EX-10 exhibits (``debt``); the filings that may
+carry them are marked ``agreements``: annual and quarterly reports, and 8-Ks with item 1.01 or
+2.03. Older agreements a report only cites are found by listing the older filing's documents.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import logging
+import re
+import socket
+import sqlite3
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from html.parser import HTMLParser
+from pathlib import Path, PurePosixPath
+from typing import Any
+from urllib.parse import urlsplit
+
+from deploy_workflow import public_origin
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.public_origin import Origin
+from deploy_workflow.research.webfetch import ConnectionLike, ConnectionTarget
+from deploy_workflow.run_start import submissions
+from deploy_workflow.run_start.submissions import Refused
+from deploy_workflow.signal import fetch, filings, store
+
+__all__ = [
+    "Desk",
+    "Wiring",
+    "documents",
+    "fetch_into",
+    "filings_of",
+    "kept_for_run",
+    "listed",
+    "search",
+    "status",
+]
+
+log = logging.getLogger(__name__)
+
+SEC_WWW = "www.sec.gov"
+SEC_DATA = "data.sec.gov"
+TICKERS_URL = f"https://{SEC_WWW}/files/company_tickers.json"
+SUBMISSIONS_URL = f"https://{SEC_DATA}/submissions/CIK{{cik}}.json"
+ARCHIVE_URL = f"https://{SEC_WWW}/Archives/edgar/data/{{cik}}/{{folder}}"
+USER_AGENT = "Mozilla/5.0 (compatible; credit-os-public-filings/1.0)"
+LIST_BYTES = 8 * 1024 * 1024
+INDEX_BYTES = 2 * 1024 * 1024
+DOCUMENT_BYTES = submissions.MAX_FILE
+LIST_SECONDS = 30
+DOCUMENT_SECONDS = 120
+CACHE_SECONDS = 600.0
+CACHE_ENTRIES = 64
+CACHE_BYTES = 64 * 1024 * 1024  # what the cache holds at most, all entries together
+SLOTS = 3  # SEC requests one desk makes at once; another is refused, never queued
+MAX_MATCHES = 20
+MAX_ROWS = 120
+MANIFEST = public_origin.SUBMISSION_FILE
+PREFIX = "SEC"  # stored names: SEC <form> <filed> [<type> ]<document>, no folder
+ANNUAL = frozenset({"10-K", "10-KT", "20-F", "40-F"})
+QUARTERLY = frozenset({"10-Q"})
+CURRENT = frozenset({"8-K", "6-K"})
+LISTED = (
+    ANNUAL | QUARTERLY | CURRENT | frozenset(f"{form}/A" for form in ANNUAL | QUARTERLY | CURRENT)
+)
+RESULTS_ITEM = "2.02"
+AGREEMENT_ITEMS = frozenset({"1.01", "2.03"})
+RELEASE_TYPE = "EX-99.1"
+DEBT_PREFIXES = ("EX-4", "EX-10")
+_HTML = frozenset({"text/html", "application/xhtml+xml"})
+MEDIA_BY_SUFFIX: Mapping[str, frozenset[str]] = {
+    ".htm": _HTML,
+    ".html": _HTML,
+    ".txt": frozenset({"text/plain"}),
+    ".pdf": frozenset({"application/pdf"}),
+}
+_JSON = frozenset({"application/json"})
+
+NOT_HOSTED = (
+    "Filings are fetched from the SEC only in the live application, where Signal runs. "
+    "Upload the files instead."
+)
+NO_CONTACT = (
+    "Filings are not fetched: the SEC asks every automated client to say who is asking, and the "
+    "owner has not set that contact (signal filings contact). Upload the files instead."
+)
+NO_STORE = "Filings are not fetched: Signal's store could not be opened. Upload the files instead."
+BUSY = "Other filings are being fetched from the SEC right now. Try again in a moment."
+AVAILABLE = filings.WITH_CONTACT
+
+_CIK = re.compile(r"[0-9]{1,10}")
+_ACCESSION = re.compile(r"[0-9]{10}-[0-9]{2}-[0-9]{6}")
+_DOCUMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,150}")
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_TYPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .()-]{0,39}")  # EX-99.1, 10-K, EX-101.SCH
+_FORM = re.compile(r"[A-Za-z0-9][A-Za-z0-9 /.-]{0,19}")
+_ITEM = re.compile(r"[0-9]{1,2}\.[0-9]{2}")
+INDEX_TABLE = "Document Format Files"  # the summary of the index page's documents table
+_TEXT_LIMIT = 200
+_MANIFEST_LOCK = threading.Lock()
+
+
+def _system_clock() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class Wiring:
+    """What a fetch runs on; the defaults are the production values. Tests give a connector, a
+    resolver, the fetch clock, the pacing's clock and wait, and the time a record is stamped
+    with."""
+
+    connect: Callable[[ConnectionTarget], ConnectionLike] | None = None  # None: the pinned one
+    resolve: Callable[[str], Iterable[str]] | None = None  # None: the system's
+    clock: Callable[[], float] = time.monotonic
+    pace: filings.Pace = field(default_factory=filings.Pace)
+    now: Callable[[], datetime] = _system_clock
+
+
+class Desk:
+    """What the live application holds for public filings: the shared root (Signal's store under
+    it holds the contact and the pacing slot), the wiring, and the short-lived cache."""
+
+    def __init__(self, root: Path, wiring: Wiring | None = None) -> None:
+        self.root = root
+        self.wiring = wiring or Wiring()
+        self._cache: dict[str, tuple[float, bytes]] = {}
+        self._lock = threading.Lock()
+        self.slots = threading.BoundedSemaphore(SLOTS)
+
+    def cached(self, url: str) -> bytes | None:
+        with self._lock:
+            held = self._cache.get(url)
+            if held is None or self.wiring.clock() - held[0] > CACHE_SECONDS:
+                return None
+            return held[1]
+
+    def keep(self, url: str, body: bytes) -> None:
+        """Keep ``body``, dropping the oldest entries past ``CACHE_ENTRIES`` or ``CACHE_BYTES``."""
+        if len(body) > CACHE_BYTES:
+            return
+        with self._lock:
+            self._cache[url] = (self.wiring.clock(), body)
+            while (
+                len(self._cache) > CACHE_ENTRIES
+                or sum(len(held) for _, held in self._cache.values()) > CACHE_BYTES
+            ):
+                oldest = min(self._cache, key=lambda key: self._cache[key][0])
+                del self._cache[oldest]
+
+
+@dataclass(frozen=True)
+class _Kind:
+    """One kind of SEC request: the word its refusals use, its limits and the media it takes."""
+
+    what: str
+    accept: str
+    max_bytes: int
+    seconds: int
+    media: frozenset[str]
+    cached: bool = True
+    exact: bool = False  # the answer must come from the address asked, not a redirect's
+
+
+_COMPANIES = _Kind("SEC company list", "application/json", LIST_BYTES, LIST_SECONDS, _JSON)
+_FILINGS = _Kind("SEC filing list", "application/json", LIST_BYTES, LIST_SECONDS, _JSON)
+_INDEX = _Kind("SEC filing index", "text/html", INDEX_BYTES, LIST_SECONDS, _HTML)
+
+
+@dataclass(frozen=True)
+class Filing:
+    """One row of a registrant's filing list."""
+
+    accession: str
+    form: str
+    filed: str
+    period: str
+    items: tuple[str, ...]
+    document: str  # the primary document; "" when it is not a plain file name
+    description: str
+
+
+@dataclass(frozen=True)
+class Document:
+    """One row of a filing's index: a document and its type in the filing."""
+
+    document: str
+    type: str
+    description: str
+    size: int | None
+
+
+@dataclass(frozen=True)
+class Ask:
+    """What the browser asks to fetch: never an address."""
+
+    cik: str
+    accession: str
+    document: str
+    as_of: date
+
+
+def _plain(text: object, limit: int = _TEXT_LIMIT) -> str:
+    """Server text as one printable line of at most ``limit`` characters."""
+    shown = " ".join(str(text).split())
+    return "".join(ch for ch in shown if ch.isprintable())[:limit]
+
+
+def _ten(cik: str) -> str:
+    """A registrant number as the SEC writes it in its addresses: ten digits."""
+    if not isinstance(cik, str) or not _CIK.fullmatch(cik.strip()):
+        raise Refused("a registrant number is 1 to 10 digits")
+    return f"{int(cik.strip()):010d}"
+
+
+def _accession(text: str) -> str:
+    if not isinstance(text, str) or not _ACCESSION.fullmatch(text):
+        raise Refused("a filing number has the form 0001590895-26-000010")
+    return text
+
+
+def _media(content_type: str | None) -> str:
+    return (content_type or "").split(";", 1)[0].strip().lower()
+
+
+def _contact(desk: Desk) -> str:
+    """The owner's SEC contact, taking the next pacing slot; ``Refused`` when there is none."""
+    try:
+        db = store.open_db(desk.root)
+    except (OSError, sqlite3.Error, store.StoreError) as error:
+        log.warning("public filings: Signal's store could not be opened (%s)", error)
+        raise Refused(NO_STORE) from None
+    try:
+        agent = filings.contact(db)
+        if agent is None:
+            raise Refused(NO_CONTACT)
+        filings.claim_slot(db, desk.wiring.pace)
+        return agent
+    except sqlite3.Error as error:  # a store Signal holds locked past its wait
+        log.warning("public filings: Signal's store could not be used (%s)", error)
+        raise Refused(NO_STORE) from None
+    finally:
+        db.close()
+
+
+def _system_resolve(host: str) -> Iterable[str]:
+    """The system's addresses for ``host``, as Signal's own default resolver gives them."""
+    return [str(info[4][0]) for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
+
+
+def _only(host: str, resolve: Callable[[str], Iterable[str]] | None) -> fetch.Resolver:
+    """``resolve`` for ``host`` alone: a redirect elsewhere is refused before it is looked up."""
+    looked_up = resolve if resolve is not None else _system_resolve
+
+    def only(asked: str) -> Iterable[str]:
+        if asked != host:
+            raise fetch.FetchRefused(f"a redirect to another host, {_plain(asked, 80)}, is refused")
+        return looked_up(asked)
+
+    return only
+
+
+def _get(desk: Desk, url: str, kind: _Kind) -> bytes:
+    """The body of ``url`` (an SEC address built here), checked against ``kind``."""
+    if kind.cached and (held := desk.cached(url)) is not None:
+        return held
+    if not desk.slots.acquire(blocking=False):
+        raise Refused(BUSY)
+    try:
+        body = _fetched(desk, url, kind)
+    finally:
+        desk.slots.release()
+    if kind.cached:
+        desk.keep(url, body)
+    return body
+
+
+def _fetched(desk: Desk, url: str, kind: _Kind) -> bytes:
+    """``url``'s body from the SEC, in Signal's next slot, under ``kind``'s rules."""
+    host = (urlsplit(url).hostname or "").lower()
+    agent = _contact(desk)
+    rules = fetch.Rules(
+        what=kind.what,
+        accept=kind.accept,
+        user_agent=USER_AGENT,
+        total_seconds=kind.seconds,
+        max_bytes=kind.max_bytes,
+    )
+    try:
+        got = fetch.fetch_document(
+            url,
+            rules,
+            resolve=_only(host, desk.wiring.resolve),
+            wiring=fetch.Wiring(desk.wiring.connect, desk.wiring.clock),
+            declared=fetch.Declared(host, agent),
+        )
+    except fetch.FetchRefused as error:
+        raise Refused(f"The {kind.what} could not be fetched: {error}.") from None
+    if (urlsplit(got.url).hostname or "").lower() != host or (kind.exact and got.url != url):
+        raise Refused(f"The {kind.what} came from another address.")
+    sent = _media(got.content_type)
+    if sent not in kind.media:
+        named = f"'{_plain(sent, 60)}'" if sent else "no content type"
+        raise Refused(f"The SEC sent {named} for the {kind.what}.")
+    return got.body
+
+
+def _json(raw: bytes, what: str) -> Any:
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):
+        raise Refused(f"The {what} could not be read.") from None
+
+
+# --- status and search ----------------------------------------------------------------------
+
+
+def status(desk: Desk | None) -> dict[str, Any]:
+    """Whether filings can be fetched here, and the sentence that says so. Fetches nothing."""
+    if desk is None:
+        return {"available": False, "message": NOT_HOSTED}
+    try:
+        db = store.open_db(desk.root)
+    except (OSError, sqlite3.Error, store.StoreError) as error:
+        log.warning("public filings: Signal's store could not be opened (%s)", error)
+        return {"available": False, "message": NO_STORE}
+    try:
+        held = filings.contact(db)
+    finally:
+        db.close()
+    if held is None:
+        return {"available": False, "message": NO_CONTACT}
+    return {"available": True, "message": AVAILABLE}
+
+
+def _companies(doc: object) -> list[tuple[str, str, str]]:
+    """(ten-digit CIK, ticker, name) for each well-formed row of the SEC's company list."""
+    rows = doc.values() if isinstance(doc, dict) else []
+    found = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        cik, ticker, name = row.get("cik_str"), row.get("ticker"), row.get("title")
+        if type(cik) is int and 0 < cik < 10**10 and isinstance(ticker, str):
+            found.append((f"{cik:010d}", _plain(ticker, 20), _plain(name if name else "", 120)))
+    return found
+
+
+def search(desk: Desk, query: object) -> dict[str, Any]:
+    """Registrants whose ticker is ``query`` or whose name holds it; a number is a registrant
+    number, answered from that registrant's own filing list."""
+    text = query.strip() if isinstance(query, str) else ""
+    if not 1 <= len(text) <= 100:
+        raise Refused("Type a ticker, a company name or a registrant number (CIK).")
+    if _CIK.fullmatch(text):
+        cik = _ten(text)
+        doc = _json(_get(desk, SUBMISSIONS_URL.format(cik=cik), _FILINGS), _FILINGS.what)
+        name, tickers = _registrant(doc)
+        return {"matches": [{"cik": cik, "ticker": ", ".join(tickers), "name": name}]}
+    rows = _companies(_json(_get(desk, TICKERS_URL, _COMPANIES), _COMPANIES.what))
+    return {"matches": _matches(rows, text.casefold())}
+
+
+def _matches(rows: list[tuple[str, str, str]], wanted: str) -> list[dict[str, str]]:
+    """Exact tickers first, then names holding the text; one match per registrant, its tickers
+    (share classes) joined, at most ``MAX_MATCHES``."""
+    exact = [row for row in rows if row[1].casefold() == wanted]
+    named = [row for row in rows if row not in exact and wanted in row[2].casefold()]
+    tickers: dict[str, list[str]] = {}
+    names: dict[str, str] = {}
+    for cik, ticker, name in [*exact, *named]:
+        tickers.setdefault(cik, []).append(ticker)
+        names.setdefault(cik, name)
+    return [
+        {"cik": cik, "ticker": ", ".join(tickers[cik]), "name": names[cik]}
+        for cik in list(names)[:MAX_MATCHES]
+    ]
+
+
+# --- a registrant's filings ------------------------------------------------------------------
+
+
+def _registrant(doc: object) -> tuple[str, list[str]]:
+    if not isinstance(doc, dict):
+        raise Refused(f"The {_FILINGS.what} could not be read.")
+    tickers = doc.get("tickers")
+    shown = (
+        [_plain(t, 20) for t in tickers if isinstance(t, str)] if isinstance(tickers, list) else []
+    )
+    return _plain(doc.get("name") or "", 120), shown
+
+
+def _column(recent: Mapping[str, Any], key: str, length: int) -> list[Any]:
+    """One column of the filing list; a column the list does not have is blank."""
+    values = recent.get(key)
+    return values if isinstance(values, list) and len(values) == length else [""] * length
+
+
+def _filing(row: Mapping[str, Any]) -> Filing | None:
+    accession, form, filed = row["accessionNumber"], row["form"], row["filingDate"]
+    if not all(isinstance(value, str) for value in (accession, form, filed)):
+        return None
+    if not (_ACCESSION.fullmatch(accession) and _FORM.fullmatch(form) and _DAY.fullmatch(filed)):
+        return None
+    items = row["items"] if isinstance(row["items"], str) else ""
+    period, document = row["reportDate"], row["primaryDocument"]
+    return Filing(
+        accession,
+        form,
+        filed,
+        period if isinstance(period, str) and _DAY.fullmatch(period) else "",
+        tuple(item.strip() for item in items.split(",") if _ITEM.fullmatch(item.strip())),
+        document if isinstance(document, str) and _DOCUMENT.fullmatch(document) else "",
+        _plain(row["primaryDocDescription"] or "", 120),
+    )
+
+
+def _all_filings(doc: object) -> list[Filing]:
+    """Every well-formed row of a filing list's recent filings, newest first."""
+    listing = doc.get("filings") if isinstance(doc, dict) else None
+    recent = listing.get("recent") if isinstance(listing, dict) else None
+    numbers = recent.get("accessionNumber") if isinstance(recent, dict) else None
+    if not isinstance(recent, dict) or not isinstance(numbers, list):
+        raise Refused(f"The {_FILINGS.what} could not be read.")
+    keys = (
+        "accessionNumber",
+        "form",
+        "filingDate",
+        "reportDate",
+        "items",
+        "primaryDocument",
+        "primaryDocDescription",
+    )
+    columns = {key: _column(recent, key, len(numbers)) for key in keys}
+    rows = [
+        _filing({key: columns[key][index] for key in keys})
+        for index in range(len(numbers))  # one row per filing number
+    ]
+    found = [row for row in rows if row is not None]
+    return sorted(found, key=lambda row: (row.filed, row.accession), reverse=True)
+
+
+def _preselected(rows: list[Filing]) -> set[str]:
+    """The default selection (ruling, rule 6), among rows already cut at the as-of date: the
+    latest annual report, each quarterly report and results 8-K filed after it. A report whose
+    document is not a plain file name cannot be fetched whole and is left for the analyst."""
+    annual = next((row for row in rows if row.form in ANNUAL), None)
+    if annual is None:
+        return set()
+    after = [row for row in rows if row.filed > annual.filed]
+    reports = [annual, *(row for row in after if row.form in QUARTERLY)]
+    results = {row.accession for row in after if _is_results(row)}
+    return {row.accession for row in reports if row.document} | results
+
+
+def _is_results(row: Filing) -> bool:
+    return row.form == "8-K" and RESULTS_ITEM in row.items
+
+
+def _may_hold_agreements(row: Filing) -> bool:
+    base = row.form.removesuffix("/A")
+    if base in ANNUAL or base in QUARTERLY:
+        return True
+    return base == "8-K" and bool(AGREEMENT_ITEMS.intersection(row.items))
+
+
+def _listing(desk: Desk, cik: str) -> tuple[object, list[Filing]]:
+    doc = _json(_get(desk, SUBMISSIONS_URL.format(cik=cik), _FILINGS), _FILINGS.what)
+    return doc, [row for row in _all_filings(doc) if row.form in LISTED]
+
+
+def filings_of(desk: Desk, cik: object, as_of: date) -> dict[str, Any]:
+    """A registrant's periodic and current reports filed by ``as_of``, newest first, each marked
+    as preselected, an earnings release, or a filing that may carry debt documents."""
+    ten = _ten(cik if isinstance(cik, str) else "")
+    doc, rows = _listing(desk, ten)
+    name, tickers = _registrant(doc)
+    shown = [row for row in rows if row.filed <= as_of.isoformat()]
+    chosen = _preselected(shown)
+    return {
+        "cik": ten,
+        "name": name,
+        "tickers": tickers,
+        "as_of": as_of.isoformat(),
+        "later": len(rows) - len(shown),
+        "more": max(0, len(shown) - MAX_ROWS),
+        "rows": [
+            {
+                "accession": row.accession,
+                "form": row.form,
+                "filed": row.filed,
+                "period": row.period,
+                "items": list(row.items),
+                "document": row.document,
+                "description": row.description,
+                "release": _is_results(row),
+                "agreements": _may_hold_agreements(row),
+                "preselected": row.accession in chosen,
+            }
+            for row in shown[:MAX_ROWS]
+        ],
+    }
+
+
+def _filed_by(desk: Desk, cik: str, accession: str, as_of: date) -> Filing:
+    """The listed filing ``accession`` of ``cik``; ``Refused`` when it is not one filed by
+    ``as_of``."""
+    _, rows = _listing(desk, cik)
+    found = next((row for row in rows if row.accession == accession), None)
+    if found is None:
+        raise Refused("That filing is not among the registrant's listed filings.")
+    if found.filed > as_of.isoformat():
+        raise Refused(f"That filing was filed on {found.filed}, after the as-of date.")
+    return found
+
+
+# --- a filing's documents --------------------------------------------------------------------
+
+
+class _IndexTable(HTMLParser):
+    """The rows of an index page's documents table (``INDEX_TABLE``), each the text of its cells.
+    The standard library's parser reads the page once, so its time grows with the page's size
+    and never with the square of it, whatever the page holds."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[list[str]] = []
+        self._depth = 0  # tables open from the documents table inward; 0 outside it
+        self._done = False
+        self._cells: list[str] | None = None
+        self._text: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self._done:
+            return
+        if tag == "table" and (self._depth or dict(attrs).get("summary") == INDEX_TABLE):
+            self._depth += 1
+        elif self._depth == 1 and tag == "tr":
+            self._cells = []
+        elif self._depth == 1 and tag == "td" and self._cells is not None:
+            self._text = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._done or not self._depth:
+            return
+        if tag == "table":
+            self._depth -= 1
+            self._done = self._depth == 0
+        elif tag == "td" and self._text is not None and self._cells is not None:
+            self._cells.append(" ".join("".join(self._text).split()))
+            self._text = None
+        elif tag == "tr" and self._cells is not None:
+            self.rows.append(self._cells)
+            self._cells = None
+
+    def handle_data(self, data: str) -> None:
+        if self._text is not None:
+            self._text.append(data)
+
+
+def _index_rows(page: str) -> list[Document]:
+    """The documents of an index page's "Document Format Files" table that a run can read."""
+    table = _IndexTable()
+    table.feed(page)
+    table.close()
+    rows: list[Document] = []
+    for cells in table.rows:
+        if len(cells) < 4:
+            continue
+        name, kind = cells[2].split(" ")[0], cells[3]
+        readable = PurePosixPath(name).suffix.lower() in MEDIA_BY_SUFFIX
+        if _DOCUMENT.fullmatch(name) and ".." not in name and _TYPE.fullmatch(kind) and readable:
+            size = cells[4] if len(cells) > 4 else ""
+            described = _plain(cells[1], 120)
+            rows.append(Document(name, kind, described, int(size) if size.isdigit() else None))
+    return rows
+
+
+def _index(desk: Desk, cik: str, filing: Filing) -> list[Document]:
+    folder = ARCHIVE_URL.format(cik=int(cik), folder=filing.accession.replace("-", ""))
+    raw = _get(desk, f"{folder}/{filing.accession}-index.htm", _INDEX)
+    found = _index_rows(raw.decode("utf-8", "replace"))
+    if not found:
+        raise Refused("The SEC filing index lists no document a run can read.")
+    return found
+
+
+def _is_debt(kind: str) -> bool:
+    return kind.upper().startswith(DEBT_PREFIXES)
+
+
+def documents(desk: Desk, cik: object, accession: object, as_of: date) -> dict[str, Any]:
+    """The documents of one listed filing, each marked as an earnings release or a debt
+    document."""
+    ten = _ten(cik if isinstance(cik, str) else "")
+    filing = _filed_by(
+        desk, ten, _accession(accession if isinstance(accession, str) else ""), as_of
+    )
+    return {
+        "accession": filing.accession,
+        "form": filing.form,
+        "filed": filing.filed,
+        "documents": [
+            {
+                "document": row.document,
+                "type": row.type,
+                "description": row.description,
+                "size": row.size,
+                "release": row.type.upper() == RELEASE_TYPE,
+                "debt": _is_debt(row.type),
+            }
+            for row in _index(desk, ten, filing)
+        ],
+    }
+
+
+# --- fetching one document into a submission -------------------------------------------------
+
+
+def _stored_name(filing: Filing, row: Document) -> str:
+    """``SEC <form> <filed> [<type> ]<document>``: the prefix and the form keep the files together
+    and in order; the document's own name keeps its suffix. A bare file name, never a folder: the
+    Evidence page opens and cites a supplied file only by one (``credit_os_chips.is_file_name``)."""
+    form = filing.form.replace("/", "-")
+    kind = "" if row.type == filing.form else f"{row.type.replace('/', '-')} "
+    return f"{PREFIX} {form} {filing.filed} {kind}{row.document}"
+
+
+def _open_submission(layout: Layout, sid: str) -> Path:
+    """The submission's folder, while files may still be added to it."""
+    files = submissions.files_folder(layout, sid)
+    if files.name != "files":
+        raise Refused("this submission has been submitted")
+    return files.parent
+
+
+def fetch_into(desk: Desk, layout: Layout, sid: str, ask: Ask) -> dict[str, Any]:
+    """Fetch one document of a listed filing into the submission; its stored name and origin."""
+    folder = _open_submission(layout, sid)
+    ten = _ten(ask.cik)
+    filing = _filed_by(desk, ten, _accession(ask.accession), ask.as_of)
+    row = next((item for item in _index(desk, ten, filing) if item.document == ask.document), None)
+    if row is None:
+        raise Refused("That document is not listed in the filing's index.")
+    folder_url = ARCHIVE_URL.format(cik=int(ten), folder=filing.accession.replace("-", ""))
+    url = f"{folder_url}/{row.document}"
+    media = MEDIA_BY_SUFFIX[PurePosixPath(row.document).suffix.lower()]
+    accept = ", ".join(sorted(media))
+    kind = _Kind("filing document", accept, DOCUMENT_BYTES, DOCUMENT_SECONDS, media, False, True)
+    body = _get(desk, url, kind)
+    stored = submissions.add_file(
+        layout, sid, _stored_name(filing, row), io.BytesIO(body), len(body)
+    )
+    origin = Origin(
+        name=stored,
+        sha256=hashlib.sha256(body).hexdigest(),
+        provider=public_origin.PROVIDER_SEC,
+        url=url,
+        cik=ten,
+        accession=filing.accession,
+        form=filing.form,
+        filed=filing.filed,
+        document=row.document,
+        document_type=row.type,
+        fetched_at=desk.wiring.now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+    _record(layout, sid, folder, origin)
+    return {"name": stored, "origin": origin.shown()}
+
+
+def _read_manifest(folder: Path) -> list[Origin]:
+    return public_origin.read_file(folder / MANIFEST)
+
+
+def _record(layout: Layout, sid: str, folder: Path, origin: Origin) -> None:
+    """Add ``origin`` to the submission's records (one per stored name). A record that cannot be
+    written takes its file with it, so no fetched file is held without its origin."""
+    with _MANIFEST_LOCK:
+        kept = [held for held in _read_manifest(folder) if held.name != origin.name]
+        try:
+            public_origin.write_atomic(folder / MANIFEST, public_origin.dumps([*kept, origin]))
+        except OSError as error:
+            log.warning("public filings: the origin of %s could not be recorded (%s)", sid, error)
+            submissions.remove_file(layout, sid, origin.name)
+            raise Refused(
+                "The filing was fetched but its origin could not be kept; try again."
+            ) from None
+
+
+def listed(layout: Layout, sid: str) -> list[dict[str, str]]:
+    """The fetched files the submission still holds as fetched, each with its stored name."""
+    held = public_origin.submission_records(submissions.files_folder(layout, sid))
+    return [{"name": origin.name, **origin.shown()} for origin in held]
+
+
+def carried(layout: Layout, sid: str, run_id: str) -> None:
+    """After a carry, the earlier run's origins for the files now held with the same bytes."""
+    earlier = public_origin.read_run(layout.engine, run_id)
+    if not earlier:
+        return
+    files = submissions.files_folder(layout, sid)
+    held = public_origin.still_held(earlier, files)
+    with _MANIFEST_LOCK:
+        names = {origin.name for origin in held}
+        kept = [origin for origin in _read_manifest(files.parent) if origin.name not in names]
+        if held:
+            public_origin.write_atomic(files.parent / MANIFEST, public_origin.dumps([*kept, *held]))
+
+
+@contextmanager
+def kept_for_run(layout: Layout, run_id: str, sealed: Path) -> Iterator[None]:
+    """Keep the origins of the sealed files that still hold the fetched bytes for a new run,
+    then run the body (which saves the run's record); if the body fails they are removed again.
+    Nothing is written when no fetched file is among them."""
+    held = public_origin.still_held(_read_manifest(sealed.parent), sealed)
+    if not held:
+        yield
+        return
+    path = public_origin.run_file(layout.engine, run_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    public_origin.write_atomic(path, public_origin.dumps(held))
+    try:
+        yield
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def ask_of(body: object) -> Ask:
+    """The fetch request's body as an ``Ask``; ``Refused`` for any other shape."""
+    if not isinstance(body, dict) or set(body) != {"cik", "accession", "document", "as_of"}:
+        raise Refused("the request needs cik, accession, document and as_of")
+    values = [body[key] for key in ("cik", "accession", "document", "as_of")]
+    if not all(isinstance(value, str) for value in values):
+        raise Refused("the request needs cik, accession, document and as_of")
+    if not _DOCUMENT.fullmatch(values[2]) or ".." in values[2]:
+        raise Refused("that is not a document name the SEC lists")
+    return Ask(values[0], values[1], values[2], as_of_date(values[3]))
+
+
+def as_of_date(text: object) -> date:
+    """An as-of date in YYYY-MM-DD form; ``Refused`` otherwise."""
+    if not isinstance(text, str) or not _DAY.fullmatch(text):
+        raise Refused("Set the as-of date first: filings filed after it are not offered.")
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise Refused("Set the as-of date first: filings filed after it are not offered.") from None

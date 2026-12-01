@@ -3,7 +3,7 @@ import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { Badge } from "@/components/base/badges/badges";
 import { Check, Copy01, FileSearch02 } from "@untitledui/icons";
 import { useEffect, useId, useRef, useState } from "react";
-import { moduleName } from "../api";
+import { moduleName, type PublicOrigin } from "../api";
 import { citedSourcePages } from "../sourceFiles";
 import {
   evidencePath,
@@ -360,6 +360,7 @@ function SourceTable({
                       className={`${STACK.cell} font-medium wrap-anywhere text-text-primary`}
                     >
                       {source.name}
+                      {source.origin && <FetchedOrigin origin={source.origin} name={source.name} />}
                       {source.sourceWarning && (
                         <span className="mt-1 block font-normal text-warning-text">
                           {source.sourceWarning}
@@ -512,6 +513,37 @@ function UnmatchedCitations({
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+/**
+ * Where a file the start page fetched from the SEC came from: the filing, its date, when it was
+ * fetched and the fetched bytes' SHA-256 (copyable, as the row's own), with the address it was
+ * fetched from (ruling 2026-11-30-public-filings-at-run-start).
+ */
+function FetchedOrigin({ origin, name }: { origin: PublicOrigin; name: string }) {
+  const kind =
+    origin.documentType === origin.form
+      ? origin.form
+      : `${origin.documentType} of the ${origin.form}`;
+  const fetched = origin.fetchedAt.replace("T", " ").replace(/Z$/, " UTC");
+  return (
+    <div className="mt-1 grid gap-0.5 text-caption font-normal text-text-secondary">
+      <span>{`Fetched from ${origin.provider} · ${kind} filed ${origin.filed}`}</span>
+      <span className="tabular-nums">{`Filing ${origin.accession} · fetched ${fetched}`}</span>
+      <div className="grid gap-0.5">
+        <span>SHA-256 of the fetched file</span>
+        <Hash value={origin.sha256} name={`the fetched file of ${name}`} />
+      </div>
+      <a
+        href={origin.url}
+        target="_blank"
+        rel="noreferrer"
+        className="w-fit wrap-anywhere text-text-link underline"
+      >
+        Open at the SEC (opens in a new tab)
+      </a>
     </div>
   );
 }

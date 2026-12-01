@@ -44,7 +44,7 @@ from deploy_workflow.inbox.teams import Config as TeamsConfig
 from deploy_workflow.inbox.teams import Notifier
 from deploy_workflow.model import run_lock
 from deploy_workflow.owners import cpos_custom, cpos_launch
-from deploy_workflow.run_start import reference_portfolio, submissions
+from deploy_workflow.run_start import public_sources, reference_portfolio, submissions
 from deploy_workflow.run_start.submissions import Answers
 
 __all__ = ["MAX_QUEUED", "Scheduler", "Settings", "StartupRefused"]
@@ -761,7 +761,10 @@ class Scheduler:
             newest_document_date=answers.get("newest_document_date", ""),
         )
         submitted = self.now().astimezone(UTC)
-        with reference_portfolio.kept_for_run(self.layout, record.id, compared, submitted):
+        with (
+            reference_portfolio.kept_for_run(self.layout, record.id, compared, submitted),
+            public_sources.kept_for_run(self.layout, record.id, sealed),
+        ):
             self._put(record)
         return record
 

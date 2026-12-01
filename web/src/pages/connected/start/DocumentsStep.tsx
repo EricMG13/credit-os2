@@ -23,6 +23,7 @@ import { Legend, type LegendColour, type LegendEntry } from "../report/leads/kit
 import { FAMILY_ORDER, documentFamily } from "./documentFamilies";
 import { ComparisonPortfolio } from "./ComparisonPortfolio";
 import { StandingPortfolios } from "./StandingPortfolios";
+import { PublicFilings } from "./PublicFilings";
 
 /** At least 32 px tall everywhere, 44 px at phone width. */
 const TARGET = "min-h-8 max-[480px]:min-h-11";
@@ -457,6 +458,7 @@ export function DocumentFields({
           </p>
         )}
       </FileUpload.Root>
+      <PublicFilings view={view.publicFilings} />
       <div className="grid gap-2 sm:col-span-2">
         <h3 className="text-h4 font-medium">Issuer and case date</h3>
         {view.copy && (

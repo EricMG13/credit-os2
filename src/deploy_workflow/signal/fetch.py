@@ -31,8 +31,9 @@ redirect to another host included, sends the rules' ordinary User-Agent. No othe
 with it.
 
 `fetch_document` is the same fetch for a file that is not a feed (a reference portfolio's
-holdings workbook): no conditional request, and its own `Rules` for the total deadline, the body
-cap, the headers sent and the word its refusals use. `fetch` keeps the feed's values.
+holdings workbook, an SEC filing the start page fetches): no conditional request, and its own
+`Rules` for the total deadline, the body cap, the headers sent and the word its refusals use. It
+takes a `Declared` contact as `fetch` does. `fetch` keeps the feed's values.
 """
 
 import http.client
@@ -452,9 +453,13 @@ def fetch_document(
     *,
     resolve: Resolver | None = None,
     wiring: Wiring | None = None,
+    declared: Declared | None = None,
 ) -> Document:
     """Fetch url under `rules`, unconditionally; raise FetchRefused for any broken rule, error
-    or status other than 200. The caller checks the answering address and the content type."""
+    or status other than 200. The caller checks the answering address and the content type.
+    `declared` names who is asking, for its host only (``Declared``), as for a feed."""
+    if declared is not None and not _AGENT.fullmatch(declared.agent):
+        raise FetchRefused("the declared contact is not plain text")
 
     def work(budget: _Budget) -> Document:
         return _follow(
@@ -466,7 +471,7 @@ def fetch_document(
             ),
         )
 
-    return _run(rules, resolve, wiring, work)
+    return _run(rules, resolve, wiring, work, declared)
 
 
 def _follow[T](

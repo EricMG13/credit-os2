@@ -565,3 +565,51 @@ it("copies the full SHA-256 via navigator.clipboard and logs fallback on rejecti
     vi.unstubAllGlobals();
   }
 });
+
+it("says where a file fetched from the SEC came from, beside its name, and links the filing", () => {
+  const url =
+    "https://www.sec.gov/Archives/edgar/data/1590895/000159089526000032/ex991-2026q3ceiearningsrel.htm";
+  const fetched = {
+    ...source,
+    name: "SEC 8-K 2026-10-27 EX-99.1 ex991-2026q3ceiearningsrel.htm.jsonl",
+    origin: {
+      sha256: "f".repeat(64),
+      provider: "SEC EDGAR",
+      url,
+      accession: "0001590895-26-000032",
+      form: "8-K",
+      filed: "2026-10-27",
+      documentType: "EX-99.1",
+      fetchedAt: "2026-11-30T09:15:00Z",
+    },
+  };
+  render(
+    <EvidenceSources
+      folder="case"
+      entries={[h1]}
+      sourceGroups={[{ label: "Used by a module", rows: [fetched, source] }]}
+      modules={["CP-1"]}
+      snapshot={snapshot({})}
+    />,
+  );
+  const [fetchedRow, uploadedRow] = within(
+    screen.getByRole("table", { name: "Used by a module" }),
+  ).getAllByRole("rowheader");
+  expect(fetchedRow).toHaveTextContent(
+    "Fetched from SEC EDGAR · EX-99.1 of the 8-K filed 2026-10-27" +
+      "Filing 0001590895-26-000032 · fetched 2026-11-30 09:15:00 UTC" +
+      `SHA-256 of the fetched file${"f".repeat(64)}Copy`,
+  );
+  // The fetched file's hash is drawn as the row's own is: truncated, whole in the text, copyable.
+  expect(
+    within(fetchedRow as HTMLElement).getByRole("button", {
+      name: `Copy SHA-256 for the fetched file of ${fetched.name}`,
+    }),
+  ).toBeVisible();
+  expect(
+    within(fetchedRow as HTMLElement).getByRole("link", {
+      name: "Open at the SEC (opens in a new tab)",
+    }),
+  ).toHaveAttribute("href", url);
+  expect(uploadedRow).toHaveTextContent(/^Issuer\.txt$/);
+});

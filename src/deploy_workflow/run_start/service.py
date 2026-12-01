@@ -198,7 +198,13 @@ from deploy_workflow.inbox import activity, runs, teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.plain_reason import served_reason
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
-from deploy_workflow.run_start import prior, reference_portfolio, standing_portfolios, submissions
+from deploy_workflow.run_start import (
+    prior,
+    public_sources,
+    reference_portfolio,
+    standing_portfolios,
+    submissions,
+)
 from deploy_workflow.run_start.submissions import Answers
 
 __all__ = ["Handler", "main", "make_server"]
@@ -219,7 +225,9 @@ _POLICY = (
 _LIBRARY_POLICY = "connect-src 'none'; form-action 'none'; frame-ancestors 'self'"
 _UNKNOWN = "unknown submission"  # the text submissions raises for an id it does not hold
 _UNKNOWN_RUN = "unknown run"  # the text prior raises for a run id with no record
-_SUBMISSION = re.compile(r"/api/submissions/([^/]+)/(files|reading|summary|submit|carry)")
+_SUBMISSION = re.compile(
+    r"/api/submissions/([^/]+)/(files|reading|summary|submit|carry|public-filings)"
+)
 _REFERENCE = re.compile(r"/api/submissions/([^/]+)/reference-portfolio(/files)?")
 PREPARATION_DENIAL = "only an Analyst or Admin can prepare or submit a run"
 PREPARERS = frozenset({"analyst", "admin"})
@@ -229,6 +237,7 @@ _RUN = re.compile(rf"/api/runs/({_RUN_ID})")
 _RUN_INPUTS = re.compile(rf"/api/runs/({_RUN_ID})/inputs")
 _RUN_RESUME = re.compile(rf"/api/runs/({_RUN_ID})/resume")
 _ISSUER = re.compile(r"/api/issuers/([a-z0-9-]{1,40})")
+_PUBLIC = re.compile(r"/api/public-filings/(status|search|filings|documents)")
 _NO_FILES = "that run has no stored documents"
 _RUN_FIELDS = (
     "id",
@@ -261,6 +270,7 @@ def requires_preparer(method: str, path: str) -> bool:
             ("POST", "summary"),
             ("POST", "submit"),
             ("POST", "carry"),
+            ("POST", "public-filings"),
         }
     if reference := _REFERENCE.fullmatch(path):
         files = reference[2] == "/files"
@@ -275,12 +285,13 @@ def requires_preparer(method: str, path: str) -> bool:
         return method == "POST" or (method == "DELETE" and standing[2] == "/files")
     if _RUN_RESUME.fullmatch(path):
         return method in ("GET", "POST")
-    return False
+    return method == "GET" and _PUBLIC.fullmatch(path) is not None
 
 
 class _Server(http_base.Server):
     scheduler: Scheduler
     standing: standing_portfolios.Desk  # the standing portfolios' locks and fetch wiring
+    public: public_sources.Desk | None = None  # SEC filings: only where Signal is hosted
 
     def connection_limits(self) -> int:
         return MAX_CONNECTIONS
@@ -389,6 +400,8 @@ class Handler(http_base.Handler):
             raise self._file(self._layout.engine, "activity.js", direct=True)
         if path == "/api/reference-portfolios":
             raise Reply(200, standing_portfolios.listing(self._layout))
+        if public := _PUBLIC.fullmatch(path):
+            raise Reply(200, self._public_get(public[1], url.query))
         found = _SUBMISSION.fullmatch(path)
         if found and found[2] == "reading":
             raise Reply(200, self._guarded(lambda: submissions.reading(self._layout, found[1])))
@@ -433,6 +446,8 @@ class Handler(http_base.Handler):
             self._submit(sid, body)
         if action == "carry":
             self._carry(sid, self._json_body())
+        if action == "public-filings":
+            self._public_fetch(sid, self._json_body())
 
     def _post_reference(self, sid: str, query: str | None) -> None:
         """A comparison portfolio file (``query`` holds its name), or its name and what it holds."""
@@ -534,7 +549,9 @@ class Handler(http_base.Handler):
             _, folder = prior.source(self._layout, run)
             if folder is None:
                 raise submissions.Refused(_NO_FILES)
-            return submissions.carry(self._layout, sid, folder, leave_out)
+            copied = submissions.carry(self._layout, sid, folder, leave_out)
+            public_sources.carried(self._layout, sid, run)
+            return copied
 
         raise Reply(200, self._guarded(copy))
 
@@ -545,7 +562,52 @@ class Handler(http_base.Handler):
             result["copilot_verified"] = self._service.scheduler.model_available(
                 result["model"], result["effort"]
             )
+            result["public_sources"] = public_sources.listed(self._layout, sid)
         return result
+
+    def _public_get(self, action: str, query: str) -> dict[str, Any]:
+        """A public-filings lookup: whether filings can be fetched here, a registrant search, a
+        registrant's filings or one filing's documents. None fetches into a submission."""
+        desk = self._service.public
+        if action == "status":
+            return public_sources.status(desk)
+        if desk is None:
+            raise refuse(400, public_sources.NOT_HOSTED)
+        if action == "search":
+            text = self._query_value(query, "q")
+            return cast(dict[str, Any], self._guarded(lambda: public_sources.search(desk, text)))
+        cik = self._query_value(query, "cik")
+        as_of = self._guarded(lambda: public_sources.as_of_date(self._query_value(query, "as_of")))
+        if action == "filings":
+            return cast(
+                dict[str, Any],
+                self._guarded(lambda: public_sources.filings_of(desk, cik, as_of)),
+            )
+        accession = self._query_value(query, "accession")
+        return cast(
+            dict[str, Any],
+            self._guarded(lambda: public_sources.documents(desk, cik, accession, as_of)),
+        )
+
+    def _query_value(self, query: str, key: str) -> str:
+        """The one value of ``key`` in the query string; 400 when it is absent or repeated."""
+        try:
+            found = urllib.parse.parse_qs(query, keep_blank_values=True, errors="strict")
+        except UnicodeDecodeError:
+            raise refuse(400, "the query is not valid UTF-8") from None
+        values = found.get(key, [])
+        if len(values) != 1:
+            raise refuse(400, f"the request needs exactly one {key}")
+        return values[0]
+
+    def _public_fetch(self, sid: str, body: Any) -> None:
+        """One document of a listed SEC filing, fetched into the submission."""
+        desk = self._service.public
+        if desk is None:
+            raise refuse(400, public_sources.NOT_HOSTED)
+        ask = self._guarded(lambda: public_sources.ask_of(body))
+        fetched = self._guarded(lambda: public_sources.fetch_into(desk, self._layout, sid, ask))
+        raise Reply(200, fetched)
 
     def _submit(self, sid: str, body: Any) -> None:
         if not isinstance(body, dict) or not isinstance(body.get("digest"), str):
