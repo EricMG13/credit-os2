@@ -112,10 +112,12 @@ type MarketInstrument = {
   line: number;
   instrument: string;
   seniority: string;
+  /** `1L`, `2L`, `secured`, `unsecured`, else the written text (R15-26). */
+  seniorityGroup?: string;
   currency: string;
   maturity: { text: string | null; reason?: string };
   tenor: string | null;
-  ratings: readonly { agency: string; rating: string; date: string | null }[];
+  ratings: readonly { agency: string; rating: string; date: string | null; watch?: string }[];
   composite: string;
   compositeBucket: string;
   computed: boolean;
@@ -134,7 +136,7 @@ type IssuerRating = {
   /** "market", "entered at run start", or null when none. */
   source: string | null;
   instrument: string | null;
-  agencies: readonly { agency: string; rating: string; date: string | null }[];
+  agencies: readonly { agency: string; rating: string; date: string | null; watch?: string }[];
   unmapped: readonly { agency: string; rating: string; reason: string }[];
 };
 type Market = {
@@ -163,6 +165,8 @@ export type Coverage = {
   periodGroups?: PeriodGroups;
   /** Null without a market desk (the retained preview). */
   market?: Market | null;
+  /** "market data unavailable" when the market file could not be read. */
+  marketError?: string | null;
   peers?: Peers;
   /** Set when the publication is a retained test preview; the page says so, as the Library does. */
   preview?: { reason: string } | null;

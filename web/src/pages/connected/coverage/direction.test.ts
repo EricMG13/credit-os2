@@ -64,17 +64,32 @@ describe("headroom", () => {
 });
 
 describe("typed field directions (R15-13)", () => {
-  it("lists exactly the ruled fields", () => {
+  it("lists exactly the ruled fields, by module (R15-29)", () => {
     expect(TYPED_DIRECTION).toEqual({
-      "net leverage": "lower",
-      "gross leverage": "lower",
-      "interest cover": "higher",
-      "undrawn committed facilities": "higher",
-      revenue: "higher",
-      "EBITDA adjusted": "higher",
-      "tightest test headroom": "higher",
-      "notches to next trigger": "higher",
+      "cp-1": {
+        "net leverage": "lower",
+        "gross leverage": "lower",
+        "interest cover": "higher",
+        "undrawn committed facilities": "higher",
+        revenue: "higher",
+        "EBITDA adjusted": "higher",
+      },
+      "cp-4": { "tightest test headroom": "higher" },
+      "cp-2h": { "notches to next trigger": "higher" },
     });
+  });
+  it("gives CP-2 levels and CP-2A stressed figures no direction (R15-29)", () => {
+    expect(verdict("cp-2/coverage-data/interest-cover", "4", "1")).toBeNull();
+    expect(verdict("cp-2/coverage-data/net-leverage", "4", "-1")).toBeNull();
+    expect(verdict("cp-2a/coverage-data/interest-cover", "4", "1")).toBeNull();
+    expect(verdict("cp-1/coverage-data/interest-cover", "4", "1")).toBe("better");
+    expect(verdict("cp-4/coverage-data/tightest-test-headroom", "4", "1")).toBe("better");
+    expect(verdict("cp-4/coverage-data/net-leverage", "4", "1")).toBeNull();
+    expect(verdict("cp-2h/coverage-data/notches-to-next-trigger", "4", "1")).toBe("better");
+    expect(verdict("cp-1/coverage-data/tightest-test-headroom", "4", "1")).toBeNull();
+    expect(
+      trend("cp-2/coverage-data/interest-cover", { value: "4", period: "2025-04-30" }, { value: "3", period: "2024-04-30" })?.word,
+    ).toBe("up");
   });
   it("judges a typed field and leaves cash and others without a direction", () => {
     expect(verdict("net leverage", "4.0", "-0.4")).toBe("better");
@@ -123,5 +138,11 @@ describe("trend reads the written period labels (R15-15)", () => {
     expect(verdict("constructor", "4", "1")).toBeNull();
     expect(verdict("toString", "4", "1")).toBeNull();
     expect(trend("constructor", at("5", "FY2024"), at("4", "FY2023"))?.word).toBe("up");
+  });
+  it("a typed field named by its reply id maps back to its base name exactly", () => {
+    expect(trend("cp-1/coverage-data/net-leverage", at("3.0", "FY2024"), at("3.5", "FY2023"))?.word).toBe("better");
+    expect(verdict("cp-1/coverage-data/interest-cover", "4", "1")).toBe("better");
+    expect(verdict("cp-1/coverage-data/net-leverages", "4", "1")).toBeNull();
+    expect(verdict("cp-1/other-group/net-leverage", "4", "1")).toBeNull();
   });
 });

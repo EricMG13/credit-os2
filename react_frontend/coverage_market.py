@@ -113,7 +113,10 @@ def _row_ratings(values: Mapping[str, str]) -> list[tuple[str, str, str | None]]
     ]
 
 
-def _add_years(day: date, years: int) -> date:
+def _add_years(day: date, years: int) -> date | None:
+    """The date `years` later, or None when it is past 9999-12-31 (every date is before it)."""
+    if day.year + years > date.max.year:
+        return None
     try:
         return day.replace(year=day.year + years)
     except ValueError:  # 29 February in a year without one: the day before March.
@@ -136,9 +139,10 @@ def tenor(maturity: str, read_at: str | None) -> tuple[str | None, str | None]:
         read = date.fromisoformat(read_at[:10])
     except ValueError:
         return None, NO_READ_TIME
-    if due < _add_years(read, 3):
+    three, five = _add_years(read, 3), _add_years(read, 5)
+    if three is None or due < three:
         return "under 3 years", None
-    return ("3 to 5 years" if due <= _add_years(read, 5) else "over 5 years"), None
+    return ("3 to 5 years" if five is None or due <= five else "over 5 years"), None
 
 
 def _measure(values: Mapping[str, str], key: str) -> dict[str, Any]:
@@ -213,16 +217,13 @@ def _issuer_rating(
 ) -> dict[str, Any]:
     picked = _senior(own)
     if picked is not None:
-        agencies, unmapped, combined = _mapped(
-            (a["agency"], a["rating"], a["date"]) for a in picked["ratings"]
-        )
         return {
-            "composite": combined,
-            "bucket": bucket(combined),
+            "composite": picked["composite"],
+            "bucket": picked["compositeBucket"],
             "source": "market",
             "instrument": picked["instrument"],
-            "agencies": agencies,
-            "unmapped": unmapped,
+            "agencies": picked["ratings"],
+            "unmapped": picked.get("unmapped", []),
         }
     written = [
         (r["agency"], r["rating"], r.get("as_of") or None)
@@ -232,7 +233,7 @@ def _issuer_rating(
     agencies, unmapped, combined = _mapped(written)
     out: dict[str, Any] = {
         "composite": combined,
-        "bucket": bucket(combined) if combined != NR else NR,
+        "bucket": bucket(combined),
         "source": RUN_START if combined != NR else None,
         "instrument": None,
         "agencies": agencies,
