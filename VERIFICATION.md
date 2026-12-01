@@ -14,8 +14,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Tested against GitHub main `91e52d37a4075a8802e0e20a4bfa3bd7b67639a0`, with candidate source SHA-256
   `4415347e8305358f64696197a75b9dece180c93050673503201552f064984bd9`. Active workspace files match the candidate.
 - Bound the Coverage check to the launch configuration. macOS Chrome 158 and Edge 158 passed all four status scenarios,
-  empty-root access, constant figures, no command execution or external request, and keyboard focus after the response.
-  Both also passed the full synthetic connected proof. Evidence is in the local WPC-01 run directory.
+  empty-root access, constant figures, no command execution or external request, and keyboard focus after the response. Both also passed the full synthetic connected proof. Evidence is in the local WPC-01 run directory.
 - 198 Python and 46 frontend tests passed. Build, changed-file ESLint, formatting, import and quality gates passed.
   Windows-targeted mypy passed. The two native Windows kernel cases skipped on macOS. No live provider or Bloomberg ran.
 - Confidence review fixed fresh-root access and keyboard focus, and checked denial before parsing and status/data separation.
@@ -997,3 +996,4 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Fixed ranked findings, transmission and outlook slots from tested `370d6e6ed` on `19c34c417`. The retained TransDigm and synthetic Northbridge reports passed source, keyboard and layout checks in Chrome and Edge. The eight captures match the approved Kit. Redo N-63. USD 0.
 - N-76 verified Business & governance revenue mix at `5055770ce` on `b9698b811`. 96 tests and 12 offline Chrome and Edge checks covered reconciled segments, estimated end markets, YoY, written gaps and source focus. Eight Kit captures matched. USD 0. Corporate structure, capital allocation and operating-model work remains open.
 - N-77 verified Capital allocation at `712e36a4f` on `d2df20412`. 100 tests and 12 offline browser checks covered the 24-month axis, exact LTM source totals, missing values, October events beyond the September cutoff, and narrow-card layout. Eight Kit captures matched. USD 0.
+- N-78 verified the fixed Business & governance layout at `a30a1b8ec` on `9171b4faf`. 193 targeted tests and 12 offline Chrome and Edge views covered debt attribution, both credit lanes and exact source rows, revenue and capital regressions, gaps, focus restoration and layout. All eight Kit captures matched the reuse baseline. USD 0. Recheck the reconciled candidate before merge.
