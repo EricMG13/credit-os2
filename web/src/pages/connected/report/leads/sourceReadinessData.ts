@@ -70,7 +70,7 @@ const GATE_SHAPES = [
   },
 ] as const;
 const OVERALL_STATE =
-  /^\s*`?(READY_WITH_LIMITATIONS|READY_WITH_LIMITATION|NOT_READY|CONDITIONAL|BLOCKED|READY)`?(?:\s+|(?=:)|$)(.*)$/i;
+  /^\s*`?(READY[\s_-]+WITH[\s_-]+LIMITATIONS?|NOT[\s_-]+READY|CONDITIONAL|BLOCKED|READY)`?(?:\s+|(?=[:–—])|$)(.*)$/i;
 
 /** The objective-level verdict in CP-0's gate; other readiness tables retain their own scope. */
 export function overallReadiness(entry: OutputEntry) {

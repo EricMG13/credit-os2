@@ -49,12 +49,15 @@ it.each([
   ["CONDITIONAL - filings are limited", "Conditional - filings are limited"],
   ["CONDITIONAL : filings are limited", "Conditional: filings are limited"],
   ["CONDITIONAL: filings are limited", "Conditional: filings are limited"],
+  ["Ready with limitations: issuer scope", "Ready with limitations: issuer scope"],
+  ["Ready-with-limitation — currency", "Ready with limitations — currency"],
+  ["Not ready—no filings were supplied", "Not ready — no filings were supplied"],
   ["READY — filings can support the decision", "Ready — filings can support the decision"],
   [
     "NOT_READY — filings cannot support the decision",
     "Not ready — filings cannot support the decision",
   ],
-])("draws the input boundary %s with one separator", (boundary, expected) => {
+])("draws the full input boundary %s with one separator", (boundary, expected) => {
   const handoff = entry(
     "CP-0",
     [],
@@ -67,6 +70,8 @@ it.each([
   );
   render(readinessPage(handoff));
   const tile = within(screen.getByRole("region", { name: "Overall source readiness" }));
+  const state = expected.split(/[:–—]| - /)[0]?.trim();
+  expect(state && tile.getByText(state, { exact: true })).toBeVisible();
   fireEvent.click(tile.getByRole("button", { name: "Table view: Overall source readiness" }));
   expect(tile.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
     "Objective and profile",
