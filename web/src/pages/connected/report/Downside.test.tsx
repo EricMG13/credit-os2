@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { type OutputEntry, type Table } from "../publishedReport";
+import { evidencePath, type OutputEntry, type Snapshot, type Table } from "../publishedReport";
 import { Downside, downsideView, scenarioShareLabel } from "./Downside";
+import { PublishedTraceProvider } from "./PublishedTrace";
 import { sourceOf, writtenTable } from "./leads/written";
 
 function table(line: number, headers: string[], rows: string[][]): Table {
@@ -232,39 +233,40 @@ it("contains unbroken scenario anchors and scope text within the desktop report"
   expect(tile().className).toMatch(/wrap-anywhere/);
 });
 
-it("joins the selected scenario by its identifier and keeps conflicting currencies in the source table", () => {
-  const source = entry("0.10 (10%)", "-1.20 (-EUR 1.20 million)");
-  const data = downsideView(source);
+it("joins cases by identifier and leaves a mismatched currency off that case's axis", () => {
+  const data = downsideView(entry("0.10 (10%)", "-1.20 (-EUR 1.20 million)"));
   if (!data) throw new Error("Test scenario matrix was rejected");
   render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
   const figure = within(tile()).getByRole("img");
-  expect(within(figure).queryByText(/Free cash flow/)).toBeNull();
-  expect(within(tile()).getByText(/Free cash flow \(USD millions\) is not drawn/)).toBeVisible();
-  fireEvent.click(within(tile()).getByRole("button", { name: "Table" }));
-  const row = within(tile()).getByRole("row", { name: /Interest cover/ });
+  expect(figure.querySelector('[data-bar="62.00"]')).not.toBeNull();
+  expect(figure.querySelector('[data-bar^="-1.20"]')).toBeNull();
+  expect(figure).toHaveAccessibleName(/Free cash flow.*Lower Margin missing/);
+  const cover = within(tile()).getByRole("row", { name: /^Cover/ });
   expect(
-    within(row)
+    within(cover)
       .getAllByRole("cell")
       .slice(0, 2)
       .map((item) => item.textContent),
-  ).toEqual(["1.70", "1.00"]);
+  ).toEqual(["1.70x", "1.00x"]);
+  expect(within(cover).getByRole("link", { name: "Source for Cover" })).toHaveAttribute(
+    "href",
+    "#evidence/0-23",
+  );
   expect(
-    within(tile()).getByRole("link", { name: "Source for Interest cover (x)" }),
-  ).toHaveAttribute("href", "#evidence/0-23");
-  expect(
-    within(tile()).getByRole("cell", { name: "-1.20 (-EUR 1.20 million)" }),
-  ).toBeInTheDocument();
+    within(tile()).getByRole("link", { name: "Source for Stressed flows and credit metrics" }),
+  ).toHaveAttribute("href", "#evidence/0-20");
+  expect(data.matrix.rows[0]?.cells[1]).toBe("-1.20 (-EUR 1.20 million)");
 });
 
-it("draws every case on each measure's own scale from zero, values as written, the control marked", () => {
+it("draws every case on the measure’s scale from zero, with compact labels and the control marked", () => {
   const data = downsideView(entry("0.10 (10%)", "50.00"));
   if (!data) throw new Error("Test scenario matrix was rejected");
   render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
   const figure = within(tile()).getByRole("img");
   expect(figure).toHaveAccessibleName(
-    /Free cash flow.*Observed period \(control\) 62\.00.*Lower margin 50\.00/,
+    /Free cash flow.*Observed Period \(control\) \$62m.*Lower Margin \$50m/,
   );
-  for (const text of ["62.00", "50.00", "1.70", "1.00"])
+  for (const text of ["$62m", "$50m", "1.70x", "1.00x"])
     expect(within(figure).getByText(text)).toBeInTheDocument();
   const bars = [...figure.querySelectorAll("[data-bar]")].map((bar) =>
     bar.getAttribute("data-bar"),
@@ -308,23 +310,92 @@ it("does not plot a module marked not established", () => {
   ).toBeNull();
 });
 
-it("J3-016 labels the chosen stress and displays both shock quantities as percentages", () => {
+it("shows the EBITDA and cash-interest assumptions together across cases", () => {
   const data = downsideView(entry("0.10 (10%)", "10"));
   if (!data) throw new Error("Test scenario matrix was rejected");
   render(<Downside data={data} href={(line) => `#evidence/${String(line)}`} />);
-  const choice = screen.getByRole("group", {
-    name: "Stress case to compare with the unstressed control",
-  });
-  expect(within(choice).getByRole("button", { name: "Lower margin" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
+  const table = within(tile()).getByRole("table", { name: "Scenario comparison" });
+  expect(
+    within(table)
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent),
+  ).toEqual(["Measure", "Observed Period", "Lower Margin", "Source"]);
+  const [control, stress] = within(
+    within(table).getByRole("row", { name: /Assumptions/ }),
+  ).getAllByRole("cell");
+  expect(control).toHaveTextContent("EBITDA decline 0.0%Cash-interest increase 0.0%");
+  expect(stress).toHaveTextContent("EBITDA decline 10.0%Cash-interest increase 0.0%");
+});
+
+it("opens one assumptions trace with each case's written shock and scope", () => {
+  const source = entry("0.1037", "10");
+  source.output.sha256 = "a".repeat(64);
+  const data = downsideView(source);
+  if (!data) throw new Error("Test scenario matrix was rejected");
+  render(
+    <PublishedTraceProvider
+      snapshot={{ chips: {} } as Snapshot}
+      folder="case"
+      entries={[source]}
+      route="modules"
+    >
+      <Downside data={data} href={(line) => evidencePath("case", source, line)} />
+    </PublishedTraceProvider>,
   );
-  const chosen = screen.getByRole("group", { name: "Lower margin scenario" });
-  const decline = within(chosen).getByText("EBITDA decline").closest("div");
-  const interest = within(chosen).getByText("Cash-interest increase").closest("div");
-  expect(decline).toHaveTextContent("10%");
-  expect(decline).not.toHaveTextContent("0.10");
-  expect(interest).toHaveTextContent("0%");
+  const row = within(tile()).getByRole("row", { name: /^Assumptions/ });
+  expect(row).toHaveTextContent("10.4%");
+  fireEvent.click(within(row).getByRole("button", { name: "Show sources for Assumptions" }));
+  const pane = within(screen.getByRole("dialog"));
+  pane.getByText("Written figures · 2 rows").click();
+  expect(pane.getByText("0.1037")).toBeVisible();
+  expect(pane.getByText("Funding unchanged")).toBeVisible();
+  expect(pane.getByText("LTM to 2025-03-31")).toBeVisible();
+});
+
+// D-18: the chart draws whole millions, so its own pane keeps the figure as the handoff wrote it.
+it("keeps a chart's money figure as written in the chart's source pane", () => {
+  const source = entry("0.10", "-5.1250 (−USD 5.13 million)");
+  source.output.sha256 = "a".repeat(64);
+  const data = downsideView(source);
+  if (!data) throw new Error("Test scenario matrix was rejected");
+  render(
+    <PublishedTraceProvider
+      snapshot={{ chips: {} } as Snapshot}
+      folder="case"
+      entries={[source]}
+      route="modules"
+    >
+      <Downside data={data} href={(line) => evidencePath("case", source, line)} />
+    </PublishedTraceProvider>,
+  );
+  expect(within(tile()).getByRole("img")).toHaveAccessibleName(/Lower Margin –\$5m/);
+  fireEvent.click(
+    within(tile()).getByRole("button", {
+      name: "Show sources for Stressed flows and credit metrics",
+    }),
+  );
+  const pane = within(screen.getByRole("dialog"));
+  pane.getByText("Written figures · 2 rows").click();
+  expect(pane.getByText("-5.1250 (−USD 5.13 million)")).toBeVisible();
+});
+
+it("leaves the cover row unfilled when the handoff gives two different cover bases", () => {
+  const source = entry("0.10", "50.00");
+  const matrix = source.sections[1]?.blocks[0];
+  if (matrix?.type !== "table") throw new Error("results missing");
+  matrix.rows.push({ line: 24, cells: ["All-in cover (x)", "1,25", "2,10", "Filing p.2"] });
+  const data = downsideView(source);
+  if (!data) throw new Error("Test scenario matrix was rejected");
+  render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
+  const row = within(tile()).getByRole("row", { name: /^Cover/ });
+  expect(within(row).getAllByText("–")).toHaveLength(2);
+  expect(within(row).getByRole("link", { name: "Source for Cover" })).toHaveAttribute(
+    "href",
+    "#evidence/0-20",
+  );
+  expect(within(tile()).getByRole("img")).toHaveAccessibleName(
+    /All-in cover \(x\).*2\.10x.*1\.25x/,
+  );
 });
 
 it("keeps the exported share label's base behaviour: a negative share is returned as written", () => {
@@ -337,14 +408,13 @@ it("keeps the exported share label's base behaviour: a negative share is returne
   expect(scenarioShareLabel("-x")).toBe("-x");
 });
 
-it("gives every case its own scenario trace in the case details", () => {
+it("includes all cases and links the assumptions row to the full written register", () => {
   const source = entry("0.10 (10%)", "50.00");
-  const [cases] = source.sections;
-  const register = cases?.blocks[0];
+  const register = source.sections[0]?.blocks[0];
   if (register?.type !== "table") throw new Error("scenario register missing");
   register.rows.push({
     line: 7,
-    cells: ["b", "Deeper cut", "0.2 (20%)", "0", "Stress assumption", "", "", ""],
+    cells: ["b", "Deeper cut", "0.2 (20%)", "0.0259", "Stress assumption", "", "", ""],
   });
   const results = source.sections[1]?.blocks[0];
   if (results?.type !== "table") throw new Error("results missing");
@@ -355,16 +425,14 @@ it("gives every case its own scenario trace in the case details", () => {
   const data = downsideView(source);
   if (!data) throw new Error("Test scenario matrix was rejected");
   render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
-  expect(
-    within(tile()).getByRole("link", { name: "Source for Lower margin scenario" }),
-  ).toHaveAttribute("href", "#evidence/0-6");
-  fireEvent.click(within(tile()).getByRole("button", { name: "Deeper cut" }));
-  expect(
-    within(tile()).getByRole("link", { name: "Source for Deeper cut scenario" }),
-  ).toHaveAttribute("href", "#evidence/0-7");
-  expect(
-    within(tile()).queryByRole("link", { name: "Source for Lower margin scenario" }),
-  ).toBeNull();
+  expect(within(tile()).getByRole("columnheader", { name: "Lower Margin" })).toBeVisible();
+  expect(within(tile()).getByRole("columnheader", { name: "Deeper Cut" })).toBeVisible();
+  const row = within(tile()).getByRole("row", { name: /Assumptions/ });
+  expect(row).toHaveTextContent("EBITDA decline 20.0%Cash-interest increase 2.6%");
+  expect(within(row).getByRole("link", { name: "Source for Assumptions" })).toHaveAttribute(
+    "href",
+    "#evidence/0-3",
+  );
 });
 
 it("draws a scenario named with a module code by the module's name, never the raw code", () => {
@@ -380,11 +448,7 @@ it("draws a scenario named with a module code by the module's name, never the ra
   expect(tile().textContent).not.toMatch(/CP-2G/);
   expect(within(tile()).getByRole("img").getAttribute("aria-label")).not.toMatch(/CP-2G/);
   expect(
-    within(tile()).getByRole("button", { name: "Stress Forward credit model" }),
-  ).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(within(tile()).getByRole("button", { name: "Table" }));
-  expect(
-    within(tile()).getByRole("columnheader", { name: "Stress Forward credit model" }),
+    within(tile()).getByRole("columnheader", { name: "Stress Forward Credit Model" }),
   ).toBeVisible();
 });
 
@@ -430,25 +494,18 @@ it("reads retained CP-2A scenario and metric registers without losing units, sig
   expect(data.matrix.rows[2]?.cells).toContain("-86.4844");
   render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
   const figure = within(tile()).getByRole("img");
-  expect(figure).toHaveAccessibleName(/FCF \(\$m\).*Deep, synchronized stress -86\.4844/);
+  expect(figure).toHaveAccessibleName(/FCF \(\$m\).*Deep, Synchronized Stress –\$86m/);
   expect(figure).not.toHaveAccessibleName(/s00|s01|s02|s03/);
-  expect(within(figure).getByText("7.250051")).toBeVisible();
-  expect(within(figure).getByText("-0.003476")).toBeVisible();
-  expect(
-    within(tile()).getByText(
-      "Calculation status is not drawn; the table has its cells as written.",
-    ),
-  ).toBeVisible();
-  fireEvent.click(within(tile()).getByRole("button", { name: "Table" }));
-  expect(within(tile()).getByRole("cell", { name: "-86.4844" })).toBeVisible();
-  expect(
-    within(tile()).getByRole("cell", {
-      name: "Calculated; negative FCF is a valid numerator, not missing.",
-    }),
-  ).toBeVisible();
-  expect(
-    within(tile()).getByRole("link", { name: "Source for FCF (USD million)" }),
-  ).toHaveAttribute("href", "#evidence/0-182");
+  expect(within(figure).getByText("7.25x")).toBeVisible();
+  expect(within(figure).getByText("–0.3%")).toBeVisible();
+  const row = within(tile()).getByRole("row", { name: /FCF \/ debt/ });
+  expect(within(row).getByText("(0.3%)")).toBeVisible();
+  expect(within(row).getByRole("link", { name: "Source for FCF / debt" })).toHaveAttribute(
+    "href",
+    "#evidence/0-182",
+  );
+  expect(figure.querySelector('[data-bar="-86.4844"]')).not.toBeNull();
+  expect(tile()).not.toHaveTextContent(/Calculation status|negative FCF is a valid numerator/);
 });
 
 it("does not attach a rounded summary label to a different exact shock pair", () => {
@@ -461,14 +518,17 @@ it("does not attach a rounded summary label to a different exact shock pair", ()
   expect(downsideView(source)?.cases).toEqual([]);
 });
 
-it("names a case's stated gap with its word and reason, never a double colon", () => {
+it("keeps the known bar when another case has a written gap", () => {
   const data = downsideView(entry("0.10 (10%)", "Not calculated: net debt is missing"));
   if (!data) throw new Error("Test scenario matrix was rejected");
   render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
-  expect(within(tile()).getByText("Free cash flow (USD millions) is not drawn.")).toBeVisible();
-  expect(within(tile()).getByText("Not calculated")).toBeVisible();
-  expect(within(tile()).getByText("Net debt is missing")).toBeVisible();
-  expect(tile().textContent).not.toMatch(/: Not calculated:/);
+  const chart = within(tile()).getByRole("img");
+  expect(chart).toHaveAccessibleName(
+    /Free cash flow.*Observed Period \(control\) \$62m, Lower Margin missing/,
+  );
+  expect(chart.querySelector('[data-bar="62.00"]')).not.toBeNull();
+  expect(chart.querySelector('[data-bar^="Not calculated"]')).toBeNull();
+  expect(tile()).not.toHaveTextContent("net debt is missing");
 });
 
 it("gives a written table cell that reads as nothing as missing, not an empty string", () => {
@@ -479,8 +539,7 @@ it("gives a written table cell that reads as nothing as missing, not an empty st
   expect(written?.rows[0]?.cells).toEqual([null]);
 });
 
-// Review 3, P10: the module's own headers, and the control row's Category and Confidence reachable.
-it("names each case detail by the module's own header and draws the control's details too", () => {
+it("shows control and stress confidence side by side and traces their original wording", () => {
   const source = entry("0.10 (10%)", "50.00");
   const control = source.sections[0]?.blocks[0];
   if (control?.type !== "table" || !control.rows[0]) throw new Error("scenario table missing");
@@ -497,28 +556,19 @@ it("names each case detail by the module's own header and draws the control's de
   const data = downsideView(source);
   if (!data) throw new Error("Test scenario matrix was rejected");
   render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
-  const chosen = within(tile()).getByRole("group", { name: "Lower margin scenario" });
-  expect(within(chosen).getByText("Anchor")).toBeVisible();
-  expect(within(chosen).getByText("Stress assumption")).toBeVisible();
-  expect(within(chosen).getByText("What the assumption leaves out")).toBeVisible();
-  expect(within(chosen).getByText("Funding unchanged")).toBeVisible();
-  expect(within(chosen).getByText("Analyst Interpretation")).toBeVisible();
-  const observed = within(tile()).getByRole("group", {
-    name: "Observed period scenario (control)",
-  });
-  expect(within(observed).getByText("Category")).toBeVisible();
-  expect(within(observed).getByText("Documentary Fact")).toBeVisible();
-  expect(within(observed).getByText("Confidence")).toBeVisible();
-  expect(within(observed).getByText("High")).toBeVisible();
-  expect(within(observed).getByText("No forward view")).toBeVisible();
-  expect(
-    within(observed).getByRole("link", { name: "Source for Observed period scenario" }),
-  ).toHaveAttribute("href", "#evidence/0-5");
-  expect(tile().textContent).not.toMatch(/Assumption basis|Scope limits/);
+  const row = within(tile()).getByRole("row", { name: /Basis · confidence/ });
+  expect(within(row).getByText("Documentary Fact · High")).toBeVisible();
+  expect(within(row).getByText("Analyst Interpretation · Medium")).toBeVisible();
+  expect(within(row).getByRole("link", { name: "Source for Basis · confidence" })).toHaveAttribute(
+    "href",
+    "#evidence/0-3",
+  );
+  expect(tile()).not.toHaveTextContent(/No forward view|Funding unchanged/);
+  expect(data.control?.scope).toBe("No forward view");
 });
 
-// Colour-signal-build ruling R2/C6: category colours by case, a legend in words, no better/worse.
-it("gives each case its own category bar colour and marker, listed in a legend with the case names", () => {
+// Redo D-35 uses one severity palette for the bars and keeps the named case markers.
+it("uses the same control and stress severity across panels and keeps each case marker", () => {
   const data = downsideView(entry("0.10 (10%)", "50.00"));
   if (!data) throw new Error("Test scenario matrix was rejected");
   const { container } = render(
@@ -527,14 +577,14 @@ it("gives each case its own category bar colour and marker, listed in a legend w
   const figure = within(tile()).getByRole("img");
   const control = figure.querySelector('[data-bar="62.00"]');
   const stressed = figure.querySelector('[data-bar="50.00"]');
-  expect(control).toHaveClass("bg-category-3");
-  expect(stressed).toHaveClass("bg-category-4");
-  expect(figure.querySelector('[data-bar="1.70"]')).toHaveClass("bg-category-3");
-  expect(figure.querySelector('[data-bar="1.00"]')).toHaveClass("bg-category-4");
+  expect(control).toHaveAttribute("data-severity", "control");
+  expect(stressed).toHaveAttribute("data-severity", "stress");
+  expect(figure.querySelector('[data-bar="1.70"]')).toHaveAttribute("data-severity", "control");
+  expect(figure.querySelector('[data-bar="1.00"]')).toHaveAttribute("data-severity", "stress");
   const entries = [...container.querySelectorAll('[data-part="legend"] li')];
   expect(entries.map((item) => item.textContent)).toEqual([
-    "Observed period (control)",
-    "Lower margin",
+    "Observed Period (control)",
+    "Lower Margin",
   ]);
   expect(entries.map((item) => item.getAttribute("data-legend"))).toEqual(["dot", "square"]);
   // Each panel row carries the case's marker before its name.
@@ -558,7 +608,7 @@ it("does not repeat the control in the legend when the case's name already says 
     <Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />,
   );
   const entries = [...container.querySelectorAll('[data-part="legend"] li')];
-  expect(entries[0]?.textContent).toBe("Control case");
+  expect(entries[0]?.textContent).toBe("Control Case");
 });
 
 // Colour-signal-build ruling R2/C6 (review): a legend of cases keys panels, so none without a panel.

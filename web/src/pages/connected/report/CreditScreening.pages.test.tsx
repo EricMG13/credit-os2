@@ -6,7 +6,6 @@ import type { PublishedRun, Snapshot } from "../publishedReport";
 import { buildReportView } from "../reportView";
 import { CallRow } from "./overview/CallRow";
 import { LimitsRow } from "./overview/LimitsRow";
-import { PipelineRow } from "./overview/PipelineRow";
 import { overviewView } from "./overview/decision";
 import { Modules } from "./Modules";
 import { ReportEvidence } from "./Evidence";
@@ -110,7 +109,6 @@ it("Overview: no module code and no source or register column", () => {
     <>
       <CallRow {...props} />
       <LimitsRow {...props} />
-      <PipelineRow {...props} />
     </>,
   );
   const { text, stripped } = withoutKnownIds(container);
@@ -119,7 +117,7 @@ it("Overview: no module code and no source or register column", () => {
   expect(text).not.toMatch(/CP-/);
   expect(text).not.toMatch(/Short credit snapshot/);
   expect(text).not.toMatch(/source_ref|_module_id|_module_ids|source_owner_module/);
-  expect(text).toContain("Credit screening");
+  expect(text).toContain("Each module's findings are under Modules.");
 });
 
 it("Evidence: every one of the 20 register ids is reachable", () => {

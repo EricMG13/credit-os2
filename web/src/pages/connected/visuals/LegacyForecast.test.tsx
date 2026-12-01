@@ -347,14 +347,18 @@ it("places all four recorded cases between the conditional base qualification an
   // Every case is in the header's switch; the selected one's figure, description and reason
   // are drawn under it.
   const buttons = within(screen.getByRole("group", { name: "Case" })).getAllByRole("button");
-  expect(buttons).toHaveLength(4);
+  expect(buttons).toHaveLength(5);
   expect(screen.queryByText("Two cases")).toBeNull();
-  const cards = buttons.map((button) => {
-    fireEvent.click(button);
-    const card = screen.getByLabelText("Selected case cash proxy").parentElement as HTMLElement;
-    expect(card).toHaveTextContent(`Cash proxy, ${button.textContent} · `);
-    return card.textContent;
-  });
+  const cards = buttons
+    .filter((button) => button.textContent !== "All")
+    .map((button) => {
+      fireEvent.click(button);
+      const card = screen.getByLabelText("Selected case cash proxy").parentElement as HTMLElement;
+      expect(card).toHaveTextContent(
+        `Cash proxy, ${(button.getAttribute("aria-label") ?? button.textContent).split(": ")[0] ?? ""} · `,
+      );
+      return card.textContent;
+    });
   expect(cards.filter((text) => text.includes("Case description not recorded."))).toHaveLength(2);
   // The conditional base qualification stands in the scope tile, ahead of the full scope list.
   const tile = screen.getByRole("region", { name: "Scope and limits" });
@@ -370,10 +374,11 @@ it("places all four recorded cases between the conditional base qualification an
   // The full scope is a visible list, not behind a closed disclosure.
   expect(limit.closest("details")).toBeNull();
   expect(buttons.map((node) => node.textContent)).toEqual([
-    "Base case",
+    "Base",
+    "Upside",
     "Downside shock",
-    "Upside case",
     "Downside drivers",
+    "All",
   ]);
 });
 

@@ -335,7 +335,9 @@ it("sizes the bottom line by its length on the ramp, never below the headline fi
   const long = entry("CP-2", [text("Bottom line", words)]);
   render(<CallRow snapshot={snapshot} run={on(long)} view={view([long], long)} />);
   const shown = screen.getByText(words);
-  expect(shown).toHaveClass("text-h3", "lg:text-metric");
+  // docs/rulings/2026-12-01-lead-less-prose.md: the call is always open.
+  expect(shown).toBeVisible();
+  expect(shown.closest("details")).toBeNull();
   expect(shown.className).not.toMatch(/text-display/);
 });
 

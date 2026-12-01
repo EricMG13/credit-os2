@@ -150,17 +150,13 @@ def test_the_report_preset_is_the_five_screens_each_dense_and_owned_by_cp_l10():
 PATHWAY = "credit_screening"
 OTHER_PATHWAYS = sorted(set(PATHWAY_MODULES) - {PATHWAY})
 HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
-# sha256 of the instructions the lite credit assessment's CP-0 and CP-1 are built with, from a clean
-# `git archive bf06af10` copy of this repository (main's tip when this pathway was merged; main's
-# own method trimming moved them from the afb03e89 values, 75,268 and 59,142 bytes), read through
-# `tests/test_cpos_launch.all_instructions(tmp, "lite_credit_assessment")`. No golden or pin of an
-# instruction's bytes existed, so these two are recorded here; the comparison of every module of
-# every other pathway was also made once, base against head, with a scratch script (see the report).
-# Updated for intentional instruction changes on 2026-11-26 (CP-1 instruction PR) and 2026-11-28
-# (PR #188 institutional voice / cutoff rules).
+# Whole-instruction pins for the Lite modules that Credit Screening also uses.
+# R07 recaptured both after the shared transport wording changed. Each method
+# block matches the immediate R07 base byte for byte. The preceding pins were
+# from before the R06 metadata and Coverage contracts.
 LITE_INSTRUCTIONS_AT_BASE = {
-    "CP-0": (74906, "6933e750c357b54fbf3a49b05a78b891ad314374bec2e19290bf69cdb9d12ef8"),
-    "CP-1": (62188, "dac2091b229a253a23f7c3a870fd0a458894ae8b282e2c0b00e88bef0525f0fd"),
+    "CP-0": (74872, "6b14bad8ec90dbda08b9fda4816c378002b36fc0552089ee208e50c67b24afe9"),
+    "CP-1": (63263, "832b515a20ff347d2d482f8e472576e7f214a6e0edb9d63f1893386cb8a99cd1"),
 }
 
 

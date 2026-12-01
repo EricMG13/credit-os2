@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportReader } from "./ReportLibrary";
 import { buildReportView } from "./reportView";
@@ -100,12 +100,14 @@ it("labels the published earnings lead and renders its conclusion once", async (
   expect(
     within(call).getByRole("heading", { level: 3, name: "The call · Earnings changes" }),
   ).toBeVisible();
-  // Attributed by the tile's heading; the module is reached through its pipeline node.
-  expect(
-    screen
-      .getAllByRole("link", { name: /^Earnings changes/ })
-      .map((link) => link.getAttribute("href")),
-  ).toContain("#modules/CP-1B");
+  // The Modules tab provides access to the run's modules.
+  expect(screen.getByRole("link", { name: "Modules 1" })).toHaveAttribute("href", "#modules");
   expect(screen.getAllByText("Published earnings conclusion.")).toHaveLength(1);
   expect(within(call).getByText("Published earnings conclusion.")).toBeVisible();
+  window.history.replaceState(null, "", "/#modules");
+  fireEvent(window, new HashChangeEvent("hashchange"));
+  expect(await screen.findByRole("link", { name: /^Earnings changes/ })).toHaveAttribute(
+    "href",
+    "#modules/CP-1B",
+  );
 });

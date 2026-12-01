@@ -539,7 +539,7 @@ RULES: tuple[Rule, ...] = (
         "CP-DR is not in this run.",
         "Choose a peer list under Valuation and peers, or add CP-DR.",
         "src/deploy_workflow/owners/cpos_launch.py: 'Run the complete selected method below on "
-        "this issuer's supplied sources'; the cp-1c method would web-discover peers when none are "
+        "the supplied sources'; the cp-1c method would web-discover peers when none are "
         "listed (SKILL.md 212), which app runs cannot do; plan: Task 3 table. Provisional until "
         "Checkpoint A",
         "observed offline",

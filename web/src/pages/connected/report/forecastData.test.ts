@@ -114,6 +114,7 @@ const cell = (period: string, value: number | null, display = String(value)): Me
   start: "",
   end: "",
   display,
+  exact: value === null ? "" : String(value),
   value,
   reason: value === null ? "not calculated" : "",
 });
@@ -385,12 +386,35 @@ it("lists the forward model's limitations whole, each once, selecting none", () 
   ]);
 });
 
+it.each(["", "- ", "* ", "1. "])("leaves an R06 lead out of a limitation (marker %j)", (marker) => {
+  const forward = handoff("CP-2G", [
+    { heading: "Findings", level: 2, line: 1, blocks: [] },
+    {
+      heading: "Limitations",
+      level: 3,
+      line: 30,
+      blocks: [
+        {
+          type: "text",
+          line: 32,
+          end: 33,
+          text: `${marker}Lead: Maturities are not modelled\n  Debt maturities are not modelled.`,
+        },
+      ],
+    },
+  ]);
+  expect(modelLimitations(forward)).toEqual([
+    { line: 33, text: "Debt maturities are not modelled." },
+  ]);
+});
+
 it("ties on the figures as the reader sees them", () => {
   const shown = (period: string, value: number, display: string): MeasureCell => ({
     period,
     start: "",
     end: "",
     display,
+    exact: String(value),
     value,
     reason: "",
   });

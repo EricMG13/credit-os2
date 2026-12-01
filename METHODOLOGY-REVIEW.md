@@ -1,5 +1,48 @@
 # Methodology across the related projects
 
+**Redo handoff contract, 2026-12-01.** The owner’s Redo ruling and specification select written
+leads, gap severity and typed Coverage rows for Financial foundation, Business & governance,
+Earnings changes and Earnings quality. CP-1C retains its selected peer-range method. The
+archived Deploy V and later method bytes stay pinned to the existing revisions and hashes in
+`docs/reuse/selected-methods/manifest.json`. The project-written transport rules
+`Reader metadata contract R06 v1` and `Coverage data contract R06 v1` are versioned in each
+module’s pinned instructions. A previously pinned run retains its original acceptance rules.
+This changes the output contract. The analytical methods and their source selections remain
+as recorded below.
+
+**R07 forecast lines.** CP-2G keeps the selected method revision `0337a01d8379` and its
+deterministic forecast checks. `Forecast lines contract R07 v1`, pinned in new CP-2G
+instructions, adds a written line per forecast case and fiscal year with its basis or gap
+reason. The exact calculation record carries those lines in the handoff's currency and scale.
+The calculation's FCF proxy still has its existing definition and is stored in the computed
+outputs. Publication supplies the written statement with case and fiscal-year coordinates for
+the Forecast reader. CP-2G's `Coverage data contract R07 v1` carries base and downside
+leverage and interest cover for the first two forecast years, including explicitly reasoned
+gaps. Acceptance reconciles each stated ratio with the forecast calculation of the same inputs
+block, rounded half up to the stated places and at least two. Downside is the stress case,
+else CP-2G's own downside drivers. These transport changes follow Redo §3.2 items 3–4.
+
+**R07 liquidity and refinancing.** CP-2D retains selected revisions `dfff264` and `592ee83a`
+and hashes `4f5bb9fa7505` and `2e03ebd53839`. CP-3C retains revisions `c4d2e35` and `dfff264`
+and hashes `eac3b117d9e1`, `29b5949a9acf` and `13a2525bee2a`. The Coverage contract
+records the liquidity assessment's runway, FCF / debt and cash conversion, and CP-3C's
+24-month maturities, maturities over liquidity and written LME likelihood. The split-cell
+contract gives CP-3C a `Path | Feasibility | Likelihood` table. Direction, evidence and
+qualifications stay in T3D.6. This implements Redo §3.2 items 3 and 5 for these two modules.
+
+**R07 Fundamental credit and Downside.** CP-2 retains revisions `b57a344` and `99069f83` and
+hashes `0b419cb292a5` and `9200f6b0ab97`. Coverage keeps the 17 T2.13 levels and explicit gaps.
+CP-2A keeps the stress design revision `5c6e61b` (`d2e4d1c1e40e`) and its selected step references
+recorded below. Coverage identifies each T2DS.1 case at its static assessment period and carries
+the written net leverage, interest cover and signed FCF / debt. The handoff retains the written
+fraction or percent unit. This implements Redo §3.2 item 3 for these modules.
+
+**R07 Ratings & triggers.** CP-2H retains revisions `b57a344` and `115f664`, with the
+selected skill and reference hashes `19c0a304a1dc` and `375615b8f373`. Coverage carries the
+written rating, outlook and effective action date per current agency and rated scope. The
+notch distance needs a separate explicit statement in the rating register. Financial metric
+headroom and differences between agencies keep their existing definitions in the handoff.
+
 **Recommendation methodology, 2026-11-25 (owner; `docs/rulings/2026-11-25-deliverables-and-recommendations.md`):**
 an owner-supplied method, not selected from Deploy V or a later project, so it has no source
 revision. The selected methods already hold related scorecards and views, which stay as they are:
@@ -987,6 +1030,51 @@ CP-1C's T4.10 range where it receives CP-1C (overriding CP-1C's step 06C and Val
 for CP-3's use only; CP-1C's text unchanged) or its own cases with their basis, or `Not supplied`
 where none can be supported; checked with `recovery_waterfall.py` and CP-1C's `peer_statistics.py`. Limit: synthetic proof only, and the retained TDG excerpts
 of 2026-11-13 hold none of these registers.
+
+**R07 Legal & covenants (2026-12-01).** CP-4 retains the selected caos-databricks `dfff264`
+method (skill edited at `2975872f`, steps at `1aeaa27f`), including the executed-document gate
+and CP-4A's T4C.4 and T4C.5 registers. The pinned output contract copies the legal test's written
+level, unit and signed headroom. It uses T4C.5's separately supported remaining capacity when
+stated. The basket floor, EBITDA share and ratio test are separate cells. The retained
+2024-09-30 TransDigm replay illustrates a debt grower whose floor and share are known while
+legal EBITDA and current allocations needed to quantify room are missing. The structural-only
+phase gives explicit out-of-scope gaps. The previous selected-method files are unchanged.
+
+**R07 Recovery & fulcrum (2026-12-01).** CP-4C retains the selected `dfff264` skill last
+changed at `592ee83a` and the archived steps (hash prefix `1483f4fe9e37`). Coverage copies
+each class and scenario's written chart percentage and the complete scenario or valuation-range
+fulcrum from T4E.6. The retained 2024-09-30 TransDigm handoff documents an inactive distress gate
+and supplies gaps for both values. A separate synthetic notice tests two positive cases with
+different fulcrums and a genuine zero recovery. Neither case changes CP-4C's valuation method,
+priority tests or scenario judgement.
+
+**R07 Security selection (2026-12-01).** CP-3 retains the cp-os `b57a344` and
+`115f664` selection, including T3.6's fundamental, relative-value, structural,
+bucket and rationale columns. The typed output binds the visible instrument
+decisions to that matrix and separates terms, quotes and agency ratings. It preserves
+native size, dated quote bases and the method's written comparable deltas. The
+retained 2024-09-30 TransDigm case's provisional quote linkage and disputed K and L
+rows illustrate why a quote cannot populate a resolved instrument by name or price
+proximity. A separately labelled synthetic case proves typed publication. The
+selected method and its evidence gates are unchanged.
+
+**R07 Market-implied risk (2026-12-01).** CP-3D retains the selected skill and steps
+(`7b1dcf5967f5` and `e1a3dc958461`). The existing yield chart now binds numeric points
+to the original observation date in T3E.1 and exact labelled yield in T3E.2. It uses
+one convention in percent and gives a gap for an unplaced quote. The retained TransDigm
+2024-09-30 case has test-assigned dates and remains unplotted. The separate synthetic
+USD last-trade test preserves 7.0100% and 8.9000% and does not plot the EUR bid.
+The §3.2 Coverage instrument fields remain with Security selection. The selected
+method registers and their analytical ownership are unchanged.
+
+**R07 Rates, FX & hedging (2026-12-01).** CP-2E keeps the selected rate and FX skill
+and steps (`b931f41bb1ac` and `23ddaf2269f8`) and ESG method (`312301c62099`).
+The 2024-09-30 TransDigm replay records a USD 57.89m calculated impact for a 100 bp
+increase and an approximately USD 30m issuer estimate whose basis remains unreconciled. The
+optional rate grid copies the written T2F.5 magnitude, currency and scale or gives
+a reasoned gap. The separate synthetic case checks gross and after-hedge rate
+scenarios, plus a currency scenario with explicit zero debt effects. CP-2E adds
+no §3.2 Coverage fields.
 
 **CP-3's portfolio-fit registers restored (2026-11-15; owner: "restore the CP-3 portfolio-fit
 tables"; ruling `docs/rulings/2026-11-15-method-script-checks.md`).** No method text is newly

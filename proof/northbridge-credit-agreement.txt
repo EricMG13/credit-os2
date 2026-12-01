@@ -5,3 +5,5 @@ Synthetic fixture for the browser proof. Northbridge Synthetic Group and the len
 Between Northbridge Synthetic Group (the Borrower) and the Synthetic Lenders.
 Section 1. The Borrower shall keep net leverage at or below 5.0x.
 Section 2. The Borrower shall keep interest cover at or above 2.0x.
+Section 3. The general debt basket permits the greater of USD 250 million and 10% of covenant EBITDA, provided that secured leverage is at or below 4.75x.
+Section 4. MFN protection applies to qualifying new loans until the first anniversary. Distributions are barred while a payment default continues.

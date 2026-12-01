@@ -442,6 +442,11 @@ def cp8_verdicts(
         return None, f"CP-8's handoff {output['source']} is not valid UTF-8"
 
 
+def _without_reader_lead(text: str) -> str:
+    lead, _, body = text.partition("\n")
+    return body.lstrip() if lead.startswith("Lead: ") and body.strip() else text
+
+
 def _usable(store: dict[str, Any], run: dict[str, Any], code: str) -> bool:
     """Whether the module's designated output can lead, as the Overview's lead selector
     judges it (`web/src/pages/connected/reportView.ts`): it has a `### Bottom line` under
@@ -467,7 +472,7 @@ def _usable(store: dict[str, Any], run: dict[str, Any], code: str) -> bool:
     if h3[0] is not bottom:
         return output.get("state", {}).get("established") is not False
     text = next((b for b in bottom["blocks"] if b["type"] == "text"), None)
-    return text is None or not text["text"].startswith("Not assessable:")
+    return text is None or not _without_reader_lead(text["text"]).startswith("Not assessable:")
 
 
 def changes_data(workspace: Path, store: dict[str, Any], library: Library) -> None:

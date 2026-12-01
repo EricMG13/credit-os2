@@ -1457,6 +1457,27 @@ def test_qualified_principal_unit_declaration_is_withheld(tmp_path, placement, q
     )
 
 
+def test_an_r06_lead_on_the_principal_unit_declaration_keeps_the_declared_scale(tmp_path):
+    """Reader metadata contract R06 puts a `Lead:` line on the declaration paragraph."""
+    text = cs.ALL_MODULES["CP-1"].read_text()
+    original = next(
+        line for line in text.splitlines() if line.startswith("All money columns below")
+    )
+    declaration = "All money columns below are GBP millions at the annual end."
+    plain = text.replace(original, declaration)
+    led = plain.replace(declaration, "Lead: Debt amounts are in GBP millions\n" + declaration)
+    name = "4.50% Senior Notes 2030"
+    ratios = []
+    for index, source in enumerate((plain, led)):
+        folder = tmp_path / str(index)
+        folder.mkdir()
+        ratios.append(
+            text_of(cp1_book(source, folder), "Snapshot", "Capital structure", name, "% EV")
+        )
+    assert ratios[0] != '=""'
+    assert ratios[1] == ratios[0]
+
+
 @pytest.mark.parametrize("undated_first", [True, False])
 def test_single_dated_operand_precedes_bare_alias_in_same_table(tmp_path, undated_first):
     lines = cs.ALL_MODULES["CP-1"].read_text().splitlines()

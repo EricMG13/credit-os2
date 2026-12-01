@@ -1,27 +1,28 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import type { OutputEntry, PublishedRun } from "../../publishedReport";
-import { SecurityLead } from "./cp3";
-import { leadProps } from "./lead.fixture";
+import type { OutputEntry } from "../../publishedReport";
+import { securityPage } from "./security.fixture";
 import { sectionsOf } from "./markdown.fixture";
 
 afterEach(cleanup);
 
 function handoff(markdown: string): OutputEntry {
   return {
-    output: { module: "CP-3", id: "run/CP-3", label: "CP-3", sha256: "h", href: "CP-3.md" },
+    output: {
+      module: "CP-3",
+      id: "run/CP-3",
+      label: "CP-3",
+      sha256: "a".repeat(64),
+      href: "CP-3.md",
+    },
     sections: sectionsOf(markdown),
     selected: true,
   };
 }
 
-const props = (made: OutputEntry, asOf = "2025-03-31") => ({
-  ...leadProps(made),
-  run: { folder: "run", asOf } as PublishedRun,
-});
-
 const row = (name: string) => {
-  const found = screen.getByRole("rowheader", { name }).closest("tr");
+  const decisions = screen.getByRole("region", { name: "Instrument decisions" });
+  const found = within(decisions).getByRole("rowheader", { name }).closest("tr");
   if (!found) throw new Error(`missing row ${name}`);
   return found;
 };
@@ -77,7 +78,7 @@ All amounts USD millions unless stated; yields are percentages from last trades 
 `;
 
 it("draws the real run's recommendation table as text: prices, not yields, so no bar", () => {
-  render(<SecurityLead {...props(handoff(REAL))} />);
+  render(securityPage(handoff(REAL)));
   const tile = screen.getByRole("region", { name: "Instrument decisions" });
   // F3: every column the module wrote, in its order, Recovery sensitivity included.
   expect(
@@ -122,7 +123,7 @@ it("draws a stated yield-to-worst and spread as written, and no spread gap", () 
     )
     .replaceAll("| Moderate | Unclear |", "| Moderate | 6.1% | 220 bp | Unclear |")
     .replaceAll("| High | Unclear |", "| High | 8.2% | 410 bp | Unclear |");
-  render(<SecurityLead {...props(handoff(stated))} />);
+  render(securityPage(handoff(stated)));
   const tile = screen.getByRole("region", { name: "Instrument decisions" });
   const loans = row("Term loans (Tranches I, J, K, L)");
   expect(within(loans).getByText("6.4%")).toBeInTheDocument();
@@ -146,9 +147,10 @@ it("draws a stated yield-to-worst and spread as written, and no spread gap", () 
 });
 
 it("draws the yield bars where a last-trade yield reads, each against the largest", () => {
-  render(<SecurityLead {...props(handoff(SYNTHETIC))} />);
+  render(securityPage(handoff(SYNTHETIC)));
   const secured = row("Synthetic secured notes");
-  expect(within(secured).getByText("7.0100%")).toBeInTheDocument();
+  // Spec 1.2: a percentage is drawn at one place (7.0100 is 7.0%).
+  expect(within(secured).getByText("7.0%")).toBeInTheDocument();
   expect(within(secured).getByText("Neutral")).toBeInTheDocument();
   expect(within(row("Synthetic unsecured notes")).getByText("Preferred")).toBeInTheDocument();
   const tile = screen.getByRole("region", { name: "Instrument decisions" });
@@ -162,23 +164,22 @@ it("draws the yield bars where a last-trade yield reads, each against the larges
 });
 
 it("withholds the bars when the run's date is before the last trades", () => {
-  render(<SecurityLead {...props(handoff(SYNTHETIC), "2025-03-30")} />);
+  render(securityPage(handoff(SYNTHETIC), "2025-03-30"));
   const tile = screen.getByRole("region", { name: "Instrument decisions" });
   expect(tile.querySelectorAll("[data-bar]")).toHaveLength(0);
-  expect(within(row("Synthetic secured notes")).getByText("7.0100%")).toBeInTheDocument();
+  // Spec 1.2: a percentage is drawn at one place (7.0100 is 7.0%).
+  expect(within(row("Synthetic secured notes")).getByText("7.0%")).toBeInTheDocument();
   expect(
     within(tile).getByText("No pair of comparable last trades is supplied for this run."),
   ).toBeInTheDocument();
 });
 
 it("states that the relative-value passage carries comparisons when no peer table exists", () => {
-  render(<SecurityLead {...props(handoff(REAL))} />);
-  // The module page frame draws those sections; the lead does not repeat them.
-  expect(document.body.textContent).not.toMatch(/trade above par while the subordinated/);
-  expect(document.body.textContent).not.toMatch(/No mandate was supplied/);
+  render(securityPage(handoff(REAL)));
+  // Prose stays in Findings, away from the comparables and instruments.
   expect(screen.queryByRole("region", { name: "Relative value" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Portfolio fit" })).toBeNull();
-  const peers = screen.getByRole("region", { name: "Relative value against peers" });
+  const peers = screen.getByRole("region", { name: "Comparables" });
   expect(
     within(peers).getByText(
       "No separate peer-level table is included; the module reports comparisons in its relative-value findings.",
@@ -188,44 +189,36 @@ it("states that the relative-value passage carries comparisons when no peer tabl
   expect(peers.textContent).not.toMatch(/has no peer levels/);
 });
 
-it("states each gap when the module wrote neither table nor passage", () => {
-  render(<SecurityLead {...props(handoff("## Findings\n\n### Bottom line\n\nNeutral.\n"))} />);
-  const tile = screen.getByRole("region", { name: "Instrument decisions" });
-  // Review 4, Q8: the gap names the thing in the reader's words.
+it("keeps the same slots and shows gaps for a handoff without instrument data", () => {
+  render(securityPage(handoff("## Findings\n\n### Bottom line\n\nNeutral.\n")));
   expect(
-    within(tile).getByText("This page could not read the instrument decisions."),
+    within(screen.getByRole("region", { name: "Instrument matrix" })).getByText(
+      "This page could not read the instrument decisions.",
+    ),
   ).toBeVisible();
   expect(
-    within(screen.getByRole("region", { name: "Relative value against peers" })).getByText(
+    within(screen.getByRole("region", { name: "Comparables" })).getByText(
       "No peer-level table or relative-value findings are included in this module.",
     ),
   ).toBeVisible();
-  expect(document.body.textContent).not.toMatch(/passage|register|table\./);
-  expect(document.body.textContent).not.toMatch(/The module wrote no/);
 });
 
-it("draws nothing for a blocked module", () => {
-  const { container } = render(
-    <SecurityLead
-      {...props(
-        handoff(
-          "## Findings\n\n### Bottom line\n\nNot assessable: no market quotes were supplied. More.\n",
-        ),
-      )}
-    />,
+it("leaves the fixed slots in place for a blocked module", () => {
+  render(
+    securityPage(
+      handoff(
+        "## Findings\n\n### Bottom line\n\nNot assessable: no market quotes were supplied. More.\n",
+      ),
+    ),
   );
-  expect(container).toBeEmptyDOMElement();
-});
-
-it("gives the lone peer gap the full row", () => {
-  render(<SecurityLead {...props(handoff(REAL))} />);
-  const peers = screen.getByRole("region", { name: "Relative value against peers" });
-  expect(peers).toHaveClass("lg:col-span-12");
+  expect(screen.getByRole("region", { name: "Comparables" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Instrument matrix" })).toBeInTheDocument();
+  expect(screen.queryByRole("table")).toBeNull();
 });
 
 // Review 6, V4: a last trade the market level states as missing carries the module's reason.
 it("gives a last-trade gap the market level's stated reason, never a bare chip", () => {
-  render(<SecurityLead {...props(handoff(SYNTHETIC))} />);
+  render(securityPage(handoff(SYNTHETIC)));
   const loan = row("Synthetic term loan");
   expect(within(loan).queryByText("This page could not read a last trade.")).toBeNull();
   // The market level's reason, and the last trade's.
@@ -247,6 +240,7 @@ All note amounts are carrying values; loan principal is a separately labelled id
 | Security / Issuer | Fundamental View | Relative-Value View | Structural / Recovery View | Final Matrix Bucket | Rationale | Evidence ID | Source |
 |---|---|---|---|---|---|---|---|
 | TransDigm Inc. Tranche I, USD, 2028-08-24 | Cash generation supportive; leverage/policy constrain | Unclear; quote not supplied | Senior secured; recovery unquantified | Requires More Work | Principal USD 1,871 million; SOFR +275 bp; do not infer missing price from J | F1–F7 | Financial foundation (CP-1); TDG_2024-09-30_10-K_0001260221-24-000083_tdg-20240930.htm.jsonl, page 59 |
+| TransDigm Inc. Tranche J, USD, 2031-02-28; provisional sheet BL466719 Corp | Same issuer view | Unclear; bid/ask 100.00/100.13 points; YTM 6.2%; 3Y DM 247 bp; assigned 2024-09-30 | Senior secured; not ranked above secured notes by enforcement | Requires More Work | SOFR +250 bp and maturity agree; principal USD 3,632 million versus sheet size USD 3,641 million; exact identifier mapping not established | F1–F7; RV1–RV6 | TDG market quotes 2024-09-30.md, page 1; TDG_2024-09-30_10-K_0001260221-24-000083_tdg-20240930.htm.jsonl, page 59 |
 | Revolver; securitization; finance leases; government advances | Relevant funding and competing claims, not quoted investment candidates | Unclear; investment market values not supplied | Separate receivables collateral; other relative priorities incomplete | No trade ranking | Facilities and asset-specific claims cannot be assumed freely purchasable; claim amounts remain in recovery table | F5–F7 | Financial foundation (CP-1); Legal & covenants (CP-4) |
 
 ### Descriptive peer and benchmark evidence
@@ -257,22 +251,68 @@ Basis: TDG market quotes 2024-09-30.md, page 1
 | Comparator and exact row identity | Terms and metric | Observation basis | J minus comparator | Interpretation and limitation | Source |
 |---|---|---|---|---|---|
 | StandardAero B1 / BL4793859 | 1L senior secured; Ba3/BB-; maturity 2031-10-31; YTM 5.6%; 3Y DM 193 bp | Assigned 2024-09-30; size USD 1,630 million | +54 bp | Closest indicated ratings; guarantee, covenants, reset/call basis and currency denomination not independently established | TDG market quotes 2024-09-30.md, page 1 |
+| US Leveraged Loan Index Ba / I38940US | USD index; YTM 6.3%; 3Y DM 251 bp | Assigned 2024-09-30; aggregate, not a peer loan | -4 bp | Rating context only; index weighting, duration and collateral mix differ | TDG market quotes 2024-09-30.md, page 1 |
 | Sector Ratings Average | Not supplied: no such block in the transcription | No observation | Not calculable: aggregate absent | No substitute aggregate or additional peer count invented | TDG market quotes 2024-09-30.md, page 1 |
 `;
 
 it("draws the matrix whatever its heading's dash and the peer levels the module wrote", () => {
-  render(<SecurityLead {...props(handoff(REPLAY))} />);
+  render(securityPage(handoff(REPLAY), undefined, true));
   expect(document.body.textContent).not.toMatch(/could not read the instrument decisions/);
   expect(document.body.textContent).not.toMatch(/could not read peer levels/);
-  const matrix = screen.getByRole("region", { name: "Credit and recovery rationale" });
+  const matrix = screen.getByRole("region", { name: "Instrument matrix" });
   expect(within(matrix).getAllByText("Requires More Work").length).toBeGreaterThan(0);
   expect(within(matrix).getAllByText("No trade ranking").length).toBeGreaterThan(0);
-  const peers = screen.getByRole("region", { name: "Relative value against peers" });
-  expect(within(peers).getAllByText("+54 bp").length).toBeGreaterThan(0);
-  expect(within(peers).getAllByText(/3Y DM 193 bp/).length).toBeGreaterThan(0);
-  expect(within(peers).getAllByText("Aggregate absent").length).toBeGreaterThan(0);
-  expect(within(peers).getAllByText(/No loan-level average is calculated/).length).toBeGreaterThan(
+  const peers = screen.getByRole("region", { name: "Comparables" });
+  const table = within(peers).getByRole("table", { name: /J minus comparator/ });
+  expect(within(table).getByRole("columnheader", { name: "J minus comparator" })).toBeVisible();
+  const cells = within(within(table).getByRole("row", { name: /StandardAero B1/ })).getAllByRole(
+    "cell",
+  );
+  expect(cells.slice(0, 9).map((cell) => cell.textContent)).toEqual([
+    "1L senior secured",
+    "–",
+    "–",
+    "–",
+    "Oct-31",
+    "$1,630m",
+    "5.6%",
+    "193 bp",
+    "+54 bp",
+  ]);
+  const benchmarks = within(table).getByRole("rowgroup", { name: "Benchmarks" });
+  expect(
+    within(benchmarks).getByRole("rowheader", { name: /US Leveraged Loan Index Ba/ }),
+  ).toBeInTheDocument();
+  expect(within(benchmarks).getByText("251 bp", { exact: true })).toBeInTheDocument();
+  expect(within(peers).getByText("Aggregate absent")).toBeInTheDocument();
+  expect(within(peers).getByText(/No loan-level average is calculated/)).toBeInTheDocument();
+  expect(peers.textContent).not.toMatch(/TDG market quotes|\.md|BL4793859|Ba3\/BB-/);
+  expect(peers.querySelector("[data-comparison-delta]")).toBeNull();
+  expect(screen.queryByRole("figure", { name: "3Y DM against maturity" })).not.toBeInTheDocument();
+
+  const j = within(matrix)
+    .getByRole("heading", { name: /TransDigm Inc. Tranche J/ })
+    .closest("li");
+  if (!j) throw new Error("Tranche J instrument row missing");
+  expect(j).toHaveTextContent("provisional sheet");
+  expect(j).not.toHaveTextContent("BL466719");
+  fireEvent.click(within(j).getByText("Why", { exact: true }));
+  expect(within(j).getByText(/exact identifier mapping not established/)).toBeVisible();
+  fireEvent.click(within(peers).getByRole("button", { name: /Show sources for StandardAero B1/ }));
+  const trace = screen.getByRole("dialog");
+  expect(trace.textContent).toContain("StandardAero B1 / BL4793859");
+  expect(trace.textContent).toContain("currency denomination not independently established");
+});
+
+it("does not split an older comparison table without explicitly labelled facts", () => {
+  const generic = REPLAY.split("\n")
+    .filter((line) => !line.startsWith("| US Leveraged Loan Index Ba"))
+    .join("\n")
+    .replace("maturity 2031-10-31; YTM 5.6%; 3Y DM 193 bp", "2031-10-31; 5.6%; 193 bp");
+  render(securityPage(handoff(generic)));
+  const peers = screen.getByRole("region", { name: "Comparables" });
+  expect(within(peers).getByRole("columnheader", { name: "Terms and metric" })).toBeInTheDocument();
+  expect(within(peers).getAllByText(/Ba3\/BB-; 2031-10-31; 5.6%; 193 bp/).length).toBeGreaterThan(
     0,
   );
-  expect(peers.textContent).not.toMatch(/TDG market quotes|\.md/);
 });

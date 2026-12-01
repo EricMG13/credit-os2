@@ -24,7 +24,8 @@ import { problemSentence } from "../changes/model";
 import { callBlocks, retainedPreviewLead } from "./decision";
 import { readerReason } from "./reason";
 import { useSvgScale } from "./svgScale";
-import { entryOf, passageBlocks, type Passage, type PassageTable, type RowProps } from "./read";
+import { entryOf, type Passage, type PassageTable, type RowProps } from "./read";
+import { OverviewPassage } from "./OverviewPassage";
 import { Figure, GapNote, GapSentence, Tile } from "./Tile";
 
 function Source({
@@ -84,7 +85,7 @@ function Sentence({
       </div>
     );
   const words = passage.text === null ? null : readerReason(passage.text);
-  if (words === null)
+  if (words === null && !passage.lead)
     return (
       <div className="flex flex-col items-start gap-1">
         {passage.cited && (
@@ -95,7 +96,9 @@ function Sentence({
         <EvidenceLink href={href}>Read this passage in Evidence</EvidenceLink>
       </div>
     );
-  return <p className={className}>{words}</p>;
+  return (
+    <OverviewPassage passage={{ ...passage, text: words }} className={className} href={href} />
+  );
 }
 
 /** The modules of the run as the pipeline draws them: the lead, then every other but the changes module. */
@@ -286,36 +289,6 @@ function SpecialistCall({
 
 type CallRowProps = RowProps & { retainedPreview?: boolean };
 
-function RetainedKeyFindings({ run, entry }: Pick<RowProps, "run"> & { entry: OutputEntry }) {
-  const findings = passageBlocks(entry, "Key findings");
-  return (
-    <section aria-label="Key findings from retained CP-2 handoff" className="flex flex-col gap-3">
-      <h4 className="text-small font-medium text-text-secondary">Key findings</h4>
-      {findings.length ? (
-        findings.map((passage, index) => (
-          <div key={passage.line} className="flex items-start justify-between gap-3">
-            <Sentence
-              run={run}
-              entry={entry}
-              passage={passage}
-              className="reading-copy text-body text-text-secondary"
-              of="key finding"
-            />
-            <Source
-              run={run}
-              entry={entry}
-              line={passage.line}
-              name={`key finding ${String(index + 1)}`}
-            />
-          </div>
-        ))
-      ) : (
-        <GapNote>The retained CP-2 handoff contains no readable key findings.</GapNote>
-      )}
-    </section>
-  );
-}
-
 function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps) {
   const previewLead = retainedPreviewLead(view, run, retainedPreview);
   const lead = previewLead ?? view.lead;
@@ -380,7 +353,6 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
           />
           <Continuation run={run} entry={lead} rest={rest} of={heading.toLowerCase()} />
         </div>
-        {previewLead && <RetainedKeyFindings run={run} entry={previewLead} />}
         <Decisions run={run} decisions={decisions} />
       </div>
       <RunFacts run={run} view={view} />
@@ -456,17 +428,12 @@ function Continuation({
   );
 }
 
-/**
- * A bottom line up to this many characters is one short line at desktop and takes the display
- * size; a longer one steps down the ramp so the headline figures stay on the first screen. No
- * figure on the page is larger than either step (headline figures are metric, 36 px).
- */
-const SHORT_BOTTOM_LINE = 90;
-
-const bottomLineSize = (passage: Said | undefined) =>
-  (passage && "text" in passage ? (passage.text ?? "") : "").length <= SHORT_BOTTOM_LINE
-    ? "text-h2 sm:text-h1 lg:text-display"
-    : "text-h3 sm:text-h2 lg:text-metric";
+/** Keep retained multi-sentence prose at reading size. Authored leads are the call's headline. */
+function bottomLineSize(passage: Said | undefined) {
+  if (!passage || !("text" in passage)) return "text-lead";
+  const words = passage.lead ?? passage.text ?? "";
+  return words.length <= 90 ? "text-h2 sm:text-h1 lg:text-display" : "text-lead";
+}
 
 type Score = { value: number; band: string };
 type Scored = { name: string; score: Score };

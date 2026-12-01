@@ -2,20 +2,24 @@
 
 ### Bottom line
 
+Lead: One item was observed
 The synthetic issuer shows one observed item.
 
 ### Key findings
 
+Lead: Interest cover is thin at 3.1x
 The synthetic issuer's cover is thin at 3.1x.
 Basis: annual.txt, page 2
 
 ### Contrary evidence and what would change the view
 
+Lead: A USD 1,250 million refinancing would change the view
 Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 
 ### Limitations
 
-- Synthetic data only in the cp one b case, so no conclusion carries weight.
+- Lead: The synthetic evidence supports no conclusion
+  Synthetic data only in the cp one b case, so no conclusion carries weight.
 
 ### Headline results
 
@@ -64,6 +68,14 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | CRITICAL | 0 |
 | MATERIAL | 0 |
 | MINOR | 1 |
+
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| revenue growth YoY | FY2024 | Not supplied: the results table has no stated growth rate | % | Prior and current results table |
+| EBITDA growth YoY | FY2024 | Not supplied: current adjusted EBITDA is not stated | % | Prior and current results table |
+| margin change | FY2024 | 150 | bps | Margin and KPI changes table, from 19.5% to 21.0% |
 
 ## Calculations
 

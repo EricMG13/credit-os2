@@ -1,6 +1,6 @@
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import { blocked, evidencePath, type OutputEntry } from "../publishedReport";
-import { citesSource, proseWithoutMachinery } from "./moduleRecordsModel";
+import { citesFileOrPage, proseWithoutMachinery } from "./moduleRecordsModel";
 import { DESCRIPTION, filled, profileCell, registerRow } from "./IdentityBand";
 import { PublishedSource } from "./PublishedTrace";
 
@@ -32,10 +32,24 @@ function sectorOf(entry: OutputEntry, pathway?: string | null) {
   const register = registerRow(entry);
   const registered =
     register && filled(register.row.cells[register.table.headers.indexOf("Sector")]);
-  const sector = registered ?? profileCell(entry, "Sector and segments")?.text;
-  return sector === undefined || citesSource(sector)
-    ? undefined
-    : proseWithoutMachinery(sector, pathway) || undefined;
+  const sector =
+    register && registered
+      ? { text: registered, line: register.row.line }
+      : profileCell(entry, "Sector and segments");
+  const text =
+    sector?.text && !citesFileOrPage(sector.text) && proseWithoutMachinery(sector.text, pathway);
+  return text ? { text, line: sector.line } : undefined;
+}
+
+/** The header and Audit use the same selected profile fields and their authored lines. */
+export function companyProfileContent(entry: OutputEntry, pathway?: string | null) {
+  if (blocked(entry)) return { kind: "blocked" } as const;
+  if (!entry.selected) return { kind: "alternate" } as const;
+  return {
+    kind: "available",
+    described: describeCompany(entry),
+    sector: sectorOf(entry, pathway),
+  } as const;
 }
 
 /** The issuer's sector and business description, as Business & governance states them. */
@@ -48,18 +62,17 @@ export function CompanyProfile({
   folder: string;
   pathway?: string | null;
 }) {
-  // A blocked module's frame states that it could not run; the description adds nothing there.
-  if (blocked(entry)) return null;
-  // Only the selected output describes the issuer, as the report header did.
-  if (!entry.selected) return <p className="pt-1 text-small text-text-tertiary">{ON_SELECTED}</p>;
-  const described = describeCompany(entry);
-  const sector = sectorOf(entry, pathway);
+  const profile = companyProfileContent(entry, pathway);
+  if (profile.kind === "blocked") return null;
+  if (profile.kind === "alternate")
+    return <p className="pt-1 text-small text-text-tertiary">{ON_SELECTED}</p>;
+  const { described, sector } = profile;
   const shown =
-    described && !citesSource(described.text) && proseWithoutMachinery(described.text, pathway);
+    described && !citesFileOrPage(described.text) && proseWithoutMachinery(described.text, pathway);
   const referenced = described !== undefined && !shown;
   return (
     <div className="flex min-w-0 flex-col gap-1 pt-1">
-      {sector && <p className="text-caption text-text-tertiary">{sector}</p>}
+      {sector && <p className="text-caption text-text-tertiary">{sector.text}</p>}
       {described ? (
         <p className={`${TRACE_HOST} flex items-start gap-2 text-small text-text-primary`}>
           <span className={referenced ? "min-w-0 text-text-tertiary" : "min-w-0"}>

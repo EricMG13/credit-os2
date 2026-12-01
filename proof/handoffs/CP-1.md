@@ -2,6 +2,7 @@
 
 ### Bottom line
 
+Lead: One item was observed
 The synthetic issuer shows one observed item.
 
 ### Chart data: leverage
@@ -167,6 +168,45 @@ The synthetic issuer shows one observed item.
 | CRITICAL | 0 |
 | MATERIAL | 0 |
 | MINOR | 1 |
+
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| revenue | FY2023 | 2100 | US$m | Revenue and EBITDA table |
+| EBITDA reported | FY2023 | 400 | US$m | Income statement |
+| EBITDA adjusted | FY2023 | 410 | US$m | Revenue and EBITDA table |
+| EBITDA margin | FY2023 | Not supplied: no EBITDA margin is stated in this module | % | Income statement |
+| capex | FY2023 | Not supplied: no capex is stated in the cash flow statement | US$m | Cash flow statement |
+| FCF | FY2023 | Not supplied: no period-specific FCF is stated | US$m | Cash flow statement |
+| total debt | FY2023 | 1500 | US$m | Balance sheet carrying value |
+| net debt | FY2023 | 1200 | US$m | Net debt data |
+| gross leverage | FY2023 | 3.75 | x | Leverage table |
+| net leverage | FY2023 | 3.00 | x | Leverage table |
+| secured leverage | FY2023 | Not supplied: debt stack gives cumulative leverage by instrument | x | Debt stack table |
+| interest cover | FY2023 | 3.20 | x | Interest cover table |
+| cash | FY2023 | 300 | US$m | Liquidity table |
+| undrawn committed facilities | FY2023 | 450 | US$m | Liquidity table |
+| fiscal year end | FY2023 | 2023-09-30 | date | Period table |
+| period kind | FY2023 | FY | text | Period table |
+| period end date | FY2023 | 2023-09-30 | date | Period table |
+| revenue | FY2024 | 2250 | US$m | Revenue and EBITDA table |
+| EBITDA reported | FY2024 | 500 | US$m | Income statement |
+| EBITDA adjusted | FY2024 | Not supplied: adjusted EBITDA is not stated in the results table | US$m | Revenue and EBITDA table |
+| EBITDA margin | FY2024 | Not supplied: no EBITDA margin is stated in this module | % | Income statement |
+| capex | FY2024 | Not supplied: no capex is stated in the cash flow statement | US$m | Cash flow statement |
+| FCF | FY2024 | Not supplied: no period-specific FCF is stated | US$m | Cash flow statement |
+| total debt | FY2024 | 1400 | US$m | Balance sheet carrying value |
+| net debt | FY2024 | 1125 | US$m | Net debt data |
+| gross leverage | FY2024 | 2.80 | x | Leverage table |
+| net leverage | FY2024 | 2.25 | x | Leverage table |
+| secured leverage | FY2024 | Not supplied: debt stack gives cumulative leverage by instrument | x | Debt stack table |
+| interest cover | FY2024 | 4.00 | x | Interest cover table |
+| cash | FY2024 | 275 | US$m | Liquidity table |
+| undrawn committed facilities | FY2024 | 400 | US$m | Liquidity table |
+| fiscal year end | FY2024 | 2024-09-30 | date | Period table |
+| period kind | FY2024 | FY | text | Period table |
+| period end date | FY2024 | 2024-09-30 | date | Period table |
 
 ## Calculations
 

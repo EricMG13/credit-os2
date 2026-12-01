@@ -2,7 +2,8 @@ import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { StatsStrip } from "@/components/kit/StatsStrip";
 import { ChevronDown, FileSearch02 } from "@untitledui/icons";
 import { moduleName } from "../api";
-import type { ScriptCheckOutcome, ScriptCheckRecord } from "../publishedReport";
+import { evidencePath, type ScriptCheckOutcome, type ScriptCheckRecord } from "../publishedReport";
+import type { untitledGapRows } from "./EvidenceGaps";
 import { CheckingRecord } from "./CheckingRecord";
 import { ModuleOutcomeTable } from "./ModuleOutcomeTable";
 import { GapNote, Tile } from "./overview/Tile";
@@ -112,14 +113,45 @@ function Outcomes({
   );
 }
 
+function GapRowChecks({
+  rows,
+  folder,
+  pathway,
+}: {
+  rows: ReturnType<typeof untitledGapRows>;
+  folder: string;
+  pathway?: string | null;
+}) {
+  if (!rows.length) return null;
+  return (
+    <section className="grid gap-2 border-t border-border-hairline pt-3">
+      <h4 className="font-medium text-text-primary">Gap row checks</h4>
+      <ul className="grid gap-1 text-small text-text-secondary">
+        {rows.map(({ entry, line }) => (
+          <li key={`${entry.output.id}:${String(line)}`}>
+            Gap title missing · {moduleName(entry.output.module, pathway)} ·{" "}
+            <a className="text-text-link underline" href={evidencePath(folder, entry, line)}>
+              Handoff line {line}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function ScriptChecks({
   records,
   module,
   pathway,
+  untitled = [],
+  folder,
 }: {
   records: ScriptCheckRecord[];
   module?: string;
   pathway?: string | null;
+  untitled?: ReturnType<typeof untitledGapRows>;
+  folder?: string;
 }) {
   const selected = records.filter((record) => !module || record.module === module);
   const modules = byModule(selected);
@@ -139,6 +171,7 @@ export function ScriptChecks({
         “Not checked” means no completed script check is recorded for that item; its reason states
         whether a script was unavailable or was not run.
       </p>
+      {folder && <GapRowChecks rows={untitled} folder={folder} pathway={pathway} />}
       {selected.length ? (
         <>
           <Outcomes modules={modules} pathway={pathway} />

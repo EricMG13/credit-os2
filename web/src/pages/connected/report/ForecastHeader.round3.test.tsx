@@ -1,9 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { ReportView } from "../reportView";
 import { readMeasure } from "./forecastData";
 import { ForecastStats } from "./ForecastHeader";
-import { UsesOfCash } from "./ForecastCash";
+import { SourcesAndUses } from "./ForecastCash";
 
 const view = { catalogue: undefined, lead: undefined, entries: [], modules: [], models: [] };
 const columns = ["FY2025E", "FY2026E", "FY2027E"].map((label) => ({ label, group: "Base case" }));
@@ -48,7 +48,7 @@ it("S1: a year's reason that cites by note or marker is drawn as the evidence se
 it("S1: a uses-of-cash reason that cites by note is drawn as the evidence sentence", () => {
   const cash = { label: "FY2025E", group: "Base case", start: "2025-01-01", end: "2025-12-31" };
   const { container } = render(
-    <UsesOfCash
+    <SourcesAndUses
       model={{
         cashflow: {
           units: "USD millions",
@@ -68,8 +68,7 @@ it("S1: a uses-of-cash reason that cites by note is drawn as the evidence senten
       caseName="Base case"
     />,
   );
-  expect(container.textContent).not.toMatch(/Note 4/u);
-  expect(
-    screen.getByText("FY2025E Distributions: Reason recorded in model evidence."),
-  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Table" }));
+  expect(container.innerHTML).not.toMatch(/Note 4/u);
+  expect(screen.getByRole("cell", { name: /Reason recorded in model evidence/u })).toBeVisible();
 });

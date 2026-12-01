@@ -2,6 +2,7 @@ import { SearchLg } from "@untitledui/icons";
 import { cx } from "@/utils/cx";
 import { field } from "../layout";
 import type { SearchHit } from "./evidenceSearchModel";
+import { PublishedSource } from "./PublishedTrace";
 
 const CAP = 50;
 
@@ -10,7 +11,7 @@ type Found = { lines: SearchHit[]; sources: SearchHit[]; gaps: SearchHit[]; word
 const echo = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}…` : text);
 const count = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`;
 
-/** The field that leads Evidence: a typed query replaces the page with its matches. */
+/** Search the saved report without leaving Find a figure. */
 export function EvidenceSearchField({
   value,
   onChange,
@@ -96,16 +97,32 @@ function Group({ label, hits, words }: { label: string; hits: SearchHit[]; words
       <h3 className="text-h4 font-medium text-text-primary">{`${label} (${String(hits.length)})`}</h3>
       <ul className="divide-y divide-border-hairline rounded-ds-md border border-border-hairline bg-surface-card">
         {hits.slice(0, CAP).map((hit) => (
-          <li key={hit.key} className="grid min-w-0 gap-0.5 px-4 py-2">
-            <a
-              href={hit.href}
-              className="inline-flex min-h-8 items-center font-medium wrap-anywhere text-text-link underline max-[480px]:min-h-11"
-            >
-              {hit.title}
-            </a>
-            <span className="text-small wrap-anywhere text-text-secondary">
-              <Marked text={hit.detail} words={words} />
-            </span>
+          <li key={hit.key} className="flex min-w-0 items-start gap-3 px-4 py-3">
+            <div className="grid min-w-0 flex-1 gap-0.5">
+              {hit.trace ? (
+                <p className="font-medium wrap-anywhere text-text-primary">{hit.title}</p>
+              ) : (
+                <a
+                  href={hit.href}
+                  className="inline-flex min-h-8 w-fit items-center font-medium wrap-anywhere text-text-link underline max-[480px]:min-h-11"
+                >
+                  {hit.title}
+                </a>
+              )}
+              <span className="text-small wrap-anywhere text-text-secondary">
+                <Marked text={hit.detail} words={words} />
+              </span>
+              {hit.location && <HitLocation location={hit.location} />}
+            </div>
+            {hit.trace && (
+              <PublishedSource
+                href={hit.href}
+                name={hit.title}
+                linkLabel={`Show sources for ${hit.title}`}
+              >
+                Open handoff line
+              </PublishedSource>
+            )}
           </li>
         ))}
       </ul>
@@ -118,22 +135,24 @@ function Group({ label, hits, words }: { label: string; hits: SearchHit[]; words
   );
 }
 
-/** What the search reads, then the matches grouped by kind in document order, then what it does not read. */
+function HitLocation({ location }: { location: NonNullable<SearchHit["location"]> }) {
+  const { period, line, sources } = location;
+  return (
+    <div className="text-caption wrap-anywhere text-text-secondary">
+      <p>{[period, `Handoff line ${String(line)}`].filter(Boolean).join(" · ")}</p>
+      {sources.map((source) => (
+        <p key={source}>{source}</p>
+      ))}
+    </div>
+  );
+}
+
 export function EvidenceSearchResults({ found }: { found: Found }) {
   return (
     <div className="grid min-w-0 gap-4">
-      <p className="text-small text-text-secondary">
-        Searched: the lines of the delivered handoffs, the supplied files by name, type, date and
-        hash, and the recorded gaps. Every typed word must be present; a module is found by its
-        name.
-      </p>
       <Group label="Handoff lines" hits={found.lines} words={found.words} />
       <Group label="Sources" hits={found.sources} words={found.words} />
       <Group label="Gaps" hits={found.gaps} words={found.words} />
-      <p className="text-small text-text-tertiary">
-        Not searched: script check outcomes, the run record, citation labels and cited passages, and
-        the text of the source files. Alternate handoffs are searched for gaps only.
-      </p>
     </div>
   );
 }
