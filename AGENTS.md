@@ -67,7 +67,13 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   statistics, distance from the cohort median, sum, selection), each labelled computed and
   shown with the figures it used. Drawing a money unit as its currency symbol (`$m` for
   `USD millions`, `docs/rulings/2026-11-26-money-unit-symbols.md`) changes its notation, not
-  the unit.
+  the unit. A third exception (`docs/rulings/2026-11-30-redo-review.md`): outside Evidence and
+  the trace drawer, delivery may draw a period in compact notation and round a figure for
+  display, the written value kept in the trace drawer; a module page has a fixed layout whatever
+  the shape of its handoff; Coverage may also read the admin's market file, group periods by the
+  calendar quarter they end in, and draw a composite rating and one fitted line, each labelled
+  computed; and Legal & covenants may mark Financial foundation's reported leverage against its
+  tests, labelled as not the tested ratio.
 - Completion requires the issuer library's Overview, Changes, Modules, Forecast and Evidence
   pages for the run populated from its actual module handoffs and checked against
   them, not just successful handoff generation. Once the Deliverables page is built,
@@ -138,10 +144,14 @@ Record confirmed finding and repair evidence, resolved model/effort, scope, time
 cost against the existing run. Treat unknown or mixed causation as ungraded for route changes.
 Apply only model routes within approved bounds and qualified for that client and environment.
 
-Use subscription access for development workers and reviewers. Use Astra at medium effort on
-Codex, Fable at medium effort on Claude, and the `GEMINI.md` Gemini model ladder on Antigravity
-when those clients are selected. If the approved subscription route cannot be verified or has no
-capacity, queue that work and report the reason.
+OpenChamber is an approved client for development coordination. An approved development plan
+may use it for builders, reviewers and verifiers. Subscription access remains the default: Astra
+at medium effort on Codex, Fable at medium effort on Claude, and the `GEMINI.md` Gemini model
+ladder on Antigravity. The owner may approve API-key access, including through OpenChamber,
+for a specific development run under the specification's
+[metered API requirements](docs/superpowers/specs/2026-11-27-dev-coordinator.md#metered-api-routes).
+Queue any route that cannot be verified, bounded or run within capacity. Development API
+approval does not authorize paid issuer execution or merge.
 
 ### Launching workers from a Codex chat
 
@@ -150,7 +160,7 @@ Codex chat. Keep that chat as their parent so their messages, tool activity and 
 appear on its Sub-agents page. State this launch mode in the approval card and record the assigned
 agent and attempt ID in the run ledger.
 
-Use the approved subscription model and effort. Record requested settings separately from observed
+Use the approved model, effort and access mode. Record requested settings separately from observed
 settings. An unverifiable route stays ungraded for model trials. If the native client cannot support
 an approved route or verification requirement, report the gap and queue the affected work. Use a
 separate worker session only when the owner explicitly accepts that its activity will appear through

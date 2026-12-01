@@ -14,6 +14,16 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   sits with issuer metadata, and neither view overflowed. Independent review is pending.
 - Not verified: live Copilot quality or billing, rollout, and the separate reader/screening trials.
 
+## 2026-11-30 — SEC filings fetched at run start (Phases A and B)
+
+- Scope: base `origin/main` `98050ac99` (rebased from `aac499bc2`; one conflict, the imports and a neighbouring test in `EvidenceSources`, where main added a truncated, copyable SHA-256: both kept, and the fetched file's SHA-256 now uses the same control); ruling `docs/rulings/2026-11-30-public-filings-at-run-start.md`, spec `docs/superpowers/specs/2026-11-30-public-filings-at-run-start.md`. Delivered as nine stacked branches, each at most 800 changed lines without `tests/fixtures` and each passing its own gates: `feat/sec-filings-1-ruling` (181), `-2-search` (779), `-3-filings` (654, debt marks folded in from B1), `-4-fetch` (649), `-5-origins` (394), `-6-web-model` (539), `-7-web-hook` (513), `-8-web-panel` (778), `-9-web-start` (with this entry). The last one's tree is the reviewed tree (`feat/public-source-fetch` at `ef079b106`) on this base, plus a corrected module docstring, the panel's test harness moved to `publicFilingsTesting.tsx` with six of its twelve tests moved to `PublicFilings.state.test.tsx` (bodies unchanged) and that SHA-256 control. Offline only: no SEC request and no provider call was made.
+- Built: `run_start.public_sources` (search, filings by the as-of date with the ruled default selection, a filing's documents with EX-99.1 releases and EX-4/EX-10 debt exhibits, one document fetched through `submissions.add_file`), its routes, the live-only desk in `react_frontend`, `signal.fetch.fetch_document` taking a declared contact, `public_origin` records kept at Submit, copied on resume and carry, and drawn on Evidence; the Documents-step panel, the review's "Fetched from the SEC" list, and the Legal & covenants fix naming the panel.
+- Answer keys: retained Caesars Entertainment SEC responses from `EricMG13/SECData@30f8f968` (`tests/fixtures/sec-edgar/README.md`); the 10-K index with EX-4/EX-10 rows is derived from a retained page. Default selections as of 2026-11-30, 2026-03-11 and 2026-02-16, later-filing counts, stored names and origins are written by hand.
+- Review: three independent reviews (security, web task, whole-branch adversarial) found no High and ten Medium findings, all fixed with a causal test first and re-reviewed as fixed: an origin attached to an uploaded `.jsonl` alias (now only the launcher's pinned name, with the fetched hash checked); quadratic index-page parsing (now `html.parser`, linear by the reviewer's probe); a summary allowed with a filing filed after the as-of date (now refused, rule 5); Evidence without the fetched file's SHA-256; an older 10-K anchoring the default selection when the latest one's document was not a plain name (rule 6); route-level summary, Submit, carry and resume untested (now tested, five reviewer mutations each fail a test); fetched files lost from the page's list or from Continue after an upload was removed, an Add that did not run reported as done, a lost draft (in a step or at Submit) not saying to add the filings again, an old as-of listing still offered, and a listing left stuck. Lows fixed: three SEC requests at once per desk, a 64 MB cache, exact document addresses, item codes, one match per registrant, a locked Signal store said, focus and names on the panel's controls. `rewrite-tournament` (roles run in turn, inline) on `_IndexTable` with `_index_rows` and on `evidence.fetched_origins`: the incumbents hold (each branch is load-bearing: nested tables, the first documents table only, orphan cells; the speed and memory rewrites gain nothing measurable under the 2 MB index cap).
+- Gates on the last branch: `tools/quality_gate.py` 0 findings (16 files, 2,922 lines in scope); `lint-imports` 5 kept; pytest 1,882 passed across 31 affected suites (the SEC tests are split into lookups, fetch, desk and origins modules, 63 tests); web `lint`, `format:check`, `typecheck`, `unused`, `duplication` (2.89%), `test:scripts` (84/84), `test:file:gates`, full Vitest (711 files, 10,788 tests), `build`, `proof:connected` (Chrome 158.0.8127.88 and Edge 158.0.4370.45, 2/2); gitleaks 8.30.1 over the tracked files and the nine commits, no leaks (a test's filing-number and document-name pairs had matched the generic key rule through "accession"; the names are now constants). Each earlier branch: the backend ones `tools/quality_gate.py` 0 findings, `lint-imports` 5 kept and their affected suites (447, 513, 846 and 1,882 passed); the web ones `typecheck`, `lint`, `format:check`, `unused`, `duplication` and the Start and report folders' Vitest (4,104, 4,108 and 4,114 passed).
+- Browser on the last branch (Playwright in Chrome 158 at 1280 × 900, live application with its SEC desk wired to a fake SEC serving the fixtures; journey scripts outside the repository): Enter in the search found CZR without sending the step; as of 2026-03-11 the 10-K of 2026-02-17 was the only suggestion, ticked; its documents marked EX-4.1 and EX-10.1 as debt documents; Add said "2 documents added." with focus and listed both stored names; an upload added and removed left both and Continue enabled; an as-of date of 2026-02-16 named both as filed after it; Change issuer cleared the result line; the review listed both under "Fetched from the SEC". Evidence (read-only preview of a fixture run with a kept origin): the Sources row showed SEC EDGAR, the filing, its date, the fetch time, the fetched file's SHA-256 (computed independently, with its Copy control) and the SEC link. No console errors beyond Chrome's own `/favicon.ico` request. Impeccable (the Start run surface brief and the cognitive-load checklist on those states): the panel's Add is secondary so Continue stays the step's one primary action, and the fetched file's SHA-256 takes the row's own truncated, copyable form; no other item failed. Live SEC, a second pass (2026-11-30, owner-requested, real www.sec.gov and data.sec.gov, the contact from `DEPLOY_WORKFLOW_SEC_USER_AGENT` in a throwaway store, no model call): `search`, `filings_of`, `documents` and `fetch_into` on Caesars (CIK 0001590895) returned the 2026-10-27 10-Q and results 8-K first, the 10-K of 2026-02-17 with 16 documents, and stored the EX-99.1 release and EX-4.1 under bare names with matching origin hashes; steps ran 0.9 to 1.2 s apart; the launcher read the release as an earnings release and EX-4.1 and EX-10.28 as unrecognised. The same flow in Chrome on the live app (search, list, EX-4.1 ticked, Add 8 selections) said "8 documents added." with no console errors. Finding: EX-10.28 is a put-call right agreement, so the badge now says "Agreement exhibit", not "Debt document". Not exercised live: a real credit agreement exhibit, and Evidence drawing a real origin.
+- Not verified: the SEC's real response headers; how the launcher's `guess_kind` reads a real credit agreement or indenture fetched as an exhibit (the live test fetched a description of securities and a put-call agreement, both unrecognised, correctly); the summary refusal driven from the browser (route-tested only); Windows file names; the trace drawer (no origin drawn there). Open Lows: the three-request limit is shared by every analyst on the desk; a 404 for a missing earlier run resets the draft without saying to add the filings again; Evidence's HTML branch relies on the launcher refusing an upload named like a converted filing.
+
 ## 2026-11-30 — Final audit sweep
 
 - Base `7ec20130b432394e216e0f86f97cf44c09cf5da9` and tested code `a1faf4d3eb329bdc8779ea091fbca284f4def185` on `codex/final-audit-sweep-2026-11-30`. The final code tree equals the Stage 2 seal. Four selected refactoring rows closed. The Coverage trial was reverted because protected matched latency could not be verified.
@@ -945,55 +955,3 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Open (handoff, owner decision): the Forward credit model's downside tables hold interest flat (7.39x, cover 2.16x) while its machine block gives only a shock, so the published model draws 6.81x / 6.29x / 5.82x and 1.64x; both reach the reader. Validation ratios written to 37 decimals.
 - Review Lows left open: the stress panels draw "No figure" for the stated FCF / debt fractions (the values are in the notes beneath); the foreign-currency gap is found by keyword; the leading-multiple pattern and `NET_LEVERAGE` exist in more than one file; `forwardPath` finds forecast columns by label though the model flags them.
 - Not verified: no confidence-review or rewrite-tournament of the diff; trace drawers and most of the Evidence page; widths below 1024; any run but this replay; the Python suite beyond the launcher tests the merge touched (113 pass).
-
-## 2026-11-25 — IN PROGRESS: live Sol screen test on real output (handover)
-
-- Ruling `docs/rulings/2026-11-25-tdg-all-modules-copilot-sol.md` (owner: three runs, cap USD 70 in
-  all, `copilot-sol-medium`; SEC contact set by the owner in `~/.zshenv`; test-only adaptations:
-  re-dated quotes read as current, CP-4C told to assume distress). Plan: scratch
-  `live-sol-plan.md` summarised here. Runs live in `~/cos-live/tdg-all-sol-20261125/_engine/runs`
-  (outside the repo; inputs are copies, originals' hashes unchanged).
-- Done: `test-tdg-lite-sol-b1` Lite, 5 of 5 accepted, USD 2.23; `test-tdg-lite-sol-b2` Lite plus
-  CP-L10 compared with b1, 7 of 7 accepted (CP-8 included), USD 2.55.
-- `test-tdg-deep-sol-a`, Deep preset, 20 modules, cap USD 40, `--test-assume-distress`: **stopped
-  at CP-2E turn 3, 10 of 20 accepted** (CP-0, 1, 1A, 1B, DR, 1C, 1D, 2, 4, 2A), USD 5.71 settled.
-  Cause: the gh account's GitHub Copilot **monthly quota is exhausted** (`quota: You have exceeded
-  your monthly quota`), recorded as `sent_unknown`, so one call hold (USD 7.17) stays counted
-  against the cap (`model/loop.py`). Relaunch only once a gh account with Copilot quota is signed
-  in (`gh auth status`), with the same command and cap; accepted modules are not re-sent:
-  `COPILOT_USE_GH_LOGIN=1 COPILOT_CLI_PATH=~/Library/Caches/github-copilot-sdk/cli/1.0.105/prebuilds/darwin-arm64/copilot-runtime
-  uv run python -m deploy_workflow.owners.cpos_launch --context ~/cos-live/tdg-all-sol-20261125/context.json
-  --sources ~/cos-live/tdg-all-sol-20261125/sources --config copilot-sol-medium --cap 40 --prior none
-  --ruling docs/rulings/2026-11-25-tdg-all-modules-copilot-sol.md --test-assume-distress
-  --out ~/cos-live/tdg-all-sol-20261125/_engine/runs/test-tdg-deep-sol-a --live`
-- New engine code: `--test-assume-distress` (off by default; refused without the ruling's grant, from
-  the run start service and without live permission; recorded as `test_adaptations`; such a run is
-  scope `partial` and never a comparison base). Adversarial review: pass after one fix round;
-  launcher tests 1,116 pass; quality gate 0 findings.
-- Screens on the real Lite output (viewer: `python -m react_frontend --root
-  ~/cos-live/tdg-all-sol-20261125 --port 8766`, started without the Copilot variables): Overview,
-  Changes, Calendar, History, Evidence, export and seven module pages checked against the accepted
-  handoffs and fixed; web tests 8,021 pass; rendered check 43 of 45 at 1440/1280/1024 (open: on
-  `#modules/CP-1` an axis "0" touches a period label at 1440 and 1024; a fix was in progress and
-  may be half-applied in `report/leads/foundation/`).
-- Owner, after the quota stop: "use what you have no further runs or use offline data". Offline
-  replay, USD 0: the no-cost proof engine (a scratch copy of `proof/`, repo untouched) fed the real
-  retained answers (Sol: today's 10 Deep modules and the 16 Nov subset's 2H, 3D, 3C, 4C, 3, 5, 6;
-  Opus: CP-1, 2E, 2D, 2G) for a full Deep TDG report, root `~/cos-live/tdg-replay-20261125`, run
-  `20261125-162721-01`, start script `SP/replay/start.sh` (SP = this session's scratchpad; lost on
-  reboot). Test assembly, not a delivery: pins are restated by the proof launcher. Sol's CP-1 was
-  refused by CP-2G ("no table cell of CP-1 is at row `Net sales`": Sol writes `NET SALES`; the
-  cross-module row match is case-sensitive, an engine finding), so CP-1 is Opus's. Rendered check
-  63 of 72: overlaps on CP-2G (all widths), #forecast "0"/"92" (all), #overview "5.12x"/"4.41x"
-  (1280, 1024), CP-1B labels outside at 1024. Validation of those pages stopped unstarted (Fable
-  limit). Done in the entry above.
-- To do (superseded by the line above for the Deep run): finish the Deep run (CP-2E, 2D, 2G, 2H, 3D, 3C, 4C, 3, 5, 6); validate its 13 further module pages, Forecast and Overview; scoped
-  re-review of the narrowed print citation rule (`export/printTable.ts`); final gates; replace this
-  entry with the result.
-- Found on real output, outside the frontend (not fixed): "Nine months ended …" periods match no
-  period-table row (CP-1 method); CP-0 writes a content map, not the readiness table; CP-2A states
-  no numerical stress; the builder's catalogue has no headline row for nine-month revenue;
-  `publishedReport.ts` `containsReference` misses a register id such as "T4.9"; the PDF capital
-  table omits "Cumulative leverage"; a liquidity trace shows pages with no passage;
-  `changes.py:832` can emit a code as a module title; Calendar prints "Published Not supplied" on
-  every row; Coverage has no Short snapshot column.

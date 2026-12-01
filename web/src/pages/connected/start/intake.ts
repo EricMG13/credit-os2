@@ -18,6 +18,7 @@ import {
 } from "../api";
 import type { ComparisonView } from "./referencePortfolio";
 import type { StandingView } from "./standingPortfoliosModel";
+import type { PublicFilingsView } from "./publicFilingsModel";
 import { readAssumptions, type AssumptionsForm, type PinKey } from "./assumptions";
 import { CONTEXT_ROW_KINDS, type Row, type RowKind } from "./rows";
 import {
@@ -104,7 +105,13 @@ export type Review = {
   edited?: EditedSections;
 };
 
-export type Draft = { id: string; uploaded: Map<File, string>; copied: boolean };
+export type Draft = {
+  id: string;
+  uploaded: Map<File, string>;
+  copied: boolean;
+  /** The stored names of the documents fetched from the SEC into this draft. */
+  fetched: Set<string>;
+};
 
 export type Reviewed = {
   pathway: string;
@@ -310,6 +317,8 @@ export type IntakeView = {
   comparison: ComparisonView;
   /** The standing reference portfolios: kept by the service, never part of a run's requests. */
   standing: StandingView;
+  /** SEC filings fetched into the draft as documents, before Submit. */
+  publicFilings: PublicFilingsView;
   inspectDocuments: () => void;
   discardDocument: (name: string, file?: File) => void;
   changeIdentity: (
@@ -354,6 +363,8 @@ export function intakeDocuments(
   ignoredCopies: string[],
   copied: boolean,
   sameContent: Record<string, string> = {},
+  /** Files the draft holds because they were fetched from the SEC: listed whatever the reading. */
+  fetched: readonly string[] = [],
 ) {
   const shownDocs = displayDocuments(reading);
   const inspected = new Map(shownDocs.map((doc) => [storedName(doc), documentDescription(doc)]));
@@ -377,7 +388,7 @@ export function intakeDocuments(
   );
   const documentRows: DocumentRow[] = [
     ...files.map((file) => ({ name: fileName(file), stored: uploaded.get(file), file })),
-    ...[...new Set([...inspected.keys(), ...ignored.keys()])]
+    ...[...new Set([...inspected.keys(), ...ignored.keys(), ...fetched])]
       .filter((name) => !localNames.has(name))
       .map((name) => ({ name, stored: name, file: undefined })),
     // A file the reading already names is drawn from the reading; every other earlier file is the
@@ -458,6 +469,7 @@ export function intakeRunDetails({
   accepted,
   newestOverride,
   reading,
+  fetched = [],
   ignoredCopies,
   chosen,
   effort,
@@ -472,6 +484,8 @@ export function intakeRunDetails({
   accepted: Set<string>;
   newestOverride?: string;
   reading?: Reading;
+  /** The files fetched from the SEC into the draft. */
+  fetched?: readonly { name: string }[];
   ignoredCopies: readonly string[];
   /** The modules the analyst chose and the effort: what a custom run is estimated from. */
   chosen: readonly string[];
@@ -500,6 +514,8 @@ export function intakeRunDetails({
     earnings: run.pathway === "earnings_update",
     canRead:
       files.length > 0 ||
+      // A filing fetched from the SEC is a document of the draft, whatever the reading says.
+      fetched.length > 0 ||
       (copy?.prior.files.some(({ name }) => !ignoredCopies.includes(name)) === true &&
         !copy.prior.error),
     checksComplete: review?.summary.items.every(
@@ -627,7 +643,20 @@ export function contextFormValues(forms: Forms, context: Context) {
   };
 }
 
-export function draftErrorText(failure: unknown) {
+/** The refusal of a draft the service lost: the files fetched from the SEC went with it. */
+export const REFETCH = " Add the SEC filings again.";
+
+/** A draft refusal's words, and when it took fetched files with it, that they must be added again. */
+export function lostDraftText(failure: unknown, heldFetched: boolean) {
+  const lost =
+    heldFetched &&
+    failure instanceof RequestError &&
+    failure.status === 404 &&
+    failure.message === "unknown submission";
+  return `${draftErrorText(failure)}${lost ? REFETCH : ""}`;
+}
+
+function draftErrorText(failure: unknown) {
   if (
     failure instanceof RequestError &&
     failure.status === 404 &&

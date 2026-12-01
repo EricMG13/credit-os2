@@ -137,7 +137,7 @@ function AboutRow({ story, scene }: { story: SignalStory; scene: SignalScene }) 
               {issuer.name}
             </a>
             {issuer.doubt ? (
-              <span className="rounded-full border border-border-hairline px-2 text-text-secondary">
+              <span className="rounded-ds-xs border border-border-hairline px-2 text-text-secondary">
                 AI: may be another meaning
               </span>
             ) : null}
