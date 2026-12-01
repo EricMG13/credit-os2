@@ -1,6 +1,6 @@
 // Signal in the connected app: the rail item and the page at /signal exist only where the server
 // hosts Signal, and never in a read-only preview.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import sample from "../signal/live/snapshot.sample.json";
 import { ConnectedApp, preloadPage } from "./ConnectedApp";
@@ -41,10 +41,10 @@ describe("where the server hosts Signal", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "For you" })).toBeVisible();
     expect(document.title).toBe("Signal — Credit OS");
     expect(areas()).toEqual([
-      ["Library", "/"],
       ["Coverage", "/coverage"],
-      ["Run activity", "/runs"],
+      ["Library", "/"],
       ["Signal", "/signal"],
+      ["Runs", "/runs"],
       ["Account & settings", "/settings"],
       ["Help", "/help"],
     ]);
@@ -87,18 +87,54 @@ describe("where the server hosts Signal", () => {
 
 describe("without one", () => {
   it.each([
-    ["no service is set", { signal: false, readOnly: false }],
-    ["the app is a read-only preview", { signal: true, readOnly: true }],
-  ])("has no rail item and no page at /signal when %s", async (_, flags) => {
+    ["no service is set", "live", { signal: false, readOnly: false }],
+    ["the app is a read-only preview", "live", { signal: true, readOnly: true }],
+    ["the app is synthetic", "synthetic", { signal: true, readOnly: false }],
+  ] as const)("has no rail item and no page at /signal when %s", async (_, mode, flags) => {
     const fetch = serve();
     await preloadPage("/signal", flags.readOnly, flags.signal);
-    render(<ConnectedApp path="/signal" mode="live" {...flags} />);
+    render(<ConnectedApp path="/signal" mode={mode} {...flags} />);
     expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
     expect(rail().queryByRole("link", { name: "Signal" })).toBeNull();
+    if (flags.readOnly) expect(screen.queryByRole("link", { name: "Start run" })).toBeNull();
     expect(screen.getByRole("main")).toHaveClass("cs-main");
     expect(screen.getByRole("main")).not.toHaveClass("cs-main-bleed");
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+describe("Admin navigation", () => {
+  it.each(["analyst", "admin"] as const)(
+    "offers Admin only to the verified %s role",
+    async (role) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((address: string) => {
+          if (address === "/auth/me")
+            return Promise.resolve(
+              Response.json({ account: { id: 7, display_name: "Ada", profile_type: role } }),
+            );
+          return Promise.resolve(
+            Response.json({ catalogue: { real: [] }, workspace: { runs: {} } }),
+          );
+        }),
+      );
+      await preloadPage("/", false);
+      render(<ConnectedApp path="/" mode="live" signIn />);
+      await screen.findByText("No reports yet");
+      if (role === "admin") {
+        expect(await rail().findByRole("link", { name: "Admin" })).toHaveAttribute(
+          "href",
+          "/admin",
+        );
+      } else {
+        expect(rail().queryByRole("link", { name: "Admin" })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
+        fireEvent.change(screen.getByRole("combobox"), { target: { value: "admin" } });
+        expect(screen.queryByRole("option", { name: "Admin" })).toBeNull();
+      }
+    },
+  );
 });
 
 describe("utility pages in a read-only connected preview", () => {
@@ -114,5 +150,26 @@ describe("utility pages in a read-only connected preview", () => {
     expect(rail().getByRole("link", { name: title })).toHaveAttribute("aria-current", "page");
     expect(rail().queryByRole("link", { name: "Signal" })).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("hides a previously verified Admin link until a restored page rechecks the profile", async () => {
+    let profile = "admin";
+    const read = vi.fn((address: string) =>
+      Promise.resolve(
+        address === "/auth/me"
+          ? Response.json({ account: { id: 7, display_name: "Ada", profile_type: profile } })
+          : Response.json({ catalogue: { real: [] }, workspace: { runs: {} } }),
+      ),
+    );
+    vi.stubGlobal("fetch", read);
+    render(<ConnectedApp path="/" mode="live" signIn />);
+    await rail().findByRole("link", { name: "Admin" });
+    const before = read.mock.calls.filter(([address]) => address === "/auth/me").length;
+    profile = "analyst";
+    fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(rail().queryByRole("link", { name: "Admin" })).toBeNull();
+    expect(read.mock.calls.filter(([address]) => address === "/auth/me")).toHaveLength(before + 1);
+    await screen.findByText("No reports yet");
+    expect(rail().queryByRole("link", { name: "Admin" })).toBeNull();
   });
 });

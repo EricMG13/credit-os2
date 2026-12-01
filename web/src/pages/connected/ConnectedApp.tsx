@@ -15,6 +15,7 @@ import type { Mode } from "./api";
 import { COVERAGE_ADDRESS } from "./coverageData";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
+import { readAccount } from "./account";
 
 type PageFile<P> = { default: ComponentType<P> };
 
@@ -91,15 +92,15 @@ type Section = { area: Area; href: string; label?: string };
 
 const LIBRARY: Section = { area: "library", href: "/" };
 const COVERAGE: Section = { area: "coverage", href: "/coverage" };
-const RUNS: Section = { area: "run", href: "/runs", label: "Run activity" };
+const RUNS: Section = { area: "run", href: "/runs" };
 const SIGNAL: Section = { area: "signal", href: "/signal" };
+const ADMIN: Section = { area: "admin", href: "/admin" };
 
 /** Help and account information are available in every connected mode. */
-function sectionsFor(readOnly: boolean, signal: boolean): Section[] {
-  const sections = [LIBRARY, COVERAGE];
-  if (!readOnly) sections.push(RUNS);
-  if (signal && !readOnly) sections.push(SIGNAL);
-  return [...sections, ...UTILITY_AREAS];
+function sectionsFor(signal: boolean, admin: boolean): Section[] {
+  const sections = [COVERAGE, LIBRARY, RUNS];
+  if (signal) sections.push(SIGNAL);
+  return [...sections, ...UTILITY_AREAS, ...(admin ? [ADMIN] : [])];
 }
 
 const START_ACTION = { href: "/start", label: "Start run" };
@@ -180,18 +181,14 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
 }
 
 function areaOf(route: Route): Area | null {
-  if (
-    route.kind === "workspace" ||
-    route.kind === "landing" ||
-    route.kind === "admin" ||
-    route.kind === "missing"
-  )
+  if (route.kind === "workspace" || route.kind === "landing" || route.kind === "missing")
     return null;
   if (
     route.kind === "signal" ||
     route.kind === "coverage" ||
     route.kind === "settings" ||
-    route.kind === "help"
+    route.kind === "help" ||
+    route.kind === "admin"
   )
     return route.kind;
   return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
@@ -274,6 +271,29 @@ function CurrentPage({
   return <PageNotFound readOnly={readOnly} />;
 }
 
+function useAdminNavigation(signedIn: boolean, revision: string) {
+  const [adminRevision, setAdminRevision] = useState<string | null>(null);
+  useEffect(() => {
+    if (!signedIn) return;
+    const controller = new AbortController();
+    void readAccount(controller.signal).then(
+      (account) => {
+        if (!controller.signal.aborted)
+          setAdminRevision(account?.profile_type === "admin" ? revision : null);
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn("Could not verify the profile for Admin navigation", error);
+        setAdminRevision(null);
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [signedIn, revision]);
+  return signedIn && adminRevision === revision;
+}
+
 export function ConnectedApp({
   path,
   search = window.location.search,
@@ -294,12 +314,28 @@ export function ConnectedApp({
   navigate?: (path: string) => void;
 }) {
   const signedIn = signIn && mode === "live" && !readOnly;
-  const route = routeOf(path, signal && !readOnly, signedIn);
+  const hasSignal = signal && mode === "live" && !readOnly;
+  const route = routeOf(path, hasSignal, signedIn);
   const prior = new URLSearchParams(search).get("from");
   const title = routeTitle(route);
   // A page showing a retained test preview says so; the bar's action follows the pages' condition.
   const [preview, setPreview] = useState(false);
   const [signalProfileRevision, setSignalProfileRevision] = useState(0);
+  const [accountRestores, setAccountRestores] = useState(0);
+  const admin = useAdminNavigation(
+    signedIn,
+    `${String(signalProfileRevision)}:${String(accountRestores)}`,
+  );
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!signedIn || !event.persisted) return;
+      setAccountRestores((value) => value + 1);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [signedIn]);
   useEffect(() => {
     document.title = `${title} — Credit OS`;
   }, [title]);
@@ -312,13 +348,6 @@ export function ConnectedApp({
       href: "/landing",
       group: "Destinations",
       detail: "Workspace readiness & modules",
-    },
-    {
-      id: "nav-admin",
-      label: "Admin console",
-      href: "/admin",
-      group: "Destinations",
-      detail: "Runtime mode & pathway USD caps",
     },
     ...(signedIn
       ? [
@@ -336,17 +365,16 @@ export function ConnectedApp({
     <CleanShell
       current={areaOf(route)}
       bleed={bleed}
-      sections={sectionsFor(readOnly, signal)}
+      sections={sectionsFor(hasSignal, admin)}
       symbol="/symbol.svg"
       quickItems={quickItems}
       headerExtra={
-        !readOnly ? (
-          <NotificationsBell readOnly={readOnly} signal={signal && !readOnly} />
-        ) : undefined
+        !readOnly ? <NotificationsBell readOnly={readOnly} signal={hasSignal} /> : undefined
       }
       account={
         signedIn ? (
           <AccountControl
+            key={accountRestores}
             onProfileUpdated={() => {
               setSignalProfileRevision((value) => value + 1);
             }}
@@ -371,7 +399,7 @@ export function ConnectedApp({
             signalProfileRevision={signalProfileRevision}
             signIn={signIn}
             signedIn={signedIn}
-            signal={signal}
+            signal={hasSignal}
           />
         </Suspense>
       </PreviewReport>

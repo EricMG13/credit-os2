@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 
@@ -40,6 +40,11 @@ describe("connected account controls", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<ConnectedApp path="/missing" search="" mode="live" signIn />);
+    // One role check at mount; the account popover loads a fresh profile on first open.
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledOnce();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
     const accountButton = await screen.findByRole("button", { name: "Ada L · Reader" });
     expect(accountButton).toHaveAttribute("aria-controls", "account-controls");
     expect(document.getElementById("account-controls")).toHaveAttribute("hidden");
@@ -47,7 +52,7 @@ describe("connected account controls", () => {
     expect(screen.getByText("Ada L")).toBeInTheDocument();
     expect(screen.getByText("Reader profile")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("743811");
-    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

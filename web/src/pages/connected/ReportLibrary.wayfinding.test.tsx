@@ -8,8 +8,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ConnectedApp } from "./ConnectedApp";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConnectedApp, preloadPage } from "./ConnectedApp";
 import type { Snapshot } from "./publishedReport";
 
 // The first render of the whole reader can pass the 1 s default on a busy machine.
@@ -136,6 +136,16 @@ class FakeObserver {
   }
   unobserve() {}
 }
+
+beforeAll(async () => {
+  // As in connected-main, finish the cold page import before checking the module navigation.
+  useSnapshot();
+  try {
+    await preloadPage("/report/northbridge-2026", false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
@@ -289,7 +299,7 @@ describe("report wayfinding", () => {
     open("#overview");
     await screen.findByRole("navigation", { name: "Report sections" });
     expect(document.querySelector(".cs-root")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
     const palette = screen.getByRole("dialog", { name: "Command palette" });
     const options = within(palette).getAllByRole("option");
     for (const name of [

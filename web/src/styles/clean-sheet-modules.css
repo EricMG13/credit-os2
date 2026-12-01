@@ -16,8 +16,8 @@
   @media (min-width: 1024px) {
     .cs-mod-rail {
       position: sticky;
-      top: calc(var(--cs-topbar-h) + 16px);
-      max-height: calc(100vh - var(--cs-topbar-h) - 32px);
+      top: calc(var(--cs-topbar-h) + var(--cs-pad-card));
+      max-height: calc(100vh - var(--cs-topbar-h) - var(--cs-pad-card) * 2);
       overflow-y: auto;
       scrollbar-gutter: stable;
     }
@@ -51,7 +51,8 @@
   }
 
   .cs-mod-tabs {
-    @apply rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] p-4 shadow-[var(--cs-shadow-card)] sm:p-5;
+    @apply rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
+    padding: var(--cs-pad-card);
   }
 
   .cs-mod-bottom-line {
@@ -90,6 +91,13 @@
   .cs-root .cs-lead-screening [data-module-result] {
     border-radius: var(--cs-radius-control);
   }
+}
+
+.cs-root :is(.cs-mod-card, .cs-mod-rail) {
+  padding: var(--cs-pad-card);
+}
+.cs-root .cs-mod-frame {
+  gap: var(--cs-gap-card);
 }
 
 @layer utilities {

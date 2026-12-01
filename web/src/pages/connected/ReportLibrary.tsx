@@ -12,7 +12,6 @@ import {
 import { Callout } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { Segmented } from "@/components/kit/Segmented";
-import { SourcesSwitch, useSourcesOn } from "@/pages/library/parts/SourcesSwitch";
 import { cx } from "@/utils/cx";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
 import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
@@ -41,7 +40,7 @@ import { reportDate } from "./issuerEntry";
 import { Calendar, buildCalendar } from "./report/Calendar";
 import { ReportChanges, ComparisonTable } from "./report/Changes";
 import { Forecast } from "./report/Forecast";
-import { RunHistory } from "./report/History";
+import { RunHistory, RunSwitcher } from "./report/History";
 import { DifferingRating, RatingChip, reportIdentity } from "./report/IdentityBand";
 import { ANCHOR } from "./report/ModuleFrame";
 import { Modules } from "./report/Modules";
@@ -58,6 +57,7 @@ import { StructureRow } from "./report/overview/StructureRow";
 import { Bento } from "./report/overview/Tile";
 import { overviewView, retainedPreviewLead } from "./report/overview/decision";
 import { useResource } from "./useResource";
+import { useCanStart } from "./startAction";
 import { ReportExportPreview } from "./export/ReportExportPreview";
 import {
   exportHref,
@@ -67,8 +67,7 @@ import {
 } from "./export/reportExport";
 
 /**
- * The report's sections in the section control's order. History is reached from the issuer crumb and the
- * header's "Earlier runs" link. */
+ * The report's sections in the section control's order. History is reached from the run switcher. */
 const tabs = [
   ["overview", "Overview"],
   ["changes", "Changes"],
@@ -240,7 +239,7 @@ function ReportNav({ tab, modules }: { tab: Tab; modules: number }) {
     <div
       id={tab === "forecast" ? "forecast-report-nav" : undefined}
       tabIndex={tab === "forecast" ? -1 : undefined}
-      className="max-w-full scroll-mt-[calc(var(--cs-topbar-h)+12px)] outline-none"
+      className="max-w-full outline-none"
     >
       <Segmented
         label="Report sections"
@@ -353,7 +352,7 @@ const ReportPage = memo(function ReportPage({
   const calendar = tab === "calendar" ? buildCalendar(view.entries, run.folder, run.pathway) : null;
   const change = comparisonForRun(run, snapshot.workspace.runs);
   return (
-    <div className="grid min-w-0 gap-6">
+    <div className="cs-page-sections grid min-w-0" data-report-tab={tab}>
       <PortfolioBasisProvider
         folder={run.folder}
         enabled={(tab === "forecast" || tab === "modules") && hasPortfolioCharts(view.entries)}
@@ -372,15 +371,8 @@ const ReportPage = memo(function ReportPage({
             view={view}
             tab={tab}
             facts={{ mode, preview: Boolean(snapshot.preview), labels }}
-            utilities={
-              <ReportUtilities
-                id={run.folder}
-                preview={Boolean(snapshot.preview)}
-                evidence={tab === "evidence"}
-                deliverables={tab === "deliverables"}
-                history={tab === "history"}
-              />
-            }
+            runSwitcher={<RunSwitcher snapshot={snapshot} run={run} catalogue={catalogue} />}
+            utilities={!snapshot.preview && <RunProgressLink id={run.folder} />}
           />
           {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
           {tab === "overview" && <Overview snapshot={snapshot} run={run} view={view} />}
@@ -541,52 +533,16 @@ function Crumbs({ issuer, current }: { issuer: string | null; current: string })
   );
 }
 
-/**
- * Quiet links beside the breadcrumb: the issuer's earlier runs, this run's progress record and the
- * source-icon highlight. The
- * highlight is the page's shared state, so switching it redraws this part only, not the open tab.
- */
-function ReportUtilities({
-  id,
-  preview,
-  evidence,
-  deliverables,
-  history,
-}: {
-  id: string;
-  preview: boolean;
-  evidence: boolean;
-  deliverables: boolean;
-  /** The Runs page is open: its own link is not offered on it. */
-  history: boolean;
-}) {
-  const [sources, setSources] = useSourcesOn();
+function RunProgressLink({ id }: { id: string }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-      {!evidence && !deliverables && (
-        <SourcesSwitch isSelected={sources} onChange={setSources} label="Highlight source icons" />
-      )}
-      {!history && (
-        <Button
-          className="min-h-8 max-[480px]:min-h-11"
-          color="link-gray"
-          size="sm"
-          href="#history"
-        >
-          Earlier runs
-        </Button>
-      )}
-      {!preview && (
-        <Button
-          className="min-h-8 max-[480px]:min-h-11"
-          color="link-gray"
-          size="sm"
-          href={`/run/${encodeURIComponent(id)}`}
-        >
-          Run progress
-        </Button>
-      )}
-    </div>
+    <Button
+      className="min-h-8 max-[480px]:min-h-11"
+      color="link-gray"
+      size="sm"
+      href={`/run/${encodeURIComponent(id)}`}
+    >
+      Run progress
+    </Button>
   );
 }
 
@@ -696,6 +652,7 @@ function ReportHeader({
   view,
   tab,
   facts,
+  runSwitcher,
   utilities,
 }: {
   issuer: string;
@@ -704,36 +661,30 @@ function ReportHeader({
   view: ReportView;
   tab: Tab;
   facts: { mode: Mode; preview: boolean; labels: string[] };
+  runSwitcher: ReactNode;
   utilities: ReactNode;
 }) {
   const { sector, ratings, differing } = reportIdentity(catalogue, view.entries);
   return (
-    // Reading order is breadcrumb, name, facts, sections, then the quiet utilities; at desktop
-    // the grid lifts the utilities to the breadcrumb's row and the sections beside the name.
-    <section
-      aria-labelledby="report-title"
-      className="cs-report-header grid min-w-0 grid-cols-1 gap-x-8 gap-y-2.5 lg:grid-cols-[minmax(0,1fr)_auto]"
-    >
-      <div className="min-w-0 lg:col-start-1 lg:row-start-1">
-        {/* The last crumb names the open section; the pathway is the first fact chip. */}
+    <section aria-labelledby="report-title" className="cs-report-header">
+      <div className="cs-report-crumbs">
         <Crumbs issuer={issuer} current={tabs.find(([name]) => name === tab)?.[1] ?? "Runs"} />
       </div>
-      <div className="min-w-0 lg:col-start-1 lg:row-start-2">
-        <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
+      <div className="cs-report-identity">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <h1
             id="report-title"
             className="cs-heading font-display text-h1 font-semibold tracking-tight text-balance wrap-anywhere text-text-primary"
           >
             {issuer}
           </h1>
-          {tab !== "deliverables" && sector && (
-            <p className="text-small text-text-secondary">{sector}</p>
-          )}
+          {runSwitcher}
         </div>
+        {tab !== "deliverables" && sector && (
+          <p className="text-small text-text-secondary">{sector}</p>
+        )}
       </div>
-      {/* The facts take the header's full width under the name and the sections, so they hold
-          one line at 1024 px instead of wrapping in the column the section control leaves. */}
-      <div className="flex min-w-0 flex-col gap-2.5 lg:col-span-2 lg:row-start-3">
+      <div className="cs-report-facts">
         <FactChips
           run={run}
           catalogue={catalogue}
@@ -743,10 +694,10 @@ function ReportHeader({
         />
         {tab !== "deliverables" && <DifferingRating differing={differing} />}
       </div>
-      <div className="mt-2.5 min-w-0 lg:col-start-2 lg:row-start-2 lg:mt-0 lg:self-end">
+      <div className="cs-report-sections">
         <ReportNav tab={tab} modules={view.modules.length} />
       </div>
-      <div className="min-w-0 lg:col-start-2 lg:row-start-1 lg:justify-self-end">{utilities}</div>
+      {utilities && <div className="cs-report-utilities">{utilities}</div>}
     </section>
   );
 }
@@ -1032,10 +983,10 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
   const resource = useResource(load);
   const loaded: Loaded | undefined =
     resource.value ?? (resource.error ? { failure: "failed" } : undefined);
-  const [sources] = useSourcesOn();
   const hash = useSyncExternalStore(listenHash, readHash);
   const { tab, parts } = useMemo(() => reportRoute(hash), [hash]);
   const { value, found, run, catalogue, issuer } = reportPublication(loaded, id);
+  useCanStart(false, Boolean(value?.preview));
   const root = useRef<HTMLDivElement>(null);
   useReportPlace(root, hash, Boolean(run));
   const { exportId, exports, preview } = useReportExport(value, id, mode, hash);
@@ -1066,11 +1017,7 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
       </div>
     );
   return (
-    <div
-      ref={root}
-      className="mx-auto grid w-full max-w-[96rem] min-w-0 gap-6"
-      data-sources={sources ? "on" : "off"}
-    >
+    <div ref={root} className="cs-card-grid mx-auto grid w-full max-w-[96rem] min-w-0">
       {!run && <PlainHeader issuer={issuer} />}
       <ReaderStatus
         loaded={loaded}
