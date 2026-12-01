@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-01 — Redo batch 1 integration
+
+- `claude/redo-batch-1` merges the heads of the Redo branches for PRs #280–#297 on main `ac55f5e18` with merge commits. It is not complete: one web test (`leads/written.test.tsx`, "draws its own module's other charts"), knip (`OtherCharts` has no caller) and the connected browser proof (stale Downside assertions, which also fail in PR #284's own CI) do not pass.
+- Offline on the combined tree: the Python files touched by or covering the changed source passed in 12 chunks (markers `live`, `browser` and `slow` left out, known failures deselected). Full Vitest: 11,065 passed, 23 failed; 22 timed out under host load and their three files passed alone, leaving the one above.
+- 2026-12-01 lead-less prose ruling, 5f1ba54e4: fidelity checked with hand-written synthetic examples only (jsdom); no retained issuer handoff and no browser.
+
 ## 2026-12-01 — Redo R13 · Evidence
 - N-109. Clean tested code `a28cb7de40e6dc7284e53c80de34d3c7cec2b65c` on `513601859e3b5bfa85bcd7e3f32aee5b8b8f7c32`. 341 targeted tests, build, types, scoped lint and formatting, Knip, and quality gate passed. Independent review verified separation of incomparable fiscal and calendar periods and the ordering of authored dates.
 - Eighteen offline Chrome and Edge views checked retained TransDigm, saved synthetic Northbridge and separate typed R07 at 1024, 1280 and 1440 px. The 4.88x CP-1 trace opens line 379 with focus restored, typed gaps use their exact published rows, Audit starts closed, and all timeline markers clear labels by 12 px in the retained fixture. No viewport overflow.
