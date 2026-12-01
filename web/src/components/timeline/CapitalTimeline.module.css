@@ -44,6 +44,10 @@
   margin-block-end: 8px;
 }
 
+.sourcedAxis small {
+  align-self: flex-start;
+}
+
 .events {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

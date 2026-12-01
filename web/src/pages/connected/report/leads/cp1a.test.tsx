@@ -101,12 +101,10 @@ it("states the revenue mix gap and draws ownership and the history, never the tr
   // The module page frame draws the written section; the lead does not repeat it.
   expect(screen.queryByRole("region", { name: "Transaction and new debt" })).toBeNull();
   expect(document.body.textContent).not.toMatch(/A USD 3,000 million secured issue/);
-  const dates = screen.getByRole("list", { name: "Issuer history" });
-  expect(
-    within(dates)
-      .getAllByRole("listitem")
-      .map((item) => item.textContent),
-  ).toEqual([expect.stringContaining("2025-03-31"), expect.stringContaining("2026")]);
+  const history = within(screen.getByRole("region", { name: "Capital allocation" }));
+  fireEvent.click(history.getByRole("button", { name: "Table" }));
+  expect(history.getByRole("rowheader", { name: "2025-03-31" })).toBeVisible();
+  expect(history.getByRole("rowheader", { name: "2026" })).toBeVisible();
 });
 
 it("says why when a map is absent or gapped", () => {
@@ -164,13 +162,12 @@ it("draws a map's stated edges with its gap row, and a withheld lane's rows with
     "Synthetic C",
   );
   expect(within(own).getByText("Row not drawn: Shareholder register absent")).toBeVisible();
-  const history = screen.getByRole("region", { name: "Issuer history" });
-  expect(within(history).getByText("Listed")).toBeVisible();
-  expect(
-    within(history).getByText("This page could not place 1 of the 2 dated rows:"),
-  ).toBeVisible();
-  expect(within(history).getByText("Q5 2024")).toBeVisible();
-  expect(within(history).getByText("Unplaced")).toBeVisible();
+  const history = within(screen.getByRole("region", { name: "Capital allocation" }));
+  fireEvent.click(history.getByRole("button", { name: "Table" }));
+  expect(history.getByRole("cell", { name: "Listed" })).toBeVisible();
+  expect(history.getByRole("cell", { name: "Date could not be placed" })).toBeVisible();
+  expect(history.getByRole("rowheader", { name: "Q5 2024" })).toBeVisible();
+  expect(history.getByRole("cell", { name: "Unplaced" })).toBeVisible();
 });
 
 it("prints a lane's stated gap instead of drawing nothing", () => {
@@ -178,7 +175,7 @@ it("prints a lane's stated gap instead of drawing nothing", () => {
   made.output.events = [{ lane: "Issuer history", table: 10, gap: "no dated history supplied" }];
   render(<BusinessLead {...leadProps(made)} />);
   expect(
-    within(screen.getByRole("region", { name: "Issuer history" })).getByText(
+    within(screen.getByRole("region", { name: "Capital allocation" })).getByText(
       "No dated history supplied",
     ),
   ).toBeVisible();
@@ -251,14 +248,14 @@ it("puts the same four figures in reading order, including the operating model g
           [
             "Revenue mix",
             "Ownership and control",
-            "Issuer history",
+            "Capital allocation",
             "Operating model to credit",
           ].includes(name),
       ),
   ).toEqual([
     "Revenue mix",
     "Ownership and control",
-    "Issuer history",
+    "Capital allocation",
     "Operating model to credit",
   ]);
 });

@@ -1,9 +1,10 @@
 import { Bento } from "../overview/Tile";
 import { withDraws } from "./draws";
-import { LaneTile, MapTile } from "./parts";
+import { MapTile } from "./parts";
+import { BusinessCapitalTimeline } from "./BusinessCapitalTimeline";
 import { BusinessRevenueMix } from "./BusinessRevenueMix";
 import { businessMixTable } from "./businessMix";
-import { eventsOf, leadHref, mapOf, drawsNothing, statedInProse } from "./read";
+import { leadHref, mapOf, drawsNothing, statedInProse } from "./read";
 import type { LeadProps } from "./types";
 /** CP-1A: what the business is, who controls it, and what the deal changed. */
 export const BusinessLead = withDraws(
@@ -29,17 +30,8 @@ export const BusinessLead = withDraws(
       "This page could not read who owns and controls the issuer.",
     );
 
-    // The dated history takes a row of its own, after the maps: there it has the width for its
-    // time axis, and it never stacks a long list beside a short map.
     const history = !statedInProse(entry, "Events: Issuer history") && (
-      <LaneTile
-        lane={eventsOf(entry, "Issuer history")}
-        span={12}
-        label="Issuer history"
-        title="Issuer history"
-        href={href}
-        asOf={run.asOf}
-      />
+      <BusinessCapitalTimeline entry={entry} href={href} asOf={run.asOf} />
     );
     return (
       <Bento>
