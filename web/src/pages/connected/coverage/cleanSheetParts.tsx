@@ -1,4 +1,4 @@
-import { reportPath } from "./shared";
+import { reportPath } from "../publishedReport";
 
 export type BadgeTone = "computed" | "neutral" | "warning" | "breach";
 

@@ -10,6 +10,8 @@
     "scripts/dev-dashboard-proof.mjs",
     "scripts/reporting-currency-pages.mjs"
   ],
-  "ignoreDependencies": ["react-is", "fast-check"],
+  "ignorePatterns": ["!src/pages/connected/coverage/**"],
+  "ignoreExportsUsedInFile": { "type": true, "interface": true },
+  "ignoreDependencies": ["react-is", "jscpd"],
   "ignoreUnresolvedImports": ["?/data.js"]
 }

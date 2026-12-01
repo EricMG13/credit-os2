@@ -1,6 +1,7 @@
 import type { Coverage as Data, CoverageRun } from "../coverageData";
+import { reportPath } from "../publishedReport";
 import { byStage } from "../report/stages";
-import { named, reportPath } from "./shared";
+import { named } from "./shared";
 import { hasHandoff, StateMark } from "./StateMark";
 import { TextLink } from "../../run/TextLink";
 

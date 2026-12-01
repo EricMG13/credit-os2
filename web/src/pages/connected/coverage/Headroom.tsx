@@ -7,11 +7,12 @@ import {
   type Fact,
   type Issuer,
 } from "../coverageData";
+import { reportPath } from "../publishedReport";
 import { NEUTRAL } from "../visuals/signal/scales";
 import { compare, dec, type Dec } from "./coverageMath";
 import { headroom as covenantHeadroom } from "./direction";
 import { fraction, written, writtenText } from "./monitorMath";
-import { named, reportPath } from "./shared";
+import { named } from "./shared";
 
 const CURRENT = "cp-4/covenant-headroom/current";
 const LIMIT = "cp-4/covenant-headroom/threshold";

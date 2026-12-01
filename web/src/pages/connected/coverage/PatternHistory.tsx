@@ -18,11 +18,11 @@ import {
   type Fact,
   type Issuer,
 } from "../coverageData";
+import { reportPath } from "../publishedReport";
 import { cohort, series, type Member } from "./cohort";
 import { abs, compare, difference, type Dec } from "./coverageMath";
 import { DIRECTION, verdict } from "./direction";
 import { fieldLabel, fraction, written, writtenText } from "./monitorMath";
-import { reportPath } from "./shared";
 
 type Props = {
   data: Coverage;
