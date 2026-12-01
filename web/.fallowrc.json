@@ -3,6 +3,7 @@
     "index.html",
     "connected.html",
     "public/data.js",
+    "public/assets/theme-init.js",
     "src/main.tsx",
     "src/connected-main.tsx",
     "vite.config.ts",
@@ -13,5 +14,5 @@
   "ignorePatterns": ["!src/pages/connected/coverage/**"],
   "ignoreExportsUsedInFile": { "type": true, "interface": true },
   "ignoreDependencies": ["react-is", "jscpd"],
-  "ignoreUnresolvedImports": ["?/data.js"]
+  "ignoreUnresolvedImports": ["?/data.js", "./assets/theme-init.js"]
 }

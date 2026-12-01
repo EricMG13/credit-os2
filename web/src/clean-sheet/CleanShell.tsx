@@ -9,30 +9,13 @@ import {
   type ReactNode,
 } from "react";
 import { SearchLg } from "@untitledui/icons";
+import { readPreference, useTheme, writePreference } from "../shell/theme";
 import { NavigationRail, railLinks } from "../shell/NavigationRail";
 import type { Shell } from "../shell/Shell";
 import { CommandPalette, safeHref, type PaletteDestination } from "./CommandPalette";
 
 const DENSITY_KEY = "credit-os:density";
 const PIN_KEY = "credit-os:navigation-pinned";
-
-function readPreference(key: string) {
-  try {
-    return window.localStorage.getItem(key);
-  } catch (error) {
-    console.warn(`Could not read display preference ${key}`, error);
-    return null;
-  }
-}
-
-function writePreference(key: string, value: string) {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch (error) {
-    // Fail open if storage quota or privacy mode rejects writes; keep in-memory toggle working.
-    console.warn(`Could not save display preference ${key}`, error);
-  }
-}
 
 const QuickItemsContext = createContext<((items: readonly PaletteDestination[]) => void) | null>(
   null,
@@ -77,6 +60,7 @@ export function CleanShell(props: Props) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [compact, setCompact] = useState(() => readPreference(DENSITY_KEY) === "compact");
+  const [theme, setTheme] = useTheme();
   const [pinned, setPinned] = useState(() => readPreference(PIN_KEY) === "true");
   const [registeredItems, setRegisteredItems] = useState<readonly PaletteDestination[]>([]);
 
@@ -145,6 +129,8 @@ export function CleanShell(props: Props) {
           writePreference(DENSITY_KEY, compact ? "comfortable" : "compact");
           setCompact(!compact);
         }}
+        theme={theme}
+        setTheme={setTheme}
         account={props.account}
       />
       <div className="cs-workspace">
