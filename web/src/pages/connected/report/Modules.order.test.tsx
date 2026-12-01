@@ -234,7 +234,7 @@ it("opens the records on the newly named table when the address changes within t
   expect(screen.getByText("Principal stated")).toBeInTheDocument();
 });
 
-const FIXED_MODULES = ["CP-1", "CP-1B", "CP-1C", "CP-1D", "CP-2"];
+const FIXED_MODULES = ["CP-1", "CP-1B", "CP-1C", "CP-1D", "CP-2", "CP-2G"];
 
 it.each(MODULE_CODES.filter((code) => !FIXED_MODULES.includes(code)))(
   "%s draws a drawing section written as prose once, in the module's words",
