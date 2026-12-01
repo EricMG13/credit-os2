@@ -240,7 +240,7 @@ def approved_policy(args: argparse.Namespace) -> str | None:
         or not all(valid_route(route) for route in routes)
     ):
         raise ValueError(
-            "allowlist valid model and effort pairs, with medium for Astra and medium or high for Fable"
+            "allowlist valid model and effort pairs, with medium for Astra and high for Fable"
         )
     return json.dumps(policy, sort_keys=True)
 
@@ -406,7 +406,7 @@ def valid_route(route: object) -> bool:
     if "astra" in model_parts:
         return effort == "medium"
     if "fable" in model_parts:
-        return effort in ("medium", "high")
+        return effort == "high"
     return True
 
 
