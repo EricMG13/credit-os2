@@ -848,7 +848,10 @@ def test_a_leading_lead_field_line_is_not_part_of_the_drawn_passage() -> None:
                     "type": "text",
                     "line": 3,
                     "end": 5,
-                    "text": "Lead: Leverage is falling\nNet leverage fell to 4.8x.\nBasis: CP-2 table 1.",
+                    "text": (
+                        "Lead: Leverage is falling\nNet leverage fell to 4.8x.\n"
+                        "Basis: CP-2 table 1."
+                    ),
                 }
             ],
         },
