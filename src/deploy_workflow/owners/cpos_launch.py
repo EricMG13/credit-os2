@@ -193,6 +193,8 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     POSTURES,
     PRESENCE_RULE,
     PROSE_PASSAGES,
+    READER_METADATA_PIN,
+    READER_METADATA_RULES,
     READER_PERSONA,
     ROUTING_RULES,
     SOURCES_RULES,
@@ -212,6 +214,7 @@ from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_revi
 from deploy_workflow.owners.cpos_launch_tables import (
     CHART_BLOCKS,
     CHART_TABLES,
+    COVERAGE_PIN,
     CURRENCY_CODES,
     DEBT_RECON,
     DIRECTIONS,
@@ -233,6 +236,8 @@ from deploy_workflow.owners.cpos_launch_tables import (
     _owner_tables,
     _pro_forma_issues,
     chart_issues,
+    coverage_instructions,
+    coverage_issues,
 )
 from deploy_workflow.portfolio_workbook import NOT_COLLECTED, PortfolioCheck
 from deploy_workflow.portfolio_workbook import check as portfolio_check
@@ -244,7 +249,9 @@ from deploy_workflow.prose_checks import (
     READER_HEADINGS,
     figure_issues,
     findings_sentences,
+    gap_severity_issues,
     key_figures_issues,
+    lead_issues,
     prose_issues,
     screen_table_issues,
 )
@@ -1235,6 +1242,8 @@ def _instructions(
         + (DATA_PASSAGE if module in DATA_MODULES else PROSE_PASSAGES)
         + (APPENDIX_HEADING_NOTE if _APPENDIX in methods else "")
         + voice_rules(run.pathway)
+        + READER_METADATA_RULES
+        + coverage_instructions(module)
         + (CHART_NOTE_RULE if "### Chart data:" in selectors else "")
         + (MAP_TEXT_RULE if "### Map:" in selectors else "")
         + (CONFIDENCE_RULE if _SCORE in methods else "")
@@ -2133,6 +2142,13 @@ def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     if cpos_launch_methods.method_check_enabled(task.module_id, task.run.phase_selection):
         upstream = method_scripts.upstream_texts(task.handoffs)
         issues += method_scripts.issues(task.module_id, text, upstream)
+    instructions = task.instructions.partition(METHOD_MARK.encode())[0]
+    if f"\n\n{READER_METADATA_PIN}.".encode() in instructions:
+        issues += lead_issues(task.module_id, text)
+        issues += gap_severity_issues(task.module_id, text)
+    if f"\n\n{COVERAGE_PIN}.".encode() in instructions:
+        source = text if task.module_id == "CP-1" else task.handoffs.get("CP-1", b"").decode()
+        issues += coverage_issues(task.module_id, text, money=money_unit(source))
     return (*issues, *_shared_method_issues(task, text, phases))
 
 

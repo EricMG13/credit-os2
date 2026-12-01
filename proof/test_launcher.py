@@ -318,11 +318,36 @@ def assert_scoped_report(layout: Layout, run_id: str) -> None:
         "Northbridge Synthetic Group",
         "2025-03-31",
     )
+    assert_published_coverage(export["workspace"])
     [reader] = export["workspace"]["runs"].values()
     assert reader["folder"] == run_id
     assert {row["module"] for row in reader["evidence"]["handoffs"]} == {"CP-0", "CP-1", "CP-4"}
     [legal] = [row for row in reader["evidence"]["handoffs"] if row["module"] == "CP-4"]
     assert (layout.engine / "library" / legal["href"]).read_text() == response
+
+
+def assert_published_coverage(workspace: dict[str, Any]) -> None:
+    """The publication keeps the authored fields, exact digits, periods, units and gaps."""
+    [financials] = [
+        output for output in workspace["outputs"].values() if output["module"] == "CP-1"
+    ]
+    [coverage] = [
+        section
+        for section in workspace["handoffs"][financials["sha256"]]
+        if section["heading"] == "Coverage data"
+    ]
+    [table] = [block for block in coverage["blocks"] if block["type"] == "table"]
+    assert table["headers"] == ["Field", "Period", "Value", "Unit", "Basis"]
+    rows = [row["cells"] for row in table["rows"]]
+    assert ["net leverage", "FY2024", "2.25", "x", "Leverage table"] in rows
+    assert ["period end date", "FY2024", "2024-09-30", "date", "Period table"] in rows
+    assert [
+        "capex",
+        "FY2024",
+        "Not supplied: no capex is stated in the cash flow statement",
+        "US$m",
+        "Cash flow statement",
+    ] in rows
 
 
 def assert_exported_report(layout: Layout, run_id: str, legal: str) -> None:
@@ -337,6 +362,7 @@ def assert_exported_report(layout: Layout, run_id: str, legal: str) -> None:
     assert report["id"] == run_id
     assert report["name"] == "Example Synthetic Group"
     assert report["date"] == "2025-04-30"
+    assert_published_coverage(export["workspace"])
     [reader] = export["workspace"]["runs"].values()
     assert reader["folder"] == run_id
     [evidence] = [row for row in reader["evidence"]["handoffs"] if row["module"] == "CP-2"]
@@ -435,7 +461,12 @@ def test_replies_differ_from_the_canned_handoffs_only_when_no_legal_documents(le
     )
     blocked = replies["CP-4"]
     assert blocked.startswith("---\nmodule_id: CP-4\nmodule_status: Blocked\n---\n# CP-4\n")
-    assert "### Bottom line\n\nNot assessable: no executed governing document was" in blocked
+    assert (
+        "### Bottom line\n\n"
+        "Lead: No executed governing document was supplied\n"
+        "Not assessable: no executed governing document was supplied,"
+    ) in blocked
+    assert "| Critical | Not supplied: no executed governing document. |" in blocked
     assert "### Capital structure" not in blocked
 
 

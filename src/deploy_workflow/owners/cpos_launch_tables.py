@@ -21,9 +21,11 @@ from deploy_workflow.credit_os_catalogue import (
 )
 from deploy_workflow.handoff_delivery import MarkdownRoute
 from deploy_workflow.markdown_delivery import STRIP_FIGURES
+from deploy_workflow.method_scripts import heading_table
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
+from deploy_workflow.owners.cpos_cp1_statements import _findings
 from deploy_workflow.owners.cpos_launch_methods import _SCORE, METHODS, pathway_method
-from deploy_workflow.prose_checks import ISO_4217
+from deploy_workflow.prose_checks import ISO_4217, _strip_comments
 
 # Fixed so any run's charts can be read without issuer-specific row selectors.
 MONEY = cp1_check.MONEY  # CP-1's money tables' unit, resolved per handoff by `money_unit`.
@@ -46,6 +48,68 @@ CHART_TABLES: dict[str, tuple[str, tuple[str, ...], str]] = {
 CHART_BLOCKS = frozenset(STRIP_FIGURES) - {"yield-against-maturity"}
 NOT_SUPPLIED = "Not supplied:"
 PLAIN_NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+
+
+COVERAGE_PIN = "Coverage data contract R06 v1"
+COVERAGE_HEADING = "Coverage data"
+COVERAGE_COLUMNS = ("Field", "Period", "Value", "Unit", "Basis")
+COVERAGE_PERIOD_KINDS = ("FY", "LTM", "Q", "H", "9M", "YTD", "PYTD", "PF")
+COVERAGE_FIELDS: dict[str, dict[str, str]] = {
+    "CP-1": {
+        "revenue": MONEY,
+        "EBITDA reported": MONEY,
+        "EBITDA adjusted": MONEY,
+        "EBITDA margin": "%",
+        "capex": MONEY,
+        "FCF": MONEY,
+        "total debt": MONEY,
+        "net debt": MONEY,
+        "gross leverage": "x",
+        "net leverage": "x",
+        "secured leverage": "x",
+        "interest cover": "x",
+        "cash": MONEY,
+        "undrawn committed facilities": MONEY,
+        "fiscal year end": "date",
+        "period kind": "text",
+        "period end date": "date",
+    },
+    "CP-1A": {
+        "sponsor": "text",
+        "ownership type": "text",
+        "segment count": "count",
+        "largest segment's share of revenue": "%",
+    },
+    "CP-1B": {"revenue growth YoY": "%", "EBITDA growth YoY": "%", "margin change": "bps"},
+    "CP-1D": {
+        "add-backs as a share of EBITDA": "%",
+        "quality-adjusted EBITDA": MONEY,
+        "quality-adjusted leverage": "x",
+    },
+}
+
+
+def coverage_instructions(module: str) -> str:
+    fields = COVERAGE_FIELDS.get(module)
+    if fields is None:
+        return ""
+    units = "; ".join(f"{field} ({unit})" for field, unit in fields.items())
+    periods = (
+        "Use the exact Period labels and End dates of your Period table. "
+        f"Use period kind from {', '.join(COVERAGE_PERIOD_KINDS)}. "
+        if module == "CP-1"
+        else "Use the stated period of your finding or the current period with an explicit gap. "
+    )
+    return (
+        f"{COVERAGE_PIN}. In Findings write one `### {COVERAGE_HEADING}` table headed "
+        f"`| {' | '.join(COVERAGE_COLUMNS)} |`. Each period has each field once: {units}. "
+        f"{periods}"
+        "Use a plain decimal for numeric fields, a nonnegative integer for count, text for text "
+        "and YYYY-MM-DD for date. Use the stated money unit in millions (e.g. US$m or EURm), "
+        "or write the money unit in Unit only for a gap when the currency is not established. "
+        "Write Not supplied: <reason> for an unstated value. Basis is the source column: "
+        "keep exact quantities, qualifications and their source.\n\n"
+    )
 
 
 def _chart_route(block_id: str, figure: str) -> MarkdownRoute:
@@ -1541,3 +1605,99 @@ def chart_issues(
     if spec.steps and not skipped:  # a skipped row moves first and last; its length is the repair
         issues += _step_issues(spec, heading, stated, reconcile=not issues)
     return tuple(issues)
+
+
+def _coverage_value_issue(field: str, value: str, unit: str) -> str | None:
+    if value.startswith(NOT_SUPPLIED):
+        return None if value.removeprefix(NOT_SUPPLIED).strip() else "give a reason for the gap"
+    if not value:
+        return "provide a value or `Not supplied: <reason>`"
+    if unit == "text":
+        known = field != "period kind" or value in COVERAGE_PERIOD_KINDS
+        return None if known else f"choose a period kind from {', '.join(COVERAGE_PERIOD_KINDS)}"
+    if unit == "date":
+        return None if _iso_date(value) else "write a valid ISO date (YYYY-MM-DD)"
+    if unit == "count":
+        return None if re.fullmatch(r"[0-9]+", value) else "write a nonnegative whole count"
+    return (
+        None
+        if PLAIN_NUMBER.fullmatch(value)
+        else "write a plain decimal or `Not supplied: <reason>`"
+    )
+
+
+def _coverage_row_issue(row: list[str], fields: dict[str, str], money: str | None) -> str | None:
+    field, period, value, unit, basis = row
+    expected = fields.get(field)
+    if expected is None:
+        return f"unknown field `{field}`"
+    if not period or not basis:
+        return "write both the Period and Basis"
+    expected_unit = money or MONEY if expected == MONEY else expected
+    if unit != expected_unit:
+        return f"write Unit as `{expected_unit}`"
+    if expected_unit == MONEY and not value.startswith(NOT_SUPPLIED):
+        return NO_MONEY
+    return _coverage_value_issue(field, value, expected)
+
+
+def _coverage_periods(findings: str) -> dict[str, str]:
+    table = heading_table(findings, "Period table", raw_cells=True)
+    if isinstance(table, str) or table[0] != ["Period", "Start", "End"]:
+        return {}
+    return {period: end for period, _, end in table[1] if _iso_date(end)}
+
+
+def _coverage_period_issues(
+    periods: dict[str, str], values: dict[str, dict[str, str]]
+) -> list[str]:
+    issues = []
+    for period, end in periods.items():
+        if period not in values:
+            issues.append(f"include all fields for Period table period `{period}`")
+        elif values[period].get("period end date") != end:
+            issues.append(f"`{period}` period end date must equal the Period table's `{end}`")
+    return issues
+
+
+def _coverage_findings(text: str) -> list[str]:
+    in_comment = False
+    visible = []
+    for line in _findings(text):
+        line, in_comment = _strip_comments(line, in_comment)
+        visible.append(line)
+    return visible
+
+
+def coverage_issues(module: str, text: str, *, money: str | None) -> tuple[str, ...]:
+    fields = COVERAGE_FIELDS.get(module)
+    if fields is None:
+        return ()
+    heading = f"### {COVERAGE_HEADING}"
+    where = f"{module} `{heading}`"
+    lines = _coverage_findings(text)
+    if lines.count(heading) != 1:
+        return (f"{where}: write one table under this exact heading in Findings.",)
+    findings = "\n".join(lines)
+    table = heading_table(findings, COVERAGE_HEADING, raw_cells=True)
+    if isinstance(table, str):
+        return (f"{where}: {table}.",)
+    header, rows = table
+    if tuple(header) != COVERAGE_COLUMNS or not rows:
+        return (f"{where} needs populated rows headed `| {' | '.join(COVERAGE_COLUMNS)} |`.",)
+    by_period: dict[str, dict[str, str]] = {}
+    issues = []
+    for at, row in enumerate(rows, 1):
+        field, period, value, _, _ = row
+        seen = by_period.setdefault(period, {})
+        if field in seen:
+            issues.append(f"row {at}: `{field}` repeats for `{period}`")
+        if problem := _coverage_row_issue(row, fields, money):
+            issues.append(f"row {at} (`{field}`, `{period}`): {problem}")
+        seen[field] = value
+    for period, seen in by_period.items():
+        if missing := fields.keys() - seen.keys():
+            issues.append(f"`{period}` needs {', '.join(sorted(missing))}")
+    if module == "CP-1":
+        issues += _coverage_period_issues(_coverage_periods(findings), by_period)
+    return tuple(f"{where}: {issue}." for issue in issues)

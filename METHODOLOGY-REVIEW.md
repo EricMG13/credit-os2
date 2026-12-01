@@ -1,5 +1,15 @@
 # Methodology across the related projects
 
+**Redo handoff contract, 2026-12-01.** The owner’s Redo ruling and specification select written
+leads, gap severity and typed Coverage rows for Financial foundation, Business & governance,
+Earnings changes and Earnings quality. CP-1C retains its selected peer-range method. The
+archived Deploy V and later method bytes stay pinned to the existing revisions and hashes in
+`docs/reuse/selected-methods/manifest.json`. The project-written transport rules
+`Reader metadata contract R06 v1` and `Coverage data contract R06 v1` are versioned in each
+module’s pinned instructions. A previously pinned run retains its original acceptance rules.
+This changes the output contract. The analytical methods and their source selections remain
+as recorded below.
+
 **Recommendation methodology, 2026-11-25 (owner; `docs/rulings/2026-11-25-deliverables-and-recommendations.md`):**
 an owner-supplied method, not selected from Deploy V or a later project, so it has no source
 revision. The selected methods already hold related scorecards and views, which stay as they are:

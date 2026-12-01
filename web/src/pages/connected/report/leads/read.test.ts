@@ -264,7 +264,7 @@ const PROOF_2D = path.resolve(import.meta.dirname, "../../../../../../proof/hand
 
 it("reads a chart table the store withheld from the handoff, and tells it from none", () => {
   const made = fixtureEntry("CP-2D", PROOF_2D);
-  expect(chartOf(made, "Liquidity bridge")).toMatchObject({ state: "withheld", line: 22 });
+  expect(chartOf(made, "Liquidity bridge")).toMatchObject({ state: "withheld", line: 26 });
   const chart = chartOf(made, "Liquidity bridge");
   expect(chart.state === "withheld" && chart.table.rows[0]).toEqual([
     "Opening accessible liquidity",
@@ -272,7 +272,7 @@ it("reads a chart table the store withheld from the handoff, and tells it from n
     "US$m",
     "Synthetic.",
   ]);
-  expect(chart.state === "withheld" && chart.table.rowLines?.[3]).toBe(27);
+  expect(chart.state === "withheld" && chart.table.rowLines?.[3]).toBe(31);
   expect(chartOf(made, "Refinancing need")).toEqual({ state: "absent" });
   made.output.chartGaps = [{ title: "Liquidity bridge", table: 22, gap: "no cash flow stated" }];
   expect(chartOf(made, "Liquidity bridge")).toEqual({

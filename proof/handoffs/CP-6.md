@@ -2,23 +2,28 @@
 
 ### Bottom line
 
+Lead: One item was observed
 The synthetic issuer shows one observed item.
 
 ### Key findings
 
+Lead: Interest cover is thin at 3.1x
 The synthetic issuer's cover is thin at 3.1x.
 Basis: annual.txt, page 2
 
 ### Contrary evidence and what would change the view
 
+Lead: A USD 1,250 million refinancing would change the view
 Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 
 ### Limitations
 
-- Synthetic data only in the cp six case, so no conclusion carries weight.
+- Lead: The synthetic evidence supports no conclusion
+  Synthetic data only in the cp six case, so no conclusion carries weight.
 
 ### Committee challenge
 
+Lead: One finding was located
 A located finding.
 
 ### Chart data: portfolio limits
@@ -58,6 +63,7 @@ A located finding.
 
 ### Portfolio posture
 
+Lead: Sizing requires more work
 Final Sizing Posture: Requires More Work. The decision is driven by the absence of a supported proposal because eligibility and risk budget were not established, which implies that the size is not established. The limits table is synthetic.
 Basis: annual.txt, page 2
 

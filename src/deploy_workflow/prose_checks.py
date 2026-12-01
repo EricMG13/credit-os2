@@ -34,7 +34,7 @@ comments, list markers removed. Decisions where the ruling is silent:
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal, localcontext
 from itertools import groupby
 from typing import NamedTuple
@@ -51,6 +51,8 @@ FENCE = "```"
 HEADING = re.compile(r"(#{1,6}) +(.*?)\s*")
 LIST_MARKER = re.compile(r"\s*(?:[-*]|\d+\.)\s+")
 BASIS = "Basis: "
+_LEAD = "Lead:"
+GAP_SEVERITIES = ("Critical", "Material", "Minor", "Scope limit")
 PROSE_OPENERS = "\"“‘'"
 
 
@@ -191,10 +193,11 @@ def _ends_paragraph(following: list[_Visible]) -> bool:
     return True
 
 
-def _sentence_lines(body: list[tuple[int, str]]) -> list[_Line]:
+def _sentence_lines(body: list[tuple[int, str]], *, include_leads: bool = False) -> list[_Line]:
     """Sentence text of a passage; blank lines stay (as empty text) to mark paragraph breaks."""
     out: list[_Line] = []
     lines = _visible(body)
+    lead_bullet = False
     for index, visible in enumerate(lines):
         line = visible.text
         if visible.skipped:
@@ -205,9 +208,12 @@ def _sentence_lines(body: list[tuple[int, str]]) -> list[_Line]:
         if is_basis or stripped.startswith("|") or HEADING.fullmatch(line):
             continue
         marker = LIST_MARKER.match(line)
-        out.append(
-            _Line(visible.number, line[marker.end() :] if marker else stripped, marker is not None)
-        )
+        sentence = line[marker.end() :] if marker else stripped
+        if not include_leads and sentence.startswith(_LEAD):
+            lead_bullet = marker is not None
+            continue
+        out.append(_Line(visible.number, sentence, marker is not None or lead_bullet))
+        lead_bullet = False
     return out
 
 
@@ -322,7 +328,14 @@ def _check_bottom_line(sections: list[_Section] | None) -> list[str]:
                 "make `### Bottom line` the first H3 under `## Findings`.",
             )
         ]
-    first_line = next(((n, t.strip()) for n, t in sections[0].body if t.strip()), None)
+    first_line = next(
+        (
+            (n, t.strip())
+            for n, t in sections[0].body
+            if t.strip() and not t.strip().startswith(_LEAD)
+        ),
+        None,
+    )
     if first_line is None:
         return [
             _issue(
@@ -1898,4 +1911,95 @@ def figure_issues(text: str) -> tuple[str, ...]:
                 problem = _NOTE_ONLY.format(figure.shown)
             if problem is not None:
                 issues.append(f"Fidelity check, line {line.number}: {problem}")
+    return tuple(issues)
+
+
+def _lead_paragraphs(body: list[tuple[int, str]]) -> Iterator[list[_Line]]:
+    paragraph: list[_Line] = []
+    for line in _sentence_lines(body, include_leads=True):
+        if paragraph and (line.bullet or not line.text.strip()):
+            yield paragraph
+            paragraph = []
+        if line.text.strip():
+            paragraph.append(line)
+    if paragraph:
+        yield paragraph
+
+
+def _lead_problem(paragraph: list[_Line]) -> str | None:
+    first, *body = paragraph
+    if not first.text.startswith(_LEAD + " "):
+        return "start the paragraph with a separate `Lead: …` line"
+    lead = first.text.removeprefix(_LEAD).strip()
+    if not 1 <= len(lead.split()) <= 15:
+        return "write a lead of one to 15 words"
+    if not body or any(line.text.startswith(_LEAD) for line in body):
+        return "write the paragraph immediately after exactly one Lead line"
+    written = _figures(" ".join(line.text for line in body), passage=True)
+    shown = _figures(lead, passage=True)
+    if written and not shown:
+        return "include a stated figure from the paragraph in the lead"
+    if any(_fidelity_problem(figure, written) is not None for figure in shown):
+        return "each figure in the lead must match the paragraph's sign, unit and scale"
+    return None
+
+
+def lead_issues(module: str, text: str) -> tuple[str, ...]:
+    sections, _ = _sections(text, ("Findings",), lead_in=True)
+    return tuple(
+        f"{module} Lead, line {paragraph[0].number} in `{section.title}`: {issue}."
+        for section in sections
+        if not (
+            section.title.casefold().startswith(DATA_SECTION_PREFIXES)
+            or _is_gap_register(section.title)
+        )
+        for paragraph in _lead_paragraphs(section.body)
+        if (issue := _lead_problem(paragraph)) is not None
+    )
+
+
+def _gap_row_issues(header: list[str], rows: list[list[str]]) -> Iterator[str]:
+    if header.count("Severity") != 1 or header.count("Gap") != 1:
+        yield "write exactly one Severity column and one Gap title column"
+        return
+    severity_at, title_at = header.index("Severity"), header.index("Gap")
+    for at, row in enumerate(rows, 1):
+        if len(row) != len(header):
+            yield f"row {at}: use {len(header)} cells"
+            continue
+        if row[severity_at] not in GAP_SEVERITIES:
+            yield f"row {at}: Severity must be one of {', '.join(GAP_SEVERITIES)}"
+        if not row[title_at] or row[title_at] in {"–", "—", "-"}:
+            yield f"row {at}: write a non-empty gap title"
+
+
+def _is_gap_register(title: str) -> bool:
+    return (
+        re.search(r"\bgaps? (?:ledger|register)\b", title.casefold().replace("_", " ")) is not None
+    )
+
+
+def _gap_sections(text: str) -> Iterator[_Section]:
+    sections, _ = _sections(text, ("Gaps",), lead_in=True)
+    yield from sections
+    findings, _ = _sections(text, ("Findings",), lead_in=False)
+    yield from (section for section in findings if _is_gap_register(section.title))
+
+
+def gap_severity_issues(module: str, text: str) -> tuple[str, ...]:
+    issues = []
+    for section in _gap_sections(text):
+        where = f"{module} `{section.title}`"
+        lines = _visible(section.body)
+        data = "\n".join(line.text for line in lines if not line.skipped)
+        prose = [
+            line.text
+            for line in _sentence_lines(section.body, include_leads=True)
+            if line.text.strip()
+        ]
+        tables = _tables(data)
+        if prose and (prose != ["None."] or tables):
+            issues.append(f"{where}: write each gap as a table row; use `None.` if there are none.")
+        for header, _, *rows in (table for table in tables if len(table) >= 2):
+            issues.extend(f"{where}: {issue}." for issue in _gap_row_issues(header, rows))
     return tuple(issues)

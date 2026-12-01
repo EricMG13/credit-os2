@@ -92,6 +92,17 @@ PROSE_PASSAGES = (
     "report selectors' exact headings and table headers govern over the reader layer's table "
     "rules (6 columns and 8 body rows).\n\n"
 )
+READER_METADATA_PIN = "Reader metadata contract R06 v1"
+READER_METADATA_RULES = (
+    f"{READER_METADATA_PIN}. Each prose paragraph in Findings begins with a separate "
+    "`Lead: …` line of one to 15 words. State its claim and include a figure from the paragraph "
+    "where it has one, with its sign and unit. On a list item write `- Lead: …` and put the "
+    "paragraph on the following indented line. The Lead line is a field. The paragraph still "
+    "follows all reader rules, including the opening words of a blocked bottom line. "
+    "In Gaps and in named gap registers use a table with a `Gap` column for the non-empty "
+    "title and a `Severity` column with Critical, Material, Minor or Scope limit. "
+    "Retain required method columns. If there are no gaps write `None.`.\n\n"
+)
 # Sent to every module that is sent the canon's Analytical appendix section: that section says
 # `## Analysis` and an appendix heading, while a handoff has the fixed H2s and CP-OS refuses an
 # added `## Analysis`. There is no appendix-specific check. Demoting a report heading to `####`

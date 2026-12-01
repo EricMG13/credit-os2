@@ -274,10 +274,18 @@ def test_no_other_pathway_is_sent_the_new_name(pathway):
     }
 
 
-def test_cp_0_and_cp_1_of_the_lite_assessment_are_byte_identical_to_those_of_the_base(tmp_path):
+def test_lite_cp_0_and_cp_1_preserve_base_instructions_with_redo_additions(tmp_path):
     _, texts = all_instructions(tmp_path, "lite_credit_assessment")
     for module, (size, digest) in LITE_INSTRUCTIONS_AT_BASE.items():
-        assert (len(texts[module]), _sha(texts[module])) == (size, digest), module
+        text = texts[module]
+        for addition in (
+            cpos_launch.READER_METADATA_RULES,
+            cpos_launch.coverage_instructions(module),
+        ):
+            if addition:
+                assert text.count(addition) == 1
+                text = text.replace(addition, "", 1)
+        assert (len(text), _sha(text)) == (size, digest), module
 
 
 # 3. the checks on the fixture -----------------------------------------------------------------

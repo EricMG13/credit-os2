@@ -64,9 +64,19 @@ BLOCKED_BOTTOM_LINE = (
 )
 BLOCKED_CP4 = "\n".join(
     [
-        *("## Findings", "", "### Bottom line", "", BLOCKED_BOTTOM_LINE, ""),
+        *(
+            "## Findings",
+            "",
+            "### Bottom line",
+            "",
+            "Lead: No executed governing document was supplied",
+            BLOCKED_BOTTOM_LINE,
+            "",
+        ),
         *(line for h, t in BLOCKED_SECTIONS.items() for line in (f"### {h}", "", t, "")),
-        *("## Calculations", "", "None.", "", "## Gaps", "", f"- {NO_DOCUMENT}.", ""),
+        *("## Calculations", "", "None.", "", "## Gaps", ""),
+        _table(("Severity", "Gap"), ("Critical", f"{NO_DOCUMENT}.")),
+        "",
         *("## Next module", "", "The orchestrator selects the next module."),
     ]
 )
