@@ -813,3 +813,94 @@ describe("The scatter caption agrees in number", () => {
     ).toBeTruthy();
   });
 });
+
+describe("R16-45: the five #308 review fixes", () => {
+  const two = () =>
+    build(["amc", "aap"], [fact("amc", NET, "4.00", "x"), fact("aap", NET, "5.00", "x")]);
+
+  const market = (data: Data) => {
+    if (!data.market) throw new Error("the fixture carries a market");
+    return data.market;
+  };
+
+  it("1: a filter that hides then re-includes the open issuer does not move focus to the panel", async () => {
+    serve(two());
+    render(<Coverage />);
+    await rowOf("Issuer AMC");
+    fireEvent.click(screen.getByRole("button", { name: "Open Issuer AMC panel" }));
+    const panel = await screen.findByRole("complementary", { name: "Issuer AMC panel" });
+    const heading = within(panel).getByRole("heading", { level: 2 });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+    const search = screen.getByRole("searchbox", { name: "Search issuers" });
+    search.focus();
+    fireEvent.change(search, { target: { value: "zz" } });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Open Issuer AMC panel" })).toBeNull();
+    });
+    expect(screen.queryByRole("complementary", { name: "Issuer AMC panel" })).not.toBeNull();
+    fireEvent.change(search, { target: { value: "" } });
+    await screen.findByRole("button", { name: "Open Issuer AMC panel" });
+    expect(document.activeElement).toBe(search);
+    expect(document.activeElement).not.toBe(
+      within(screen.getByRole("complementary", { name: "Issuer AMC panel" })).getByRole("heading", {
+        level: 2,
+      }),
+    );
+  });
+
+  it("2: an unreadable market time is drawn as written and does not throw", async () => {
+    const data = two();
+    serve({ ...data, market: { ...market(data), readAt: "2026-12-01 22:00 BST" } });
+    render(<Coverage />);
+    await rowOf("Issuer AMC");
+    expect(document.querySelector(".cs-cov-asof")?.textContent).toContain(
+      "Market data as of 2026-12-01 22:00 BST",
+    );
+  });
+
+  it("3: a band with one value missing uses both defaults in the legend", async () => {
+    const data = two();
+    serve({
+      ...data,
+      market: { ...market(data), bands: { ...market(data).bands, leverage: [6] } },
+    });
+    render(<Coverage />);
+    await rowOf("Issuer AMC");
+    const items = [...document.querySelectorAll(".cs-cov-legend li")].map((i) => i.textContent);
+    expect(items.find((i) => i.startsWith("warm"))).toMatch(/leverage from 5\.50x/);
+    expect(items.find((i) => i.startsWith("hot"))).toMatch(/leverage from 7\.00x/);
+  });
+
+  it("4: a saved screen without the issuer column still shows it first", async () => {
+    const record = {
+      id: "1",
+      name: "NoIssuer",
+      owner: "u",
+      shared: false,
+      deskDefault: false,
+      view: "grid",
+      periodGroup: null,
+      columns: ["rating", "mkt:dm"],
+      sort: null,
+      filters: {
+        rating: null,
+        sector: [],
+        tenor: [],
+        ranges: {},
+        trend: null,
+        pathway: [],
+        state: [],
+        news7d: false,
+      },
+      notify: { membership: false, levels: [], news: false },
+    };
+    serve(two(), [record]);
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "NoIssuer" }));
+    await screen.findByRole("button", { name: "Open Issuer AMC panel" });
+    const first = document.querySelector(".cs-cov-table thead th");
+    expect(first?.textContent).toMatch(/Issuer/);
+  });
+});

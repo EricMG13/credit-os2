@@ -87,6 +87,8 @@ function AsOf({
   if (error) return <p className="cs-cov-asof">{error}</p>;
   if (!market) return <p className="cs-cov-asof">Market data: not available here</p>;
   if (market.readAt === null) return <p className="cs-cov-asof">Market data: not read yet</p>;
+  if (Number.isNaN(Date.parse(market.readAt)))
+    return <p className="cs-cov-asof">Market data as of {market.readAt}</p>;
   return (
     <p className="cs-cov-asof">
       <span>
@@ -113,7 +115,9 @@ function AsOf({
 function Legend({ market }: { market: Market | null | undefined }) {
   const band = (key: string, fallback: readonly [number, number]) => {
     const found = market && Object.hasOwn(market.bands, key) ? market.bands[key] : undefined;
-    return [found?.[0] ?? fallback[0], found?.[1] ?? fallback[1]] as const;
+    return found?.[0] === undefined || found[1] === undefined
+      ? fallback
+      : ([found[0], found[1]] as const);
   };
   const [lw, lh] = band("leverage", [5.5, 7]);
   const [cw, ch] = band("cover", [2.5, 2]);
@@ -209,7 +213,7 @@ function Dashboard({ data: served }: { data: Reply }) {
     }),
     [data, inGroup, filters.ratingBasis],
   );
-  const open = ordered.find((row) => row.issuer.key === selected);
+  const open = inGroup.find((row) => row.issuer.key === selected);
 
   const apply = (screen: ScreenRecord) => {
     const gone =
@@ -222,7 +226,8 @@ function Dashboard({ data: served }: { data: Reply }) {
     );
     const known = new Set(catalogue.map((column) => column.id));
     const ids = screen.columns.filter((id) => known.has(id));
-    const next = ids.length > 0 ? ids : DEFAULT_COLUMNS;
+    const next =
+      ids.length === 0 ? DEFAULT_COLUMNS : ids.includes("issuer") ? ids : ["issuer", ...ids];
     const nextFilters = filtersOf(screen, filters.query);
     setView(screen.view);
     setPick(screen.periodGroup);
