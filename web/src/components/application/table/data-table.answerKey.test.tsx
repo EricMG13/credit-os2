@@ -10,12 +10,12 @@ const rows: Row[] = [
   { id: "b", name: "EBITDA", v: null },
 ];
 const columns = [
-  { id: "name", header: "Measure", cell: (r: Row) => r.name },
-  { id: "v", header: "FY24", numeric: true, sortable: true, cell: (r: Row) => r.v },
+  { key: "name", header: "Measure", cell: (r: Row) => r.name },
+  { key: "v", header: "FY24", numeric: true, sortable: true, cell: (r: Row) => r.v },
 ];
 
 it("names the table", () => {
-  render(<DataTable label="Results" rows={rows} columns={columns} />);
+  render(<DataTable rowId={(r: Row) => r.id} label="Results" rows={rows} columns={columns} />);
   expect(
     screen.queryByRole("grid", { name: "Results" }) ??
       screen.getByRole("table", { name: "Results" }),
@@ -23,13 +23,15 @@ it("names the table", () => {
 });
 
 it("draws a missing cell as a dash, never n.a.", () => {
-  render(<DataTable label="Results" rows={rows} columns={columns} />);
+  render(<DataTable rowId={(r: Row) => r.id} label="Results" rows={rows} columns={columns} />);
   expect(screen.getByText("–")).toBeInTheDocument();
   expect(screen.queryByText(/n\.a\./i)).toBeNull();
 });
 
 it("draws nothing without rows", () => {
-  const { container } = render(<DataTable label="Results" rows={[]} columns={columns} />);
+  const { container } = render(
+    <DataTable rowId={(r: Row) => r.id} label="Results" rows={[]} columns={columns} />,
+  );
   expect(container.firstChild).toBeNull();
 });
 
@@ -37,6 +39,7 @@ it("asks for ascending then descending order on the sortable heading", () => {
   const onSortChange = vi.fn();
   const { rerender } = render(
     <DataTable
+      rowId={(r: Row) => r.id}
       label="Results"
       rows={rows}
       columns={columns}
@@ -48,6 +51,7 @@ it("asks for ascending then descending order on the sortable heading", () => {
   expect(onSortChange).toHaveBeenLastCalledWith({ column: "v", direction: "ascending" });
   rerender(
     <DataTable
+      rowId={(r: Row) => r.id}
       label="Results"
       rows={rows}
       columns={columns}
@@ -63,6 +67,7 @@ it("draws a full-width row in place of its cells", () => {
   const cell = vi.fn((r: Row) => r.v);
   render(
     <DataTable
+      rowId={(r: Row) => r.id}
       label="Results"
       rows={rows}
       columns={[columns[0], { ...columns[1], cell }]}
