@@ -31,7 +31,7 @@ it("draws the CP-1 page's structured money units as $m, not USD millions or US$m
   const header = screen.getByRole("region", { name: "Financial foundation" });
   expect(header.textContent).toContain("Fiscal year end September 30 · $m · US GAAP");
   for (const name of ["Earnings and debt", "Cash conversion", "Debt stack", "Debt maturities"]) {
-    const figures = screen.getByRole("region", { name, exact: true });
+    const figures = screen.getByRole("region", { name });
     expect(figures).toHaveTextContent("$m");
     expect(figures).not.toHaveTextContent(/USD millions|US\$m/);
   }
