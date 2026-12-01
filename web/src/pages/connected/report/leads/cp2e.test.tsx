@@ -221,10 +221,12 @@ it("draws the rate-shock grid first when the handoff carries it, its two steps a
   expect(within(second).getByText("+200 bp")).toBeVisible();
   expect(within(second).getByText("16.00")).toBeVisible();
   expect(within(tile).getByRole("heading")).toHaveTextContent(/^Rate sensitivity$/);
-  // The after-hedges gap is the one gap chip: its word and its reason, never "after Not supplied:".
-  expect(within(figure).getByText("Not supplied")).toHaveClass("border-dashed");
-  expect(within(figure).getByText("No hedge sensitivity retained")).toBeInTheDocument();
-  expect(figure.textContent).not.toMatch(/Not supplied:/);
+  expect(within(second).getByText("–")).toHaveAttribute("aria-label", "Value not available");
+  expect(within(second).getByRole("link", { name: "Source for +200 bp" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("#evidence/"),
+  );
+  expect(within(figure).queryByText("No hedge sensitivity retained")).toBeNull();
   expectOrder();
   // proof T2F.4 writes "USD 300m" / "USD 500m": read as written, one bar of the two.
   const hedge = screen.getByRole("region", { name: TITLES[1] });

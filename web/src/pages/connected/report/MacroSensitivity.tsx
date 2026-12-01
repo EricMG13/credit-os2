@@ -327,7 +327,7 @@ function StatedSteps({ rows, href }: { rows: readonly RateRow[]; href: Href }) {
           key={row.line}
           className="flex items-start justify-between gap-3 border-t border-border-hairline py-2.5 first:border-t-0 first:pt-0"
         >
-          <span className="flex min-w-0 flex-col gap-1">
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="text-small font-medium text-text-primary">{row.step}</span>
             <KeyValues
               items={[
@@ -339,7 +339,11 @@ function StatedSteps({ rows, href }: { rows: readonly RateRow[]; href: Href }) {
                   key: AFTER,
                   value: (
                     <Figure className="text-small">
-                      <AfterValue net={row.net} placed={row.after !== null} />
+                      {row.after === null ? (
+                        <span aria-label="Value not available">–</span>
+                      ) : (
+                        readerCell(row.net)
+                      )}
                     </Figure>
                   ),
                 },
