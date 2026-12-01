@@ -481,4 +481,41 @@ describe("Signal <-> Library bridge", () => {
     );
     expect(pinned.getByText("1.8x")).toBeInTheDocument();
   });
+
+  it("takes Open in Library to the linked issuer's report, for an automatic link too (R17-37)", async () => {
+    const service = serve(
+      format2With((snapshot) => {
+        const tessaly = snapshot.settings.issuers?.find((issuer) => issuer.id === "1");
+        if (tessaly !== undefined) tessaly.libraryKey = null; // linked by the service, not by a key
+      }),
+    );
+    service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () => Response.json(LINKED_PAYLOAD));
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Telecom" });
+    expect(await content().findByRole("link", { name: "Open in Library" })).toHaveAttribute(
+      "href",
+      "/report/tessaly-2026",
+    );
+  });
+
+  it("takes Open in Library to the report even where a key is stored, and draws none where nothing links", async () => {
+    const service = serve(format2With());
+    service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () =>
+      Response.json({ linked: [{ name: "Tessaly Telecom", libraryKey: "tessaly-telecom" }] }),
+    );
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Telecom" });
+    await waitFor(() => {
+      expect(content().getByRole("link", { name: "Open in Library" })).toHaveAttribute(
+        "href",
+        "/report/tessaly-2026",
+      );
+    });
+    // Corvane Packaging has neither a key nor a link: no way to the Library is drawn.
+    await go("#/signal/main/issuer/2");
+    await screen.findByRole("heading", { level: 1, name: "Corvane Packaging" });
+    expect(content().queryByRole("link", { name: "Open in Library" })).toBeNull();
+  });
 });

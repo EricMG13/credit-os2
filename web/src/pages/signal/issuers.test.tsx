@@ -584,7 +584,7 @@ describe("Settings, Issuers", () => {
 
   it("says there are none yet for an empty watchlist, with New issuer still there", () => {
     show("/signal/issuers/settings/issuers", emptied());
-    expect(page().getByText("No issuers yet")).toBeInTheDocument();
+    expect(page().getByText("No Signal issuers yet")).toBeInTheDocument();
     expect(page().getByRole("button", { name: "New issuer" })).toBeInTheDocument();
   });
 });

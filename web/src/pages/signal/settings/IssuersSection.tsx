@@ -5,23 +5,25 @@
 // service New issuer and Edit open the issuer's form and Delete asks first. The owner approves a
 // filing source and sets the contact the SEC asks for on the command line, never here. Readers do
 // not see this section: an issuer's page and its follow star are theirs.
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Plus } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { useSignalActions } from "../actions";
+import { useRefreshLibraryLinks } from "../live/libraryBridge";
 import { FIGURE } from "../parts/classes";
 import { useOpener } from "../parts/focus";
 import { FormDialog, type FormField, type FormValues } from "../parts/FormDialog";
 import { Tags } from "../parts/Tags";
 import type { SignalSettingsIssuer } from "../slice";
 import { writes, type IssuerForm } from "../writes";
-import { IssuerLinks, UNLINKED_KEY } from "./IssuerLinks";
+import { LibraryCell, UNLINKED_KEY, useIssuerLinks, type IssuerLinks } from "./IssuerLinks";
 import { Section } from "./Section";
 import { SampleReason, useSampleOff } from "./SampleReason";
 
 const REASON_ID = "signal-issuers-write-reason";
 
-function fieldsFor(issuer: SignalSettingsIssuer | null, admin: boolean): FormField[] {
+/** The form holds no Library key: an Admin links only in the issuers list below (R17-35), and the service keeps the stored key on an edit. */
+function fieldsFor(issuer: SignalSettingsIssuer | null): FormField[] {
   const fields: FormField[] = [
     {
       key: "name",
@@ -47,48 +49,19 @@ function fieldsFor(issuer: SignalSettingsIssuer | null, admin: boolean): FormFie
       maxLength: 10,
     },
   ];
-  // The Library link is the Admin's (D-17): the service refuses another role's different key, so
-  // the field is not offered to a writer, and the form leaves the key out (the service keeps it).
-  if (admin)
-    fields.push({
-      key: "libraryKey",
-      kind: "text",
-      label: "Library key",
-      hint:
-        issuer?.libraryKey === UNLINKED_KEY
-          ? "An Admin unlinked this issuer from the Library; leave empty to keep it so."
-          : "With one, the issuer's page links to the Library.",
-      value: issuer?.libraryKey === UNLINKED_KEY ? "" : (issuer?.libraryKey ?? ""),
-      maxLength: 120,
-    });
   return fields;
 }
 
-/** What the form posts: for an Admin all four, as an edit replaces all four (an empty field is none); for a writer three, the library key left out so the service keeps it. */
-function formOf(
-  { text }: FormValues,
-  issuer: SignalSettingsIssuer | null,
-  admin: boolean,
-): IssuerForm {
+/** What the form posts: the name, aliases and SEC number; the Library key is left out and the service keeps it. */
+function formOf({ text }: FormValues): IssuerForm {
   const typed = (key: string) => (text[key] ?? "").trim();
   const aliases = typed("aliases")
     .split(",")
     .map((alias) => alias.trim());
-  const base = {
+  return {
     name: typed("name"),
     aliases: aliases.filter((alias) => alias !== ""),
     cik: typed("cik") === "" ? null : typed("cik"),
-  };
-  if (!admin) return base;
-  return {
-    ...base,
-    // An emptied field keeps an Admin's "unlinked" choice; it is not a key the writer sees.
-    libraryKey:
-      typed("libraryKey") !== ""
-        ? typed("libraryKey")
-        : issuer?.libraryKey === UNLINKED_KEY
-          ? UNLINKED_KEY
-          : null,
   };
 }
 
@@ -98,12 +71,13 @@ type Open = { open: boolean; issuer: SignalSettingsIssuer | null; purpose: "edit
 /** The dialog a service's New issuer, Edit and Delete open; a refusal is the service's sentence, in the dialog. */
 function IssuerDialog({
   form,
-  admin,
+  onWritten,
   onClose,
   onGone,
 }: {
   form: Open;
-  admin: boolean;
+  /** The service accepted a write: what the page drew from the Library links is read again. */
+  onWritten: () => void;
   onClose: () => void;
   onGone: () => void;
 }) {
@@ -111,7 +85,11 @@ function IssuerDialog({
   if (actions === null) return null;
   const { issuer, purpose } = form;
   const sent = (request: Parameters<typeof actions.write>[0]) =>
-    actions.write(request).then((answer) => answer.refusal);
+    actions.write(request).then((answer) => {
+      // A new or renamed issuer may now match a Library issuer, and a deleted one no longer does.
+      if (answer.refusal === null) onWritten();
+      return answer.refusal;
+    });
   if (issuer !== null && purpose === "delete") {
     return (
       <FormDialog
@@ -131,9 +109,9 @@ function IssuerDialog({
     <FormDialog
       open={form.open}
       title={issuer === null ? "New issuer" : `Edit ${issuer.name}`}
-      fields={fieldsFor(issuer, admin)}
+      fields={fieldsFor(issuer)}
       action={issuer === null ? "Add issuer" : "Save issuer"}
-      onSend={(values) => sent(writes.issuer(issuer?.id ?? null, formOf(values, issuer, admin)))}
+      onSend={(values) => sent(writes.issuer(issuer?.id ?? null, formOf(values)))}
       onClose={onClose}
       onGone={onGone}
     />
@@ -152,12 +130,18 @@ function Code({ label, value, none }: { label: string; value: string | null; non
 
 function Row({
   issuer,
+  links,
+  onChanged,
   onOpen,
 }: {
   issuer: SignalSettingsIssuer;
+  /** An Admin's Library links; null for anyone else, whose row shows the stored key as before. */
+  links: IssuerLinks | null;
+  onChanged: () => void;
   onOpen: (purpose: Open["purpose"]) => void;
 }) {
   const off = useSampleOff(REASON_ID);
+  const id = Number(issuer.id);
   return (
     <li className="flex flex-wrap items-start gap-x-4 gap-y-2 border-t border-border-hairline py-4">
       <div className="grid min-w-48 flex-1 gap-2">
@@ -169,11 +153,13 @@ function Row({
         )}
         <p className="flex flex-wrap gap-x-4 gap-y-1 text-small text-text-tertiary">
           <Code label="SEC number" value={issuer.cik} none="No SEC number" />
-          <Code
-            label="Library key"
-            value={issuer.libraryKey === UNLINKED_KEY ? null : issuer.libraryKey}
-            none={issuer.libraryKey === UNLINKED_KEY ? "Unlinked by an Admin" : "No library key"}
-          />
+          {links === null && (
+            <Code
+              label="Library key"
+              value={issuer.libraryKey === UNLINKED_KEY ? null : issuer.libraryKey}
+              none={issuer.libraryKey === UNLINKED_KEY ? "Unlinked by an Admin" : "No library key"}
+            />
+          )}
         </p>
         {issuer.aiMatch && issuer.aiMatch.checked > 0 ? (
           <p className="text-small text-text-secondary">
@@ -186,6 +172,9 @@ function Row({
           </p>
         )}
       </div>
+      {links !== null && Number.isInteger(id) && (
+        <LibraryCell id={id} name={issuer.name} links={links} onChanged={onChanged} />
+      )}
       <div className="flex flex-wrap gap-x-1">
         <Button
           color="tertiary"
@@ -218,7 +207,7 @@ export function IssuersSection({
   admin = false,
 }: {
   issuers: SignalSettingsIssuer[];
-  /** A signed-in Admin on a live service: the Library links list is theirs to read and change. */
+  /** A signed-in Admin on a live service: each row's Library link is theirs to read and change. */
   admin?: boolean;
   /** The service's sentence on whether filings are fetched; null where it sent none. */
   filings: string | null;
@@ -228,6 +217,20 @@ export function IssuersSection({
   const first = useRef<HTMLButtonElement>(null);
   const opener = useOpener(() => first.current);
   const [form, setForm] = useState<Open>({ open: false, issuer: null, purpose: "edit" });
+  const actions = useSignalActions();
+  const links = useIssuerLinks(admin);
+  const refreshBridge = useRefreshLibraryLinks();
+  const { refetch } = links;
+  // Anything the Library links list or the unfurls drew came from the issuers as they were: after
+  // an issuer write each reads the service again, so nothing on the page is stale.
+  const written = useCallback(() => {
+    void refetch();
+    refreshBridge();
+  }, [refetch, refreshBridge]);
+  const changed = useCallback(() => {
+    refreshBridge();
+    actions?.refresh();
+  }, [actions, refreshBridge]);
   const open = (issuer: SignalSettingsIssuer | null, purpose: Open["purpose"] = "edit") => {
     opener.remember();
     setForm({ open: true, issuer, purpose });
@@ -254,24 +257,30 @@ export function IssuersSection({
       {filings === null ? null : (
         <p className="mb-4 max-w-[72ch] text-small text-text-secondary">{filings}</p>
       )}
-      {admin && <IssuerLinks />}
+      {links.error !== null && (
+        <p role="alert" className="mb-2 text-small text-text-primary">
+          {links.error}
+        </p>
+      )}
       <IssuerDialog
         key={form.issuer === null ? "new" : `${form.purpose} ${form.issuer.id}`}
         form={form}
-        admin={admin}
+        onWritten={written}
         onClose={() => {
           setForm({ ...form, open: false });
         }}
         onGone={opener.restore}
       />
       {issuers.length === 0 ? (
-        <p className="text-small text-text-tertiary">No issuers yet</p>
+        <p className="text-small text-text-tertiary">No Signal issuers yet</p>
       ) : (
         <ul>
           {issuers.map((issuer) => (
             <Row
               key={issuer.id}
               issuer={issuer}
+              links={admin ? links : null}
+              onChanged={changed}
               onOpen={(purpose) => {
                 open(issuer, purpose);
               }}

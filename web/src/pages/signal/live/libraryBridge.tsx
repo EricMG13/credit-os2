@@ -55,6 +55,8 @@ export type LibraryIssuerSummary = {
 
 type SignalLibraryValue = {
   issuers: ReadonlyMap<string, LibraryIssuerSummary>;
+  /** Read the service's links again: an issuer write may have linked or unlinked one. */
+  refreshLinks: () => void;
   inboundIssuer: string | null;
   dismissInboundIssuer: () => void;
 };
@@ -212,6 +214,10 @@ function inboundIssuerParam(
 export function SignalLibraryProvider({ route, children }: { route: string; children: ReactNode }) {
   const [base, setBase] = useState<ReadonlyMap<string, LibraryIssuerSummary>>(() => new Map());
   const [links, setLinks] = useState<readonly SignalLink[]>([]);
+  const [linksRead, setLinksRead] = useState(0);
+  const refreshLinks = useCallback(() => {
+    setLinksRead((count) => count + 1);
+  }, []);
   // A Signal issuer's name reaches its Library issuer only through the service's link (explicit,
   // or automatic by SEC number, ticker or exact name), so Signal and Coverage agree.
   const issuers = useMemo(() => withLinks(base, links), [base, links]);
@@ -254,7 +260,7 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [linksRead]);
 
   const [dismissedIssuer, setDismissedIssuer] = useState<string | null>(null);
   const rawInbound = useMemo(() => inboundIssuerParam(route), [route]);
@@ -270,8 +276,8 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
     setDismissedIssuer(rawInbound);
   }, [rawInbound]);
   const value = useMemo<SignalLibraryValue>(
-    () => ({ issuers, inboundIssuer, dismissInboundIssuer }),
-    [issuers, inboundIssuer, dismissInboundIssuer],
+    () => ({ issuers, refreshLinks, inboundIssuer, dismissInboundIssuer }),
+    [issuers, refreshLinks, inboundIssuer, dismissInboundIssuer],
   );
 
   return <SignalLibraryContext value={value}>{children}</SignalLibraryContext>;
@@ -303,6 +309,11 @@ export function useMatchingLibraryIssuers(names: readonly string[]): LibraryIssu
 }
 
 const NOOP = () => undefined;
+
+/** Asks the bridge to read `/connected/signal-linked` again; nothing where there is no bridge (the design-reference app). */
+export function useRefreshLibraryLinks(): () => void {
+  return useContext(SignalLibraryContext)?.refreshLinks ?? NOOP;
+}
 
 export function useInboundIssuer(): string | null {
   return useContext(SignalLibraryContext)?.inboundIssuer ?? null;

@@ -45,9 +45,10 @@ export type SignalPageKind =
   "feed" | "topic" | "issuer" | "group" | "thread" | "digest" | "settings";
 
 /**
- * Where "Open in Library" goes. The Library has no address for one issuer by its key, so the link
- * opens the Library itself: the connected app's at its root, the design-reference app's at its
- * own home. A library key is text a writer typed and is never put in an address.
+ * Where "Open in Library" goes when the service has no report to send it to. The Library has no
+ * address for one issuer by its key, so the link opens the Library itself: the connected app's at
+ * its root, the design-reference app's at its own home. A library key is text a writer typed and
+ * is never put in an address; an issuer the service links goes to its report instead (R17-37).
  */
 const LIBRARY = { live: "/", sample: "#/" } as const;
 
@@ -282,6 +283,7 @@ function issuerFor({ scene, params, follow, save, writer }: FeedFor, live: boole
             follow.toggle(issuer);
           },
           keywords: [],
+          issuer: issuer.name,
           library:
             held?.libraryKey == null || held.libraryKey === UNLINKED_KEY
               ? null

@@ -12,7 +12,7 @@ import { useSignalActions } from "./actions";
 import { DigestCard } from "./DigestCard";
 import { FeedControls, OrderToggle, type FeedKind, type FeedOrder } from "./FeedControls";
 import { EmptyNote, FeedAlert, FeedEmpty, FeedSkeleton, type EmptyContext } from "./FeedStates";
-import { useDismissInboundIssuer, useInboundIssuer } from "./live/libraryBridge";
+import { useDismissInboundIssuer, useInboundIssuer, useLibraryIssuer } from "./live/libraryBridge";
 import { useOpener } from "./parts/focus";
 import { FormDialog, type FormField } from "./parts/FormDialog";
 import { KindKey } from "./parts/KindDot";
@@ -45,13 +45,17 @@ export type FeedEntries = {
 
 /**
  * A topic's or an issuer's view's own header parts: the follow state, the keywords a topic follows
- * and, for an issuer a writer gave a library key, where "Open in Library" goes.
+ * and, for an issuer a writer gave a library key, where "Open in Library" goes: the linked issuer's
+ * report where the service links the issuer (explicitly or by SEC number, ticker or name), else
+ * `library`.
  */
 export type FeedTopic = {
   on: boolean;
   onToggle: () => void;
   keywords: string[];
   library?: string | null;
+  /** An issuer's page: its name, which the service's link may take to the issuer's report (R17-37). */
+  issuer?: string;
 };
 
 function FeedHeader({
@@ -72,6 +76,8 @@ function FeedHeader({
   onOrder: ((order: FeedOrder) => void) | null;
   topic: FeedTopic | null;
 }) {
+  const linked = useLibraryIssuer(topic?.issuer ?? "");
+  const library = linked?.href ?? topic?.library ?? null;
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
@@ -87,11 +93,11 @@ function FeedHeader({
             {topic.on ? "Following" : "Follow"}
           </Button>
         )}
-        {topic?.library == null ? null : (
+        {library === null ? null : (
           <Button
             color="link-color"
             size="sm"
-            href={topic.library}
+            href={library}
             iconTrailing={ArrowUpRight}
             // A text link's own box is 20px tall; a control is 32px.
             className="min-h-8"
