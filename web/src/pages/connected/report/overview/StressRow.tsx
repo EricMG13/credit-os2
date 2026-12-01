@@ -32,6 +32,7 @@ import { categoryAt } from "./category";
 import {
   DOWNSIDE,
   NAME_INDENT,
+  qualifiedMoney,
   stressFigure,
   gapPlace,
   perRow,
@@ -76,10 +77,11 @@ function downsideNotes(data: Downside): Note[] {
           ];
     }),
   );
-  // A cell the module qualifies in words is labelled with its multiple; the whole cell is the note.
+  // A cell the module qualifies in words is labelled with its multiple or rounded money figure; the whole cell is the note.
   const qualified = data.panels.flatMap((panel) =>
     panel.cells.flatMap((cell, at) =>
-      cell.value !== null && stressLabel(cell.text) !== cell.text
+      cell.value !== null &&
+      (stressLabel(cell.text) !== cell.text || qualifiedMoney(panel.measure, cell.text))
         ? [
             {
               lead: `${data.cases[at]?.name ?? ""}, ${panel.measure}: `,

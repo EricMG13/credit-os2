@@ -25,6 +25,14 @@ export const DOWNSIDE = {
   swatchGap: 4,
 } as const;
 
+const MONEY_COMPANION = /^-?[\d.,]+(?: \(-?[A-Z]{3} ?[\d.,]+(?: ?(?:millions?|m))?\))?$/u;
+
+/** A money cell whose words go beyond its figure and one bracketed rounded companion. */
+export function qualifiedMoney(measure: string, text: string) {
+  const unit = /\(([^()]+)\)$/.exec(measure.trim())?.[1] ?? "";
+  return moneyCode(unit) !== undefined && !MONEY_COMPANION.test(text.trim().replaceAll("−", "-"));
+}
+
 /**
  * A cell's figure as the Overview draws it: a money measure through `displayNumber` (-5.1250 in
  * "USD millions" is –$5m, as on the Downside page); every other measure as written. The written
