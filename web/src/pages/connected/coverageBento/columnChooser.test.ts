@@ -108,6 +108,12 @@ describe("columnChooser", () => {
     expect(toggleColumn(toggled, "zeta")).toEqual(["issuer", "ytm", "cover", "alpha"]);
   });
 
+  it("a key the catalogue never offers cannot be added, only removed if saved", () => {
+    expect(() => toggleColumn(null, "bogus")).toThrow(/not an offered column/);
+    expect(() => toggleColumn(["ytm"], "seniorLev")).toThrow();
+    expect(toggleColumn(["ytm", "bogus"], "bogus")).toEqual(["issuer", "ytm"]);
+  });
+
   it("toggling issuer normalises and never removes it", () => {
     expect(toggleColumn(["ytm", "issuer"], "issuer")).toEqual(["issuer", "ytm"]);
     expect(toggleColumn([], "issuer")).toEqual(["issuer"]);

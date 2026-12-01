@@ -83,6 +83,9 @@ export function chosenColumns(keys: readonly string[] | null): {
 
 export function toggleColumn(keys: readonly string[] | null, key: string): string[] {
   const base = keys ?? DEFAULT_COLUMN_KEYS;
+  if (!KNOWN.has(key) && !base.includes(key)) {
+    throw new Error(`toggleColumn: "${key}" is not an offered column`);
+  }
   const next =
     key === "issuer" ? base : base.includes(key) ? base.filter((k) => k !== key) : [...base, key];
   const { known, unknown } = normalise(next);
