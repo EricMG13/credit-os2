@@ -263,8 +263,11 @@ def _handoff(  # noqa: PLR0913 - existing signature
     max_attempts: int,
     *,
     retained: bytes | None = None,
+    fresh: bool = True,
 ) -> tuple[bytes, str]:
-    """Retain before checking; resume checked bytes, never a half-finished call."""
+    """Retain before checking; resume checked bytes, never a half-finished call. ``fresh`` is
+    False where ``execute`` only hands back pinned answers (a ``--replay-responses`` run): such an
+    answer is not a fresh execution, so the cash bridge record is not made for it."""
     inputs = {
         "run": task.run.model_dump(mode="json"),
         "module_id": task.module_id,
@@ -296,7 +299,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
                 raise ValueError("cpos_response: executor must return bytes")
             # first: the retained response is what a resume trusts, so the note is already there
             _retain_compaction(execute, retained, folder / f"{attempt}{COMPACTION_NOTE}")
-            if retained is None:
+            if retained is None and fresh:
                 _retain_cash_bridge(current, response, folder / f"{attempt}{CASH_BRIDGE_NOTE}")
             _put(response_path, response)
         if retained is not None and response != retained:
@@ -381,6 +384,16 @@ def _retain_cash_bridge(task: HandoffTask, response: bytes, note: Path) -> None:
     except UnicodeDecodeError as error:
         log.warning("CP-1 cash bridge check skipped: the response is not UTF-8 text (%s)", error)
         return
+    try:
+        _write_cash_bridge_note(text, note)
+    except Exception:  # noqa: BLE001 - the S7 T1 documented fail-open, logged below
+        # The one fail-open of this flag (owner's interim rule, S7 brief T1): the record is an
+        # aid, so a fault in it must not lose the paid response that is put next. It is logged
+        # with its traceback and the module goes on without a note.
+        log.exception("CP-1 cash bridge check failed; no note is kept for this response")
+
+
+def _write_cash_bridge_note(text: str, note: Path) -> None:
     flags = cash_bridge_flags(text)
     if not flags:
         return
@@ -409,10 +422,14 @@ def _cash_bridge_flag(response: Path) -> dict[str, list[str]]:
         return {}
     try:
         flags = json.loads(note.read_bytes())["flags"]
-        return {"cash_bridge": [str(f["text"]) for f in flags]}
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        texts = [f["text"] for f in flags]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
         log.warning("cash bridge note %s is unreadable (%s); the flag is not shown", note, error)
         return {}
+    shown = [t for t in texts if isinstance(t, str)]
+    if len(shown) != len(texts):
+        log.warning("cash bridge note %s has a flag without text; that flag is not shown", note)
+    return {"cash_bridge": shown} if shown else {}
 
 
 def _compaction_flag(response: Path) -> dict[str, str | int | bool]:
@@ -724,6 +741,7 @@ class _ModuleLoop:
             _with_web_checks(self.execute, self.check),
             self.request.max_attempts,
             retained=self.retained.get(task.module_id),
+            fresh=self.request.execution != "retained-response-replay",
         )
 
     def _unaccepted(self, module_id: str, error: BaseException) -> bool:
