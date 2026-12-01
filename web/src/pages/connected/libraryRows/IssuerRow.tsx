@@ -19,7 +19,7 @@ import { coverageHref, newsCount, type ShelfIndex } from "./shelf";
  * news, links. Rows are dense list rows (40px minimum), not cards.
  */
 export const ROW_GRID =
-  "lg:grid-cols-[minmax(14rem,1.6fr)_minmax(0,1.1fr)_5.25rem_7.5rem_5rem_minmax(0,1.5fr)_3rem_7rem]";
+  "lg:grid-cols-[minmax(14rem,1.5fr)_minmax(0,1fr)_5.25rem_6.5rem_5rem_minmax(0,1.5fr)_3rem_4.5rem] xl:grid-cols-[minmax(14rem,1.6fr)_minmax(0,1.1fr)_5.25rem_7.5rem_5rem_minmax(0,1.5fr)_3rem_7rem]";
 
 /** The column names, in grid order; the last column (Open, View in Coverage) is named for a screen reader only. */
 const COLUMNS = [
@@ -212,14 +212,16 @@ function NextEventCell({ group, next }: { group: IssuerGroup; next: NextEventSta
   const { event } = next;
   return (
     <div className="flex min-w-0 flex-col" title={event.name}>
-      <p className="m-0 grid min-w-0 grid-cols-[5.25rem_minmax(0,1fr)] items-baseline gap-x-1.5 text-xs">
+      <p className="m-0 grid min-w-0 grid-cols-1 items-baseline gap-x-1.5 text-xs @[15rem]:grid-cols-[5.25rem_minmax(0,1fr)]">
         <time
           dateTime={isoDay(event.date)}
           className="cs-num font-medium whitespace-nowrap text-[var(--cs-ink)]"
         >
           {eventDateLabel(event.date)}
         </time>
-        <span className="truncate text-[var(--cs-ink-secondary)]">{event.name}</span>
+        <span className="line-clamp-2 break-words text-[var(--cs-ink-secondary)] @[15rem]:line-clamp-1">
+          {event.name}
+        </span>
       </p>
       {(event.withinRecordedPeriod || event.unplaced) && (
         <span className="text-caption text-text-secondary">
@@ -374,15 +376,18 @@ export function IssuerRow({
       >
         <Cell className="flex min-w-0 flex-col">
           <h3
-            className="line-clamp-2 font-display text-[14px] leading-tight font-semibold break-words text-text-primary"
+            className="font-display text-[14px] leading-tight font-semibold break-words text-text-primary"
             title={standing.name}
           >
             {published ? (
-              <a href={reportPath(standing.id)} className="cs-name-link">
+              <a
+                href={reportPath(standing.id)}
+                className="cs-name-link line-clamp-2 -my-2 block py-2"
+              >
                 {standing.name}
               </a>
             ) : (
-              standing.name
+              <span className="line-clamp-2 block">{standing.name}</span>
             )}
           </h3>
           {(standing.ticker || standing.sector) && (
@@ -467,15 +472,20 @@ export function IssuerRow({
             )}
           </button>
         </Cell>
-        <Cell label="Next event" className="min-w-0">
+        <Cell label="Next event" className="@container min-w-0">
           <NextEventCell group={group} next={next} />
         </Cell>
         <Cell>
           <NewsCell count={stories} issuer={standing.name} />
         </Cell>
-        <Cell className="flex items-center justify-end gap-3">
+        <Cell className="flex flex-col items-end gap-0.5 xl:flex-row xl:items-center xl:justify-end xl:gap-3">
           {published && (
-            <Button href={reportPath(standing.id)} color="link-color" size="sm">
+            <Button
+              href={reportPath(standing.id)}
+              color="link-color"
+              size="sm"
+              className="min-h-8 min-w-9 justify-center"
+            >
               Open <span className="sr-only">{`— ${standing.name}, ${reportIdentity}`}</span>
             </Button>
           )}

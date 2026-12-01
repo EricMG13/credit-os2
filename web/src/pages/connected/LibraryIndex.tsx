@@ -289,7 +289,7 @@ function MatchRuns({
         />
         {sectorLegend.length > 0 && (
           <details className="cs-library-key">
-            <summary className="cursor-pointer text-xs text-[var(--cs-ink-secondary)]">
+            <summary className="-my-2 cursor-pointer py-2 text-xs text-[var(--cs-ink-secondary)]">
               Colour key
             </summary>
             <div className="cs-library-key-body">
