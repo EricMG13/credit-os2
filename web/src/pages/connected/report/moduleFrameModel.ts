@@ -119,7 +119,7 @@ const KIND_OF_DRAWING: [RegExp, FigureKind][] = [
 ];
 
 /** Drawing sections with prose and no table: the module's words for a visual it did not draw. */
-function drawingGaps(entry: OutputEntry, pathway?: string | null): DrawingGap[] {
+export function drawingGaps(entry: OutputEntry, pathway?: string | null): DrawingGap[] {
   return classifySections(entry.sections).flatMap(({ section, role }) => {
     if (role !== "drawing" || section.blocks.some((block) => block.type === "table")) return [];
     const blocks = textBlocks(section).filter(readable);

@@ -219,9 +219,10 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
 it("traces the retrospective replay's challenge and watch rows, with other registers in Records", async () => {
   renderPage(replay());
   const challenged = region("Challenged points");
-  const bearRow = within(challenged.getByRole("table")).getByRole("row", {
-    name: /B1 Cash conversion/,
-  });
+  expect(challenged.queryByRole("table")).toBeNull();
+  const bearRow = challenged.getByRole("heading", { name: "B1 Cash conversion" }).closest("li");
+  if (!bearRow) throw new Error("Expected a readable card for the B1 challenged point");
+  expect(within(bearRow).getByText("What Would Prove Bear Wrong")).toBeVisible();
   const pane = inspect(
     within(bearRow).getByRole("button", { name: "Show sources for B1 Cash conversion" }),
   );
@@ -239,6 +240,15 @@ it("traces the retrospective replay's challenge and watch rows, with other regis
   const watch = region("Decision and watch");
   expect(watch.getByText(/no sourced decision or assigned review date/i)).toBeVisible();
   expect(watch.queryByText("2027")).toBeNull();
+  const watchGap = inspect(
+    watch.getByRole("button", { name: "Show sources for Decision and watch" }),
+  );
+  expect(watchGap.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    evidenceLink(REPLAY_HASH, 130),
+  );
+  expect(watchGap.getByText("Not supplied: no unique dated decision event")).toBeVisible();
+  await closePane();
   const undated = region("Undated decision watchlist");
   expect(undated.getAllByText("Ordinary financing weakens")[0]).toBeVisible();
 
@@ -357,3 +367,50 @@ The conclusion is limited.
   expect(navLabels()).toEqual(ORDER);
   expect(region("Challenged points").queryByText(/First response|Second response/)).toBeNull();
 });
+
+it("uses the authored gap and row trace for a lowercase challenge placeholder header", () => {
+  const entry = synthetic();
+  const register = entry.sections.find(({ line }) => line === 89);
+  const placeholder = register?.blocks.find((block) => block.type === "table");
+  if (!placeholder) throw new Error("Expected the Northbridge challenge placeholder");
+  placeholder.headers[1] = "value";
+  renderPage(entry, "2025-03-31");
+
+  const challenge = inspect(
+    region("Challenged points").getByRole("button", { name: /sources.*gap/i }),
+  );
+  expect(challenge.getByText("Not supplied: nothing to report")).toBeVisible();
+  expect(challenge.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    evidenceLink(SYNTHETIC_HASH, 93),
+  );
+});
+
+it.each([
+  ["Chart data: Portfolio limits", "Portfolio limits", "no fund mandate was supplied"],
+  ["Events: Decision and watch", "Decision and watch", "no sourced review date was assigned"],
+])(
+  "displays an authored prose-only gap under %s and traces the exact paragraph",
+  (heading, title, reason) => {
+    const entry = synthetic();
+    entry.output.charts = [];
+    entry.output.events = [];
+    entry.sections = sectionsOf(`## Findings
+### Bottom line
+The conclusion is limited.
+
+### ${heading}
+Not supplied: ${reason}
+Basis: annual.txt, page 2
+`);
+    renderPage(entry);
+    const slot = region(title);
+    expect(slot.getByText(`Not supplied: ${reason}`)).toBeVisible();
+    const pane = inspect(slot.getByRole("button", { name: `Show sources for ${title}` }));
+    expect(pane.getByText(`Not supplied: ${reason}`)).toBeVisible();
+    expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+      "href",
+      evidenceLink(SYNTHETIC_HASH, 6),
+    );
+  },
+);

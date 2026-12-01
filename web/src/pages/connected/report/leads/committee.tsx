@@ -1,13 +1,16 @@
 import { ChevronDown } from "@untitledui/icons";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cx } from "@/utils/cx";
-import type { Table } from "../../publishedReport";
+import { readParagraph, type Table } from "../../publishedReport";
 import { LegacyVisuals } from "../../visuals";
 import { publishedTables } from "../../visuals/visualData";
+import { DrawingGapTile } from "../ModuleProse";
+import { drawingGaps } from "../moduleFrameModel";
+import { statedGapLabel } from "../moduleRecordsModel";
 import { Tile } from "../overview/Tile";
 import { slotSections } from "./foundation/financialSlots";
-import { TableOrCards, TableRegion, Trace } from "./parts";
-import { chartOf, drawsNothing, leadHref, registerTable } from "./read";
+import { LaneTile, TableOrCards, TableRegion, Trace } from "./parts";
+import { chartOf, drawsNothing, eventsOf, leadHref, registerTable, uniqueColumnOf } from "./read";
 import { sourceOf, writtenTable } from "./written";
 import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
 import { GapChip } from "./kit/marks";
@@ -260,7 +263,7 @@ function LedgerTile({
         className="self-start"
         trace={<Trace href={leadHref(props)(line)} name="the cross-examination" />}
       >
-        <TableOrCards label="Challenged points" table={written} />
+        <TableOrCards label="Challenged points" table={written} cardsOnly />
       </Tile>
     );
   const rows = found.state === "rows" ? found.rows : [];
@@ -396,9 +399,11 @@ function challengeSlot(props: LeadProps): ModuleSlotContent | null {
   const written = register && writtenTable(sourceOf(register), leadHref(props));
   if (found.state === "absent" && !written) {
     const placeholder = registerTable(entry, "T6A.4", ["Item", "Value"]);
-    const [row] = placeholder?.rows ?? [];
-    const value = row && said(row.cells[placeholder?.headers.indexOf("Value") ?? -1]);
-    if (placeholder?.rows.length !== 1 || !row || value?.kind !== "gap") return null;
+    if (placeholder?.rows.length !== 1) return null;
+    const [row] = placeholder.rows;
+    if (!row) return null;
+    const value = said(row.cells[uniqueColumnOf(placeholder, "Value")]);
+    if (value.kind !== "gap") return null;
     return {
       presentation: "tile",
       indicator: "gap",
@@ -414,6 +419,29 @@ function challengeSlot(props: LeadProps): ModuleSlotContent | null {
     indicator: found.state === "rows" || written ? undefined : "gap",
     sectionLines: slotSections(entry, [line]),
     content: <LedgerTile props={props} found={found} written={written} line={line} />,
+  };
+}
+
+function proseGapSlot(
+  props: LeadProps,
+  title: string,
+  kind: "figures" | "events",
+): ModuleSlotContent | null {
+  const { entry, run } = props;
+  const gap = drawingGaps(entry, run.pathway).find(
+    (item) =>
+      item.kind === kind &&
+      item.title.toLowerCase() === title.toLowerCase() &&
+      item.blocks.some(({ text }) => statedGapLabel(readParagraph(text).body)),
+  );
+  if (!gap) return null;
+  return {
+    presentation: "tile",
+    indicator: "gap",
+    sectionLines: [gap.line],
+    content: (
+      <DrawingGapTile gap={gap} entry={entry} folder={run.folder} span={12} pathway={run.pathway} />
+    ),
   };
 }
 
@@ -444,7 +472,11 @@ function portfolioSlot(props: LeadProps): ModuleSlotContent | null {
       ),
     };
   }
-  if (chart.state === "absent") return slotPassages(props, ["chart data: portfolio limits"]);
+  if (chart.state === "absent")
+    return (
+      proseGapSlot(props, LIMITS, "figures") ??
+      slotPassages(props, ["chart data: portfolio limits"])
+    );
 
   const gap =
     chart.state === "gap"
@@ -471,8 +503,42 @@ function portfolioSlot(props: LeadProps): ModuleSlotContent | null {
 const WATCH = "Decision and watch";
 const UNDATED = "Undated decision watchlist";
 
+/** Keep the published watch gap's wording and cite the written row when it is identifiable. */
+function datedWatchGap(props: LeadProps): ModuleSlotContent | null {
+  const { entry, run } = props;
+  const descriptor = entry.output.events?.find(({ lane }) => lane === WATCH);
+  if (typeof descriptor?.gap !== "string" || !descriptor.gap.trim()) return null;
+  const table = publishedTables(entry.sections).get(descriptor.table);
+  if (table?.rows.length !== 1) return null;
+  const [row] = table.rows;
+  const line = table.rowLines?.[0];
+  if (!row || line === undefined) return null;
+  const missingEvent = ["Event date", "Event"].every(
+    (header) => said(row[uniqueColumnOf(table, header)]).kind === "gap",
+  );
+  const lane = missingEvent ? eventsOf(entry, WATCH) : null;
+  if (lane?.state !== "gap") return null;
+  return {
+    presentation: "tile",
+    indicator: "gap",
+    sectionLines: slotSections(entry, [line]),
+    content: (
+      <LaneTile
+        lane={{ ...lane, line }}
+        span={12}
+        label={WATCH}
+        title={WATCH}
+        href={leadHref(props)}
+        asOf={run.asOf}
+      />
+    ),
+  };
+}
+
 function watchSlot(props: LeadProps): ModuleSlotContent | null {
-  const dated = datedSlot(props, WATCH, WATCH);
+  const watch = datedWatchGap(props) ?? datedSlot(props, WATCH, WATCH);
+  const dated =
+    watch?.presentation === "tile" ? watch : (proseGapSlot(props, WATCH, "events") ?? watch);
   const tables = props.entry.sections
     .filter(({ heading }) => heading.toLowerCase() === UNDATED.toLowerCase())
     .flatMap(({ blocks }) => blocks.filter((block): block is Table => block.type === "table"));

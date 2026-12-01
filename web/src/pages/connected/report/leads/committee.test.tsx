@@ -461,6 +461,6 @@ it("draws the replayed handoff's bear cross-examination as written, not a page f
     ).length,
   ).toBeGreaterThan(0);
   expect(
-    within(tile).getAllByRole("columnheader", { name: /what would prove bear wrong/i }).length,
+    within(tile).getAllByText(/what would prove bear wrong/i, { selector: "dt" }).length,
   ).toBeGreaterThan(0);
 });
