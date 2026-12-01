@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { XClose } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { displayNumber } from "@/utils/displayNumber";
@@ -115,24 +115,20 @@ const watchDrawer = (notify: () => void) => {
  * R16-14: as a drawer the panel is modal, so the rest of the page (the app's navigation, the
  * header, the rail and the grid) is inert while it is open: Tab and Shift+Tab stay inside it and
  * cannot land on a row the drawer covers. Every sibling of the panel and of its ancestors up to
- * the body is made inert, and only those this made inert are released.
+ * the body is made inert, except the backdrop `keep`; the caller releases only those returned.
+ * The app's command palette (a dialog in the shell) is outside the panel too, and stays inert
+ * until the drawer has closed.
  */
-function useInertOutside(panel: React.RefObject<HTMLElement | null>, modal: boolean) {
-  useLayoutEffect(() => {
-    const node = panel.current;
-    if (!modal || !node) return;
-    const made: Element[] = [];
-    for (let at: Element | null = node; at && at !== document.body; at = at.parentElement) {
-      for (const sibling of at.parentElement?.children ?? []) {
-        if (sibling === at || sibling.hasAttribute("inert")) continue;
-        sibling.setAttribute("inert", "");
-        made.push(sibling);
-      }
+function inertOutside(node: Element, keep: Element | null): Element[] {
+  const made: Element[] = [];
+  for (let at: Element | null = node; at && at !== document.body; at = at.parentElement) {
+    for (const sibling of at.parentElement?.children ?? []) {
+      if (sibling === at || sibling === keep || sibling.hasAttribute("inert")) continue;
+      sibling.setAttribute("inert", "");
+      made.push(sibling);
     }
-    return () => {
-      for (const sibling of made) sibling.removeAttribute("inert");
-    };
-  }, [panel, modal]);
+  }
+  return made;
 }
 
 /** The button that opens an issuer's panel, so closing the panel can hand focus back to its row. */
@@ -146,28 +142,46 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
   const { issuer } = row;
   const heading = useRef<HTMLHeadingElement>(null);
   const aside = useRef<HTMLElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
+  const closing = useRef(false);
+  const headingId = useId();
+  const suffixId = useId();
   const drawer = useSyncExternalStore(watchDrawer, isDrawer);
-  useInertOutside(aside, drawer);
   const close = () => {
+    closing.current = true;
     onClose();
-    openerOf(issuer.key)?.focus();
   };
-  // R16-11: as a drawer the panel takes focus to its heading when it opens ...
+  // R16-14: as a drawer the page outside is inert and focus is in the panel (on open, and when the
+  // window narrows with the panel open). The cleanup runs when the panel unmounts or the drawer
+  // widens: the page is released first and only then does a close hand focus back to the row's
+  // button, because a browser does not focus a node inside an inert subtree.
+  useLayoutEffect(() => {
+    const node = aside.current;
+    const made = drawer && node ? inertOutside(node, backdrop.current) : [];
+    if (drawer && node && !node.contains(document.activeElement)) heading.current?.focus();
+    const exit = closing;
+    return () => {
+      for (const sibling of made) sibling.removeAttribute("inert");
+      if (exit.current) openerOf(issuer.key)?.focus();
+    };
+  }, [drawer, issuer.key]);
+  // Escape, and Cmd/Ctrl+K, close the drawer. Cmd/Ctrl+K is not stopped: it goes on to open the
+  // app's command palette, which then returns to the row's button.
   useEffect(() => {
-    if (isDrawer()) heading.current?.focus();
-  }, []);
-  // ... and Escape closes it, giving focus back to the row's button.
-  useEffect(() => {
+    if (!drawer) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || !drawer) return;
+      if (event.defaultPrevented) return;
+      const palette =
+        event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && !event.repeat;
+      if (event.key !== "Escape" && !palette) return;
+      closing.current = true;
       onClose();
-      openerOf(issuer.key)?.focus();
     };
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
     };
-  }, [onClose, issuer.key, drawer]);
+  }, [drawer, onClose]);
   const run = issuer.runs[0];
   const rating = ratingOf(data, issuer.key);
   const columns: Column[] = ([
@@ -191,16 +205,28 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
   const stories = news?.stories.slice(0, 3) ?? [];
 
   return (
+    <>
+      {drawer && (
+        <div
+          ref={backdrop}
+          className="cs-cov-backdrop"
+          aria-hidden="true"
+          onClick={close}
+          onMouseDown={(event) => {
+            event.preventDefault();
+          }}
+        />
+      )}
     <aside
       ref={aside}
       className="cs-cov-card cs-cov-panel flex flex-col gap-5"
-      aria-label={`${issuer.name} panel`}
+      aria-labelledby={`${headingId} ${suffixId}`}
       role={drawer ? "dialog" : undefined}
       aria-modal={drawer ? true : undefined}
     >
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 ref={heading} tabIndex={-1} className="font-display text-h3 wrap-anywhere focus:outline-none">
+          <h2 id={headingId} ref={heading} tabIndex={-1} className="font-display text-h3 wrap-anywhere focus:outline-none">
             {run ? (
               <a
                 href={`/report/${encodeURIComponent(run.folder)}`}
@@ -219,6 +245,9 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
         <button type="button" className="cs-cov-open" aria-label="Close panel" onClick={close}>
           <XClose className="size-4" aria-hidden="true" />
         </button>
+        <span id={suffixId} hidden>
+          panel
+        </span>
       </header>
 
       <section aria-label="Ratings">
@@ -336,5 +365,6 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
         </Button>
       )}
     </aside>
+    </>
   );
 }

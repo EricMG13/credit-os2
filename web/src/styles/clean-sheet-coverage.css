@@ -91,7 +91,7 @@
       grid-template-columns: 248px minmax(0, 1fr);
     }
     .cs-cov-body[data-panel="open"] .cs-cov-panel {
-      @apply fixed top-20 right-4 bottom-4 z-30 w-[340px] overflow-y-auto shadow-2;
+      @apply fixed top-20 right-4 bottom-4 z-[31] w-[340px] overflow-y-auto shadow-2;
     }
   }
 
@@ -100,6 +100,11 @@
     .cs-cov-body[data-panel="open"] {
       grid-template-columns: 208px minmax(0, 1fr);
     }
+  }
+
+  /* The modal drawer's backdrop (R16-14): dims the page, drawn before the panel so the panel is above it. */
+  .cs-cov-backdrop {
+    @apply fixed inset-0 z-[31] bg-overlay/36 backdrop-blur-[2px];
   }
 
   .cs-cov-rail {

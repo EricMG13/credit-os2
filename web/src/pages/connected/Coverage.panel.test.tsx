@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   configure,
   fireEvent,
@@ -20,6 +21,44 @@ import {
 } from "./coverage/replyFixture";
 
 configure({ asyncUtilTimeout: 4000 });
+
+/**
+ * The viewport as the page sees it: below 1440 the panel is a drawer. Returns a setter that
+ * changes the width and tells every change listener, as a window resize does.
+ */
+function stubWidth(drawer: boolean): (next: boolean) => void {
+  let narrow = drawer;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      return narrow && query.includes("1439");
+    },
+    media: query,
+    addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+  }));
+  return (next) => {
+    narrow = next;
+    act(() => {
+      for (const listener of [...listeners]) listener();
+    });
+  };
+}
+
+/**
+ * jsdom ignores `inert`; Chrome does not move focus onto a node inside an inert subtree. This
+ * stands in for that, so a test sees the focus a browser would leave.
+ */
+function focusIgnoresInert() {
+  const real = HTMLElement.prototype.focus;
+  vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+    this: HTMLElement,
+    options?: FocusOptions,
+  ) {
+    if (this.closest("[inert]")) return;
+    real.call(this, options);
+  });
+}
 
 type Posted = { url: string; body: unknown };
 
@@ -49,6 +88,7 @@ function serve(body: unknown, screens: unknown = null): Posted[] {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   window.history.replaceState(null, "", "/coverage");
 });
 
@@ -640,15 +680,6 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
 });
 
 describe("R16-11: below 1440 the drawer takes focus, closes on Escape and gives focus back", () => {
-  const stubWidth = (drawer: boolean) => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: drawer && query.includes("1439"),
-      media: query,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    }));
-  };
-
   it("moves focus to the panel's heading on open", async () => {
     stubWidth(true);
     serve(build(["a", "b"], []));
@@ -697,14 +728,6 @@ describe("R16-11: below 1440 the drawer takes focus, closes on Escape and gives 
 });
 
 describe("R16-14: below 1440 the drawer is a modal dialog; at 1440 and over it is a column", () => {
-  const stubWidth = (drawer: boolean) => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: drawer && query.includes("1439"),
-      media: query,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    }));
-  };
   const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
 
   it("is a named modal dialog and leaves nothing outside it reachable by Tab or Shift+Tab", async () => {
@@ -743,5 +766,116 @@ describe("R16-14: below 1440 the drawer is a modal dialog; at 1440 and over it i
     expect(panel.getAttribute("aria-modal")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(container.querySelector("[inert]")).toBeNull();
+  });
+});
+
+describe("R16-14 (third round): the drawer hands focus on in a browser, has a backdrop and is named by its heading", () => {
+  const openA = async () => {
+    focusIgnoresInert();
+    const result = render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
+    const dialog = await screen.findByRole("dialog", { name: "Issuer A panel" });
+    return { ...result, dialog };
+  };
+  const opener = () => screen.getByRole("button", { name: "Open Issuer A panel" });
+  const closers: [string, () => void][] = [
+    [
+      "the Close button",
+      () => fireEvent.click(screen.getByRole("button", { name: "Close panel" })),
+    ],
+    ["Escape", () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })],
+    [
+      "a click on the backdrop",
+      () => fireEvent.click(document.querySelector(".cs-cov-backdrop") as Element),
+    ],
+    [
+      "Cmd+K",
+      () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "k", metaKey: true }),
+    ],
+    [
+      "Ctrl+K",
+      () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "k", ctrlKey: true }),
+    ],
+  ];
+
+  it.each(closers)(
+    "%s closes the drawer, releases the page and leaves focus on the row's button",
+    async (_name, close) => {
+      stubWidth(true);
+      serve(build(["a", "b"], []));
+      const { container } = await openA();
+      close();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(container.ownerDocument.querySelector("[inert]")).toBeNull();
+      expect(document.activeElement).toBe(opener());
+    },
+  );
+
+  it("moves focus to the heading when the window narrows across 1440 with the panel open", async () => {
+    const resize = stubWidth(false);
+    serve(build(["a", "b"], []));
+    focusIgnoresInert();
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
+    await screen.findByRole("complementary", { name: "Issuer A panel" });
+    opener().focus();
+    expect(document.activeElement).toBe(opener());
+    resize(true);
+    const dialog = await screen.findByRole("dialog", { name: "Issuer A panel" });
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Issuer A" }));
+  });
+
+  it("widening to 1440 with the drawer open releases the page and does not steal focus back to the row", async () => {
+    const resize = stubWidth(true);
+    serve(build(["a", "b"], []));
+    const { container, dialog } = await openA();
+    const heading = within(dialog).getByRole("heading", { name: "Issuer A" });
+    resize(false);
+    expect(container.ownerDocument.querySelector("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it("has one backdrop below 1440, outside the inert part and hidden from assistive technology", async () => {
+    stubWidth(true);
+    serve(build(["a", "b"], []));
+    await openA();
+    const backdrops = document.querySelectorAll(".cs-cov-backdrop");
+    expect(backdrops).toHaveLength(1);
+    expect(backdrops[0]!.closest("[inert]")).toBeNull();
+    expect(backdrops[0]!.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("has no backdrop at 1440 and over", async () => {
+    stubWidth(false);
+    serve(build(["a", "b"], []));
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
+    await screen.findByRole("complementary", { name: "Issuer A panel" });
+    expect(document.querySelector(".cs-cov-backdrop")).toBeNull();
+  });
+
+  it("names the dialog by its heading, with the hidden word panel after it", async () => {
+    stubWidth(true);
+    serve(build(["a", "b"], []));
+    const { dialog } = await openA();
+    const heading = within(dialog).getByRole("heading", { name: "Issuer A" });
+    expect(dialog.getAttribute("aria-labelledby")?.split(" ")).toContain(heading.id);
+    expect(dialog.getAttribute("aria-label")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Issuer A panel" })).toBe(dialog);
+  });
+
+  it("at 1440 and over: Close returns focus to the row's button; Escape and Cmd+K leave the column open", async () => {
+    stubWidth(false);
+    serve(build(["a", "b"], []));
+    focusIgnoresInert();
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
+    await screen.findByRole("complementary", { name: "Issuer A panel" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "k", metaKey: true });
+    expect(screen.getByRole("complementary", { name: "Issuer A panel" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(screen.queryByRole("complementary", { name: "Issuer A panel" })).toBeNull();
+    expect(document.activeElement).toBe(opener());
   });
 });
