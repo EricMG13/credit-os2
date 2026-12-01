@@ -619,3 +619,164 @@ def test_only_a_true_bool_switches_the_check_on():
 def test_the_session_repr_does_not_show_the_key():
     session = openfigi_check._Session(Recorder(), CheckOptions(), "test-key-0000", 1.0)
     assert "test-key-0000" not in repr(session)
+
+
+# --- Mutation-gap tests ------------------------------------------------------------------------
+
+
+def _header_map(request: urllib.request.Request) -> dict[str, str]:
+    return {name.lower(): value for name, value in request.header_items()}
+
+
+def test_the_request_carries_the_key_header_content_type_url_method_and_body(
+    network: Network, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv(KEY_VARIABLE, "test-key-0000")
+    _live(_entries(1), Time())
+    request = network.requests[0]
+    headers = _header_map(request)
+    assert headers["x-openfigi-apikey"] == "test-key-0000"
+    assert headers["content-type"] == "application/json"
+    assert request.full_url == ENDPOINT and request.get_method() == "POST"
+    assert json.loads(request.data or b"") == [
+        {"idType": "ID_BB_GLOBAL", "idValue": "BBG000000000"}
+    ]
+
+
+def test_the_request_without_a_key_has_the_content_type_and_no_key_header(network: Network):
+    _live(_entries(1), Time())
+    headers = _header_map(network.requests[0])
+    assert headers["content-type"] == "application/json"
+    assert "x-openfigi-apikey" not in headers
+
+
+class _Stream:
+    """A raw stream of `count` one-byte reads, then the end (count None: never ends)."""
+
+    def __init__(self, count: int | None) -> None:
+        self.left = count
+
+    def read1(self, size: int = -1) -> bytes:
+        if self.left is None:
+            return b"x"
+        if self.left == 0:
+            return b""
+        self.left -= 1
+        return b"x"
+
+
+@pytest.mark.parametrize(("elapsed", "passes"), [(29.0, True), (30.0, True), (31.0, False)])
+def test_the_read_deadline_is_30_seconds_from_the_first_clock_reading(elapsed: float, passes: bool):
+    readings = iter([1000.0, 1000.0 + elapsed, 1000.0 + elapsed])
+    stream = _Stream(1)
+    if passes:
+        assert openfigi_check._read_capped(stream, lambda: next(readings)) == b"x"
+    else:
+        with pytest.raises(TimeoutError):
+            openfigi_check._read_capped(stream, lambda: next(readings))
+
+
+def test_a_stream_that_never_ends_fails_as_too_slow():
+    with pytest.raises(openfigi_check._BatchFailure) as caught:
+        openfigi_check._read_capped(_Stream(None), lambda: 0.0)
+    assert caught.value.reason == "reply too slow"
+
+
+def test_no_wait_is_added_when_the_gap_equals_the_spacing_exactly():
+    clock = Time()
+
+    def answer(figis: list[str], call: int) -> Reply:
+        clock.now += openfigi_check.UNKEYED_SPACING
+        return _ok(figis)
+
+    _live(_entries(11), clock, transport=Recorder(answer))
+    assert clock.sleeps == []
+
+
+@pytest.mark.parametrize("field", ["marketSector", "securityType"])
+def test_an_over_long_sector_or_type_fails_its_batch(field: str):
+    item = {"data": [{"name": NAME, "marketSector": "Corp", field: "x" * 513}]}
+    recorder = Recorder(lambda figis, call: Reply(200, {}, json.dumps([item]).encode()))
+    result = run_check(_entries(1), enabled=True, options=Time().options(transport=recorder))
+    assert result.failures == ("check failed: reply shape",)
+
+
+def test_a_not_found_result_is_whole():
+    recorder = Recorder(lambda figis, call: Reply(200, {}, b'[{"warning": "none"}]'))
+    entry = FigiEntry(FIGI, NAME, "aster")
+    result = run_check([entry], enabled=True, options=Time().options(transport=recorder))
+    assert result.results[FIGI] == FigiResult(FIGI, (NAME,), (NOT_FOUND,), None, None, None, None)
+
+
+def test_a_failed_figi_is_whole_with_and_without_a_prior():
+    recorder = Recorder(lambda figis, call: Reply(500, {}, b""))
+    options = Time().options(transport=recorder)
+    entry = FigiEntry(FIGI, NAME, "aster")
+    fresh = run_check([entry], enabled=True, options=options).results[FIGI]
+    assert fresh == FigiResult(FIGI, (NAME,), (), None, None, None, "check failed: HTTP 500")
+    prior = FigiResult(FIGI, ("Old Co",), (NAME_DIFFERS,), "Old Co", "Equity", "Bond", None)
+    again = run_check([entry], enabled=True, previous={FIGI: prior}, options=options).results[FIGI]
+    assert again == FigiResult(
+        FIGI, (NAME,), (NAME_DIFFERS,), "Old Co", "Equity", "Bond", "check failed: HTTP 500"
+    )
+
+
+def test_a_malformed_figi_and_a_skipped_figi_keep_their_prior_fields():
+    prior_bad = FigiResult("not a figi", ("Old",), (NAME_DIFFERS,), "Old", "Equity", "Bond", None)
+    prior_ok = FigiResult(FIGI, (NAME,), (NAME_DIFFERS,), "Seen", "Equity", "Bond", None)
+    entries = [FigiEntry("not a figi", NAME, "a"), FigiEntry(FIGI, NAME, "b")]
+    previous = {"not a figi": prior_bad, FIGI: prior_ok}
+    recorder = Recorder()
+    result = run_check(
+        entries, enabled=True, previous=previous, options=Time().options(transport=recorder)
+    )
+    assert recorder.calls == []
+    assert result.results[FIGI] == prior_ok
+    assert result.results["not a figi"] == FigiResult(
+        "not a figi", (NAME,), (NAME_DIFFERS,), "Old", "Equity", "Bond", "check failed: not a FIGI"
+    )
+
+
+def test_a_malformed_key_keeps_prior_fields_and_reports_ran_and_nothing_sent(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv(KEY_VARIABLE, "abc\n")
+    prior = FigiResult(FIGI, (NAME,), (NAME_DIFFERS,), "Seen", "Equity", "Bond", None)
+    result = run_check(
+        [FigiEntry(FIGI, NAME, "a")],
+        enabled=True,
+        previous={FIGI: prior},
+        options=Time().options(transport=Recorder()),
+    )
+    assert result.ran is True and result.sent == ()
+    assert result.failures == (openfigi_check.KEY_FAILURE,)
+    assert result.results[FIGI] == FigiResult(
+        FIGI, (NAME,), (NAME_DIFFERS,), "Seen", "Equity", "Bond", openfigi_check.KEY_FAILURE
+    )
+
+
+def test_each_warning_names_its_cause(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    caplog.set_level("WARNING")
+    run_check(
+        _entries(1),
+        enabled=True,
+        options=Time().options(transport=Recorder(lambda f, c: Reply(500, {}, b""))),
+    )
+    assert any("batch of 1 FIGIs failed: HTTP 500" in m for m in caplog.messages)
+    caplog.clear()
+    run_check(
+        _entries(25),
+        enabled=True,
+        options=Time().options(transport=Recorder(lambda f, c: Reply(401, {}, b""))),
+    )
+    assert any("stopped (HTTP 401): 15 FIGIs not sent" in m for m in caplog.messages)
+    caplog.clear()
+    monkeypatch.setenv(KEY_VARIABLE, "abc\n")
+    run_check(_entries(1), enabled=True, options=Time().options(transport=Recorder()))
+    assert any("unusable key format" in m and KEY_VARIABLE in m for m in caplog.messages)
+    caplog.clear()
+    monkeypatch.delenv(KEY_VARIABLE)
+    _live(_entries(10_010), Time(), transport=Recorder())
+    assert any("10 FIGIs not sent (cap)" in m for m in caplog.messages)
