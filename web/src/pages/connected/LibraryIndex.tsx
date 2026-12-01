@@ -7,14 +7,14 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { ArrowUp, ChevronDown, FileSearch02, SearchLg } from "@untitledui/icons";
+import { ChevronDown, SearchLg } from "@untitledui/icons";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { Callout } from "@/components/alert/Alert";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
 import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
-import { CleanEmptyState, CleanErrorState, InlineLimitation } from "../../clean-sheet/Limitations";
+import { CleanEmptyState, CleanErrorState } from "../../clean-sheet/Limitations";
 import { useCanStart } from "./startAction";
-import { getLibraryIndex, reportPath, runPathway, type LibraryIndex } from "./publishedReport";
+import { getLibraryIndex, reportPath, runPathway } from "./publishedReport";
 import { isUnreachable } from "./useResource";
 import {
   groupIssuers,
@@ -25,19 +25,26 @@ import {
   type IssuerGroup,
   type SectorSlot,
 } from "./libraryRows/group";
-import { figureChange } from "./libraryRows/FigureMark";
 import { Legend, type LegendColour, type LegendEntry } from "./report/leads/kit/marks/Legend";
-import {
-  disambiguateTimes,
-  FIGURE_KEYS,
-  IssuerRow,
-  ordinal,
-  ROW_COLUMNS,
-  shortPathway,
-} from "./libraryRows/IssuerRow";
+import { disambiguateTimes, ordinal, ROW_GRID, shortPathway } from "./libraryRows/IssuerRow";
+import { ShelfList } from "./libraryRows/ShelfList";
+import { GROUPS, SORTS, type GroupBy, type ShelfIndex, type SortBy } from "./libraryRows/shelf";
 import { asOfDate, shortAsOfDate } from "./runFigures";
 
-type LibraryFilters = { query: string; sector: string; pathway: string; state: string };
+type LibraryFilters = {
+  query: string;
+  sector: string;
+  pathway: string;
+  state: string;
+  sort: SortBy;
+  group: GroupBy;
+};
+
+const oneOf = <T extends string>(
+  choices: readonly { value: T }[],
+  found: string | null,
+  fallback: T,
+) => choices.find(({ value }) => value === found)?.value ?? fallback;
 
 function filtersFromAddress(): LibraryFilters {
   const query = new URLSearchParams(window.location.search);
@@ -46,25 +53,9 @@ function filtersFromAddress(): LibraryFilters {
     sector: query.get("sector") ?? "all",
     pathway: query.get("pathway") ?? "all",
     state: query.get("state") ?? "all",
+    sort: oneOf(SORTS, query.get("sort"), "issuer"),
+    group: oneOf(GROUPS, query.get("group"), "none"),
   };
-}
-
-/** Whether a row draws a tint or an arrow-only cell, which the tint legend explains. */
-function drawsChange({ newest }: IssuerGroup) {
-  return FIGURE_KEYS.some((key) => {
-    const change = figureChange(key, newest.metrics[key]);
-    return (
-      change !== undefined &&
-      (change.kind === "better" ||
-        change.kind === "worse" ||
-        change.sign === 1 ||
-        change.sign === -1)
-    );
-  });
-}
-
-function TintSwatch({ tone }: { tone: "better" | "worse" }) {
-  return <span aria-hidden="true" data-tint-swatch={tone} className="cs-tint-swatch" />;
 }
 
 /** A sector slot as the legend names its colour. */
@@ -75,34 +66,6 @@ const CATEGORY = {
   6: "category-6",
   8: "category-8",
 } as const satisfies Record<SectorSlot, LegendColour>;
-
-/** What a tinted cell, a grey arrow, and the source trace icon mean, in words beside each mark. */
-function TintLegend() {
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-text-secondary">
-      <div role="group" aria-label="Tint colours">
-        <ul className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <li className="inline-flex items-center gap-1.5">
-            <TintSwatch tone="better" />
-            <span>Green: better</span>
-          </li>
-          <li className="inline-flex items-center gap-1.5">
-            <TintSwatch tone="worse" />
-            <span>Orange: worse</span>
-          </li>
-          <li className="inline-flex items-center gap-1.5">
-            <ArrowUp aria-hidden="true" className="size-3 flex-none text-text-secondary" />
-            <span>Grey arrow: no better or worse is drawn</span>
-          </li>
-        </ul>
-      </div>
-      <span className="inline-flex items-center gap-1.5">
-        <FileSearch02 aria-hidden="true" className="size-3.5 flex-none text-text-tertiary" />
-        <span>Source trace</span>
-      </span>
-    </div>
-  );
-}
 
 function FilterSelect({
   label,
@@ -155,6 +118,52 @@ function FilterSelect({
   );
 }
 
+function ChoiceSelect<T extends string>({
+  label,
+  choices,
+  value,
+  onChange,
+}: {
+  label: string;
+  choices: readonly { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const id = useId();
+  return (
+    <div role="group" aria-label={label} className="flex min-w-0 max-w-full items-center gap-1.5">
+      <label
+        htmlFor={id}
+        className="text-xs font-medium whitespace-nowrap text-[var(--cs-ink-muted)]"
+      >
+        {label}
+      </label>
+      <div className="relative flex min-w-0 items-center">
+        <select
+          id={id}
+          aria-label={label}
+          value={value}
+          onChange={(event) => {
+            const chosen = choices.find((choice) => choice.value === event.currentTarget.value);
+            if (chosen) onChange(chosen.value);
+          }}
+          className="cs-filter-select"
+        >
+          {choices.map((choice) => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          aria-hidden="true"
+          className="pointer-events-none absolute right-2 size-4 text-[var(--cs-ink-muted)]"
+        />
+      </div>
+    </div>
+  );
+}
+
 function MatchRuns({
   snapshot,
   groups,
@@ -164,7 +173,7 @@ function MatchRuns({
   filters,
   setFilters,
 }: {
-  snapshot: LibraryIndex;
+  snapshot: ShelfIndex;
   groups: IssuerGroup[];
   rows: IssuerGroup[];
   totalIssuers: number;
@@ -195,7 +204,6 @@ function MatchRuns({
           },
         ]
       : fullLegend;
-  const tinted = rows.some(drawsChange);
   const choose = (change: Partial<LibraryFilters>) => {
     setFilters((previous) => ({ ...previous, ...change }));
   };
@@ -263,7 +271,23 @@ function MatchRuns({
             }}
           />
         )}
-        {(sectorLegend.length > 0 || tinted) && (
+        <ChoiceSelect
+          label="Sort"
+          choices={SORTS}
+          value={filters.sort}
+          onChange={(sort) => {
+            choose({ sort });
+          }}
+        />
+        <ChoiceSelect
+          label="Group"
+          choices={GROUPS}
+          value={filters.group}
+          onChange={(group) => {
+            choose({ group });
+          }}
+        />
+        {sectorLegend.length > 0 && (
           <details className="cs-library-key">
             <summary className="cursor-pointer text-xs text-[var(--cs-ink-secondary)]">
               Colour key
@@ -274,7 +298,6 @@ function MatchRuns({
                   <Legend items={sectorLegend} />
                 </div>
               )}
-              {tinted && <TintLegend />}
             </div>
           </details>
         )}
@@ -293,22 +316,13 @@ function MatchRuns({
           action={{ label: "Show all issuers", onPress: clearFilters }}
         />
       ) : (
-        <div className="grid gap-1.5">
-          <h2 className="sr-only">Issuers</h2>
-          <ul aria-label="Issuers" className="cs-bento-list grid gap-1.5">
-            {rows.map((group) => (
-              <IssuerRow
-                key={group.key}
-                group={group}
-                sectorSlot={slots.get(group.newest.sector)}
-              />
-            ))}
-          </ul>
-          <InlineLimitation label="Decision">
-            The Library shows a committee decision only with a recorded clearance. A report’s
-            Committee decision page shows what the module wrote.
-          </InlineLimitation>
-        </div>
+        <ShelfList
+          rows={rows}
+          sort={filters.sort}
+          groupBy={filters.group}
+          news={snapshot.news}
+          slots={slots}
+        />
       )}
     </div>
   );
@@ -329,7 +343,7 @@ const PROBLEMS = {
 
 /** The library index, asked for again by `retry`; a failure stays on screen until the next answer. */
 function useLibrary() {
-  const [value, setValue] = useState<LibraryIndex | null>();
+  const [value, setValue] = useState<ShelfIndex | null>();
   const [problem, setProblem] = useState<Problem>();
   const [attempts, setAttempts] = useState(0);
   const [retrying, setRetrying] = useState(false);
@@ -340,7 +354,7 @@ function useLibrary() {
       (index) => {
         if (controller.signal.aborted) return;
         retryingRef.current = false;
-        setValue(index);
+        setValue(index as ShelfIndex | null);
         setProblem(undefined);
         setRetrying(false);
       },
@@ -377,8 +391,6 @@ function EmptyLibrary({ readOnly }: { readOnly: boolean }) {
   );
 }
 
-export { resetCardFindings } from "./libraryRows/CreditView";
-
 export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
   const { value, problem, retrying, retry } = useLibrary();
   const [filters, setFilters] = useState<LibraryFilters>(filtersFromAddress);
@@ -401,6 +413,8 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
       sector: filters.sector,
       pathway: filters.pathway,
       state: filters.state,
+      sort: filters.sort === "issuer" ? "" : filters.sort,
+      group: filters.group === "none" ? "" : filters.group,
     };
     address.searchParams.delete("layout");
     for (const [key, value] of Object.entries(values)) {
@@ -522,13 +536,11 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
                 <div className="cs-bento-head">
                   <Skeleton lines={1} />
                 </div>
-                <div
-                  className={`cs-bento-grid grid grid-cols-1 gap-2 sm:grid-cols-2 ${ROW_COLUMNS}`}
-                >
+                <div className={`grid grid-cols-1 gap-2 sm:grid-cols-2 ${ROW_GRID}`}>
                   {[0, 1, 2, 3].map((cell) => (
                     <div
                       key={cell}
-                      className="h-16 rounded-[var(--cs-radius-control)] bg-[var(--cs-surface-muted)]"
+                      className="h-8 rounded-[var(--cs-radius-control)] bg-[var(--cs-surface-muted)]"
                     />
                   ))}
                 </div>

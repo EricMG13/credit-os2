@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useCallback, useEffect, useState, type RefObject } from "react";
 import { serviceText } from "../api";
 import { outputEntries, type Snapshot } from "../publishedReport";
 import { buildCalendar, upcomingCalendarRows } from "../report/Calendar";
@@ -49,33 +49,41 @@ export type NextEventState =
   | { status: "idle" | "loading" | "none" | "unknown" | "failed" }
   | { status: "found"; event: NextEvent };
 
-/** The run's next dated event, read once the row is in view or has been opened (`enabled`) and kept after. */
-export function useNextEvent(
-  folder: string | undefined,
-  enabled: boolean,
-  load: LoadSnapshot,
-): NextEventState {
-  const [state, setState] = useState<{ folder: string; value: NextEventState } | null>(null);
+/**
+ * The next dated event of each report asked for with `want`, read once per folder and kept. The
+ * shelf asks for a row's report when the row comes into view or opens, and for every row's when it
+ * sorts by next event, so the sort and the cell read the same answer.
+ */
+export function useNextEvents(load: LoadSnapshot) {
+  const [wanted, setWanted] = useState<ReadonlySet<string>>(new Set());
+  const [states, setStates] = useState<ReadonlyMap<string, NextEventState>>(new Map());
   useEffect(() => {
-    if (!enabled || !folder) return;
     let current = true;
-    void load(folder)
-      .then((snapshot) => {
-        const event = snapshot ? nextDatedEvent(snapshot, folder) : "unknown";
-        return typeof event === "string"
-          ? ({ status: event } as const)
-          : ({ status: "found", event } as const);
-      })
-      .catch(() => ({ status: "failed" }) as const)
-      .then((value) => {
-        if (current) setState({ folder, value });
-      });
+    for (const folder of wanted) {
+      void load(folder)
+        .then((snapshot) => {
+          const event = snapshot ? nextDatedEvent(snapshot, folder) : "unknown";
+          return typeof event === "string"
+            ? ({ status: event } as const)
+            : ({ status: "found", event } as const);
+        })
+        .catch(() => ({ status: "failed" }) as const)
+        .then((value) => {
+          if (current) setStates((previous) => new Map(previous).set(folder, value));
+        });
+    }
     return () => {
       current = false;
     };
-  }, [folder, enabled, load]);
-  if (!enabled || !folder) return { status: "idle" };
-  return state?.folder === folder ? state.value : { status: "loading" };
+  }, [wanted, load]);
+  const want = useCallback((folder: string) => {
+    setWanted((previous) => (previous.has(folder) ? previous : new Set(previous).add(folder)));
+  }, []);
+  const stateOf = (folder: string | undefined): NextEventState => {
+    if (!folder || !wanted.has(folder)) return { status: "idle" };
+    return states.get(folder) ?? { status: "loading" };
+  };
+  return { stateOf, want };
 }
 
 /**

@@ -105,10 +105,11 @@ describe("a library with a report", () => {
     expect(screen.getByRole("searchbox", { name: "Search issuers" })).toBeVisible();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByRole("heading", { name: "No reports yet" })).toBeNull();
-    // Why no decision is drawn is said once for the list, not in each row.
-    expect(
-      screen.getAllByText(/The Library shows a committee decision only with a recorded clearance/),
-    ).toHaveLength(1);
+    // R18 (spec §7, D-48): the shelf has no decision slot and no metric tiles, so it says nothing
+    // about a decision; Sort and Group are views of the same rows.
+    expect(screen.queryByText(/committee decision/)).toBeNull();
+    expect(screen.getByRole("group", { name: "Sort" })).toBeVisible();
+    expect(screen.getByRole("group", { name: "Group" })).toBeVisible();
     expect(screen.getByText("1 issuer · 1 published")).toBeVisible();
   });
 

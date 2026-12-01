@@ -47,7 +47,7 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-it("draws one sector legend and one tint legend, in words, above the list", async () => {
+it("draws one sector legend in words, above the list, and no tint legend (the shelf has no metric tiles)", async () => {
   serve(
     [
       entry("a", "Alpha", "Food", BETTER_LEVERAGE),
@@ -65,9 +65,8 @@ it("draws one sector legend and one tint legend, in words, above the list", asyn
   expect(entries[1]?.querySelector("circle")).toHaveClass("fill-category-4");
   // The filter chips are the one group named Sector.
   expect(screen.getAllByRole("group", { name: "Sector" })).toHaveLength(1);
-  const tint = screen.getByLabelText("Tint colours");
-  for (const words of ["Green: better", "Orange: worse", "Grey arrow: no better or worse is drawn"])
-    expect(within(tint).getByText(words)).toBeVisible();
+  // R18 (spec §7): rows carry no figures, so no tint legend explains one.
+  expect(screen.queryByLabelText("Tint colours")).toBeNull();
   const dots = document.querySelectorAll<HTMLElement>("[data-sector-dot]");
   expect([...dots].map((dot) => dot.getAttribute("data-sector-slot"))).toEqual(["3", "4"]);
   expect([...dots].every((dot) => (dot.getAttribute("style") ?? "") === "")).toBe(true);
@@ -92,64 +91,6 @@ it("draws neither legend when no row has a sector or a change", async () => {
   render(<ConnectedApp path="/" mode="synthetic" />);
   await screen.findByRole("heading", { name: "Alpha" });
   expect(screen.queryByLabelText("Sector colours")).toBeNull();
-  expect(screen.queryByLabelText("Tint colours")).toBeNull();
-});
-
-it("draws no tint legend for a row whose only change is not a number", async () => {
-  serve(
-    [
-      entry("a", "Alpha", "", {
-        net_leverage: {
-          value: "2.25",
-          unit: "x",
-          period: "FY2026",
-          prior: { value: "3.00", period: "FY2025" },
-          change: "n/a",
-        },
-      }),
-    ],
-    ["a"],
-  );
-  render(<ConnectedApp path="/" mode="synthetic" />);
-  await screen.findByRole("heading", { name: "Alpha" });
-  expect(screen.queryByLabelText("Tint colours")).toBeNull();
-});
-
-it("draws the tint legend as a group around a real list", async () => {
-  serve([entry("a", "Alpha", "", BETTER_LEVERAGE)], ["a"]);
-  render(<ConnectedApp path="/" mode="synthetic" />);
-  fireEvent.click(await screen.findByText("Colour key"));
-  const tint = await screen.findByLabelText("Tint colours");
-  expect(tint.tagName).toBe("DIV");
-  expect(tint).toHaveAttribute("role", "group");
-  const items = within(tint).getAllByRole("listitem");
-  expect(items).toHaveLength(3);
-  for (const li of items) {
-    expect(li.parentElement?.tagName).toBe("UL");
-    expect(li.parentElement).not.toHaveAttribute("role");
-  }
-  const grey = items[2]?.querySelector("svg");
-  expect(grey).toHaveAttribute("aria-hidden", "true");
-  expect(grey).toHaveClass("text-text-secondary");
-});
-
-it("draws no tint legend for a figure that is not stated, even with a prior and a change", async () => {
-  serve(
-    [
-      entry("a", "Alpha", "", {
-        net_leverage: {
-          value: "",
-          unit: "x",
-          period: "FY2026",
-          prior: { value: "3.00", period: "FY2025" },
-          change: "-0.75",
-        },
-      }),
-    ],
-    ["a"],
-  );
-  render(<ConnectedApp path="/" mode="synthetic" />);
-  await screen.findByRole("heading", { name: "Alpha" });
   expect(screen.queryByLabelText("Tint colours")).toBeNull();
 });
 

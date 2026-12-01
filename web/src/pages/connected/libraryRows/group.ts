@@ -112,7 +112,10 @@ function publishedOrderKey(at: string | null | undefined): { ms: number; iso: st
   return { ms: parsed, iso: `${new Date(parsed).toISOString().slice(0, 19)}.${fraction}` };
 }
 
-export function comparePublishedAt(a: string | null | undefined, b: string | null | undefined): number {
+export function comparePublishedAt(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): number {
   const left = publishedOrderKey(a);
   const right = publishedOrderKey(b);
   if (left.ms !== right.ms) return left.ms - right.ms;
@@ -172,7 +175,10 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
         searched: candidates.map(({ catalogue }) => catalogue),
         runsById,
         runStates: new Map(
-          items.map(({ catalogue, run }) => [catalogue.id, runStateOf(run, Boolean(index.preview))]),
+          items.map(({ catalogue, run }) => [
+            catalogue.id,
+            runStateOf(run, Boolean(index.preview)),
+          ]),
         ),
       },
     ];

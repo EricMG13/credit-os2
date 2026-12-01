@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { CatalogueRun, LibraryIndex } from "../publishedReport";
 import { EVENT_HEADERS } from "../visuals/EventLane";
 import { groupIssuers } from "./group";
-import { IssuerRow } from "./IssuerRow";
+import { ShelfList } from "./ShelfList";
 
 afterEach(() => {
   cleanup();
@@ -100,9 +100,7 @@ function drawWith(rows: string[][]) {
   const [group] = groupIssuers(library);
   if (!group) throw new Error("no group");
   render(
-    <ul>
-      <IssuerRow group={group} />
-    </ul>,
+    <ShelfList rows={[group]} sort="issuer" groupBy="none" news={undefined} slots={new Map()} />,
   );
   return screen.getByRole("listitem");
 }
