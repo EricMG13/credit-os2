@@ -152,9 +152,10 @@ it("draws the call: the published credit view, the decisions not shown, confiden
   expect(
     within(call).getByRole("heading", { name: "The call · Fundamental credit" }),
   ).toBeVisible();
+  // docs/rulings/2026-12-01-lead-less-prose.md: the call is always open.
   expect(
     within(call).getByText("Gross leverage rose to 6.53x despite stronger earnings."),
-  ).not.toBeVisible();
+  ).toBeVisible();
   // No decision is drawn: no run records a clearance for one, so each says why.
   expect(screen.queryByText(/Watchlist|Requires more work|Pass with Remediation/)).toBeNull();
   const decisions = within(call).getByLabelText("Decisions");

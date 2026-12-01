@@ -358,7 +358,8 @@ it("shows a retained CP-2 view with trace only in an unverified test preview", a
   expect(within(call).getByText(LEAD)).toBeVisible();
 
   const findings = within(screen.getByRole("region", { name: "Key findings" }));
-  expect(findings.getByText("Cover is thin at 2.1x.")).not.toBeVisible();
+  // docs/rulings/2026-12-01-lead-less-prose.md: the page draws no 2.1x, so it is open.
+  expect(findings.getByText("Cover is thin at 2.1x.")).toBeVisible();
   fireEvent.click(
     within(screen.getByRole("region", { name: "Key findings" })).getByRole("button", {
       name: "Show sources for Key findings 1",
