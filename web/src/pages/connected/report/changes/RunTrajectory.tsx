@@ -111,7 +111,9 @@ export function RunTrajectory({ pack, evidenceHref }: { pack: Pack; evidenceHref
             <select
               className="min-h-8 max-w-full rounded-ds-sm border border-border-control bg-surface-card px-2 text-text-primary"
               value={metric.key}
-              onChange={(event) => setSelected(event.currentTarget.value)}
+              onChange={(event) => {
+                setSelected(event.currentTarget.value);
+              }}
             >
               {series.map(({ key, label }) => (
                 <option key={key} value={key}>
