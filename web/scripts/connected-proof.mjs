@@ -1582,7 +1582,11 @@ async function checkCompactLibrary(page, endpoint, run) {
     line: paragraph.line,
     text: paragraph.text,
   });
-  assert.equal(found.lead.text, "The synthetic issuer shows one observed item.");
+  // R06 keeps the authored metadata and original paragraph together at the raw source locator.
+  assert.equal(
+    found.lead.text,
+    "Lead: One item was observed\nThe synthetic issuer shows one observed item.",
+  );
   assert.ok(Number.isInteger(found.lead.line) && found.lead.line > 0);
   assert.ok(
     JSON.stringify(found.lead).length < 2000,
