@@ -360,6 +360,29 @@ def _stream_usage(raw: bytes) -> tuple[int, int] | None:
 
 
 def _https_forward(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    # Offline proof only: the launcher may opt into a plain-HTTP loopback upstream, which
+    # is needed because the repository transport is https-only by design and the offline
+    # acceptance gate is loopback-only. Restricted to 127.0.0.1/localhost and off by default.
+    if (
+        parts.scheme == "http"
+        and os.environ.get("CREDIT_OS2_METERED_LOOPBACK") == "1"
+        and parts.hostname in ("127.0.0.1", "localhost")
+    ):
+        import http.client
+
+        connection = http.client.HTTPConnection(parts.hostname, parts.port or 80, timeout=30)
+        try:
+            connection.request(
+                "POST", parts.path or "/", body=json.dumps(body).encode(), headers=headers
+            )
+            loopback_response = connection.getresponse()
+            return loopback_response.status, loopback_response.read()
+        finally:
+            connection.close()
+
     from deploy_workflow.model.transport import Request as HttpsRequest
     from deploy_workflow.model.transport import https_transport
 
