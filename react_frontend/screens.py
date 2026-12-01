@@ -88,10 +88,14 @@ _UNDRAWN = "cp-1/coverage-data/undrawn-committed-facilities"
 
 
 def _number(text: object) -> Decimal | None:
-    """An exact figure from written text (the service's plain-amount form), else None."""
-    if not isinstance(text, str) or not text.isascii() or PLAIN_AMOUNT.fullmatch(text) is None:
+    """An exact figure from written text (the service's plain-amount form), else None. One leading
+    `+` is the same positive number, as `coverage_typed.number` reads it (R15-33)."""
+    if not isinstance(text, str) or not text.isascii():
         return None
-    return Decimal(text.replace(",", ""))
+    plain = text[1:] if text.startswith("+") else text
+    if PLAIN_AMOUNT.fullmatch(plain) is None:
+        return None
+    return Decimal(plain.replace(",", ""))
 
 
 class _Reply:
