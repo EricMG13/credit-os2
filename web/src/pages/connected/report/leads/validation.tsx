@@ -1,18 +1,25 @@
 import { useId } from "react";
-import { containsReference, readParagraph, type OutputEntry } from "../../publishedReport";
+import { moduleName } from "../../api";
 import { GapPattern } from "../overview/figureParts";
-import { bottomLine } from "../overview/read";
-import { GapNote } from "../overview/Tile";
-import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
+import { Tile } from "../overview/Tile";
+import { slotSections } from "./foundation/financialSlots";
+import { FigureTile, GapTile } from "./kit/LeadFrame";
+import { GapChip } from "./kit/marks/GapSlot";
 import { svgId } from "./kit/marks/text";
 import { IN_EVIDENCE } from "./kit/reader";
-import type { Lead, LeadProps } from "./types";
+import { slotPassages } from "./kit/slotContent";
+import { MapTile, Trace } from "./parts";
+import { drawsNothing, leadHref, mapOf } from "./read";
+import type { Lead, LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 import {
   clearance,
+  clearanceGap,
+  gapRegister,
   issues,
   moduleIntegrity,
-  remediation,
+  SUPPORT_MAP,
   saidText,
+  writtenCounts,
   type Issue,
   type Issues,
   type Said,
@@ -107,7 +114,13 @@ const FILL = {
   neutral: "fill-surface-card stroke-chart-3",
 } as const;
 
-const KIND_WORD = { gap: "Gap", contradiction: "Contradiction" } as const;
+const KIND_WORD = {
+  gap: "Gap",
+  contradiction: "Contradiction",
+  disposition: "Disposition",
+} as const;
+const CLEARANCE_UNREAD = "This page could not read a clearance status.";
+const REMEDIATION = "Remediation";
 
 /** One issue's mark: a circle for a gap, a square for a contradiction, inked by its severity word. */
 function IssueMark({
@@ -115,7 +128,7 @@ function IssueMark({
   severity,
   counted = true,
 }: {
-  kind: Issue["kind"];
+  kind: Exclude<Issue["kind"], "disposition">;
   severity: Severity;
   /** The mark of a row in the issues list (tests read `data-pip`); the remediation list's is decoration. */
   counted?: boolean;
@@ -149,7 +162,8 @@ function issueWords(value: Said) {
 }
 
 function registerNote(name: string, state: string) {
-  if (state === "absent") return `This page could not read a list of ${name}.`;
+  if (state === "absent" || state === "unreadable")
+    return `This page could not read a list of ${name}.`;
   if (state === "duplicate")
     return `This page found more than one list of ${name} and read none of them.`;
   return null;
@@ -161,75 +175,92 @@ const contradictionsNote = (found: Issues) =>
     ? null
     : registerNote("contradictions", found.contradictions.state);
 
-/** Why no issue is drawn, in words; null when at least one issue is listed. */
-function noIssues(found: Issues) {
-  const { gaps, contradictions, total, placeholders } = found;
-  if (total > 0) return null;
-  const stated = [gaps, contradictions].filter((register) => register.state === "none");
-  if (stated.length === 2) return "No issues are listed.";
-  if (stated.length === 1) {
-    const note = [registerNote("gaps", gaps.state), contradictionsNote(found)].find(
-      (item) => item !== null,
-    );
-    return `No ${gaps.state === "none" ? "gaps" : "contradictions"} are listed. ${note ?? ""}`.trim();
-  }
-  const why = placeholders.length ? ` It reads: ${placeholders.join("; ")}.` : "";
-  return `This page could not read a list of gaps or contradictions.${why}`;
+function placeholderNote(placeholders: Issues["placeholders"]) {
+  return placeholders.length
+    ? ` It reads: ${placeholders.map(({ reason }) => reason).join("; ")}.`
+    : "";
 }
 
-/**
- * The issues, grouped by the severity word as written (each word where it first appears in the
- * handoff), each issue its own row. No count is drawn, in the figure, its label or its table.
- */
-function IssueList({ found }: { found: Issues }) {
-  const none = noIssues(found);
-  if (none !== null) return <GapNote>{none}</GapNote>;
-  const notes = [registerNote("gaps", found.gaps.state), contradictionsNote(found)].filter(
+function registerNotes(found: Issues) {
+  const { gaps, contradictions, placeholders } = found;
+  const why = placeholderNote(placeholders);
+  if (gaps.state === "absent" && contradictions.state === "absent" && !found.mapped)
+    return [`This page could not read a list of gaps or contradictions.${why}`];
+  const missingGaps = registerNote("gaps", gaps.state);
+  return [missingGaps ? `${missingGaps}${why}` : null, contradictionsNote(found)].filter(
     (note) => note !== null,
   );
+}
+
+function emptyRegisters({ gaps, contradictions, total }: Issues) {
+  if (total > 0) return null;
+  if (gaps.state === "none" && contradictions.state === "none") return "No issues are listed.";
+  if (gaps.state === "none") return "No gaps are listed.";
+  return contradictions.state === "none" ? "No contradictions are listed." : null;
+}
+
+/** The review's register rows in the order each severity or disposition first appears. */
+function IssueList({
+  found,
+  notes,
+  href,
+}: {
+  found: Issues;
+  notes: string[];
+  href: ReturnType<typeof leadHref>;
+}) {
+  const empty = emptyRegisters(found);
   return (
     <div className="flex flex-col gap-3">
-      <ul className="flex flex-col gap-4" aria-label="Issues, by severity word">
-        {found.groups.map((group) => (
-          <li
-            key={group.severity.word}
-            data-group={group.severity.word}
-            className="flex min-w-0 flex-col gap-2"
-          >
-            <p className="text-small font-medium text-text-primary wrap-anywhere">
-              {group.severity.word}
-            </p>
-            <ul className="flex min-w-0 flex-col gap-2.5">
-              {group.issues.map((issue) => (
-                <li
-                  key={`${issue.kind}-${String(issue.line)}`}
-                  data-issue={issue.kind}
-                  className="flex min-w-0 gap-3"
-                >
-                  <IssueMark kind={issue.kind} severity={issue.severity} />
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <p className="text-small text-text-primary text-pretty wrap-anywhere">
-                      <span className="text-caption font-medium text-text-tertiary">
-                        {`${KIND_WORD[issue.kind]} · `}
-                      </span>
-                      {issueWords(issue.text) ?? "Not stated"}
-                    </p>
-                    {issueWords(issue.why) && (
-                      <p className="text-caption text-text-secondary text-pretty wrap-anywhere">
-                        {issueWords(issue.why)}
-                      </p>
+      {empty && <p className="text-small text-text-secondary">{empty}</p>}
+      {found.groups.length > 0 && (
+        <ul className="flex flex-col gap-4" aria-label="Issues and dispositions">
+          {found.groups.map((group) => (
+            <li
+              key={group.severity.word}
+              data-group={group.severity.word}
+              className="flex min-w-0 flex-col gap-2"
+            >
+              <p className="text-small font-medium text-text-primary wrap-anywhere">
+                {group.severity.word}
+              </p>
+              <ul className="flex min-w-0 flex-col gap-2.5">
+                {group.issues.map((issue) => (
+                  <li
+                    key={`${issue.kind}-${String(issue.line)}`}
+                    data-issue={issue.kind === "disposition" ? undefined : issue.kind}
+                    data-disposition={issue.kind === "disposition" ? "" : undefined}
+                    className="flex min-w-0 items-start gap-3"
+                  >
+                    {issue.kind !== "disposition" && (
+                      <IssueMark kind={issue.kind} severity={issue.severity} />
                     )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </li>
-        ))}
-      </ul>
+                    <div className="flex min-w-0 max-w-[72ch] flex-1 flex-col gap-0.5">
+                      <p className="text-small text-text-primary text-pretty wrap-anywhere">
+                        <span className="text-caption font-medium text-text-tertiary">
+                          {`${KIND_WORD[issue.kind]} · `}
+                        </span>
+                        {issueWords(issue.text) ?? "Not stated"}
+                      </p>
+                      {issueWords(issue.why) && (
+                        <p className="text-caption text-text-secondary text-pretty wrap-anywhere">
+                          {issueWords(issue.why)}
+                        </p>
+                      )}
+                    </div>
+                    <Trace
+                      href={href(issue.line)}
+                      name={issueWords(issue.text) ?? KIND_WORD[issue.kind]}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
       {notes.map((note) => (
-        <p key={note} className="text-caption text-text-secondary">
-          {note}
-        </p>
+        <GapChip key={note} reason={note} />
       ))}
     </div>
   );
@@ -244,131 +275,217 @@ const issueRows = (found: Issues) =>
     ]),
   );
 
-function ClearanceTile(props: LeadProps) {
+function clearanceSlot(props: LeadProps): ModuleSlotContent {
   const { entry } = props;
-  const verdict = clearance(entry);
+  const reading = clearance(entry);
+  const verdict = reading?.source === "verdict" ? reading : null;
+  const gap = verdict ? null : clearanceGap(entry);
   const found = issues(entry);
+  const notes = registerNotes(found);
   const integrity = moduleIntegrity(entry);
-  if (verdict === null && integrity === null && noIssues(found) !== null)
-    return (
-      <GapTile span={8} label="Clearance" kicker="Clearance">
-        {`This page could not read a clearance status. ${noIssues(found) ?? ""}`.trim()}
-      </GapTile>
-    );
+  // The replay's decision sentence already states the counts. Other formats can state them in
+  // Confidence inputs even when the status is unavailable.
+  const counts = verdict?.decisionSentence ? [] : writtenCounts(entry);
+  const href = leadHref(props);
   const rows = [
     ...(verdict?.status
-      ? [["Status", [verdict.status, verdict.scope ?? ""].join(" ").trim()]]
+      ? [["Status", [verdict.status, verdict.scope].filter(Boolean).join(" ")]]
       : []),
-    ...(verdict?.after ? [["Clearance note", verdict.after]] : []),
+    ...(verdict?.evaluated ? [["Evaluated set", verdict.evaluated]] : []),
+    ...(verdict?.notEvaluated ? [["Not evaluated", verdict.notEvaluated]] : []),
+    ...(verdict?.limit ? [["Scope", verdict.limit]] : []),
+    ...(verdict?.after ? [["Clearance note", verdict.after.text]] : []),
+    ...counts.map(({ severity, value }) => [severity, value]),
     ...issueRows(found),
     ...(integrity?.map((item) => [item.name, item.result]) ?? []),
   ];
-  return (
-    <FigureTile
-      props={props}
-      span={8}
-      label="Clearance"
-      kicker="Evidence validation"
-      title="Clearance"
-      line={verdict?.line}
-      source="the clearance status"
-      table={{
-        caption: "Clearance status, issues and module integrity",
-        headers: ["Item", "Value"],
-        rows,
-      }}
-    >
-      {verdict === null ? (
-        <GapNote>This page could not read a clearance status.</GapNote>
-      ) : verdict.source === "verdict" && verdict.status !== null ? (
-        <div className="flex min-w-0 flex-col gap-2">
-          <div className="flex min-w-0 items-center gap-3">
-            {verdict.shape && <StatusMark shape={verdict.shape} size={32} named />}
-            <div className="flex min-w-0 flex-col">
-              <p
-                className="text-h2 text-text-primary wrap-anywhere"
-                data-clearance={verdict.status}
-              >
-                {verdict.status}
-              </p>
-              {verdict.scope && <p className="text-caption text-text-tertiary">{verdict.scope}</p>}
-            </div>
-          </div>
-          {verdict.notEvaluated && (
-            <p className="text-caption text-text-secondary wrap-anywhere">
-              Not evaluated: {verdict.notEvaluated}
-            </p>
-          )}
-          {verdict.limit && (
-            <p className="text-caption text-text-secondary text-pretty wrap-anywhere">
-              {verdict.limit}
-            </p>
-          )}
-          {verdict.after && (
-            <p className="text-small text-text-secondary text-pretty wrap-anywhere">
-              {verdict.after}
-            </p>
-          )}
-        </div>
-      ) : headerDrawsIt(entry) ? (
-        // The fallback is the bottom line the header just above already draws: not drawn twice.
-        <p className="text-small text-text-secondary">
-          This page could not read a clearance status.
-        </p>
-      ) : (
-        <div className="flex min-w-0 flex-col gap-1">
-          <p className="text-lead text-text-primary text-pretty wrap-anywhere">{verdict.status}</p>
-          <p className="text-caption text-text-tertiary">
-            This page could not read a clearance status; the summary is shown instead.
-          </p>
-        </div>
-      )}
-      <IssueList found={found} />
-      {integrity && (
-        <div className="flex flex-col gap-2 border-t border-border-hairline pt-4">
-          <h4 className="text-small font-medium text-text-primary">Module by module</h4>
-          <ul className="flex flex-wrap gap-2">
-            {integrity.map((item) => (
-              <li
-                key={`${item.name}-${String(item.line)}`}
-                className="flex min-h-8 min-w-0 items-center gap-2 rounded-ds-sm bg-surface-subtle px-3 py-1 text-caption text-text-secondary"
-                data-module-result={item.result}
-              >
-                <StatusMark shape={item.shape} />
-                <span className="min-w-0 wrap-anywhere">
-                  <span className="font-medium text-text-primary">{item.name}</span> · {item.result}
-                  {item.head ? ` (${item.head})` : ""}
-                </span>
-              </li>
+  const registerLines = [found.gaps, found.contradictions].flatMap((register) =>
+    "line" in register ? [register.line] : [],
+  );
+  return {
+    presentation: "tile",
+    indicator: verdict && !notes.length ? undefined : "gap",
+    sectionLines: slotSections(entry, [
+      verdict?.line,
+      gap?.line,
+      ...registerLines,
+      ...(integrity?.map(({ line }) => line) ?? []),
+    ]),
+    content: (
+      <FigureTile
+        props={props}
+        span={12}
+        label="Clearance"
+        kicker={moduleName(entry.output.module, props.run.pathway)}
+        title="Clearance"
+        line={verdict?.line ?? gap?.line ?? found.placeholders[0]?.line}
+        source="the clearance status"
+        table={
+          rows.length
+            ? {
+                caption: "Clearance status, issues and module integrity",
+                headers: ["Item", "Value"],
+                rows,
+              }
+            : undefined
+        }
+      >
+        {verdict ? (
+          <ClearanceStatus verdict={verdict} href={href} />
+        ) : (
+          <GapChip reason={gap?.reason ?? CLEARANCE_UNREAD} />
+        )}
+        {counts.length > 0 && (
+          <dl className="flex flex-wrap gap-x-6 gap-y-2">
+            {counts.map(({ severity, value, line }) => (
+              <div key={severity} className="flex items-center gap-2">
+                <dt className="text-small text-text-secondary">{severity}</dt>
+                <dd className="text-small font-medium text-text-primary tabular-nums">{value}</dd>
+                <Trace href={href(line)} name={`the recorded ${severity.toLowerCase()} count`} />
+              </div>
             ))}
-          </ul>
+          </dl>
+        )}
+        <IssueList found={found} notes={notes} href={href} />
+        {integrity && (
+          <div className="flex flex-col gap-2 border-t border-border-hairline pt-4">
+            <h4 className="text-small font-medium text-text-primary">Module by module</h4>
+            <ul className="flex flex-wrap gap-2">
+              {integrity.map((item) => (
+                <li
+                  key={item.line}
+                  className="flex min-h-8 min-w-0 items-center gap-2 rounded-ds-sm bg-surface-subtle px-3 py-1 text-caption text-text-secondary"
+                  data-module-result={item.result}
+                >
+                  <StatusMark shape={item.shape} />
+                  <span className="min-w-0 wrap-anywhere">
+                    <span className="font-medium text-text-primary">{item.name}</span> ·{" "}
+                    {item.result}
+                    {item.head ? ` (${item.head})` : ""}
+                  </span>
+                  <Trace href={href(item.line)} name={`${item.name} integrity`} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </FigureTile>
+    ),
+  };
+}
+
+function ClearanceStatus({
+  verdict,
+  href,
+}: {
+  verdict: NonNullable<ReturnType<typeof clearance>>;
+  href: ReturnType<typeof leadHref>;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 items-center gap-3">
+        {verdict.shape && <StatusMark shape={verdict.shape} size={32} named />}
+        <div className="flex min-w-0 flex-col">
+          <p className="text-h2 text-text-primary wrap-anywhere" data-clearance={verdict.status}>
+            {verdict.status}
+          </p>
+          {verdict.scope && <p className="text-caption text-text-tertiary">{verdict.scope}</p>}
+        </div>
+      </div>
+      {verdict.evaluated && (
+        <p className="text-caption text-text-secondary wrap-anywhere">
+          Evaluated set: {verdict.evaluated}
+        </p>
+      )}
+      {verdict.notEvaluated && (
+        <p className="text-caption text-text-secondary wrap-anywhere">
+          Not evaluated: {verdict.notEvaluated}
+        </p>
+      )}
+      {verdict.limit && (
+        <p className="text-caption text-text-secondary text-pretty wrap-anywhere">
+          {verdict.limit}
+        </p>
+      )}
+      {verdict.after && (
+        <div className="flex max-w-[72ch] items-start gap-3">
+          <p className="min-w-0 text-small text-text-secondary text-pretty wrap-anywhere">
+            {verdict.after.text}
+          </p>
+          <Trace href={href(verdict.after.line)} name="the clearance note" />
         </div>
       )}
-    </FigureTile>
+    </div>
   );
 }
 
-function RemediationTile(props: LeadProps) {
+function remediationSlot(props: LeadProps): ModuleSlotContent {
   const { entry } = props;
-  const found = issues(entry);
-  const list = remediation(entry);
-  const listed = found.gaps.state === "rows" ? found.gaps : null;
-  if (list === null)
-    return (
-      <GapTile span={4} label="Remediation" kicker="Remediation">
-        {found.gaps.state === "none"
-          ? "No gap actions are listed."
-          : "This page could not read the actions for the gaps."}
-      </GapTile>
-    );
+  const { gaps, placeholders } = gapRegister(entry);
+  const title = REMEDIATION;
+  if (gaps.state === "rows")
+    return {
+      presentation: "tile",
+      sectionLines: slotSections(entry, [gaps.line]),
+      content: <RemediationTile lead={props} line={gaps.line} list={gaps.issues} />,
+    };
+  if (gaps.state === "none")
+    return {
+      presentation: "tile",
+      sectionLines: slotSections(entry, [gaps.line]),
+      content: (
+        <Tile
+          span={12}
+          label={title}
+          title={title}
+          trace={<Trace href={leadHref(props)(gaps.line)} name="the gap action register" />}
+          className="cs-mod-card"
+        >
+          <p className="text-small text-text-secondary">No gap actions are listed.</p>
+        </Tile>
+      ),
+    };
+
+  const reason =
+    gaps.state === "duplicate"
+      ? "This page found more than one list of gap actions and read none of them."
+      : `This page could not read the actions for the gaps.${placeholderNote(placeholders)}`;
+  const line = gaps.state === "unreadable" ? gaps.line : placeholders[0]?.line;
+  return {
+    presentation: "tile",
+    indicator: "gap",
+    sectionLines: slotSections(entry, [gaps.state === "unreadable" ? gaps.line : undefined]),
+    content:
+      line === undefined ? (
+        <GapTile span={12} label={title} kicker={title}>
+          {reason}
+        </GapTile>
+      ) : (
+        <FigureTile
+          props={props}
+          span={12}
+          label={title}
+          kicker={moduleName(entry.output.module, props.run.pathway)}
+          title={title}
+          line={line}
+          source="the gap action register"
+        >
+          <GapChip reason={reason} />
+        </FigureTile>
+      ),
+  };
+}
+
+function RemediationTile({ lead, line, list }: { lead: LeadProps; line: number; list: Issue[] }) {
+  const href = leadHref(lead);
   return (
     <FigureTile
-      props={props}
-      span={4}
-      label="Remediation"
-      kicker="Actions, in the order stated"
-      title="Remediation"
-      line={listed?.line}
+      props={lead}
+      span={12}
+      label={REMEDIATION}
+      kicker={moduleName(lead.entry.output.module, lead.run.pathway)}
+      title={REMEDIATION}
+      line={line}
       source="the remediation list"
       table={{
         caption: "Remediation actions, in the order stated",
@@ -388,9 +505,13 @@ function RemediationTile(props: LeadProps) {
             data-severity={issue.severity.word}
             data-action-line={issue.line}
           >
-            <IssueMark kind="gap" severity={issue.severity} counted={false} />
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <p className="text-caption font-medium text-text-tertiary">{issue.severity.word}</p>
+            {issue.kind !== "disposition" && (
+              <IssueMark kind="gap" severity={issue.severity} counted={false} />
+            )}
+            <div className="flex min-w-0 max-w-[72ch] flex-1 flex-col gap-0.5">
+              <p className="text-caption font-medium text-text-tertiary wrap-anywhere">
+                {issue.severity.word}
+              </p>
               {issue.action?.kind === "text" ? (
                 <p className="text-small text-text-primary text-pretty wrap-anywhere">
                   {issue.action.text}
@@ -410,6 +531,10 @@ function RemediationTile(props: LeadProps) {
                 </p>
               )}
             </div>
+            <Trace
+              href={href(issue.line)}
+              name={`remediation of ${issueWords(issue.text) ?? "this item"}`}
+            />
           </li>
         ))}
       </ol>
@@ -417,29 +542,48 @@ function RemediationTile(props: LeadProps) {
   );
 }
 
-/** CP-5: the clearance status, the issues listed by severity word, the module's remediation actions. */
-/**
- * Whether the module header already draws the paragraph the status falls back to: the bottom
- * line's first paragraph, when it has words of its own and names no source.
- */
-function headerDrawsIt(entry: OutputEntry) {
-  const text = bottomLine(entry)[0]?.text ?? "";
-  return readParagraph(text).body !== "" && !containsReference(text);
+const MAP_TITLE = "Support and contradiction map";
+
+function supportMapSlot(lead: LeadProps): ModuleSlotContent | null {
+  const map = mapOf(lead.entry, SUPPORT_MAP);
+  if (map.state === "absent") return slotPassages(lead, [`map: ${SUPPORT_MAP}`]);
+  return {
+    presentation: "tile",
+    indicator: map.state === "gap" ? "gap" : undefined,
+    sectionLines: slotSections(lead.entry, [map.line]),
+    content: (
+      <MapTile
+        map={map}
+        span={12}
+        label={MAP_TITLE}
+        title={MAP_TITLE}
+        href={leadHref(lead)}
+        absent="No support or contradiction relationships were supplied."
+        typeColours
+      />
+    ),
+  };
 }
 
-function Clearance(props: LeadProps) {
-  return (
-    <LeadFrame props={props}>
-      <div className="cs-lead-screening min-w-0 self-start lg:col-span-8">
-        <ClearanceTile {...props} />
-      </div>
-      <div className="cs-lead-screening min-w-0 self-start lg:col-span-4">
-        <RemediationTile {...props} />
-      </div>
-    </LeadFrame>
-  );
-}
+const SLOTS: readonly ModuleSlot[] = [
+  { id: "clearance", label: "Clearance", title: "Clearance", read: clearanceSlot },
+  { id: "remediation", label: REMEDIATION, title: REMEDIATION, read: remediationSlot },
+  { id: "support-map", label: "Support map", title: MAP_TITLE, read: supportMapSlot },
+  {
+    id: "findings",
+    label: "Findings",
+    title: "Findings",
+    read: (lead) =>
+      slotPassages(lead, [
+        "key findings",
+        "contrary evidence",
+        "contrary evidence and what would change the view",
+      ]),
+  },
+];
 
-/** This lead draws no typed figure, event lane or map: the module frame keeps drawing them all. */
-export const ClearanceLead: Lead = Clearance;
-ClearanceLead.draws = [];
+export const ClearanceLead: Lead = () => null;
+ClearanceLead.slots = SLOTS.map((slot) => ({
+  ...slot,
+  read: (lead) => (drawsNothing(lead.entry) ? null : slot.read(lead)),
+}));

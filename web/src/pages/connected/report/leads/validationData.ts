@@ -2,7 +2,8 @@ import { readParagraph, type OutputEntry, type Row, type Table } from "../../pub
 import { bottomLine } from "../overview/read";
 import { readCell } from "./kit/numbers";
 import { IN_EVIDENCE, reasonText, safeText as readerSafe } from "./kit/reader";
-import { allTables } from "./kit/tables";
+import { allTables, rowLabelled, tableUnder } from "./kit/tables";
+import { mapOf } from "./read";
 
 /** A handoff's words for a working page; null when they name a source (the trace control has it). */
 function safeText(text: string): string | null {
@@ -86,7 +87,7 @@ function severityOf(cell: string | undefined): Severity {
 // The two issue registers
 
 export type Issue = {
-  kind: "gap" | "contradiction";
+  kind: "gap" | "contradiction" | "disposition";
   severity: Severity;
   line: number;
   /** What the issue is: the gap's or the contradiction's own cell. */
@@ -101,7 +102,12 @@ export type Issue = {
 type Register =
   | { state: "rows"; issues: Issue[]; line: number }
   | { state: "none"; reason: string | null; line: number }
+  | { state: "unreadable"; line: number }
   | { state: "absent" | "duplicate" };
+
+/** Dispositions the legacy mixed register states separately from its integrity exceptions. */
+const PRESERVED_DISPOSITION =
+  /^(?:preserved\b|existing decision restrictions preserved\b|review boundary\b)/i;
 
 /** The headings a register is written under, and the column each part of an issue is read from. */
 type Spec = {
@@ -179,7 +185,7 @@ function affectedOf(cell: string | undefined, whole = false): Issue["affected"] 
     .filter(Boolean);
 }
 
-function readRegister(entry: OutputEntry, specs: Spec[], kind: Issue["kind"]): Register {
+function readRegister(entry: OutputEntry, specs: Spec[], kind: "gap" | "contradiction"): Register {
   const located = specs.map((item) => ({ item, found: locate(entry, item.headers) }));
   const hit = located.find(({ found }) => found.state !== "absent") ?? located[0];
   const found = hit?.found;
@@ -190,21 +196,29 @@ function readRegister(entry: OutputEntry, specs: Spec[], kind: Issue["kind"]): R
   const rows = table.rows.filter((row) => !noneRow(row));
   const [none] = table.rows.filter(noneRow);
   if (rows.length === 0)
-    return { state: "none", reason: none ? reasonOf(none) : null, line: table.line };
+    return none
+      ? { state: "none", reason: reasonOf(none), line: none.line }
+      : { state: "unreadable", line: table.line };
   return {
     state: "rows",
     line: table.line,
-    issues: rows.map((row) => ({
-      kind,
-      severity: severityOf(cellAt(table, row, spec.severity)),
-      line: row.line,
-      text: said(cellAt(table, row, spec.text)),
-      why: said(cellAt(table, row, spec.why)),
-      action: spec.action ? said(cellAt(table, row, spec.action)) : null,
-      affected: spec.affected
-        ? affectedOf(cellAt(table, row, spec.affected), spec.affectedWhole)
-        : null,
-    })),
+    issues: rows.map((row) => {
+      const severity = severityOf(cellAt(table, row, spec.severity));
+      return {
+        kind:
+          spec.severity === "Severity or disposition" && PRESERVED_DISPOSITION.test(severity.word)
+            ? "disposition"
+            : kind,
+        severity,
+        line: row.line,
+        text: said(cellAt(table, row, spec.text)),
+        why: said(cellAt(table, row, spec.why)),
+        action: spec.action ? said(cellAt(table, row, spec.action)) : null,
+        affected: spec.affected
+          ? affectedOf(cellAt(table, row, spec.affected), spec.affectedWhole)
+          : null,
+      };
+    }),
   };
 }
 
@@ -223,31 +237,38 @@ export type Issues = {
   /** The module wrote its map of support and contradiction (drawn on the page), whatever registers it wrote. */
   mapped: boolean;
   /** The reasons stated by a synthetic `Item | Value` register placeholder, when there is one. */
-  placeholders: string[];
+  placeholders: RegisterGap[];
 };
 
-/**
- * `Item | Value` registers that only say `Not supplied: …`: the synthetic shape. They are no issue
- * register; their reason is shown, and no count is drawn from them.
- */
-function placeholderReasons(entry: OutputEntry) {
+type RegisterGap = { line: number; reason: string };
+
+/** Placeholder registers state a gap. They do not enumerate issues or supply a count. */
+function registerGaps(entry: OutputEntry) {
   const reasons = allTables(entry).flatMap(({ heading, table }) => {
     const [row] = table.rows;
     const [label, value] = table.headers;
     if (table.headers.length !== 2 || label !== "Item" || value !== "Value") return [];
     if (!/register/i.test(heading) || table.rows.length !== 1 || !row) return [];
     const stated = said(row.cells[1]);
-    return stated.kind === "gap" ? [stated.reason] : [];
+    return stated.kind === "gap" ? [{ line: row.line, reason: stated.reason }] : [];
   });
-  return [...new Set(reasons)];
+  const first = new Map<string, RegisterGap>();
+  for (const gap of reasons) {
+    if (!first.has(gap.reason)) first.set(gap.reason, gap);
+  }
+  return [...first.values()];
 }
 
-const MAP_HEADERS = ["From", "Relationship", "Edge type", "To", "Evidence"];
+export const SUPPORT_MAP = "support and contradiction";
 
 const lineOf = (register: Register) => ("line" in register ? register.line : Infinity);
 
+export function gapRegister(entry: OutputEntry) {
+  return { gaps: readRegister(entry, GAP_SPECS, "gap"), placeholders: registerGaps(entry) };
+}
+
 export function issues(entry: OutputEntry): Issues {
-  const gaps = readRegister(entry, GAP_SPECS, "gap");
+  const { gaps, placeholders } = gapRegister(entry);
   const contradictions = readRegister(entry, CONTRADICTION_SPECS, "contradiction");
   // The handoff's own order: the register written first comes first, then each severity word where
   // it first appears. No ranking of our own.
@@ -266,19 +287,24 @@ export function issues(entry: OutputEntry): Issues {
     contradictions,
     groups: [...words.values()],
     total: listed.length,
-    mapped: locate(entry, MAP_HEADERS).state === "found",
-    placeholders: placeholderReasons(entry),
+    mapped: mapOf(entry, SUPPORT_MAP).state !== "absent",
+    placeholders,
   };
-}
-
-/** The gaps register's actions in the handoff's own order. */
-export function remediation(entry: OutputEntry) {
-  const { gaps } = issues(entry);
-  return gaps.state === "rows" ? gaps.issues : null;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Clearance verdict
+
+/** Exact counts from the review's own confidence table, including explicit zeros. */
+export function writtenCounts(entry: OutputEntry) {
+  const table = tableUnder(entry, "Confidence inputs");
+  if (table?.headers.join("|") !== "Input|Value") return [];
+  return KNOWN_SEVERITY.flatMap((severity) => {
+    const row = rowLabelled(table, severity);
+    const value = row?.cells[1]?.trim();
+    return row && value && /^\d+$/.test(value) ? [{ severity, value, line: row.line }] : [];
+  });
+}
 
 export type Shape = "filled" | "half" | "slash" | "ring";
 
@@ -286,11 +312,13 @@ export type Clearance = {
   /** The status as the verdict row wrote it, without the "over the evaluated set" scope. */
   status: string | null;
   scope: string | null;
+  evaluated: string | null;
   notEvaluated: string | null;
   limit: string | null;
   /** The paragraph the module wrote directly under its decision sentence, as written. */
-  after: string | null;
+  after: { text: string; line: number } | null;
   shape: Shape | null;
+  decisionSentence?: true;
   source: "verdict" | "bottom line";
   line: number;
 };
@@ -319,8 +347,13 @@ function verdictRows(entry: OutputEntry) {
   return found.length === 1 && only ? only.table : null;
 }
 
-const row = (table: Table, label: string) =>
-  table.rows.find((candidate) => (candidate.cells[0] ?? "").trim() === label);
+export function clearanceGap(entry: OutputEntry) {
+  const verdict = verdictRows(entry);
+  const status = verdict && rowLabelled(verdict, "Status");
+  if (!status) return null;
+  const value = said(status.cells[1]);
+  return value.kind === "gap" ? { line: status.line, reason: saidText(value) } : null;
+}
 
 const DECISION = /^CLEARANCE DECISION:\s*([^.]+)\.\s*(.*)$/is;
 
@@ -336,12 +369,14 @@ function clearanceSentence(entry: OutputEntry): Clearance | null {
       const next = blocks[at + 1];
       const after = next?.type === "text" ? safeText(readParagraph(next.text).body) : null;
       return {
-        after,
+        after: after && next ? { text: after, line: next.line } : null,
         status,
         scope: null,
+        evaluated: null,
         notEvaluated: null,
         limit: rest ? safeText(rest) : null,
         shape: shapeOf(status),
+        decisionSentence: true,
         source: "verdict",
         line: block.line,
       };
@@ -352,18 +387,19 @@ function clearanceSentence(entry: OutputEntry): Clearance | null {
 /** The clearance as the verdict states it; else the module's first bottom-line sentence; else null. */
 export function clearance(entry: OutputEntry): Clearance | null {
   const verdict = verdictRows(entry);
-  const status = verdict && row(verdict, "Status");
+  const status = verdict && rowLabelled(verdict, "Status");
   const stated = status && said(status.cells[1]);
   if (verdict && status && stated?.kind === "text") {
     const word = stated.text.replace(SCOPE_SUFFIX, "").trim();
     const detail = (label: string) => {
-      const value = said(row(verdict, label)?.cells[1]);
+      const value = said(rowLabelled(verdict, label)?.cells[1]);
       return value.kind === "text" ? value.text : null;
     };
     const outside = detail("Not evaluated");
     return {
       status: word === "" ? stated.text : word,
       scope: SCOPE_SUFFIX.test(stated.text) ? "over the evaluated set" : null,
+      evaluated: detail("Evaluated set"),
       notEvaluated: outside !== null && outside.toLowerCase() !== "none" ? outside : null,
       limit: detail("Scope"),
       after: null,
@@ -381,6 +417,7 @@ export function clearance(entry: OutputEntry): Clearance | null {
     return {
       status: opening,
       scope: null,
+      evaluated: null,
       notEvaluated: null,
       limit: null,
       after: null,
