@@ -982,18 +982,18 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Review Lows left open: the stress panels draw "No figure" for the stated FCF / debt fractions (the values are in the notes beneath); the foreign-currency gap is found by keyword; the leading-multiple pattern and `NET_LEVERAGE` exist in more than one file; `forwardPath` finds forecast columns by label though the model flags them.
 - Not verified: no confidence-review or rewrite-tournament of the diff; trace drawers and most of the Evidence page; widths below 1024; any run but this replay; the Python suite beyond the launcher tests the merge touched (113 pass).
 
-## 2026-12-01 — Redo R03 follow-up · Published Changes
+## 2026-12-01 — Redo Changes · Pinned comparison and trajectory
 
-- Base `6e3d952d71914d8c3102d63231730f9fdf847eb1`, tested `a5e7a321bc72b1bcd738d6e4c6235dd36c288b29`.
-- The run switcher uses the compact month, lists the issuer's completed runs and opens the current
-  report's Changes for the pinned prior. The report labels both pathways for a cross-pathway pair.
-- The original scoped endpoint dropped the accepted cross-pathway prior. The regression now covers
-  the accepted /4 pair, the older same-pathway pair, disallowed older cross-pathway packs and custom
-  mismatches. The confidence review traced both run identities to the verified publication and checked
-  missing comparisons, duplicates and unrelated issuers. The inline rewrite review kept the identity
-  check at the scoped projection and reused the report's validated comparison in the menu.
-- 131 focused Python and 573 web tests passed. The quality gate, build, scoped lint and unused-code
-  check passed. Chrome and Edge at 1024, 1280 and 1440 px opened Changes by keyboard using a synthetic
-  pack accepted by the real publisher. It showed both dates and pathways and the written CP-8 verdict
-  verbatim. Impeccable's source detector returned no findings and the captures were inspected in-chat.
-  The proof used a local fixture and zero metered spend. Evidence is recorded with N-54.
+- Main base `6e3d952d71914d8c3102d63231730f9fdf847eb1`. Switcher tested at
+  `a5e7a321bc72b1bcd738d6e4c6235dd36c288b29`. Trajectory tested at
+  `51ac446c428ab6196f9a1dc698c671948444f19c` on local stack base `ce7d83be6`.
+- The switcher opens the current report's pinned earlier comparison and labels both pathways.
+  Six offline Chrome and Edge checks confirmed the dates, scope and exact CP-8 verdict. The Python
+  regression covers valid /4, older same-pathway, invalid older cross-pathway and custom mismatches.
+- Two synthetic /4 packs passed the actual publisher. Twelve Chrome and Edge views at 1024, 1280
+  and 1440 px verified chronology, overflow, currency separation, a chart gap, written zero,
+  exact periods and trace sources, and focus restoration. The Impeccable detector returned no
+  findings. Rendered review aligned the date header and rechecked it in both browsers.
+- Confidence review checked scope, missing and older runs, exact figures and comparable periods.
+  Inline rewrite review kept one projection and reused the shared Sparkline and trace pane. Quality,
+  build and lint passed. Tests passed (131 Python and 573 web switcher, 96 and 217 trajectory). N-54/N-55. USD 0.
