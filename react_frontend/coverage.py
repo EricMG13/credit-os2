@@ -601,6 +601,12 @@ def coverage(
         matched = coverage_periods.match_label(fact["period"] or "", ends)
         if matched is not None and (fact.get("typed") or "mappedFrom" in fact):
             fact["group"] = where[(fact["issuer"], matched)][0]
+    refused = {
+        str(text).split(": context not used", 1)[0]
+        for text in snapshot["catalogue"].get("issues") or ()
+        if ": context not used" in str(text)
+    }
+    unread = {key for key, run in newest_run.items() if records[run]["folder"] in refused}
     market = (
         None
         if desk is None
@@ -609,9 +615,12 @@ def coverage(
             desk.bands(),
             market_desk.issuer_identities(snapshot, signal_root),
             start,
+            unread,
         )
     )
-    buckets = {k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()}
+    # Rating bucket order (R15-6): the market's, else the run-start composite's.
+    buckets = {key: coverage_market.run_start_bucket(rows) for key, rows in start.items()}
+    buckets.update({k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()})
     ordered = sorted(issuers.values(), key=lambda item: str(item["name"]).casefold())
     return {
         "columns": cols,

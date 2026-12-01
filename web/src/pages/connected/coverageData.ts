@@ -20,7 +20,7 @@ export type Cell = {
 };
 /** A typed module's state in the issuer's newest run (R15-10): `typed`, `not in this run`
  * (the module ran, no typed table), `not in pathway`, `unreadable`, or the cell's own state. */
-export type TypedState = {
+type TypedState = {
   state: string;
   reason?: string;
   unknownFields?: number;
@@ -88,7 +88,7 @@ export type Fact = {
   output: string;
   sha256: string;
 };
-export type PeriodGroup = {
+type PeriodGroup = {
   id: string;
   kind: string;
   year: number;
@@ -99,15 +99,15 @@ export type PeriodGroup = {
   /** Set where the members' period ends fall in different months. */
   note?: string;
 };
-export type PeriodGroups = {
+type PeriodGroups = {
   groups: readonly PeriodGroup[];
   leftOut: readonly { issuer: string; name: string; period: string | null; reason: string }[];
   /** The group that opens: the most issuers; a tie goes to the newest. */
   opens: string | null;
 };
 /** A market value as the file wrote it; `unit` is the measure's written unit (R15-17). */
-export type MarketValue = { text?: string; missing?: boolean; unit?: string };
-export type MarketInstrument = {
+type MarketValue = { text?: string; missing?: boolean; unit?: string };
+type MarketInstrument = {
   issuer: string;
   line: number;
   instrument: string;
@@ -126,30 +126,32 @@ export type MarketInstrument = {
   dm: MarketValue;
   spread: MarketValue;
 };
-export type IssuerRating = {
+type IssuerRating = {
   composite: string;
   bucket: string;
+  /** "context not read" when the run's context was refused, so none could be entered. */
+  reason?: string;
   /** "market", "entered at run start", or null when none. */
   source: string | null;
   instrument: string | null;
   agencies: readonly { agency: string; rating: string; date: string | null }[];
   unmapped: readonly { agency: string; rating: string; reason: string }[];
 };
-export type Market = {
+type Market = {
   readAt: string | null;
   stale: boolean;
   bands: Record<string, readonly number[]>;
   instruments: readonly MarketInstrument[];
   issuers: Record<string, IssuerRating>;
 };
-export type PeerEntry = {
+type PeerEntry = {
   issuer: string;
   name: string;
   named: boolean;
   netLeverage: string | null;
 };
 /** Period group id, then issuer key, to that issuer's three nearest peers. */
-export type Peers = Record<
+type Peers = Record<
   string,
   Record<string, { computed: boolean; fewer: boolean; netLeverage: string | null; peers: readonly PeerEntry[] }>
 >;

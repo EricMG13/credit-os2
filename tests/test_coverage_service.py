@@ -6,27 +6,25 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from deploy_workflow.market_file import read_market_file
+import pytest
+
 from react_frontend import coverage
-from react_frontend.market import DEFAULT_BANDS, Snapshot
+from react_frontend.market import Desk, Options
 
 CSV = Path(__file__).parent / "fixtures" / "coverage" / "m3-synthetic-market.csv"
 
 
-class _Desk:
-    """The two reads the service makes of the market desk, over a fixed snapshot."""
-
-    def __init__(self, snapshot: Snapshot) -> None:
-        self._snapshot = snapshot
-
-    def snapshot(self) -> Snapshot:
-        return self._snapshot
-
-    def bands(self) -> dict[str, tuple[float, float]]:
-        return dict(DEFAULT_BANDS)
+def _desk(root: Path, *, read: bool) -> Desk:
+    """A real desk over a tmp dir; with `read` it has read the synthetic market file once."""
+    desk = Desk(root, lambda: datetime(2026, 12, 1, 12, tzinfo=UTC))
+    if read:
+        desk.configure(Options(path=str(CSV), interval_minutes=60, enabled=True))
+        desk.refresh_due()
+    return desk
 
 
 def _publication() -> dict[str, Any]:
@@ -77,22 +75,60 @@ def _publication() -> dict[str, Any]:
     }
 
 
-def test_reply_carries_market_ratings_peers_and_no_path() -> None:
+def test_reply_carries_market_ratings_peers_and_no_path(tmp_path: Path) -> None:
     publication = _publication()
     before = copy.deepcopy(publication)
-    desk = _Desk(Snapshot("2026-12-01T12:00:00+00:00", False, read_market_file(CSV)))
-    reply = coverage.coverage(publication, desk=desk)  # type: ignore[arg-type]
+    desk = _desk(tmp_path, read=True)
+    reply = coverage.coverage(publication, desk=desk, signal_root=tmp_path)
     assert reply is not None and reply["market"] is not None
+    assert reply["market"]["readAt"] == "2026-12-01T12:00:00+00:00"
     rating = reply["market"]["issuers"]
     assert rating["id:northbridge"]["composite"] == "B"  # the market row's B1 / B
     assert rating["id:northbridge"]["source"] == "market"
     assert rating["id:vsat"]["composite"] == "NR"
-    assert "peers" in reply
+    assert reply["peers"] == {}  # no issuer states a period, so no group and no peers
     text = json.dumps(reply)
-    assert str(CSV) not in text and "m3-synthetic" not in text and ".csv" not in text
+    for leak in (str(CSV), str(tmp_path), "m3-synthetic", ".csv", ".sqlite"):
+        assert leak not in text
     assert publication == before  # the cached publication is not mutated
 
 
-def test_without_a_desk_market_is_null_and_run_start_rating_is_not_sent_as_market() -> None:
+def test_without_a_desk_market_is_null_and_peers_still_answer() -> None:
     reply = coverage.coverage(_publication())
     assert reply is not None and reply["market"] is None
+    assert reply["peers"] == {}
+
+
+def test_desk_before_any_read_falls_back_to_the_run_start_rating(tmp_path: Path) -> None:
+    reply = coverage.coverage(
+        _publication(), desk=_desk(tmp_path, read=False), signal_root=tmp_path
+    )
+    assert reply is not None and reply["market"] is not None
+    nb = reply["market"]["issuers"]["id:northbridge"]  # Moody's B1 entered 2025-02-28 -> B+
+    assert (nb["composite"], nb["source"]) == ("B+", "entered at run start")
+    assert nb["agencies"] == [{"agency": "Moody's", "rating": "B1", "date": "2025-02-28"}]
+    assert "reason" not in reply["market"]["issuers"]["id:vsat"]  # none entered is not a refusal
+
+
+def test_a_refused_context_says_so_instead_of_a_bare_nr(tmp_path: Path) -> None:
+    publication = _publication()
+    publication["catalogue"]["issues"] = ["vs1: context not used (not valid JSON)"]
+    reply = coverage.coverage(publication, desk=_desk(tmp_path, read=False), signal_root=tmp_path)
+    assert reply is not None and reply["market"] is not None
+    vsat = reply["market"]["issuers"]["id:vsat"]
+    assert (vsat["composite"], vsat["source"], vsat["reason"]) == ("NR", None, "context not read")
+    assert "reason" not in reply["market"]["issuers"]["id:northbridge"]
+
+
+def test_peers_rate_bucket_falls_back_to_the_run_start_composite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def spy(*args: Any) -> dict[str, Any]:
+        seen["buckets"] = args[3]
+        return {}
+
+    monkeypatch.setattr(coverage.coverage_peers, "peers_reply", spy)
+    assert coverage.coverage(_publication()) is not None  # preview: no desk, no market
+    assert seen["buckets"] == {"id:northbridge": "B", "id:vsat": "NR"}  # B+ -> bucket B

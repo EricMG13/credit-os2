@@ -8,7 +8,7 @@ path and read history never enter the reply."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -166,9 +166,13 @@ def _senior(
     return best[0]
 
 
+NOT_READ = "context not read"
+
+
 def _issuer_rating(
     own: list[tuple[dict[str, Any], tuple[int, Decimal | None]]],
     entered: Sequence[Mapping[str, str]],
+    unread: bool = False,
 ) -> dict[str, Any]:
     picked = _senior(own)
     if picked is not None:
@@ -189,7 +193,7 @@ def _issuer_rating(
         if r.get("scope") == "issuer" and r.get("rating")
     ]
     agencies, unmapped, combined = _mapped(written)
-    return {
+    out: dict[str, Any] = {
         "composite": combined,
         "bucket": bucket(combined) if combined != NR else NR,
         "source": RUN_START if combined != NR else None,
@@ -197,6 +201,14 @@ def _issuer_rating(
         "agencies": agencies,
         "unmapped": unmapped,
     }
+    if unread and combined == NR:
+        out["reason"] = NOT_READ  # The run's context was refused, which is not "none entered".
+    return out
+
+
+def run_start_bucket(entered: Sequence[Mapping[str, str]]) -> str:
+    """The rating bucket of a run's entered issuer ratings alone (NR when none map)."""
+    return str(_issuer_rating([], entered)["bucket"])
 
 
 def market_reply(
@@ -204,12 +216,14 @@ def market_reply(
     bands: Mapping[str, Sequence[float]],
     identities: Sequence[MarketIssuer],
     run_start_ratings: Mapping[str, Sequence[Mapping[str, str]]],
+    unread: Collection[str] = (),
 ) -> dict[str, Any]:
     """The reply's `market`: matched instruments, each issuer's rating, the temperature bands.
 
     `snapshot` is the desk's `Snapshot`; `identities` come from `market.issuer_identities`;
     `run_start_ratings` maps an issuer key to its newest run's context `ratings` (keys `agency`,
-    `scope`, `rating`, `outlook`, `as_of`; R15-20)."""
+    `scope`, `rating`, `outlook`, `as_of`; R15-20); `unread` the issuer keys whose newest
+    run's pinned context was refused; those with no rating say `reason: "context not read"`."""
     matched = match_market_rows(snapshot.rows, identities)
     held: dict[str, list[tuple[dict[str, Any], tuple[int, Decimal | None]]]] = {}
     flat: list[dict[str, Any]] = []  # file order
@@ -224,7 +238,9 @@ def market_reply(
         "bands": {key: list(value) for key, value in bands.items()},
         "instruments": flat,
         "issuers": {
-            ident.key: _issuer_rating(held.get(ident.key, []), run_start_ratings.get(ident.key, ()))
+            ident.key: _issuer_rating(
+                held.get(ident.key, []), run_start_ratings.get(ident.key, ()), ident.key in unread
+            )
             for ident in identities
         },
     }
