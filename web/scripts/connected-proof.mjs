@@ -542,7 +542,7 @@ async function openExactTrace(page, source) {
 async function checkOverviewTrace(report, page) {
   const source = report
     .getByRole("region", { name: "Key findings", exact: true })
-    .getByRole("button", { name: "Show sources for finding 1", exact: true });
+    .getByRole("button", { name: "Show sources for Key findings 1", exact: true });
   await checkTraceFocus(page, source, /annual\.txt, page 2/u);
   await openExactTrace(page, source);
   await report

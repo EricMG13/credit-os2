@@ -4,7 +4,6 @@ import type { OutputEntry, PublishedRun, Snapshot } from "../../publishedReport"
 import type { ReportView } from "../../reportView";
 import { DatesRow } from "./DatesRow";
 import { LimitsRow } from "./LimitsRow";
-import { PipelineRow } from "./PipelineRow";
 
 const mocks = vi.hoisted(() => ({
   lines: [] as unknown[],
@@ -71,62 +70,6 @@ afterEach(() => {
   mocks.calendar = [];
   mocks.gaps = [];
   mocks.upcoming = [];
-});
-
-it("draws every module as a linked node under its stage, the lead included", () => {
-  mocks.lines = [
-    line("CP-0", "Source readiness", "Delivered", "Sources are complete."),
-    line("CP-2", "Fundamental credit", "Delivered", "Credit is stable."),
-    line("CP-4", "Legal & covenants", "Not assessable", null),
-  ];
-  render(<PipelineRow {...props} />);
-  const tile = screen.getByRole("region", { name: "Bottom line by module" });
-  const stages = within(tile).getByRole("list", { name: "Stages" });
-  expect(
-    within(stages)
-      .getAllByRole("heading", { level: 4 })
-      .map((h) => h.textContent),
-  ).toEqual(["Sources1", "Credit1", "Structure and market1", "Validation and decision1"]);
-  expect(within(stages).getByRole("link", { name: /Legal & covenants/ })).toHaveAttribute(
-    "href",
-    "#modules/CP-4",
-  );
-  expect(within(stages).getByRole("link", { name: /Committee decision|CP-6/ })).toHaveAttribute(
-    "href",
-    "#modules/CP-6",
-  );
-  expect(within(stages).getAllByRole("link")).toHaveLength(4);
-});
-
-it("passes nothing on from a blocked module and animates only delivered edges", () => {
-  mocks.lines = [
-    line("CP-0", "Source readiness", "Delivered", "Sources are complete."),
-    line("CP-4", "Legal & covenants", "Not assessable", null),
-  ];
-  render(<PipelineRow {...props} />);
-  const stages = within(screen.getByRole("list", { name: "Stages" }));
-  const blocked = stages.getByRole("link", { name: /Legal & covenants/ });
-  expect(blocked).toHaveClass("border-dashed", "border-warning-mark");
-  expect(within(blocked).getByText("Not assessable")).toBeInTheDocument();
-  expect(blocked.closest("li")?.querySelector("[data-edge]")).toBeNull();
-  const delivered = stages.getByRole("link", { name: /Source readiness/ }).closest("li");
-  expect(delivered?.querySelector("[data-edge]")).toHaveClass("pipeline-flow");
-});
-
-it("keeps each bottom line's three text states and its source control", () => {
-  mocks.lines = [
-    line("CP-1", "Financial foundation", "Delivered", "Leverage is high."),
-    line("CP-3", "Security selection", "Delivered", null, true),
-    line("CP-2D", "Liquidity", "Delivered", null),
-  ];
-  render(<PipelineRow {...props} />);
-  const lines = screen.getByRole("list", { name: "Bottom lines" });
-  expect(within(lines).getByText("Leverage is high.")).toBeInTheDocument();
-  expect(
-    within(lines).getByRole("link", { name: "Read this bottom line in Evidence" }),
-  ).toBeInTheDocument();
-  expect(within(lines).getByText(/wrote no bottom line/)).toBeInTheDocument();
-  expect(within(lines).getAllByRole("link", { name: /^Source for / })).toHaveLength(3);
 });
 
 it("groups limitations into one well per module and keeps the in-page anchor", () => {
@@ -482,15 +425,4 @@ it("draws one trace control an event, however many modules recorded it, and send
   expect(recorded).toHaveAccessibleName(
     "Recorded by 3 modules: Liquidity, Downside, Legal & covenants. Open the issuer calendar",
   );
-});
-
-it("opens the per-module bottom lines where the page is wide, behind one named control", () => {
-  mocks.lines = [line("CP-0", "Source readiness", "Delivered", "Sources are complete.")];
-  render(<PipelineRow {...props} />);
-  const list = screen.getByRole("list", { name: "Bottom lines" });
-  const details = list.closest("details");
-  // Where the width cannot be asked (as here), nothing starts hidden.
-  expect(details).toHaveAttribute("open");
-  expect(details?.querySelector("summary")).toHaveTextContent("Each module’s bottom line1");
-  expect(within(list).getByRole("heading", { level: 4, name: "Source readiness" })).toBeVisible();
 });

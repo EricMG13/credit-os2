@@ -132,17 +132,16 @@ const ORDER = [
   "Confidence",
   "Evidence clearance",
   "Since the earlier run",
-  "Headline figures",
+  "Credit gauges",
   "Key findings",
-  "Contrary evidence and what would change the view",
+  "Against the view",
+  "What would change it",
   "Maturity wall",
   "Capital structure by rank",
-  "Covenant headroom",
   "Downside scenarios",
   "Forward path",
-  "What this run could not do",
-  "Bottom line by module",
   "Dates to watch",
+  "What this run could not do",
 ];
 
 it("assembles the Overview from its tile rows in the mockup's order, under one hidden h2", async () => {
@@ -352,8 +351,14 @@ it("shows a retained CP-2 view with trace only in an unverified test preview", a
     within(call).getByText("Retained fundamental credit assessment · Unverified test preview."),
   ).toBeVisible();
   expect(within(call).getByText(LEAD)).toBeVisible();
-  expect(within(call).getByText("Cover is thin at 2.1x.")).toBeVisible();
-  fireEvent.click(within(call).getByRole("button", { name: "Show sources for key finding 1" }));
+
+  const findings = within(screen.getByRole("region", { name: "Key findings" }));
+  expect(findings.getByText("Cover is thin at 2.1x.")).not.toBeVisible();
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Key findings" })).getByRole("button", {
+      name: "Show sources for Key findings 1",
+    }),
+  );
   const trace = await screen.findByRole("dialog");
   expect(within(trace).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
     "href",
