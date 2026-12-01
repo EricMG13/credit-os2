@@ -636,11 +636,14 @@ OWNER_HEADERS = {
 # answer key stays independent of prose_checks.DATA_MODULES.
 DATA_MODULE_IDS = frozenset({"CP-0", "CP-PARSE", "CP-1", "CP-1C"})
 PASSAGES = (
-    "### Key findings\n\nThe synthetic issuer's cover is thin at 3.1x.\n"
+    "### Key findings\n\nLead: Interest cover is thin at 3.1x\n"
+    "The synthetic issuer's cover is thin at 3.1x.\n"
     "Basis: annual.txt, page 2\n\n"
     "### Contrary evidence and what would change the view\n\n"
+    "Lead: A USD 1,250 million refinancing would change the view\n"
     "Nothing supplied contradicts the view; a USD 1,250 million refinancing would.\n\n"
-    "### Limitations\n\n- Synthetic data only in the {case} case, so no conclusion carries "
+    "### Limitations\n\n- Lead: The synthetic evidence supports no conclusion\n"
+    "  Synthetic data only in the {case} case, so no conclusion carries "
     "weight.\n"
 )
 
@@ -699,7 +702,13 @@ RUBRIC_SCALE_ROW = (
     "subscale, vulnerable to shocks |"
 )
 OWNED_SECTIONS = {
-    "CP-6": ["### Portfolio posture", "", CP6A_POSTURE, ""],
+    "CP-6": [
+        "### Portfolio posture",
+        "",
+        "Lead: The sizing posture requires more work",
+        CP6A_POSTURE,
+        "",
+    ],
     "CP-3": CP3_WATERFALL,
     "CP-2": CP2_SCORECARD,
 }
@@ -739,6 +748,9 @@ def register_rows(module: str, pathway: str | None = None) -> list[str]:
                 "",
             ]
     for ident in cpos_launch.required_registers(module, pathway):
+        if ident == "gaps_ledger":
+            rows += [f"### {ident} - Register", "", "None.", ""]
+            continue
         note = "Not supplied: nothing to report"
         rows += [f"### {ident} - Register", "", "| Item | Value |", "| --- | --- |"]
         rows += [f"| Observed | {note} |", ""]
@@ -752,6 +764,14 @@ def test_cp1d_synthetic_registers_copy_both_cp1_bridge_ids():
         assert text.count(f"| {ident} |") == 2
 
 
+def coverage_section(module: str) -> list[str]:
+    if module not in {"CP-1", "CP-1A", "CP-1B", "CP-1D"}:
+        return []
+    fixture = (ROOT / "proof" / "handoffs" / f"{module}.md").read_text()
+    coverage = fixture.split("### Coverage data\n", 1)[1].split("\n## ", 1)[0]
+    return ["### Coverage data", coverage, ""]
+
+
 def answer(context: dict, plan_routes: list) -> str:
     # A context a test writes by hand carries no `run`: its pathway is then unnamed (None).
     pathway = context.get("run", {}).get("pathway")
@@ -759,7 +779,16 @@ def answer(context: dict, plan_routes: list) -> str:
     lines += ["## Sources", ""]
     lines += [f"- {n} {h}" for n, h in context["sources"].items()]
     lines += [f"- {n} {h['sha256']}" for n, h in context["handoffs"].items()]
-    lines += ["", "## Findings", "", "### Bottom line", "", READER_BOTTOM_LINE, ""]
+    lines += [
+        "",
+        "## Findings",
+        "",
+        "### Bottom line",
+        "",
+        "Lead: One item was observed",
+        READER_BOTTOM_LINE,
+        "",
+    ]
     if context["module_id"] not in DATA_MODULE_IDS:
         # Check 7: one limitation per module. Digits are spelled out: a bare figure in a passage
         # must be held in a table (fidelity check).
@@ -782,7 +811,7 @@ def answer(context: dict, plan_routes: list) -> str:
         elif route.kind == "table":
             lines += ["| Item | Value |", "| --- | --- |", "| Observed | 1 |", ""]
         else:
-            lines += ["A located finding.", ""]
+            lines += ["Lead: One finding was located", "A located finding.", ""]
     if context["module_id"] == "CP-1":  # Every pathway asks CP-1 for all four chart tables.
         routed = {r.heading for r in own}
         for heading, table in CHART_TABLES.items():
@@ -796,6 +825,7 @@ def answer(context: dict, plan_routes: list) -> str:
     for heading, table in OWNER_TABLES.get(context["module_id"], {}).items():
         lines += [f"### {heading}", "", table, ""]
     lines += OWNED_SECTIONS.get(context["module_id"], [])
+    lines += coverage_section(context["module_id"])
     # The fixture slice carries the screening's own tables and registers; every other module
     # writes the registers its pathway's method requires.
     lines += screening_sections() if screening else register_rows(context["module_id"], pathway)

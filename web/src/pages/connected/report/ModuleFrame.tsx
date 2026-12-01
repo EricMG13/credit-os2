@@ -1,12 +1,15 @@
 import { ArrowRight, ChevronDown } from "@untitledui/icons";
 import { Fragment, useContext, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { MissingValue } from "@/components/gap/MissingValue";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import { STATUS_SETS } from "@/components/status/sets";
 import { StatusShape } from "@/components/status/shapes";
 import type { ModuleState } from "@/pages/library/slice";
 import { RunContext } from "@/pages/library/parts/RunContext";
 import { TRACE_HOST, TraceControl } from "@/pages/library/parts/TraceControl";
+import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
+import { localTrace } from "@/pages/library/parts/TraceParts";
 import { cx } from "@/utils/cx";
 import { FindingParagraph, PublishedTable } from "../ReportContent";
 import {
@@ -30,6 +33,7 @@ import {
   type Basis,
   type BottomLineSource,
   type TextBlock,
+  type WrittenLimitations,
 } from "./moduleFrameModel";
 import { unitCells } from "../moneyUnits";
 import { holdsCode, proseWithoutMachinery, readableTitle } from "./moduleRecordsModel";
@@ -49,6 +53,7 @@ export const ANCHOR = {
   contrary: "module-contrary",
   limitations: "module-limitations",
   records: "module-records",
+  slot: (id: string) => `module-slot-${id}`,
   section: (line: number) => `module-section-${String(line)}`,
 } as const;
 
@@ -117,23 +122,25 @@ function BottomLineText({
   pathway?: string | null;
 }) {
   const line = source.kind === "passage" ? source.block.line : source.line;
-  const text = source.kind === "passage" ? source.block.text : source.text;
+  const original =
+    source.kind === "passage"
+      ? source.block
+      : { type: "text" as const, line, end: line, text: source.text };
+  const run = useContext(RunContext);
+  const trace = traceKey(entry, line);
   return (
-    <div className="cs-mod-bottom-line flex min-w-0 flex-col gap-3">
-      <div className={cx(TRACE_HOST, "flex items-start gap-3")}>
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <span className="text-caption text-text-tertiary">
-            <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>
-          </span>
-          <Prose
-            text={text.replaceAll("**", "").replaceAll("`", "")}
-            href={evidencePath(folder, entry, line)}
-            pathway={pathway}
-            className="max-w-bottom-line text-h3 font-medium text-balance wrap-anywhere text-text-primary lg:text-h2"
-          />
-        </div>
-        <HeldTrace trace={traceKey(entry, line)} label="Show sources for the bottom line" />
-      </div>
+    <div className="cs-mod-bottom-line grid min-w-0 gap-2">
+      <span className="text-caption text-text-tertiary">
+        <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>
+      </span>
+      <FindingParagraph
+        block={original}
+        trace={run && Object.hasOwn(run.traces, trace) ? trace : null}
+        href={evidencePath(folder, entry, line)}
+        pathway={pathway}
+        disclosure="Bottom line"
+        traceLabel="Show sources for the bottom line"
+      />
     </div>
   );
 }
@@ -183,6 +190,7 @@ function Continuation({
             trace={traceKey(entry, block.line)}
             href={evidencePath(folder, entry, block.line)}
             pathway={pathway}
+            disclosure="Bottom line"
           />
         ))
       : null;
@@ -263,6 +271,7 @@ function HeaderBottom({
   bottomLine,
   hollow,
   owed,
+  fixed,
   folder,
   pathway,
 }: {
@@ -270,6 +279,7 @@ function HeaderBottom({
   bottomLine: BottomLineSource;
   hollow?: Section;
   owed: boolean;
+  fixed: boolean;
   folder: string;
   pathway?: string | null;
 }) {
@@ -277,6 +287,7 @@ function HeaderBottom({
     const reason = entry.output.parseError;
     return (
       <Bottom>
+        {fixed && <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>}
         <GapNote>
           This module's output could not be read into sections
           {containsReference(reason)
@@ -310,6 +321,15 @@ function HeaderBottom({
         />
       </Bottom>
     );
+  if (fixed)
+    return (
+      <Bottom>
+        <div className="grid gap-2 text-caption text-text-tertiary">
+          <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>
+          <MissingValue subject="Bottom line" reason="not in this run" />
+        </div>
+      </Bottom>
+    );
   return owed ? (
     <Bottom>
       <GapNote>{MISSING_PASSAGE}</GapNote>
@@ -336,6 +356,30 @@ function TitleRow({ module }: { module: FrameModule }) {
   );
 }
 
+function LimitationsCount({
+  notes,
+  evidenceHref,
+}: {
+  notes: WrittenLimitations;
+  evidenceHref?: string;
+}) {
+  const count = notes.items.length;
+  if (!count) return <p className="text-small text-text-secondary">0 limitations</p>;
+  return (
+    <div className="self-start">
+      <LocalTrace
+        trace={localTrace("Limitations of this module", {
+          limitations: notes.items,
+          basis: notes.basis,
+        })}
+        evidenceHref={evidenceHref}
+      >
+        {count} {count === 1 ? "limitation" : "limitations"}
+      </LocalTrace>
+    </div>
+  );
+}
+
 /**
  * The module's header tile (P1): name, state and basis, then, under a hairline, the bottom line
  * in the largest type on the tile with its one trace control. The confidence meter sits at the
@@ -353,6 +397,7 @@ export function ModuleHeader({
   confidence,
   hollow,
   pathway,
+  limitations,
 }: {
   module: FrameModule;
   entry?: OutputEntry;
@@ -367,6 +412,8 @@ export function ModuleHeader({
   /** What the module says the issuer is (Business & governance only). */
   about?: ReactNode;
   confidence?: ReactNode;
+  /** Authored limitations for a fixed template. */
+  limitations?: WrittenLimitations;
   /** The run's pathway, which names its modules. */
   pathway?: string | null;
 }) {
@@ -383,6 +430,12 @@ export function ModuleHeader({
           <TitleRow module={module} />
           {stage && <p className="text-small text-text-tertiary">{stage}</p>}
           {entry && basis && <BasisLine basis={basis} entry={entry} folder={folder} />}
+          {limitations && (
+            <LimitationsCount
+              notes={limitations}
+              evidenceHref={entry && evidencePath(folder, entry, limitations.firstLine)}
+            />
+          )}
           {about}
         </div>
         {confidence && (
@@ -393,6 +446,7 @@ export function ModuleHeader({
           bottomLine={bottomLine}
           hollow={hollow}
           owed={owed || blocked}
+          fixed={limitations !== undefined}
           folder={folder}
           pathway={pathway}
         />
@@ -409,11 +463,13 @@ function Paragraph({
   entry,
   folder,
   pathway,
+  heading,
 }: {
   block: TextBlock;
   entry: OutputEntry;
   folder: string;
   pathway?: string | null;
+  heading: string;
 }) {
   return (
     <FindingParagraph
@@ -421,6 +477,7 @@ function Paragraph({
       trace={traceKey(entry, block.line)}
       href={evidencePath(folder, entry, block.line)}
       pathway={pathway}
+      disclosure={heading}
     />
   );
 }
@@ -508,16 +565,24 @@ function PassageBlocks({
   folder: string;
   pathway?: string | null;
 }) {
+  const heading = readableTitle(section.heading, undefined, pathway);
   return section.blocks.map((block) =>
     block.type === "text" ? (
       readable(block) && (
-        <Paragraph key={block.line} block={block} entry={entry} folder={folder} pathway={pathway} />
+        <Paragraph
+          key={block.line}
+          block={block}
+          entry={entry}
+          folder={folder}
+          pathway={pathway}
+          heading={heading}
+        />
       )
     ) : block.type === "table" ? (
       <PassageTable
         key={block.line}
         table={block}
-        title={readableTitle(section.heading, undefined, pathway)}
+        title={heading}
         entry={entry}
         folder={folder}
         pathway={pathway}
@@ -555,7 +620,13 @@ function KeyFindings({
             >
               {String(at + 1).padStart(2, "0")}
             </span>
-            <Paragraph block={block} entry={entry} folder={folder} pathway={pathway} />
+            <Paragraph
+              block={block}
+              entry={entry}
+              folder={folder}
+              pathway={pathway}
+              heading={KEY_FINDINGS}
+            />
           </li>
         ))}
       </ol>

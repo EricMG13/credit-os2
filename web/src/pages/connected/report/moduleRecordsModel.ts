@@ -109,14 +109,19 @@ function sectionNotes(section: Section) {
  * The module's tables for its records region, by kind, in handoff order; and the registers held
  * in Evidence. Every table of a reader section lands in exactly one of the two.
  */
-export function moduleRecords(entry: OutputEntry, pathway?: string | null) {
+export function moduleRecords(
+  entry: OutputEntry,
+  pathway?: string | null,
+  usedSections?: ReadonlySet<number>,
+) {
   const charted = drawingLines(entry);
   const titles = descriptorTitles(entry);
   const tables: RecordTable[] = [];
   const evidence: HeldRecord[] = [];
   for (const { section, role } of classifySections(entry.sections)) {
-    // The credit screening lead draws the five screens with their table view; the region holds no copy.
-    if (section.screen) continue;
+    // Legacy screening leads draw the five screens with their own table view.
+    if (section.screen && usedSections === undefined) continue;
+    const firstRecord = tables.length;
     const own = section.blocks.filter((block): block is Table => block.type === "table");
     const drawn = registerBlocks(section, entry);
     const title = readableTitle(section.heading, undefined, pathway);
@@ -138,6 +143,15 @@ export function moduleRecords(entry: OutputEntry, pathway?: string | null) {
         table,
         notes: sectionNotes(section),
       });
+    }
+    if (
+      usedSections &&
+      section.blocks.length > 0 &&
+      tables.length === firstRecord &&
+      !usedSections.has(section.line) &&
+      !evidence.some(({ line }) => line === section.line)
+    ) {
+      evidence.push({ title, line: section.line });
     }
   }
   return { tables: distinctTitles(tables, " · table "), evidence: distinctTitles(evidence, " · ") };

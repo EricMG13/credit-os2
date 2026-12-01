@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 
@@ -727,7 +727,9 @@ describe("Run progress: a live run reads as live, and an ended one says where it
     serve(run);
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
     await screen.findByText("USD 7.40");
-    expect(document.title).toBe("Running · Northbridge run — Credit OS");
+    await waitFor(() => {
+      expect(document.title).toBe("Running · Northbridge run — Credit OS");
+    });
   });
 });
 
