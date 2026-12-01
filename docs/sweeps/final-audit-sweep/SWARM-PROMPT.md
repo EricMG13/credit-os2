@@ -19,7 +19,7 @@ Execution rules for this swarm:
 
 Run `"final audit sweep"` per `docs/sweeps/final-audit-sweep/README.md` and `CONTRACT.md` using `subagent-driven-development`:
 - **Gemini:** follow `GEMINI.md` + `tools/dev_ledger.py` (`client: "gemini"`, `unmetered: true`) across isolated git worktrees.
-- **Claude:** follow `CLAUDE.md` (`mx-scaffold` Sonnet low, `mx-feature` Sonnet medium, `mx-precise` Opus medium, `mx-invariants` Opus high, `mx-adversary` Opus xhigh, `mx-architect`/`mx-advisor` Fable medium) + `tools/dev_claude_activity.py bind` + `/ship` `/code-review`; use Playwright CDP scripts where MCP is unavailable.
+- **Claude:** follow `CLAUDE.md` (`mx-scaffold` Sonnet low, `mx-feature` Sonnet medium, `mx-precise` Opus medium, `mx-invariants` Opus high, `mx-adversary` Opus xhigh, `mx-architect` Fable high, `mx-advisor` Opus 5.5 high (owner, 2026-12-01)) + `tools/dev_claude_activity.py bind` + `/ship` `/code-review`; use Playwright CDP scripts where MCP is unavailable.
 - **Codex:** follow `AGENTS.md` §"Credit OS2 development coordinator" (Astra medium native subagents + `tools/dev_ledger.py`); use Playwright CDP scripts where MCP is unavailable.
 
 Return the verbatim Final Evidence Table from `goal.txt` plus `Not verified:`.
