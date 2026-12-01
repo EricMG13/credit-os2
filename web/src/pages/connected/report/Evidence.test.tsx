@@ -274,7 +274,8 @@ it("keeps filtered Trust coverage, alternate handoffs and source identities acro
   const coverage = within(
     screen.getByRole("table", { name: "Document coverage by period and type" }),
   );
-  expect(coverage.getByRole("row", { name: /Period not recorded/ })).toHaveTextContent("2");
+  expect(coverage.getByRole("rowheader", { name: "Period not recorded" })).toBeVisible();
+  expect(coverage.getByRole("row", { name: /Type not recorded/ })).toHaveTextContent("2");
   summary.unmount();
   const trace = renderEvidence(entries, "trace/CP-1", evidence);
   expect(

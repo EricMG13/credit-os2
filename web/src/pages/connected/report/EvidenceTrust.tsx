@@ -6,6 +6,73 @@ import type { SourceGroup } from "./EvidenceSources";
 import { sourceCoverage } from "./evidenceCoverage";
 import { Tile } from "./overview/Tile";
 
+const timelineRule =
+  "relative before:absolute before:inset-y-0 before:left-4 before:border-l before:border-border-subtle";
+
+type CoveragePeriods = ReturnType<typeof sourceCoverage>["timeline"];
+
+function CoveragePeriods({
+  periods,
+  label,
+  ordered,
+}: {
+  periods: CoveragePeriods;
+  label?: string;
+  ordered?: boolean;
+}) {
+  if (periods.length === 0) return null;
+  return (
+    <>
+      {label && (
+        <tbody>
+          <tr className="border-t border-border-hairline bg-surface-subtle">
+            <th colSpan={3} className="px-4 py-2 font-medium text-text-secondary">
+              {label}
+            </th>
+          </tr>
+        </tbody>
+      )}
+      {periods.map(({ period, documents }) => (
+        <tbody key={JSON.stringify(period)} className="border-t border-border-hairline">
+          <tr>
+            <th
+              scope="rowgroup"
+              colSpan={3}
+              className={`px-4 pb-1 pt-3 font-semibold wrap-anywhere ${ordered ? `${timelineRule} pl-8` : ""}`}
+            >
+              {ordered && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-4 top-5 size-2 -translate-x-1/2 rounded-full bg-text-secondary"
+                />
+              )}
+              {period ?? "Period not recorded"}
+            </th>
+          </tr>
+          {documents.map(({ type, supplied, required }) => (
+            <tr key={JSON.stringify(type)}>
+              <th
+                scope="row"
+                className={`px-4 pb-3 pt-1 align-top font-normal wrap-anywhere ${ordered ? `${timelineRule} pl-8` : ""}`}
+              >
+                {type ?? "Type not recorded"}
+              </th>
+              <td className="px-4 pb-3 pt-1 text-right align-top font-mono tabular-nums">
+                {supplied ?? (
+                  <span className="font-sans text-text-secondary">Supply not recorded</span>
+                )}
+              </td>
+              <td className="px-4 pb-3 pt-1 text-right align-top">
+                {required ?? <span className="text-text-secondary">Requirement not recorded</span>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      ))}
+    </>
+  );
+}
+
 export function EvidenceTrust({
   run,
   entries,
@@ -26,7 +93,7 @@ export function EvidenceTrust({
     .flatMap((check) => check.outcomes);
   const ran = outcomes.filter((outcome) => outcome.status !== "not checked");
   const passed = ran.filter((outcome) => outcome.status === "agreed");
-  const coverage = sourceCoverage(sources, entries, module);
+  const { timeline, datesOnly, unplaced } = sourceCoverage(sources, entries, module);
   const chips = Object.entries(snapshot.chips);
   const unlocated = entries.filter(
     (entry) =>
@@ -52,15 +119,12 @@ export function EvidenceTrust({
         >
           View supplied files
         </a>
-        {coverage.length > 0 ? (
+        {timeline.length + datesOnly.length + unplaced.length > 0 ? (
           <div className="overflow-x-auto rounded-ds-md border border-border-hairline">
             <table className="w-full text-left text-small">
               <caption className="sr-only">Document coverage by period and type</caption>
               <thead className="bg-surface-subtle">
                 <tr>
-                  <th scope="col" className="px-4 py-2">
-                    Period
-                  </th>
                   <th scope="col" className="px-4 py-2">
                     Document type
                   </th>
@@ -72,23 +136,12 @@ export function EvidenceTrust({
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {coverage.map(({ period, type, supplied, required }) => (
-                  <tr
-                    key={JSON.stringify([period, type])}
-                    className="border-t border-border-hairline"
-                  >
-                    <th scope="row" className="px-4 py-3 font-medium">
-                      {period ?? "Period not recorded"}
-                    </th>
-                    <td className="px-4 py-3">{type ?? "Type not recorded"}</td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums">{supplied}</td>
-                    <td className="px-4 py-3 text-right">
-                      {required ?? "Requirement not recorded"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
+              <CoveragePeriods periods={timeline} ordered />
+              <CoveragePeriods periods={datesOnly} label="Periods with dates only" ordered />
+              <CoveragePeriods
+                periods={unplaced}
+                label={timeline.length > 0 ? "Periods outside the timeline" : undefined}
+              />
             </table>
           </div>
         ) : (

@@ -1,4 +1,4 @@
-import { orderPeriods } from "@/utils/periodOrder";
+import { comparePeriodKeys, parsePeriod, periodKey } from "@/utils/periodOrder";
 import type { OutputEntry, Row, Table } from "../publishedReport";
 import type { SourceGroup } from "./EvidenceSources";
 import { drawnSections } from "./evidenceDrawn";
@@ -93,10 +93,73 @@ function suppliedCoverage(files: InventoryFile[], entries: OutputEntry[], module
   return [...rows.values()];
 }
 
+type CoveragePeriod = {
+  period: string | null;
+  documents: Omit<CoverageRow, "period">[];
+};
+
+type OrderKey = NonNullable<ReturnType<typeof periodKey>>;
+
+function namedPeriodKey(label: string, parsed = parsePeriod(label)): OrderKey | null {
+  return parsed?.end && parsed.span !== "date" ? periodKey(label) : null;
+}
+
+// A compound label can describe a single end, e.g. Q3 FY2024 and 9M to 2024-06-29.
+// Accept that end only when both spans reach the same point in the fiscal year.
+function sharedPeriodKey(name: string) {
+  const [first, through, ...other] = name.split(/\s+and\s+/i);
+  if (!first || other.length > 0) return null;
+  const named = namedPeriodKey(first);
+  if (!named || !through) return named;
+  if (!/^(?:H[12]|[369]M)$/i.test(through)) return null;
+  const second = parsePeriod(`${through} FY${String(named[1])}`);
+  return second?.end?.[1] === named[2] ? named : null;
+}
+
+function coverageKeys(period: string | null) {
+  if (!period) return { named: null, dated: null };
+  const parsed = parsePeriod(period);
+  const suffix =
+    /^(.*?)\s+(?:\/|to|ended|ending|end)\s+(\d{4}-\d{2}-\d{2})$/i.exec(period) ??
+    /^(.*?)\s+\((\d{4}-\d{2}-\d{2})\)$/.exec(period);
+  const name = suffix?.[1];
+  const date = suffix?.[2];
+  const dated = parsed?.span === "date" ? parsed.end : null;
+  if (!name || !date) return { named: namedPeriodKey(period, parsed), dated };
+
+  const named = sharedPeriodKey(name);
+  const end = named ? (parsePeriod(date)?.end ?? null) : null;
+  return { named: end ? named : null, dated: dated ?? end };
+}
+
 export function sourceCoverage(groups: SourceGroup[], entries: OutputEntry[], module?: string) {
   const files = groups
     .flatMap(({ rows }) => rows)
     .filter((row) => !module || row.readBy.includes(module));
-  const coverage = suppliedCoverage(files, entries, module);
-  return orderPeriods(coverage, ({ period }) => period ?? "").ordered;
+  const periods = new Map<string | null, CoveragePeriod>();
+  for (const { period, ...document } of suppliedCoverage(files, entries, module)) {
+    const group = periods.get(period) ?? { period, documents: [] };
+    group.documents.push(document);
+    periods.set(period, group);
+  }
+
+  const keyed = [...periods.values()].map((period) => ({ period, ...coverageKeys(period.period) }));
+  // Use real ends when they can order the whole timeline. Otherwise use the fiscal labels' order
+  // and keep dates without a comparable label apart. The keys never supply a date for display.
+  const useNamed = keyed.some(({ named, dated }) => named && !dated);
+  const ordered = (key: "named" | "dated", items: typeof keyed) =>
+    items
+      .flatMap((item) => (item[key] ? [{ period: item.period, key: item[key] }] : []))
+      .sort((a, b) => comparePeriodKeys(a.key, b.key))
+      .map(({ period }) => period);
+  return {
+    timeline: ordered(useNamed ? "named" : "dated", keyed),
+    datesOnly: useNamed
+      ? ordered(
+          "dated",
+          keyed.filter(({ named }) => !named),
+        )
+      : [],
+    unplaced: keyed.filter(({ named, dated }) => !named && !dated).map(({ period }) => period),
+  };
 }

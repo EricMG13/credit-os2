@@ -284,37 +284,87 @@ it.each([
   expect(gapSeverity(written)).toBe(mapped);
 });
 
-it("uses the retained TransDigm source register period and leaves the explicit requirement missing", () => {
-  const groups = [
-    {
-      label: "Used by a module",
-      rows: [
-        {
-          name: "TDG_2024-09-30_10-K_0001260221-24-000083_tdg-20240930.htm.jsonl",
-          type: "htm.jsonl",
-          readBy: ["CP-1"],
-          sha256: "b".repeat(64),
-          documentDate: "2024-11-07",
-        },
-        {
-          name: "unknown.pdf",
-          type: "pdf",
-          readBy: [],
-          sha256: null,
-          documentDate: "2024-06-30",
-        },
-      ],
-    },
-  ];
-  expect(sourceCoverage(groups, [entry])).toEqual([
-    {
-      period: "FY2024 and FY2023 (income and cash flow also FY2022)",
-      type: "Annual report on Form 10-K, audited (Ernst & Young, opinion dated 2024-11-07)",
-      supplied: 1,
-      required: null,
-    },
-    { period: null, type: null, supplied: 1, required: null },
+const sourceFile = (name: string, readBy = ["CP-0", "CP-1"]) => ({
+  name,
+  type: name.split(".").at(-1) ?? null,
+  readBy,
+  sha256: null,
+  documentDate: null,
+});
+
+const coverageTable = () =>
+  screen.getByRole("table", { name: "Document coverage by period and type" });
+
+function periodHeaders() {
+  return Array.from(coverageTable().querySelectorAll('th[scope="rowgroup"]')).map(
+    (heading) => heading.textContent,
+  );
+}
+
+it("orders the retained TransDigm source register and preserves the original coverage labels", () => {
+  const sources = [
+    "TDG_2024-12-28_10-Q_0001260221-25-000014_tdg-20241228.htm.jsonl",
+    "TDG_FY2024_annual-report_SEC-PDF_0001260221-25-000008_a841225transd-9b8b215f.pdf",
+    "TDG market quotes 2024-09-30.md",
+    "TDG_2024-03-30_10-Q_0001260221-24-000046_tdg-20240330.htm.jsonl",
+    "TDG_2024-06-29_10-Q_0001260221-24-000069_tdg-20240629.htm.jsonl",
+    "TDG_2024-09-30_10-K_0001260221-24-000083_tdg-20240930.htm.jsonl",
+    "d496141dex101.htm.jsonl",
+    "d739389dex101.htm.jsonl",
+    "d826058dex41.htm.jsonl",
+    "d833756dex101.htm.jsonl",
+    "d887611dex101.htm.jsonl",
+    "d887611dex41.htm.jsonl",
+  ].map((name) => sourceFile(name));
+  draw({ picked: { ...run, evidence: { ...emptyEvidence, sources } } });
+  expect(periodHeaders().slice(0, 4)).toEqual([
+    "Q2 FY2024 and H1 to 2024-03-30",
+    "Q3 FY2024 and 9M to 2024-06-29",
+    "FY2024",
+    "Q1 FY2025 to 2024-12-28",
   ]);
+  const coverage = within(coverageTable());
+  const outside = coverage.getByText("Periods outside the timeline");
+  for (const period of [
+    "FY2024 and FY2023 (income and cash flow also FY2022)",
+    "Period not recorded",
+  ]) {
+    expect(outside.compareDocumentPosition(coverage.getByText(period))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  }
+  expect(coverage.getAllByRole("cell", { name: "1" })).toHaveLength(5);
+  expect(coverage.getByRole("cell", { name: "7" })).toBeVisible();
+  expect(coverage.getAllByText("Requirement not recorded")).toHaveLength(6);
+  expect(
+    coverage.getByText(
+      "Annual report on Form 10-K, audited (Ernst & Young, opinion dated 2024-11-07)",
+    ),
+  ).toBeVisible();
+  expect(screen.getByRole("link", { name: "View supplied files" })).toHaveAttribute(
+    "href",
+    "#evidence/sources",
+  );
+});
+
+it("keeps the three Northbridge files together without recorded periods or types", () => {
+  const sources = [
+    "northbridge-credit-agreement.txt",
+    "northbridge-filing.txt",
+    "northbridge-portfolio.xlsx",
+  ].map((name) => ({ ...sourceFile(name), documentDate: "2025-06-30" }));
+  draw({
+    entries: [foundation, other],
+    picked: { ...northbridge, evidence: { ...emptyEvidence, sources } },
+  });
+  expect(periodHeaders()).toEqual(["Period not recorded"]);
+  const coverage = within(coverageTable());
+  const row = within(coverage.getByRole("row", { name: /Type not recorded/ }));
+  expect(row.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+    "3",
+    "Requirement not recorded",
+  ]);
+  expect(coverage.queryByText("2025-06-30")).toBeNull();
 });
 
 it("shows the verified document and page for exactly the result's line", async () => {
@@ -355,8 +405,8 @@ it("shows the verified document and page for exactly the result's line", async (
   expect(within(references).queryByRole("link", { name: /open source/i })).toBeNull();
 });
 
-it("compares only explicitly matching requirements and distinguishes unknown supply", () => {
-  const readiness: OutputEntry = {
+function readinessCoverage(rows: string[][]): OutputEntry {
+  return {
     ...output("readiness", "CP-0", []),
     sections: [
       {
@@ -368,39 +418,83 @@ it("compares only explicitly matching requirements and distinguishes unknown sup
             type: "table",
             line: 2,
             headers: ["Document", "Document Type", "Period Coverage", "Required documents"],
-            rows: [
-              { line: 3, cells: ["current.pdf", "Annual filing", "FY2024", "2"] },
-              { line: 4, cells: ["", "Annual filing", "FY2023", "1"] },
-              { line: 5, cells: ["", "Quarterly filing", "Q1 FY2025", "1"] },
-              { line: 6, cells: ["", "Quarterly filing", "Q1 FY2025", "2"] },
-            ],
+            rows: rows.map((cells, index) => ({ line: index + 3, cells })),
           },
         ],
       },
     ],
   };
-  const groups = [
-    {
-      label: "Used by a module",
-      rows: [
-        {
-          name: "current.pdf",
-          type: "pdf",
-          readBy: ["CP-0", "CP-1"],
-          sha256: null,
-          documentDate: null,
-        },
-      ],
-    },
-  ];
-  expect(sourceCoverage(groups, [readiness])).toEqual([
-    { period: "FY2023", type: "Annual filing", supplied: null, required: "1" },
-    { period: "FY2024", type: "Annual filing", supplied: 1, required: "2" },
-    { period: "Q1 FY2025", type: "Quarterly filing", supplied: null, required: null },
+}
+
+it("groups multiple types under each period and compares only explicitly matching requirements", () => {
+  const readiness = readinessCoverage([
+    ["current.pdf", "Annual filing", "FY2024", "2"],
+    ["release.pdf", "Earnings release", "FY2024", "1"],
+    ["", "Annual filing", "FY2023", "1"],
+    ["", "Quarterly filing", "Q1 FY2025", "1"],
+    ["", "Quarterly filing", "Q1 FY2025", "2"],
   ]);
-  expect(sourceCoverage(groups, [readiness], "CP-0")).toEqual(sourceCoverage(groups, [readiness]));
-  expect(sourceCoverage(groups, [readiness, entry], "CP-1")).toEqual([
-    { period: "FY2024", type: "Annual filing", supplied: 1, required: null },
+  const sources = [sourceFile("current.pdf"), sourceFile("release.pdf", ["CP-0"])];
+  const groups = [{ label: "Used by a module", rows: sources }];
+  const all = sourceCoverage(groups, [readiness]);
+  expect(sourceCoverage(groups, [readiness], "CP-0")).toEqual(all);
+  expect(sourceCoverage(groups, [readiness, entry], "CP-1").timeline).toEqual([
+    { period: "FY2024", documents: [{ type: "Annual filing", supplied: 1, required: null }] },
+  ]);
+  draw({
+    entries: [readiness],
+    picked: { ...run, evidence: { ...emptyEvidence, sources } },
+    target: "summary/CP-0",
+  });
+  expect(periodHeaders()).toEqual(["FY2023", "FY2024", "Q1 FY2025"]);
+  const coverage = within(coverageTable());
+  const annual = coverage.getByText("FY2024").closest("tbody");
+  if (!annual) throw new Error("Expected a group for FY2024");
+  expect(within(annual).getByRole("row", { name: "Annual filing 1 2" })).toBeVisible();
+  expect(within(annual).getByRole("row", { name: "Earnings release 1 1" })).toBeVisible();
+  expect(coverage.getByRole("row", { name: "Annual filing Supply not recorded 1" })).toBeVisible();
+  expect(
+    coverage.getByRole("row", {
+      name: "Quarterly filing Supply not recorded Requirement not recorded",
+    }),
+  ).toBeVisible();
+  expect(screen.getByRole("link", { name: "View supplied files" })).toHaveAttribute(
+    "href",
+    "#evidence/sources/CP-0",
+  );
+});
+
+it("orders written exact ends and separates incomparable and date-only labels from fiscal order", () => {
+  const rows = [
+    ["", "Quarterly filing", "Q1 FY2025 to 2024-12-28", "1"],
+    ["", "Loan statement", "2024-10-15", "1"],
+    ["", "Annual filing", "FY2023 (2023-09-30)", "1"],
+    ["", "Accounts", "LTM / 2024-10-20", "1"],
+    ["", "Annual filing", "FY2024 / 2024-09-30", "1"],
+    ["", "Quarterly filing", "Q3 FY2024 and H1 to 2024-06-29", "1"],
+    ["", "Quarterly filing", "Q2 FY2024 to 2024-02-30", "1"],
+    ["", "Accounts", "LTM", "1"],
+  ];
+  function order(records: string[][]) {
+    const coverage = sourceCoverage([], [readinessCoverage(records)]);
+    return Object.values(coverage).map((group) => group.map(({ period }) => period));
+  }
+  const unplaced = ["Q3 FY2024 and H1 to 2024-06-29", "Q2 FY2024 to 2024-02-30", "LTM"];
+  expect(order(rows)).toEqual([
+    [
+      "FY2023 (2023-09-30)",
+      "FY2024 / 2024-09-30",
+      "2024-10-15",
+      "LTM / 2024-10-20",
+      "Q1 FY2025 to 2024-12-28",
+    ],
+    [],
+    unplaced,
+  ]);
+  expect(order([...rows, ["", "Quarterly filing", "Q3 FY2024", "1"]])).toEqual([
+    ["FY2023 (2023-09-30)", "Q3 FY2024", "FY2024 / 2024-09-30", "Q1 FY2025 to 2024-12-28"],
+    ["2024-10-15", "LTM / 2024-10-20"],
+    unplaced,
   ]);
 });
 
