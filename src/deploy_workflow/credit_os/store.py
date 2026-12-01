@@ -257,6 +257,7 @@ from deploy_workflow.credit_os.source import (
 )
 from deploy_workflow.derived import derived
 from deploy_workflow.library_index import view_fields
+from deploy_workflow.prose_checks import without_lead_lines
 
 # The names moved to the sibling modules, re-exported: callers and tests read and patch them here.
 __all__ = [
@@ -1078,6 +1079,9 @@ def register_of(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
         if "assumption register" not in heading and not heading.startswith("t2h.3"):
             continue
         text = next((b["text"] for b in section["blocks"] if b["type"] == "text"), None)
+        if text is not None:
+            written = list(enumerate(text.split("\n"), 1))
+            text = "\n".join(line for _, line in without_lead_lines(written))
         table = next((b for b in section["blocks"] if b["type"] == "table"), None)
         return {
             "heading": section["heading"],
