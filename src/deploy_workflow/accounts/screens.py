@@ -40,6 +40,7 @@ WORDS = ("better", "worse", "no change")
 OPS = ("above", "below")
 _DECIMAL = re.compile(r"-?[0-9]{1,30}(?:\.[0-9]{1,30})?", re.ASCII)
 _BUSY_SECONDS = 30
+_UNREAD: Any = object()  # no `to_evaluate` read of the screen to check against
 
 
 class ScreenError(ValueError):
@@ -283,6 +284,9 @@ class Store:
 
     def __init__(self, folder: Path) -> None:
         self._path = folder / FILE
+        # The baseline text each screen had at this Store's last `to_evaluate` (None: no current
+        # baseline). One evaluator thread per Store; `record_evaluation` checks against it.
+        self._read: dict[str, str | None] = {}
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
@@ -412,12 +416,14 @@ class Store:
                 " FROM screens s LEFT JOIN baselines b ON b.screen_id = s.id"
             ).fetchall()
         found = []
+        self._read = {}
         for row in rows:
             record = _public(row)
             notify = record["notify"]
             if not (notify["membership"] or notify["levels"] or notify["news"]):
                 continue
             current = row["baseline"] is not None and row["baseline_revision"] == row["revision"]
+            self._read[record["id"]] = row["baseline"] if current else None
             found.append(
                 {
                     "screen": record,
@@ -436,13 +442,23 @@ class Store:
         now: datetime,
     ) -> bool:
         """Store the new baseline and the notifications in one transaction, for the screen's
-        owner. False (nothing stored) when the screen was edited or deleted since it was read."""
+        owner. False (nothing stored) when the screen was edited or deleted since it was read, or
+        when the baseline this Store read for it (``to_evaluate``) is no longer the stored one:
+        another evaluator on the same file has recorded the change already."""
+        read = self._read.pop(screen_id, _UNREAD)
         with self._write() as db:
             row = db.execute(
                 "SELECT owner, revision, record FROM screens WHERE id = ?", (screen_id,)
             ).fetchone()
             if row is None or row["revision"] != revision:
                 return False
+            if read is not _UNREAD:
+                stored = db.execute(
+                    "SELECT state FROM baselines WHERE screen_id = ? AND revision = ?",
+                    (screen_id, revision),
+                ).fetchone()
+                if (stored["state"] if stored else None) != read:
+                    return False
             name = json.loads(row["record"])["name"]
             db.execute(
                 "INSERT OR REPLACE INTO baselines(screen_id, revision, state) VALUES(?, ?, ?)",
