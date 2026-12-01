@@ -71,6 +71,31 @@ def _request_effort(body: dict[str, Any]) -> str:
     return str(body.get("effort", "high"))
 
 
+def _refusal(body: dict[str, Any]) -> str | None:
+    """A reason the request is not billable by the approved policy, or ``None``.
+
+    The gateway prices only plain text in ``input`` and ``instructions`` plus a bounded
+    ``max_output_tokens``. Anything else adds tokens or storage the pinned price does not
+    cover, so it is refused before any upstream byte rather than under-reserved.
+    """
+    if body.get("tools"):
+        return "request tools are not priced by the approved metered policy"
+    if body.get("conversation") is not None:
+        return "conversation carry is not priced by the approved metered policy"
+    if body.get("previous_response_id") is not None:
+        return "previous_response_id is not priced by the approved metered policy"
+    if body.get("include"):
+        return "include is not priced by the approved metered policy"
+    if body.get("store"):
+        return "store is not priced by the approved metered policy"
+    if isinstance(body.get("stream"), bool) and body["stream"]:
+        return "streaming is not supported by the metered transport"
+    reasoning = body.get("reasoning")
+    if reasoning is not None and (not isinstance(reasoning, dict) or set(reasoning) - {"effort"}):
+        return "reasoning options beyond effort are not priced by the approved metered policy"
+    return None
+
+
 def _usage_cost(price: Price, input_tokens: int, output_tokens: int) -> int:
     def units(tokens: int, per_million: int) -> int:
         return (tokens * per_million + 999_999) // 1_000_000
@@ -127,13 +152,21 @@ def handle_responses(
 
     # Enforce the approved bounds on the outgoing request before admitting it: the
     # reservation below prices these limits, so the request must not exceed them.
+    refusal = _refusal(body)
+    if refusal is not None:
+        return 403, {"error": refusal}
     input_field = body.get("input")
     if not input_field:
         return 400, {"error": "request must carry input"}
-    if len(json.dumps(input_field).encode()) > max_input_tokens:
+    billable: Any = {"input": input_field}
+    if body.get("instructions") is not None:
+        if not isinstance(body["instructions"], str):
+            return 400, {"error": "instructions must be a string"}
+        billable["instructions"] = body["instructions"]
+    if len(json.dumps(billable).encode()) > max_input_tokens:
         # A token is at least one byte, so the byte count is a guaranteed upper bound on
         # the input token count; refuse anything that cannot fit the approved ceiling.
-        return 403, {"error": "request input exceeds the approved data bound"}
+        return 403, {"error": "request context exceeds the approved data bound"}
 
     outgoing: dict[str, Any] = dict(body)
     requested_output = outgoing.get("max_output_tokens")

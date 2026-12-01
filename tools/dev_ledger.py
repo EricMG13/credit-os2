@@ -346,6 +346,35 @@ def add_metered_policy(db: sqlite3.Connection, args: argparse.Namespace) -> None
     emit({"ok": True, "run": args.run, "model": body["model"], "effort": body["effort"]})
 
 
+def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    """Record a run's total cap and raise the shared project cap to cover it.
+
+    The ledger checks both the run and project caps, so a metered budget must set both.
+    The project cap only ever rises here (a shared ceiling cannot be silently lowered past
+    other runs); the run cap is set exactly. Units are the run's cost unit (USD thousandths
+    for metered dispatch). The API key stays in the launcher environment, never here.
+    """
+    if args.cap < 0 or args.project_cap < 0:
+        raise ValueError("cap and project cap must be non-negative")
+    if args.project_cap < args.cap:
+        raise ValueError("project cap must be at least the run cap")
+    db.execute("BEGIN IMMEDIATE")
+    row = db.execute("SELECT revision FROM runs WHERE id=?", (args.run,)).fetchone()
+    if row is None:
+        raise ValueError("unknown run")
+    db.execute("UPDATE runs SET cap=? WHERE id=?", (args.cap, args.run))
+    db.execute("UPDATE project_limits SET cap=?, workers=workers WHERE id=1", (args.project_cap,))
+    event(
+        db,
+        args.run,
+        f"budget:{args.run}",
+        "budget",
+        {"cap": args.cap, "project_cap": args.project_cap},
+    )
+    db.commit()
+    emit({"ok": True, "run": args.run, "cap": args.cap, "project_cap": args.project_cap})
+
+
 def valid_route(route: object) -> bool:
     if not (
         isinstance(route, dict)
@@ -887,6 +916,10 @@ def arguments() -> argparse.Namespace:
     metered.add_argument("policy", type=Path)
     metered.add_argument("--shown-policy", required=True)
     metered.add_argument("--client", default="openchamber")
+    budget = sub.add_parser("set-budget")
+    budget.add_argument("run")
+    budget.add_argument("cap", type=int)
+    budget.add_argument("project_cap", type=int)
     return parser.parse_args()
 
 
@@ -905,6 +938,7 @@ def main() -> int:
         "accept": accept_run,
         "merged": merged_run,
         "metered-policy": add_metered_policy,
+        "set-budget": set_budget,
     }
     try:
         args = arguments()

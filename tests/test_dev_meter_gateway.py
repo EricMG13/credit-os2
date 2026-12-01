@@ -170,6 +170,42 @@ def test_missing_route_is_refused(tmp_path: Path) -> None:
     assert not called
 
 
+def test_worker_without_an_active_attempt_is_refused(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    # No launch: the attempt is absent, so the worker cannot fall back to direct API access.
+    called: list[object] = []
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        called.append(1)
+        return 200, {"id": "resp", "usage": {"input_tokens": 1, "output_tokens": 1}}
+
+    status, _ = handle_responses(cfg(db), {"model": "gpt-test", "input": "hi"}, forward=forward)
+    assert status == 403
+    assert not called
+
+
+def test_budget_recommends_both_run_and_project_caps(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "0", "2").returncode == 0
+    result = call(db, "set-budget", "metered-run", "25000", "25000")
+    assert result.returncode == 0, result.stderr
+    # A launch now succeeds because both the run and project caps are above the reserve.
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    status = json.loads(call(db, "status", "metered-run").stdout)
+    assert status["cap"] == 25000
+    assert status["project_spend"]["reserved"] == 5000
+
+
+def test_budget_cannot_lower_the_project_cap_below_the_run(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "0", "2").returncode == 0
+    result = call(db, "set-budget", "metered-run", "25000", "10000")
+    assert result.returncode == 2
+    assert "project cap must be at least" in result.stderr
+
+
 @pytest.mark.parametrize("effort_body", [{"reasoning": {"effort": "high"}}, {"effort": "high"}])
 def test_effort_is_read_from_reasoning_or_top_level(tmp_path: Path, effort_body: object) -> None:
     db = tmp_path / "metered.sqlite"
@@ -293,3 +329,70 @@ def test_overrun_beyond_the_reserved_maximum_is_never_clamped_or_released(tmp_pa
     assert len(rows) == 1
     assert rows[0]["accounted_for"] == 0  # held for reconciliation, never silently released
     assert rows[0]["actual"] is None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"tools": [{"type": "web_search"}]},
+        {"conversation": "conv-1"},
+        {"previous_response_id": "r-1"},
+        {"include": ["message.output_text"]},
+        {"store": True},
+        {"stream": True},
+        {"reasoning": {"effort": "high", "summary": "auto"}},
+    ],
+)
+def test_unpriced_feature_is_refused_before_upstream(tmp_path: Path, extra: object) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    called: list[object] = []
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        called.append(1)
+        return 200, {"id": "resp", "usage": {}}
+
+    body = {"model": "gpt-test", "input": "hi", **extra}
+    status, _ = handle_responses(cfg(db), body, forward=forward)
+    assert status == 403
+    assert not called
+    assert ledgers(db) == []
+
+
+def test_instructions_are_billed_against_the_input_bound(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    # A tiny input bound: 64 bytes. Simple text fits; a long instruction does not.
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    policy_file(tmp_path)
+    small = tmp_path / "policy-small.json"
+    body = {
+        "client": "openchamber",
+        "provider": "openai",
+        "model": "gpt-test",
+        "effort": "high",
+        "input_usd_per_million": 30_000,
+        "output_usd_per_million": 0,
+        "max_output_tokens": 1,
+        "max_input_tokens": 64,
+        "approved_data": "synthetic-only",
+        "admission": "responses-v1",
+    }
+    small.write_text(json.dumps(body, sort_keys=True))
+    add_policy(db, small)
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    called: list[object] = []
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        called.append(1)
+        return 200, {"id": "resp", "usage": {}}
+
+    status, _ = handle_responses(
+        cfg(db), {"model": "gpt-test", "input": "hi", "instructions": "x" * 200}, forward=forward
+    )
+    assert status == 403  # instructions push the billable context over the 64-byte bound
+    assert not called
+    assert ledgers(db) == []
