@@ -41,7 +41,7 @@ function field(text: string | undefined) {
   };
 }
 
-/** CP-3's "Instrument data" in written row order. The market-level decision text is never read. */
+/** CP-3's "Instrument data" in written row order. The market-level decision text is never read. A duplicated table is treated as absent (null). */
 export function instrumentRows(entry: OutputEntry): InstrumentRow[] | null {
   const found = locate(entry, HEADERS);
   if (found.state !== "found") return null;
@@ -73,7 +73,7 @@ export function instrumentRows(entry: OutputEntry): InstrumentRow[] | null {
   });
 }
 
-/** The one Quote date every row writes; with rows that disagree, no date and the dates written. */
+/** The one Quote date every row writes; with rows that disagree, no date and the dates written. A duplicated table is treated as absent (null). */
 export function pricesAsOf(entry: OutputEntry) {
   const found = locate(entry, HEADERS);
   if (found.state !== "found") return null;

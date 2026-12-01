@@ -19,7 +19,7 @@ const SHOCK_HEADERS = [
   "Added annual interest after hedges",
 ];
 
-/** CP-2E's "Interest rate shock": each shock's written added interest before and after hedges. */
+/** CP-2E's "Interest rate shock": each shock's written added interest before and after hedges. A duplicated table is treated as absent (null). */
 export function rateShockPairs(entry: OutputEntry): ShockPair[] | null {
   const found = locate(entry, SHOCK_HEADERS);
   if (found.state !== "found") return null;
@@ -40,7 +40,7 @@ export type HedgeTerm = {
   line: number;
 };
 
-/** The hedge schedule's terms as written (no notional: the split carries the amounts). */
+/** The hedge schedule's terms as written (no notional: the split carries the amounts). A duplicated table is treated as absent (null). */
 export function hedgeTerms(entry: OutputEntry): HedgeTerm[] | null {
   const found = locate(entry, ["Hedge Type", "Instrument Covered", "Rate / Strike", "Maturity"]);
   if (found.state !== "found") return null;
@@ -73,7 +73,7 @@ const amountOf = (table: Table, label: RegExp): Cell | null => {
   return rows.length === 1 && only ? written(cellAt(table, only, "Amount")) : null;
 };
 
-/** CP-2E's floating-rate exposure split, every figure as the module wrote it. */
+/** CP-2E's floating-rate exposure split, every figure as the module wrote it. A duplicated table is treated as absent (null). */
 export function hedgeSplit(entry: OutputEntry): HedgeSplit | null {
   const found = locate(entry, SPLIT_HEADERS);
   if (found.state !== "found") return null;
@@ -89,17 +89,27 @@ export function hedgeSplit(entry: OutputEntry): HedgeSplit | null {
 
 export type LabelledFigure = { text: string; line: number };
 
-/** The last cell of the one row any table labels with this words; null when none or several. */
+const VALUE_HEADERS = ["Amount", "Result", "Value"];
+
+/**
+ * The value, read from the Amount, Result or Value column, of the one row any table labels with
+ * these words; null when none, several, or the table has no such column. A duplicated table is
+ * treated as absent (null).
+ */
 function labelled(entry: OutputEntry, label: RegExp): LabelledFigure | null {
-  const rows = entry.sections
+  const hits = entry.sections
     .flatMap((section) => section.blocks)
     .filter((block): block is Table => block.type === "table")
-    .flatMap((table) => table.rows)
-    .filter((row) => label.test((row.cells[0] ?? "").trim()) && row.cells.length > 1);
-  const [only] = rows;
-  const cell = only?.cells.at(-1);
-  if (rows.length !== 1 || !only || cell === undefined) return null;
-  const value = said(cell);
+    .flatMap((table) => {
+      const header = VALUE_HEADERS.find((name) => table.headers.includes(name));
+      if (header === undefined) return [];
+      return table.rows
+        .filter((row) => label.test((row.cells[0] ?? "").trim()))
+        .map((row) => ({ cell: cellAt(table, row, header), line: row.line }));
+    });
+  const [only] = hits;
+  if (hits.length !== 1 || !only) return null;
+  const value = said(only.cell);
   return value.kind === "text" ? { text: value.text, line: only.line } : null;
 }
 
