@@ -1564,6 +1564,7 @@ class AcceptedHandoff:
     review_sha256: str
     compaction_sha256: str
     method_checks_sha256: str
+    cash_bridge_sha256: str
 
 
 @dataclass(frozen=True)
@@ -1911,7 +1912,7 @@ def _optional_artifact_sha(fp_dir: Path, filename: str) -> str:
 
 def _read_accepted_fp(
     fp_dir: Path, expected_req: bytes
-) -> tuple[bytes, bytes, bytes, str, str] | None:
+) -> tuple[bytes, bytes, bytes, str, str, str] | None:
     req_path = fp_dir / "1.request.json"
     resp_path = fp_dir / "1.response.md"
     review_path = fp_dir / "1.review.json"
@@ -1937,7 +1938,8 @@ def _read_accepted_fp(
         return None
     compaction_sha = _optional_artifact_sha(fp_dir, f"1{cpos.COMPACTION_NOTE}")
     method_checks_sha = _optional_artifact_sha(fp_dir, f"1{method_scripts.RECORD_SUFFIX}")
-    return req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha
+    cash_bridge_sha = _optional_artifact_sha(fp_dir, f"1{cpos.CASH_BRIDGE_NOTE}")
+    return req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha, cash_bridge_sha
 
 
 def _module_task_inputs(
@@ -2011,7 +2013,7 @@ def _collect_accepted_prefix(
         loaded = _read_accepted_fp(fp_dir, expected_req)
         if loaded is None:
             break
-        req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha = loaded
+        req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha, bridge_sha = loaded
         task = cpos.HandoffTask(
             prepared.plan.run,
             module_id,
@@ -2044,6 +2046,7 @@ def _collect_accepted_prefix(
                 review_sha256=_sha256_bytes(review_bytes),
                 compaction_sha256=compaction_sha,
                 method_checks_sha256=method_checks_sha,
+                cash_bridge_sha256=bridge_sha,
             )
         )
         accepted_bytes[module_id] = resp_bytes
@@ -2147,7 +2150,7 @@ class _ResumeDigestInput:
     prior_choice: str
     cap: str
     newest_document_date: str
-    accepted_tuples: tuple[tuple[str, str, str, str, str, str, str], ...]
+    accepted_tuples: tuple[tuple[str, str, str, str, str, str, str, str], ...]
     live_web_files: tuple[tuple[str, str], ...]
     reference_portfolio_files: tuple[tuple[str, str], ...]
     prior_handoffs: tuple[tuple[str, str], ...] = ()
@@ -2297,6 +2300,7 @@ def _build_resume_plan(
             h.review_sha256,
             h.compaction_sha256,
             h.method_checks_sha256,
+            h.cash_bridge_sha256,
         )
         for h in accepted_list
     )
@@ -2537,6 +2541,8 @@ def _stage_accepted_handoffs(run_stage: Path, accepted: tuple[AcceptedHandoff, .
             files.append((f"1{cpos.COMPACTION_NOTE}", handoff.compaction_sha256))
         if handoff.method_checks_sha256:
             files.append((f"1{method_scripts.RECORD_SUFFIX}", handoff.method_checks_sha256))
+        if handoff.cash_bridge_sha256:
+            files.append((f"1{cpos.CASH_BRIDGE_NOTE}", handoff.cash_bridge_sha256))
         for name, sha in files:
             _refuse_links(handoff.folder, [name])
             _copy_verified(handoff.folder / name, dst_fp / name, sha)
@@ -2662,7 +2668,7 @@ def stage_resume_files(
 
 def _read_staged_handoff(
     req_root: Path, module_id: str
-) -> tuple[str, str, str, str, str, str, str]:
+) -> tuple[str, str, str, str, str, str, str, str]:
     mod_dir = req_root / module_id
     if mod_dir.is_symlink() or not mod_dir.is_dir():
         raise Refused("staged module folder missing")
@@ -2673,7 +2679,8 @@ def _read_staged_handoff(
     required = {"1.request.json", "1.response.md", "1.review.json"}
     compaction_name = f"1{cpos.COMPACTION_NOTE}"
     checks_name = f"1{method_scripts.RECORD_SUFFIX}"
-    allowed = required | {compaction_name, checks_name}
+    bridge_name = f"1{cpos.CASH_BRIDGE_NOTE}"
+    allowed = required | {compaction_name, checks_name, bridge_name}
     hashes: dict[str, str] = {}
     for item in fp_dir.iterdir():
         if item.is_symlink() or item.is_dir() or not item.is_file() or item.name not in allowed:
@@ -2689,6 +2696,7 @@ def _read_staged_handoff(
         hashes["1.review.json"],
         hashes.get(compaction_name, ""),
         hashes.get(checks_name, ""),
+        hashes.get(bridge_name, ""),
     )
 
 
