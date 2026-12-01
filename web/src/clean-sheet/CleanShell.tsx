@@ -12,7 +12,13 @@ import { SearchLg } from "@untitledui/icons";
 import { readPreference, useTheme, writePreference } from "../shell/theme";
 import { NavigationRail, railLinks } from "../shell/NavigationRail";
 import type { Shell } from "../shell/Shell";
-import { CommandPalette, safeHref, type PaletteDestination } from "./CommandPalette";
+import {
+  CommandPalette,
+  KeyCaps,
+  MOD_KEY_LABEL,
+  safeHref,
+  type PaletteDestination,
+} from "./CommandPalette";
 
 const DENSITY_KEY = "credit-os:density";
 const PIN_KEY = "credit-os:navigation-pinned";
@@ -152,9 +158,7 @@ export function CleanShell(props: Props) {
             <span>
               Search<span className="sr-only">, open command palette</span>
             </span>
-            <kbd className="cs-kbd" aria-hidden="true">
-              ⌘K
-            </kbd>
+            <KeyCaps keys={[MOD_KEY_LABEL, "K"]} />
           </button>
           {props.action && (
             <a href={safeHref(props.action.href)} className="cs-primary-cta">

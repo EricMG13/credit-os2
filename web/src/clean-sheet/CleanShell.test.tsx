@@ -344,7 +344,7 @@ describe("CleanShell", () => {
     const atlasOptions = within(dialog).getAllByRole("option", { name: /Atlas Components/ });
     expect(atlasOptions).toHaveLength(2);
     expect(atlasOptions[0]).toHaveAttribute("href", "/report/atlas-deep-2025");
-    expect(within(atlasOptions[0] as HTMLElement).getByText("Issuers")).toBeVisible();
+    expect(within(dialog).getByText("Issuers")).toBeVisible();
     expect(atlasOptions[1]).toHaveAttribute("href", "/report/atlas-lite-2026");
 
     // Exact date query matches only the newer related Lite run, not the December Deep primary item.
@@ -547,9 +547,9 @@ describe("CleanShell", () => {
     ];
     const { rerender } = render(<CommandPalette open items={grouped} onClose={onClose} />);
     const listbox = screen.getByRole("listbox");
-    expect(within(listbox).getAllByText("Destinations")).toHaveLength(2);
-    expect(within(listbox).getAllByText("Actions")).toHaveLength(2);
-    expect(within(listbox).getAllByText("Issuers")).toHaveLength(2);
+    expect(within(listbox).getAllByText("Destinations")).toHaveLength(1);
+    expect(within(listbox).getAllByText("Actions")).toHaveLength(1);
+    expect(within(listbox).getAllByText("Issuers")).toHaveLength(1);
 
     const issuerOption = screen.getByRole("option", { name: /Draft Issuer/ });
     // Modifier click preserves native link behaviour and does not trigger item.onSelect.
@@ -569,5 +569,25 @@ describe("CleanShell", () => {
     fireEvent.keyDown(combobox, { key: "ArrowDown" });
     fireEvent.keyDown(combobox, { key: "Enter" });
     expect(itemSelect).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows platform key caps on the search button and a key-hint footer in the palette", () => {
+    render(
+      <CleanShell current="library" sections={[SECTIONS[0]]}>
+        <p>Body</p>
+      </CleanShell>,
+    );
+    const button = screen.getByRole("button", { name: "Search, open command palette" });
+    expect(button).toHaveAttribute("aria-keyshortcuts", "Meta+K Control+K");
+    const caps = Array.from(button.querySelectorAll("kbd")).map((node) => node.textContent);
+    expect(caps).toEqual([expect.stringMatching(/^(⌘|Ctrl)$/), "K"]);
+    fireEvent.click(button);
+    const footer = document.querySelector(".cs-palette-footer");
+    expect(Array.from(footer?.querySelectorAll("kbd") ?? []).map((n) => n.textContent)).toEqual([
+      "↑",
+      "↓",
+      "↵",
+      "Esc",
+    ]);
   });
 });

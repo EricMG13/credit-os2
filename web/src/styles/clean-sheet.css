@@ -217,7 +217,7 @@
   @apply min-w-32 justify-start;
   margin-inline: auto;
 }
-.cs-search kbd {
+.cs-search .cs-keycaps {
   margin-inline-start: auto;
 }
 .cs-rail {
@@ -306,7 +306,22 @@
   display: none;
 }
 .cs-kbd {
-  @apply inline-flex items-center rounded-[var(--cs-radius-chip)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-1.5 py-px font-mono text-xs font-medium text-[var(--cs-ink-secondary)];
+  @apply inline-flex min-w-5 items-center justify-center rounded-[var(--radius-ds-xs)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-1.5 py-px font-mono text-xs font-medium text-[var(--cs-ink-secondary)];
+}
+.cs-keycaps {
+  @apply inline-flex shrink-0 items-center gap-1;
+}
+.cs-palette-heading {
+  @apply px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-[var(--color-text-small-strong)] uppercase;
+}
+.cs-palette-detail {
+  @apply text-xs font-normal text-[var(--cs-ink-muted)];
+}
+.cs-palette-footer {
+  @apply flex items-center gap-4 border-t border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3.5 py-2 text-xs text-[var(--cs-ink-muted)];
+}
+.cs-palette-hint {
+  @apply inline-flex items-center gap-1.5;
 }
 .cs-primary-cta {
   @apply inline-flex min-h-[var(--cs-control-h)] min-w-8 items-center justify-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--color-action)] px-3.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--color-action-hover)];
@@ -339,9 +354,6 @@
 .cs-palette-option.is-active,
 .cs-palette-option:hover {
   @apply bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
-}
-.cs-palette-group {
-  @apply shrink-0 rounded-[var(--cs-radius-chip)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--cs-ink-muted)];
 }
 /* --- S01 Library Bento Roster (PR-B1) --- */
 .cs-filter-bar {
