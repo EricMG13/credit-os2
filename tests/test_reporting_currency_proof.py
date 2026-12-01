@@ -510,6 +510,10 @@ def test_p4_the_rate_locator_is_drawn_only_on_evidence(gbp):
 ALLOWED = (
     (r"Provider cap USD 15", "the cap text (the spend and the cap stay in USD)"),
     (r"0\.80 (?:GBP|CHF)/USD", "the Dollar notes' `FX Rate` cell"),
+    (
+        r"(?<=Ranking Senior Currency )USD(?= Reporting Currency Amount 100 FX Rate)",
+        "its `Currency` cell as the library's Trace page draws it (flattened text, not a table)",
+    ),
     (r"(?<=\| )USD(?= \| 100 \|)", "the Dollar notes' `Currency` cell (table text)"),
     (r'(?<=")USD(?=", "100", )', "its `Currency` cell (library data)"),
     (r"(?<=Senior )USD(?= 100 )", "the Dollar notes' `Currency` cell (page text)"),
