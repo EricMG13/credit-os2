@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import type { OutputEntry, PublishedRun } from "../publishedReport";
 import type { buildReportView } from "../reportView";
 import { Forecast } from "./Forecast";
+import { RunCharts } from "./RunCharts";
 
 type View = ReturnType<typeof buildReportView>;
 const run = { folder: "current" } as PublishedRun;
@@ -110,7 +111,7 @@ const DRAWN_WHOLE = [
 
 it.each(HELD_BACK)("holds back the referencing chart gap reason %s as a stated gap", (stored) => {
   const entry = chartEntry([{ title: "Rating trigger headroom", table: 41, gap: stored }]);
-  render(<Forecast view={chartView(entry)} run={run} />);
+  render(<RunCharts view={chartView(entry)} folder={run.folder} />); // G-31: chart tables moved to Evidence › Audit
   expect(screen.getByRole("note").textContent).toBe("See Evidence.");
   expect(screen.getByText("Not established for this run")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Source table" })).toHaveAttribute("href", GAP_LINE);
@@ -119,7 +120,7 @@ it.each(HELD_BACK)("holds back the referencing chart gap reason %s as a stated g
 
 it.each(DRAWN_WHOLE)("draws the chart gap reason %s whole", (stored, drawn) => {
   const entry = chartEntry([{ title: "Rating trigger headroom", table: 41, gap: stored }]);
-  render(<Forecast view={chartView(entry)} run={run} />);
+  render(<RunCharts view={chartView(entry)} folder={run.folder} />); // G-31: chart tables moved to Evidence › Audit
   expect(screen.getByRole("note").textContent).toBe(drawn);
   expect(screen.getByText("Not established for this run")).toBeInTheDocument();
   expect(screen.queryByText("See Evidence.")).toBeNull();
@@ -138,7 +139,7 @@ it("holds back a withheld module's page-citing limitation and traces the figure 
     line: 3,
     blocks: [{ type: "text", line: 5, end: 5, text: limitation }],
   });
-  render(<Forecast view={chartView(entry)} run={run} />);
+  render(<RunCharts view={chartView(entry)} folder={run.folder} />); // G-31: chart tables moved to Evidence › Audit
   expect(screen.getByRole("note").textContent).toBe("See Evidence.");
   expect(screen.getByText("Not established for this run")).toBeInTheDocument();
   // The trace control opens the limitation's own line, not the chart's data table (line 21).
@@ -154,7 +155,7 @@ it("draws a withheld module's limitation whole when it cites no page", () => {
   entry.output.state = { established: false, declared: null };
   entry.output.summary = { bottomLine: "", confidence: "", limitation, line: 5 };
   entry.output.charts = [{ title: "Rating trigger headroom", table: 41 }];
-  render(<Forecast view={chartView(entry)} run={run} />);
+  render(<RunCharts view={chartView(entry)} folder={run.folder} />); // G-31: chart tables moved to Evidence › Audit
   expect(screen.getByRole("note").textContent).toBe(limitation);
   expect(screen.getByRole("link", { name: "Source table" })).toHaveAttribute("href", GAP_LINE);
 });
@@ -163,14 +164,14 @@ it("names a module by its name in a chart gap that cites no page", () => {
   const entry = chartEntry([
     { title: "Peer range", table: 42, gap: "No peer set was supplied (CP-1C)." },
   ]);
-  render(<Forecast view={chartView(entry)} run={run} />);
+  render(<RunCharts view={chartView(entry)} folder={run.folder} />); // G-31: chart tables moved to Evidence › Audit
   expect(screen.getByText("No peer set was supplied (Peer benchmark).")).toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/\bCP-/);
 });
 
 it("says why a chart was left out without describing the build", () => {
   const entry = chartEntry([], "Chart data: leverage is not in its fixed table");
-  render(<Forecast view={chartView(entry)} run={run} />);
+  render(<RunCharts view={chartView(entry)} folder={run.folder} />); // G-31: chart tables moved to Evidence › Audit
   expect(
     screen.getByText("The chart data did not fit the required table form, so no chart is drawn."),
   ).toBeInTheDocument();
