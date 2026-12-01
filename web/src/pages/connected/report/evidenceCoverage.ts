@@ -100,8 +100,14 @@ type CoveragePeriod = {
 
 type OrderKey = NonNullable<ReturnType<typeof periodKey>>;
 
-function namedPeriodKey(label: string, parsed = parsePeriod(label)): OrderKey | null {
-  return parsed?.end && parsed.span !== "date" ? periodKey(label) : null;
+function namedPeriodKey(label: string, parsed = parsePeriod(label)) {
+  if (!parsed?.end || parsed.span === "date") return null;
+  const key = periodKey(label);
+  if (!key) return null;
+  // A calendar month is not a fiscal month ordinal. Compare only explicitly labelled fiscal ends.
+  const duration = /\b[369]M\b/i.test(label);
+  const fiscal = /\bFYE?\s*\d/i.test(label) && (parsed.span !== "month" || duration);
+  return { key, fiscalEnd: fiscal ? parsed.end.slice(0, 2) : null };
 }
 
 // A compound label can describe a single end, e.g. Q3 FY2024 and 9M to 2024-06-29.
@@ -112,8 +118,8 @@ function sharedPeriodKey(name: string) {
   const named = namedPeriodKey(first);
   if (!named || !through) return named;
   if (!/^(?:H[12]|[369]M)$/i.test(through)) return null;
-  const second = parsePeriod(`${through} FY${String(named[1])}`);
-  return second?.end?.[1] === named[2] ? named : null;
+  const second = parsePeriod(`${through} FY${String(named.key[1])}`);
+  return second?.end?.[1] === named.key[2] ? named : null;
 }
 
 function coverageKeys(period: string | null) {
@@ -132,6 +138,59 @@ function coverageKeys(period: string | null) {
   return { named: end ? named : null, dated: dated ?? end };
 }
 
+type KeyedCoverage = { period: CoveragePeriod } & ReturnType<typeof coverageKeys>;
+type DatedCoverage = KeyedCoverage & { dated: OrderKey };
+
+function compareFiscalEnds(a: OrderKey, b: OrderKey) {
+  // The shared key starts with a chart display class. Only year and fiscal position locate an end.
+  return comparePeriodKeys(a.slice(1, 3), b.slice(1, 3));
+}
+
+function fiscalPosition(named: OrderKey, dated: DatedCoverage[]) {
+  let first = 0;
+  let last = dated.length;
+  for (const [index, anchor] of dated.entries()) {
+    const fiscalEnd = anchor.named?.fiscalEnd;
+    if (!fiscalEnd) continue;
+    const order = comparePeriodKeys(fiscalEnd, named);
+    if (order <= 0) first = Math.max(first, order < 0 ? index + 1 : index);
+    if (order >= 0) last = Math.min(last, order > 0 ? index : index + 1);
+  }
+  // Only insert into a unique slot with room between the written dates.
+  if (first !== last) return null;
+  const before = dated[first - 1];
+  const after = dated[first];
+  return before && after && comparePeriodKeys(before.dated, after.dated) === 0 ? null : first;
+}
+
+function orderCoverage(keyed: KeyedCoverage[]) {
+  const dated = keyed
+    .flatMap((item) => (item.dated ? [{ ...item, dated: item.dated }] : []))
+    .sort((a, b) => comparePeriodKeys(a.dated, b.dated));
+  const fiscal = keyed
+    .flatMap((item) => (item.named && !item.dated ? [{ ...item, named: item.named }] : []))
+    .sort((a, b) => compareFiscalEnds(a.named.key, b.named.key));
+  const unplaced = keyed.filter(({ named, dated }) => !named && !dated).map(({ period }) => period);
+  if (dated.length === 0)
+    return { timeline: fiscal.map(({ period }) => period), namedOnly: [], unplaced };
+
+  const slots = new Map<number, CoveragePeriod[]>();
+  const namedOnly: CoveragePeriod[] = [];
+  for (const { period, named } of fiscal) {
+    const slot = named.fiscalEnd && fiscalPosition(named.fiscalEnd, dated);
+    if (slot === null) {
+      namedOnly.push(period);
+    } else {
+      const group = slots.get(slot) ?? [];
+      group.push(period);
+      slots.set(slot, group);
+    }
+  }
+  const timeline = dated.flatMap(({ period }, index) => [...(slots.get(index) ?? []), period]);
+  timeline.push(...(slots.get(dated.length) ?? []));
+  return { timeline, namedOnly, unplaced };
+}
+
 export function sourceCoverage(groups: SourceGroup[], entries: OutputEntry[], module?: string) {
   const files = groups
     .flatMap(({ rows }) => rows)
@@ -143,23 +202,7 @@ export function sourceCoverage(groups: SourceGroup[], entries: OutputEntry[], mo
     periods.set(period, group);
   }
 
-  const keyed = [...periods.values()].map((period) => ({ period, ...coverageKeys(period.period) }));
-  // Use real ends when they can order the whole timeline. Otherwise use the fiscal labels' order
-  // and keep dates without a comparable label apart. The keys never supply a date for display.
-  const useNamed = keyed.some(({ named, dated }) => named && !dated);
-  const ordered = (key: "named" | "dated", items: typeof keyed) =>
-    items
-      .flatMap((item) => (item[key] ? [{ period: item.period, key: item[key] }] : []))
-      .sort((a, b) => comparePeriodKeys(a.key, b.key))
-      .map(({ period }) => period);
-  return {
-    timeline: ordered(useNamed ? "named" : "dated", keyed),
-    datesOnly: useNamed
-      ? ordered(
-          "dated",
-          keyed.filter(({ named }) => !named),
-        )
-      : [],
-    unplaced: keyed.filter(({ named, dated }) => !named && !dated).map(({ period }) => period),
-  };
+  return orderCoverage(
+    [...periods.values()].map((period) => ({ period, ...coverageKeys(period.period) })),
+  );
 }

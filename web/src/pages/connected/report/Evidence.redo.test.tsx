@@ -464,7 +464,7 @@ it("groups multiple types under each period and compares only explicitly matchin
   );
 });
 
-it("orders written exact ends and separates incomparable and date-only labels from fiscal order", () => {
+it("orders every written end and leaves incompatible labels outside the timeline", () => {
   const rows = [
     ["", "Quarterly filing", "Q1 FY2025 to 2024-12-28", "1"],
     ["", "Loan statement", "2024-10-15", "1"],
@@ -492,11 +492,82 @@ it("orders written exact ends and separates incomparable and date-only labels fr
     unplaced,
   ]);
   expect(order([...rows, ["", "Quarterly filing", "Q3 FY2024", "1"]])).toEqual([
-    ["FY2023 (2023-09-30)", "Q3 FY2024", "FY2024 / 2024-09-30", "Q1 FY2025 to 2024-12-28"],
-    ["2024-10-15", "LTM / 2024-10-20"],
+    [
+      "FY2023 (2023-09-30)",
+      "Q3 FY2024",
+      "FY2024 / 2024-09-30",
+      "2024-10-15",
+      "LTM / 2024-10-20",
+      "Q1 FY2025 to 2024-12-28",
+    ],
+    [],
     unplaced,
   ]);
 });
+
+it("keeps written dates chronological across fiscal period classes when a year has no exact date", () => {
+  const readiness = readinessCoverage([
+    ["", "Quarterly filing", "Q1 FY2025 to 2024-12-28", "1"],
+    ["", "Annual filing", "FY2024", "1"],
+    ["", "Interim accounts", "9M FY2024 to 2024-06-29", "1"],
+  ]);
+  expect(sourceCoverage([], [readiness]).timeline.map(({ period }) => period)).toEqual([
+    "9M FY2024 to 2024-06-29",
+    "FY2024",
+    "Q1 FY2025 to 2024-12-28",
+  ]);
+});
+
+it("puts a fiscal label aside when more than one position fits the written dates", () => {
+  const readiness = readinessCoverage([
+    ["", "Quarterly filing", "Q1 FY2025 to 2024-12-28", "1"],
+    ["", "Annual filing", "FY2024", "2"],
+    ["", "Loan statement", "2024-10-15", "1"],
+    ["", "Interim accounts", "9M FY2024 to 2024-06-29", "1"],
+  ]);
+  draw({ entries: [readiness] });
+  expect(periodHeaders()).toEqual([
+    "9M FY2024 to 2024-06-29",
+    "2024-10-15",
+    "Q1 FY2025 to 2024-12-28",
+    "FY2024",
+  ]);
+  const coverage = within(coverageTable());
+  expect(coverage.getByText("Periods without comparable dates")).toBeVisible();
+  expect(coverage.getByRole("row", { name: "Annual filing Supply not recorded 2" })).toBeVisible();
+});
+
+it("does not position a calendar month by its month number on the fiscal timeline", () => {
+  const readiness = readinessCoverage([
+    ["", "Quarterly filing", "Q1 FY2025 to 2024-12-28", "1"],
+    ["", "Loan statement", "Jul 2024", "1"],
+    ["", "Interim accounts", "9M FY2024 to 2024-06-29", "1"],
+  ]);
+  const coverage = sourceCoverage([], [readiness]);
+  expect(coverage.timeline.map(({ period }) => period)).toEqual([
+    "9M FY2024 to 2024-06-29",
+    "Q1 FY2025 to 2024-12-28",
+  ]);
+  expect(coverage.namedOnly.map(({ period }) => period)).toEqual(["Jul 2024"]);
+});
+
+it.each(["2024-06-29", "2024-05-30"])(
+  "keeps an undated fiscal label out when dated anchors meet or conflict (%s)",
+  (nextEnd) => {
+    const next = `Q1 FY2025 to ${nextEnd}`;
+    const prior = "9M FY2024 to 2024-06-29";
+    const readiness = readinessCoverage([
+      ["", "Interim accounts", prior, "1"],
+      ["", "Annual filing", "FY2024", "1"],
+      ["", "Quarterly filing", next, "1"],
+    ]);
+    const coverage = sourceCoverage([], [readiness]);
+    expect(coverage.timeline.map(({ period }) => period)).toEqual(
+      nextEnd === "2024-06-29" ? [prior, next] : [next, prior],
+    );
+    expect(coverage.namedOnly.map(({ period }) => period)).toEqual(["FY2024"]);
+  },
+);
 
 it("lists the unused fixed-module prose and excludes prose the module shows or holds for another module", async () => {
   const fixed: OutputEntry = {

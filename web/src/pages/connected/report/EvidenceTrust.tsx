@@ -9,6 +9,9 @@ import { Tile } from "./overview/Tile";
 const timelineRule =
   "relative before:absolute before:inset-y-0 before:left-4 before:border-l before:border-border-subtle";
 
+// Clean-sheet table padding applies to the cell itself. Reserve the rail's gutter inside it.
+const timelineGutter = "block pl-6";
+
 type CoveragePeriods = ReturnType<typeof sourceCoverage>["timeline"];
 
 function CoveragePeriods({
@@ -38,24 +41,28 @@ function CoveragePeriods({
             <th
               scope="rowgroup"
               colSpan={3}
-              className={`px-4 pb-1 pt-3 font-semibold wrap-anywhere ${ordered ? `${timelineRule} pl-8` : ""}`}
+              className={`px-4 pb-1 pt-3 font-semibold wrap-anywhere ${ordered ? timelineRule : ""}`}
             >
               {ordered && (
                 <span
                   aria-hidden="true"
-                  className="absolute left-4 top-5 size-2 -translate-x-1/2 rounded-full bg-text-secondary"
+                  className="absolute left-4 top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-text-secondary"
                 />
               )}
-              {period ?? "Period not recorded"}
+              <span className={ordered ? timelineGutter : undefined}>
+                {period ?? "Period not recorded"}
+              </span>
             </th>
           </tr>
           {documents.map(({ type, supplied, required }) => (
             <tr key={JSON.stringify(type)}>
               <th
                 scope="row"
-                className={`px-4 pb-3 pt-1 align-top font-normal wrap-anywhere ${ordered ? `${timelineRule} pl-8` : ""}`}
+                className={`px-4 pb-3 pt-1 align-top font-normal wrap-anywhere ${ordered ? timelineRule : ""}`}
               >
-                {type ?? "Type not recorded"}
+                <span className={ordered ? timelineGutter : undefined}>
+                  {type ?? "Type not recorded"}
+                </span>
               </th>
               <td className="px-4 pb-3 pt-1 text-right align-top font-mono tabular-nums">
                 {supplied ?? (
@@ -93,7 +100,7 @@ export function EvidenceTrust({
     .flatMap((check) => check.outcomes);
   const ran = outcomes.filter((outcome) => outcome.status !== "not checked");
   const passed = ran.filter((outcome) => outcome.status === "agreed");
-  const { timeline, datesOnly, unplaced } = sourceCoverage(sources, entries, module);
+  const { timeline, namedOnly, unplaced } = sourceCoverage(sources, entries, module);
   const chips = Object.entries(snapshot.chips);
   const unlocated = entries.filter(
     (entry) =>
@@ -119,7 +126,7 @@ export function EvidenceTrust({
         >
           View supplied files
         </a>
-        {timeline.length + datesOnly.length + unplaced.length > 0 ? (
+        {timeline.length + namedOnly.length + unplaced.length > 0 ? (
           <div className="overflow-x-auto rounded-ds-md border border-border-hairline">
             <table className="w-full text-left text-small">
               <caption className="sr-only">Document coverage by period and type</caption>
@@ -137,7 +144,7 @@ export function EvidenceTrust({
                 </tr>
               </thead>
               <CoveragePeriods periods={timeline} ordered />
-              <CoveragePeriods periods={datesOnly} label="Periods with dates only" ordered />
+              <CoveragePeriods periods={namedOnly} label="Periods without comparable dates" />
               <CoveragePeriods
                 periods={unplaced}
                 label={timeline.length > 0 ? "Periods outside the timeline" : undefined}
