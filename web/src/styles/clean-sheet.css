@@ -213,9 +213,6 @@
   min-width: 0;
   flex-direction: column;
 }
-.cs-brand {
-  @apply inline-flex min-h-8 shrink-0 items-center gap-2 rounded-ds-sm text-small font-semibold whitespace-nowrap no-underline;
-}
 .cs-topbar .cs-search {
   @apply min-w-32 justify-start;
   margin-inline: auto;
@@ -271,6 +268,14 @@
 }
 .cs-rail[data-expanded="false"] .cs-rail-label {
   display: none;
+}
+.cs-rail-logo {
+  @apply font-semibold text-text-primary;
+}
+/* The symbol is a near-black <img> and cannot take currentColor; invert it on the dark grounds. */
+:root[data-theme="dark"] .cs-rail-logo img,
+:root[data-theme="dim"] .cs-rail-logo img {
+  filter: invert(1);
 }
 .cs-account-popover,
 .cs-run-popover {
