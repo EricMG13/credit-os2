@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { LimitationsCount } from "@/clean-sheet/Limitations";
+import { LimitationsCount } from "@/components/gap/LimitationsCount";
 import { TraceButton } from "./TraceControl";
 import { TraceDrawer } from "./TraceDrawer";
 import { localTrace, traceState, type SourcedTrace } from "./TraceParts";

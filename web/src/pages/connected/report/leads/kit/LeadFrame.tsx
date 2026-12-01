@@ -21,6 +21,7 @@ import { Bento, GapNote, Tile } from "../../overview/Tile";
 import { evidencePath } from "../../../publishedReport";
 import { PublishedSource } from "../../PublishedTrace";
 import type { LeadProps } from "../types";
+import { FigureGaps } from "./marks/GapSlot";
 import { Legend, type LegendEntry } from "./marks/Legend";
 import { useOverflows } from "./useWidth";
 
@@ -33,9 +34,6 @@ const TARGET =
  * provides it; a lead drawn without it (a test, another page) draws no such link.
  */
 export const LeadEvidence = createContext<string | null>(null);
-export const FigureGaps = createContext<((key: string, reason: string | null) => void) | null>(
-  null,
-);
 
 /** The one way on from a gap that has no trace of its own: the module's output in Evidence. */
 export function GapWayOn() {

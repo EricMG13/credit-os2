@@ -1,13 +1,16 @@
-import { useContext, useEffect, useId, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, type ReactNode } from "react";
 import { MissingMark } from "@/components/gap/MissingValue";
 import { cx } from "@/utils/cx";
 import { GapPattern } from "../../../overview/figureParts";
 import { useFigureWidth } from "../useWidth";
-import { FigureGaps } from "../LeadFrame";
 import { LINE, SIZE, svgId, textWidth, wrap } from "./text";
 
 const CHIP_PAD = 4;
 const chipLines = (text: string, width: number) => wrap(text, Math.max(40, width - 4 * CHIP_PAD));
+
+export const FigureGaps = createContext<((key: string, reason: string | null) => void) | null>(
+  null,
+);
 
 function useFigureGap(reason: string | null) {
   const register = useContext(FigureGaps);
