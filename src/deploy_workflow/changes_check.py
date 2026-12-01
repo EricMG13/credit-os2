@@ -1302,16 +1302,22 @@ def _trajectory_observations(pack: Mapping[str, Any], index: int) -> tuple[set[s
 
 
 # A figure written in words: in a dated paragraph it must not replace an observation.
+_AMOUNT_LEAD = (
+    r"(?:\d[\d,.]*|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    r"|twenty|thirty|forty|fifty|hundred|several|few|half|(?-i:[A-Z]{3}|US\$|[$€£]))"
+)
+# A unit word is a figure only beside a digit, number word or currency code ("USD 3 billion",
+# "5 percent"); bare "millions of customers" is prose.
 _WORDED_AMOUNT = re.compile(
-    r"\b(?:zero|nil|double[ds]?|doubling|tripled?|halved|twice|millions?|billions?"
-    r"|trillions?|percent)\b(?!-)",
+    r"\b(?:zero|nil|double[ds]?|doubling|tripled?|halved|twice)\b(?!-)"
+    rf"|(?<![\w]){_AMOUNT_LEAD}[\s-]*(?:millions?|billions?|trillions?|percent)\b",
     re.IGNORECASE,
 )
 
 
 def _metric_claim(statement: str, labels: set[str]) -> bool:
     lower = statement.casefold()
-    if any(lower.startswith(f"{label}:") for label in labels) or _WORDED_AMOUNT.search(lower):
+    if any(lower.startswith(f"{label}:") for label in labels) or _WORDED_AMOUNT.search(statement):
         return True
     direction = _DIRECTION.search(statement) or re.search(r"\b(?:unchanged|flat|steady)\b", lower)
     return bool(direction and any(re.search(rf"\b{re.escape(label)}\b", lower) for label in labels))

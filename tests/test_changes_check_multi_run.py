@@ -829,3 +829,61 @@ def test_a_wrong_currency_first_figure_is_refused(prose):
 )
 def test_a_correct_currency_first_figure_passes(prose):
     assert cp8_issues(_key_findings(prose), HISTORY_PACK) == ()
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Millions of customers depend on the network.",
+        "Billions of events are processed each day.",
+        "The percent sign is not used in the filing.",
+    ],
+)
+def test_a_bare_amount_word_in_a_dated_paragraph_is_not_a_figure(sentence: str) -> None:
+    from deploy_workflow.changes_check import _metric_claim
+
+    assert not _metric_claim(sentence, {"leverage"})
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Revenue was two million higher.",
+        "Debt reached USD 3 billion.",
+        "Margin was 5 percent.",
+        "Cash was $3.5 billion.",
+        "Debt was a billion.",
+        "Debt was 2-million.",
+        "Leverage doubled.",
+        "Cash was twice the 2024 level.",
+        "Leverage fell to zero.",
+    ],
+)
+def test_an_amount_stated_as_a_figure_in_a_dated_paragraph_is_still_refused(
+    sentence: str,
+) -> None:
+    from deploy_workflow.changes_check import _metric_claim
+
+    assert _metric_claim(sentence, {"leverage"})
+
+
+_LEAD_DOC = (
+    "# CP-8\n\n## Findings\n\n### Bottom line\n\nLead: The view holds\nThe view holds.\n\n"
+    "### Cross-run trajectory & summary\n\nThe credit view holds.\n"
+    "Basis: Cross-run trajectory (2024-12-31, full_credit_assessment)\n\n"
+    "### Key findings\n\nThe comparison lists what moved.\n"
+)
+
+
+def test_the_lead_rule_skips_the_dated_trajectory_but_not_other_sections() -> None:
+    from deploy_workflow.prose_checks import lead_issues
+
+    issues = lead_issues("CP-8", _LEAD_DOC)
+    assert len(issues) == 1 and "`Key findings`" in issues[0]
+
+
+def test_a_lowercase_word_before_a_unit_word_is_not_a_currency() -> None:
+    from deploy_workflow.changes_check import _metric_claim
+
+    assert not _metric_claim("The millions of users and the billions of events.", {"leverage"})
+    assert _metric_claim("Cash was CHF billions.", {"leverage"})
