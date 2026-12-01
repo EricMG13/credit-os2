@@ -123,15 +123,24 @@ describe("Changes rows colour a comparable change by the owner's table", () => {
     expect(word(need(figure("revenue")))).toBe("worse");
   });
 
-  it("the Changes measure keys are in the table", () => {
+  it("does not assign credit judgement to debt amounts or absolute FCF", () => {
     const figure = draw([
       { key: "gross_debt", difference: "50" },
       { key: "net_debt", difference: "-12.5" },
       { key: "free_cash_flow", difference: "-30" },
     ]);
-    expect(status(need(figure("gross_debt")))).toEqual(["text-worse-mark", "text-worse-mark"]);
-    expect(status(need(figure("net_debt")))).toEqual(["text-better-mark", "text-better-mark"]);
-    expect(status(need(figure("free_cash_flow")))).toEqual(["text-worse-mark", "text-worse-mark"]);
+    // §1.5 uses DESIGN's direction table, which lists leverage ratios, not debt balances.
+    for (const [key, direction] of [
+      ["gross_debt", "up"],
+      ["net_debt", "down"],
+      ["free_cash_flow", "down"],
+    ] as const) {
+      const change = need(figure(key));
+      expect(status(change)).toEqual([]);
+      expect(arrow(change)).toHaveClass("text-text-secondary");
+      expect(word(change)).toBeNull();
+      expect(change).toHaveTextContent(direction);
+    }
   });
 
   it("a Not assessable measure, a same-period revision and an unknown key stay neutral", () => {

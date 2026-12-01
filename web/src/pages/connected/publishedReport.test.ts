@@ -405,7 +405,41 @@ describe("published handoff boundaries", () => {
       "Same definition · Same-period analysis change",
       "The updated filing reclassifies 10 US$m.",
     ]);
-    expect(comparisonRows(change, "reader")[0]?.[3]).toBe("—");
+    expect(comparisonRows(change, "reader")[0]?.[3]).toBe("–"); // §1.2 missing reader delta.
+  });
+
+  it("compacts the same comparison separately from its exact Evidence values", () => {
+    const change = {
+      pack: {
+        measures: [
+          {
+            key: "revenue",
+            label: "Revenue",
+            unit: "US$m",
+            prior: { value: "6585.000", unit: "US$m", period: "FY2023 / 2023-09-30" },
+            current: { value: "7940.000", unit: "US$m", period: "FY2024 / 2024-09-30" },
+            difference: "1355.000",
+          },
+        ],
+      },
+      verdicts: { measures: { revenue: { kind: "comparable", label: "Same basis" } } },
+    };
+    expect(comparisonRows(change)[0]).toEqual([
+      "Revenue",
+      "$6,585.000m (FY2023 / 2023-09-30)",
+      "$7,940.000m (FY2024 / 2024-09-30)",
+      "+$1,355.000m",
+      "Same basis",
+      "",
+    ]);
+    expect(comparisonRows(change, "reader")[0]).toEqual([
+      "Revenue",
+      "$6,585m (FY23)",
+      "$7,940m (FY24)",
+      "+20.6% YoY",
+      "Same basis",
+      "",
+    ]);
   });
 
   it("binds a comparison to the exact prior issuer, dates and pathway", () => {

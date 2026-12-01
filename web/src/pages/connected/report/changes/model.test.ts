@@ -76,8 +76,8 @@ describe("classifyMeasures", () => {
     expect(groups.unmoved.map((item) => item.key)).toEqual(["flat"]);
     expect(groups.notAssessable.map((item) => item.key)).toEqual(["none", "units"]);
     expect(groups.moved[1]).toMatchObject({
-      before: "2x (FY2025)",
-      after: "4x (FY2026)",
+      before: "2.00x (FY25)", // §1.1–1.2 reader labels; graph coordinates stay exact.
+      after: "4.00x (FY26)",
       beforeValue: 2,
       afterValue: 4,
       href: "#trace/Measure big",
@@ -112,7 +112,7 @@ describe("classifyMeasures", () => {
       },
     };
     const [item] = classifyMeasures(change, () => undefined).notAssessable;
-    expect(item?.before).toBe("Not stated");
+    expect(item?.before).toBe("–"); // §1.2 missing reader figure.
     expect(item?.beforeValue).toBeNull();
   });
 

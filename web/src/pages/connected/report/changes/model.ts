@@ -13,7 +13,7 @@ import {
 } from "../../publishedReport";
 import { namedTable } from "../../reportView";
 import type { Block, Table } from "../../publishedReport";
-import { changeSign, tone } from "../../signal";
+import { changeSign, movedColour } from "../../signal";
 import { amount } from "../../visuals/visualData";
 
 export type MeasureTone = "better" | "worse" | "flat";
@@ -37,7 +37,7 @@ export type MeasureChange = {
   index: number;
   key: string;
   label: string;
-  /** The earlier and current figures as the pack states them, period included. */
+  /** The earlier and current figures in reader notation, period included. */
   before: string;
   after: string;
   /** The same figures as numbers for drawing; null where the pack gives none. */
@@ -177,7 +177,7 @@ export function classifyMeasures(
   folder = "",
   pathway?: string | null,
 ): MeasureMatches {
-  const rows = comparisonRows(change, "reader");
+  const rows = comparisonRows(change, "reader", "inline");
   const measures = change.pack?.measures ?? [];
   const matched = matchRows(measures, issuerTable(entry)?.rows ?? [], pathway);
   const groups: MeasureMatches = {
@@ -188,20 +188,20 @@ export function classifyMeasures(
     matchedLines: new Set(),
   };
   measures.forEach((measure, index) => {
-    const [label = measure.label, before = "", after = "", delta = "—", reason = "", effect = ""] =
+    const [label = measure.label, before = "", after = "", delta = "–", reason = "", effect = ""] =
       rows[index] ?? [];
     const issuer = matched[index];
     if (issuer) groups.matchedLines.add(issuer.line);
     const sign = measure.difference == null ? null : changeSign(String(measure.difference));
-    const shown = delta !== "—";
+    const shown = delta !== "–";
     const toned =
       shown && sign !== null
-        ? tone(
+        ? movedColour(
             measure.key,
             String(measure.difference),
             measure.current?.value,
             measure.prior?.value,
-          )
+          ).tone
         : "none";
     const revision = reason.endsWith("Same-period analysis change");
     const cause: Cause = !entry

@@ -1332,7 +1332,7 @@ describe("overview tiles in the run's own reporting currency", () => {
     };
     render(createElement(MetricGrid, { records, entryIndex: -1, snapshot, folder: "first" }));
     expect(screen.getByText("£1,250m")).toBeInTheDocument();
-    expect(screen.getByText("+£150m vs H1 2025")).toBeInTheDocument();
+    expect(screen.getByText("+13.6% vs H1-25")).toBeInTheDocument();
     expect(screen.getByText("£3,400m")).toBeInTheDocument();
     expect(screen.queryByText(/\$/)).toBeNull();
   });

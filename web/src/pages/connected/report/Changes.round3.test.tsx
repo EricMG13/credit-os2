@@ -86,9 +86,9 @@ describe("Changes table round 3", () => {
     );
     expect(cells.slice(0, 6)).toEqual([
       "Leverage",
-      "3x (FY2025)",
-      "4x (FY2026)",
-      "+1x",
+      "3.00x (FY25)", // §1.1–1.2 reader notation only.
+      "4.00x (FY26)",
+      "+1.00x YoY",
       "See comparison evidence.",
       "See comparison evidence.",
     ]);
@@ -105,9 +105,9 @@ describe("Changes table round 3", () => {
     );
     expect(cells.slice(0, 6)).toEqual([
       "Leverage",
-      "3x (FY2025)",
-      "3.5x (FY2025)",
-      "—",
+      "3.00x (FY25)", // §1.1–1.2 reader notation only.
+      "3.50x (FY25)",
+      "–",
       "See comparison evidence. · Same-period analysis change",
       "—",
     ]);

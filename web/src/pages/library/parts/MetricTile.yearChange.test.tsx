@@ -29,7 +29,13 @@ it("draws the year comparator, with the tone as a visible word and a shape on a 
             value: { kind: "value", at: null, text: "9m" },
             note: "n",
             trace: null,
-            yearChange: { key: "principal", change: "5", unit: "USD millions", prior: "FY2023" },
+            yearChange: {
+              key: "principal",
+              change: "5",
+              unit: "USD millions",
+              prior: "FY2023",
+              priorValue: "4",
+            },
           }}
         />
         <MetricTile
@@ -43,13 +49,14 @@ it("draws the year comparator, with the tone as a visible word and a shape on a 
       </ul>
     </RunContext.Provider>,
   );
-  const change = screen.getByText(/\+0\.2x vs FY2023/);
+  const change = screen.getByText("+0.20x vs FY23"); // §1.1–1.2 display; current period is unstated.
   expect(change.textContent.split("worse").length).toBe(2);
   expect(change.querySelector(".sr-only")).toBeNull();
   expect(change.querySelector('[data-shape="diamond"]')).not.toBeNull();
-  expect(change.className).toContain("text-worse-mark");
-  const plain = screen.getByText(/\+\$5m vs FY2023/);
+  expect(change.querySelector("svg:not([data-shape])")).toHaveClass("text-worse-mark");
+  const plain = screen.getByText("+125.0% vs FY23"); // §1.2 money growth, not the amount.
   expect(plain.textContent).not.toMatch(/better|worse|unchanged/);
   expect(plain.querySelector("[data-shape]")).toBeNull();
+  expect(plain).toHaveTextContent("up"); // §1.5 neutral movement is labelled.
   expect(screen.getAllByText(/ vs /)).toHaveLength(2);
 });

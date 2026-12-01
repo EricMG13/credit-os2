@@ -73,7 +73,7 @@ it("draws one row for an issuer with the three figures, grouped status/scope, an
   expect(within(row).getByText("4.19x")).toBeVisible();
   expect(within(row).getAllByText("No prior period stated")).toHaveLength(2);
   expect(within(row).getByText("$100m")).toBeVisible();
-  expect(within(row).getAllByText("FY2025").length).toBeGreaterThanOrEqual(3);
+  expect(within(row).getAllByText("FY25").length).toBeGreaterThanOrEqual(3); // §1.1 for figures.
   expect(within(row).queryByText(/Undrawn/)).toBeNull();
   expect(within(row).getByText("Full credit assessment")).toBeVisible();
   expect(within(row).getByText("31 March 2026")).toBeVisible();
@@ -89,9 +89,9 @@ it("draws one row for an issuer with the three figures, grouped status/scope, an
   expect(openCalendar).toHaveClass("cs-quiet-link");
 });
 
-it("draws a figure the catalogue does not quote as n.a. and 'Not shown here'", () => {
+it("draws a figure the catalogue does not quote as a dash and 'Not shown here'", () => {
   draw([run("acme-2026", "2026-03-31")], ["acme-2026"]);
-  expect(screen.getAllByText("n.a.")).toHaveLength(3);
+  expect(screen.getAllByText("–")).toHaveLength(3); // §1.2 missing.
   expect(screen.getAllByText("Not shown here")).toHaveLength(3);
 });
 
@@ -341,7 +341,7 @@ it("opens to the figures the row does not show, as one stats strip with its own 
   );
   fireEvent.click(screen.getByRole("button", { name: /Show runs and detail/ }));
   const strip = within(screen.getByLabelText("More figures, Acme", { selector: "dl" }));
-  expect(strip.getByText("$1,250.00m")).toBeVisible();
+  expect(strip.getByText("$1,250m")).toBeVisible(); // §1.2 rounds money to millions.
   expect(strip.getAllByText("Not shown here")).toHaveLength(2);
   expect(strip.getByRole("button", { name: "Show sources for Revenue, Acme" })).toBeVisible();
   expect(strip.queryByText("2.25x")).toBeNull();

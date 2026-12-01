@@ -17,10 +17,10 @@ it("draws the value in mono with its period, and the change from the prior value
     <FigureMark name="Net leverage" metricKey="net_leverage" figure={lev} />,
   );
   expect(screen.getAllByText("2.25x")[0]).toHaveClass("font-mono", "tabular-nums");
-  expect(screen.getByText("FY2024")).toBeVisible();
-  expect(screen.getByText(/-0\.75x/)).toBeVisible();
+  expect(screen.getByText("FY24")).toBeVisible(); // §1.1–1.2 reader notation.
+  expect(screen.getByText("(0.75x) YoY")).toBeVisible(); // §1.2 grid negatives.
   expect(screen.getByText("better")).toBeVisible();
-  expect(screen.getByText("from 3.00x in FY2023")).toBeVisible();
+  expect(screen.getByText("from 3.00x in FY23")).toBeVisible();
   // No bar: a bar on each row's own scale would look comparable across rows.
   expect(container.querySelector("svg:not([aria-hidden])")).toBeNull();
   expect(screen.queryByRole("img")).toBeNull();
@@ -60,7 +60,7 @@ it("names worse in words, not by colour alone", () => {
     />,
   );
   expect(screen.getByText("worse")).toBeVisible();
-  expect(screen.getByText(/\+1\.0x/)).toBeVisible();
+  expect(screen.getByText("+1.00x vs FY23")).toBeVisible(); // §1.2: no current period to establish YoY.
 });
 
 it("draws a direction for a measure the owner's table gives none, without better or worse", () => {
@@ -78,12 +78,13 @@ it("draws a direction for a measure the owner's table gives none, without better
   );
   expect(screen.queryByText("better")).toBeNull();
   expect(screen.queryByText("worse")).toBeNull();
-  expect(screen.getByText(/\+\$20m/)).toBeVisible();
+  expect(screen.getByText("+25.0% vs FY23")).toBeVisible(); // §1.2: money changes show growth.
+  expect(screen.getByText("up")).toBeVisible(); // §1.5: grey mark plus a direction word.
 });
 
 it("says a figure the catalogue does not quote is not shown here, never zero or 'not supplied'", () => {
   render(<FigureMark name="Interest cover" metricKey="coverage" figure={undefined} />);
-  expect(screen.getByText("n.a.")).toBeInTheDocument();
+  expect(screen.getByText("–")).toBeInTheDocument(); // §1.2: missing figure.
   expect(screen.getByText("Not shown here")).toBeVisible();
   expect(screen.queryByText("0")).toBeNull();
   expect(screen.queryByText("Not supplied")).toBeNull();

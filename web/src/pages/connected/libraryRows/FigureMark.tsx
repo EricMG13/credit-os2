@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { ArrowDown, ArrowUp } from "@untitledui/icons";
-import { Missing } from "@/components/gap/Missing";
+import { basisTag } from "@/utils/basisTag";
 import { cx } from "@/utils/cx";
-import { changeSign, changeText, tone } from "../signal";
+import { periodLabel } from "@/utils/periodLabel";
+import { changeSign, changeText, movedColour } from "../signal";
 import { withUnit } from "../publishedReport";
 import { ToneMark } from "../report/ToneMark";
 import { stated } from "../reportView";
@@ -30,7 +31,6 @@ export function figureName(key: string, name: string, figure: Figure | undefined
 }
 
 /** The mark colour goes on the glyphs only (the arrow and the ToneMark shape); words stay in ink. */
-const ARROW = { better: "text-better-mark", worse: "text-worse-mark" } as const;
 const SHAPE_MARK = {
   better: "**:data-shape:text-better-mark",
   worse: "**:data-shape:text-worse-mark",
@@ -47,8 +47,11 @@ export function figureChange(metricKey: string, figure: Figure | undefined) {
   const prior = figure.prior?.value.trim() ? figure.prior : undefined;
   const change = prior && figure.change != null ? figure.change : undefined;
   if (!prior || change === undefined) return undefined;
+  const { tone: kind, mark, direction } = movedColour(metricKey, change, figure.value, prior.value);
   return {
-    kind: tone(metricKey, change, figure.value, prior.value),
+    kind,
+    mark,
+    direction,
     sign: changeSign(change),
     prior,
     change,
@@ -83,7 +86,9 @@ export function FigureMark({
 }) {
   const label = figureName(metricKey, name, figure);
   const HeadTag = definitionTerm ? "dt" : "div";
-  const termLabel = definitionTerm && figure?.period ? `${label}, ${figure.period}` : label;
+  const period = figure?.period ? periodLabel(figure.period) : null;
+  const caption = [period, basisTag(figure?.basis)].filter(Boolean).join(" · ");
+  const termLabel = definitionTerm && caption ? `${label}, ${caption}` : label;
   const head = (
     <HeadTag className={cx("flex items-center justify-between gap-1", !showLabel && "lg:sr-only")}>
       <span
@@ -97,16 +102,23 @@ export function FigureMark({
     </HeadTag>
   );
   const change = figureChange(metricKey, figure);
-  const kind = change?.kind ?? "none";
-  const Direction = change?.sign === 1 ? ArrowUp : ArrowDown;
-  const tinted = kind === "better" || kind === "worse";
+  const delta = change
+    ? changeText(change.change, figure?.unit, {
+        priorPeriod: change.prior.period,
+        currentPeriod: figure?.period,
+        priorValue: change.prior.value,
+        context: "grid",
+      })
+    : null;
+  const kind = delta ? (change?.kind ?? "none") : "none";
+  const Direction = change?.direction === "up" ? ArrowUp : ArrowDown;
   const body = !stated(figure) ? (
     <>
       <span
         data-line="figure"
         className="flex min-h-9 items-center font-mono text-[18px] leading-6 font-semibold"
       >
-        <Missing />
+        {withUnit(null, figure?.unit, "grid")}
       </span>
       <span data-line="change" className="text-caption text-gap-text">
         Not shown here
@@ -117,38 +129,37 @@ export function FigureMark({
       <div data-line="figure" className="flex min-h-9 min-w-0 items-center justify-between gap-1.5">
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
           <span className="cs-num font-mono text-[18px] leading-6 font-semibold wrap-anywhere text-text-primary tabular-nums">
-            {withUnit(figure.value, figure.unit)}
+            {withUnit(figure.value, figure.unit, "grid")}
           </span>
-          {!definitionTerm && figure.period && (
-            <span className="text-caption text-text-secondary">{figure.period}</span>
+          {!definitionTerm && caption && (
+            <span className="text-caption text-text-secondary">{caption}</span>
           )}
         </span>
         {trace}
       </div>
-      {change ? (
+      {change && delta ? (
         <span
           data-line="change"
           className="flex min-w-0 flex-wrap items-center gap-x-1 text-caption text-text-secondary tabular-nums"
         >
-          {(change.sign === 1 || change.sign === -1) && (
-            <Direction
-              aria-hidden
-              className={cx("size-3.5 shrink-0", tinted ? ARROW[kind] : "text-text-secondary")}
-            />
+          {change.direction && (
+            <Direction aria-hidden className={cx("size-3.5 shrink-0", change.mark)} />
           )}
-          <span className="font-mono">{changeText(change.change, figure.unit)}</span>
+          <span className="font-mono">{delta}</span>
+          {kind === "none" && change.direction && <span>{change.direction}</span>}
           {kind !== "none" && (
             <span className={SHAPE_MARK[kind]}>
               <ToneMark tone={kind} />
             </span>
           )}
           <span>
-            from {withUnit(change.prior.value, figure.unit)} in {change.prior.period}
+            from {withUnit(change.prior.value, figure.unit, "grid")} in{" "}
+            {periodLabel(change.prior.period)}
           </span>
         </span>
       ) : (
         <span data-line="change" className="text-caption text-text-secondary">
-          No prior period stated
+          {change?.prior.period ? "Change not stated" : "No prior period stated"}
         </span>
       )}
     </>
