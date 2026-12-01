@@ -717,14 +717,161 @@ def test_service_tier_is_forced_to_standard(tmp_path: Path) -> None:
     assert seen["body"]["service_tier"] == "default"
 
 
-def test_pilot_reservation_is_168_thousandths() -> None:
-    from tools.dev_meter import Price, cost_snapshot
+@pytest.fixture
+def sol_standard_db(tmp_path: Path) -> Path:
+    db = tmp_path / "sol-standard.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "2").returncode == 0
+    path = policy_file(tmp_path, model="gpt-6.2-sol", input_price=2000)
+    policy = json.loads(path.read_text())
+    policy.update(output_usd_per_million=10_000, max_input_tokens=64_000, max_output_tokens=4000)
+    path.write_text(json.dumps(policy))
+    add_policy(db, path)
+    assert call(db, "launch", "metered-run", "a", "1", "1000", "s", "p").returncode == 0
+    assert call(db, "launch", "metered-run", "short", "1", "199", "s", "p").returncode == 0
+    return db
 
-    # gpt-6.2-sol Standard: $2.00/M in, $10.00/M out; 64k in / 4k out => $0.168.
-    _minimum, maximum = cost_snapshot(
-        Price(2_000, 10_000), 0, 0, max_input_tokens=64_000, max_output_tokens=4_000
+
+def sol_completion(cached: int) -> dict:
+    return {
+        "id": "resp-sol",
+        "model": "gpt-6.2-sol",
+        "service_tier": "default",
+        "status": "completed",
+        "usage": {
+            "input_tokens": 12_000,
+            "output_tokens": 1000,
+            "input_tokens_details": {
+                "cached_tokens": cached,
+                "cache_write_tokens": 7000,
+                "cache_write_tokens_details": {
+                    "ttl_30m_tokens": 7000,
+                    "ttl_12h_tokens": 0,
+                },
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize(("stream", "cached", "charge"), [(False, 0, 38), (True, 4000, 30)])
+def test_sol_standard_reserves_and_settles_cache_writes(
+    sol_standard_db: Path, stream: bool, cached: int, charge: int
+) -> None:
+    forwarded = []
+    response = sol_completion(cached)
+
+    def forward(_url: str, _headers: dict, body: dict) -> tuple:
+        forwarded.append(body)
+        event = {"type": "response.completed", "response": response}
+        return 200, f"data: {json.dumps(event)}\n\n".encode() if stream else response
+
+    request = {"model": "gpt-6.2-sol", "input": "synthetic", "stream": stream}
+    status, _ = handle_responses(cfg(sol_standard_db), request, forward=forward)
+    short_status, _ = handle_responses(cfg(sol_standard_db, "short"), request, forward=forward)
+    assert (status, short_status, len(forwarded)) == (200, 403, 1)
+    assert forwarded[0]["prompt_cache_options"] == {"mode": "implicit", "ttl": "30m"}
+    (row,) = ledgers(sol_standard_db)
+    # Frozen probe: the worst bill is $0.200; the fixtures bill $0.0375 and $0.0299.
+    assert (row["max_cost"], row["actual"], row["accounted_for"]) == (200, charge, 1)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"prompt_cache_options": {"mode": "implicit", "ttl": "12h"}},
+        {
+            "input": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": "synthetic",
+                            "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "12h"},
+                        }
+                    ],
+                }
+            ]
+        },
+        {"context_management": [{"type": "compaction", "compact_threshold": 1000}]},
+    ],
+)
+def test_sol_standard_rejects_unpriced_cache_and_context(
+    sol_standard_db: Path, overrides: dict
+) -> None:
+    def forbidden(*_args: object) -> tuple:
+        pytest.fail("unpriced request reached the provider")
+
+    status, _ = handle_responses(
+        cfg(sol_standard_db),
+        {"model": "gpt-6.2-sol", "input": "synthetic", **overrides},
+        forward=forbidden,
     )
-    assert maximum == 168
+    assert status == 403
+    assert ledgers(sol_standard_db) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "replacement"),
+    [
+        (("usage", "input_tokens_details", "cache_write_tokens"), True),
+        (("usage", "input_tokens_details", "cached_tokens"), 5001),
+        (("usage", "input_tokens_details", "cache_write_tokens_details", "ttl_12h_tokens"), 1),
+        (("usage", "input_tokens_details", "cache_write_tokens_details"), None),
+        (("usage", "input_tokens_details"), None),
+        (("usage", "output_tokens"), 4001),
+        (("service_tier",), "ultrafast"),
+        (("model",), "gpt-6.2-sol-fast"),
+    ],
+)
+def test_sol_standard_holds_non_attributable_usage(
+    sol_standard_db: Path, path: tuple[str, ...], replacement: object
+) -> None:
+    response = sol_completion(4000)
+    target = response
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = replacement
+    handle_responses(
+        cfg(sol_standard_db),
+        {"model": "gpt-6.2-sol", "input": "synthetic"},
+        forward=lambda *_args: (200, response),
+    )
+    (row,) = ledgers(sol_standard_db)
+    assert (row["max_cost"], row["actual"], row["accounted_for"]) == (200, None, 0)
+
+
+@pytest.mark.parametrize(("copies", "actual"), [(1, 34), (2, None)])
+def test_sol_standard_keeps_explicit_cache_mode_and_requires_one_completion(
+    sol_standard_db: Path, copies: int, actual: int | None
+) -> None:
+    completion = sol_completion(0)
+    completion["model"] = "gpt-6.2-sol-2026-11-17"
+    completion["usage"]["input_tokens_details"] = {"cached_tokens": 0, "cache_write_tokens": 0}
+    event = (
+        f"data: {json.dumps({'type': 'response.completed', 'response': completion})}\n\n".encode()
+    )
+
+    def forward(_url: str, _headers: dict, body: dict) -> tuple:
+        assert body["prompt_cache_options"] == {"mode": "explicit", "ttl": "30m"}
+        return 200, event * copies
+
+    status, data = handle_responses(
+        cfg(sol_standard_db),
+        {
+            "model": "gpt-6.2-sol",
+            "input": "synthetic",
+            "stream": True,
+            "prompt_cache_options": {"mode": "explicit"},
+        },
+        forward=forward,
+    )
+    assert (status, data) == (200, event * copies)
+    (row,) = ledgers(sol_standard_db)
+    assert (row["max_cost"], row["actual"], row["accounted_for"]) == (
+        200,
+        actual,
+        int(actual is not None),
+    )
 
 
 def test_set_deadline_is_recorded(tmp_path: Path) -> None:
