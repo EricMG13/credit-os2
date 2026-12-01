@@ -214,7 +214,6 @@ from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_revi
 from deploy_workflow.owners.cpos_launch_tables import (
     CHART_BLOCKS,
     CHART_TABLES,
-    COVERAGE_PIN,
     CURRENCY_CODES,
     DEBT_RECON,
     DIRECTIONS,
@@ -223,12 +222,17 @@ from deploy_workflow.owners.cpos_launch_tables import (
     EVENT_LANES,
     EVENT_STATUS,
     MAPS,
+    MARKET_YIELD_PIN,
+    MARKET_YIELD_RULE,
     MONEY,
     NET_DEBT,
     NO_MONEY,
     OWNER_TABLES,
     POST_BS,
     PRO_FORMA,
+    RATE_GRID_PIN,
+    RATE_GRID_RULE,
+    SPLIT_CELLS_PIN,
     OwnerTable,
     _chart_header,
     _chart_route,
@@ -238,6 +242,11 @@ from deploy_workflow.owners.cpos_launch_tables import (
     chart_issues,
     coverage_instructions,
     coverage_issues,
+    coverage_pin,
+    market_yield_issues,
+    rate_grid_issues,
+    split_cell_instructions,
+    split_cell_issues,
 )
 from deploy_workflow.portfolio_workbook import NOT_COLLECTED, PortfolioCheck
 from deploy_workflow.portfolio_workbook import check as portfolio_check
@@ -1217,17 +1226,15 @@ def _instructions(
     )
     return (
         f"# {module} for {run.issuer_name} ({run.issuer_id}), as of {run.as_of}\n\n"
-        f"Pathway: {run.pathway}. Run the complete selected method below on this issuer's supplied "
-        "sources and the current handoffs CP-OS supplies. Markdown transport overrides the "
-        "method's JSON, typed-ID, connector and fact-chip mechanics; keep every analytical duty. "
-        "Any issuer named in the method is an example, never evidence for this run.\n\n"
-        f"Source `{CONTEXT_SOURCE_ID}` holds the user's dated settings and inputs for this run. It "
-        "is not issuer evidence. Do not treat a value it leaves blank as zero.\n\n"
+        f"Pathway: {run.pathway}. Run the complete selected method below on the supplied sources "
+        "and current handoffs. Markdown overrides JSON, typed-ID, connector and fact-chip "
+        "mechanics. Keep every analytical duty. Method issuers are examples, never evidence.\n\n"
+        f"Source `{CONTEXT_SOURCE_ID}` gives dated run settings and inputs, never issuer evidence. "
+        "A blank input is missing.\n\n"
         + (f"{_SOURCE_GATE}\n\n" if module == "CP-4" and no_legal_documents(context) else "")
-        + "Find what this module needs with search_source, then read only those pages. Do not read "
-        "whole filings: reads stop once this module's context is full.\n\n"
-        "Use calculate for all new arithmetic. Keep exact amounts, units, currencies, periods, "
-        "source locators and limitations. Absent evidence stays an explicit gap.\n\n"
+        + "Use search_source, then read only relevant pages. Whole filings can exhaust context. "
+        "Use calculate for all new arithmetic. Preserve exact amounts, units, currencies, periods, "
+        "source locators and limitations. State explicit evidence gaps.\n\n"
         + TRANSPORT_RULES
         + ROUTING_RULES
         + scope
@@ -1243,13 +1250,16 @@ def _instructions(
         + (APPENDIX_HEADING_NOTE if _APPENDIX in methods else "")
         + voice_rules(run.pathway)
         + READER_METADATA_RULES
-        + coverage_instructions(module)
+        + coverage_instructions(module, phases)
+        + split_cell_instructions(module, phases)
+        + (RATE_GRID_RULE if module == "CP-2E" else "")
+        + (MARKET_YIELD_RULE if module == "CP-3D" else "")
         + (CHART_NOTE_RULE if "### Chart data:" in selectors else "")
         + (MAP_TEXT_RULE if "### Map:" in selectors else "")
         + (CONFIDENCE_RULE if _SCORE in methods else "")
         + (
-            "Report selectors, each exactly once inside `## Findings`, using these exact "
-            f"headings. They place content in the report and are not analytical completion:\n"
+            "Report selectors, each exactly once in `## Findings` under the exact headings, "
+            f"place report content only:\n"
             f"{selectors}\n\n"
             if selectors
             else ""
@@ -2047,9 +2057,10 @@ _SOURCE_GATE = (
     "Write the method's blocked message and stop: Blocked: No executed governing document. The "
     "run's context declares no legal documents, so no executed credit agreement or indenture was "
     "supplied, and a filing's summary of the agreements is not one. State `module_status: "
-    "Blocked` in the front matter, begin `### Bottom line` with `Not assessable: `, write the gate "
-    "register only, and each report selector once: a table selector with its header and one "
-    "not-assessable row, a prose selector with one sentence saying so."
+    "Blocked` in the front matter, begin `### Bottom line` with `Not assessable: `, and write only "
+    "the gate among the method registers. Write the gap-only Coverage and Covenant baskets tables "
+    "and each report selector once: a table selector with its header and one not-assessable row, "
+    "a prose selector with one sentence saying so."
 )
 
 
@@ -2127,7 +2138,9 @@ def checker(layout: MarkdownLayout) -> Check:
         issues += screen_issues(task.module_id, text, task.run.pathway)
         issues += scorecard_issues(task.module_id, text)
         issues += _method_issues(task, text)
-        return (*issues, *_forecast_issues(task, text))
+        pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
+        require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
+        return (*issues, *_forecast_issues(task, text, require_lines=require_lines))
 
     return check
 
@@ -2146,9 +2159,17 @@ def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     if f"\n\n{READER_METADATA_PIN}.".encode() in instructions:
         issues += lead_issues(task.module_id, text)
         issues += gap_severity_issues(task.module_id, text)
-    if f"\n\n{COVERAGE_PIN}.".encode() in instructions:
+    if f"\n\n{coverage_pin(task.module_id)}.".encode() in instructions:
         source = text if task.module_id == "CP-1" else task.handoffs.get("CP-1", b"").decode()
         issues += coverage_issues(task.module_id, text, money=money_unit(source))
+    if f"\n\n{SPLIT_CELLS_PIN}.".encode() in instructions:
+        issues += split_cell_issues(task.module_id, text, as_of=task.run.as_of.isoformat())
+    if task.module_id == "CP-3D" and f"\n\n{MARKET_YIELD_PIN}.".encode() in instructions:
+        context = load_context(task.sources[CONTEXT_SOURCE_ID])
+        cutoff = effective_cutoff(task.run.as_of, context.run.cutoff)
+        issues += market_yield_issues(text, cutoff.isoformat())
+    if task.module_id == "CP-2E" and f"\n\n{RATE_GRID_PIN}.".encode() in instructions:
+        issues += rate_grid_issues(text)
     return (*issues, *_shared_method_issues(task, text, phases))
 
 
@@ -2236,14 +2257,18 @@ def _reported_year_issues(
     return (f"Forecast inputs: CP-1 reports {reported[-1]}; {advice}",)
 
 
-def _forecast_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+def _forecast_issues(
+    task: HandoffTask, text: str, *, require_lines: bool = False
+) -> tuple[str, ...]:
     """Live run tdg-forecast-004 (2026-11-10): a forecast block delivery cannot parse is sent
     back for repair here, not dropped after payment. Declining (all null) stays the method's call
     and is accepted, so a model that cannot fix the block has a way to finish the run."""
     if task.module_id != "CP-2G" or "CP-1" not in task.handoffs:
         return ()
     try:
-        inputs = cpos_forecast.parse(text, task.handoffs["CP-1"].decode("utf-8"))
+        inputs = cpos_forecast.parse(
+            text, task.handoffs["CP-1"].decode("utf-8"), require_lines=require_lines
+        )
     except ValueError as error:
         message = str(error)
         stem = message.removesuffix(".")  # the sentences below add their own full stop

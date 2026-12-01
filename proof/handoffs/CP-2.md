@@ -101,6 +101,28 @@ A located finding.
 | Sponsor Quality | Neutral | Filing p.1; synthetic record |
 | Credit Direction | Stable | Filing p.2; synthetic record |
 
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| Scale | 2025-04-30 | 3 | level | Filing p.1; synthetic record |
+| Market position | 2025-04-30 | 3 | level | Filing p.2; synthetic record |
+| Regulatory exposure | 2025-04-30 | 2 | level | Filing p.1; synthetic record |
+| Technology | 2025-04-30 | 3 | level | Filing p.2; synthetic record |
+| Barriers to entry | 2025-04-30 | 3 | level | Filing p.1; synthetic record |
+| Leverage | 2025-04-30 | 4 | level | Filing p.2; synthetic record |
+| Free cash flow | 2025-04-30 | 3 | level | Filing p.1; synthetic record |
+| Liquidity | 2025-04-30 | 3 | level | Filing p.2; synthetic record |
+| Rating trend | 2025-04-30 | 3 | level | Filing p.1; synthetic record |
+| Geographic diversification | 2025-04-30 | 3 | level | Filing p.2; synthetic record |
+| Product diversification | 2025-04-30 | 3 | level | Filing p.1; synthetic record |
+| Market share | 2025-04-30 | 3 | level | Filing p.2; synthetic record |
+| Customer concentration | 2025-04-30 | 3 | level | Filing p.1; synthetic record |
+| Market access | 2025-04-30 | 3 | level | Filing p.2; synthetic record |
+| Maturity profile | 2025-04-30 | 4 | level | Filing p.1; synthetic record |
+| Interest cover | 2025-04-30 | 4 | level | Filing p.2; synthetic record |
+| Financial policy | 2025-04-30 | 3 | level | Filing p.1; synthetic record |
+
 ## Calculations
 
 | Item | Value |

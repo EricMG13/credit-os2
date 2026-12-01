@@ -51,10 +51,10 @@ const STORE: Record<string, Fields> = {
         columns: [1, 2],
       },
     ],
-    events: [{ lane: "Legal", table: 40, gap: null }],
+    events: [{ lane: "Legal", table: 59, gap: null }],
     maps: [
-      { name: "legal entities", table: 49, gap: null },
-      { name: "intercreditor", table: 55, gap: null },
+      { name: "legal entities", table: 68, gap: null },
+      { name: "intercreditor", table: 74, gap: null },
     ],
   },
   "CP-DR": { events: [{ lane: "Research catalysts", table: 26, gap: null }] },

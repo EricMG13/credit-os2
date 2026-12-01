@@ -35,9 +35,69 @@ A located finding.
 
 | Instrument | Market level (31 Mar 2025) | Rank | Relative value | Recommendation | Source |
 | --- | --- | --- | --- | --- | --- |
-| Synthetic secured notes | $93.80; yield 7.0100%, 7.01% rounded | First lien | Fair | Neutral | Filing p.1 |
-| Synthetic unsecured notes | $88.12; yield 8.9000%, 8.90% rounded | Senior unsecured | Unclear | Requires More Work | Filing p.2 |
-| Synthetic term loan | Not supplied: no loan observation | First lien | Unclear | Requires More Work | Filing p.3 |
+| Synthetic secured notes | $93.80; yield 7.0100%, 7.01% rounded | First lien | Fair | Neutral | Synthetic filing, line 5 |
+| Synthetic unsecured notes | $88.12; yield 8.9000%, 8.90% rounded | Senior unsecured | Unclear | Requires More Work | Synthetic filing, line 5 |
+| Synthetic term loan | 99.25 points bid; YTM 6.08%; 3Y DM 260 bp | First lien | Unclear | Requires More Work | Synthetic filing, line 6 |
+
+### Instrument data
+
+| Instrument | Period | Rank | Coupon | Margin | Margin index | Maturity | Size | Size unit | Price | Price basis | Yield | Yield basis | DM | DM tenor | Spread | Spread basis | Quote date | Moody's | S&P | Fitch | Fundamental | RV | Structural | Bucket | Rationale | Basis | Rating (DBRS) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Synthetic secured notes | 2025-04-30 | First lien | 6.25 | Not supplied: fixed coupon | Not supplied: fixed coupon | 2030-06-30 | 550 | USD million | 93.80 | Last | 7.0100 | YTM | Not supplied: no three-year discount margin for the fixed-rate note | Not supplied: no three-year discount margin for the fixed-rate note | Not supplied: no option-adjusted spread was retained | Not supplied: no option-adjusted spread was retained | 2025-03-31 | Ba3 | B+ | Not supplied: no Fitch rating in the source | Synthetic reference case | Fair | First lien; recovery not quantified | Neutral | Secondary quote only | Synthetic filing, lines 2, 5–6 | Not supplied: no DBRS rating in the source |
+| Synthetic unsecured notes | 2025-04-30 | Senior unsecured | 7.50 | Not supplied: fixed coupon | Not supplied: fixed coupon | 2032-12-31 | 400 | USD million | 88.12 | Last | 8.9000 | YTM | Not supplied: no three-year discount margin for the fixed-rate note | Not supplied: no three-year discount margin for the fixed-rate note | Not supplied: no option-adjusted spread was retained | Not supplied: no option-adjusted spread was retained | 2025-03-31 | B2 | B | Not supplied: no Fitch rating in the source | Synthetic reference case | Unclear | Senior unsecured; recovery not quantified | Requires More Work | Recovery basis unavailable | Synthetic filing, lines 3, 5–6 | B (high) |
+| Synthetic term loan | 2025-04-30 | First lien | Not supplied: floating-rate loan | 250 | EURIBOR | 2031-09-30 | 850 | EUR million | 99.25 | Bid | 6.08 | YTM | 260 | 3Y | Not supplied: no separately quoted credit spread | Not supplied: no separately quoted credit spread | 2025-03-31 | B1 | B+ | Not supplied: no Fitch rating in the source | Synthetic reference case | Unclear | First lien; recovery not quantified | Requires More Work | Indicative bid; no recovery basis | Synthetic filing, lines 4, 6–8 | Not supplied: no DBRS rating in the source |
+
+### Descriptive peer and benchmark evidence
+
+| Comparator | Kind | Reference | Rank | Moody's | S&P | Fitch | Mat | Size | Size unit | YTM | 3Y DM | Δ vs reference | Quote date | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Synthetic term loan | Issuer | Synthetic term loan | First lien | B1 | B+ | Not supplied: no Fitch rating in the source | 2031-09-30 | 850 | EUR million | 6.08 | 260 | Not supplied: reference observation | 2025-03-31 | Synthetic filing, lines 4 and 6 |
+| Example Peer Term Loan | Peer | Synthetic term loan | First lien | B1 | B+ | Not supplied: no Fitch rating in the source | 2031-12-31 | 525 | EUR million | 5.91 | 243 | +17 | 2025-03-31 | Synthetic filing, line 7 |
+| EUR Loan Index | Benchmark | Synthetic term loan | Not supplied: aggregate index has no single instrument | Not supplied: aggregate index has no single instrument | Not supplied: aggregate index has no single instrument | Not supplied: aggregate index has no single instrument | Not supplied: aggregate index has no single instrument | Not supplied: aggregate index has no single instrument | Not supplied: aggregate index has no single instrument | 6.32 | 270 | -10 | 2025-03-31 | Synthetic filing, line 8 |
+
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| rank (Synthetic secured notes) | 2025-04-30 | First lien | text | Synthetic filing, lines 2, 5–6 |
+| coupon (Synthetic secured notes) | 2025-04-30 | 6.25 | % | Synthetic filing, lines 2, 5–6 |
+| margin (Synthetic secured notes) | 2025-04-30 | Not supplied: fixed coupon | bp | Synthetic filing, lines 2, 5–6 |
+| maturity (Synthetic secured notes) | 2025-04-30 | 2030-06-30 | date | Synthetic filing, lines 2, 5–6 |
+| size (Synthetic secured notes) | 2025-04-30 | 550 | USD million | Synthetic filing, lines 2, 5–6 |
+| price (Synthetic secured notes) | 2025-04-30 | 93.80 | points | Synthetic filing, lines 2, 5–6 |
+| yield (Synthetic secured notes) | 2025-04-30 | 7.0100 | % | Synthetic filing, lines 2, 5–6 |
+| DM (Synthetic secured notes) | 2025-04-30 | Not supplied: no three-year discount margin for the fixed-rate note | bp | Synthetic filing, lines 2, 5–6 |
+| spread (Synthetic secured notes) | 2025-04-30 | Not supplied: no option-adjusted spread was retained | bp | Synthetic filing, lines 2, 5–6 |
+| rating (Synthetic secured notes / Moody's) | 2025-04-30 | Ba3 | text | Synthetic filing, lines 2, 5–6 |
+| rating (Synthetic secured notes / S&P) | 2025-04-30 | B+ | text | Synthetic filing, lines 2, 5–6 |
+| rating (Synthetic secured notes / Fitch) | 2025-04-30 | Not supplied: no Fitch rating in the source | text | Synthetic filing, lines 2, 5–6 |
+| rating (Synthetic secured notes / DBRS) | 2025-04-30 | Not supplied: no DBRS rating in the source | text | Synthetic filing, lines 2, 5–6 |
+| rank (Synthetic unsecured notes) | 2025-04-30 | Senior unsecured | text | Synthetic filing, lines 3, 5–6 |
+| coupon (Synthetic unsecured notes) | 2025-04-30 | 7.50 | % | Synthetic filing, lines 3, 5–6 |
+| margin (Synthetic unsecured notes) | 2025-04-30 | Not supplied: fixed coupon | bp | Synthetic filing, lines 3, 5–6 |
+| maturity (Synthetic unsecured notes) | 2025-04-30 | 2032-12-31 | date | Synthetic filing, lines 3, 5–6 |
+| size (Synthetic unsecured notes) | 2025-04-30 | 400 | USD million | Synthetic filing, lines 3, 5–6 |
+| price (Synthetic unsecured notes) | 2025-04-30 | 88.12 | points | Synthetic filing, lines 3, 5–6 |
+| yield (Synthetic unsecured notes) | 2025-04-30 | 8.9000 | % | Synthetic filing, lines 3, 5–6 |
+| DM (Synthetic unsecured notes) | 2025-04-30 | Not supplied: no three-year discount margin for the fixed-rate note | bp | Synthetic filing, lines 3, 5–6 |
+| spread (Synthetic unsecured notes) | 2025-04-30 | Not supplied: no option-adjusted spread was retained | bp | Synthetic filing, lines 3, 5–6 |
+| rating (Synthetic unsecured notes / Moody's) | 2025-04-30 | B2 | text | Synthetic filing, lines 3, 5–6 |
+| rating (Synthetic unsecured notes / S&P) | 2025-04-30 | B | text | Synthetic filing, lines 3, 5–6 |
+| rating (Synthetic unsecured notes / Fitch) | 2025-04-30 | Not supplied: no Fitch rating in the source | text | Synthetic filing, lines 3, 5–6 |
+| rating (Synthetic unsecured notes / DBRS) | 2025-04-30 | B (high) | text | Synthetic filing, lines 3, 5–6 |
+| rank (Synthetic term loan) | 2025-04-30 | First lien | text | Synthetic filing, lines 4, 6–8 |
+| coupon (Synthetic term loan) | 2025-04-30 | Not supplied: floating-rate loan | % | Synthetic filing, lines 4, 6–8 |
+| margin (Synthetic term loan) | 2025-04-30 | 250 | bp | Synthetic filing, lines 4, 6–8 |
+| maturity (Synthetic term loan) | 2025-04-30 | 2031-09-30 | date | Synthetic filing, lines 4, 6–8 |
+| size (Synthetic term loan) | 2025-04-30 | 850 | EUR million | Synthetic filing, lines 4, 6–8 |
+| price (Synthetic term loan) | 2025-04-30 | 99.25 | points | Synthetic filing, lines 4, 6–8 |
+| yield (Synthetic term loan) | 2025-04-30 | 6.08 | % | Synthetic filing, lines 4, 6–8 |
+| DM (Synthetic term loan) | 2025-04-30 | 260 | bp | Synthetic filing, lines 4, 6–8 |
+| spread (Synthetic term loan) | 2025-04-30 | Not supplied: no separately quoted credit spread | bp | Synthetic filing, lines 4, 6–8 |
+| rating (Synthetic term loan / Moody's) | 2025-04-30 | B1 | text | Synthetic filing, lines 4, 6–8 |
+| rating (Synthetic term loan / S&P) | 2025-04-30 | B+ | text | Synthetic filing, lines 4, 6–8 |
+| rating (Synthetic term loan / Fitch) | 2025-04-30 | Not supplied: no Fitch rating in the source | text | Synthetic filing, lines 4, 6–8 |
+| rating (Synthetic term loan / DBRS) | 2025-04-30 | Not supplied: no DBRS rating in the source | text | Synthetic filing, lines 4, 6–8 |
 
 ### Events: Instruments
 
@@ -79,6 +139,7 @@ A located finding.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Synthetic secured notes | Synthetic reference case | Fair | First lien; recovery not quantified | Neutral | Secondary quote only | S1 | Filing p.1 |
 | Synthetic unsecured notes | Synthetic reference case | Unclear | Senior unsecured; recovery not quantified | Requires More Work | Recovery basis unavailable | S2 | Filing p.2 |
+| Synthetic term loan | Synthetic reference case | Unclear | First lien; recovery not quantified | Requires More Work | Indicative bid; no recovery basis | S3 | Synthetic filing, lines 4 and 6 |
 
 ### T3B.1 - Register
 
@@ -168,6 +229,8 @@ A located finding.
 
 All amounts USD millions unless stated; yields are percentages from last trades on 2025-03-31; differences in yield are percentage points, shown in bp.
 
+The last-trade basis applies to the two notes. The loan price is a bid and the loan yield, discount margin and native EUR face value are recorded separately.
+
 | Item | Value |
 | --- | --- |
 | Cover | 3.1x |
@@ -175,7 +238,9 @@ All amounts USD millions unless stated; yields are percentages from last trades 
 
 ## Gaps
 
-None.
+| Severity | Gap |
+| --- | --- |
+| Scope limit | No independent executable loan price or quantified recovery |
 
 ## Next module
 

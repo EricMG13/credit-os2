@@ -145,6 +145,20 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | --- | --- |
 | Observed | Not supplied: nothing to report |
 
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| stressed net leverage (Control (unstressed)) | LTM to 2025-03-31 | 1.25 | x | T2DS.4; Filing p.1 |
+| interest cover (Control (unstressed)) | LTM to 2025-03-31 | 3.10 | x | T2DS.4 all-in cover; Filing p.1 |
+| FCF / debt (Control (unstressed)) | LTM to 2025-03-31 | Not supplied: the handoff does not state FCF / debt | fraction | T2DS.4 |
+| stressed net leverage (Cost shock) | LTM to 2025-03-31 | 1.30 | x | T2DS.4; Filing p.1 |
+| interest cover (Cost shock) | LTM to 2025-03-31 | 2.00 | x | T2DS.4 all-in cover; Filing p.1 |
+| FCF / debt (Cost shock) | LTM to 2025-03-31 | Not supplied: the handoff does not state FCF / debt | fraction | T2DS.4 |
+| stressed net leverage (Cost and rate shock) | LTM to 2025-03-31 | Not supplied: net debt is missing | x | T2DS.4; Filing p.1 |
+| interest cover (Cost and rate shock) | LTM to 2025-03-31 | 1.40 | x | T2DS.4 all-in cover; Filing p.1 |
+| FCF / debt (Cost and rate shock) | LTM to 2025-03-31 | Not supplied: the handoff does not state FCF / debt | fraction | T2DS.4 |
+
 ## Calculations
 
 | Item | Value |

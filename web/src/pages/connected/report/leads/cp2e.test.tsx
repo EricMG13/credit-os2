@@ -194,10 +194,10 @@ it("draws the rate-shock grid first when the handoff carries it, its two steps a
   const [first, second] = within(figure).getAllByRole("listitem");
   if (!first || !second) throw new Error("rate steps missing");
   expect(within(first).getByText("+100 bp")).toBeVisible();
-  expect(within(first).getByText("8.00")).toBeVisible();
-  expect(within(first).getByText("5.00")).toBeVisible();
+  expect(within(first).getByText("USD 8.00m")).toBeVisible();
+  expect(within(first).getByText("USD 5.00m")).toBeVisible();
   expect(within(second).getByText("+200 bp")).toBeVisible();
-  expect(within(second).getByText("16.00")).toBeVisible();
+  expect(within(second).getByText("USD 16.00m")).toBeVisible();
   expect(within(tile).getByRole("heading")).toHaveTextContent(/^Added annual interest$/);
   // The after-hedges gap is the one gap chip: its word and its reason, never "after Not supplied:".
   expect(within(figure).getByText("Not supplied")).toHaveClass("border-dashed");

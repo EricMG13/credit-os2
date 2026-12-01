@@ -38,6 +38,7 @@ from deploy_workflow.model.providers import build
 from deploy_workflow.model.turn import Compaction, ModelSpec, ToolCall, Turn, Usage, hosted_kind
 from deploy_workflow.owners import cpos, cpos_forecast, cpos_launch
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
+from deploy_workflow.owners.cpos_launch_prompts import FORECAST_LINES_RULE
 from deploy_workflow.owners.cpos import (
     HandoffPlan,
     HandoffTask,
@@ -905,10 +906,9 @@ def provider(monkeypatch, request, tmp_path):
         )
 
 
-def _provider(monkeypatch, calls):
-    # These old replies exercise ordering, persistence and delivery through the former HTTP route.
-    # Their instructions use the prior transport contract. proof/test_launcher.py proves the new
-    # instruction pins with the current canned Copilot replies.
+def use_legacy_handoff_contracts(monkeypatch):
+    # Old fixture replies use their original transport contract. proof/test_launcher.py proves
+    # the new instruction pins with the current canned Copilot replies.
     current_instructions = cpos_launch._instructions
 
     def old_instructions(run, module, routes, *, context):
@@ -916,9 +916,21 @@ def _provider(monkeypatch, calls):
             current_instructions(run, module, routes, context=context)
             .replace(cpos_launch.READER_METADATA_RULES.encode(), b"", 1)
             .replace(cpos_launch.coverage_instructions(module).encode(), b"", 1)
+            .replace(cpos_launch.split_cell_instructions(module).encode(), b"", 1)
+            .replace(cpos_launch.MARKET_YIELD_RULE.encode(), b"", 1)
+            .replace(cpos_launch.RATE_GRID_RULE.encode(), b"", 1)
         )
 
     monkeypatch.setattr(cpos_launch, "_instructions", old_instructions)
+    monkeypatch.setattr(
+        cpos_launch,
+        "FORECAST_BLOCK",
+        cpos_launch.FORECAST_BLOCK.replace(FORECAST_LINES_RULE, "\n\n"),
+    )
+
+
+def _provider(monkeypatch, calls):
+    use_legacy_handoff_contracts(monkeypatch)
     monkeypatch.setattr(cpos, "_require_live_route", lambda config: None)
     monkeypatch.setattr(cpos_launch, "_require_live_route", lambda config: None)
 
@@ -2179,6 +2191,32 @@ def test_coverage_is_checked_only_against_the_task_instruction_pin(tmp_path):
     )
 
 
+def test_refinancing_split_cells_bind_to_the_current_instruction_pin(tmp_path):
+    prepared, old, context = good_task(tmp_path, "CP-3C")
+    raw = answer(context, list(prepared.plan.layout.routes)).encode()
+    current = (prepared.directory / prepared.plan.instructions["CP-3C"].path).read_bytes()
+    assert b"\n\nSplit cell contract R07 v1." in current
+    assert b"`### Refinancing paths`: exactly one populated Markdown table under it." in current
+    method_only = (
+        cpos_launch.METHOD_MARK + "Archived method.\n\nSplit cell contract R07 v1.\n\n"
+    ).encode()
+    check = checker(prepared.layout)
+    old = dataclasses.replace(old, instructions=method_only)
+    new = dataclasses.replace(old, instructions=current)
+    prefix = "CP-3C `### Refinancing paths`"
+    assert not any(issue.startswith(prefix) for issue in _checked_handoff(old, raw, check))
+    assert any(issue.startswith(prefix) for issue in _checked_handoff(new, raw, check))
+    typed = (
+        "### Refinancing paths\n\n| Path | Feasibility | Likelihood |\n"
+        "| --- | --- | --- |\n| Consensual refinancing | Medium | Not assessed |\n\n"
+    )
+    valid = re.sub(
+        rb"^### Refinancing paths\n[\s\S]*?(?=^#{1,3} )", typed.encode(), raw, flags=re.MULTILINE
+    )
+    assert valid != raw
+    assert not any(issue.startswith(prefix) for issue in _checked_handoff(new, valid, check))
+
+
 @pytest.mark.parametrize(
     ("old", "new", "complaint"),
     [
@@ -2463,9 +2501,10 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # joined REGISTER_SCOPE_MODULES with PRESENCE_RULE and its zero-cut section of
 # CPOS_REGISTER_SCOPE.md, so the value was recomputed (04e1de16...).
 # Redo R06 adds the reader metadata contract before METHOD_MARK. The same executed input
-# measures d4d9969b... with that contract. The constant keeps its name.
+# measures d4d9969b... with that contract. R07 adds the covenant Coverage and basket rules
+# and shortens the shared transport wording before METHOD_MARK. The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "d4d9969b37a38faf77eb38770fc5b6ef365be79547d5ec4be85f06fdf327ab24"
+    "07e012b2744713caff7505a4280c9ab85369dc4c7ef8fdf4776836c56d00c585"
 )
 
 
@@ -7783,19 +7822,21 @@ def test_a_refusal_that_mentions_base_later_in_its_text_is_not_an_operand_refusa
 
 
 def test_both_forecast_instructions_ask_for_the_scale():
-    for block, tables in (
-        (cpos_launch.FORECAST_BLOCK, "CP-1's"),
-        (cpos_launch.LAYER1_FORECAST_BLOCK, "your"),
-    ):
+    forward, layer1 = cpos_launch.FORECAST_BLOCK, cpos_launch.LAYER1_FORECAST_BLOCK
+    assert "`scale` is `1` for millions and `1000` for thousands" in forward
+    assert "Python publishes its own calculations in millions" in forward
+    assert (
+        "block's stated currency and scale without rounding or shifting a decimal point" in forward
+    )
+    assert "`1` when they print millions of it and `1000` when they print thousands" in layer1
+    assert "Python divides by `scale`" in layer1
+    assert "so every published figure is millions of that currency" in layer1
+    for block, tables in ((forward, "CP-1's"), (layer1, "your")):
         for words in (
             (
                 "`currency` is the three-letter code of the currency "
                 f"{tables} statement tables are printed in (`USD`, `GBP`, `EUR`), and `scale` is "
-                "`1` when they print millions of it and `1000` when they print thousands"
             ),
-            "so every published figure is millions of that currency",
-            "Python divides by `scale`",
-            "Do not convert an amount yourself",
             'a cell printing 2,620,995 is `"2620995"`',
             "at most nine digits and one decimal place",
             "only in the other unit",
