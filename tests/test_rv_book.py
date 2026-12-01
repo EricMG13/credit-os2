@@ -429,3 +429,52 @@ def test_a_failed_read_leaves_no_path_in_the_formatted_chain(tmp_path: Path):
     with pytest.raises(MarketFileError) as refused:
         read_rv_book(tmp_path / "absent.xlsx", read_at=ONE)
     assert str(tmp_path) not in "".join(traceback.format_exception(refused.value))
+
+
+# --- mutation survivors: kept-tab content and the path messages -----------------------------------
+
+
+def test_a_kept_tab_carries_the_earlier_rows_headers_flag_and_read_time():
+    first = parse_rv_book(_book(a=table(SAMPLE)), read_at=ONE)
+    second = parse_rv_book(_book(a=[["gone"]]), read_at=TWO)
+    kept = merge_last_good(first, second).tab("a")
+    assert kept.headers == first.tab("a").headers
+    assert dict(kept.headers) and kept.headers["Bloomberg"] == "Bloomberg ID"
+    assert kept.rows == first.tab("a").rows and kept.kept is True
+    assert kept.rows_read_at == ONE and kept.result == NO_ISSUER_TABLE
+
+
+def test_the_kept_warning_names_the_tab_and_the_reason_and_no_path(
+    caplog: pytest.LogCaptureFixture, tmp_path: Path
+):
+    first = parse_rv_book(_book(a=table(SAMPLE)), read_at=ONE)
+    second = parse_rv_book(_book(a=[["gone"]]), read_at=TWO)
+    with caplog.at_level(logging.WARNING):
+        merge_last_good(first, second)
+    messages = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert messages == ["RV book tab 'a' kept its last good rows: no issuer table"]
+    assert str(tmp_path) not in messages[0]
+
+
+def test_the_path_messages_say_what_was_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    plain = tmp_path / "book.csv"
+    plain.write_text("x", encoding="utf-8")
+    with pytest.raises(MarketFileError) as suffix:
+        market_file.validate_rv_book_path(plain)
+    assert str(suffix.value) == "Use an XLSX workbook as the RV book."
+    real = build_rv_book(tmp_path / "real.xlsx")
+    twin = tmp_path / "twin.xlsx"
+    os.link(real, twin)
+    with pytest.raises(MarketFileError) as linked:
+        market_file.validate_rv_book_path(twin)
+    assert str(linked.value) == "Market file paths cannot use links."
+
+    def refuse(self: Path) -> os.stat_result:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(market_file, "validate_path", lambda value: Path(value))
+    monkeypatch.setattr(Path, "lstat", refuse)
+    with pytest.raises(MarketFileError) as unreadable:
+        market_file.validate_rv_book_path(real)
+    assert str(unreadable.value) == "Market file path could not be read."
+    assert unreadable.value.__cause__ is None and unreadable.value.__suppress_context__
