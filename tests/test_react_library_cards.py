@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import closing
 from typing import Any
 
 import pytest
 from signal_app import Live
 
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.signal import store as signal_store
 from react_frontend import _library_index, library_cards
 from tests.test_react_frontend_signal import call
 
@@ -486,6 +489,27 @@ def test_library_reply_survives_a_signal_store_that_is_not_a_database(
     assert "news" not in reply.body  # absent, never an empty or zero count
     assert [r.levelname for r in caplog.records] == ["WARNING"]
     assert "DatabaseError" in caplog.records[0].getMessage()
+
+
+def test_library_reply_survives_a_signal_store_of_a_later_schema_version(
+    tmp_path: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R18 pre-merge L1: a store a newer build migrated raises ``StoreError``, as for Coverage (R15-31)."""
+    layout = publication(tmp_path / "pub", [("CP-2", "Stable.")])
+    signal_root = tmp_path / "sig"
+    _signal_store(signal_root, "issuer", stories=1)
+    with closing(sqlite3.connect(signal_root / "signal" / "signal.db")) as db, db:
+        db.execute(
+            "UPDATE meta SET value=? WHERE key='schema_version'",
+            (str(len(signal_store.MIGRATIONS) + 1),),
+        )
+    with caplog.at_level("WARNING", logger="react_frontend"):
+        reply = _library_index(layout, signal_root)
+    assert reply.status == 200
+    assert "case-key" in reply.body["workspace"]["runs"]
+    assert "news" not in reply.body  # absent, never an empty or zero count
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert "StoreError" in caplog.records[0].getMessage()
 
 
 def test_library_reply_does_not_hide_an_error_that_is_not_a_store_error(

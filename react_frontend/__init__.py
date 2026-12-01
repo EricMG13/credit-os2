@@ -42,6 +42,7 @@ from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.run_start import public_sources, service, standing_portfolios
 from deploy_workflow.run_start.submissions import RunActor
 from deploy_workflow.signal import fetch as signal_fetch
+from deploy_workflow.signal import store as signal_store
 
 from . import (
     admission,
@@ -145,13 +146,14 @@ LIBRARY_PATH = "/connected/library"
 def _library_news(signal_root: Path | None, library: list[Any]) -> dict[str, Any] | None:
     """News by Library key, or None where there is none to show.
 
-    Documented fail-open: a Signal store that cannot be read (``sqlite3.Error``, ``OSError``) costs
-    the shelf its news counts only. The reply then carries no ``news`` key, so no row draws a count
-    (never zero), and the cause is logged as a warning. Any other error is a defect and propagates.
+    Documented fail-open: a Signal store that cannot be read (``sqlite3.Error``, ``OSError``, or a
+    ``StoreError`` such as a later schema version) costs the shelf its news counts only. The reply
+    then carries no ``news`` key, so no row draws a count (never zero), and the cause is logged as a
+    warning. Any other error is a defect and propagates.
     """
     try:
         return screens.signal_news(signal_root, library, datetime.now(UTC))
-    except (sqlite3.Error, OSError) as error:
+    except (sqlite3.Error, OSError, signal_store.StoreError) as error:
         _LOG.warning(
             "Library news left out: Signal's store could not be read (%s: %s)",
             type(error).__name__,
