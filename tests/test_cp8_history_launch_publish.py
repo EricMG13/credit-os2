@@ -14,6 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from canned_r07_tables import current_answer
 from library_fixtures import make_custom_run, make_run
 from test_cpos_launch import (
     AS_OF,
@@ -21,7 +22,6 @@ from test_cpos_launch import (
     PATHWAY_MODULES,
     ROOT,
     RULING,
-    answer,
     context_file,
     covenant_answer,
     issuer_folder,
@@ -56,7 +56,9 @@ PRIOR_TABLES = (
     "| Period | Cash | Undrawn committed facilities | Reporting unit | Basis and limitation |\n"
     "| --- | --- | --- | --- | --- |\n| FY2023 | 300 | 450 | US$m | Earlier basis. |\n"
 )
-LIMITATION_LINE = re.compile(r"^- (Synthetic data only in the .*)$", re.MULTILINE)
+# Inputs only, to main's two-line limitation form and current_answer (docs/rulings/
+# 2026-12-01-cp8-trajectory-lead-exemption.md, coordinator approval 2026-12-01); outcomes unchanged.
+LIMITATION_LINE = re.compile(r"^(?:- |  )(Synthetic data only in the .*)$", re.MULTILINE)
 
 
 def cp8_answer(context: dict) -> str:
@@ -367,9 +369,28 @@ def custom_cp8(context: dict) -> str:
         elif line.startswith("| E1, E2 |"):
             line = "| E1, E2, E3, E4 | — | Synthetic. | No longer stated | — |"
         elif line.startswith("- The earlier run was in the earlier format"):
-            line = "- Synthetic data only."
+            line = "- Lead: Synthetic data only\n  Synthetic data only."
+        elif line in LEADS:
+            lines.append(LEADS[line])
         lines.append(line)
     return "\n".join(lines)
+
+
+# Inputs only, updated to main's Lead rule on 2026-12-01 (coordinator ruling, see
+# docs/rulings/2026-12-01-cp8-trajectory-lead-exemption.md): a `Lead:` line before each prose
+# paragraph of the custom run's CP-8 answer. No expected value changes.
+LEADS = {
+    (
+        "Credit metrics improved since the earlier run, which eases creditor exposure, "
+        "and the change is the issuer's, not the analysis'."
+    ): "Lead: Credit metrics improved since the earlier run",
+    "Leverage fell from 4.20x to 2.80x because a new period was reported.": (
+        "Lead: Leverage fell from 4.20x to 2.80x"
+    ),
+    "Nothing in the comparison contradicts the view; a weaker cash position would.": (
+        "Lead: Nothing contradicts the view"
+    ),
+}
 
 
 def canned_copilot(monkeypatch, respond) -> list[str]:
@@ -425,7 +446,9 @@ def test_a_custom_run_takes_only_earlier_custom_runs_of_the_same_completed_modul
     )
     out = workspace / "runs/cur"
     dates = [("2024-09-30", "custom"), ("2024-12-31", "custom"), (AS_OF, "custom")]
-    calls = canned_copilot(monkeypatch, canned(lambda c: answer(c, routes), custom_cp8, dates))
+    calls = canned_copilot(
+        monkeypatch, canned(lambda c: current_answer(c, routes), custom_cp8, dates)
+    )
     argv = [
         *("--context", str(context), "--sources", str(folder)),
         *("--config", CUSTOM_CONFIG, "--modules", "CP-2", "--out", str(out), "--no-library"),
