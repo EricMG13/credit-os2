@@ -645,6 +645,10 @@ category and cap-band colours and the brand scale keep their Light values in Dar
 | `scale-amount-4`          | `#F59E0B` | `#975A06` | `#8A6A20` | Signal scale step (text-primary on it)                                                              |
 | `scale-amount-5`          | `#D97706` | `#B45309` | `#7C5A18` | Signal scale step (text-primary on it)                                                              |
 
+The printable report paper (`.report-export-paper`) stays Light in Dark and Dim: `theme.css` re-declares, on the
+paper, every property the Dark and Dim blocks set and every property declared from them, with its Light
+declaration (`reportExport.css` pins six tokens itself).
+
 Cards: Light draws `shadow-card` (two layers, `0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05)`)
 and `shadow-card-hover` (`0 1px 2px rgb(0 0 0 / 0.06), 0 6px 16px rgb(0 0 0 / 0.08)`) beside the hairline
 border; Dark and Dim draw none, and a raised card uses `surface-raised`. The value of each lives in the
