@@ -282,24 +282,33 @@ def responses_transport(
     request: ResponsesRequest,
     *,
     transport: Any = None,
+    policy: Any = None,
 ) -> dict[str, Any]:
     """Send one pinned ``/v1/responses`` request; returns the parsed JSON object.
 
     ``transport`` is an injectable callable ``(url, headers, body_bytes) -> bytes`` for
     offline tests; the production default is the repository's bounded ``https_transport``.
     The credential (``auth``) is passed only to the transport, never logged or returned.
+
+    When ``policy`` is supplied (a ``metered_policies`` row), the request must match its
+    approved model, effort and output bound; an out-of-policy model or effort is refused
+    before any upstream byte. This is the data-driven allow-list: any OpenAI model with an
+    approved policy row is accepted and billed at its own pinned price.
     """
     url = f"{base_url.rstrip('/')}{RESPONSES_PATH}"
-    if request.model != "gpt-6.2-sol-ultrafast":
-        raise ResponsesError("metered route requires the approved pinned model")
-    if request.effort != "high":
-        raise ResponsesError("metered route is only approved at high effort")
     if not isinstance(request.max_output_tokens, int) or request.max_output_tokens <= 0:
         raise ResponsesError("max_output_tokens must be a positive bound")
     if not auth or not auth.strip():
         raise ResponsesError("missing upstream credential")
     if not request.input:
         raise ResponsesError("request must carry input")
+    if policy is not None:
+        if request.model != policy["model"]:
+            raise ResponsesError("request model is outside the approved metered policy")
+        if request.effort != policy["effort"]:
+            raise ResponsesError("request effort is outside the approved metered policy")
+        if request.max_output_tokens > int(policy["max_output_tokens"]):
+            raise ResponsesError("request output bound exceeds the approved ceiling")
     if transport is None:
         parts = urlsplit(url)
         if parts.scheme != "https":

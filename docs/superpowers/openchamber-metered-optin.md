@@ -22,8 +22,11 @@ project ledger. Keys stay in the launcher's environment.
    ```
 
    `POLICY.json` must match the frozen fields exactly (see
-   `tools/dev_ledger.metered_policy_json`). A mismatched digest, an unapproved
-   model/effort, a non-openai provider, or a non-`responses-v1` admission is refused.
+   `tools/dev_ledger.metered_policy_json`). The model is data-driven: **any OpenAI
+   model** can be recorded with its own effort, prices and token bounds; a mismatched
+   digest, a missing field, a non-openai provider, or a non-`responses-v1` admission is
+   refused. Each run records exactly one approved model, so a model outside that run's
+   policy never sends an upstream byte.
 
 2. In the worker launcher's environment only (never in Git, the repo, or the ledger):
 

@@ -16,6 +16,7 @@ from tools.dev_ledger import connect, start_run
 from tools.dev_meter import (
     LoopbackState,
     Price,
+    ResponsesError,
     cost_snapshot,
     release_hold,
     reserve,
@@ -35,14 +36,19 @@ def make_db(tmp_path: Path, *, cap: int = 100_000, workers: int = 2, run: str = 
     return db
 
 
-def add_metered_policy(db: Path, run: str = "run-a") -> None:
+def add_metered_policy(
+    db: Path,
+    run: str = "run-a",
+    model: str = "gpt-6.2-sol-ultrafast",
+    effort: str = "high",
+) -> None:
     with sqlite3.connect(db) as conn:
         conn.execute(
             """INSERT INTO metered_policies VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 run,
-                "gpt-6.2-sol-ultrafast",
-                "high",
+                model,
+                effort,
                 "openchamber",
                 "openai",
                 8_000,
@@ -193,7 +199,7 @@ def test_settlement_over_the_reserved_maximum_is_refused(tmp_path: Path) -> None
 # --- Responses transport bindings -------------------------------------------
 
 
-def test_responses_transport_pins_model_effort_and_max_output(tmp_path: Path) -> None:
+def test_responses_transport_honours_the_approved_policy(tmp_path: Path) -> None:
     captured: dict[str, object] = {}
 
     def fake_transport(url: str, headers: dict[str, str], body: bytes) -> bytes:
@@ -204,12 +210,18 @@ def test_responses_transport_pins_model_effort_and_max_output(tmp_path: Path) ->
 
     from tools.dev_meter import ResponsesRequest
 
+    policy = {
+        "model": "gpt-4o",
+        "effort": "medium",
+        "max_output_tokens": 8_000,
+        "max_input_tokens": 64_000,
+    }
     result = responses_transport(
         "https://api.example/v1",
         "sk-not-a-real-key",
         ResponsesRequest(
-            model="gpt-6.2-sol-ultrafast",
-            effort="high",
+            model="gpt-4o",
+            effort="medium",
             max_output_tokens=8_000,
             input=[
                 {
@@ -220,20 +232,23 @@ def test_responses_transport_pins_model_effort_and_max_output(tmp_path: Path) ->
             ],
         ),
         transport=fake_transport,
+        policy=policy,
     )
     assert result["id"] == "resp-1"
     assert captured["url"] == "https://api.example/v1/responses"
-    assert captured["body"]["model"] == "gpt-6.2-sol-ultrafast"
+    assert captured["body"]["model"] == "gpt-4o"
     assert captured["body"]["max_output_tokens"] == 8_000
     # The key reaches only the outbound transport header, never the returned object.
     assert "sk-not-a-real-key" not in json.dumps(result)
 
-    with pytest.raises(Exception, match="high effort"):
+    # A request whose effort is outside the approved policy is refused before upstream.
+    with pytest.raises(ResponsesError, match="outside the approved metered policy"):
         responses_transport(
             "https://api.example/v1",
             "sk-x",
-            ResponsesRequest("gpt-6.2-sol-ultrafast", "low", 8_000, []),
+            ResponsesRequest("gpt-4o", "low", 8_000, [{"type": "x"}]),
             transport=fake_transport,
+            policy=policy,
         )
 
 
@@ -308,6 +323,13 @@ def test_metered_policy_validation_refuses_bad_routes(tmp_path: Path) -> None:
     import sys
 
     db = make_db(tmp_path, cap=100_000, workers=1)
+    with connect(db) as conn:
+        start_run(
+            conn,
+            __import__("argparse").Namespace(
+                run="run-b", spec="s", plan="p", cap=100_000, workers=1
+            ),
+        )
     policy = {
         "client": "openchamber",
         "provider": "openai",
@@ -343,7 +365,31 @@ def test_metered_policy_validation_refuses_bad_routes(tmp_path: Path) -> None:
     )
     assert ok.returncode == 0
 
-    bad = dict(policy, effort="low")
+    # Data-driven: a different OpenAI model at a different effort is accepted for a new run.
+    other_model = dict(policy, model="gpt-4o", effort="low")
+    other_path = tmp_path / "other.json"
+    other_path.write_text(json.dumps(other_model))
+    shown_other = hashlib.sha256(other_path.read_bytes()).hexdigest()
+    accepted = subprocess.run(
+        [
+            sys.executable,
+            str(ledger),
+            "--db",
+            str(db),
+            "metered-policy",
+            "run-b",
+            str(other_path),
+            "--shown-policy",
+            shown_other,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert accepted.returncode == 0, accepted.stderr
+
+    # A non-OpenAI provider is still refused: the allow-list is OpenAI models only.
+    bad = dict(policy, provider="anthropic")
     bad_path = tmp_path / "bad.json"
     bad_path.write_text(json.dumps(bad))
     shown_bad = hashlib.sha256(bad_path.read_bytes()).hexdigest()
@@ -367,7 +413,7 @@ def test_metered_policy_validation_refuses_bad_routes(tmp_path: Path) -> None:
 
 
 def test_unapproved_route_is_refused_before_upstream(tmp_path: Path) -> None:
-    from tools.dev_meter import ResponsesError, ResponsesRequest
+    from tools.dev_meter import ResponsesRequest
 
     calls: list[object] = []
 
@@ -375,12 +421,14 @@ def test_unapproved_route_is_refused_before_upstream(tmp_path: Path) -> None:
         calls.append(1)
         return json.dumps({"id": "x"}).encode()
 
-    # A model outside the approval is refused before any transport call.
-    with pytest.raises(ResponsesError, match="pinned model"):
+    # A model outside the approved policy is refused before any transport call.
+    policy = {"model": "gpt-6.2-sol-ultrafast", "effort": "high", "max_output_tokens": 8_000}
+    with pytest.raises(ResponsesError, match="outside the approved metered policy"):
         responses_transport(
             "https://api.example/v1",
             "sk-x",
-            ResponsesRequest("gpt-4-other", "high", 8_000, []),
+            ResponsesRequest("gpt-4-other", "high", 8_000, [{"type": "x"}]),
             transport=fake_transport,
+            policy=policy,
         )
     assert calls == []

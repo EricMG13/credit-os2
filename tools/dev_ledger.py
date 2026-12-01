@@ -248,8 +248,6 @@ def metered_policy_json(args: argparse.Namespace) -> str:
         raise ValueError("metered policy must name provider, model, effort, data and admission")
     if policy["provider"] != "openai":
         raise ValueError("only the verified direct OpenAI Responses route is supported")
-    if not _valid_model_effort(policy["model"], policy["effort"]):
-        raise ValueError("metered model/effort pair is not allowlisted")
     max_output = _positive_int("max_output_tokens", policy["max_output_tokens"])
     max_input = _positive_int("max_input_tokens", policy["max_input_tokens"])
     if max_output == 0 or max_input == 0:
@@ -259,12 +257,6 @@ def metered_policy_json(args: argparse.Namespace) -> str:
     _positive_int("input_usd_per_million", policy["input_usd_per_million"])
     _positive_int("output_usd_per_million", policy["output_usd_per_million"])
     return json.dumps(policy, sort_keys=True)
-
-
-def _valid_model_effort(model: str, effort: str) -> bool:
-    if effort != "high":
-        return False
-    return model == "gpt-6.2-sol-ultrafast"
 
 
 def add_metered_policy(db: sqlite3.Connection, args: argparse.Namespace) -> None:
