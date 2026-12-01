@@ -1,0 +1,322 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import { markdownHandoff } from "./lead.fixture";
+import { securityPage } from "./security.fixture";
+
+afterEach(cleanup);
+
+const COMPARISONS = `### Descriptive peer and benchmark evidence
+
+| Comparator | Kind | Reference | Rank | Moody's | S&P | Fitch | Mat | Size | Size unit | YTM | 3Y DM | Δ vs reference | Quote date | Source |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Loan index | Benchmark | Reference loan | Not supplied: aggregate | – | – | – | Not supplied: aggregate | – | – | 6.32 | 270 | -10 | 2025-03-31 | Test quote, line 8 |
+| Peer loan | Peer | Reference loan | First lien | B1 | B+ | Not supplied: no Fitch rating | 2031-12-31 | 525 | EUR million | 5.91 | 243 | +17 | 2025-03-31 | Test quote, line 7 |
+| Reference loan | Issuer | Reference loan | First lien | B1 | B+ | – | 2031-09-30 | 850 | EUR million | 6.08 | 260 | Not supplied: reference observation | 2025-03-31 | Test quote, line 6 |
+| Zero peer | Peer | Reference loan | First lien | – | – | – | 2031-11-30 | 400 | EUR million | 6.08 | 260 | 0 | 2025-03-31 | Test quote, line 9 |
+`;
+
+const INSTRUMENTS = `### Instrument data
+
+| Instrument | Period | Rank | Coupon | Margin | Margin index | Maturity | Size | Size unit | Price | Price basis | Yield | Yield basis | DM | DM tenor | Spread | Spread basis | Quote date | Moody's | S&P | Fitch | Fundamental | RV | Structural | Bucket | Rationale | Basis | Rating (DBRS) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Reference loan | 2025-03-31 | First lien | Not supplied: floating rate | 250 | EURIBOR | 2031-09-30 | 850 | EUR million | 99.25 | Bid | 6.08 | YTM | 260 | 3Y | Not supplied: no separate spread | – | 2025-03-31 | B1 | B+ | Not supplied: absent | Supportive | Unclear | Weak | Requires More Work | Indicative bid; no recovery basis | Test quote, line 6 | B (high) |
+`;
+
+function publish(comparables: string, asOf?: string, instruments = INSTRUMENTS, withTrace = false) {
+  const text = `## Findings\n\n### Bottom line\n\nRequires more work.\n\n${comparables}\n${instruments}`;
+  return render(
+    securityPage(markdownHandoff("CP-3", text, { sha256: "a".repeat(64) }), asOf, withTrace),
+  );
+}
+
+function comparisons() {
+  return screen.getByRole("table", { name: /issuer reference minus comparator/ });
+}
+
+function plotTable() {
+  const figure = screen.getByRole("figure", { name: "3Y DM against maturity" });
+  fireEvent.click(within(figure).getByRole("button", { name: "Table" }));
+  return within(figure).getByRole("table");
+}
+
+it("pins the explicit issuer and separates peer and benchmark rows with exact signed deltas", () => {
+  publish(COMPARISONS);
+  const table = comparisons();
+  expect(screen.getByRole("region", { name: "Comparables table" })).toHaveAttribute(
+    "tabindex",
+    "0",
+  );
+  expect(
+    within(table)
+      .getAllByRole("rowheader")
+      .map((cell) => cell.textContent),
+  ).toEqual([
+    "Issuer reference",
+    expect.stringContaining("Reference loan"),
+    "Peers",
+    expect.stringContaining("Peer loan"),
+    expect.stringContaining("Zero peer"),
+    "Benchmarks",
+    expect.stringContaining("Loan index"),
+  ]);
+  expect(
+    Array.from(table.querySelectorAll("[data-comparison-delta]"), (el) =>
+      el.getAttribute("data-comparison-delta"),
+    ),
+  ).toEqual(["17", "0", "-10"]);
+  expect(within(table).getByText("+17", { exact: true })).toBeInTheDocument();
+  expect(within(table).getByText("-10", { exact: true })).toBeInTheDocument();
+  expect(within(table).getByText("€525m", { exact: true })).toBeInTheDocument();
+  expect(within(table).getByText("5.91%", { exact: true })).toBeInTheDocument();
+  expect(within(table).getByRole("columnheader", { name: "Fitch" })).toBeInTheDocument();
+  expect(within(table).getByText("No Fitch rating")).toBeInTheDocument();
+  expect(table.textContent).not.toContain("Test quote");
+});
+
+it("switches the pinned issuer, its table rows, bar scale and scatter to the exact reference", () => {
+  const another = `| Other benchmark | Benchmark | Other loan | – | – | – | – | 2033-05-31 | – | – | 7.55 | +425 | -15 | 2025-03-31 | Quote 15 |
+| Other peer | Peer | Other loan | First lien | Ba3 | BB- | – | 2033-06-30 | 325 | GBP million | 4.95 | -90 | +500 | 2025-03-31 | Quote 14 |
+| Other loan | Issuer | Other loan | First lien | B1 | B+ | – | 2033-04-30 | 570 | GBP million | 6.85 | +410 | Not supplied: reference observation | 2025-03-31 | Quote 13 |
+`;
+  const origin = INSTRUMENTS.split("\n").find((line) => line.startsWith("| Reference loan |"));
+  if (!origin) throw new Error("reference instrument missing");
+  const otherOrigin = origin
+    .replace("Reference loan", "Other loan")
+    .replace("260 | 3Y", "+410 | 3Y");
+  publish(COMPARISONS + another, undefined, INSTRUMENTS + otherOrigin);
+  const selector = screen.getByRole("combobox", { name: "Reference instrument" });
+  expect(selector).toHaveValue("Reference loan");
+  const table = comparisons();
+  expect(within(table).queryByText("Other peer")).not.toBeInTheDocument();
+  expect(table.querySelector('[data-comparison-delta="17"] i')).toHaveStyle({ width: "50%" });
+  expect(within(plotTable()).getByText("Peer loan")).toBeInTheDocument();
+
+  fireEvent.change(selector, { target: { value: "Other loan" } });
+  expect(
+    within(table)
+      .getAllByRole("rowheader")
+      .map((cell) => cell.textContent),
+  ).toEqual([
+    "Issuer reference",
+    expect.stringContaining("Other loan"),
+    "Peers",
+    expect.stringContaining("Other peer"),
+    "Benchmarks",
+    expect.stringContaining("Other benchmark"),
+  ]);
+  expect(table.querySelector('[data-comparison-delta="500"] i')).toHaveStyle({ width: "50%" });
+  expect(table.querySelector('[data-comparison-delta="-15"] i')).toHaveStyle({ width: "1.5%" });
+  for (const value of ["£325m", "+410", "-90", "+425", "+500", "-15"]) {
+    expect(within(table).getByText(value, { exact: true })).toBeInTheDocument();
+  }
+  const plotted = plotTable();
+  expect(within(plotted).queryByText("Peer loan")).not.toBeInTheDocument();
+  expect(within(plotted).getByText("+410", { exact: true })).toBeInTheDocument();
+  expect(within(plotted).getByText("-90", { exact: true })).toBeInTheDocument();
+  expect(within(plotted).getAllByRole("link", { name: /Source for/ })).toHaveLength(3);
+});
+
+it.each([
+  [
+    "another reference",
+    COMPARISONS.replace("| Peer | Reference loan |", "| Peer | Old loan |"),
+    "2025-03-31",
+    "+17",
+  ],
+  [
+    "another observation date",
+    COMPARISONS.replace("243 | +17 | 2025-03-31", "243 | +17 | 2025-03-30"),
+    "2025-03-31",
+    "+17",
+  ],
+  [
+    "conflicting signed difference",
+    COMPARISONS.replace("243 | +17 |", "243 | -17 |"),
+    "2025-03-31",
+    "-17",
+  ],
+  [
+    "malformed double sign",
+    COMPARISONS.replace("243 | +17 |", "277 | +-17 |"),
+    "2025-03-31",
+    "+-17",
+  ],
+  ["future quote", COMPARISONS, "2025-03-30", "+17"],
+])("preserves text but withholds the peer bar for %s", (_label, input, asOf, stated) => {
+  publish(input, asOf);
+  const peer = within(comparisons()).getByRole("row", { name: /Peer loan/ });
+  expect(within(peer).getByText(stated, { exact: true })).toBeInTheDocument();
+  expect(peer.querySelector("[data-comparison-delta]")).toBeNull();
+});
+
+it("keeps an unknown written reference visible and excludes its peer from the scatter", () => {
+  publish(COMPARISONS.replace("| Peer | Reference loan |", "| Peer | Old loan |"));
+  const peer = within(comparisons()).getByRole("row", { name: /Peer loan/ });
+  expect(within(peer).getByText("Reference Old loan")).toBeInTheDocument();
+  expect(within(plotTable()).queryByText("Peer loan")).not.toBeInTheDocument();
+});
+
+it.each(["Not supplied: source unavailable", "Not supplied by the data provider"])(
+  "keeps a written delta but withholds its bar and scatter point without a peer source (%s)",
+  (source) => {
+    publish(COMPARISONS.replace("Test quote, line 7", source));
+    const peer = within(comparisons()).getByRole("row", { name: /Peer loan/ });
+    expect(within(peer).getByText("+17", { exact: true })).toBeInTheDocument();
+    expect(peer.querySelector("[data-comparison-delta]")).toBeNull();
+    expect(within(plotTable()).queryByText("Peer loan")).not.toBeInTheDocument();
+  },
+);
+
+it.each([
+  ["missing cutoff", COMPARISONS, ""],
+  ["invalid cutoff", COMPARISONS, "2025-02-30"],
+  ["missing issuer source", COMPARISONS.replace("Test quote, line 6", "–"), "2025-03-31"],
+  ["missing source column", COMPARISONS.replace(" | Source |", " | Notes |"), "2025-03-31"],
+])("keeps the comparable rows without marks for a %s", (_label, input, asOf) => {
+  publish(input, asOf);
+  expect(within(comparisons()).getByText("+17", { exact: true })).toBeInTheDocument();
+  expect(comparisons().querySelector("[data-comparison-delta]")).toBeNull();
+  expect(screen.queryByRole("figure", { name: "3Y DM against maturity" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["another tenor", INSTRUMENTS.replace("260 | 3Y", "260 | 5Y")],
+  ["an unlabeled tenor", INSTRUMENTS.replace("260 | 3Y", "260 | –")],
+  ["a conflicting DM", INSTRUMENTS.replace("260 | 3Y", "261 | 3Y")],
+  ["a conflicting date", INSTRUMENTS.replace("2025-03-31 | B1", "2025-03-30 | B1")],
+  [
+    "an assessment after the cutoff",
+    INSTRUMENTS.replace("2025-03-31 | First lien", "2025-04-01 | First lien"),
+  ],
+  [
+    "a quote after its assessment",
+    INSTRUMENTS.replace("2025-03-31 | First lien", "2025-03-30 | First lien"),
+  ],
+  ["a blank identity", INSTRUMENTS.replace("| Reference loan |", "| |")],
+  ["a different identity", INSTRUMENTS.replace("| Reference loan |", "| Reference loan (old) |")],
+  ["a malformed identity header", INSTRUMENTS.replace("| Instrument |", "| Security |")],
+  ["an absent instrument register", ""],
+  [
+    "a missing origin basis",
+    INSTRUMENTS.replace("Test quote, line 6", "Not supplied: quote unavailable"),
+  ],
+  ["two origins", INSTRUMENTS + (INSTRUMENTS.trimEnd().split("\n").at(-1) ?? "")],
+])(
+  "keeps authored comparisons but withholds marks for %s in Instrument data",
+  (_label, instruments) => {
+    publish(COMPARISONS, undefined, instruments);
+    const table = comparisons();
+    expect(within(table).getByText("+17", { exact: true })).toBeInTheDocument();
+    expect(
+      within(table).getByRole("link", { name: "Source for Reference loan" }),
+    ).toBeInTheDocument();
+    expect(table.querySelector("[data-comparison-delta]")).toBeNull();
+    expect(
+      screen.queryByRole("figure", { name: "3Y DM against maturity" }),
+    ).not.toBeInTheDocument();
+  },
+);
+
+it("keeps each named rating agency in its own column in a retained typed register", () => {
+  const split = COMPARISONS.trimEnd().split("\n");
+  const agency = split
+    .map((line) => {
+      if (line.startsWith("|---")) return line + "---|";
+      if (line.startsWith("| Comparator")) return line + " Rating (DBRS) |";
+      if (line.startsWith("| Peer loan")) return line + " B (high) |";
+      return line.startsWith("|") ? line + " – |" : line;
+    })
+    .join("\n");
+  publish(agency);
+  const table = comparisons();
+  const headings = within(table).getAllByRole("columnheader");
+  const at = headings.indexOf(within(table).getByRole("columnheader", { name: "Rating (DBRS)" }));
+  const peer = within(table).getByRole("row", { name: /Peer loan/ });
+  expect(within(peer).getAllByRole("cell")[at - 1]).toHaveTextContent("B (high)");
+  expect(within(peer).getByText("B+")).toBeInTheDocument();
+  expect(peer.querySelector('[data-comparison-delta="17"]')).toBeInTheDocument();
+});
+
+it("retains two authored rows and traces when their display names share one scatter mark", () => {
+  publish(COMPARISONS.replace("| Zero peer |", "| Peer loan |"));
+  for (const table of [comparisons(), plotTable()]) {
+    const sourceLinks = within(table).getAllByRole("link", { name: "Source for Peer loan" });
+    expect(sourceLinks).toHaveLength(2);
+    expect(sourceLinks[0]).not.toHaveAttribute("href", sourceLinks[1]?.getAttribute("href"));
+  }
+});
+
+it("keeps an exact quote when the rounded tick extent would clip its mark", () => {
+  publish(
+    COMPARISONS.replace("6.08 | 260 | Not supplied", "6.08 | +300.00000000001 | Not supplied"),
+    undefined,
+    INSTRUMENTS.replace("260 | 3Y", "300.00000000001 | 3Y"),
+  );
+  expect(within(plotTable()).getByText("+300.00000000001", { exact: true })).toBeInTheDocument();
+});
+
+it("uses ruled placeholders as gaps with row traces", () => {
+  const unknown = "Not supplied: no market observations";
+  const comparables = COMPARISONS.split("\n").slice(0, 4).join("\n");
+  const instruments = INSTRUMENTS.split("\n").slice(0, 4).join("\n");
+  publish(
+    `${comparables}\n| No comparable assessed | ${Array(13).fill(unknown).join(" | ")} | Review basis |\n`,
+    undefined,
+    `${instruments}\n| No instrument assessed | 2025-03-31 | ${Array(23).fill(unknown).join(" | ")} | Review basis | ${unknown} |\n`,
+  );
+  const compare = screen.getByRole("region", { name: "Comparables" });
+  const matrix = screen.getByRole("region", { name: "Instrument matrix" });
+  expect(within(compare).getByText("No market observations")).toBeVisible();
+  expect(
+    within(compare).getByRole("link", { name: "Source for No comparable assessed" }),
+  ).toBeVisible();
+  expect(within(compare).queryByRole("table")).not.toBeInTheDocument();
+  expect(within(matrix).getByText("No market observations")).toBeVisible();
+  expect(
+    within(matrix).getByRole("link", { name: "Source for No instrument assessed" }),
+  ).toBeVisible();
+  expect(within(matrix).queryByRole("list")).not.toBeInTheDocument();
+});
+
+it("withholds marks when two issuer rows claim the same reference", () => {
+  const issuer = COMPARISONS.split("\n").find((line) => line.includes("| Issuer |"));
+  if (!issuer) throw new Error("reference row missing");
+  publish(COMPARISONS + issuer.replace(/\| Reference loan \| Issuer/, "| Other loan | Issuer"));
+  expect(comparisons().querySelector("[data-comparison-delta]")).toBeNull();
+  expect(screen.getByText(/No distinct, dated maturity and 3Y DM pairs/)).toBeInTheDocument();
+});
+
+it("uses the instrument terms and shows the written decision and rationale once", () => {
+  publish(COMPARISONS);
+  const matrix = screen.getByRole("region", { name: "Instrument matrix" });
+  for (const text of [
+    "First lien",
+    "EURIBOR 250 bp",
+    "€850m",
+    "99.25 points",
+    "6.08%",
+    "260 bp",
+    "B (high)",
+    "Supportive",
+    "Unclear",
+    "Weak",
+    "Requires More Work",
+  ]) {
+    expect(within(matrix).getByText(text, { exact: true })).toBeInTheDocument();
+  }
+  const why = within(matrix).getByText("Why", { exact: true });
+  expect(why.closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(why);
+  expect(why.closest("details")).toHaveAttribute("open");
+  expect(within(matrix).getByText("Indicative bid; no recovery basis")).toBeVisible();
+  expect(matrix.textContent).not.toMatch(/Test quote|Floating rate/);
+});
+
+it("keeps a price quote qualifier readable and its citation in the row trace", () => {
+  publish(COMPARISONS, undefined, INSTRUMENTS.replace("| Bid |", "| Bid (quotes.pdf p.4) |"), true);
+  const matrix = screen.getByRole("region", { name: "Instrument matrix" });
+  expect(within(matrix).getByText("Bid price")).toBeInTheDocument();
+  expect(matrix.textContent).not.toContain("quotes.pdf");
+  fireEvent.click(within(matrix).getByRole("button", { name: /Show sources for Reference loan/ }));
+  expect(screen.getByRole("dialog").textContent).toContain("Bid (quotes.pdf p.4)");
+});

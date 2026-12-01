@@ -10,6 +10,7 @@ import { MacroLead } from "./cp2e";
 import { ForwardLead } from "./cp2g";
 import { RatingsLead } from "./cp2h";
 import { SecurityLead } from "./cp3";
+import { securityPage } from "./security.fixture";
 import { RefinancingLead } from "./cp3c";
 import { MarketLead } from "./cp3d";
 import { LegalLead } from "./cp4";
@@ -104,7 +105,7 @@ it("CP-2A does not draw its stress scenario map", () => {
 
 it("CP-3 does not draw lane Instruments", () => {
   // proof/handoffs/CP-3.md: the store publishes `Events: Instruments`.
-  const { container } = render(<SecurityLead {...leadProps(proofHandoff("CP-3"))} />);
+  const { container } = render(securityPage(proofHandoff("CP-3")));
   expect(container.textContent).not.toMatch(/Synthetic call|Synthetic review/);
 });
 
