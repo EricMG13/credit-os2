@@ -15,6 +15,7 @@ function paneFor(
   line = 5,
   heading = "Chart data: leverage",
   extra: OutputEntry["sections"] = [],
+  repeats: string[] = [],
 ) {
   const entry: OutputEntry = {
     selected: true,
@@ -30,12 +31,22 @@ function paneFor(
   const snapshot = { chips: {} } as Snapshot;
   render(
     <PublishedTraceProvider snapshot={snapshot} folder="case" entries={[entry]} route="overview">
-      <PublishedSource href={evidencePath("case", entry, line)} name={subject}>
+      <PublishedSource
+        href={evidencePath("case", entry, line)}
+        name={subject}
+        context={
+          repeats.length
+            ? { heading: subject, statement: "", details: [], notes: { gaps: repeats } }
+            : undefined
+        }
+      >
         View source
       </PublishedSource>
     </PublishedTraceProvider>,
   );
-  const source = screen.getByRole("button", { name: `Show sources for ${subject}` });
+  const source = screen.getByRole("button", {
+    name: repeats.length ? /^Sources ·/u : `Show sources for ${subject}`,
+  });
   fireEvent.click(source);
   return { source, pane: within(screen.getByRole("dialog")) };
 }
@@ -106,6 +117,38 @@ it("counts two identical stated reasons on different chart periods, without merg
   expect(gaps.getAllByText("Not supplied: no split")).toHaveLength(2);
   expect(gaps.getByText("FY2024", { exact: false })).toBeVisible();
   expect(gaps.getByText("FY2023", { exact: false })).toBeVisible();
+});
+
+it("counts a chart gap once when its mark repeats the period and written reason", () => {
+  const { source, pane } = paneFor(
+    table(
+      ["Period", "Amount", "Unit"],
+      [["FY2027", "Not supplied: the schedule stops here", "US$m"]],
+    ),
+    "debt maturities",
+    5,
+    "Chart data: debt maturities",
+    [],
+    ["FY2027: Not supplied: the schedule stops here"],
+  );
+  expect(source).toHaveAccessibleName("Sources · 1 gap");
+  const gaps = within(pane.getByRole("region", { name: "Limitations" }));
+  expect(gaps.getAllByRole("listitem")).toHaveLength(1);
+  expect(gaps.getByText("Not supplied: the schedule stops here")).toBeVisible();
+});
+
+it("keeps an unqualified chart gap separate from the same reason on a written row", () => {
+  const { source, pane } = paneFor(
+    table(["Period", "Amount", "Unit"], [["FY2027", "Not supplied: no schedule", "US$m"]]),
+    "debt maturities",
+    5,
+    "Chart data: debt maturities",
+    [],
+    ["Not supplied: no schedule"],
+  );
+  expect(source).toHaveAccessibleName("Sources · 2 gaps");
+  const gaps = within(pane.getByRole("region", { name: "Limitations" }));
+  expect(gaps.getAllByText("Not supplied: no schedule")).toHaveLength(2);
 });
 
 it("preserves limitations on a figure-specific row, including prose in Source / Limitation", () => {

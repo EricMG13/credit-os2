@@ -3,6 +3,7 @@ import {
   type SourcedTrace,
   type TraceCitation,
   type TraceNotes,
+  type WrittenGap,
 } from "@/pages/library/parts/TraceParts";
 import { handoffBlockAt, traceDetails } from "../ReportContent";
 import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
@@ -85,7 +86,7 @@ function tableTraceNotes(
 ): TraceNotes {
   const whole = line === block.line;
   const rows = whole ? block.rows : block.rows.filter((row) => row.line === line);
-  const gaps: { label: string; value: string }[] = [];
+  const gaps: WrittenGap[] = [];
   const limitations: string[] = [];
   const basis: string[] = [];
   const references: string[] = [];
@@ -115,7 +116,11 @@ function tableTraceNotes(
         case "gap": {
           if (field !== undefined && at !== field) break;
           const rowLabel = rowLabelAt === undefined || rowLabelAt === at ? "" : cells[rowLabelAt];
-          gaps.push({ label: [rowLabel, label].filter(Boolean).join(" · "), value: cell });
+          gaps.push({
+            label: [rowLabel, label].filter(Boolean).join(" · "),
+            value: cell,
+            rowLabel,
+          });
           break;
         }
         case "limitation":

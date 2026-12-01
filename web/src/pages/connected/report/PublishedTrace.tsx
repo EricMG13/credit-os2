@@ -88,7 +88,11 @@ export function readerTrace<T extends SourcedTrace>(
       gaps: trace.notes.gaps?.map((gap) =>
         typeof gap === "string"
           ? format(gap)
-          : { label: format(gap.label), value: format(gap.value) },
+          : {
+              label: format(gap.label),
+              value: format(gap.value),
+              rowLabel: gap.rowLabel && format(gap.rowLabel),
+            },
       ),
       limitations: trace.notes.limitations?.map(format),
       basis: trace.notes.basis?.map(format),

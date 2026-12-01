@@ -21,8 +21,9 @@ export type TraceCitation = {
 
 /** Reader-only additions to the stored trace. Nothing here changes an Evidence address or value. */
 type WrittenField = { label: string; value: string };
+export type WrittenGap = WrittenField & { rowLabel?: string };
 export type TraceNotes = {
-  gaps?: readonly (string | WrittenField)[];
+  gaps?: readonly (string | WrittenGap)[];
   limitations?: readonly string[];
   basis?: readonly string[];
   recorded?: readonly WrittenField[];
@@ -100,12 +101,16 @@ function paneNotes(trace: Partial<SourcedTrace>) {
     ...lines.map((line) => INLINE_BASIS.exec(line)?.[1]),
     ...(notes?.basis ?? []),
   ]);
-  const labelled = (notes?.gaps ?? []).filter(
-    (gap): gap is WrittenField => typeof gap !== "string",
-  );
+  const labelled = (notes?.gaps ?? []).filter((gap): gap is WrittenGap => typeof gap !== "string");
+  // A chart mark can repeat a written gap as "period: reason". Keep the written row once.
   const generic = (notes?.gaps ?? [])
     .filter((gap): gap is string => typeof gap === "string")
-    .filter((gap) => !labelled.some(({ value }) => value === gap));
+    .filter(
+      (gap) =>
+        !labelled.some(
+          ({ rowLabel, value }) => gap === (rowLabel ? `${rowLabel}: ${value}` : value),
+        ),
+    );
   return {
     findings: lines.filter((line) => !INLINE_BASIS.test(line)).join("\n"),
     gaps: [...labelled, ...distinct(generic)],

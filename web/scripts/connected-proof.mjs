@@ -1234,10 +1234,8 @@ async function checkDebtEvidence(report, modules, artifacts, channel, page) {
   for (const value of ["500", "1,250", "Not supplied: the schedule stops here"]) {
     await debt.getByRole("cell", { name: value, exact: true }).waitFor();
   }
-  const source = debt.getByRole("button", {
-    name: "Show sources for the maturity wall",
-    exact: true,
-  });
+  const source = debt.getByRole("button", { name: "Sources · 1 gap", exact: true });
+  assert.equal(await source.getAttribute("data-trace-state"), "gap");
   const sourceHref = await checkTraceFocus(page, source, "Basis");
   assert.match(sourceHref, /#evidence\/.+~[0-9a-f]{64}-\d+$/u);
   // The module table no longer carries a source per row; the run-charts table does (checked there).
