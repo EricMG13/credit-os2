@@ -123,18 +123,15 @@ afterEach(() => {
 });
 
 describe("report redrawing", () => {
-  it("does not redraw the open tab when the source icons are highlighted", async () => {
+  it("does not redraw the underlying report view when the run switcher is opened", async () => {
     open("#modules/CP-1");
     await screen.findByRole("heading", { level: 2, name: "Financial foundation" });
     const built = vi.mocked(buildReportView).mock.calls.length;
     const drawn = vi.mocked(reportIdentity).mock.calls.length;
-    fireEvent.click(screen.getByRole("switch", { name: "Highlight source icons" }));
-    await waitFor(() => {
-      expect(document.querySelector('[data-sources="on"]')).not.toBeNull();
-    }, SETTLE);
+    fireEvent.keyDown(screen.getByRole("button", { name: /Switch run:/ }), { key: "ArrowDown" });
+    expect(await screen.findByRole("menu", { name: /Switch run/ })).toBeVisible();
     expect(vi.mocked(reportIdentity).mock.calls).toHaveLength(drawn);
     expect(vi.mocked(buildReportView).mock.calls).toHaveLength(built);
-    fireEvent.click(screen.getByRole("switch", { name: "Highlight source icons" }));
   });
 
   it("draws a newly opened tab from the view already built for the report", async () => {

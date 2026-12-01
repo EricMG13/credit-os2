@@ -1,8 +1,19 @@
+import { ChevronDown, ChevronRight } from "@untitledui/icons";
+import { useMemo } from "react";
+import {
+  Button,
+  Header,
+  Menu,
+  MenuItem,
+  MenuSection,
+  MenuTrigger,
+  Popover,
+  SubmenuTrigger,
+} from "react-aria-components";
 import { TextLink } from "../../run/TextLink";
 import { moduleName } from "../api";
 import {
   outputEntries,
-  publishedRunForFolder,
   reportPath,
   runLabels,
   runPathway,
@@ -11,9 +22,9 @@ import {
   type Snapshot,
 } from "../publishedReport";
 import { buildReportView, moduleOrder } from "../reportView";
-import { scopeLabel } from "../issuerEntry";
+import { reportDate, scopeLabel } from "../issuerEntry";
 import { decisionActions, type Action } from "./frontPage";
-import { asOfDate } from "../runFigures";
+import { asOfDate, shortAsOfDate } from "../runFigures";
 import { Bento, Tile } from "./overview/Tile";
 
 function runDetails(snapshot: Snapshot, key: string, run: PublishedRun) {
@@ -220,6 +231,121 @@ function RunRow({
   );
 }
 
+/** Use the published issuer key, never the display name, to group the issuer's runs. */
+function issuerRuns(snapshot: Snapshot, run: PublishedRun) {
+  const entries = Object.entries(snapshot.workspace.runs);
+  const countByFolder = new Map<string, number>();
+  for (const [, { folder }] of entries)
+    countByFolder.set(folder, (countByFolder.get(folder) ?? 0) + 1);
+  const byFolder = new Map(snapshot.catalogue.real.map((item) => [item.id, item]));
+  const records = entries.flatMap(([key, record]) => {
+    if (countByFolder.get(record.folder) !== 1) return [];
+    if (record !== run && (!run.issuerKey || record.issuerKey !== run.issuerKey)) return [];
+    return [
+      {
+        key,
+        record,
+        catalogue: byFolder.get(record.folder),
+        callStart: firstModelCallStart(record),
+      },
+    ];
+  });
+  return records.sort((a, b) => {
+    const date = (b.record.asOf ?? "").localeCompare(a.record.asOf ?? "");
+    if (date) return date;
+    const { callStart: aStart } = a;
+    const { callStart: bStart } = b;
+    const folder = () => b.record.folder.localeCompare(a.record.folder);
+    if (aStart && bStart) {
+      const time = aStart.instant === bStart.instant ? 0 : aStart.instant > bStart.instant ? -1 : 1;
+      return time || folder();
+    }
+    if (aStart) return -1;
+    if (bStart) return 1;
+    return folder();
+  });
+}
+
+const caseDate = (run: PublishedRun) =>
+  run.asOf && reportDate(run.asOf) ? shortAsOfDate(run.asOf) : "";
+
+function runChoices(snapshot: Snapshot, run: PublishedRun) {
+  return issuerRuns(snapshot, run).map(({ key, record, catalogue }) => {
+    const pathway = runPathway(record, catalogue) || "Credit report";
+    const date = caseDate(record) || "As-of date not recorded";
+    const state = snapshot.preview ? "Test preview" : "Finished";
+    return {
+      key,
+      href: reportPath(record.folder),
+      pathway,
+      date,
+      state: record === run ? `${state} · This run` : state,
+    };
+  });
+}
+
+function runMenuItems(choices: ReturnType<typeof runChoices>, tab: "overview" | "changes") {
+  return choices.map(({ key, href, pathway, date, state }) => (
+    <MenuItem
+      key={key}
+      href={`${href}#${tab}`}
+      textValue={`${pathway} ${date}`}
+      className="cs-run-option"
+    >
+      <span className="min-w-0">{pathway}</span>
+      <span className="cs-run-choice-date">{date}</span>
+      <span className="cs-run-choice-state">{state}</span>
+    </MenuItem>
+  ));
+}
+
+/** Point to published Changes for the selected run; do not compute a new comparison in delivery. */
+export function RunSwitcher({
+  snapshot,
+  run,
+  catalogue,
+}: {
+  snapshot: Snapshot;
+  run: PublishedRun;
+  catalogue: CatalogueRun | undefined;
+}) {
+  const choices = useMemo(() => runChoices(snapshot, run), [snapshot, run]);
+  const pathway = runPathway(run, catalogue).replace(/ credit assessment$/u, "") || "Credit report";
+  const triggerLabel = [pathway, caseDate(run)].filter(Boolean).join(" · ");
+  return (
+    <MenuTrigger>
+      <Button className="cs-run-picker" aria-label={`Switch run: ${triggerLabel}`}>
+        <span>{triggerLabel}</span>
+        <ChevronDown aria-hidden className="size-4 shrink-0" />
+      </Button>
+      <Popover placement="bottom start" className="cs-run-popover">
+        <Menu aria-label="Switch run" className="cs-run-menu">
+          <MenuSection>
+            <Header className="cs-run-menu-heading">Published runs</Header>
+            {runMenuItems(choices, "overview")}
+          </MenuSection>
+          <MenuSection className="cs-run-menu-actions" aria-label="Run actions">
+            <SubmenuTrigger>
+              <MenuItem className="cs-run-option cs-run-option-action">
+                Compare with…
+                <ChevronRight aria-hidden className="size-4" />
+              </MenuItem>
+              <Popover className="cs-run-popover">
+                <Menu aria-label="Compare with" className="cs-run-menu">
+                  {runMenuItems(choices, "changes")}
+                </Menu>
+              </Popover>
+            </SubmenuTrigger>
+            <MenuItem href="#history" className="cs-run-option cs-run-option-action">
+              All runs of this issuer
+            </MenuItem>
+          </MenuSection>
+        </Menu>
+      </Popover>
+    </MenuTrigger>
+  );
+}
+
 /** This issuer's published runs as a timeline, newest first; every run listed is finished. */
 export function RunHistory({
   snapshot,
@@ -230,28 +356,9 @@ export function RunHistory({
   run: PublishedRun;
   issuer: string;
 }) {
-  const records = Object.entries(snapshot.workspace.runs).filter(
-    ([key, record]) =>
-      publishedRunForFolder(snapshot.workspace.runs, record.folder)?.[0] === key &&
-      (record === run || Boolean(run.issuerKey && record.issuerKey === run.issuerKey)),
-  );
-  const callStarts = new Map(records.map(([key, record]) => [key, firstModelCallStart(record)]));
-  records.sort(([aKey, a], [bKey, b]) => {
-    const date = (b.asOf ?? "").localeCompare(a.asOf ?? "");
-    if (date) return date;
-    const aStart = callStarts.get(aKey);
-    const bStart = callStarts.get(bKey);
-    if (aStart && bStart) {
-      const time = aStart.instant === bStart.instant ? 0 : aStart.instant > bStart.instant ? -1 : 1;
-      return time || b.folder.localeCompare(a.folder);
-    }
-    if (aStart) return -1;
-    if (bStart) return 1;
-    return b.folder.localeCompare(a.folder);
-  });
-  const byFolder = new Map(snapshot.catalogue.real.map((item) => [item.id, item]));
+  const records = issuerRuns(snapshot, run);
   const dates = new Map<string, number>();
-  for (const [, record] of records)
+  for (const { record } of records)
     if (record.asOf) dates.set(record.asOf, (dates.get(record.asOf) ?? 0) + 1);
   return (
     <Bento>
@@ -268,15 +375,15 @@ export function RunHistory({
           aria-label="Runs, newest first"
           className="cs-history-list ml-1.5 flex min-w-0 flex-col border-l border-connector"
         >
-          {records.map(([key, record]) => (
+          {records.map(({ key, record, callStart, catalogue }) => (
             <RunRow
               key={key}
               record={record}
               decisions={runDecisions(snapshot, key, record)}
               current={record === run}
               tie={Boolean(record.asOf) && (dates.get(record.asOf ?? "") ?? 0) > 1}
-              callStart={callStarts.get(key) ?? null}
-              catalogue={byFolder.get(record.folder)}
+              callStart={callStart}
+              catalogue={catalogue}
               details={runDetails(snapshot, key, record)}
             />
           ))}

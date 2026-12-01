@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
-from deploy_workflow import http_base, reference_fetch
+from deploy_workflow import http_base, reference_fetch, sector_rv_refresh
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.entra import (
     ACCOUNTS_DIR_ENV,
@@ -540,11 +540,16 @@ class _AppRoutes(NamedTuple):
     context: dict[str, Any]
     caps: Mapping[PathwayId, str]
     signal: signal_host.SignalHost | None
+    rv_configured: bool | None
 
 
 def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     path = url.path
     handler._auth_get(url)
+    if path == "/connected/sector-rv/status":
+        if routes.rv_configured is None:
+            raise http_base.refuse(404, "Bloomberg runner status is unavailable")
+        raise http_base.Reply(200, {"configured": routes.rv_configured})
     if path in auth_gate.LIBRARY_PATHS:
         raise http_base.Reply(308, b"", {"Location": "/"})
     if _app_page(path, signal=routes.signal is not None, sign_in=handler.accounts is not None):
@@ -573,15 +578,11 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
 
 
 def _handler(
-    dist: Path,
-    page: bytes,
-    context: dict[str, Any],
+    routes: _AppRoutes,
     *,
     read_only: bool = False,
-    signal: signal_host.SignalHost | None = None,
 ) -> type[_SignalReplies]:
-    caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
-    routes = _AppRoutes(dist, page, context, caps, signal)
+    signal = routes.signal
 
     class Handler(_SignalReplies):
         hosted = signal
@@ -874,7 +875,11 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     context = _form_template(synthetic=synthetic)
     scheduler = _connected_scheduler(root, launcher, copilot_models)
     context["copilot_models"] = scheduler.model_choices
-    handler = _handler(dist, page, context, read_only=read_only, signal=hosted)
+    caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
+    rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
+    handler = _handler(
+        _AppRoutes(dist, page, context, caps, hosted, rv_configured), read_only=read_only
+    )
     handler.accounts = accounts
     handler.local_user_id = local_user_id
     handler.auth_config = auth_config

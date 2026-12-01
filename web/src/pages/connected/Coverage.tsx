@@ -975,9 +975,12 @@ function Dashboard({ data: served }: { data: Data }) {
   );
 }
 
+const EMPTY_RV_DATA: Data = { columns: [], issuers: [], fields: [], facts: [] };
+
 export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
   const { value, error, retry } = useResource(getCoverage);
   const empty = value === null || value?.issuers.length === 0;
+  const showEmptyRvBook = empty && addressState().view === "rv-book";
   // As on the Library: a run can be started from here unless the page is read-only or a preview.
   const canStart = useCanStart(readOnly, Boolean(value?.preview));
   return (
@@ -996,7 +999,7 @@ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
             <Skeleton lines={6} />
           </div>
         )}
-        {empty && (
+        {empty && !showEmptyRvBook && (
           <CleanEmptyState
             title="No published runs yet"
             description="Coverage fills in as runs are published to the Library."
@@ -1007,6 +1010,16 @@ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
             }
             icon={BarChartSquare02}
           />
+        )}
+        {empty && !showEmptyRvBook && (
+          <div>
+            <Button href="/coverage?view=rv-book" color="secondary" size="sm">
+              Open RV Book
+            </Button>
+          </div>
+        )}
+        {showEmptyRvBook && (
+          <RvBookHub data={EMPTY_RV_DATA} issuers={[]} selected={null} onSelect={() => undefined} />
         )}
         {value?.preview && <Callout title="Test preview">{value.preview.reason}</Callout>}
         {value && !empty && <Dashboard data={value} />}

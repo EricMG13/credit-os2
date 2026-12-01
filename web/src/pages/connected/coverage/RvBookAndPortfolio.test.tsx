@@ -138,14 +138,9 @@ afterEach(() => {
 describe("RvBookHub (Page #4)", () => {
   it("shows truthful CleanEmptyState when no RV market rows exist and never fakes a Bloomberg refresh", async () => {
     const data = makeCoverage(false);
-    const fetchMock = vi.fn((url: string) => {
-      if (url.includes("/api/reference-portfolios")) {
-        return Promise.resolve(new Response(JSON.stringify({ portfolios: [] }), { status: 200 }));
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify({ run: { pathway: "full" } }), { status: 200 }),
-      );
-    });
+    const fetchMock = vi.fn<(path: string, init: RequestInit) => Promise<Response>>(() =>
+      Promise.resolve(Response.json({ configured: false })),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const { container } = render(
@@ -166,13 +161,35 @@ describe("RvBookHub (Page #4)", () => {
     });
     expect(screen.getByText("> 3,000 subs warning")).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh Bloomberg Formulas" }));
-    expect(
-      await screen.findByText(
-        /CREDIT_OS_SECTOR_RV_REFRESH_CMD.*is not configured.*zero market figures were modified/i,
-      ),
-    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Check Bloomberg runner" }));
+    expect(await screen.findByText("Bloomberg runner is not configured.")).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [path, init] = fetchMock.mock.calls[0] ?? [];
+    expect(path).toBe("/connected/sector-rv/status");
+    expect(init?.method).toBeUndefined();
+    expect(init?.cache).toBe("no-store");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(screen.getByText("No RV book or market rows in this snapshot")).toBeVisible();
+  });
+
+  it.each([
+    [200, { configured: true }, /Bloomberg runner is configured.*next authorized run/],
+    [200, { configured: "false" }, /Bloomberg runner status could not be checked/],
+    [404, { error: "unavailable" }, /Bloomberg runner status could not be checked/],
+  ])("reports endpoint status %i without changing RV rows", async (status, result, message) => {
+    const data = makeCoverage(true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(result, { status }))),
+    );
+    render(<RvBookHub data={data} issuers={data.issuers} selected={null} onSelect={vi.fn()} />);
+    const rows = screen.getByRole("table", {
+      name: "RV book instruments and identifier reconciliation",
+    });
+    const before = rows.textContent;
+    fireEvent.click(screen.getByRole("button", { name: "Check Bloomberg runner" }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(rows.textContent).toBe(before);
   });
 
   it("renders RV instrument rows with FIGI/trace/links and inspects local CSV Bloomberg formulas", async () => {
@@ -401,7 +418,8 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
         Number(usdRects[i - 1]?.getAttribute("x")),
       );
       const basePrev =
-        Number(usdRects[i - 1]?.getAttribute("y")) + Number(usdRects[i - 1]?.getAttribute("height"));
+        Number(usdRects[i - 1]?.getAttribute("y")) +
+        Number(usdRects[i - 1]?.getAttribute("height"));
       const baseCurr =
         Number(usdRects[i]?.getAttribute("y")) + Number(usdRects[i]?.getAttribute("height"));
       expect(baseCurr).toBeCloseTo(basePrev, 6);
@@ -551,10 +569,12 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
     expect(Number(small?.querySelector("rect")?.getAttribute("height"))).toBeGreaterThan(0);
     expect(zero?.querySelector('[data-part="value"]')).toHaveTextContent("0.0%");
     expect(zero?.querySelector("rect")).toHaveAttribute("height", "0");
-    expect([...eurSvg.querySelectorAll('[data-part="tick"]')].map((tick) => tick.textContent)).toEqual(
-      ["0%", "0.02%", "0.04%"],
-    );
-    expect(within(wallsRegion).getByText("0.04% (Beta Holdings)", { exact: true, selector: "span" })).toBeVisible();
+    expect(
+      [...eurSvg.querySelectorAll('[data-part="tick"]')].map((tick) => tick.textContent),
+    ).toEqual(["0%", "0.02%", "0.04%"]);
+    expect(
+      within(wallsRegion).getByText("0.04% (Beta Holdings)", { exact: true, selector: "span" }),
+    ).toBeVisible();
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 
@@ -574,7 +594,10 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
         onSelect={vi.fn()}
       />,
     );
-    const rows = Array.from({ length: 12 }, (_, idx) => `Issuer ${String(idx)},0.012345,B,1L,USD,${String(2025 + idx)}`);
+    const rows = Array.from(
+      { length: 12 },
+      (_, idx) => `Issuer ${String(idx)},0.012345,B,1L,USD,${String(2025 + idx)}`,
+    );
     const csv = makeTextFile(
       "many-years.csv",
       ["issuer,weightPct,rating,seniority,currency,maturityYear", ...rows].join("\n"),
@@ -613,7 +636,7 @@ describe("PortfolioCommandCenter (Page #5) & Coverage shell integration", () => 
     expect(within(viewBar).getByRole("button", { name: "RV Book" })).toBeVisible();
     expect(within(viewBar).getByRole("button", { name: "Portfolio" })).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "Quick jump, open command palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
     expect(screen.getByRole("option", { name: /RV Book/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Portfolio/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close command palette" }));

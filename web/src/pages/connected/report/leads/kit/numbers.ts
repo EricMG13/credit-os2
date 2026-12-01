@@ -1,4 +1,5 @@
-import { exactDifference } from "../../../signal";
+import { exactDifference } from "@/utils/decimalText";
+export { displayNumber } from "@/utils/displayNumber";
 
 /**
  * One cell of a handoff table, read without ever turning a gap into a number. A number's `text` is

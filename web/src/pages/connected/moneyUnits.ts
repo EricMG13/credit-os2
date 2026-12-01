@@ -1,5 +1,7 @@
+import { displayNumber, type NumberContext } from "@/utils/displayNumber";
+import { currencySymbol, moneyCode, symbolFigure } from "@/utils/moneyNotation";
+
 const moneyUnitSource = "(USD|US\\$|[A-Z]{3})(?: millions?|m)";
-const moneyUnit = new RegExp(`^${moneyUnitSource}$`);
 const endsInMoneyUnit = new RegExp(`^(.+) (${moneyUnitSource})$`);
 
 /** Headers that identify a table column containing a currency or unit. */
@@ -24,30 +26,24 @@ export function splitMoneyUnit(text: string) {
   return match ? { amount: match[1] ?? "", unit: match[2] ?? "" } : null;
 }
 
-/** The symbol before the figure, a space between only when the symbol ends in a letter ("CHF 5m"). */
-const symbolFigure = (sign: string, code: string, figure: string) => {
-  const symbol = currencySymbol(code);
-  return `${sign}${symbol}${/\p{L}$/u.test(symbol) ? " " : ""}${figure}m`;
-};
-
 /** A figure with a unit that is not money: "x" and "%" stay attached, any other unit follows a space. */
 const plainUnit = (value: string, unit?: string | null) =>
   unit ? `${value}${/^[x%]$/.test(unit) ? "" : " "}${unit}` : value;
-const currencySymbol = (code: string) =>
-  new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: code === "US$" ? "USD" : code,
-  })
-    .formatToParts(0)
-    .find((part) => part.type === "currency")?.value ?? code;
 
 export function unitLabel(unit: string) {
-  const code = moneyUnit.exec(unit)?.[1];
+  const code = moneyCode(unit);
   return code ? `${currencySymbol(code)}m` : unit;
 }
 
-export function withUnit(value: string | number, unit?: string | null) {
-  const code = unit ? moneyUnit.exec(unit)?.[1] : undefined;
+/** Specify a display context outside Evidence, tracing, or preparation of a download. */
+export function withUnit(
+  value: string | number | null | undefined,
+  unit?: string | null,
+  context?: NumberContext,
+) {
+  if (context) return displayNumber(value == null ? value : String(value), unit, context);
+  if (value == null) return "";
+  const code = moneyCode(unit);
   if (code) {
     const text = String(value);
     if (!/^[-−]?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(text)) return text;
@@ -66,7 +62,7 @@ export function withUnit(value: string | number, unit?: string | null) {
  * after it ("n.m. $m"). Pass the raw unit, never a `unitLabel` result.
  */
 export function writtenUnit(text: string, unit?: string | null) {
-  const code = unit ? moneyUnit.exec(unit)?.[1] : undefined;
+  const code = moneyCode(unit);
   if (!code) return plainUnit(text, unit);
   const bare = /^([-−]?)(\d+|\d{1,3}(?:,\d{3})+)(\.\d+)?$/.exec(text);
   if (!bare) return `${text} ${unitLabel(unit ?? "")}`;

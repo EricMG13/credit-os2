@@ -14,6 +14,7 @@ it only re-checks those places.
 | `manifest.json` | The git blob hash of every file at the newest pack's `head`, that `head`, and `last_pack`, the highest pack number issued so far. |
 | `baselines/04e7221.json` | The same for `04e7221`, the version the work PC first adapted (first sync only). |
 | `WORK-PC-PROMPT.md` | The prompt for the work PC's assistant. |
+| `WORK-PC-INIT-AND-VALIDATION-PROMPT.md` | End-to-end Windows setup, RBOT-HTML-main adaptation review, local fixtures, live integration proof and office cutover. |
 | `WORK-PC-INIT-PROMPT.md` | First-time setup from the full audit source archive, including the approval stop, native proof and release scope. |
 | `WORK-PC-PDF-OCR.md` | Approved work-PC PDF, OCR, and `.pptx` runtime stack (`pypdfium2==5.15.2` optional extra, `pdftoppm`/`tesseract` numeric validation, optional `pdfplumber` `x_tolerance=1.5`). |
 | `audit-baseline.json` | Standalone hash baseline for the audit handoff archive. It preserves the existing numbered pack history. |
@@ -49,6 +50,9 @@ version instead:
 With git, the same range is `git diff <head of the copy's manifest> origin/main`.
 
 ## On the work PC, after downloading
+
+For a new installation or migration from the work PC's adapted `RBOT-HTML-main`,
+give its coding assistant the [initialisation and validation prompt](WORK-PC-INIT-AND-VALIDATION-PROMPT.md).
 
 For a fresh audit handoff, use [the initialisation prompt](WORK-PC-INIT-PROMPT.md)
 with the full source archive linked in the audit PR. It explains the

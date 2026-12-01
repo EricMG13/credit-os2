@@ -214,10 +214,10 @@ it("heads every report page with the breadcrumb, the name, the sector line and q
     "Moody's B1 · Negative",
     "Ratings entered at run start",
   ]);
-  expect(within(header).getByRole("link", { name: "Earlier runs" })).toHaveAttribute(
-    "href",
-    "#history",
-  );
+  expect(within(header).queryByRole("link", { name: "Earlier runs" })).toBeNull();
+  expect(
+    within(header).getByRole("button", { name: "Switch run: Full · 31 Mar 2026" }),
+  ).toHaveAttribute("aria-expanded", "false");
   expect(within(header).getByRole("link", { name: "Run progress" })).toHaveAttribute(
     "href",
     "/run/acme",
@@ -235,6 +235,40 @@ it("heads every report page with the breadcrumb, the name, the sector line and q
       (earlier?.compareDocumentPosition(later as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   expect(within(header).queryByText(/acme-old|acmeKey|CP-6/)).toBeNull();
+});
+
+it("lists published runs by exact issuer key, with date, pathway, state and Changes destinations", async () => {
+  const snap = snapshot();
+  const prior = snap.workspace.runs.oldKey;
+  const duplicateFolder = { ...prior, folder: "duplicate-run" };
+  Object.assign(snap.workspace.runs, {
+    duplicate: duplicateFolder,
+    duplicateAlias: duplicateFolder,
+    sameName: { ...prior, folder: "different-issuer", issuerKey: "other", asOf: "2025-09-30" },
+  });
+  open("#overview", snap);
+  const trigger = await screen.findByRole("button", { name: "Switch run: Full · 31 Mar 2026" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const menu = await screen.findByRole("menu", { name: /Switch run: Full/ });
+  const runItems = within(menu).getAllByRole("menuitem", { name: /Full credit assessment/ });
+  expect(runItems.map((item) => [item.getAttribute("href"), item.textContent])).toEqual([
+    ["/report/acme#overview", "Full credit assessment31 Mar 2026Finished · This run"],
+    ["/report/acme-old#overview", "Full credit assessment31 Mar 2025Finished"],
+  ]);
+  expect(within(menu).getByRole("menuitem", { name: "All runs of this issuer" })).toHaveAttribute(
+    "href",
+    "#history",
+  );
+  fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Compare with…" }), {
+    key: "ArrowRight",
+  });
+  const compare = await screen.findByRole("menu", { name: /Compare with/ });
+  expect(
+    within(compare)
+      .getAllByRole("menuitem")
+      .map((item) => item.getAttribute("href")),
+  ).toEqual(["/report/acme#changes", "/report/acme-old#changes"]);
 });
 
 it("draws the sections as one segmented control, Calendar included and current where open", async () => {

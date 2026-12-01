@@ -193,7 +193,7 @@ it("J4-001 states a missing source instead of linking a same-valued figure in an
     ),
   ).toBeVisible();
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByText("$1,250.00m")).toBeVisible();
+  expect(screen.getByText("$1,250m")).toBeVisible(); // §1.2 reader notation; source lookup remains exact.
 });
 
 it("J4-001 offers an honest source-load failure without drawing a trace", async () => {

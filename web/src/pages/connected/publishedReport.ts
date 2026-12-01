@@ -1,7 +1,9 @@
+import type { NumberContext } from "@/utils/displayNumber";
+import { periodLabel } from "@/utils/periodLabel";
 import { LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
 import { moduleCodeName, pathwayName, RequestError, type PublicOrigin } from "./api";
 import { asOfDate } from "./runFigures";
-import { changeText } from "./signal";
+import { changeSign, changeText } from "./signal";
 import { withUnit } from "./moneyUnits";
 export { unitLabel, withUnit, writtenUnit } from "./moneyUnits";
 
@@ -475,30 +477,48 @@ function comparisonDifference(
   comparable: boolean,
   samePeriod: boolean,
   purpose: "evidence" | "reader",
+  context: NumberContext,
 ) {
-  const revision =
-    comparable && samePeriod && measure.difference != null && Number(measure.difference) !== 0;
-  const delta =
-    comparable && measure.difference != null && (purpose === "evidence" || !samePeriod)
-      ? changeText(String(measure.difference), measure.unit)
-      : "—";
-  return { revision, delta };
+  const missing = purpose === "evidence" ? "—" : "–";
+  if (!comparable || measure.difference == null) return { revision: false, delta: missing };
+  const difference = String(measure.difference);
+  const sign = changeSign(difference);
+  const revision = samePeriod && sign !== null && sign !== 0;
+  if (purpose === "evidence") return { revision, delta: changeText(difference, measure.unit) };
+  if (samePeriod) return { revision, delta: missing };
+  const delta = changeText(difference, measure.current?.unit ?? measure.unit, {
+    priorPeriod: measure.prior?.period,
+    currentPeriod: measure.current?.period,
+    priorValue: measure.prior?.value,
+    context,
+  });
+  return { revision, delta: delta ?? missing };
 }
 
 export function comparisonRows(
   changes: PublishedChanges,
   purpose: "evidence" | "reader" = "evidence",
+  context: NumberContext = "table",
 ) {
   const side = (item: Side | null | undefined) =>
-    item?.value == null
-      ? "Not stated"
-      : withUnit(item.value, item.unit) + (item.period ? ` (${item.period})` : "");
+    purpose === "reader"
+      ? withUnit(item?.value, item?.unit, context) +
+        (item?.value != null && item.period ? ` (${periodLabel(item.period)})` : "")
+      : item?.value == null
+        ? "Not stated"
+        : withUnit(item.value, item.unit) + (item.period ? ` (${item.period})` : "");
   return (changes.pack?.measures ?? []).map((measure) => {
     const verdict = changes.verdicts?.measures?.[measure.key];
     const unitsMatch = (measure.prior?.unit ?? null) === (measure.current?.unit ?? null);
     const comparable = comparableMeasure(measure, verdict?.kind, unitsMatch);
     const samePeriod = sameMeasurePeriod(measure);
-    const { revision, delta } = comparisonDifference(measure, comparable, samePeriod, purpose);
+    const { revision, delta } = comparisonDifference(
+      measure,
+      comparable,
+      samePeriod,
+      purpose,
+      context,
+    );
     const reason = unitsMatch
       ? verdict?.reason || verdict?.label || measure.reason || "Comparability not judged"
       : "Reporting units differ.";

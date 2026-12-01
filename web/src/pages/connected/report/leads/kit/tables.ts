@@ -63,8 +63,9 @@ export function rowStarting(
   return found.length === 1 && found[0] ? found[0] : "several";
 }
 
-/** A period label as the handoff writes it ("FY2024 / 2024-09-30" → "FY2024"). */
-const periodLabel = (cell: string) => (cell.split(" / ")[0] ?? "").trim();
+/** The written name for matching. Compact display text must never become a key. */
+const periodName = (cell: string) => (cell.split(" / ")[0] ?? "").trim();
+export { periodLabel } from "@/utils/periodLabel";
 
 /**
  * A period as the change rule reads its label (`changePeriod`), with the whole `cell` where the
@@ -75,7 +76,7 @@ export type Period = ChangePeriod & { cell?: string };
 
 /** The period a cell names, or null when it names no year (`Thereafter`, `Current`). See `changePeriod`. */
 export function periodOf(cell: string): Period | null {
-  const period = changePeriod(periodLabel(cell));
+  const period = changePeriod(periodName(cell));
   const written = cell.trim();
   return period && (written === period.label ? period : { ...period, cell: written });
 }
@@ -86,7 +87,7 @@ export function periodOf(cell: string): Period | null {
  * (an undated `LTM` after the dated ones) or leaves it last.
  */
 export function statedPeriod(cell: string): Period {
-  const label = periodLabel(cell);
+  const label = periodName(cell);
   return (
     periodOf(cell) ?? {
       label,

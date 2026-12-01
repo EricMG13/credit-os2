@@ -52,7 +52,7 @@ it("the Gross leverage source control names the figure by the heading it is draw
   if (!group) throw new Error("no group");
   const { container } = render(createElement("ul", null, createElement(IssuerRow, { group })));
   fireEvent.click(screen.getByRole("button", { name: /Show runs and detail for Acme/ }));
-  expect(container.textContent).toContain("Total debt / adjusted EBITDA, FY2025");
+  expect(container.textContent).toContain("Total debt / adjusted EBITDA, FY25"); // §1.1 display only.
   const labels = screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
   expect(labels).toContain("Show sources for Net debt / adjusted EBITDA, Acme");
   expect(labels).toContain("Show sources for Total debt / adjusted EBITDA, Acme");

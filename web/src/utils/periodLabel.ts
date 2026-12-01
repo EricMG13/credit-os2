@@ -40,7 +40,7 @@ function fiscalEnd(written?: string | null) {
 }
 
 /** Split only a written, valid date suffix; periods and keys continue to use the original cell. */
-function writtenPeriodName(written: string) {
+export function writtenPeriodName(written: string) {
   const [name, end, extra] = written.trim().split(/\s+\/\s+/);
   return !extra && name && dateOf(end) ? name : written.trim();
 }

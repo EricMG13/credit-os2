@@ -1,0 +1,19 @@
+diff --git a/README.md b/README.md
+index ae2c10d8..65a0370f 100644
+--- a/README.md
++++ b/README.md
+@@ -24,7 +24,7 @@ Open the loopback address printed by the command. The application can read issue
+ 
+ CP-OS publishes completed runs to `_engine/library/data.js` and checked handoff downloads. The publisher verifies the recorded SHA-256 values, stages a new publication beside the current one, and swaps it into place only after it builds successfully. It writes no HTML page or separate report and does not change run folders. The React application serves the connected publication. More detail is in [`apps/issuer-library/README.md`](apps/issuer-library/README.md).
+ 
+-Excel workbooks are analysis inputs only; they are not deliverables.
++Credit analysts can provide Excel workbooks as analysis inputs. The only workbook the app generates is the Credit Snapshot, delivered as an XLSX file with a `Model` sheet. See the [owner ruling](docs/rulings/2026-11-25-deliverables-and-recommendations.md).
+ 
+ ## Sign-in and accounts
+ 
+@@ -69,4 +69,4 @@ The owner administers Signal from the command line with the other commands of `p
+ - [`docs/QUALITY-GATE.md`](docs/QUALITY-GATE.md): changed-code gate and test schedule
+ - [`AGENTS.md`](AGENTS.md): project workflow and verification requirements
+ 
+-The legacy static Credit OS page assets remain under `apps/issuer-library/credit_os/` as a design and test reference. They are not part of the connected publication.
++The React application under `web/` is the current frontend. The legacy static HTML/JS frontend was removed.

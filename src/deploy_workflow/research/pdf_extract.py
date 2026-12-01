@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from . import pdf_windows
+
 MAX_PDF_BYTES = 5_000_000
 MAX_PDF_PAGES = 150
 MAX_TEXT_CHARS = 2_000_000
@@ -28,6 +30,7 @@ SUBPROCESS_MEMORY_BYTES = 512 * 1024 * 1024
 SUBPROCESS_FSIZE_BYTES = 16 * 1024 * 1024
 MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 EXIT_MEMORY_LIMIT = 42
+_WINDOWS = sys.platform == "win32"
 
 _VALID_CODES = frozenset({"pdf_unreadable", "pdf_timeout", "pdf_memory_limit"})
 _ENV_PASSTHROUGH = ("PATH", "PYTHONPATH", "VIRTUAL_ENV", "SYSTEMROOT")
@@ -135,7 +138,7 @@ def _map_result(
             "pdf_memory_limit", "pdf_memory_limit: PDF extractor exceeded memory limit"
         )
     sigxcpu = getattr(signal, "SIGXCPU", None)
-    if sigxcpu is not None and returncode in (-sigxcpu, 128 + sigxcpu):
+    if _cpu_limited(returncode, sigxcpu):
         return PdfExtractRefused("pdf_timeout", "pdf_timeout: PDF extractor exceeded CPU limit")
     data = _read_output_json(out_path)
     if data is None:
@@ -147,6 +150,12 @@ def _map_result(
         if isinstance(code, str) and code in _VALID_CODES:
             return PdfExtractRefused(code, _sanitise_reason(code, data.get("reason")))
     return PdfExtractRefused("pdf_unreadable", _NO_OUTPUT_REASON)
+
+
+def _cpu_limited(returncode: int, sigxcpu: int | None) -> bool:
+    if _WINDOWS:
+        return returncode == pdf_windows.CPU_LIMIT_EXIT
+    return sigxcpu is not None and returncode in (-sigxcpu, 128 + sigxcpu)
 
 
 def _pre_spawn_problem(body: bytes, max_bytes: int) -> PdfExtractRefused | None:
@@ -379,7 +388,15 @@ def _worker_main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-chars", required=True, type=int)
     parser.add_argument("--memory-bytes", required=True, type=int)
     args = parser.parse_args(list(argv) if argv is not None else None)
-    _apply_posix_limits(args.memory_bytes)
+    if _WINDOWS:
+        try:
+            pdf_windows.apply_job_limits(SUBPROCESS_CPU_LIMIT_S, args.memory_bytes)
+        except (OSError, ValueError):
+            return _write_error(
+                args.output, "pdf_unreadable", "pdf_unreadable: Windows PDF limits unavailable"
+            )
+    else:
+        _apply_posix_limits(args.memory_bytes)
     try:
         return _extract_with_pypdf(
             args.input, args.output, args.max_pages, args.max_chars, args.memory_bytes

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportReader } from "./ReportLibrary";
 import { ReportFindings, traceForLine } from "./ReportContent";
@@ -165,7 +165,9 @@ it("J3-017 reaches Runs from the issuer crumb, names the page Runs and the issue
       .map((item) => item.textContent),
   ).toEqual(["Library", "Acme", "Runs"]);
   expect(within(crumbs).getByRole("link", { name: "Acme" })).toHaveAttribute("href", "#history");
-  expect(document.title).toBe("Runs — Acme — Credit OS");
+  await waitFor(() => {
+    expect(document.title).toBe("Runs — Acme — Credit OS");
+  });
   expect(screen.getByRole("link", { name: "Run progress" })).toHaveAttribute(
     "href",
     "/run/current",
@@ -195,7 +197,9 @@ it("T17 residual identifies an unpublished report's known issuer in its page tit
   );
   render(<ReportReader id="current" mode="synthetic" />);
   await screen.findByText("This run ended without a report");
-  expect(document.title).toBe("Credit report — Known issuer — Credit OS");
+  await waitFor(() => {
+    expect(document.title).toBe("Credit report — Known issuer — Credit OS");
+  });
 });
 
 it("C3-015 C3-027 J1-009 attributes the verified credit view to its exact Evidence line", async () => {
@@ -233,12 +237,21 @@ it("C3-015 C3-027 J1-009 attributes the verified credit view to its exact Eviden
   expect(screen.queryByText("Decision rationale")).toBeNull();
 });
 
-it("J3-019 labels the source toggle by the highlight it actually controls", async () => {
-  const { snapshot } = fixture();
+it("D-46 removes the source highlight switch without removing access to sources", async () => {
+  const { run, snapshot } = fixture();
+  run.publicationVerified = true;
+  run.lead = {
+    output: "current/CP-2",
+    module: "CP-2",
+    sha256: hashes[0],
+    line: 4,
+    text: "Cash covers interest.",
+  };
   reader(snapshot, "#overview");
-  const toggle = await screen.findByRole("switch", { name: "Highlight source icons" });
-  fireEvent.click(toggle);
-  expect(document.querySelector('[data-sources="on"]')).not.toBeNull();
+  expect(
+    await screen.findByRole("button", { name: "Show sources for the bottom line" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("switch", { name: "Highlight source icons" })).toBeNull();
 });
 
 it("C3-016 C3-021 keeps a referenced lead in its tile with figures outside it", () => {

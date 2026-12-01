@@ -155,9 +155,11 @@ describe("the Custom selection option", () => {
     expect(screen.getByRole("radio", { name: "Custom selection" })).toBeChecked();
     chooseControl("Run form level", "basic");
     expect(screen.getByRole("radio", { name: "Full credit assessment" })).toBeChecked();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      /Custom selection is offered at the Advanced level/,
-    );
+    expect(
+      screen
+        .getByText(/Custom selection is offered at the Advanced level/)
+        .closest('[role="status"]'),
+    ).not.toBeNull();
   });
 
   it("leaves a preset's page as it was: Advanced adds no card to it and no picker", async () => {

@@ -113,21 +113,21 @@ describe("MaturityPair", () => {
     ];
     render(<MaturityPair profile={{ unit: "US$m", rows: real }} />);
     const walls = screen.getByRole("region", { name: "Maturity walls" });
-    const column = within(walls).getByText("FY2025").parentElement as HTMLElement;
+    const column = within(walls).getByText("FY25").parentElement as HTMLElement; // §1.1 compact periods.
     expect(column.className).toMatch(/\bmin-w-28\b/);
     expect(column.className).not.toMatch(/min-w-52/);
-    expect(within(walls).getByText("22057")).toBeInTheDocument();
-    expect(within(walls).getByText("12637")).toBeInTheDocument();
+    expect(within(walls).getByText("$22,057m")).toBeInTheDocument(); // §1.2 reader figures.
+    expect(within(walls).getByText("$12,637m")).toBeInTheDocument();
   });
 
   it("draws the stated periods in the pack's order, inventing none", () => {
     render(<MaturityPair profile={{ unit: "US$m", rows }} />);
     const walls = within(screen.getByRole("region", { name: "Maturity walls" }));
     const labels = walls
-      .getAllByText(/^(FY2026|2027|2028|FY2029|Thereafter)$/)
+      .getAllByText(/^(FY26|2027|2028|FY29|Thereafter)$/)
       .map((n) => n.textContent);
-    expect(labels).toEqual(["FY2026", "FY2029", "Thereafter"]);
-    expect(walls.getByText("Not stated")).toBeInTheDocument();
+    expect(labels).toEqual(["FY26", "FY29", "Thereafter"]); // §1.1; exact order unchanged.
+    expect(walls.getByText("–")).toBeInTheDocument(); // §1.2 missing.
   });
 
   it("draws a negative figure below the baseline, not as the same bar as its positive", () => {
@@ -387,7 +387,8 @@ describe("MaturityPair headroom", () => {
       <MaturityPair
         profile={{
           unit: "US$m",
-          rows: [{ period: "FY2026", prior: "-5", current: "Not supplied: schedule absent" }],
+          // §1.2 maps declared gaps to one glyph; other unparsed text must still fit.
+          rows: [{ period: "FY2026", prior: "-5", current: "Excluded from the maturity schedule" }],
         }}
       />,
     );

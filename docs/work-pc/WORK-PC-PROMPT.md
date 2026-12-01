@@ -105,6 +105,10 @@ Only when steps 3–6 are done, replace `<ADAPTED>/docs/work-pc/` with
    that are `keep`/`merge` in the plan, plus files adapted in step 6. Explain any others.
 2. Run this PC's usual fast checks or tests on the changed areas. Do not run anything
    that calls a paid model provider.
+3. When the sync changes Coverage's Bloomberg check or the external-PDF worker, run the
+   [native Bloomberg check proof](WORK-PC-INIT-AND-VALIDATION-PROMPT.md#prove-the-bloomberg-coverage-check-on-windows)
+   and the [Windows PDF limit proof](WORK-PC-INIT-AND-VALIDATION-PROMPT.md#prove-windows-pdf-resource-limits)
+   for the affected features.
 
 ## Report
 

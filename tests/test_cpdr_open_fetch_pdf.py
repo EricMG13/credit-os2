@@ -44,6 +44,76 @@ from deploy_workflow.research.contracts import ResearchError
 from deploy_workflow.research.websearch import SEARCH_API_KEY_ENV, WebSearchClient
 
 
+def test_pdf_worker_extracts_exact_text_with_platform_limits() -> None:
+    extracted = pdf_extract.extract_pdf_text(_build_synthetic_pdf(["Resource limit control"]))
+    assert extracted == pdf_extract.PdfExtractResult("Resource limit control", 1, False)
+
+
+def test_windows_pdf_setup_denial_precedes_parser(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def deny(cpu: int, memory: int) -> None:
+        assert (cpu, memory) == (14, 512 * 1024 * 1024)
+        raise PermissionError("private parent job")
+
+    def parse(*args: object) -> int:
+        pytest.fail("parsing must not start if the job assignment was refused")
+
+    monkeypatch.setattr(pdf_extract, "_WINDOWS", True)
+    monkeypatch.setattr(pdf_extract.pdf_windows, "apply_job_limits", deny)
+    monkeypatch.setattr(pdf_extract, "_extract_with_pypdf", parse)
+    output = tmp_path / "out.json"
+    code = pdf_extract._worker_main(
+        [
+            "--input",
+            str(tmp_path / "unused.pdf"),
+            "--output",
+            str(output),
+            "--max-pages",
+            "150",
+            "--max-chars",
+            "2000000",
+            "--memory-bytes",
+            "536870912",
+        ]
+    )
+    assert pdf_extract._map_result(code, output, 150, 2_000_000) == pdf_extract.PdfExtractRefused(
+        "pdf_unreadable", "pdf_unreadable: Windows PDF limits unavailable"
+    )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires a native Windows kernel Job Object")
+@pytest.mark.parametrize(
+    ("work", "exit_code", "outcome"),
+    [
+        ("while process_time() - started < 5: pass", 1816, "pdf_timeout"),
+        ("allocate()", 42, "pdf_memory_limit"),
+    ],
+)
+def test_windows_pdf_job_enforces_kernel_limits(
+    tmp_path: Path, work: str, exit_code: int, outcome: str
+) -> None:
+    code = f"""
+from time import process_time
+from deploy_workflow.research.pdf_windows import apply_job_limits
+
+def allocate():
+    try:
+        bytearray(80 * 1024 * 1024)
+    except MemoryError:
+        raise SystemExit(42)
+
+apply_job_limits(1 if {exit_code} == 1816 else 6, 48 * 1024 * 1024)
+started = process_time()
+{work}
+"""
+    done = subprocess.run([sys.executable, "-c", code], timeout=12, check=False)
+    assert done.returncode == exit_code
+    refused = pdf_extract._map_result(done.returncode, tmp_path / "absent.json", 150, 100)
+    assert isinstance(refused, pdf_extract.PdfExtractRefused)
+    assert refused.code == outcome
+
+
 def _build_synthetic_pdf(pages: list[str]) -> bytes:
     """Build a valid multi-page PDF 1.4 with embedded Helvetica text streams via pypdf."""
     writer = pypdf.PdfWriter()

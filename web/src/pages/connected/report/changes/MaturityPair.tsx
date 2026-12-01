@@ -6,6 +6,8 @@ import { AMOUNT, step } from "../../visuals/signal/scales";
 import { amount, distinct } from "../../visuals/visualData";
 import { PublishedSource } from "../PublishedTrace";
 import type { maturityTraces } from "../comparisonTrace";
+import { displayNumber } from "../leads/kit/numbers";
+import { periodLabel } from "../leads/kit/tables";
 import { Figure, Tile } from "../overview/Tile";
 
 type Traces = ReturnType<typeof maturityTraces>;
@@ -23,9 +25,11 @@ const CHARS_PER_LINE = 7;
 const LINE = 14;
 
 /** Room above a bar for its label and a hatched stub: enough for the longest cell text in the profile. */
-function labelRoom(rows: readonly Row[]) {
+function labelRoom(rows: readonly Row[], unit: string) {
   const longest = Math.max(
-    ...rows.flatMap((row) => [row.prior, row.current]).map((cell) => (cell ?? "Not stated").length),
+    ...rows
+      .flatMap((row) => [row.prior, row.current])
+      .map((cell) => displayNumber(cell, unit).length),
     1,
   );
   return Math.max(56, Math.ceil(longest / CHARS_PER_LINE) * LINE + 32);
@@ -67,12 +71,14 @@ const FILL = {
  */
 function Side({
   cell,
+  unit,
   axis,
   current,
   zone,
   largest,
 }: {
   cell: string | null;
+  unit: string;
   axis: Axis;
   /** The largest absolute stated figure in the chart, for this run's amount step. */
   largest: number;
@@ -87,7 +93,7 @@ function Side({
   const side = current ? "current" : "earlier";
   const label = (
     <Figure className={cx(SIDE, "text-center text-caption leading-tight wrap-anywhere")}>
-      {cell ?? "Not stated"}
+      {displayNumber(cell, unit)}
     </Figure>
   );
   const bar = (height: number, zone: "above" | "below", amountValue: number) => (
@@ -144,12 +150,16 @@ function Side({
   );
 }
 
-function Walls({ rows }: { rows: readonly Row[] }) {
+function Walls({ rows, unit }: { rows: readonly Row[]; unit: string }) {
   const values = rows
     .flatMap((row) => [amount(row.prior ?? ""), amount(row.current ?? "")])
     .filter((value): value is number => value !== null);
   const largest = Math.max(...values.map(Math.abs));
-  const axis = { low: Math.min(0, ...values), high: Math.max(0, ...values), room: labelRoom(rows) };
+  const axis = {
+    low: Math.min(0, ...values),
+    high: Math.max(0, ...values),
+    room: labelRoom(rows, unit),
+  };
   return (
     <div className="grid gap-3">
       <p className="flex flex-wrap items-center gap-x-5 gap-y-1 text-caption text-text-secondary">
@@ -186,24 +196,46 @@ function Walls({ rows }: { rows: readonly Row[] }) {
           {rows.map((row) => (
             <div key={row.period} className="flex min-w-28 flex-1 flex-col items-stretch">
               <div className="flex items-end justify-center gap-1">
-                <Side cell={row.prior} axis={axis} largest={largest} current={false} zone="above" />
-                <Side cell={row.current} axis={axis} largest={largest} current zone="above" />
+                <Side
+                  cell={row.prior}
+                  unit={unit}
+                  axis={axis}
+                  largest={largest}
+                  current={false}
+                  zone="above"
+                />
+                <Side
+                  cell={row.current}
+                  unit={unit}
+                  axis={axis}
+                  largest={largest}
+                  current
+                  zone="above"
+                />
               </div>
               <span aria-hidden="true" className="block h-px w-full bg-border-container" />
               {axis.low < 0 && (
                 <div className="flex items-start justify-center gap-1">
                   <Side
                     cell={row.prior}
+                    unit={unit}
                     axis={axis}
                     largest={largest}
                     current={false}
                     zone="below"
                   />
-                  <Side cell={row.current} axis={axis} largest={largest} current zone="below" />
+                  <Side
+                    cell={row.current}
+                    unit={unit}
+                    axis={axis}
+                    largest={largest}
+                    current
+                    zone="below"
+                  />
                 </div>
               )}
               <span className="mt-1 text-center font-mono text-caption text-text-secondary wrap-anywhere">
-                {row.period}
+                {periodLabel(row.period)}
               </span>
             </div>
           ))}
@@ -266,7 +298,7 @@ export function MaturityPair({ profile, traces }: { profile: MaturityProfile; tr
       }
     >
       {view === "chart" ? (
-        <Walls rows={profile.rows} />
+        <Walls rows={profile.rows} unit={profile.unit} />
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-small">
@@ -294,11 +326,11 @@ export function MaturityPair({ profile, traces }: { profile: MaturityProfile; tr
                 return (
                   <tr key={row.period} className="border-t border-border-hairline">
                     <th scope="row" className="py-2 pr-3 text-left font-normal">
-                      {row.period}
+                      {periodLabel(row.period)}
                     </th>
                     {[row.prior, row.current].map((cell, at) => (
                       <td key={at} className="py-2 text-right font-mono tabular-nums">
-                        {cell ?? <span className="text-gap-text">Not stated</span>}
+                        {displayNumber(cell, profile.unit, "table")}
                       </td>
                     ))}
                     <td className="py-2 pl-3">
