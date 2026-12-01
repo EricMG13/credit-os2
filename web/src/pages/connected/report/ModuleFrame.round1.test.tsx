@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot, Table } from "../publishedReport";
 import type { ReportView } from "../reportView";
@@ -71,6 +71,7 @@ it("C6-1: the run's pathway names a module in the bottom line and the limitation
     section("Limitations", 3, 30, [text(31, "CP-L10 saw one period only.")]),
   ]);
   const header = screen.getByRole("region", { name: "Credit screening" });
+  fireEvent.click(within(header).getByText("Bottom line", { selector: "summary" }));
   expect(within(header).getByText("Credit screening found no gap.")).toBeVisible();
   const limits = screen.getByRole("region", { name: "Limitations of this module" });
   expect(within(limits).getByText("Credit screening saw one period only.")).toBeVisible();
@@ -105,6 +106,7 @@ it("C6-5: a summary's limitation is drawn last, as a limitation, not under the b
     null,
   );
   const header = screen.getByRole("region", { name: "Credit screening" });
+  fireEvent.click(within(header).getByText("Bottom line", { selector: "summary" }));
   expect(within(header).getByText("Leverage is stable.")).toBeVisible();
   expect(within(header).queryByText("Only one period was supplied.")).toBeNull();
   const limits = screen.getByRole("region", { name: "Limitations of this module" });

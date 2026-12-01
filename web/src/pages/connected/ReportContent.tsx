@@ -767,31 +767,65 @@ export function findingBlocks(
   });
 }
 
+export function readFinding(text: string) {
+  const [first = "", ...rest] = text.split("\n");
+  const lead = /^\s*(?:(?:[-*]|\d+\.)\s+)?Lead: (\S.*)$/.exec(first)?.[1];
+  return lead && rest[0]?.trim()
+    ? { lead: lead.trim(), ...readParagraph(rest.join("\n")) }
+    : readParagraph(text);
+}
+
 export function FindingParagraph({
   block,
   trace,
   href,
   pathway,
+  disclosure,
+  traceLabel = "Show sources for this passage",
 }: {
   block: Extract<Block, { type: "text" }>;
-  trace: string;
+  trace: string | null;
   href: string;
   pathway?: string | null;
+  /** Module section heading for older paragraphs without an authored lead. */
+  disclosure?: string;
+  traceLabel?: string;
 }) {
-  const { body } = readParagraph(block.text);
-  if (!body) return null;
+  const finding = readFinding(block.text);
+  const lead = "lead" in finding ? finding.lead : undefined;
+  if (!finding.body && !lead) return null;
+  const visibleLead = lead && !containsReference(lead) ? readerText(lead, pathway) : "";
+  const heldReference =
+    containsReference(finding.body) || Boolean(!finding.body && lead && !visibleLead);
+  const body = (finding.body || heldReference) && (
+    <p className="reading-copy min-w-0 text-body text-text-secondary">
+      {heldReference ? (
+        <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
+          Read this passage in Evidence
+        </Button>
+      ) : (
+        richParts(finding.body, (text) => readerText(text, pathway))
+      )}
+    </p>
+  );
   return (
     <div className={`${TRACE_HOST} flex items-start justify-start gap-3`}>
-      <p className="reading-copy min-w-0 text-body text-text-secondary">
-        {containsReference(body) ? (
-          <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
-            Read this passage in Evidence
-          </Button>
-        ) : (
-          richParts(body, (text) => readerText(text, pathway))
-        )}
-      </p>
-      <TraceControl trace={trace} label="Show sources for this passage" />
+      {disclosure ? (
+        <details className="min-w-0 flex-1">
+          <summary className="min-h-8 cursor-pointer rounded-ds-xs py-1 text-body font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+            {visibleLead || disclosure}
+          </summary>
+          {body}
+        </details>
+      ) : visibleLead ? (
+        <div className="min-w-0">
+          <p className="reading-copy text-body font-medium text-text-primary">{visibleLead}</p>
+          {body}
+        </div>
+      ) : (
+        body
+      )}
+      <TraceControl trace={trace} label={traceLabel} />
     </div>
   );
 }
