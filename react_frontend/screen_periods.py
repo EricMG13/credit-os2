@@ -11,17 +11,19 @@ from datetime import date
 
 from deploy_vii.period_order import PeriodClass, parse_period
 
-_MONTH = re.compile(r"\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\b", re.I | re.A)
-_YEAR4 = re.compile(r"(?<!\d)(\d{4})(?!\d)", re.A)
+_MONTH = re.compile(
+    r"\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\b", re.IGNORECASE | re.ASCII
+)
+_YEAR4 = re.compile(r"(?<!\d)(\d{4})(?!\d)", re.ASCII)
 _YEAR2 = re.compile(
     r"(?:(?<=\bFY)|(?<=\bCY)|(?<=\b[1-4]Q)|(?<=\b[12]H)|(?<=[\s'\-/–])|^)(\d{2})(?=[A-Z]?$)",
-    re.I | re.A,
+    re.IGNORECASE | re.ASCII,
 )
 _PERIOD_WORD = re.compile(
     r"\b(?:FY|CY|LTM|TTM|NTM|Q[1-4]|[1-4]Q|H[12]|[12]H)|\b(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)",
-    re.I | re.A,
+    re.IGNORECASE | re.ASCII,
 )
-_CALENDAR = re.compile(r"^\d{4}-Q[1-4]$", re.I)
+_CALENDAR = re.compile(r"^\d{4}-Q[1-4]$", re.IGNORECASE)
 _SPLIT = re.compile(r"\s+/\s+")
 
 
@@ -57,8 +59,8 @@ def _year_in(label: str) -> tuple[int, str] | None:
 
 
 def _form(rest: str) -> str:
-    text = re.sub(r"\b([1-4])Q\b", r"Q\1", rest.upper(), flags=re.A)
-    text = re.sub(r"\b([12])H\b", r"H\1", text, flags=re.A)
+    text = re.sub(r"\b([1-4])Q\b", r"Q\1", rest.upper(), flags=re.ASCII)
+    text = re.sub(r"\b([12])H\b", r"H\1", text, flags=re.ASCII)
     text = _MONTH.sub(lambda m: m[1].upper(), text)
     return re.sub(r"[^A-Z0-9]", "", text)
 
@@ -82,13 +84,17 @@ def _quarter_index(label: str) -> float | None:
 
 
 def change_label(prior: str, current: str) -> str | None:
-    """"YoY" when `current` is the same-form period one year after `prior`, "QoQ" when the next
+    """ "YoY" when `current` is the same-form period one year after `prior`, "QoQ" when the next
     quarter (both calendar-named or both not), else None; read from the written labels."""
     a, b = _written(prior), _written(current)
     first, second = _period(a), _period(b)
-    if first is not None and second is not None and first.form == second.form:
-        if second.year - first.year == 1:
-            return "YoY"
+    if (
+        first is not None
+        and second is not None
+        and first.form == second.form
+        and second.year - first.year == 1
+    ):
+        return "YoY"
     before, after = _quarter_index(a), _quarter_index(b)
     if (
         before is not None

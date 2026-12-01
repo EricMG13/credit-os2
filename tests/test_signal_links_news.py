@@ -154,7 +154,9 @@ def test_automatic_link_feeds_news_and_stories_are_three_newest(db) -> None:
     one = _add(db, "Alpha Holdings", cik="0000123456")
     for hours in (1, 2, 3, 4):
         _story(db, one.id, f"s{hours}", NOW - timedelta(hours=hours))
-    news = issuer_view.news_by_library_key(db, NOW, [LibraryIssuer("lib-a", "Other", cik="0000123456")])
+    news = issuer_view.news_by_library_key(
+        db, NOW, [LibraryIssuer("lib-a", "Other", cik="0000123456")]
+    )
     assert [s["headline"] for s in news["lib-a"]["stories"]] == ["s1", "s2", "s3"]
     assert news["lib-a"]["count7d"] == 4
 
