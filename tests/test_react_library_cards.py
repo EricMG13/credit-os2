@@ -338,3 +338,67 @@ def test_lead_summary_and_not_assessable_handle_missing_sha256() -> None:
     }
     assert library_cards.lead_summary(error_workspace, record, "case-key") is None
     assert library_cards.not_assessable_modules(error_workspace, record, "case-key") == ["CP-2"]
+
+
+# R18: the shelf's news per issuer (answer key: a known count is that count; an issuer with no
+# linked Signal issuer is absent, never 0; another issuer's news is not carried; no Signal, no news).
+SIGNAL_NEWS: dict[str, Any] = {
+    "transdigm-group-incorporated": {
+        "count7d": 3,
+        "flag": "filing",
+        "latest": {"headline": "TransDigm files 10-Q", "date": "2026-11-28T10:00:00+00:00"},
+        "stories": [{"headline": "x", "date": "d", "kind": "filing", "id": 1}],
+        "channel": "/signal/main/issuer/4",
+    },
+    "northbridge-synthetic-group": {
+        "count7d": 0,
+        "flag": None,
+        "latest": None,
+        "stories": [],
+        "channel": "/signal/main/issuer/9",
+    },
+    "unrelated-issuer": {"count7d": 5, "flag": None, "latest": None, "stories": [], "channel": "c"},
+}
+SHELF_RUNS = {
+    "k1": {"folder": "20261125-162721-01", "issuerKey": "transdigm-group-incorporated"},
+    "k2": {"folder": "20261130-205230-01", "issuerKey": "northbridge-synthetic-group"},
+    "k3": {"folder": "20260101-000000-01"},
+}
+
+
+def test_shelf_news_carries_exact_counts_only_for_issuers_on_the_shelf() -> None:
+    news = library_cards.shelf_news(SIGNAL_NEWS, SHELF_RUNS)
+    assert news == {
+        "transdigm-group-incorporated": {
+            "count7d": 3,
+            "flag": "filing",
+            "latest": {"headline": "TransDigm files 10-Q", "date": "2026-11-28T10:00:00+00:00"},
+        },
+        "northbridge-synthetic-group": {"count7d": 0, "flag": None, "latest": None},
+    }
+
+
+def test_shelf_news_leaves_an_unlinked_issuer_absent_not_zero() -> None:
+    news = library_cards.shelf_news(SIGNAL_NEWS, SHELF_RUNS)
+    assert news is not None
+    assert "20260101-000000-01" not in news
+    assert "unrelated-issuer" not in news
+
+
+def test_shelf_news_is_absent_without_signal() -> None:
+    assert library_cards.shelf_news(None, SHELF_RUNS) is None
+
+
+def test_shelf_news_drops_a_malformed_count_instead_of_reading_it_as_zero() -> None:
+    bad = {"transdigm-group-incorporated": {"count7d": "3", "flag": None, "latest": None}}
+    assert library_cards.shelf_news(bad, SHELF_RUNS) == {}
+    flag = {"transdigm-group-incorporated": {"count7d": True, "flag": None, "latest": None}}
+    assert library_cards.shelf_news(flag, SHELF_RUNS) == {}
+
+
+def test_with_news_adds_the_key_only_when_signal_answered() -> None:
+    payload = {"catalogue": {"real": []}, "workspace": {"runs": SHELF_RUNS}, "preview": None}
+    assert "news" not in library_cards.with_news(payload, None)
+    answered = library_cards.with_news(payload, SIGNAL_NEWS)
+    assert answered["news"]["transdigm-group-incorporated"]["count7d"] == 3
+    assert "news" not in payload

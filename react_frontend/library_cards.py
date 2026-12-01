@@ -300,3 +300,34 @@ def response_assessment(raw: bytes) -> str:
     sections, problem = structured(raw, strict=False)
     fields = report_fields(sections, reader_fields(sections)["summary"])
     return "not-assessable" if problem or _blocked(fields, sections) else "readable"
+
+
+def _news_entry(entry: Any) -> dict[str, Any] | None:
+    """The three fields a shelf row reads from one Signal news entry, or None when its count is
+    not a whole number (a count that cannot be read is absent, never 0)."""
+    if not isinstance(entry, dict):
+        return None
+    count = entry.get("count7d")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        return None
+    return {"count7d": count, "flag": entry.get("flag"), "latest": entry.get("latest")}
+
+
+def shelf_news(
+    news: dict[str, Any] | None, runs: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]] | None:
+    """News per Library key for the issuers this reply lists (an issuer's key is its ``issuerKey``,
+    else its folder, as ``market.issuer_identities`` keys it). None where Signal holds no store.
+    An issuer Signal does not link, or whose count cannot be read, is left out: the shelf draws no
+    count for it."""
+    if news is None:
+        return None
+    keys = {record.get("issuerKey") or record["folder"] for record in runs.values()}
+    entries = ((key, _news_entry(news.get(key))) for key in sorted(keys) if key in news)
+    return {key: entry for key, entry in entries if entry is not None}
+
+
+def with_news(payload: dict[str, Any], news: dict[str, Any] | None) -> dict[str, Any]:
+    """The library reply with ``news`` added where Signal answered; unchanged otherwise."""
+    carried = shelf_news(news, payload["workspace"]["runs"])
+    return payload if carried is None else {**payload, "news": carried}
