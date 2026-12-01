@@ -111,12 +111,15 @@ def _optional(value: object, make: Any) -> Any:
 
 
 def _range(value: object, what: str) -> dict[str, str | None]:
-    both = _keys(value, ("min", "max"), what, required=("min", "max"))
+    """`{min, max}` with an optional `unit` (R17-27): only a figure stated in exactly that unit is
+    compared; without one, any unit is."""
+    both = _keys(value, ("min", "max", "unit"), what, required=("min", "max"))
     low = _optional(both["min"], lambda v: decimal_text(v, what))
     high = _optional(both["max"], lambda v: decimal_text(v, what))
     if low is not None and high is not None and Decimal(low) > Decimal(high):
         raise ScreenError(f"{what}: min is above max")
-    return {"min": low, "max": high}
+    unit = {"unit": _text(both["unit"], f"{what} unit", 40)} if "unit" in both else {}
+    return {"min": low, "max": high, **unit}
 
 
 def _rating(value: object) -> dict[str, Any] | None:

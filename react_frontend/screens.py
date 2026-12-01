@@ -129,7 +129,7 @@ class _Reply:
         figures = {_number(t) for t in found}
         return min(found) if len(figures) == 1 else None
 
-    def _cell(self, field: str, issuer: str) -> tuple[Decimal, str] | None:
+    def cell(self, field: str, issuer: str) -> tuple[Decimal, str] | None:
         """The issuer's one figure for the field in the group, with its stated unit."""
         found = {
             (number, str(f.get("unit") or ""))
@@ -138,13 +138,13 @@ class _Reply:
         }
         return found.pop() if len(found) == 1 else None
 
-    def liquidity(self, issuer: str) -> Decimal | None:
-        """Cash plus undrawn committed facilities in the group (R16-4, R17-22), summed exactly;
-        None where either is missing or their stated units differ."""
-        cash, undrawn = self._cell(_CASH, issuer), self._cell(_UNDRAWN, issuer)
+    def liquidity(self, issuer: str) -> tuple[Decimal, str] | None:
+        """Cash plus undrawn committed facilities in the group (R16-4, R17-22), summed exactly,
+        with their unit; None where either is missing or their stated units differ."""
+        cash, undrawn = self.cell(_CASH, issuer), self.cell(_UNDRAWN, issuer)
         if cash is None or undrawn is None or cash[1] != undrawn[1]:
             return None
-        return cash[0] + undrawn[0]
+        return cash[0] + undrawn[0], cash[1]
 
     def three_year(self, issuer: str) -> Mapping[str, Any] | None:
         """The issuer's 3Y instrument (R16-1): within its most senior seniority, the instrument in
@@ -184,15 +184,15 @@ class _Reply:
         current = self.figure(field, issuer)
         if now_label is None or current is None:
             return None
-        earlier = {
+        earlier = [  # every prior figure, so two for one period (a duplicate) are no trend (R17-28)
             Decimal(f["text"].replace(",", ""))
             for f in self.facts.get((field, issuer), [])
             if (label := self.periods.get((issuer, str(f.get("group"))))) is not None
             and change_label(label, now_label) == span
-        }
+        ]
         if len(earlier) != 1:
             return None
-        before = next(iter(earlier))
+        before = earlier[0]
         change = current - before
         if change == 0:
             return "no change"
@@ -274,8 +274,19 @@ def _instrument_ok(view: _Reply, issuer: str, filters: Mapping[str, Any]) -> boo
     )
 
 
-def _range_figure(view: _Reply, issuer: str, field: str) -> Decimal | None:
-    return view.liquidity(issuer) if field == LIQUIDITY else view.figure(field, issuer)
+def _range_figure(
+    view: _Reply, issuer: str, field: str, bounds: Mapping[str, str | None]
+) -> Decimal | None:
+    """The figure a range compares. A range with a `unit` (R17-27) takes only a figure stated in
+    exactly that unit; another unit is no figure. Without one, any unit."""
+    unit = bounds.get("unit")
+    if field == LIQUIDITY:
+        cell = view.liquidity(issuer)
+    elif unit is None:
+        return view.figure(field, issuer)
+    else:
+        cell = view.cell(field, issuer)
+    return cell[0] if cell is not None and (unit is None or cell[1] == unit) else None
 
 
 def _issuer_ok(
@@ -292,7 +303,7 @@ def _issuer_ok(
         not filters["news7d"] or (news.get(key) or {}).get("count7d", 0) >= 1,
         _instrument_ok(view, key, filters),
         all(
-            _in_range(_range_figure(view, key, field), bounds)
+            _in_range(_range_figure(view, key, field, bounds), bounds)
             for field, bounds in filters["ranges"].items()
             if field not in MARKET_MEASURES
         ),

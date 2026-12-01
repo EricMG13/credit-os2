@@ -79,6 +79,9 @@ def test_the_file_is_private_to_the_owner(store: Store, tmp_path: Path) -> None:
         {"filters": {"ranges": {"dm": {"min": 3, "max": None}}}},
         {"filters": {"ranges": {"dm": {"min": "5", "max": "4"}}}},
         {"filters": {"ranges": {"dm": {"min": "1"}}}},
+        {"filters": {"ranges": {"dm": {"min": "1", "max": None, "units": "US$m"}}}},
+        {"filters": {"ranges": {"dm": {"min": "1", "max": None, "unit": 5}}}},
+        {"filters": {"ranges": {"dm": {"min": "1", "max": None, "unit": ""}}}},
         {"filters": {"tenor": ["soon"]}},
         {"filters": {"rating": {"basis": "dbrs", "values": []}}},
         {"filters": {"trend": {"field": "a", "span": "MoM", "word": "better"}}},
@@ -231,3 +234,14 @@ def test_two_evaluators_of_one_baseline_store_its_change_once(tmp_path: Path) ->
     again = two.to_evaluate()[0]
     assert again["baseline"] == {"members": []}
     assert two.record_evaluation(made["id"], rev, {"members": ["a"]}, [], NOW) is True
+
+
+def test_a_range_may_carry_a_unit_and_is_returned_with_it(store: Store) -> None:
+    """R17-27: `{min, max, unit}`; a range without one comes back without the key."""
+    ranges = {
+        "cp-1/coverage-data/revenue": {"min": "500", "max": None, "unit": "US$m"},
+        "dm": {"min": "300", "max": None},
+    }
+    made = _create(store, 1, filters={**GOOD["filters"], "ranges": ranges})
+    assert made["filters"]["ranges"] == ranges
+    assert store.listing(1)[0]["filters"]["ranges"] == ranges
