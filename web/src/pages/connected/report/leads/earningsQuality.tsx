@@ -368,18 +368,8 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
     : model.line;
   return (
     <div className="grid gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-4">
-          {debt && <p className="text-small text-text-secondary">Carrying debt {amount(debt)}</p>}
-          {model.cases.length > 1 && (
-            <Segmented
-              label="EBITDA case"
-              segments={model.cases.map(({ label }, at) => ({ key: String(at), label }))}
-              current={choice}
-              onSelect={setChoice}
-            />
-          )}
-        </div>
+      <div className="flex items-center justify-between gap-3">
+        {debt && <p className="text-small text-text-secondary">Carrying debt {amount(debt)}</p>}
         <PublishedSource
           href={evidencePath(lead.run.folder, lead.entry, line)}
           name="Leverage ladder"
@@ -387,6 +377,14 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
           Source
         </PublishedSource>
       </div>
+      {model.cases.length > 1 && (
+        <Segmented
+          label="EBITDA case"
+          segments={model.cases.map(({ label }, at) => ({ key: String(at), label }))}
+          current={choice}
+          onSelect={setChoice}
+        />
+      )}
       <table className="w-full border-collapse text-small">
         <thead className="text-text-secondary">
           <tr>

@@ -180,3 +180,32 @@ it("keeps the peer table in place when a range exists without published peer ent
   expect(screen.getByRole("region", { name: "Peer range" })).toBeVisible();
   expect(within(screen.getByRole("region", { name: "Peers" })).getByText("–")).toBeVisible();
 });
+
+it("keeps the raw currency when chart pairs supply the results", () => {
+  render(
+    modulePage(
+      entry(
+        "CP-1B",
+        [],
+        [
+          section(
+            "Chart data: prior and current results",
+            10,
+            table(
+              11,
+              ["Measure", "Prior period", "Prior", "Current period", "Current", "Reporting unit"],
+              [
+                ["Revenue", "FY2023", "2,100", "FY2024", "2,250", "US$m"],
+                ["Capital spending", "FY2023", "600", "FY2024", "570", "EUR millions"],
+              ],
+            ),
+          ),
+        ],
+      ),
+      "Earnings changes",
+    ),
+  );
+  const results = within(screen.getByRole("region", { name: "Results" }));
+  expect(results.getByRole("row", { name: /Revenue.*\$2,250m/ })).toBeVisible();
+  expect(results.getByRole("row", { name: /Capital spending.*€570m.*\(€30m\)/ })).toBeVisible();
+});

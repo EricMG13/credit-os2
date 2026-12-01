@@ -1,4 +1,5 @@
 import { periodLabel } from "@/utils/periodLabel";
+import { moneyCode } from "@/utils/moneyNotation";
 import { displayNumber } from "@/utils/displayNumber";
 import { evidencePath } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
@@ -512,11 +513,11 @@ function resultsSlot(lead: LeadProps) {
         shared ? periodLabel(shared.current) : "Current",
         shared && yearApart(shared.prior, shared.current) ? "Δ YoY" : "Change",
       ],
-      rows: pairs.map(({ pair, unit }) => {
+      rows: pairs.map(({ pair }) => {
         const shown = (one: Side, period: string | null) => {
           const value =
             one.kind === "number"
-              ? (one.written ?? displayNumber(one.text, unit, "table"))
+              ? (one.written ?? displayNumber(one.text, pair.sourceUnit, "table"))
               : one.kind === "gap"
                 ? "–"
                 : one.text;
@@ -528,7 +529,9 @@ function resultsSlot(lead: LeadProps) {
             pair.label,
             shown(pair.prior, pair.priorPeriod),
             shown(pair.current, pair.currentPeriod),
-            pair.change?.text ?? "",
+            moneyCode(pair.sourceUnit)
+              ? displayNumber(pair.change?.text || "–", pair.sourceUnit, "table")
+              : (pair.change?.text ?? ""),
           ],
         };
       }),

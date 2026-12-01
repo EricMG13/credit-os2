@@ -500,7 +500,7 @@ function rangeSlot(lead: LeadProps) {
 function peersSlot(lead: LeadProps) {
   const table = tableUnder(lead.entry, "T4.1 Peer universe register");
   if (!table) return null;
-  const fields = ["Entity Name", "Peer Category Label", "Usable For", "Exclusion Reason"];
+  const fields = ["Entity Name", "Peer Category Label", "Usable For"];
   const columns = fields.map((field) => table.headers.indexOf(field));
   if (columns.some((index) => index < 0)) return null;
   const category = table.headers.indexOf("Peer Category Label");
@@ -508,9 +508,12 @@ function peersSlot(lead: LeadProps) {
     lead,
     {
       ...table,
-      headers: ["Peer", "Category", "Use", "Exclusion"],
+      headers: ["Peer", "Category", "Use"],
       rows: table.rows
-        .filter(({ cells }) => cells[category]?.trim().toLowerCase() !== "borrower/issuer")
+        .filter(
+          ({ cells }) =>
+            !/^(?:borrower\/issuer|excluded\/not comparable)$/i.test(cells[category]?.trim() ?? ""),
+        )
         .map(({ line, cells }) => ({ line, cells: columns.map((at) => cells[at] ?? "") })),
     },
     "Peers",
