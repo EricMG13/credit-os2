@@ -992,3 +992,7 @@ focus and blur. The marker and row still receive their own activation callbacks.
   Candidate integration and the combined M2 review are pending.
 
 - Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
+
+## 2026-12-01 — Redo R14 market settings
+
+- R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.
