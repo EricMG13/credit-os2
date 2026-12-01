@@ -829,24 +829,7 @@ def parse(
     run-rate drivers only: no shock and no cases)."""
     if source not in SOURCES:
         raise ValueError(f"{source}: is not a forecast source")
-    block = _block(source_text, source)
-    document = json_object(block)
-    if document is None:
-        raise ValueError(f"{source}: the forecast inputs block is not a bounded JSON object")
-    _declined(document, source)
-    _check_written_contract(document, source, require_lines)
-    if document.get("forecast_lines") is not None:
-        json.loads(block, object_pairs_hook=_unique_forecast_keys)
-    stated = _to_millions(document, source)
-    try:
-        inputs = ForecastInputs.model_validate_json(exact_json(document))
-    except ValidationError as error:
-        issues = shape_issues(error)
-        if len(issues) <= 3:
-            raise ValueError(f"{source}: forecast inputs: {'; '.join(issues)}") from error
-        raise ValueError(
-            f"{source}: forecast inputs: {len(issues)} problems; first: {'; '.join(issues[:3])}"
-        ) from error
+    inputs, stated = _stated_block(source_text, source, require_lines)
     if source == "CP-1" and (
         inputs.downside_shock or inputs.upside_drivers or inputs.downside_drivers
     ):
@@ -877,6 +860,32 @@ def parse(
         # never checked there, so it is withheld here rather than labelled USD.
         raise ValueError("the forecast inputs state `scale` but not `currency`")
     return inputs
+
+
+def _stated_block(
+    source_text: str, source: str, require_lines: bool
+) -> tuple[ForecastInputs, dict[str, str]]:
+    """The block as its own shape allows it, before any check against CP-1: the inputs in
+    millions, and the texts stated in thousands by slot name."""
+    block = _block(source_text, source)
+    document = json_object(block)
+    if document is None:
+        raise ValueError(f"{source}: the forecast inputs block is not a bounded JSON object")
+    _declined(document, source)
+    _check_written_contract(document, source, require_lines)
+    if document.get("forecast_lines") is not None:
+        json.loads(block, object_pairs_hook=_unique_forecast_keys)
+    stated = _to_millions(document, source)
+    try:
+        inputs = ForecastInputs.model_validate_json(exact_json(document))
+    except ValidationError as error:
+        issues = shape_issues(error)
+        if len(issues) <= 3:
+            raise ValueError(f"{source}: forecast inputs: {'; '.join(issues)}") from error
+        raise ValueError(
+            f"{source}: forecast inputs: {len(issues)} problems; first: {'; '.join(issues[:3])}"
+        ) from error
+    return inputs, stated
 
 
 def _check_written_contract(document: dict[str, Any], source: str, required: bool) -> None:
@@ -1179,13 +1188,11 @@ def _with_remainder(
         )
 
 
-def model_files(
-    cp1: bytes, handoff: bytes, source: str = "CP-2G", *, history: bool = False
-) -> dict[str, bytes]:
-    """The five files `credit_os/cashflow.py` reads for a model, from the CP-1 handoff and the
-    forecast source's (CP-2G's, or CP-1's own for a layer-1 forecast: then `handoff` is `cp1`)."""
-    inputs = parse(handoff.decode("utf-8"), cp1.decode("utf-8"), source)
-    currency = inputs.currency or _cp1_currency(cp1.decode("utf-8")) or UNSTATED_CURRENCY
+def _computed(
+    inputs: ForecastInputs,
+) -> tuple[cp2g.Operands, dict[str, cp2g.CaseForecast], Schedule | None]:
+    """Every case the inputs state, computed: what is published and what acceptance reconciles
+    CP-2G's written ratios with."""
     operands = cp2g.Operands(
         **{
             key: cp2g.Val(None if o.amount is None else Decimal(o.amount), o.reason)
@@ -1210,20 +1217,41 @@ def model_files(
             stress_basis,
             (Decimal(shock.ebitda_decline), Decimal(shock.rate_increase)),
         )
-    facilities = inputs.facilities
-    plan = None if facilities is None else schedule(facilities)
+    plan = None if inputs.facilities is None else schedule(inputs.facilities)
     totals = None if plan is None else plan.totals()
-    remainder = _unallocated(operands.debt.amount, facilities)
-    outputs = {}
+    remainder = _unallocated(operands.debt.amount, inputs.facilities)
+    results = {}
     for case, (submitted, shock_pair) in cases.items():
         drivers = cp2g.Drivers.from_submission(submitted)
-        result = cp2g.forecast(
+        results[case] = cp2g.forecast(
             operands=operands,
             drivers=drivers,
             shock=shock_pair,
             schedule=_with_remainder(totals, remainder, drivers.interest_rate),
         )
-        outputs[case] = {
+    return operands, results, plan
+
+
+def calculated_cases(text: str) -> dict[str, list[dict[str, dict[str, str | None]]]]:
+    """Each case's years as `model_files` would publish their cells, from CP-2G's inputs block
+    alone; ValueError when the block supports no calculation (a declined forecast included).
+    The checks of the block against CP-1 are `parse`'s."""
+    inputs, _ = _stated_block(text, "CP-2G", False)
+    _, results, _ = _computed(inputs)
+    return {case: [_published(y) for y in result.years] for case, result in results.items()}
+
+
+def model_files(
+    cp1: bytes, handoff: bytes, source: str = "CP-2G", *, history: bool = False
+) -> dict[str, bytes]:
+    """The five files `credit_os/cashflow.py` reads for a model, from the CP-1 handoff and the
+    forecast source's (CP-2G's, or CP-1's own for a layer-1 forecast: then `handoff` is `cp1`)."""
+    inputs = parse(handoff.decode("utf-8"), cp1.decode("utf-8"), source)
+    currency = inputs.currency or _cp1_currency(cp1.decode("utf-8")) or UNSTATED_CURRENCY
+    operands, results, plan = _computed(inputs)
+    facilities = inputs.facilities
+    outputs = {
+        case: {
             "years": [
                 {
                     "year": span.year,
@@ -1234,6 +1262,8 @@ def model_files(
                 for span, year in zip(inputs.years, result.years, strict=True)
             ]
         }
+        for case, result in results.items()
+    }
     detail, limits = (
         ({}, [])
         if facilities is None or plan is None
