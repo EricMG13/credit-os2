@@ -1076,7 +1076,13 @@ async function checkMacro(report, modules, artifacts, channel, page) {
       name: "Show sources for Foreign-currency strengthening",
       exact: true,
     }),
-    /USD 2\.00m[\s\S]*USD 4\.00m/u,
+    /^Written figures · 2 rows$/u,
+    async (drawer) => {
+      await drawer.getByText(/^Written figures · /u).click();
+      const rows = drawer.getByRole("listitem");
+      for (const value of ["USD 2.00m", "USD 4.00m"])
+        await rows.getByText(value, { exact: true }).waitFor();
+    },
   );
 }
 
