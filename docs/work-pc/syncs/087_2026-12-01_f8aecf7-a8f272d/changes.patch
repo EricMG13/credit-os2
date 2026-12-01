@@ -1,0 +1,2108 @@
+diff --git a/web/scripts/connected-proof.mjs b/web/scripts/connected-proof.mjs
+index 05ab9ff5..1e4c12ee 100644
+--- a/web/scripts/connected-proof.mjs
++++ b/web/scripts/connected-proof.mjs
+@@ -1234,10 +1234,8 @@ async function checkDebtEvidence(report, modules, artifacts, channel, page) {
+   for (const value of ["500", "1,250", "Not supplied: the schedule stops here"]) {
+     await debt.getByRole("cell", { name: value, exact: true }).waitFor();
+   }
+-  const source = debt.getByRole("button", {
+-    name: "Show sources for the maturity wall",
+-    exact: true,
+-  });
++  const source = debt.getByRole("button", { name: "Sources · 1 gap", exact: true });
++  assert.equal(await source.getAttribute("data-trace-state"), "gap");
+   const sourceHref = await checkTraceFocus(page, source, "Basis");
+   assert.match(sourceHref, /#evidence\/.+~[0-9a-f]{64}-\d+$/u);
+   // The module table no longer carries a source per row; the run-charts table does (checked there).
+diff --git a/web/src/components/gap/CollapsedRows.test.tsx b/web/src/components/gap/CollapsedRows.test.tsx
+new file mode 100644
+index 00000000..e2b7f508
+--- /dev/null
++++ b/web/src/components/gap/CollapsedRows.test.tsx
+@@ -0,0 +1,39 @@
++import { render, screen } from "@testing-library/react";
++import { CollapsedRows } from "./CollapsedRows";
++
++const rows = (present: readonly boolean[]) => (
++  <CollapsedRows
++    present={present}
++    singular="test"
++    plural="tests"
++    description="no current ratio supplied"
++  >
++    <table>
++      <tbody>
++        <tr>
++          <td>First-lien test</td>
++          <td>{present[0] ? "0" : "–"}</td>
++        </tr>
++      </tbody>
++    </table>
++  </CollapsedRows>
++);
++
++it("collapses the eight missing tests to the wording in §1.3 and opens the real rows", () => {
++  const { container } = render(rows(Array<boolean>(8).fill(false)));
++  const trigger = screen.getByText("8 tests · no current ratio supplied", { exact: true });
++  expect(trigger.tagName).toBe("SUMMARY");
++  const disclosure = container.querySelector("details");
++  expect(disclosure?.open).toBe(false);
++  trigger.click();
++  expect(disclosure?.open).toBe(true);
++  expect(screen.getByRole("table")).toBeVisible();
++});
++
++it("does not collapse a written zero or leave an empty disclosure", () => {
++  const { container, rerender } = render(rows([true, false]));
++  expect(screen.getByRole("cell", { name: "0" })).toBeVisible();
++  expect(container.querySelector("details")).toBeNull();
++  rerender(rows([]));
++  expect(container).toBeEmptyDOMElement();
++});
+diff --git a/web/src/components/gap/CollapsedRows.tsx b/web/src/components/gap/CollapsedRows.tsx
+new file mode 100644
+index 00000000..9f1436b1
+--- /dev/null
++++ b/web/src/components/gap/CollapsedRows.tsx
+@@ -0,0 +1,34 @@
++import { ChevronRight } from "@untitledui/icons";
++import type { ReactNode } from "react";
++
++/** Keep real rows, including zeroes, in view. Collapse only a nonempty set of missing rows. */
++export function CollapsedRows({
++  present,
++  singular,
++  plural,
++  description,
++  children,
++}: {
++  /** One flag per row: true if the row has any written figure. */
++  present: readonly boolean[];
++  singular: string;
++  plural: string;
++  /** Short description of the shared absence, not the source or limitation sentence. */
++  description: string;
++  children: ReactNode;
++}) {
++  if (present.length === 0) return null;
++  if (present.some(Boolean)) return children;
++  return (
++    <details className="group/missing min-w-0">
++      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-ds-xs text-small text-text-secondary focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
++        <ChevronRight
++          aria-hidden="true"
++          className="size-4 shrink-0 motion-safe:transition-transform group-open/missing:rotate-90"
++        />
++        {`${String(present.length)} ${present.length === 1 ? singular : plural} · ${description}`}
++      </summary>
++      <div className="min-w-0 pt-2">{children}</div>
++    </details>
++  );
++}
+diff --git a/web/src/components/gap/GapPanel.tsx b/web/src/components/gap/GapPanel.tsx
+index 617dc851..31aa25de 100644
+--- a/web/src/components/gap/GapPanel.tsx
++++ b/web/src/components/gap/GapPanel.tsx
+@@ -1,13 +1,24 @@
+ import { StatusShape } from "@/components/status/shapes";
++import { MissingValue } from "./MissingValue";
+ 
+-const GAP_WORDS = "Not established for this run";
+-
+-export function GapPanel({ reason, role }: { reason: string; role?: "note" }) {
+-  return (
++export function GapPanel({
++  reason,
++  role,
++  sourcePane = false,
++}: {
++  reason: string;
++  role?: "note";
++  sourcePane?: boolean;
++}) {
++  return sourcePane ? (
++    <div role={role}>
++      <MissingValue subject="Missing figure" reason={reason} />
++    </div>
++  ) : (
+     <div className="gap-hatch flex flex-col gap-2 rounded-ds-md border border-dashed border-border-gap p-4 text-gap-text">
+       <p className="flex items-center gap-2 text-body font-semibold">
+         <StatusShape shape="dashed ring" />
+-        {GAP_WORDS}
++        Not established for this run
+       </p>
+       <p role={role} className="text-small first-letter:uppercase">
+         {reason}
+diff --git a/web/src/components/gap/MissingValue.tsx b/web/src/components/gap/MissingValue.tsx
+new file mode 100644
+index 00000000..3668ec06
+--- /dev/null
++++ b/web/src/components/gap/MissingValue.tsx
+@@ -0,0 +1,37 @@
++import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
++import { localTrace } from "@/pages/library/parts/TraceParts";
++import { cx } from "@/utils/cx";
++
++/** The non-interactive half of a gap, when the row or figure already owns its source control. */
++export function MissingMark() {
++  return (
++    <>
++      <span aria-hidden="true">–</span>
++      <span className="sr-only">Value not available</span>
++    </>
++  );
++}
++
++export function MissingValue({
++  subject,
++  reason,
++  evidenceHref,
++  className,
++}: {
++  subject: string;
++  reason: string;
++  evidenceHref?: string;
++  className?: string;
++}) {
++  return (
++    <span
++      className={cx(
++        "inline-flex min-w-0 items-center gap-1 text-text-tertiary tabular-nums",
++        className,
++      )}
++    >
++      <MissingMark />
++      <LocalTrace trace={localTrace(subject, { gaps: [reason] })} evidenceHref={evidenceHref} />
++    </span>
++  );
++}
+diff --git a/web/src/components/gap/gap.test.tsx b/web/src/components/gap/gap.test.tsx
+index e6c5bdef..1b65b855 100644
+--- a/web/src/components/gap/gap.test.tsx
++++ b/web/src/components/gap/gap.test.tsx
+@@ -1,6 +1,6 @@
+ import { readFileSync } from "node:fs";
+ import path from "node:path";
+-import { render, screen } from "@testing-library/react";
++import { fireEvent, render, screen, within } from "@testing-library/react";
+ import { Blocked } from "./Blocked";
+ import { GapBadge } from "@/components/status/StatusBadge";
+ import { GapPanel } from "./GapPanel";
+@@ -37,17 +37,15 @@ describe("gap states table", () => {
+ });
+ 
+ describe("GapPanel", () => {
+-  it("shows the gap words, the dashed ring and the reason", () => {
+-    const { container } = render(<GapPanel reason="No filing covers this period." />);
+-    expect(screen.getByText(WORDS.get("Gap") ?? "")).toBeInTheDocument();
+-    expect(screen.getByText("No filing covers this period.")).toBeInTheDocument();
+-    expect(container.querySelector('[data-shape="dashed ring"]')).not.toBeNull();
+-    const panel = container.firstElementChild as HTMLElement;
+-    expect(panel.className).toContain("gap-hatch");
+-    expect(panel.className).toContain("border-dashed");
+-    expect(panel.className).toContain("border-border-gap");
+-    expect(panel.className).toContain("text-gap-text");
+-    expect(panel.className).toContain("rounded-ds-md");
++  it("shows a dash and keeps the written reason in the source pane (§1.3)", () => {
++    render(<GapPanel sourcePane reason="No filing covers this period." />);
++    expect(screen.getByText("–", { exact: true })).toBeVisible();
++    expect(screen.queryByText("No filing covers this period.")).toBeNull();
++    const button = screen.getByRole("button", { name: "Sources · 1 gap" });
++    expect(button.querySelector('[data-shape="triangle"]')).not.toBeNull();
++    fireEvent.click(button);
++    const pane = within(screen.getByRole("dialog"));
++    expect(pane.getByText("No filing covers this period.")).toBeVisible();
+   });
+ });
+ 
+diff --git a/web/src/pages/connected/report/CompanyProfile.test.tsx b/web/src/pages/connected/report/CompanyProfile.test.tsx
+index 8b5f0a30..1c8cec38 100644
+--- a/web/src/pages/connected/report/CompanyProfile.test.tsx
++++ b/web/src/pages/connected/report/CompanyProfile.test.tsx
+@@ -47,7 +47,12 @@ function draw(sections: Section[], { selected = true }: { selected?: boolean } =
+   // The provider resolves the control's Evidence address to a handoff block; the trace itself is
+   // read only when the control is pressed.
+   return render(
+-    <PublishedTraceProvider snapshot={{} as never} folder="acme" entries={[entry]} route="m">
++    <PublishedTraceProvider
++      snapshot={{ chips: {} } as never}
++      folder="acme"
++      entries={[entry]}
++      route="m"
++    >
+       <CompanyProfile entry={entry} folder="acme" />
+     </PublishedTraceProvider>,
+   ).container;
+diff --git a/web/src/pages/connected/report/PublishedTrace.citations.test.tsx b/web/src/pages/connected/report/PublishedTrace.citations.test.tsx
+index 3d14d009..b936498d 100644
+--- a/web/src/pages/connected/report/PublishedTrace.citations.test.tsx
++++ b/web/src/pages/connected/report/PublishedTrace.citations.test.tsx
+@@ -216,12 +216,75 @@ it("wires cleanSheet into traceForLine and TraceDrawer inside .cs-root for Chart
+     </div>,
+   );
+ 
+-  fireEvent.click(screen.getByRole("button", { name: "Show sources for leverage" }));
++  const source = screen.getByRole("button", { name: "Show sources for leverage" });
++  expect(source).toHaveAttribute("data-trace-state", "note");
++  fireEvent.click(source);
+   const dialog = screen.getByRole("dialog");
+   expect(within(dialog).getByRole("heading", { level: 2, name: "Leverage" })).toBeVisible();
+   expect(dialog).not.toHaveTextContent(/Chart data:/i);
+-  const claim = within(dialog).getByText(/Period — FY2025/);
+-  expect(claim.textContent).not.toContain("Basis and limitation");
++  const claim = within(dialog).getByRole("region", { name: "Findings" });
++  expect(within(claim).getByText("FY2025")).toBeVisible();
++  expect(within(claim).getByText("3.25x")).toBeVisible();
++  expect(claim).not.toHaveTextContent("Basis and limitation");
++  expect(within(dialog).getByText("Original filing page 4")).toBeVisible();
+   expect(dialog.querySelector(".cs-limitation")).not.toBeNull();
+   expect(dialog.querySelector(".gap-hatch")).toBeNull();
+ });
++
++it("does not mark Revenue as missing when only Adj. EBITDA is missing on the same row", () => {
++  const chart: OutputEntry = {
++    ...entry,
++    sections: [
++      {
++        heading: "Chart data: revenue and EBITDA",
++        level: 3,
++        line: 20,
++        blocks: [
++          {
++            type: "table",
++            line: 21,
++            headers: [
++              "Period",
++              "Revenue",
++              "Adjusted EBITDA",
++              "Reporting unit",
++              "Basis and limitation",
++            ],
++            rows: [
++              {
++                line: 23,
++                cells: [
++                  "FY2024 / 2024-09-30",
++                  "0",
++                  "Not supplied: no EBITDA reconciliation",
++                  "USD millions",
++                  "Reported sales.",
++                ],
++              },
++            ],
++          },
++        ],
++      },
++    ],
++  };
++  render(
++    <PublishedTraceProvider snapshot={snapshot} folder="case" entries={[chart]} route="overview">
++      <PublishedSource href={evidenceHref("case", evidenceToken(chart, 23))} name="Revenue">
++        Revenue
++      </PublishedSource>
++      <PublishedSource href={evidenceHref("case", evidenceToken(chart, 23))} name="Adjusted EBITDA">
++        Adjusted EBITDA
++      </PublishedSource>
++    </PublishedTraceProvider>,
++  );
++  const revenue = screen.getByRole("button", { name: "Show sources for Revenue" });
++  const ebitda = screen.getByRole("button", { name: "Show sources for Adjusted EBITDA" });
++  expect(revenue).toHaveAttribute("data-trace-state", "note");
++  expect(ebitda).toHaveAttribute("data-trace-state", "gap");
++  fireEvent.click(revenue);
++  const pane = within(screen.getByRole("dialog"));
++  expect(pane.getByRole("region", { name: "Findings" }).querySelector("dl")?.textContent).toBe(
++    "Revenue0PeriodFY2024 / 2024-09-30Reporting unitUSD millions",
++  );
++  expect(pane.queryByText("Not supplied: no EBITDA reconciliation")).toBeNull();
++});
+diff --git a/web/src/pages/connected/report/PublishedTrace.foundation.test.tsx b/web/src/pages/connected/report/PublishedTrace.foundation.test.tsx
+new file mode 100644
+index 00000000..e3e7a5d9
+--- /dev/null
++++ b/web/src/pages/connected/report/PublishedTrace.foundation.test.tsx
+@@ -0,0 +1,84 @@
++import { readFileSync } from "node:fs";
++import { resolve } from "node:path";
++import { fireEvent, render, screen, within } from "@testing-library/react";
++import { evidencePath, type OutputEntry, type Snapshot } from "../publishedReport";
++import replay from "./leads/foundation/cp1_replay_tdg.json";
++import { PublishedSource, PublishedTraceProvider } from "./PublishedTrace";
++
++// The checked-in 81,606-byte handoff is byte-for-byte the shared preview's retained CP-1.
++// Read the answer from Markdown, independently of the parsed sections the report receives.
++const markdown = readFileSync(
++  resolve(import.meta.dirname, "../../../../../tests/fixtures/live_2026_11_25/CP-1-replay-tdg.md"),
++  "utf8",
++).split("\n");
++const entry: OutputEntry = {
++  output: {
++    id: "tdg/CP-1.md",
++    module: "CP-1",
++    label: "Financial foundation",
++    href: "CP-1.md",
++    sha256: "a".repeat(64),
++  },
++  selected: true,
++  sections: replay.sections as OutputEntry["sections"],
++};
++const snapshot = { chips: {} } as Snapshot;
++
++function pane(line: number) {
++  const mounted = render(
++    <PublishedTraceProvider snapshot={snapshot} folder="tdg" entries={[entry]} route="modules">
++      <PublishedSource href={evidencePath("tdg", entry, line)} name="the record">
++        View source
++      </PublishedSource>
++    </PublishedTraceProvider>,
++  );
++  fireEvent.click(screen.getByRole("button"));
++  const dialog = screen.getByRole("dialog");
++  return { dialog, close: mounted.unmount };
++}
++
++it("retains all eleven prose Basis lines from TransDigm Financial foundation", () => {
++  const basis = markdown.flatMap((line, i) =>
++    line.startsWith("Basis: ") ? [{ i, written: line.slice(7) }] : [],
++  );
++  expect(basis.map(({ i }) => i + 1)).toEqual([30, 42, 45, 50, 55, 60, 65, 70, 75, 78, 83]);
++  for (const { i, written } of basis) {
++    let first = i;
++    while (first > 0 && markdown[first - 1]?.trim()) first--;
++    const { dialog, close } = pane(first + 1);
++    // The reader rule omits methodology codes after a module's written name, not source IDs.
++    expect(within(dialog).getByRole("region", { name: "Basis" })).toHaveTextContent(
++      written.replaceAll("Source readiness (CP-0)", "Source readiness"),
++    );
++    close();
++  }
++});
++
++it("retains all 23 written chart bases and all seven accompanying notes in their respective panes", () => {
++  const starts = markdown.flatMap((line, i) => (line.startsWith("### Chart data: ") ? [i] : []));
++  expect(starts).toHaveLength(7);
++  let basisCount = 0;
++  for (const start of starts) {
++    const tail = markdown.slice(start + 1);
++    const header = tail.findIndex((line) => line.startsWith("|"));
++    const rows = tail.slice(header + 2);
++    const end = rows.findIndex((line) => !line.startsWith("|"));
++    const basis = rows.slice(0, end).map((row) => row.split("|").at(-2)?.trim() ?? "");
++    basisCount += basis.length;
++    const note = rows.slice(end).find((line) => line.trim()) ?? "";
++    expect(note).not.toBe("");
++    const { dialog, close } = pane(start + header + 2);
++    for (const text of [...basis, note]) expect(dialog).toHaveTextContent(text);
++    close();
++  }
++  expect(basisCount).toBe(23);
++});
++
++it("retains the whole written module-limitation paragraph under Limitations", () => {
++  const { dialog, close } = pane(87);
++  const limitations = within(dialog).getByRole("region", { name: "Limitations" });
++  expect(limitations).toHaveTextContent(
++    "Covenant capacity is not inferred: the credit agreement and indentures are not supplied, so the contractual definitions of consolidated EBITDA and net debt are not established. Interim quarters were not rebuilt from the quarterly filings, so quarterly trends and a constructed fourth quarter are not available here. Maintenance and growth capital expenditure are not split by the issuer.",
++  );
++  close();
++});
+diff --git a/web/src/pages/connected/report/PublishedTrace.roles.test.tsx b/web/src/pages/connected/report/PublishedTrace.roles.test.tsx
+new file mode 100644
+index 00000000..f105b03e
+--- /dev/null
++++ b/web/src/pages/connected/report/PublishedTrace.roles.test.tsx
+@@ -0,0 +1,186 @@
++import { fireEvent, render, screen, within } from "@testing-library/react";
++import { evidencePath, type Block, type OutputEntry, type Snapshot } from "../publishedReport";
++import { PublishedSource, PublishedTraceProvider } from "./PublishedTrace";
++
++const table = (headers: string[], cells: string[][]): Block => ({
++  type: "table",
++  line: 5,
++  headers,
++  rows: cells.map((row, index) => ({ line: index + 7, cells: row })),
++});
++
++function paneFor(
++  block: Block,
++  subject: string,
++  line = 5,
++  heading = "Chart data: leverage",
++  extra: OutputEntry["sections"] = [],
++  repeats: string[] = [],
++) {
++  const entry: OutputEntry = {
++    selected: true,
++    output: {
++      id: "case/CP-1.md",
++      module: "CP-1",
++      label: "Financial foundation",
++      href: "CP-1.md",
++      sha256: "a".repeat(64),
++    },
++    sections: [{ heading, level: 3, line: 3, blocks: [block] }, ...extra],
++  };
++  const snapshot = { chips: {} } as Snapshot;
++  render(
++    <PublishedTraceProvider snapshot={snapshot} folder="case" entries={[entry]} route="overview">
++      <PublishedSource
++        href={evidencePath("case", entry, line)}
++        name={subject}
++        context={
++          repeats.length
++            ? { heading: subject, statement: "", details: [], notes: { gaps: repeats } }
++            : undefined
++        }
++      >
++        View source
++      </PublishedSource>
++    </PublishedTraceProvider>,
++  );
++  const source = screen.getByRole("button", {
++    name: repeats.length ? /^Sources ·/u : `Show sources for ${subject}`,
++  });
++  fireEvent.click(source);
++  return { source, pane: within(screen.getByRole("dialog")) };
++}
++
++it("keeps each chart row's written amounts, periods and units when the icon points to the chart", () => {
++  const { pane } = paneFor(
++    table(
++      ["Period", "Gross leverage", "Net leverage", "Unit"],
++      [
++        ["FY2024 / 2024-09-30", "6.53", "4.88", "x"],
++        ["FY2023 / 2023-09-30", "6.27", "5.17", "x"],
++      ],
++    ),
++    "leverage",
++  );
++  const figures = within(pane.getByRole("region", { name: "Findings" }));
++  figures.getByText("Written figures · 2 rows").click();
++  for (const phrase of [
++    "FY2024 / 2024-09-30",
++    "6.53",
++    "4.88",
++    "FY2023 / 2023-09-30",
++    "6.27",
++    "5.17",
++  ])
++    expect(figures.getByText(phrase)).toBeVisible();
++  expect(figures.getAllByText("x")).toHaveLength(2);
++});
++
++it("keeps the whole derivation on opening even when the calculation lives in another section", () => {
++  const { pane } = paneFor(
++    { type: "text", line: 5, end: 6, text: "Free cash flow was 7.\nBasis: calculation C19." },
++    "free cash flow",
++    5,
++    "Findings",
++    [
++      {
++        heading: "Calculations",
++        line: 8,
++        level: 2,
++        blocks: [
++          {
++            type: "table",
++            line: 10,
++            headers: ["ID", "Calculation", "Operation", "Result", "Source"],
++            rows: [{ line: 12, cells: ["C19", "Free cash flow", "8 − 1", "7", "Annual.pdf"] }],
++          },
++        ],
++      },
++    ],
++  );
++  expect(pane.getByText(/C19 · Operation: 8 − 1/)).toBeVisible();
++});
++
++it("counts two identical stated reasons on different chart periods, without merging them", () => {
++  const { source, pane } = paneFor(
++    table(
++      ["Period", "Interest income", "Unit"],
++      [
++        ["FY2024", "Not supplied: no split", "US$m"],
++        ["FY2023", "Not supplied: no split", "US$m"],
++      ],
++    ),
++    "interest income",
++  );
++  expect(source).toHaveAccessibleDescription("Sources · 2 gaps");
++  const gaps = within(pane.getByRole("region", { name: "Limitations" }));
++  expect(gaps.getAllByText("Not supplied: no split")).toHaveLength(2);
++  expect(gaps.getByText("FY2024", { exact: false })).toBeVisible();
++  expect(gaps.getByText("FY2023", { exact: false })).toBeVisible();
++});
++
++it("counts a chart gap once when its mark repeats the period and written reason", () => {
++  const { source, pane } = paneFor(
++    table(
++      ["Period", "Amount", "Unit"],
++      [["FY2027", "Not supplied: the schedule stops here", "US$m"]],
++    ),
++    "debt maturities",
++    5,
++    "Chart data: debt maturities",
++    [],
++    ["FY2027: Not supplied: the schedule stops here"],
++  );
++  expect(source).toHaveAccessibleName("Sources · 1 gap");
++  const gaps = within(pane.getByRole("region", { name: "Limitations" }));
++  expect(gaps.getAllByRole("listitem")).toHaveLength(1);
++  expect(gaps.getByText("Not supplied: the schedule stops here")).toBeVisible();
++});
++
++it("keeps an unqualified chart gap separate from the same reason on a written row", () => {
++  const { source, pane } = paneFor(
++    table(["Period", "Amount", "Unit"], [["FY2027", "Not supplied: no schedule", "US$m"]]),
++    "debt maturities",
++    5,
++    "Chart data: debt maturities",
++    [],
++    ["Not supplied: no schedule"],
++  );
++  expect(source).toHaveAccessibleName("Sources · 2 gaps");
++  const gaps = within(pane.getByRole("region", { name: "Limitations" }));
++  expect(gaps.getAllByText("Not supplied: no schedule")).toHaveLength(2);
++});
++
++it("preserves limitations on a figure-specific row, including prose in Source / Limitation", () => {
++  const { source, pane } = paneFor(
++    table(
++      ["Period", "Net leverage", "Limitations", "Source / Limitation"],
++      [["FY2024", "4.88", "Not available: the agreement was not read.", "Not the ratio tested."]],
++    ),
++    "Net leverage",
++    7,
++  );
++  expect(source).toHaveAttribute("data-trace-state", "limitation");
++  const sections = within(pane.getByRole("region", { name: "Limitations" }));
++  expect(sections.getByText("Not available: the agreement was not read.")).toBeVisible();
++  expect(sections.getByText("Not the ratio tested.")).toBeVisible();
++});
++
++it.each([
++  ["The test was not run.", "note", "Basis was not recorded for this item", "Basis"],
++  [
++    "The test was not run.\nBasis: Annual.pdf, page 71",
++    "source",
++    "Annual.pdf, page 71",
++    "Source references",
++  ],
++])("uses the same pane evidence to classify §1.3 state %s", (text, state, written, region) => {
++  const { source, pane } = paneFor(
++    { type: "text", line: 5, end: 6, text },
++    "the test",
++    5,
++    "Findings",
++  );
++  expect(source).toHaveAttribute("data-trace-state", state);
++  expect(within(pane.getByRole("region", { name: region })).getByText(written)).toBeVisible();
++});
+diff --git a/web/src/pages/connected/report/PublishedTrace.tsx b/web/src/pages/connected/report/PublishedTrace.tsx
+index 9f230b2c..cd8aea71 100644
+--- a/web/src/pages/connected/report/PublishedTrace.tsx
++++ b/web/src/pages/connected/report/PublishedTrace.tsx
+@@ -9,13 +9,12 @@ import {
+   type ReactNode,
+ } from "react";
+ import { TraceButton } from "@/pages/library/parts/TraceControl";
+-import { TraceCitations } from "@/pages/library/parts/TraceCitations";
+-import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
++import { TraceCitations, TraceMetadata } from "@/pages/library/parts/TraceCitations";
++import { LocalTrace, TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+ import type { SourcedTrace } from "@/pages/library/parts/TraceParts";
+-import type { Trace } from "@/pages/library/slice";
+ import { handoffBlockAt, traceForLine } from "../ReportContent";
+ import { lineIsHidden } from "./evidenceDrawn";
+-import { citationsAt } from "./traceCitations";
++import { citationsAt, lineTraceNotes } from "./traceCitations";
+ import type { TreeNode } from "@/pages/library/slice";
+ import {
+   evidenceHref,
+@@ -24,12 +23,14 @@ import {
+   type OutputEntry,
+   type Snapshot,
+ } from "../publishedReport";
++import { localTrace, traceState, type TraceNotes } from "@/pages/library/parts/TraceParts";
+ 
+ export type PublishedTraceContext = {
+   heading: string;
+   statement: string;
+   details: { label: string; value: string | null }[];
+   qualification?: string | null;
++  notes?: TraceNotes;
+ };
+ 
+ const cleanSheetWords = (text: string, isTable: boolean) =>
+@@ -58,7 +59,7 @@ const readerNode = (
+  * The drawer's words as the reader sees them: a module is named, never shown by its code. A code
+  * inside a stored file name stays, and so do citations, hashes and the Evidence address.
+  */
+-export function readerTrace<T extends Trace>(
++export function readerTrace<T extends SourcedTrace>(
+   trace: T,
+   pathway?: string | null,
+   options?: { cleanSheet?: boolean; isTable?: boolean },
+@@ -82,12 +83,68 @@ export function readerTrace<T extends Trace>(
+     statement: format(trace.statement),
+     qualification: trace.qualification === null ? null : format(trace.qualification),
+     derivation: readerNode(trace.derivation, pathway, cleanSheet),
++    notes: trace.notes && {
++      ...trace.notes,
++      gaps: trace.notes.gaps?.map((gap) =>
++        typeof gap === "string"
++          ? format(gap)
++          : {
++              label: format(gap.label),
++              value: format(gap.value),
++              rowLabel: gap.rowLabel && format(gap.rowLabel),
++            },
++      ),
++      limitations: trace.notes.limitations?.map(format),
++      basis: trace.notes.basis?.map(format),
++      references: trace.notes.references?.map((reference) => readerText(reference, pathway)),
++      recorded: trace.notes.recorded?.map(({ label, value }) => ({
++        label: format(label),
++        value: format(value),
++      })),
++      recordedRows: trace.notes.recordedRows?.map((row) =>
++        row.map(({ label, value }) => ({ label: format(label), value: format(value) })),
++      ),
++    },
+   };
+ }
+ 
+-type OpenTrace = (href: string, context?: PublishedTraceContext) => (() => void) | null;
++type OpenTrace = (
++  href: string,
++  subject: string,
++  context?: PublishedTraceContext,
++) => { open: () => void; status: ReturnType<typeof traceState> } | null;
+ const TraceContext = createContext<OpenTrace | null>(null);
+ 
++function addContext(trace: SourcedTrace, context?: PublishedTraceContext): SourcedTrace {
++  if (!context) return trace;
++  const { heading, statement, details, qualification, notes } = context;
++  return {
++    ...trace,
++    title: `Sources for ${heading}`,
++    heading,
++    statement: statement || trace.statement,
++    notes: {
++      ...trace.notes,
++      gaps: [...(trace.notes?.gaps ?? []), ...(notes?.gaps ?? [])],
++      limitations: [
++        ...(trace.notes?.limitations ?? []),
++        ...(notes?.limitations ?? []),
++        ...(qualification ? [qualification] : []),
++      ],
++      basis: [...(trace.notes?.basis ?? []), ...(notes?.basis ?? [])],
++      recorded: [...(notes?.recorded ?? []), ...(trace.notes?.recorded ?? [])],
++      references: [...(trace.notes?.references ?? []), ...(notes?.references ?? [])],
++    },
++    derivation: {
++      ...trace.derivation,
++      children: [
++        ...details.map((detail) => ({ ...detail, note: null, children: [] })),
++        ...trace.derivation.children,
++      ],
++    },
++  };
++}
++
+ /** Marks documentElement while a TraceDrawer is open inside `.cs-root` so portal drawers receive clean-sheet framing. */
+ export function useCleanSheetDrawer(active: boolean) {
+   const hostRef = useRef<HTMLSpanElement | null>(null);
+@@ -125,106 +182,101 @@ export function PublishedTraceProvider({
+   const [selection, setSelection] = useState<{
+     route: string;
+     trace: SourcedTrace | null;
+-    isTable: boolean;
+   }>({
+     route,
+     trace: null,
+-    isTable: false,
+   });
+-  if (selection.route !== route) setSelection({ route, trace: null, isTable: false });
++  if (selection.route !== route) setSelection({ route, trace: null });
+   const active = selection.route === route ? selection.trace : null;
+   const { hostRef, inCleanSheet } = useCleanSheetDrawer(Boolean(active));
+-  const open = useCallback<OpenTrace>(
+-    (href, context) => {
++  const locate = useCallback(
++    (item: string) => {
+       const prefix = evidenceHref(folder, "");
+-      if (!href.startsWith(prefix)) return null;
+-      const location = resolveEvidenceLocation(entries, href.slice(prefix.length));
+-      const line = location?.line;
+-      const found =
+-        location && line !== undefined && !lineIsHidden(location.entry, line)
+-          ? handoffBlockAt(location.entry, line)
+-          : null;
+-      if (!location || line === undefined || !found) return null;
+-      return () => {
+-        const base = traceForLine(
+-          snapshot,
+-          location.entry,
+-          location.index,
+-          line,
++      const token = item.startsWith(prefix) ? item.slice(prefix.length) : item;
++      return findTraceLocation(entries, token);
++    },
++    [folder, entries],
++  );
++  const open = useCallback<OpenTrace>(
++    (href, subject, context) => {
++      if (!href.startsWith(evidenceHref(folder, ""))) return null;
++      const at = locate(href);
++      if (!at) return null;
++      const { entry, index, line, found } = at;
++      const citations = citationsAt(snapshot, entry, line);
++      const prepare = (base: SourcedTrace) =>
++        readerTrace(
++          addContext(lineTraceNotes({ ...base, citations }, found, line, subject), context),
+           pathway,
+-          inCleanSheet,
+-        );
+-        const trace = base && { ...base, citations: citationsAt(snapshot, location.entry, line) };
+-        if (trace)
+-          setSelection({
+-            route,
++          {
++            cleanSheet: inCleanSheet,
+             isTable: found.block.type === "table",
+-            trace: context
+-              ? {
+-                  ...trace,
+-                  title: `Sources for ${context.heading}`,
+-                  heading: context.heading,
+-                  statement: context.statement,
+-                  derivation: {
+-                    ...trace.derivation,
+-                    children: [
+-                      ...context.details.map(({ label, value }) => ({
+-                        label,
+-                        value,
+-                        note: null,
+-                        children: [],
+-                      })),
+-                      ...trace.derivation.children,
+-                    ],
+-                  },
+-                  qualification:
+-                    [...new Set([trace.qualification, context.qualification].filter(Boolean))].join(
+-                      " ",
+-                    ) || null,
+-                }
+-              : trace,
+-          });
++          },
++        );
++      // Icon state uses the same trace reader. Cross-section calculation trees are only needed
++      // when the pane opens; the selected section retains its findings, basis and references.
++      const preview = traceForLine(
++        snapshot,
++        { ...entry, sections: [found.section] },
++        index,
++        line,
++        pathway,
++      );
++      if (!preview) return null;
++      return {
++        status: traceState(prepare(preview)),
++        open: () => {
++          const held = traceForLine(snapshot, entry, index, line, pathway);
++          if (held) setSelection({ route, trace: prepare(held) });
++        },
+       };
+     },
+-    [snapshot, folder, pathway, entries, route, inCleanSheet],
++    [folder, inCleanSheet, locate, snapshot, pathway, route],
+   );
+   const citationsFor = useCallback(
+     (item: string) => {
+-      const prefix = evidenceHref(folder, "");
+-      const location = resolveEvidenceLocation(
+-        entries,
+-        item.startsWith(prefix) ? item.slice(prefix.length) : item,
+-      );
+-      return location?.line === undefined || lineIsHidden(location.entry, location.line)
+-        ? undefined
+-        : citationsAt(snapshot, location.entry, location.line);
++      const at = locate(item);
++      return at && citationsAt(snapshot, at.entry, at.line);
++    },
++    [snapshot, locate],
++  );
++  const metadataFor = useCallback(
++    (trace: SourcedTrace) => {
++      const at = locate(trace.evidenceItem);
++      return at ? readerTrace(lineTraceNotes(trace, at.found, at.line), pathway) : trace;
+     },
+-    [snapshot, folder, entries],
++    [locate, pathway],
+   );
+   return (
+     <TraceContext.Provider value={open}>
+       <TraceCitations.Provider value={citationsFor}>
+-        <span ref={hostRef} className="hidden" aria-hidden="true" />
+-        {children}
+-        {active && (
+-          <TraceDrawer
+-            trace={readerTrace(active, pathway, {
+-              cleanSheet: inCleanSheet,
+-              isTable: selection.isTable,
+-            })}
+-            evidenceHref={evidenceHref(folder, active.evidenceItem)}
+-            isOpen
+-            cleanSheet={inCleanSheet}
+-            onClose={() => {
+-              setSelection({ route, trace: null, isTable: false });
+-            }}
+-          />
+-        )}
++        <TraceMetadata.Provider value={metadataFor}>
++          <span ref={hostRef} className="hidden" aria-hidden="true" />
++          {children}
++          {active && (
++            <TraceDrawer
++              trace={active}
++              evidenceHref={evidenceHref(folder, active.evidenceItem)}
++              isOpen
++              cleanSheet={inCleanSheet}
++              onClose={() => {
++                setSelection({ route, trace: null });
++              }}
++            />
++          )}
++        </TraceMetadata.Provider>
+       </TraceCitations.Provider>
+     </TraceContext.Provider>
+   );
+ }
+ 
++function findTraceLocation(entries: OutputEntry[], token: string) {
++  const at = resolveEvidenceLocation(entries, token);
++  if (at?.line === undefined || lineIsHidden(at.entry, at.line)) return undefined;
++  const found = handoffBlockAt(at.entry, at.line);
++  return found ? { ...at, line: at.line, found } : undefined;
++}
++
+ export function PublishedSource({
+   href,
+   name,
+@@ -238,9 +290,19 @@ export function PublishedSource({
+   children: string;
+   context?: PublishedTraceContext;
+ }) {
+-  const open = useContext(TraceContext)?.(href, context);
+-  return open ? (
+-    <TraceButton label={`Show sources for ${name}`} open={open} />
++  const resolve = useContext(TraceContext);
++  const selection = resolve?.(href, name, context);
++  return selection ? (
++    <TraceButton
++      label={`Show sources for ${name}`}
++      labelWithState={Boolean(context?.notes)}
++      {...selection}
++    />
++  ) : context?.notes ? (
++    <LocalTrace
++      trace={readerTrace(addContext(localTrace(context.heading, {}), context))}
++      evidenceHref={href}
++    />
+   ) : (
+     <a
+       href={href}
+diff --git a/web/src/pages/connected/report/TraceSplit.tsx b/web/src/pages/connected/report/TraceSplit.tsx
+index ba83f65b..19999c99 100644
+--- a/web/src/pages/connected/report/TraceSplit.tsx
++++ b/web/src/pages/connected/report/TraceSplit.tsx
+@@ -1,9 +1,8 @@
+ import { Button } from "@/components/base/buttons/button";
+ import {
+-  CitedSources,
+   TraceBasis,
+   TraceClaim,
+-  TraceSourcePassage,
++  TraceReferences,
+   withoutBasis,
+   type SourcedTrace,
+ } from "@/pages/library/parts/TraceParts";
+@@ -15,7 +14,10 @@ import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
+ import { Tile } from "./overview/Tile";
+ import { readerTrace } from "./PublishedTrace";
+ import { lineIsHidden } from "./evidenceDrawn";
+-import { citationsAt } from "./traceCitations";
++import { citationsAt, lineTraceNotes } from "./traceCitations";
++import { handoffBlockAt } from "../ReportContent";
++import { TraceLimitations } from "@/pages/library/parts/TraceParts";
++import { TraceLegend } from "@/pages/library/parts/TraceControl";
+ 
+ function referencedText(node: TreeNode): string {
+   return [node.label, node.value, node.note, ...node.children.map(referencedText)]
+@@ -32,9 +34,8 @@ function namesSource(references: string, name: string) {
+ }
+ 
+ /**
+- * The trace asked for, at the top of Evidence: the claim on the left, the passage it rests on with
+- * its location on the right, then how it was derived and the supplied files the derivation names.
+- * It draws the same `Trace` the drawer draws, so the two cannot disagree.
++ * The trace asked for, at the top of Evidence: findings, limitations and basis on the left;
++ * source references on the right. It draws the same trace the drawer draws.
+  */
+ export function TraceSplit({
+   snapshot,
+@@ -53,11 +54,12 @@ export function TraceSplit({
+   claimId?: string;
+ }) {
+   if (lineIsHidden(entry, line)) return null;
++  const found = handoffBlockAt(entry, line);
+   const stored = traceForLine(snapshot, entry, index, line, run.pathway);
+-  if (!stored) return null;
++  if (!stored || !found) return null;
+   // The words the drawer draws: a module is named, never shown by its code. The supplied files are
+   // matched against the derivation as stored, where a file name keeps its own characters.
+-  const base = readerTrace(stored, run.pathway);
++  const base = readerTrace(lineTraceNotes(stored, found, line), run.pathway);
+   const sourced: SourcedTrace = { ...base, citations: citationsAt(snapshot, entry, line) };
+   const references = referencedText(stored.derivation);
+   const sources = [
+@@ -76,7 +78,12 @@ export function TraceSplit({
+         className="cs-mod-card"
+       >
+         <TraceClaim trace={base} />
++        <TraceLimitations trace={base} />
+         <TraceBasis trace={base} />
++        <div className="grid gap-2 border-t border-border-hairline pt-4">
++          <h4 className="text-small font-medium text-text-primary">How it was derived</h4>
++          <DerivationTree node={withoutBasis(base.derivation)} />
++        </div>
+       </Tile>
+       <Tile
+         span={5}
+@@ -85,44 +92,40 @@ export function TraceSplit({
+         kicker="What the claim rests on"
+         className="cs-mod-card"
+       >
+-        <TraceSourcePassage trace={sourced} />
+-        <CitedSources links={base.sourceLinks ?? []} />
+-      </Tile>
+-      <Tile span={12} label="How it was derived" title="How it was derived" className="cs-mod-card">
+-        <div className={`grid min-w-0 gap-6 ${sources.length ? "lg:grid-cols-[3fr_2fr]" : ""}`}>
+-          <DerivationTree node={withoutBasis(base.derivation)} />
+-          {sources.length > 0 && (
+-            <div className="cs-mod-well grid min-w-0 content-start gap-3 p-3.5">
+-              <h4 className="text-small font-medium text-text-primary">Source records</h4>
+-              <ul className="divide-y divide-border-hairline">
+-                {sources.map(({ name, documentDate, type, sha256 }) => (
+-                  <li key={name} className="grid gap-1 py-2">
+-                    <strong className="text-small wrap-anywhere">{name}</strong>
+-                    <p className="text-small text-text-secondary">{type || "Document type n.a."}</p>
+-                    <p className="text-small text-text-secondary">
+-                      {documentDate || "Document date n.a."}
+-                    </p>
+-                    {sha256 && (
+-                      <code className="font-mono text-mono wrap-anywhere text-text-tertiary">
+-                        {sha256}
+-                      </code>
+-                    )}
+-                  </li>
+-                ))}
+-              </ul>
+-              <Button
+-                className="w-fit min-h-8 max-[480px]:min-h-11"
+-                href={`#evidence/sources/${encodeURIComponent(entry.output.module)}`}
+-                color="link-gray"
+-                size="sm"
+-                iconTrailing={ArrowRight}
+-              >
+-                Open Sources
+-              </Button>
+-            </div>
+-          )}
+-        </div>
++        <TraceReferences trace={sourced} />
++        <TraceLegend />
+       </Tile>
++      {sources.length > 0 && (
++        <Tile span={12} label="Source records" title="Source records" className="cs-mod-card">
++          <div className="cs-mod-well grid min-w-0 content-start gap-3 p-3.5">
++            <ul className="divide-y divide-border-hairline">
++              {sources.map(({ name, documentDate, type, sha256 }) => (
++                <li key={name} className="grid gap-1 py-2">
++                  <strong className="text-small wrap-anywhere">{name}</strong>
++                  <p className="text-small text-text-secondary">{type || "Document type n.a."}</p>
++                  <p className="text-small text-text-secondary">
++                    {documentDate || "Document date n.a."}
++                  </p>
++                  {sha256 && (
++                    <code className="font-mono text-mono wrap-anywhere text-text-tertiary">
++                      {sha256}
++                    </code>
++                  )}
++                </li>
++              ))}
++            </ul>
++            <Button
++              className="w-fit min-h-8 max-[480px]:min-h-11"
++              href={`#evidence/sources/${encodeURIComponent(entry.output.module)}`}
++              color="link-gray"
++              size="sm"
++              iconTrailing={ArrowRight}
++            >
++              Open Sources
++            </Button>
++          </div>
++        </Tile>
++      )}
+     </>
+   );
+ }
+diff --git a/web/src/pages/connected/report/leads/earningsDelta.test.tsx b/web/src/pages/connected/report/leads/earningsDelta.test.tsx
+index 061fe664..0fbbb033 100644
+--- a/web/src/pages/connected/report/leads/earningsDelta.test.tsx
++++ b/web/src/pages/connected/report/leads/earningsDelta.test.tsx
+@@ -1289,8 +1289,11 @@ describe("EarningsDeltaLead with a variance bridge", () => {
+     const listed = screen.getByRole("region", { name: "Revenue variance" });
+     expect(within(listed).getAllByText("Revenue FY2023").length).toBeGreaterThan(0);
+     expect(within(listed).getAllByText("Disposals").length).toBeGreaterThan(0);
+-    // The rows reach the reader with the module\u2019s reason on the gap chip.
+-    expect(within(listed).getByText("not split")).toBeVisible();
++    // §1.3: the listed row keeps its dash and exact reason via its source pane.
++    expect(within(within(listed).getByRole("list")).getByText("–", { exact: true })).toBeVisible();
++    expect(within(listed).queryByText("not split")).toBeNull();
++    fireEvent.click(within(listed).getByRole("button", { name: "Sources · 1 gap" }));
++    expect(within(screen.getByRole("dialog")).getByText("Not supplied: not split")).toBeVisible();
+   });
+   // Every chart title an entry's `Chart data:` headings state, and the region that carries it: the lead
+   // draws it under that plain title (or, for the two pair tables, under the name the lead gives
+diff --git a/web/src/pages/connected/report/leads/earningsQuality.test.tsx b/web/src/pages/connected/report/leads/earningsQuality.test.tsx
+index fc90f8c4..2570dfb4 100644
+--- a/web/src/pages/connected/report/leads/earningsQuality.test.tsx
++++ b/web/src/pages/connected/report/leads/earningsQuality.test.tsx
+@@ -623,10 +623,16 @@ describe("EarningsQualityLead", () => {
+     const tile = screen.getByRole("region", { name: "Add-back share" });
+     expect(tile).toHaveTextContent("Proposed add-backs / management EBITDA");
+     expect(tile).toHaveTextContent("8.6");
+-    expect(within(tile).getByText("no accepted add-backs")).toBeVisible();
+     // The bridge is drawn by the lead itself and is not listed a second time.
+     expect(screen.queryByRole("region", { name: "EBITDA bridge" })).toBeNull();
+     expect(screen.getAllByRole("region").length).toBeGreaterThan(2);
++    // §1.3: the missing value is shown, its reason is in the source pane.
++    expect(within(within(tile).getByRole("list")).getByText("–", { exact: true })).toBeVisible();
++    expect(within(tile).queryByText("no accepted add-backs")).toBeNull();
++    fireEvent.click(within(tile).getByRole("button", { name: "Sources · 1 gap" }));
++    expect(
++      within(screen.getByRole("dialog")).getByText("Not supplied: no accepted add-backs"),
++    ).toBeVisible();
+   });
+ 
+   it("lists the bridge too when the lead could not draw it", () => {
+diff --git a/web/src/pages/connected/report/leads/kit/LeadFrame.test.tsx b/web/src/pages/connected/report/leads/kit/LeadFrame.test.tsx
+index bbbef8a5..3a5d197e 100644
+--- a/web/src/pages/connected/report/leads/kit/LeadFrame.test.tsx
++++ b/web/src/pages/connected/report/leads/kit/LeadFrame.test.tsx
+@@ -5,6 +5,7 @@ import { act, fireEvent, render, renderHook, screen, within } from "@testing-lib
+ import { cp1Entry, leadProps } from "../fixtures/load";
+ import { FigureTile, Link, TableView } from "./LeadFrame";
+ import { useFigureWidth, useOverflows } from "./useWidth";
++import { GapSlot } from "./marks/GapSlot";
+ 
+ const TABLE = {
+   caption: "EBITDA bridge, USD m",
+@@ -35,6 +36,33 @@ function tile() {
+ }
+ 
+ describe("FigureTile", () => {
++  it("opens the chart's one source pane for basis and a missing SVG mark", () => {
++    render(
++      <FigureTile
++        sourcePane
++        props={leadProps(cp1Entry())}
++        span={6}
++        label="Leverage"
++        title="Leverage"
++        kicker="x"
++        source="leverage"
++        notes={["Net debt uses carrying value."]}
++      >
++        <svg role="img" aria-label="Leverage by period">
++          <GapSlot x={0} y={0} width={20} height={20} reason="The prior ratio was not supplied." />
++        </svg>
++      </FigureTile>,
++    );
++    const tile = within(screen.getByRole("region", { name: "Leverage" }));
++    expect(tile.queryByText("Net debt uses carrying value.")).toBeNull();
++    expect(tile.queryByText("The prior ratio was not supplied.")).toBeNull();
++    expect(tile.getAllByRole("button")).toHaveLength(1);
++    fireEvent.click(tile.getByRole("button", { name: "Sources · 1 gap" }));
++    const pane = within(screen.getByRole("dialog"));
++    expect(pane.getByText("Net debt uses carrying value.")).toBeVisible();
++    expect(pane.getByText("The prior ratio was not supplied.")).toBeVisible();
++  });
++
+   it("puts the Figure / Table switch in the tile head beside the one trace control", () => {
+     const region = tile();
+     const button = within(region).getByRole("button", { name: "Table view: EBITDA bridge, USD m" });
+diff --git a/web/src/pages/connected/report/leads/kit/LeadFrame.tsx b/web/src/pages/connected/report/leads/kit/LeadFrame.tsx
+index 410f028e..fb8614e5 100644
+--- a/web/src/pages/connected/report/leads/kit/LeadFrame.tsx
++++ b/web/src/pages/connected/report/leads/kit/LeadFrame.tsx
+@@ -1,6 +1,8 @@
+ import { ArrowRight, ChevronDown, Table as TableIcon } from "@untitledui/icons";
+ import {
+   createContext,
++  Children,
++  useCallback,
+   useContext,
+   useId,
+   useState,
+@@ -9,12 +11,17 @@ import {
+ } from "react";
+ import { Button } from "@/components/base/buttons/button";
+ import { Segmented } from "@/components/kit/Segmented";
++import { MissingValue } from "@/components/gap/MissingValue";
++import { TraceMetadata } from "@/pages/library/parts/TraceCitations";
+ import { cx } from "@/utils/cx";
+ import { moduleName } from "../../../api";
+ import { moduleSource } from "../../overview/figureData";
+ import { FigureNotes, FigureSourceControl, Key } from "../../overview/figureParts";
+ import { Bento, GapNote, Tile } from "../../overview/Tile";
++import { evidencePath } from "../../../publishedReport";
++import { PublishedSource } from "../../PublishedTrace";
+ import type { LeadProps } from "../types";
++import { FigureGaps } from "./marks/GapSlot";
+ import { Legend, type LegendEntry } from "./marks/Legend";
+ import { useOverflows } from "./useWidth";
+ 
+@@ -56,6 +63,7 @@ export function GapTile({
+   kicker,
+   className,
+   children,
++  sourcePane,
+ }: {
+   span: ComponentProps<typeof Tile>["span"];
+   label: string;
+@@ -63,7 +71,16 @@ export function GapTile({
+   kicker: string;
+   className?: string;
+   children: ReactNode;
++  sourcePane?: boolean;
+ }) {
++  const evidence = useContext(LeadEvidence);
++  const published = useContext(TraceMetadata);
++  const reason = Children.toArray(children)
++    .filter(
++      (child): child is string | number => typeof child === "string" || typeof child === "number",
++    )
++    .join("");
++  if (!reason.trim()) return null;
+   return (
+     <Tile
+       span={span}
+@@ -71,8 +88,14 @@ export function GapTile({
+       title={kicker}
+       className={cx("cs-mod-card self-start", className)}
+     >
+-      <GapNote>{children}</GapNote>
+-      <GapWayOn />
++      {sourcePane || published ? (
++        <MissingValue subject={kicker} reason={reason} evidenceHref={evidence ?? undefined} />
++      ) : (
++        <>
++          <GapNote>{children}</GapNote>
++          <GapWayOn />
++        </>
++      )}
+     </Tile>
+   );
+ }
+@@ -257,6 +280,8 @@ export function FigureTile({
+   legend = [],
+   notes = [],
+   table,
++  wrapTable,
++  sourcePane,
+   caption,
+   children,
+ }: {
+@@ -274,14 +299,34 @@ export function FigureTile({
+   legend?: readonly ({ tone: KeyTone; text: string } | LegendEntry)[];
+   notes?: readonly string[];
+   table?: TableViewData;
++  wrapTable?: (table: ReactNode) => ReactNode;
++  sourcePane?: boolean;
+   /** A short line in the tile head under the kicker (which periods are drawn, a basis). */
+   caption?: ReactNode;
+   children: ReactNode;
+ }) {
++  const published = useContext(TraceMetadata);
++  const inPane = sourcePane || Boolean(published);
+   const [view, setView] = useState<string>("figure");
++  const [gaps, setGaps] = useState<Readonly<Record<string, string>>>({});
++  const registerGap = useCallback((key: string, reason: string | null) => {
++    setGaps((previous) => {
++      if (reason !== null)
++        return previous[key] === reason ? previous : { ...previous, [key]: reason };
++      if (!Object.hasOwn(previous, key)) return previous;
++      return Object.fromEntries(Object.entries(previous).filter(([id]) => id !== key));
++    });
++  }, []);
+   const showing = table && view === "table" ? "table" : "figure";
+   // The module's name over a figure on the module's own page says nothing: the header names it.
+   const basis = kicker === moduleName(props.entry.output.module, props.run.pathway) ? "" : kicker;
++  if (children == null && !table) return null;
++  const gapsToShow = Object.values(gaps);
++  const tableView = table && (
++    <TableScroll label={`${table.caption}, table`}>
++      <Table {...table} />
++    </TableScroll>
++  );
+   return (
+     <Tile span={span} label={label} className="cs-mod-card">
+       {/* One head for every lead tile: the subject, its basis under it, then the Figure / Table
+@@ -308,12 +353,32 @@ export function FigureTile({
+               onSelect={setView}
+             />
+           )}
+-          <FigureSourceControl
+-            folder={props.run.folder}
+-            entry={props.entry}
+-            line={line}
+-            name={source}
+-          />
++          {inPane ? (
++            <PublishedSource
++              href={evidencePath(props.run.folder, props.entry, line)}
++              name={source}
++              linkLabel={`Source for ${source}`}
++              context={
++                notes.length || gapsToShow.length
++                  ? {
++                      heading: title,
++                      statement: "",
++                      details: [],
++                      notes: { basis: notes, gaps: gapsToShow },
++                    }
++                  : undefined
++              }
++            >
++              View source
++            </PublishedSource>
++          ) : (
++            <FigureSourceControl
++              folder={props.run.folder}
++              entry={props.entry}
++              line={line}
++              name={source}
++            />
++          )}
+         </div>
+       </div>
+       {/* Both views stay mounted, one of them hidden: a figure keeps its measured size, and the
+@@ -323,7 +388,9 @@ export function FigureTile({
+         hidden={showing !== "figure"}
+         className={showing === "figure" ? "flex min-w-0 flex-col gap-4" : "hidden"}
+       >
+-        <FigureBody legend={legend}>{children}</FigureBody>
++        <FigureGaps.Provider value={inPane ? registerGap : null}>
++          <FigureBody legend={legend}>{children}</FigureBody>
++        </FigureGaps.Provider>
+       </div>
+       {table && (
+         <div
+@@ -334,12 +401,10 @@ export function FigureTile({
+             showing !== "table" && "hidden",
+           )}
+         >
+-          <TableScroll label={`${table.caption}, table`}>
+-            <Table {...table} />
+-          </TableScroll>
++          {wrapTable ? wrapTable(tableView) : tableView}
+         </div>
+       )}
+-      <FigureNotes notes={notes} />
++      {!inPane && <FigureNotes notes={notes} />}
+     </Tile>
+   );
+ }
+diff --git a/web/src/pages/connected/report/leads/kit/UnreadFigures.test.tsx b/web/src/pages/connected/report/leads/kit/UnreadFigures.test.tsx
+index e9368269..17c84f02 100644
+--- a/web/src/pages/connected/report/leads/kit/UnreadFigures.test.tsx
++++ b/web/src/pages/connected/report/leads/kit/UnreadFigures.test.tsx
+@@ -80,7 +80,7 @@ describe("UnreadFigures", () => {
+     expect(tile.textContent).toContain("$m");
+   });
+ 
+-  it("draws a stated gap as the hatched chip with its reason, a zero as a value, no sum", () => {
++  it("draws stated gaps as dashes with pane reasons, but still draws written zero (§1.3)", () => {
+     const shares = entry(
+       "CP-1D",
+       [],
+@@ -107,11 +107,15 @@ describe("UnreadFigures", () => {
+       tile.querySelector(`li[data-row="${row}"] [data-cell="Share of EBITDA"]`);
+     expect(cell("Stock compensation")?.textContent).toBe("5.7");
+     expect(cell("Other, net")?.textContent).toBe("0");
+-    expect(cell("Acquisition costs")?.querySelector(".gap-hatch")?.textContent).toBe("—");
+-    expect(cell("Refinancing")?.querySelector(".gap-hatch")?.textContent).toBe("no split");
++    expect(cell("Acquisition costs")?.querySelector('[aria-hidden="true"]')?.textContent).toBe("–");
++    expect(cell("Refinancing")?.querySelector('[aria-hidden="true"]')?.textContent).toBe("–");
+     expect(tile.textContent).not.toContain("5.7%0");
+     expect(tile.textContent).not.toMatch(/\b5\.7\b.*\btotal\b/i);
+     expect(tile.textContent).not.toContain("[E3]");
++    fireEvent.click(within(tile).getByRole("button", { name: "Sources · 2 gaps" }));
++    const pane = within(screen.getByRole("dialog"));
++    expect(pane.getByText("Not supplied: source dash")).toBeVisible();
++    expect(pane.getByText("Not supplied: no split [E3]")).toBeVisible();
+   });
+ 
+   it("states a gap tile for a chart section with no table, or two", () => {
+@@ -121,9 +125,13 @@ describe("UnreadFigures", () => {
+       [{ heading: "Chart data: add-back share", level: 3, line: 10, blocks: [] }],
+     );
+     render(<UnreadFigures lead={leadProps(empty)} drawn={[]} />);
+-    expect(screen.getByRole("region", { name: "Add-back share" }).textContent).toContain(
+-      "This page could not read add-back share.",
+-    );
++    const tile = within(screen.getByRole("region", { name: "Add-back share" }));
++    expect(tile.getByText("–")).toBeVisible();
++    expect(tile.queryByText("This page could not read add-back share.")).toBeNull();
++    fireEvent.click(tile.getByRole("button", { name: "Sources · 1 gap" }));
++    expect(
++      within(screen.getByRole("dialog")).getByText("This page could not read add-back share."),
++    ).toBeVisible();
+   });
+ 
+   it("leaves a chart section written as prose to the frame, which draws the module's words", () => {
+diff --git a/web/src/pages/connected/report/leads/kit/UnreadFigures.tsx b/web/src/pages/connected/report/leads/kit/UnreadFigures.tsx
+index 18e70962..e97547b2 100644
+--- a/web/src/pages/connected/report/leads/kit/UnreadFigures.tsx
++++ b/web/src/pages/connected/report/leads/kit/UnreadFigures.tsx
+@@ -1,14 +1,16 @@
+ import { displayColumns, unitLabel, type OutputEntry, type Table } from "../../../publishedReport";
++import { CollapsedRows } from "@/components/gap/CollapsedRows";
+ import { statedInProse } from "../read";
+ import type { LeadProps } from "../types";
+ import { FigureTile, GapTile } from "./LeadFrame";
+ import { GapChip } from "./marks/GapSlot";
+ import { readCell } from "./numbers";
+-import { IN_EVIDENCE, namesSource, reasonText, safeText } from "./reader";
++import { IN_EVIDENCE, namesSource, safeText } from "./reader";
+ 
+ const PREFIX = "Chart data: ";
+ /** Columns a stated-figures list does not draw: the unit is the kicker, the basis names sources. */
+-const NOT_DRAWN = new Set(["reporting unit", "unit", "basis and limitation"]);
++const NOT_DRAWN = /^(?:reporting unit|unit|basis(?: and limitation)?|limitations?)$/;
++const MISSING = /^(?:[–—-]|n\.[am]\.|not (?:supplied|calculable|calculated|applicable))\.?$/i;
+ 
+ /** A chart heading's title as the store publishes it: the heading after "Chart data: ", first letter raised. */
+ const titleOf = (heading: string) => {
+@@ -72,9 +74,9 @@ function visibleUnit(cell: string) {
+ function listed(table: Table) {
+   const headers = table.headers.map((header) => header.trim().toLowerCase());
+   const [labelAt, ...valuesAt] = displayColumns(table.headers, false, table.rows).filter(
+-    (at) => !NOT_DRAWN.has(headers[at] ?? ""),
++    (at) => !NOT_DRAWN.test(headers[at] ?? ""),
+   );
+-  if (labelAt === undefined || !table.rows.length) return null;
++  if (labelAt === undefined || !valuesAt.length || !table.rows.length) return null;
+   const columns = valuesAt.map((at) => ({ header: (table.headers[at] ?? "").trim(), at }));
+   const reportingUnitAt = headers.indexOf("reporting unit");
+   const unitAt = reportingUnitAt >= 0 ? reportingUnitAt : headers.indexOf("unit");
+@@ -85,12 +87,13 @@ function listed(table: Table) {
+     label: safeText(row.cells[labelAt] ?? ""),
+     line: row.line,
+     cells: columns.map(({ header, at }) => {
+-      const reading = readCell(row.cells[at] ?? "");
+-      return reading.kind === "gap"
++      const written = row.cells[at] ?? "";
++      const reading = readCell(written);
++      return reading.kind === "gap" || !written.trim() || MISSING.test(written.trim())
+         ? {
+             header: safeText(header),
+-            text: safeText(reading.text),
+-            gap: reasonText(reading.reason),
++            text: "–",
++            gap: written || "No value was recorded.",
+           }
+         : { header: safeText(header), text: safeText(row.cells[at] ?? ""), gap: null };
+     }),
+@@ -108,11 +111,17 @@ function Unread({ lead, title, table }: { lead: LeadProps; title: string; table:
+   const read = table ? listed(table) : null;
+   if (!table || !read)
+     return (
+-      <GapTile span={6} label={title} kicker={title}>
++      <GapTile span={6} label={title} kicker={title} sourcePane>
+         {`This page could not read ${title.charAt(0).toLowerCase()}${title.slice(1)}.`}
+       </GapTile>
+     );
+   const perRow = read.unit === null && read.units.length > 0;
++  const present = read.rows.map(({ cells }) => cells.some((cell) => cell.gap === null));
++  const collapse = (children: React.ReactNode) => (
++    <CollapsedRows present={present} singular="row" plural="rows" description="no figure supplied">
++      {children}
++    </CollapsedRows>
++  );
+   return (
+     <FigureTile
+       props={lead}
+@@ -122,6 +131,8 @@ function Unread({ lead, title, table }: { lead: LeadProps; title: string; table:
+       title={title}
+       line={table.line}
+       source={title.toLowerCase()}
++      sourcePane
++      wrapTable={collapse}
+       table={{
+         caption: title,
+         headers: [read.labelHeader, ...read.columns, ...(perRow ? ["Unit"] : [])],
+@@ -132,46 +143,48 @@ function Unread({ lead, title, table }: { lead: LeadProps; title: string; table:
+         ]),
+       }}
+     >
+-      <ul className="flex min-w-0 flex-col divide-y divide-border-hairline text-small">
+-        {read.rows.map((row, at) => (
+-          <li
+-            key={`${String(at)}-${row.label}`}
+-            data-row={row.label}
+-            className="flex min-w-0 flex-col gap-1 py-2 first:pt-0 last:pb-0"
+-          >
+-            <p className="font-medium text-text-primary wrap-anywhere">
+-              {row.label}
+-              {perRow && read.units[at] ? (
+-                <span className="font-normal text-text-tertiary">{` · ${read.units[at] ?? ""}`}</span>
+-              ) : null}
+-            </p>
+-            <dl className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+-              {row.cells.map((cell) => (
+-                <div key={cell.header} className="flex min-w-0 items-center gap-1.5">
+-                  <dt className="text-caption font-normal text-text-tertiary">{cell.header}</dt>
+-                  <dd data-cell={cell.header}>
+-                    {cell.gap === null ? (
+-                      <span className="font-mono text-text-primary tabular-nums">{cell.text}</span>
+-                    ) : (
+-                      <GapChip reason={cell.gap} />
+-                    )}
+-                  </dd>
+-                </div>
+-              ))}
+-            </dl>
+-          </li>
+-        ))}
+-      </ul>
++      {collapse(
++        <ul className="flex min-w-0 flex-col divide-y divide-border-hairline text-small">
++          {read.rows.map((row, at) => (
++            <li
++              key={`${String(at)}-${row.label}`}
++              data-row={row.label}
++              className="flex min-w-0 flex-col gap-1 py-2 first:pt-0 last:pb-0"
++            >
++              <p className="font-medium text-text-primary wrap-anywhere">
++                {row.label}
++                {perRow && read.units[at] ? (
++                  <span className="font-normal text-text-tertiary">{` · ${read.units[at] ?? ""}`}</span>
++                ) : null}
++              </p>
++              <dl className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
++                {row.cells.map((cell) => (
++                  <div key={cell.header} className="flex min-w-0 items-center gap-1.5">
++                    <dt className="text-caption font-normal text-text-tertiary">{cell.header}</dt>
++                    <dd data-cell={cell.header}>
++                      {cell.gap === null ? (
++                        <span className="font-mono text-text-primary tabular-nums">
++                          {cell.text}
++                        </span>
++                      ) : (
++                        <GapChip reason={cell.gap} />
++                      )}
++                    </dd>
++                  </div>
++                ))}
++              </dl>
++            </li>
++          ))}
++        </ul>,
++      )}
+     </FigureTile>
+   );
+ }
+ 
+ /**
+  * The charts a lead does not draw itself: one tile per `Chart data:` section of the entry whose
+- * title (case aside) is not in `drawn`, listing the stated rows as written (each cell under its
+- * column's name, a stated gap as the hatched chip with its reason, the unit as the kicker). No
+- * chart is drawn and nothing is summed; the basis column, which names sources, is left to
+- * Evidence. A section written as prose is left to the frame, which draws the module's words.
++ * title (case aside) is not in `drawn`, listing the stated rows without inventing figures.
++ * Basis and missing-cell reasons are in the figure's source pane, not the list.
+  * Null when the lead draws every chart.
+  */
+ export function UnreadFigures({ lead, drawn }: { lead: LeadProps; drawn: readonly string[] }) {
+diff --git a/web/src/pages/connected/report/leads/kit/marks/GapSlot.tsx b/web/src/pages/connected/report/leads/kit/marks/GapSlot.tsx
+index 19f5874b..0df0d027 100644
+--- a/web/src/pages/connected/report/leads/kit/marks/GapSlot.tsx
++++ b/web/src/pages/connected/report/leads/kit/marks/GapSlot.tsx
+@@ -1,32 +1,39 @@
+-import { useId, type ReactNode } from "react";
++import { createContext, useContext, useEffect, useId, type ReactNode } from "react";
++import { MissingMark } from "@/components/gap/MissingValue";
+ import { cx } from "@/utils/cx";
+ import { GapPattern } from "../../../overview/figureParts";
+ import { useFigureWidth } from "../useWidth";
+ import { LINE, SIZE, svgId, textWidth, wrap } from "./text";
+ 
+-/** The chip's padding around its text, and its line pitch. */
+ const CHIP_PAD = 4;
+-
+-/** The lines a slot's `text` is written in at `width`, on its solid chip. */
+ const chipLines = (text: string, width: number) => wrap(text, Math.max(40, width - 4 * CHIP_PAD));
+ 
++export const FigureGaps = createContext<((key: string, reason: string | null) => void) | null>(
++  null,
++);
++
++function useFigureGap(reason: string | null) {
++  const register = useContext(FigureGaps);
++  const key = useId();
++  useEffect(() => {
++    if (!register || !reason) return;
++    register(key, reason);
++    return () => {
++      register(key, null);
++    };
++  }, [key, reason, register]);
++  return register !== null;
++}
++
+ /**
+- * The height a `GapSlot` takes: its own `height`, or more when its `text` needs room for the
+- * chip (the chip's lines plus padding, inside the hatch).
++ * Legacy chart geometry still reserves the height of its reason label. In a FigureTile the
++ * reason moves to the pane, without changing the scale of existing marks.
+  */
+ export function gapSlotHeight(width: number, height: number, text?: string) {
+-  if (!text) return height;
+-  return Math.max(height, chipLines(text, width).length * LINE + 4 * CHIP_PAD);
++  return text ? Math.max(height, chipLines(text, width).length * LINE + 4 * CHIP_PAD) : height;
+ }
+ 
+-/**
+- * The hatched not-known slot inside an SVG: where a figure would be drawn, for one that is not
+- * stated. It carries its own hatch, so it can sit in any mark. Never zero, never blank: `reason`
+- * is on `data-gap` for tests; `text`, when given, is drawn on a SOLID chip (card fill, 12 px,
+- * padded) inside the slot, so no text ever sits on the hatch. Without `text` the mark writes the
+- * reason beside the slot. This is the one hatched gap style of the leads (`GapChip` is its HTML
+- * form).
+- */
++/** Gap reasons move to the pane in a lead figure; standalone marks keep their text. */
+ export function GapSlot({
+   x,
+   y,
+@@ -39,12 +46,28 @@ export function GapSlot({
+   y: number;
+   width: number;
+   height: number;
+-  /** The stated reason, on `data-gap` for tests; omitted for a legend swatch. */
+   reason?: string;
+-  /** Words to draw on the slot's solid chip (`reasonText(reason)` as a rule). */
+   text?: string;
+ }) {
+   const id = svgId(useId(), "gap");
++  const detail = [reason, text !== reason ? text : undefined].filter(Boolean).join("\n");
++  const integrated = useFigureGap(detail || null);
++  if (integrated && detail) {
++    const center = x + width / 2;
++    const mid = y + height / 2;
++    return (
++      <g data-gap={reason}>
++        <line
++          x1={center - 5}
++          x2={center + 5}
++          y1={mid}
++          y2={mid}
++          strokeWidth={1.5}
++          className="stroke-error-mark"
++        />
++      </g>
++    );
++  }
+   const wide = Math.max(width, 8);
+   const lines = text ? chipLines(text, wide) : [];
+   const tall = gapSlotHeight(wide, height, text);
+@@ -53,7 +76,7 @@ export function GapSlot({
+     Math.max(...lines.map((line) => textWidth(line))) + 2 * CHIP_PAD,
+   );
+   return (
+-    <g {...(reason === undefined ? {} : { "data-gap": reason })}>
++    <g data-gap={reason}>
+       <defs>
+         <GapPattern id={id} />
+       </defs>
+@@ -102,10 +125,16 @@ export function GapSlot({
+ }
+ 
+ /**
+- * The hatched gap slot in HTML, for a list or a stat: the hatch with the reason on a solid chip
+- * (card fill, 12 px, padded), so the words never sit on the texture. The same style as `GapSlot`.
++ * An unavailable value in a list or stat. Use the figure's source control when available.
+  */
+ export function GapChip({ reason, className }: { reason: string; className?: string }) {
++  const integrated = useFigureGap(reason);
++  if (integrated)
++    return (
++      <span data-gap={reason} className={cx("text-text-tertiary", className)}>
++        <MissingMark />
++      </span>
++    );
+   return (
+     <span
+       data-gap={reason}
+diff --git a/web/src/pages/connected/report/overview/rowsDesign.test.tsx b/web/src/pages/connected/report/overview/rowsDesign.test.tsx
+index b27e8cff..899eefbb 100644
+--- a/web/src/pages/connected/report/overview/rowsDesign.test.tsx
++++ b/web/src/pages/connected/report/overview/rowsDesign.test.tsx
+@@ -200,7 +200,7 @@ function traced(entries: OutputEntry[], draw: (props: ReturnType<typeof rowProps
+   const props = rowProps(entries, [{ cashflow: { columns: [], rows: [] } }]);
+   render(
+     <PublishedTraceProvider
+-      snapshot={{} as Snapshot}
++      snapshot={{ chips: {} } as Snapshot}
+       folder="run"
+       entries={entries}
+       route="overview"
+diff --git a/web/src/pages/connected/report/traceCitations.ts b/web/src/pages/connected/report/traceCitations.ts
+index 5c8f4925..880420ba 100644
+--- a/web/src/pages/connected/report/traceCitations.ts
++++ b/web/src/pages/connected/report/traceCitations.ts
+@@ -1,19 +1,174 @@
+-import type { TraceCitation } from "@/pages/library/parts/TraceParts";
++import {
++  isSourceReference,
++  type SourcedTrace,
++  type TraceCitation,
++  type TraceNotes,
++  type WrittenGap,
++} from "@/pages/library/parts/TraceParts";
+ import { handoffBlockAt, traceDetails } from "../ReportContent";
+ import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
+-import type { OutputEntry, Snapshot } from "../publishedReport";
++import { displayColumns, readParagraph, type OutputEntry, type Snapshot } from "../publishedReport";
++
++const STATED_GAP =
++  /^\s*(?:Not (?:supplied|calculable|calculated|assessable|available)|Withheld)(?::|[.]?$)/i;
++const QUALIFIED_BASIS =
++  /\b(?:adjusted|mismatched basis|different bas(?:is|es)|not comparable|pro forma|run[- ]rate|not read|not stated|exclud(?:es|ing))\b/i;
++const BASIS = /^basis(?: (?:and|\/) limitation)?$/i;
++const LIMITATION = /^(?:limitations?|qualification)$/i;
++const MIXED_LIMITATION = /^sources?\s*\/\s*limitation$/i;
++const TABLE_LOCATOR =
++  /^(?:sources?|source\(s\)|evidence|references?|citations?|locators?|sha256)$/i;
++
++/** Read explicit missing cells and qualifications, without treating a written zero as a gap. */
++export function lineTraceNotes(
++  trace: SourcedTrace,
++  { section, block }: NonNullable<ReturnType<typeof handoffBlockAt>>,
++  line: number,
++  subject?: string,
++): SourcedTrace {
++  if (block.type === "text") {
++    const missing = STATED_GAP.test(trace.statement) || /^Gaps?\b/i.test(section.heading);
++    if (missing || /^Limitations?\b/i.test(section.heading)) {
++      return {
++        ...trace,
++        statement: "",
++        notes: {
++          ...trace.notes,
++          ...(missing ? { gaps: [trace.statement] } : { limitations: [trace.statement] }),
++        },
++      };
++    }
++    return trace;
++  }
++  if (block.type !== "table") return trace;
++  const chart = /^Chart data:/i.test(section.heading);
++  const notes = tableTraceNotes(block, line, subject, chart);
++  if (line === block.line && chart)
++    addChartNotes(notes, section.blocks.slice(section.blocks.indexOf(block) + 1));
++  return {
++    ...trace,
++    statement:
++      (notes.recorded?.length || notes.recordedRows?.length) &&
++      section.heading !== "Forecast inputs (machine-readable)"
++        ? ""
++        : trace.statement,
++    notes: { ...trace.notes, ...notes },
++  };
++}
++
++function addChartNotes(notes: TraceNotes, following: OutputEntry["sections"][number]["blocks"]) {
++  const limitations = [...(notes.limitations ?? [])];
++  const bases = [...(notes.basis ?? [])];
++  for (const item of following) {
++    if (item.type === "table") break;
++    if (item.type !== "text") continue;
++    const { body, basis } = readParagraph(item.text);
++    if (body) limitations.push(body);
++    if (basis) bases.push(basis);
++  }
++  notes.limitations = limitations;
++  notes.basis = bases;
++}
++
++function role(header: string, cell: string, visible: boolean) {
++  if (LIMITATION.test(header) || (MIXED_LIMITATION.test(header) && !isSourceReference(cell)))
++    return "limitation";
++  if (BASIS.test(header)) return QUALIFIED_BASIS.test(cell) ? "limitation" : "basis";
++  if (!visible || TABLE_LOCATOR.test(header) || MIXED_LIMITATION.test(header)) return "reference";
++  return STATED_GAP.test(cell) ? "gap" : "written";
++}
++
++function tableTraceNotes(
++  block: Extract<NonNullable<ReturnType<typeof handoffBlockAt>>["block"], { type: "table" }>,
++  line: number,
++  subject?: string,
++  chart = false,
++): TraceNotes {
++  const whole = line === block.line;
++  const rows = whole ? block.rows : block.rows.filter((row) => row.line === line);
++  const gaps: WrittenGap[] = [];
++  const limitations: string[] = [];
++  const basis: string[] = [];
++  const references: string[] = [];
++  const records: { label: string; value: string }[][] = [];
++  const retained = displayColumns(block.headers, true, block.rows);
++  const visible = new Set(displayColumns(block.headers, false, block.rows));
++  const matching = retained.filter(
++    (at) => block.headers[at]?.trim().toLowerCase() === subject?.trim().toLowerCase(),
++  );
++  const field = whole || matching.length !== 1 ? undefined : matching[0];
++  const writtenFirst = (at: number) =>
++    at === field || /^(?:period|reporting unit|unit)$/i.test(block.headers[at]?.trim() ?? "");
++  const fields =
++    field === undefined
++      ? retained
++      : [...retained.filter(writtenFirst), ...retained.filter((at) => !writtenFirst(at))];
++  const rowLabelAt =
++    retained.find((at) => /^period$/i.test(block.headers[at]?.trim() ?? "")) ?? retained[0];
++  for (const { cells } of rows) {
++    const recorded: { label: string; value: string }[] = [];
++    for (const at of fields) {
++      const label = block.headers[at] ?? "";
++      const header = label.trim();
++      const cell = cells[at];
++      if (!cell?.trim()) continue;
++      switch (role(header, cell, visible.has(at))) {
++        case "gap": {
++          if (field !== undefined && at !== field) break;
++          const rowLabel = rowLabelAt === undefined || rowLabelAt === at ? "" : cells[rowLabelAt];
++          gaps.push({
++            label: [rowLabel, label].filter(Boolean).join(" · "),
++            value: cell,
++            rowLabel,
++          });
++          break;
++        }
++        case "limitation":
++          limitations.push(cell);
++          break;
++        case "basis":
++          basis.push(cell);
++          break;
++        case "reference":
++          references.push(cell);
++          break;
++        case "written":
++          if (at === field) recorded.unshift({ label, value: cell });
++          else recorded.push({ label, value: cell });
++          break;
++      }
++    }
++    if (recorded.length) records.push(recorded);
++  }
++  return {
++    gaps,
++    limitations,
++    basis,
++    references,
++    recorded: whole ? undefined : records[0],
++    recordedRows: whole && chart ? records : undefined,
++    basisSeparated: Boolean(basis.length || limitations.length || references.length),
++  };
++}
+ 
+ /**
+  * The citations a handoff line carries, one per recorded source chip: file, attested pages, the
+  * quoted passage and the chip's own reason. Generated placeholders that cite nothing are left out.
+  * Empty when the line carries none; the line must exist in the handoff.
+  */
+-export function citationsAt(snapshot: Snapshot, entry: OutputEntry, line: number): TraceCitation[] {
+-  const found = handoffBlockAt(entry, line);
+-  if (!found) return [];
++export function citationsAt(
++  snapshot: Snapshot,
++  entry: OutputEntry,
++  line: number,
++  details?: ReturnType<typeof traceDetails>,
++): TraceCitation[] {
++  const found = details ? null : handoffBlockAt(entry, line);
++  const chips =
++    details?.chips ??
++    (found ? traceDetails(snapshot, entry, found.section, found.block, line).chips : []);
+   const folder = entry.output.id.split("/")[0] ?? "";
+-  return traceDetails(snapshot, entry, found.section, found.block, line)
+-    .chips.filter(
++  return chips
++    .filter(
+       (chip) =>
+         !(chip.label === "no page" && !chip.file && !chip.sha256 && !chip.quote && !chip.excerpt),
+     )
+diff --git a/web/src/pages/library/RunFrame.test.tsx b/web/src/pages/library/RunFrame.test.tsx
+index 4b6fbf75..cae30a91 100644
+--- a/web/src/pages/library/RunFrame.test.tsx
++++ b/web/src/pages/library/RunFrame.test.tsx
+@@ -289,6 +289,7 @@ describe("Trace drawer", () => {
+       ),
+     ).toBeVisible();
+     expect(drawer.getAllByText("lender-presentation-nov-2026.pdf · p. 9").length).toBe(2);
++    // §1.3 keeps the written qualification under Limitations.
+     const limitations = within(drawer.getByRole("region", { name: "Limitations" }));
+     expect(
+       limitations.getByText(
+diff --git a/web/src/pages/library/parts/MetricTile.traced.test.tsx b/web/src/pages/library/parts/MetricTile.traced.test.tsx
+index d8a7f093..dc88bda2 100644
+--- a/web/src/pages/library/parts/MetricTile.traced.test.tsx
++++ b/web/src/pages/library/parts/MetricTile.traced.test.tsx
+@@ -1,8 +1,9 @@
+-import { render, screen } from "@testing-library/react";
++import { fireEvent, render, screen, within } from "@testing-library/react";
+ import { expect, it } from "vitest";
+ import type { Metric } from "../slice";
+ import { LibraryMetricTile as MetricTile } from "./MetricTile";
+ import { RunContext } from "./RunContext";
++import { TraceMetadata } from "./TraceCitations";
+ 
+ const metric: Metric = {
+   label: "Source files",
+@@ -14,22 +15,27 @@ const metric: Metric = {
+ function tile(traced?: boolean) {
+   render(
+     <RunContext.Provider value={{ traces: {}, open: () => undefined }}>
+-      <ul>
+-        <MetricTile metric={metric} traced={traced} />
+-      </ul>
++      <TraceMetadata.Provider value={(trace) => trace}>
++        <ul>
++          <MetricTile metric={metric} traced={traced} />
++        </ul>
++      </TraceMetadata.Provider>
+     </RunContext.Provider>,
+   );
+ }
+ 
+-it("draws the missing-trace marker on a tile with no trace by default", () => {
++it("opens a source pane for the written note even without a source address (§1.3)", () => {
+   tile();
+-  expect(
+-    screen.getByRole("button", { name: "Show sources for this figure: no source recorded" }),
+-  ).toBeInTheDocument();
++  expect(screen.queryByText("read in full")).toBeNull();
++  fireEvent.click(screen.getByRole("button", { name: "Sources · 1 note" }));
++  const pane = within(screen.getByRole("dialog", { name: "Sources for Source files" }));
++  expect(pane.getByText("read in full")).toBeVisible();
++  expect(pane.getByText("97")).toBeVisible();
+ });
+ 
+ it("draws no trace control and no marker when traced is false, as on the Evidence page", () => {
+   tile(false);
+   expect(screen.queryByRole("button")).toBeNull();
+   expect(screen.getByText("97")).toBeInTheDocument();
++  expect(screen.getByText("read in full")).toBeVisible();
+ });
+diff --git a/web/src/pages/library/parts/MetricTile.tsx b/web/src/pages/library/parts/MetricTile.tsx
+index 3251d244..49142077 100644
+--- a/web/src/pages/library/parts/MetricTile.tsx
++++ b/web/src/pages/library/parts/MetricTile.tsx
+@@ -2,38 +2,98 @@ import type { Metric } from "../slice";
+ import { YearChange } from "../../connected/report/YearChange";
+ import { CellValue } from "./CellValue";
+ import { TraceControl } from "./TraceControl";
+-
++import { useContext } from "react";
++import { MissingMark } from "@/components/gap/MissingValue";
+ import { MetricCard, METRIC_FIGURE } from "@/components/metric/MetricCard";
++import { RunContext } from "./RunContext";
++import { LocalTrace } from "./TraceDrawer";
++import { localTrace } from "./TraceParts";
++import { TraceMetadata, useSourcedTrace } from "./TraceCitations";
++
++function metricEvidence(item: string, location: Location) {
++  const report = /^\/report\/[^/]+\/?$/.exec(location.pathname);
++  if (report) return `${report[0]}#evidence/${item}`;
++  const library = /^#\/library\/[^/]+\/[^/]+(?=\/)/.exec(location.hash);
++  return library ? `${library[0]}/evidence/trace/${encodeURIComponent(item)}` : undefined;
++}
+ 
+ /**
+- * The shared headline card, with the library's original value, qualification and source control. A tile with no trace draws the
+- * missing-trace marker; `traced={false}` draws neither, for the Evidence page, which has no trace controls.
++ * A working tile keeps the written figure and its trace together. Evidence tiles retain their
++ * original in-place detail without another trace control.
+  */
+ export function LibraryMetricTile({ metric, traced = true }: { metric: Metric; traced?: boolean }) {
++  const run = useContext(RunContext);
++  const withPane = Boolean(useContext(TraceMetadata)) && traced;
++  const held = useSourcedTrace(metric.trace == null ? undefined : run?.traces[metric.trace]);
++  const value = metric.value;
++  const gap = value?.kind === "value" ? null : value?.reason || "No value was recorded.";
++  const hasNotes = Boolean(metric.note.trim()) || gap !== null;
++  const recorded =
++    value?.kind === "value"
++      ? [
++          { label: "Value", value: value.text },
++          ...(metric.yearChange?.unit ? [{ label: "Unit", value: metric.yearChange.unit }] : []),
++        ]
++      : [];
++  const subject = localTrace(metric.label, {
++    basis: metric.note ? [metric.note] : [],
++    gaps: gap ? [gap] : [],
++    recorded,
++  });
++  const pane = held
++    ? {
++        ...held,
++        notes: {
++          ...held.notes,
++          basis: [...(held.notes?.basis ?? []), ...(subject.notes?.basis ?? [])],
++          gaps: [...(held.notes?.gaps ?? []), ...(subject.notes?.gaps ?? [])],
++          recorded: held.notes?.recorded?.length ? held.notes.recorded : recorded,
++        },
++      }
++    : subject;
+   return (
+     <MetricCard
+       as="li"
+       label={metric.label}
+       value={null}
+       alignInGrid
+-      figure={<CellValue cell={metric.value} figureClass={METRIC_FIGURE} />}
++      figure={
++        withPane && gap !== null ? (
++          <span className={`${METRIC_FIGURE} text-text-tertiary`}>
++            <MissingMark />
++          </span>
++        ) : (
++          <CellValue cell={metric.value} figureClass={METRIC_FIGURE} />
++        )
++      }
+       actions={
+-        traced ? (
++        !traced ? undefined : withPane && hasNotes && (held || metric.trace === null) ? (
++          <LocalTrace
++            trace={pane}
++            evidenceHref={held ? metricEvidence(held.evidenceItem, window.location) : undefined}
++          />
++        ) : (
+           <TraceControl trace={metric.trace} label="Show sources for this figure" />
+-        ) : undefined
++        )
+       }
+     >
+-      {metric.yearChange && (
+-        <YearChange
+-          metricKey={metric.yearChange.key}
+-          change={metric.yearChange.change}
+-          unit={metric.yearChange.unit}
+-          prior={metric.yearChange.prior}
+-          current={metric.yearChange.current}
+-          priorValue={metric.yearChange.priorValue}
+-        />
++      {(metric.yearChange || (!withPane && metric.note)) && (
++        <>
++          {metric.yearChange && (
++            <YearChange
++              metricKey={metric.yearChange.key}
++              change={metric.yearChange.change}
++              unit={metric.yearChange.unit}
++              prior={metric.yearChange.prior}
++              current={metric.yearChange.current}
++              priorValue={metric.yearChange.priorValue}
++            />
++          )}
++          {!withPane && metric.note && (
++            <span className="text-sm text-text-tertiary">{metric.note}</span>
++          )}
++        </>
+       )}
+-      <span className="text-sm text-text-tertiary">{metric.note}</span>
+     </MetricCard>
+   );
+ }
+diff --git a/web/src/pages/library/parts/TraceCitations.ts b/web/src/pages/library/parts/TraceCitations.ts
+index 9a2d73e2..3de89553 100644
+--- a/web/src/pages/library/parts/TraceCitations.ts
++++ b/web/src/pages/library/parts/TraceCitations.ts
+@@ -11,7 +11,7 @@ export const TraceCitations = createContext<
+ >(null);
+ 
+ type Enrich = (trace: SourcedTrace) => SourcedTrace;
+-const TraceMetadata = createContext<Enrich | null>(null);
++export const TraceMetadata = createContext<Enrich | null>(null);
+ 
+ /** The trace with its citations: its own where it carries them, else the page's lookup by address. */
+ export function useSourcedTrace(trace: SourcedTrace): SourcedTrace;
+diff --git a/web/src/pages/library/parts/TraceParts.tsx b/web/src/pages/library/parts/TraceParts.tsx
+index de262e6f..7f835d12 100644
+--- a/web/src/pages/library/parts/TraceParts.tsx
++++ b/web/src/pages/library/parts/TraceParts.tsx
+@@ -21,8 +21,9 @@ export type TraceCitation = {
+ 
+ /** Reader-only additions to the stored trace. Nothing here changes an Evidence address or value. */
+ type WrittenField = { label: string; value: string };
++export type WrittenGap = WrittenField & { rowLabel?: string };
+ export type TraceNotes = {
+-  gaps?: readonly (string | WrittenField)[];
++  gaps?: readonly (string | WrittenGap)[];
+   limitations?: readonly string[];
+   basis?: readonly string[];
+   recorded?: readonly WrittenField[];
+@@ -82,7 +83,7 @@ export function basisOf(trace: Partial<Pick<Trace, "derivation">>) {
+ const INLINE_BASIS = /^\s*Basis(?:\s+and\s+limitation)?(?:\s+—\s*|:\s*)(\S.*)$/i;
+ 
+ /** Whole references, not sentences that discuss a filing or qualify a number. */
+-const isSourceReference = (text: string) =>
++export const isSourceReference = (text: string) =>
+   /^(?:\[[A-Z]\d+(?:\.\d+)*\]|[\w./()-]+\.(?:pdf|jsonl?|xlsx?|html?)(?:[ ,]+(?:pp?\.|pages?)\s*[\d–-]+)?)\.?$/i.test(
+     text.trim(),
+   );
+@@ -100,12 +101,16 @@ function paneNotes(trace: Partial<SourcedTrace>) {
+     ...lines.map((line) => INLINE_BASIS.exec(line)?.[1]),
+     ...(notes?.basis ?? []),
+   ]);
+-  const labelled = (notes?.gaps ?? []).filter(
+-    (gap): gap is WrittenField => typeof gap !== "string",
+-  );
++  const labelled = (notes?.gaps ?? []).filter((gap): gap is WrittenGap => typeof gap !== "string");
++  // A chart mark can repeat a written gap as "period: reason". Keep the written row once.
+   const generic = (notes?.gaps ?? [])
+     .filter((gap): gap is string => typeof gap === "string")
+-    .filter((gap) => !labelled.some(({ value }) => value === gap));
++    .filter(
++      (gap) =>
++        !labelled.some(
++          ({ rowLabel, value }) => gap === (rowLabel ? `${rowLabel}: ${value}` : value),
++        ),
++    );
+   return {
+     findings: lines.filter((line) => !INLINE_BASIS.test(line)).join("\n"),
+     gaps: [...labelled, ...distinct(generic)],
+@@ -377,7 +382,7 @@ export function TraceBasis({
+ }
+ 
+ /** The supplied files a trace cites, named with their cited pages as plain text: never a link (decision 9). */
+-export function CitedSources({ links }: { links: readonly { href: string }[] }) {
++function CitedSources({ links }: { links: readonly { href: string }[] }) {
+   const names = citedSourceNames(links);
+   if (names.length === 0) return null;
+   return (
