@@ -5,7 +5,8 @@
     var stored = window.localStorage.getItem("credit-os:theme");
     if (stored === "light" || stored === "dark" || stored === "dim") choice = stored;
   } catch (error) {
-    // Storage is blocked: fall back to the system choice.
+    // Storage is blocked: fall back to the system choice, logged like readPreference does.
+    console.warn("Could not read display preference credit-os:theme", error);
     choice = "system";
   }
   var resolved = choice;

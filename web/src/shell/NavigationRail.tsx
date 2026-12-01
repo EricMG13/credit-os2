@@ -120,7 +120,7 @@ function AccountMenu({
             </p>
             {THEME_OPTIONS.map(({ value, label }) => (
               <RadioField key={value} value={value} aria-label={label}>
-                <RadioButton className="flex min-h-8 [&>span:first-child]:static! [&>span:first-child]:m-0! [&>span:first-child]:h-auto! [&>span:first-child]:w-auto! [&>span:first-child]:overflow-visible! [&>span:first-child]:[clip-path:none]! [&>span:first-child]:[clip:auto]! cursor-pointer items-center gap-2 rounded-ds-sm px-1 text-small data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-2 data-[focus-visible]:outline-brand">
+                <RadioButton className="flex min-h-8 accent-[var(--color-action)] [&_input]:outline-none [&>span:first-child]:static! [&>span:first-child]:m-0! [&>span:first-child]:h-auto! [&>span:first-child]:w-auto! [&>span:first-child]:overflow-visible! [&>span:first-child]:[clip-path:none]! [&>span:first-child]:[clip:auto]! cursor-pointer items-center gap-2 rounded-ds-sm px-1 text-small data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-2 data-[focus-visible]:outline-brand">
                   {label}
                 </RadioButton>
               </RadioField>

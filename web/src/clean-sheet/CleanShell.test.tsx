@@ -170,6 +170,9 @@ describe("CleanShell", () => {
       ),
     ).toEqual(["System", "Light", "Dark", "Dim"]);
     expect(within(group).getByRole("radio", { name: "System" })).toBeChecked();
+    // Review fix: the native radio takes the action accent and draws no outline of its own.
+    const option = within(group).getByRole("radio", { name: "Dim" }).closest("label");
+    expect(option).toHaveClass("accent-[var(--color-action)]", "[&_input]:outline-none");
     fireEvent.click(within(group).getByRole("radio", { name: "Dim" }));
     expect(document.documentElement.dataset.theme).toBe("dim");
     expect(window.localStorage.getItem("credit-os:theme")).toBe("dim");

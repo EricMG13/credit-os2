@@ -3,7 +3,6 @@
     "index.html",
     "connected.html",
     "public/data.js",
-    "public/assets/theme-init.js",
     "src/main.tsx",
     "src/connected-main.tsx",
     "vite.config.ts",

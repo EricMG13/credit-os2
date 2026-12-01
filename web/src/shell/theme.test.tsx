@@ -111,12 +111,17 @@ describe("theme-init.js", () => {
     expect(run()).toBe("dark");
   });
 
-  it("falls back to system when storage throws", () => {
+  it("falls back to system when storage throws, and logs it", () => {
     stubMedia(true);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("blocked");
     });
     expect(run()).toBe("dark");
+    expect(warn).toHaveBeenCalledWith(
+      "Could not read display preference credit-os:theme",
+      expect.any(Error),
+    );
     vi.restoreAllMocks();
   });
 });

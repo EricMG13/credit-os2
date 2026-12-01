@@ -149,7 +149,7 @@ const PLAIN_BUTTON_CLASSES: [string, string][] = [
   ],
   [
     "secondary",
-    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3.5 py-2.5 text-sm font-semibold before:rounded-[7px] data-icon-only:p-2.5 border border-border-control bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover px-[calc(var(--spacing)*3.5-1px)]! py-[calc(var(--spacing)*2.5-1px)]! data-icon-only:p-[calc(var(--spacing)*2.5-1px)]!",
+    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg text-sm font-semibold before:rounded-[7px] border border-border-control bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover px-[calc(var(--spacing)*3.5-1px)] py-[calc(var(--spacing)*2.5-1px)] data-icon-only:p-[calc(var(--spacing)*2.5-1px)]",
   ],
   [
     "tertiary",
@@ -169,7 +169,7 @@ const PLAIN_BUTTON_CLASSES: [string, string][] = [
   ],
   [
     "secondary/sm/disabled",
-    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3 py-2 text-sm font-semibold before:rounded-[7px] data-icon-only:p-2 border border-border-control bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover px-[calc(var(--spacing)*3-1px)]! py-[calc(var(--spacing)*2-1px)]! data-icon-only:p-[calc(var(--spacing)*2-1px)]!",
+    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg text-sm font-semibold before:rounded-[7px] border border-border-control bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover px-[calc(var(--spacing)*3-1px)] py-[calc(var(--spacing)*2-1px)] data-icon-only:p-[calc(var(--spacing)*2-1px)]",
   ],
   [
     "primary/lg/loading",
