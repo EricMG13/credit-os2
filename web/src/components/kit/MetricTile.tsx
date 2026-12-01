@@ -27,8 +27,10 @@ const WARM_BAND = /^(.+?)–(.+?) warm band$/;
 
 /** "warm: 5.5x to 7.0x band" for a warm band written "5.5x–7.0x warm band"; otherwise "<level>: <band>". */
 function temperatureName(level: "warm" | "hot", band: string): string {
-  const warm = level === "warm" ? WARM_BAND.exec(band) : null;
-  return warm ? `warm: ${warm[1]} to ${warm[2]} band` : `${level}: ${band}`;
+  const [, low, high] = (level === "warm" ? WARM_BAND.exec(band) : null) ?? [];
+  return low !== undefined && high !== undefined
+    ? `warm: ${low} to ${high} band`
+    : `${level}: ${band}`;
 }
 
 const TILE =
