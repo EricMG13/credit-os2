@@ -1,0 +1,53 @@
+[
+  ["FY2024 / 2024-09-30", { "kind": "FY" }, "FY24"],
+  ["FY2024", { "kind": "FY" }, "FY24"],
+  ["FY2025E", { "kind": "forecast" }, "FY25E"],
+  ["FY2026 / 2026-07-31", { "kind": "FY" }, "FY26"],
+  ["Q3 2025", { "kind": "quarter" }, "Q3-25"],
+  [
+    "2024-06-29",
+    { "kind": "quarter", "end": "2024-06-29", "fiscalYearEnd": "2024-09-30" },
+    "Q3-24"
+  ],
+  ["2024-06-29", { "kind": "flow" }, "Jun-24"],
+  ["2024-09-30", { "kind": "balance" }, "Sep-24"],
+  ["H1 2025", null, "H1-25"],
+  ["9M 2025", null, "9M-25"],
+  ["Nine months ended 2024-06-29", null, "9M-24"],
+  ["LTM Q3 2025", null, "LTM Q3-25"],
+  ["LTM FY2024", null, "LTM FY24"],
+  ["LTM to 2026-09-30", null, "LTM Sep-26"],
+  ["YTD (9M 2025)", null, "YTD 9M-25"],
+  ["PYTD (9M 2024)", null, "PYTD 9M-24"],
+  ["PF LTM", null, "PF LTM"],
+  ["Prior LTM", null, "Prior LTM"],
+  ["FY2030 onward", null, "FY30+"],
+  ["Thereafter (FY2030 onward)", null, "FY30+"],
+  ["Thereafter", null, "Thereafter"],
+  ["2026-Q3", { "kind": "event" }, "Q3-26"],
+  ["  Unread period  ", null, "  Unread period  "],
+  ["FY2023 → FY2024", null, "FY23 → FY24"],
+  ["FY2025E–FY2027E", null, "FY25E–FY27E"],
+  ["Q3 2024", { "end": "2024-06-29", "showEndMonth": true }, "Q3-24 · Jun-24"],
+  ["2024-09-30", { "kind": "as-of" }, "30 Sep 2024"],
+  ["2026-01-03", { "kind": "event" }, "3 Jan 2026"],
+  ["2026-01", { "kind": "event" }, "Jan-26"],
+  ["2026", { "kind": "event" }, "2026"],
+  ["2024-12-31", { "kind": "quarter", "fiscalYearEnd": "2025-09-30" }, "Q1-25"],
+  ["2024-06-29", { "kind": "quarter" }, "Jun-24"],
+  ["2024-02-30", { "kind": "event" }, "2024-02-30"],
+  ["FY2024 / 2024-02-30", null, "FY2024 / 2024-02-30"],
+  ["FY2024 / 2023-12-31", null, "FY24"],
+  ["2025", { "kind": "forecast" }, "FY25E"],
+  [
+    "Forecast",
+    {
+      "kind": "forecast-span",
+      "start": "2024-10-01",
+      "end": "2027-09-30",
+      "fiscalYearEnd": "09-30"
+    },
+    "FY25E–FY27E"
+  ],
+  ["Forecast", { "kind": "forecast-span", "start": "2024-10-01", "end": "2027-09-30" }, "Forecast"]
+]
