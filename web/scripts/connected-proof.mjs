@@ -1066,9 +1066,18 @@ async function checkMacro(report, modules, artifacts, channel, page) {
       .getByRole("rowgroup")
       .filter({ has: page.getByRole("columnheader", { name, exact: true }) });
   const debt = measure("Change in debt ($m)").getByRole("cell");
-  assert.deepEqual(await debt.allInnerTexts(), ["USD 0.00m", "USD 0.00m"]);
+  // D-18: T2F.4's "USD 0.00m", "USD 2.00m" and "USD 4.00m" in whole millions; the pane keeps them.
+  assert.deepEqual(await debt.allInnerTexts(), ["$0m", "$0m"]);
   const ebitda = measure("Change in EBITDA ($m)").getByRole("cell");
-  assert.deepEqual(await ebitda.allInnerTexts(), ["USD 2.00m", "USD 4.00m"]);
+  assert.deepEqual(await ebitda.allInnerTexts(), ["$2m", "$4m"]);
+  await checkTraceFocus(
+    page,
+    currency.getByRole("button", {
+      name: "Show sources for Foreign-currency strengthening",
+      exact: true,
+    }),
+    /USD 2\.00m[\s\S]*USD 4\.00m/u,
+  );
 }
 
 async function checkRateMethod(workspace, run) {

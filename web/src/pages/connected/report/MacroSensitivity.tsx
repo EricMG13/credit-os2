@@ -1,6 +1,6 @@
 import { BarCell } from "@/components/kit/BarCell";
 import { readDecimal } from "@/utils/decimalText";
-import { displayNumber } from "@/utils/displayNumber";
+import { displayNumber, type NumberContext } from "@/utils/displayNumber";
 import {
   blocked,
   containsReference,
@@ -279,16 +279,23 @@ const AFTER = "After hedges";
 const ONE_AMOUNT = /^([+−-]?)([A-Z]{3})\s*([+−-]?[\d,]+(?:\.\d+)?)\s*(?:million|m)$/;
 
 /**
- * A rate-shock cell that is one amount in the reporting currency's millions, in whole millions
+ * A shock cell that is one amount in the reporting currency's millions, in whole millions
  * (D-18); any other cell as the reader reads it. The table view and the pane keep it as written.
  */
-function drawnMillions(text: string, currency: string) {
+function drawnMillions(text: string, currency: string, context: NumberContext = "inline") {
   const read = readerCell(text);
   const [, sign = "", code, digits = ""] = ONE_AMOUNT.exec(read) ?? [];
   const figure = `${sign}${digits}`;
   return code === currency && readDecimal(figure)
-    ? displayNumber(figure, `${currency} millions`)
+    ? displayNumber(figure, `${currency} millions`, context)
     : read;
+}
+
+/** A cell that is one multiple, at two places (D-18); any other cell as the reader reads it. */
+function drawnMultiple(text: string, context: NumberContext) {
+  const read = readerCell(text);
+  const figure = /^(.*\d)\s*x$/.exec(read)?.[1] ?? "";
+  return readDecimal(figure) ? displayNumber(figure, "x", context) : read;
 }
 
 /** A row's after-hedges figure as written, or its stated gap as the one gap chip. */
@@ -516,7 +523,7 @@ function fxRows(table: Table, currency: string) {
         );
     const cells = table.rows.map(({ cells: row }) => {
       const text = row[column] ?? "";
-      return { text: readerCell(text), value: unit ? read(text) : null };
+      return { text, value: unit ? read(text) : null };
     });
     const placed = cells.flatMap(({ value }) => (value !== null && value >= 0 ? [value] : []));
     const top = Math.max(0, ...placed);
@@ -526,7 +533,7 @@ function fxRows(table: Table, currency: string) {
       measure: shown ? `${measure} (${shown})` : measure,
       bars,
       cells: cells.map(({ text, value }) => ({
-        text,
+        text: leverage ? drawnMultiple(text, "grid") : drawnMillions(text, currency, "grid"),
         share: value === null || value < 0 ? null : top > 0 ? value / top : 0,
       })),
     };
@@ -558,7 +565,8 @@ export function FxShocksTile({
       span={span}
       label={FX_TITLE}
       title={FX_TITLE}
-      trace={<Trace href={href(table.line)} name={FX_TITLE} />}
+      // The grid has no row control, so its pane carries every row as written (D-18).
+      trace={<Trace href={href(table.line)} name={FX_TITLE} written={readable} />}
       figure={
         readable ? (
           <table className="w-full max-w-3xl border-collapse text-small">
@@ -626,8 +634,8 @@ export function RetainedCoverTile({
   const shock = `+${bp} bp`;
   const measure = "Reported EBITDA over debt interest plus rent";
   const figures = [
-    { name: "Before the shock", text: `${before}x` },
-    { name: shock, text: `${after}x` },
+    { name: "Before the shock", text: displayNumber(before, "x") },
+    { name: shock, text: displayNumber(after, "x") },
   ];
   return (
     <LeadFigure
@@ -666,7 +674,7 @@ export function RetainedCoverTile({
           <span>
             Annual cash interest increases by{" "}
             <strong className="font-mono font-medium text-text-primary">
-              {currency} {money} million
+              {displayNumber(money, `${currency} millions`)}
             </strong>{" "}
             under the recorded shock.
           </span>
