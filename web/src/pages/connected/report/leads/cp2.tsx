@@ -111,7 +111,8 @@ function readerColumns(table: Table, names: readonly string[]): Table {
 
 const nameOf = (text: string) => {
   const name = text
-    .replace(/\*\*|`/g, "")
+    .replaceAll("**", "")
+    .replaceAll("`", "")
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
