@@ -76,16 +76,29 @@ function CardCell({ cell }: { cell: TableRowData["cells"][number] }) {
 }
 
 /**
- * A table in its named region from sm up; below sm, one card per row, its label as the card's
- * heading, every other column as the two-column key-value list, its trace in the card's head.
+ * A table in its named region from sm up; below sm, one card per row. Prose-heavy registers can
+ * use cards at every width, with the labels above their values.
  */
-export function TableOrCards({ label, table }: { label: string; table: LeadTable }) {
+export function TableOrCards({
+  label,
+  table,
+  cardsOnly = false,
+}: {
+  label: string;
+  table: LeadTable;
+  cardsOnly?: boolean;
+}) {
   return (
     <>
-      <div className="hidden min-w-0 sm:block">
-        <TableRegion label={label} table={table} />
-      </div>
-      <ul aria-label={label} className="flex min-w-0 flex-col gap-3 sm:hidden">
+      {!cardsOnly && (
+        <div className="hidden min-w-0 sm:block">
+          <TableRegion label={label} table={table} />
+        </div>
+      )}
+      <ul
+        aria-label={label}
+        className={cx("flex min-w-0 flex-col gap-3", !cardsOnly && "sm:hidden")}
+      >
         {table.rows.map((row, at) => (
           <li
             key={`${String(at)}-${row.label}`}
@@ -98,6 +111,7 @@ export function TableOrCards({ label, table }: { label: string; table: LeadTable
               {row.end}
             </span>
             <KeyValues
+              stacked={cardsOnly}
               items={row.cells.map((cell, column) => ({
                 key: table.head[column + 1] ?? "",
                 value: <CardCell cell={cell} />,

@@ -24,3 +24,13 @@ it("registers Evidence validation on a fixed template", () => {
     "Findings",
   ]);
 });
+
+it("registers Committee decision on a fixed template", () => {
+  expect(leadFor("CP-6")?.slots?.map(({ title }) => title)).toEqual([
+    "Committee stance",
+    "Challenged points",
+    "Findings",
+    "Portfolio limits",
+    "Decision and watch",
+  ]);
+});

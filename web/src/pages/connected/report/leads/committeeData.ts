@@ -15,9 +15,11 @@ export type Stance =
       confidence: string | null;
       source: "table" | "sentence";
       conditions: Conditions;
+      rationale?: Said;
+      confidenceGap?: string;
       line: number;
     }
-  | { state: "gap"; reason: string | null };
+  | { state: "gap"; reason: string | null; line?: number };
 
 const SENTENCE =
   /^Action bias: ([A-Za-z][A-Za-z ]*[A-Za-z]) \(confidence ([A-Za-z][A-Za-z ]*[A-Za-z])\)\./;
@@ -80,9 +82,11 @@ export function stance(entry: OutputEntry): Stance {
           confidence: confidence.kind === "text" ? confidence.text : null,
           source: "table",
           conditions: conditionsOf(cellAt(table, row, "Conditions")),
+          rationale: said(cellAt(table, row, "Rationale")),
+          confidenceGap: confidence.kind === "gap" ? confidence.reason : undefined,
           line: row.line,
         };
-      return { state: "gap", reason: word.kind === "gap" ? word.reason : null };
+      return { state: "gap", reason: word.kind === "gap" ? word.reason : null, line: row.line };
     }
   }
   return sentenceStance(entry) ?? { state: "gap", reason: null };
@@ -103,7 +107,7 @@ export type LedgerRow = {
 
 export type Ledger =
   | { state: "rows"; rows: LedgerRow[]; line: number }
-  | { state: "none"; reason: string | null }
+  | { state: "none"; reason: string | null; line: number }
   | { state: "absent" | "duplicate" };
 
 const LEDGER_HEADERS = [
@@ -128,7 +132,11 @@ export function ledger(entry: OutputEntry): Ledger {
   if (real.length === 0) {
     const [none] = table.rows;
     const gap = none?.cells.map(said).find((cell) => cell.kind === "gap");
-    return { state: "none", reason: gap?.kind === "gap" ? gap.reason : null };
+    return {
+      state: "none",
+      reason: gap?.kind === "gap" ? gap.reason : null,
+      line: none?.line ?? table.line,
+    };
   }
   return {
     state: "rows",
