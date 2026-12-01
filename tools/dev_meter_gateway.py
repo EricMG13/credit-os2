@@ -32,7 +32,7 @@ from tools.dev_ledger import connect, project_database
 from tools.dev_meter import Price, cost_snapshot, load_metered_policy, reserve, settle_request
 
 OPENAI_V1 = "https://api.openai.com/v1"
-PATH = "/v1/responses"
+PATH = "/responses"
 
 
 @dataclass(frozen=True)
@@ -71,16 +71,32 @@ def _request_effort(body: dict[str, Any]) -> str:
     return str(body.get("effort", "high"))
 
 
-def _usage_cost(price: Price, usage: dict[str, Any], maximum: int) -> int:
+def _usage_cost(price: Price, input_tokens: int, output_tokens: int, maximum: int) -> int:
     def units(tokens: int, per_million: int) -> int:
         return (tokens * per_million + 999_999) // 1_000_000
 
-    input_tokens = max(0, int(usage.get("input_tokens", 0) or 0))
-    output_tokens = max(0, int(usage.get("output_tokens", 0) or 0))
     actual = units(input_tokens, price.input_usd_per_million) + units(
         output_tokens, price.output_usd_per_million
     )
     return min(actual, maximum)
+
+
+def _attributable_usage(usage: object) -> tuple[int, int] | None:
+    """``(input_tokens, output_tokens)`` when the completion reports both, else ``None``.
+
+    A completion that does not report both token counts cannot be settled to a lower
+    figure, so the caller keeps its full hold rather than treating missing usage as $0.
+    """
+    if not isinstance(usage, dict):
+        return None
+    try:
+        input_tokens = int(usage["input_tokens"])
+        output_tokens = int(usage["output_tokens"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if input_tokens < 0 or output_tokens < 0:
+        return None
+    return input_tokens, output_tokens
 
 
 def handle_responses(
@@ -140,7 +156,13 @@ def handle_responses(
         or not isinstance(data["id"], str)
     ):
         return 502, {"error": "upstream response is missing data.id"}
-    actual = _usage_cost(price, data.get("usage") or {}, maximum)
+    usage = _attributable_usage(data.get("usage"))
+    if usage is None:
+        # Completed but unattributable: the full hold stays so the attempt cannot spend
+        # headroom it has not proven free (spec: unknown usage keeps its hold).
+        return 200, data
+    input_tokens, output_tokens = usage
+    actual = _usage_cost(price, input_tokens, output_tokens, maximum)
     with connect(cfg.db) as db:
         settle_request(db, cfg.run, cfg.attempt, request_id, actual)
     return 200, data
