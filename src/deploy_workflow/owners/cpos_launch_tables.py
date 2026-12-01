@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, cast
 
 from deploy_workflow import confidence, method_scripts, method_scripts_cp2e
@@ -220,7 +220,15 @@ def _coverage_period_rule(module: str) -> str:
         return (
             "Use the first two fiscal years in the inputs block as `FYyyyyE`. If the block "
             "gives no dated horizon, use `Not supplied` as the period with an explicit gap "
-            "for each field. Give the exact ratio as written for each case, with its basis. "
+            "for each field. (Base) is case REFERENCE of the forecast calculated from your "
+            "inputs block. (Downside) is its case DOWNSIDE when the block states "
+            "downside_shock (that shock over downside_drivers, or over base drivers when "
+            "there are none), else its case DOWNSIDE_DRIVERS; with neither, give a gap. Net "
+            "leverage is (closing debt - closing cash) / EBITDA and interest cover is EBITDA / "
+            "cash interest. Each stated value is checked against that calculation: write it "
+            "rounded half up to two decimal places (any further places must also match), with "
+            "its sign and its basis. Give a gap where the calculation has no value, including "
+            "net leverage when closing cash is negative. "
         )
     if module == "CP-2D":
         return (
@@ -1871,6 +1879,11 @@ def _coverage_quantity_issue(field: str, value: str, unit: str) -> str | None:
     )
 
 
+def _without_plus(cell: str) -> str:
+    """A headroom as compared and read: one leading `+` dropped; a minus is never touched."""
+    return cell[1:] if cell.startswith("+") and not cell.startswith("+-") else cell
+
+
 def _coverage_row_issue(row: list[str], fields: dict[str, str], money: str | None) -> str | None:
     field, period, value, unit, basis = row
     expected = fields.get(field)
@@ -1884,6 +1897,8 @@ def _coverage_row_issue(row: list[str], fields: dict[str, str], money: str | Non
         return f"write Unit as `{expected_unit}`"
     if expected_unit == MONEY and not value.startswith(NOT_SUPPLIED):
         return NO_MONEY
+    if field == LEGAL_HEADROOM:
+        value = _without_plus(value)
     return _coverage_value_issue(field, value, expected)
 
 
@@ -1926,6 +1941,78 @@ def _forecast_coverage_period_issues(text: str, values: dict[str, dict[str, str]
     ):
         return []
     return ["use `Not supplied` as Period and give a reason for each gap without a dated horizon"]
+
+
+# Each CP-2G Coverage ratio's cell in the published forecast year.
+_FORECAST_RATIOS = {"net leverage": "net_leverage", "interest cover": "coverage"}
+
+
+def _forecast_case(side: str, cases: Collection[str]) -> str | None:
+    """The published case a `(Base)` or `(Downside)` field names. Downside is the one the
+    Forecast page shows as its Downside case: the stress case, else the model's own drivers."""
+    if side == "Base":
+        return "REFERENCE"
+    return next((case for case in ("DOWNSIDE", "DOWNSIDE_DRIVERS") if case in cases), None)
+
+
+def _ratio_agrees(stated: str, calculated: str) -> bool:
+    """The stated ratio is the calculated one rounded half up to the places it states, and to
+    two (the places a multiple is drawn with) when it states fewer. Sign included."""
+    stated = stated.replace(",", "")
+    places = max(_decimals(stated), 2)
+    with localcontext() as context:
+        context.prec = len(stated) + len(calculated) + 10
+        rounded = Decimal(calculated).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+    return rounded == Decimal(stated)
+
+
+def _ratio_repair(stated: str, case: str | None, cell: dict[str, str | None] | None) -> str | None:
+    if case is None or cell is None:
+        return "the inputs block states no downside case; write `Not supplied: <reason>`"
+    amount = cell["amount"]
+    if amount is None:
+        return (
+            f"the forecast calculated from your inputs block (case {case}) has no value "
+            f"({cell['reason']}); write `Not supplied: <reason>`"
+        )
+    if _ratio_agrees(stated, amount):
+        return None
+    shown = Decimal(amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return (
+        f"`{stated}` disagrees with the forecast calculated from your inputs block "
+        f"(case {case}): write `{shown}`, the calculated value rounded half up to two decimal "
+        "places, or correct the inputs block"
+    )
+
+
+def _forecast_coverage_ratio_issues(text: str, rows: list[list[str]]) -> list[str]:
+    """Every stated number must be the publisher's calculation of that case and year. A
+    reasoned gap states no number, so it needs no calculation."""
+    stated = [row for row in rows if PLAIN_NUMBER.fullmatch(row[2])]
+    if not stated:
+        return []
+    try:
+        cases = cpos_forecast.calculated_cases(text)
+    except ValueError as error:
+        why = str(error).rstrip(".")
+        return [
+            (
+                f"no forecast can be calculated from the inputs block ({why}), so no ratio can "
+                "be checked; correct the block or write `Not supplied: <reason>`"
+            )
+        ]
+    periods = cpos_forecast.coverage_periods(text)
+    issues = []
+    for field, period, value, _, _ in stated:
+        for metric, key in _FORECAST_RATIOS.items():
+            for side in ("Base", "Downside"):
+                if field != f"{metric} ({side})" or period not in periods:
+                    continue
+                case = _forecast_case(side, cases)
+                year = None if case is None else cases[case][periods.index(period)]
+                if problem := _ratio_repair(value, case, None if year is None else year[key]):
+                    issues.append(f"`{field}` for {period}: {problem}")
+    return issues
 
 
 def _scorecard_coverage_issues(text: str, values: dict[str, dict[str, str]]) -> list[str]:
@@ -2260,10 +2347,14 @@ def _legal_test_issues(findings: str, values: dict[str, str], fields: dict[str, 
         return ["name one exact, distinct tightest test from Chart data: covenant headroom"]
     threshold, headroom, unit = recorded
     fields.update(dict.fromkeys(paired, unit))
+    copied = {field: _plain(values.get(field, "")) for field in paired}
+    wanted = dict(zip(paired, (threshold, headroom), strict=True))
+    copied[LEGAL_HEADROOM] = _without_plus(copied[LEGAL_HEADROOM])
+    wanted[LEGAL_HEADROOM] = _without_plus(headroom)
     return [
         f"`{field}` must copy the covenant headroom table's `{written}`"
         for field, written in zip(paired, (threshold, headroom), strict=True)
-        if _plain(values.get(field, "")) != written
+        if copied[field] != wanted[field]
     ]
 
 
@@ -2654,7 +2745,8 @@ def _coverage_details(
     if module == "CP-1":
         issues += _coverage_period_issues(_coverage_periods(findings), by_period)
     if module == "CP-2G":
-        issues += _forecast_coverage_period_issues(text, by_period)
+        period_issues = _forecast_coverage_period_issues(text, by_period)
+        issues += period_issues or _forecast_coverage_ratio_issues(text, rows)
     if module == "CP-2":
         issues += _scorecard_coverage_issues(text, by_period)
     if module == "CP-2A":

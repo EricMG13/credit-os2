@@ -16,9 +16,11 @@ instructions, adds a written line per forecast case and fiscal year with its bas
 reason. The exact calculation record carries those lines in the handoff's currency and scale.
 The calculation's FCF proxy still has its existing definition and is stored in the computed
 outputs. Publication supplies the written statement with case and fiscal-year coordinates for
-the Forecast reader. CP-2G's `Coverage data contract R07 v1` carries base and downside leverage
-and interest cover for the first two forecast years, including explicitly reasoned gaps. These
-transport changes follow Redo §3.2 items 3–4.
+the Forecast reader. CP-2G's `Coverage data contract R07 v1` carries base and downside
+leverage and interest cover for the first two forecast years, including explicitly reasoned
+gaps. Acceptance reconciles each stated ratio with the forecast calculation of the same inputs
+block, rounded half up to the stated places and at least two. Downside is the stress case,
+else CP-2G's own downside drivers. These transport changes follow Redo §3.2 items 3–4.
 
 **R07 liquidity and refinancing.** CP-2D retains selected revisions `dfff264` and `592ee83a`
 and hashes `4f5bb9fa7505` and `2e03ebd53839`. CP-3C retains revisions `c4d2e35` and `dfff264`
