@@ -132,13 +132,10 @@ export function CleanShell(props: Props) {
         theme={theme}
         setTheme={setTheme}
         account={props.account}
+        symbol={props.symbol ?? "./symbol.svg"}
       />
       <div className="cs-workspace">
         <header className="cs-topbar">
-          <a href="/coverage" className="cs-brand" aria-label="Credit OS home">
-            <img src={props.symbol ?? "./symbol.svg"} alt="" className="size-6" />
-            <span>Credit OS</span>
-          </a>
           <button
             ref={triggerRef}
             type="button"

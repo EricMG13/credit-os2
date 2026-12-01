@@ -38,20 +38,25 @@ describe("CleanShell", () => {
       </CleanShell>,
     );
     const banner = screen.getByRole("banner");
-    expect(banner.querySelector("img")?.getAttribute("src")).toBe("./symbol.svg");
-    expect(within(banner).getByText("Credit OS")).toBeVisible();
+    // G-18: the logo moved from the top bar to the top of the rail
+    expect(banner.querySelector("img")).toBeNull();
+    expect(within(banner).queryByText("Credit OS")).toBeNull();
+    const logo = screen.getByRole("link", { name: "Credit OS home" });
+    expect(logo.querySelector("img")?.getAttribute("src")).toBe("./symbol.svg");
+    expect(logo.getAttribute("href")).toBe("/coverage");
     expect(within(banner).queryByRole("navigation")).toBeNull();
     expect(within(banner).queryByRole("button", { name: "Compact" })).toBeNull();
     const nav = screen.getByRole("navigation", { name: "Areas" });
     const navLinks = within(nav).getAllByRole("link");
     expect(navLinks.map((el) => [el.textContent, el.getAttribute("href")])).toEqual([
+      ["Credit OS", "/coverage"], // G-18
       ["Coverage", "/coverage"],
       ["Library", "/"],
       ["Signal", "/signal"],
       ["Runs", "/runs"],
     ]);
-    expect(navLinks[1]).toHaveAttribute("aria-current", "page");
-    expect(navLinks[0]).not.toHaveAttribute("aria-current");
+    expect(navLinks[2]).toHaveAttribute("aria-current", "page"); // G-18
+    expect(navLinks[1]).not.toHaveAttribute("aria-current");
     expect(nav).not.toContainElement(within(banner).getByRole("link", { name: "Start run" }));
     const main = screen.getByRole("main");
     expect(main).toHaveClass("cs-main");
