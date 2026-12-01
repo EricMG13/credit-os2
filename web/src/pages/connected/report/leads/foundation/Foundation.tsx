@@ -19,6 +19,7 @@ import { MarginTile, readMargins } from "./Margins";
 import { NetDebtTile } from "./NetDebt";
 import { PeriodsTile } from "./Periods";
 import { SegmentsTile } from "./Segments";
+import { foundationSlots } from "./template";
 
 const FIGURES: readonly FoundationFigure[] = [
   "earnings",
@@ -113,3 +114,5 @@ function FoundationFigures(props: LeadProps) {
  */
 export const FoundationLead: Lead = Foundation;
 FoundationLead.draws = ["figures"];
+
+FoundationLead.slots = foundationSlots;

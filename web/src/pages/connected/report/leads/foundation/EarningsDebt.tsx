@@ -574,8 +574,15 @@ const absentText = (data: { absent: { reason: string }[] }) =>
   [...new Set(data.absent.map((item) => item.reason))].join(" ");
 
 /** Tile 1: earnings and gross debt on one US$ scale from zero, and leverage on its own scale. */
-export function EarningsDebtTile({ lead }: { lead: LeadProps }) {
-  const data = earningsAgainstDebt(lead.entry);
+export function EarningsDebtTile({
+  lead,
+  keepLeverage = true,
+}: {
+  lead: LeadProps;
+  keepLeverage?: boolean;
+}) {
+  const read = earningsAgainstDebt(lead.entry);
+  const data = !keepLeverage && read ? { ...read, leverage: null } : read;
   if (!data)
     return (
       <GapTile span={12} label={LABEL} kicker={LABEL}>
@@ -602,25 +609,27 @@ export function EarningsDebtTile({ lead }: { lead: LeadProps }) {
           "grid min-w-0 gap-6",
           // Three or more periods are a small multiple, which needs the row to itself until the
           // tile is wide enough for both: leverage then sits under it.
-          data.periods.length > 2
-            ? "xl:grid-cols-[minmax(0,1fr)_408px]"
-            : "lg:grid-cols-[minmax(0,1fr)_408px]",
+          keepLeverage &&
+            (data.periods.length > 2
+              ? "xl:grid-cols-[minmax(0,1fr)_408px]"
+              : "lg:grid-cols-[minmax(0,1fr)_408px]"),
         )}
       >
         {data.measures.length ? <Money data={data} /> : <GapNote>{absentText(data)}</GapNote>}
-        {data.leverage ? (
-          <Leverage
-            leverage={data.leverage}
-            basis={data.leverageBasis}
-            comparison={data.comparison}
-            ordered={data.ordered}
-            pair={pairNamed(data)}
-          />
-        ) : (
-          <p className="text-caption text-gap-text">
-            This page could not read total debt / EBITDA.
-          </p>
-        )}
+        {keepLeverage &&
+          (data.leverage ? (
+            <Leverage
+              leverage={data.leverage}
+              basis={data.leverageBasis}
+              comparison={data.comparison}
+              ordered={data.ordered}
+              pair={pairNamed(data)}
+            />
+          ) : (
+            <p className="text-caption text-gap-text">
+              This page could not read total debt / EBITDA.
+            </p>
+          ))}
       </div>
       {data.measures.length > 0 && data.absent.length > 0 && (
         <p data-absent className="text-caption wrap-anywhere text-gap-text">

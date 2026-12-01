@@ -54,7 +54,7 @@ export function readMargins({ entry }: Pick<LeadProps, "entry">) {
     const exact = comparable && before && after ? exactDifference(after.exact, before.exact) : null;
     return [{ label, line, levels, note: cells[note]?.trim(), exact }];
   });
-  return rows.length ? { periods, rows } : null;
+  return rows.length ? { periods, rows, tableLine: table.line } : null;
 }
 
 function MarginMark({
