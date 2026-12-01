@@ -92,6 +92,7 @@
     }
     .cs-cov-body[data-panel="open"] .cs-cov-panel {
       @apply fixed top-20 right-4 bottom-4 z-[31] w-[340px] overflow-y-auto shadow-2;
+      overscroll-behavior: contain;
     }
   }
 
@@ -135,8 +136,12 @@
 
   .cs-cov-table-wrap {
     @apply relative min-w-0 overflow-x-auto rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
-    /* The pinned Issuer column's width (R16-17): a focused cell is scrolled clear of it, never under it. */
-    scroll-padding-left: 208px;
+    /*
+     * R16-39: bounded to the viewport (the side column's pattern, minus the bar twice so the page's own bar and
+     * the box's gap clear), so the box scrolls down and the sticky header holds. No scroll-padding (R16-43):
+     * Chromium applies it to the sticky cells too; scrollClear clears the header and pinned column itself.
+     */
+    max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
   }
 
   .cs-cov-table-wrap:focus-visible {
@@ -307,7 +312,7 @@
 
   /*
    * R16-17: the Issuer column is pinned at the left edge, above the cells that scroll under it, on the card's
-   * surface (hover and selection tint it as they tint the row). Its width is the scroll box's scroll-padding.
+   * surface (hover and selection tint it as they tint the row). scrollClear reads its width from the header.
    */
   .cs-cov-table thead th.cs-cov-name,
   .cs-cov-table tbody td.cs-cov-name {

@@ -37,8 +37,8 @@ describe("R16-17: the Issuer column is sticky", () => {
     }
   });
 
-  it("the scroll box keeps focus clear of the pinned column", () => {
-    expect(rules(".cs-cov-table-wrap")).toMatch(/scroll-padding-left:\s*\d+px/u);
+  it("the scroll box has no scroll padding (R16-43: Chromium applies it to the pinned cells too)", () => {
+    expect(rules(".cs-cov-table-wrap")).not.toMatch(/scroll-padding/u);
   });
 });
 
@@ -83,11 +83,12 @@ describe("R16-32: the side column sticks below the app top bar", () => {
   });
 });
 
-describe("R16-17: the scroll padding is the pinned column's width", () => {
-  it("scroll-padding-left equals the pinned Issuer column's width", () => {
-    const pad = /scroll-padding-left:\s*(\d+)px/u.exec(rules(".cs-cov-table-wrap"))?.[1];
-    const width = /(?:^|;|\s)width:\s*(\d+)px/u.exec(rules(".cs-cov-table thead th.cs-cov-name"))?.[1];
-    expect(pad).toBeDefined();
-    expect(pad).toBe(width);
+describe("R16-39 / R16-43: the scroll box is viewport-bounded so the header holds", () => {
+  it("the box's max-height loses the top bar twice and a gap", () => {
+    expect(rules(".cs-cov-table-wrap")).toMatch(/max-height:\s*calc\(100vh - 2 \* var\(--cs-topbar-h\) - 16px\)/u);
+  });
+
+  it("the drawer below 1440 keeps a scroll inside it from chaining to the page", () => {
+    expect(rules('.cs-cov-body[data-panel="open"] .cs-cov-panel')).toMatch(/overscroll-behavior:\s*contain/u);
   });
 });

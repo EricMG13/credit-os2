@@ -784,36 +784,16 @@ describe("R16-36: a Trend card with fewer than three points draws figures as tex
   });
 });
 
-describe("R16-37: focusing a control in the grid's scroll box scrolls it clear", () => {
-  afterEach(() => {
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-  });
-
-  it("calls scrollIntoView with nearest block and inline on the focused control", async () => {
-    const calls: { node: Element; options: unknown }[] = [];
-    Element.prototype.scrollIntoView = function (this: Element, options?: unknown) {
-      calls.push({ node: this, options });
-    };
-    serve(build(["a"], [fact("a", NET, "4.00", "x")]));
-    render(<Coverage />);
-    await rowOf("Issuer A");
-    const sort = within(screen.getByRole("region", { name: "Coverage grid" })).getByRole("button", {
-      name: "Net lev",
-    });
-    sort.focus();
-    expect(calls).toEqual([{ node: sort, options: { block: "nearest", inline: "nearest" } }]);
-  });
-
+describe("R16-37: the grid's scroll box takes focus without scrolling itself", () => {
   it("does not scroll when the scroll box itself takes focus", async () => {
-    let called = 0;
-    Element.prototype.scrollIntoView = () => {
-      called += 1;
-    };
     serve(build(["a"], [fact("a", NET, "4.00", "x")]));
     render(<Coverage />);
     await rowOf("Issuer A");
-    screen.getByRole("region", { name: "Coverage grid" }).focus();
-    expect(called).toBe(0);
+    const box = screen.getByRole("region", { name: "Coverage grid" });
+    box.scrollLeft = 120;
+    box.scrollTop = 80;
+    box.focus();
+    expect([box.scrollLeft, box.scrollTop]).toEqual([120, 80]);
   });
 });
 
