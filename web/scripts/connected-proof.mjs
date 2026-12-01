@@ -746,7 +746,7 @@ async function checkChangesTrace(context, endpoint, id) {
     const year = region
       .getByRole("table", { name: "Debt maturity schedules", exact: true })
       .getByRole("row")
-      .filter({ hasText: "FY2026" });
+      .filter({ has: page.getByRole("rowheader", { name: "FY26", exact: true }) });
     const priorSource = year.getByRole("link", {
       name: "Earlier run source for FY2026",
       exact: true,
