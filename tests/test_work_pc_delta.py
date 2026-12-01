@@ -523,3 +523,32 @@ def test_oversized_generated_file_is_rejected_and_manifest_and_pack_kept(tmp_pat
         raise AssertionError("expected an oversized generated file to be refused")
     assert record.read_bytes() == before_manifest
     assert sorted(entry.name for entry in syncs.iterdir()) == before_syncs
+
+
+def test_oversized_manifest_is_refused_and_previous_manifest_kept(tmp_path, monkeypatch):
+    repo, base, head = _repo(tmp_path)
+    work_pc_delta.write_pack(repo, base, head)
+    record = repo / work_pc_delta.PACK_DIR / "manifest.json"
+    syncs = repo / work_pc_delta.PACK_DIR / "syncs"
+    before_manifest = record.read_bytes()
+    before_syncs = sorted(entry.name for entry in syncs.iterdir())
+    later = _commit(repo, {"same.txt": "later\n"}, "later")
+
+    # A manifest with many files, over an artificially low upload limit.
+    monkeypatch.setattr(work_pc_delta, "MAX_FILE_BYTES", 4096)
+    monkeypatch.setattr(
+        work_pc_delta,
+        "manifest",
+        lambda root, head: {
+            f"path/to/file-{index:06d}.txt": "0123456789abcdef0123456789abcdef01234567"
+            for index in range(3000)
+        },
+    )
+    try:
+        work_pc_delta.write_pack(repo, head, later)
+    except SystemExit as stopped:
+        assert "manifest.json" in str(stopped)
+    else:
+        raise AssertionError("expected an oversized manifest to be refused")
+    assert record.read_bytes() == before_manifest
+    assert sorted(entry.name for entry in syncs.iterdir()) == before_syncs

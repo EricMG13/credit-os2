@@ -427,6 +427,12 @@ def write_pack(root: Path, base: str, head: str) -> Path:
                 "refusing to publish: a generated file exceeds the "
                 f"{MAX_FILE_BYTES} byte upload limit: {', '.join(oversized)}"
             )
+        manifest_size = len(manifest_text.encode("utf-8"))
+        if manifest_size > MAX_FILE_BYTES:
+            raise SystemExit(
+                "refusing to publish: manifest.json is "
+                f"{manifest_size} bytes, over the {MAX_FILE_BYTES} byte upload limit"
+            )
         stage.rename(out)
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
