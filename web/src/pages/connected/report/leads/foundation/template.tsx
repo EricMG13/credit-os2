@@ -13,21 +13,10 @@ import { MarginTile, readMargins } from "./Margins";
 import { MaturityTile } from "./Maturity";
 import { PeriodsTile } from "./Periods";
 import { cashLadder, debtStack, earningsAgainstDebt } from "./foundationData";
+import { slotSections } from "./financialSlots";
 import { periodStrip } from "./periodsData";
 
 const slotCaption = (id: string, title: string) => ({ id, title, label: title });
-
-function sectionLines(lead: LeadProps, tableLines: readonly (number | null | undefined)[]) {
-  return lead.entry.sections.flatMap((section) =>
-    section.blocks.some(
-      (block) =>
-        tableLines.includes(block.line) ||
-        (block.type === "table" && block.rows.some(({ line }) => tableLines.includes(line))),
-    )
-      ? [section.line]
-      : [],
-  );
-}
 
 function prose(lead: LeadProps) {
   const written = new Set(
@@ -93,7 +82,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
       return data
         ? {
             presentation: "tile",
-            sectionLines: sectionLines(lead, [data.tableLine]),
+            sectionLines: slotSections(lead.entry, [data.tableLine]),
             content: <MarginTile lead={lead} data={data} />,
           }
         : null;
@@ -106,8 +95,8 @@ export const foundationSlots: readonly ModuleSlot[] = [
       return data?.measures.length
         ? {
             presentation: "tile",
-            sectionLines: sectionLines(
-              lead,
+            sectionLines: slotSections(
+              lead.entry,
               data.measures.map(({ line }) => line),
             ),
             content: <EarningsDebtTile lead={lead} keepLeverage={false} />,
@@ -122,7 +111,10 @@ export const foundationSlots: readonly ModuleSlot[] = [
       return data
         ? {
             presentation: "tile",
-            sectionLines: sectionLines(lead, [data.line, ...data.steps.map(({ line }) => line)]),
+            sectionLines: slotSections(lead.entry, [
+              data.line,
+              ...data.steps.map(({ line }) => line),
+            ]),
             content: <CashLadderTile lead={lead} />,
           }
         : null;
@@ -135,7 +127,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
       return data
         ? {
             presentation: "tile",
-            sectionLines: sectionLines(lead, [data.tableLine]),
+            sectionLines: slotSections(lead.entry, [data.tableLine]),
             content: <DebtStackTile lead={lead} />,
           }
         : null;
@@ -149,7 +141,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
         ? null
         : {
             presentation: "tile",
-            sectionLines: sectionLines(lead, [
+            sectionLines: slotSections(lead.entry, [
               tableUnder(lead.entry, "Chart data: debt maturities")?.line,
             ]),
             content: <MaturityTile lead={lead} span={12} />,
@@ -163,7 +155,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
       return data.axis.length
         ? {
             presentation: "tile",
-            sectionLines: sectionLines(lead, [data.line]),
+            sectionLines: slotSections(lead.entry, [data.line]),
             content: <PeriodsTile lead={lead} />,
           }
         : null;

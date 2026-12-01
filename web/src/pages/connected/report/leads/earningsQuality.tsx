@@ -1,7 +1,17 @@
+import { useState } from "react";
+import { BarCell } from "@/components/kit/BarCell";
+import { Segmented } from "@/components/kit/Segmented";
+import { displayNumber } from "@/utils/displayNumber";
+import { PublishedTable } from "../../ReportContent";
+import { PublishedSource } from "../PublishedTrace";
+import { financialCell, slotSections } from "./foundation/financialSlots";
+import { rowLabelled, tableUnder } from "./kit/tables";
 import {
   chartTitleOf,
   readBridge,
   readLeverage,
+  qualityLadder,
+  qualityMoneyUnit,
   type Bridge,
   type Side,
 } from "./earningsQualityData";
@@ -14,11 +24,11 @@ import {
   type LegendEntry,
   type WaterfallRow,
 } from "./kit/marks";
-import { group } from "./kit/numbers";
+import { group, readCell } from "./kit/numbers";
 import { splitMoneyUnit } from "../../moneyUnits";
-import { unitLabel, writtenUnit } from "../../publishedReport";
+import { evidencePath, unitLabel, writtenUnit } from "../../publishedReport";
 import { UnreadFigures } from "./kit/UnreadFigures";
-import type { Lead, LeadProps } from "./types";
+import type { Lead, LeadProps, ModuleSlot } from "./types";
 
 /*
  * CP-1D earnings quality lead. Contract: the add-back bridge, assessment T1D.2 and T1D.6 leverage.
@@ -333,3 +343,194 @@ export const EarningsQualityLead: Lead = function EarningsQualityLead(props) {
 };
 // The lead draws the module's bridge figure itself, with its own gap tile when it is absent.
 EarningsQualityLead.draws = ["figures"];
+
+type Ladder = NonNullable<ReturnType<typeof qualityLadder>>;
+
+function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
+  const [choice, setChoice] = useState("0");
+  const selected = model.cases[Number(choice)] ?? model.cases[0];
+  if (!selected) return null;
+  const maximum = Math.max(
+    0,
+    ...model.cases.flatMap(({ rows }) =>
+      rows.map(({ leverage }) =>
+        "value" in leverage && Number.isFinite(leverage.value) ? leverage.value : 0,
+      ),
+    ),
+  );
+  const amount = (value: string) => displayNumber(value, model.unit, "table");
+  const sameDebt = choice === "0" || /^same debt\b/i.test(selected.label);
+  const debt = sameDebt ? model.debt : "";
+  // Each basis in a metric-shaped table shares the row's source, so the tile uses one
+  // source control for that comparison. In the basis-shaped table the control opens the table.
+  const line = selected.rows.every((row) => row.line === selected.rows[0]?.line)
+    ? selected.rows[0]?.line
+    : model.line;
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-4">
+          {debt && <p className="text-small text-text-secondary">Carrying debt {amount(debt)}</p>}
+          {model.cases.length > 1 && (
+            <Segmented
+              label="EBITDA case"
+              segments={model.cases.map(({ label }, at) => ({ key: String(at), label }))}
+              current={choice}
+              onSelect={setChoice}
+            />
+          )}
+        </div>
+        <PublishedSource
+          href={evidencePath(lead.run.folder, lead.entry, line)}
+          name="Leverage ladder"
+        >
+          Source
+        </PublishedSource>
+      </div>
+      <table className="w-full border-collapse text-small">
+        <thead className="text-text-secondary">
+          <tr>
+            <th scope="col" className="py-2 text-left">
+              EBITDA basis
+            </th>
+            <th scope="col" className="px-2 py-2 text-right">
+              EBITDA
+            </th>
+            <th scope="col" className="w-2/5 px-2 py-2 text-left">
+              Leverage
+            </th>
+            <th scope="col" className="py-2 text-right">
+              vs reported
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {selected.rows.map(({ label, ebitda, leverage, delta, line }, at) => {
+            const figure = "value" in leverage && Number.isFinite(leverage.value) ? leverage : null;
+            const value = figure?.value ?? null;
+            const share = value !== null && value >= 0 && maximum > 0 ? value / maximum : null;
+            return (
+              <tr key={`${String(line)}-${String(at)}`} className="border-t border-border-hairline">
+                <th scope="row" className="py-2 text-left font-medium">
+                  {label}
+                </th>
+                <td className="px-2 py-2 text-right tabular-nums">{amount(ebitda)}</td>
+                <td className="px-2 py-2">
+                  <BarCell
+                    text={
+                      figure
+                        ? displayNumber(figure.text.replace(/x$/i, ""), "x", "table")
+                        : "gap" in leverage && readCell(leverage.written).kind !== "gap"
+                          ? leverage.written || "–"
+                          : "–"
+                    }
+                    share={share}
+                    valueWidth="w-12"
+                  />
+                </td>
+                <td className="py-2 text-right tabular-nums">
+                  {delta ? financialCell(delta) : "–"}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function addBackSlot(lead: LeadProps) {
+  const register = tableUnder(lead.entry, "T1D.1 Add-Back Register");
+  const assessment = tableUnder(lead.entry, "T1D.2 Achievability Assessment");
+  if (!register) return null;
+  const cols = ["Add-Back ID", "Description", "Amount"].map((header) =>
+    register.headers.indexOf(header),
+  );
+  const [id = -1, name = -1, amount = -1] = cols;
+  if (cols.includes(-1)) return null;
+  const supportAt = assessment?.headers.indexOf("Assessment") ?? -1;
+  const idAt = assessment?.headers.indexOf("Add-Back ID") ?? -1;
+  const unit = qualityMoneyUnit(lead.entry);
+  const related = new Map<number, { verdict: string; line: number }>();
+  const rows = register.rows
+    .map(({ cells, line }) => {
+      const key = cells[id]?.trim() ?? "";
+      const assessed =
+        assessment && idAt >= 0 && key && rowLabelled(register, key, id)
+          ? rowLabelled(assessment, key, idAt)
+          : null;
+      const verdict = assessed && supportAt >= 0 ? (assessed.cells[supportAt] ?? "") : "";
+      if (verdict && assessed) related.set(line, { verdict, line: assessed.line });
+      const written = cells[amount] ?? "";
+      const money = splitMoneyUnit(written);
+      const value = money
+        ? displayNumber(money.amount, money.unit, "table")
+        : readCell(written).kind === "number" && unit
+          ? displayNumber(written, unit, "table")
+          : written;
+      const statedGroup =
+        /^(Partly supported|Not supported|Insufficient evidence|Not assessable|Rejected|Challenged|Supported)\b/i.exec(
+          verdict,
+        )?.[1];
+      return {
+        line,
+        cells: [cells[name] ?? "", financialCell(value), statedGroup ?? (verdict || "–")],
+      };
+    })
+    .sort((a, b) => (a.cells[2] ?? "").localeCompare(b.cells[2] ?? ""));
+  if (!rows.length) return null;
+  return {
+    sectionLines: slotSections(lead.entry, [
+      register.line,
+      ...[...related.values()].map(({ line }) => line),
+    ]),
+    content: (
+      <PublishedTable
+        table={{ ...register, headers: ["Add-back", "Amount", "Support"], rows }}
+        heading="Add-backs by support"
+        pathway={lead.run.pathway}
+        numeric={new Set([1])}
+        rowSource={(line, label) => {
+          const support = related.get(line);
+          return (
+            <PublishedSource
+              href={evidencePath(lead.run.folder, lead.entry, line)}
+              name={label}
+              context={{
+                heading: label,
+                statement: "",
+                details: support
+                  ? [{ label: "Achievability assessment", value: support.verdict }]
+                  : [],
+                notes: support ? {} : { gaps: ["not in this run"] },
+              }}
+            >
+              Source
+            </PublishedSource>
+          );
+        }}
+      />
+    ),
+  };
+}
+
+const qualitySlots: readonly ModuleSlot[] = [
+  {
+    id: "leverage-ladder",
+    title: "Leverage ladder",
+    label: "Leverage ladder",
+    read: (lead) => {
+      const model = qualityLadder(lead.entry);
+      return model
+        ? {
+            sectionLines: slotSections(lead.entry, [model.line]),
+            content: <LeverageLadder key={lead.entry.output.sha256} lead={lead} model={model} />,
+          }
+        : null;
+    },
+  },
+  { id: "add-backs", title: "Add-backs by support", label: "Add-backs", read: addBackSlot },
+];
+
+EarningsQualityLead.slots = qualitySlots;

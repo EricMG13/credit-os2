@@ -705,10 +705,14 @@ export type EarningsDelta = {
   kpis: PairFigure;
 };
 
+export function earningsResults(entry: OutputEntry) {
+  return chartPairs(entry, RESULTS, true, TWICE_RESULTS) ?? statementPairs(entry, false);
+}
+
 export function earningsDelta(entry: OutputEntry): EarningsDelta {
   return {
     bridges: bridges(entry),
-    movers: chartPairs(entry, RESULTS, true, TWICE_RESULTS) ?? statementPairs(entry, false),
+    movers: earningsResults(entry),
     kpis: chartPairs(entry, KPIS, false, TWICE_KPIS) ?? statementPairs(entry, true),
   };
 }
