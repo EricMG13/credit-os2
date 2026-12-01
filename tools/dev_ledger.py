@@ -239,7 +239,9 @@ def approved_policy(args: argparse.Namespace) -> str | None:
         or not routes
         or not all(valid_route(route) for route in routes)
     ):
-        raise ValueError("allowlist valid model and effort pairs, with medium for Astra and Fable")
+        raise ValueError(
+            "allowlist valid model and effort pairs, with medium for Astra and medium or high for Fable"
+        )
     return json.dumps(policy, sort_keys=True)
 
 
@@ -400,7 +402,12 @@ def valid_route(route: object) -> bool:
     ):
         return False
     model_parts = re.split(r"[^a-z]+", route["model"].lower())
-    return route["effort"] == "medium" or not {"astra", "fable"}.intersection(model_parts)
+    effort = route["effort"]
+    if "astra" in model_parts:
+        return effort == "medium"
+    if "fable" in model_parts:
+        return effort in ("medium", "high")
+    return True
 
 
 def approve_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:

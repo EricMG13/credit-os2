@@ -386,10 +386,16 @@ def test_native_policy_enforces_subscription_and_medium_effort(tmp_path: Path) -
             )
         )
 
-    for model in ("gpt-6.2-astra", "claude-fable-5-2", "Fable"):
+    message = "medium for Astra and medium or high for Fable"
+    assert approve("gpt-6.2-astra", "medium") is not None
+    for effort in ("high", "xhigh", "max", "ultra"):
+        with pytest.raises(ValueError, match=message):
+            approve("gpt-6.2-astra", effort)
+    for model in ("claude-fable-5-2", "Fable"):
         assert approve(model, "medium") is not None
-        for effort in ("high", "xhigh", "max", "ultra"):
-            with pytest.raises(ValueError, match="medium for Astra and Fable"):
+        assert approve(model, "high") is not None
+        for effort in ("low", "xhigh", "max", "ultra"):
+            with pytest.raises(ValueError, match=message):
                 approve(model, effort)
     assert approve("gpt-6-luna", "low") is not None
     policy["client"] = "gemini"
