@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from deploy_workflow.market_file import MarketIssuer, read_market_file
@@ -159,6 +159,17 @@ def test_tenor_boundaries(maturity: str, expected: str) -> None:
     assert cm.tenor(maturity, READ_AT) == (expected, None)
 
 
+def test_tenor_boundary_past_the_last_representable_date() -> None:
+    # Hand reasoning: read 9998-06-30 + 3 years is 10001-06-30, past 9999-12-31, so no date can
+    # be on or after that boundary; the maturity 9999-12-31 is before it: "under 3 years".
+    assert cm.tenor("9999-12-31", "9998-06-30") == ("under 3 years", None)
+    # Read 9997-06-30: +3 years is 10000-06-30 (overflow) as well, so again under 3 years.
+    assert cm.tenor("9999-12-31", "9997-06-30") == ("under 3 years", None)
+    # Read 9995-06-30: +3 years is 9998-06-30 (fits), +5 years overflows; 9999-12-31 is after
+    # the 3-year boundary and before the unreachable 5-year one: "3 to 5 years".
+    assert cm.tenor("9999-12-31", "9995-06-30") == ("3 to 5 years", None)
+
+
 @pytest.mark.parametrize("bad", ["soon", "2030-13-40", "2030/06/30"])
 def test_tenor_unparseable(bad: str) -> None:
     assert cm.tenor(bad, READ_AT) == (None, "maturity not read")  # R15-25: written, unreadable
@@ -194,6 +205,7 @@ def test_composite_property(symbols: list[str]) -> None:
     assert order.index(out) == want
 
 
+@example(read=__import__("datetime").date(9998, 6, 30), days=0)
 @given(st.dates(min_value=__import__("datetime").date(2000, 1, 1)), st.integers(-4000, 4000))
 def test_tenor_property(read, days: int) -> None:
     import datetime
@@ -204,7 +216,11 @@ def test_tenor_property(read, days: int) -> None:
         return
     bucket, _ = cm.tenor(due.isoformat(), read.isoformat())
     three, five = cm._add_years(read, 3), cm._add_years(read, 5)
-    want = "under 3 years" if due < three else "3 to 5 years" if due <= five else "over 5 years"
+    # None: the boundary is past 9999-12-31, so every representable date is before it.
+    if three is None or due < three:
+        want = "under 3 years"
+    else:
+        want = "3 to 5 years" if five is None or due <= five else "over 5 years"
     assert bucket == want
 
 
