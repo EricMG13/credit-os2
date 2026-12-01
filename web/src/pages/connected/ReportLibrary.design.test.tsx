@@ -175,7 +175,7 @@ describe("connected library and report design", () => {
     expect(value).toHaveClass("font-mono", "tabular-nums");
     const strip = value.closest("dl");
     expect(strip).toHaveAccessibleName("More figures, Northbridge");
-    expect(within(strip as HTMLElement).getByText("Gross leverage, 2026-06-30")).toBeVisible();
+    expect(within(strip as HTMLElement).getByText("Gross leverage, Jun-26")).toBeVisible();
   });
 
   it("keeps repeated issuer searches usable after other filters change", async () => {
@@ -225,8 +225,8 @@ describe("connected library and report design", () => {
     expect(screen.queryByRole("columnheader", { name: "Earlier" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Table" }));
     expect(screen.getByRole("columnheader", { name: "Earlier" })).toBeInTheDocument();
-    expect(screen.getByRole("cell", { name: "3.2x (FY2025)" })).toBeInTheDocument();
-    expect(screen.getByRole("cell", { name: "3.8x (FY2026)" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "3.20x (FY25)" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "3.80x (FY26)" })).toBeInTheDocument();
   });
 
   it("shows published calendar events under Dates to watch and keeps their evidence link", async () => {

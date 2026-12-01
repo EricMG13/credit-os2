@@ -394,7 +394,7 @@ it("renders a published time lane and relationship without inferring exact dates
     />,
   );
   const event = within(screen.getByRole("figure", { name: "Maturities" }));
-  expect(event.getByText(/2028-Q2 · quarter/)).toBeInTheDocument();
+  expect(event.getByText(/Q2-28 · quarter/)).toBeInTheDocument();
   const map = within(screen.getByRole("figure", { name: "legal entities" }));
   expect(map.getByRole("list", { name: "Connection key" })).toHaveTextContent(
     "guarantees debt for",
@@ -498,12 +498,12 @@ it("draws dated points and coarse intervals as year markers and dated rows with 
   );
   const markers = within(screen.getByRole("group", { name: "Events by year" }));
   const rows = within(screen.getByRole("group", { name: "Events in date order" }));
-  const point = markers.getByRole("button", { name: /Bond retired.*2028-03-31.*day/ });
-  const range = markers.getByRole("button", { name: /Refinancing scenario.*2028-Q2.*quarter/ });
+  const point = markers.getByRole("button", { name: /Bond retired.*31 Mar 2028.*day/ });
+  const range = markers.getByRole("button", { name: /Refinancing scenario.*Q2-28.*quarter/ });
   expect(point).toHaveAttribute("data-event-category", "Historical");
   expect(range).toHaveAttribute("data-event-category", "Scenario");
-  expect(rows.getByText("2028-03-31 · day")).toBeInTheDocument();
-  expect(rows.getByText("2028-Q2 · quarter")).toBeInTheDocument();
+  expect(rows.getByText("31 Mar 2028 · day")).toBeInTheDocument();
+  expect(rows.getByText("Q2-28 · quarter")).toBeInTheDocument();
 });
 
 it("draws each named node once and connects published parallel, return and self edges", () => {

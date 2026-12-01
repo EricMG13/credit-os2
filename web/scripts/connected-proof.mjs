@@ -788,7 +788,7 @@ async function checkCalendar(report, artifacts, channel, page) {
   // the year grouping and category toggles, and shows the events table in its own tile.
   const scenario = events.getByRole("group", { name: "Scenario lane", exact: true });
   const marker = scenario
-    .getByRole("button", { name: /Synthetic review, 2025-Q3, quarter/u })
+    .getByRole("button", { name: /Synthetic review, Q3-25, quarter/u })
     .first();
   await marker.waitFor();
   assert.equal(await marker.getAttribute("data-event-category"), "Scenario");
