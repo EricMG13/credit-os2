@@ -518,4 +518,22 @@ describe("Signal <-> Library bridge", () => {
     await screen.findByRole("heading", { level: 1, name: "Corvane Packaging" });
     expect(content().queryByRole("link", { name: "Open in Library" })).toBeNull();
   });
+
+  it("shows a non-Admin's issuer rows the Library issuer read-only, never the stored key (R17-38)", async () => {
+    serveWithLibrary();
+    showLive("#/signal/main/settings/issuers");
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    const row = (name: string) => {
+      const found = screen.getByText(name, { selector: "b" }).closest("li");
+      if (found === null) throw new Error(`no row for ${name}`);
+      return within(found);
+    };
+    await waitFor(() => {
+      expect(row("Tessaly Telecom").getByText(/^Library:/)).toHaveTextContent(
+        "Library: Tessaly Telecom · Full credit assessment · 15 Nov 2026",
+      );
+    });
+    expect(row("Halvorsen Marine").getByText("Library: not linked")).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/id:tessaly|Library key|No library key/);
+  });
 });

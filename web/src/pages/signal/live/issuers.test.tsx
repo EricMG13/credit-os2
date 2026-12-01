@@ -263,10 +263,10 @@ describe("the way to the Library", () => {
       await title("Tessaly Telecom");
       expect(content().getByRole("link", { name: "Open in Library" })).toHaveAttribute("href", "/");
       expect(links().filter((href) => /javascript|evil|data:/i.test(href))).toEqual([]);
-      // Settings shows the key as text, for an Admin to correct (R17-29).
+      // Settings never shows the stored key as text (R17-38).
       await go("#/signal/main/settings/issuers");
       await title("Settings");
-      expect(content().getByText(key)).toBeInTheDocument();
+      expect(content().queryByText(key)).toBeNull();
       expect(links().filter((href) => /javascript|evil|data:/i.test(href))).toEqual([]);
     },
   );

@@ -44,7 +44,7 @@ function isReply(value: unknown): value is Reply {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** "30 Sep 2024" for the catalogue's "2024-09-30", the same in every browser; other text as written. */
-function shortDate(text: string): string {
+export function shortDate(text: string): string {
   const found = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
   const month = found === null ? undefined : MONTHS[Number(found[2]) - 1];
   return found === null || month === undefined

@@ -9,14 +9,18 @@ import { useCallback, useRef, useState } from "react";
 import { Plus } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { useSignalActions } from "../actions";
-import { useRefreshLibraryLinks } from "../live/libraryBridge";
+import {
+  useHasLibraryBridge,
+  useLibraryIssuer,
+  useRefreshLibraryLinks,
+} from "../live/libraryBridge";
 import { FIGURE } from "../parts/classes";
 import { useOpener } from "../parts/focus";
 import { FormDialog, type FormField, type FormValues } from "../parts/FormDialog";
 import { Tags } from "../parts/Tags";
 import type { SignalSettingsIssuer } from "../slice";
 import { writes, type IssuerForm } from "../writes";
-import { LibraryCell, UNLINKED_KEY, useIssuerLinks, type IssuerLinks } from "./IssuerLinks";
+import { LibraryCell, shortDate, useIssuerLinks, type IssuerLinks } from "./IssuerLinks";
 import { Section } from "./Section";
 import { SampleReason, useSampleOff } from "./SampleReason";
 
@@ -118,7 +122,26 @@ function IssuerDialog({
   );
 }
 
-/** A stored code (the SEC number, the library key) with its label, or the words saying there is none. */
+/** A non-Admin's read-only Library line: the linked Library issuer's name, pathway and date, or none; never the stored key. Nothing where no Library is reachable (the design-reference app). */
+function ReadOnlyLibrary({ name }: { name: string }) {
+  const bridge = useHasLibraryBridge();
+  const found = useLibraryIssuer(name);
+  if (!bridge) return null;
+  return (
+    <span>
+      Library:{" "}
+      {found === null ? (
+        "not linked"
+      ) : (
+        <span className="text-text-secondary">
+          {[found.name, found.pathway, shortDate(found.date)].join(" · ")}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A stored code (the SEC number) with its label, or the words saying there is none. */
 function Code({ label, value, none }: { label: string; value: string | null; none: string }) {
   if (value === null) return <span>{none}</span>;
   return (
@@ -153,13 +176,7 @@ function Row({
         )}
         <p className="flex flex-wrap gap-x-4 gap-y-1 text-small text-text-tertiary">
           <Code label="SEC number" value={issuer.cik} none="No SEC number" />
-          {links === null && (
-            <Code
-              label="Library key"
-              value={issuer.libraryKey === UNLINKED_KEY ? null : issuer.libraryKey}
-              none={issuer.libraryKey === UNLINKED_KEY ? "Unlinked by an Admin" : "No library key"}
-            />
-          )}
+          {links === null && <ReadOnlyLibrary name={issuer.name} />}
         </p>
         {issuer.aiMatch && issuer.aiMatch.checked > 0 ? (
           <p className="text-small text-text-secondary">

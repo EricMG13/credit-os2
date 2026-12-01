@@ -15,9 +15,9 @@ const ISSUER = {
 } satisfies SignalSettingsIssuer;
 
 describe("IssuersSection", () => {
-  it("never shows the service's unlinked marker as a Library key", () => {
+  it("never shows the service's unlinked marker or a stored key as a Library key", () => {
     render(<IssuersSection issuers={[ISSUER]} filings={null} />);
-    expect(screen.getByText("Unlinked by an Admin")).toBeVisible();
+    expect(screen.queryByText("Unlinked by an Admin")).toBeNull();
     expect(document.body.textContent).not.toContain("(not linked)");
   });
 });
