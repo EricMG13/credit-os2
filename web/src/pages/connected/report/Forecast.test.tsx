@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
 import { buildReportView } from "../reportView";
+import { RunCharts } from "./RunCharts";
 import { Forecast } from "./Forecast";
 
 type View = ReturnType<typeof buildReportView>;
@@ -141,8 +142,7 @@ it("draws the designated run figure with a same-output trace even when no model 
       { id: "CP-2D", name: "Liquidity", state: "Not assessable", outputs: [withheld] },
     ],
   };
-  render(<Forecast view={view} run={run} />);
-  expect(screen.getByText(/No forecast model was published/)).toBeInTheDocument();
+  render(<RunCharts view={view} folder={run.folder} />); // G-31: chart tables moved to Evidence › Audit
   const row = within(chartRow("Debt maturities"));
   expect(row.getByRole("link", { name: "Source table" })).toHaveAttribute(
     "href",
@@ -185,7 +185,7 @@ it("spells out a ratio chart caption while retaining its stored x unit", () => {
     models: [],
     modules: [{ id: "CP-2G", name: "Forward credit model", state: "Delivered", outputs: [ratio] }],
   };
-  render(<Forecast view={view} run={run} />);
+  render(<RunCharts view={view} folder={run.folder} />); // G-31: chart tables moved to Evidence › Audit
   expect(within(chartRow("Interest cover")).getByText("x (times)")).toBeInTheDocument();
   expect(descriptor.unit).toBe("x");
   expect(table.rows[0]?.cells[2]).toBe("x");
@@ -206,7 +206,7 @@ it("shows the recorded build rejection and keeps its raw table in Evidence", () 
     models: [],
     modules: [{ id: "CP-4", name: "Legal terms", state: "Delivered", outputs: [returned] }],
   };
-  render(<Forecast view={view} run={run} />);
+  render(<RunCharts view={view} folder={run.folder} />); // G-31: chart tables moved to Evidence › Audit
   expect(within(chartRow("Figures")).getByText("Not established for this run")).toBeInTheDocument();
   expect(
     screen.getByText("The chart data did not fit the required table form, so no chart is drawn."),
@@ -276,7 +276,7 @@ it("draws the Forecast tiles for a published model in place of section jumps", (
     "Scope and limits",
   ])
     expect(screen.getByRole("region", { name })).toBeInTheDocument();
-  expect(document.getElementById("forecast-run-charts")).not.toBeNull();
+  expect(document.getElementById("forecast-run-charts")).toBeNull(); // G-31: chart tables moved to Evidence › Audit
   // The cases' figures and the model are drawn with their values: each case in the header's
   // switch, the selected case's cash proxy under it.
   const items = within(screen.getByRole("radiogroup", { name: "Case" })).getAllByRole("radio");
@@ -323,10 +323,10 @@ it("draws only the header and the run charts when no model was published", () =>
   expect(document.getElementById("forecast-cases")).toBeNull();
   expect(document.getElementById("forecast-model")).toBeNull();
   expect(document.getElementById("forecast-assumptions")).toBeNull();
-  expect(document.getElementById("forecast-run-charts")).not.toBeNull();
-  // The run's chart tables are drawn open, deep-linked or not.
-  const charts = () => screen.getByRole("region", { name: "Chart tables from this run" });
-  expect(charts()).toHaveTextContent("No charts were published for this run.");
+  expect(document.getElementById("forecast-run-charts")).toBeNull(); // G-31: chart tables moved to Evidence › Audit
+  // The run's chart tables are no longer drawn here, deep-linked or not.
+  const charts = () => screen.queryByRole("region", { name: "Chart tables from this run" });
+  expect(charts()).toBeNull(); // G-31: chart tables moved to Evidence › Audit
   rerender(<Forecast view={view} run={run} section="run-charts" />);
-  expect(charts()).toHaveTextContent("No charts were published for this run.");
+  expect(charts()).toBeNull(); // G-31: chart tables moved to Evidence › Audit
 });

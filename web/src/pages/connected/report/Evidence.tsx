@@ -32,6 +32,7 @@ import { EvidenceAuditDetails } from "./EvidenceAudit";
 import { EvidenceHandoffs } from "./EvidenceHandoffs";
 import { drawnSections, lineIsHidden } from "./evidenceDrawn";
 import { Disclosure } from "./evidenceKit";
+import { RunCharts } from "./RunCharts";
 import { EvidenceSources, sourceRowId, type SourceGroup } from "./EvidenceSources";
 import { Bento, Tile } from "./overview/Tile";
 import { TraceSplit } from "./TraceSplit";
@@ -829,6 +830,15 @@ export function ReportEvidence(props: EvidenceProps) {
               <AuditRecord {...props} module={module} recordTarget={recordTarget} />
             )}
           </EvidenceAuditDetails>
+        )}
+        {tab === "audit" && props.view && !module && (
+          <div
+            id="evidence-run-charts"
+            tabIndex={-1}
+            className="cs-mod-card min-w-0 scroll-mt-4 rounded-ds-lg border border-border-subtle bg-surface-card p-5 focus:outline-2 focus:outline-offset-2 focus:outline-focus sm:p-6 lg:col-span-12"
+          >
+            <RunCharts view={props.view} folder={run.folder} />
+          </div>
         )}
       </Bento>
     </div>
