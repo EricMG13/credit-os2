@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-01 — CP-8 history stack ledger (PRs #300–#303, integrated on `claude/cp8-history-wiring`)
+
+Owner (2026-12-01): merge #300–#303; size over cap approved; confidence-review, rewrite-tournament,
+sweep, the separate /code-review and the Impeccable critique waived for this stack only. Integrated
+with main c21970951 (merge commit; `.importlinter` keeps `owners.cpos_history` and
+`owners.cpos_security_tables`). Rulings: `docs/rulings/2026-12-01-cp8-trajectory-lead-exemption.md`;
+the frozen key `tests/test_cp8_history_launch_publish.py` had its inputs (not outcomes) updated to
+main's format (diff against 28a851ef0 kept for the reviewer).
+
+- S1 (PR #300): agent=mx-feature fix-rounds=2+root-cause gates-first-pass=y.
+- S2 (PR #301): agent=mx-feature fix-rounds=2+root-cause+owner-extra gates-first-pass=n.
+- U (PR #302): agent=mx-feature fix-rounds=0 gates-first-pass=n.
+- S3 (PR #303): agent=mx-feature fix-rounds=1 gates-first-pass=n.
+- Integration (main merge, `_WORDED_AMOUNT`, trajectory Lead rule): agent=mx-feature fix-rounds=2 gates-first-pass=n (Opus re-review: worded-figure regression and prompt/checker Lead conflict, then an unchecked Lead line; PASS at 7b8ad1bc9; Lows L1 section-keyed Lead exemption and L2 three-capital currency code parked for the end batch).
+
 ## 2026-12-01 — Redo batch 1 ledger (PR #298, lands #280–#297)
 
 Owner: "Yes, land as one batch". Reviews ran on Opus (`opus55-reviewer`) in place of Fable (owner, 2026-11-26). Waived for this PR only (owner, 2026-12-01): confidence-review, rewrite-tournament, sweep discovery and /code-review. Builders of the original slices were OpenChamber sessions; the lines below are the review-fix tasks dispatched for this batch.
