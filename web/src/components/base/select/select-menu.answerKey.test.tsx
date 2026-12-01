@@ -5,8 +5,8 @@ import { SelectMenu } from "./select-menu";
 afterEach(cleanup);
 
 const options = [
-  { id: "a", label: "Alpha" },
-  { id: "b", label: "Beta" },
+  { value: "a", label: "Alpha" },
+  { value: "b", label: "Beta" },
 ];
 
 it("draws nothing without options", () => {
