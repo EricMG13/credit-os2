@@ -466,6 +466,75 @@ def link_story(db: sqlite3.Connection, story_id: int) -> list[int]:
     return found
 
 
+@dataclass(frozen=True)
+class LibraryIssuer:
+    """A Library issuer as linking sees it: the key the application links by, and the names and
+    identifiers the Library holds (Signal itself never reads the Library; the caller supplies it)."""
+
+    key: str
+    name: str
+    cik: str = ""
+    ticker: str = ""
+    aliases: tuple[str, ...] = ()
+
+
+def _plain_cik(text: str) -> str:
+    return text.lstrip("0") if text.isascii() and text.isdigit() and len(text) <= 10 else ""
+
+
+def _only(keys: set[str]) -> tuple[bool, str | None]:
+    """(decided, key): decided when the step found any Library issuer; its key when exactly one."""
+    return (True, next(iter(keys))) if len(keys) == 1 else (bool(keys), None)
+
+
+def link_key(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str | None:
+    """The Library key `issuer` is linked to, or None (unmatched). An explicit ``library_key``
+    wins. Otherwise the first step that finds a Library issuer decides: CIK, then ticker, then an
+    exact name or alias (case folded), never a fuzzy match. A step that finds two Library issuers
+    is ambiguous and leaves the issuer unmatched. Signal holds no ticker field, so the ticker step
+    reads the Signal issuer's aliases (they hold the ticker a writer gave) against the Library's
+    ticker, compared case folded."""
+    if issuer.library_key is not None:
+        return issuer.library_key
+    mine = _plain_cik(issuer.cik or "")
+    steps = (
+        {one.key for one in library if mine and _plain_cik(one.cik) == mine},
+        {
+            one.key
+            for one in library
+            if one.ticker and one.ticker.casefold() in {a.casefold() for a in issuer.aliases}
+        },
+        {
+            one.key
+            for one in library
+            if {p.casefold() for p in issuer.phrases}
+            & {p.casefold() for p in (one.name, *one.aliases)}
+        },
+    )
+    for keys in steps:
+        decided, key = _only(keys)
+        if decided:
+            return key
+    return None
+
+
+def unmatched(issuers_held: Sequence[Issuer], library: Sequence[LibraryIssuer]) -> list[Issuer]:
+    """The Signal issuers with no link (the admin's list), in the order given."""
+    return [one for one in issuers_held if link_key(one, library) is None]
+
+
+def set_library_key(db: sqlite3.Connection, issuer_id: int, key: str | None) -> None:
+    """Write (or clear, with None) an issuer's explicit library key; nothing else changes."""
+    old = get(db, issuer_id)
+    edit_issuer(
+        db,
+        issuer_id,
+        Form(old.name, old.aliases, old.cik, key),
+        "library link",
+        keep=frozenset({"aliases", "cik"}),
+    )
+
+
 def of_source(db: sqlite3.Connection, source_id: int) -> Issuer | None:
     """The issuer whose filing source this is, if any."""
     row = db.execute("SELECT * FROM issuers WHERE source_id=?", (source_id,)).fetchone()
