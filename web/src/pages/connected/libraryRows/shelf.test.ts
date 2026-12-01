@@ -88,11 +88,16 @@ const found = (date: string, name: string): NextEventState => ({
 });
 
 it("links each row to Coverage with its issuer key selected", () => {
-  const byName = Object.fromEntries(groups().map((group) => [group.newest.name, group]));
-  expect(coverageHref(byName["TransDigm Group Incorporated"]!)).toBe(
+  const byName = new Map(groups().map((group) => [group.newest.name, group]));
+  const of = (name: string) => {
+    const group = byName.get(name);
+    if (!group) throw new Error(`no row for ${name}`);
+    return group;
+  };
+  expect(coverageHref(of("TransDigm Group Incorporated"))).toBe(
     "/coverage?issuer=transdigm-group-incorporated",
   );
-  expect(coverageHref(byName["Northbridge Synthetic Group"]!)).toBe(
+  expect(coverageHref(of("Northbridge Synthetic Group"))).toBe(
     "/coverage?issuer=northbridge-synthetic-group",
   );
 });

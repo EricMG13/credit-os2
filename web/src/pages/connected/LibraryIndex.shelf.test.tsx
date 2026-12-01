@@ -116,10 +116,13 @@ it("draws the news count the reply carries and no count for an issuer it does no
   });
   render(<ConnectedApp path="/" mode="synthetic" />);
   await screen.findByRole("heading", { name: "Alpha Steel" });
-  const row = (name: string) =>
-    within(
-      screen.getAllByRole("listitem").find((li) => within(li).queryByRole("heading", { name }))!,
-    );
+  const row = (name: string) => {
+    const found = screen
+      .getAllByRole("listitem")
+      .find((li) => within(li).queryByRole("heading", { name }));
+    if (!found) throw new Error(`no row for ${name}`);
+    return within(found);
+  };
   expect(row("Alpha Steel").getByText("2")).toBeVisible();
   expect(row("Beta Foods").getByText("0")).toBeVisible();
   expect(row("Gamma Foods").queryByText(/^\d+$/)).toBeNull();

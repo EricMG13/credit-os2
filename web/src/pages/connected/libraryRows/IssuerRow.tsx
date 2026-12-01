@@ -127,7 +127,7 @@ function NextEventCell({ group, next }: { group: IssuerGroup; next: NextEventSta
     return <span className="text-xs text-[var(--cs-ink-secondary)]">Dates unavailable</span>;
   if (next.status === "none")
     return <span className="text-xs text-[var(--cs-ink-secondary)]">No upcoming date stated</span>;
-  if (next.status !== "found") return null;
+  if (!("event" in next)) return null;
   const { event } = next;
   return (
     <div className="flex min-w-0 flex-col gap-0.5">

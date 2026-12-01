@@ -4,7 +4,7 @@ import { comparePublishedAt, type IssuerGroup } from "./group";
 import type { NextEventState } from "./nextEvent";
 
 /** What Signal says about one issuer's news: only the fields a shelf row reads. */
-export type ShelfNews = {
+type ShelfNews = {
   count7d: number;
   flag: string | null;
   latest: { headline: string; date: string } | null;
@@ -27,7 +27,7 @@ export const GROUPS: readonly { value: GroupBy; label: string }[] = [
 ];
 
 /** The issuer's Library key, as the service keys its news and Coverage: the issuer key, else the folder. */
-export const libraryKeyOf = (group: IssuerGroup) => group.key.replace(/^(?:issuer|folder):/, "");
+const libraryKeyOf = (group: IssuerGroup) => group.key.replace(/^(?:issuer|folder):/, "");
 
 /** The row's "View in Coverage" address, with the issuer selected (R16 reads `issuer`). */
 export const coverageHref = (group: IssuerGroup) =>

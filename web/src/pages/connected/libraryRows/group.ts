@@ -53,7 +53,7 @@ export type IssuerGroup = {
 };
 
 /** One run's state: no published record, a test preview, a partial or non-assessment report, or delivered. */
-export function runStateOf(run: LibraryRun | undefined, preview: boolean): RunState {
+function runStateOf(run: LibraryRun | undefined, preview: boolean): RunState {
   if (!run) return "No report published";
   if (preview) return "Test preview";
   const partial =

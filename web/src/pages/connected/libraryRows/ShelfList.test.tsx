@@ -135,8 +135,13 @@ function draw(shelf: ShelfIndex, sort: SortBy = "issuer", groupBy: GroupBy = "no
   );
 }
 
-const rowOf = (name: string) =>
-  screen.getAllByRole("listitem").find((item) => within(item).queryByRole("heading", { name }))!;
+const rowOf = (name: string) => {
+  const row = screen
+    .getAllByRole("listitem")
+    .find((item) => within(item).queryByRole("heading", { name }));
+  if (!row) throw new Error(`no row for ${name}`);
+  return row;
+};
 
 it("draws one row per issuer with ticker, sector, latest report pathway, period and state, Open and View in Coverage", () => {
   draw(index());
@@ -207,7 +212,10 @@ it("opens a row to all its runs across pathways, each with its state and its own
     within(halden).getByRole("region", { name: "Runs, Halden Aerostructures" }),
   ).getAllByRole("listitem");
   expect(runs).toHaveLength(2);
-  const [newer, older] = runs.map((run) => within(run));
+  const [first, second] = runs;
+  if (!first || !second) throw new Error("expected two runs");
+  const newer = within(first);
+  const older = within(second);
   expect(newer.getByText("Full credit assessment")).toBeVisible();
   expect(newer.getByText("Delivered")).toBeVisible();
   expect(newer.getByRole("link", { name: /^Changes/ })).toHaveAttribute(

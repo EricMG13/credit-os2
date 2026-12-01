@@ -354,7 +354,7 @@ function useLibrary() {
       (index) => {
         if (controller.signal.aborted) return;
         retryingRef.current = false;
-        setValue(index as ShelfIndex | null);
+        setValue(index);
         setProblem(undefined);
         setRetrying(false);
       },
