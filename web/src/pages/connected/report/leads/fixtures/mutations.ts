@@ -109,7 +109,7 @@ const addColumn = (
     }),
   );
 
-const OUTSIDE = "Not supplied: outside the comparison scope";
+export const OUTSIDE = "Not supplied: outside the comparison scope";
 const NOTE = "Test mutation: a third period.";
 
 /**

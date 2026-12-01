@@ -263,11 +263,11 @@ export function periodStrip(entry: OutputEntry): PeriodStrip {
 }
 
 /**
- * The caption line that stands in for the Periods tile when the figures state at most two periods,
- * each of the annual kind with numbers in every figure and no stated gap: "Each figure in its
- * stated period: FY2023, FY2024". Null when the full strip is needed (three or more periods, a
+ * The caption line drawn when the figures state at most two periods, each of the annual kind
+ * with numbers in every figure and no stated gap: "Each figure in its stated period: FY2023,
+ * FY2024". Null when the full strip is needed (three or more periods, a
  * period of another kind, a period stated only or partly as gaps, or a table whose periods cannot
- * be read).
+ * be read): no caption is drawn in those cases.
  */
 export function periodsCaption(entry: OutputEntry): string | null {
   const strip = periodStrip(entry);
