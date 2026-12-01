@@ -18,6 +18,12 @@ import {
 
 type Point = { key: string; name: string; x: string; y: string; xUnit: string; yUnit: string };
 
+/** A reduced fraction ("9/10", "-3/4", "5") as a position; the exact text is what the fit returned. */
+function exactNumber(text: string): number {
+  const [top = "0", bottom = "1"] = text.split("/");
+  return Number(top) / Number(bottom);
+}
+
 const W = 720;
 const H = 380;
 const PAD = { left: 64, right: 24, top: 20, bottom: 48 };
@@ -160,8 +166,8 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
               <line
                 x1={sx(x0)}
                 x2={sx(x1)}
-                y1={sy(Number(fit.slope) * x0 + Number(fit.intercept))}
-                y2={sy(Number(fit.slope) * x1 + Number(fit.intercept))}
+                y1={sy(exactNumber(fit.slopeExact) * x0 + exactNumber(fit.interceptExact))}
+                y2={sy(exactNumber(fit.slopeExact) * x1 + exactNumber(fit.interceptExact))}
                 className="cs-cov-fit"
               />
             )}

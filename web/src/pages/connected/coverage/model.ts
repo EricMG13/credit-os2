@@ -443,7 +443,7 @@ export function deltaOf(
     const before = dec(prior.text);
     if (before === null) continue;
     const found = trendOf(
-      fieldLabel,
+      field,
       { value: now.value, period: now.fact.period },
       { value: before, period: prior.period },
     );
