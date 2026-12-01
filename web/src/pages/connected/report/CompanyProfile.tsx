@@ -1,6 +1,6 @@
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import { blocked, evidencePath, type OutputEntry } from "../publishedReport";
-import { citesSource, proseWithoutMachinery } from "./moduleRecordsModel";
+import { citesFileOrPage, proseWithoutMachinery } from "./moduleRecordsModel";
 import { DESCRIPTION, filled, profileCell, registerRow } from "./IdentityBand";
 import { PublishedSource } from "./PublishedTrace";
 
@@ -37,7 +37,7 @@ function sectorOf(entry: OutputEntry, pathway?: string | null) {
       ? { text: registered, line: register.row.line }
       : profileCell(entry, "Sector and segments");
   const text =
-    sector?.text && !citesSource(sector.text) && proseWithoutMachinery(sector.text, pathway);
+    sector?.text && !citesFileOrPage(sector.text) && proseWithoutMachinery(sector.text, pathway);
   return text ? { text, line: sector.line } : undefined;
 }
 
@@ -68,7 +68,7 @@ export function CompanyProfile({
     return <p className="pt-1 text-small text-text-tertiary">{ON_SELECTED}</p>;
   const { described, sector } = profile;
   const shown =
-    described && !citesSource(described.text) && proseWithoutMachinery(described.text, pathway);
+    described && !citesFileOrPage(described.text) && proseWithoutMachinery(described.text, pathway);
   const referenced = described !== undefined && !shown;
   return (
     <div className="flex min-w-0 flex-col gap-1 pt-1">

@@ -263,7 +263,7 @@ function holdFigures(text: string) {
 }
 
 /** Whether a text cites a source file or page, a figure before a magnitude word not counted. */
-export const citesSource = (text: string) => containsReference(holdFigures(text).masked);
+export const citesFileOrPage = (text: string) => containsReference(holdFigures(text).masked);
 
 /** The title without its cited source: a parenthesised reference, then a trailing clause that
  * cites one, then any word that is one. */
