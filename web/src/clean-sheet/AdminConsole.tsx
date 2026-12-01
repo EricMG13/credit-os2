@@ -10,6 +10,8 @@ import {
 } from "../pages/connected/api";
 import { CleanErrorState, InlineLimitation } from "./Limitations";
 import { formatCapUsd } from "./opsData";
+import { readAccount } from "../pages/connected/account";
+import { useResource } from "../pages/connected/useResource";
 
 type ContextSnapshot = {
   caps: Record<string, string>;
@@ -27,6 +29,19 @@ type Shortcut = {
 function runtimeModeLabel(mode: Mode, readOnly: boolean): string {
   if (readOnly) return "Read-only preview";
   return mode === "live" ? "Live service" : "Synthetic (no-cost test)";
+}
+
+function MarketFileShortcut() {
+  const { value } = useResource(readAccount);
+  if (value?.profile_type !== "admin") return null;
+  return (
+    <a
+      href="/settings#market-file"
+      className="self-start rounded-ds-sm text-small font-semibold text-text-link hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+    >
+      Market file settings
+    </a>
+  );
 }
 
 /**
@@ -124,6 +139,8 @@ export function AdminConsole({
           </p>
         </div>
       </header>
+
+      {signIn && mode === "live" && !readOnly && <MarketFileShortcut />}
 
       {readOnly && (
         <InlineLimitation tone="warning" label="Read-only preview">
