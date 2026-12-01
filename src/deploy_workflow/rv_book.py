@@ -8,8 +8,10 @@ is `RvValue(None)`, never zero; an error token or unreadable text keeps its text
 from __future__ import annotations
 
 import logging
+import lzma
 import re
 import sys
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
@@ -145,7 +147,7 @@ _ERROR_CODES = frozenset(
         "#PYTHON!",
     }
 )
-_NOT_AVAILABLE = re.compile(r"#N/?A(?: [A-Za-z ]+)?", re.IGNORECASE)
+_NOT_AVAILABLE = re.compile(r"#N/?A(?: [A-Za-z. ]+)?", re.IGNORECASE)
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]{1,3})?")
 _PARSE_ERRORS = (
     BadZipFile,
@@ -156,7 +158,10 @@ _PARSE_ERRORS = (
     IndexError,
     ValueError,
     RuntimeError,
+    TypeError,
+    lzma.LZMAError,
 )
+_MAX_HEADER_TEXT = 64  # no header form is longer, however its spaces are written
 _BLANK = workbook.Cell("")
 _NO_LIMIT = sys.maxsize
 
@@ -224,7 +229,7 @@ class RvBookRead:
         for found in self.tabs:
             if found.result.startswith(HEADER_CHANGED):
                 lines.append(f"{HEADER_CHANGED}{found.tab}, {found.result[len(HEADER_CHANGED) :]}")
-            elif found.kept and found.result in (TAB_NOT_FOUND, NO_ISSUER_TABLE):
+            elif found.kept and found.result in (TAB_NOT_FOUND, NO_ISSUER_TABLE, PEER_LAYOUT):
                 lines.append(f"{HEADER_CHANGED}{found.tab}, {found.result}")
         return tuple(lines)
 
@@ -248,6 +253,8 @@ def _is_error(text: str) -> bool:
 
 
 def _shown(cell: workbook.Cell) -> str:
+    if (cell.date_format or cell.percent_format) and not _DECIMAL.fullmatch(cell.text):
+        return cell.text
     if cell.date_format:
         day = workbook.read_date(cell)
         return cell.text if day is None else day.isoformat()
@@ -255,7 +262,7 @@ def _shown(cell: workbook.Cell) -> str:
 
 
 def _number(cell: workbook.Cell) -> RvValue:
-    if cell.date_format:
+    if cell.date_format or (cell.percent_format and not _DECIMAL.fullmatch(cell.text)):
         return RvValue(None, token=cell.text)
     shown = workbook.percent_text(cell.text, None) if cell.percent_format else cell.text
     shown = shown.removesuffix("%") if cell.percent_format else shown
@@ -272,7 +279,8 @@ def _value(name: str, cell: workbook.Cell) -> RvValue:
     if name in _NUMERIC:
         return _number(cell)
     if name == "Maturity":
-        day = workbook.read_date(cell)
+        bounded = not cell.date_format or _DECIMAL.fullmatch(cell.text) is not None
+        day = workbook.read_date(cell) if bounded else None
         return RvValue(None, token=cell.text) if day is None else RvValue(day)
     return RvValue(_shown(cell))
 
@@ -292,11 +300,15 @@ def _spans(cells: Sequence[workbook.Cell]) -> list[tuple[int, int]]:
     return spans
 
 
+def _fold(text: str) -> str:
+    return workbook.folded(text) if len(text) <= _MAX_HEADER_TEXT else ""
+
+
 def _classify(number: int, cells: Sequence[workbook.Cell], start: int, stop: int) -> _Header | None:
     columns = tuple(
         (position, _CANONICAL[key], cells[position].text)
         for position in range(start, stop)
-        if (key := workbook.folded(cells[position].text)) in _CANONICAL
+        if (key := _fold(cells[position].text)) in _CANONICAL
     )
     names = {name for _, name, _ in columns}
     if {"Rating", "# Issuers"} <= names:
@@ -307,7 +319,7 @@ def _classify(number: int, cells: Sequence[workbook.Cell], start: int, stop: int
         kind = "issuer"
     else:
         return None
-    texts = frozenset(workbook.folded(cells[i].text) for i in range(start, stop))
+    texts = frozenset(_fold(cells[i].text) for i in range(start, stop))
     return _Header(kind, number, start, stop, columns, texts)
 
 
@@ -321,17 +333,27 @@ def _headers(rows: workbook.Rows) -> list[_Header]:
     return found
 
 
+def _header_line(header: _Header) -> int:
+    return header.number
+
+
+def _row_line(row: tuple[int, list[workbook.Cell]]) -> int:
+    return row[0]
+
+
 def _body(
-    rows: workbook.Rows, header: _Header, headers: Sequence[_Header]
+    rows: workbook.Rows, header: _Header, later: Sequence[_Header]
 ) -> list[tuple[int, list[workbook.Cell]]]:
-    """The rows under a header: to the first blank row within its span, the next header row or
-    the sheet end."""
-    limit = min((h.number for h in headers if h.number > header.number), default=_NO_LIMIT)
+    """The rows under a header: to the first blank row within its span, the next header row whose
+    columns overlap this one's, or the sheet end. `later` holds the headers by row number."""
+    first = bisect_right(later, header.number, key=_header_line)
+    limit = next(
+        (h.number for h in later[first:] if h.start < header.stop and header.start < h.stop),
+        _NO_LIMIT,
+    )
     found: list[tuple[int, list[workbook.Cell]]] = []
     expected = header.number + 1
-    for number, cells in rows:
-        if number <= header.number:
-            continue
+    for number, cells in rows[bisect_right(rows, header.number, key=_row_line) :]:
         if number >= limit or number != expected:
             break
         if not any(_at(cells, i).text for i in range(header.start, header.stop)):
@@ -437,8 +459,8 @@ def _workbook_rows(raw: bytes) -> list[tuple[str, workbook.Rows]]:
         with workbook.reading(cached_formulas=True):
             titles = tuple(workbook.book(raw).sheets)
             return [(t, workbook.sheet_rows(raw, t, exact=True) or []) for t in titles]
-    except _PARSE_ERRORS as error:
-        raise MarketFileError("RV book could not be parsed.") from error
+    except _PARSE_ERRORS:
+        raise MarketFileError("RV book could not be parsed.") from None
 
 
 def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
@@ -449,11 +471,13 @@ def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
 
 def read_rv_book(path: str | Path, *, read_at: datetime) -> RvBookRead:
     """Read the workbook at an absolute `.xlsx` path, read-only. Raises MarketFileError."""
-    checked = market_file.validate_rv_book_path(path)
     try:
+        checked = market_file.validate_rv_book_path(path)
         raw = market_file._read_bytes(checked)
-    except OSError as error:
-        raise MarketFileError("RV book could not be opened read-only.") from error
+    except MarketFileError as error:
+        raise error from None
+    except OSError:
+        raise MarketFileError("RV book could not be opened read-only.") from None
     return parse_rv_book(raw, read_at=read_at)
 
 
