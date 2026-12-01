@@ -44,6 +44,12 @@ class GatewayConfig:
     attempt: str
     upstream: str
     api_key: str
+    worker_token: str = ""
+
+
+def _bearer(header: str) -> str:
+    scheme, _, token = header.partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else ""
 
 
 def configuration() -> GatewayConfig:
@@ -52,6 +58,7 @@ def configuration() -> GatewayConfig:
     run = os.environ.get("CREDIT_OS2_METERED_RUN", "").strip()
     attempt = os.environ.get("CREDIT_OS2_METERED_ATTEMPT", "").strip()
     key = os.environ.get("CREDIT_OS2_METERED_KEY", "").strip()
+    worker_token = os.environ.get("CREDIT_OS2_METERED_WORKER_TOKEN", "").strip()
     upstream = os.environ.get("CREDIT_OS2_METERED_UPSTREAM", "").strip() or OPENAI_V1
     if not run or not attempt or not key:
         raise ValueError("metered route requires run, attempt and key from the environment")
@@ -61,6 +68,7 @@ def configuration() -> GatewayConfig:
         attempt=attempt,
         upstream=upstream,
         api_key=key,
+        worker_token=worker_token,
     )
 
 
@@ -208,6 +216,7 @@ def handle_responses(
     *,
     forward: Any = None,
     read_key: Any = None,
+    presented_token: str = "",
 ) -> tuple[int, Any]:
     """Admit, forward and settle one ``/v1/responses`` request.
 
@@ -220,6 +229,9 @@ def handle_responses(
     effort = _request_effort(body)
     if not model:
         return 400, {"error": "request must carry a model"}
+    # Validate the worker's disposable credential before any spend is reserved or forwarded.
+    if cfg.worker_token and presented_token != cfg.worker_token:
+        return 401, {"error": "invalid worker credential"}
     try:
         with connect(cfg.db) as db:
             policy = load_metered_policy(db, cfg.run, model, effort)
@@ -410,7 +422,8 @@ def serve(port: int) -> None:
                 length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b""
                 body = json.loads(raw) if raw else {}
-                status, data = handle_responses(cfg, body)
+                presented = _bearer(self.headers.get("Authorization", ""))
+                status, data = handle_responses(cfg, body, presented_token=presented)
             except ValueError as exc:
                 status, data = 403, {"error": str(exc)}
             self._reply(status, data)
