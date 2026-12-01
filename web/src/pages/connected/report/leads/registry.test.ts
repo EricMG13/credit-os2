@@ -15,3 +15,12 @@ it("registers a lead for each Sources, Financials and Validation and decision mo
   ])
     expect(leadFor(code), code).toBeTypeOf("function");
 });
+
+it("registers Evidence validation on a fixed template", () => {
+  expect(leadFor("CP-5")?.slots?.map(({ title }) => title)).toEqual([
+    "Clearance",
+    "Remediation",
+    "Support and contradiction map",
+    "Findings",
+  ]);
+});
