@@ -494,7 +494,7 @@ def test_library_reply_survives_a_signal_store_that_is_not_a_database(
 def test_library_reply_survives_a_signal_store_of_a_later_schema_version(
     tmp_path: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """R18 pre-merge L1: a store a newer build migrated raises ``StoreError``, as for Coverage (R15-31)."""
+    """R18 pre-merge L1: a store a newer build migrated raises ``StoreError``, as in Coverage."""
     layout = publication(tmp_path / "pub", [("CP-2", "Stable.")])
     signal_root = tmp_path / "sig"
     _signal_store(signal_root, "issuer", stories=1)
