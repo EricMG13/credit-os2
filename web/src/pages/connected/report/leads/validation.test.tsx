@@ -417,7 +417,7 @@ describe("ClearanceLead", () => {
       "CP-5",
       path.resolve(import.meta.dirname, "fixtures", "cp5_tracked_pre_g16.md"),
     );
-    const { container } = render5(thin);
+    const { container } = render5(thin); // G-16: was render5(cp5Entry())
     expect(container.querySelectorAll("[data-pip]")).toHaveLength(0);
     expect(
       screen.getByText("This page could not read a list of gaps. It reads: nothing to report."),
@@ -738,9 +738,7 @@ describe("the replayed handoff's shapes", () => {
     render5(cp5(text("Clearance decision", REAL_CLEARANCE), REAL_GAPS));
     const tile = screen.getByRole("region", { name: "Clearance" });
     expect(within(tile).getAllByText("Fail").length).toBeGreaterThan(0);
-    expect(tile.textContent).toContain(
-      "Critical Issues: 1. Material Issues: 1. Minor Issues: 1. Committee Use: Blocked.",
-    );
+    expect(tile.textContent).toContain("Committee Use: Blocked."); // G-16: O-6, the written counts are not drawn
     expect(tile.textContent).not.toContain("could not read a clearance status");
   });
   it("reads the gaps register under the module's own headings, severity as written", () => {
@@ -774,6 +772,26 @@ it("reads the whole replayed handoff: its clearance sentence and its three gaps"
   expect(groups.slice(0, 3)).toEqual(["CRITICAL; Open", "MATERIAL; Open", "MINOR; Open"]);
   expect(groups).toHaveLength(7);
   expect(groups).toContain("Review boundary; no additional exception assigned");
+});
+
+it("draws no module-written severity count in the clearance card, in either view", () => {
+  render5(fixtureEntry("CP-5", path.resolve(import.meta.dirname, "fixtures", "cp5_tdg_replay.md")));
+  const tile = () => screen.getByRole("region", { name: "Clearance" });
+  const chips = () =>
+    Object.fromEntries(
+      [...tile().querySelectorAll("dt")].map((dt) => [
+        dt.textContent.trim(),
+        dt.nextElementSibling?.textContent.trim(),
+      ]),
+    );
+  const clean = () => {
+    expect(tile().textContent).not.toMatch(/(critical|material|minor) issues:\s*\d/i);
+    expect(tile().textContent).toContain("Committee Use: Blocked");
+  };
+  clean();
+  expect(chips()).toMatchObject({ Critical: "1", Material: "1", Minor: "5" });
+  fireEvent.click(within(tile()).getByRole("button", { name: /Table view: Clearance status/ }));
+  clean();
 });
 
 // The replayed handoff writes no contradictions register: its "Map: support and contradiction" table

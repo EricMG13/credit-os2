@@ -347,6 +347,18 @@ export function clearanceGap(entry: OutputEntry) {
   return value.kind === "gap" ? { line: status.line, reason: saidText(value) } : null;
 }
 
+/** A clause that states a severity count ("Critical Issues: 1."): a module-written count, never drawn. */
+const WRITTEN_COUNT =
+  /^(?:critical|material|minor|scope[- ]limit)\s+(?:issues|gaps)?\s*:\s*\d+\.?$/i;
+
+/** The clauses of a decision sentence after its status, in order, without the severity counts. */
+function withoutCounts(clauses: string) {
+  return (clauses.match(/[^.]+(?:\.|$)/g) ?? [])
+    .map((clause) => clause.trim())
+    .filter((clause) => clause !== "" && !WRITTEN_COUNT.test(clause))
+    .join(" ");
+}
+
 const DECISION = /^CLEARANCE DECISION:\s*([^.]+)\.\s*(.*)$/is;
 
 /** The module's one-sentence verdict ("CLEARANCE DECISION: Fail. Critical Issues: 1. …"), as written. */
@@ -357,7 +369,7 @@ function clearanceSentence(entry: OutputEntry): Clearance | null {
       const match = DECISION.exec(readParagraph(block.text).body.trim());
       const status = match?.[1] ? safeText(match[1].trim()) : null;
       if (!match || !status) continue;
-      const limit = safeText(match[2] ?? "");
+      const limit = safeText(withoutCounts(match[2] ?? ""));
       const next = blocks[at + 1];
       const after = next?.type === "text" ? safeText(readParagraph(next.text).body) : null;
       return {
