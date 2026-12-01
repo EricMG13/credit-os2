@@ -574,3 +574,70 @@ def test_a_dated_paragraph_may_hold_a_figure_free_qualitative_sentence(claim):
 )
 def test_a_qualitative_word_with_a_measure_run_or_figure_is_still_a_claim(claim):
     assert cp8_issues(_bottom_line(claim), HISTORY_PACK)
+
+
+def _key_findings(prose, basis="Run comparison"):
+    block = f"### Key findings\n\n{prose}\nBasis: {basis}\n\n"
+    return HANDOFF.replace("### Cross-run trajectory", block + "### Cross-run trajectory")
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "- **Leverage fell by 0.60x as EBITDA grew.** We view the credit as stronger.",
+        "- Current Total debt / EBITDA: 3.60x (FY2024).",
+        "**Leverage eased on higher EBITDA.** Current Total debt / EBITDA: 3.60x (FY2024).",
+        "**Current Total debt / EBITDA: 3.60x (FY2024).**",
+        "Leverage fell by 0.60x as EBITDA grew.",
+        "- Cash fell by 50 US$m.\n- Leverage fell by 0.60x, as EBITDA grew.",
+    ],
+)
+def test_ordinary_key_findings_forms_pass(prose):
+    assert cp8_issues(_key_findings(prose), HISTORY_PACK) == ()
+
+
+def test_a_register_effect_may_give_a_reason_after_a_pack_difference():
+    text = HANDOFF.replace(
+        "| New period | Leverage fell by 0.60x. |",
+        "| New period | Leverage fell by 0.60x as EBITDA grew. |",
+    )
+    assert text != HANDOFF
+    assert cp8_issues(text, HISTORY_PACK) == ()
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Leverage fell by 0.70x as EBITDA grew.",
+        "Leverage rose by 0.60x as EBITDA grew.",
+        "Net debt rose by 60.00 USD millions as borrowing grew.",
+        "Leverage fell by 0.60x to 3.10x.",
+        "Leverage fell by 0.60x as EBITDA grew by 25%.",
+        "Leverage fell by 0.60x as EBITDA doubled.",
+        "Leverage fell by 0.60x as cash rose.",
+        "Leverage fell by 0.60x as it had in the earlier run when it rose.",
+        "Current Total debt / EBITDA: 3.10x (FY2024).",
+    ],
+)
+@pytest.mark.parametrize("form", ["{}", "- {}", "- **{}**"])
+def test_a_continuation_or_marker_does_not_carry_an_unrecorded_claim(sentence, form):
+    assert cp8_issues(_key_findings(form.format(sentence)), HISTORY_PACK)
+
+
+@pytest.mark.parametrize(
+    "effect",
+    [
+        "Leverage fell by 0.70x as EBITDA grew.",
+        "Leverage fell by 0.60x as EBITDA reached 812.",
+        "Leverage fell by 0.60x as cash rose.",
+    ],
+)
+def test_a_register_effect_checks_every_figure_after_the_difference(effect):
+    text = HANDOFF.replace("| Leverage fell by 0.60x. |", f"| {effect} |")
+    assert text != HANDOFF
+    assert cp8_issues(text, HISTORY_PACK)
+
+
+def test_a_difference_with_a_reason_is_not_an_earlier_run_observation():
+    claim = "Leverage fell by 0.60x as EBITDA grew."
+    assert cp8_issues(_bottom_line(claim, "Credit view (CP-2), earlier run"), HISTORY_PACK)

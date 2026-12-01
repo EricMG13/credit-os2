@@ -1004,6 +1004,35 @@ def _word_claim(text: str) -> bool:
     )
 
 
+_LIST_MARKER = re.compile(r"^[-*+]\s+")
+
+
+def _unmarked(sentence: str) -> str:
+    return _LIST_MARKER.sub("", sentence.strip())
+
+
+def _opens_with_difference(claim: str, directions: set[str], labels: Iterable[str]) -> bool:
+    """Whether `claim` is a pack difference, alone or followed by a reason that makes no claim of
+    its own: no digit, no amount or run wording, no movement of a measure the pack names. The
+    difference itself stays under the passage checks. A difference the pack does not give is not
+    in `directions`."""
+    for stated in directions:
+        if not claim.casefold().startswith(stated):
+            continue
+        reason = claim[len(stated) :]
+        if not reason:
+            return True
+        moved = _DIRECTION.search(reason) or _SIGN_WORDS.search(reason)
+        if (
+            reason.startswith((" ", ","))
+            and not re.search(r"\d", reason)
+            and not _word_claim(reason)
+            and not (moved and _names(reason, labels))
+        ):
+            return True
+    return False
+
+
 def _immediate_statement_issue(
     sentence: str,
     cells: Mapping[str, Mapping[str, str]],
@@ -1012,16 +1041,20 @@ def _immediate_statement_issue(
     cited: set[str],
 ) -> str | None:
     """None leaves a sentence under the general checks. An empty issue proves its typed cell."""
-    text = sentence.strip().removesuffix(".")
+    text = _plain(_unmarked(sentence)).removesuffix(".")
     scope = _RUN_SCOPE.match(text)
     side = "prior" if sides == {"prior"} else "current"
     if scope:
         side = "current" if scope[1].lower() == "current" else "prior"
     claim = text[scope.end() :] if scope else text
     if side in sides:
-        if sentence in cited:
+        if _unmarked(sentence) in cited:
             return ""
-        if not scope and side == "current" and claim.casefold() in directions:
+        if (
+            not scope
+            and side == "current"
+            and _opens_with_difference(claim, directions, cells[side])
+        ):
             return None  # The existing difference rules also enforce withholding and sign.
         for label, cell in cells[side].items():
             for join in (": ", " is ", " was ", " stood at "):
@@ -1056,8 +1089,8 @@ def _cited_sentences(items: Sequence[str], sources: Mapping[tuple[str, str], str
             continue
         lines = sources.get(("prior" if earlier else "current", ref["code"]), "").splitlines()
         for indices, _ in _prose_paragraphs(lines):
-            paragraph = " ".join(lines[i].strip() for i in indices).removeprefix("- ")
-            sentences.update(_sentences(paragraph))
+            paragraph = " ".join(lines[i].strip() for i in indices)
+            sentences.update(_unmarked(sentence) for sentence in _sentences(paragraph))
     return sentences
 
 
@@ -1072,7 +1105,7 @@ def _register_claims(
         for row in rows:
             cells = row[2:] if title == LEDGER else row[-1:]
             for cell in cells:
-                prose = re.sub(r"^(?:Same definition|Not comparable):\s*", "", cell)
+                prose = re.sub(r"^(?:Same definition|Not comparable):\s*", "", _plain(cell))
                 for sentence in _sentences(prose):
                     if not _figures(sentence) or not re.search(
                         r"\b(?:current|prior|earlier|previous|by)\b", sentence, re.IGNORECASE
