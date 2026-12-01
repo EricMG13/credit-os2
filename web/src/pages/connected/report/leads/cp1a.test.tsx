@@ -223,54 +223,177 @@ it("draws no source reference or module code from a map edge or a dated event", 
   expect(tile.textContent).not.toMatch(/annual_report|CP-2A/);
 });
 
-it("draws the proof handoff's revenue mix cell by cell as written, a stated gap as the gap chip", () => {
+it("keeps the Northbridge revenue mix gap and the exact written row in its table", () => {
   render(<BusinessLead {...leadProps(proofHandoff("CP-1A"))} />);
-  const mix = screen.getByRole("region", { name: "Revenue mix" });
-  // Review 4, Q7: "Not supplied: …" is the one gap chip with its reason, never plain text.
-  const list = within(mix).getByRole("list", { name: "Revenue mix" });
-  const [observed] = within(list).getAllByRole("listitem");
-  if (!observed) throw new Error("revenue mix row missing");
-  expect(within(observed).getByText("Observed")).toBeVisible();
-  expect(within(observed).getByText("Not supplied")).toHaveClass("border-dashed");
-  expect(within(observed).getByText("Nothing to report")).toBeVisible();
-  expect(mix.textContent).not.toMatch(/Not supplied:/);
-  expect(within(observed).getByRole("link", { name: /Source for Observed/ })).toHaveAttribute(
+  const mix = within(screen.getByRole("region", { name: "Revenue mix" }));
+  expect(mix.getByText("The handoff does not state a complete segment mix.")).toBeVisible();
+  expect(mix.getByText("The handoff does not state a complete end-market split.")).toBeVisible();
+  fireEvent.click(mix.getByRole("button", { name: "Table" }));
+  const written = within(mix.getByRole("region", { name: "Revenue mix table" }));
+  expect(written.getByRole("columnheader", { name: "Item" })).toBeVisible();
+  expect(written.getByRole("rowheader", { name: "Observed" })).toBeVisible();
+  expect(written.getByRole("cell", { name: "Not supplied: nothing to report" })).toBeVisible();
+  expect(written.getByRole("link", { name: /Source for Observed/ })).toHaveAttribute(
     "href",
     expect.stringContaining("#evidence/"),
   );
-  expect(within(mix).queryByText(/could not read/)).toBeNull();
-  fireEvent.click(within(mix).getByRole("button", { name: "Table" }));
-  const table = within(mix).getByRole("region", { name: "Revenue mix table" });
-  expect(within(table).getByRole("columnheader", { name: "Item" })).toBeVisible();
-  expect(within(table).getByRole("rowheader", { name: "Observed" })).toBeVisible();
-  expect(
-    within(table).getByRole("cell", { name: "Not supplied: nothing to report" }),
-  ).toBeVisible();
 });
 
-// Beside the tall operating-model map sits the revenue mix; the dated history takes its own row.
-it("puts the revenue mix beside the operating-model map and the history across the last row", () => {
-  render(<BusinessLead {...leadProps(business({ op: OP, own: OWN, prose: true }))} />);
-  const map = screen.getByRole("region", { name: "Operating model to credit" });
-  expect(map.className).toMatch(/lg:col-span-8/);
-  const column = map.nextElementSibling as HTMLElement;
-  expect(column).toHaveClass("lg:col-span-4", "flex-col");
-  expect([...column.children].map((item) => item.getAttribute("aria-label"))).toEqual([
-    "Revenue mix",
-  ]);
-  const history = screen.getByRole("region", { name: "Issuer history" });
-  expect(history.className).toMatch(/lg:col-span-12/);
-  // A lone map after them takes the full row, and the history follows every map.
-  const own = screen.getByRole("region", { name: "Ownership and control" });
-  expect(own.className).toMatch(/lg:col-span-12/);
-  expect(own.compareDocumentPosition(history)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-});
-
-it("makes a first map that is only a gap one full row, the ownership map then heads the column", () => {
+it("puts the same four figures in reading order, including the operating model gap", () => {
   render(<BusinessLead {...leadProps(business({ own: OWN, prose: true }))} />);
-  const gap = screen.getByRole("region", { name: "Operating model to credit" });
-  expect(gap.className).toMatch(/lg:col-span-12/);
-  const own = screen.getByRole("region", { name: "Ownership and control" });
-  expect(own.className).toMatch(/lg:col-span-8/);
-  expect(own.nextElementSibling).toHaveClass("lg:col-span-4");
+  expect(
+    screen
+      .getAllByRole("region")
+      .map((region) => region.getAttribute("aria-label"))
+      .filter(
+        (name) =>
+          name &&
+          [
+            "Revenue mix",
+            "Ownership and control",
+            "Issuer history",
+            "Operating model to credit",
+          ].includes(name),
+      ),
+  ).toEqual([
+    "Revenue mix",
+    "Ownership and control",
+    "Issuer history",
+    "Operating model to credit",
+  ]);
+});
+
+const MIX_HEADERS = ["Business line", "Revenue mix", "Period", "Status", "Limitation", "Source"];
+
+function businessWithMix(rows: string[][]) {
+  const made = business();
+  made.sections.push(tableSection("revenue_business_mix", table(70, MIX_HEADERS, rows)));
+  return made;
+}
+
+it("shows reconciled segment and end-market rings, calculations and source addresses from the latest year", () => {
+  const show = leadProps(
+    businessWithMix([
+      [
+        "Power & Control",
+        "USD 3,941 million; prior USD 3,316 million",
+        "FY2024; FY2023",
+        "Documentary Fact",
+        "Includes acquisitions",
+        "Filing p.164",
+      ],
+      [
+        "Airframe",
+        "USD 3,809 million; prior USD 3,094 million",
+        "FY2024; FY2023",
+        "Documentary Fact",
+        "Includes acquisitions",
+        "Filing p.164",
+      ],
+      [
+        "Non-aviation",
+        "USD 190 million; prior USD 175 million",
+        "FY2024; FY2023",
+        "Documentary Fact",
+        "",
+        "Filing p.164",
+      ],
+      [
+        "Consolidated",
+        "USD 7,940 million; prior USD 6,585 million",
+        "FY2024; FY2023",
+        "Documentary Fact",
+        "",
+        "Filing p.164",
+      ],
+      [
+        "Commercial aftermarket / OEM / defense / non-aerospace",
+        "Approximately 31% / 27% / 40% / 2%",
+        "FY2024",
+        "Management estimates",
+        "",
+        "Filing p.9",
+      ],
+      [
+        "Proprietary / total aftermarket",
+        "Approximately 55% / 45%",
+        "FY2024",
+        "Management estimates",
+        "Overlapping lenses",
+        "Filing p.4",
+      ],
+    ]),
+  );
+  render(<BusinessLead {...show} />);
+  const tile = within(screen.getByRole("region", { name: "Revenue mix" }));
+  expect(tile.getByText("$7,940m")).toBeVisible();
+  expect(tile.getByText("+20.6% YoY")).toBeVisible();
+  const segments = tile.getByRole("region", { name: "Revenue by segment" });
+  expect(segments.querySelectorAll("circle")).toHaveLength(3);
+  expect(within(segments).getByText("$3,941m")).toBeVisible();
+  const endMarkets = tile.getByRole("region", { name: "Revenue by end market" });
+  expect(endMarkets.querySelectorAll("circle")).toHaveLength(4);
+  expect(within(endMarkets).getByText("≈31.0%")).toBeVisible();
+  expect(within(endMarkets).queryByText("Proprietary")).toBeNull();
+  const growth = within(tile.getByRole("region", { name: "Segment revenue growth" }));
+  expect(growth.getByText("+18.8% YoY")).toBeVisible();
+  expect(
+    growth.getByRole("link", { name: "Source for Power & Control revenue growth" }),
+  ).toHaveAttribute("href", expect.stringMatching(/-72$/));
+  fireEvent.click(tile.getByRole("button", { name: "Table" }));
+  expect(tile.getByRole("cell", { name: "Approximately 31% / 27% / 40% / 2%" })).toBeVisible();
+});
+
+it("keeps cross-currency parts and incomplete buckets out of the rings", () => {
+  render(
+    <BusinessLead
+      {...leadProps(
+        businessWithMix([
+          ["Segment A", "EUR 90 million", "FY2024", "", "", ""],
+          ["Segment B", "USD 10 million", "FY2024", "", "", ""],
+          ["Consolidated", "USD 100 million; prior USD 80 million", "FY2024; FY2022", "", "", ""],
+          ["Commercial / defense", "55% / 40%", "FY2024", "", "", ""],
+          ["Commercial / defense", "55% / 45%", "FY2025E", "", "", ""],
+        ]),
+      )}
+    />,
+  );
+  const mix = screen.getByRole("region", { name: "Revenue mix" });
+  expect(mix.querySelectorAll("circle")).toHaveLength(0);
+  expect(mix).not.toHaveTextContent("YoY");
+  expect(within(mix).getByText("$100m")).toBeVisible();
+});
+
+it("keeps fiscal end dates comparable and qualifiers visible, while refusing a second whole", () => {
+  const date = "FY2024 / 2024-09-30";
+  const current = `${date}; FY2023 / 2023-09-30`;
+  const rows = [
+    [
+      "Commercial segment",
+      "Approximately GBP 12 million; prior GBP 10 million",
+      current,
+      "",
+      "",
+      "",
+    ],
+    ["Consolidated", "Approximately GBP 12 million; prior GBP 10 million", current, "", "", ""],
+    ["Commercial OEM / defense", "60% / 40%", date, "", "Not mutually exclusive", ""],
+  ];
+  const { rerender } = render(<BusinessLead {...leadProps(businessWithMix(rows))} />);
+  const mix = within(screen.getByRole("region", { name: "Revenue mix" }));
+  expect(mix.getAllByText("≈£12m")).toHaveLength(2);
+  expect(mix.getAllByText("≈+20.0% YoY")).toHaveLength(2);
+  expect(
+    mix.getByRole("region", { name: "Revenue by end market" }).querySelector("circle"),
+  ).toBeNull();
+  rerender(
+    <BusinessLead
+      {...leadProps(
+        businessWithMix([...rows, ["Total revenue", "GBP 12 million", date, "", "", ""]]),
+      )}
+    />,
+  );
+  expect(
+    mix.getByRole("region", { name: "Revenue by segment" }).querySelector("circle"),
+  ).toBeNull();
 });
