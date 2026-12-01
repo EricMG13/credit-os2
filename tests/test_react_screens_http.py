@@ -152,3 +152,17 @@ def test_an_admin_links_and_unlinks_by_writing_the_library_key(tmp_path: Path) -
     assert linked["unmatched"] == []
     unlinked = post({"issuer": 1, "libraryKey": None})
     assert [u["id"] for u in unlinked["unmatched"]] == [1]
+
+
+def test_signal_linked_route_lists_the_link_keys_for_any_signed_in_account(tmp_path: Path) -> None:
+    root = tmp_path / "signal-root"
+    with store.open_db(root) as db:
+        issuers.add_issuer(db, Form("Alpha Holdings", library_key="lib-a"), "Mara L")
+        issuers.add_issuer(db, Form("Beta Holdings"), "Mara L")
+    with Live(root, signed_in=True) as app:
+        _, analyst = app.create_account_session("Mara A", "analyst")
+        assert call(app.server, "/connected/signal-linked")[0] == 401
+        status, body = _as(app, analyst, "/connected/signal-linked")
+        assert status == 200
+        assert body == {"linked": [{"name": "Alpha Holdings", "libraryKey": "lib-a"}]}
+        assert _as(app, analyst, "/connected/signal-linked", "POST", {})[0] == 405

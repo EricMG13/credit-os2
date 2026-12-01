@@ -379,3 +379,29 @@ def test_an_admin_unlinks_an_automatic_link_over_http_and_it_stays_unlinked(tmp_
     after = call("POST", {"issuer": 1, "libraryKey": None})
     assert after["linked"] == [] and [u["id"] for u in after["unmatched"]] == [1]
     assert call("GET")["linked"] == []
+
+
+def test_links_reply_says_how_each_link_was_made() -> None:
+    from deploy_workflow.signal.issuers import Issuer, LibraryIssuer, link_via
+
+    library = [
+        LibraryIssuer("a", "Alpha", cik="0000123456"),
+        LibraryIssuer("t", "Thor", ticker="THO"),
+    ]
+
+    def issuer(**more: object) -> Issuer:
+        base = {
+            "id": 1,
+            "name": "X",
+            "aliases": (),
+            "cik": None,
+            "library_key": None,
+            "source_id": None,
+        }
+        return Issuer(**{**base, **more})  # type: ignore[arg-type]
+
+    assert link_via(issuer(cik="0000123456"), library) == "CIK"
+    assert link_via(issuer(aliases=("tho",)), library) == "ticker"
+    assert link_via(issuer(name="Alpha"), library) == "name"
+    assert link_via(issuer(library_key="zz"), library) == "explicit"
+    assert link_via(issuer(name="Nobody"), library) is None

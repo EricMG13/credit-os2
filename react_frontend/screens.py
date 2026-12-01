@@ -41,6 +41,7 @@ PREFIX = "/connected/screens"
 NOTIFICATIONS = "/connected/notifications"
 READ = "/connected/notifications/read"
 LINKS = "/connected/signal-links"
+LINKED = "/connected/signal-linked"
 _MAX_BODY = 64 * 1024
 MARKET_MEASURES = ("dm", "spread", "yield")
 _AGENCY = {"moodys": "Moody's", "sp": "S&P", "fitch": "Fitch"}
@@ -621,11 +622,13 @@ def links_reply(
 ) -> http_base.Reply | None:
     """`/connected/signal-links`: GET the linked and unmatched Signal issuers (Admin); POST
     ``{"issuer": id, "libraryKey": key | null}`` to link or unlink one."""
-    if url.path != LINKS:
+    if url.path not in (LINKS, LINKED):
         return None
     if signal_root is None or not (signal_root / "signal" / "signal.db").is_file():
         raise http_base.refuse(404, "Signal is unavailable here.")
     person = _signed_in(account)
+    if url.path == LINKED:
+        return _linked_reply(handler, url, signal_root, library)
     if person.profile_type != "admin":
         raise http_base.refuse(403, "Only an Admin can link Signal issuers.")
     if url.query or url.fragment:
@@ -638,6 +641,7 @@ def links_reply(
             _write_link(db, handler.json_body(_MAX_BODY), held)
         listed = issuers.every(db)
     keys = {one.key: one.name for one in held}
+    by_id = {one.id: one for one in listed}
     linked = []
     for one in listed:
         key = issuers.link_key(one, held)
@@ -648,6 +652,8 @@ def links_reply(
         200,
         {
             "linked": linked,
+            # How each link was made, by Signal issuer id: explicit, CIK, ticker or name.
+            "via": {str(one["id"]): issuers.link_via(by_id[one["id"]], held) for one in linked},
             "unmatched": [
                 {"id": one.id, "name": one.name, "aliases": list(one.aliases), "cik": one.cik}
                 for one in issuers.unmatched(listed, held)
@@ -656,6 +662,32 @@ def links_reply(
                 {"key": k, "name": n}
                 for k, n in sorted(keys.items(), key=lambda p: p[1].casefold())
             ],
+        },
+    )
+
+
+def _linked_reply(
+    handler: http_base.Handler,
+    url: SplitResult,
+    signal_root: Path,
+    library: Callable[[], Sequence[issuers.LibraryIssuer]],
+) -> http_base.Reply:
+    """`/connected/signal-linked`: any signed-in account reads which Library key each linked Signal
+    issuer reaches (explicit or automatic), so Signal can show the Library's report beside it."""
+    if url.query or url.fragment:
+        raise http_base.refuse(400, "Invalid request.")
+    if handler.command != "GET":
+        raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET"})
+    held = list(library())
+    with closing(signal_store.open_db(signal_root)) as db:
+        listed = issuers.every(db)
+    found = [(one, issuers.link_key(one, held)) for one in listed]
+    return http_base.Reply(
+        200,
+        {
+            "linked": [
+                {"name": one.name, "libraryKey": key} for one, key in found if key is not None
+            ]
         },
     )
 

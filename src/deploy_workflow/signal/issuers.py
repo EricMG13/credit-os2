@@ -497,30 +497,48 @@ def link_key(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str | None:
     never a fuzzy match. A step that finds two Library issuers is ambiguous and leaves the issuer
     unmatched. Signal holds no ticker field, so the ticker step reads the Signal issuer's aliases
     (they hold the ticker a writer gave) against the Library's ticker, compared case folded."""
+    return _linked(issuer, library)[0]
+
+
+def link_via(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str | None:
+    """How `link_key` reached its key: "explicit", "CIK", "ticker" or "name"; None if unmatched."""
+    return _linked(issuer, library)[1]
+
+
+def _linked(issuer: Issuer, library: Sequence[LibraryIssuer]) -> tuple[str | None, str | None]:
     if issuer.library_key == UNLINKED:
-        return None  # an admin unlinked the automatic link
+        return None, None  # an admin unlinked the automatic link
     if issuer.library_key is not None:
-        return issuer.library_key
+        return issuer.library_key, "explicit"
     mine = _plain_cik(issuer.cik or "")
     steps = (
-        {one.key for one in library if mine and _plain_cik(one.cik) == mine},
-        {
-            one.key
-            for one in library
-            if one.ticker and one.ticker.casefold() in {a.casefold() for a in issuer.aliases}
-        },
-        {
-            one.key
-            for one in library
-            if {p.casefold() for p in issuer.phrases}
-            & {p.casefold() for p in (one.name, *one.aliases)}
-        },
+        (
+            "CIK",
+            {one.key for one in library if mine and _plain_cik(one.cik) == mine},
+        ),
+        (
+            "ticker",
+            {
+                one.key
+                for one in library
+                if one.ticker and one.ticker.casefold() in {a.casefold() for a in issuer.aliases}
+            },
+        ),
+        (
+            "name",
+            {
+                one.key
+                for one in library
+                if {p.casefold() for p in issuer.phrases}
+                & {p.casefold() for p in (one.name, *one.aliases)}
+            },
+        ),
     )
-    for keys in steps:
+    for via, keys in steps:
         decided, key = _only(keys)
         if decided:
-            return key
-    return None
+            return key, (via if key is not None else None)
+    return None, None
 
 
 def unlink(db: sqlite3.Connection, issuer_id: int) -> None:
