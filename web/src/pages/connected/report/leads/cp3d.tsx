@@ -1,11 +1,26 @@
 import { cx } from "@/utils/cx";
+import { displayNumber } from "@/utils/displayNumber";
+import { periodLabel } from "@/utils/periodLabel";
 import { ticks, type SourceTable } from "../../visuals/visualData";
 import { basisNotes, blockedReason, readFigureCell } from "../overview/figureData";
 import { Key } from "../overview/figureParts";
-import { Bento, Tile } from "../overview/Tile";
+import { Tile } from "../overview/Tile";
+import { handoffBlockAt } from "../../ReportContent";
+import { PublishedSource } from "../PublishedTrace";
 import { withDraws } from "./draws";
+import { slotSections } from "./foundation/financialSlots";
 import { clauses } from "./kit/reader";
-import { CompactGap, GapCell, KeyValues, LeadFigure, LeadGap, statedGap, Trace } from "./parts";
+import { slotPassages } from "./kit/slotContent";
+import {
+  CompactGap,
+  Disclosure,
+  GapCell,
+  KeyValues,
+  LeadFigure,
+  LeadGap,
+  statedGap,
+  Trace,
+} from "./parts";
 import {
   chartOf,
   uniqueColumnOf,
@@ -16,15 +31,16 @@ import {
   registerTable,
   rowName,
   drawsNothing,
-  withStatedUnit,
   statedInProse,
+  withStatedUnit,
 } from "./read";
-import type { LeadProps } from "./types";
+import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 import { ChartGap, writtenTable } from "./written";
 
 type Href = (line?: number) => string;
 
 const TITLE = "Yield against maturity";
+const DEFAULT = "Market-implied default";
 const COLUMNS = [
   "Instrument",
   "Maturity date",
@@ -32,6 +48,7 @@ const COLUMNS = [
   "Spread",
   "Quote date",
   "Source class",
+  "Reporting unit",
 ] as const;
 const DAY = 86_400_000;
 /** The fewest points a date axis is drawn for; fewer are a list of figures. */
@@ -83,14 +100,14 @@ function quoteTable(table: SourceTable): SourceTable {
 function quotes(table: SourceTable, sharedBasis: string) {
   const at = COLUMNS.map((name) => uniqueColumnOf(table, name));
   if (at.some((column) => column < 0)) return null;
-  const [name = 0, maturity = 1, yieldAt = 2, , , source = -1] = at;
+  const [name = 0, maturity = 1, yieldAt = 2, , , source = -1, unitAt = -1] = at;
   const basis = uniqueColumnOf(table, BASIS);
   const scope = table.rows.map((row) => row[yieldAt] ?? "");
   return table.rows.map((row, index) => {
-    const unit = row.at(-2) ?? "";
+    const unit = row[unitAt] ?? "";
     const cell = readerCellOf(readFigureCell(row[yieldAt] ?? "", scope, unit));
-    const sourceClass = row[source] ?? "";
-    const qualification = row[basis] ?? "";
+    const sourceClass = quoteDetail(row[source] ?? "");
+    const qualification = quoteDetail(row[basis] ?? "");
     const details = [
       ...new Set([
         /^last trade$/i.test(sourceClass) ? "" : sourceClass,
@@ -98,6 +115,9 @@ function quotes(table: SourceTable, sharedBasis: string) {
       ]),
     ].filter((text) => text && text !== CELL_IN_EVIDENCE);
     return {
+      instrument: row[name]?.trim() ?? "",
+      sourceClass: row[source]?.trim() ?? "",
+      observationBasis: row[basis]?.trim() ?? "",
       name: readerCell(row[name] ?? "") || "Instrument not stated",
       maturity: readerCell(row[maturity] ?? ""),
       day: dayOf(row[maturity] ?? ""),
@@ -112,6 +132,61 @@ function quotes(table: SourceTable, sharedBasis: string) {
 
 type Quote = NonNullable<ReturnType<typeof quotes>>[number];
 type Placed = Quote & { day: number; value: number };
+
+const DIFFERENT_BASES = "The yields have different quote bases and cannot be compared here.";
+
+/** Group only written, compatible observations. Instrument identity is the exact register key. */
+function comparisonGap(entry: LeadProps["entry"], candidates: readonly Placed[]) {
+  const [first] = candidates;
+  if (!first) return "No instrument has both a stated yield and a maturity date.";
+  const units = new Set(candidates.map(({ unit }) => unit));
+  if (units.size > 1) return "The yields are stated in more than one unit.";
+  if (units.has("")) return "A reporting unit was not stated for every yield.";
+  if (
+    candidates.some(
+      ({ sourceClass, observationBasis }) =>
+        sourceClass !== first.sourceClass || observationBasis !== first.observationBasis,
+    )
+  )
+    return DIFFERENT_BASES;
+
+  const register = registerTable(entry, "T3E.1", ["security_id", "currency", "quote_type"]);
+  if (!register) return null;
+  const instrumentAt = uniqueColumnOf(register, "security_id");
+  const currencyAt = uniqueColumnOf(register, "currency");
+  const typeAt = uniqueColumnOf(register, "quote_type");
+  const rowsByInstrument = new Map<string, string[] | null>();
+  for (const { cells } of register.rows) {
+    const instrument = cells[instrumentAt]?.trim();
+    if (instrument)
+      rowsByInstrument.set(instrument, rowsByInstrument.has(instrument) ? null : cells);
+  }
+  const bases = new Set<string>();
+  for (const { instrument } of candidates) {
+    const cells = rowsByInstrument.get(instrument);
+    const currency = cells?.[currencyAt]?.trim();
+    const quoteType = cells?.[typeAt]?.trim();
+    if (!currency || !quoteType || statedGap(currency) || statedGap(quoteType))
+      return "A currency and quote type could not be matched to every yield.";
+    bases.add(JSON.stringify([currency.toLowerCase(), quoteType.toLowerCase()]));
+  }
+  return bases.size > 1 ? DIFFERENT_BASES : null;
+}
+
+function curveGaps(entry: LeadProps["entry"]) {
+  const curve = registerTable(entry, "T3E.3", ["curve residual"]);
+  if (!curve) return [];
+  const residual = uniqueColumnOf(curve, "curve residual");
+  return curve.rows.flatMap(({ line, cells }) => {
+    const written = cells[residual] ?? "";
+    const explicit =
+      statedGap(written) ||
+      /\b(?:no fitted (?:issuer )?curve|fitted (?:issuer )?curve (?:is )?(?:not|unavailable))\b/i.test(
+        written,
+      );
+    return explicit ? [{ line, reason: quoteDetail(written) }] : [];
+  });
+}
 
 /** Why a quote is not placed, in the figure's place: its stated gap, or what the page could not read. */
 function Unplaced({ row }: { row: Quote }) {
@@ -223,24 +298,33 @@ function Scatter({ points, label }: { points: Placed[]; label: string }) {
   );
 }
 
+/** Compact a plain decimal percent. Other written number conventions retain their existing notation. */
+function yieldLabel({ cell, unit }: Placed) {
+  const decimal = /^([+-]?\d+(?:\.\d+)?)\s*%?$/.exec(cell.text)?.[1];
+  return decimal && unit === "%" ? displayNumber(decimal, unit) : withStatedUnit(cell.text, unit);
+}
+
 /** The placed instruments, numbered as on the plot, each with its maturity and stated yield. */
-function Points({ points }: { points: readonly Placed[] }) {
+function Points({ points, href }: { points: readonly Placed[]; href: Href }) {
   return (
     <ol aria-label="Instruments by maturity" className="flex min-w-0 flex-col">
       {points.map((point, at) => (
         <li
           key={point.index}
-          className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-baseline gap-2 border-t border-border-hairline py-2 first:border-t-0 first:pt-0"
+          className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto_auto] items-baseline gap-2 border-t border-border-hairline py-2 first:border-t-0 first:pt-0"
         >
           <span className="font-mono text-small text-text-tertiary">{at + 1}</span>
           <span className="flex min-w-0 flex-col">
             <span className="text-small wrap-anywhere text-text-primary">{point.name}</span>
-            <span className="font-mono text-caption text-text-tertiary">{point.maturity}</span>
+            <time dateTime={point.maturity} className="font-mono text-caption text-text-tertiary">
+              {periodLabel(point.maturity)}
+            </time>
             <QuoteDetails details={point.details} />
           </span>
           <span className="font-mono text-small font-medium text-text-primary tabular-nums">
-            {withStatedUnit(point.cell.text, point.unit)}
+            {yieldLabel(point)}
           </span>
+          <Trace href={href(point.line)} name={point.name} />
         </li>
       ))}
     </ol>
@@ -262,37 +346,105 @@ function sharedBasis(table: SourceTable) {
   return notes.size === 1 && note !== CELL_IN_EVIDENCE ? (note ?? "") : "";
 }
 
-function YieldFigure({ entry, href }: { entry: LeadProps["entry"]; href: Href }) {
-  // A chart the module wrote as prose only is the frame's, in the module's words.
-  if (statedInProse(entry, `Chart data: ${TITLE}`)) return null;
+function blockedYield(entry: LeadProps["entry"], href: Href, table: SourceTable | null) {
+  const written = table && writtenTable(quoteTable(table), href);
+  const bottom = entry.sections
+    .find(({ heading }) => heading === "Bottom line")
+    ?.blocks.find(({ type }) => type === "text");
+  return (
+    <LeadGap
+      span={12}
+      label={TITLE}
+      title={TITLE}
+      reason={`Not drawn. ${firstSentence(blockedReason(entry))}`}
+      trace={<Trace href={href(table?.line ?? bottom?.line)} name={TITLE} />}
+    >
+      {written && <Disclosure label={TITLE} summary="The table as written" table={written} />}
+    </LeadGap>
+  );
+}
+
+function yieldSlot(lead: LeadProps): ModuleSlotContent | null {
+  const { entry } = lead;
+  const href = leadHref(lead);
   const chart = chartOf(entry, TITLE);
+  const written = chart.state === "ready" || chart.state === "withheld" ? chart.table : null;
+  const declared = entry.output.chartGaps?.find(
+    ({ title, gap }) => title === TITLE && typeof gap === "string" && gap.trim(),
+  );
+  const line = written?.line ?? declared?.table;
+  const slot = { presentation: "tile", sectionLines: slotSections(entry, [line]) } as const;
+  if (
+    chart.state === "gap" &&
+    declared &&
+    typeof declared.gap === "string" &&
+    handoffBlockAt(entry, declared.table)
+  ) {
+    return {
+      ...slot,
+      indicator: "gap",
+      content: (
+        <LeadGap
+          span={12}
+          label={TITLE}
+          title={TITLE}
+          reason={chart.reason}
+          trace={
+            <PublishedSource
+              name={TITLE}
+              href={href(declared.table)}
+              context={{
+                heading: TITLE,
+                statement: "",
+                details: [],
+                notes: { gaps: [declared.gap] },
+              }}
+            >
+              View source
+            </PublishedSource>
+          }
+        />
+      ),
+    };
+  }
+  if (drawsNothing(entry))
+    return { ...slot, indicator: "gap", content: blockedYield(entry, href, written) };
+  const heading = `Chart data: ${TITLE}`;
+  if (statedInProse(entry, heading)) return slotPassages(lead, [heading.toLowerCase()]);
+  if (chart.state === "absent") return null;
   const table = chart.state === "ready" ? quoteTable(chart.table) : null;
   const basis = table ? sharedBasis(table) : "";
-  const rows = table ? quotes(table, basis) : null;
+  const rows = chart.state === "ready" ? quotes(chart.table, basis) : null;
   if (!table || !rows)
-    return (
-      <ChartGap
-        chart={chart}
-        span={12}
-        label={TITLE}
-        title={TITLE}
-        href={href}
-        unread={NO_YIELDS}
-        absent={NO_YIELDS}
-      />
-    );
-  const candidates = rows
-    .flatMap((row): Placed[] =>
-      row.day !== null && row.cell.value !== null && row.cell.value >= 0
-        ? [{ ...row, day: row.day, value: row.cell.value }]
-        : [],
-    )
-    .sort((a, b) => a.day - b.day);
-  // One axis only for one unit: yields in two units are not placed against each other.
-  const units = new Set(candidates.map((row) => row.unit));
-  const placed = units.size === 1 ? candidates : [];
+    return {
+      ...slot,
+      indicator: "gap",
+      content: (
+        <ChartGap
+          chart={chart}
+          span={12}
+          label={TITLE}
+          title={TITLE}
+          href={href}
+          unread={NO_YIELDS}
+          absent={NO_YIELDS}
+        />
+      ),
+    };
+  const candidates: Placed[] = [];
+  const unplaced: Quote[] = [];
+  for (const row of rows) {
+    const {
+      day,
+      cell: { value },
+    } = row;
+    if (day !== null && value !== null && value >= 0) candidates.push({ ...row, day, value });
+    else unplaced.push(row);
+  }
+  const gap = comparisonGap(entry, candidates);
+  const placed = gap === null ? candidates.sort((a, b) => a.day - b.day) : [];
+  const curve = placed.length ? curveGaps(entry) : [];
   const unit = placed[0]?.unit ?? "";
-  const unplaced = rows.filter((row) => !candidates.some((point) => point.index === row.index));
   const reading = `Yield against maturity date${unit ? `, in ${unit}` : ""}. ${placed
     .map(
       (point) =>
@@ -300,7 +452,7 @@ function YieldFigure({ entry, href }: { entry: LeadProps["entry"]; href: Href })
     )
     .join(" ")}`;
   const axis = placed.length >= AXIS_FROM;
-  return (
+  const content = (
     <LeadFigure
       span={12}
       label={TITLE}
@@ -316,21 +468,29 @@ function YieldFigure({ entry, href }: { entry: LeadProps["entry"]; href: Href })
       trace={<Trace href={href(table.line)} name={TITLE} />}
       figure={
         <div className="flex min-w-0 flex-col gap-3">
-          {!placed.length ? (
-            <CompactGap>
-              {units.size > 1
-                ? "The yields are stated in more than one unit."
-                : "No instrument has both a stated yield and a maturity date."}
-            </CompactGap>
+          {gap ? (
+            <CompactGap>{gap}</CompactGap>
           ) : axis ? (
             <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <Scatter points={placed} label={reading} />
-              <Points points={placed} />
+              <Points points={placed} href={href} />
             </div>
           ) : (
-            <Points points={placed} />
+            <Points points={placed} href={href} />
           )}
-          {placed.length > 0 && <CompactGap>{CURVE_GAP}</CompactGap>}
+          {placed.length > 0 &&
+            (curve.length ? (
+              <ul aria-label="Issuer curve gaps" className="flex flex-col gap-1.5">
+                {curve.map(({ line: rowLine, reason }) => (
+                  <li key={rowLine} className="flex flex-wrap items-center gap-2">
+                    <CompactGap>{reason}</CompactGap>
+                    <Trace href={href(rowLine)} name="Issuer curve" />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <CompactGap>{CURVE_GAP}</CompactGap>
+            ))}
           {unplaced.length > 0 && (
             <ul aria-label="Instruments not placed" className="flex flex-col gap-1.5">
               {unplaced.map((row) => (
@@ -338,6 +498,7 @@ function YieldFigure({ entry, href }: { entry: LeadProps["entry"]; href: Href })
                   <span className="text-caption wrap-anywhere text-text-secondary">{row.name}</span>
                   <Unplaced row={row} />
                   <QuoteDetails details={row.details} />
+                  <Trace href={href(row.line)} name={row.name} />
                 </li>
               ))}
             </ul>
@@ -345,39 +506,66 @@ function YieldFigure({ entry, href }: { entry: LeadProps["entry"]; href: Href })
         </div>
       }
       table={writtenTable(table, href)}
-      notes={basis ? [basis] : units.size > 1 ? basisNotes(table) : []}
+      notes={basis ? [basis] : gap && candidates.length ? basisNotes(table) : []}
     />
   );
+  return {
+    ...slot,
+    sectionLines: slotSections(entry, [line, ...curve.map((row) => row.line)]),
+    indicator: gap ? "gap" : undefined,
+    content,
+  };
 }
 
+const ESTIMATE_HEADER = /^implied\b/i;
 const IMPLIED_FIELDS = [
   { name: "Model", test: /^model$/i },
   { name: "Horizon", test: /^horizon$/i },
   { name: "Recovery", test: /^recovery$/i },
-  { name: "Implied", test: /^implied\b/i },
+  { name: "Implied", test: ESTIMATE_HEADER },
 ] as const;
 
-function Implied({ entry, href }: { entry: LeadProps["entry"]; href: Href }) {
-  const label = "Market-implied default";
+/** A default estimate can be absent even when a model-boundary row is present. */
+const NO_ESTIMATE =
+  /^(?:[-–—]|N\/?A|NM|Not (?:supplied|calculable|calculated|applied|assessed|applicable|stated|available|reported)(?::.*)?)?$/i;
+
+function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
+  const { entry } = lead;
+  const href = leadHref(lead);
   const table = registerTable(entry, "T3E.5", ["model", "horizon"]);
-  if (!table?.rows.length)
-    return (
-      <LeadGap
-        span={12}
-        label={label}
-        title={label}
-        reason="This page could not read the market-implied default."
-      />
-    );
+  if (!table?.rows.length) return null;
+  const estimate = table.headers.findIndex((header) => ESTIMATE_HEADER.test(header.trim()));
+  const gap = table.rows.every(({ cells }) => NO_ESTIMATE.test((cells[estimate] ?? "").trim()));
+  const slot = {
+    presentation: "tile",
+    sectionLines: slotSections(entry, [table.line]),
+  } as const;
+  if (!gap && drawsNothing(entry))
+    return {
+      ...slot,
+      indicator: "gap",
+      content: (
+        <LeadGap
+          span={12}
+          label={DEFAULT}
+          title={DEFAULT}
+          reason={firstSentence(blockedReason(entry))}
+          trace={<Trace href={href(table.line)} name={DEFAULT} />}
+        />
+      ),
+    };
   const security = table.headers.findIndex((header) => /^security/i.test(header.trim()));
   const fields = IMPLIED_FIELDS.flatMap(({ name, test }) => {
     const at = table.headers.findIndex((header) => test.test(header.trim()));
     return at < 0 ? [] : [{ name: name === "Implied" ? (table.headers[at] ?? name) : name, at }];
   });
   const stacked = fields.some((field) => field.name.length > LONG_KEY);
-  return (
-    <Tile span={12} label={label} title={label} className="w-full self-start">
-      <ul aria-label={label} className="grid min-w-0 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+  const content = (
+    <Tile span={12} label={DEFAULT} title={DEFAULT} className="w-full self-start">
+      <ul
+        aria-label={DEFAULT}
+        className="grid min-w-0 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3"
+      >
         {table.rows.map(({ line, cells }, index) => {
           const name = rowName(security < 0 ? "" : readerCell(cells[security] ?? ""), index);
           return (
@@ -391,10 +579,14 @@ function Implied({ entry, href }: { entry: LeadProps["entry"]; href: Href }) {
                 </span>
                 <KeyValues
                   stacked={stacked}
-                  items={fields.map((field) => ({
-                    key: field.name,
-                    value: readerCell(cells[field.at] ?? ""),
-                  }))}
+                  items={fields.map((field) => {
+                    const value = readerCell(cells[field.at] ?? "");
+                    const missing = statedGap(value);
+                    return {
+                      key: field.name,
+                      value: missing ? <GapCell {...missing} /> : value || "–",
+                    };
+                  })}
                 />
               </span>
               <Trace href={href(line)} name={name} />
@@ -404,33 +596,17 @@ function Implied({ entry, href }: { entry: LeadProps["entry"]; href: Href }) {
       </ul>
     </Tile>
   );
+  return { ...slot, indicator: gap ? "gap" : undefined, content };
 }
 
 /** The module's first whole sentence: its reason for not being assessable, in its own words. */
 const firstSentence = (text: string) => text.split(/(?<=[.!?])\s+(?=[A-Z])/u)[0] ?? text;
 
+const SLOTS: readonly ModuleSlot[] = [
+  { id: "yield-against-maturity", label: TITLE, title: TITLE, read: yieldSlot },
+  { id: "market-implied-default", label: DEFAULT, title: DEFAULT, read: impliedSlot },
+];
+
 /** CP-3D: where the market prices the issuer's debt, and what that implies. */
-export const MarketLead = withDraws(
-  function MarketLead(props: LeadProps) {
-    const { entry } = props;
-    if (drawsNothing(entry))
-      return entry.output.parseError || chartOf(entry, TITLE).state === "absent" ? null : (
-        <Bento>
-          <LeadGap
-            span={12}
-            label={TITLE}
-            title={TITLE}
-            reason={`Not drawn. ${firstSentence(blockedReason(entry))}`}
-          />
-        </Bento>
-      );
-    const href = leadHref(props);
-    return (
-      <Bento>
-        <YieldFigure entry={entry} href={href} />
-        <Implied entry={entry} href={href} />
-      </Bento>
-    );
-  },
-  ["figures"],
-);
+export const MarketLead = withDraws(() => null, ["figures"]);
+MarketLead.slots = SLOTS;
