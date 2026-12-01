@@ -1,6 +1,6 @@
 import type { OutputEntry, Row, Table } from "../../publishedReport";
 import { latestReported, periodPlace, type ReportView } from "../../reportView";
-import { figureSource, type Cell } from "../overview/figureData";
+import { figureSource, unitOf, type Cell } from "../overview/figureData";
 import { stackRows, type StackRow } from "../overview/structureData";
 import { said } from "./validationData";
 
@@ -18,7 +18,8 @@ const tablesUnder = (entry: OutputEntry, headings: readonly string[]) =>
 
 /**
  * The entity chain of Legal & covenants: entities in first-seen order and each edge as written
- * (legal-entity map first, then intercreditor map). Null when neither map is in the handoff.
+ * (legal-entity map first, then intercreditor map). Null when neither map is in the handoff. (Unlike
+ * the other readers it reads each of the two maps; it does not treat a repeated map as absent.)
  */
 export function entityChain(entry: OutputEntry) {
   const tables = tablesUnder(entry, MAPS).filter((table) =>
@@ -32,7 +33,8 @@ export function entityChain(entry: OutputEntry) {
       const start = (row.cells[from ?? -1] ?? "").trim();
       const end = (row.cells[to ?? -1] ?? "").trim();
       const word = (row.cells[edge ?? -1] ?? "").trim();
-      if (!start || !end || !word) continue;
+      const stated = [from, edge, to].every((at) => said(row.cells[at ?? -1]).kind === "text");
+      if (!stated || !start || !end || !word) continue;
       for (const name of [start, end]) if (!entities.includes(name)) entities.push(name);
       links.push({ from: start, to: end, word, line: row.line });
     }
@@ -96,12 +98,13 @@ function netDebtFigures(entry: OutputEntry) {
 /**
  * The capital ladder: the same Debt stack table and descriptor Overview's "Capital structure by
  * rank" reads (`figureSource` then `stackRows`), grouped by the written Secured value, with CP-1's
- * Cash and Net debt for the latest period. Null when the stack is not there. No equity, EV or share.
+ * Cash and Net debt for the latest period. Null when the stack is not there, a duplicated stack
+ * table included (it is treated as absent). No equity, EV or share.
  */
 export function capitalLadder(view: ReportView) {
   const source = figureSource(view, "CP-1", "Debt stack", "Financial foundation");
   if (source.state !== "ready") return null;
-  const unit = typeof source.descriptor.unit === "string" ? source.descriptor.unit : "";
+  const unit = unitOf(source.descriptor);
   const rows = stackRows(source.table, source.descriptor, unit);
   if (!rows) return null;
   const groups: LadderGroup[] = [];

@@ -90,3 +90,19 @@ it("returns a stated cash gap with its reason, never zero", () => {
   const ladder = capitalLadder(viewOf(entry));
   expect(ladder?.cash).toMatchObject({ amount: null, gap: "cash not retained" });
 });
+
+it("skips a map row whose end or edge type is a stated gap", () => {
+  const entry = handoff("CP-4", "CP-4.md");
+  const rows = tableUnder(entry, "Map: legal entities").rows;
+  rows.push({
+    line: 900,
+    cells: ["Synthetic A", "x", "Not supplied: no edge", "Synthetic C", "p"],
+  });
+  rows.push({
+    line: 901,
+    cells: ["Synthetic A", "x", "Ownership", "Not supplied: no entity", "p"],
+  });
+  const chain = entityChain(entry);
+  expect(chain?.entities).toEqual(["Synthetic A", "Synthetic B"]);
+  expect(chain?.links).toHaveLength(2);
+});

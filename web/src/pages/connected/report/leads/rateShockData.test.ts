@@ -99,3 +99,18 @@ it("returns an all-in cover only under that explicit label", () => {
   calc.rows.push({ line: 999, cells: ["All-in cover", "x", "3.20x"] });
   expect(allInCover(entry)).toMatchObject({ text: "3.20x", line: 999 });
 });
+
+it("reads an all-in cover from the Amount column, not the Source Trace", () => {
+  const entry = proof();
+  tableUnder(entry, "T2F.4 - Floating-rate exposure").rows.push({
+    line: 998,
+    cells: ["All-in cover", "2.50x", "x", "Calculated", "x", "northbridge-filing.txt, line 9"],
+  });
+  expect(allInCover(entry)).toEqual({ text: "2.50x", line: 998 });
+});
+
+it("gives no figure when the labelled row's table has no value column", () => {
+  const entry = proof();
+  tableUnder(entry, "Gaps").rows.push({ line: 997, cells: ["All-in cover", "see note"] });
+  expect(allInCover(entry)).toBeNull();
+});
