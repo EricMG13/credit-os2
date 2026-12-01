@@ -20,7 +20,6 @@ import {
   groupIssuers,
   libraryChoices,
   matchesQuery,
-  RUN_STATES,
   sectorSlots,
   type IssuerGroup,
   type SectorSlot,
@@ -37,7 +36,7 @@ import {
 } from "./libraryRows/IssuerRow";
 import { asOfDate, shortAsOfDate } from "./runFigures";
 
-type LibraryFilters = { query: string; sector: string; pathway: string; state: string };
+type LibraryFilters = { query: string; sector: string; pathway: string };
 
 function filtersFromAddress(): LibraryFilters {
   const query = new URLSearchParams(window.location.search);
@@ -45,7 +44,6 @@ function filtersFromAddress(): LibraryFilters {
     query: query.get("q") ?? "",
     sector: query.get("sector") ?? "all",
     pathway: query.get("pathway") ?? "all",
-    state: query.get("state") ?? "all",
   };
 }
 
@@ -157,7 +155,6 @@ function FilterSelect({
 
 function MatchRuns({
   snapshot,
-  groups,
   rows,
   totalIssuers,
   hasFilters,
@@ -165,7 +162,6 @@ function MatchRuns({
   setFilters,
 }: {
   snapshot: LibraryIndex;
-  groups: IssuerGroup[];
   rows: IssuerGroup[];
   totalIssuers: number;
   hasFilters: boolean;
@@ -174,7 +170,6 @@ function MatchRuns({
 }) {
   const search = useRef<HTMLInputElement>(null);
   const { sectors, pathways } = libraryChoices(snapshot);
-  const states = RUN_STATES.filter((state) => groups.some((group) => group.state === state));
   const slots = sectorSlots(snapshot);
   const shownSectors = new Set(rows.map((group) => group.newest.sector).filter(Boolean));
   const fullLegend: LegendEntry[] = [...slots]
@@ -200,14 +195,13 @@ function MatchRuns({
     setFilters((previous) => ({ ...previous, ...change }));
   };
   const clearFilters = () => {
-    choose({ query: "", sector: "all", pathway: "all", state: "all" });
+    choose({ query: "", sector: "all", pathway: "all" });
     search.current?.focus();
   };
   const activeParts = [
     filters.query.trim() ? `search "${filters.query.trim()}"` : "",
     filters.sector !== "all" ? `sector ${filters.sector}` : "",
     filters.pathway !== "all" ? `pathway ${filters.pathway}` : "",
-    filters.state !== "all" ? `state ${filters.state}` : "",
   ].filter(Boolean);
   const activeFilterSummary = activeParts.length
     ? `Active filters (${activeParts.join(", ")}) returned 0 of ${String(totalIssuers)} ${totalIssuers === 1 ? "issuer" : "issuers"}.`
@@ -250,16 +244,6 @@ function MatchRuns({
             value={filters.pathway}
             onChange={(pathway) => {
               choose({ pathway });
-            }}
-          />
-        )}
-        {(states.length > 0 || filters.state !== "all") && (
-          <FilterSelect
-            label="State"
-            choices={states}
-            value={filters.state}
-            onChange={(state) => {
-              choose({ state });
             }}
           />
         )}
@@ -400,7 +384,6 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
       q: filters.query,
       sector: filters.sector,
       pathway: filters.pathway,
-      state: filters.state,
     };
     address.searchParams.delete("layout");
     for (const [key, value] of Object.entries(values)) {
@@ -481,30 +464,14 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
   const rows = groups.filter(
     (group) =>
       matchesQuery(group, filters.query) &&
-      (filters.sector === "all" || group.newest.sector === filters.sector) &&
-      (filters.state === "all" || group.state === filters.state),
+      (filters.sector === "all" || group.newest.sector === filters.sector),
   );
   const hasFilters =
-    filters.query.trim() !== "" ||
-    filters.sector !== "all" ||
-    filters.pathway !== "all" ||
-    filters.state !== "all";
-  const publishedCount = allGroups.filter((group) => Boolean(group.published)).length;
-  const summaryPill =
-    allGroups.length > 0
-      ? hasFilters
-        ? `${String(rows.length)} of ${String(allGroups.length)} ${allGroups.length === 1 ? "issuer" : "issuers"} match`
-        : `${String(allGroups.length)} ${allGroups.length === 1 ? "issuer" : "issuers"} · ${String(publishedCount)} published`
-      : null;
+    filters.query.trim() !== "" || filters.sector !== "all" || filters.pathway !== "all";
   return (
     <>
       <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--cs-border)] pb-2">
         <h1 className="cs-heading font-display text-h1 text-text-primary">Library</h1>
-        {summaryPill && (
-          <span className="cs-num inline-flex items-center rounded-full border border-[var(--cs-border)] bg-[var(--cs-surface)] px-2.5 py-0.5 text-xs font-medium text-[var(--cs-ink-secondary)]">
-            {summaryPill}
-          </span>
-        )}
       </header>
       <section className="mt-2 grid gap-2">
         {problem && (
@@ -541,7 +508,6 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
         {value && !empty && (
           <MatchRuns
             snapshot={value}
-            groups={groups}
             rows={rows}
             totalIssuers={allGroups.length}
             hasFilters={hasFilters}
