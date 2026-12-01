@@ -209,7 +209,7 @@ it("heads every report page with the breadcrumb, the name, the sector line and q
   expect(facts.map((fact) => fact.textContent)).toEqual([
     "Synthetic test",
     "Full credit assessment",
-    expect.stringMatching(/^As of 31 Mar\w* 2026 · FY2025$/u),
+    "As of 31 Mar 2026 · FY25",
     "$m",
     "Moody's B1 · Negative",
     "Ratings entered at run start",

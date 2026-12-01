@@ -13,6 +13,7 @@ import { Callout } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
+import { periodLabel } from "@/utils/periodLabel";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
 import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
 import { CleanErrorState, InlineLimitation } from "../../clean-sheet/Limitations";
@@ -35,7 +36,6 @@ import {
 import { ReportEvidence } from "./report/Evidence";
 import { getRun, moduleName, PATHWAYS, RequestError, type Mode, type ConnectedRun } from "./api";
 import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
-import { asOfDate } from "./runFigures";
 import { reportDate } from "./issuerEntry";
 import { Calendar, buildCalendar } from "./report/Calendar";
 import { ReportChanges, ComparisonTable } from "./report/Changes";
@@ -567,7 +567,7 @@ function FactChips({
     const route =
       run.pathway && Object.hasOwn(PATHWAYS, run.pathway) ? PATHWAYS[run.pathway]?.label : "";
     const asOf = run.asOf ?? "";
-    const date = reportDate(asOf) ? `As of ${asOfDate(asOf)}` : "";
+    const date = reportDate(asOf) ? `As of ${periodLabel(asOf, { kind: "as-of" })}` : "";
     const test = facts.preview
       ? "Test preview"
       : facts.mode === "synthetic"
@@ -601,7 +601,7 @@ function FactChips({
     runTiming(run),
     verified && catalogue?.ticker ? catalogue.ticker : "",
     verified && period && period !== run.period && period !== run.asOf
-      ? `Financial period ${period}`
+      ? `Financial period ${periodLabel(period)}`
       : "",
     unit ? unitLabel(unit) : "",
   ];

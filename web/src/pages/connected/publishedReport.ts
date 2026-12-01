@@ -437,14 +437,15 @@ export function runPathway(run: Pick<PublishedRun, "pathway">, catalogue?: Catal
   return run.pathway ? pathwayName(run.pathway) : catalogue?.title || "";
 }
 
-export function runTiming(run: Pick<PublishedRun, "asOf" | "period">) {
-  if (/^As of\s/i.test(run.period))
-    return run.period.replace(
+export function runTiming({ asOf, period }: Pick<PublishedRun, "asOf" | "period">) {
+  const date = asOf ? `As of ${periodLabel(asOf, { kind: "as-of" })}` : "";
+  if (asOf && period === `As of ${asOfDate(asOf)}`) return date;
+  if (/^As of\s/i.test(period))
+    return period.replace(
       /^(As of\s+)(\d{4}-\d{2}-\d{2})\b/i,
-      (_, prefix: string, date: string) => `${prefix}${asOfDate(date)}`,
+      (_, prefix: string, iso: string) => `${prefix}${periodLabel(iso, { kind: "as-of" })}`,
     );
-  const date = run.asOf ? `As of ${asOfDate(run.asOf)}` : "";
-  return [date, run.period !== run.asOf ? run.period : ""].filter(Boolean).join(" · ");
+  return [date, period !== asOf ? periodLabel(period) : ""].filter(Boolean).join(" · ");
 }
 
 function comparisonPathways(prior: string, current: string, schema?: string) {

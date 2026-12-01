@@ -22,11 +22,14 @@ import {
 describe("published handoff boundaries", () => {
   it("uses the actual pathway and displays one as-of date", () => {
     expect(runPathway({ pathway: "credit_snapshot" })).toBe("Full credit assessment");
-    expect(runTiming({ asOf: "2025-03-31", period: "As of 31 March 2025" })).toBe(
-      "As of 31 March 2025",
+    expect(runTiming({ asOf: "2024-09-30", period: "As of 30 September 2024" })).toBe(
+      "As of 30 Sep 2024",
     );
-    expect(runTiming({ asOf: "2025-03-31", period: "FY2024" })).toBe(
-      "As of 31 March 2025 · FY2024",
+    expect(runTiming({ asOf: "2025-03-31", period: "FY2024" })).toBe("As of 31 Mar 2025 · FY24");
+    expect(runTiming({ asOf: null, period: "As of 2024-09-30" })).toBe("As of 30 Sep 2024");
+    expect(runTiming({ asOf: "2025-03-31", period: "2025-03-31" })).toBe("As of 31 Mar 2025");
+    expect(runTiming({ asOf: "2025-03-31", period: "Unlabelled run period" })).toBe(
+      "As of 31 Mar 2025 · Unlabelled run period",
     );
   });
 
