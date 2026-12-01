@@ -246,6 +246,7 @@ const FIXED_MODULES = [
   "CP-2D",
   "CP-2E",
   "CP-2H",
+  "CP-3",
   "CP-4",
   "CP-3C",
   "CP-4C",
