@@ -76,11 +76,25 @@ def cp8_answer(context: dict, out: Path) -> str:
     lines += [f"- {n} {h['sha256']}" for n, h in context["handoffs"].items()]
     lines += [
         *("", "## Findings", "", "### Bottom line", ""),
+        "Lead: The credit picture is about the same",
         "The credit picture is about the same as in the earlier run, so creditors' position holds.",
-        *("", "### Key findings", "", "The comparison pack lists what moved, and nothing more."),
+        *(
+            "",
+            "### Key findings",
+            "",
+            "Lead: The comparison pack lists what moved",
+            "The comparison pack lists what moved, and nothing more.",
+        ),
         *("", "### Contrary evidence and what would change the view", ""),
+        "Lead: Nothing contradicts the view",
         "Nothing in the comparison contradicts the view.",
-        *("", "### Limitations", "", "- The earlier run's wording is compared in substance only."),
+        *(
+            "",
+            "### Limitations",
+            "",
+            "- Lead: Earlier wording is compared in substance",
+            "  The earlier run's wording is compared in substance only.",
+        ),
         *("", "### What changed: the issuer", ""),
         "| Measure or fact | Earlier | Current | Cause | Effect on the credit view |",
         "| --- | --- | --- | --- | --- |",
