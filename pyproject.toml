@@ -5,7 +5,7 @@ description = "Tool-assisted analytical modules and rendered deliverables"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "pydantic==2.14.1",
-    "pypdf==6.21.2",
+    "pypdf==6.21.4",
     "openpyxl==3.1.5",
     "github-copilot-sdk==1.0.28",
     "msal==1.39.0",
