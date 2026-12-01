@@ -38,6 +38,30 @@ afterEach(() => {
 });
 
 describe("IssuerLinks", () => {
+  it("tells two Library issuers of one name apart by the detail the service sends", async () => {
+    serve(() =>
+      Response.json({
+        ...REPLY,
+        library: [
+          { key: "id:tdg", name: "TransDigm", detail: "id:tdg, credit_snapshot, as of 2026-11-01" },
+          { key: "id:tdg-2", name: "TransDigm", detail: "id:tdg-2, custom, as of 2026-10-01" },
+          { key: "id:beta", name: "Beta plc" },
+        ],
+      }),
+    );
+    render(<IssuerLinks />);
+    const select = await screen.findByRole("combobox", { name: "Library issuer for Gamma Corp" });
+    const labels = within(select)
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(labels).toEqual([
+      "Choose a Library issuer",
+      "TransDigm (id:tdg, credit_snapshot, as of 2026-11-01)",
+      "TransDigm (id:tdg-2, custom, as of 2026-10-01)",
+      "Beta plc",
+    ]);
+  });
+
   it("lists unmatched issuers and how each link was made", async () => {
     serve(() => Response.json(REPLY));
     render(<IssuerLinks />);

@@ -16,7 +16,7 @@ type Unmatched = { id: number; name: string; aliases: string[]; cik: string | nu
 type Reply = {
   linked: Linked[];
   unmatched: Unmatched[];
-  library: { key: string; name: string }[];
+  library: { key: string; name: string; detail?: string }[];
   via: Record<string, "explicit" | "CIK" | "ticker" | "name" | null>;
 };
 
@@ -74,7 +74,7 @@ function UnmatchedRow({
         <option value="">Choose a Library issuer</option>
         {library.map((one) => (
           <option key={one.key} value={one.key}>
-            {one.name}
+            {one.detail === undefined ? one.name : `${one.name} (${one.detail})`}
           </option>
         ))}
       </select>

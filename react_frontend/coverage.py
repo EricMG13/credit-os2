@@ -24,6 +24,7 @@ from react_frontend.library_cards import _blocked, _bottom_line, _designated_out
 
 _LOG = logging.getLogger(__name__)
 MARKET_UNAVAILABLE = "market data unavailable"
+NEWS_UNAVAILABLE = "news unavailable"
 BASE_PATHWAY = "credit_snapshot"
 NO_COLUMN = frozenset({"CP-MODEL"})  # The Model is a destination, not an analytical module.
 SUMMARY_FIELDS = (
@@ -561,15 +562,25 @@ def _market(
         return None, MARKET_UNAVAILABLE
 
 
-def _news(snapshot: dict[str, Any], signal_root: Path | None) -> dict[str, Any] | None:
-    """Signal's News per Library issuer key (R17-5); None, so the reply has no `news`, where
-    Signal holds no store. An issuer with no linked Signal issuer is absent, never `count7d: 0`.
-    The page reads the three latest stories; the 7-day id list is the notifier's alone."""
+def _news(
+    snapshot: dict[str, Any], signal_root: Path | None
+) -> tuple[dict[str, Any] | None, str | None]:
+    """(news, error): Signal's News per Library issuer key (R17-5); null, so the reply has no
+    `news`, where Signal holds no store. An issuer with no linked Signal issuer is absent, never
+    `count7d: 0`. The page reads the three latest stories; the 7-day id list is the notifier's
+    alone. A Signal store error is logged and sent as `news unavailable` with the rest of the
+    reply intact (documented fail-open, as R15-28)."""
     library = screen_service.library_issuers(market_desk.issuer_identities(snapshot, None))
-    found = screen_service.signal_news(signal_root, library, datetime.now(UTC))
+    try:
+        found = screen_service.signal_news(signal_root, library, datetime.now(UTC))
+    except (sqlite3.Error, OSError):
+        _LOG.exception("Coverage: the Signal store could not be read for News")
+        return None, NEWS_UNAVAILABLE
     if found is None:
-        return None
-    return {key: {k: v for k, v in item.items() if k != "recent"} for key, item in found.items()}
+        return None, None
+    return {
+        key: {k: v for k, v in item.items() if k != "recent"} for key, item in found.items()
+    }, None
 
 
 def coverage(
@@ -658,7 +669,7 @@ def coverage(
     buckets = {key: coverage_market.run_start_bucket(rows) for key, rows in start.items()}
     buckets.update({k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()})
     ordered = sorted(issuers.values(), key=lambda item: str(item["name"]).casefold())
-    news = _news(snapshot, signal_root)
+    news, news_error = _news(snapshot, signal_root)
     return {
         "columns": cols,
         "issuers": ordered,
@@ -670,4 +681,5 @@ def coverage(
         "peers": coverage_peers.peers_reply(ordered, facts, groups, buckets, named),
         "preview": snapshot.get("preview"),
         **({} if news is None else {"news": news}),
+        **({} if news_error is None else {"newsError": news_error}),
     }

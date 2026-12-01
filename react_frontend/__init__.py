@@ -563,7 +563,10 @@ class _AppRoutes(NamedTuple):
 
 
 def _library_issuers(layout: Layout) -> list[Any]:
-    return screens.library_issuers(market.issuer_identities(_admitted_scope(layout, None), None))
+    scope = _admitted_scope(layout, None)
+    return screens.library_issuers(
+        market.issuer_identities(scope, None), screens.library_details(scope)
+    )
 
 
 def _screens_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:

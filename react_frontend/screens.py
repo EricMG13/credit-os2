@@ -23,7 +23,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import SplitResult
 
 from deploy_workflow import http_base
@@ -34,6 +34,9 @@ from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
 
 from .screen_periods import change_label
+
+if TYPE_CHECKING:
+    from .market import Desk
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -437,6 +440,14 @@ def fingerprint(*parts: object, links: object = None, hour: str = "") -> str:
     return hashlib.sha256(body.encode()).hexdigest()
 
 
+class CoverageReader(Protocol):
+    """`react_frontend.coverage.coverage`, as the evaluator calls it."""
+
+    def __call__(
+        self, scope: Any, /, *, desk: Desk | None, signal_root: Path | None
+    ) -> dict[str, Any] | None: ...
+
+
 @dataclasses.dataclass(frozen=True)
 class Sources:
     """What the evaluator reads, as callables the application wires: the admitted scope, the
@@ -446,8 +457,8 @@ class Sources:
 
     scope: Callable[[], Any]
     library: Callable[[], list[issuers.LibraryIssuer]]
-    coverage: Callable[..., dict[str, Any] | None]
-    desk: Any
+    coverage: CoverageReader
+    desk: Desk | None
     read_at: Callable[[], str | None]
     signal_root: Path | None
     publication: Path
@@ -597,10 +608,52 @@ def reply(
 # ---------------------------------------------------------------- Signal links (admin)
 
 
-def library_issuers(identities: Sequence[Any]) -> list[issuers.LibraryIssuer]:
-    """Library issuers for linking from `market.issuer_identities(publication, None)`."""
+def library_issuers(
+    identities: Sequence[Any], details: Mapping[str, str] | None = None
+) -> list[issuers.LibraryIssuer]:
+    """Library issuers for linking from `market.issuer_identities(publication, None)`; `details`
+    (`library_details`) says by key which run each stands for."""
     return [
-        issuers.LibraryIssuer(i.key, i.name, i.cik, i.ticker, tuple(i.aliases)) for i in identities
+        issuers.LibraryIssuer(
+            i.key, i.name, i.cik, i.ticker, tuple(i.aliases), (details or {}).get(i.key, "")
+        )
+        for i in identities
+    ]
+
+
+def library_details(publication: Mapping[str, Any] | None) -> dict[str, str]:
+    """For each Library key, `pathway, as of date` of its latest published run: what tells two
+    issuers of one name apart in the Admin's link choices."""
+    if publication is None:
+        return {}
+    by_folder = {row["folder"]: row for row in publication["workspace"]["runs"].values()}
+    latest: dict[str, tuple[str, str]] = {}
+    for entry in publication["catalogue"]["real"]:
+        record = by_folder.get(entry["id"])
+        if record is None:
+            continue
+        key = record.get("issuerKey") or record["folder"]
+        date = str(entry.get("date") or "")
+        if key not in latest or date > latest[key][0]:
+            latest[key] = (date, str(record.get("pathway") or "pathway not recorded"))
+    return {
+        key: f"{pathway}, as of {date}" if date else pathway
+        for key, (date, pathway) in latest.items()
+    }
+
+
+def library_choices(held: Sequence[issuers.LibraryIssuer]) -> list[dict[str, str]]:
+    """The Admin's Library issuers to link to, by name; two of one name carry their key and run
+    detail so they can be told apart."""
+    names = [one.name.casefold() for one in held]
+    return [
+        {"key": one.key, "name": one.name}
+        | (
+            {"detail": ", ".join(p for p in (one.key, one.detail) if p)}
+            if names.count(one.name.casefold()) > 1
+            else {}
+        )
+        for one in sorted(held, key=lambda one: one.name.casefold())
     ]
 
 
@@ -641,7 +694,7 @@ def links_reply(
         if handler.command == "POST":
             _write_link(db, handler.json_body(_MAX_BODY), held)
         listed = issuers.every(db)
-    keys = {one.key: one.name for one in held}
+    once = {one.key: one for one in reversed(held)}  # a key held by several runs, once
     via: dict[str, str | None] = {}
     linked = []
     for one in listed:
@@ -660,10 +713,7 @@ def links_reply(
                 {"id": one.id, "name": one.name, "aliases": list(one.aliases), "cik": one.cik}
                 for one in issuers.unmatched(listed, held)
             ],
-            "library": [
-                {"key": k, "name": n}
-                for k, n in sorted(keys.items(), key=lambda p: p[1].casefold())
-            ],
+            "library": library_choices(list(once.values())),
         },
     )
 

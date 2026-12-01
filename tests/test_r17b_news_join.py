@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from test_coverage_service import _desk, _publication
 
 from deploy_workflow.signal import issuers, store
@@ -83,18 +84,12 @@ def test_no_signal_store_means_no_news_key(tmp_path: Path) -> None:
     assert "news" not in (coverage.coverage(_publication()) or {})
 
 
-def test_identities_include_the_automatic_link_but_not_an_unlinked_one(tmp_path: Path) -> None:
-    auto = _signal(tmp_path, "VIASAT INC", "VSAT-ALIAS")
+def test_an_automatic_link_never_feeds_market_identities(tmp_path: Path) -> None:
+    """R17-15: automatic links feed News only; the market uses the Library's own identities."""
+    _signal(tmp_path, "VIASAT INC", "VSAT-ALIAS")  # links to id:vsat by exact name
     found = market.issuer_identities(_publication(), tmp_path)
-    assert [(i.key, i.name) for i in found if i.key == "id:vsat"] == [
-        ("id:vsat", "VIASAT INC"),
-        ("id:vsat", "VIASAT INC"),
-    ]
-    assert any("VSAT-ALIAS" in i.aliases for i in found if i.key == "id:vsat")
-    with closing(store.open_db(tmp_path)) as db:
-        issuers.unlink(db, auto)
-    after = market.issuer_identities(_publication(), tmp_path)
-    assert sum(1 for i in after if i.key == "id:vsat") == 1
+    assert found == market.issuer_identities(_publication(), None)
+    assert not any("VSAT-ALIAS" in i.aliases for i in found)
 
 
 def test_explicit_key_still_links(tmp_path: Path) -> None:
@@ -193,3 +188,112 @@ def test_trend_and_range_filters_on_the_real_coverage_reply() -> None:
     earlier = _screen(ranges={gross: {"min": "5.0", "max": "5.1"}})
     earlier["periodGroup"] = "FY/2023-Q4"
     assert screens.members(earlier, reply, None) == {"alpha"}
+
+
+def _two_issuer_publication() -> dict[str, object]:
+    def run(folder: str, key: str, terms: list[str]) -> dict[str, object]:
+        return {"folder": folder, "issuerKey": key, "issuerTerms": terms}
+
+    return {
+        "catalogue": {
+            "real": [
+                {"id": "p1", "name": "Parent Group Inc", "ticker": "PGI"},
+                {"id": "o1", "name": "Parent Opco LLC", "cik": "0000000777"},
+            ]
+        },
+        "workspace": {
+            "runs": {
+                "p1": run("p1", "id:pgi", ["Parent Group Inc"]),
+                "o1": run("o1", "id:opco", ["Parent Opco LLC"]),
+            }
+        },
+    }
+
+
+def test_an_explicit_link_cannot_take_another_library_issuers_identifiers(tmp_path: Path) -> None:
+    """R17-15: a Signal name, alias or SEC number that is another Library issuer's own identifier
+    is not added; the rest of the link still is."""
+    with closing(store.open_db(tmp_path)) as db:
+        issuers.add_issuer(
+            db,
+            Form(
+                "parent opco llc",
+                ("Parent Opco LLC", "PGI Holdings"),
+                cik="0000000777",
+                library_key="id:pgi",
+            ),
+            "Mara L",
+        )
+    found = market.issuer_identities(_two_issuer_publication(), tmp_path)
+    added = [i for i in found if i.key == "id:pgi"][1]
+    assert (added.name, added.cik, added.aliases) == ("", "", ("PGI Holdings",))
+    own = market.issuer_identities(_two_issuer_publication(), None)
+    assert [i for i in found if i.key == "id:opco"] == [i for i in own if i.key == "id:opco"]
+
+
+def test_news_unavailable_is_logged_and_leaves_the_rest_of_the_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import sqlite3
+
+    from react_frontend import screens
+
+    def broken(*_: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(screens, "signal_news", broken)
+    with caplog.at_level("ERROR"):
+        reply = coverage.coverage(_publication(), signal_root=tmp_path)
+    assert reply is not None
+    assert "news" not in reply and reply["newsError"] == "news unavailable"
+    assert reply["issuers"]
+    assert "Signal store could not be read for News" in caplog.text
+
+
+def test_link_choices_tell_two_issuers_of_one_name_apart() -> None:
+    from deploy_workflow.signal.issuers import LibraryIssuer
+    from react_frontend import screens
+
+    held = [
+        LibraryIssuer(
+            "id:tdg", "TransDigm Group Incorporated", detail="credit_snapshot, as of 2026-11-01"
+        ),
+        LibraryIssuer(
+            "id:transdigm", "TransDigm Group Incorporated", detail="custom, as of 2026-10-01"
+        ),
+        LibraryIssuer("id:alpha", "Alpha", detail="custom, as of 2026-09-01"),
+    ]
+    assert screens.library_choices(held) == [
+        {"key": "id:alpha", "name": "Alpha"},
+        {
+            "key": "id:tdg",
+            "name": "TransDigm Group Incorporated",
+            "detail": "id:tdg, credit_snapshot, as of 2026-11-01",
+        },
+        {
+            "key": "id:transdigm",
+            "name": "TransDigm Group Incorporated",
+            "detail": "id:transdigm, custom, as of 2026-10-01",
+        },
+    ]
+
+
+def test_library_details_name_the_latest_run_of_each_key() -> None:
+    from react_frontend import screens
+
+    publication = {
+        "catalogue": {
+            "real": [
+                {"id": "a", "name": "A", "date": "2026-10-01"},
+                {"id": "b", "name": "A", "date": "2026-11-01"},
+            ]
+        },
+        "workspace": {
+            "runs": {
+                "a": {"folder": "a", "issuerKey": "id:a", "pathway": "custom"},
+                "b": {"folder": "b", "issuerKey": "id:a", "pathway": "credit_snapshot"},
+            }
+        },
+    }
+    assert screens.library_details(publication) == {"id:a": "credit_snapshot, as of 2026-11-01"}
+    assert screens.library_details(None) == {}

@@ -183,6 +183,8 @@ export type Coverage = {
   peers?: Peers;
   /** News by issuer key; absent where Signal is not live. */
   news?: Record<string, IssuerNews>;
+  /** "news unavailable" when Signal's store could not be read; `news` is then absent. */
+  newsError?: string;
   /** Set when the publication is a retained test preview; the page says so, as the Library does. */
   preview?: { reason: string } | null;
 };

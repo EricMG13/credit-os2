@@ -479,6 +479,7 @@ class LibraryIssuer:
     cik: str = ""
     ticker: str = ""
     aliases: tuple[str, ...] = ()
+    detail: str = ""  # the latest run's pathway and date; tells issuers of one name apart
 
 
 def _plain_cik(text: str) -> str:
