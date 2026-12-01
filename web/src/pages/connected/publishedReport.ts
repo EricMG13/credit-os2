@@ -135,17 +135,37 @@ type ModuleComparison = {
   prior_bottom_line: string | null;
   current_bottom_line: string | null;
 };
+type HistoryRun = Pick<ComparisonRun, "as_of" | "pathway"> & { run: string };
+type HistorySource = { module: string | null; sha256: string | null };
+export type HistoryPoint = HistoryRun & {
+  label?: string;
+  value: string | null;
+  period?: string | null;
+  unit?: string | null;
+  definition?: string | null;
+  definition_written?: string | null;
+  definition_resolved?: boolean;
+  reason?: string | null;
+  source?: HistorySource;
+};
 export type PublishedChanges = {
   first_run?: boolean | null;
   note?: string | null;
   problem?: string | null;
   pack?: {
+    schema?: string;
     measures?: Measure[];
     omitted?: Record<string, string>;
     prior?: ComparisonRun & { run: string };
     current?: ComparisonRun;
     maturity_profile?: MaturityProfile;
     modules?: ModuleComparison[];
+    run_history?: HistoryRun[];
+    overflow_count?: number;
+    measure_series?: { key: string; label: string; points: HistoryPoint[] }[];
+    limitations_history?: (HistoryRun & {
+      items: { text: string; source?: HistorySource }[];
+    })[];
   } | null;
   verdicts?: {
     modules?: Record<string, { status: string; cause: string; why: string }>;
@@ -417,14 +437,27 @@ export function runPathway(run: Pick<PublishedRun, "pathway">, catalogue?: Catal
   return run.pathway ? pathwayName(run.pathway) : catalogue?.title || "";
 }
 
-export function runTiming(run: Pick<PublishedRun, "asOf" | "period">) {
-  if (/^As of\s/i.test(run.period))
-    return run.period.replace(
+export function runTiming({ asOf, period = "" }: Pick<PublishedRun, "asOf"> & { period?: string }) {
+  const date = asOf ? `As of ${periodLabel(asOf, { kind: "as-of" })}` : "";
+  if (asOf && period === `As of ${asOfDate(asOf)}`) return date;
+  if (/^As of\s/i.test(period))
+    return period.replace(
       /^(As of\s+)(\d{4}-\d{2}-\d{2})\b/i,
-      (_, prefix: string, date: string) => `${prefix}${asOfDate(date)}`,
+      (_, prefix: string, iso: string) => `${prefix}${periodLabel(iso, { kind: "as-of" })}`,
     );
-  const date = run.asOf ? `As of ${asOfDate(run.asOf)}` : "";
-  return [date, run.period !== run.asOf ? run.period : ""].filter(Boolean).join(" · ");
+  return [date, period !== asOf ? periodLabel(period) : ""].filter(Boolean).join(" · ");
+}
+
+function comparisonPathways(prior: string, current: string, schema?: string) {
+  // The /4 publication has checked case identity and custom module scope against the pinned runs.
+  return (
+    prior === current ||
+    (schema === "cpos-changes/4" &&
+      Boolean(prior) &&
+      Boolean(current) &&
+      prior !== "custom" &&
+      current !== "custom")
+  );
 }
 
 export function comparisonForRun(run: PublishedRun, runs: Record<string, PublishedRun>) {
@@ -443,8 +476,8 @@ export function comparisonForRun(run: PublishedRun, runs: Record<string, Publish
     earlier.folder !== run.folder &&
     earlier.asOf === prior.as_of &&
     earlier.pathway === prior.pathway &&
-    run.pathway === prior.pathway &&
     run.pathway === current.pathway &&
+    comparisonPathways(prior.pathway, current.pathway, change.pack.schema) &&
     run.asOf === current.as_of
   )
     return change;

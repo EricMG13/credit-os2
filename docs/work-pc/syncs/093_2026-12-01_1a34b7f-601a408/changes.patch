@@ -1,0 +1,1157 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index bd92a6d2..d2fc8188 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -885,113 +885,26 @@ focus and blur. The marker and row still receive their own activation callbacks.
+ - Consequence to know: an Unrated instrument against a breached "CCC and below" limit is not capped (the limit is shown as not read), so it can be the portfolio's result ahead of a rated instrument held to 3.
+ - Not verified: mutation after the last, test-only commit; any real file or caller; Unrated wordings outside the closed word lists (they stay not read). Predates this change: "Max CCC and below, unrated excluded" reads breached for an Unrated instrument.
+ 
+-## 2026-11-25 — Instruction and reference length: review and offline measures
+-
+-- Scope: review only; no method text, launcher, prompt or presentation changed, no provider
+-  called. Added `docs/sweeps/2026-11-25-instruction-length/REPORT.md` with two baseline files,
+-  `tools/instruction_metrics.py` and `tests/test_instruction_metrics.py`. Trimmed here: the two
+-  oldest entries (2026-11-16), at the merge with `7391207`.
+-- Checked: `tools/quality_gate.py` exit 0; `tests/test_instruction_metrics.py` 3 passed, expected
+-  values counted by hand from a literal text. The tool's deep and lite totals (1,815,970 and
+-  677,194 characters) equal `tools/cp1_check_proof.py --instructions` on the same tree.
+-- Corrected while checking: a first count of unsent reference files (347) was wrong; they are
+-  sections of bundles that are sent. The measure now excludes them (5, all CP-0).
+-- Offline stage of the trial (third pass): `tools/instruction_trial.py` and
+-  `tests/test_instruction_trial.py` (5 passed; gate exit 0), four restructured method texts under
+-  `trial/arms/C/` written by agents, and `offline/` results. Groups A, B and C of CP-3, CP-4, CP-5
+-  and CP-6 were prepared from the PR #87 bundles (TransDigm 2024-09-30, outdated) and run through
+-  the real executor and check with a stand-in provider: no id dropped in any group; the retained
+-  CP-3 handoff fails today's check in every group. No provider called; `live` mode never run;
+-  the C texts were not read against their sources by a person; `rewrite-tournament` not run.
+-- Fourth pass: reading lists for CP-3, CP-4, CP-5 and CP-6 under `trial/reading/` (75 items; 239
+-  quoted source passages, each matched exactly to its page or handoff by script; expected values
+-  not checked by a person), the pilot ruling `docs/rulings/2026-11-25-instruction-length-trial-pilot.md`
+-  (`check_ruling` accepts it for `copilot-opus-high` only) and a trial-wide cap in the script
+-  (gate exit 0). Nothing was run live. Then, on the owner's instruction ("model is anthropic api
+-  opus high"; "Lift the guard yourself for this trial"), the ruling names `opus-high` and the
+-  script alone calls the Anthropic API directly; the engine's Copilot-only guard is unchanged.
+-  `tests/test_instruction_trial.py` 9 passed; the live path was dry-run with the network call
+-  replaced, never sent.
+-- Pilot (fifth pass), on the owner's instructions ("use key from here", "run all offline and live
+-  test concurrently", "raise the turn limit if a run hits 32", "run the blind reading when the
+-  runs finish"): fourteen live single-module runs on `opus-high`, 285 calls, none failed, USD
+-  54.83 settled against the USD 54 limit; ten accepted handoffs scored blind against the fixed
+-  lists by agents. Records in `docs/sweeps/2026-11-25-instruction-length/pilot/`. One run per
+-  group: no difference between groups can be claimed. The key came from the launching
+-  environment only; no key is in the repository (checked by search of the copied records).
+-- Before the full trial (owner: "do the six fixes, then run the full trial"): CP-4's covenant
+-  headroom rule now names the four Direction words (`cpos_launch_tables.py`); two pins in
+-  `tests/test_cpos_launch.py` recomputed with the reason; that file 1,001 passed with the
+-  end-to-end and every-pathway tests left out; gate exit 0. Reading lists version 2 (bundled
+-  items split; 332 quoted passages matched by script). Ruling
+-  `2026-11-25-instruction-length-trial-cp4.md`. CP-2H's rating-trigger rule had the same gap and
+-  was given the same words afterwards (owner: "fix the CP-2H chart wording too"); no run showed it.
+-- Full trial of CP-4 (sixth pass; owner: "do the six fixes, then run the full trial", "approved
+-  for both", "apply the recommendations and re-test as group D and compare with prior runs"): 19
+-  accepted live runs in four groups on `opus-high`, plus a first-pass reader on `claude-haiku-5-5`
+-  for group D; USD 98.53 settled of USD 101. Every accepted handoff but D-1 scored blind twice
+-  against the 61-item list; readers agreed on 98.5% of scores. Records and scores in
+-  `docs/sweeps/2026-11-25-instruction-length/trial-cp4/`. `tests/test_instruction_trial.py` 12
+-  passed; gate exit 0. Three to five runs a group on one case: leads, not findings. No person
+-  has checked the readers' scores. Keys came from the launching environment only.
+-- Applied (owner: "apply recommendations"): CP-4 is sent its method without the block's repeats
+-  (`TRIMMED_METHODS`); its sent text equals trial group B's byte for byte (`cmp`); other modules'
+-  instructions unchanged (`cmp` on CP-0, CP-3, CP-6). `tests/test_cpos_launch.py` less the
+-  end-to-end and every-pathway tests, `test_instruction_trial.py`, `test_methodology_selection.py`,
+-  `test_method_scripts.py`, `test_cpos_register_scope.py`: passed, four pins and assertions
+-  changed on purpose with the reason beside each; gate exit 0. Not run: the end-to-end tests,
+-  any live run of the applied text (group B's three runs stand for it).
+-- Then every module (owner: "add now apply to all modules"): checked for all 22 method blocks by
+-  script (no register or table id lost, every required register and file heading present); the
+-  same test files plus `test_library_index.py` and `test_update_library.py`, 1,562 passed, the
+-  end-to-end and every-pathway tests left out; 19 more method-block pins recomputed. No live run
+-  of any module but CP-4 on the trimmed text.
+-- Reading notes in the engine (owner: "CP-4 now, probe CP-0 and CP-1", "Copilot, add a cheap
+-  model"): `owners/cpos_reader.py`, launcher `--reading-notes`, the library comparison;
+-  `tests/test_cpos_reader.py` with the launcher, trial, method, register and library files,
+-  1,571 passed (end-to-end and every-pathway tests left out); gate exit 0. Off by default. Then (owner: "gpt luna xhigh"; "probes no live
+-  re-run") `owners/cpos_reader_run.py`, the reader on `copilot-luna-xhigh`: 6 tests with a stand-in
+-  adapter. Never run on a provider (no Copilot login here); no live launch with notes; Luna is not
+-  the reader the trial tested.
+-- Readers for CP-0, CP-1, CP-2, CP-3 and CP-5 (owner: "add D to the other modules, run offline
+-  test, then PR"); none for CP-6. Offline: `tests/test_cpos_reader.py`, `test_cpos_reader_run.py`,
+-  `test_instruction_trial.py`, `test_library_index.py`, 86 passed; CP-4's brief and rule unchanged
+-  (compared with the version before). No model run of any of the five; no run evidence for them.
+-  Merged `main` at `bc0a025` (conflicts in this file and `.importlinter`; both sides kept).
+-- Pre-merge review (`mx-architect`, code and instruction changes): no High, four Medium, five Low.
+-  The four Medium (a live CP-5 rule dropped by the trim; reader notes lost for a source in a
+-  subfolder; a missing or partial notes folder accepted; summarised or cut-off replies kept as
+-  notes) fixed by `mx-feature`, only the first test-first for all cases by its own account;
+-  rechecked here: 118 passed in six test files, CP-5 keeps the rule, gate exit 0. Not run in
+-  this session (skills absent): `confidence-review`, `rewrite-tournament`, the refactoring sweep,
+-  `adversarial-reviewer`.
+-- Not verified (second pass adds the parts of one request and a trial review; nothing built):
+-  any effect of length on module output (no model run); token figures are estimates; the overridden and requirement counts are keyword counts; guidance read
+-  from search extracts where the report says so. `confidence-review` was a self-check of the
+-  measures against the prepared instructions; `rewrite-tournament` was not run (one small tool).
+-
+-## 2026-11-25 — Offline replay
+-
+-- PR 97 verified 75 TransDigm views across 15 module pages and Forecast. The final integrated web suite passed 8,939 checks. Git history retains the detailed run and test record.
+-- The written downside interest basis differs from the calculation grid. Preserve both figures and trace their separate inputs.
+-
++## 2026-12-01 — Redo report header and pinned Changes
++
++- Main base `6e3d952d71914d8c3102d63231730f9fdf847eb1`. Tested local code revisions are switcher
++  `a5e7a321bc72b1bcd738d6e4c6235dd36c288b29`, trajectory `51ac446c428ab6196f9a1dc698c671948444f19c`
++  and header `8841e7d83102f82969ef67a9e9dcc72a9a332214` on stack base `d9b0be1c4`.
++- Six browser checks opened the current report’s pinned pair with the exact CP-8 verdict. Python
++  checks covered older and /4 packs, cross-pathway authorization and custom scope. N-54 records
++  131 Python and 573 web passes. N-55 records 96 Python and 217 web passes and twelve browser checks
++  on two synthetic publications for chronology, overflow, units, missing versus zero, and source focus.
++- N-57 records 263 web tests and 36 Chrome/Edge header views at 1024, 1280 and 1440 px across Overview,
++  Evidence and Deliverables. The Northbridge fixture shows `As of 31 Mar 2025`, TransDigm shows
++  `As of 30 Sep 2024`, and both raw responses retain their written dates. Print-format tests passed.
++- Confidence and rewrite review kept the checks at the scoped publication, reused the existing date
++  formatter and retained the prior design. Quality, lint, typecheck and build passed. Impeccable
++  source checks returned no findings, and assembled captures were reviewed. Metered spend was USD 0.
+ ## 2026-12-01 — Redo R09 · Financial foundation
+ 
+-- Wave 2 base `0013432184c8382fd84d61b46af28a1bc6bc45b4` includes R04 #276 and R05 #277.
+-  Tested local code `e090196eaf25e28110c111ca560d3ba9b4cea15b`. 521 targeted web tests passed.
+-  Build, types, scoped lint, format, Python quality gate and Impeccable check passed.
+-- Chrome and Edge at 1024, 1280 and 1440 px verified eight fixed slots, retained written values,
+-  the TransDigm +21bps margin with 47.81% and 48.02% in its pane, $1,880m and $1,236m free cash
+-  flow, and synthetic Northbridge's missing margin. Checked exact trace targets and return of focus.
+-- Reviewed missing versus zero, periods, rounding, source identity and alternate outputs.
+-  The in-chat rewrite review retained the existing readers and avoided repeated parsing.
+-- N-61 holds the earlier proof. N-62 tests `7b28a3b8672db73e49010584a335c668746cae14` against
+-  `c79c8e4ca`. 752 tests and 48 browser views passed across the four R09 modules and both issuers.
+-  Checked exact results, leverage, support and peer gaps. Eight Kit images matched R04.
+-  Build, typecheck, scoped lint, format, quality gate and Impeccable review passed. USD 0.
+-  Candidate integration and the combined M2 review are pending.
+-
+-- Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
++- Integrated candidate `2f92c170a0fbe34bb22e7c24a50ff14e02bffd9e` on main `76e7c0878192cf1686eba7da42242bb01651df71`; merged as `1a34b7f2abfb837b347fae587336f79b855a5ec6`. Hosted quality, 14,903 fast tests, connected application checks and gitleaks passed.
++- The final candidate passed 38 focused tests, a production build, the scoped quality gate, and 48 Chrome and Edge module views. The renders covered exact units, reported versus adjusted leverage, source focus, missing margins and peer-range gaps.
++- Two rotated seven-sample comparisons used the same pinned TransDigm publication. Route medians were 293.9→278.8 ms and 302.1→291.4 ms; source-pane medians 39.6→40.5 ms and 48.4→36.2 ms. The retained sweep baseline was 234.5/244.2 ms for the route and 33.4/34.9 ms for the pane; the gap was already present on the immediate base. Evidence addresses matched.
+ 
+ ## 2026-12-01 — Redo R14 market settings
+ 
+diff --git a/react_frontend/sources.py b/react_frontend/sources.py
+index 2b68d150..a586aaf7 100644
+--- a/react_frontend/sources.py
++++ b/react_frontend/sources.py
+@@ -21,6 +21,7 @@ from pypdf.errors import PyPdfError
+ 
+ from deploy_workflow import credit_os_chips as native
+ from deploy_workflow import http_base
++from deploy_workflow.changes import HISTORY_SCHEMA
+ from deploy_workflow.library_index import Refused, read_inside
+ from deploy_workflow.model.handoff import _pages
+ 
+@@ -212,6 +213,36 @@ def _history_details(
+     }
+ 
+ 
++def _matches_published_comparison(
++    earlier: dict[str, Any], current: dict[str, Any], pack: dict[str, Any]
++) -> bool:
++    """Bind the accepted comparison's two identities to the visible publication."""
++    prior = pack["prior"]
++    current_ref = pack.get("current")
++    prior_pathway = earlier.get("pathway")
++    current_pathway = current.get("pathway")
++    # Publication has already checked the history pack against CP-8's case and scope rules.
++    pathways_match = prior_pathway == current_pathway or (
++        pack.get("schema") == HISTORY_SCHEMA
++        and all(
++            isinstance(pathway, str) and pathway and pathway != "custom"
++            for pathway in (prior_pathway, current_pathway)
++        )
++    )
++    issuer = current.get("issuerKey")
++    return bool(
++        issuer
++        and earlier.get("issuerKey") == issuer
++        and earlier.get("folder") != current.get("folder")
++        and earlier.get("asOf") == prior.get("as_of")
++        and prior_pathway == prior.get("pathway")
++        and pathways_match
++        and isinstance(current_ref, dict)
++        and current.get("asOf") == current_ref.get("as_of")
++        and current_pathway == current_ref.get("pathway")
++    )
++
++
+ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
+     """Keep report history metadata and the selected run's validated Changes dependency."""
+     workspace = snapshot["workspace"]
+@@ -228,9 +259,9 @@ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
+     }
+     full_keys = {key}
+     change = current.get("changes")
+-    pack = change.get("pack") if isinstance(change, dict) else None
++    pack = change.get("pack") if isinstance(change, dict) and not change.get("problem") else None
+     prior = pack.get("prior") if isinstance(pack, dict) else None
+-    if isinstance(prior, dict) and isinstance(prior.get("run"), str):
++    if isinstance(pack, dict) and isinstance(prior, dict) and isinstance(prior.get("run"), str):
+         matches = [
+             (run_key, run) for run_key, run in records.items() if run.get("folder") == prior["run"]
+         ]
+@@ -239,17 +270,7 @@ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
+             related.update((run_key, run) for run_key, run in matches)
+         else:
+             prior_key, earlier = matches[0]
+-            current_ref = pack.get("current") if isinstance(pack, dict) else None
+-            if (
+-                issuer
+-                and earlier.get("issuerKey") == issuer
+-                and earlier.get("folder") != folder
+-                and earlier.get("asOf") == prior.get("as_of")
+-                and earlier.get("pathway") == prior.get("pathway") == current.get("pathway")
+-                and isinstance(current_ref, dict)
+-                and current.get("asOf") == current_ref.get("as_of")
+-                and current.get("pathway") == current_ref.get("pathway")
+-            ):
++            if _matches_published_comparison(earlier, current, pack):
+                 related[prior_key] = earlier
+                 full_keys.add(prior_key)
+ 
+diff --git a/tests/test_react_performance.py b/tests/test_react_performance.py
+index a3f4da5b..49fb8666 100644
+--- a/tests/test_react_performance.py
++++ b/tests/test_react_performance.py
+@@ -88,11 +88,22 @@ def publication(tmp_path: Path) -> tuple[Layout, dict[str, Any]]:
+     return layout, snapshot
+ 
+ 
+-def test_scope_keeps_history_metadata_and_only_valid_comparison_content() -> None:
++@pytest.mark.parametrize(
++    ("schema", "prior_pathway", "include_prior"),
++    [
++        (None, "credit_snapshot", True),
++        ("cpos-changes/4", "lite_credit_assessment", True),
++        ("cpos-changes/3", "lite_credit_assessment", False),
++        ("cpos-changes/4", "custom", False),
++    ],
++)
++def test_scope_keeps_history_metadata_and_only_valid_comparison_content(
++    schema: str | None, prior_pathway: str, include_prior: bool
++) -> None:
+     earlier = {
+         "folder": "earlier",
+         "issuerKey": "issuer",
+-        "pathway": "credit_snapshot",
++        "pathway": prior_pathway,
+         "asOf": "2025-11-16",
+         "period": "FY2025",
+         "modules": {"CP-1": {"outputs": ["earlier/CP-1.md"]}},
+@@ -106,7 +117,8 @@ def test_scope_keeps_history_metadata_and_only_valid_comparison_content() -> Non
+         "modules": {"CP-1": {"outputs": ["current/CP-1.md"]}},
+         "changes": {
+             "pack": {
+-                "prior": {"run": "earlier", "as_of": "2025-11-16", "pathway": "credit_snapshot"},
++                **({"schema": schema} if schema else {}),
++                "prior": {"run": "earlier", "as_of": "2025-11-16", "pathway": prior_pathway},
+                 "current": {"as_of": "2026-11-16", "pathway": "credit_snapshot"},
+             }
+         },
+@@ -194,9 +206,10 @@ def test_scope_keeps_history_metadata_and_only_valid_comparison_content() -> Non
+             "firstModelCall": {"started": "2026-11-26T12:06:41.374957+00:00", "attempt": 1},
+         },
+     }
+-    assert set(scoped["workspace"]["outputs"]) == {"earlier/CP-1.md", "current/CP-1.md"}
+-    assert set(scoped["workspace"]["handoffs"]) == {"e" * 64, "c" * 64}
+-    assert set(scoped["chips"]) == {"earlier/CP-1.md:1", "current/CP-1.md:1"}
++    expected = {"earlier", "current"} if include_prior else {"current"}
++    assert set(scoped["workspace"]["outputs"]) == {f"{folder}/CP-1.md" for folder in expected}
++    assert set(scoped["workspace"]["handoffs"]) == {folder[0] * 64 for folder in expected}
++    assert set(scoped["chips"]) == {f"{folder}/CP-1.md:1" for folder in expected}
+     assert {row["id"] for row in scoped["catalogue"]["real"]} == {"earlier", "current", "history"}
+     assert "activity" not in scoped or scoped["activity"] == {}
+     assert sources.scoped(snapshot, "absent") is None
+diff --git a/web/scripts/connected-proof.mjs b/web/scripts/connected-proof.mjs
+index 1e4c12ee..51a050f7 100644
+--- a/web/scripts/connected-proof.mjs
++++ b/web/scripts/connected-proof.mjs
+@@ -1723,7 +1723,7 @@ async function checkFinishedReport(page, open, scriptRequests, channel, run) {
+   );
+   const report = page.locator("main");
+   await report.getByText("Full credit assessment", { exact: true }).waitFor();
+-  await report.getByText("As of 31 March 2025", { exact: true }).waitFor();
++  await report.getByText("As of 31 Mar 2025", { exact: true }).waitFor();
+   await report
+     .getByText("The synthetic issuer shows one observed item.", { exact: false })
+     .first()
+diff --git a/web/src/pages/connected/ReportLibrary.identity.test.tsx b/web/src/pages/connected/ReportLibrary.identity.test.tsx
+index 44e6cc18..5512f623 100644
+--- a/web/src/pages/connected/ReportLibrary.identity.test.tsx
++++ b/web/src/pages/connected/ReportLibrary.identity.test.tsx
+@@ -346,7 +346,7 @@ it("keeps Deliverables identity metadata while omitting handoff-derived identity
+   catalogue.period = "FY2026 CP-2H period";
+   const el = await band(snapshot, "#deliverables");
+   expect(screen.getByRole("heading", { level: 1, name: "Acme" })).toBeVisible();
+-  expect(facts(el)).toHaveTextContent("As of 16 November 2026");
++  expect(facts(el)).toHaveTextContent("As of 16 Nov 2026");
+   expect(within(el).getByRole("navigation", { name: "Report sections" })).toBeVisible();
+   expect(screen.getByRole("heading", { name: "Deliverables" })).toBeVisible();
+   expect(screen.queryByText("Sector CP-1 note")).toBeNull();
+diff --git a/web/src/pages/connected/ReportLibrary.overview.test.tsx b/web/src/pages/connected/ReportLibrary.overview.test.tsx
+index 61a82f9e..0c9b31f3 100644
+--- a/web/src/pages/connected/ReportLibrary.overview.test.tsx
++++ b/web/src/pages/connected/ReportLibrary.overview.test.tsx
+@@ -209,15 +209,16 @@ it("heads every report page with the breadcrumb, the name, the sector line and q
+   expect(facts.map((fact) => fact.textContent)).toEqual([
+     "Synthetic test",
+     "Full credit assessment",
+-    expect.stringMatching(/^As of 31 Mar\w* 2026 · FY2025$/u),
++    "As of 31 Mar 2026 · FY25",
+     "$m",
+     "Moody's B1 · Negative",
+     "Ratings entered at run start",
+   ]);
+   expect(within(header).queryByRole("link", { name: "Earlier runs" })).toBeNull();
+-  expect(
+-    within(header).getByRole("button", { name: "Switch run: Full · 31 Mar 2026" }),
+-  ).toHaveAttribute("aria-expanded", "false");
++  expect(within(header).getByRole("button", { name: "Switch run: Full · Mar-26" })).toHaveAttribute(
++    "aria-expanded",
++    "false",
++  );
+   expect(within(header).getByRole("link", { name: "Run progress" })).toHaveAttribute(
+     "href",
+     "/run/acme",
+@@ -237,24 +238,36 @@ it("heads every report page with the breadcrumb, the name, the sector line and q
+   expect(within(header).queryByText(/acme-old|acmeKey|CP-6/)).toBeNull();
+ });
+ 
+-it("lists published runs by exact issuer key, with date, pathway, state and Changes destinations", async () => {
++it("lists this issuer’s runs and compares the pinned prior on the current report", async () => {
+   const snap = snapshot();
++  const current = snap.workspace.runs.acmeKey;
+   const prior = snap.workspace.runs.oldKey;
++  if (!current || !prior) throw new Error("Missing comparison fixtures");
++  prior.pathway = "lite_credit_assessment";
++  current.changes = {
++    pack: {
++      schema: "cpos-changes/4",
++      prior: { run: "acme-old", as_of: "2025-03-31", pathway: "lite_credit_assessment" },
++      current: { as_of: "2026-03-31", pathway: "credit_snapshot" },
++    },
++  };
+   const duplicateFolder = { ...prior, folder: "duplicate-run" };
+   Object.assign(snap.workspace.runs, {
+     duplicate: duplicateFolder,
+     duplicateAlias: duplicateFolder,
++    anotherDate: { ...prior, folder: "history-run", asOf: "2024-03-31" },
+     sameName: { ...prior, folder: "different-issuer", issuerKey: "other", asOf: "2025-09-30" },
+   });
+   open("#overview", snap);
+-  const trigger = await screen.findByRole("button", { name: "Switch run: Full · 31 Mar 2026" });
++  const trigger = await screen.findByRole("button", { name: "Switch run: Full · Mar-26" });
+   fireEvent.keyDown(trigger, { key: "ArrowDown" });
+   expect(trigger).toHaveAttribute("aria-expanded", "true");
+   const menu = await screen.findByRole("menu", { name: /Switch run: Full/ });
+-  const runItems = within(menu).getAllByRole("menuitem", { name: /Full credit assessment/ });
++  const runItems = within(menu).getAllByRole("menuitem", { name: /credit assessment/ });
+   expect(runItems.map((item) => [item.getAttribute("href"), item.textContent])).toEqual([
+     ["/report/acme#overview", "Full credit assessment31 Mar 2026Finished · This run"],
+-    ["/report/acme-old#overview", "Full credit assessment31 Mar 2025Finished"],
++    ["/report/acme-old#overview", "Lite credit assessment31 Mar 2025Finished"],
++    ["/report/history-run#overview", "Lite credit assessment31 Mar 2024Finished"],
+   ]);
+   expect(within(menu).getByRole("menuitem", { name: "All runs of this issuer" })).toHaveAttribute(
+     "href",
+@@ -264,11 +277,21 @@ it("lists published runs by exact issuer key, with date, pathway, state and Chan
+     key: "ArrowRight",
+   });
+   const compare = await screen.findByRole("menu", { name: /Compare with/ });
++  expect(within(compare).getAllByRole("menuitem")).toHaveLength(1);
+   expect(
+-    within(compare)
+-      .getAllByRole("menuitem")
+-      .map((item) => item.getAttribute("href")),
+-  ).toEqual(["/report/acme#changes", "/report/acme-old#changes"]);
++    within(compare).getByRole("menuitem", {
++      name: "Lite credit assessment, 31 Mar 2025, Finished",
++    }),
++  ).toHaveAttribute("href", "#changes");
++});
++
++it("keeps run navigation available when no comparison was published", async () => {
++  open("#overview");
++  const trigger = await screen.findByRole("button", { name: "Switch run: Full · Mar-26" });
++  fireEvent.keyDown(trigger, { key: "ArrowDown" });
++  const menu = await screen.findByRole("menu", { name: /Switch run: Full/ });
++  expect(within(menu).queryByRole("menuitem", { name: "Compare with…" })).toBeNull();
++  expect(within(menu).getAllByRole("menuitem", { name: /Full credit assessment/ })).toHaveLength(2);
+ });
+ 
+ it("draws the sections as one segmented control, Calendar included and current where open", async () => {
+diff --git a/web/src/pages/connected/ReportLibrary.tsx b/web/src/pages/connected/ReportLibrary.tsx
+index a0edbd75..87df1e11 100644
+--- a/web/src/pages/connected/ReportLibrary.tsx
++++ b/web/src/pages/connected/ReportLibrary.tsx
+@@ -13,6 +13,7 @@ import { Callout } from "@/components/alert/Alert";
+ import { Button } from "@/components/base/buttons/button";
+ import { Segmented } from "@/components/kit/Segmented";
+ import { cx } from "@/utils/cx";
++import { periodLabel } from "@/utils/periodLabel";
+ import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
+ import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
+ import { CleanErrorState, InlineLimitation } from "../../clean-sheet/Limitations";
+@@ -35,7 +36,6 @@ import {
+ import { ReportEvidence } from "./report/Evidence";
+ import { getRun, moduleName, PATHWAYS, RequestError, type Mode, type ConnectedRun } from "./api";
+ import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
+-import { asOfDate } from "./runFigures";
+ import { reportDate } from "./issuerEntry";
+ import { Calendar, buildCalendar } from "./report/Calendar";
+ import { ReportChanges, ComparisonTable } from "./report/Changes";
+@@ -371,7 +371,9 @@ const ReportPage = memo(function ReportPage({
+             view={view}
+             tab={tab}
+             facts={{ mode, preview: Boolean(snapshot.preview), labels }}
+-            runSwitcher={<RunSwitcher snapshot={snapshot} run={run} catalogue={catalogue} />}
++            runSwitcher={
++              <RunSwitcher snapshot={snapshot} run={run} catalogue={catalogue} change={change} />
++            }
+             utilities={!snapshot.preview && <RunProgressLink id={run.folder} />}
+           />
+           {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
+@@ -565,7 +567,7 @@ function FactChips({
+     const route =
+       run.pathway && Object.hasOwn(PATHWAYS, run.pathway) ? PATHWAYS[run.pathway]?.label : "";
+     const asOf = run.asOf ?? "";
+-    const date = reportDate(asOf) ? `As of ${asOfDate(asOf)}` : "";
++    const date = reportDate(asOf) ? `As of ${periodLabel(asOf, { kind: "as-of" })}` : "";
+     const test = facts.preview
+       ? "Test preview"
+       : facts.mode === "synthetic"
+@@ -599,7 +601,7 @@ function FactChips({
+     runTiming(run),
+     verified && catalogue?.ticker ? catalogue.ticker : "",
+     verified && period && period !== run.period && period !== run.asOf
+-      ? `Financial period ${period}`
++      ? `Financial period ${periodLabel(period)}`
+       : "",
+     unit ? unitLabel(unit) : "",
+   ];
+diff --git a/web/src/pages/connected/publishedReport.test.ts b/web/src/pages/connected/publishedReport.test.ts
+index 4a74f1a5..9286241e 100644
+--- a/web/src/pages/connected/publishedReport.test.ts
++++ b/web/src/pages/connected/publishedReport.test.ts
+@@ -22,11 +22,14 @@ import {
+ describe("published handoff boundaries", () => {
+   it("uses the actual pathway and displays one as-of date", () => {
+     expect(runPathway({ pathway: "credit_snapshot" })).toBe("Full credit assessment");
+-    expect(runTiming({ asOf: "2025-03-31", period: "As of 31 March 2025" })).toBe(
+-      "As of 31 March 2025",
++    expect(runTiming({ asOf: "2024-09-30", period: "As of 30 September 2024" })).toBe(
++      "As of 30 Sep 2024",
+     );
+-    expect(runTiming({ asOf: "2025-03-31", period: "FY2024" })).toBe(
+-      "As of 31 March 2025 · FY2024",
++    expect(runTiming({ asOf: "2025-03-31", period: "FY2024" })).toBe("As of 31 Mar 2025 · FY24");
++    expect(runTiming({ asOf: null, period: "As of 2024-09-30" })).toBe("As of 30 Sep 2024");
++    expect(runTiming({ asOf: "2025-03-31", period: "2025-03-31" })).toBe("As of 31 Mar 2025");
++    expect(runTiming({ asOf: "2025-03-31", period: "Unlabelled run period" })).toBe(
++      "As of 31 Mar 2025 · Unlabelled run period",
+     );
+   });
+ 
+@@ -474,6 +477,32 @@ describe("published handoff boundaries", () => {
+       });
+     }
+   });
++
++  it.each([
++    ["cpos-changes/4", "lite_credit_assessment", "credit_snapshot", true],
++    ["cpos-changes/4", "credit_snapshot", "credit_screening", true],
++    ["cpos-changes/3", "lite_credit_assessment", "credit_snapshot", false],
++    ["cpos-changes/4", "custom", "credit_snapshot", false],
++    ["cpos-changes/4", "credit_snapshot", "custom", false],
++  ])("checks %s across %s and %s", (schema, previous, pathway, allowed) => {
++    const earlier = {
++      folder: "earlier",
++      issuerKey: "issuer:alpha",
++      asOf: "2024-12-31",
++      pathway: previous,
++    } as PublishedRun;
++    const change = {
++      pack: {
++        schema,
++        prior: { run: "earlier", as_of: "2024-12-31", pathway: previous },
++        current: { as_of: "2025-03-31", pathway },
++      },
++    };
++    const current = { ...earlier, folder: "current", asOf: "2025-03-31", pathway, changes: change };
++    const checked = comparisonForRun(current, { earlier, current });
++    if (allowed) expect(checked).toBe(change);
++    else expect(checked).toMatchObject({ pack: null, problem: expect.any(String) as unknown });
++  });
+ });
+ 
+ describe("stable evidence addresses", () => {
+diff --git a/web/src/pages/connected/publishedReport.ts b/web/src/pages/connected/publishedReport.ts
+index f84c447d..56eb020d 100644
+--- a/web/src/pages/connected/publishedReport.ts
++++ b/web/src/pages/connected/publishedReport.ts
+@@ -135,17 +135,37 @@ type ModuleComparison = {
+   prior_bottom_line: string | null;
+   current_bottom_line: string | null;
+ };
++type HistoryRun = Pick<ComparisonRun, "as_of" | "pathway"> & { run: string };
++type HistorySource = { module: string | null; sha256: string | null };
++export type HistoryPoint = HistoryRun & {
++  label?: string;
++  value: string | null;
++  period?: string | null;
++  unit?: string | null;
++  definition?: string | null;
++  definition_written?: string | null;
++  definition_resolved?: boolean;
++  reason?: string | null;
++  source?: HistorySource;
++};
+ export type PublishedChanges = {
+   first_run?: boolean | null;
+   note?: string | null;
+   problem?: string | null;
+   pack?: {
++    schema?: string;
+     measures?: Measure[];
+     omitted?: Record<string, string>;
+     prior?: ComparisonRun & { run: string };
+     current?: ComparisonRun;
+     maturity_profile?: MaturityProfile;
+     modules?: ModuleComparison[];
++    run_history?: HistoryRun[];
++    overflow_count?: number;
++    measure_series?: { key: string; label: string; points: HistoryPoint[] }[];
++    limitations_history?: (HistoryRun & {
++      items: { text: string; source?: HistorySource }[];
++    })[];
+   } | null;
+   verdicts?: {
+     modules?: Record<string, { status: string; cause: string; why: string }>;
+@@ -417,14 +437,27 @@ export function runPathway(run: Pick<PublishedRun, "pathway">, catalogue?: Catal
+   return run.pathway ? pathwayName(run.pathway) : catalogue?.title || "";
+ }
+ 
+-export function runTiming(run: Pick<PublishedRun, "asOf" | "period">) {
+-  if (/^As of\s/i.test(run.period))
+-    return run.period.replace(
++export function runTiming({ asOf, period = "" }: Pick<PublishedRun, "asOf"> & { period?: string }) {
++  const date = asOf ? `As of ${periodLabel(asOf, { kind: "as-of" })}` : "";
++  if (asOf && period === `As of ${asOfDate(asOf)}`) return date;
++  if (/^As of\s/i.test(period))
++    return period.replace(
+       /^(As of\s+)(\d{4}-\d{2}-\d{2})\b/i,
+-      (_, prefix: string, date: string) => `${prefix}${asOfDate(date)}`,
++      (_, prefix: string, iso: string) => `${prefix}${periodLabel(iso, { kind: "as-of" })}`,
+     );
+-  const date = run.asOf ? `As of ${asOfDate(run.asOf)}` : "";
+-  return [date, run.period !== run.asOf ? run.period : ""].filter(Boolean).join(" · ");
++  return [date, period !== asOf ? periodLabel(period) : ""].filter(Boolean).join(" · ");
++}
++
++function comparisonPathways(prior: string, current: string, schema?: string) {
++  // The /4 publication has checked case identity and custom module scope against the pinned runs.
++  return (
++    prior === current ||
++    (schema === "cpos-changes/4" &&
++      Boolean(prior) &&
++      Boolean(current) &&
++      prior !== "custom" &&
++      current !== "custom")
++  );
+ }
+ 
+ export function comparisonForRun(run: PublishedRun, runs: Record<string, PublishedRun>) {
+@@ -443,8 +476,8 @@ export function comparisonForRun(run: PublishedRun, runs: Record<string, Publish
+     earlier.folder !== run.folder &&
+     earlier.asOf === prior.as_of &&
+     earlier.pathway === prior.pathway &&
+-    run.pathway === prior.pathway &&
+     run.pathway === current.pathway &&
++    comparisonPathways(prior.pathway, current.pathway, change.pack.schema) &&
+     run.asOf === current.as_of
+   )
+     return change;
+diff --git a/web/src/pages/connected/report.auditFollowups.test.tsx b/web/src/pages/connected/report.auditFollowups.test.tsx
+index f57a66f5..647c999d 100644
+--- a/web/src/pages/connected/report.auditFollowups.test.tsx
++++ b/web/src/pages/connected/report.auditFollowups.test.tsx
+@@ -410,9 +410,9 @@ it("J5-005 preserves the ruled first-run sentence and explains its decision time
+   ).toBeInTheDocument();
+ });
+ 
+-it("C1-023 uses the long as-of date on the report", () => {
+-  expect(runTiming({ asOf: "2025-03-31", period: "FY2024" })).toBe("As of 31 March 2025 · FY2024");
+-  expect(runTiming({ asOf: "2025-03-31", period: "As of 2025-03-31" })).toBe("As of 31 March 2025");
++it("C1-023 uses compact report-header notation under Redo §1.1", () => {
++  expect(runTiming({ asOf: "2025-03-31", period: "FY2024" })).toBe("As of 31 Mar 2025 · FY24");
++  expect(runTiming({ asOf: "2025-03-31", period: "As of 2025-03-31" })).toBe("As of 31 Mar 2025");
+ });
+ 
+ it("C4-013 uses canonical money units without altering digits or signs", () => {
+diff --git a/web/src/pages/connected/report/Changes.test.tsx b/web/src/pages/connected/report/Changes.test.tsx
+index 0e728c44..d01fe266 100644
+--- a/web/src/pages/connected/report/Changes.test.tsx
++++ b/web/src/pages/connected/report/Changes.test.tsx
+@@ -81,6 +81,150 @@ function issuerEntry(rows: string[][]): OutputEntry {
+   };
+ }
+ 
++describe("pinned Changes history", () => {
++  const runHistory = [
++    { run: "unpublished-code-a", as_of: "2024-02-01", pathway: "credit_snapshot" },
++    { run: "unpublished-code-b", as_of: "2025-01-01", pathway: "credit_screening" },
++    { run: "unpublished-code-c", as_of: "2025-03-31", pathway: "credit_snapshot" },
++  ] as const;
++  const history = {
++    schema: "cpos-changes/4",
++    run_history: [...runHistory],
++    overflow_count: 2,
++    measure_series: [
++      {
++        key: "cash",
++        label: "Cash",
++        points: [
++          { ...runHistory[0], value: "1200.50", unit: "CHF millions", period: "FY2023" },
++          { ...runHistory[1], value: null, reason: "Earlier screening did not state cash." },
++          { ...runHistory[2], value: "0.00", unit: "GBP millions", period: "FY2024" },
++        ],
++      },
++    ],
++    limitations_history: runHistory.map((item, index) => ({
++      ...item,
++      items: index === 2 ? [{ text: "The bank schedule was incomplete." }] : [],
++    })),
++  };
++
++  it("shows pinned dates, pathway labels, and overflow while tracing the exact written detail", async () => {
++    renderChanges({ pack: history });
++    const region = screen.getByRole("region", { name: "Run trajectory" });
++    const table = within(region).getByRole("table");
++    const rows = within(table).getAllByRole("row").slice(1);
++    expect(rows.map((row) => within(row).getByRole("rowheader").textContent)).toEqual([
++      "1 Feb 2024",
++      "1 Jan 2025",
++      "31 Mar 2025",
++    ]);
++    const screening = within(table).getByRole("row", { name: /^1 Jan 2025/ });
++    const current = within(table).getByRole("row", { name: /^31 Mar 2025/ });
++    expect(within(screening).getByText("Credit screening")).toBeVisible();
++    expect(within(screening).getAllByText("–")).toHaveLength(2);
++    expect(within(current).getByText("£0m")).toBeVisible();
++    expect(
++      within(region).getByText("2 older eligible runs are outside this comparison."),
++    ).toBeVisible();
++    expect(within(region).queryByRole("img")).toBeNull();
++    expect(region).not.toHaveTextContent(
++      /unpublished-code|bank schedule|Earlier screening did not state/,
++    );
++    const button = within(current).getByRole("button", { name: "Sources · 1 limitation" });
++    expect(button).toHaveAccessibleDescription(/Sources for Cash/);
++    fireEvent.click(button);
++    const dialog = await screen.findByRole("dialog");
++    for (const exact of ["0.00", "GBP millions", "FY2024", "The bank schedule was incomplete."])
++      expect(within(dialog).getByText(exact, { exact: true })).toBeVisible();
++  });
++
++  it("keeps a missing observation between equally defined points as a visible gap", () => {
++    const definition = {
++      label: "Cash",
++      definition: "Unrestricted cash",
++      definition_resolved: false,
++    };
++    renderChanges({
++      pack: {
++        ...history,
++        measure_series: [
++          {
++            key: "cash",
++            label: "Cash",
++            points: [
++              {
++                ...runHistory[0],
++                ...definition,
++                value: "1200.50",
++                unit: "GBP millions",
++                period: "FY2023",
++              },
++              { ...runHistory[1], value: null },
++              {
++                ...runHistory[2],
++                ...definition,
++                value: "0.00",
++                unit: "GBP millions",
++                period: "FY2024",
++              },
++            ],
++          },
++        ],
++      },
++    });
++    const chart = screen.getByRole("img", { name: "Cash across pinned runs" });
++    expect(chart.querySelector("[data-gap]")).not.toBeNull();
++    expect(chart.querySelector("path")).toBeNull();
++  });
++
++  it.each([
++    ["definition", "Net", "FY2024"],
++    ["period type", "Gross", "LTM Q3 2024"],
++  ])(
++    "changes measures in place and omits the chart when the %s changes",
++    (_reason, definition, period) => {
++      const extra = {
++        key: "leverage",
++        label: "Leverage",
++        points: [
++          {
++            ...runHistory[0],
++            label: "Leverage",
++            value: "5.62",
++            unit: "x",
++            period: "FY2023",
++            definition_resolved: true,
++            definition: "Gross",
++          },
++          { ...runHistory[1], value: null },
++          {
++            ...runHistory[2],
++            label: "Leverage",
++            value: "3.16",
++            unit: "x",
++            definition_resolved: true,
++            definition,
++            period,
++          },
++        ],
++      };
++      renderChanges({ pack: { ...history, measure_series: [...history.measure_series, extra] } });
++      const region = screen.getByRole("region", { name: "Run trajectory" });
++      fireEvent.change(within(region).getByRole("combobox", { name: "Measure" }), {
++        target: { value: "leverage" },
++      });
++      expect(within(region).getByRole("columnheader", { name: "Leverage" })).toBeVisible();
++      expect(within(region).getByText("3.16x")).toBeVisible();
++      expect(within(region).queryByRole("img")).toBeNull();
++    },
++  );
++
++  it.each(["cpos-changes/2", "cpos-changes/3"])("keeps the immediate format for %s", (schema) => {
++    renderChanges({ pack: { ...history, schema } });
++    expect(screen.queryByRole("region", { name: "Run trajectory" })).toBeNull();
++  });
++});
++
+ describe("connected report Changes", () => {
+   it("compares published maturities without turning a missing earlier value into zero", () => {
+     renderChanges({
+diff --git a/web/src/pages/connected/report/Changes.tsx b/web/src/pages/connected/report/Changes.tsx
+index c8ded5e6..65eb8771 100644
+--- a/web/src/pages/connected/report/Changes.tsx
++++ b/web/src/pages/connected/report/Changes.tsx
+@@ -4,7 +4,7 @@ import { Button } from "@/components/base/buttons/button";
+ import { cx } from "@/utils/cx";
+ import { Segmented } from "@/components/kit/Segmented";
+ import { periodLabel } from "@/utils/periodLabel";
+-import { changesSentence } from "../api";
++import { changesSentence, pathwayName } from "../api";
+ import {
+   comparisonRows,
+   containsReference,
+@@ -20,6 +20,7 @@ import { PublishedTable } from "../ReportContent";
+ import { MaturityPair, usableProfile } from "./changes/MaturityPair";
+ import { MeasureList } from "./changes/MeasureList";
+ import { ModuleMatrix } from "./changes/ModuleMatrix";
++import { RunTrajectory } from "./changes/RunTrajectory";
+ import {
+   analysisRows,
+   classifyMeasures,
+@@ -197,14 +198,17 @@ type Trace = ReturnType<typeof comparisonTrace>;
+ function ComparedDates({ change }: { change: PublishedChanges }) {
+   const { prior, current } = change.pack ?? {};
+   if (!prior?.as_of || !current?.as_of) return null;
++  const pathwaysDiffer = prior.pathway !== current.pathway;
+   return (
+     <p className="flex flex-wrap items-center gap-2 text-small text-text-secondary">
+       <span className="cs-num rounded-ds-xs bg-surface-subtle px-2 py-1 whitespace-nowrap">
+         Earlier run, as of {periodLabel(prior.as_of, { kind: "as-of" })}
++        {pathwaysDiffer && ` · ${pathwayName(prior.pathway)}`}
+       </span>
+       <ArrowRight aria-hidden="true" className="size-4 text-text-tertiary" />
+       <span className="cs-num rounded-ds-xs bg-surface-selected px-2 py-1 whitespace-nowrap text-text-link">
+         This run, as of {periodLabel(current.as_of, { kind: "as-of" })}
++        {pathwaysDiffer && ` · ${pathwayName(current.pathway)}`}
+       </span>
+     </p>
+   );
+@@ -469,6 +473,9 @@ function Comparison({
+         pathway={run.pathway}
+         traces={pack?.maturity_profile ? maturityTraces(snapshot, run, entries, change) : undefined}
+       />
++      {pack?.schema === "cpos-changes/4" && Boolean(pack.run_history?.length) && (
++        <RunTrajectory pack={pack} evidenceHref={trace.handoff} key={folder} />
++      )}
+       {entry && <Passages entry={entry} folder={folder} pathway={run.pathway} />}
+       {entry && (
+         <LedgerTile
+diff --git a/web/src/pages/connected/report/History.tsx b/web/src/pages/connected/report/History.tsx
+index 871e1909..454abc83 100644
+--- a/web/src/pages/connected/report/History.tsx
++++ b/web/src/pages/connected/report/History.tsx
+@@ -10,6 +10,7 @@ import {
+   Popover,
+   SubmenuTrigger,
+ } from "react-aria-components";
++import { periodLabel } from "@/utils/periodLabel";
+ import { TextLink } from "../../run/TextLink";
+ import { moduleName } from "../api";
+ import {
+@@ -18,13 +19,14 @@ import {
+   runLabels,
+   runPathway,
+   type CatalogueRun,
++  type PublishedChanges,
+   type PublishedRun,
+   type Snapshot,
+ } from "../publishedReport";
+ import { buildReportView, moduleOrder } from "../reportView";
+ import { reportDate, scopeLabel } from "../issuerEntry";
+ import { decisionActions, type Action } from "./frontPage";
+-import { asOfDate, shortAsOfDate } from "../runFigures";
++import { asOfDate } from "../runFigures";
+ import { Bento, Tile } from "./overview/Tile";
+ 
+ function runDetails(snapshot: Snapshot, key: string, run: PublishedRun) {
+@@ -267,7 +269,7 @@ function issuerRuns(snapshot: Snapshot, run: PublishedRun) {
+ }
+ 
+ const caseDate = (run: PublishedRun) =>
+-  run.asOf && reportDate(run.asOf) ? shortAsOfDate(run.asOf) : "";
++  run.asOf && reportDate(run.asOf) ? periodLabel(run.asOf, { kind: "as-of" }) : "";
+ 
+ function runChoices(snapshot: Snapshot, run: PublishedRun) {
+   return issuerRuns(snapshot, run).map(({ key, record, catalogue }) => {
+@@ -276,6 +278,7 @@ function runChoices(snapshot: Snapshot, run: PublishedRun) {
+     const state = snapshot.preview ? "Test preview" : "Finished";
+     return {
+       key,
++      folder: record.folder,
+       href: reportPath(record.folder),
+       pathway,
+       date,
+@@ -284,11 +287,12 @@ function runChoices(snapshot: Snapshot, run: PublishedRun) {
+   });
+ }
+ 
+-function runMenuItems(choices: ReturnType<typeof runChoices>, tab: "overview" | "changes") {
++function runMenuItems(choices: ReturnType<typeof runChoices>, comparing = false) {
+   return choices.map(({ key, href, pathway, date, state }) => (
+     <MenuItem
+       key={key}
+-      href={`${href}#${tab}`}
++      href={comparing ? "#changes" : `${href}#overview`}
++      aria-label={`${pathway}, ${date}, ${state}`}
+       textValue={`${pathway} ${date}`}
+       className="cs-run-option"
+     >
+@@ -299,19 +303,24 @@ function runMenuItems(choices: ReturnType<typeof runChoices>, tab: "overview" |
+   ));
+ }
+ 
+-/** Point to published Changes for the selected run; do not compute a new comparison in delivery. */
++/** Compare against the prior named by this report’s published Changes. */
+ export function RunSwitcher({
+   snapshot,
+   run,
+   catalogue,
++  change,
+ }: {
+   snapshot: Snapshot;
+   run: PublishedRun;
+   catalogue: CatalogueRun | undefined;
++  change: PublishedChanges | null | undefined;
+ }) {
+   const choices = useMemo(() => runChoices(snapshot, run), [snapshot, run]);
++  const prior = change?.problem ? undefined : change?.pack?.prior?.run;
++  const comparisons = choices.filter(({ folder }) => folder === prior);
+   const pathway = runPathway(run, catalogue).replace(/ credit assessment$/u, "") || "Credit report";
+-  const triggerLabel = [pathway, caseDate(run)].filter(Boolean).join(" · ");
++  const month = run.asOf && reportDate(run.asOf) ? periodLabel(run.asOf) : "";
++  const triggerLabel = [pathway, month].filter(Boolean).join(" · ");
+   return (
+     <MenuTrigger>
+       <Button className="cs-run-picker" aria-label={`Switch run: ${triggerLabel}`}>
+@@ -322,20 +331,22 @@ export function RunSwitcher({
+         <Menu aria-label="Switch run" className="cs-run-menu">
+           <MenuSection>
+             <Header className="cs-run-menu-heading">Published runs</Header>
+-            {runMenuItems(choices, "overview")}
++            {runMenuItems(choices)}
+           </MenuSection>
+           <MenuSection className="cs-run-menu-actions" aria-label="Run actions">
+-            <SubmenuTrigger>
+-              <MenuItem className="cs-run-option cs-run-option-action">
+-                Compare with…
+-                <ChevronRight aria-hidden className="size-4" />
+-              </MenuItem>
+-              <Popover className="cs-run-popover">
+-                <Menu aria-label="Compare with" className="cs-run-menu">
+-                  {runMenuItems(choices, "changes")}
+-                </Menu>
+-              </Popover>
+-            </SubmenuTrigger>
++            {comparisons.length > 0 && (
++              <SubmenuTrigger>
++                <MenuItem className="cs-run-option cs-run-option-action">
++                  Compare with…
++                  <ChevronRight aria-hidden className="size-4" />
++                </MenuItem>
++                <Popover className="cs-run-popover">
++                  <Menu aria-label="Compare with" className="cs-run-menu">
++                    {runMenuItems(comparisons, true)}
++                  </Menu>
++                </Popover>
++              </SubmenuTrigger>
++            )}
+             <MenuItem href="#history" className="cs-run-option cs-run-option-action">
+               All runs of this issuer
+             </MenuItem>
+diff --git a/web/src/pages/connected/report/changes/RunTrajectory.tsx b/web/src/pages/connected/report/changes/RunTrajectory.tsx
+new file mode 100644
+index 00000000..7575f153
+--- /dev/null
++++ b/web/src/pages/connected/report/changes/RunTrajectory.tsx
+@@ -0,0 +1,230 @@
++import { useState } from "react";
++import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
++import { localTrace } from "@/pages/library/parts/TraceParts";
++import { displayNumber } from "@/utils/displayNumber";
++import { periodLabel } from "@/utils/periodLabel";
++import { parsePeriod } from "@/utils/periodOrder";
++import { pathwayName } from "../../api";
++import { containsReference, type HistoryPoint, type PublishedChanges } from "../../publishedReport";
++import { Sparkline } from "../../visuals/signal/Sparkline";
++import { Tile } from "../overview/Tile";
++
++type Pack = NonNullable<PublishedChanges["pack"]>;
++type HistoryRow = NonNullable<Pack["run_history"]>[number];
++type Limitations = NonNullable<Pack["limitations_history"]>[number]["items"];
++
++function fields(run: HistoryRow, point?: HistoryPoint) {
++  return [
++    { label: "As of", value: run.as_of },
++    { label: "Pathway", value: pathwayName(run.pathway) },
++    { label: "Run", value: run.run },
++    ...(point?.value != null ? [{ label: "Written value", value: point.value }] : []),
++    ...(point?.unit ? [{ label: "Reporting unit", value: point.unit }] : []),
++    ...(point?.period ? [{ label: "Written period", value: point.period }] : []),
++  ];
++}
++
++function sourceLabel(source: HistoryPoint["source"]) {
++  return source?.module && source.sha256 ? [`${source.module} · ${source.sha256}`] : [];
++}
++
++function observationTrace(
++  heading: string,
++  run: HistoryRow,
++  point: HistoryPoint | undefined,
++  limitations: Limitations,
++) {
++  const basis = point?.definition_written ?? point?.definition;
++  return localTrace(heading, {
++    recorded: fields(run, point),
++    gaps: point?.reason && point.value === null ? [point.reason] : [],
++    limitations: limitations.map(({ text }) => text),
++    basis: basis ? [basis] : [],
++    references: [
++      ...sourceLabel(point?.source),
++      ...limitations.flatMap(({ source }) => sourceLabel(source)),
++    ],
++  });
++}
++
++function unresolvedDefinition(text: string) {
++  return (
++    containsReference(text) || /\b(?:identical|same)\s+(?:definition|measure|basis)\b/iu.test(text)
++  );
++}
++
++/** An unbroken scale needs a shared unit, resolved basis, and pathway. A missing run breaks the line. */
++function plot(points: HistoryPoint[]) {
++  const stated = points.filter(({ value }) => value !== null);
++  const first = stated[0];
++  if (!first || stated.length < 2) return {};
++  const period = first.period && parsePeriod(first.period);
++  if (!period || !period.end) return { qualified: true };
++  if (
++    !stated.every((point) => {
++      const candidate = point.period && parsePeriod(point.period);
++      return (
++        candidate &&
++        candidate.periodClass === period.periodClass &&
++        candidate.span === period.span &&
++        candidate.priorYtd === period.priorYtd &&
++        point.label &&
++        point.label === first.label &&
++        point.definition &&
++        point.definition === first.definition &&
++        (point.definition_resolved || !unresolvedDefinition(point.definition)) &&
++        point.unit &&
++        point.unit === first.unit &&
++        point.pathway === first.pathway &&
++        /^-?\d+(?:\.\d+)?$/.test(point.value ?? "") &&
++        Number.isFinite(Number(point.value))
++      );
++    })
++  )
++    return { qualified: true };
++  return { values: points.map(({ value }) => value) };
++}
++
++const CELL = "px-3 py-2";
++
++export function RunTrajectory({ pack, evidenceHref }: { pack: Pack; evidenceHref?: string }) {
++  const {
++    run_history: runs = [],
++    measure_series: series = [],
++    limitations_history: limits = [],
++  } = pack;
++  const [selected, setSelected] = useState("");
++  const metric =
++    series.find(({ key }) => key === selected) ??
++    series.find(({ points }) => points.some(({ value }) => value !== null)) ??
++    series[0];
++  // The publisher binds the point and limitation registers to the same ordered run identities.
++  const points = metric?.points ?? [];
++  const chart = plot(points);
++  const overflow = pack.overflow_count ?? 0;
++  return (
++    <Tile span={12} label="Run trajectory" title="Run trajectory">
++      <div className="flex flex-wrap items-end justify-between gap-3">
++        {metric && (
++          <label className="grid gap-1 text-small font-medium text-text-primary">
++            Measure
++            <select
++              className="min-h-8 max-w-full rounded-ds-sm border border-border-control bg-surface-card px-2 text-text-primary"
++              value={metric.key}
++              onChange={(event) => {
++                setSelected(event.currentTarget.value);
++              }}
++            >
++              {series.map(({ key, label }) => (
++                <option key={key} value={key}>
++                  {label}
++                </option>
++              ))}
++            </select>
++          </label>
++        )}
++        {overflow > 0 && (
++          <p className="text-small text-text-secondary">
++            {overflow} older eligible {overflow === 1 ? "run is" : "runs are"} outside this
++            comparison.
++          </p>
++        )}
++      </div>
++      {chart.qualified && (
++        <p className="text-small text-text-secondary">
++          A chart requires the same pathway, reporting unit, measure definition and period type.
++        </p>
++      )}
++      {metric && chart.values && (
++        <figure className="flex flex-wrap items-center gap-2 text-small text-text-secondary">
++          <figcaption>{metric.label} across pinned runs</figcaption>
++          <Sparkline
++            values={chart.values}
++            width={240}
++            height={34}
++            label={`${metric.label} across pinned runs`}
++          />
++          <LocalTrace
++            trace={localTrace(`${metric.label} across pinned runs`, {
++              recordedRows: runs.map((run, index) => fields(run, points[index])),
++              gaps: points.flatMap((point) =>
++                point.value === null && point.reason
++                  ? [{ label: point.as_of, value: point.reason }]
++                  : [],
++              ),
++              references: points.flatMap(({ source }) => sourceLabel(source)),
++            })}
++            evidenceHref={evidenceHref}
++          />
++        </figure>
++      )}
++      <table
++        aria-label="Pinned runs in chronological order"
++        className="w-full table-auto border-collapse text-left text-small"
++      >
++        <thead className="border-b border-border-hairline text-text-secondary">
++          <tr>
++            <th scope="col" className={`${CELL} text-right`}>
++              As of
++            </th>
++            <th scope="col" className={CELL}>
++              Pathway
++            </th>
++            {metric && (
++              <th scope="col" className={`${CELL} text-right`}>
++                {metric.label}
++              </th>
++            )}
++            {metric && (
++              <th scope="col" className={CELL}>
++                Period
++              </th>
++            )}
++            <th scope="col" className="w-12">
++              <span className="sr-only">Sources</span>
++            </th>
++          </tr>
++        </thead>
++        <tbody className="divide-y divide-border-hairline text-text-primary">
++          {runs.map((run, index) => {
++            const date = periodLabel(run.as_of, { kind: "as-of" });
++            const pathway = pathwayName(run.pathway);
++            const point = points[index];
++            return (
++              <tr key={run.run}>
++                <th scope="row" className={`${CELL} whitespace-nowrap font-medium tabular-nums`}>
++                  {date}
++                </th>
++                <td className={CELL}>
++                  {pathway}
++                  {index === runs.length - 1 && (
++                    <span className="ml-2 text-caption text-text-secondary">This run</span>
++                  )}
++                </td>
++                {metric && (
++                  <td className={`${CELL} text-right tabular-nums`}>
++                    {displayNumber(point?.value, point?.unit, "table")}
++                  </td>
++                )}
++                {metric && (
++                  <td className={CELL}>{point?.period ? periodLabel(point.period) : "–"}</td>
++                )}
++                <td className="px-2 text-right">
++                  <LocalTrace
++                    trace={observationTrace(
++                      `${metric?.label ?? "Run"} · ${date} · ${pathway}`,
++                      run,
++                      point,
++                      limits[index]?.items ?? [],
++                    )}
++                    evidenceHref={evidenceHref}
++                  />
++                </td>
++              </tr>
++            );
++          })}
++        </tbody>
++      </table>
++    </Tile>
++  );
++}
