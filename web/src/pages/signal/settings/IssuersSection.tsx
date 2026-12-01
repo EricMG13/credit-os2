@@ -15,13 +15,14 @@ import { FormDialog, type FormField, type FormValues } from "../parts/FormDialog
 import { Tags } from "../parts/Tags";
 import type { SignalSettingsIssuer } from "../slice";
 import { writes, type IssuerForm } from "../writes";
+import { IssuerLinks, UNLINKED_KEY } from "./IssuerLinks";
 import { Section } from "./Section";
 import { SampleReason, useSampleOff } from "./SampleReason";
 
 const REASON_ID = "signal-issuers-write-reason";
 
-function fieldsFor(issuer: SignalSettingsIssuer | null): FormField[] {
-  return [
+function fieldsFor(issuer: SignalSettingsIssuer | null, admin: boolean): FormField[] {
+  const fields: FormField[] = [
     {
       key: "name",
       kind: "text",
@@ -45,28 +46,49 @@ function fieldsFor(issuer: SignalSettingsIssuer | null): FormField[] {
       value: issuer?.cik ?? "",
       maxLength: 10,
     },
-    {
+  ];
+  // The Library link is the Admin's (D-17): the service refuses another role's different key, so
+  // the field is not offered to a writer, and the form leaves the key out (the service keeps it).
+  if (admin)
+    fields.push({
       key: "libraryKey",
       kind: "text",
       label: "Library key",
-      hint: "With one, the issuer's page links to the Library.",
-      value: issuer?.libraryKey ?? "",
+      hint:
+        issuer?.libraryKey === UNLINKED_KEY
+          ? "An Admin unlinked this issuer from the Library; leave empty to keep it so."
+          : "With one, the issuer's page links to the Library.",
+      value: issuer?.libraryKey === UNLINKED_KEY ? "" : (issuer?.libraryKey ?? ""),
       maxLength: 120,
-    },
-  ];
+    });
+  return fields;
 }
 
-/** What the form posts: all four, as an edit replaces all four (an empty field is none). */
-function formOf({ text }: FormValues): IssuerForm {
+/** What the form posts: for an Admin all four, as an edit replaces all four (an empty field is none); for a writer three, the library key left out so the service keeps it. */
+function formOf(
+  { text }: FormValues,
+  issuer: SignalSettingsIssuer | null,
+  admin: boolean,
+): IssuerForm {
   const typed = (key: string) => (text[key] ?? "").trim();
   const aliases = typed("aliases")
     .split(",")
     .map((alias) => alias.trim());
-  return {
+  const base = {
     name: typed("name"),
     aliases: aliases.filter((alias) => alias !== ""),
     cik: typed("cik") === "" ? null : typed("cik"),
-    libraryKey: typed("libraryKey") === "" ? null : typed("libraryKey"),
+  };
+  if (!admin) return base;
+  return {
+    ...base,
+    // An emptied field keeps an Admin's "unlinked" choice; it is not a key the writer sees.
+    libraryKey:
+      typed("libraryKey") !== ""
+        ? typed("libraryKey")
+        : issuer?.libraryKey === UNLINKED_KEY
+          ? UNLINKED_KEY
+          : null,
   };
 }
 
@@ -76,10 +98,12 @@ type Open = { open: boolean; issuer: SignalSettingsIssuer | null; purpose: "edit
 /** The dialog a service's New issuer, Edit and Delete open; a refusal is the service's sentence, in the dialog. */
 function IssuerDialog({
   form,
+  admin,
   onClose,
   onGone,
 }: {
   form: Open;
+  admin: boolean;
   onClose: () => void;
   onGone: () => void;
 }) {
@@ -107,9 +131,9 @@ function IssuerDialog({
     <FormDialog
       open={form.open}
       title={issuer === null ? "New issuer" : `Edit ${issuer.name}`}
-      fields={fieldsFor(issuer)}
+      fields={fieldsFor(issuer, admin)}
       action={issuer === null ? "Add issuer" : "Save issuer"}
-      onSend={(values) => sent(writes.issuer(issuer?.id ?? null, formOf(values)))}
+      onSend={(values) => sent(writes.issuer(issuer?.id ?? null, formOf(values, issuer, admin)))}
       onClose={onClose}
       onGone={onGone}
     />
@@ -145,7 +169,11 @@ function Row({
         )}
         <p className="flex flex-wrap gap-x-4 gap-y-1 text-small text-text-tertiary">
           <Code label="SEC number" value={issuer.cik} none="No SEC number" />
-          <Code label="Library key" value={issuer.libraryKey} none="No library key" />
+          <Code
+            label="Library key"
+            value={issuer.libraryKey === UNLINKED_KEY ? null : issuer.libraryKey}
+            none={issuer.libraryKey === UNLINKED_KEY ? "Unlinked by an Admin" : "No library key"}
+          />
         </p>
         {issuer.aiMatch && issuer.aiMatch.checked > 0 ? (
           <p className="text-small text-text-secondary">
@@ -187,8 +215,11 @@ function Row({
 export function IssuersSection({
   issuers,
   filings,
+  admin = false,
 }: {
   issuers: SignalSettingsIssuer[];
+  /** A signed-in Admin on a live service: the Library links list is theirs to read and change. */
+  admin?: boolean;
   /** The service's sentence on whether filings are fetched; null where it sent none. */
   filings: string | null;
 }) {
@@ -223,9 +254,11 @@ export function IssuersSection({
       {filings === null ? null : (
         <p className="mb-4 max-w-[72ch] text-small text-text-secondary">{filings}</p>
       )}
+      {admin && <IssuerLinks />}
       <IssuerDialog
         key={form.issuer === null ? "new" : `${form.purpose} ${form.issuer.id}`}
         form={form}
+        admin={admin}
         onClose={() => {
           setForm({ ...form, open: false });
         }}

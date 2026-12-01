@@ -32,7 +32,7 @@ _SLUG = re.compile(r"[^a-z0-9]+")
 # The modules that write a typed table, with each one's fields (imported, never copied).
 MODULE_FIELDS: dict[str, dict[str, str]] = {**COVERAGE_FIELDS, **R07_COVERAGE_FIELDS}
 # A field written without a number: its facts are text, not figures.
-_TEXT_UNITS = frozenset({"text", "date"})
+TEXT_UNITS = frozenset({"text", "date"})
 
 # An older chart fact joins a typed field only where the two are the same measure, written under
 # the reported heading (R15-10). Anything not listed stays `not in this run`.
@@ -96,7 +96,7 @@ def field_record(module: str, base: str, *, qualified: bool) -> dict[str, Any]:
         "module": module,
         "group": GROUP,
         "label": base,
-        "kind": "text" if unit_family(module, base) in _TEXT_UNITS else "number",
+        "kind": "text" if unit_family(module, base) in TEXT_UNITS else "number",
         "series": "row" if qualified else "period",
         "typed": True,
     }

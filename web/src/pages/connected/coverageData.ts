@@ -25,12 +25,17 @@ type TypedState = {
   reason?: string;
   unknownFields?: number;
 };
+/** The Library's run state word for a published run, computed by the server (R17-18). */
+type RunState = "Delivered" | "Partial" | "Test preview";
 export type CoverageRun = {
   key: string;
   folder: string;
   asOf: string | null;
   pathway: string | null;
   pathwayTitle: string | null;
+  /** The Library's state word for the run, always written by the server (R17-18); optional in the
+   * type so replies read before it was added still parse. Screens save and filter on it. */
+  state?: RunState;
   /** How many other runs of the issuer share this run's as-of date. */
   sharedWith?: number;
   cells: Record<string, Cell>;
@@ -160,6 +165,16 @@ type Peers = Record<
     { computed: boolean; fewer: boolean; netLeverage: string | null; peers: readonly PeerEntry[] }
   >
 >;
+/** Signal's News for one Library issuer (R17-5). An issuer with no linked Signal issuer is not a
+ * key of `Coverage.news`; a linked one with no stories reads `count7d: 0`. */
+type IssuerNews = {
+  count7d: number;
+  flag: "rating action" | "filing" | null;
+  latest: { headline: string; date: string } | null;
+  stories: readonly { headline: string; date: string; kind: string; id: number }[];
+  /** The hash-router path of the issuer's Signal page. */
+  channel: string;
+};
 export type Coverage = {
   columns: readonly { code: string; title: string }[];
   issuers: readonly Issuer[];
@@ -171,6 +186,10 @@ export type Coverage = {
   /** "market data unavailable" when the market file could not be read. */
   marketError?: string | null;
   peers?: Peers;
+  /** News by issuer key; absent where Signal is not live. */
+  news?: Record<string, IssuerNews>;
+  /** "news unavailable" when Signal's store could not be read; `news` is then absent. */
+  newsError?: string;
   /** Set when the publication is a retained test preview; the page says so, as the Library does. */
   preview?: { reason: string } | null;
 };

@@ -2,7 +2,7 @@
 // stand-in for the local server: what the page asks the snapshot to carry, every issuer write as
 // the service takes it, and a refusal as the service's own sentence. Paths, bodies, names and
 // sentences are written out by hand.
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   content,
   format2With,
@@ -23,6 +23,9 @@ const noLogos = (list: string[]) =>
   list.filter((call) => !call.startsWith("GET /signal/api/logos/"));
 const calls = (service: { signalCalls: () => string[] }) => noLogos(service.signalCalls());
 const writes = (service: { writes: () => string[] }) => noLogos(service.writes());
+/** An Admin's page also reads the Library links list; these tests are about the issuer write. */
+const withoutLinks = (list: string[]) =>
+  list.filter((call) => call !== "GET /connected/signal-links");
 const FILING = "Tessaly Telecom: 8-K, current report";
 const TOWERS = "Tessaly Telecom agrees the sale of its towers";
 const REVIEW = "Authority opens a review of the Tessaly Telecom tower sale";
@@ -235,6 +238,18 @@ describe("the way to the Library", () => {
     expect(content().queryByRole("link", { name: "Open in Library" })).toBeNull();
   });
 
+  it("is not drawn for an issuer an Admin unlinked from the Library", async () => {
+    serve(
+      format2With((s) => {
+        const tessaly = s.settings.issuers?.find((issuer) => issuer.id === "1");
+        if (tessaly !== undefined) tessaly.libraryKey = "(not linked)";
+      }),
+    );
+    showLive("#/signal/main/issuer/1");
+    await title("Tessaly Telecom");
+    expect(content().queryByRole("link", { name: "Open in Library" })).toBeNull();
+  });
+
   it.each(["javascript:alert(1)", "https://evil.example/", "//evil.example", "data:text/html,x"])(
     "never puts the stored key %s in an address",
     async (key) => {
@@ -248,7 +263,7 @@ describe("the way to the Library", () => {
       await title("Tessaly Telecom");
       expect(content().getByRole("link", { name: "Open in Library" })).toHaveAttribute("href", "/");
       expect(links().filter((href) => /javascript|evil|data:/i.test(href))).toEqual([]);
-      // Settings shows the key as text, for a writer to correct.
+      // Settings shows the key as text, for an Admin to correct (R17-29).
       await go("#/signal/main/settings/issuers");
       await title("Settings");
       expect(content().getByText(key)).toBeInTheDocument();
@@ -265,7 +280,45 @@ describe("Settings, Issuers, on the service", () => {
     return service;
   };
 
-  it("adds an issuer: every field sent, an empty one as none", async () => {
+  // An Admin's page: only an Admin sets or changes the Library link (R17-29), so only theirs has the field.
+  const openAdmin = async (given?: (snapshot: Snapshot) => void) => {
+    const service = serve(
+      format2With((snapshot) => {
+        snapshot.viewer.profileType = "admin";
+        given?.(snapshot);
+      }),
+    );
+    service.replies.set("GET /connected/signal-links", () =>
+      Response.json({ linked: [], via: {}, unmatched: [], library: [] }),
+    );
+    showLive("#/signal/main/settings/issuers");
+    await title("Settings");
+    return service;
+  };
+
+  it("reads the Library links for an Admin only", async () => {
+    const asProfile = (profileType: "admin" | "analyst") => (snapshot: Snapshot) => {
+      snapshot.viewer.profileType = profileType;
+      snapshot.viewer.role = "writer";
+    };
+    const links = { linked: [], via: {}, unmatched: [], library: [] };
+    const admin = serve(format2With(asProfile("admin")));
+    admin.replies.set("GET /connected/signal-links", () => Response.json(links));
+    showLive("#/signal/main/settings/issuers");
+    await title("Settings");
+    expect(await screen.findByRole("region", { name: "Library links" })).toBeInTheDocument();
+    expect(admin.calls).toContain("GET /connected/signal-links");
+    cleanup();
+
+    const analyst = serve(format2With(asProfile("analyst")));
+    showLive("#/signal/main/settings/issuers");
+    await title("Settings");
+    await screen.findByRole("button", { name: "New issuer" });
+    expect(screen.queryByRole("region", { name: "Library links" })).toBeNull();
+    expect(analyst.calls).not.toContain("GET /connected/signal-links");
+  });
+
+  it("adds an issuer: a writer sends name, aliases and SEC number, an empty one as none, and no library key", async () => {
     const service = await open();
     press("New issuer");
     const dialog = within(await screen.findByRole("dialog"));
@@ -283,7 +336,6 @@ describe("Settings, Issuers, on the service", () => {
         name: "Brightwell Foods",
         aliases: ["Brightwell", "BWF"],
         cik: "0000000099",
-        libraryKey: null,
       },
     ]);
     await waitFor(() => {
@@ -300,8 +352,8 @@ describe("Settings, Issuers, on the service", () => {
     expect(writes(service)).toEqual([]);
   });
 
-  it("edits an issuer from what it holds, replacing all four", async () => {
-    const service = await open();
+  it("edits an issuer from what it holds, an Admin replacing all four", async () => {
+    const service = await openAdmin();
     press("Edit: Tessaly Telecom");
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByRole("heading", { name: "Edit Tessaly Telecom" })).toBeInTheDocument();
@@ -313,7 +365,7 @@ describe("Settings, Issuers, on the service", () => {
     type(/^SEC number/, "");
     press("Save issuer");
     await waitFor(() => {
-      expect(calls(service)).toEqual([READ, "POST /signal/api/issuers/1/edit", READ]);
+      expect(withoutLinks(calls(service))).toEqual([READ, "POST /signal/api/issuers/1/edit", READ]);
     });
     expect(parsed(service.bodies)).toEqual([
       {
@@ -325,7 +377,30 @@ describe("Settings, Issuers, on the service", () => {
     ]);
   });
 
-  it("sends an issuer of no aliases, SEC number or key as an empty list and nulls", async () => {
+  it("keeps an Admin's unlinked choice when the Library key field is left empty", async () => {
+    const service = await openAdmin((snapshot) => {
+      const tessaly = snapshot.settings.issuers?.find((issuer) => issuer.id === "1");
+      if (tessaly !== undefined) tessaly.libraryKey = "(not linked)";
+    });
+    press("Edit: Tessaly Telecom");
+    const dialog = within(await screen.findByRole("dialog"));
+    // The marker is never shown as a key; the field reads empty.
+    expect(dialog.getByRole("textbox", { name: /^Library key/ })).toHaveValue("");
+    press("Save issuer");
+    await waitFor(() => {
+      expect(withoutLinks(writes(service))).toEqual(["POST /signal/api/issuers/1/edit"]);
+    });
+    expect(parsed(service.bodies)).toEqual([
+      {
+        name: "Tessaly Telecom",
+        aliases: ["Tessaly"],
+        cik: "0001702780",
+        libraryKey: "(not linked)",
+      },
+    ]);
+  });
+
+  it("sends a writer's issuer of no aliases or SEC number as an empty list and null, with no key", async () => {
     const service = await open();
     press("Edit: Corvane Packaging");
     await screen.findByRole("dialog");
@@ -334,9 +409,7 @@ describe("Settings, Issuers, on the service", () => {
     await waitFor(() => {
       expect(writes(service)).toEqual(["POST /signal/api/issuers/2/edit"]);
     });
-    expect(parsed(service.bodies)).toEqual([
-      { name: "Corvane Packaging", aliases: [], cik: null, libraryKey: null },
-    ]);
+    expect(parsed(service.bodies)).toEqual([{ name: "Corvane Packaging", aliases: [], cik: null }]);
   });
 
   it.each([

@@ -92,16 +92,18 @@ export const refusal =
 export function serve(first: unknown = sample) {
   const READ = "GET /signal/api/snapshot";
   const LIBRARY = "GET /connected/library";
+  const LINKED = "GET /connected/signal-linked"; // the bridge's other non-blocking read
   const service = {
     snapshot: first,
     calls: [] as string[],
     bodies: [] as unknown[],
     replies: new Map<string, Reply>(),
-    /** Signal calls without the non-blocking `/connected/library` bridge fetch. */
-    signalCalls: () => service.calls.filter((call) => call !== LIBRARY),
+    /** Signal calls without the non-blocking `/connected/library` and `signal-linked` bridge fetches. */
+    signalCalls: () => service.calls.filter((call) => call !== LIBRARY && call !== LINKED),
     /** Snapshot reads, whatever each asked to be carried in full. */
     reads: () => service.calls.filter((call) => call.startsWith(READ)).length,
-    writes: () => service.calls.filter((call) => !call.startsWith(READ) && call !== LIBRARY),
+    writes: () =>
+      service.calls.filter((call) => !call.startsWith(READ) && call !== LIBRARY && call !== LINKED),
   };
   const fetch = vi.fn((path: string, init?: RequestInit) => {
     const call = `${init?.method ?? "GET"} ${path}`;

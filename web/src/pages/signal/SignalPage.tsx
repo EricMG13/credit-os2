@@ -1,5 +1,6 @@
 import { RememberFeedThread } from "./threadOrigin";
 // One Signal address: picks the scene, then what the frame holds.
+import { UNLINKED_KEY } from "./settings/IssuerLinks";
 import {
   useContext,
   useEffect,
@@ -281,7 +282,10 @@ function issuerFor({ scene, params, follow, save, writer }: FeedFor, live: boole
             follow.toggle(issuer);
           },
           keywords: [],
-          library: held?.libraryKey == null ? null : LIBRARY[live ? "live" : "sample"],
+          library:
+            held?.libraryKey == null || held.libraryKey === UNLINKED_KEY
+              ? null
+              : LIBRARY[live ? "live" : "sample"],
         }}
         issuerRoom
       />

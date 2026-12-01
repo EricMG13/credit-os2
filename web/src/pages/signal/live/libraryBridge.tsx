@@ -95,6 +95,7 @@ function rankOfRun(run: RawLibraryRun): number {
   return 0;
 }
 
+/** The best published run's summary of each Library issuer, by the service's Library key. */
 function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssuerSummary> {
   const runsByFolder = new Map<string, RawLibraryRun | undefined>();
   for (const run of Object.values(index.workspace.runs)) {
@@ -120,11 +121,10 @@ function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssu
   }
   const map = new Map<string, LibraryIssuerSummary>();
   const state: RunState = index.preview ? "Test preview" : "Delivered";
-  const ordered = [...bestByKey.entries()].sort(
-    (a, b) => b[1].rank - a[1].rank || b[1].catalogue.date.localeCompare(a[1].catalogue.date),
-  );
-  const prepared = ordered.map(([key, { catalogue, published }]) => {
-    const summary: LibraryIssuerSummary = {
+  for (const [key, { catalogue, published }] of bestByKey) {
+    // The service's Library key: the issuer key, else the run folder.
+    const libraryKey = published.issuerKey ? key.slice("issuer:".length) : published.folder;
+    map.set(libraryKey, {
       name: catalogue.name,
       href: `/report/${encodeURIComponent(published.folder)}`,
       libraryHref: `/?q=${encodeURIComponent(catalogue.name)}`,
@@ -136,24 +136,58 @@ function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssu
       coverage: metricText(catalogue.metrics["coverage"]),
       cash: metricText(catalogue.metrics["cash"]),
       state,
-    };
-    const primary = [
-      catalogue.name,
-      catalogue.issuer,
-      published.issuerKey ?? "",
-      key.startsWith("issuer:") ? key.slice("issuer:".length) : "",
-    ];
-    return { summary, primary, ticker: catalogue.ticker ?? "" };
-  });
-  const register = (candidate: string, summary: LibraryIssuerSummary) => {
-    const normalized = normalizeKey(candidate);
-    if (normalized && !map.has(normalized)) map.set(normalized, summary);
-  };
-  for (const { summary, primary } of prepared) {
-    for (const candidate of primary) register(candidate, summary);
+    });
   }
-  for (const { summary, ticker } of prepared) {
-    register(ticker, summary);
+  return map;
+}
+
+type SignalLink = { name: string; libraryKey: string };
+
+const LINKED_ADDRESS = "/connected/signal-linked";
+
+function isLinks(value: unknown): value is { linked: SignalLink[] } {
+  return (
+    isPlainObject(value) &&
+    Array.isArray(value.linked) &&
+    value.linked.every(
+      (one) =>
+        isPlainObject(one) && typeof one.name === "string" && typeof one.libraryKey === "string",
+    )
+  );
+}
+
+/** Reads which Library key each Signal issuer reaches; none where signed out or without Signal. */
+async function readLinks(signal: AbortSignal): Promise<readonly SignalLink[]> {
+  try {
+    const response = await fetch(LINKED_ADDRESS, { cache: "no-store", signal });
+    // 401 (signed out) and 404 (no Signal store here) mean there are no links to read.
+    if (response.status === 401 || response.status === 404) return [];
+    if (!response.ok) {
+      console.warn(
+        `Signal library bridge could not load ${LINKED_ADDRESS} (HTTP ${String(response.status)})`,
+      );
+      return [];
+    }
+    const payload: unknown = await response.json();
+    if (isLinks(payload)) return payload.linked;
+    console.warn(`Signal library bridge received unreadable ${LINKED_ADDRESS} payload`);
+  } catch (error: unknown) {
+    if (!signal.aborted) console.warn("Signal library bridge could not read issuer links.", error);
+  }
+  return [];
+}
+
+/** Each linked Signal issuer's name pointing at its linked Library issuer's summary; nothing else
+ * links a Signal issuer to the Library (the service decides: explicit link, SEC number, ticker, name). */
+function withLinks(
+  byKey: ReadonlyMap<string, LibraryIssuerSummary>,
+  links: readonly SignalLink[],
+): ReadonlyMap<string, LibraryIssuerSummary> {
+  const map = new Map<string, LibraryIssuerSummary>();
+  for (const { name, libraryKey } of links) {
+    const hit = byKey.get(libraryKey);
+    const key = normalizeKey(name);
+    if (hit && key) map.set(key, hit);
   }
   return map;
 }
@@ -176,9 +210,11 @@ function inboundIssuerParam(
  * fails open with `console.warn` if unavailable. Static App.tsx never mounts this provider.
  */
 export function SignalLibraryProvider({ route, children }: { route: string; children: ReactNode }) {
-  const [issuers, setIssuers] = useState<ReadonlyMap<string, LibraryIssuerSummary>>(
-    () => new Map(),
-  );
+  const [base, setBase] = useState<ReadonlyMap<string, LibraryIssuerSummary>>(() => new Map());
+  const [links, setLinks] = useState<readonly SignalLink[]>([]);
+  // A Signal issuer's name reaches its Library issuer only through the service's link (explicit,
+  // or automatic by SEC number, ticker or exact name), so Signal and Coverage agree.
+  const issuers = useMemo(() => withLinks(base, links), [base, links]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -196,7 +232,7 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
           console.warn(`Signal library bridge received unreadable ${LIBRARY_ADDRESS} payload`);
           return;
         }
-        setIssuers(buildIssuerMap(payload));
+        setBase(buildIssuerMap(payload));
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -205,6 +241,16 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
           error,
         );
       });
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void readLinks(controller.signal).then((found) => {
+      if (!controller.signal.aborted) setLinks(found);
+    });
     return () => {
       controller.abort();
     };
@@ -231,7 +277,7 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
   return <SignalLibraryContext value={value}>{children}</SignalLibraryContext>;
 }
 
-/** Looks up a published Library issuer by normalized name, key, or ticker; returns null when absent or static. */
+/** Looks up the Library issuer linked to a Signal name from /connected/signal-linked; returns null when absent or static. */
 export function useLibraryIssuer(name: string): LibraryIssuerSummary | null {
   const bridge = useContext(SignalLibraryContext);
   if (bridge === null) return null;
