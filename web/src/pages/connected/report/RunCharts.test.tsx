@@ -301,3 +301,153 @@ it("holds back a page-citing qualification", () => {
     within(screen.getByRole("dialog")).getByText("Qualification recorded in Evidence."),
   ).toBeVisible();
 });
+
+function moduleEntry(
+  module: string,
+  title: string,
+  options: { selected?: boolean; established?: boolean; value?: string } = {},
+): OutputEntry {
+  const { selected = true, established = true, value = "0.00" } = options;
+  return {
+    selected,
+    output: {
+      id: title,
+      sha256: "d".repeat(64),
+      module,
+      label: "",
+      href: "",
+      state: { established, declared: null },
+      charts: [{ title, table: 21, columns: [1], unit: "US$m" }],
+      chartGaps: [{ title: "Recorded gap", table: 30, gap: "No dated proposal was evaluated" }],
+      events: [{ lane: "Issuer dates", table: 21 }],
+      maps: [{ name: "Operating model", table: 21 }],
+    },
+    sections: [
+      {
+        heading: "Chart data: figures",
+        level: 3,
+        line: 20,
+        blocks: [
+          {
+            type: "table",
+            line: 21,
+            headers: ["Period", "Debt", "Reporting unit", "Basis and limitation"],
+            rows: [
+              { line: 23, cells: ["FY2026", value, "US$m", "Fiscal year end."] },
+              { line: 24, cells: ["FY2027", "Not supplied: schedule ends", "US$m", "Filed."] },
+            ],
+          },
+          { type: "text", line: 30, end: 30, text: "No dated proposal was evaluated" },
+        ],
+      },
+    ],
+  };
+}
+
+/** A chart's list row in the run-chart tables, found by its title. */
+function chartRow(title: string) {
+  const row = screen
+    .getAllByRole("listitem")
+    .find((item) => item.querySelector(":scope > div > span")?.textContent === title);
+  if (!row) throw new Error(`No chart row for ${title}`);
+  return row;
+}
+
+it("draws the designated run figure with a same-output trace", () => {
+  const alternative = moduleEntry("CP-1", "Retained maturity schedule", {
+    selected: false,
+    value: "75",
+  });
+  const selected = moduleEntry("CP-1", "Debt maturities");
+  const withheld = moduleEntry("CP-2D", "Liquidity bridge", { established: false, value: "237" });
+  const view: ReturnType<typeof buildReportView> = {
+    catalogue: undefined,
+    lead: undefined,
+    entries: [alternative, selected, withheld],
+    models: [],
+    modules: [
+      {
+        id: "CP-1",
+        name: "Financial foundation",
+        state: "Delivered",
+        outputs: [alternative, selected],
+      },
+      { id: "CP-2D", name: "Liquidity", state: "Not assessable", outputs: [withheld] },
+    ],
+  };
+  render(<RunCharts view={view} folder={"current"} />);
+  const row = within(chartRow("Debt maturities"));
+  expect(row.getByRole("link", { name: "Source table" })).toHaveAttribute(
+    "href",
+    `/report/current#evidence/Debt%20maturities~${"d".repeat(64)}-21`,
+  );
+  fireEvent.click(row.getByRole("button", { name: "Table for Debt maturities" }));
+  const table = within(row.getByRole("region", { name: "Debt maturities table" }));
+  expect(table.getByRole("cell", { name: "0.00" })).toBeInTheDocument();
+  expect(table.getByRole("cell", { name: "Not supplied: schedule ends" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Financial foundation" })).toHaveAttribute(
+    "href",
+    "#modules/CP-1",
+  );
+  expect(screen.getAllByText("No dated proposal was evaluated").length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByText("Module not assessable.").length).toBeGreaterThanOrEqual(1);
+  // The withheld module's chart is listed with its reason and offers no table.
+  expect(
+    within(chartRow("Liquidity bridge")).getByText("Module not assessable."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Table for Liquidity bridge" })).toBeNull();
+  expect(screen.queryByText("237")).toBeNull();
+  expect(screen.queryByText("Retained maturity schedule")).toBeNull();
+  // The selected module's events and maps are listed beside its charts.
+  expect(chartRow("Issuer dates")).toBeInTheDocument();
+  expect(chartRow("Operating model")).toBeInTheDocument();
+});
+
+it("spells out a ratio chart caption while retaining its stored x unit", () => {
+  const ratio = moduleEntry("CP-2G", "Interest cover", { value: "3.10" });
+  const descriptor = ratio.output.charts?.[0];
+  const table = ratio.sections[0]?.blocks[0];
+  if (!descriptor || table?.type !== "table") throw new Error("Missing ratio fixture");
+  descriptor.unit = "x";
+  table.headers[1] = "Interest cover";
+  for (const row of table.rows) row.cells[2] = "x";
+  const view: View = {
+    catalogue: undefined,
+    lead: undefined,
+    entries: [ratio],
+    models: [],
+    modules: [{ id: "CP-2G", name: "Forward credit model", state: "Delivered", outputs: [ratio] }],
+  };
+  render(<RunCharts view={view} folder={"current"} />);
+  expect(within(chartRow("Interest cover")).getByText("x (times)")).toBeInTheDocument();
+  expect(descriptor.unit).toBe("x");
+  expect(table.rows[0]?.cells[2]).toBe("x");
+});
+
+it("shows the recorded build rejection and keeps its raw table in Evidence", () => {
+  const returned = moduleEntry("CP-4", "Covenants", { value: "725" });
+  returned.output.charts = [];
+  returned.output.chartGaps = [];
+  returned.output.events = [];
+  returned.output.maps = [];
+  returned.output.issue =
+    "Events: legal is not in its fixed table; Chart data: figures is not in its fixed table";
+  const view: ReturnType<typeof buildReportView> = {
+    catalogue: undefined,
+    lead: undefined,
+    entries: [returned],
+    models: [],
+    modules: [{ id: "CP-4", name: "Legal terms", state: "Delivered", outputs: [returned] }],
+  };
+  render(<RunCharts view={view} folder={"current"} />);
+  expect(within(chartRow("Figures")).getByText("Not established for this run")).toBeInTheDocument();
+  expect(
+    screen.getByText("The chart data did not fit the required table form, so no chart is drawn."),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Source table" })).toHaveAttribute(
+    "href",
+    `/report/current#evidence/Covenants~${"d".repeat(64)}-21`,
+  );
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByText("725")).toBeNull();
+});
