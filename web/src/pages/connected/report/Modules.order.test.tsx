@@ -142,7 +142,7 @@ it("keeps the Fundamental credit slots in reading order and the limitation in it
     "Findings",
     "Statements and records",
   ];
-  const regions = names.map((name) => screen.getByRole("region", { name, exact: true }));
+  const regions = names.map((name) => screen.getByRole("region", { name }));
   regions.slice(1).forEach((region, index) => {
     expect(regions[index]?.compareDocumentPosition(region)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
