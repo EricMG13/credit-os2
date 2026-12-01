@@ -384,6 +384,27 @@ describe("cash ladder: other real handoffs and mutations", () => {
     ]);
   });
 
+  it("reads the retained cash flow statement's unqualified Free cash flow label", () => {
+    const entry = edited(cp1Entry(), (table, heading) =>
+      heading === CASH
+        ? {
+            ...table,
+            rows: table.rows.map((row) =>
+              row.cells[0] === "Levered free cash flow"
+                ? { ...row, cells: ["Free cash flow", ...row.cells.slice(1)] }
+                : row,
+            ),
+          }
+        : table,
+    );
+    const fcf = cashLadder(entry)?.steps.find((step) => step.key === "fcf");
+    expect(fcf?.label).toBe("Free cash flow");
+    expect(fcf?.values.map(({ cell }) => cell?.kind === "number" && cell.text)).toEqual([
+      "1236",
+      "1880",
+    ]);
+  });
+
   it("keeps the cash statement and KPI values ahead of financial-metric fallbacks", () => {
     const cashFirst = withFinancialMetrics(cp1Entry(), [
       ["Cash flow after capital expenditure", "9000", "8000"],

@@ -595,7 +595,7 @@ export function EarningsDebtTile({
       props={lead}
       span={12}
       label={LABEL}
-      kicker={`${KICKER} · ${data.unit}, ${periodSpan(labels, data.ordered)}`}
+      kicker={`${keepLeverage ? KICKER + " · " : ""}${data.unit}, ${periodSpan(labels, data.ordered)}`}
       title={LABEL}
       line={data.tableLine}
       source="the earnings and debt figures"

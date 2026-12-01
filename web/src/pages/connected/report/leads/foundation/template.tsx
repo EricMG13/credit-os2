@@ -1,6 +1,7 @@
-import { FindingParagraph, findingBlocks } from "../../../ReportContent";
+import { FindingParagraph, findingBlocks, readFinding } from "../../../ReportContent";
 import { classifySections, evidencePath } from "../../../publishedReport";
 import { traceKey } from "../../../reportView";
+import { readableTitle } from "../../moduleRecordsModel";
 import { figureSource } from "../../overview/figureData";
 import type { LeadProps, ModuleSlot } from "../types";
 import { tableUnder } from "../kit/tables";
@@ -34,28 +35,47 @@ function prose(lead: LeadProps) {
       role === "finding" || role === "passage" ? [section.line] : [],
     ),
   );
-  const paragraphs = findingBlocks(lead.entry.sections, lead.entry, [], true)
+  const sections = findingBlocks(lead.entry.sections, lead.entry, [], true)
     .filter(
       ({ heading, line }) => written.has(line) && !/^(?:Bottom line|Limitations)$/u.test(heading),
     )
-    .flatMap(({ line, heading, blocks }) =>
-      blocks.flatMap((block) => (block.type === "text" ? [{ line, heading, block }] : [])),
-    );
-  if (!paragraphs.length) return null;
+    .flatMap(({ line, heading, blocks }) => {
+      const paragraphs = blocks.filter((block) => block.type === "text");
+      return paragraphs.length
+        ? [{ line, heading: readableTitle(heading, "Finding", lead.run.pathway), paragraphs }]
+        : [];
+    });
+  if (!sections.length) return null;
   return {
-    sectionLines: [...new Set(paragraphs.map(({ line }) => line))],
+    sectionLines: sections.map(({ line }) => line),
     content: (
       <div className="grid gap-2">
-        {paragraphs.map(({ heading, block }) => (
-          <FindingParagraph
-            key={block.line}
-            block={block}
-            trace={traceKey(lead.entry, block.line)}
-            href={evidencePath(lead.run.folder, lead.entry, block.line)}
-            pathway={lead.run.pathway}
-            disclosure={heading}
-          />
-        ))}
+        {sections.map(({ line, heading, paragraphs }) => {
+          const useSectionLead =
+            paragraphs.length > 1 && paragraphs.every(({ text }) => !("lead" in readFinding(text)));
+          const content = paragraphs.map((block) => (
+            <FindingParagraph
+              key={block.line}
+              block={block}
+              trace={traceKey(lead.entry, block.line)}
+              href={evidencePath(lead.run.folder, lead.entry, block.line)}
+              pathway={lead.run.pathway}
+              disclosure={useSectionLead ? undefined : heading}
+            />
+          ));
+          return useSectionLead ? (
+            <details key={line}>
+              <summary className="min-h-8 cursor-pointer rounded-ds-xs py-1 text-body font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+                {heading}
+              </summary>
+              <div className="grid gap-2">{content}</div>
+            </details>
+          ) : (
+            <div key={line} className="grid gap-2">
+              {content}
+            </div>
+          );
+        })}
       </div>
     ),
   };

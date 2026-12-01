@@ -11,7 +11,7 @@ import { TRACE_HOST, TraceControl } from "@/pages/library/parts/TraceControl";
 import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
 import { localTrace } from "@/pages/library/parts/TraceParts";
 import { cx } from "@/utils/cx";
-import { FindingParagraph, PublishedTable } from "../ReportContent";
+import { FindingParagraph, PublishedTable, readFinding } from "../ReportContent";
 import {
   containsReference,
   eachClauseOnce,
@@ -129,10 +129,11 @@ function BottomLineText({
   const run = useContext(RunContext);
   const trace = traceKey(entry, line);
   return (
-    <div className="cs-mod-bottom-line grid min-w-0 gap-2">
-      <span className="text-caption text-text-tertiary">
-        <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>
-      </span>
+    <div
+      id={ANCHOR.bottomLine}
+      tabIndex={-1}
+      className="cs-mod-bottom-line grid min-w-0 gap-2 scroll-mt-4 rounded-ds-xs outline-focus-ring focus-visible:outline-2"
+    >
       <FindingParagraph
         block={original}
         trace={run && Object.hasOwn(run.traces, trace) ? trace : null}
@@ -190,7 +191,7 @@ function Continuation({
             trace={traceKey(entry, block.line)}
             href={evidencePath(folder, entry, block.line)}
             pathway={pathway}
-            disclosure="Bottom line"
+            disclosure={"lead" in readFinding(block.text) ? "Read on" : undefined}
           />
         ))
       : null;
