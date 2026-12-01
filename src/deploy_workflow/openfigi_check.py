@@ -17,6 +17,7 @@ Standard library only.
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import logging
 import os
@@ -136,13 +137,13 @@ def _opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
 
 
-def _read_capped(stream: IO[bytes], clock: Callable[[], float]) -> bytes:
+def _read_capped(stream: io.BufferedIOBase, clock: Callable[[], float]) -> bytes:
     """Read at most MAX_REPLY_BYTES, within DEADLINE_SECONDS measured by `clock`."""
     started = clock()
     chunks: list[bytes] = []
     total = 0
     for _ in range(_MAX_READS):
-        chunk = stream.read(_CHUNK)
+        chunk = stream.read1(_CHUNK)  # one socket read at most, so the deadline is checked often
         if not chunk:
             return b"".join(chunks)
         total += len(chunk)
@@ -307,7 +308,13 @@ def _run_batches(
         sent.extend(batch)
         try:
             items = _exchange(batch, session)
-        except (OSError, http.client.HTTPException, ValueError, _BatchFailure) as error:
+        except (
+            OSError,
+            http.client.HTTPException,
+            ValueError,
+            RecursionError,
+            _BatchFailure,
+        ) as error:
             reason = _reason(error)
             logger.warning("OpenFIGI check: a batch of %d FIGIs failed: %s", len(batch), reason)
             failures.append(f"check failed: {reason}")
@@ -364,9 +371,11 @@ def run_check(
         return CheckResult(False, before, (), ())
     key, key_ok = _read_key()
     if not key_ok:
+        logger.warning("OpenFIGI check not run: %s has an unusable key format", KEY_VARIABLE)
         return CheckResult(True, before, (KEY_FAILURE,), ())
     names, shared = _group(entries)
     valid = [figi for figi in names if _FIGI_SHAPE.fullmatch(figi)]
+    valid_set = set(valid)
     to_send = [figi for figi in valid if _needs_sending(figi, names[figi], before)]
     size = _batch_size(key)
     batches = [to_send[start : start + size] for start in range(0, len(to_send), size)]
@@ -377,18 +386,17 @@ def run_check(
         transport, options, key, KEYED_SPACING if key is not None else UNKEYED_SPACING
     )
     outcomes, failures, sent = _run_batches(batches, names, before, session)
-    left_out = to_send[MAX_BATCHES * size :]
+    left_out = set(to_send[MAX_BATCHES * size :])
     if left_out:
         failures.append(f"check failed: {len(left_out)} FIGIs not sent (cap of {MAX_BATCHES})")
+        logger.warning("OpenFIGI check: %d FIGIs not sent (cap)", len(left_out))
     results: dict[str, FigiResult] = {}
     for figi, found in names.items():
-        if figi not in valid:
+        if figi not in valid_set:
             result = _failed(figi, found, before.get(figi), _NOT_A_FIGI)
         elif figi in left_out:
             result = _failed(figi, found, before.get(figi), _CAP_FAILURE)
         else:
             result = outcomes.get(figi) or before[figi]
         results[figi] = _with_two_issuers(result, figi in shared)
-    for figi, old in before.items():
-        results.setdefault(figi, old)
     return CheckResult(True, results, tuple(failures), tuple(sent))
