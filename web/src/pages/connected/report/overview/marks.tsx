@@ -508,13 +508,3 @@ export function SplitBar({ first, second, label }: { first: Mark; second: Mark; 
     </svg>
   );
 }
-
-/** Where a mark would be, for a figure the module did not supply. */
-export function GapBar() {
-  return (
-    <div
-      aria-hidden="true"
-      className="gap-hatch h-3.5 rounded-ds-xs border border-dashed border-border-gap"
-    />
-  );
-}
