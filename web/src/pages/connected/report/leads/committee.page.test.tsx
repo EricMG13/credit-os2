@@ -151,7 +151,6 @@ it.each([
 it("keeps action, sizing and the evidence-validation objection distinct in the TransDigm retrospective replay", async () => {
   renderPage(replay());
   expect(navLabels()).toEqual(ORDER);
-  fireEvent.click(screen.getByText("Bottom line", { selector: "summary" }));
   expect(screen.getByText(/TransDigm merits continued credit monitoring/)).toBeVisible();
   const stance = region("Committee stance");
   expect(stance.getByText("Requires More Work", { selector: "[data-action-bias]" })).toBeVisible();
@@ -278,7 +277,6 @@ it("traces the retrospective replay's challenge and watch rows, with other regis
 it("keeps the Northbridge synthetic handoff thin despite its sizing posture and dated events", async () => {
   renderPage(synthetic(), "2025-03-31");
   expect(navLabels()).toEqual(ORDER);
-  fireEvent.click(screen.getByText("Bottom line", { selector: "summary" }));
   expect(screen.getByText("The synthetic issuer shows one observed item.")).toBeVisible();
   expect(region("Committee stance").queryByText("Requires More Work")).toBeNull();
   const challenge = inspect(

@@ -1,9 +1,14 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { OutputEntry } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import { WhatBreaks } from "./ForecastBreaks";
 import { readMeasure } from "./forecastData";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const value = (exact: string) => ({ status: "value", exact, display: exact });
 const LIQUIDITY = "Accessible liquidity";
@@ -739,4 +744,59 @@ it("draws a stated threshold on its own measure's scale and traces its exact bre
     expect.stringMatching(/134$/u) as string,
   );
   expect(panel.queryByText(/38\.7%|32%/)).toBeNull();
+});
+
+it("draws every maturity amount and label without a sideways scroll in a narrow column", () => {
+  // The six rows the 2026-12-01 browser check saw cut off ('12637' read '1263'), in the 267px
+  // column it measured at 1024px: six columns do not fit it. Expected texts are written by hand.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ width: 267 } as DOMRect);
+  const item = (label: string, text: string, number: number) => ({
+    year: Number(label.slice(2)) || 0,
+    label,
+    key: label,
+    cell: { text, value: number, reason: null },
+  });
+  const rows = [
+    ["FY2025", "93", 93],
+    ["FY2026", "92", 92],
+    ["FY2027", "92", 92],
+    ["FY2028", "6637", 6637],
+    ["FY2029", "4768", 4768],
+    ["Thereafter (FY2030 onward)", "12637", 12637],
+  ] as const;
+  render(
+    <WhatBreaks
+      view={view([])}
+      folder="current"
+      liquidity={readMeasure(model([]), "accessible liquidity", /^Accessible liquidity\b/)}
+      group="Base case"
+      caseName="Base case"
+      schedule={{
+        years: rows.slice(0, 5).map(([label, text, number]) => item(label, text, number)),
+        offAxis: rows.slice(5).map(([label, text, number]) => item(label, text, number)),
+        unit: "US$m",
+        reason: null,
+      }}
+    />,
+  );
+  const part = screen.getByRole("region", { name: "Debt maturing" });
+  expect(within(part).queryByRole("region", { name: /scrolls sideways/ })).toBeNull();
+  for (const svg of part.querySelectorAll("svg[width]"))
+    expect(Number(svg.getAttribute("width")) || 0).toBeLessThanOrEqual(267);
+  const drawn = [...part.querySelectorAll("[data-period]")].map((row) => [
+    row.querySelector('[data-part="label"]')?.textContent,
+    row.querySelector('[data-part="value"]')?.textContent,
+  ]);
+  expect(drawn).toEqual(rows.map(([label, text]) => [label, text]));
+  const widthOf = (label: string) =>
+    parseFloat(part.querySelector<HTMLElement>(`[data-bar="${label}"]`)?.style.width ?? "");
+  expect(widthOf("Thereafter (FY2030 onward)")).toBe(100);
+  expect(widthOf("FY2028")).toBeCloseTo((6637 / 12637) * 100, 1);
 });

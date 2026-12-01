@@ -989,3 +989,7 @@ focus and blur. The marker and row still receive their own activation callbacks.
 ## 2026-12-01 — Redo R14 market settings
 
 - R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.
+
+## 2026-12-01 — Redo batch 1 layout and call fixes
+
+- Fidelity, scoped to the Forecast "Debt maturing" figure, the Fundamental credit transmission map, the Downside stress flow and each module's opening Bottom line paragraph, on the TransDigm and Northbridge retained runs (served copies only). A Playwright probe (Chrome and Edge, 1024, 1280 and 1440 px) asserts every SVG text, node box and tile text lies inside its visible container with no hidden scroll, and that the cut-off figures and node names recorded by the m2 check are drawn. On `e7161a96f` it failed 20 of 36 views; on the fix it passed 36 of 36. Screenshots were read. The Impeccable detector reported no findings on the three changed files. Lead-less opening calls are drawn open (ruling item 5, a controller application of the owner's ruling). Not exercised: Safari, runs other than these two, widths other than the three. USD 0.

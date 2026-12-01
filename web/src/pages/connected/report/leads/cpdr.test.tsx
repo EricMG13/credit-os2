@@ -226,7 +226,6 @@ it("leaves all slots in place when the module is blocked", () => {
     ),
   );
   assertOrder();
-  fireEvent.click(screen.getByText("Bottom line", { selector: "summary" }));
   expect(screen.getByText("Not assessable: no research brief was approved.")).toBeVisible();
   for (const name of NAMES.slice(0, -1)) {
     expect(

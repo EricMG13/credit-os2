@@ -11,6 +11,10 @@ paragraphs with no `Lead:` line.
 3. A paragraph with no lead that repeats such a figure sits behind a control labelled with the
    heading the module wrote it under.
 4. A paragraph with a lead is unchanged: its lead, opening to the paragraph.
+5. A module page whose opening Bottom line paragraph has no lead draws that paragraph open: it is
+   the module's call. Later paragraphs, and any opening paragraph with a lead, are unchanged.
+   (Controller application of the owner's "keep the headline call visible", 2026-12-01, after a
+   browser check found every such module page drew its call collapsed; not a new owner ruling.)
 
 Module prose is never truncated, rewritten or generated.
 

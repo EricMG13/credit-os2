@@ -583,7 +583,6 @@ This additional passage belongs in Records.
         .getAllByRole("button")
         .map((button) => button.textContent.trim()),
     ).toEqual(["Bottom line", "Key figures", "Change screen", "Findings", "Records"]);
-    fireEvent.click(screen.getByText("Bottom line", { selector: "summary" }));
     expect(screen.getByText("Synthetic fixture only. No issuer conclusion is made.")).toBeVisible();
     const findings = within(screen.getByRole("region", { name: "Findings" }));
     fireEvent.click(findings.getByText("Key findings", { selector: "summary" }));

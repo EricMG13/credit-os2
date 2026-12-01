@@ -262,6 +262,66 @@ function columnLayout(dated: ColumnItem[], offAxis: ColumnItem[], width: number)
   };
 }
 
+/**
+ * The same figures as one row each, for a column too narrow for the column chart: the label, a
+ * bar on the shared zero-based scale and the amount as written, wrapping and never clipped. A
+ * period off the axis sits under a dashed rule, as its column sits past the axis break.
+ */
+function ColumnRows({
+  dated,
+  offAxis,
+  reading,
+}: {
+  dated: ColumnItem[];
+  offAxis: ColumnItem[];
+  reading: string;
+}) {
+  const most = Math.max(0, ...[...dated, ...offAxis].map((item) => item.value ?? 0));
+  const row = (item: ColumnItem, off: boolean) => {
+    const value = item.value;
+    return (
+      <li
+        key={item.key}
+        data-period={item.label}
+        className={cx(
+          "grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5",
+          off && "mt-1 border-t border-dashed border-border-hairline pt-1.5",
+        )}
+      >
+        <span data-part="label" className="text-caption text-text-secondary">
+          {item.label}
+        </span>
+        {value === null ? (
+          <ForecastGapChip>{reasoned(item.text, item.reason)}</ForecastGapChip>
+        ) : (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="h-3 min-w-0 flex-1 rounded-ds-xs bg-surface-subtle">
+              <span
+                data-bar={item.label}
+                {...(off ? { "data-off-axis": "" } : {})}
+                className={cx(
+                  "block h-full rounded-ds-xs bg-chart-2",
+                  off && "border border-text-tertiary",
+                )}
+                style={{ width: `${String(most > 0 ? (Math.max(0, value) / most) * 100 : 0)}%` }}
+              />
+            </span>
+            <span data-part="value" className="font-mono text-caption text-text-primary">
+              {item.text}
+            </span>
+          </span>
+        )}
+      </li>
+    );
+  };
+  return (
+    <ul aria-label={reading} data-layout="rows" className="grid gap-1.5">
+      {dated.map((item) => row(item, false))}
+      {offAxis.map((item, at) => row(item, at === 0 && dated.length > 0))}
+    </ul>
+  );
+}
+
 /** Vertical column chart on a shared zero-based Y-axis with chronological periods on the X-axis. */
 function ColumnFigure({
   dated,
@@ -269,12 +329,15 @@ function ColumnFigure({
   ariaTitle,
   unit,
   scrollLabel,
+  rowsWhenNarrow = false,
 }: {
   dated: ColumnItem[];
   offAxis?: ColumnItem[];
   ariaTitle: string;
   unit?: string;
   scrollLabel: string;
+  /** Draw rows instead of a sideways scroll when the columns do not fit the box. */
+  rowsWhenNarrow?: boolean;
 }) {
   const all = [...dated, ...offAxis];
   const traced = all.filter((item) => item.trace !== undefined);
@@ -306,6 +369,8 @@ function ColumnFigure({
         {(width) => {
           const layout = columnLayout(dated, offAxis, width);
           const scrolls = layout.canvasWidth > width + 1;
+          if (scrolls && rowsWhenNarrow)
+            return <ColumnRows dated={dated} offAxis={offAxis} reading={reading} />;
           const b = layout.breakAt;
           return (
             <XScrollFrame scrolls={scrolls} label={scrollLabel}>
@@ -523,6 +588,7 @@ function SchedulePart({ schedule, folder }: { schedule: BreaksSchedule; folder: 
         ariaTitle="Debt maturing"
         unit={schedule.unit}
         scrollLabel="Debt maturing figure, scrolls sideways"
+        rowsWhenNarrow
         dated={years.map(toItem)}
         offAxis={schedule.offAxis.map(toItem)}
       />

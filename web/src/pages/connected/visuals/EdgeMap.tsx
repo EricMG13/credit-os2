@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { Measured, wrap } from "../report/leads/kit/marks";
 import type { SourceTable } from "./visualData";
 
 const MAP = ["From", "Relationship", "Edge type", "To", "Evidence"];
@@ -14,6 +15,45 @@ type Edge = { from: string; to: string; type: string; relationship: string; evid
 type Point = { x: number; y: number };
 
 type Box = typeof STANDARD;
+
+// A node is as wide as it can be down to this, with at least MIN_GAP of arrow and number between
+// columns; a map that does not fit at those is listed instead of drawn (the connection key).
+const MIN_NODE = 112;
+const MIN_GAP = 40;
+const NODE_TEXT = 14;
+const NODE_LINE = 22;
+const NODE_PAD = 18;
+
+/** The box with its height grown for the longest name, so no name is clamped. */
+function sized(edges: Edge[], box: Box): Box {
+  const lines = Math.max(
+    1,
+    ...edges.flatMap(({ from, to }) =>
+      [from, to].map((name) =>
+        wrap(name, box.width - NODE_PAD, NODE_TEXT).reduce(
+          (sum, line) =>
+            sum + Math.ceil((line.length * NODE_TEXT * 0.6) / Math.max(1, box.width - NODE_PAD)),
+          0,
+        ),
+      ),
+    ),
+  );
+  const height = Math.max(box.height, lines * NODE_LINE + 10);
+  return { ...box, height, row: box.row + height - box.height };
+}
+
+/** The box the map is drawn with in `avail` px: the standard one where it fits, else narrower. */
+function fitted(edges: Edge[], base: Box, avail: number): Box | null {
+  const natural = layout(edges, sized(edges, base));
+  if (natural.width <= avail) return sized(edges, base);
+  const columns = natural.columns;
+  if (columns < 2) return null;
+  const width = Math.floor((avail - base.pad * 2 - (columns - 1) * MIN_GAP) / columns);
+  if (width < MIN_NODE) return null;
+  const narrow = { ...base, width: Math.min(base.width, width) };
+  const column = (avail - narrow.pad * 2 - narrow.width) / (columns - 1);
+  return sized(edges, { ...narrow, column: Math.min(base.column, column) });
+}
 
 function layout(edges: Edge[], box: Box) {
   const names = [...new Set(edges.flatMap(({ from, to }) => [from, to]))];
@@ -60,6 +100,7 @@ function layout(edges: Edge[], box: Box) {
   return {
     nodes,
     loops,
+    columns: slots.size,
     width: box.pad * 2 + (slots.size - 1) * box.column + box.width,
     height: box.pad * 2 + (Math.max(...slots.values()) - 1) * box.row + box.height,
   };
@@ -88,18 +129,29 @@ function edgePath(from: Point, to: Point, loopDepth: number, offset: number, box
   };
 }
 
-function EdgeDiagram({
+type DiagramProps = { edges: Edge[]; evidenceInDrawer?: boolean; compactKey?: boolean };
+
+/** The map at the width its box has: it never scrolls sideways, and lists itself when it cannot fit. */
+function EdgeDiagram(props: DiagramProps) {
+  const base = props.compactKey ? COMPACT : STANDARD;
+  const natural = layout(props.edges, sized(props.edges, base)).width;
+  return (
+    <Measured fallback={natural}>
+      {(avail) => <EdgeFigure {...props} box={fitted(props.edges, base, avail)} />}
+    </Measured>
+  );
+}
+
+function EdgeFigure({
   edges,
   evidenceInDrawer,
   compactKey,
-}: {
-  edges: Edge[];
-  evidenceInDrawer?: boolean;
-  compactKey?: boolean;
-}) {
+  box,
+}: DiagramProps & { box: Box | null }) {
   const arrow = useId();
-  const box = compactKey ? COMPACT : STANDARD;
-  const { nodes, width, height, loops } = layout(edges, box);
+  const shape = box ?? STANDARD;
+  const { nodes, width, height, loops } = layout(edges, shape);
+  const listed = box === null;
   const types = [...new Set(edges.map((edge) => edge.type))];
   const dash = (type: string, index: number) =>
     DASHES[(compactKey ? (STRESS_TYPES.get(type.toLowerCase()) ?? index) : index) % DASHES.length];
@@ -120,27 +172,20 @@ function EdgeDiagram({
     const order = pairPositions.get(pair) ?? 0;
     pairPositions.set(pair, order + 1);
     const count = pairSizes.get(pair) ?? 1;
-    const separation = Math.min(20, (box.height - 12) / count);
+    const separation = Math.min(20, (shape.height - 12) / count);
     if (loops[index]) loopPosition += 1;
     const route = edgePath(
       from,
       to,
       loops[index] ? height + loopPosition * 24 - 15 : 0,
       (order - (count - 1) / 2) * separation,
-      box,
+      shape,
     );
     routes.push({ edge, index, route });
   }
   return (
-    <div className="@container grid gap-4">
-      <div
-        className="min-w-0 overflow-x-auto outline-focus-ring focus-visible:outline-2"
-        role="region"
-        aria-label="Directed relationship map"
-        // This region scrolls horizontally when the graph exceeds the card width.
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-        tabIndex={0}
-      >
+    <div className="@container grid grid-cols-1 gap-4">
+      {!listed && (
         <svg
           width={width}
           height={height + arcs * 30}
@@ -197,16 +242,16 @@ function EdgeDiagram({
           {[...nodes].map(([name, { x, y }]) => (
             <g key={name} data-map-node={name}>
               <title>{name}</title>
-              <foreignObject x={x} y={y} width={box.width} height={box.height}>
+              <foreignObject x={x} y={y} width={shape.width} height={shape.height}>
                 <div className="flex h-full items-center justify-center rounded-ds-md border border-border-control bg-surface-card px-2 text-center text-small font-semibold break-words text-text-primary">
-                  <span className="line-clamp-3">{name}</span>
+                  <span>{name}</span>
                 </div>
               </foreignObject>
             </g>
           ))}
         </svg>
-      </div>
-      {compactKey && (
+      )}
+      {compactKey && !listed && (
         <ul
           aria-label="Edge types"
           className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-secondary"
@@ -232,7 +277,7 @@ function EdgeDiagram({
       >
         {edges.map(({ from, relationship, type, to, evidence }, index) => (
           <li key={index}>
-            {!compactKey && (
+            {(!compactKey || listed) && (
               <p>
                 <strong>{from}</strong> → <strong>{to}</strong> · {type}
               </p>

@@ -45,9 +45,6 @@ it("names CP-L10 by the credit screening pathway's own name in the module's find
   const findings = screen.getByRole("region", { name: "Findings" });
   fireEvent.click(within(findings).getByText("Key findings", { selector: "summary" }));
   expect(within(findings).getByText("Credit screening flags cover.")).toBeVisible();
-  screen
-    .getAllByText("Bottom line", { selector: "summary" })
-    .forEach((summary) => fireEvent.click(summary));
   expect(screen.getByText("Credit screening sets the screen.")).toBeVisible();
   expect(screen.queryByText(/Short credit snapshot/)).toBeNull();
 });

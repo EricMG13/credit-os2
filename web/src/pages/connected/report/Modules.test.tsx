@@ -150,7 +150,6 @@ it("leads CP-1 with the module's own bottom line, not a sentence the app wrote",
   };
   render(<Modules {...props} />);
   expect(screen.queryByText(/Lease-adjusted gross leverage is/)).toBeNull();
-  fireEvent.click(screen.getByText("Bottom line", { selector: "summary" }));
   expect(screen.getByText(lead)).toBeVisible();
 });
 
@@ -203,7 +202,6 @@ it("places a published zero and its confidence band in the module header with a 
   expect(header.getByRole("group", { name: "Confidence score" })).toHaveTextContent("0 / 100");
   expect(score.getByText("Insufficient Information")).toBeVisible();
   expect(screen.queryByText("Confidence score")).toBeNull();
-  fireEvent.click(header.getByText("Bottom line", { selector: "summary" }));
   expect(header.getByText("Reported liquidity covers the next payment.")).toBeVisible();
   expect(header.getByRole("button", { name: "Show sources for the bottom line" })).toBeVisible();
   fireEvent.click(score.getByRole("button", { name: "Show sources for the confidence score" }));
@@ -462,7 +460,6 @@ it("draws the reader passages in order and a gap for the missing one", () => {
   ]);
   // The header carries the bottom line under the module's name; the passages follow in the owed order.
   const header = screen.getByRole("region", { name: "Credit analysis" });
-  fireEvent.click(within(header).getByText("Bottom line", { selector: "summary" }));
   expect(within(header).getByText("Bottom line says so.")).toBeVisible();
   const regions = ["Key findings", CONTRARY, "Limitations of this module"].map((name) =>
     screen.getByRole("region", { name }),
