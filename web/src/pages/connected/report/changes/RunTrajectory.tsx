@@ -164,7 +164,7 @@ export function RunTrajectory({ pack, evidenceHref }: { pack: Pack; evidenceHref
       >
         <thead className="border-b border-border-hairline text-text-secondary">
           <tr>
-            <th scope="col" className={CELL}>
+            <th scope="col" className={`${CELL} text-right`}>
               As of
             </th>
             <th scope="col" className={CELL}>
