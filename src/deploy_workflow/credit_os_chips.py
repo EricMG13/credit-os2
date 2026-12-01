@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 from collections.abc import Collection, Iterable, Iterator
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict, cast
@@ -56,6 +57,10 @@ BASIS_CALCULATION = re.compile(r"calculation \S+")
 # an earlier run's handoff (a plain name, no digits or file names, and a registered module code).
 # Neither names a page or a handoff of this run, so there is nothing to open.
 BASIS_COMPARISON = "Run comparison"
+BASIS_TRAJECTORY = re.compile(
+    r"Cross-run trajectory \((?P<as_of>\d{4}-\d{2}-\d{2}), (?P<pathway>[a-z][a-z0-9_]*)\)"
+    r"(?:, entry (?P<n>[1-9][0-9]*) of (?P<m>[1-9][0-9]*))?"
+)
 BASIS_EARLIER_RUN = re.compile(r"[A-Za-z][A-Za-z ,'&/-]* \((?P<code>CP-[0-9A-Z]+)\), earlier run")
 # Display names of the modules, matching `MODULE_NAMES` in web/src/pages/connected/api.ts
 # (a test compares them). Decision 11 of 2026-11-12: a module is named in prose by this
@@ -259,15 +264,28 @@ def page_locators(match: re.Match[str], key: Resolved | None) -> list[Locator]:
     return result
 
 
+def _trajectory_item(item: str) -> bool:
+    """A dated trajectory item: a real date and, when numbered, an entry within its total."""
+    found = BASIS_TRAJECTORY.fullmatch(item)
+    if found is None:
+        return False
+    try:
+        date.fromisoformat(found["as_of"])
+    except ValueError:
+        return False
+    return found["n"] is None or int(found["n"]) <= int(found["m"])
+
+
 def _cp8_item(item: str) -> bool:
-    """CP-8's own Basis items: `Run comparison`, or `<plain module name> (<code>), earlier run`
-    with a code the registry knows."""
+    """CP-8's own Basis items: `Run comparison`, `Cross-run trajectory (<as_of>, <pathway>)` (with
+    `, entry n of m` when the pathway repeats on that date), or `<plain module name> (<code>),
+    earlier run` with a code the registry knows. All three trace to the comparison pack."""
     from deploy_vii.registry import modules
 
+    if item == BASIS_COMPARISON or _trajectory_item(item):
+        return True
     found = BASIS_EARLIER_RUN.fullmatch(item)
-    return item == BASIS_COMPARISON or (
-        found is not None and found["code"] in {m.module_id for m in modules()}
-    )
+    return found is not None and found["code"] in {m.module_id for m in modules()}
 
 
 def basis_pages(marker: str, text: str) -> list[tuple[str, str | None]] | None:
