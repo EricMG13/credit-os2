@@ -1,6 +1,5 @@
 import { AlertTriangle, Diamond01, FileSearch02, InfoCircle } from "@untitledui/icons";
-import { useContext, type ReactNode } from "react";
-import { Focusable } from "react-aria-components";
+import { useContext, useId, type ReactNode } from "react";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { cx } from "@/utils/cx";
 import { RunContext } from "./RunContext";
@@ -111,46 +110,49 @@ export function TraceButton({
     state === "source" && count < 2
       ? label
       : `Sources · ${String(count)} ${LOOK[state].name}${count === 1 ? "" : "s"}`;
+  const descriptionId = useId();
+  const description = summary === label || children ? undefined : labelWithState ? label : summary;
   return (
     <Tooltip title={summary} placement={TIP}>
-      <Focusable>
-        <button
-          type="button"
-          aria-label={children ? undefined : labelWithState ? summary : label}
-          aria-description={
-            summary === label || children ? undefined : labelWithState ? label : summary
-          }
-          aria-haspopup="dialog"
-          data-trace-state={state}
-          onClick={open}
-          className={cx(
-            FOOTPRINT,
-            "outline-hidden",
-            children
-              ? "w-auto gap-1.5 px-2 text-caption font-medium whitespace-nowrap text-text-secondary"
-              : "gap-0.5",
-            !children && count > 1 && "w-auto min-w-8 px-1",
-            "cursor-pointer transition-colors duration-150 motion-reduce:transition-none",
-            "border-transparent text-text-tertiary hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:border-border-control focus-visible:ring-focus group-hover/trace:border-border-control in-data-[sources=on]:border-border-control",
-          )}
-        >
-          <TraceGlyph state={state} />
-          {children ??
-            (count > 1 && (
-              <span
-                aria-hidden="true"
-                data-count={count}
-                className={cx(
-                  "text-caption font-semibold tabular-nums",
-                  LOOK[state].color,
-                  !labelWithState && "before:content-[attr(data-count)]",
-                )}
-              >
-                {labelWithState ? count : null}
-              </span>
-            ))}
-        </button>
-      </Focusable>
+      <TooltipTrigger
+        type="button"
+        aria-label={children ? undefined : labelWithState ? summary : label}
+        aria-describedby={description ? descriptionId : undefined}
+        aria-haspopup="dialog"
+        data-trace-state={state}
+        onPress={open}
+        className={cx(
+          FOOTPRINT,
+          "outline-hidden",
+          children
+            ? "w-auto gap-1.5 px-2 text-caption font-medium whitespace-nowrap text-text-secondary"
+            : "gap-0.5",
+          !children && count > 1 && "w-auto min-w-8 px-1",
+          "cursor-pointer transition-colors duration-150 motion-reduce:transition-none",
+          "border-transparent text-text-tertiary hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:border-border-control focus-visible:ring-focus group-hover/trace:border-border-control in-data-[sources=on]:border-border-control",
+        )}
+      >
+        <TraceGlyph state={state} />
+        {description && (
+          <span id={descriptionId} hidden>
+            {description}
+          </span>
+        )}
+        {children ??
+          (count > 1 && (
+            <span
+              aria-hidden="true"
+              data-count={count}
+              className={cx(
+                "text-caption font-semibold tabular-nums",
+                LOOK[state].color,
+                !labelWithState && "before:content-[attr(data-count)]",
+              )}
+            >
+              {labelWithState ? count : null}
+            </span>
+          ))}
+      </TooltipTrigger>
     </Tooltip>
   );
 }
