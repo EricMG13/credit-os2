@@ -258,6 +258,67 @@ it("retains meaningful words inside a source-bearing legacy parenthetical", () =
   expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
 });
 
+it.each([
+  [
+    "a quote qualification inside a source-bearing parenthetical",
+    "(northbridge-filing.txt, lines 3 and 5)",
+    "(indicative bid from northbridge-filing.txt, lines 3 and 5)",
+    "indicative bid",
+  ],
+  ["a written quote type", "Synthetic USD last trade", "Synthetic USD bid", "Synthetic USD bid"],
+  [
+    "a written clean price",
+    "Synthetic USD last trade",
+    "Synthetic USD last trade. Clean price",
+    "Clean price",
+  ],
+  [
+    "a written dirty price",
+    "Synthetic USD last trade",
+    "Synthetic USD last trade. Dirty price",
+    "Dirty price",
+  ],
+  [
+    "a price qualification after liquidity wording",
+    "Synthetic USD last trade",
+    "Synthetic USD last trade. No observed size; dirty price",
+    "dirty price",
+  ],
+])("does not let typed YTM erase %s", (_, before, after, qualification) => {
+  const markdown = unsecuredObservation(distinctCitation, before, after);
+  render(marketPage(market(markdown)));
+  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  expect(
+    tile.getByText("The yields have different quote bases and cannot be compared here."),
+  ).toBeVisible();
+  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+  expect(tile.queryByRole("img")).toBeNull();
+  fireEvent.click(tile.getByRole("button", { name: "Table" }));
+  const row = within(tile.getByRole("row", { name: /^Synthetic unsecured notes/ }));
+  expect(row.getByRole("cell", { name: "8.9000" })).toBeVisible();
+  expect(row.getByRole("cell", { name: "Last trade" })).toBeVisible();
+  expect(row.getByRole("cell", { name: new RegExp(qualification, "i") })).toBeVisible();
+  expect(tile.queryByText(/northbridge-filing/)).toBeNull();
+  fireEvent.click(row.getByRole("button", { name: "Show sources for Synthetic unsecured notes" }));
+  const trace = screen.getByRole("dialog");
+  expect(trace).toHaveTextContent(qualification);
+  expect(trace).toHaveTextContent("8.9000");
+  expect(trace).toHaveTextContent("northbridge-filing.txt, lines 3 and 5");
+});
+
+it("does not compare a written clean price with a dirty price", () => {
+  const clean = distinctCitation.replaceAll(
+    "Synthetic USD last trade (",
+    "Synthetic USD last trade. Clean price (",
+  );
+  render(marketPage(market(unsecuredObservation(clean, "Clean price", "Dirty price"))));
+  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  expect(
+    tile.getByText("The yields have different quote bases and cannot be compared here."),
+  ).toBeVisible();
+  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+});
+
 it("does not treat a typed yield-basis difference as citation-only", () => {
   render(
     marketPage(
@@ -555,8 +616,8 @@ it("puts the implied default's long keys above their values, in a full row under
   expect(screen.getByRole("region", { name: "Yield against maturity" })).toHaveClass(
     "lg:col-span-12",
   );
-  // Rows side by side in the full row, each with its trace.
+  // Filled columns use the available row; a single estimate leaves no empty columns.
   expect(within(tile).getByRole("list", { name: "Market-implied default" })).toHaveClass(
-    "sm:grid-cols-2",
+    "grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))]",
   );
 });
