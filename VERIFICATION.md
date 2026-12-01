@@ -4,6 +4,18 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-01 — Redo R18 Library shelf ledger (`claude/redo-r18-library-shelf`)
+
+Synthetic and offline on R16 `c27681d2a` (R17 and main merged); no issuer provider ran; USD 0. One PR for the slice although it is over the 800-line cap (owner, 2026-12-01: "One"). Reviews ran on Opus in place of Fable (owner, 2026-11-26). Merge after R16. The owner's design session may replace the shelf layout later (follow-on briefs S4–S6).
+
+- R18a shelf, run panel, next event and Library news: agent=mx-feature fix-rounds=2 gates-first-pass=n (five out-of-set tests failed first).
+- R18b branch-level fixes (latest published report, next event from today, tournament winners): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- R18c pre-merge fixes (table semantics, chip and period fit, store errors): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- R18d design round (names never cut, one row per issuer, quiet Open links, not-read wording, short dates, wrapping pathway titles): agent=mx-feature fix-rounds=1 gates-first-pass=n (seven of nine new tests failed first, as written).
+- Merges and main's rules (one Library route, the Open link's accessible name, link-gray): agent=mx-feature and mx-scaffold fix-rounds=0 gates-first-pass=n (main's link rule failed first after the R16 merge).
+- Reviews: mx-precise per task, branch-level confidence review, rewrite tournament and sweep discovery, pre-merge `opus55-reviewer` (NOT PASS, fixed), Impeccable critique and re-critique (READY), scoped reviews PASS after each merge.
+- Gates at the head: lint, types, unused, format, build, 10,213 page Vitest, 46 Library cards pytest, quality gate and offline `proof:connected` (every `*_API_KEY` unset) all exit 0. Full pytest and CI were not run at this head.
+
 ## 2026-12-01 — Redo R16 Coverage page ledger (`claude/redo-r16-coverage-page`)
 
 Synthetic and offline on R17 `5379378fc` (main merged); no issuer provider ran; USD 0. One PR for the slice although it is over the 800-line cap (owner, 2026-12-01: "One"). Reviews ran on Opus in place of Fable (owner, 2026-11-26). Merge after R17. Fix rounds are counted per review stage; R16 had two stages of three rounds each, both third rounds run from an mx-autonomous root-cause plan (raised to the owner).
