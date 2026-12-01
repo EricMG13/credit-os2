@@ -16,8 +16,7 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 - The owner waived Impeccable. Windows service-account and licensed refresh evidence are pending the work-PC instructions.
 - PR integration rechecked on main `68443530b02868565e05f7e929f5ec2c20e0df59`, candidate source SHA-256 `ec58e64a7e300cebd97a46ab8bee9ae4f0e11291567c0ade481cf03682709d99`. The fix files were carried byte for byte.
   Quality, import and Win32 type checks, focused lint and formatting, and Fallow passed. 256 Python and 87 frontend tests passed, with two expected Windows skips. macOS Chrome and Edge each passed all four Bloomberg states
-  and the synthetic intake-to-published-report workflow on the integrated build.
-  The separately checksummed source handoff records the earlier tested base and remains local.
+  and the synthetic intake-to-published-report workflow on the integrated build. The separately checksummed source handoff records the earlier tested base and remains local.
 
 ## 2026-12-01 — Fallow scans Coverage and checks report links
 
@@ -960,11 +959,6 @@ focus and blur. The marker and row still receive their own activation callbacks.
   from search extracts where the report says so. `confidence-review` was a self-check of the
   measures against the prepared instructions; `rewrite-tournament` was not run (one small tool).
 
-## 2026-11-25 — Offline replay
-
-- PR 97 verified 75 TransDigm views across 15 module pages and Forecast. The final integrated web suite passed 8,939 checks. Git history retains the detailed run and test record.
-- The written downside interest basis differs from the calculation grid. Preserve both figures and trace their separate inputs.
-
 ## 2026-12-01 — Redo R09 · Financial foundation
 
 - Wave 2 base `0013432184c8382fd84d61b46af28a1bc6bc45b4` includes R04 #276 and R05 #277.
@@ -997,3 +991,9 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - N-86 verified Legal & covenants at `c4fc76305` on `217da92a0`. 1,632 focused tests and 18 offline Chrome and Edge views checked the single x scale, independent reported and tested ratios, typed and older basket amounts and gaps, exact sources, fixed slots and no viewport overflow. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the integrated M2 candidate.
 - N-88 verified Refinancing & LME at `51e35789d` on `86c89cfc6`. 1,633 focused tests and 18 offline Chrome and Edge views checked original maturity and committed-resource amounts, gaps and grouped periods, explicit typed path coordinates, legacy direction, exact traces, fixed slots and no viewport overflow. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the integrated M2 candidate.
 - N-90 verified Recovery & fulcrum at `bf3856b23` on `71877d122`. 1,643 focused tests and 12 offline Chrome and Edge views checked exact class allocations, the scenario-bound fulcrum, zero and gaps, raw rows and focus, gated TransDigm, fixed slots and no viewport overflow. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the integrated M2 candidate.
+- N-101 verified Security selection at `d0d9a55b8` on `513601859`. 1,643 focused tests and 18 offline Chrome and Edge views covered bound reference instruments, signed deltas and scatter, split legacy fields, exact traces, fixed slots and no overflow. On Kit repeat seven captures matched exactly and the Edge 1024 flow differed by 44 pixels. The unchanged base also varied on repeat. Integrated M2 recheck remains pending.
+
+## 2026-12-01 — Redo R12 · Market-implied risk
+- N-108. Clean tested code `100121127155a3e9449451be9a5e8f4bf85e3510` on `d0d9a55b83bfcc8d61f80f97138a1c56ec406d2c`. Target `58c4212b4f41ba864380b59fb8323da2f5953728` adds only the Security verification record. 175 targeted tests, build, types, scoped lint and formatting, Knip, quality gate, and scoped Sol review passed.
+- Twelve offline Chrome and Edge views checked TransDigm and separate typed synthetic R07 at 1024, 1280 and 1440 px. The 7.0100% and 8.9000% quotes kept exact trace values. The EUR bid and unsupported estimates kept their written gaps. Regressions cover conflicting pricing versus citation-only variation. Default text used 92.6–95.4% of the available row width with no overflow.
+- Impeccable detector and rendered review passed. Eight Kit captures exactly matched the retained reference. Confidence and rewrite review kept the specific quote qualifiers, original table and trace. No issuer providers ran. Recheck on the reconciled M2 candidate and obtain the owner’s merge approval.

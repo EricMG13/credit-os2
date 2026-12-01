@@ -99,9 +99,11 @@ const declaredYieldBasis = (text: string) =>
 
 /** Keep each qualification beside its quote even if another clause names a source. */
 function quoteDetail(text: string) {
-  const plain = text.replace(/\s*\(([^()]*)\)/g, (group, contents: string) =>
-    FILING_LABEL.test(contents.trim()) ? "" : group,
-  );
+  const plain = text.replace(/\s*\(([^()]*)\)/g, (_group, contents: string) => {
+    if (FILING_LABEL.test(contents.trim())) return "";
+    const detail = readerCell(contents);
+    return detail && detail !== CELL_IN_EVIDENCE ? ` (${detail})` : "";
+  });
   const kept = clauses(plain)
     .filter((clause) => !FILING_LABEL.test(clause))
     .map((clause) => readerCell(clause.replace(FILING_SUFFIX, "")))
@@ -165,17 +167,21 @@ function comparisonGap(entry: LeadProps["entry"], candidates: readonly Placed[])
   if (units.size > 1) return "The yields are stated in more than one unit.";
   if (units.has("")) return "A reporting unit was not stated for every yield.";
   const register = registerTable(entry, "T3E.1", ["security_id", "currency", "quote_type"]);
-  const typedYieldBases = candidates.map(({ observationBasis }) =>
-    declaredYieldBasis(observationBasis),
+  const allowSizeQualification =
+    register && candidates.every(({ observationBasis }) => declaredYieldBasis(observationBasis));
+  // The typed register does not override conflicting prose. Only this approved, standalone
+  // liquidity qualification can differ; every other written pricing word still has to agree.
+  const comparisonBases = candidates.map(({ observationBasis }) =>
+    allowSizeQualification
+      ? clauses(observationBasis)
+          .filter((clause) => !/^No observed size[.;]?$/i.test(clause))
+          .join(" ")
+      : observationBasis,
   );
-  const useTypedBasis = register && typedYieldBases.every(Boolean);
   if (
     candidates.some(
-      ({ sourceClass, observationBasis }, index) =>
-        sourceClass !== first.sourceClass ||
-        (useTypedBasis
-          ? typedYieldBases[index] !== typedYieldBases[0]
-          : observationBasis !== first.observationBasis),
+      ({ sourceClass }, index) =>
+        sourceClass !== first.sourceClass || comparisonBases[index] !== comparisonBases[0],
     )
   )
     return DIFFERENT_BASES;
@@ -593,7 +599,7 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
     <Tile span={12} label={DEFAULT} title={DEFAULT} className="w-full self-start">
       <ul
         aria-label={DEFAULT}
-        className="grid min-w-0 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3"
+        className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-x-6 gap-y-3"
       >
         {table.rows.map(({ line, cells }, index) => {
           const name = rowName(security < 0 ? "" : readerCell(cells[security] ?? ""), index);
@@ -602,7 +608,7 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
               key={line}
               className="flex min-w-0 items-start justify-between gap-3 border-t border-border-hairline pt-2.5"
             >
-              <span className="flex min-w-0 flex-col gap-1">
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="text-small font-medium wrap-anywhere text-text-primary">
                   {name}
                 </span>
