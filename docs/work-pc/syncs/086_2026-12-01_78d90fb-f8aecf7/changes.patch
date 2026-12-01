@@ -1,0 +1,970 @@
+diff --git a/web/src/components/base/tooltip/tooltip.tsx b/web/src/components/base/tooltip/tooltip.tsx
+index 57bac038..3397436f 100644
+--- a/web/src/components/base/tooltip/tooltip.tsx
++++ b/web/src/components/base/tooltip/tooltip.tsx
+@@ -1,5 +1,5 @@
+ import { useContext, useEffect, useState } from "react";
+-import type { ReactNode } from "react";
++import type { ReactNode, RefAttributes } from "react";
+ import type {
+   ButtonProps as AriaButtonProps,
+   TooltipProps as AriaTooltipProps,
+@@ -134,7 +134,7 @@ export const Tooltip = ({
+   );
+ };
+ 
+-type TooltipTriggerProps = AriaButtonProps;
++type TooltipTriggerProps = AriaButtonProps & RefAttributes<HTMLButtonElement>;
+ 
+ export const TooltipTrigger = ({ children, className, ...buttonProps }: TooltipTriggerProps) => {
+   return (
+diff --git a/web/src/components/gap/LimitationsCount.tsx b/web/src/components/gap/LimitationsCount.tsx
+new file mode 100644
+index 00000000..b6c9c25a
+--- /dev/null
++++ b/web/src/components/gap/LimitationsCount.tsx
+@@ -0,0 +1,21 @@
++import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
++import { localTrace } from "@/pages/library/parts/TraceParts";
++
++/** Module headers expose their limitations without repeating the module's text inline. */
++export function LimitationsCount({
++  subject,
++  limitations,
++  evidenceHref,
++}: {
++  subject: string;
++  limitations: readonly string[];
++  evidenceHref?: string;
++}) {
++  const items = [...new Set(limitations.filter((line) => line.trim()))];
++  if (!items.length) return null;
++  return (
++    <LocalTrace trace={localTrace(subject, { limitations: items })} evidenceHref={evidenceHref}>
++      {`${String(items.length)} ${items.length === 1 ? "limitation" : "limitations"}`}
++    </LocalTrace>
++  );
++}
+diff --git a/web/src/pages/library/RunFrame.test.tsx b/web/src/pages/library/RunFrame.test.tsx
+index adbeaaa0..4b6fbf75 100644
+--- a/web/src/pages/library/RunFrame.test.tsx
++++ b/web/src/pages/library/RunFrame.test.tsx
+@@ -289,9 +289,9 @@ describe("Trace drawer", () => {
+       ),
+     ).toBeVisible();
+     expect(drawer.getAllByText("lender-presentation-nov-2026.pdf · p. 9").length).toBe(2);
+-    expect(drawer.getByText("Qualification")).toBeVisible();
++    const limitations = within(drawer.getByRole("region", { name: "Limitations" }));
+     expect(
+-      drawer.getByText(
++      limitations.getByText(
+         "EBITDA is on the company-adjusted basis. The reported figure is not established for this run.",
+       ),
+     ).toBeVisible();
+@@ -305,7 +305,7 @@ describe("Trace drawer", () => {
+     renderFrame({ library: slice });
+     openDrawer();
+     expect(screen.queryByText("Source excerpt")).toBeNull();
+-    expect(screen.queryByText("Qualification")).toBeNull();
++    expect(screen.queryByRole("region", { name: "Limitations" })).toBeNull();
+   });
+ 
+   it("collapses and expands a branch with a click on its summary", () => {
+diff --git a/web/src/pages/library/parts/TraceCitations.ts b/web/src/pages/library/parts/TraceCitations.ts
+index 88d3a155..9a2d73e2 100644
+--- a/web/src/pages/library/parts/TraceCitations.ts
++++ b/web/src/pages/library/parts/TraceCitations.ts
+@@ -10,10 +10,19 @@ export const TraceCitations = createContext<
+   ((evidenceItem: string) => TraceCitation[] | undefined) | null
+ >(null);
+ 
++type Enrich = (trace: SourcedTrace) => SourcedTrace;
++const TraceMetadata = createContext<Enrich | null>(null);
++
+ /** The trace with its citations: its own where it carries them, else the page's lookup by address. */
+-export function useSourcedTrace(trace: SourcedTrace): SourcedTrace {
++export function useSourcedTrace(trace: SourcedTrace): SourcedTrace;
++export function useSourcedTrace(trace: SourcedTrace | undefined): SourcedTrace | undefined;
++export function useSourcedTrace(trace: SourcedTrace | undefined) {
+   const lookup = useContext(TraceCitations);
+-  if (trace.citations !== undefined || lookup === null) return trace;
+-  const citations = lookup(trace.evidenceItem);
+-  return citations === undefined ? trace : { ...trace, citations };
++  const enrich = useContext(TraceMetadata);
++  if (!trace) return undefined;
++  const result =
++    trace.notes === undefined && trace.citations === undefined ? (enrich?.(trace) ?? trace) : trace;
++  if (result.citations !== undefined || lookup === null) return result;
++  const citations = lookup(result.evidenceItem);
++  return citations === undefined ? result : { ...result, citations };
+ }
+diff --git a/web/src/pages/library/parts/TraceControl.missing.test.tsx b/web/src/pages/library/parts/TraceControl.missing.test.tsx
+index 5082ba08..31feed34 100644
+--- a/web/src/pages/library/parts/TraceControl.missing.test.tsx
++++ b/web/src/pages/library/parts/TraceControl.missing.test.tsx
+@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
+ import { BottomLine } from "./BottomLine";
+ import { RunContext } from "./RunContext";
+ import { TraceButton, TraceControl } from "./TraceControl";
++import { localTrace } from "./TraceParts";
+ 
+ const LABEL = "Show sources for this finding";
+ const MARKER = `${LABEL}: no source recorded`;
+@@ -59,7 +60,7 @@ it("says no source was recorded in the tooltip on keyboard focus", async () => {
+ it("draws a held trace as a control, not a marker, and throws for a key the run does not hold", () => {
+   const open = vi.fn();
+   render(
+-    <RunContext.Provider value={{ traces: { held: { title: "t" } as never }, open }}>
++    <RunContext.Provider value={{ traces: { held: localTrace("Finding", {}) }, open }}>
+       <TraceControl trace="held" label={LABEL} />
+     </RunContext.Provider>,
+   );
+diff --git a/web/src/pages/library/parts/TraceControl.states.test.tsx b/web/src/pages/library/parts/TraceControl.states.test.tsx
+new file mode 100644
+index 00000000..2d6a103b
+--- /dev/null
++++ b/web/src/pages/library/parts/TraceControl.states.test.tsx
+@@ -0,0 +1,139 @@
++import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { LimitationsCount } from "@/components/gap/LimitationsCount";
++import { TraceButton } from "./TraceControl";
++import { TraceDrawer } from "./TraceDrawer";
++import { localTrace, traceState, type SourcedTrace } from "./TraceParts";
++
++const oneReference = {
++  ...localTrace("Cash", {}),
++  sourceLinks: [{ label: "Annual filing", href: "/files/annual.pdf" }],
++};
++
++// §1.3: the highest state wins, the shape is not replaced by colour, and only plural counts draw.
++const cases: [SourcedTrace, string, number, string, string, string][] = [
++  [
++    localTrace("Cash", { gaps: ["Not supplied"], limitations: ["Facility scope differs"] }),
++    "gap",
++    1,
++    "triangle",
++    "text-trace-gap",
++    "Sources · 1 gap",
++  ],
++  [
++    localTrace("Cash", {
++      limitations: ["Facility scope differs", "Not tested"],
++      basis: ["Reported"],
++    }),
++    "limitation",
++    2,
++    "diamond",
++    "text-trace-limitation",
++    "Sources · 2 limitations",
++  ],
++  [
++    localTrace("Cash", { basis: ["Reported"] }),
++    "note",
++    1,
++    "info",
++    "text-trace-note",
++    "Sources · 1 note",
++  ],
++  [oneReference, "source", 1, "file", "text-text-tertiary", "Show sources for Cash"],
++];
++
++it.each(cases)(
++  "selects and draws the spec's state for %#",
++  (trace, state, count, shape, color, label) => {
++    const status = traceState(trace);
++    expect(status).toEqual({ state, count });
++    render(<TraceButton label="Show sources for Cash" status={status} open={vi.fn()} />);
++    const button = screen.getByRole("button", { name: label });
++    expect(button).toHaveAttribute("data-trace-state", state);
++    expect(button.querySelector("svg")).toHaveAttribute("data-shape", shape);
++    expect(button.querySelector("svg")).toHaveClass(color);
++    expect(within(button).queryByText(String(count), { exact: true }) !== null).toBe(count > 1);
++  },
++);
++
++it("puts the exact written figure first, then limitations, basis and sources once", () => {
++  const trace = {
++    ...localTrace("Leverage", {
++      recorded: [
++        { label: "Value", value: "4.880" },
++        { label: "Period", value: "FY2024 / 2024-09-30" },
++        { label: "Unit", value: "x" },
++      ],
++      limitations: ["Not the covenant ratio."],
++      basis: ["Reported EBITDA."],
++      references: ["Annual filing, p. 71."],
++    }),
++    statement: "Cash was earmarked for a dividend.",
++  };
++  render(<TraceDrawer trace={trace} isOpen onClose={vi.fn()} />);
++  const pane = within(screen.getByRole("dialog"));
++  const sections = pane.getAllByRole("region");
++  expect(sections.map((section) => section.getAttribute("aria-label"))).toEqual([
++    "Findings",
++    "Limitations",
++    "Basis",
++    "Source references",
++  ]);
++  const [findings] = sections;
++  expect(findings?.querySelector("dl")?.textContent).toBe(
++    "Value4.880PeriodFY2024 / 2024-09-30Unitx",
++  );
++  expect(findings).toHaveTextContent("Cash was earmarked for a dividend.");
++  expect(pane.getByRole("list", { name: "Source icon legend" })).toHaveTextContent(
++    "GapLimitationNoteSource only",
++  );
++});
++
++it("announces the state on a legacy subject-labelled control", () => {
++  render(
++    <TraceButton
++      label="Show sources for Cash"
++      labelWithState={false}
++      status={{ state: "gap", count: 1 }}
++      open={vi.fn()}
++    />,
++  );
++  expect(screen.getByRole("button", { name: "Show sources for Cash" })).toHaveAccessibleDescription(
++    "Sources · 1 gap",
++  );
++});
++
++it.each(["Escape", "Close"])(
++  "returns keyboard focus to the limitations count on %s",
++  async (stop) => {
++    render(
++      <LimitationsCount
++        subject="Financial foundation"
++        limitations={[
++          "The credit agreement was not supplied.",
++          "Quarterly trends were not rebuilt.",
++          "The issuer does not split capital expenditure.",
++        ]}
++      />,
++    );
++    const button = screen.getByRole("button", { name: "3 limitations" });
++    act(() => {
++      button.focus();
++    });
++    fireEvent.click(button);
++    const pane = screen.getByRole("dialog", { name: "Sources for Financial foundation" });
++    await waitFor(() => {
++      expect(pane.contains(document.activeElement)).toBe(true);
++    });
++    expect(
++      within(pane).getByRole("region", { name: "Limitations" }).querySelectorAll("li"),
++    ).toHaveLength(3);
++    if (stop === "Escape") fireEvent.keyDown(document.activeElement ?? pane, { key: "Escape" });
++    else fireEvent.click(within(pane).getByRole("button", { name: "Close" }));
++    await waitFor(() => {
++      expect(pane).not.toBeInTheDocument();
++    });
++    await waitFor(() => {
++      expect(button).toHaveFocus();
++    });
++  },
++);
+diff --git a/web/src/pages/library/parts/TraceControl.tsx b/web/src/pages/library/parts/TraceControl.tsx
+index ca975d44..a3053de0 100644
+--- a/web/src/pages/library/parts/TraceControl.tsx
++++ b/web/src/pages/library/parts/TraceControl.tsx
+@@ -1,8 +1,10 @@
+-import { FileSearch02, FileX02 } from "@untitledui/icons";
+-import { useContext } from "react";
++import { AlertTriangle, Diamond01, FileSearch02, InfoCircle } from "@untitledui/icons";
++import { useContext, type ReactNode } from "react";
+ import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
+ import { cx } from "@/utils/cx";
+ import { RunContext } from "./RunContext";
++import { useSourcedTrace } from "./TraceCitations";
++import { traceState, type TraceState } from "./TraceParts";
+ 
+ /** Put on the element that holds a control, so hovering the figure reveals it. */
+ export const TRACE_HOST = "group/trace relative";
+@@ -27,6 +29,9 @@ export function TraceControl({
+   label: string;
+ }) {
+   const run = useContext(RunContext);
++  const held = useSourcedTrace(
++    run && trace != null && Object.hasOwn(run.traces, trace) ? run.traces[trace] : undefined,
++  );
+   if (run === null) throw new Error("TraceControl was drawn outside a RunFrame");
+   if (trace === null || trace === undefined) {
+     return <MissingTrace label={label} />;
+@@ -37,6 +42,8 @@ export function TraceControl({
+   return (
+     <TraceButton
+       label={label}
++      status={held ? traceState(held) : undefined}
++      labelWithState={false}
+       open={() => {
+         run.open(trace);
+       }}
+@@ -50,19 +57,98 @@ export function TraceControl({
+  */
+ const TIP = "bottom right";
+ 
+-export function TraceButton({ label, open }: { label: string; open: () => void }) {
++const LOOK = {
++  gap: { Icon: AlertTriangle, shape: "triangle", color: "text-trace-gap", name: "gap" },
++  limitation: {
++    Icon: Diamond01,
++    shape: "diamond",
++    color: "text-trace-limitation",
++    name: "limitation",
++  },
++  note: { Icon: InfoCircle, shape: "info", color: "text-trace-note", name: "note" },
++  source: { Icon: FileSearch02, shape: "file", color: "text-text-tertiary", name: "reference" },
++} as const;
++
++function TraceGlyph({ state }: { state: TraceState }) {
++  const { Icon, shape, color } = LOOK[state];
++  return <Icon aria-hidden="true" data-shape={shape} className={cx("size-4 shrink-0", color)} />;
++}
++
++export function TraceLegend() {
++  return (
++    <ul
++      aria-label="Source icon legend"
++      className="flex flex-wrap gap-x-4 gap-y-2 border-t border-border-hairline pt-4 text-caption text-text-secondary"
++    >
++      {(Object.keys(LOOK) as TraceState[]).map((state) => (
++        <li key={state} className="flex items-center gap-1.5">
++          <TraceGlyph state={state} />
++          {state === "source"
++            ? "Source only"
++            : LOOK[state].name.replace(/^./, (first) => first.toUpperCase())}
++        </li>
++      ))}
++    </ul>
++  );
++}
++
++export function TraceButton({
++  label,
++  open,
++  status = { state: "source", count: 0 },
++  children,
++  labelWithState = true,
++}: {
++  label: string;
++  open: () => void;
++  status?: ReturnType<typeof traceState>;
++  children?: ReactNode;
++  labelWithState?: boolean;
++}) {
++  const { state, count } = status;
++  const summary =
++    state === "source" && count < 2
++      ? label
++      : `Sources · ${String(count)} ${LOOK[state].name}${count === 1 ? "" : "s"}`;
++  const description = summary === label || children ? undefined : labelWithState ? label : summary;
+   return (
+-    <Tooltip title="Show sources" placement={TIP}>
++    <Tooltip title={summary} placement={TIP}>
+       <TooltipTrigger
+-        aria-label={label}
++        type="button"
++        aria-label={children ? undefined : labelWithState ? summary : label}
++        ref={(button) => {
++          if (description) button?.setAttribute("aria-description", description);
++          else button?.removeAttribute("aria-description");
++        }}
++        aria-haspopup="dialog"
++        data-trace-state={state}
+         onPress={open}
+         className={cx(
+           FOOTPRINT,
++          "outline-hidden",
++          children
++            ? "w-auto gap-1.5 px-2 text-caption font-medium whitespace-nowrap text-text-secondary"
++            : "gap-0.5",
++          !children && count > 1 && "w-auto min-w-8 px-1",
+           "cursor-pointer transition-colors duration-150 motion-reduce:transition-none",
+           "border-transparent text-text-tertiary hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:border-border-control focus-visible:ring-focus group-hover/trace:border-border-control in-data-[sources=on]:border-border-control",
+         )}
+       >
+-        <FileSearch02 aria-hidden="true" className="size-4" />
++        <TraceGlyph state={state} />
++        {children ??
++          (count > 1 && (
++            <span
++              aria-hidden="true"
++              data-count={count}
++              className={cx(
++                "text-caption font-semibold tabular-nums",
++                LOOK[state].color,
++                !labelWithState && "before:content-[attr(data-count)]",
++              )}
++            >
++              {labelWithState ? count : null}
++            </span>
++          ))}
+       </TooltipTrigger>
+     </Tooltip>
+   );
+@@ -85,7 +171,7 @@ function MissingTrace({ label }: { label: string }) {
+           "border-border-gap text-gap-text focus-visible:ring-focus",
+         )}
+       >
+-        <FileX02 aria-hidden="true" className="size-4" />
++        <TraceGlyph state="gap" />
+       </TooltipTrigger>
+     </Tooltip>
+   );
+diff --git a/web/src/pages/library/parts/TraceDrawer.tsx b/web/src/pages/library/parts/TraceDrawer.tsx
+index 1c062243..3b63954c 100644
+--- a/web/src/pages/library/parts/TraceDrawer.tsx
++++ b/web/src/pages/library/parts/TraceDrawer.tsx
+@@ -1,22 +1,23 @@
++import { useState, type ReactNode } from "react";
+ import { Button } from "@/components/base/buttons/button";
+ import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
+ import { DerivationTree } from "./DerivationTree";
+ import { useSourcedTrace } from "./TraceCitations";
++import { TraceButton, TraceLegend } from "./TraceControl";
+ import {
+   basisOf,
+   CAPTION,
+-  CitedSources,
+   TraceBasis,
+   TraceClaim,
+-  TraceSourcePassage,
++  TraceLimitations,
++  TraceReferences,
++  traceState,
+   withoutBasis,
+   type SourcedTrace,
+ } from "./TraceParts";
+ 
+ /**
+- * The sources of one figure, in the reviewer's order: the claim, the passage it rests on with its
+- * location, the basis line, how it was derived, and one link into Evidence. The one place audit
+- * material shows on a run page.
++ * The sources of one figure: findings, limitations, basis, then source references.
+  */
+ export function TraceDrawer({
+   trace: given,
+@@ -26,7 +27,7 @@ export function TraceDrawer({
+   cleanSheet = false,
+ }: {
+   trace: SourcedTrace;
+-  evidenceHref: string;
++  evidenceHref?: string;
+   isOpen: boolean;
+   onClose: () => void;
+   cleanSheet?: boolean;
+@@ -43,7 +44,8 @@ export function TraceDrawer({
+       ? rawHeading.charAt(0).toUpperCase() + rawHeading.slice(1)
+       : rawHeading;
+   const derivation = withoutBasis(trace.derivation);
+-  const hasRecordedBasis = basisOf(trace)?.kind === "recorded";
++  const hasRecordedBasis =
++    basisOf(trace)?.kind === "recorded" || Boolean(trace.notes?.basis?.length);
+   const emptyDerivation =
+     derivation.children.length === 0 && derivation.value?.trim() === "" && !derivation.note;
+   return (
+@@ -58,37 +60,78 @@ export function TraceDrawer({
+       aria-label={trace.title}
+     >
+       <SlideoutMenu.Header
++        onClose={onClose}
+         closeClassName={
+           cleanSheet
+             ? "rounded-[var(--cs-radius-chip)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] text-[var(--cs-ink-secondary)] hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)]"
+             : undefined
+         }
+       >
+-        <p className="pr-10 text-caption text-text-tertiary">{subtitle}</p>
++        {subtitle && <p className="pr-10 text-caption text-text-tertiary">{subtitle}</p>}
+         <h2 className="pr-10 text-h4 text-balance wrap-anywhere text-text-primary">{heading}</h2>
+       </SlideoutMenu.Header>
+       <SlideoutMenu.Content>
+-        <TraceClaim trace={trace} cleanSheet={cleanSheet} />
+-        <TraceSourcePassage trace={trace} cleanSheet={cleanSheet} />
+-        <CitedSources links={trace.sourceLinks ?? []} />
++        <TraceClaim trace={trace} />
++        <TraceLimitations trace={trace} />
+         <TraceBasis trace={trace} cleanSheet={cleanSheet} />
+-        <div className="flex flex-col gap-1.5 border-t border-border-hairline pt-4">
+-          <span className={CAPTION}>How it was derived</span>
+-          {cleanSheet && hasRecordedBasis && emptyDerivation ? (
+-            <p className="text-small text-text-secondary">
+-              Direct table value — no separate formula steps recorded.
+-            </p>
+-          ) : (
+-            <DerivationTree node={derivation} cleanSheet={cleanSheet} />
+-          )}
+-        </div>
++        {(!emptyDerivation || (evidenceHref && !trace.notes)) && (
++          <div className="flex flex-col gap-1.5 border-t border-border-hairline pt-4">
++            <span className={CAPTION}>How it was derived</span>
++            {cleanSheet && hasRecordedBasis && emptyDerivation ? (
++              <p className="text-small text-text-secondary">
++                Direct table value — no separate formula steps recorded.
++              </p>
++            ) : (
++              <DerivationTree node={derivation} cleanSheet={cleanSheet} />
++            )}
++          </div>
++        )}
++        <TraceReferences trace={trace} cleanSheet={cleanSheet} />
++        <TraceLegend />
+       </SlideoutMenu.Content>
+-      {/* One forward action: the header's close control and Escape close the drawer. */}
+-      <SlideoutMenu.Footer className="flex justify-end gap-3">
+-        <Button href={evidenceHref} onPress={onClose} className="max-[480px]:min-h-11">
+-          Open in Evidence
+-        </Button>
+-      </SlideoutMenu.Footer>
++      {evidenceHref && (
++        <SlideoutMenu.Footer className="flex justify-end gap-3">
++          <Button href={evidenceHref} onPress={onClose} className="max-[480px]:min-h-11">
++            Open in Evidence
++          </Button>
++        </SlideoutMenu.Footer>
++      )}
+     </SlideoutMenu>
+   );
+ }
++
++/** A pane for reader material without a line address of its own, or local details added to a trace. */
++export function LocalTrace({
++  trace,
++  evidenceHref,
++  children,
++}: {
++  trace: SourcedTrace;
++  evidenceHref?: string;
++  children?: ReactNode;
++}) {
++  const [open, setOpen] = useState(false);
++  return (
++    <>
++      <TraceButton
++        label={trace.title}
++        status={traceState(trace)}
++        open={() => {
++          setOpen(true);
++        }}
++      >
++        {children}
++      </TraceButton>
++      {open && (
++        <TraceDrawer
++          trace={trace}
++          evidenceHref={evidenceHref}
++          isOpen
++          onClose={() => {
++            setOpen(false);
++          }}
++        />
++      )}
++    </>
++  );
++}
+diff --git a/web/src/pages/library/parts/TraceParts.test.tsx b/web/src/pages/library/parts/TraceParts.test.tsx
+index f4e44b89..c44d5484 100644
+--- a/web/src/pages/library/parts/TraceParts.test.tsx
++++ b/web/src/pages/library/parts/TraceParts.test.tsx
+@@ -4,6 +4,7 @@ import {
+   basisOf,
+   TraceBasis,
+   TraceClaim,
++  TraceLimitations,
+   TraceSourcePassage,
+   withoutBasis,
+   type SourcedTrace,
+@@ -28,17 +29,26 @@ const trace = (over: Partial<SourcedTrace> = {}): SourcedTrace => ({
+   ...over,
+ });
+ 
+-it("draws the claim with its qualification as a captioned line", () => {
+-  render(<TraceClaim trace={trace()} />);
++it("draws the claim and puts its qualification in Limitations (§1.3)", () => {
++  const item = trace();
++  render(
++    <>
++      <TraceClaim trace={item} />
++      <TraceLimitations trace={item} />
++    </>,
++  );
+   expect(screen.getByText("The claim")).toBeVisible();
+   expect(screen.getByText("Cover is thin.")).toBeVisible();
+-  expect(screen.getByText("Qualification")).toBeVisible();
+-  expect(screen.getByText("Company-adjusted basis.")).toBeVisible();
++  expect(
++    within(screen.getByRole("region", { name: "Limitations" })).getByText(
++      "Company-adjusted basis.",
++    ),
++  ).toBeVisible();
+ });
+ 
+ it("draws no qualification caption when the trace has none", () => {
+-  render(<TraceClaim trace={trace({ qualification: null })} />);
+-  expect(screen.queryByText("Qualification")).toBeNull();
++  render(<TraceLimitations trace={trace({ qualification: null })} />);
++  expect(screen.queryByRole("region", { name: "Limitations" })).toBeNull();
+ });
+ 
+ it("draws the source passage with its location", () => {
+@@ -118,6 +128,19 @@ it("takes the Basis row out of the derivation so the basis is drawn once", () =>
+   expect(withoutBasis(withBasis).children).toEqual([]);
+ });
+ 
++it("omits the generated no-page marker from the derivation, but not a real citation", () => {
++  const placeholder = {
++    label: "no page",
++    value: "",
++    note: "the row cites no page or register",
++    children: [],
++  };
++  const cited = { ...placeholder, note: "The source name is recorded but no page was attested." };
++  expect(withoutBasis({ ...trace().derivation, children: [placeholder, cited] }).children).toEqual([
++    cited,
++  ]);
++});
++
+ it("reads the basis line from the derivation's Basis node", () => {
+   expect(basisOf(trace())).toEqual({ kind: "recorded", text: "FY2024 reported, USD m" });
+   render(<TraceBasis trace={trace()} />);
+diff --git a/web/src/pages/library/parts/TraceParts.tsx b/web/src/pages/library/parts/TraceParts.tsx
+index dcab2c65..de262e6f 100644
+--- a/web/src/pages/library/parts/TraceParts.tsx
++++ b/web/src/pages/library/parts/TraceParts.tsx
+@@ -19,55 +19,221 @@ export type TraceCitation = {
+   sha256: string | null;
+ };
+ 
++/** Reader-only additions to the stored trace. Nothing here changes an Evidence address or value. */
++type WrittenField = { label: string; value: string };
++export type TraceNotes = {
++  gaps?: readonly (string | WrittenField)[];
++  limitations?: readonly string[];
++  basis?: readonly string[];
++  recorded?: readonly WrittenField[];
++  recordedRows?: readonly (readonly WrittenField[])[];
++  references?: readonly string[];
++  /** When supplied, the basis and references were read separately from the written row. */
++  basisSeparated?: boolean;
++};
++
+ /** A trace that also knows its citations: an array, empty when none were recorded; absent when unknown. */
+-export type SourcedTrace = Trace & { citations?: readonly TraceCitation[] };
++export type SourcedTrace = Trace & {
++  citations?: readonly TraceCitation[];
++  notes?: TraceNotes;
++};
+ 
+-/** The derivation without its Basis row, for a page that draws the basis line itself. */
++export function localTrace(heading: string, notes: TraceNotes): SourcedTrace {
++  return {
++    title: `Sources for ${heading}`,
++    heading,
++    subtitle: "",
++    statement: "",
++    qualification: null,
++    excerpt: null,
++    evidenceItem: "",
++    derivation: { label: "Evidence retained with this item", value: "", note: null, children: [] },
++    notes,
++  };
++}
++
++/** The derivation without the separate basis and the generated no-citation marker. */
+ export function withoutBasis(node: TreeNode): TreeNode {
+   return {
+     ...node,
+-    children: node.children.filter(({ label }) => label !== "Basis" && label !== MISSING_BASIS),
++    children: node.children.filter(
++      ({ label, value, note, children }) =>
++        label !== "Basis" &&
++        label !== MISSING_BASIS &&
++        !(
++          label === "no page" &&
++          value === "" &&
++          note === "the row cites no page or register" &&
++          !children.length
++        ),
++    ),
+   };
+ }
+ 
+ /** The basis line of a trace: what the derivation recorded under "Basis", or that none was recorded. */
+-export function basisOf(trace: Trace) {
+-  for (const { label, value } of trace.derivation.children) {
++export function basisOf(trace: Partial<Pick<Trace, "derivation">>) {
++  for (const { label, value } of trace.derivation?.children ?? []) {
+     if (label === "Basis" && value) return { kind: "recorded", text: value } as const;
+     if (label === MISSING_BASIS) return { kind: "missing" } as const;
+   }
+   return null;
+ }
+ 
+-/** The claim a trace supports, with the qualification the handoff attached to it. */
+-export function TraceClaim({ trace, cleanSheet = false }: { trace: Trace; cleanSheet?: boolean }) {
+-  const statement = cleanSheet
+-    ? trace.statement
+-        .split("\n")
+-        .filter((line) => !/^Basis(?:\s+and\s+limitation)?\s+—/i.test(line.trim()))
+-        .join("\n")
+-    : trace.statement;
++const INLINE_BASIS = /^\s*Basis(?:\s+and\s+limitation)?(?:\s+—\s*|:\s*)(\S.*)$/i;
++
++/** Whole references, not sentences that discuss a filing or qualify a number. */
++const isSourceReference = (text: string) =>
++  /^(?:\[[A-Z]\d+(?:\.\d+)*\]|[\w./()-]+\.(?:pdf|jsonl?|xlsx?|html?)(?:[ ,]+(?:pp?\.|pages?)\s*[\d–-]+)?)\.?$/i.test(
++    text.trim(),
++  );
++
++const distinct = (lines: readonly (string | null | undefined)[]) => [
++  ...new Set(lines.filter((line): line is string => Boolean(line?.trim()))),
++];
++
++function paneNotes(trace: Partial<SourcedTrace>) {
++  const { notes, statement, qualification } = trace;
++  const basis = basisOf(trace);
++  const lines = (statement ?? "").split("\n");
++  const candidates = distinct([
++    ...(basis?.kind === "recorded" && !notes?.basisSeparated ? basis.text.split("\n") : []),
++    ...lines.map((line) => INLINE_BASIS.exec(line)?.[1]),
++    ...(notes?.basis ?? []),
++  ]);
++  const labelled = (notes?.gaps ?? []).filter(
++    (gap): gap is WrittenField => typeof gap !== "string",
++  );
++  const generic = (notes?.gaps ?? [])
++    .filter((gap): gap is string => typeof gap === "string")
++    .filter((gap) => !labelled.some(({ value }) => value === gap));
++  return {
++    findings: lines.filter((line) => !INLINE_BASIS.test(line)).join("\n"),
++    gaps: [...labelled, ...distinct(generic)],
++    limitations: distinct([qualification, ...(notes?.limitations ?? [])]),
++    basis: candidates.filter(
++      (line) => !isSourceReference(line) && !notes?.limitations?.includes(line),
++    ),
++    references: distinct([...(notes?.references ?? []), ...candidates.filter(isSourceReference)]),
++    missingBasis: basis?.kind === "missing" && !notes?.basisSeparated,
++  };
++}
++
++export type TraceState = "gap" | "limitation" | "note" | "source";
++
++/** The highest state represented in the pane, and the number of entries at that state. */
++export function traceState(trace: Partial<SourcedTrace>): { state: TraceState; count: number } {
++  const { gaps, limitations, basis, missingBasis, references } = paneNotes(trace);
++  if (gaps.length) return { state: "gap", count: gaps.length };
++  if (limitations.length) return { state: "limitation", count: limitations.length };
++  if (basis.length || missingBasis)
++    return { state: "note", count: basis.length + Number(missingBasis) };
++  return {
++    state: "source",
++    count:
++      trace.citations?.length ||
++      trace.sourceLinks?.length ||
++      references.length ||
++      Number(Boolean(trace.excerpt)),
++  };
++}
++
++/** The written values precede the findings; both are separate from basis and limitations. */
++export function TraceClaim({ trace }: { trace: SourcedTrace }) {
++  const { findings } = paneNotes(trace);
++  const { recorded = [], recordedRows = [] } = trace.notes ?? {};
++  if (!findings.trim() && !recorded.length && !recordedRows.length) return null;
+   return (
+-    <div className="flex min-w-0 flex-col gap-3">
+-      <div className="flex flex-col gap-1.5">
+-        <span className={CAPTION}>The claim</span>
+-        <p
+-          className={`reading-copy text-body wrap-anywhere ${
+-            cleanSheet ? "whitespace-pre-line " : ""
+-          }text-text-primary`}
+-        >
+-          {statement}
+-        </p>
+-      </div>
+-      {trace.qualification === null ? null : (
+-        <div className="flex flex-col gap-1.5">
+-          <span className={CAPTION}>Qualification</span>
+-          <p className="reading-copy text-small wrap-anywhere text-text-secondary">
+-            {trace.qualification}
++    <section aria-label="Findings" className="flex min-w-0 flex-col gap-1.5">
++      {recorded.length > 0 && <TraceFields fields={recorded} />}
++      {recordedRows.length > 0 && (
++        <details className="rounded-ds-sm border border-border-hairline px-3">
++          <summary className="min-h-8 cursor-pointer py-1.5 text-small font-medium text-text-primary">
++            Written figures · {recordedRows.length} rows
++          </summary>
++          <ul className="divide-y divide-border-hairline">
++            {recordedRows.map((fields, index) => (
++              <li key={index} className="py-2">
++                <TraceFields fields={fields} />
++              </li>
++            ))}
++          </ul>
++        </details>
++      )}
++      {findings.trim() && (
++        <>
++          <span className={CAPTION}>The claim</span>
++          <p className="reading-copy text-body wrap-anywhere whitespace-pre-line text-text-primary">
++            {findings}
+           </p>
++        </>
++      )}
++    </section>
++  );
++}
++
++function TraceFields({ fields }: { fields: readonly WrittenField[] }) {
++  return (
++    <dl className="grid gap-1 text-small">
++      {fields.map(({ label, value }, index) => (
++        <div key={`${String(index)}-${label}`} className="flex flex-wrap gap-x-2">
++          <dt className="text-text-secondary">{label}</dt>
++          <dd className="font-medium wrap-anywhere text-text-primary tabular-nums">{value}</dd>
+         </div>
++      ))}
++    </dl>
++  );
++}
++
++export function TraceLimitations({ trace }: { trace: SourcedTrace }) {
++  const { gaps, limitations } = paneNotes(trace);
++  const items = [...gaps, ...limitations];
++  if (!items.length) return null;
++  return (
++    <section aria-label="Limitations" className="flex min-w-0 flex-col gap-1.5">
++      <span className={CAPTION}>Limitations</span>
++      <ul className="grid gap-1.5 text-small wrap-anywhere whitespace-pre-line text-text-secondary">
++        {items.map((line, index) =>
++          typeof line === "string" ? (
++            <li key={index}>{line}</li>
++          ) : (
++            <li key={index}>
++              <span className="block font-medium text-text-primary">{line.label}</span>
++              <span>{line.value}</span>
++            </li>
++          ),
++        )}
++      </ul>
++    </section>
++  );
++}
++
++export function TraceReferences({
++  trace,
++  cleanSheet,
++}: {
++  trace: SourcedTrace;
++  cleanSheet?: boolean;
++}) {
++  const { references } = paneNotes(trace);
++  if (
++    references.length === 0 &&
++    trace.citations === undefined &&
++    trace.excerpt === null &&
++    !trace.sourceLinks?.length
++  )
++    return null;
++  return (
++    <section aria-label="Source references" className="flex min-w-0 flex-col gap-3">
++      {references.length > 0 && (
++        <ul className="grid gap-1 text-small wrap-anywhere whitespace-pre-line text-text-secondary">
++          {references.map((line) => (
++            <li key={line}>{line}</li>
++          ))}
++        </ul>
+       )}
+-    </div>
++      <TraceSourcePassage trace={trace} cleanSheet={cleanSheet} />
++      <CitedSources links={trace.sourceLinks ?? []} />
++    </section>
+   );
+ }
+ 
+@@ -180,22 +346,33 @@ export function TraceSourcePassage({
+ }
+ 
+ /** The basis line in words; a missing one in the gap treatment; nothing where the trace carries no basis node. */
+-export function TraceBasis({ trace, cleanSheet = false }: { trace: Trace; cleanSheet?: boolean }) {
+-  const basis = basisOf(trace);
+-  if (basis === null) return null;
++export function TraceBasis({
++  trace,
++  cleanSheet = false,
++}: {
++  trace: SourcedTrace;
++  cleanSheet?: boolean;
++}) {
++  const { basis, missingBasis } = paneNotes(trace);
++  if (!basis.length && !missingBasis) return null;
+   return (
+-    <div className="flex min-w-0 flex-col gap-1.5">
++    <section aria-label="Basis" className="flex min-w-0 flex-col gap-1.5">
+       <span className={CAPTION}>Basis</span>
+-      {basis.kind === "recorded" ? (
+-        <p className="reading-copy text-small wrap-anywhere whitespace-pre-line text-text-secondary">
+-          {basis.text}
++      {basis.map((line) => (
++        <p
++          key={line}
++          className="reading-copy text-small wrap-anywhere whitespace-pre-line text-text-secondary"
++        >
++          {line}
+         </p>
+-      ) : cleanSheet ? (
+-        <InlineLimitation>{MISSING_BASIS}</InlineLimitation>
+-      ) : (
+-        <GapText>{MISSING_BASIS}</GapText>
+-      )}
+-    </div>
++      ))}
++      {missingBasis &&
++        (cleanSheet ? (
++          <InlineLimitation>{MISSING_BASIS}</InlineLimitation>
++        ) : (
++          <GapText>{MISSING_BASIS}</GapText>
++        ))}
++    </section>
+   );
+ }
+ 
+diff --git a/web/src/pages/library/parts/TraceReadable.test.tsx b/web/src/pages/library/parts/TraceReadable.test.tsx
+index 64903120..3b83b249 100644
+--- a/web/src/pages/library/parts/TraceReadable.test.tsx
++++ b/web/src/pages/library/parts/TraceReadable.test.tsx
+@@ -5,6 +5,7 @@ import type { TreeNode } from "../slice";
+ import { DerivationTree } from "./DerivationTree";
+ import { RunContext } from "./RunContext";
+ import { TraceButton } from "./TraceControl";
++import { localTrace } from "./TraceParts";
+ 
+ const LONG = "0.060079470198675496688741721854304635762";
+ const leaf = (label: string, value: string | null): TreeNode => ({
+@@ -29,7 +30,7 @@ it("draws the trace control visible at rest, without a ring glyph", () => {
+ 
+ it("keeps a finding paragraph at a readable measure with its control beside it", () => {
+   render(
+-    <RunContext.Provider value={{ traces: { t: leaf("x", "1") } as never, open: () => {} }}>
++    <RunContext.Provider value={{ traces: { t: localTrace("Finding", {}) }, open: () => {} }}>
+       <FindingParagraph
+         block={{ type: "text", line: 3, text: "Leverage fell. Basis: x", end: 3 }}
+         trace="t"
+diff --git a/web/src/styles/theme.css b/web/src/styles/theme.css
+index cd2e2d97..047172fc 100644
+--- a/web/src/styles/theme.css
++++ b/web/src/styles/theme.css
+@@ -59,6 +59,11 @@
+   /* Gap */
+   --color-gap-text: #52525b;
+ 
++  /* Trace icons */
++  --color-trace-gap: var(--color-error-mark);
++  --color-trace-limitation: #b45309;
++  --color-trace-note: var(--color-action);
++
+   /* Chart palette: six series in a fixed order, then Other */
+   --color-chart-1: #1d4ed8;
+   --color-chart-2: #341b55;
