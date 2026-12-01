@@ -10,7 +10,7 @@ import re
 import sys
 import threading
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from functools import partialmethod
 from pathlib import Path
@@ -47,6 +47,7 @@ from . import (
     auth_routes,
     coverage,
     deliverables,
+    market,
     portfolio,
     run_activity,
     signal_host,
@@ -541,11 +542,28 @@ class _AppRoutes(NamedTuple):
     caps: Mapping[PathwayId, str]
     signal: signal_host.SignalHost | None
     rv_configured: bool | None
+    market_desk: market.Desk | None
+
+
+def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    reply = market.admin_reply(
+        handler,
+        url,
+        routes.market_desk,
+        handler.account,
+        lambda: market.issuer_identities(
+            _admitted_scope(handler._layout, None),
+            routes.signal.loop.root if routes.signal is not None else None,
+        ),
+    )
+    if reply is not None:
+        raise reply
 
 
 def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     path = url.path
     handler._auth_get(url)
+    _market_request(handler, url, routes)
     if path == "/connected/sector-rv/status":
         if routes.rv_configured is None:
             raise http_base.refuse(404, "Bloomberg runner status is unavailable")
@@ -617,6 +635,7 @@ def _handler(
 
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
+            _market_request(self, url, routes)
             _only_get(self.accounts, url.path)
             _require_run_preparer(self, "POST", url.path)
             signal_host.divert(signal, self, url)
@@ -624,6 +643,7 @@ def _handler(
             super()._post(url)
 
         def _delete(self, url: SplitResult) -> None:
+            _market_request(self, url, routes)
             _only_get(self.accounts, url.path)
             _require_run_preparer(self, "DELETE", url.path)
             signal_host.divert(signal, self, url)
@@ -646,6 +666,7 @@ class Server(service._Server):
     read-only preview and in synthetic mode)."""
 
     signal: signal_host.SignalHost | None = None
+    market_desk: market.Desk | None = None
     auth_config: EntraRuntimeConfig | None = None
 
 
@@ -877,16 +898,17 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     context["copilot_models"] = scheduler.model_choices
     caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
     rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
-    handler = _handler(
-        _AppRoutes(dist, page, context, caps, hosted, rv_configured), read_only=read_only
-    )
-    handler.accounts = accounts
-    handler.local_user_id = local_user_id
-    handler.auth_config = auth_config
-    handler.auth_routes = (
-        auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else None
-    )
-    try:
+    with closing(scheduler), market.running_desk(root, live=not preview) as market_desk:
+        handler = _handler(
+            _AppRoutes(dist, page, context, caps, hosted, rv_configured, market_desk),
+            read_only=read_only,
+        )
+        handler.accounts = accounts
+        handler.local_user_id = local_user_id
+        handler.auth_config = auth_config
+        handler.auth_routes = (
+            auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else None
+        )
         with Server(("127.0.0.1", port), handler) as server:
             _apply_https_origin(server, https_origin)
             server.scheduler, server.signal, server.auth_config = scheduler, hosted, auth_config
@@ -895,9 +917,8 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
             )
             # SEC filings are fetched with Signal's contact and pacing: only where it is hosted.
             server.public = None if hosted is None else public_sources.Desk(root)
+            server.market_desk = market_desk
             yield server
-    finally:
-        scheduler.close()
 
 
 def serve(  # noqa: PLR0913 - match the server options
