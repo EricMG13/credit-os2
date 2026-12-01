@@ -1,0 +1,45 @@
+.ladder p {
+  color: var(--color-text-secondary);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.ladder p {
+  margin-block-end: 8px;
+}
+
+.ladder table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-small);
+}
+
+.ladder th,
+.ladder td {
+  padding: 8px 6px;
+  border-block-end: 1px solid var(--color-border-subtle);
+  text-align: end;
+  line-height: 1.5;
+}
+
+.ladder th:first-child {
+  padding-inline-start: 0;
+  text-align: start;
+}
+
+.ladder th {
+  font-weight: 550;
+}
+
+.ladder td:nth-child(3) {
+  position: relative;
+  isolation: isolate;
+}
+
+.ladderBar {
+  position: absolute;
+  z-index: -1;
+  inset: 20% auto 20% 0;
+  border-radius: 4px;
+  background: var(--color-scale-position-3);
+}

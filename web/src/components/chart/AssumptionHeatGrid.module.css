@@ -1,0 +1,35 @@
+.heat {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-small);
+}
+
+.heat th,
+.heat td {
+  padding: 8px 6px;
+  border-block-end: 1px solid var(--color-border-subtle);
+  text-align: end;
+  line-height: 1.5;
+}
+
+.heat th:first-child {
+  padding-inline-start: 0;
+  text-align: start;
+}
+
+.heat th {
+  font-weight: 550;
+}
+
+.heat td {
+  font-weight: 550;
+  border-inline-start: 2px solid var(--color-surface-card);
+}
+
+.heat [data-heat="high"] {
+  background-color: var(--color-scale-position-3);
+}
+
+.heat [data-heat="low"] {
+  background-color: var(--color-scale-position-2);
+}

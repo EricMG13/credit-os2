@@ -71,14 +71,29 @@ describe("Drawer on the kit page", () => {
     await closed();
   });
 
-  it("opens and closes in 200ms or less on the slide-in classes", async () => {
-    render(<Kit />);
-    await open("Open drawer");
-    const classes = [...document.querySelectorAll("[class*='duration-']")].map((el) =>
-      el.getAttribute("class"),
+  it("caps both drawer entry and exit animation classes at 200ms", () => {
+    // The DOM after findByRole can already be at rest. Check the transient class
+    // declarations on the drawer itself, including its overlay and panel.
+    const source = readFileSync(
+      path.join(
+        root,
+        "web",
+        "src",
+        "components",
+        "application",
+        "slideout-menus",
+        "slideout-menu.tsx",
+      ),
+      "utf8",
     );
-    for (const c of classes) {
-      expect(c).not.toMatch(/duration-(?!200\b|100\b)\d+/);
+    for (const phase of ["in", "out"]) {
+      const durations = [
+        ...source.matchAll(new RegExp(`duration-(\\d+) animate-${phase}\\b`, "g")),
+      ];
+      expect(durations).toHaveLength(2);
+      for (const [, duration] of durations) {
+        expect(Number(duration)).toBeLessThanOrEqual(200);
+      }
     }
   });
 
