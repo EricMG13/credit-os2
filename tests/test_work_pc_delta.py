@@ -433,3 +433,93 @@ def test_check_missing_manifest_exits_with_parser_error_code_2(tmp_path):
         assert stopped.code == 2
     else:
         raise AssertionError("expected check with missing manifest to exit with code 2")
+
+
+def test_split_patch_at_the_boundary_and_exact_reassembly(monkeypatch):
+    monkeypatch.setattr(work_pc_delta, "SPLIT_BYTES", 4)
+    data = b"abcdefghij"  # 10 bytes -> parts of 4, 4, 2
+    assert work_pc_delta.split_patch(data) == [b"abcd", b"efgh", b"ij"]
+    assert b"".join(work_pc_delta.split_patch(data)) == data
+    assert work_pc_delta.split_patch(b"abc") is None  # below the threshold stays single
+
+
+def test_small_patch_stays_a_single_file(tmp_path):
+    repo, base, head = _repo(tmp_path)
+    out = work_pc_delta.write_pack(repo, base, head)
+    assert (out / "changes.patch").is_file()
+    assert not (out / "changes.patch.json").exists()
+    assert json.loads((out / "SYNC.json").read_text(encoding="utf-8"))["patch"] == "changes.patch"
+
+
+def test_large_patch_is_split_with_ordered_metadata_and_reassembles(tmp_path, monkeypatch):
+    repo, base, head = _repo(tmp_path)
+    monkeypatch.setattr(work_pc_delta, "SPLIT_BYTES", 100)
+    payload = b"a" * 250  # deterministic; splits into 100/100/50
+    real_run = subprocess.run
+
+    def fake_diff(cmd, *args, **kwargs):
+        if "diff" in cmd and "--binary" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, payload, b"")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(work_pc_delta.subprocess, "run", fake_diff)
+    out = work_pc_delta.write_pack(repo, base, head)
+    assert not (out / "changes.patch").exists()
+    meta = json.loads((out / "changes.patch.json").read_text(encoding="utf-8"))
+    assert meta["format"] == "split"
+    assert meta["total_length"] == 250
+    assert meta["sha256"] == work_pc_delta.sha256_hex(payload)
+    assert meta["parts"] == [
+        {
+            "file": "changes.patch.1",
+            "offset": 0,
+            "length": 100,
+            "sha256": work_pc_delta.sha256_hex(b"a" * 100),
+        },
+        {
+            "file": "changes.patch.2",
+            "offset": 100,
+            "length": 100,
+            "sha256": work_pc_delta.sha256_hex(b"a" * 100),
+        },
+        {
+            "file": "changes.patch.3",
+            "offset": 200,
+            "length": 50,
+            "sha256": work_pc_delta.sha256_hex(b"a" * 50),
+        },
+    ]
+    rebuilt = b"".join((out / part["file"]).read_bytes() for part in meta["parts"])
+    assert rebuilt == payload
+    assert (
+        json.loads((out / "SYNC.json").read_text(encoding="utf-8"))["patch"] == "changes.patch.json"
+    )
+
+
+def test_oversized_generated_file_is_rejected_and_manifest_and_pack_kept(tmp_path, monkeypatch):
+    repo, base, head = _repo(tmp_path)
+    work_pc_delta.write_pack(repo, base, head)
+    record = repo / work_pc_delta.PACK_DIR / "manifest.json"
+    syncs = repo / work_pc_delta.PACK_DIR / "syncs"
+    before_manifest = record.read_bytes()
+    before_syncs = sorted(entry.name for entry in syncs.iterdir())
+    later = _commit(repo, {"same.txt": "later\n"}, "later")
+
+    monkeypatch.setattr(work_pc_delta, "SPLIT_BYTES", 10**9)  # no split
+    monkeypatch.setattr(work_pc_delta, "MAX_FILE_BYTES", 10)  # a 20-byte patch is "oversized"
+    real_run = subprocess.run
+
+    def fake_diff(cmd, *args, **kwargs):
+        if "diff" in cmd and "--binary" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, b"x" * 20, b"")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(work_pc_delta.subprocess, "run", fake_diff)
+    try:
+        work_pc_delta.write_pack(repo, head, later)
+    except SystemExit as stopped:
+        assert "upload limit" in str(stopped)
+    else:
+        raise AssertionError("expected an oversized generated file to be refused")
+    assert record.read_bytes() == before_manifest
+    assert sorted(entry.name for entry in syncs.iterdir()) == before_syncs
