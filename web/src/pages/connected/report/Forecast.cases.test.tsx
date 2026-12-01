@@ -64,13 +64,17 @@ const figureName = () =>
   /^Cash proxy, (.*) · \$m$/u.exec(within(caseFigure()).getByRole("term").textContent)?.[1] ?? "";
 /** Each case's figure, selected in turn with the case switch. */
 function eachCase<T>(read: (name: string) => T): T[] {
-  return caseButtons().map((button) => {
-    fireEvent.click(button);
-    return read(button.textContent);
-  });
+  return caseButtons()
+    .filter((button) => {
+      const name = button.getAttribute("aria-label") ?? button.textContent;
+      return name !== "All" && !name.endsWith(": not in this run");
+    })
+    .map((button) => {
+      fireEvent.click(button);
+      return read(figureName());
+    });
 }
-const selectByName = (name: string) =>
-  fireEvent.click(caseButtons().find((button) => button.textContent === name) as HTMLElement);
+const selectByName = (name: string) => selectCase(name);
 /** The name of the case whose cash proxy figure shows `figure`. */
 const caseShowing = (figure: string) => {
   const [name] = eachCase((label) =>
@@ -101,7 +105,9 @@ it("shows each same-label case's own columns and marks its own cash proxy row cu
   render(<Forecast view={view} run={run} />);
   const names = eachCase(figureName);
   expect(new Set(names).size).toBe(3);
-  const buttons = caseButtons();
+  const buttons = caseButtons().filter(
+    (button) => !["Downside", "All"].includes(button.textContent),
+  );
   expect(new Set(buttons.map((button) => button.textContent)).size).toBe(3);
 
   for (const [figure, own, peer, ownProxy] of [
@@ -116,15 +122,16 @@ it("shows each same-label case's own columns and marks its own cash proxy row cu
         .filter((button) => button.getAttribute("aria-pressed") === "true"),
     ).toHaveLength(1);
     const statement = within(screen.getByRole("table", { name: "Forecast grid" }));
-    for (const cell of own) expect(statement.getByRole("cell", { name: cell })).toBeInTheDocument();
+    for (const cell of own)
+      expect(statement.getByRole("cell", { name: `$${cell}m` })).toBeInTheDocument();
     for (const cell of [...peer, "100", "101"])
-      expect(statement.queryByRole("cell", { name: cell })).toBeNull();
+      expect(statement.queryByRole("cell", { name: `$${cell}m` })).toBeNull();
     // The selected case's own cash proxy, in the header figure and in the grid's row.
     expect(figureName()).toBe(name);
     expect(within(caseFigure()).getByText(ownProxy)).toBeInTheDocument();
     const proxyRow = statement.getByRole("rowheader", { name: CASH_PROXY }).closest("tr");
     expect(
-      within(proxyRow as HTMLElement).getByRole("cell", { name: ownProxy }),
+      within(proxyRow as HTMLElement).getByRole("cell", { name: `$${ownProxy}m` }),
     ).toBeInTheDocument();
   }
 });
@@ -148,9 +155,9 @@ it("matches the selected case by raw group where the other grid is drawn as its 
   selectCase(caseShowing("22"));
   const statement = within(screen.getByRole("table", { name: "Forecast grid" }));
   for (const cell of ["202", "203"])
-    expect(statement.getByRole("cell", { name: cell })).toBeInTheDocument();
+    expect(statement.getByRole("cell", { name: `$${cell}m` })).toBeInTheDocument();
   for (const cell of ["100", "101"])
-    expect(statement.queryByRole("cell", { name: cell })).toBeNull();
+    expect(statement.queryByRole("cell", { name: `$${cell}m` })).toBeNull();
 });
 
 it("draws no period line on a case card that has only its placeholder column", () => {
@@ -206,6 +213,7 @@ const cardNames = () => eachCase(figureName);
 /** The main grid's one-year comparison: one column per case, named by the case. The main grid
  * is drawn first; an other grid of a single case offers no comparison. */
 function showComparisonColumns() {
+  selectCase("All");
   const [controls] = screen.getAllByRole("group", { name: "Grid columns" });
   fireEvent.click(
     within(controls as HTMLElement).getByRole("button", { name: "Compare one year" }),
@@ -263,11 +271,16 @@ it("names two same-label cases apart, the same in the cards, statement, comparis
   // The one-year comparison of the line items names the cases as the switch does; the other
   // grid's case is its own statement.
   expect(showComparisonColumns()).toEqual(["Base case", upside]);
-  expect(main.getByRole("rowheader", { name: "Revenue" })).toBeInTheDocument();
+  expect(
+    within(screen.getByRole("table", { name: "Forecast grid" })).getByRole("rowheader", {
+      name: "Revenue",
+    }),
+  ).toBeInTheDocument();
   expect(cardNames().sort()).toEqual(["Base case", upside, upsideCase].sort());
 
   selectCase(upsideCase);
-  const other = within(screen.getByRole("table", { name: "Other forecast cases" }));
+  const other = within(screen.getByRole("table", { name: "Forecast grid" }));
+  expect(screen.queryByRole("table", { name: "Other forecast cases" })).toBeNull();
   expect(other.getByRole("columnheader", { name: `Forecast · ${upsideCase}` })).toBeInTheDocument();
 
   // The raw group as reader text tells "Upside" apart; "Upside case" would only repeat the
@@ -306,7 +319,7 @@ it("opens on the case the model marks as its base case, whatever order the cases
     />,
   );
   const pressed = caseButtons().find((button) => button.getAttribute("aria-pressed") === "true");
-  expect(pressed).toHaveTextContent("Base case");
+  expect(pressed).toHaveAccessibleName("Base case");
   expect(caseFigure()).toHaveTextContent("120");
 });
 
@@ -315,7 +328,10 @@ it("opens on the first listed case when the model marks none as base", () => {
   render(
     <Forecast view={viewOf(columns, { [CASH_PROXY]: [value("150"), value("90")] })} run={run} />,
   );
-  expect(caseButtons()[0]).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Downside case" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
 });
 
 it("hatches no case when the page reads no net leverage row, and says why once, as the lead does", () => {
@@ -330,7 +346,9 @@ it("hatches no case when the page reads no net leverage row, and says why once, 
       run={run}
     />,
   );
-  for (const button of caseButtons()) expect(button.getAttribute("aria-label")).toBeNull();
+  expect(screen.getByRole("button", { name: "Base case" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Downside case" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Upside: not in this run" })).toBeInTheDocument();
   expect(screen.queryByText(/^Hatched/)).toBeNull();
   expect(
     within(screen.getByRole("region", { name: "Net leverage path" })).getByText(

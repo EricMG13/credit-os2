@@ -29,7 +29,7 @@ const DRAWS: [string, Lead, LeadKind[]][] = [
   ["CP-1A", BusinessLead, ["maps", "events"]],
   ["CP-DR", ResearchLead, ["events"]],
   ["CP-2", CreditLead, ["maps"]],
-  ["CP-2A", DownsideLead, ["figures"]],
+  ["CP-2A", DownsideLead, ["figures", "maps"]],
   ["CP-2D", LiquidityLead, ["figures", "events"]],
   ["CP-2E", MacroLead, ["figures", "events"]],
   ["CP-2G", ForwardLead, []],
@@ -97,10 +97,26 @@ function withPart(made: OutputEntry, kind: "map" | "lane" | "chart", name: strin
   return made;
 }
 
-it("CP-2A does not draw its stress scenario map", () => {
-  // proof/handoffs/CP-2A.md: the store publishes `Map: stress scenario`.
-  const { container } = render(<DownsideLead {...leadProps(proofHandoff("CP-2A"))} />);
-  expect(container.textContent).not.toMatch(/Synthetic A|Synthetic link/);
+it("CP-2A draws the published stress map with both lanes and the written relationship", () => {
+  const { container, getByRole, getByText } = render(
+    <DownsideLead {...leadProps(proofHandoff("CP-2A"))} />,
+  );
+  expect(getByRole("heading", { name: "Supports credit" })).toBeVisible();
+  expect(getByRole("heading", { name: "Pressures credit" })).toBeVisible();
+  expect(getByText("Synthetic link · Assumption")).toBeVisible();
+  expect(container.querySelector("[data-map-edge] > path")).toHaveAttribute(
+    "stroke-dasharray",
+    "7 4",
+  );
+  expect(
+    [...container.querySelectorAll("[data-map-node]")].map((node) =>
+      node.getAttribute("data-map-node"),
+    ),
+  ).toEqual(["Synthetic A", "Synthetic B"]);
+  expect(getByRole("link", { name: "Source for Stress flow" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("#evidence/"),
+  );
 });
 
 it("CP-3 does not draw lane Instruments", () => {

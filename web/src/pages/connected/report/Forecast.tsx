@@ -1,3 +1,5 @@
+import { MissingValue } from "@/components/gap/MissingValue";
+import { moneyCode } from "@/utils/moneyNotation";
 import { orderPeriods } from "@/utils/periodOrder";
 import { Button } from "@/components/base/buttons/button";
 import { InlineLimitation } from "@/clean-sheet/Limitations";
@@ -21,13 +23,15 @@ import {
   cashProxyCases,
   forecastCaseOptions,
   forecastCaseNames,
+  forecastCaseLabel,
   gridOf,
 } from "../visuals/LegacyForecast";
-import { LeveragePath } from "../visuals/ForecastPath";
+import { canCompareLeverage, LeveragePath } from "../visuals/ForecastPath";
 import { RunCharts } from "./RunCharts";
 import { ForecastStatement } from "../visuals/ForecastStatement";
 import { PublishedSource } from "./PublishedTrace";
 import {
+  caseDriverGroup,
   forecastHandoff,
   forecastInput,
   forecastTraceContext,
@@ -52,7 +56,9 @@ import { CaseFigure, ForecastHeader, ForecastStats, type CaseChoice } from "./Fo
 import { ModuleGap } from "./ForecastGaps";
 import { WhatBreaks } from "./ForecastBreaks";
 import { AssumptionsByCase } from "./ForecastAssumptions";
-import { UsesOfCash } from "./ForecastCash";
+import { ForecastPlanningGrid } from "./ForecastPlanningGrid";
+import { planningCaseFor, type DownsideInputs, type PlanningCase } from "./forecastDrivers";
+import { SourcesAndUses } from "./ForecastCash";
 import { PublishedModelTile, ScopeTile } from "./ForecastScopeTile";
 import { Bento, GapNote, Tile } from "./overview/Tile";
 
@@ -205,6 +211,7 @@ function forecastSources(
   input: ReturnType<typeof forecastInput>,
   href: (line: number) => string,
   selectedCase: string | undefined,
+  units: string,
 ): ForecastSource {
   const inputLimits = new Set(items(input?.value.scope_limits));
   return (name, selection = {}) => {
@@ -220,15 +227,28 @@ function forecastSources(
         </PublishedSource>
       );
     }
-    if (!input || !model) return undefined;
+    if (!model || (!input && !selection.writtenRowId && !selection.rows)) return undefined;
+    const context = forecastTraceContext(model, input?.value ?? {}, name, {
+      case: selectedCase,
+      ...selection,
+    });
+    if (
+      input &&
+      units &&
+      !word(record(model.cashflow).units) &&
+      !selection.inputPath &&
+      !selection.inputPaths &&
+      !selection.writtenRowId
+    )
+      context.details.push({
+        label: "Model reporting unit",
+        value: `${units} from ${word(input.value.currency) ? "the matched inputs" : "the same run's Financial foundation"}`,
+      });
     return (
       <PublishedSource
         name={name}
-        href={href(input.line)}
-        context={forecastTraceContext(model, input.value, name, {
-          case: selectedCase,
-          ...selection,
-        })}
+        href={input ? href(input.line) : "#evidence/summary"}
+        context={context}
       >
         Forecast inputs
       </PublishedSource>
@@ -292,20 +312,105 @@ function caseChoices(
   return modelCases(model).map(({ name, group }) => choice(name, group));
 }
 
-function basisItems(model: Model, group?: string) {
-  const units = word(record(model.cashflow).units);
+const FORECAST_CASES = [
+  { key: "base", label: "Base" },
+  { key: "upside", label: "Upside" },
+  { key: "downside", label: "Downside" },
+] as const;
+
+function coordinatedChoices(choices: CaseChoice[]): CaseChoice[] {
+  if (!choices.length) return choices;
+  const published = choices.map((choice) => ({ ...choice, key: `published:${choice.rawGroup}` }));
+  return [
+    ...FORECAST_CASES.flatMap(({ key, label }): CaseChoice[] => {
+      const own = published.filter(({ rawGroup }) => planningCaseFor(rawGroup) === key);
+      const only = own.length === 1 ? own[0] : undefined;
+      if (only && [label, `${label} case`, "Downside shock"].includes(only.name))
+        return [{ ...only, label }];
+      if (own.length > 0) return own;
+      return [
+        {
+          key,
+          name: label,
+          rawGroup: "",
+          mode: "missing",
+          hatched: true,
+          absent: "not in this run",
+        },
+      ];
+    }),
+    ...published.filter(({ rawGroup }) => planningCaseFor(rawGroup) === null),
+    { key: "all", name: "All", rawGroup: "", mode: "all", hatched: false },
+  ];
+}
+
+type CaseMode = NonNullable<CaseChoice["mode"]> | "one";
+
+function CaseTile({
+  title,
+  span,
+  missing,
+  evidenceHref,
+}: {
+  title: string;
+  span: 4 | 8 | 12;
+  missing: boolean;
+  evidenceHref?: string;
+}) {
+  return (
+    <Tile label={title} title={title} span={span}>
+      {missing ? (
+        <MissingValue subject={title} reason="not in this run" evidenceHref={evidenceHref} />
+      ) : (
+        <p className="text-small text-text-secondary">Choose a case to see these figures.</p>
+      )}
+    </Tile>
+  );
+}
+
+function modelUnits(model: Model, input: ReturnType<typeof forecastInput>, view: View) {
+  const published = word(record(model.cashflow).units);
+  if (published || !input) return published;
+  // The model publisher normalizes accepted monetary operands to millions. Older inputs
+  // without a currency use the same run's Financial foundation reporting currency.
+  const { currency, scale } = input.value;
+  if (scale != null && scale !== 1 && scale !== 1000) return "";
+  if (typeof currency === "string" && /^[A-Z]{3}$/u.test(currency)) return `${currency} millions`;
+  if (currency != null) return "";
+  const card = view.catalogue;
+  const unit = card && card.id === model.runFolder ? card.metrics.cash?.unit : undefined;
+  return moneyCode(unit) ? (unit ?? "") : "";
+}
+
+function downsideInputs(model: Model, group: string): DownsideInputs {
+  const note = stringsIn(record(model.cashflow).notes).find((text) =>
+    text.startsWith("Downside case is"),
+  );
+  const name = forecastCaseLabel(group, note);
+  if (name === "Downside drivers") return "drivers";
+  const drivers = caseDriverGroup(name, note ?? "");
+  if (drivers === "downside_drivers") return "shock-own";
+  if (drivers === "base_drivers" || name === "Downside shock") return "shock";
+  return "unresolved";
+}
+
+function basisItems(model: Model, group: string | undefined, units: string, caseMode: CaseMode) {
   // The selected case's own forecast columns, whatever rows the model publishes.
   const { first, last } = caseYears(model, group);
   return [
     { label: "Earnings basis", value: earningsBasis(model) ?? "Not recorded" },
     { label: "Units", value: unitLabel(units) || "Units not recorded" },
-    {
-      label: "Forecast years",
-      value:
-        first && last
-          ? `${first.label}${first.start ? ` (from ${first.start})` : ""} to ${last.label}${last.end ? ` (to ${last.end})` : ""}`
-          : "Not recorded",
-    },
+    ...(caseMode === "one"
+      ? [
+          {
+            label: "Forecast years",
+            value:
+              first && last
+                ? `${first.label}${first.start ? ` (from ${first.start})` : ""} to ${last.label}${last.end ? ` (to ${last.end})` : ""}`
+                : "Not recorded",
+          },
+        ]
+      : []),
   ];
 }
 
@@ -316,11 +421,14 @@ function ModelTiles({
   group,
   caseName,
   selectedCase,
+  caseMode,
+  planningCase,
   input,
   handoff,
   href,
   source,
   select,
+  units,
 }: {
   model: Model;
   view: View;
@@ -328,13 +436,15 @@ function ModelTiles({
   group: string | undefined;
   caseName: string;
   selectedCase: string | undefined;
+  caseMode: CaseMode;
+  planningCase: PlanningCase | null;
   input: ReturnType<typeof forecastInput>;
   handoff: OutputEntry | undefined;
   href: (line: number) => string;
   source: ForecastSource;
   select: ReactNode;
+  units: string;
 }) {
-  const cashflow = record(model.cashflow);
   const leverage = readLeverage(model);
   const cover = readMeasure(model, "interest cover", COVER, {
     pattern: COVER_ON_EBITDA,
@@ -347,63 +457,113 @@ function ModelTiles({
     schedule.reason && !schedule.years.length ? (
       <ModuleGap entry={schedule.source.entry}>{schedule.reason}</ModuleGap>
     ) : undefined;
+  const missing = caseMode === "missing";
+  const one = caseMode === "one";
+  const downside = group && planningCase === "downside" ? downsideInputs(model, group) : undefined;
+  const evidenceHref = input ? href(input.line) : undefined;
   return (
     <>
-      <ForecastStats
-        view={view}
-        folder={run.folder}
-        leverage={leverage}
-        cover={cover}
-        group={group}
-        caseName={caseName}
-        source={source}
-        basis={`${caseName} · ${earningsBasis(model) ?? "earnings basis not recorded"}`}
-      />
-      {/* The lead, assumptions, scope and published model beside what breaks and uses of cash,
-          in a grid of their own: its last row takes any height the right column needs, so the
-          left tiles sit one under another with no band between them. */}
-      <div className="grid min-w-0 grid-cols-1 gap-4 lg:col-span-12 lg:grid-cols-12 lg:grid-rows-[auto_auto_auto_1fr]">
-        <LeveragePath
-          measure={leverage.measure}
-          rows={leverage.rows}
+      {one ? (
+        <ForecastStats
+          view={view}
+          folder={run.folder}
+          leverage={leverage}
+          cover={cover}
           group={group}
           caseName={caseName}
-          schedule={{ ...schedule, gap: scheduleGap, trace: scheduleTrace }}
-          trace={
-            leverage.measure
-              ? source("Net leverage path", { row: leverage.measure.label, case: "" })
+          source={source}
+          basis={`${caseName} · ${earningsBasis(model) ?? "earnings basis not recorded"}`}
+        />
+      ) : (
+        <CaseTile
+          title="Forecast figures"
+          span={12}
+          missing={missing}
+          evidenceHref={evidenceHref}
+        />
+      )}
+      {input && (
+        <ForecastPlanningGrid
+          key={handoff?.output.sha256}
+          document={input.value}
+          source={source}
+          evidenceHref={evidenceHref}
+          selectedCase={planningCase}
+          downside={downside}
+          caseName={caseName}
+          missingReason={
+            one && (planningCase === null || downside === "unresolved")
+              ? "No recorded assumption group matches this case."
               : undefined
           }
         />
+      )}
+      {/* The lead, scope and published model beside what breaks and uses of cash,
+          in a grid of their own: its last row takes any height the right column needs, so the
+          left tiles sit one under another with no band between them. */}
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:col-span-12 lg:grid-cols-12 lg:grid-rows-[auto_auto_auto_1fr]">
+        {one || (caseMode === "all" && leverage.measure && canCompareLeverage(leverage.measure)) ? (
+          <LeveragePath
+            measure={leverage.measure}
+            rows={leverage.rows}
+            group={group}
+            caseName={caseName}
+            schedule={{ ...schedule, gap: scheduleGap, trace: scheduleTrace }}
+            trace={
+              leverage.measure
+                ? source("Net leverage path", { row: leverage.measure.label, case: "" })
+                : undefined
+            }
+          />
+        ) : (
+          <CaseTile
+            title="Net leverage path"
+            span={8}
+            missing={missing}
+            evidenceHref={evidenceHref}
+          />
+        )}
 
         {/* Beside the lead, the assumptions, the scope and the published model: what breaks
-          and uses of cash. The page reads in this order at every width. */}
+          and sources and uses. The page reads in this order at every width. */}
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-4 lg:row-span-4">
-          <WhatBreaks
-            view={view}
-            folder={run.folder}
-            liquidity={liquidity}
-            group={group}
-            caseName={caseName}
-            source={source}
-            schedule={{ ...schedule, entry: schedule.source.entry, trace: scheduleTrace }}
-          />
-          <UsesOfCash
-            model={model}
-            group={group}
-            caseName={caseName}
-            units={unitLabel(word(cashflow.units))}
-            source={source}
-          />
-        </div>
-        <AssumptionsByCase
-          document={input?.value ?? null}
-          source={source}
-          caseNames={forecastCaseNames(cashflow)}
-          downsideNote={stringsIn(cashflow.notes).find((note) =>
-            note.startsWith("Downside case is"),
+          {one ? (
+            <>
+              <WhatBreaks
+                view={view}
+                folder={run.folder}
+                liquidity={liquidity}
+                group={group}
+                caseName={caseName}
+                source={source}
+                schedule={{ ...schedule, entry: schedule.source.entry, trace: scheduleTrace }}
+              />
+              <SourcesAndUses
+                model={model}
+                group={group}
+                caseName={caseName}
+                units={units}
+                source={source}
+              />
+            </>
+          ) : (
+            <>
+              <CaseTile
+                title="What breaks, and when"
+                span={4}
+                missing={missing}
+                evidenceHref={evidenceHref}
+              />
+              <CaseTile
+                title="Sources and uses"
+                span={4}
+                missing={missing}
+                evidenceHref={evidenceHref}
+              />
+            </>
           )}
-        />
+        </div>
+        {!input && <AssumptionsByCase document={null} />}
         <ScopeTile
           model={model}
           source={source}
@@ -418,7 +578,11 @@ function ModelTiles({
         span={12}
         label="Forecast grid"
         title="Forecast grid"
-        kicker="Rows by measure, columns by year · only cells the model wrote; the others are the gap cell"
+        kicker={
+          missing
+            ? `${caseName} · not in this run`
+            : "Rows by measure, columns by year · only cells the model wrote; the others are the gap cell"
+        }
         className="cs-mod-card lg:self-start"
         trace={
           <Button
@@ -437,15 +601,25 @@ function ModelTiles({
           tabIndex={-1}
           className="grid min-w-0 scroll-mt-4 gap-4 focus:outline-2 focus:outline-offset-2 focus:outline-focus"
         >
-          <ForecastStatement
-            model={model}
-            selectedCase={selectedCase}
-            selectedRawGroup={group}
-            source={source}
-            chartedRows={[leverage.measure, cover.measure, liquidity.measure].flatMap((measure) =>
-              measure ? [measure.label] : [],
-            )}
-          />
+          {missing ? (
+            <MissingValue
+              subject={`${caseName} forecast`}
+              reason="not in this run"
+              evidenceHref={evidenceHref}
+            />
+          ) : (
+            <ForecastStatement
+              model={model}
+              caseMode={caseMode}
+              selectedCase={selectedCase}
+              selectedRawGroup={group}
+              reportingUnits={units}
+              source={source}
+              chartedRows={[leverage.measure, cover.measure, liquidity.measure].flatMap(
+                (measure) => (measure ? [measure.label] : []),
+              )}
+            />
+          )}
         </div>
       </Tile>
     </>
@@ -513,21 +687,31 @@ export function Forecast({
   const replay = preview && !model ? view.previewForecast : undefined;
   const caseOptions = model ? forecastCaseOptions(model) : [];
   const leverage = model ? readLeverage(model) : null;
-  const cases = model && leverage ? caseChoices(model, caseOptions, leverage) : [];
+  const publishedCases = model && leverage ? caseChoices(model, caseOptions, leverage) : [];
+  const cases = coordinatedChoices(publishedCases);
+  const published = cases.filter(({ mode }) => mode === undefined);
   // The case the reader chose; else the one the model marks as its base case; else the first listed.
   const current =
-    cases.find(({ name }) => name === chosenCase) ??
-    cases.find(({ rawGroup }) => rawGroup === BASE_GROUP) ??
-    cases[0];
-  const option = caseOptions.find(({ name }) => name === current?.name);
-  const selectedCase = option?.name;
-  // The selected case's raw group, resolved once here: two raw groups can share one label.
-  const group = current?.rawGroup;
+    cases.find(({ key }) => key === chosenCase) ??
+    published.find(({ rawGroup }) => rawGroup === BASE_GROUP) ??
+    published.find(({ rawGroup }) => rawGroup === publishedCases[0]?.rawGroup);
+  const caseMode = current?.mode ?? "one";
+  const group = caseMode === "one" ? current?.rawGroup : undefined;
+  const option = caseOptions.find(({ rawGroup }) => rawGroup === group);
+  const selectedCase = caseMode === "one" ? current?.name : undefined;
+  // The scenario title alone cannot bind other Upside variants to this run's upside inputs.
+  const planningCase =
+    caseMode === "all"
+      ? "all"
+      : group && !(/^upside\b/iu.test(group) && !/^upside(?: case)?$/iu.test(group))
+        ? planningCaseFor(group)
+        : null;
   const handoff = model && forecastHandoff(model, entries, run.folder);
   const href = (line: number) =>
     handoff ? evidencePath(run.folder, handoff, line) : "#evidence/summary";
   const input = forecastInput(handoff);
-  const source = forecastSources(model, input, href, selectedCase);
+  const units = model ? modelUnits(model, input, view) : "";
+  const source = forecastSources(model, input, href, selectedCase, units);
   return (
     <div className="cs-mod-frame cs-forecast-studio min-w-0">
       <Bento>
@@ -537,12 +721,12 @@ export function Forecast({
           preview={preview}
           handoff={handoff}
           cases={cases}
-          current={current?.name}
+          current={current?.key}
           onSelect={setChosenCase}
-          basis={model ? basisItems(model, group) : []}
+          basis={model ? basisItems(model, group, units, caseMode) : []}
           hasModel={Boolean(model)}
           caseFigure={
-            model && caseOptions.length > 1 ? (
+            model && caseMode === "one" && caseOptions.length > 1 ? (
               <CaseFigure
                 option={option}
                 display={caseDisplay(model, group, option?.period)}
@@ -573,7 +757,10 @@ export function Forecast({
             group={group}
             caseName={current?.name ?? "the published model"}
             selectedCase={selectedCase}
+            caseMode={caseMode}
+            planningCase={planningCase}
             input={input}
+            units={units}
             handoff={handoff}
             href={href}
             source={source}

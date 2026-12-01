@@ -61,18 +61,19 @@ const caseButton = (name: string) =>
   within(screen.getByRole("group", { name: "Case" })).getByRole("button", {
     name: name,
   });
-const compareOneYear = () =>
+const allCases = () => {
+  fireEvent.click(caseButton("All"));
+  const periods = screen.queryByRole("button", { name: "Forecast periods" });
+  if (periods) fireEvent.click(periods);
+};
+const compareOneYear = () => {
+  allCases();
   fireEvent.click(
     within(screen.getByRole("group", { name: "Grid columns" })).getByRole("button", {
       name: "Compare one year",
     }),
   );
-const allCases = () =>
-  fireEvent.click(
-    within(screen.getByRole("group", { name: "Grid columns" })).getByRole("button", {
-      name: "All cases",
-    }),
-  );
+};
 const selectYear = (year: string) =>
   fireEvent.click(
     within(screen.getByRole("group", { name: "Year" })).getByRole("button", { name: year }),
@@ -131,14 +132,14 @@ it("draws no comparison of cases that publish no period in common, and says so",
   expect(base).toHaveTextContent("FY2027E");
   const statement = () => within(screen.getByRole("table", { name: "Forecast grid" }));
   for (const cell of ["100", "101"])
-    expect(statement().getByRole("cell", { name: cell })).toBeInTheDocument();
+    expect(statement().getByRole("cell", { name: `$${cell}m` })).toBeInTheDocument();
   fireEvent.click(caseButton("Downside case"));
   const downside = caseFigure();
   expect(downside).toHaveTextContent("Cash proxy, Downside case");
   expect(within(downside).getByText("6")).toBeInTheDocument();
   expect(downside).toHaveTextContent("FY2029E");
   for (const cell of ["80", "81"])
-    expect(statement().getByRole("cell", { name: cell })).toBeInTheDocument();
+    expect(statement().getByRole("cell", { name: `$${cell}m` })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Compare one year" })).toBeNull();
   expect(gridNotice()).toHaveTextContent(NO_COMMON_PERIOD);
 });
@@ -184,9 +185,9 @@ it("compares the shared periods and names the period left out, without saying th
   // own 5 and 6.
   expect(gridColumns()).toEqual(["Base case", "Downside case"]);
   selectYear("FY2026E");
-  expect(gridCells(CASH_PROXY)).toEqual(["10", "5"]);
+  expect(gridCells(CASH_PROXY)).toEqual(["$10m", "$5m"]);
   selectYear("FY2027E");
-  expect(gridCells(CASH_PROXY)).toEqual(["11", "6"]);
+  expect(gridCells(CASH_PROXY)).toEqual(["$11m", "$6m"]);
 });
 
 it("says nothing is omitted when no case is selected and the cases share no period", () => {
@@ -252,13 +253,21 @@ it("marks a period a case does not publish apart from a figure it publishes as u
       expect(base).not.toBe("Not published");
       return cell;
     });
-  expect(downside(["FY2026E", "FY2027E", "FY2028E"])).toEqual(["5", "n.a. Not calculable", "n.a."]);
+  expect(downside(["FY2026E", "FY2027E", "FY2028E"])).toEqual([
+    "$5m",
+    "n.a. Not calculable",
+    "n.a.",
+  ]);
   // Every case over every kept year: the years only the base case publishes read Not published
   // for the Downside case, apart from its figure, its recorded reason and its cell without one.
   allCases();
   expect(gridCells(CASH_PROXY)).toEqual([
-    ...["10", "11", "12", "13", "14"],
-    "5",
+    "$10m",
+    "$11m",
+    "$12m",
+    "$13m",
+    "$14m",
+    "$5m",
     "n.a. Not calculable",
     "n.a.",
     "Not published This case publishes no FY2029E column.",
@@ -283,17 +292,17 @@ it("marks an unpublished period in the line-item comparison when no case is sele
       return gridCells("Revenue");
     });
   expect(revenue(["FY2026E", "FY2027E"])).toEqual([
-    ["100", "80"],
-    ["101", "81"],
+    ["$100m", "$80m"],
+    ["$101m", "$81m"],
   ]);
   // The year only the base case publishes: the Downside case reads Not published.
   allCases();
   expect(gridCells("Revenue")).toEqual([
-    "100",
-    "101",
-    "102",
-    "80",
-    "81",
+    "$100m",
+    "$101m",
+    "$102m",
+    "$80m",
+    "$81m",
     "Not published This case publishes no FY2028E column.",
   ]);
 });
@@ -312,5 +321,6 @@ it("says why more than six cases are not charted, and nothing about their period
   expect(screen.queryByRole("figure", { name: "Cash proxy by scenario" })).toBeNull();
   // Every period is shared and none is excluded: no notice says otherwise.
   expect(container.textContent).not.toMatch(/period basis|omitted|left out|in common/i);
+  allCases();
   expect(screen.getByRole("button", { name: "Compare one year" })).toBeInTheDocument();
 });
