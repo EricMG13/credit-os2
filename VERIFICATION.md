@@ -17,6 +17,7 @@ main's format (diff against 28a851ef0 kept for the reviewer).
 - S2 (PR #301): agent=mx-feature fix-rounds=2+root-cause+owner-extra gates-first-pass=n.
 - U (PR #302): agent=mx-feature fix-rounds=0 gates-first-pass=n.
 - S3 (PR #303): agent=mx-feature fix-rounds=1 gates-first-pass=n.
+- Integration (main merge, `_WORDED_AMOUNT`, trajectory Lead rule): agent=mx-feature fix-rounds=2 gates-first-pass=n (Opus re-review: worded-figure regression and prompt/checker Lead conflict, then an unchecked Lead line; PASS at 7b8ad1bc9; Lows L1 section-keyed Lead exemption and L2 three-capital currency code parked for the end batch).
 
 ## 2026-12-01 — Redo batch 1 ledger (PR #298, lands #280–#297)
 
