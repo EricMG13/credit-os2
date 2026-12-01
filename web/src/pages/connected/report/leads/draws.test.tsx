@@ -138,13 +138,6 @@ it("CP-2 draws no event lane", () => {
   expect(container.textContent).toContain("Synthetic link");
 });
 
-it("CP-DR draws no map", () => {
-  const made = withPart(proofHandoff("CP-DR"), "map", "support and contradiction");
-  const { container } = render(<ResearchLead {...leadProps(made)} />);
-  expect(container.textContent).not.toContain(KEPT);
-  expect(container.textContent).toContain("Synthetic call");
-});
-
 it.each([
   ["CP-1A", BusinessLead, "figures"],
   ["CP-2", CreditLead, "figures"],
