@@ -657,9 +657,18 @@ function supplementalLevel(entry: OutputEntry, spec: LadderSpec): StatementRow |
 function ladderRow(entry: OutputEntry, spec: LadderSpec, source: Statement | string) {
   if (typeof source === "string") return source;
   const row = rowStarting(source.table, spec.prefixes);
-  if (row === "none" && spec.kind === "level" && spec.key !== "ebitda")
-    return supplementalLevel(entry, spec);
-  return findRow(source, spec.prefixes, spec.name);
+  if (row === "several") return BECAUSE(spec.name, "more than one row of the statement matches it");
+  if (row !== "none") return statementRow(source, row);
+  if (spec.kind !== "level" || spec.key === "ebitda") return NOT_IN(spec.name);
+  if (spec.key === "fcf") {
+    const rows = source.table.rows.filter(
+      ({ cells }) => normalLabel(cells[0] ?? "") === "free cash flow",
+    );
+    if (rows.length > 1) return BECAUSE(spec.name, "more than one row of the statement matches it");
+    const [stated] = rows;
+    if (stated) return statementRow(source, stated);
+  }
+  return supplementalLevel(entry, spec);
 }
 
 function readLadder(entry: OutputEntry): CashLadder | string {

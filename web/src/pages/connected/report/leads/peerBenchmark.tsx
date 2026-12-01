@@ -1,3 +1,7 @@
+import { displayNumber } from "@/utils/displayNumber";
+import { PublishedSource } from "../PublishedTrace";
+import { financialTable, slotSections } from "./foundation/financialSlots";
+import { tableUnder } from "./kit/tables";
 import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
 import {
   BAR,
@@ -12,7 +16,7 @@ import {
   type NiceAxis,
 } from "./kit/marks";
 import { UnreadFigures } from "./kit/UnreadFigures";
-import { unitLabel } from "../../publishedReport";
+import { evidencePath, unitLabel } from "../../publishedReport";
 import { safeText } from "./kit/reader";
 import {
   bandGapText,
@@ -25,7 +29,7 @@ import {
   type PeerRow,
   type PeerTable,
 } from "./peerBenchmarkData";
-import type { Lead, LeadProps } from "./types";
+import type { Lead, LeadProps, ModuleSlot } from "./types";
 
 /*
  * CP-1C peer benchmark lead. Synthetic contract: built from the launcher's two range tables
@@ -261,7 +265,15 @@ function Axis({ axis, width }: { axis: NiceAxis; width: number }) {
   );
 }
 
-function Group({ group, showUnit }: { group: PeerGroup; showUnit: boolean }) {
+function Group({
+  group,
+  showUnit,
+  showIssuerWithoutBand = false,
+}: {
+  group: PeerGroup;
+  showUnit: boolean;
+  showIssuerWithoutBand?: boolean;
+}) {
   const values = group.rows.flatMap(({ drawing }) =>
     drawing.kind === "strip" ? [drawing.low, drawing.high, drawing.median, drawing.issuer] : [],
   );
@@ -292,6 +304,13 @@ function Group({ group, showUnit }: { group: PeerGroup; showUnit: boolean }) {
                       {peersText(row)}
                     </span>
                   </div>
+                  {showIssuerWithoutBand &&
+                    row.drawing.kind !== "strip" &&
+                    row.issuer.kind === "number" && (
+                      <p className="text-small text-text-secondary">
+                        Issuer {displayNumber(row.issuer.text, row.unit)}
+                      </p>
+                    )}
                   {row.drawing.kind === "conflict" && (
                     <p className="text-caption text-gap-text">
                       The stated values conflict, so no range is drawn.
@@ -433,3 +452,78 @@ export const PeerBenchmarkLead: Lead = function PeerBenchmarkLead(props) {
 };
 // The peer range strips are the module's typed range figures, drawn by this lead.
 PeerBenchmarkLead.draws = ["figures"];
+
+function rangeSlot(lead: LeadProps) {
+  const read = readPeerBenchmark(lead.entry);
+  if (!read.tables.length) return null;
+  return {
+    sectionLines: slotSections(
+      lead.entry,
+      read.tables.map(({ line }) => line),
+    ),
+    content: (
+      <div className="grid gap-6">
+        {read.tables.map((table) => (
+          <div key={table.line} className="grid min-w-0 gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <h4 className="text-small font-medium text-text-primary">
+                {table.kind === "percent" ? "Percent metrics" : "Multiples"}
+              </h4>
+              <PublishedSource
+                href={evidencePath(lead.run.folder, lead.entry, table.line)}
+                name={`Peer range, ${KIND_NAME[table.kind]}`}
+                context={{
+                  heading: `Peer range, ${KIND_NAME[table.kind]}`,
+                  statement: "",
+                  details: [],
+                  notes: { limitations: [...new Set(table.rows.flatMap((row) => row.notes))] },
+                }}
+              >
+                Source
+              </PublishedSource>
+            </div>
+            {table.groups.map((group) => (
+              <Group
+                key={group.rows[0]?.line}
+                group={group}
+                showUnit={table.groups.length > 1}
+                showIssuerWithoutBand
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    ),
+  };
+}
+
+function peersSlot(lead: LeadProps) {
+  const table = tableUnder(lead.entry, "T4.1 Peer universe register");
+  if (!table) return null;
+  const fields = ["Entity Name", "Peer Category Label", "Usable For"];
+  const columns = fields.map((field) => table.headers.indexOf(field));
+  if (columns.some((index) => index < 0)) return null;
+  const category = table.headers.indexOf("Peer Category Label");
+  return financialTable(
+    lead,
+    {
+      ...table,
+      headers: ["Peer", "Category", "Use"],
+      rows: table.rows
+        .filter(
+          ({ cells }) =>
+            !/^(?:borrower\/issuer|excluded\/not comparable)$/i.test(cells[category]?.trim() ?? ""),
+        )
+        .map(({ line, cells }) => ({ line, cells: columns.map((at) => cells[at] ?? "") })),
+    },
+    "Peers",
+    new Set(),
+  );
+}
+
+const peerSlots: readonly ModuleSlot[] = [
+  { id: "peer-range", title: "Peer range", label: "Peer range", read: rangeSlot },
+  { id: "peers", title: "Peers", label: "Peers", read: peersSlot },
+];
+
+PeerBenchmarkLead.slots = peerSlots;
