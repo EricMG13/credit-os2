@@ -149,8 +149,8 @@ export function TraceButton({
             ? "w-auto gap-1.5 px-2 text-caption font-medium whitespace-nowrap text-text-secondary"
             : "gap-0.5",
           !children && count > 1 && "w-auto min-w-8 px-1",
-          "cursor-pointer transition duration-150 motion-reduce:transform-none motion-reduce:transition-none",
-          "border-transparent text-text-tertiary hover:-translate-y-px hover:border-border-control hover:bg-surface-subtle focus-visible:border-border-control focus-visible:ring-focus group-hover/trace:border-border-control in-data-[sources=on]:border-border-control",
+          "cursor-pointer transition duration-150 motion-reduce:transition-none",
+          "border-transparent text-text-tertiary motion-safe:hover:-translate-y-px motion-safe:focus-visible:-translate-y-px hover:border-border-control hover:bg-surface-subtle focus-visible:border-border-control focus-visible:ring-focus group-hover/trace:border-border-control in-data-[sources=on]:border-border-control",
         )}
       >
         <TraceGlyph state={state} />
