@@ -60,7 +60,8 @@ it("draws one step as stated figures, its verified zero after hedging kept", () 
   const [step] = within(steps).getAllByRole("listitem");
   if (!step) throw new Error("step missing");
   expect(within(step).getByText("+100 bp")).toBeVisible();
-  expect(within(step).getByText("USD 8.00m")).toBeVisible();
+  // D-18 / spec 1.2: money in whole millions; a cell with no currency of its own stays as written.
+  expect(within(step).getByText("$8m")).toBeVisible();
   // A stated zero is a figure, never a gap.
   expect(within(step).getByText("0.00")).toBeVisible();
   expect(within(step).queryByText(/Not supplied|Not stated/)).toBeNull();
@@ -249,4 +250,29 @@ it("says it could not read the moves when two read alike, and keeps the table", 
   ).toBeVisible();
   fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
   expect(within(tile).getAllByRole("cell", { name: "5%" })).toHaveLength(2);
+});
+
+// D-18 / spec 1.2, worked by hand: whole millions, multiples at two places, a negative in a grid in
+// parentheses. The Table view keeps each written cell.
+it("draws the currency grid's money and leverage cells in the spec's notation", () => {
+  const made = fxDataset(["5%", "10%"]);
+  const fx = made.sections[1]?.blocks[0];
+  if (fx?.type !== "table") throw new Error("currency table missing");
+  fx.rows = [
+    ["first", "5%", "USD 0.00m", "USD 800.00m", "USD 2.00m", "3x"],
+    ["second", "10%", "-USD 421.4m", "USD 1,857.572m", "USD 4.00m", "3.525x"],
+  ].map(([ordinal, ...cells], at) => ({
+    line: 23 + at,
+    cells: [`Foreign currency strengthens, ${ordinal ?? ""} move`, ...cells],
+  }));
+  const data = macroView(made);
+  if (!data) throw new Error("scenario was rejected");
+  render(<MacroSensitivity data={data} href={() => "#evidence"} />);
+  const tile = screen.getByRole("region", { name: "Foreign-currency strengthening" });
+  const figure = within(tile).getByRole("table");
+  const cells = [...figure.querySelectorAll("tbody td")].map((cell) => cell.textContent);
+  expect(cells).toEqual(["$0m", "($421m)", "$800m", "$1,858m", "$2m", "$4m", "3.00x", "3.53x"]);
+  fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
+  for (const written of ["USD 0.00m", "-USD 421.4m", "USD 1,857.572m", "3x", "3.525x"])
+    expect(within(tile).getByRole("cell", { name: written })).toBeInTheDocument();
 });

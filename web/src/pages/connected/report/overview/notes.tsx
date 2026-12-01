@@ -174,16 +174,19 @@ export const stressNoteText = (cell: Cell) =>
 /** Plain notes (a table's own basis notes) as notes with no lead. */
 export const plainNotes = (texts: readonly string[]): Note[] => texts.map((text) => ({ text }));
 
-/** The table's own notes on its basis, each once, at the first row that states it. One that cites
- * a source is a link to Evidence. */
-export function basisNoteList(table: SourceTable): Note[] {
+/** The table's own notes on its basis, each once, at the first row that states it, with the index
+ * of every row that does. Drawn through `ReasonNotes`, one that cites a source is a link to
+ * Evidence. */
+export function basisNoteList(table: SourceTable): (Note & { rows: number[] })[] {
   const column = table.headers.findIndex((header) => /^Basis and limitation$/i.test(header));
   if (column < 0) return [];
-  const seen = new Set<string>();
-  return table.rows.flatMap((row, at) => {
+  const seen = new Map<string, Note & { rows: number[] }>();
+  table.rows.forEach((row, at) => {
     const text = (row[column] ?? "").trim();
-    if (!text || seen.has(text)) return [];
-    seen.add(text);
-    return [{ text, line: table.rowLines?.[at] }];
+    if (!text) return;
+    const note = seen.get(text);
+    if (note) note.rows.push(at);
+    else seen.set(text, { text, line: table.rowLines?.[at], rows: [at] });
   });
+  return [...seen.values()];
 }

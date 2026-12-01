@@ -6,6 +6,7 @@ Part of the library's store (`credit_os.store`, which re-exports every name here
 import datetime
 import decimal
 import hashlib
+import json
 import re
 from collections.abc import Callable
 from typing import Any, NamedTuple, NotRequired, TypedDict
@@ -21,6 +22,12 @@ from deploy_workflow.credit_os.source import (
     valid_date,
 )
 from deploy_workflow.derived import derived
+from deploy_workflow.owners.cpos_forecast import (
+    ForecastMetric,
+    WrittenForecast,
+    WrittenLine,
+    WrittenYear,
+)
 
 CASHFLOW_FILES = ("forecast_exact.json", "calculation.json", "annual.md", "quarter.md")
 # The CP-1 handoff table labels the cash flow reader matches, exactly as the handoffs print them
@@ -172,6 +179,8 @@ class Cell(TypedDict):
     display: str
     reason: str | None
     status: str
+    basis: NotRequired[str]
+    line: NotRequired[str]
 
 
 PeriodKey = tuple[str, ...]
@@ -698,10 +707,11 @@ def cell_count(rows: int, columns: int) -> int:
 
 
 def grid_cells(grid: dict[str, Any]) -> int:
-    """The cells a model's Forecast grid holds, main and other cases together."""
+    """The cells a model publishes across its calculation and written statement grids."""
     held = cell_count(len(grid["rows"]), len(grid["columns"]))
-    if grid["other"] is not None:
-        held += cell_count(len(grid["other"]["rows"]), len(grid["other"]["columns"]))
+    for layout in (grid["other"], grid.get("written")):
+        if layout is not None:
+            held += cell_count(len(layout["rows"]), len(layout["columns"]))
     return held
 
 
@@ -1660,6 +1670,175 @@ CASHFLOW_ERRORS = (
 )
 
 
+WRITTEN_ROWS: tuple[tuple[ForecastMetric, str, str], ...] = (
+    ("revenue", "Profit and loss", "Revenue"),
+    ("cost_of_sales", "Profit and loss", "Cost of sales"),
+    ("gross_profit", "Profit and loss", "Gross profit"),
+    ("operating_expenses", "Profit and loss", "Operating expenses"),
+    ("ebitda", "Profit and loss", "EBITDA"),
+    ("add_backs", "Profit and loss", "Add-backs"),
+    ("adjusted_ebitda", "Profit and loss", "Adjusted EBITDA"),
+    ("depreciation_amortisation", "Profit and loss", "D&A"),
+    ("ebit", "Profit and loss", "EBIT"),
+    ("cash_interest", "Cash flow", "Cash interest"),
+    ("tax", "Cash flow", "Tax"),
+    ("working_capital", "Cash flow", "Working capital"),
+    ("capex", "Cash flow", "Capital expenditure"),
+    ("fcf", "Cash flow", "Free cash flow"),
+    ("dividends", "Cash flow", "Dividends"),
+    ("debt_repayment", "Cash flow", "Debt repayment"),
+    ("closing_cash", "Balance sheet", "Closing cash"),
+    ("closing_debt", "Balance sheet", "Closing debt"),
+)
+
+
+class WrittenColumn(NamedTuple):
+    group: str
+    start: str
+    end: str
+    year: WrittenYear
+
+
+class WrittenStatement(NamedTuple):
+    unit: str
+    columns: list[WrittenColumn]
+    business_units: tuple[str, ...]
+
+    def cell_count(self) -> int:
+        return cell_count(len(WRITTEN_ROWS) + max(1, len(self.business_units)), len(self.columns))
+
+
+def written_statement(
+    exact: dict[str, Any], forecast: tuple[Forecast, list[str], list[str]], units: str | None
+) -> WrittenStatement | None:
+    """Bind case and year before building cells. Written amounts keep the statement's own unit."""
+    if "written_forecast" not in exact:
+        return None
+    statement = WrittenForecast.model_validate_json(json.dumps(exact["written_forecast"]))
+    scale = exact.get("scale")
+    if units is None or not units.endswith(" millions") or type(scale) is not int:
+        raise ValueError("the written forecast needs the calculation's currency and scale")
+    scaled_unit = units.removesuffix(" millions") + " thousands"
+    if statement.unit != {1: units, 1000: scaled_unit}.get(scale):
+        raise ValueError("the written forecast unit differs from the stated input unit")
+    years: dict[tuple[str, int], WrittenYear] = {
+        (year.case, year.year): year for year in statement.years
+    }
+    cases, _, keys = forecast
+    planning = [
+        ((key, y["year"]), name, y)
+        for key, (name, case) in zip(keys, cases, strict=True)
+        for y in case
+    ]
+    if len(planning) != len(years) or len(years) != len(statement.years):
+        raise ValueError("written and calculated case/year coordinates must be unique")
+    if years.keys() != {key for key, _, _ in planning}:
+        raise ValueError("written forecast years differ from the calculated case/year coordinates")
+    columns = [written_column(name, y, years[key]) for key, name, y in planning]
+    business_units = tuple(dict.fromkeys(unit for c in columns for unit in c.year.business_units))
+    return WrittenStatement(statement.unit, columns, business_units)
+
+
+def written_column(name: str, record: dict[str, Any], year: WrittenYear) -> WrittenColumn:
+    start, end = record["planning_start"], record["planning_end"]
+    if not valid_date(start) or not valid_date(end) or start > end:
+        raise ValueError("a written forecast column has an invalid planning span")
+    return WrittenColumn(name, start, end, year)
+
+
+def written_cell(line: WrittenLine, *, label: str | None = None) -> Cell:
+    cell = (
+        unavailable_cell(line.reason) if line.amount is None else amount_cell(line.amount, "money")
+    )
+    if line.basis is not None:
+        cell["basis"] = line.basis
+    if label is not None:
+        cell["line"] = label
+    return cell
+
+
+def written_unit_cell(year: WrittenYear, name: str) -> Cell:
+    line = year.business_units.get(name)
+    if line is not None:
+        return written_cell(line)
+    return unavailable_cell(
+        year.business_units_reason
+        or "This business unit has no written forecast for this case and year."
+    )
+
+
+def written_row(key: str, band: str, label: str, cells: list[Cell]) -> dict[str, Any]:
+    return {
+        "id": key,
+        "band": band,
+        "label": label,
+        "kind": "money",
+        "cells": cells,
+        "total": key
+        in {
+            "revenue",
+            "gross_profit",
+            "ebitda",
+            "adjusted_ebitda",
+            "ebit",
+            "fcf",
+            "closing_cash",
+            "closing_debt",
+        },
+        "empty": all(cell["status"] != "value" for cell in cells),
+    }
+
+
+def written_cost_label(statement: WrittenStatement, default: str) -> str:
+    labels = {c.year.cost_label or default for c in statement.columns}
+    if len(labels) == 1:
+        return next(iter(labels))
+    return "Cost of sales or issuer cost line"
+
+
+def written_grid(statement: WrittenStatement) -> dict[str, Any]:
+    rows = [
+        written_row(
+            metric,
+            band,
+            written_cost_label(statement, label) if metric == "cost_of_sales" else label,
+            [
+                written_cell(
+                    c.year.lines[metric],
+                    label=c.year.cost_label if metric == "cost_of_sales" else None,
+                )
+                for c in statement.columns
+            ],
+        )
+        for metric, band, label in WRITTEN_ROWS
+    ]
+    rows[1:1] = [
+        written_row(
+            f"business_unit:{name}",
+            "Profit and loss",
+            name or "Business-unit revenue",
+            [written_unit_cell(c.year, name) for c in statement.columns],
+        )
+        for name in statement.business_units or ("",)
+    ]
+    return {
+        "units": statement.unit,
+        "columns": [
+            {
+                "label": f"FY{c.year.year}E",
+                "case": c.year.case,
+                "group": c.group,
+                "start": c.start,
+                "end": c.end,
+                "ytd": False,
+                "forecast": True,
+            }
+            for c in statement.columns
+        ],
+        "rows": rows,
+    }
+
+
 def read_cashflow(
     files: dict[str, bytes], handoff: str | None, budget: int | None = None
 ) -> tuple[dict[str, Any] | None, tuple[str, str] | None]:
@@ -1680,6 +1859,7 @@ def read_cashflow(
         exact = strict_loads(files[stage].decode("utf-8"))
         forecast = forecast_inputs(exact)
         units = recorded_units(exact)
+        written = written_statement(exact, forecast, units)
         stage = CASHFLOW_FILES[1]
         record = strict_loads(files[stage].decode("utf-8"))
         fiscal = fiscal_inputs(record)
@@ -1696,10 +1876,14 @@ def read_cashflow(
         return None, ("file", stage)
     try:
         left = CASHFLOW_CELL_BUDGET if budget is None else budget
+        reserved = 0 if written is None else written.cell_count()
         recorded = (fiscal, quarter_values, history)
-        return cashflow_of(
-            forecast, recorded, (annual, quarter), units_caption(units, handoff), left
-        ), None
+        grid = cashflow_of(
+            forecast, recorded, (annual, quarter), units_caption(units, handoff), left - reserved
+        )
+        if written is not None:
+            grid["written"] = written_grid(written)
+        return grid, None
     except (CashflowLimit, CashflowBudget) as error:
         return None, ("limit", str(error))
     except CASHFLOW_ERRORS as error:

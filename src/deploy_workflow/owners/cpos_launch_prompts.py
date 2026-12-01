@@ -92,6 +92,15 @@ PROSE_PASSAGES = (
     "report selectors' exact headings and table headers govern over the reader layer's table "
     "rules (6 columns and 8 body rows).\n\n"
 )
+READER_METADATA_PIN = "Reader metadata contract R06 v1"
+READER_METADATA_RULES = (
+    f"{READER_METADATA_PIN}. Give each Findings prose paragraph a separate `Lead: …` line of one "
+    "to 15 words with its claim and a figure if present, preserving sign and unit. For a "
+    "list item use `- Lead: …` and indent the following paragraph. Reader rules still govern "
+    "the paragraph, including a blocked Bottom line. In Gaps and named gap registers retain method "
+    "columns. Include `Gap` (non-empty title) and `Severity` (Critical, Material, Minor or Scope "
+    "limit) table columns. With no gaps write `None.`.\n\n"
+)
 # Sent to every module that is sent the canon's Analytical appendix section: that section says
 # `## Analysis` and an appendix heading, while a handoff has the fixed H2s and CP-OS refuses an
 # added `## Analysis`. There is no appendix-specific check. Demoting a report heading to `####`
@@ -387,15 +396,31 @@ ZERO_YEAR_RULE = (
     'A `dividends`/`debt_repayment` year with no declared or scheduled payment is `"0"` and '
     "`limitation` says so; repeat no one-off payment."
 )
+FORECAST_LINES_RULE = (
+    f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "
+    "This is a list with exactly one entry per fiscal year of each case used: `REFERENCE` "
+    "for base, `UPSIDE` when upside_drivers is present, `DOWNSIDE_DRIVERS` when "
+    "downside_drivers is present and `DOWNSIDE` when downside_shock is present. Each entry "
+    "has `case`, integer `year`, `lines` and `business_units`. The `lines` object contains "
+    f"all of: {', '.join(cpos_forecast.FORECAST_METRICS)}. Each line is "
+    '`{"amount": "<signed decimal>", "basis": "<basis>"}` or '
+    '`{"amount": null, "reason": "<why it is unavailable>"}`. Copy each figure in the '
+    "block's stated currency and scale without rounding or shifting a decimal point. State "
+    "the written basis and the sign convention when needed. Add `cost_label` with the exact "
+    "issuer cost label when using it in place of cost of sales. `business_units` maps each "
+    "unit's exact name to its revenue in the same amount/basis/reason shape. If that object "
+    "is empty, add `business_units_reason`. State free cash flow only when the method supports "
+    "it on a stated basis. A combined tax and working-capital driver supplies neither line "
+    "on its own. Omit `forecast_lines` when declining to forecast.\n\n"
+)
 FORECAST_BLOCK = (
     f"Forecast inputs: write `{cpos_forecast.HEADING}` inside `## Findings`, holding exactly "
-    "one fenced json block and no other fence. You state "
-    "inputs only; Python computes every forecast figure, so put no forecast figure in the block. "
+    "one fenced json block and no other fence. State the inputs for Python's calculation. "
+    "Put separately stated forecast figures in `forecast_lines` with their own basis. "
     "`currency` is the three-letter code of the currency CP-1's statement tables are printed in "
-    "(`USD`, `GBP`, `EUR`), and `scale` is `1` when they print millions of it and `1000` when "
-    "they print thousands; every amount in this block is stated in that one currency and unit, "
-    "exactly as CP-1 prints it, and Python divides by `scale`, so every published figure is "
-    "millions of that currency. Do not convert an amount yourself. "
+    "(`USD`, `GBP`, `EUR`), and `scale` is `1` for millions and `1000` for thousands. Use that "
+    "currency and unit for every amount in the block. Python publishes its own calculations "
+    "in millions. Do not convert a CP-1 amount yourself. "
     + UNIT_RULE
     + '`base` holds exactly these ten operands, each `{"amount": "<decimal>", '
     '"reason": null, "row": "<label>", "period": "<header>"}` or '
@@ -505,7 +530,7 @@ FORECAST_BLOCK = (
     "`Analyst Interpretation`, anchored to a stated figure (the midpoint of a guidance range, "
     "CP-1's latest-year ratio carried forward, a scheduled maturity or a declared payment): name "
     "the anchor in `rationale` and what the judgment leaves out in `limitation`. A judgment is "
-    "an input to a mechanical forecast, not a finding. " + DRIVER_NULL_RULE + "\n\n"
+    "an input to a mechanical forecast, not a finding. " + DRIVER_NULL_RULE + FORECAST_LINES_RULE
 )
 # Goes into CP-1's instructions whenever a forecast is wanted, with or without CP-2G: the period
 # table lets Python date-check the last twelve months. CP-1 states no new figure in it.
@@ -924,16 +949,12 @@ DEEP_DEBATE_BLOCK = (
     "module_options.cp6_deep_debate). Deep Debate Mode is ON.\n\n"
 )
 SOURCES_RULES = (
-    "Write the issuer sources in `## Sources` as a table with the columns "
-    "`Source | Document | Document date | sha256 | Use`. `Source` is the exact file name as "
-    "supplied "
-    "(it is the key that joins the row to the file; never shorten or reword it). `Document` says "
-    'in plain words what the document is, for example "Annual report on Form 10-K for the year '
-    'ended 30 September 2024". `Document date` is the date the document was filed or published '
-    'if the document states it, otherwise "not stated". `sha256` is the exact hash and `Use` '
-    "says what this module used it for. Do not list the run settings (the context file) as a "
-    "source. A web page found by search is listed by the rules of this module's web section, "
-    "which add a Source type cell.\n\n"
+    "Write issuer sources in `## Sources` as a table with the columns "
+    "`Source | Document | Document date | sha256 | Use`. Source is the exact file name as "
+    "supplied. Document describes it in plain words. Document date is its stated filing or "
+    'publication date, else "not stated". Give its exact sha256 and what you used it for. '
+    "Do not list the run settings as a source. List web pages under the module's web rules "
+    "with a Source type cell.\n\n"
 )
 # A screen test only (owner, 2026-11-25): `--test-assume-distress` puts this before CP-4C's method
 # block, and `TEST_SCOPE_PREFIX` opens the run's scope sentence. Neither is ever sent otherwise.

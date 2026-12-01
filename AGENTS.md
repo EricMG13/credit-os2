@@ -146,7 +146,8 @@ Apply only model routes within approved bounds and qualified for that client and
 
 OpenChamber is an approved client for development coordination. An approved development plan
 may use it for builders, reviewers and verifiers. Subscription access remains the default: Astra
-at medium effort on Codex, Fable at medium effort on Claude, and the `GEMINI.md` Gemini model
+at medium effort on Codex, the `CLAUDE.md` `mx-*` routing on Claude (Fable at high effort
+only for pre-merge review and development documents; owner, 2026-12-01), and the `GEMINI.md` Gemini model
 ladder on Antigravity. The owner may approve API-key access, including through OpenChamber,
 for a specific development run under the specification's
 [metered API requirements](docs/superpowers/specs/2026-11-27-dev-coordinator.md#metered-api-routes).

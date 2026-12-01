@@ -5,8 +5,7 @@ import path from "node:path";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
-import { RestructuringLead } from "./cp4c";
-import { leadProps } from "./lead.fixture";
+import { recoveryPage } from "./recovery.fixture";
 import { sectionsOf } from "./markdown.fixture";
 
 afterEach(cleanup);
@@ -39,7 +38,7 @@ function real(): OutputEntry {
 }
 
 it("draws no scenario switch when the handoff says no second or third scenario exists", () => {
-  render(<RestructuringLead {...leadProps(real())} />);
+  render(recoveryPage(real()));
   const tile = screen.getByRole("region", { name: "Value allocation" });
   expect(within(tile).queryByRole("group", { name: "Scenario" })).toBeNull();
   for (const name of ["Scenario 1", "Scenario 2", "Scenario 3"])
@@ -47,7 +46,7 @@ it("draws no scenario switch when the handoff says no second or third scenario e
 });
 
 it("keeps the module's own stated gap for the one allocation it draws", () => {
-  render(<RestructuringLead {...leadProps(real())} />);
+  render(recoveryPage(real()));
   const tile = screen.getByRole("region", { name: "Value allocation" });
   expect(within(tile).getByText("Distress gate not met")).toBeVisible();
   expect(tile.textContent).not.toMatch(/could not read the value allocation/);

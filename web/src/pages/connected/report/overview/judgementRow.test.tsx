@@ -7,7 +7,9 @@ import { JudgementRow } from "./JudgementRow";
 afterEach(cleanup);
 
 const CONTRARY = "Contrary evidence and what would change the view";
-const MISSING = "Not established for this run. The module wrote no such passage.";
+const MISSING = "The module wrote no separate passage.";
+const AGAINST = "Against the view";
+const CHANGE = "What would change it";
 
 const words = (line: number, text: string): Block => ({ type: "text", line, end: line, text });
 const grid = (line: number, headers: string[], ...rows: string[][]): Block => ({
@@ -62,6 +64,7 @@ it("draws a table in Key findings as a table, cells in the reader's words, sourc
   );
   const findings = screen.getByRole("region", { name: "Key findings" });
   expect(within(findings).getAllByRole("listitem")).toHaveLength(2);
+  for (const disclosure of findings.querySelectorAll("details")) disclosure.open = true;
   const shown = within(findings).getByRole("table");
   expect(
     within(shown)
@@ -82,8 +85,9 @@ it("draws a table-only contrary passage, never as a passage the module did not w
       [grid(42, ["Case", "Leverage"], ["Refinancing", "4.0x"])],
     ),
   );
-  const counter = screen.getByRole("region", { name: CONTRARY });
+  const counter = screen.getByRole("region", { name: AGAINST });
   expect(counter).not.toHaveTextContent(MISSING);
+  for (const disclosure of counter.querySelectorAll("details")) disclosure.open = true;
   expect(
     within(within(counter).getByRole("table")).getByRole("cell", { name: "4.0x" }),
   ).toBeVisible();
@@ -95,24 +99,18 @@ it("heads both tiles with the small head, the kicker a quiet caption at the righ
   const findings = screen.getByRole("region", { name: "Key findings" });
   const heading = within(findings).getByRole("heading", { level: 3, name: "Key findings" });
   expect(heading).toHaveClass("text-small");
-  expect(heading.nextElementSibling).toHaveTextContent("In the module's own words");
-  const counter = screen.getByRole("region", { name: CONTRARY });
-  expect(within(counter).getByRole("heading", { level: 3, name: CONTRARY })).toHaveClass(
+  const counter = screen.getByRole("region", { name: AGAINST });
+  expect(within(counter).getByRole("heading", { level: 3, name: AGAINST })).toHaveClass(
     "text-small",
   );
 });
 
-it("draws one counter tile, the untyped outcomes a one-line gap inside it", () => {
+it("shows a separate gap for what would change the view in a combined legacy passage", () => {
   draw(lead([words(4, "Distributions exceed free cash flow.")], [words(41, "Cash improved.")]));
-  expect(screen.queryByRole("region", { name: "What would change the view" })).toBeNull();
-  const counter = screen.getByRole("region", { name: CONTRARY });
-  const gap = within(counter).getByText(
-    "The module does not separate the outcome resolved favourably from the one resolved adversely.",
-  );
-  expect(gap.closest(".min-h-24")).toBeNull();
-  expect(gap.closest("p")).toHaveClass("text-gap-text");
-  // The line-sized gap mark, not a rule: the hatched swatch leads the sentence.
-  expect(gap.closest("p")?.querySelector(".gap-hatch")).not.toBeNull();
+  expect(within(screen.getByRole("region", { name: CHANGE })).getByText(MISSING)).toBeVisible();
+  expect(
+    within(screen.getByRole("region", { name: AGAINST })).getByText("Cash improved."),
+  ).toBeVisible();
 });
 
 it("says under a passage table which columns are held in Evidence, and links the table", () => {
@@ -130,6 +128,7 @@ it("says under a passage table which columns are held in Evidence, and links the
     ),
   );
   const findings = screen.getByRole("region", { name: "Key findings" });
+  for (const disclosure of findings.querySelectorAll("details")) disclosure.open = true;
   const shown = within(findings).getByRole("table");
   expect(
     within(shown)
@@ -159,17 +158,6 @@ it("links a block it cannot draw inside a passage instead of dropping it", () =>
   ).toBeVisible();
 });
 
-it("ends the counter tile level with the findings tile, its gap line at the foot", () => {
-  draw(lead([words(4, "Distributions exceed free cash flow.")], [words(41, "Cash improved.")]));
-  const counter = screen.getByRole("region", { name: CONTRARY });
-  expect(counter.className).not.toMatch(/self-start|\bflex-1\b/);
-  expect(
-    within(counter)
-      .getByText(/does not separate the outcome/)
-      .closest("p"),
-  ).toHaveClass("mt-auto");
-});
-
 it("draws findings, counter paragraphs and table cells without inline markers or unnamed ids", () => {
   draw(
     lead(
@@ -182,15 +170,56 @@ it("draws findings, counter paragraphs and table cells without inline markers or
     ),
   );
   const findings = screen.getByRole("region", { name: "Key findings" });
+  // docs/rulings/2026-12-01-lead-less-prose.md: the page draws no 6.5x, so it is open.
   expect(within(findings).getByText("Leverage is 6.5x.")).toBeVisible();
   expect(
     within(findings).getByRole("link", { name: "Read this passage in Evidence" }),
   ).toBeVisible();
+  for (const disclosure of findings.querySelectorAll("details")) disclosure.open = true;
   const shown = within(findings).getByRole("table");
   expect(within(shown).getByRole("cell", { name: "Thin" })).toBeVisible();
   expect(within(shown).getByRole("link", { name: "Read this cell in Evidence" })).toBeVisible();
   expect(document.body).not.toHaveTextContent(/\[E\d|T4\.18/);
   expect(
-    within(screen.getByRole("region", { name: CONTRARY })).getByText("Cash generation improved."),
+    within(screen.getByRole("region", { name: AGAINST })).getByText("Cash generation improved."),
   ).toBeVisible();
+});
+
+it("draws typed contrary sections from Findings and ignores the same headings in downstream notes", () => {
+  const item = lead([words(4, "Cash improved.")], []);
+  item.sections.push(
+    { heading: AGAINST, level: 3, line: 60, blocks: [words(61, "Payouts remain discretionary.")] },
+    {
+      heading: CHANGE,
+      level: 3,
+      line: 70,
+      blocks: [
+        words(
+          71,
+          "Lead: Durable deleveraging would help\nA lower debt balance would reduce the funding burden.",
+        ),
+      ],
+    },
+    { heading: "Next module", level: 2, line: 80, blocks: [] },
+    {
+      heading: CHANGE,
+      level: 3,
+      line: 82,
+      blocks: [words(83, "This text belongs to another module.")],
+    },
+  );
+  draw(item);
+  expect(
+    within(screen.getByRole("region", { name: AGAINST })).getByText(
+      "Payouts remain discretionary.",
+    ),
+  ).toBeVisible();
+  const change = within(screen.getByRole("region", { name: CHANGE }));
+  expect(
+    change.getByText("Durable deleveraging would help", { selector: "summary" }),
+  ).toBeVisible();
+  expect(
+    change.getByText("A lower debt balance would reduce the funding burden."),
+  ).not.toBeVisible();
+  expect(screen.queryByText("This text belongs to another module.")).toBeNull();
 });

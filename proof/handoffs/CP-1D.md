@@ -2,20 +2,24 @@
 
 ### Bottom line
 
+Lead: One item was observed
 The synthetic issuer shows one observed item.
 
 ### Key findings
 
+Lead: Interest cover is thin at 3.1x
 The synthetic issuer's cover is thin at 3.1x.
 Basis: annual.txt, page 2
 
 ### Contrary evidence and what would change the view
 
+Lead: A USD 1,250 million refinancing would change the view
 Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 
 ### Limitations
 
-- Synthetic data only in the cp one d case, so no conclusion carries weight.
+- Lead: The synthetic evidence supports no conclusion
+  Synthetic data only in the cp one d case, so no conclusion carries weight.
 
 ### Earnings quality
 
@@ -55,6 +59,14 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | CRITICAL | 0 |
 | MATERIAL | 0 |
 | MINOR | 1 |
+
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| add-backs as a share of EBITDA | FY2024 | Not supplied: the add-backs have no stated period | % | Add-Back Register |
+| quality-adjusted EBITDA | FY2024 | Not supplied: no quality-adjusted EBITDA is stated | US$m | Achievability Assessment |
+| quality-adjusted leverage | FY2024 | Not supplied: quality-adjusted EBITDA is missing | x | Achievability Assessment |
 
 ## Calculations
 

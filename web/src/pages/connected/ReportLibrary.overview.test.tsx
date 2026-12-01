@@ -1,6 +1,6 @@
 // S1 redesign: the report header (breadcrumb, name, sector, fact chips, section control), the
 // Overview assembled from its tile rows in the mockup's order, and History reached from the header.
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportReader } from "./ReportLibrary";
 import type { Block, Section, Snapshot } from "./publishedReport";
@@ -132,17 +132,16 @@ const ORDER = [
   "Confidence",
   "Evidence clearance",
   "Since the earlier run",
-  "Headline figures",
+  "Credit gauges",
   "Key findings",
-  "Contrary evidence and what would change the view",
+  "Against the view",
+  "What would change it",
   "Maturity wall",
   "Capital structure by rank",
-  "Covenant headroom",
   "Downside scenarios",
   "Forward path",
-  "What this run could not do",
-  "Bottom line by module",
   "Dates to watch",
+  "What this run could not do",
 ];
 
 it("assembles the Overview from its tile rows in the mockup's order, under one hidden h2", async () => {
@@ -174,12 +173,17 @@ it("keeps the limitations and dates anchors on their tiles", async () => {
   open("#overview/limitations");
   const limits = await screen.findByRole("heading", { name: "What this run could not do" });
   expect(limits).toHaveAttribute("id", "overview-limitations");
-  expect(document.activeElement).toBe(limits);
+  // The heading can be found before the passive effect that focuses it has run.
+  await waitFor(() => {
+    expect(document.activeElement).toBe(limits);
+  });
   cleanup();
   open("#overview/dates");
   const dates = await screen.findByRole("heading", { name: "Dates to watch" });
   expect(dates).toHaveAttribute("id", "overview-dates");
-  expect(document.activeElement).toBe(dates);
+  await waitFor(() => {
+    expect(document.activeElement).toBe(dates);
+  });
 });
 
 it("heads every report page with the breadcrumb, the name, the sector line and quiet fact chips", async () => {
@@ -352,8 +356,15 @@ it("shows a retained CP-2 view with trace only in an unverified test preview", a
     within(call).getByText("Retained fundamental credit assessment · Unverified test preview."),
   ).toBeVisible();
   expect(within(call).getByText(LEAD)).toBeVisible();
-  expect(within(call).getByText("Cover is thin at 2.1x.")).toBeVisible();
-  fireEvent.click(within(call).getByRole("button", { name: "Show sources for key finding 1" }));
+
+  const findings = within(screen.getByRole("region", { name: "Key findings" }));
+  // docs/rulings/2026-12-01-lead-less-prose.md: the page draws no 2.1x, so it is open.
+  expect(findings.getByText("Cover is thin at 2.1x.")).toBeVisible();
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Key findings" })).getByRole("button", {
+      name: "Show sources for Key findings 1",
+    }),
+  );
   const trace = await screen.findByRole("dialog");
   expect(within(trace).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
     "href",

@@ -2,22 +2,26 @@
 
 ### Bottom line
 
+Lead: The borrower is identified, but subsidiary recourse is unclear
 The borrower is identified, and lenders' access to subsidiary assets cannot be assessed.
 Basis: northbridge-credit-agreement.txt, opening parties paragraph
 
 ### Key findings
 
+Lead: Northbridge is the borrower and guarantee scope is unknown
 Northbridge Synthetic Group is named as the borrower. The scope of the guarantee and collateral package is unknown.
 Basis: northbridge-credit-agreement.txt, opening parties paragraph and sections 1–2
 
 ### Contrary evidence and what would change the view
 
+Lead: Subsidiary schedules and executed documents would clarify recourse
 A subsidiary schedule and the executed security and guarantee documents would identify which assets and entities lenders can reach.
 Basis: northbridge-credit-agreement.txt, opening parties paragraph and sections 1–2
 
 ### Limitations
 
-- This fixed synthetic agreement identifies the borrower and its two covenant thresholds. It has no subsidiary, guarantee or collateral schedules.
+- Lead: Subsidiary, guarantee and collateral schedules are missing
+  This fixed synthetic agreement identifies the borrower and its two covenant thresholds. It has no subsidiary, guarantee or collateral schedules.
 
 ### Capital structure
 
@@ -25,6 +29,24 @@ Basis: northbridge-credit-agreement.txt, opening parties paragraph and sections 
 | --- | --- |
 | Borrower | Northbridge Synthetic Group |
 | Instrument balances and security rank | Not supplied: the agreement gives no balances or security package |
+
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| tightest test | 2025-03-31 | Not supplied: covenant testing outside Structural priority | text | Approved scope |
+| tightest test level | 2025-03-31 | Not supplied: covenant testing outside Structural priority | x | Approved scope |
+| tightest test headroom | 2025-03-31 | Not supplied: covenant testing outside Structural priority | x | Approved scope |
+| restricted-payment basket capacity | 2025-03-31 | Not supplied: capacity outside Structural priority | US$m | Approved scope |
+| debt basket capacity | 2025-03-31 | Not supplied: capacity outside Structural priority | US$m | Approved scope |
+| MFN | 2025-03-31 | Not supplied: pricing protection outside Structural priority | text | Approved scope |
+| blocker (Not assessed) | 2025-03-31 | Not supplied: no transaction-specific blocker assessed | yes/no | Approved scope |
+
+### Covenant baskets
+
+| Basket | Type | Floor | Share of EBITDA | Ratio test |
+| --- | --- | --- | --- | --- |
+| No basket assessed | Not supplied: outside Structural priority | Not supplied: outside Structural priority | Not supplied: outside Structural priority | Not supplied: outside Structural priority |
 
 ### Events: Legal
 
@@ -154,7 +176,9 @@ None.
 
 ## Gaps
 
-- Subsidiary, guarantee and collateral schedules are missing.
+| Severity | Gap |
+| --- | --- |
+| Material | Subsidiary, guarantee and collateral schedules are missing. |
 
 ## Next module
 

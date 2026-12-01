@@ -31,6 +31,7 @@ export type PublishedTraceContext = {
   details: { label: string; value: string | null }[];
   qualification?: string | null;
   notes?: TraceNotes;
+  showWrittenRows?: boolean;
 };
 
 const cleanSheetWords = (text: string, isTable: boolean) =>
@@ -206,7 +207,10 @@ export function PublishedTraceProvider({
       const citations = citationsAt(snapshot, entry, line);
       const prepare = (base: SourcedTrace) =>
         readerTrace(
-          addContext(lineTraceNotes({ ...base, citations }, found, line, subject), context),
+          addContext(
+            lineTraceNotes({ ...base, citations }, found, line, subject, context?.showWrittenRows),
+            context,
+          ),
           pathway,
           {
             cleanSheet: inCleanSheet,

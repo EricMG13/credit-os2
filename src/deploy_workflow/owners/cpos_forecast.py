@@ -1,9 +1,10 @@
 """The CP-2G forecast files a launcher run publishes beside its report. Pure: bytes in, bytes out.
 
-The forecast source's handoff (CP-2G's, else CP-1's run-rate block) states inputs only, in one
+The forecast source's handoff (CP-2G's, else CP-1's run-rate block) states inputs in one
 fenced JSON block under ``HEADING``: the CP-1 base amounts, the seven driver
 paths, an optional downside shock and the three forecast years. Python (``cp2g.forecast``,
-38-digit exact) computes every figure; no figure is read from the handoff's prose. A block that
+38-digit exact) computes the deterministic outputs. CP-2G may also publish its own forecast
+lines in that block with their original units, basis or missing reason. A block that
 is missing, malformed or states a base amount CP-1 does not print raises
 ValueError; the caller decides what that means (the run fails open, see cpos.run_handoffs).
 """
@@ -15,7 +16,7 @@ from collections.abc import Iterator
 from dataclasses import fields
 from datetime import date, timedelta
 from decimal import Decimal, Inexact, localcontext
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import Field, ValidationError, model_validator
 
@@ -32,11 +33,17 @@ from deploy_workflow.prose_checks import FORECAST_HEADING, ISO_4217, reader_pass
 
 HEADING = FORECAST_HEADING
 SCHEMA_VERSION = "cpos-forecast-inputs/1"
+FORECAST_LINES_PIN = "Forecast lines contract R07 v1"
 # The modules are named as the issuer library names them (`credit_os_chips.MODULE_NAMES`; a test
 # compares), because this text is drawn to the reader: no module code, tool or pipeline step.
 LIMIT = (
     "Every figure is arithmetic over inputs the Forward credit model stated; the inputs, not "
     "the arithmetic, are unreviewed. Not analytical review."
+)
+WRITTEN_LIMIT = (
+    "The model grid uses arithmetic over the Forward credit model's stated inputs. "
+    "The calculation record also preserves the module's own forecast lines in their stated "
+    "unit. The inputs and written lines are unreviewed."
 )
 # Owner, 2026-11-11: a forecast works from layer 1 and is better with CP-2G. Without CP-2G the
 # source is CP-1's run-rate block, and the published limit says so.
@@ -54,12 +61,13 @@ UNSTATED_CURRENCY = "USD"
 CURRENCY_CODE = re.compile(r"[A-Z]{3}")
 
 
-def scale_limit(currency: str | None = None) -> str:
+def scale_limit(currency: str | None = None, *, written: bool = False) -> str:
     code = currency or UNSTATED_CURRENCY
+    published = "Calculated figures are" if written else "Every figure here is"
     return (
         f"The forecast inputs state base amounts, amount drivers and facility amounts in {code} "
         "thousands, as Financial foundation prints them (scale 1000); each was divided by 1,000 "
-        f"before any calculation. Every figure here is {code} millions."
+        f"before any calculation. {published} {code} millions."
     )
 
 
@@ -129,6 +137,76 @@ class Span(Contract):
     end: str
 
 
+ForecastMetric = Literal[
+    "revenue",
+    "cost_of_sales",
+    "gross_profit",
+    "operating_expenses",
+    "ebitda",
+    "add_backs",
+    "adjusted_ebitda",
+    "depreciation_amortisation",
+    "ebit",
+    "cash_interest",
+    "tax",
+    "working_capital",
+    "capex",
+    "fcf",
+    "dividends",
+    "debt_repayment",
+    "closing_cash",
+    "closing_debt",
+]
+FORECAST_METRICS = get_args(ForecastMetric)
+LineText = Annotated[str, Field(min_length=1, max_length=400, pattern=r"^[^\r\n]*\S[^\r\n]*$")]
+LineAmount = Annotated[str, Field(pattern=r"^-?[0-9]{1,12}(\.[0-9]{1,12})?$")]
+
+
+class WrittenLine(Contract):
+    amount: LineAmount | None
+    basis: LineText | None = None
+    reason: LineText | None = None
+
+    @model_validator(mode="after")
+    def supported(self) -> "WrittenLine":
+        if self.amount is None and self.reason is not None and self.basis is None:
+            return self
+        if self.amount is not None and self.basis is not None and self.reason is None:
+            return self
+        raise ValueError("state an amount with its basis, or null with the reason")
+
+
+class WrittenYear(Contract):
+    case: Literal["REFERENCE", "UPSIDE", "DOWNSIDE_DRIVERS", "DOWNSIDE"]
+    year: Annotated[int, Field(ge=1000, le=9999)]
+    lines: dict[ForecastMetric, WrittenLine]
+    business_units: Annotated[dict[LineText, WrittenLine], Field(max_length=40)]
+    business_units_reason: LineText | None = None
+    cost_label: LineText | None = None
+
+    @model_validator(mode="after")
+    def complete(self) -> "WrittenYear":
+        missing = [metric for metric in FORECAST_METRICS if metric not in self.lines]
+        if missing:
+            raise ValueError(f"state every forecast line, including {', '.join(missing)}")
+        if bool(self.business_units) == (self.business_units_reason is not None):
+            raise ValueError("state business-unit revenue or give a reason for an empty object")
+        labels = {name.strip().casefold() for name in self.business_units}
+        if len(labels) != len(self.business_units):
+            raise ValueError("business-unit names must be unique")
+        return self
+
+
+WrittenYears = Annotated[tuple[WrittenYear, ...], Field(min_length=3, max_length=12)]
+
+
+class WrittenForecast(Contract):
+    """Forecast lines as carried by forecast_exact.json, in their original currency and scale."""
+
+    unit: Annotated[str, Field(pattern=r"^[A-Z]{3} (millions|thousands)$")]
+    years: WrittenYears
+
+
 class ForecastInputs(Contract):
     schema_version: str = Field(pattern=re.escape(SCHEMA_VERSION))
     base: dict[str, Operand]
@@ -141,6 +219,7 @@ class ForecastInputs(Contract):
     scale: Literal[1, 1000] | None = None
     currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")] | None = None
     scope_limits: tuple[str, ...]
+    forecast_lines: WrittenYears | None = None
 
     @model_validator(mode="after")
     def consistent(self) -> "ForecastInputs":
@@ -164,6 +243,26 @@ class ForecastInputs(Contract):
             raise ValueError("`currency` is stated with `scale`: state both or neither")
         return self
 
+    @model_validator(mode="after")
+    def written_coordinates(self) -> "ForecastInputs":
+        if self.forecast_lines is None:
+            return self
+        cases = ["REFERENCE"]
+        for case, present in (
+            ("UPSIDE", self.upside_drivers),
+            ("DOWNSIDE_DRIVERS", self.downside_drivers),
+            ("DOWNSIDE", self.downside_shock),
+        ):
+            if present is not None:
+                cases.append(case)
+        expected = {(case, span.year) for case in cases for span in self.years}
+        written = {(entry.case, entry.year) for entry in self.forecast_lines}
+        if written != expected or len(written) != len(self.forecast_lines):
+            raise ValueError(
+                "forecast_lines must contain exactly one entry per case and fiscal year"
+            )
+        return self
+
 
 def _block(text: str, source: str = "CP-2G") -> str:
     lines = text.replace("\r\n", "\n").split("\n")
@@ -179,6 +278,26 @@ def _block(text: str, source: str = "CP-2G") -> str:
     if len(found) != 1 or "\n".join(body).count("```") != 2:
         raise ValueError(f"{source}: `{HEADING}` needs exactly one fenced json block")
     return str(found[0])
+
+
+def coverage_periods(text: str) -> tuple[str, ...]:
+    """The first two fiscal years as stated in the CP-2G inputs block, including a declined run."""
+    try:
+        raw = json_object(_block(text))
+    except ValueError:
+        return ()
+    years = None if raw is None else raw.get("years")
+    if not isinstance(years, list) or len(years) < 2:
+        return ()
+    first, second = (entry.get("year") if isinstance(entry, dict) else None for entry in years[:2])
+    if (
+        isinstance(first, int)
+        and isinstance(second, int)
+        and 1000 <= first < 9999
+        and second == first + 1
+    ):
+        return f"FY{first}E", f"FY{second}E"
+    return ()
 
 
 def _printed(text: str, amount: str) -> bool:
@@ -439,6 +558,8 @@ def _declined(document: dict[str, object], source: str) -> None:
         for d in drivers.values()
     ):
         return
+    if document.get("forecast_lines") is not None:
+        raise ValueError(f"{source}: omit `forecast_lines` when declining to forecast")
     limits = document.get("scope_limits")
     why = limits[0] if isinstance(limits, list) and limits and isinstance(limits[0], str) else ""
     why = why if len(why) <= 200 else why[:197] + "..."
@@ -700,26 +821,15 @@ def _check_flow_period(inputs: ForecastInputs, cp1_text: str, source: str) -> No
         )
 
 
-def parse(source_text: str, cp1_text: str, source: str = "CP-2G") -> ForecastInputs:
+def parse(
+    source_text: str, cp1_text: str, source: str = "CP-2G", *, require_lines: bool = False
+) -> ForecastInputs:
     """The validated inputs block; ValueError names the first thing wrong with it. `source` is
     the module that wrote the block: CP-2G, or CP-1 for a layer-1 forecast (base operands and
     run-rate drivers only: no shock and no cases)."""
     if source not in SOURCES:
         raise ValueError(f"{source}: is not a forecast source")
-    document = json_object(_block(source_text, source))
-    if document is None:
-        raise ValueError(f"{source}: the forecast inputs block is not a bounded JSON object")
-    _declined(document, source)
-    stated = _to_millions(document, source)
-    try:
-        inputs = ForecastInputs.model_validate_json(exact_json(document))
-    except ValidationError as error:
-        issues = shape_issues(error)
-        if len(issues) <= 3:
-            raise ValueError(f"{source}: forecast inputs: {'; '.join(issues)}") from error
-        raise ValueError(
-            f"{source}: forecast inputs: {len(issues)} problems; first: {'; '.join(issues[:3])}"
-        ) from error
+    inputs, stated = _stated_block(source_text, source, require_lines)
     if source == "CP-1" and (
         inputs.downside_shock or inputs.upside_drivers or inputs.downside_drivers
     ):
@@ -750,6 +860,50 @@ def parse(source_text: str, cp1_text: str, source: str = "CP-2G") -> ForecastInp
         # never checked there, so it is withheld here rather than labelled USD.
         raise ValueError("the forecast inputs state `scale` but not `currency`")
     return inputs
+
+
+def _stated_block(
+    source_text: str, source: str, require_lines: bool
+) -> tuple[ForecastInputs, dict[str, str]]:
+    """The block as its own shape allows it, before any check against CP-1: the inputs in
+    millions, and the texts stated in thousands by slot name."""
+    block = _block(source_text, source)
+    document = json_object(block)
+    if document is None:
+        raise ValueError(f"{source}: the forecast inputs block is not a bounded JSON object")
+    _declined(document, source)
+    _check_written_contract(document, source, require_lines)
+    if document.get("forecast_lines") is not None:
+        json.loads(block, object_pairs_hook=_unique_forecast_keys)
+    stated = _to_millions(document, source)
+    try:
+        inputs = ForecastInputs.model_validate_json(exact_json(document))
+    except ValidationError as error:
+        issues = shape_issues(error)
+        if len(issues) <= 3:
+            raise ValueError(f"{source}: forecast inputs: {'; '.join(issues)}") from error
+        raise ValueError(
+            f"{source}: forecast inputs: {len(issues)} problems; first: {'; '.join(issues[:3])}"
+        ) from error
+    return inputs, stated
+
+
+def _check_written_contract(document: dict[str, Any], source: str, required: bool) -> None:
+    if document.get("forecast_lines") is None:
+        if required:
+            raise ValueError("CP-2G: add `forecast_lines` with a basis or reason for each line")
+        return
+    if source != "CP-2G":
+        raise ValueError(f"{source}: only CP-2G states `forecast_lines`")
+    if document.get("currency") is None or document.get("scale") is None:
+        raise ValueError(f"{source}: `forecast_lines` require the block's `currency` and `scale`")
+
+
+def _unique_forecast_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    keys = dict(pairs)
+    if len(keys) != len(pairs):
+        raise ValueError("CP-2G: forecast inputs must not repeat a JSON key")
+    return keys
 
 
 def _check_facilities(
@@ -930,6 +1084,14 @@ def _stated(key: str, case: CaseDrivers | None) -> dict[str, object]:
     return {} if case is None else {key: case.model_dump(mode="json", exclude_none=True)}
 
 
+def _written_forecast(inputs: ForecastInputs) -> dict[str, object]:
+    if inputs.forecast_lines is None:
+        return {}
+    size = "thousands" if inputs.scale == 1000 else "millions"
+    stated = WrittenForecast(unit=f"{inputs.currency} {size}", years=inputs.forecast_lines)
+    return {"written_forecast": stated.model_dump(mode="json")}
+
+
 def _plain_amount(amount: Decimal) -> str:
     return format(amount.normalize(), "f")
 
@@ -1026,13 +1188,11 @@ def _with_remainder(
         )
 
 
-def model_files(
-    cp1: bytes, handoff: bytes, source: str = "CP-2G", *, history: bool = False
-) -> dict[str, bytes]:
-    """The five files `credit_os/cashflow.py` reads for a model, from the CP-1 handoff and the
-    forecast source's (CP-2G's, or CP-1's own for a layer-1 forecast: then `handoff` is `cp1`)."""
-    inputs = parse(handoff.decode("utf-8"), cp1.decode("utf-8"), source)
-    currency = inputs.currency or _cp1_currency(cp1.decode("utf-8")) or UNSTATED_CURRENCY
+def _computed(
+    inputs: ForecastInputs,
+) -> tuple[cp2g.Operands, dict[str, cp2g.CaseForecast], Schedule | None]:
+    """Every case the inputs state, computed: what is published and what acceptance reconciles
+    CP-2G's written ratios with."""
     operands = cp2g.Operands(
         **{
             key: cp2g.Val(None if o.amount is None else Decimal(o.amount), o.reason)
@@ -1057,20 +1217,41 @@ def model_files(
             stress_basis,
             (Decimal(shock.ebitda_decline), Decimal(shock.rate_increase)),
         )
-    facilities = inputs.facilities
-    plan = None if facilities is None else schedule(facilities)
+    plan = None if inputs.facilities is None else schedule(inputs.facilities)
     totals = None if plan is None else plan.totals()
-    remainder = _unallocated(operands.debt.amount, facilities)
-    outputs = {}
+    remainder = _unallocated(operands.debt.amount, inputs.facilities)
+    results = {}
     for case, (submitted, shock_pair) in cases.items():
         drivers = cp2g.Drivers.from_submission(submitted)
-        result = cp2g.forecast(
+        results[case] = cp2g.forecast(
             operands=operands,
             drivers=drivers,
             shock=shock_pair,
             schedule=_with_remainder(totals, remainder, drivers.interest_rate),
         )
-        outputs[case] = {
+    return operands, results, plan
+
+
+def calculated_cases(text: str) -> dict[str, list[dict[str, dict[str, str | None]]]]:
+    """Each case's years as `model_files` would publish their cells, from CP-2G's inputs block
+    alone; ValueError when the block supports no calculation (a declined forecast included).
+    The checks of the block against CP-1 are `parse`'s."""
+    inputs, _ = _stated_block(text, "CP-2G", False)
+    _, results, _ = _computed(inputs)
+    return {case: [_published(y) for y in result.years] for case, result in results.items()}
+
+
+def model_files(
+    cp1: bytes, handoff: bytes, source: str = "CP-2G", *, history: bool = False
+) -> dict[str, bytes]:
+    """The five files `credit_os/cashflow.py` reads for a model, from the CP-1 handoff and the
+    forecast source's (CP-2G's, or CP-1's own for a layer-1 forecast: then `handoff` is `cp1`)."""
+    inputs = parse(handoff.decode("utf-8"), cp1.decode("utf-8"), source)
+    currency = inputs.currency or _cp1_currency(cp1.decode("utf-8")) or UNSTATED_CURRENCY
+    operands, results, plan = _computed(inputs)
+    facilities = inputs.facilities
+    outputs = {
+        case: {
             "years": [
                 {
                     "year": span.year,
@@ -1081,6 +1262,8 @@ def model_files(
                 for span, year in zip(inputs.years, result.years, strict=True)
             ]
         }
+        for case, result in results.items()
+    }
     detail, limits = (
         ({}, [])
         if facilities is None or plan is None
@@ -1110,6 +1293,7 @@ def model_files(
                 else {}
             ),
             "outputs": outputs,
+            **_written_forecast(inputs),
             **detail,
             # Written only when the block states `scale`, so a block without it is byte for byte
             # what it was.
@@ -1122,8 +1306,12 @@ def model_files(
                 }
             ),
             "scope_limits": [
-                LIMIT if source == "CP-2G" else LAYER1_LIMIT,
-                *([scale_limit(currency)] if inputs.scale == 1000 else []),
+                _publication_limit(source, inputs),
+                *(
+                    [scale_limit(currency, written=inputs.forecast_lines is not None)]
+                    if inputs.scale == 1000
+                    else []
+                ),
                 *inputs.scope_limits,
                 *limits,
             ],
@@ -1168,3 +1356,9 @@ def model_files(
         "calculation.json": calculation,
         "quarter.md": b"No quarter handoff in this run.\n",
     }
+
+
+def _publication_limit(source: str, inputs: ForecastInputs) -> str:
+    if inputs.forecast_lines is not None:
+        return WRITTEN_LIMIT
+    return LIMIT if source == "CP-2G" else LAYER1_LIMIT

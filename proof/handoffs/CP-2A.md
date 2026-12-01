@@ -2,20 +2,24 @@
 
 ### Bottom line
 
+Lead: One item was observed
 The synthetic issuer shows one observed item.
 
 ### Key findings
 
+Lead: Interest cover is thin at 3.1x
 The synthetic issuer's cover is thin at 3.1x.
 Basis: annual.txt, page 2
 
 ### Contrary evidence and what would change the view
 
+Lead: A USD 1,250 million refinancing would change the view
 Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 
 ### Limitations
 
-- Synthetic data only in the cp two a case, so no conclusion carries weight.
+- Lead: The synthetic evidence supports no conclusion
+  Synthetic data only in the cp two a case, so no conclusion carries weight.
 
 ### Map: stress scenario
 
@@ -140,6 +144,20 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | Item | Value |
 | --- | --- |
 | Observed | Not supplied: nothing to report |
+
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| stressed net leverage (Control (unstressed)) | LTM to 2025-03-31 | 1.25 | x | T2DS.4; Filing p.1 |
+| interest cover (Control (unstressed)) | LTM to 2025-03-31 | 3.10 | x | T2DS.4 all-in cover; Filing p.1 |
+| FCF / debt (Control (unstressed)) | LTM to 2025-03-31 | Not supplied: the handoff does not state FCF / debt | fraction | T2DS.4 |
+| stressed net leverage (Cost shock) | LTM to 2025-03-31 | 1.30 | x | T2DS.4; Filing p.1 |
+| interest cover (Cost shock) | LTM to 2025-03-31 | 2.00 | x | T2DS.4 all-in cover; Filing p.1 |
+| FCF / debt (Cost shock) | LTM to 2025-03-31 | Not supplied: the handoff does not state FCF / debt | fraction | T2DS.4 |
+| stressed net leverage (Cost and rate shock) | LTM to 2025-03-31 | Not supplied: net debt is missing | x | T2DS.4; Filing p.1 |
+| interest cover (Cost and rate shock) | LTM to 2025-03-31 | 1.40 | x | T2DS.4 all-in cover; Filing p.1 |
+| FCF / debt (Cost and rate shock) | LTM to 2025-03-31 | Not supplied: the handoff does not state FCF / debt | fraction | T2DS.4 |
 
 ## Calculations
 

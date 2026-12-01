@@ -150,7 +150,6 @@ it("leads CP-1 with the module's own bottom line, not a sentence the app wrote",
   };
   render(<Modules {...props} />);
   expect(screen.queryByText(/Lease-adjusted gross leverage is/)).toBeNull();
-  fireEvent.click(screen.getByText("Bottom line", { selector: "summary" }));
   expect(screen.getByText(lead)).toBeVisible();
 });
 
@@ -203,7 +202,6 @@ it("places a published zero and its confidence band in the module header with a 
   expect(header.getByRole("group", { name: "Confidence score" })).toHaveTextContent("0 / 100");
   expect(score.getByText("Insufficient Information")).toBeVisible();
   expect(screen.queryByText("Confidence score")).toBeNull();
-  fireEvent.click(header.getByText("Bottom line", { selector: "summary" }));
   expect(header.getByText("Reported liquidity covers the next payment.")).toBeVisible();
   expect(header.getByRole("button", { name: "Show sources for the bottom line" })).toBeVisible();
   fireEvent.click(score.getByRole("button", { name: "Show sources for the confidence score" }));
@@ -280,14 +278,21 @@ afterEach(cleanup);
 const CODE = /\(CP-[A-Za-z0-9]+\)/;
 type Sections = OutputEntry["sections"];
 
+// These cases exercise generic passage rendering on a module without a fixed template.
 function renderSections(sections: Sections, extra: Partial<OutputEntry["output"]> = {}) {
   const entry = output("c", true);
-  entry.output = { ...entry.output, module: "CP-2", ...extra };
+  const module = "CP-2B";
+  entry.output = { ...entry.output, module, ...extra };
   entry.sections = sections;
   const props = fixture([]);
-  props.view.modules[0] = { ...props.view.modules[0], outputs: [entry] } as View["modules"][number];
+  props.view.modules[0] = {
+    id: module,
+    name: "Credit analysis",
+    state: "Delivered",
+    outputs: [entry],
+  };
   props.view.entries = [entry];
-  return render(<Modules {...props} module="CP-2" />);
+  return render(<Modules {...props} module={module} />);
 }
 
 const FINDINGS: Sections[number] = { heading: "Findings", level: 2, line: 1, blocks: [] };
@@ -455,7 +460,6 @@ it("draws the reader passages in order and a gap for the missing one", () => {
   ]);
   // The header carries the bottom line under the module's name; the passages follow in the owed order.
   const header = screen.getByRole("region", { name: "Credit analysis" });
-  fireEvent.click(within(header).getByText("Bottom line", { selector: "summary" }));
   expect(within(header).getByText("Bottom line says so.")).toBeVisible();
   const regions = ["Key findings", CONTRARY, "Limitations of this module"].map((name) =>
     screen.getByRole("region", { name }),

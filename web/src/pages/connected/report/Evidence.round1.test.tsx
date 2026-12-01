@@ -55,7 +55,7 @@ it("refuses a line inside a section written for another module", () => {
 });
 
 it("names the handoff index entry for the run's pathway", () => {
-  draw(undefined, "credit_screening", "CP-L10");
+  draw("trace", "credit_screening", "CP-L10");
   expect(screen.getByRole("link", { name: "Credit screening" })).toBeInTheDocument();
   expect(screen.queryByText("Short credit snapshot")).toBeNull();
 });

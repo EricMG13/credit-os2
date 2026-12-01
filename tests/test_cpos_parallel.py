@@ -867,9 +867,10 @@ def test_cp8_runs_last_and_alone_at_width_two(tmp_path):
     """A lite run with an earlier lite run listed plans CP-8 last. At width 2 CP-1 and CP-1A are
     in flight together, and CP-8 starts only when every other module is accepted, with nothing
     else in flight, and is delivered. Synthetic answers: this proves the wiring, not analysis."""
+    from canned_r07_tables import current_answer
     from library_fixtures import make_run
     from test_changes import PRIOR_TABLES, cp8_answer
-    from test_cpos_launch import LITE_MODULES, answer, context_file, issuer_folder
+    from test_cpos_launch import LITE_MODULES, context_file, issuer_folder
 
     root = tmp_path / "ws"
     make_run(
@@ -917,7 +918,7 @@ def test_cp8_runs_last_and_alone_at_width_two(tmp_path):
                 for m, raw in task.handoffs.items()
             },
         }
-        text = cp8_answer(context) if task.module_id == "CP-8" else answer(context, routes)
+        text = cp8_answer(context) if task.module_id == "CP-8" else current_answer(context, routes)
         with lock:
             flying.discard(task.module_id)
         return text.encode()

@@ -1,0 +1,161 @@
+import { PartDonut } from "@/components/chart/PartDonut";
+import { displayNumber } from "@/utils/displayNumber";
+import { periodLabel } from "@/utils/periodLabel";
+import type { Table } from "../../publishedReport";
+import { readBusinessMix, revenueMovement } from "./businessMix";
+import { LeadFigure, LeadGap, Trace } from "./parts";
+import { sourceOf, writtenTable } from "./written";
+
+type Href = (line?: number) => string;
+type Mix = ReturnType<typeof readBusinessMix>;
+
+const COLORS = [
+  "var(--color-chart-1)",
+  "var(--color-chart-2)",
+  "var(--color-chart-3)",
+  "var(--color-chart-4)",
+  "var(--color-chart-5)",
+  "var(--color-chart-6)",
+];
+
+const color = (index: number) => COLORS[index % COLORS.length] ?? COLORS[0] ?? "currentColor";
+const moneyLabel = ({ figure, currency, approximate }: NonNullable<Mix["total"]>["amount"]) =>
+  `${approximate ? "≈" : ""}${displayNumber(figure, `${currency} millions`)}`;
+
+function MixGap({ children }: { children: string }) {
+  return <p className="text-small text-text-secondary">{children}</p>;
+}
+
+function SegmentGrowth({ segments, href }: { segments: Mix["segments"]; href: Href }) {
+  const comparisons = segments.map((row) => ({ row, change: revenueMovement(row) }));
+  const scale = Math.max(1, ...comparisons.map(({ change }) => Math.abs(change?.growth ?? 0)));
+  return (
+    <section
+      aria-label="Segment revenue growth"
+      className="grid gap-2 border-t border-border-hairline pt-4"
+    >
+      <h4 className="text-small font-medium text-text-primary">Segment revenue growth</h4>
+      {comparisons.length ? (
+        <ul className="grid min-w-0">
+          {comparisons.map(({ row, change }) => (
+            <li
+              key={row.line}
+              className="grid min-w-0 grid-cols-[minmax(96px,1fr)_minmax(56px,2fr)_auto_auto] items-center gap-2 border-b border-border-hairline py-1 text-small"
+            >
+              <span>{row.label}</span>
+              <span aria-hidden="true" className="relative h-2 rounded-sm bg-surface-subtle">
+                {change && change.growth !== 0 && (
+                  <span
+                    className={
+                      change.growth > 0
+                        ? "absolute left-1/2 h-full rounded-sm bg-better-mark"
+                        : "absolute right-1/2 h-full rounded-sm bg-worse-mark"
+                    }
+                    style={{ width: `${String((Math.abs(change.growth) / scale) * 50)}%` }}
+                  />
+                )}
+                <span className="absolute left-1/2 h-full border-l border-border-strong" />
+              </span>
+              <span className="text-right tabular-nums">{change?.text ?? "–"}</span>
+              <Trace href={href(row.line)} name={`${row.label} revenue growth`} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <MixGap>No comparable segment amounts were stated.</MixGap>
+      )}
+    </section>
+  );
+}
+
+function MixFigures({ data, href }: { data: Mix; href: Href }) {
+  const { total, markets, segments } = data;
+  const segmentParts = segments.map(({ label: name, amount }, index) => ({
+    name,
+    amount: amount.value,
+    display: moneyLabel(amount),
+    color: color(index),
+  }));
+  return (
+    <div className="grid min-w-0 gap-5">
+      <div className="grid min-w-0 gap-5 min-[1280px]:grid-cols-2">
+        <section aria-label="Revenue by segment" className="min-w-0">
+          <h4 className="mb-2 text-small font-medium text-text-primary">By segment</h4>
+          {total && segmentParts.length ? (
+            <PartDonut
+              parts={segmentParts}
+              total={total.amount.value}
+              display={periodLabel(total.period)}
+              centerLabel="Segments"
+            />
+          ) : (
+            <MixGap>The handoff does not state a complete segment mix.</MixGap>
+          )}
+        </section>
+        <section aria-label="Revenue by end market" className="min-w-0">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h4 className="text-small font-medium text-text-primary">By end market</h4>
+            {markets && <Trace href={href(markets.line)} name="End-market mix" />}
+          </div>
+          {markets ? (
+            <PartDonut
+              parts={markets.parts.map(({ name, figure }, index) => ({
+                name,
+                amount: Number(figure),
+                display: `${markets.approximately ? "≈" : ""}${displayNumber(figure, "%")}`,
+                color: color(index),
+              }))}
+              total={100}
+              display={periodLabel(markets.period)}
+              centerLabel="End markets"
+            />
+          ) : (
+            <MixGap>The handoff does not state a complete end-market split.</MixGap>
+          )}
+        </section>
+      </div>
+      <SegmentGrowth segments={segments} href={href} />
+    </div>
+  );
+}
+
+export function BusinessRevenueMix({
+  register,
+  href,
+}: {
+  register: Table | undefined;
+  href: Href;
+}) {
+  if (!register)
+    return (
+      <LeadGap
+        span={12}
+        label="Revenue mix"
+        title="Revenue mix"
+        reason="This page could not read the revenue mix."
+      />
+    );
+  const data = readBusinessMix(register);
+  const { total } = data;
+  const movement = total && revenueMovement(total);
+  return (
+    <LeadFigure
+      span={12}
+      label="Revenue mix"
+      title={
+        <>
+          Revenue mix
+          {total && (
+            <span className="ml-3 inline-flex flex-wrap items-baseline gap-x-2 text-small text-text-secondary">
+              <strong className="text-body text-text-primary">{moneyLabel(total.amount)}</strong>
+              {movement && <span>{movement.text}</span>}
+            </span>
+          )}
+        </>
+      }
+      trace={<Trace href={href(total?.line ?? register.line)} name="Revenue mix" />}
+      table={writtenTable(sourceOf(register), href)}
+      figure={<MixFigures data={data} href={href} />}
+    />
+  );
+}

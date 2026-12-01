@@ -88,23 +88,21 @@ it("keeps the handoff downloads on Record", () => {
   );
 });
 
-it.each(["summary", "trace"])(
-  "lists the handoffs on %s as links to read, and sends hashes and downloads to Record",
-  (target) => {
-    show(target);
-    const handoffs = within(screen.getByRole("region", { name: "Handoffs" }));
-    expect(handoffs.getByRole("link", { name: "Financial foundation" })).toHaveAttribute(
-      "href",
-      expect.stringMatching(/^\/report\/case#evidence\//) as string,
-    );
-    expect(
-      handoffs.getByRole("link", { name: "Hashes and downloads are on Record" }),
-    ).toHaveAttribute("href", "#evidence/record/files");
-    // Machinery of the Record tab: no hash table and no download offer on these two.
-    expect(handoffs.queryByRole("table")).toBeNull();
-    expect(screen.queryByRole("link", { name: "Download all handoffs" })).toBeNull();
-  },
-);
+it("keeps the legacy handoff index and points to Audit for hashes and downloads", () => {
+  show("trace");
+  const handoffs = within(screen.getByRole("region", { name: "Handoffs" }));
+  expect(handoffs.getByRole("link", { name: "Financial foundation" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/^\/report\/case#evidence\//) as string,
+  );
+  expect(handoffs.getByRole("link", { name: "Hashes and downloads are in Audit" })).toHaveAttribute(
+    "href",
+    "#evidence/record/files",
+  );
+  // Machinery of the Record tab: no hash table and no download offer on these two.
+  expect(handoffs.queryByRole("table")).toBeNull();
+  expect(screen.queryByRole("link", { name: "Download all handoffs" })).toBeNull();
+});
 
 it("shows existing original model and calculation offers after the run record", async () => {
   show("record/CP-1");

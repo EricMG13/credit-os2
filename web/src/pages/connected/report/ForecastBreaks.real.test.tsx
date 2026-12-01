@@ -1,6 +1,6 @@
 // Verbatim excerpts of a real CP-2A handoff (offline replay of an issuer run): T2DS.1 and T2DS.4.
 // Expected strings are typed from that handoff, not computed.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { ReportView } from "../reportView";
 import { WhatBreaks } from "./ForecastBreaks";
@@ -102,27 +102,32 @@ function renderReal() {
 
 const stress = () => within(screen.getByRole("group", { name: "Point-in-time stress" }));
 
-it("states a bare fraction in a measure with no unit as written, never as not calculated", () => {
+function stressPane() {
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Point-in-time stress" })).getByRole("button", {
+      name: /^Sources/iu,
+    }),
+  );
+  return within(screen.getByRole("dialog"));
+}
+
+it("draws a declared fraction as percent and keeps the exact written fraction in the trace", () => {
   renderReal();
   const part = stress();
-  for (const text of FRACTIONS) {
-    expect(part.getByText(new RegExp(text.replace(/[.-]/g, "\\$&")))).toBeInTheDocument();
-  }
-  expect(part.queryByText(/not stated/i)).toBeNull();
+  for (const text of ["7.6%", "4.4%", "–0.3%"])
+    expect(part.getByText(text, { exact: true })).toBeVisible();
   expect(part.queryByText(/not calculated/i)).toBeNull();
-  const reading = part.getByRole("img").getAttribute("aria-label") ?? "";
-  expect(reading).not.toMatch(/not calculated/i);
-  expect(reading).toContain(`FCF / debt, fraction ${FRACTIONS[0] ?? ""}`);
+  const pane = stressPane();
+  for (const text of FRACTIONS)
+    expect(pane.getByText(new RegExp(text.replace(/[.-]/g, "\\$&")))).toBeVisible();
 });
 
-it("names each case by the module's own words and classification, so the control is not a stress", () => {
+it("names each case and holds its written classification in the source pane", () => {
   renderReal();
-  const part = stress();
-  const reading = part.getByRole("img").getAttribute("aria-label") ?? "";
+  const reading = stress().getByRole("img").getAttribute("aria-label") ?? "";
   expect(reading).not.toMatch(/Case \d/);
   expect(reading).toContain("shipment/mix stress");
-  expect(part.getByText(/control: Control, not a forecast\./i)).toBeInTheDocument();
-  expect(
-    part.getByText(/shipment\/mix stress: .*Analyst Interpretation; Medium/),
-  ).toBeInTheDocument();
+  const pane = stressPane();
+  expect(pane.getByText(/control: Control, not a forecast\./i)).toBeVisible();
+  expect(pane.getByText(/shipment\/mix stress: .*Analyst Interpretation; Medium/)).toBeVisible();
 });

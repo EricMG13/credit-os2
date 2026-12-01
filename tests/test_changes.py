@@ -2024,7 +2024,7 @@ PRIOR_TABLES = (
     "| Period | Cash | Undrawn committed facilities | Reporting unit | Basis and limitation |\n"
     "| --- | --- | --- | --- | --- |\n| FY2023 | 300 | 450 | US$m | Earlier basis. |\n"
 )
-LIMITATION_LINE = re.compile(r"^- (Synthetic data only in the .*)$", re.MULTILINE)
+LIMITATION_LINE = re.compile(r"^(?:- |  )(Synthetic data only in the .*)$", re.MULTILINE)
 
 
 def cp8_answer(context: dict) -> str:
@@ -2040,6 +2040,7 @@ def cp8_answer(context: dict) -> str:
         "",
         "### Bottom line",
         "",
+        "Lead: Credit metrics improved since the earlier run",
         (
             "Credit metrics improved since the earlier run, which eases creditor exposure, "
             "and the change is the issuer's, not the analysis'."
@@ -2047,6 +2048,7 @@ def cp8_answer(context: dict) -> str:
         "",
         "### Key findings",
         "",
+        "Lead: Leverage fell from 4.20x to 2.80x",
         "Leverage fell from 4.20x to 2.80x because a new period was reported.",
         "",
         "### Cross-run trajectory & summary",
@@ -2059,11 +2061,13 @@ def cp8_answer(context: dict) -> str:
         "",
         "### Contrary evidence and what would change the view",
         "",
+        "Lead: Weaker cash would change the view",
         "Nothing in the comparison contradicts the view; a weaker cash position would.",
         "",
         "### Limitations",
         "",
-        "- The earlier run was in the earlier format, so wording differences are not compared.",
+        "- Lead: Earlier wording is not compared",
+        "  The earlier run was in the earlier format, so wording differences are not compared.",
         "",
         "### What changed: the issuer",
         "",

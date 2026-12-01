@@ -1,3 +1,6 @@
+import { displayNumber } from "@/utils/displayNumber";
+import { periodLabel } from "@/utils/periodLabel";
+import { containsReference, readerText } from "../publishedReport";
 import { items, record, word } from "../visuals/visualData";
 
 const DRIVER_NAMES: Record<string, string> = {
@@ -33,7 +36,8 @@ type Recorded = string | null;
 
 /** The recorded values, each exactly as recorded; null when the case states nothing. */
 function recordedValues(raw: unknown): Recorded[] | null {
-  if (raw === undefined || raw === null) return null;
+  if (raw === undefined || raw === null || (typeof raw === "number" && !Number.isFinite(raw)))
+    return null;
   const blank = (text: Recorded) => text === null || text.trim() === "";
   if (typeof raw === "string" || typeof raw === "number") {
     return blank(String(raw)) ? null : [String(raw)];
@@ -41,7 +45,9 @@ function recordedValues(raw: unknown): Recorded[] | null {
   const values = record(raw).values;
   if (!Array.isArray(values)) return null;
   const recorded = values.map((item: unknown) =>
-    item === null || item === undefined ? null : word(item) || String(item as string | number),
+    typeof item === "string" || (typeof item === "number" && Number.isFinite(item))
+      ? String(item)
+      : null,
   );
   if (recorded.every(blank)) return null;
   return recorded.map((text) => (blank(text) ? null : text));
@@ -53,6 +59,7 @@ function plainDecimal(text: string) {
   if (!parts) return text;
   const digits = `${parts[2] ?? ""}${parts[3] ?? ""}`;
   const point = (parts[2] ?? "").length + Number(parts[4]);
+  if (!Number.isSafeInteger(point) || Math.abs(point) > 10_000) return text;
   const body =
     point <= 0
       ? `0.${"0".repeat(-point)}${digits}`
@@ -215,4 +222,149 @@ export function driverTable(document: Record<string, unknown>, shockName = "Down
     };
   });
   return { years, cases, rows };
+}
+
+export type PlanningCase = "base" | "upside" | "downside" | "all";
+
+export function planningCaseFor(group: string): Exclude<PlanningCase, "all"> | null {
+  if (/^base(?: case)?$/iu.test(group)) return "base";
+  if (/^upside\b/iu.test(group)) return "upside";
+  if (/^downside\b/iu.test(group)) return "downside";
+  return null;
+}
+
+const PLANNING = [
+  { key: "base_drivers", name: "Base", case: "base", shock: false },
+  { key: "upside_drivers", name: "Upside", case: "upside", shock: false },
+  { key: "downside_drivers", name: "Downside drivers", case: "downside", shock: false },
+  { key: SHOCK, name: "Downside shock", case: "downside", shock: true },
+] as const;
+
+const GROUPS = ["Growth and margin", "Cash uses", "Financing"] as const;
+
+function driverGroup(key: string): (typeof GROUPS)[number] {
+  if (["revenue_growth", "ebitda_margin", "ebitda_decline"].includes(key)) return GROUPS[0];
+  if (["interest_rate", "debt_repayment", "rate_increase"].includes(key)) return GROUPS[2];
+  return GROUPS[1];
+}
+
+function planningYears(document: Record<string, unknown>) {
+  const years = items(document.years).map((entry) => {
+    const { year, start, end } = record(entry);
+    const written = typeof year === "number" ? String(year) : word(year);
+    return { written, start: word(start), end: word(end) };
+  });
+  const names = years.map(({ written }) => written);
+  // Preserve input order. Repeated or unreadable year keys cannot own driver values.
+  return years.map((year) => ({
+    ...year,
+    label:
+      /^\d{4}$/u.test(year.written) &&
+      names.indexOf(year.written) === names.lastIndexOf(year.written)
+        ? periodLabel(`FY${year.written}E`)
+        : null,
+  }));
+}
+
+function planningValue(raw: unknown, index: number) {
+  const values = recordedValues(raw);
+  return values?.[typeof raw === "number" || typeof raw === "string" ? 0 : index] ?? null;
+}
+
+function displayDriver(text: Recorded, key: string, unit: string) {
+  if (text === null) return "–";
+  const original = plainDecimal(text.trim());
+  if (containsReference(original)) return "See Evidence";
+  const presentation = displayNumber(original, PERCENT.test(original) ? "" : unit, "table");
+  return FRACTIONS.has(key) && PERCENT.test(original)
+    ? displayNumber(original.replace(/\s*%$/u, ""), "%", "table")
+    : readerText(presentation);
+}
+
+export type DownsideInputs = "drivers" | "shock" | "shock-own" | "unresolved";
+
+export function planningGrid(
+  document: Record<string, unknown>,
+  selection: PlanningCase,
+  downside?: DownsideInputs,
+) {
+  const years = planningYears(document);
+  const sources = PLANNING.map(({ key, ...item }) => ({
+    ...item,
+    key,
+    drivers: record(document[key]),
+  })).filter(({ case: name, shock, drivers }) => {
+    if (!Object.values(drivers).some((raw) => recordedValues(raw) !== null)) return false;
+    if (selection !== "downside" || name !== "downside" || downside === undefined) return true;
+    if (downside === "unresolved") return false;
+    return shock ? downside !== "drivers" : downside === "drivers" || downside === "shock-own";
+  });
+  const available = sources.some(({ case: name }) => name === selection);
+  const visible = sources.filter(
+    ({ case: name }) => name === "base" || selection === "all" || name === selection,
+  );
+  const unit = amountUnit(document);
+  const rows = [
+    ...new Set(
+      visible.flatMap(({ drivers, shock }) =>
+        Object.keys(drivers).map((key) => `${shock ? SHOCK : "drivers"}.${key}`),
+      ),
+    ),
+  ].flatMap((id) => {
+    const [kind, key] = id.split(".");
+    if (!key) return [];
+    const shock = kind === SHOCK;
+    const written = visible.filter(
+      (item) => item.shock === shock && recordedValues(item.drivers[key]),
+    );
+    if (!written.length) return [];
+    const base = shock ? undefined : written.find(({ case: name }) => name === "base");
+    const compare = written.filter((item) => item !== base);
+    const fraction = FRACTIONS.has(key);
+    const displayUnit = fraction
+      ? "fraction"
+      : MONEY.has(key) && word(document.currency)
+        ? unit
+        : "";
+    return [
+      {
+        id,
+        name: DRIVER_NAMES[key] ?? key.replaceAll("_", " "),
+        group: driverGroup(key),
+        unit: fraction ? "%" : MONEY.has(key) ? unit : "",
+        shock,
+        inputs: [
+          ...written.map((item) => [item.key, key]),
+          ...(shock
+            ? items(document.scope_limits).flatMap((note, index) =>
+                /downside shock.*cash interest/i.test(word(note))
+                  ? [["scope_limits", String(index)]]
+                  : [],
+              )
+            : []),
+        ],
+        cells: years.map(({ label }, index) => {
+          if (label === null) return { base: "–", changes: [] };
+          const value = planningValue(base?.drivers[key], index);
+          return {
+            base: displayDriver(value, key, displayUnit),
+            changes: compare.flatMap((item) => {
+              const other = planningValue(item.drivers[key], index);
+              return !shock && compareOne(value, other) === "same"
+                ? []
+                : [{ name: item.name, text: displayDriver(other, key, displayUnit) }];
+            }),
+          };
+        }),
+      },
+    ];
+  });
+  return {
+    years,
+    available,
+    groups: GROUPS.map((name) => ({
+      name,
+      rows: rows.filter(({ group }) => group === name),
+    })).filter(({ rows }) => rows.length),
+  };
 }
