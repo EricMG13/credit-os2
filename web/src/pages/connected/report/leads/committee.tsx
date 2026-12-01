@@ -1,16 +1,21 @@
 import { ChevronDown } from "@untitledui/icons";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cx } from "@/utils/cx";
+import type { Table } from "../../publishedReport";
+import { LegacyVisuals } from "../../visuals";
+import { publishedTables } from "../../visuals/visualData";
 import { Tile } from "../overview/Tile";
-import { TableOrCards } from "./parts";
-import { leadHref, registerTable } from "./read";
+import { slotSections } from "./foundation/financialSlots";
+import { TableOrCards, TableRegion, Trace } from "./parts";
+import { chartOf, drawsNothing, leadHref, registerTable } from "./read";
 import { sourceOf, writtenTable } from "./written";
 import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
 import { GapChip } from "./kit/marks";
 import { ledger, ledgerCells, stance, type Conditions, type LedgerRow } from "./committeeData";
-import type { Lead, LeadProps } from "./types";
+import type { Lead, LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
+import { datedSlot, slotPassages } from "./kit/slotContent";
 import { IN_EVIDENCE } from "./kit/reader";
-import { saidText, type Said } from "./validationData";
+import { said, saidText, type Said } from "./validationData";
 
 const VISIBLE_ROWS = 8;
 /** Roughly how many characters fill one line of a ledger cell. */
@@ -131,17 +136,19 @@ function ConditionList({ conditions }: { conditions: Conditions }) {
   );
 }
 
-function StanceTile(props: LeadProps) {
-  const found = stance(props.entry);
-  const stated = found.state === "stated" ? found : null;
-  if (stated === null)
+function StanceTile({ props, found }: { props: LeadProps; found: ReturnType<typeof stance> }) {
+  if (found.state === "gap") {
+    const { reason, line } = found;
     return (
-      <GapTile span={12} label="Committee stance" kicker="Committee stance">
-        {found.state === "gap" && found.reason
-          ? `This page could not read an action bias: ${found.reason}.`
-          : "This page could not read an action bias."}
-      </GapTile>
+      <SlotGap
+        props={props}
+        title="Committee stance"
+        line={line}
+        reason={reason ?? "This page could not read an action bias."}
+      />
     );
+  }
+  const stated = found;
   const conditionRows =
     stated.conditions?.kind === "list"
       ? stated.conditions.items.map((value) => ["Condition", saidText(value)])
@@ -160,7 +167,8 @@ function StanceTile(props: LeadProps) {
         headers: ["Item", "Value"],
         rows: [
           ["Action bias", stated.word],
-          ["Confidence", stated.confidence ?? "Not stated"],
+          ["Confidence", stated.confidence ?? stated.confidenceGap ?? "Not stated"],
+          ...(stated.rationale ? [["Rationale", saidText(stated.rationale)]] : []),
           ...conditionRows,
         ],
       }}
@@ -177,13 +185,15 @@ function StanceTile(props: LeadProps) {
           ) : (
             <GapChip
               reason={
-                stated.source === "sentence"
+                stated.confidenceGap ??
+                (stated.source === "sentence"
                   ? "The module states no confidence."
-                  : "This page could not read a confidence."
+                  : "This page could not read a confidence.")
               }
             />
           )}
         </div>
+        {stated.rationale && <SaidText value={stated.rationale} lines={2} />}
         <ConditionList conditions={stated.conditions} />
       </div>
     </FigureTile>
@@ -191,13 +201,24 @@ function StanceTile(props: LeadProps) {
 }
 
 const LABEL = "text-caption font-medium text-text-tertiary";
+const CHALLENGE_CAPTION = "Cross-examination, one row per challenged point";
+const CHALLENGE_COLUMNS = [
+  "Challenged point",
+  "Evidence for",
+  "Counter-case",
+  "Evidence against",
+  "What would change the view",
+];
 
-function LedgerItem({ row }: { row: LedgerRow }) {
+function LedgerItem({ row, href }: { row: LedgerRow; href: string }) {
   return (
     <li className="cs-lead-committee-row grid min-w-0 gap-3 sm:grid-cols-2">
-      <div className="flex min-w-0 flex-col gap-1 sm:col-span-2" data-cell="point">
-        <p className={LABEL}>Challenged point</p>
-        <SaidText value={row.point} lines={2} className="font-medium" />
+      <div className="flex min-w-0 items-start justify-between gap-2 sm:col-span-2">
+        <div className="flex min-w-0 flex-col gap-1" data-cell="point">
+          <p className={LABEL}>Challenged point</p>
+          <SaidText value={row.point} lines={2} className="font-medium" />
+        </div>
+        <Trace href={href} name={saidText(row.point) || "this challenged point"} />
       </div>
       <div className="flex min-w-0 flex-col gap-1 sm:col-span-2" data-cell="counter">
         <p className={LABEL}>Counter-case</p>
@@ -223,20 +244,29 @@ function LedgerTile({
   props,
   found,
   written,
+  line,
 }: {
   props: LeadProps;
   found: ReturnType<typeof ledger>;
   written: ReturnType<typeof writtenTable>;
+  line?: number;
 }) {
   if (written)
     return (
-      <Tile span={7} label="Challenged points" title="Challenged points" className="self-start">
+      <Tile
+        span={12}
+        label="Challenged points"
+        title="Challenged points"
+        className="self-start"
+        trace={<Trace href={leadHref(props)(line)} name="the cross-examination" />}
+      >
         <TableOrCards label="Challenged points" table={written} />
       </Tile>
     );
   const rows = found.state === "rows" ? found.rows : [];
   const visible = rows.slice(0, VISIBLE_ROWS);
   const rest = rows.slice(VISIBLE_ROWS);
+  const href = leadHref(props);
   const gap =
     found.state === "none"
       ? `This page could not read a cross-examined claim${found.reason ? `: ${found.reason}` : ""}.`
@@ -245,30 +275,41 @@ function LedgerTile({
         : "This page could not read the cross-examination of the credit case.";
   if (found.state !== "rows")
     return (
-      <GapTile span={7} label="Challenged points" kicker="Challenged points">
-        {gap}
-      </GapTile>
+      <SlotGap
+        props={props}
+        title="Challenged points"
+        line={found.state === "none" ? found.line : undefined}
+        reason={gap}
+      />
     );
   return (
     <FigureTile
       props={props}
-      span={7}
+      span={12}
       label="Challenged points"
       kicker="Cross-examination"
       title="Challenged points"
       line={found.line}
       source="the cross-examination"
       table={{
-        caption: "Cross-examination, one row per challenged point",
-        headers: [
-          "Challenged point",
-          "Evidence for",
-          "Counter-case",
-          "Evidence against",
-          "What would change the view",
-        ],
+        caption: CHALLENGE_CAPTION,
+        headers: CHALLENGE_COLUMNS,
         rows: rows.map(ledgerCells),
       }}
+      wrapTable={() => (
+        <TableRegion
+          label={CHALLENGE_CAPTION}
+          table={{
+            head: CHALLENGE_COLUMNS,
+            rows: rows.map((row) => {
+              const [point, ...cells] = ledgerCells(row);
+              const label = point || "Challenged point";
+              return { label, cells, end: <Trace href={href(row.line)} name={label} /> };
+            }),
+            endHeading: "Source",
+          }}
+        />
+      )}
     >
       <div className="flex min-w-0 flex-col gap-4">
         <div data-verdict-gap>
@@ -279,7 +320,7 @@ function LedgerTile({
           aria-label="Challenged points and their cross-examination"
         >
           {visible.map((row) => (
-            <LedgerItem key={row.line} row={row} />
+            <LedgerItem key={row.line} row={row} href={href(row.line)} />
           ))}
         </ol>
         {rest.length > 0 && (
@@ -292,7 +333,7 @@ function LedgerTile({
               aria-label="More challenged points and their cross-examination"
             >
               {rest.map((row) => (
-                <LedgerItem key={row.line} row={row} />
+                <LedgerItem key={row.line} row={row} href={href(row.line)} />
               ))}
             </ol>
           </More>
@@ -302,42 +343,217 @@ function LedgerTile({
   );
 }
 
-/**
- * CP-6: the stance as written, with its conditions, and the challenged points. The portfolio limits
- * and the decision-and-watch events are the frame's (gated on the mandate, with their as-of note
- * and every column), so this lead draws neither. A committee decision with neither readable is one
- * gap tile.
- */
-function Committee(props: LeadProps) {
+function SlotGap({
+  props,
+  title,
+  line,
+  reason,
+}: {
+  props: LeadProps;
+  title: string;
+  line?: number;
+  reason: string;
+}) {
+  return line === undefined ? (
+    <GapTile span={12} label={title} kicker={title}>
+      {reason}
+    </GapTile>
+  ) : (
+    <FigureTile
+      props={props}
+      span={12}
+      label={title}
+      kicker=""
+      title={title}
+      line={line}
+      source={title}
+    >
+      <GapChip reason={reason} />
+    </FigureTile>
+  );
+}
+
+function stanceSlot(props: LeadProps): ModuleSlotContent | null {
+  const found = stance(props.entry);
+  if (found.state === "gap" && found.line === undefined) return null;
+  // The narrative stance remains among the Findings. A structured stance owns its table.
+  const lines = found.state === "stated" && found.source === "sentence" ? [] : [found.line];
+  return {
+    presentation: "tile",
+    indicator: found.state === "gap" ? "gap" : undefined,
+    sectionLines: slotSections(props.entry, lines),
+    content: <StanceTile props={props} found={found} />,
+  };
+}
+
+function challengeSlot(props: LeadProps): ModuleSlotContent | null {
   const { entry } = props;
   const found = ledger(entry);
-  // The module's own cross-examination register under its own headings, as written.
-  const bear =
+  const register =
     found.state === "absent"
       ? registerTable(entry, "T6A.4", ["Bull Claim Attacked", "Bear Counter-Evidence"])
       : undefined;
-  const written = bear && writtenTable(sourceOf(bear), leadHref(props));
-  const nothing = stance(entry).state === "gap" && found.state !== "rows" && !written;
+  const written = register && writtenTable(sourceOf(register), leadHref(props));
+  if (found.state === "absent" && !written) {
+    const placeholder = registerTable(entry, "T6A.4", ["Item", "Value"]);
+    const [row] = placeholder?.rows ?? [];
+    const value = row && said(row.cells[placeholder?.headers.indexOf("Value") ?? -1]);
+    if (placeholder?.rows.length !== 1 || !row || value?.kind !== "gap") return null;
+    return {
+      presentation: "tile",
+      indicator: "gap",
+      sectionLines: slotSections(entry, [row.line]),
+      content: (
+        <SlotGap props={props} title="Challenged points" line={row.line} reason={value.reason} />
+      ),
+    };
+  }
+  const line = register?.line ?? ("line" in found ? found.line : undefined);
+  return {
+    presentation: "tile",
+    indicator: found.state === "rows" || written ? undefined : "gap",
+    sectionLines: slotSections(entry, [line]),
+    content: <LedgerTile props={props} found={found} written={written} line={line} />,
+  };
+}
+
+const LIMITS = "Portfolio limits";
+
+function portfolioSlot(props: LeadProps): ModuleSlotContent | null {
+  const { entry } = props;
+  const chart = chartOf(entry, LIMITS);
+  if (chart.state === "ready" && chart.descriptor.kind === "limits") {
+    return {
+      presentation: "tile",
+      sectionLines: slotSections(entry, [chart.table.line]),
+      content: (
+        <Tile span={12} label={LIMITS} className="cs-mod-card">
+          <LegacyVisuals
+            output={{
+              ...entry.output,
+              charts: [chart.descriptor],
+              chartGaps: [],
+              events: [],
+              maps: [],
+            }}
+            sections={entry.sections}
+            headingLevel="h3"
+            evidenceHref={leadHref(props)}
+          />
+        </Tile>
+      ),
+    };
+  }
+  if (chart.state === "absent") return slotPassages(props, ["chart data: portfolio limits"]);
+
+  const gap =
+    chart.state === "gap"
+      ? entry.output.chartGaps?.find(({ title }) => title === LIMITS)
+      : undefined;
+  const table =
+    "table" in chart ? chart.table : gap && publishedTables(entry.sections).get(gap.table);
+  const limit = said(table?.rows.length === 1 ? table.rows[0]?.[0] : undefined);
+  const reason =
+    chart.state === "gap"
+      ? chart.reason
+      : limit.kind === "gap"
+        ? limit.reason
+        : "The portfolio limits could not be checked against the mandate for this run.";
+  const line = (limit.kind === "gap" ? table?.rowLines?.[0] : table?.line) ?? gap?.table;
+  return {
+    presentation: "tile",
+    indicator: "gap",
+    sectionLines: slotSections(entry, [line]),
+    content: <SlotGap props={props} title={LIMITS} line={line} reason={reason} />,
+  };
+}
+
+const WATCH = "Decision and watch";
+const UNDATED = "Undated decision watchlist";
+
+function watchSlot(props: LeadProps): ModuleSlotContent | null {
+  const dated = datedSlot(props, WATCH, WATCH);
+  const tables = props.entry.sections
+    .filter(({ heading }) => heading.toLowerCase() === UNDATED.toLowerCase())
+    .flatMap(({ blocks }) => blocks.filter((block): block is Table => block.type === "table"));
+  const [only] = tables;
+  const undated = only && tables.length === 1 && writtenTable(sourceOf(only), leadHref(props));
+  if (!undated) return dated;
+  return {
+    presentation: "tile",
+    indicator: dated?.indicator ?? (dated ? undefined : "gap"),
+    sectionLines: [...(dated?.sectionLines ?? []), ...slotSections(props.entry, [only.line])],
+    content: (
+      <div className="grid min-w-0 gap-6">
+        {dated?.presentation === "tile" ? (
+          dated.content
+        ) : dated ? (
+          <Tile label={WATCH} title={WATCH} span={12} className="cs-mod-card">
+            {dated.content}
+          </Tile>
+        ) : (
+          <SlotGap props={props} title={WATCH} reason="not in this run" />
+        )}
+        <Tile label={UNDATED} title={UNDATED} span={12} className="cs-mod-card">
+          <TableOrCards label={UNDATED} table={undated} />
+        </Tile>
+      </div>
+    ),
+  };
+}
+
+const SLOTS: readonly ModuleSlot[] = [
+  {
+    id: "committee-stance",
+    label: "Committee stance",
+    title: "Committee stance",
+    read: stanceSlot,
+  },
+  {
+    id: "challenged-points",
+    label: "Challenged points",
+    title: "Challenged points",
+    read: challengeSlot,
+  },
+  {
+    id: "findings",
+    label: "Findings",
+    title: "Findings",
+    read: (props) =>
+      slotPassages(props, [
+        "key findings",
+        "contrary evidence",
+        "contrary evidence and what would change the view",
+        "committee challenge",
+        "decision and greatest uncertainty",
+        "portfolio posture",
+      ]),
+  },
+  { id: "portfolio-limits", label: LIMITS, title: LIMITS, read: portfolioSlot },
+  { id: "decision-watch", label: WATCH, title: WATCH, read: watchSlot },
+];
+
+/** The standalone lead shares its two decisions with the fixed Modules page. */
+function Committee(props: LeadProps) {
   return (
     <LeadFrame props={props}>
-      {nothing ? (
-        <GapTile span={12} label="Committee decision" kicker="Committee decision">
-          This page could not read the committee decision.
-        </GapTile>
-      ) : (
-        <>
-          <div className="min-w-0 self-start lg:col-span-5">
-            <StanceTile {...props} />
-          </div>
-          <div className="min-w-0 self-start lg:col-span-7">
-            <LedgerTile props={props} found={found} written={written} />
-          </div>
-        </>
-      )}
+      <div className="min-w-0 self-start lg:col-span-5">
+        {stanceSlot(props)?.content ?? (
+          <StanceTile props={props} found={{ state: "gap", reason: null }} />
+        )}
+      </div>
+      <div className="min-w-0 self-start lg:col-span-7">
+        {challengeSlot(props)?.content ?? (
+          <LedgerTile props={props} found={{ state: "absent" }} written={undefined} />
+        )}
+      </div>
     </LeadFrame>
   );
 }
 
-/** This lead draws no typed figure, event lane or map: the frame draws the limits and the events. */
 export const CommitteeLead: Lead = Committee;
 CommitteeLead.draws = [];
+CommitteeLead.slots = SLOTS.map((slot) => ({
+  ...slot,
+  read: (props) => (drawsNothing(props.entry) ? null : slot.read(props)),
+}));
