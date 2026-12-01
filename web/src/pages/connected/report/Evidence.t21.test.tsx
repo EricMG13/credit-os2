@@ -176,8 +176,7 @@ it("draws recorded forecast inputs without the Markdown code fence, values exact
   expect(container.textContent).not.toContain("```");
 });
 
-// C5-010: the Gaps ledger is grouped by stated severity, High first, with a count per group.
-it("groups gaps by severity, High then Medium then Low then unstated, with counts", () => {
+it("sorts recognized severities in order and lists unclassified separately at the end", () => {
   const entry = entryWith("CP-2D", [
     {
       heading: "Gaps",
@@ -201,30 +200,27 @@ it("groups gaps by severity, High then Medium then Low then unstated, with count
     },
   ]);
   renderEvidence([entry], "gaps");
-  const table = screen.getByRole("table");
+  const table = screen.getByRole("table", { name: "Recorded gaps" });
   const order = [...table.querySelectorAll('th[scope="row"]')].map((cell) => cell.textContent);
   expect(order).toEqual([
     "High one",
     "High two",
-    "Medium one",
     "Low one",
+    "Medium one",
     "Low two",
     "Unranked one",
   ]);
-  const groups = [...table.querySelectorAll('th[scope="rowgroup"]')].map(
-    (cell) => cell.textContent,
-  );
-  expect(groups).toEqual(["High2", "Medium1", "Low2", "No severity stated1"]);
+  expect(table.querySelector('th[scope="rowgroup"]')).toBeNull();
 });
 
-// J3-007 (with C5-036): Trace with nothing chosen says how to choose something to trace.
-it("tells the reader how to choose something to trace when nothing is chosen", () => {
+it("keeps the legacy Trace address on Find a figure with a handoff index", () => {
   renderEvidence([entryWith("CP-1", [])], "trace");
-  expect(
-    screen.getByText(
-      "Open a handoff below, or select the source icon beside a finding, row or figure and choose Open in Evidence.",
-    ),
-  ).toBeVisible();
+  expect(screen.getByRole("link", { name: "Find a figure" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  expect(screen.getByRole("link", { name: "Financial foundation" })).toBeVisible();
+  expect(screen.getByRole("searchbox")).toBeVisible();
 });
 
 it("keeps module-written text that only resembles a list marker exactly as written", () => {

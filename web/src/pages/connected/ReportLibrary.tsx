@@ -127,6 +127,10 @@ function readerPageName(tab: Tab, parts: string[], pathway?: string | null) {
   if (tab === "modules" && parts[0] && parts[0] !== "CP-8") return moduleName(parts[0], pathway);
   if (tab === "evidence" && parts[0]) {
     const names: Record<string, string> = {
+      trust: "Trust",
+      find: "Find a figure",
+      missing: "What's missing",
+      audit: "Audit",
       summary: "Summary",
       trace: "Trace",
       sources: "Sources",
@@ -398,6 +402,7 @@ const ReportPage = memo(function ReportPage({
               snapshot={snapshot}
               run={run}
               entries={view.entries}
+              view={view}
               models={view.models}
               target={parts.join("/")}
               mode={mode}

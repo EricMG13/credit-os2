@@ -25,20 +25,13 @@ const entry: OutputEntry = {
   ],
 };
 
-it("draws a High gap as the diamond shape and the word in ink, with no badge colour", () => {
-  const { container } = render(
-    <EvidenceGaps run={{ folder: "case" } as unknown as PublishedRun} entries={[entry]} />,
-  );
-  const shape = container.querySelector("th [data-shape='diamond']");
-  expect(shape).not.toBeNull();
-  const label = shape?.parentElement;
-  expect(label).toHaveTextContent(/^High$/);
-  expect(label).toHaveClass("text-text-primary");
-  expect(label?.outerHTML).not.toMatch(/bg-(error|warning|success|brand)|text-(error|warning)/);
-  expect(screen.getByText("A high gap")).toBeVisible();
+it("draws a High gap as Material in the severity column", () => {
+  render(<EvidenceGaps run={{ folder: "case" } as unknown as PublishedRun} entries={[entry]} />);
+  const row = screen.getByRole("row", { name: /A high gap/ });
+  expect(row.firstElementChild?.textContent).toBe("Material");
 });
 
-it("parses inline severity prefixes when no structured severity was set, sorts most-severe first, and renders ink-only badges", () => {
+it("parses inline severity prefixes when no structured severity was set", () => {
   const inlineEntry: OutputEntry = {
     ...entry,
     sections: [
@@ -61,24 +54,15 @@ it("parses inline severity prefixes when no structured severity was set, sorts m
       },
     ],
   };
-  const { container } = render(
+  render(
     <EvidenceGaps run={{ folder: "case" } as unknown as PublishedRun} entries={[inlineEntry]} />,
   );
-  const heads = [...container.querySelectorAll('th[scope="rowgroup"]')].map(
-    (cell) => cell.textContent,
+  const table = screen.getByRole("table", { name: "Recorded gaps" });
+  const labels = Array.from(
+    table.querySelectorAll("tbody tr"),
+    (row) => row.firstElementChild?.textContent,
   );
-  expect(heads).toEqual(["High1", "Material1", "Medium1", "Low1", "Scope limit1"]);
-  const badges = [...container.querySelectorAll(".cs-severity-ink")];
-  expect(badges.map((node) => node.textContent)).toEqual([
-    "High",
-    "Material",
-    "Medium",
-    "Low",
-    "Scope limit",
-  ]);
-  for (const badge of badges) {
-    expect(badge.outerHTML).not.toMatch(/bg-(error|warning|success|brand)|text-(error|warning)/);
-  }
+  expect(labels).toEqual(["Material", "Material", "Minor", "Minor", "Scope limit"]);
   expect(screen.getByText("Missing maturity schedule.")).toBeVisible();
   expect(screen.getByText("Standalone perimeter only.")).toBeVisible();
 });
@@ -122,14 +106,18 @@ it("orders structured and inline severities deterministically and matches GapCou
         entries={[makeEntry(blocks)]}
       />,
     );
-    const stripLabels = [
-      ...view.container.querySelectorAll('[aria-label="Gaps by severity"] dt'),
-    ].map((node) => node.textContent);
-    const ledgerGroups = [...view.container.querySelectorAll('th[scope="rowgroup"]')].map(
-      (cell) => cell.querySelector(".cs-severity-ink")?.textContent,
+    const headers = Array.from(
+      screen
+        .getByRole("table", { name: "Gap counts by severity and module" })
+        .querySelectorAll("th[scope=col]"),
+      (node) => node.textContent,
     );
-    expect(stripLabels).toEqual(["High", "Material", "Medium", "Low", "Scope limit"]);
-    expect(ledgerGroups).toEqual(["High", "Material", "Low", "Scope limit"]);
+    const rows = Array.from(
+      screen.getByRole("table", { name: "Recorded gaps" }).querySelectorAll("tbody tr"),
+      (row) => row.firstElementChild?.textContent,
+    );
+    expect(headers).toEqual(["Module", "Critical", "Material", "Minor", "Scope limit"]);
+    expect(rows).toEqual(["Material", "Material", "Material", "Minor", "Scope limit"]);
     view.unmount();
   }
 });
