@@ -277,7 +277,7 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
   return <SignalLibraryContext value={value}>{children}</SignalLibraryContext>;
 }
 
-/** Looks up a published Library issuer by normalized name, key, or ticker; returns null when absent or static. */
+/** Looks up the Library issuer linked to a Signal name from /connected/signal-linked; returns null when absent or static. */
 export function useLibraryIssuer(name: string): LibraryIssuerSummary | null {
   const bridge = useContext(SignalLibraryContext);
   if (bridge === null) return null;

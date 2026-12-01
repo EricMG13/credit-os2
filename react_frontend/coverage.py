@@ -572,10 +572,10 @@ def _news(
     `count7d: 0`. The page reads the three latest stories; the 7-day id list is the notifier's
     alone. A Signal store error is logged and sent as `news unavailable` with the rest of the
     reply intact (documented fail-open, as R15-28)."""
-    library = screen_service.library_issuers(market_desk.issuer_identities(snapshot, None))
     try:
+        library = screen_service.library_issuers(market_desk.issuer_identities(snapshot, None))
         found = screen_service.signal_news(signal_root, library, datetime.now(UTC))
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError, StoreError):
         _LOG.exception("Coverage: the Signal store could not be read for News")
         return None, NEWS_UNAVAILABLE
     if found is None:

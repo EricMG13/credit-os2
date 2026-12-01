@@ -329,8 +329,8 @@ def _text(value: object) -> str:
 def issuer_identities(
     publication: dict[str, Any] | None, signal_root: Path | None
 ) -> tuple[MarketIssuer, ...]:
-    """Use the admitted library identity and every Signal issuer linked to it (explicit key or
-    the automatic CIK, ticker, name link; an admin's unlink leaves it out)."""
+    """Use the Library identities plus the explicit Admin links only (R17-15); no automatic
+    link is made, and where both name an identifier the Library identifier wins."""
     if publication is None:
         return ()
     run_index = publication["workspace"]["runs"].values()
@@ -387,7 +387,6 @@ def _signal_identity(
         "" if _plain_cik(cik) in ciks else cik,
         aliases=tuple(a for a in linked.aliases if _folded(a) not in texts),
     )
-    return tuple(issuer for listed in found.values() for issuer in listed)
 
 
 def admin_reply(
