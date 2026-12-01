@@ -1,4 +1,4 @@
-/* --- Clean-Sheet Coverage & Terminal Workbench (PR-B5) --- */
+/* --- Clean-Sheet Coverage (redo R16): grid, scatter, trend, filter rail and side panel --- */
 
 @layer components {
   .cs-cov-card {
@@ -6,32 +6,118 @@
     padding: var(--cs-pad-card);
   }
 
-  .cs-cov-kpi-grid {
-    @apply grid sm:grid-cols-2 lg:grid-cols-4;
-    gap: var(--cs-gap-card);
+  .cs-cov-page {
+    @apply flex min-w-0 flex-col;
+    gap: 16px;
   }
 
-  .cs-cov-kpi {
-    @apply flex flex-col rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
-    gap: var(--cs-gap-label);
-    padding: var(--cs-pad-card);
+  .cs-cov-top {
+    @apply flex flex-wrap items-center justify-between;
+    gap: 12px 24px;
   }
 
-  .cs-cov-kpi-label {
-    @apply text-caption font-medium text-[var(--cs-ink-muted)];
+  .cs-cov-screens {
+    @apply flex min-w-0 flex-wrap items-center gap-2;
   }
 
-  .cs-cov-kpi-value {
-    @apply font-body text-[22px] leading-tight font-semibold text-[var(--cs-ink)];
-    font-variant-numeric: tabular-nums lining-nums;
+  .cs-cov-save {
+    @apply flex items-center gap-2;
   }
 
-  .cs-cov-kpi-sub {
-    @apply text-caption text-[var(--cs-ink-secondary)];
+  .cs-cov-save input,
+  .cs-cov-search input,
+  .cs-cov-range input,
+  .cs-cov-select,
+  .cs-cov-field select {
+    @apply min-h-8 rounded-ds-sm border border-border-control bg-surface-card px-2 text-small text-text-primary;
   }
 
-  .cs-cov-strip {
-    @apply flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] px-4 py-3 shadow-[var(--cs-shadow-card)];
+  .cs-cov-save button {
+    @apply min-h-8 rounded-ds-sm border border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] px-3 text-small font-medium text-[var(--cs-accent)] disabled:opacity-50;
+  }
+
+  .cs-cov-search {
+    @apply flex items-center gap-2 text-text-tertiary;
+  }
+
+  .cs-cov-asof {
+    @apply flex items-center gap-3 text-small text-text-secondary;
+  }
+
+  .cs-cov-stale {
+    @apply inline-flex items-center gap-1 rounded-[var(--cs-radius-chip)] border px-2 py-0.5 text-caption font-medium;
+    border-color: var(--color-warning-edge);
+    background: var(--color-warning-fill);
+    color: var(--color-warning-text);
+  }
+
+  .cs-cov-controls {
+    @apply flex flex-wrap items-end gap-4;
+  }
+
+  .cs-cov-field {
+    @apply flex flex-col gap-1 text-caption text-text-secondary;
+  }
+
+  .cs-cov-chooser {
+    @apply relative text-small;
+  }
+
+  .cs-cov-chooser summary {
+    @apply min-h-8 cursor-pointer rounded-ds-sm border border-border-control bg-surface-card px-3 py-1.5 font-medium;
+  }
+
+  .cs-cov-chooser ul {
+    @apply absolute z-20 mt-1 max-h-80 w-64 overflow-y-auto rounded-ds-sm border border-border-control bg-surface-card p-2 shadow-2;
+  }
+
+  .cs-cov-chooser li label {
+    @apply flex min-h-8 items-center gap-2;
+  }
+
+  .cs-cov-body {
+    @apply grid items-start;
+    gap: 24px;
+    grid-template-columns: 248px minmax(0, 1fr);
+  }
+
+  .cs-cov-body[data-panel="open"] {
+    grid-template-columns: 248px minmax(0, 1fr) 340px;
+  }
+
+  @media (max-width: 1279px) {
+    .cs-cov-body[data-panel="open"] {
+      grid-template-columns: 232px minmax(0, 1fr);
+    }
+    .cs-cov-body[data-panel="open"] .cs-cov-panel {
+      @apply fixed top-20 right-4 bottom-4 z-30 w-[340px] overflow-y-auto shadow-2;
+    }
+  }
+
+  .cs-cov-rail {
+    @apply flex flex-col gap-4 text-small;
+  }
+
+  .cs-cov-rail-group {
+    @apply flex flex-col gap-2;
+  }
+
+  .cs-cov-rail-group legend {
+    @apply mb-1 text-caption font-semibold text-text-secondary;
+  }
+
+  .cs-cov-range {
+    @apply grid items-center gap-1.5;
+    grid-template-columns: minmax(0, 1fr) 64px 64px;
+  }
+
+  .cs-cov-range span {
+    @apply text-caption text-text-secondary;
+    grid-column: 1 / -1;
+  }
+
+  .cs-cov-range input {
+    grid-column: auto;
   }
 
   .cs-cov-table-wrap {
@@ -43,116 +129,126 @@
   }
 
   .cs-cov-table thead th {
-    @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-2.5 text-caption font-semibold text-[var(--cs-ink-secondary)];
+    @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-2 text-caption font-semibold text-[var(--cs-ink-secondary)];
   }
 
   .cs-cov-table tbody tr {
     @apply border-t border-[var(--cs-border)] transition-colors duration-100 hover:bg-[var(--cs-surface-muted)];
+    height: 40px;
   }
 
   .cs-cov-table tbody td,
   .cs-cov-table tbody th {
-    @apply px-3 py-2.5 align-top;
+    @apply px-3 py-1.5 align-middle;
+    font-variant-numeric: tabular-nums lining-nums;
   }
 
-  .cs-cov-badge {
-    @apply inline-flex items-center gap-1 rounded-[var(--cs-radius-chip)] border px-2 py-0.5 text-caption font-medium whitespace-nowrap;
+  .cs-cov-sort {
+    @apply cursor-pointer font-semibold whitespace-nowrap;
   }
 
-  .cs-cov-badge-computed {
+  .cs-cov-open {
+    @apply inline-flex size-8 items-center justify-center rounded-ds-sm text-text-secondary hover:bg-surface-selected;
+  }
+
+  .cs-cov-warm {
+    background: var(--color-warning-fill);
+  }
+
+  .cs-cov-hot {
+    background: var(--color-error-fill);
+  }
+
+  .cs-cov-temp,
+  .cs-cov-flag,
+  .cs-cov-computed {
+    @apply rounded-[var(--cs-radius-chip)] border px-1.5 text-caption font-medium whitespace-nowrap;
+  }
+
+  .cs-cov-temp {
+    border-color: var(--color-warning-edge);
+    color: var(--color-warning-text);
+  }
+
+  td.cs-cov-hot .cs-cov-temp {
+    border-color: var(--color-error-edge);
+    color: var(--color-error-text);
+  }
+
+  .cs-cov-flag {
+    @apply border-[var(--cs-border)] text-[var(--cs-ink-secondary)];
+  }
+
+  .cs-cov-computed {
     @apply border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
   }
 
-  .cs-cov-badge-neutral {
-    @apply border-[var(--cs-border)] bg-[var(--cs-surface-well)] text-[var(--cs-ink-secondary)];
+  .cs-cov-position {
+    @apply text-caption text-text-tertiary;
   }
 
-  .cs-cov-badge-warning {
-    @apply border-[var(--color-warning-edge)] bg-[var(--color-warning-fill)] text-[var(--color-warning-text)];
+  .cs-cov-legend {
+    @apply mt-3 text-caption text-text-secondary;
+    max-width: 72ch;
   }
 
-  .cs-cov-badge-breach {
-    @apply border-[var(--color-error-edge)] bg-[var(--color-error-fill)] text-[var(--color-error-text)];
+  .cs-cov-legend .cs-cov-warm,
+  .cs-cov-legend .cs-cov-hot {
+    @apply rounded-[var(--cs-radius-chip)] px-1.5;
   }
 
-  .cs-cov-cash {
-    background-color: var(--cs-cash-surface);
-    color: var(--cs-cash-ink);
+  .cs-cov-grid {
+    stroke: var(--cs-border);
+    stroke-width: 1;
   }
 
-  .cs-cov-input {
-    @apply min-h-[var(--cs-control-h)] w-full rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] px-3 py-1.5 text-small text-[var(--cs-ink)] placeholder:text-[var(--cs-ink-muted)];
+  .cs-cov-tick {
+    font-size: 11.5px;
+    fill: var(--cs-ink-secondary);
   }
 
-  .cs-cov-bar-svg {
-    @apply block h-2.5 w-full overflow-hidden rounded-[var(--cs-radius-pill)] bg-[var(--cs-surface-well)];
-  }
-}
-
-@layer utilities {
-  .cs-root .cs-cov-card .cs-cov-kpi,
-  .cs-root .cs-cov-card .cs-cov-subcard,
-  .cs-root .cs-cov-card .cs-cov-table-wrap,
-  .cs-root .cs-cov-card details.group.rounded-ds-md,
-  .cs-root .cs-cov-card div.rounded-ds-md,
-  .cs-root .cs-cov-card div[class*="rounded-[var(--cs-radius-control)]"] {
-    border: 0;
-    box-shadow: none;
+  .cs-cov-axis {
+    font-size: 12px;
+    fill: var(--cs-ink-secondary);
   }
 
-  .cs-root .cs-cov-card .cs-cov-kpi,
-  .cs-root .cs-cov-card .cs-cov-subcard,
-  .cs-root .cs-cov-card details.group.rounded-ds-md,
-  .cs-root .cs-cov-card div.rounded-ds-md {
-    background-color: var(--cs-surface-muted);
+  .cs-cov-fit {
+    stroke: var(--cs-accent);
+    stroke-width: 2;
+    stroke-dasharray: 6 4;
+    fill: none;
   }
-}
 
-.cs-cov-filter-toggle {
-  display: none;
-}
-
-@media (min-width: 1024px) {
-  .cs-cov-kpi-grid {
-    gap: 0;
-    border-block: 1px solid var(--cs-border);
-    background: var(--cs-surface);
-  }
-  .cs-cov-kpi-grid > .cs-cov-kpi {
-    padding: var(--cs-pad-card);
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-  }
-  .cs-cov-kpi-grid > .cs-cov-kpi + .cs-cov-kpi {
-    border-inline-start: 1px solid var(--cs-border);
-  }
-  .cs-cov-filter-toggle {
-    display: flex;
-    min-height: var(--cs-row-h);
-    padding: 0 var(--cs-pad-card);
-    border-bottom: 1px solid var(--cs-border);
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--cs-gap-label);
-    color: var(--cs-accent);
+  .cs-cov-dot {
+    fill: var(--cs-accent);
+    stroke: var(--cs-surface);
+    stroke-width: 1.5;
     cursor: pointer;
-    font-size: 14px;
-    font-weight: 600;
+    outline: none;
   }
-  .cs-cov-filter-toggle[aria-expanded="false"] + .cs-cov-filter-fields {
-    display: none;
-  }
-}
 
-@media (min-width: 1024px) and (max-width: 1199px) {
-  .cs-cov-table[aria-label="Monitor"] td > span.flex {
-    flex-direction: column;
-    align-items: flex-start;
-    min-width: 0;
+  .cs-cov-dot:focus-visible {
+    stroke: var(--cs-ink);
+    stroke-width: 2.5;
   }
-  .cs-cov-table[aria-label="Monitor"] td svg {
-    width: 28px;
-    flex-shrink: 0;
+
+  .cs-cov-quartile {
+    fill: var(--cs-accent-soft);
+    stroke: var(--cs-accent-edge);
+  }
+
+  .cs-cov-median {
+    stroke: var(--cs-accent);
+    stroke-width: 2;
+  }
+
+  .cs-cov-multiples {
+    @apply grid;
+    gap: 16px;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  }
+
+  .cs-cov-panel {
+    @apply sticky top-4 max-h-[calc(100vh-2rem)] overflow-y-auto;
   }
 }

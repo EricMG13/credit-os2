@@ -1,0 +1,554 @@
+import { compareDecimal, decimalText, readDecimal } from "@/utils/decimalText";
+import { creditTemperature, type CreditBands } from "@/utils/creditColour";
+import { displayNumber } from "@/utils/displayNumber";
+import {
+  factsOf,
+  latestRun,
+  type Cell as RunCell,
+  type CellState,
+  type Coverage,
+  type Field,
+  type Fact,
+  type Issuer,
+  type IssuerRating,
+  type Market,
+  type MarketInstrument,
+  type MarketValue,
+  type PeerEntry,
+  type Peers,
+  type PeriodGroup,
+  type PeriodGroups,
+  type TypedState,
+} from "../coverageData";
+import { changeText } from "../signal";
+import { dec, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
+import { groupStats, type GroupStats } from "./cohort";
+import { trend as trendOf, type Trend } from "./direction";
+
+/** News for one issuer, as R17 adds it to the reply (R17 brief item 5). Absent until then. */
+type NewsEntry = {
+  count7d: number;
+  flag: "rating action" | "filing" | null;
+  latest: { headline: string; date: string } | null;
+  stories: readonly { headline: string; date: string; kind: string; id: string }[];
+  channel: string;
+};
+export type Reply = Coverage & { news?: Record<string, NewsEntry> };
+
+const DATA_GROUP = "Coverage data";
+export const F_NET = "cp-1/coverage-data/net-leverage";
+export const F_COVER = "cp-1/coverage-data/interest-cover";
+export const F_LIQ = "cp-1/coverage-data/undrawn-committed-facilities";
+
+export type Row = {
+  issuer: Issuer;
+  member: PeriodGroup["members"][number];
+  /** The newest run's facts that joined this period group, by field id. */
+  facts: ReadonlyMap<string, readonly Fact[]>;
+};
+
+/** The period group a reader is looking at, or null when the reply holds none. */
+export function groupOf(groups: PeriodGroups | undefined, id: string | null): PeriodGroup | null {
+  const list = groups?.groups ?? [];
+  return list.find((item) => item.id === id) ?? list.find((item) => item.id === groups?.opens) ?? null;
+}
+
+/** One row per issuer of the group; an issuer outside it has no row and is not mentioned. */
+export function rowsOf(data: Coverage, group: PeriodGroup): Row[] {
+  const byKey = new Map(data.issuers.map((issuer) => [issuer.key, issuer]));
+  const seen = new Set<string>();
+  const rows: Row[] = [];
+  for (const member of group.members) {
+    const issuer = byKey.get(member.issuer);
+    if (!issuer || seen.has(issuer.key)) continue;
+    seen.add(issuer.key);
+    const run = latestRun(issuer);
+    const facts = new Map<string, Fact[]>();
+    for (const fact of run ? factsOf(data, run.key) : []) {
+      if (fact.group !== group.id) continue;
+      facts.set(fact.field, [...(facts.get(fact.field) ?? []), fact]);
+    }
+    rows.push({ issuer, member, facts });
+  }
+  return rows;
+}
+
+export type Figure = { fact: Fact; value: Dec | null; unit: string; heading: string };
+
+/** The one fact a row holds for a field in the group; two facts (or none) give no cell. */
+export function cellOf(row: Row, field: string, label: string): Figure | null {
+  const found = row.facts.get(field) ?? [];
+  const fact = found.length === 1 ? found[0] : undefined;
+  if (!fact) return null;
+  const value = fact.gap || fact.at === null ? null : dec(fact.text);
+  return { fact, value, unit: fact.unit ?? "", heading: fact.heading ?? label };
+}
+
+/** The numeric Coverage data fields (typed), in the reply's order. */
+export function dataFields(data: Coverage): Field[] {
+  return data.fields.filter((item) => item.group === DATA_GROUP && item.series !== "row");
+}
+
+const RANK = ["1l", "2l", "secured", "unsecured"];
+const seniorityRank = (text: string) => {
+  const at = RANK.indexOf(text.trim().toLowerCase());
+  return at < 0 ? RANK.length : at;
+};
+
+export function instrumentsOf(market: Market | null | undefined, issuer: string) {
+  return (market?.instruments ?? []).filter((item) => item.issuer === issuer);
+}
+
+const sizeOf = (item: MarketInstrument): Dec | null =>
+  item.size.missing || item.size.text === undefined ? null : dec(item.size.text);
+
+/** More senior first; the larger size next; the earlier file row last (R15-6 order). */
+function bySenior(a: MarketInstrument, b: MarketInstrument) {
+  const rank = seniorityRank(a.seniority) - seniorityRank(b.seniority);
+  if (rank !== 0) return rank;
+  const [x, y] = [sizeOf(a), sizeOf(b)];
+  if (x !== null && y !== null) {
+    const bigger = compareDecimal(readDecimal(y) ?? { n: 0n, places: 0 }, readDecimal(x) ?? { n: 0n, places: 0 });
+    if (bigger !== 0) return bigger;
+  } else if (x !== null || y !== null) return x !== null ? -1 : 1;
+  return a.line - b.line;
+}
+
+export const TENOR_3Y = "3 to 5 years";
+
+/**
+ * R16-1: the issuer's "3Y" instrument: its most senior seniority (over every matched instrument),
+ * then that seniority's instrument in the `3 to 5 years` bucket (larger size, then earlier row).
+ * None, where the issuer has no such instrument.
+ */
+export function threeYear(instruments: readonly MarketInstrument[]): MarketInstrument | null {
+  const top = [...instruments].sort(bySenior)[0];
+  if (!top) return null;
+  const same = instruments.filter(
+    (item) => seniorityRank(item.seniority) === seniorityRank(top.seniority) && item.tenor === TENOR_3Y,
+  );
+  return same.sort(bySenior)[0] ?? null;
+}
+
+export type Measure = "dm" | "spread" | "yield";
+export const MEASURES: readonly { id: Measure; label: string }[] = [
+  { id: "dm", label: "3Y DM" },
+  { id: "spread", label: "3Y spread" },
+  { id: "yield", label: "3Y yield" },
+];
+
+/** A market value as written, one trailing percent sign removed, as exact decimal text; null if missing. */
+export function marketText(value: MarketValue): Dec | null {
+  if (value.missing || value.text === undefined) return null;
+  const text = value.text.trim();
+  return dec(text.endsWith("%") ? text.slice(0, -1) : text);
+}
+
+export const marketUnit = (measure: Measure): "bps" | "%" => (measure === "yield" ? "%" : "bps");
+
+/** A market value drawn under the display rules: `140bps`, `5.4%`; `–` where the file gave none. */
+export function marketDrawn(value: MarketValue, unit?: string): string {
+  const text = marketText(value);
+  return text === null ? "–" : displayNumber(text, value.unit ?? unit ?? "", "grid");
+}
+
+/** The instrument's distance from its market group's median over the given instruments. */
+export function marketPosition(
+  instruments: readonly MarketInstrument[],
+  target: MarketInstrument,
+  measure: Measure,
+): { text: string; sign: -1 | 0 | 1 } | null {
+  if (target.tenor === null) return null;
+  const point = (item: MarketInstrument): MarketPoint => ({
+    key: `${item.issuer}#${String(item.line)}`,
+    seniority: item.seniority,
+    tenor: item.tenor ?? "",
+    bucket: item.compositeBucket,
+    currency: item.currency,
+    measure,
+    value: marketText(item[measure]),
+  });
+  const group = marketGroup(instruments.map(point), point(target), marketUnit(measure));
+  const member = group?.members.find((item) => item.key === point(target).key);
+  if (!group || !member) return null;
+  const text = marketTooltip(
+    member.distance,
+    group.count,
+    target.seniority,
+    target.tenor,
+    target.compositeBucket,
+    marketUnit(measure),
+  );
+  return { text, sign: member.distance.startsWith("-") ? -1 : member.distance === "0" ? 0 : 1 };
+}
+
+const AGENCY = {
+  moodys: /^moody/i,
+  sp: /^(?:s&p|sp|standard)/i,
+  fitch: /^fitch/i,
+} as const;
+export type RatingBasis = "composite" | keyof typeof AGENCY;
+
+export const ratingOf = (data: Reply, issuer: string): IssuerRating | undefined =>
+  data.market?.issuers[issuer];
+
+/** The rating as one agency wrote it, or null; for `composite` the computed composite (`NR` if none). */
+function ratingValue(rating: IssuerRating | undefined, basis: RatingBasis): string | null {
+  if (basis === "composite") return rating?.composite ?? "NR";
+  const found = rating?.agencies.find((item) => AGENCY[basis].test(item.agency));
+  return found?.rating ?? null;
+}
+
+/** The five composite buckets (A-6), as the reply writes them. */
+export const BUCKETS: readonly string[] = ["BBB and above", "BB", "B", "CCC and below", "NR"];
+
+/** What a rating filter compares: the composite's bucket, or one agency's rating as written (`NR` if none). */
+export function ratingFilterValue(rating: IssuerRating | undefined, basis: RatingBasis): string {
+  return basis === "composite" ? (rating?.bucket ?? "NR") : (ratingValue(rating, basis) ?? "NR");
+}
+
+export type Column = {
+  id: string;
+  label: string;
+  numeric: boolean;
+  /** The Coverage data field a column reads, if any. */
+  field?: string;
+  fieldLabel?: string;
+  measure?: Measure;
+  delta?: string;
+  agency?: keyof typeof AGENCY;
+};
+
+export const DEFAULT_COLUMNS = [
+  "issuer",
+  "rating",
+  "sector",
+  "mkt:dm",
+  `fact:${F_NET}`,
+  `fact:${F_COVER}`,
+  `fact:${F_LIQ}`,
+  `delta:${F_NET}`,
+  "news",
+] as const;
+
+/** Every column the chooser offers: fixed ones, each agency, the market fields, every Coverage data field. */
+export function allColumns(data: Coverage): Column[] {
+  const fields = dataFields(data);
+  const labelOf = (id: string) => fields.find((item) => item.id === id)?.label ?? id;
+  const short = (id: string, fallback: string) => (fields.some((item) => item.id === id) ? labelOf(id) : fallback);
+  const columns: Column[] = [
+    { id: "issuer", label: "Issuer", numeric: false },
+    { id: "rating", label: "Index rtg", numeric: false },
+    { id: "agency:moodys", label: "Moody's", numeric: false, agency: "moodys" },
+    { id: "agency:sp", label: "S&P", numeric: false, agency: "sp" },
+    { id: "agency:fitch", label: "Fitch", numeric: false, agency: "fitch" },
+    { id: "sector", label: "Sector", numeric: false },
+    ...MEASURES.map(
+      (item): Column => ({ id: `mkt:${item.id}`, label: item.label, numeric: true, measure: item.id }),
+    ),
+    { id: "mkt:price", label: "3Y price", numeric: true },
+    { id: "mkt:size", label: "3Y size", numeric: true },
+    ...fields.map(
+      (item): Column => ({
+        id: `fact:${item.id}`,
+        label: item.label,
+        numeric: item.kind === "number",
+        field: item.id,
+        fieldLabel: item.label,
+      }),
+    ),
+    ...fields
+      .filter((item) => item.kind === "number")
+      .map(
+        (item): Column => ({
+          id: `delta:${item.id}`,
+          label: `Δ ${short(item.id, item.label)} YoY`,
+          numeric: true,
+          delta: item.id,
+          fieldLabel: item.label,
+        }),
+      ),
+    { id: "news", label: "News", numeric: true },
+  ];
+  return columns;
+}
+
+export const columnLabel = (column: Column) => {
+  if (column.id === `fact:${F_NET}`) return "Net lev";
+  if (column.id === `fact:${F_COVER}`) return "Int cover";
+  if (column.id === `fact:${F_LIQ}`) return "Liquidity";
+  if (column.id === `delta:${F_NET}`) return "Δ Net lev YoY";
+  return column.label;
+};
+
+const METRIC = {
+  "net leverage": "netLeverage",
+  "gross leverage": "grossLeverage",
+  "interest cover": "interestCover",
+  "FCF / debt": "fcfDebt",
+} as const;
+
+/** The admin's bands, as `creditTemperature` reads them; the defaults where the reply has none. */
+function creditBands(market: Market | null | undefined): CreditBands | undefined {
+  const bands = market?.bands;
+  if (!bands) return undefined;
+  const pair = (key: string, risk: "higher" | "lower") => {
+    const [warm, hot] = Object.hasOwn(bands, key) ? (bands[key] ?? []) : [];
+    return warm === undefined || hot === undefined
+      ? undefined
+      : { risk, warm: String(warm), hot: String(hot) };
+  };
+  const leverage = pair("leverage", "higher");
+  const cover = pair("cover", "lower");
+  const fcf = pair("fcf_debt", "lower");
+  return {
+    ...(leverage ? { grossLeverage: leverage, netLeverage: leverage } : {}),
+    ...(cover ? { interestCover: cover } : {}),
+    ...(fcf ? { fcfDebt: fcf } : {}),
+  };
+}
+
+/** Warm, hot or none by the unrounded written figure; a figure in another unit or no band is none. */
+export function temperature(
+  cell: Figure | null,
+  fieldLabel: string,
+  market: Market | null | undefined,
+): "none" | "warm" | "hot" {
+  if (!cell || cell.value === null || !Object.hasOwn(METRIC, fieldLabel)) return "none";
+  const metric = METRIC[fieldLabel as keyof typeof METRIC];
+  const unit = cell.unit.trim().toLowerCase();
+  let value: string = cell.value;
+  if (metric === "fcfDebt") {
+    const read = readDecimal(value);
+    if (!read) return "none";
+    if (unit === "fraction") value = decimalText(read.n, read.places - 2);
+    else if (unit !== "%") return "none";
+  } else if (unit !== "x") return "none";
+  return creditTemperature(metric, value, creditBands(market));
+}
+
+/** What a column draws for a row, and the value it sorts and takes statistics on. */
+export type Shown = { text: string; value: Dec | null; cell?: Figure | null };
+
+export function shownIn(data: Reply, row: Row, column: Column): Shown {
+  const key = row.issuer.key;
+  const rating = ratingOf(data, key);
+  switch (column.id) {
+    case "issuer":
+      return { text: row.issuer.name, value: null };
+    case "sector":
+      return { text: row.issuer.sector ?? "–", value: null };
+    case "rating":
+      return { text: ratingValue(rating, "composite") ?? "NR", value: null };
+    case "news": {
+      const entry = data.news && Object.hasOwn(data.news, key) ? data.news[key] : undefined;
+      return entry
+        ? { text: String(entry.count7d), value: String(entry.count7d) }
+        : { text: "–", value: null };
+    }
+    default:
+  }
+  if (column.agency) return { text: ratingValue(rating, column.agency) ?? "–", value: null };
+  if (column.id.startsWith("mkt:")) {
+    const instrument = threeYear(instrumentsOf(data.market, key));
+    const part = column.id.slice(4);
+    if (!instrument) return { text: "–", value: null };
+    if (column.measure) {
+      return {
+        text: marketDrawn(instrument[column.measure]),
+        value: marketText(instrument[column.measure]),
+      };
+    }
+    const held = part === "price" ? instrument.price : instrument.size;
+    return { text: marketDrawn(held), value: marketText(held) };
+  }
+  if (column.field) {
+    const cell = cellOf(row, column.field, column.fieldLabel ?? "");
+    if (!cell) return { text: "–", value: null, cell };
+    if (column.numeric) {
+      return {
+        text: cell.value === null ? "–" : displayNumber(cell.value, cell.unit, "grid"),
+        value: cell.value,
+        cell,
+      };
+    }
+    return { text: cell.fact.gap ? "–" : cell.fact.text, value: null, cell };
+  }
+  if (column.delta) {
+    const found = deltaOf(row, data, column.delta, column.fieldLabel ?? "", "YoY");
+    return { text: found?.text ?? "–", value: found?.change ?? null };
+  }
+  return { text: "–", value: null };
+}
+
+export type Delta = { text: string; change: Dec; trend: Trend; prior: Fact };
+
+/**
+ * One field in the group against the same field a year (`YoY`) or a quarter (`QoQ`) earlier, decided
+ * from the written period labels; the direction table words it. Null where no such earlier figure.
+ */
+export function deltaOf(
+  row: Row,
+  data: Coverage,
+  field: string,
+  fieldLabel: string,
+  span: "YoY" | "QoQ",
+): Delta | null {
+  const now = cellOf(row, field, fieldLabel);
+  const run = latestRun(row.issuer);
+  if (!now || now.value === null || !run) return null;
+  for (const prior of factsOf(data, run.key, field)) {
+    if (prior.gap || prior.at === null || prior.period === null || now.fact.period === null) continue;
+    if ((prior.unit ?? "") !== now.unit) continue;
+    const before = dec(prior.text);
+    if (before === null) continue;
+    const found = trendOf(
+      fieldLabel,
+      { value: now.value, period: now.fact.period },
+      { value: before, period: prior.period },
+    );
+    if (!found || found.apart !== (span === "YoY" ? "year" : "quarter")) continue;
+    const text = changeText(found.change, now.unit, {
+      priorPeriod: prior.period,
+      currentPeriod: now.fact.period,
+      context: "grid",
+    });
+    return text === null ? null : { text, change: found.change, trend: found, prior };
+  }
+  return null;
+}
+
+export type Filters = {
+  query: string;
+  ratingBasis: RatingBasis;
+  ratings: readonly string[];
+  sectors: readonly string[];
+  tenors: readonly string[];
+  /** Keyed by `dm`, `spread`, `yield` or a Coverage data field id; decimal text as typed. */
+  ranges: Readonly<Record<string, { min: string; max: string }>>;
+  trend: { field: string; span: "YoY" | "QoQ"; word: "better" | "worse" | "no change" } | null;
+  pathways: readonly string[];
+  states: readonly string[];
+  news7d: boolean;
+};
+
+export const NO_FILTERS: Filters = {
+  query: "",
+  ratingBasis: "composite",
+  ratings: [],
+  sectors: [],
+  tenors: [],
+  ranges: {},
+  trend: null,
+  pathways: [],
+  states: [],
+  news7d: false,
+};
+
+/** Report state: every module the run's pathway asks for was delivered, or some was not. */
+function reportState(issuer: Issuer): "Complete" | "Incomplete" {
+  const cells: readonly RunCell[] = Object.values(latestRun(issuer)?.cells ?? {});
+  const asked = cells.filter((cell) => cell.state !== ("not-in-pathway" satisfies CellState));
+  return asked.length > 0 && asked.every((cell) => cell.state === "assessed") ? "Complete" : "Incomplete";
+}
+
+function inRange(value: Dec | null, range: { min: string; max: string } | undefined): boolean {
+  if (!range) return true;
+  const [min, max] = [dec(range.min.trim()), dec(range.max.trim())];
+  if (min === null && max === null) return true;
+  if (value === null) return false; // no figure is not a member of a range
+  const v = readDecimal(value);
+  if (!v) return false;
+  const [lo, hi] = [min === null ? null : readDecimal(min), max === null ? null : readDecimal(max)];
+  return (!lo || compareDecimal(v, lo) >= 0) && (!hi || compareDecimal(v, hi) <= 0);
+}
+
+const rangeSource = (data: Reply, row: Row, key: string): Dec | null => {
+  if (key === "dm" || key === "spread" || key === "yield") {
+    const held = threeYear(instrumentsOf(data.market, row.issuer.key));
+    return held ? marketText(held[key]) : null;
+  }
+  const label = data.fields.find((item) => item.id === key)?.label ?? key;
+  return cellOf(row, key, label)?.value ?? null;
+};
+
+function inFilters(data: Reply, row: Row, filters: Filters): boolean {
+  const { issuer } = row;
+  const run = latestRun(issuer);
+  const wanted = filters.query.trim().toLowerCase();
+  if (wanted) {
+    const texts = [issuer.name, issuer.sector ?? "", ...(issuer.aliases ?? [])];
+    if (!texts.some((text) => text.toLowerCase().includes(wanted))) return false;
+  }
+  if (filters.ratings.length > 0) {
+    const value = ratingFilterValue(ratingOf(data, issuer.key), filters.ratingBasis);
+    if (!filters.ratings.includes(value)) return false;
+  }
+  if (filters.sectors.length > 0 && !filters.sectors.includes(issuer.sector ?? "")) return false;
+  if (filters.tenors.length > 0) {
+    const held = instrumentsOf(data.market, issuer.key);
+    if (!held.some((item) => item.tenor !== null && filters.tenors.includes(item.tenor))) return false;
+  }
+  for (const [key, range] of Object.entries(filters.ranges)) {
+    if (!inRange(rangeSource(data, row, key), range)) return false;
+  }
+  if (filters.trend) {
+    const { field, span, word } = filters.trend;
+    const label = data.fields.find((item) => item.id === field)?.label ?? field;
+    const found = deltaOf(row, data, field, label, span);
+    if (!found || found.trend.word !== word) return false;
+  }
+  if (filters.pathways.length > 0 && !filters.pathways.includes(run?.pathwayTitle ?? "")) return false;
+  if (filters.states.length > 0 && !filters.states.includes(reportState(issuer))) return false;
+  if (filters.news7d) {
+    const entry = data.news && Object.hasOwn(data.news, issuer.key) ? data.news[issuer.key] : undefined;
+    if (!entry || entry.count7d < 1) return false;
+  }
+  return true;
+}
+
+export const filterRows = (data: Reply, rows: readonly Row[], filters: Filters) =>
+  rows.filter((row) => inFilters(data, row, filters));
+
+/** Statistics over one numeric column of the filtered group (rule 2); fewer than three gives none. */
+export function columnStats(rows: readonly Row[], column: Column): GroupStats | null {
+  if (!column.field || !column.numeric) return null;
+  const entries = rows.map((row) => {
+    const cell = cellOf(row, column.field ?? "", column.fieldLabel ?? "");
+    return { issuer: row.issuer.key, value: cell?.value ?? null, unit: cell?.unit ?? "", heading: cell?.heading ?? "" };
+  });
+  return groupStats(entries);
+}
+
+export type Peer = { computed: boolean; fewer: boolean; netLeverage: string | null; peers: readonly PeerEntry[] };
+
+export function peersOf(peers: Peers | undefined, group: string, issuer: string): Peer | null {
+  const inGroup = peers && Object.hasOwn(peers, group) ? peers[group] : undefined;
+  return inGroup && Object.hasOwn(inGroup, issuer) ? (inGroup[issuer] ?? null) : null;
+}
+
+/** Why an issuer's module has no typed table, as the reply states it (`not in this run`, `not in pathway`). */
+export const typedState = (issuer: Issuer, module: string): TypedState | undefined =>
+  issuer.typed && Object.hasOwn(issuer.typed, module) ? issuer.typed[module] : undefined;
+
+/** Sort rows by a column: figures by value, words by text; a row with none is always last. */
+export function sortRows(
+  data: Reply,
+  rows: readonly Row[],
+  column: Column,
+  dir: "asc" | "desc",
+): Row[] {
+  const sign = dir === "asc" ? 1 : -1;
+  const keyed = rows.map((row) => ({ row, shown: shownIn(data, row, column) }));
+  const missing = (item: { shown: Shown }) => (column.numeric ? item.shown.value === null : item.shown.text === "–");
+  return [...keyed]
+    .sort((a, b) => {
+      if (missing(a) || missing(b)) return Number(missing(a)) - Number(missing(b));
+      if (column.numeric) {
+        const [x, y] = [readDecimal(a.shown.value ?? "0"), readDecimal(b.shown.value ?? "0")];
+        return x && y ? sign * compareDecimal(x, y) : 0;
+      }
+      return sign * a.shown.text.localeCompare(b.shown.text);
+    })
+    .map((item) => item.row);
+}
