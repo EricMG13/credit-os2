@@ -601,3 +601,17 @@ def test_hosted_tools_and_remote_media_are_refused(tmp_path: Path, extra: object
     assert status == 403
     assert not called
     assert ledgers(db) == []
+
+
+def test_loopback_forward_requires_flag_and_loopback_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    from deploy_workflow.model.transport import TransportError
+    from tools.dev_meter_gateway import _https_forward
+
+    monkeypatch.delenv("CREDIT_OS2_METERED_LOOPBACK", raising=False)
+    with pytest.raises(TransportError):
+        _https_forward("http://example.com/v1/responses", {}, {"x": 1})  # http refused (https only)
+
+    monkeypatch.setenv("CREDIT_OS2_METERED_LOOPBACK", "1")
+    with pytest.raises(TransportError):
+        # The opt-in loopback path is restricted to 127.0.0.1/localhost.
+        _https_forward("http://example.com/v1/responses", {}, {"x": 1})
