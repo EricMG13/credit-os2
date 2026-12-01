@@ -25,7 +25,15 @@ const REQUIRED = [
 ] as const;
 const HEADING = "Descriptive peer and benchmark evidence";
 const INSTRUMENTS = "Instrument data";
-const ORIGIN = ["Instrument", "Period", "DM", "DM tenor", "Quote date", "Basis"] as const;
+const ORIGIN = [
+  "Instrument",
+  "Period",
+  "DM",
+  "DM tenor",
+  "Quote date",
+  "Basis",
+  "Maturity",
+] as const;
 const LEGACY = [
   "Comparator and exact row identity",
   "Terms and metric",
@@ -74,10 +82,10 @@ function bps(text: string) {
 function instrumentOrigin(entry: OutputEntry, cutoff: number | null) {
   const table = namedTable(entry, INSTRUMENTS, []);
   if (!table || cutoff === null) return () => false;
-  const [name, period, dm, tenor, date, basis] = ORIGIN.map((header) =>
+  const [name, period, dm, tenor, date, basis, maturity] = ORIGIN.map((header) =>
     uniqueColumnOf(table, header),
-  ) as [number, number, number, number, number, number];
-  if (Math.min(name, period, dm, tenor, date, basis) < 0) return () => false;
+  ) as [number, number, number, number, number, number, number];
+  if (Math.min(name, period, dm, tenor, date, basis, maturity) < 0) return () => false;
   return (issuer: Fields) => {
     const row = namedRow(table, ({ cells }) => cells[name]?.trim() === issuer.Comparator);
     const cells = row?.cells;
@@ -91,6 +99,7 @@ function instrumentOrigin(entry: OutputEntry, cutoff: number | null) {
       quote <= assessed &&
       assessed <= cutoff &&
       quote === day(issuer["Quote date"]) &&
+      cells[maturity]?.trim() === issuer.Mat &&
       cells[tenor]?.trim() === "3Y" &&
       stated(cells[basis]?.trim() ?? "") &&
       residual !== null &&
@@ -360,8 +369,8 @@ function ComparableRows({
 }
 
 function columnLabel(column: Column, legacy: boolean) {
-  if (column === "Δ vs reference" && legacy) return "J minus comparator (bp)";
-  if (column === "3Y DM" || column === "Δ vs reference") return `${column} (bp)`;
+  if (column === "Δ vs reference" && legacy) return "J minus comparator";
+  if (!legacy && (column === "3Y DM" || column === "Δ vs reference")) return `${column} (bp)`;
   return readerCell(column);
 }
 
@@ -433,7 +442,7 @@ export function Comparables({ data, href }: { data: Comparison; href: Href }) {
           <table className="w-full border-collapse text-small">
             <caption className="sr-only">
               {data.legacy
-                ? "Comparables, J minus comparator in basis points"
+                ? "Comparables, J minus comparator"
                 : "Comparables, issuer reference minus comparator in basis points"}
             </caption>
             <thead className="text-text-secondary">

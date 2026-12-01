@@ -262,6 +262,7 @@ it("draws the matrix whatever its heading's dash and the peer levels the module 
   expect(within(matrix).getAllByText("No trade ranking").length).toBeGreaterThan(0);
   const peers = screen.getByRole("region", { name: "Comparables" });
   const table = within(peers).getByRole("table", { name: /J minus comparator/ });
+  expect(within(table).getByRole("columnheader", { name: "J minus comparator" })).toBeVisible();
   const cells = within(within(table).getByRole("row", { name: /StandardAero B1/ })).getAllByRole(
     "cell",
   );

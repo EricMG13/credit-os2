@@ -82,6 +82,9 @@ it("switches the pinned issuer, its table rows, bar scale and scatter to the exa
   if (!origin) throw new Error("reference instrument missing");
   const otherOrigin = origin
     .replace("Reference loan", "Other loan")
+    .replace("2031-09-30", "2033-04-30")
+    .replace("850 | EUR million", "570 | GBP million")
+    .replace("6.08 | YTM", "6.85 | YTM")
     .replace("260 | 3Y", "+410 | 3Y");
   publish(COMPARISONS + another, undefined, INSTRUMENTS + otherOrigin);
   const selector = screen.getByRole("combobox", { name: "Reference instrument" });
@@ -183,6 +186,7 @@ it.each([
   ["another tenor", INSTRUMENTS.replace("260 | 3Y", "260 | 5Y")],
   ["an unlabeled tenor", INSTRUMENTS.replace("260 | 3Y", "260 | –")],
   ["a conflicting DM", INSTRUMENTS.replace("260 | 3Y", "261 | 3Y")],
+  ["a conflicting maturity", INSTRUMENTS.replace("2031-09-30", "2032-09-30")],
   ["a conflicting date", INSTRUMENTS.replace("2025-03-31 | B1", "2025-03-30 | B1")],
   [
     "an assessment after the cutoff",
