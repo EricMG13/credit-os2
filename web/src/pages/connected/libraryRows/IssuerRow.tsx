@@ -135,7 +135,9 @@ function NextEventCell({ group, next }: { group: IssuerGroup; next: NextEventSta
         <time dateTime={isoDay(event.date)} className="cs-num font-medium text-[var(--cs-ink)]">
           {asOfDate(event.date)}
         </time>
-        <span className="text-[var(--cs-ink-secondary)]">{event.name}</span>
+        <span title={event.name} className="line-clamp-2 min-w-0 text-[var(--cs-ink-secondary)]">
+          {event.name}
+        </span>
       </p>
       {event.withinRecordedPeriod && (
         <span className="text-caption text-text-secondary">{WITHIN_PERIOD}</span>
