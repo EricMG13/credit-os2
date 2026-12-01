@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DataTable } from "./data-table";
+import type { DataTableColumn } from "./data-table";
 
 afterEach(cleanup);
 
@@ -9,10 +10,19 @@ const rows: Row[] = [
   { id: "a", name: "Revenue", v: "2,250" },
   { id: "b", name: "EBITDA", v: null },
 ];
-const columns = [
-  { key: "name", header: "Measure", cell: (r: Row) => r.name },
-  { key: "v", header: "FY24", numeric: true, sortable: true, cell: (r: Row) => r.v },
-];
+const nameColumn: DataTableColumn<Row> = {
+  key: "name",
+  header: "Measure",
+  cell: (r: Row) => r.name,
+};
+const valueColumn: DataTableColumn<Row> = {
+  key: "v",
+  header: "FY24",
+  numeric: true,
+  sortable: true,
+  cell: (r: Row) => r.v,
+};
+const columns = [nameColumn, valueColumn];
 
 it("names the table", () => {
   render(<DataTable rowId={(r: Row) => r.id} label="Results" rows={rows} columns={columns} />);
@@ -70,7 +80,7 @@ it("draws a full-width row in place of its cells", () => {
       rowId={(r: Row) => r.id}
       label="Results"
       rows={rows}
-      columns={[columns[0], { ...columns[1], cell }]}
+      columns={[nameColumn, { ...valueColumn, cell }]}
       fullRow={(r: Row) => (r.id === "b" ? <span>Group B</span> : null)}
     />,
   );
