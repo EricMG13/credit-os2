@@ -36,6 +36,7 @@ type TooltipCase = {
   distance: string;
   count: number;
   seniority: string;
+  seniorityGroup?: string;
   tenor: string;
   bucket: string;
   expect: string;
@@ -69,7 +70,7 @@ describe("answer key", () => {
     },
   );
   it.each(cases.tooltip as TooltipCase[])("marketTooltip $distance of $count", (c) => {
-    expect(marketTooltip(c.distance, c.count, c.seniority, c.tenor, c.bucket)).toBe(c.expect);
+    expect(marketTooltip(c.distance, c.count, c.seniority, c.tenor, c.bucket, "bps", c.seniorityGroup)).toBe(c.expect);
   });
 });
 

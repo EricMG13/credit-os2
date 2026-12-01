@@ -746,6 +746,94 @@
           }
         ]
       }
+    },
+    {
+      "name": "R15-26: 1st Lien and 1L rows with seniorityGroup 1L form one group; a row with no group falls back to its written seniority",
+      "points": [
+        {
+          "key": "a",
+          "seniority": "1st Lien",
+          "seniorityGroup": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "140"
+        },
+        {
+          "key": "b",
+          "seniority": "1L",
+          "seniorityGroup": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "180"
+        },
+        {
+          "key": "c",
+          "seniority": "First Lien Term Loan",
+          "seniorityGroup": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "202"
+        },
+        {
+          "key": "d",
+          "seniority": "1L",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "900"
+        },
+        {
+          "key": "e",
+          "seniority": "Senior",
+          "seniorityGroup": "unsecured",
+          "tenor": "3 to 5 years",
+          "bucket": "B",
+          "currency": "USD",
+          "measure": "DM",
+          "value": "500"
+        }
+      ],
+      "target": {
+        "seniority": "1st Lien",
+        "seniorityGroup": "1L",
+        "tenor": "3 to 5 years",
+        "bucket": "B",
+        "currency": "USD",
+        "measure": "DM"
+      },
+      "expect": {
+        "count": 4,
+        "median": "191",
+        "members": [
+          {
+            "key": "a",
+            "value": "140",
+            "distance": "-51"
+          },
+          {
+            "key": "b",
+            "value": "180",
+            "distance": "-11"
+          },
+          {
+            "key": "c",
+            "value": "202",
+            "distance": "11"
+          },
+          {
+            "key": "d",
+            "value": "900",
+            "distance": "709"
+          }
+        ]
+      }
     }
   ],
   "tooltip": [
@@ -788,6 +876,15 @@
       "tenor": "under 3 years",
       "bucket": "B",
       "expect": "–25bps vs median of 4 (1L · <3y · B), computed"
+    },
+    {
+      "distance": "62",
+      "count": 4,
+      "seniority": "1st Lien",
+      "seniorityGroup": "1L",
+      "tenor": "3 to 5 years",
+      "bucket": "B",
+      "expect": "+62bps vs median of 4 (1L · 3–5y · B), computed"
     }
   ],
   "trend": [

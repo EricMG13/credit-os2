@@ -247,6 +247,8 @@ export function fitLine(points: readonly FitPoint[], yUnit: "bps" | "percent"): 
 export type MarketPoint = {
   key: string;
   seniority: string;
+  /** The reply's `seniorityGroup` (R15-26); grouping and labels use it when present. */
+  seniorityGroup?: string;
   /** Tenor bucket as sent, e.g. "3 to 5 years". */
   tenor: string;
   bucket: string;
@@ -276,7 +278,7 @@ export function marketGroup(
   unit: MeasureUnit = "bps",
 ): MarketGroup | null {
   const same = (p: MarketPoint) =>
-    p.seniority === target.seniority &&
+    (p.seniorityGroup ?? p.seniority) === (target.seniorityGroup ?? target.seniority) &&
     p.tenor === target.tenor &&
     p.bucket === target.bucket &&
     p.currency === target.currency &&
@@ -314,6 +316,7 @@ export function marketTooltip(
   tenor: string,
   bucket: string,
   unit: MeasureUnit = "bps",
+  seniorityGroup?: string,
 ): string {
   const ratio = parse(distance);
   const times = unit === "%" ? 100n : 1n;
@@ -322,5 +325,5 @@ export function marketTooltip(
   const magnitude = whole === "0" && sign !== 0 ? "<1" : abs(whole);
   const shown = sign > 0 ? `+${magnitude}bps` : sign < 0 ? displayMinus(`${magnitude}bps`, "inline") : "0bps";
   const short = (Object.hasOwn(TENOR_SHORT, tenor) ? TENOR_SHORT[tenor] : undefined) ?? tenor;
-  return `${shown} vs median of ${String(count)} (${seniority} · ${short} · ${bucket}), computed`;
+  return `${shown} vs median of ${String(count)} (${seniorityGroup ?? seniority} · ${short} · ${bucket}), computed`;
 }
