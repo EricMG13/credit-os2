@@ -990,3 +990,5 @@ focus and blur. The marker and row still receive their own activation callbacks.
   Checked exact results, leverage, support and peer gaps. Eight Kit images matched R04.
   Build, typecheck, scoped lint, format, quality gate and Impeccable review passed. USD 0.
   Candidate integration and the combined M2 review are pending.
+
+- Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.

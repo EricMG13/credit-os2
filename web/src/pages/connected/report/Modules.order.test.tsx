@@ -231,7 +231,9 @@ it("opens the records on the newly named table when the address changes within t
   expect(screen.getByText("Principal stated")).toBeInTheDocument();
 });
 
-it.each(MODULE_CODES)(
+const FIXED_FINANCIAL_MODULES = ["CP-1", "CP-1B", "CP-1C", "CP-1D"];
+
+it.each(MODULE_CODES.filter((code) => !FIXED_FINANCIAL_MODULES.includes(code)))(
   "%s draws a drawing section written as prose once, in the module's words",
   (module) => {
     const words = "The issuer did not disclose the segment split, so no mix is drawn.";
@@ -253,6 +255,21 @@ it.each(MODULE_CODES)(
       expect(text).not.toMatch(/could not read segment mix/i);
       unmount();
     }
+  },
+);
+
+it.each(FIXED_FINANCIAL_MODULES)(
+  "%s lists an unused passage under the module's Records",
+  (module) => {
+    renderModule([passage("Bottom line", 4), passage("Chart data: segment mix", 40)], module);
+    expect(screen.queryByText("Chart data: segment mix says so.")).toBeNull();
+    const records = within(screen.getByRole("region", { name: "Statements and records" }));
+    fireEvent.click(records.getByRole("button", { name: "Show records" }));
+    const held = within(records.getByRole("list", { name: "Held in Evidence" }));
+    expect(held.getByRole("link", { name: /segment mix/i })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/#evidence\/.+-40$/u),
+    );
   },
 );
 

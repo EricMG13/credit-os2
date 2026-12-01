@@ -30,7 +30,12 @@ it("draws the CP-1 page's structured money units as $m, not USD millions or US$m
   // The basis line joins Currency and Unit.
   const header = screen.getByRole("region", { name: "Financial foundation" });
   expect(header.textContent).toContain("Fiscal year end September 30 · $m · US GAAP");
-  // The handoff's prose and row labels carry no money-unit words here, so the whole page is checked.
-  expect(document.body.textContent).toContain("$m");
-  expect(document.body.textContent).not.toMatch(/USD millions|US\$m/);
+  for (const name of ["Earnings and debt", "Cash conversion", "Debt stack", "Debt maturities"]) {
+    const figures = screen.getByRole("region", { name, exact: true });
+    expect(figures).toHaveTextContent("$m");
+    expect(figures).not.toHaveTextContent(/USD millions|US\$m/);
+  }
+  expect(screen.getByRole("region", { name: "Findings" })).toHaveTextContent(
+    "All money columns below are USD millions at the annual end.",
+  );
 });
