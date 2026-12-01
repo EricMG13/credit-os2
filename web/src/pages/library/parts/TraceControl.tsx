@@ -59,9 +59,14 @@ export function TraceControl({
 const TIP = "bottom right";
 
 const LOOK = {
-  gap: { Icon: AlertTriangle, shape: "triangle", color: "text-[#DC2626]", name: "gap" },
-  limitation: { Icon: Diamond01, shape: "diamond", color: "text-[#B45309]", name: "limitation" },
-  note: { Icon: InfoCircle, shape: "info", color: "text-[#1D4ED8]", name: "note" },
+  gap: { Icon: AlertTriangle, shape: "triangle", color: "text-trace-gap", name: "gap" },
+  limitation: {
+    Icon: Diamond01,
+    shape: "diamond",
+    color: "text-trace-limitation",
+    name: "limitation",
+  },
+  note: { Icon: InfoCircle, shape: "info", color: "text-trace-note", name: "note" },
   source: { Icon: FileSearch02, shape: "file", color: "text-text-tertiary", name: "reference" },
 } as const;
 

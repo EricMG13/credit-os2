@@ -16,7 +16,7 @@ const cases: [SourcedTrace, string, number, string, string, string][] = [
     "gap",
     1,
     "triangle",
-    "text-[#DC2626]",
+    "text-trace-gap",
     "Sources · 1 gap",
   ],
   [
@@ -27,7 +27,7 @@ const cases: [SourcedTrace, string, number, string, string, string][] = [
     "limitation",
     2,
     "diamond",
-    "text-[#B45309]",
+    "text-trace-limitation",
     "Sources · 2 limitations",
   ],
   [
@@ -35,7 +35,7 @@ const cases: [SourcedTrace, string, number, string, string, string][] = [
     "note",
     1,
     "info",
-    "text-[#1D4ED8]",
+    "text-trace-note",
     "Sources · 1 note",
   ],
   [oneReference, "source", 1, "file", "text-text-tertiary", "Show sources for Cash"],
