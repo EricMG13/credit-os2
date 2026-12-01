@@ -346,3 +346,31 @@ def test_a_stock_series_supports_a_direction_from_a_fiscal_year_to_an_interim_da
         {"value": "0", "period": "FY2024 / 2024-09-30"}, {"value": "60.00", "period": "2025-03-31"}
     )
     assert cp8_issues(text, pack) == ()
+
+
+@pytest.mark.parametrize(
+    ("earlier", "later", "label", "allowed"),
+    [
+        ("LTM 2024-06-30", "LTM 2024-09-30", "Free cash flow", True),
+        ("LTM 2024-06-30", "LTM 2024-09-30", "Net debt / EBITDA", True),
+        ("LTM Jun-24", "LTM Sep-24", "Free cash flow", True),
+        ("LTM Q2 2024", "LTM 2024-09-30", "Free cash flow", True),
+        ("TTM 2024-06-30", "LTM 2024-09-30", "Free cash flow", True),
+        ("9M 2024", "9M 2025", "Free cash flow", True),
+        ("H1 YTD 2024", "H1 YTD 2025", "Free cash flow", True),
+        ("YTD 2024-06-30", "YTD 2025-06-30", "Free cash flow", True),
+        ("FY2023 / 2023-12-31", "FY2024 / 2024-09-30", "Free cash flow", False),  # transition
+        ("FY2023 / 2023-12-31", "FY2024 / 2024-09-30", "Net debt", True),
+        ("2024-09-30", "Q3 2024", "Net debt", False),  # one quarter-end written twice
+    ],
+)
+def test_a_direction_follows_the_length_of_each_period_class(earlier, later, label, allowed):
+    text, pack = _last_two(
+        {"value": "400", "period": earlier}, {"value": "100", "period": later}, label
+    )
+    text = text.replace(f"{label} rose.", f"{label} fell.")
+    if allowed:
+        assert cp8_issues(text, pack) == ()
+    else:
+        assert cp8_issues(text, pack)
+        assert cp8_issues(text.replace(f"{label} fell.", ""), pack) == ()

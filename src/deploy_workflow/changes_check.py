@@ -983,7 +983,8 @@ def _trajectory_citations(rows: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 # The balances: stated at a date, so periods of different length still compare. Every other label
-# (flows and the ratios built on them, and any label not listed) needs periods of one known length.
+# (flows and the ratios built on them, and any label not listed) needs periods that
+# `_equal_length` accepts.
 _STOCK_LABELS = frozenset(
     column.casefold()
     for key, _, column in CHART_MEASURES
@@ -992,9 +993,10 @@ _STOCK_LABELS = frozenset(
 
 
 def _flow_length(period: str) -> str | None:
-    """The length a period's written form states: a fiscal year (with or without its date), or
-    an explicit year, half or quarter. None where it states none: a bare date, a month label
-    (`9M` and `3M` both read as one) or any year-to-date label."""
+    """The length an actual, pro forma or forecast period's written form states: a fiscal year
+    (with or without its date), or an explicit year, half or quarter. None where it states none:
+    a bare date, a month label (`9M` and `3M` both read as one) or any year-to-date label.
+    `_equal_length` decides LTM and year-to-date periods by their class instead."""
     if FISCAL_YEAR_PERIOD.fullmatch(period.strip()):
         return "year"
     parsed = parse_period(period)
@@ -1003,9 +1005,33 @@ def _flow_length(period: str) -> str | None:
     return None if parsed.span in ("date", "month") else parsed.span
 
 
+def _equal_length(first: str, second: str) -> bool:
+    """Whether two periods of one class are known to be of one length; False where either has no
+    readable end. The class decides: an LTM period is twelve months however its end is written.
+    Year-to-date periods match when they state the same span, other than a bare year, and end on
+    the same month and day (the year may differ). Otherwise both written forms must state one
+    length (`_flow_length`), and two dated fiscal years must end on the same month and day: a
+    moved year-end makes a transition year."""
+    a, b = parse_period(first), parse_period(second)
+    if a is None or b is None or a.end is None or b.end is None:
+        return False
+    if a.period_class is PeriodClass.LTM:
+        return True
+    if a.period_class is PeriodClass.YTD:
+        return a.span != "year" and (a.span, a.end[1:]) == (b.span, b.end[1:])
+    years = [FISCAL_YEAR_PERIOD.fullmatch(period.strip()) for period in (first, second)]
+    month_days = {year[2][5:] for year in years if year and year[2]}
+    if len(month_days) > 1:
+        return False
+    length = _flow_length(first)
+    return length is not None and length == _flow_length(second)
+
+
 def _observed_trend(previous: Mapping[str, Any], point: Mapping[str, Any]) -> str | None:
     """Read direction only across distinct periods of the same stated quantity and definition
-    (definitions compared as the pack compares them, `definition_key`)."""
+    (definitions compared as the pack compares them, `definition_key`). Two periods ending in
+    one calendar month, or that `same_period` reads as one, support none; a series that is not a
+    balance also needs periods of equal length (`_equal_length`)."""
     if not all(previous.get(k) == point.get(k) and point.get(k) for k in ("unit", "label")):
         return None
     definitions = (previous.get("definition"), point.get("definition"))
@@ -1015,11 +1041,9 @@ def _observed_trend(previous: Mapping[str, Any], point: Mapping[str, Any]) -> st
     earlier, later = (period_order(period) for period in periods)
     if earlier is None or later is None or earlier[0] != later[0] or earlier[1:4] >= later[1:4]:
         return None
-    lengths = {_flow_length(period) for period in periods}
-    unmatched = point["label"].casefold() not in _STOCK_LABELS and (
-        None in lengths or len(lengths) > 1
-    )
-    if same_period(*periods) or unmatched:  # a restatement of one period is no movement
+    unmatched = point["label"].casefold() not in _STOCK_LABELS and not _equal_length(*periods)
+    # One period restated, or one month end written two ways, is no movement.
+    if same_period(*periods) or earlier[1:3] == later[1:3] or unmatched:
         return None
     if previous.get("value") is None or point.get("value") is None:
         return None
