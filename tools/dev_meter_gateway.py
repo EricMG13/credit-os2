@@ -74,22 +74,17 @@ def _request_effort(body: dict[str, Any]) -> str:
 def _refusal(body: dict[str, Any]) -> str | None:
     """A reason the request is not billable by the approved policy, or ``None``.
 
-    The gateway prices only plain text in ``input`` and ``instructions`` plus a bounded
-    ``max_output_tokens``. Anything else adds tokens or storage the pinned price does not
-    cover, so it is refused before any upstream byte rather than under-reserved.
+    Tool definitions are local and are counted toward the input byte bound below, so a
+    non-empty ``tools`` list is priced, not refused. Streaming is settled from the
+    ``response.completed`` event. Only context the pinned price plainly cannot cover is
+    refused before any upstream byte.
     """
-    if body.get("tools"):
-        return "request tools are not priced by the approved metered policy"
     if body.get("conversation") is not None:
         return "conversation carry is not priced by the approved metered policy"
     if body.get("previous_response_id") is not None:
         return "previous_response_id is not priced by the approved metered policy"
     if body.get("include"):
         return "include is not priced by the approved metered policy"
-    if body.get("store"):
-        return "store is not priced by the approved metered policy"
-    if isinstance(body.get("stream"), bool) and body["stream"]:
-        return "streaming is not supported by the metered transport"
     reasoning = body.get("reasoning")
     if reasoning is not None and (not isinstance(reasoning, dict) or set(reasoning) - {"effort"}):
         return "reasoning options beyond effort are not priced by the approved metered policy"
@@ -129,7 +124,7 @@ def handle_responses(
     *,
     forward: Any = None,
     read_key: Any = None,
-) -> tuple[int, dict[str, Any]]:
+) -> tuple[int, Any]:
     """Admit, forward and settle one ``/v1/responses`` request.
 
     ``forward(headers, payload) -> (status, response_json_or_none)`` is injectable for
@@ -163,6 +158,8 @@ def handle_responses(
         if not isinstance(body["instructions"], str):
             return 400, {"error": "instructions must be a string"}
         billable["instructions"] = body["instructions"]
+    if body.get("tools") is not None:
+        billable["tools"] = body["tools"]  # local tool definitions are serialized input
     if len(json.dumps(billable).encode()) > max_input_tokens:
         # A token is at least one byte, so the byte count is a guaranteed upper bound on
         # the input token count; refuse anything that cannot fit the approved ceiling.
@@ -209,12 +206,19 @@ def handle_responses(
         status, data = forward(upstream_url, headers, outgoing)
     except (OSError, RuntimeError, ValueError) as exc:
         return 502, {"error": f"upstream failed: {exc}"}
-    if (
-        status != 200
-        or not isinstance(data, dict)
-        or "id" not in data
-        or not isinstance(data["id"], str)
-    ):
+    if status != 200:
+        return 502, {"error": "upstream returned a non-200 response"}
+
+    if bool(outgoing.get("stream")):
+        raw = data if isinstance(data, (bytes, bytearray)) else json.dumps(data).encode()
+        return _settle_stream(cfg, request_id, price, maximum, bytes(raw))
+
+    if isinstance(data, (bytes, bytearray)):
+        try:
+            data = json.loads(bytes(data))
+        except json.JSONDecodeError:
+            return 502, {"error": "upstream returned an unreadable response"}
+    if not isinstance(data, dict) or "id" not in data or not isinstance(data["id"], str):
         return 502, {"error": "upstream response is missing data.id"}
     usage = _attributable_usage(data.get("usage"))
     if usage is None:
@@ -232,16 +236,53 @@ def handle_responses(
     return 200, data
 
 
+def _settle_stream(
+    cfg: GatewayConfig, request_id: str, price: Price, maximum: int, raw: bytes
+) -> tuple[int, Any]:
+    """Settle a streaming completion from its ``response.completed`` event.
+
+    Returns the raw SSE bytes to the caller so the worker receives its stream unchanged.
+    A stream that ends without a ``response.completed`` event (disconnect, truncation)
+    keeps the full hold rather than fabricating zero usage.
+    """
+    usage = _stream_usage(raw)
+    if usage is None:
+        return 200, raw
+    input_tokens, output_tokens = usage
+    actual = _usage_cost(price, input_tokens, output_tokens)
+    if actual > maximum:
+        return 200, raw  # overrun: hold retained for reconciliation
+    with connect(cfg.db) as db:
+        settle_request(db, cfg.run, cfg.attempt, request_id, actual)
+    return 200, raw
+
+
+def _stream_usage(raw: bytes) -> tuple[int, int] | None:
+    """``(input_tokens, output_tokens)`` from a Responses SSE stream, else ``None``."""
+    for line in raw.splitlines():
+        if not line.startswith(b"data:"):
+            continue
+        payload = line[len(b"data:") :].strip()
+        if payload == b"[DONE]":
+            continue
+        try:
+            event = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "response.completed":
+            continue
+        response = event.get("response")
+        if isinstance(response, dict):
+            return _attributable_usage(response.get("usage"))
+    return None
+
+
 def _https_forward(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
     from deploy_workflow.model.transport import Request as HttpsRequest
     from deploy_workflow.model.transport import https_transport
 
-    response = https_transport(HttpsRequest(url, headers, json.dumps(body).encode(), stream=False))
-    try:
-        data = json.loads(response.body)
-    except json.JSONDecodeError:
-        return response.status, None
-    return response.status, data
+    response = https_transport(HttpsRequest(url, headers, json.dumps(body).encode(), stream=True))
+    return response.status, response.body
 
 
 def serve(port: int) -> None:
@@ -263,10 +304,14 @@ def serve(port: int) -> None:
                 status, data = 403, {"error": str(exc)}
             self._reply(status, data)
 
-        def _reply(self, status: int, data: dict[str, Any]) -> None:
-            payload = json.dumps(data).encode()
+        def _reply(self, status: int, data: Any) -> None:
+            streaming = isinstance(data, (bytes, bytearray))
+            payload = bytes(data) if streaming else json.dumps(data).encode()
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header(
+                "Content-Type",
+                "text/event-stream" if streaming else "application/json",
+            )
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
