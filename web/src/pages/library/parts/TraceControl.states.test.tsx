@@ -16,7 +16,7 @@ const cases: [SourcedTrace, string, number, string, string, string][] = [
     "gap",
     1,
     "triangle",
-    "text-trace-gap",
+    "text-pastel-red-ink", // G-8: glyph ink is the pastel ink
     "Sources · 1 gap",
   ],
   [
@@ -27,7 +27,7 @@ const cases: [SourcedTrace, string, number, string, string, string][] = [
     "limitation",
     2,
     "diamond",
-    "text-trace-limitation",
+    "text-pastel-amber-ink", // G-8
     "Sources · 2 limitations",
   ],
   [
@@ -35,10 +35,17 @@ const cases: [SourcedTrace, string, number, string, string, string][] = [
     "note",
     1,
     "info",
-    "text-trace-note",
+    "text-pastel-blue-ink", // G-8
     "Sources · 1 note",
   ],
-  [oneReference, "source", 1, "file", "text-text-tertiary", "Show sources for Cash"],
+  [
+    oneReference,
+    "source",
+    1,
+    "file",
+    "text-pastel-grey-ink", // G-8
+    "Show sources for Cash",
+  ],
 ];
 
 it.each(cases)(
