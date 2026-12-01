@@ -1,0 +1,394 @@
+"""OpenFIGI check: confirm the FIGIs read from the RV book against OpenFIGI's v3 mapping.
+
+An optional, switched-off-by-default outbound call (ruling G-23; spec 6.2a). Only FIGIs leave the
+machine: the body holds `{"idType": "ID_BB_GLOBAL", "idValue": <figi>}` items and nothing else, and
+the URL is the fixed `ENDPOINT`. The API key, when `OPENFIGI_API_KEY` is set, is read from the
+environment at each run, format-checked before any request and sent only as `X-OPENFIGI-APIKEY`;
+it is never logged, returned, put in an exception or reason, or written anywhere.
+
+The check only raises flags. A returned FIGI never replaces a stored one. A batch that fails
+(status, network, TLS, bad reply) marks only its own FIGIs with "check failed: <reason>", the
+reason being a status or an exception class name, never the exception's text. Earlier batches and
+previous results are never altered. The fail-open (a failed batch lets the run go on) is logged.
+
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import logging
+import os
+import re
+import ssl
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import IO, Any, Final
+
+from deploy_vii.inputs.portfolio_export import FIGI as _FIGI_SHAPE
+from deploy_workflow.market_file import _name
+
+logger = logging.getLogger(__name__)
+
+ENDPOINT: Final = "https://api.openfigi.com/v3/mapping"
+KEY_VARIABLE: Final = "OPENFIGI_API_KEY"
+NOT_FOUND = "not found"
+NAME_DIFFERS = "name differs"
+TWO_ISSUERS = "two issuers"
+SECTOR_NOT_CORP = "marketSector not Corp"
+TYPE_NOT_ACCEPTED = "type not accepted"
+
+KEY_FAILURE: Final = "check failed: key format"
+_KEY_SHAPE: Final = re.compile(r"[A-Za-z0-9-]{1,128}")
+_KEY_HEADER: Final = "X-OPENFIGI-APIKEY"
+TIMEOUT_SECONDS: Final = 30
+DEADLINE_SECONDS: Final = 30.0
+MAX_REPLY_BYTES: Final = 2 * 1024 * 1024
+_CHUNK: Final = 64 * 1024
+_MAX_READS: Final = 1000
+KEYED_BATCH: Final = 100
+UNKEYED_BATCH: Final = 10
+KEYED_SPACING: Final = 60 / 250
+UNKEYED_SPACING: Final = 60 / 25
+MAX_BATCHES: Final = 1000
+MAX_TRIES: Final = 3
+RETRY_CAP: Final = 60
+_CAP_FAILURE: Final = "check failed: not sent (cap)"
+_NOT_A_FIGI: Final = "check failed: not a FIGI"
+
+
+@dataclass(frozen=True)
+class FigiEntry:
+    figi: str
+    borrower_name: str
+    issuer: str  # whom the FIGI is stored under (app issuer key, else Borrower Name)
+
+
+@dataclass(frozen=True)
+class Reply:
+    status: int
+    headers: Mapping[str, str]  # names lower-cased
+    body: bytes
+
+
+Transport = Callable[[bytes, Mapping[str, str]], Reply]
+
+
+@dataclass(frozen=True)
+class FigiResult:
+    figi: str
+    checked_names: tuple[str, ...]  # the Borrower Names compared, distinct, sorted
+    flags: tuple[str, ...]
+    returned_name: str | None
+    market_sector: str | None
+    security_type: str | None
+    failure: str | None  # "check failed: <reason>" when its batch failed
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    ran: bool  # False when the switch is off
+    results: Mapping[str, FigiResult]  # by FIGI as stored
+    failures: tuple[str, ...]  # one "check failed: <reason>" per failed batch
+    sent: tuple[str, ...]  # FIGIs sent, in order
+
+
+@dataclass(frozen=True)
+class CheckOptions:
+    accepted_types: frozenset[str] | None = None
+    transport: Transport | None = None  # None: _post
+    sleep: Callable[[float], None] = time.sleep
+    clock: Callable[[], float] = time.monotonic
+
+
+class _BatchFailure(Exception):
+    """A batch failed for a reason this module names; `reason` never holds the key."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: a 3xx then surfaces as an HTTP error status."""
+
+    def redirect_request(  # noqa: PLR0913
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: http.client.HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        return None
+
+
+# --- The default transport ---------------------------------------------------------------------
+
+
+def _opener() -> urllib.request.OpenerDirector:
+    context = ssl.create_default_context()
+    return urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
+
+
+def _read_capped(stream: IO[bytes], clock: Callable[[], float]) -> bytes:
+    """Read at most MAX_REPLY_BYTES, within DEADLINE_SECONDS measured by `clock`."""
+    started = clock()
+    chunks: list[bytes] = []
+    total = 0
+    for _ in range(_MAX_READS):
+        chunk = stream.read(_CHUNK)
+        if not chunk:
+            return b"".join(chunks)
+        total += len(chunk)
+        if total > MAX_REPLY_BYTES:
+            raise _BatchFailure("reply too large")
+        if clock() - started > DEADLINE_SECONDS:
+            raise TimeoutError("reply deadline")
+        chunks.append(chunk)
+    raise _BatchFailure("reply too slow")
+
+
+def _post(
+    body: bytes, headers: Mapping[str, str], *, clock: Callable[[], float] = time.monotonic
+) -> Reply:
+    """POST `body` to ENDPOINT and return the reply, whatever its status (a 3xx is not followed)."""
+    request = urllib.request.Request(ENDPOINT, data=body, headers=dict(headers), method="POST")
+    try:
+        with _opener().open(request, timeout=TIMEOUT_SECONDS) as response:
+            return Reply(
+                response.status,
+                _lower(response.headers.items()),
+                _read_capped(response, clock),
+            )
+    except urllib.error.HTTPError as error:
+        with error:
+            return Reply(error.code, _lower(error.headers.items()), _read_capped(error, clock))
+
+
+def _lower(items: Sequence[tuple[str, str]] | Any) -> dict[str, str]:
+    return {name.lower(): value for name, value in items}
+
+
+# --- The run -------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Session:
+    transport: Transport
+    options: CheckOptions
+    key: str | None
+    spacing: float
+    last: float | None = None
+
+
+def _retry_after(headers: Mapping[str, str]) -> int:
+    text = headers.get("retry-after", "").strip()
+    if text.isascii() and text.isdigit() and len(text) <= 6:
+        return min(int(text), RETRY_CAP)
+    return RETRY_CAP
+
+
+def _pace(session: _Session) -> None:
+    now = session.options.clock()
+    if session.last is not None:
+        gap = session.spacing - (now - session.last)
+        if gap > 0:
+            session.options.sleep(gap)
+            now += gap
+    session.last = now
+
+
+def _send(body: bytes, headers: Mapping[str, str], session: _Session) -> Reply:
+    _pace(session)
+    return session.transport(body, headers)
+
+
+def _attempt(body: bytes, headers: Mapping[str, str], session: _Session) -> Reply:
+    reply = _send(body, headers, session)
+    for _ in range(MAX_TRIES - 1):
+        if reply.status != 429:
+            break
+        session.options.sleep(_retry_after(reply.headers))
+        reply = _send(body, headers, session)
+    return reply
+
+
+def _item_ok(item: object) -> bool:
+    if not isinstance(item, dict):
+        return False
+    data = item.get("data")
+    if isinstance(data, list):
+        return all(isinstance(element, dict) for element in data)
+    return isinstance(item.get("warning"), str) or isinstance(item.get("error"), str)
+
+
+def _exchange(batch: Sequence[str], session: _Session) -> list[dict[str, Any]]:
+    jobs = [{"idType": "ID_BB_GLOBAL", "idValue": figi} for figi in batch]
+    headers = {"Content-Type": "application/json"}
+    if session.key is not None:
+        headers[_KEY_HEADER] = session.key
+    reply = _attempt(json.dumps(jobs).encode(), headers, session)
+    if reply.status != 200:
+        raise _BatchFailure(f"HTTP {reply.status}")
+    payload = json.loads(reply.body)
+    if not isinstance(payload, list) or len(payload) != len(batch):
+        raise _BatchFailure("reply shape")
+    if not all(_item_ok(item) for item in payload):
+        raise _BatchFailure("reply shape")
+    return payload
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _judge(
+    figi: str, names: tuple[str, ...], item: Mapping[str, Any], accepted: frozenset[str] | None
+) -> FigiResult:
+    data = item.get("data")
+    elements: list[Mapping[str, Any]] = data if isinstance(data, list) else []
+    if not elements:
+        return FigiResult(figi, names, (NOT_FOUND,), None, None, None, None)
+    flags: list[str] = []
+    wanted = {_name(name) for name in names}
+    returned = (_text(element.get("name")) for element in elements)
+    if not any(name is not None and _name(name) in wanted for name in returned):
+        flags.append(NAME_DIFFERS)
+    off_sector = [e for e in elements if _text(e.get("marketSector")) != "Corp"]
+    if off_sector:
+        flags.append(SECTOR_NOT_CORP)
+    off_type = (
+        [e for e in elements if _text(e.get("securityType")) not in accepted]
+        if accepted is not None
+        else []
+    )
+    if off_type:
+        flags.append(TYPE_NOT_ACCEPTED)
+    return FigiResult(
+        figi,
+        names,
+        tuple(flags),
+        _text(elements[0].get("name")),
+        _text((off_sector or elements)[0].get("marketSector")),
+        _text((off_type or elements)[0].get("securityType")),
+        None,
+    )
+
+
+def _failed(
+    figi: str, names: tuple[str, ...], previous: FigiResult | None, failure: str
+) -> FigiResult:
+    if previous is None:
+        return FigiResult(figi, names, (), None, None, None, failure)
+    return replace(previous, checked_names=names, failure=failure)
+
+
+def _reason(error: BaseException) -> str:
+    return error.reason if isinstance(error, _BatchFailure) else type(error).__name__
+
+
+def _run_batches(
+    batches: Sequence[Sequence[str]],
+    names: Mapping[str, tuple[str, ...]],
+    previous: Mapping[str, FigiResult],
+    session: _Session,
+) -> tuple[dict[str, FigiResult], list[str], list[str]]:
+    outcomes: dict[str, FigiResult] = {}
+    failures: list[str] = []
+    sent: list[str] = []
+    accepted = session.options.accepted_types
+    for batch in batches[:MAX_BATCHES]:
+        sent.extend(batch)
+        try:
+            items = _exchange(batch, session)
+        except (OSError, http.client.HTTPException, ValueError, _BatchFailure) as error:
+            reason = _reason(error)
+            logger.warning("OpenFIGI check: a batch of %d FIGIs failed: %s", len(batch), reason)
+            failures.append(f"check failed: {reason}")
+            for figi in batch:
+                outcomes[figi] = _failed(figi, names[figi], previous.get(figi), failures[-1])
+            continue
+        for figi, item in zip(batch, items, strict=True):
+            outcomes[figi] = _judge(figi, names[figi], item, accepted)
+    return outcomes, failures, sent
+
+
+def _group(entries: Sequence[FigiEntry]) -> tuple[dict[str, tuple[str, ...]], set[str]]:
+    """Sorted distinct Borrower Names per FIGI (first-seen order); FIGIs held by two issuers."""
+    names: dict[str, set[str]] = {}
+    issuers: dict[str, set[str]] = {}
+    for entry in entries:
+        names.setdefault(entry.figi, set()).add(entry.borrower_name)
+        issuers.setdefault(entry.figi, set()).add(entry.issuer)
+    shared = {figi for figi, owners in issuers.items() if len(owners) > 1}
+    return {figi: tuple(sorted(found)) for figi, found in names.items()}, shared
+
+
+def _needs_sending(figi: str, names: tuple[str, ...], previous: Mapping[str, FigiResult]) -> bool:
+    before = previous.get(figi)
+    return before is None or before.failure is not None or before.checked_names != names
+
+
+def _with_two_issuers(result: FigiResult, shared: bool) -> FigiResult:
+    flags = tuple(flag for flag in result.flags if flag != TWO_ISSUERS)
+    return replace(result, flags=(*flags, TWO_ISSUERS) if shared else flags)
+
+
+def _batch_size(key: str | None) -> int:
+    return KEYED_BATCH if key is not None else UNKEYED_BATCH
+
+
+def _read_key() -> tuple[str | None, bool]:
+    """The key (None when unset or blank) and whether its format is acceptable."""
+    raw = os.environ.get(KEY_VARIABLE, "")
+    if not raw.strip():
+        return None, True
+    return raw, _KEY_SHAPE.fullmatch(raw) is not None
+
+
+def run_check(
+    entries: Sequence[FigiEntry],
+    *,
+    enabled: bool,
+    previous: Mapping[str, FigiResult] | None = None,
+    options: CheckOptions = CheckOptions(),  # noqa: B008  (frozen, immutable)
+) -> CheckResult:
+    before = dict(previous or {})
+    if not enabled:
+        return CheckResult(False, before, (), ())
+    key, key_ok = _read_key()
+    if not key_ok:
+        return CheckResult(True, before, (KEY_FAILURE,), ())
+    names, shared = _group(entries)
+    valid = [figi for figi in names if _FIGI_SHAPE.fullmatch(figi)]
+    to_send = [figi for figi in valid if _needs_sending(figi, names[figi], before)]
+    size = _batch_size(key)
+    batches = [to_send[start : start + size] for start in range(0, len(to_send), size)]
+    transport = options.transport or (
+        lambda body, headers: _post(body, headers, clock=options.clock)
+    )
+    session = _Session(
+        transport, options, key, KEYED_SPACING if key is not None else UNKEYED_SPACING
+    )
+    outcomes, failures, sent = _run_batches(batches, names, before, session)
+    left_out = to_send[MAX_BATCHES * size :]
+    if left_out:
+        failures.append(f"check failed: {len(left_out)} FIGIs not sent (cap of {MAX_BATCHES})")
+    results: dict[str, FigiResult] = {}
+    for figi, found in names.items():
+        if figi not in valid:
+            result = _failed(figi, found, before.get(figi), _NOT_A_FIGI)
+        elif figi in left_out:
+            result = _failed(figi, found, before.get(figi), _CAP_FAILURE)
+        else:
+            result = outcomes.get(figi) or before[figi]
+        results[figi] = _with_two_issuers(result, figi in shared)
+    for figi, old in before.items():
+        results.setdefault(figi, old)
+    return CheckResult(True, results, tuple(failures), tuple(sent))
