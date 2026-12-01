@@ -228,6 +228,62 @@ describe("Signal <-> Library bridge", () => {
     expect(screen.queryByRole("button", { name: "New thread" })).toBeNull();
   });
 
+  it("unfurls through the service's link when the Signal name matches nothing in the Library", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    // Signal calls issuer 1 "Tessaly Holdings"; no Library name or ticker says so, but the
+    // service linked it (by SEC number) to the Library key tessaly-telecom.
+    const slice = format2With((snapshot) => {
+      for (const list of [snapshot.channels.issuers, snapshot.settings.issuers]) {
+        const issuer = list?.find((item) => item.id === "1");
+        if (issuer) issuer.name = "Tessaly Holdings";
+      }
+    });
+    const service = serve(slice);
+    service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () =>
+      Response.json({ linked: [{ name: "Tessaly Holdings", libraryKey: "tessaly-telecom" }] }),
+    );
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Holdings" });
+    fireEvent.click(screen.getByRole("button", { name: /^Channels:/ }));
+    const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+    // The card is the Library's issuer, named as the Library names it.
+    expect(
+      await menu.findByLabelText("Credit OS Library report: Tessaly Telecom"),
+    ).toBeInTheDocument();
+  });
+
+  it("draws no Library card for that name when the service holds no link", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const slice = format2With((snapshot) => {
+      for (const list of [snapshot.channels.issuers, snapshot.settings.issuers]) {
+        const issuer = list?.find((item) => item.id === "1");
+        if (issuer) issuer.name = "Tessaly Holdings";
+      }
+    });
+    const service = serve(slice);
+    service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () =>
+      Response.json({ error: "Sign in first." }, { status: 401 }),
+    );
+    showLive("#/signal/main/issuer/1");
+    await screen.findByRole("heading", { level: 1, name: "Tessaly Holdings" });
+    fireEvent.click(screen.getByRole("button", { name: /^Channels:/ }));
+    const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+    await waitFor(() => {
+      expect(service.calls).toContain("GET /connected/signal-linked");
+    });
+    expect(menu.queryByLabelText(/Credit OS Library report/)).toBeNull();
+  });
+
   it("fails open with console.warn when /connected/library fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const service = serve(format2With());

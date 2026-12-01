@@ -340,13 +340,13 @@ export function NotificationsBell({ readOnly, signal }: { readOnly: boolean; sig
                 liveRuns.length === 0 &&
                 endedRuns.length === 0 &&
                 screenItems.length === 0 && (
-                <CleanEmptyState
-                  icon={PlayCircle}
-                  title="All caught up"
-                  description="No active or recently ended runs are listed right now."
-                  action={{ label: "Open Run activity", href: "/runs" }}
-                />
-              )}
+                  <CleanEmptyState
+                    icon={PlayCircle}
+                    title="All caught up"
+                    description="No active or recently ended runs are listed right now."
+                    action={{ label: "Open Run activity", href: "/runs" }}
+                  />
+                )}
 
               <NotificationRunSection
                 label="In-flight runs"

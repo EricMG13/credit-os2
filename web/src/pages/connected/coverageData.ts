@@ -155,11 +155,14 @@ type PeerEntry = {
 /** Period group id, then issuer key, to that issuer's three nearest peers. */
 type Peers = Record<
   string,
-  Record<string, { computed: boolean; fewer: boolean; netLeverage: string | null; peers: readonly PeerEntry[] }>
+  Record<
+    string,
+    { computed: boolean; fewer: boolean; netLeverage: string | null; peers: readonly PeerEntry[] }
+  >
 >;
 /** Signal's News for one Library issuer (R17-5). An issuer with no linked Signal issuer is not a
  * key of `Coverage.news`; a linked one with no stories reads `count7d: 0`. */
-export type IssuerNews = {
+type IssuerNews = {
   count7d: number;
   flag: "rating action" | "filing" | null;
   latest: { headline: string; date: string } | null;

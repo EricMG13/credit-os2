@@ -158,6 +158,57 @@ function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssu
   return map;
 }
 
+type SignalLink = { name: string; libraryKey: string };
+
+const LINKED_ADDRESS = "/connected/signal-linked";
+
+function isLinks(value: unknown): value is { linked: SignalLink[] } {
+  return (
+    isPlainObject(value) &&
+    Array.isArray(value.linked) &&
+    value.linked.every(
+      (one) =>
+        isPlainObject(one) && typeof one.name === "string" && typeof one.libraryKey === "string",
+    )
+  );
+}
+
+/** Reads which Library key each Signal issuer reaches; none where signed out or without Signal. */
+async function readLinks(signal: AbortSignal): Promise<readonly SignalLink[]> {
+  try {
+    const response = await fetch(LINKED_ADDRESS, { cache: "no-store", signal });
+    // 401 (signed out) and 404 (no Signal store here) mean there are no links to read.
+    if (response.status === 401 || response.status === 404) return [];
+    if (!response.ok) {
+      console.warn(
+        `Signal library bridge could not load ${LINKED_ADDRESS} (HTTP ${String(response.status)})`,
+      );
+      return [];
+    }
+    const payload: unknown = await response.json();
+    if (isLinks(payload)) return payload.linked;
+    console.warn(`Signal library bridge received unreadable ${LINKED_ADDRESS} payload`);
+  } catch (error: unknown) {
+    if (!signal.aborted) console.warn("Signal library bridge could not read issuer links.", error);
+  }
+  return [];
+}
+
+/** The name map with each linked Signal issuer's name pointing at its linked Library issuer. */
+function withLinks(
+  base: ReadonlyMap<string, LibraryIssuerSummary>,
+  links: readonly SignalLink[],
+): ReadonlyMap<string, LibraryIssuerSummary> {
+  if (links.length === 0) return base;
+  const map = new Map(base);
+  for (const { name, libraryKey } of links) {
+    const hit = base.get(normalizeKey(libraryKey)); // the Library key is registered as a name
+    const key = normalizeKey(name);
+    if (hit && key) map.set(key, hit);
+  }
+  return map;
+}
+
 /** Extracts an inbound `?issuer=<name>` from either the hash route query or `window.location.search`. */
 function inboundIssuerParam(
   hash: string,
@@ -176,9 +227,11 @@ function inboundIssuerParam(
  * fails open with `console.warn` if unavailable. Static App.tsx never mounts this provider.
  */
 export function SignalLibraryProvider({ route, children }: { route: string; children: ReactNode }) {
-  const [issuers, setIssuers] = useState<ReadonlyMap<string, LibraryIssuerSummary>>(
-    () => new Map(),
-  );
+  const [base, setBase] = useState<ReadonlyMap<string, LibraryIssuerSummary>>(() => new Map());
+  const [links, setLinks] = useState<readonly SignalLink[]>([]);
+  // A Signal issuer's name reaches its Library issuer through the service's link (explicit, or
+  // automatic by SEC number, ticker or exact name); the link wins over a name that matched alone.
+  const issuers = useMemo(() => withLinks(base, links), [base, links]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -196,7 +249,7 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
           console.warn(`Signal library bridge received unreadable ${LIBRARY_ADDRESS} payload`);
           return;
         }
-        setIssuers(buildIssuerMap(payload));
+        setBase(buildIssuerMap(payload));
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -205,6 +258,16 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
           error,
         );
       });
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void readLinks(controller.signal).then((found) => {
+      if (!controller.signal.aborted) setLinks(found);
+    });
     return () => {
       controller.abort();
     };

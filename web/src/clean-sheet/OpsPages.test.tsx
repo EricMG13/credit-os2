@@ -190,7 +190,7 @@ describe("NotificationsBell screen notifications", () => {
       if (path === "/connected/activity") return Promise.resolve(Response.json(SAMPLE_ACTIVITY));
       if (path === "/connected/notifications") return Promise.resolve(Response.json(SCREEN_NOTES));
       if (path === "/connected/notifications/read") {
-        posted.push(JSON.parse(String(init?.body)));
+        posted.push(JSON.parse(typeof init?.body === "string" ? init.body : "null"));
         return Promise.resolve(Response.json({ marked: 1 }));
       }
       return Promise.resolve(new Response(null, { status: 404 }));
