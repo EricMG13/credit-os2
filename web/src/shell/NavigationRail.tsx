@@ -191,10 +191,10 @@ export function NavigationRail({
       }}
     >
       <div id={railId} className="cs-rail-content">
-        <a className="cs-rail-item cs-rail-logo" href="/coverage" aria-label="Credit OS home">
+        <div className="cs-rail-item cs-rail-logo">
           <img src={symbol} alt="" className="size-6 shrink-0" />
           <span className="cs-rail-label">Credit OS</span>
-        </a>
+        </div>
         <RailLinks items={links.primary} current={current} />
         <div className="cs-rail-footer">
           <RailLinks items={links.utilities} current={current} />
