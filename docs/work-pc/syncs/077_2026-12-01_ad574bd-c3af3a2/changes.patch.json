@@ -1,0 +1,19 @@
+{
+ "format": "split",
+ "total_length": 116562587,
+ "sha256": "cda3d1a743d27f47d0a91d6a3a72aee3c44f028372329db1f3d1bfe49927c44c",
+ "parts": [
+  {
+   "file": "changes.patch.1",
+   "offset": 0,
+   "length": 67108864,
+   "sha256": "39edf66ffc68d8aa6ac812a9a6ba6890525c21a46a8b0b4aefdc3337b902356f"
+  },
+  {
+   "file": "changes.patch.2",
+   "offset": 67108864,
+   "length": 49453723,
+   "sha256": "bbf56cbc90594d7314e389a5458d79100147e897de9a4e394e144c2158a8d339"
+  }
+ ]
+}
