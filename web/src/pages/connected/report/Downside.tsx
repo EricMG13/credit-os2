@@ -698,7 +698,17 @@ export function DownsideTile({
   span: 4 | 6 | 8 | 12;
 }) {
   const { matrix, control, cases } = data;
-  const trace = <Trace href={href(matrix.line)} name={RESULTS_NAME} />;
+  // The chart draws display figures, so its pane keeps every result as the handoff wrote it (D-18).
+  const trace = (
+    <PublishedSource
+      href={href(matrix.line)}
+      name={RESULTS_NAME}
+      linkLabel={`Source for ${RESULTS_NAME}`}
+      context={{ heading: RESULTS_NAME, statement: "", details: [], showWrittenRows: true }}
+    >
+      View source
+    </PublishedSource>
+  );
   if (!control)
     return (
       <LeadFigure

@@ -352,6 +352,33 @@ it("opens one assumptions trace with each case's written shock and scope", () =>
   expect(pane.getByText("LTM to 2025-03-31")).toBeVisible();
 });
 
+// D-18: the chart draws whole millions, so its own pane keeps the figure as the handoff wrote it.
+it("keeps a chart's money figure as written in the chart's source pane", () => {
+  const source = entry("0.10", "-5.1250 (−USD 5.13 million)");
+  source.output.sha256 = "a".repeat(64);
+  const data = downsideView(source);
+  if (!data) throw new Error("Test scenario matrix was rejected");
+  render(
+    <PublishedTraceProvider
+      snapshot={{ chips: {} } as Snapshot}
+      folder="case"
+      entries={[source]}
+      route="modules"
+    >
+      <Downside data={data} href={(line) => evidencePath("case", source, line)} />
+    </PublishedTraceProvider>,
+  );
+  expect(within(tile()).getByRole("img")).toHaveAccessibleName(/Lower Margin –\$5m/);
+  fireEvent.click(
+    within(tile()).getByRole("button", {
+      name: "Show sources for Stressed flows and credit metrics",
+    }),
+  );
+  const pane = within(screen.getByRole("dialog"));
+  pane.getByText("Written figures · 2 rows").click();
+  expect(pane.getByText("-5.1250 (−USD 5.13 million)")).toBeVisible();
+});
+
 it("leaves the cover row unfilled when the handoff gives two different cover bases", () => {
   const source = entry("0.10", "50.00");
   const matrix = source.sections[1]?.blocks[0];

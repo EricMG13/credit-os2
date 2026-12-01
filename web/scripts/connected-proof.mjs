@@ -512,12 +512,13 @@ async function checkActivity(page, channel) {
   await page.screenshot({ path: path.join(artifacts, `${channel}-run-activity.png`) });
 }
 
-async function checkTraceFocus(page, source, detail) {
+async function checkTraceFocus(page, source, detail, inspect) {
   const trigger = await source.elementHandle();
   try {
     await source.press("Enter");
     const drawer = page.getByRole("dialog");
     await drawer.getByText(detail).first().waitFor();
+    await inspect?.(drawer);
     const href = await drawer.getByRole("link", { name: "Open in Evidence" }).getAttribute("href");
     await page.keyboard.press("Escape");
     await drawer.waitFor({ state: "hidden" });
@@ -552,16 +553,39 @@ async function checkOverviewTrace(report, page) {
   await report.getByRole("link", { name: "Overview", exact: true }).click();
 }
 
+// Redo spec §5: Evidence has four tabs; handoffs, hashes, the run record and script checks are in
+// Audit, closed by default.
+async function openAudit(report) {
+  const records = report.locator("summary").filter({ hasText: /^Audit records$/u });
+  await records.waitFor();
+  if (!(await records.evaluate((element) => element.parentElement.open))) await records.click();
+}
+
+async function openRunRecord(report) {
+  const record = report.locator("summary").filter({ hasText: /^Show the run record/u });
+  await record.waitFor();
+  if (!(await record.evaluate((element) => element.parentElement.open))) await record.click();
+}
+
 async function checkRecord(report, page, channel) {
   const nav = report.getByRole("navigation", { name: "Evidence sections" });
+  await nav.getByRole("link", { name: "Audit", exact: true }).click();
+  await page.waitForURL((url) => url.hash === "#evidence/audit");
+  const handoffs = report.getByRole("heading", { name: "Handoffs", exact: true });
+  await report
+    .locator("summary")
+    .filter({ hasText: /^Audit records$/u })
+    .waitFor();
+  assert.equal(await handoffs.count(), 0, "Audit is closed by default");
   // C5-028/R4: wait for the actual run record, never accept the pending service-mode fallback.
   const loaded = response(page, /\/connected\/activity\/[^/]+$/u, "GET");
-  await nav.getByRole("link", { name: "Record", exact: true }).click();
+  await openAudit(report);
+  await handoffs.waitFor();
   const recordResponse = await loaded;
   assert.equal(recordResponse.status(), 200);
   assert.equal((await recordResponse.json()).execution, "synthetic");
-  // The run record sits in a closed disclosure of the Record page.
-  await report.getByText(/^Show the run record/u).click();
+  // The run record sits in its own disclosure within Audit.
+  await openRunRecord(report);
   await report.getByRole("heading", { name: "Run record" }).waitFor();
   await report
     .getByRole("definition")
@@ -574,6 +598,9 @@ async function checkRecord(report, page, channel) {
     })
     .waitFor();
   await report.getByRole("combobox", { name: "Module", exact: true }).selectOption("CP-1");
+  await page.waitForURL((url) => url.hash === "#evidence/audit/CP-1");
+  await openAudit(report);
+  await openRunRecord(report);
   await report.getByRole("columnheader", { name: "Accepted (UTC)", exact: true }).waitFor();
   await report.getByRole("columnheader", { name: "Adapter status", exact: true }).waitFor();
   await report.getByRole("cell", { name: "200", exact: true }).waitFor();
@@ -588,12 +615,12 @@ async function checkRecord(report, page, channel) {
     path: path.join(artifacts, `${channel}-evidence-record.png`),
     fullPage: true,
   });
-  const summary = nav.getByRole("link", { name: "Summary", exact: true });
-  await summary.click();
-  await summary.and(nav.locator('[aria-current="page"]')).waitFor();
-  await report.getByRole("heading", { name: "Handoffs", exact: true }).waitFor();
+  const trust = nav.getByRole("link", { name: "Trust", exact: true });
+  await trust.click();
+  await trust.and(nav.locator('[aria-current="page"]')).waitFor();
+  await report.getByRole("heading", { name: "Highest gaps", exact: true }).waitFor();
   await report.getByRole("combobox", { name: "Module", exact: true }).selectOption("");
-  await page.waitForURL((url) => url.hash === "#evidence/summary");
+  await page.waitForURL((url) => url.hash === "#evidence/trust");
 }
 
 async function checkChangesTrace(context, endpoint, id) {
@@ -854,40 +881,82 @@ async function showTable(region, title) {
     .click();
 }
 
+// Redo spec §4 Downside: one scenario table with a column per case (D-18), and panels by measure
+// under §1.2 numbers. §1.3: a missing value is "–" with its reason in the source pane. D-18: the
+// pane keeps the written value. Values are those of proof/handoffs/CP-2A.md.
 async function checkDownside(report, modules, artifacts, channel, page) {
   await modules.getByRole("link", { name: /^Downside, Delivered/u }).click();
   const scenarios = report.getByRole("region", { name: "Downside scenarios", exact: true });
   const chart = scenarios.getByRole("img", { name: /^Stressed flows and credit metrics\./u });
   const reading = await chart.getAttribute("aria-label");
+  // 10.00 and 0.00 USD millions under §1.2 (whole millions); the control is named in its case name
+  // (title case, spec §4) and a written zero stays a figure, apart from a missing value.
   assert.match(
     reading,
-    /Stressed FCF \(\$m\): Control \(unstressed\) \(control\) 10\.00, Cost shock 0\.00, /u,
+    /Stressed FCF \(\$m\): Control \(Unstressed\) \$10m(?: · [^,]+)?, Cost Shock \$0m(?: · [^,]+)?, /u,
   );
-  assert.match(reading, /Cost and rate shock -5\.1250 \(−USD 5\.13 million\)\./u);
+  // -5.1250 USD millions: negative, outside a table (§1.2, A-1).
+  assert.match(reading, /, Cost and Rate Shock –\$5m(?: · [^,]+)?\. All-in cover \(x\): /u);
   await chart.locator('[data-bar="0.00"]').waitFor({ state: "attached" });
-  // J3-016 identifies the selected stress case rather than the fixed control.
-  const cases = scenarios.getByRole("group", {
-    name: "Stress case to compare with the unstressed control",
-    exact: true,
-  });
-  await cases.getByRole("button", { name: "Cost and rate shock", exact: true }).click();
-  await cases
-    .getByRole("button", { name: "Cost and rate shock", exact: true, pressed: true })
-    .waitFor();
-  await scenarios
-    .getByRole("group", { name: "Cost and rate shock scenario", exact: true })
-    .waitFor();
+  await chart.locator('[data-bar="-5.1250 (−USD 5.13 million)"]').waitFor({ state: "attached" });
+  await checkScenarioTable(scenarios, page);
   await scenarios.screenshot({ path: path.join(artifacts, `${channel}-downside.png`) });
-  await showTable(scenarios, "Downside scenarios");
-  await scenarios.getByRole("cell", { name: "-5.1250 (−USD 5.13 million)", exact: true }).waitFor();
-  const trace = scenarios.getByRole("button", {
-    name: "Show sources for Stressed FCF (USD millions)",
-  });
-  await checkTraceFocus(page, trace, /Filing p\.2/u);
-  await scenarios
-    .getByRole("cell", { name: "Not calculated: net debt is missing", exact: true })
-    .waitFor();
+  await checkTraceFocus(
+    page,
+    scenarios.getByRole("button", {
+      name: "Show sources for Stressed flows and credit metrics",
+      exact: true,
+    }),
+    /Filing p\.2/u,
+    async (drawer) => {
+      // The pane covers the whole results table: page 2 must stay tied to the FCF row.
+      assert.match(await drawer.innerText(), /Stressed FCF \(USD millions\)\s+p\.2 · no key/u);
+      await drawer.getByText(/^Written figures · /u).click();
+      const written = drawer
+        .getByRole("listitem")
+        .filter({ has: page.getByText("Stressed FCF (USD millions)", { exact: true }) });
+      for (const value of ["10.00", "0.00", "-5.1250 (−USD 5.13 million)"])
+        await written.getByText(value, { exact: true }).waitFor();
+    },
+  );
   await checkDownsideThresholds(report, page);
+}
+
+// J3-016 compares each stress case with the fixed control: all three are columns of one table, the
+// control first and identified by its zero shocks.
+async function checkScenarioTable(scenarios, page) {
+  const table = scenarios.getByRole("table", { name: "Scenario comparison", exact: true });
+  assert.deepEqual(await table.getByRole("columnheader").allInnerTexts(), [
+    "Measure",
+    "Control (Unstressed)",
+    "Cost Shock",
+    "Cost and Rate Shock",
+    "Source",
+  ]);
+  const cells = (measure) =>
+    table
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: measure }) })
+      .getByRole("cell");
+  const squash = async (measure) =>
+    (await cells(measure).allInnerTexts()).slice(0, 3).map((text) => text.replace(/\s+/gu, " "));
+  assert.deepEqual(await squash(/^Assumptions$/u), [
+    "EBITDA decline 0.0% Cash-interest increase 0.0%",
+    "EBITDA decline 10.0% Cash-interest increase 0.0%",
+    "EBITDA decline 20.0% Cash-interest increase 5.0%",
+  ]);
+  assert.deepEqual(await squash(/^Cover All-in cover$/u), ["3.10x", "2.00x", "1.40x"]);
+  const leverage = cells(/^Net leverage$/u);
+  assert.deepEqual((await leverage.allInnerTexts()).slice(0, 2), ["1.25x", "1.30x"]);
+  await leverage.nth(2).getByText("Value not available", { exact: true }).waitFor();
+  const source = table.getByRole("button", { name: "Show sources for Net leverage", exact: true });
+  assert.equal(await source.getAttribute("data-trace-state"), "gap");
+  await checkTraceFocus(page, source, "Not calculated: net debt is missing", (drawer) =>
+    drawer
+      .getByText(/Filing p\.1/u)
+      .first()
+      .waitFor(),
+  );
 }
 
 async function checkDownsideThresholds(report, page) {
@@ -940,36 +1009,38 @@ async function checkDownsideThresholds(report, page) {
 // as a list of before/after-hedge figures, and the currency moves as a table.
 async function checkMacro(report, modules, artifacts, channel, page) {
   await modules.getByRole("link", { name: /^Rates, FX & hedging, Delivered/u }).click();
-  const rates = report.getByRole("region", { name: "Added annual interest", exact: true });
+  // Spec §4 keeps this module's leads on the fixed template; the tile is the "Rate sensitivity" slot.
+  const rates = report.getByRole("region", { name: "Rate sensitivity", exact: true });
   const shocks = rates.getByRole("list", {
     name: "Added annual interest by rate shock",
     exact: true,
   });
   const shock = (name) => shocks.getByRole("listitem").filter({ hasText: name });
-  const first = shock("+100 bp");
-  await first
-    .getByRole("term")
-    .filter({ hasText: /^Before hedges$/u })
-    .waitFor();
-  await first
-    .getByRole("definition")
-    .filter({ hasText: /^USD 8\.00m$/u })
-    .waitFor();
-  await first
-    .getByRole("definition")
-    .filter({ hasText: /^USD 5\.00m$/u })
-    .waitFor();
-  const second = shock("+200 bp");
-  await second
-    .getByRole("definition")
-    .filter({ hasText: /^USD 16\.00m$/u })
-    .waitFor();
-  await second
-    .getByRole("definition")
-    .filter({ hasText: /^Not supplied\s*No hedge sensitivity retained$/u })
-    .waitFor();
+  const hedges = async (name) => [
+    await shock(name).getByRole("term").allInnerTexts(),
+    await shock(name).getByRole("definition").allInnerTexts(),
+  ];
+  await shock("+100 bp").waitFor();
+  assert.deepEqual(await hedges("+100 bp"), [
+    ["Before hedges", "After hedges"],
+    ["USD 8.00m", "USD 5.00m"],
+  ]);
+  // §1.3: the unreported after-hedge result is "–", never zero, with its reason in the source pane.
+  assert.deepEqual(await hedges("+200 bp"), [
+    ["Before hedges", "After hedges"],
+    ["USD 16.00m", "–"],
+  ]);
+  const unreported = rates.getByRole("button", { name: "Show sources for +200 bp", exact: true });
+  assert.equal(await unreported.getAttribute("data-trace-state"), "gap");
+  await checkTraceFocus(
+    page,
+    unreported,
+    "Reference rate up, second shock · Added annual interest after hedges",
+    (drawer) =>
+      drawer.getByText("Not supplied: no hedge sensitivity retained", { exact: true }).waitFor(),
+  );
   await rates.screenshot({ path: path.join(artifacts, `${channel}-rate-shocks.png`) });
-  await showTable(rates, "Added annual interest");
+  await showTable(rates, "Rate sensitivity");
   await rates.getByRole("cell", { name: "USD 5.00m", exact: true }).waitFor();
   await checkTraceFocus(
     page,
@@ -1026,43 +1097,89 @@ async function checkRateMethod(workspace, run) {
   }
 }
 
-// 36b7ac7a replaced the instrument cards and the quotes chart with one decision table, and
-// 44ed8a0e names the cells in the reader's words. The four quote values stay in the table.
+// Redo spec §4 Security selection: an instrument matrix (terms, the final bucket as a badge, the
+// rationale behind "Why"). The module's decision table, which no slot uses, is under Records (D-49).
+// Values are those of proof/handoffs/CP-3.md; its quote date draws as Mar-25 (§1.1).
 async function checkSecurities(report, modules, artifacts, channel, page) {
   await modules.getByRole("link", { name: /^Security selection, Delivered/u }).click();
-  const section = report.getByRole("region", { name: "Instrument decisions", exact: true });
-  const table = section.getByRole("table", { name: "Instrument decisions", exact: true });
-  const row = (name) =>
-    table.getByRole("row").filter({ has: page.getByRole("rowheader", { name, exact: true }) });
-  const loan = row("Synthetic term loan");
-  await loan.waitFor();
-  // The loan's EUR bid stays in the market column. The last-trade view has no loan mark.
-  const squash = (texts) => texts.map((text) => text.replace(/\s+/gu, " ").trim());
-  const headers = squash(await table.getByRole("columnheader").allInnerTexts());
-  const cells = squash(await loan.getByRole("cell").allInnerTexts());
-  const at = (header) => cells[headers.indexOf(header) - 1];
-  assert.equal(at("Market level (31 Mar 2025)"), "99.25 points bid; YTM 6.08%; 3Y DM 260 bp");
-  assert.equal(
-    at("Last-trade price and yield Price Yield"),
-    "Not stated This page could not read a last trade.",
-  );
-  assert.equal(await loan.locator("[data-bar]").count(), 0);
-  assert.equal(at("Recommendation"), "Requires More Work");
+  const matrix = report.getByRole("region", { name: "Instrument matrix", exact: true });
+  const card = (name) =>
+    matrix
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("heading", { level: 4, name, exact: true }) });
+  const terms = async (name) => {
+    const labels = await card(name).getByRole("term").allInnerTexts();
+    const values = await card(name).getByRole("definition").allInnerTexts();
+    assert.equal(labels.length, values.length, `${name}: each term has one value`);
+    return Object.fromEntries(labels.map((label, i) => [label.trim(), values[i].trim()]));
+  };
+  await card("Synthetic term loan").waitFor();
+  // The loan's EUR bid stays a bid with its own yield and margin; it is never drawn as a last trade.
+  const loan = await terms("Synthetic term loan");
+  assert.equal(loan["Bid price"], "99.25 points");
+  assert.equal(loan.YTM, "6.08%");
+  assert.equal(loan["3Y DM"], "260 bp");
+  assert.equal(loan["Quote date"], "Mar-25");
+  assert.equal(loan.Size, "€850m");
+  assert.equal(loan["Last price"], undefined, "no last trade is stated for the loan");
+  assert.equal(await card("Synthetic term loan").locator("[data-bar]").count(), 0);
+  await card("Synthetic term loan").getByText("Requires More Work", { exact: true }).waitFor();
+  for (const [name, price, ytm, size] of [
+    ["Synthetic secured notes", "93.80 points", "7.0100%", "$550m"],
+    ["Synthetic unsecured notes", "88.12 points", "8.9000%", "$400m"],
+  ]) {
+    const quoted = await terms(name);
+    assert.equal(quoted["Last price"], price);
+    assert.equal(quoted.YTM, ytm);
+    assert.equal(quoted.Size, size);
+    assert.equal(quoted["Quote date"], "Mar-25");
+  }
   await checkTraceFocus(
     page,
-    loan.getByRole("button", { name: "Show sources for Synthetic term loan", exact: true }),
+    card("Synthetic term loan").getByRole("button", {
+      name: "Show sources for Synthetic term loan",
+      exact: true,
+    }),
+    /Synthetic filing, lines 4, 6–8/u,
+  );
+  await matrix.screenshot({ path: path.join(artifacts, `${channel}-instrument-quotes.png`) });
+  const why = card("Synthetic unsecured notes");
+  await why.locator("summary").filter({ hasText: "Why" }).click();
+  await why.getByText("Recovery basis unavailable", { exact: true }).waitFor();
+  await checkSecurityRecords(report, page);
+}
+
+async function checkSecurityRecords(report, page) {
+  const records = report.getByRole("region", { name: "Statements and records", exact: true });
+  await records.getByRole("button", { name: "Show records", exact: true }).click();
+  const table = records
+    .getByRole("region", { name: "Security decision summary", exact: true })
+    .getByRole("table");
+  const headers = await table.getByRole("columnheader").allInnerTexts();
+  const row = (name) =>
+    table.getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) });
+  const written = async (name, header) => {
+    const at = headers.map((text) => text.trim()).indexOf(header);
+    assert.ok(at >= 0, `the written table has a ${header} column`);
+    return (await row(name).getByRole("cell").nth(at).innerText()).replace(/\s+/gu, " ").trim();
+  };
+  const level = "Market level (31 Mar 2025)";
+  assert.equal(
+    await written("Synthetic term loan", level),
+    "99.25 points bid; YTM 6.08%; 3Y DM 260 bp",
+  );
+  assert.equal(await written("Synthetic term loan", "Recommendation"), "Requires More Work");
+  assert.match(await written("Synthetic secured notes", level), /^\$93\.80; yield 7\.0100%/u);
+  assert.match(await written("Synthetic unsecured notes", level), /^\$88\.12; yield 8\.9000%/u);
+  assert.equal(await row("Synthetic term loan").locator("[data-bar]").count(), 0);
+  await checkTraceFocus(
+    page,
+    row("Synthetic term loan").getByRole("button", {
+      name: "Show sources for Synthetic term loan",
+      exact: true,
+    }),
     /Synthetic filing, line 6/u,
   );
-  const secured = row("Synthetic secured notes");
-  await secured.getByRole("cell", { name: "$93.80 7.0100%", exact: true }).waitFor();
-  const unsecured = row("Synthetic unsecured notes");
-  await unsecured.getByRole("cell", { name: "$88.12 8.9000%", exact: true }).waitFor();
-  await section.screenshot({ path: path.join(artifacts, `${channel}-instrument-quotes.png`) });
-  const rationale = report.getByRole("region", {
-    name: "Credit and recovery rationale",
-    exact: true,
-  });
-  await rationale.getByRole("cell", { name: "Recovery basis unavailable", exact: true }).waitFor();
 }
 
 async function checkCharts(report, artifacts, channel, page, run) {
@@ -1331,18 +1448,35 @@ async function checkPortfolioEvidence(report, modules, artifacts, channel, page)
     .waitFor();
 }
 
+// Redo spec §4: the model grid reads LTM A, then a column per forecast year, with money under §1.2.
+// It opens on the module's written lines; "Calculated model" holds the grid arithmetic.
 async function checkForecastEvidence(report, artifacts, channel, page) {
   await checkForecastPresentation(report, page, channel);
   const grid = report.getByRole("table", { name: "Forecast grid", exact: true });
   const gridRow = (name) =>
     grid.getByRole("row").filter({ has: page.getByRole("rowheader", { name, exact: true }) });
+  const basis = report.getByRole("group", { name: "Model basis", exact: true });
+  await basis
+    .getByRole("button", { name: "Written forecast", exact: true, pressed: true })
+    .waitFor();
+  assert.deepEqual(await grid.getByRole("columnheader").allInnerTexts().then(periodHeads), [
+    "LTM A",
+    "FY26E",
+    "FY27E",
+    "FY28E",
+  ]);
   const revenueRow = gridRow("Revenue");
-  await revenueRow.getByRole("cell", { name: "1,050", exact: true }).waitFor();
+  await revenueRow.getByRole("cell", { name: "$1,050m", exact: true }).waitFor();
+  // LTM A is the reported 1,000; the first forecast year is the written 1,050.
+  assert.deepEqual((await revenueRow.getByRole("cell").allInnerTexts()).slice(0, 2), [
+    "$1,000m",
+    "$1,050m",
+  ]);
   await grid.screenshot({ path: path.join(artifacts, `${channel}-revenue.png`) });
-  const revenueSource = revenueRow.getByRole("button", {
-    name: "Show sources for Revenue",
-    exact: true,
-  });
+  const revenueSource = revenueRow.getByRole("button", { name: "Sources · 1 gap", exact: true });
+  await checkTraceFocus(page, revenueSource, "Recorded forecast inputs", (drawer) =>
+    drawer.getByText("1050.00 USD millions", { exact: true }).waitFor(),
+  );
   await openExactTrace(page, revenueSource);
   await report.locator("pre").filter({ hasText: "cpos-forecast-inputs/1" }).waitFor();
   await page.reload();
@@ -1351,17 +1485,22 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
     .getByRole("navigation", { name: "Report sections" })
     .getByRole("link", { name: "Forecast", exact: true })
     .click();
+  await basis.getByRole("button", { name: "Calculated model", exact: true }).click();
   // Independent fixture arithmetic: 1,000 × 1.05 × 0.30 = 315; a 20% shock gives 252.
   // f68456d6: the inputs name no adjustment basis, so the grid row is "EBITDA", not "Adj EBITDA".
   const ebitdaRow = gridRow("EBITDA (as named in Financial foundation)");
-  await ebitdaRow.getByRole("cell", { name: "315", exact: true }).waitFor();
+  const firstYear = async () => (await ebitdaRow.getByRole("cell").allInnerTexts())[1];
+  await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
+  assert.equal(await firstYear(), "$315m");
   const cases = report.getByRole("group", { name: "Case", exact: true });
   await cases.getByRole("button", { name: "Downside shock", exact: true }).click();
   await cases.getByRole("button", { name: "Downside shock", exact: true, pressed: true }).waitFor();
-  await ebitdaRow.getByRole("cell", { name: "252", exact: true }).waitFor();
-  assert.equal(await ebitdaRow.getByRole("cell", { name: "315", exact: true }).count(), 0);
+  await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
+  assert.equal(await firstYear(), "$252m");
+  assert.equal(await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).count(), 0);
   await cases.getByRole("button", { name: "Base case", exact: true }).click();
-  await ebitdaRow.getByRole("cell", { name: "315", exact: true }).waitFor();
+  await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
+  await cases.getByRole("button", { name: "All", exact: true }).click();
   await report
     .getByRole("group", { name: "Grid columns", exact: true })
     .getByRole("button", { name: "Compare one year", exact: true })
@@ -1370,9 +1509,13 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
     .getByRole("group", { name: "Year", exact: true })
     .getByRole("button", { name: "FY2026E", exact: true })
     .click();
-  await ebitdaRow.getByRole("cell", { name: "315", exact: true }).waitFor();
-  await ebitdaRow.getByRole("cell", { name: "252", exact: true }).waitFor();
+  await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
+  await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
+  await cases.getByRole("button", { name: "Base case", exact: true }).click();
 }
+
+const periodHeads = (heads) =>
+  heads.map((text) => text.trim()).filter((text) => /^(?:LTM A|FY\d{2}E)$/u.test(text));
 
 // 5de0e9dc replaced the run-charts figures with an index of chart tables: each chart is a row of
 // its module's group, with its own source control and a "Table for <chart>" button that opens
@@ -1476,16 +1619,17 @@ async function checkReportEvidence(report, page, channel, run) {
     .getByRole("link", { name: "Evidence", exact: true })
     .click();
   const evidence = report.getByRole("navigation", { name: "Evidence sections" });
-  await evidence.getByRole("link", { name: "Sources", exact: true }).click();
+  await report.getByRole("link", { name: "View supplied files", exact: true }).click();
   await report.getByRole("heading", { name: "Sources", exact: true }).waitFor();
   await checkListedSourceFiles(report, page);
-  await evidence.getByRole("link", { name: "Summary", exact: true }).click();
+  await evidence.getByRole("link", { name: "Trust", exact: true }).click();
   await page.reload();
-  await report.getByRole("heading", { name: "Handoffs", exact: true }).waitFor();
+  await report.getByRole("heading", { name: "Highest gaps", exact: true }).waitFor();
   await checkRecord(report, page, channel);
   await checkPublishedScriptChecks(report, page, channel, run);
   await report.getByRole("combobox", { name: "Module", exact: true }).selectOption("");
-  await evidence.getByRole("link", { name: "Summary", exact: true }).click();
+  await evidence.getByRole("link", { name: "Audit", exact: true }).click();
+  await openAudit(report);
   await report.getByRole("heading", { name: "Handoffs", exact: true }).waitFor();
 }
 
@@ -1507,13 +1651,14 @@ async function checkPublishedScriptChecks(report, page, channel, run) {
     (outcome) => outcome.figure === "Unhedged floating-rate debt",
   );
   assert.ok(rateCheck, "The published run must retain the floating-rate debt check");
-  const nav = report.getByRole("navigation", { name: "Evidence sections" });
-  await nav.getByRole("link", { name: /Script checks/u }).click();
+  await report.getByRole("link", { name: "Review checks", exact: true }).click();
   await page.waitForURL((url) => url.hash === "#evidence/checks");
+  await openAudit(report);
   await report.getByRole("heading", { name: "Script checks", exact: true }).waitFor();
   const module = report.getByRole("combobox", { name: "Module", exact: true });
   await module.selectOption("CP-2E");
-  await page.waitForURL((url) => url.hash === "#evidence/checks/CP-2E");
+  await page.waitForURL((url) => url.hash === "#evidence/audit/CP-2E");
+  await openAudit(report);
   // C5-014/batch a: the check is headed by its retained register and figure.
   const rate = report
     .getByRole("heading", {
@@ -1857,12 +2002,12 @@ async function checkFinishedReport(page, open, scriptRequests, channel, run) {
 }
 
 async function checkPublishedRun({ context, page, report, endpoint, run, publicationRequests }) {
-  // The Evidence summary now says "Hashes and downloads are on Record": the download link is in
-  // the Record page's Handoffs table.
+  // Redo spec §5: the download link is in Audit's Handoffs table.
   await report
     .getByRole("navigation", { name: "Evidence sections" })
-    .getByRole("link", { name: "Record", exact: true })
+    .getByRole("link", { name: "Audit", exact: true })
     .click();
+  await openAudit(report);
   const download = report
     .getByRole("region", { name: "Handoffs", exact: true })
     .getByRole("link", { name: "Download Fundamental credit", exact: true });
@@ -1982,7 +2127,7 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "evidence reload and handoff",
       "all three supplied source names and original hashes listed without open/download links",
       "exact Overview passage, module chart row and Forecast inputs",
-      "Evidence Record metadata, module timings, synthetic responses and hashes",
+      "Evidence Audit closed by default; run record metadata, module timings, synthetic responses and hashes",
       "CP-2E script checks match retained status, recomputed values and native counts",
       "paired Changes fixture links only to its matched handoff row",
     ],
