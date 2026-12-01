@@ -31,7 +31,7 @@ MAX_ID = 200
 MAX_VALUES = 50
 MAX_LEVELS = 20
 MAX_RANGES = 30
-MAX_NOTIFICATIONS = 500  # per account; the oldest read ones go first
+MAX_NOTIFICATIONS = 500  # per account; the oldest read go first, then the oldest unread
 VIEWS = ("grid", "scatter", "trend")
 BASES = ("composite", "moodys", "sp", "fitch")
 TENORS = ("under 3 years", "3 to 5 years", "over 5 years")
@@ -358,22 +358,22 @@ class Store:
         with self._write() as db:
             row = self._visible(db, account, screen_id)
             if row["owner"] == account:
-                if clean["shared"] or clean["deskDefault"]:
+                if clean["shared"]:
                     _desk(clean, admin=admin, stored=bool(row["desk_default"]))
-                # An unshared screen is no desk default; the owner may always unshare.
+                else:
+                    clean["deskDefault"] = False  # the owner may always unshare; it is no default
             else:
                 clean = self._desk_only(row, clean, admin=admin)
             body = {k: v for k, v in clean.items() if k not in ("shared", "deskDefault")}
+            desk = int(clean["deskDefault"] and clean["shared"])
+            if body == json.loads(row["record"]) and int(clean["shared"]) == row["shared"]:
+                # Only the desk-default mark moved: the owner's filters, revision and baseline stay.
+                db.execute("UPDATE screens SET desk_default=? WHERE id=?", (desk, screen_id))
+                return _public(self._visible(db, account, screen_id))
             db.execute(
                 "UPDATE screens SET record=?, shared=?, desk_default=?, revision=revision+1,"
                 " updated_at=? WHERE id=?",
-                (
-                    json.dumps(body),
-                    int(clean["shared"]),
-                    int(clean["deskDefault"] and clean["shared"]),
-                    now.isoformat(),
-                    screen_id,
-                ),
+                (json.dumps(body), int(clean["shared"]), desk, now.isoformat(), screen_id),
             )
             db.execute("DELETE FROM baselines WHERE screen_id = ?", (screen_id,))
             return _public(self._visible(db, account, screen_id))
@@ -457,12 +457,23 @@ class Store:
                     for note in notes
                 ],
             )
-            db.execute(
-                "DELETE FROM notifications WHERE account = ? AND id NOT IN ("
-                " SELECT id FROM notifications WHERE account = ? ORDER BY id DESC LIMIT ?)",
-                (row["owner"], row["owner"], MAX_NOTIFICATIONS),
-            )
+            self._trim(db, row["owner"])
         return True
+
+    @staticmethod
+    def _trim(db: sqlite3.Connection, account: int) -> None:
+        """Keep the newest MAX_NOTIFICATIONS: the oldest read ones go first, an unread one only
+        when no read one remains."""
+        extra = db.execute(
+            "SELECT COUNT(*) - ? FROM notifications WHERE account = ?", (MAX_NOTIFICATIONS, account)
+        ).fetchone()[0]
+        if extra <= 0:
+            return
+        db.execute(
+            "DELETE FROM notifications WHERE id IN (SELECT id FROM notifications"
+            " WHERE account = ? ORDER BY read DESC, id LIMIT ?)",
+            (account, extra),
+        )
 
     # -- notifications
 

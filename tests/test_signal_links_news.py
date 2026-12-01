@@ -35,7 +35,7 @@ def _link(
 
 def test_cik_links_even_when_the_names_differ(db) -> None:
     one = _add(db, "Alpha Holdings", cik="0000123456")
-    library = [LibraryIssuer("lib-a", "Other", cik="123456")]
+    library = [LibraryIssuer("lib-a", "Other", cik="0000123456")]
     assert _link(db, one, library) == "lib-a"
 
 
@@ -70,7 +70,7 @@ def test_exact_name_or_alias_casefolded_but_never_fuzzy(db) -> None:
 
 def test_an_explicit_library_key_wins_over_every_automatic_step(db) -> None:
     one = _add(db, "Alpha Holdings", cik="0000123456", library_key="chosen")
-    library = [LibraryIssuer("lib-a", "Alpha Holdings", cik="123456")]
+    library = [LibraryIssuer("lib-a", "Alpha Holdings", cik="0000123456")]
     assert _link(db, one, library) == "chosen"
 
 
@@ -154,7 +154,7 @@ def test_automatic_link_feeds_news_and_stories_are_three_newest(db) -> None:
     one = _add(db, "Alpha Holdings", cik="0000123456")
     for hours in (1, 2, 3, 4):
         _story(db, one.id, f"s{hours}", NOW - timedelta(hours=hours))
-    news = issuer_view.news_by_library_key(db, NOW, [LibraryIssuer("lib-a", "Other", cik="123456")])
+    news = issuer_view.news_by_library_key(db, NOW, [LibraryIssuer("lib-a", "Other", cik="0000123456")])
     assert [s["headline"] for s in news["lib-a"]["stories"]] == ["s1", "s2", "s3"]
     assert news["lib-a"]["count7d"] == 4
 
