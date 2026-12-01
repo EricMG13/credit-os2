@@ -26,5 +26,13 @@ describe("parts", () => {
     expect(screen.getByText("Run B")).toBeInTheDocument();
     const hrefs = screen.getAllByRole("link").map((l) => l.getAttribute("href"));
     expect(hrefs).toEqual(["/ca", "/da", "/cb", "/db"]);
+    const changes = screen.getAllByRole("link", { name: "Changes" });
+    const deliverables = screen.getAllByRole("link", { name: "Deliverables" });
+    expect(changes.map((l) => l.getAttribute("href"))).toEqual(["/ca", "/cb"]);
+    expect(changes).toHaveLength(2);
+    expect(changes[0]).toHaveAccessibleDescription("Run A");
+    expect(changes[1]).toHaveAccessibleDescription("Run B");
+    expect(deliverables[0]).toHaveAccessibleDescription("Run A");
+    expect(deliverables[1]).toHaveAccessibleDescription("Run B");
   });
 });

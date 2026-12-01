@@ -89,7 +89,21 @@ describe("libraryColumns cells", () => {
 
   it("calls no delta without a prior and change", () => {
     const { columns, delta } = setup();
-    text(columns[4]?.cell(issuerRow(full)));
+    text(columns.find((c) => c.key === "totalLev")?.cell(issuerRow(full)));
     expect(delta).not.toHaveBeenCalled();
+  });
+
+  it("treats an unreadable figure as missing and draws no delta", () => {
+    const { columns, delta } = setup();
+    const unreadable = fig("n.a.", { prior: { value: "3.00", period: "FY23" }, change: "-0.75" });
+    const cell = columns
+      .find((c) => c.key === "netLev")
+      ?.cell(issuerRow({ ...full, netLev: unreadable }));
+    expect(cell).toBeNull();
+    expect(delta).not.toHaveBeenCalled();
+  });
+
+  it("leaves the Issuer column unpinned", () => {
+    expect(setup().columns.some((c) => c.pinned === true)).toBe(false);
   });
 });
