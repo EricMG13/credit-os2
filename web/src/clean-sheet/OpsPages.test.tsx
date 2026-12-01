@@ -213,7 +213,28 @@ describe("NotificationsBell screen notifications", () => {
     await waitFor(() => {
       expect(within(section).queryByLabelText("Unread")).toBeNull();
     });
-    expect(posted).toEqual([{ all: true }]);
+    // Only the notification the list showed unread (id 7) is posted, never {all: true}.
+    expect(posted).toEqual([{ ids: [7] }]);
+  });
+
+  it("moves the run read marker only when run activity loaded", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    window.localStorage.removeItem("credit-os:notifications-read-at");
+    stubRoutes({
+      "/connected/activity": () => Response.json({ error: "boom" }, { status: 500 }),
+      "/connected/notifications": () => Response.json(SCREEN_NOTES),
+      "/connected/notifications/read": () => Response.json({ marked: 1 }),
+    });
+    render(<NotificationsBell readOnly={false} signal={false} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+    const section = await within(dialog).findByRole("region", { name: "Screen notifications" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
+    await waitFor(() => {
+      expect(within(section).queryByLabelText("Unread")).toBeNull();
+    });
+    expect(window.localStorage.getItem("credit-os:notifications-read-at")).toBeNull();
+    expect(warn).toHaveBeenCalled();
   });
 
   it("says so when the notifications cannot be read, and hides the list when signed out", async () => {

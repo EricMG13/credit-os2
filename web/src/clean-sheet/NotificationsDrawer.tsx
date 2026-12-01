@@ -216,14 +216,22 @@ export function NotificationsBell({ readOnly, signal }: { readOnly: boolean; sig
   const unreadCount = runUnread + screenUnread;
 
   const markAllRead = () => {
-    const now = (activity?.updated && activity.updated.trim()) || new Date().toISOString();
-    setReadAt(now);
-    writeStoredReadAt(now);
-    if (screenUnread === 0) return;
-    // Screen notifications are marked on the server; the list shows them read only once it did.
-    markScreenNotificationsRead("all").then(
+    // The run marker moves only when run activity was loaded: it is that list's timestamp.
+    if (activity) {
+      const now = (activity.updated && activity.updated.trim()) || new Date().toISOString();
+      setReadAt(now);
+      writeStoredReadAt(now);
+    }
+    const loaded = screenItems.filter((item) => !item.read).map((item) => item.id);
+    if (loaded.length === 0) return;
+    // Only the notifications this list shows are marked, so one stored after it loaded stays
+    // unread. The server marks them; the list shows them read only once it did.
+    markScreenNotificationsRead(loaded).then(
       () => {
-        setScreens((held) => (held ?? []).map((item) => ({ ...item, read: true })));
+        const marked = new Set(loaded);
+        setScreens((held) =>
+          (held ?? []).map((item) => (marked.has(item.id) ? { ...item, read: true } : item)),
+        );
       },
       (failure: unknown) => {
         console.warn("Notifications drawer could not mark screen notifications read", failure);
