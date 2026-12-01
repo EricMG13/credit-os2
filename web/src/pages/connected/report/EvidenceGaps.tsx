@@ -33,11 +33,12 @@ const LEGACY_SEVERITIES: readonly [Severity, RegExp][] = [
   ["Critical", /\bcritical\b/i],
   ["Material", /\b(?:material|high)\b/i],
   ["Scope limit", /\b(?:scope|use limitation|use restriction|boundary|decision limitation)\b/i],
-  ["Minor", /\b(?:minor|low|medium|none)\b/i],
+  ["Minor", /\b(?:minor|low|medium)\b/i],
 ];
 
-export function gapSeverity(raw: string | null): Severity | null {
-  return LEGACY_SEVERITIES.find(([, pattern]) => pattern.test(raw ?? ""))?.[0] ?? null;
+/** Spec 3.2(2): the first rule that matches; where none does, Minor (the written word is in the pane). */
+export function gapSeverity(raw: string | null): Severity {
+  return LEGACY_SEVERITIES.find(([, pattern]) => pattern.test(raw ?? ""))?.[0] ?? "Minor";
 }
 
 const INLINE =
@@ -175,8 +176,7 @@ export function untitledGapRows(entries: OutputEntry[], module?: string): Untitl
 function tally(items: GapItem[]) {
   return items.reduce(
     (counts, { gap }) => {
-      const severity = gapSeverity(gap.severity);
-      if (severity) counts[severity] += 1;
+      counts[gapSeverity(gap.severity)] += 1;
       return counts;
     },
     { Critical: 0, Material: 0, Minor: 0, "Scope limit": 0 },
@@ -184,10 +184,7 @@ function tally(items: GapItem[]) {
 }
 
 function ordered(items: GapItem[]) {
-  const rank = ({ gap }: GapItem) => {
-    const severity = gapSeverity(gap.severity);
-    return severity === null ? SEVERITIES.length : SEVERITIES.indexOf(severity);
-  };
+  const rank = ({ gap }: GapItem) => SEVERITIES.indexOf(gapSeverity(gap.severity));
   return [...items].sort((left, right) => rank(left) - rank(right));
 }
 
@@ -223,7 +220,7 @@ function highestGaps(items: GapItem[]) {
         .replace(/\s+/g, " ")
         .trim()
         .toLowerCase();
-      if (gapSeverity(gap.severity) === null || seen.has(title)) return false;
+      if (seen.has(title)) return false;
       seen.add(title);
       return true;
     })
@@ -235,7 +232,6 @@ type GapProps = { run: PublishedRun; entries: OutputEntry[]; module?: string };
 export function GapSummary({ run, entries, module }: GapProps) {
   const items = collectGaps(entries, module);
   const highest = highestGaps(items);
-  const unclassified = items.filter(({ gap }) => gapSeverity(gap.severity) === null).length;
   return (
     <Tile span={12} label="Gaps summary" title="Highest gaps" className="cs-mod-card">
       <GapCounts items={items} />
@@ -260,12 +256,7 @@ export function GapSummary({ run, entries, module }: GapProps) {
           })}
         </ol>
       ) : (
-        <p className="text-small text-text-secondary">
-          {items.length ? "No ranked gaps recorded." : "No gaps recorded."}
-        </p>
-      )}
-      {unclassified > 0 && (
-        <p className="text-small text-text-secondary">{unclassified} with unclassified severity</p>
+        <p className="text-small text-text-secondary">No gaps recorded.</p>
       )}
     </Tile>
   );
@@ -364,7 +355,7 @@ function GapLedger({ run, items }: { run: PublishedRun; items: GapItem[] }) {
                 key={`${entry.output.id}:${String(gap.line)}`}
                 className="border-t border-border-hairline align-top"
               >
-                <td className="px-4 py-3">{gapSeverity(gap.severity) ?? "Unclassified"}</td>
+                <td className="px-4 py-3">{gapSeverity(gap.severity)}</td>
                 <th scope="row" className="px-4 py-3 font-medium">
                   {richParts(readerText(gap.title, run.pathway))}
                 </th>

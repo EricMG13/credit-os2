@@ -64,7 +64,7 @@ function CapitalFigures({ data, href }: { data: Capital | null; href: Href }) {
       <section aria-label="LTM capital allocation" className="@container">
         <h4 className="text-small font-medium text-text-primary">{`LTM to ${periodLabel(data.end.date)} · recorded amounts`}</h4>
         <dl className="mt-2 grid gap-1 border-y border-border-hairline py-2 @[35rem]:grid-cols-3 @[35rem]:gap-2">
-          {data.totals.map(({ label, total }) => (
+          {data.totals.map(({ label, total, incomplete }) => (
             <div
               key={label}
               className="flex min-w-0 items-center justify-between gap-2 pr-1 text-small @[35rem]:px-2"
@@ -79,7 +79,11 @@ function CapitalFigures({ data, href }: { data: Capital | null; href: Href }) {
                 ) : (
                   <MissingValue
                     subject={`LTM ${label.toLowerCase()}`}
-                    reason="No comparable recorded total is available."
+                    reason={
+                      incomplete
+                        ? "An event that is or may be in these twelve months cannot be added to a total. See Table."
+                        : "No comparable recorded total is available."
+                    }
                   />
                 )}
               </dd>
@@ -128,7 +132,12 @@ export function BusinessCapitalTimeline({
       title={TITLE}
       trace={trace}
       table={eventTable(lane, href)}
-      figure={<CapitalFigures data={businessCapital(entry, lane.events, asOf)} href={href} />}
+      figure={
+        <CapitalFigures
+          data={businessCapital(entry, lane.events, asOf, lane.unplaced)}
+          href={href}
+        />
+      }
     />
   );
 }

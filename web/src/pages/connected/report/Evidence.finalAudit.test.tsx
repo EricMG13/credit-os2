@@ -57,7 +57,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows Trust's unclassified gap, passed checks and unlocated Basis", () => {
+it("shows Trust's gap with no written severity as Minor, passed checks and unlocated Basis", () => {
   const entry = output([
     {
       heading: "Gaps",
@@ -125,8 +125,7 @@ it("shows Trust's unclassified gap, passed checks and unlocated Basis", () => {
   );
   expect(
     within(screen.getByLabelText("Gaps by severity")).getByText("Minor").closest("div"),
-  ).toHaveTextContent("0");
-  expect(screen.getByText("1 with unclassified severity")).toBeVisible();
+  ).toHaveTextContent("1");
   expect(screen.getByLabelText("Check totals")).toHaveTextContent("1 of 1");
   expect(screen.getByRole("link", { name: "Review checks" })).toHaveAttribute(
     "href",

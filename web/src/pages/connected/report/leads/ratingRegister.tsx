@@ -8,7 +8,9 @@ import { sourceOf, writtenTable } from "./written";
 export const REGISTER = "Rating register";
 
 type Href = (line?: number) => string;
-const HISTORY = /\b(?:superseded|withdrawn|replaced|historical)\b/i;
+// The store's rule for a past rating (`_PAST_RATING`): the status starts with the word. "Current;
+// outlook withdrawn" is a current rating.
+const HISTORY = /^(?:superseded|withdrawn|replaced|historical)\b/i;
 const INDIRECT = /\b(?:secondary|unverified|unresolved)\b/i;
 const COMMON = ["Moody's", "S&P", "Fitch"];
 
@@ -30,6 +32,8 @@ function ratingRows(table: Table) {
     const cell = (column: number) => readerCell(cells[column] ?? "");
     const agency = present(cell(headers.agency)) || "Agency not stated";
     const status = cell(headers.status);
+    // As the store reads it: the written cell without emphasis marks, before any reader screening.
+    const written = (cells[headers.status] ?? "").replaceAll("*", "").replaceAll("`", "").trim();
     const date = present(cell(headers.date));
     const notches = (cells[headers.notches] ?? "").trim();
     const individual = agency !== "Agency not stated" && !agency.includes("/");
@@ -44,7 +48,7 @@ function ratingRows(table: Table) {
       outlook: present(cell(headers.outlook)),
       notches: /^\d+$/.test(notches) ? notches : undefined,
       hasNotches: headers.notches >= 0,
-      other: !individual || HISTORY.test(status) || INDIRECT.test(status),
+      other: !individual || HISTORY.test(written) || INDIRECT.test(status),
     };
   });
 }
