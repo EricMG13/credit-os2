@@ -2,7 +2,8 @@
 Revised operating specification · 27 November 2026, amended 1 December 2026 · pilot scope is software development in EricMG13/credit-os2. CP-OS continues to own paid issuer workflows. Project policy applies to the development coordinator in the initiating Claude, Codex, Gemini (Antigravity), or OpenChamber session.
 
 Use subscription access by default for development workers and reviewers. Use Astra at medium
-effort on Codex, Fable at medium effort on Claude, and the `GEMINI.md` Gemini model ladder on
+effort on Codex, the `CLAUDE.md` `mx-*` routing on Claude (Fable at high effort only for
+pre-merge review and development documents; owner, 2026-12-01), and the `GEMINI.md` Gemini model ladder on
 Antigravity when those clients are selected. The owner may approve metered development routes,
 including API-key access through OpenChamber, under [Metered API routes](#metered-api-routes).
 If the approved route cannot be verified, bounded or run within capacity, queue it and report why.
