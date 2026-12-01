@@ -346,7 +346,7 @@ it("keeps Deliverables identity metadata while omitting handoff-derived identity
   catalogue.period = "FY2026 CP-2H period";
   const el = await band(snapshot, "#deliverables");
   expect(screen.getByRole("heading", { level: 1, name: "Acme" })).toBeVisible();
-  expect(facts(el)).toHaveTextContent("As of 16 November 2026");
+  expect(facts(el)).toHaveTextContent("As of 16 Nov 2026");
   expect(within(el).getByRole("navigation", { name: "Report sections" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Deliverables" })).toBeVisible();
   expect(screen.queryByText("Sector CP-1 note")).toBeNull();

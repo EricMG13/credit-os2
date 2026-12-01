@@ -181,7 +181,7 @@ describe("coded registers leave the module page", () => {
     page(entry);
     expect(screen.getByRole("heading", { name: "Statements and records" })).toBeInTheDocument();
     const sections = within(screen.getByRole("list", { name: "On this page" }));
-    expect(sections.getByRole("button", { name: "Statements and records" })).toBeInTheDocument();
+    expect(sections.getByRole("button", { name: "Records" })).toBeInTheDocument();
     openRecords();
     expect(screen.getByRole("heading", { name: "Income statement", level: 4 })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Confidence inputs" })).toHaveAttribute(

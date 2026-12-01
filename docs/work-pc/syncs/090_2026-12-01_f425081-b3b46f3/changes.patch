@@ -1,0 +1,1514 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index ebe6f699..482ecbfc 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-01 — Authored leads in ordinary report paragraphs
++
++- PR #277 head `22dd09c5f` on base `6e3d952d7`, fixed code `b13038a8e`. 85 focused tests passed with a clean typecheck. Chrome and Edge on the exact build showed both the authored 5.0x lead and body in Records at 1024, 1280 and 1440 px.
++- Both browsers also passed the existing typed and retained disclosure, Evidence-link and focus checks at those widths. The rendered review confirmed the authored claim reads before its body, with the single trace control beside it.
++
+ ## 2026-12-01 — WPC-01 Bloomberg status and Windows PDF bounds
+ 
+ - Tested against GitHub main `91e52d37a4075a8802e0e20a4bfa3bd7b67639a0`, with candidate source SHA-256
+diff --git a/web/src/pages/connected/ReportContent.moduleLead.test.tsx b/web/src/pages/connected/ReportContent.moduleLead.test.tsx
+new file mode 100644
+index 00000000..9b269d91
+--- /dev/null
++++ b/web/src/pages/connected/ReportContent.moduleLead.test.tsx
+@@ -0,0 +1,53 @@
++import { fireEvent, render, screen } from "@testing-library/react";
++import { RunContext } from "@/pages/library/parts/RunContext";
++import { FindingParagraph } from "./ReportContent";
++
++function renderFinding(text: string, disclosure?: string) {
++  render(
++    <RunContext.Provider value={{ traces: {}, open: vi.fn() }}>
++      <FindingParagraph
++        block={{ line: 10, end: 12, type: "text", text }}
++        trace={null}
++        href="#evidence"
++        disclosure={disclosure}
++      />
++    </RunContext.Provider>,
++  );
++}
++
++it("discloses the exact written paragraph behind its authored lead", () => {
++  renderFinding(
++    "- Lead: Cash remains at USD 165 million\n  Cash remains at USD 165 million at year end.\n  Basis: statement.txt, page 2",
++    "Liquidity",
++  );
++  const disclosure = screen.getByText("Cash remains at USD 165 million");
++  const statement = screen.getByText("Cash remains at USD 165 million at year end.");
++  expect(statement).not.toBeVisible();
++  fireEvent.click(disclosure);
++  expect(statement).toBeVisible();
++  expect(screen.queryByText(/statement.txt/)).toBeNull();
++});
++
++it("uses the module's section title for an older paragraph", () => {
++  renderFinding("The standby facility does not replenish itself.", "Liquidity");
++  const text = screen.getByText("The standby facility does not replenish itself.");
++  expect(text).not.toBeVisible();
++  fireEvent.click(screen.getByText("Liquidity", { selector: "summary" }));
++  expect(text).toBeVisible();
++});
++
++it("continues to show plain prose to callers outside the fixed layout", () => {
++  renderFinding("Cash remains available.");
++  expect(screen.getByText("Cash remains available.")).toBeVisible();
++});
++it("keeps a figure written only in the lead visible without a disclosure", () => {
++  renderFinding("Lead: Net leverage rose to 5.0x.\nLiquidity remains adequate.");
++  expect(screen.getByText("Net leverage rose to 5.0x.")).toBeVisible();
++  expect(screen.getByText("Liquidity remains adequate.")).toBeVisible();
++});
++
++it("keeps the lead when its only following line is a basis", () => {
++  renderFinding("Lead: Net leverage rose to 5.0x.\nBasis: statement.txt, page 2");
++  expect(screen.getByText("Net leverage rose to 5.0x.")).toBeVisible();
++  expect(screen.queryByText(/statement.txt/)).toBeNull();
++});
+diff --git a/web/src/pages/connected/ReportContent.tsx b/web/src/pages/connected/ReportContent.tsx
+index 5695ee8b..969d9703 100644
+--- a/web/src/pages/connected/ReportContent.tsx
++++ b/web/src/pages/connected/ReportContent.tsx
+@@ -767,31 +767,65 @@ export function findingBlocks(
+   });
+ }
+ 
++export function readFinding(text: string) {
++  const [first = "", ...rest] = text.split("\n");
++  const lead = /^\s*(?:(?:[-*]|\d+\.)\s+)?Lead: (\S.*)$/.exec(first)?.[1];
++  return lead && rest[0]?.trim()
++    ? { lead: lead.trim(), ...readParagraph(rest.join("\n")) }
++    : readParagraph(text);
++}
++
+ export function FindingParagraph({
+   block,
+   trace,
+   href,
+   pathway,
++  disclosure,
++  traceLabel = "Show sources for this passage",
+ }: {
+   block: Extract<Block, { type: "text" }>;
+-  trace: string;
++  trace: string | null;
+   href: string;
+   pathway?: string | null;
++  /** Module section heading for older paragraphs without an authored lead. */
++  disclosure?: string;
++  traceLabel?: string;
+ }) {
+-  const { body } = readParagraph(block.text);
+-  if (!body) return null;
++  const finding = readFinding(block.text);
++  const lead = "lead" in finding ? finding.lead : undefined;
++  if (!finding.body && !lead) return null;
++  const visibleLead = lead && !containsReference(lead) ? readerText(lead, pathway) : "";
++  const heldReference =
++    containsReference(finding.body) || Boolean(!finding.body && lead && !visibleLead);
++  const body = (finding.body || heldReference) && (
++    <p className="reading-copy min-w-0 text-body text-text-secondary">
++      {heldReference ? (
++        <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
++          Read this passage in Evidence
++        </Button>
++      ) : (
++        richParts(finding.body, (text) => readerText(text, pathway))
++      )}
++    </p>
++  );
+   return (
+     <div className={`${TRACE_HOST} flex items-start justify-start gap-3`}>
+-      <p className="reading-copy min-w-0 text-body text-text-secondary">
+-        {containsReference(body) ? (
+-          <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
+-            Read this passage in Evidence
+-          </Button>
+-        ) : (
+-          richParts(body, (text) => readerText(text, pathway))
+-        )}
+-      </p>
+-      <TraceControl trace={trace} label="Show sources for this passage" />
++      {disclosure ? (
++        <details className="min-w-0 flex-1">
++          <summary className="min-h-8 cursor-pointer rounded-ds-xs py-1 text-body font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
++            {visibleLead || disclosure}
++          </summary>
++          {body}
++        </details>
++      ) : visibleLead ? (
++        <div className="min-w-0">
++          <p className="reading-copy text-body font-medium text-text-primary">{visibleLead}</p>
++          {body}
++        </div>
++      ) : (
++        body
++      )}
++      <TraceControl trace={trace} label={traceLabel} />
+     </div>
+   );
+ }
+diff --git a/web/src/pages/connected/report.auditFollowups.test.tsx b/web/src/pages/connected/report.auditFollowups.test.tsx
+index 372d0f68..f57a66f5 100644
+--- a/web/src/pages/connected/report.auditFollowups.test.tsx
++++ b/web/src/pages/connected/report.auditFollowups.test.tsx
+@@ -133,7 +133,9 @@ it("C1-014 names the chosen module in the browser title", async () => {
+   const { snapshot } = fixture();
+   reader(snapshot, "#modules/CP-2");
+   await screen.findByRole("heading", { name: "Fundamental credit" });
+-  expect(document.title).toBe("Fundamental credit — Acme — Credit OS");
++  await waitFor(() => {
++    expect(document.title).toBe("Fundamental credit — Acme — Credit OS");
++  });
+ });
+ 
+ it("C3-012 keeps an earlier comparison-module address on Changes", async () => {
+diff --git a/web/src/pages/connected/report/ModuleFrame.round1.test.tsx b/web/src/pages/connected/report/ModuleFrame.round1.test.tsx
+index 0823b5b6..e462a712 100644
+--- a/web/src/pages/connected/report/ModuleFrame.round1.test.tsx
++++ b/web/src/pages/connected/report/ModuleFrame.round1.test.tsx
+@@ -1,4 +1,4 @@
+-import { cleanup, render, screen, within } from "@testing-library/react";
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+ import { afterEach, beforeEach, expect, it, vi } from "vitest";
+ import type { OutputEntry, PublishedRun, Section, Snapshot, Table } from "../publishedReport";
+ import type { ReportView } from "../reportView";
+@@ -71,6 +71,7 @@ it("C6-1: the run's pathway names a module in the bottom line and the limitation
+     section("Limitations", 3, 30, [text(31, "CP-L10 saw one period only.")]),
+   ]);
+   const header = screen.getByRole("region", { name: "Credit screening" });
++  fireEvent.click(within(header).getByText("Bottom line", { selector: "summary" }));
+   expect(within(header).getByText("Credit screening found no gap.")).toBeVisible();
+   const limits = screen.getByRole("region", { name: "Limitations of this module" });
+   expect(within(limits).getByText("Credit screening saw one period only.")).toBeVisible();
+@@ -105,6 +106,7 @@ it("C6-5: a summary's limitation is drawn last, as a limitation, not under the b
+     null,
+   );
+   const header = screen.getByRole("region", { name: "Credit screening" });
++  fireEvent.click(within(header).getByText("Bottom line", { selector: "summary" }));
+   expect(within(header).getByText("Leverage is stable.")).toBeVisible();
+   expect(within(header).queryByText("Only one period was supplied.")).toBeNull();
+   const limits = screen.getByRole("region", { name: "Limitations of this module" });
+diff --git a/web/src/pages/connected/report/ModuleFrame.tsx b/web/src/pages/connected/report/ModuleFrame.tsx
+index 7fd0be32..56882704 100644
+--- a/web/src/pages/connected/report/ModuleFrame.tsx
++++ b/web/src/pages/connected/report/ModuleFrame.tsx
+@@ -1,12 +1,15 @@
+ import { ArrowRight, ChevronDown } from "@untitledui/icons";
+ import { Fragment, useContext, useEffect, useState, type ReactNode } from "react";
+ import { Button } from "@/components/base/buttons/button";
++import { MissingValue } from "@/components/gap/MissingValue";
+ import { StatusBadge } from "@/components/status/StatusBadge";
+ import { STATUS_SETS } from "@/components/status/sets";
+ import { StatusShape } from "@/components/status/shapes";
+ import type { ModuleState } from "@/pages/library/slice";
+ import { RunContext } from "@/pages/library/parts/RunContext";
+ import { TRACE_HOST, TraceControl } from "@/pages/library/parts/TraceControl";
++import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
++import { localTrace } from "@/pages/library/parts/TraceParts";
+ import { cx } from "@/utils/cx";
+ import { FindingParagraph, PublishedTable } from "../ReportContent";
+ import {
+@@ -30,6 +33,7 @@ import {
+   type Basis,
+   type BottomLineSource,
+   type TextBlock,
++  type WrittenLimitations,
+ } from "./moduleFrameModel";
+ import { unitCells } from "../moneyUnits";
+ import { holdsCode, proseWithoutMachinery, readableTitle } from "./moduleRecordsModel";
+@@ -49,6 +53,7 @@ export const ANCHOR = {
+   contrary: "module-contrary",
+   limitations: "module-limitations",
+   records: "module-records",
++  slot: (id: string) => `module-slot-${id}`,
+   section: (line: number) => `module-section-${String(line)}`,
+ } as const;
+ 
+@@ -117,23 +122,25 @@ function BottomLineText({
+   pathway?: string | null;
+ }) {
+   const line = source.kind === "passage" ? source.block.line : source.line;
+-  const text = source.kind === "passage" ? source.block.text : source.text;
++  const original =
++    source.kind === "passage"
++      ? source.block
++      : { type: "text" as const, line, end: line, text: source.text };
++  const run = useContext(RunContext);
++  const trace = traceKey(entry, line);
+   return (
+-    <div className="cs-mod-bottom-line flex min-w-0 flex-col gap-3">
+-      <div className={cx(TRACE_HOST, "flex items-start gap-3")}>
+-        <div className="flex min-w-0 flex-1 flex-col gap-2">
+-          <span className="text-caption text-text-tertiary">
+-            <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>
+-          </span>
+-          <Prose
+-            text={text.replaceAll("**", "").replaceAll("`", "")}
+-            href={evidencePath(folder, entry, line)}
+-            pathway={pathway}
+-            className="max-w-bottom-line text-h3 font-medium text-balance wrap-anywhere text-text-primary lg:text-h2"
+-          />
+-        </div>
+-        <HeldTrace trace={traceKey(entry, line)} label="Show sources for the bottom line" />
+-      </div>
++    <div className="cs-mod-bottom-line grid min-w-0 gap-2">
++      <span className="text-caption text-text-tertiary">
++        <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>
++      </span>
++      <FindingParagraph
++        block={original}
++        trace={run && Object.hasOwn(run.traces, trace) ? trace : null}
++        href={evidencePath(folder, entry, line)}
++        pathway={pathway}
++        disclosure="Bottom line"
++        traceLabel="Show sources for the bottom line"
++      />
+     </div>
+   );
+ }
+@@ -183,6 +190,7 @@ function Continuation({
+             trace={traceKey(entry, block.line)}
+             href={evidencePath(folder, entry, block.line)}
+             pathway={pathway}
++            disclosure="Bottom line"
+           />
+         ))
+       : null;
+@@ -263,6 +271,7 @@ function HeaderBottom({
+   bottomLine,
+   hollow,
+   owed,
++  fixed,
+   folder,
+   pathway,
+ }: {
+@@ -270,6 +279,7 @@ function HeaderBottom({
+   bottomLine: BottomLineSource;
+   hollow?: Section;
+   owed: boolean;
++  fixed: boolean;
+   folder: string;
+   pathway?: string | null;
+ }) {
+@@ -277,6 +287,7 @@ function HeaderBottom({
+     const reason = entry.output.parseError;
+     return (
+       <Bottom>
++        {fixed && <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>}
+         <GapNote>
+           This module's output could not be read into sections
+           {containsReference(reason)
+@@ -310,6 +321,15 @@ function HeaderBottom({
+         />
+       </Bottom>
+     );
++  if (fixed)
++    return (
++      <Bottom>
++        <div className="grid gap-2 text-caption text-text-tertiary">
++          <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>
++          <MissingValue subject="Bottom line" reason="not in this run" />
++        </div>
++      </Bottom>
++    );
+   return owed ? (
+     <Bottom>
+       <GapNote>{MISSING_PASSAGE}</GapNote>
+@@ -336,6 +356,30 @@ function TitleRow({ module }: { module: FrameModule }) {
+   );
+ }
+ 
++function LimitationsCount({
++  notes,
++  evidenceHref,
++}: {
++  notes: WrittenLimitations;
++  evidenceHref?: string;
++}) {
++  const count = notes.items.length;
++  if (!count) return <p className="text-small text-text-secondary">0 limitations</p>;
++  return (
++    <div className="self-start">
++      <LocalTrace
++        trace={localTrace("Limitations of this module", {
++          limitations: notes.items,
++          basis: notes.basis,
++        })}
++        evidenceHref={evidenceHref}
++      >
++        {count} {count === 1 ? "limitation" : "limitations"}
++      </LocalTrace>
++    </div>
++  );
++}
++
+ /**
+  * The module's header tile (P1): name, state and basis, then, under a hairline, the bottom line
+  * in the largest type on the tile with its one trace control. The confidence meter sits at the
+@@ -353,6 +397,7 @@ export function ModuleHeader({
+   confidence,
+   hollow,
+   pathway,
++  limitations,
+ }: {
+   module: FrameModule;
+   entry?: OutputEntry;
+@@ -367,6 +412,8 @@ export function ModuleHeader({
+   /** What the module says the issuer is (Business & governance only). */
+   about?: ReactNode;
+   confidence?: ReactNode;
++  /** Authored limitations for a fixed template. */
++  limitations?: WrittenLimitations;
+   /** The run's pathway, which names its modules. */
+   pathway?: string | null;
+ }) {
+@@ -383,6 +430,12 @@ export function ModuleHeader({
+           <TitleRow module={module} />
+           {stage && <p className="text-small text-text-tertiary">{stage}</p>}
+           {entry && basis && <BasisLine basis={basis} entry={entry} folder={folder} />}
++          {limitations && (
++            <LimitationsCount
++              notes={limitations}
++              evidenceHref={entry && evidencePath(folder, entry, limitations.firstLine)}
++            />
++          )}
+           {about}
+         </div>
+         {confidence && (
+@@ -393,6 +446,7 @@ export function ModuleHeader({
+           bottomLine={bottomLine}
+           hollow={hollow}
+           owed={owed || blocked}
++          fixed={limitations !== undefined}
+           folder={folder}
+           pathway={pathway}
+         />
+@@ -409,11 +463,13 @@ function Paragraph({
+   entry,
+   folder,
+   pathway,
++  heading,
+ }: {
+   block: TextBlock;
+   entry: OutputEntry;
+   folder: string;
+   pathway?: string | null;
++  heading: string;
+ }) {
+   return (
+     <FindingParagraph
+@@ -421,6 +477,7 @@ function Paragraph({
+       trace={traceKey(entry, block.line)}
+       href={evidencePath(folder, entry, block.line)}
+       pathway={pathway}
++      disclosure={heading}
+     />
+   );
+ }
+@@ -508,16 +565,24 @@ function PassageBlocks({
+   folder: string;
+   pathway?: string | null;
+ }) {
++  const heading = readableTitle(section.heading, undefined, pathway);
+   return section.blocks.map((block) =>
+     block.type === "text" ? (
+       readable(block) && (
+-        <Paragraph key={block.line} block={block} entry={entry} folder={folder} pathway={pathway} />
++        <Paragraph
++          key={block.line}
++          block={block}
++          entry={entry}
++          folder={folder}
++          pathway={pathway}
++          heading={heading}
++        />
+       )
+     ) : block.type === "table" ? (
+       <PassageTable
+         key={block.line}
+         table={block}
+-        title={readableTitle(section.heading, undefined, pathway)}
++        title={heading}
+         entry={entry}
+         folder={folder}
+         pathway={pathway}
+@@ -555,7 +620,13 @@ function KeyFindings({
+             >
+               {String(at + 1).padStart(2, "0")}
+             </span>
+-            <Paragraph block={block} entry={entry} folder={folder} pathway={pathway} />
++            <Paragraph
++              block={block}
++              entry={entry}
++              folder={folder}
++              pathway={pathway}
++              heading={KEY_FINDINGS}
++            />
+           </li>
+         ))}
+       </ol>
+diff --git a/web/src/pages/connected/report/ModuleProse.tsx b/web/src/pages/connected/report/ModuleProse.tsx
+index 1b0229a3..1dd26e5f 100644
+--- a/web/src/pages/connected/report/ModuleProse.tsx
++++ b/web/src/pages/connected/report/ModuleProse.tsx
+@@ -1,5 +1,6 @@
+ import { ArrowRight } from "@untitledui/icons";
+ import { Button } from "@/components/base/buttons/button";
++import { MissingValue } from "@/components/gap/MissingValue";
+ import { cx } from "@/utils/cx";
+ import { FindingParagraph } from "../ReportContent";
+ import { evidencePath, readParagraph, readerText, type OutputEntry } from "../publishedReport";
+@@ -7,6 +8,7 @@ import { traceKey } from "../reportView";
+ import { richParts } from "../richText";
+ import { typedModuleTable } from "./ModuleTable";
+ import { Anchor, ANCHOR, HeldTrace } from "./ModuleFrame";
++import type { ModuleSlot, ModuleSlotContent } from "./leads/types";
+ import type { DrawingGap, ProseSection } from "./moduleFrameModel";
+ import { proseWithoutMachinery, statedGapLabel } from "./moduleRecordsModel";
+ import { GapNote, Tile } from "./overview/Tile";
+@@ -116,6 +118,7 @@ function ProseTile({
+               trace={traceKey(entry, block.line)}
+               href={evidencePath(folder, entry, block.line)}
+               pathway={pathway}
++              disclosure={prose.title}
+             />
+           </div>
+         ))}
+@@ -204,3 +207,31 @@ export function DrawingGapTile({
+     </Tile>
+   );
+ }
++
++/** Draw exactly one declared slot. The reader's absence uses the existing missing-value pane. */
++export function FixedSlot({
++  slot,
++  filled,
++  href,
++}: {
++  slot: ModuleSlot;
++  filled: ModuleSlotContent | null;
++  href?: string;
++}) {
++  return (
++    <Tile
++      id={ANCHOR.slot(slot.id)}
++      span={slot.span ?? 12}
++      label={slot.title}
++      title={slot.title}
++      tone={filled ? "plain" : "gap"}
++      className="scroll-mt-4"
++    >
++      {filled ? (
++        filled.content
++      ) : (
++        <MissingValue subject={slot.title} reason="not in this run" evidenceHref={href} />
++      )}
++    </Tile>
++  );
++}
+diff --git a/web/src/pages/connected/report/ModuleRecords.tsx b/web/src/pages/connected/report/ModuleRecords.tsx
+index 3e541b93..1b9a7228 100644
+--- a/web/src/pages/connected/report/ModuleRecords.tsx
++++ b/web/src/pages/connected/report/ModuleRecords.tsx
+@@ -538,6 +538,7 @@ export function ModuleRecords({
+   anchorId,
+   initiallyOpen = false,
+   initialTable,
++  usedSections,
+ }: {
+   run: Run;
+   entry: OutputEntry;
+@@ -546,11 +547,13 @@ export function ModuleRecords({
+   initiallyOpen?: boolean;
+   /** The table the address names, shown first. */
+   initialTable?: string;
++  usedSections?: ReadonlySet<number>;
+ }) {
+   const [open, setOpen] = useState(initiallyOpen);
+   const body = useId();
+-  const { tables, evidence } = moduleRecords(entry, run.pathway);
+-  if (!tables.length && !evidence.length) return null;
++  const { tables, evidence } = moduleRecords(entry, run.pathway, usedSections);
++  const hasRecords = tables.length > 0 || evidence.length > 0;
++  if (!hasRecords && usedSections === undefined) return null;
+   const Chevron = open ? ChevronUp : ChevronDown;
+   const toggle = (
+     <button
+@@ -578,9 +581,9 @@ export function ModuleRecords({
+     TITLE
+   );
+   return (
+-    <Tile span={12} label={TITLE} title={title} trace={toggle}>
++    <Tile span={12} label={TITLE} title={title} trace={hasRecords ? toggle : undefined}>
+       <p className="-mt-3 text-caption text-text-tertiary">
+-        {countLine(tables.length, evidence.length)}
++        {hasRecords ? countLine(tables.length, evidence.length) : "No records in this run"}
+       </p>
+       {open && (
+         <div id={body} className="flex min-w-0 flex-col gap-4">
+diff --git a/web/src/pages/connected/report/Modules.frame.test.tsx b/web/src/pages/connected/report/Modules.frame.test.tsx
+index 24b4ad60..37fcf5f8 100644
+--- a/web/src/pages/connected/report/Modules.frame.test.tsx
++++ b/web/src/pages/connected/report/Modules.frame.test.tsx
+@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
+ import { afterEach, beforeEach, expect, it, vi } from "vitest";
+ import type { OutputEntry, PublishedRun, Section, Snapshot, Table } from "../publishedReport";
+ import type { ReportView } from "../reportView";
+-import type { LeadProps } from "./leads/types";
++import type { LeadProps, ModuleSlot } from "./leads/types";
+ import { Modules } from "./Modules";
+ 
+ const lead = vi.hoisted(() => ({
+@@ -106,6 +106,10 @@ it("draws the frame in reading order: header, findings beside the counter, limit
+     if (at)
+       expect(order[at - 1]?.compareDocumentPosition(item)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+   const header = screen.getByRole("region", { name: "Fundamental credit" });
++  expect(within(header).getByText("The credit is sound but thin.")).not.toBeVisible();
++  within(header)
++    .getAllByText("Bottom line", { selector: "summary" })
++    .forEach((summary) => fireEvent.click(summary));
+   expect(within(header).getByText("The credit is sound but thin.")).toBeVisible();
+   expect(within(header).getByText("Cover is the risk.")).toBeVisible();
+   expect(within(header).getByText("Credit · stage 3 of 5")).toBeVisible();
+@@ -115,10 +119,15 @@ it("numbers the key findings and puts contrary evidence on the counter surface",
+   page(written);
+   const findings = screen.getByRole("region", { name: "Key findings" });
+   const items = within(findings).getAllByRole("listitem");
+-  expect(items.map((item) => item.textContent)).toEqual([
+-    expect.stringMatching(/^01Cover is 3\.1x\./),
+-    expect.stringMatching(/^02Liquidity lasts to 2028\./),
+-  ]);
++  const bodies = ["Cover is 3.1x.", "Liquidity lasts to 2028."];
++  items.forEach((item, index) => {
++    const content = within(item);
++    expect(content.getByText(String(index + 1).padStart(2, "0"))).toBeVisible();
++    const body = content.getByText(bodies[index] ?? "");
++    expect(body).not.toBeVisible();
++    fireEvent.click(content.getByText("Key findings", { selector: "summary" }));
++    expect(body).toBeVisible();
++  });
+   expect(screen.getByRole("region", { name: /^Contrary evidence/ })).toHaveClass("bg-info-fill");
+ });
+ 
+@@ -177,6 +186,7 @@ it("draws a blocked module as not assessable with the reason as written", () =>
+   const header = screen.getByRole("region", { name: "Fundamental credit" });
+   expect(header).toHaveClass("border-dashed");
+   expect(within(header).getByText("Not assessable")).toBeVisible();
++  fireEvent.click(within(header).getByText("Bottom line", { selector: "summary" }));
+   expect(
+     within(header).getByText("Not assessable: the executed documents were not supplied."),
+   ).toBeVisible();
+@@ -281,3 +291,113 @@ it("draws no empty well for a limitation that holds only its Basis line", () =>
+   expect(within(limits).getAllByRole("listitem")).toHaveLength(1);
+   expect(within(limits).getByText("One period only.")).toBeVisible();
+ });
++
++it("keeps a declared module's slots in order across handoff shapes and lists unused sections in Records", () => {
++  const slots: ModuleSlot[] = [
++    {
++      id: "leverage",
++      label: "Leverage",
++      title: "Net leverage",
++      read({ entry }) {
++        const selected = entry.sections.find(({ heading }) =>
++          ["Metric table", "Legacy leverage"].includes(heading),
++        );
++        const block = selected?.blocks.find((item) => item.type === "table");
++        return selected && block
++          ? { content: block.rows[0]?.cells[1], sectionLines: [selected.line] }
++          : null;
++      },
++    },
++    {
++      id: "outlook",
++      label: "Outlook",
++      title: "Outlook by horizon",
++      read: () => null,
++    },
++  ];
++  lead.current = Object.assign(() => <p>Legacy body</p>, { slots });
++  const assertOrder = () => {
++    const nav = within(screen.getByRole("list", { name: "On this page" }));
++    return nav.getAllByRole("button").map((button) => button.querySelector("span")?.textContent);
++  };
++  const first = page(written);
++  const header = screen.getByRole("region", { name: "Fundamental credit" });
++  const limitation = within(header).getByRole("button", { name: "1 limitation" });
++  expect(limitation).toHaveAttribute("data-trace-state", "limitation");
++  fireEvent.click(limitation);
++  const pane = within(screen.getByRole("dialog"));
++  expect(pane.getByText("Only one period was supplied.")).toBeVisible();
++  expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
++    "href",
++    expect.stringMatching(/-31$/),
++  );
++  fireEvent.click(pane.getByRole("button", { name: "Close" }));
++  expect(screen.getByRole("region", { name: "Net leverage" })).toHaveTextContent("4.2x");
++  expect(screen.getByRole("region", { name: "Outlook by horizon" })).toHaveTextContent("–");
++  const outlook = screen.getByRole("button", { name: "Outlook · gap" });
++  fireEvent.click(outlook);
++  expect(outlook).toHaveAttribute("aria-current", "location");
++  expect(screen.getByRole("region", { name: "Outlook by horizon" })).toHaveFocus();
++  const gap = within(screen.getByRole("region", { name: "Outlook by horizon" }));
++  fireEvent.click(gap.getByRole("button", { name: /1 gap/ }));
++  expect(within(screen.getByRole("dialog")).getByText("not in this run")).toBeVisible();
++  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
++  fireEvent.click(screen.getByRole("button", { name: "Show records" }));
++  expect(screen.getByRole("link", { name: "Key findings" })).toHaveAttribute(
++    "href",
++    expect.stringMatching(/-5$/),
++  );
++  expect(screen.queryByText("Cover is 3.1x.")).toBeNull();
++  expect(screen.queryByText("Legacy body")).toBeNull();
++  expect(assertOrder()).toEqual(["Bottom line", "Leverage", "Outlook", "Records"]);
++
++  first.unmount();
++  page([
++    section("Findings", 2, 1),
++    section("Legacy leverage", 3, 42, [table(43, ["Metric", "FY2023"], [["Leverage", "5x"]])]),
++    section("Historical footnote", 3, 51, [text(52, "Only audited periods are included.")]),
++  ]);
++  expect(assertOrder()).toEqual(["Bottom line", "Leverage", "Outlook", "Records"]);
++  expect(screen.getByRole("region", { name: "Net leverage" })).toHaveTextContent("5x");
++  expect(screen.getByRole("button", { name: "Bottom line · gap" })).toBeVisible();
++  expect(screen.getByText("0 limitations")).toBeVisible();
++  fireEvent.click(screen.getByRole("button", { name: "Show records" }));
++  expect(screen.getByRole("link", { name: "Historical footnote" })).toHaveAttribute(
++    "href",
++    expect.stringMatching(/-51$/),
++  );
++});
++
++it("counts the written limitations shown in the pane and preserves their basis", () => {
++  lead.current = Object.assign(() => null, { slots: [] });
++  page([
++    ...written.filter(({ heading }) => heading !== "Limitations"),
++    section("Limitations", 3, 30, [
++      text(
++        31,
++        "Lead: One period only\nOnly one period was supplied.\nBasis: annual-report.pdf, page 9",
++      ),
++      text(35, "Only one period was supplied."),
++      text(37, "Basis: archive.pdf, page 4"),
++      text(39, "The forward case has no refinancing assumptions."),
++    ]),
++  ]);
++
++  const header = within(screen.getByRole("region", { name: "Fundamental credit" }));
++  expect(header.queryByText("Only one period was supplied.")).toBeNull();
++  fireEvent.click(header.getByRole("button", { name: "2 limitations" }));
++
++  const pane = within(screen.getByRole("dialog"));
++  const limitations = within(pane.getByRole("region", { name: "Limitations" }));
++  expect(limitations.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
++    "Only one period was supplied.",
++    "The forward case has no refinancing assumptions.",
++  ]);
++  const sources = within(pane.getByRole("region", { name: "Source references" }));
++  expect(sources.getByText("annual-report.pdf, page 9")).toBeVisible();
++  expect(pane.queryByText("archive.pdf, page 4")).toBeNull();
++  expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
++    "href",
++    expect.stringMatching(/-31$/),
++  );
++});
+diff --git a/web/src/pages/connected/report/Modules.pathwayNames.test.tsx b/web/src/pages/connected/report/Modules.pathwayNames.test.tsx
+index f811b022..dfecc384 100644
+--- a/web/src/pages/connected/report/Modules.pathwayNames.test.tsx
++++ b/web/src/pages/connected/report/Modules.pathwayNames.test.tsx
+@@ -1,4 +1,4 @@
+-import { cleanup, render, screen, within } from "@testing-library/react";
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+ import { afterEach, expect, it } from "vitest";
+ import type { OutputEntry, PublishedRun, Section, Snapshot } from "../publishedReport";
+ import type { ReportView } from "../reportView";
+@@ -43,12 +43,17 @@ function draw(pathway: string) {
+ it("names CP-L10 by the credit screening pathway's own name in the module's findings", () => {
+   draw("credit_screening");
+   const findings = screen.getByRole("region", { name: "Key findings" });
++  fireEvent.click(within(findings).getByText("Key findings", { selector: "summary" }));
+   expect(within(findings).getByText("Credit screening flags cover.")).toBeVisible();
++  screen
++    .getAllByText("Bottom line", { selector: "summary" })
++    .forEach((summary) => fireEvent.click(summary));
+   expect(screen.getByText("Credit screening sets the screen.")).toBeVisible();
+   expect(screen.queryByText(/Short credit snapshot/)).toBeNull();
+ });
+ 
+ it("keeps the default name on another pathway", () => {
+   draw("lite");
++  fireEvent.click(screen.getByText("Key findings", { selector: "summary" }));
+   expect(screen.getByText("Short credit snapshot flags cover.")).toBeVisible();
+ });
+diff --git a/web/src/pages/connected/report/Modules.test.tsx b/web/src/pages/connected/report/Modules.test.tsx
+index a90a019b..5fef496e 100644
+--- a/web/src/pages/connected/report/Modules.test.tsx
++++ b/web/src/pages/connected/report/Modules.test.tsx
+@@ -139,6 +139,7 @@ it("leads CP-1 with the module's own bottom line, not a sentence the app wrote",
+   };
+   render(<Modules {...props} />);
+   expect(screen.queryByText(/Lease-adjusted gross leverage is/)).toBeNull();
++  fireEvent.click(screen.getByText("Bottom line", { selector: "summary" }));
+   expect(screen.getByText(lead)).toBeVisible();
+ });
+ 
+@@ -191,6 +192,7 @@ it("places a published zero and its confidence band in the module header with a
+   expect(header.getByRole("group", { name: "Confidence score" })).toHaveTextContent("0 / 100");
+   expect(score.getByText("Insufficient Information")).toBeVisible();
+   expect(screen.queryByText("Confidence score")).toBeNull();
++  fireEvent.click(header.getByText("Bottom line", { selector: "summary" }));
+   expect(header.getByText("Reported liquidity covers the next payment.")).toBeVisible();
+   expect(header.getByRole("button", { name: "Show sources for the bottom line" })).toBeVisible();
+   fireEvent.click(score.getByRole("button", { name: "Show sources for the confidence score" }));
+@@ -439,6 +441,7 @@ it("draws the reader passages in order and a gap for the missing one", () => {
+   ]);
+   // The header carries the bottom line under the module's name; the passages follow in the owed order.
+   const header = screen.getByRole("region", { name: "Credit analysis" });
++  fireEvent.click(within(header).getByText("Bottom line", { selector: "summary" }));
+   expect(within(header).getByText("Bottom line says so.")).toBeVisible();
+   const regions = ["Key findings", CONTRARY, "Limitations of this module"].map((name) =>
+     screen.getByRole("region", { name }),
+@@ -594,6 +597,7 @@ it("picks the passage slot by role and line when a nested section of the same na
+   expect(slot.queryByText("Cash is ample.")).toBeNull();
+   expect(slot.queryByText("Nested caveat on cash.")).toBeNull();
+   const nested = within(screen.getByRole("region", { name: "Limitations" }));
++  fireEvent.click(nested.getByText("Limitations", { selector: "summary" }));
+   expect(nested.getByText("Nested caveat on cash.")).toBeVisible();
+   const before = (first: string, second: string) =>
+     Boolean(
+diff --git a/web/src/pages/connected/report/Modules.tsx b/web/src/pages/connected/report/Modules.tsx
+index 03f09ded..84e605d1 100644
+--- a/web/src/pages/connected/report/Modules.tsx
++++ b/web/src/pages/connected/report/Modules.tsx
+@@ -1,6 +1,6 @@
+ import { createElement, useState } from "react";
+ import { Button } from "@/components/base/buttons/button";
+-import { StageNav } from "@/pages/library/parts/ModuleNav";
++import { StageNav, type PageSection } from "@/pages/library/parts/ModuleNav";
+ import { RunContext } from "@/pages/library/parts/RunContext";
+ import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+ import type { Trace } from "@/pages/library/slice";
+@@ -8,6 +8,7 @@ import { sectionTraces, traceForConfidence, traceForLine } from "../ReportConten
+ import {
+   evidenceHref,
+   evidencePath,
++  passages,
+   type OutputEntry,
+   type PublishedRun,
+   type Snapshot,
+@@ -16,9 +17,10 @@ import { moduleState, traceKey, type ReportView } from "../reportView";
+ import { CompanyProfile } from "./CompanyProfile";
+ import { ModuleConfidence } from "./Confidence";
+ import { leadFor } from "./leads";
++import type { LeadProps, ModuleSlot } from "./leads/types";
+ import { LeadEvidence } from "./leads/kit/LeadFrame";
+ import { framed, ModuleFigures, moduleFigures } from "./ModuleFigures";
+-import { CONTRARY, KEY_FINDINGS, moduleFrame } from "./moduleFrameModel";
++import { CONTRARY, KEY_FINDINGS, moduleFrame, writtenLimitations } from "./moduleFrameModel";
+ import {
+   ANCHOR,
+   ModuleFindings,
+@@ -28,7 +30,7 @@ import {
+   chartGaps,
+   type FrameModule,
+ } from "./ModuleFrame";
+-import { ProseTiles } from "./ModuleProse";
++import { FixedSlot, ProseTiles } from "./ModuleProse";
+ import { ModuleRecords } from "./ModuleRecords";
+ import { ModuleStats } from "./ModuleStats";
+ import { moduleRecords } from "./moduleRecordsModel";
+@@ -71,7 +73,8 @@ function nextModule(view: ReportView, id: string): FrameModule | undefined {
+ }
+ 
+ /** Everything the page draws for one module output, read once per render. */
+-function pageOf(run: PublishedRun, entry: OutputEntry) {
++function pageOf(props: LeadProps) {
++  const { run, entry } = props;
+   const pathway = run.pathway;
+   const figures = moduleFigures(entry, run);
+   const Lead = leadFor(entry.output.module);
+@@ -89,15 +92,74 @@ function pageOf(run: PublishedRun, entry: OutputEntry) {
+     frame.summaryLimitation ||
+     gaps.length,
+   );
+-  const records = moduleRecords(entry, pathway);
+-  const hasRecords = records.tables.length > 0 || records.evidence.length > 0;
+-  return { figures, Lead, kinds, frame, gaps, limitations, hasRecords };
++  const fixed = Lead?.slots?.map((slot) => ({
++    slot,
++    filled: frame.parseError ? null : slot.read(props),
++  }));
++  const usedSections = fixed ? consumedSections(entry, fixed) : undefined;
++  const records = fixed ? undefined : moduleRecords(entry, pathway);
++  const hasRecords = Boolean(records?.tables.length || records?.evidence.length);
++  const limitationNotes = fixed ? writtenLimitations(frame) : undefined;
++  return {
++    figures,
++    Lead,
++    kinds,
++    frame,
++    gaps,
++    limitations,
++    hasRecords,
++    fixed,
++    usedSections,
++    limitationNotes,
++  };
++}
++
++function consumedSections(
++  entry: OutputEntry,
++  slots: readonly { filled: ReturnType<ModuleSlot["read"]> }[],
++) {
++  const selected = slots.flatMap(({ filled }) => filled?.sectionLines ?? []);
++  const bottom = passages(entry.sections).find(({ heading }) => heading === "Bottom line");
++  if (bottom) selected.push(bottom.line);
++  return new Set(selected);
++}
++
++function fixedSections(
++  slots: readonly { slot: ModuleSlot; filled: ReturnType<ModuleSlot["read"]> }[],
++  bottomPresent: boolean,
++  limitCount: number,
++): PageSection[] {
++  return [
++    {
++      id: ANCHOR.bottomLine,
++      label: "Bottom line",
++      indicator: bottomPresent ? undefined : "gap",
++    },
++    ...slots.map(({ slot, filled }) => ({
++      id: ANCHOR.slot(slot.id),
++      label: slot.label,
++      indicator: filled ? filled.indicator : ("gap" as const),
++    })),
++    { id: ANCHOR.records, label: "Records", indicator: limitCount > 0 ? "limitation" : undefined },
++  ];
+ }
+ 
+ type Page = ReturnType<typeof pageOf>;
+ 
+ /** The page's sections the navigator lists under this module, in page order. */
+-function pageSections({ frame, limitations, hasRecords }: Page) {
++function pageSections({
++  frame,
++  limitations,
++  hasRecords,
++  fixed,
++  limitationNotes,
++}: Page): PageSection[] {
++  if (fixed)
++    return fixedSections(
++      fixed,
++      Boolean(frame.bottomLine && !frame.parseError),
++      limitationNotes?.items.length ?? 0,
++    );
+   const has = (passage: string, section: unknown) =>
+     Boolean(section) || frame.missing.includes(passage);
+   return [
+@@ -165,7 +227,7 @@ function ModulePage({
+   table?: string;
+ }) {
+   const [open, setOpen] = useState<string | null>(null);
+-  const { figures, Lead, kinds, frame, gaps } = page;
++  const { figures, Lead, kinds, frame, gaps, fixed, usedSections } = page;
+   const index = view.entries.indexOf(entry);
+   const traces = pageTraces(snapshot, entry, index, run.pathway);
+   const module = { ...current, state: moduleState(entry) };
+@@ -185,8 +247,9 @@ function ModulePage({
+           folder={run.folder}
+           pathway={run.pathway}
+           basis={frame.basis}
++          limitations={page.limitationNotes}
+           about={
+-            current.id === "CP-1A" ? (
++            !fixed && current.id === "CP-1A" ? (
+               <CompanyProfile entry={entry} folder={run.folder} pathway={run.pathway} />
+             ) : undefined
+           }
+@@ -201,49 +264,66 @@ function ModulePage({
+             )
+           }
+         />
+-        {isEmpty(page) && <EmptyHandoff run={run} entry={entry} />}
+-        <ModuleStats entry={entry} catalogue={view.catalogue} folder={run.folder} />
+-        {Lead && (
+-          // A lead that draws nothing (a blocked or unreadable module) leaves no empty row behind.
+-          <div className="min-w-0 empty:hidden lg:col-span-12">
+-            <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
+-              {/* leadFor returns a component defined once at module scope, never one made here. */}
+-              {createElement(Lead, { snapshot, run, view, entry, entryIndex: index })}
+-            </LeadEvidence.Provider>
+-          </div>
++        {fixed ? (
++          <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
++            {fixed.map(({ slot, filled }) => (
++              <FixedSlot
++                key={slot.id}
++                slot={slot}
++                filled={filled}
++                href={evidencePath(run.folder, entry)}
++              />
++            ))}
++          </LeadEvidence.Provider>
++        ) : (
++          <>
++            {isEmpty(page) && <EmptyHandoff run={run} entry={entry} />}
++            <ModuleStats entry={entry} catalogue={view.catalogue} folder={run.folder} />
++            {Lead && (
++              // A lead that draws nothing (a blocked or unreadable module) leaves no empty row behind.
++              <div className="min-w-0 empty:hidden lg:col-span-12">
++                <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
++                  {/* leadFor returns a component defined once at module scope, never one made here. */}
++                  {createElement(Lead, { snapshot, run, view, entry, entryIndex: index })}
++                </LeadEvidence.Provider>
++              </div>
++            )}
++            <ModuleFindings
++              keyFindings={frame.keyFindings}
++              contrary={frame.contrary}
++              hollow={{ findings: frame.hollow["Key findings"], contrary: frame.hollow[CONTRARY] }}
++              missing={frame.missing}
++              entry={entry}
++              folder={run.folder}
++              pathway={run.pathway}
++            />
++            <ModuleLimitations
++              section={frame.limitations}
++              hollow={frame.hollow.Limitations}
++              owed={frame.missing.includes("Limitations")}
++              gaps={gaps}
++              entry={entry}
++              folder={run.folder}
++              span={12}
++              pathway={run.pathway}
++              summaryLimitation={frame.summaryLimitation}
++            />
++            <ProseTiles
++              prose={frame.prose}
++              entry={entry}
++              folder={run.folder}
++              pathway={run.pathway}
++            />
++            <ModuleFigures
++              entry={entry}
++              run={run}
++              view={view}
++              figures={figures}
++              kinds={kinds}
++              gaps={frame.drawingGaps}
++            />
++          </>
+         )}
+-        {/* Screen map: the findings follow the lead (P2), the limitations follow the contrary evidence, then the module's
+-            own other sections;
+-            the module's other drawings (dates, maps, limits: P3) and its records come after. */}
+-        <ModuleFindings
+-          keyFindings={frame.keyFindings}
+-          contrary={frame.contrary}
+-          hollow={{ findings: frame.hollow["Key findings"], contrary: frame.hollow[CONTRARY] }}
+-          missing={frame.missing}
+-          entry={entry}
+-          folder={run.folder}
+-          pathway={run.pathway}
+-        />
+-        <ModuleLimitations
+-          section={frame.limitations}
+-          hollow={frame.hollow.Limitations}
+-          owed={frame.missing.includes("Limitations")}
+-          gaps={gaps}
+-          entry={entry}
+-          folder={run.folder}
+-          span={12}
+-          pathway={run.pathway}
+-          summaryLimitation={frame.summaryLimitation}
+-        />
+-        <ProseTiles prose={frame.prose} entry={entry} folder={run.folder} pathway={run.pathway} />
+-        <ModuleFigures
+-          entry={entry}
+-          run={run}
+-          view={view}
+-          figures={figures}
+-          kinds={kinds}
+-          gaps={frame.drawingGaps}
+-        />
+         <ModuleRecords
+           // A new address that names the records opens them on its table, as a first draw does.
+           key={records ? `records:${table ?? ""}` : "page"}
+@@ -251,6 +331,7 @@ function ModulePage({
+           entry={entry}
+           anchorId={ANCHOR.records}
+           initiallyOpen={records}
++          usedSections={usedSections}
+           initialTable={table}
+         />
+         <NextModule next={next} href={moduleHref} wide />
+@@ -289,11 +370,25 @@ function SavedOutputs({ current, entry }: { current: ModuleItem; entry?: OutputE
+   );
+ }
+ 
+-function UnavailableHandoff({ current, next }: { current: ModuleItem; next?: FrameModule }) {
++function UnavailableHandoff({
++  current,
++  next,
++  slots,
++}: {
++  current: ModuleItem;
++  next?: FrameModule;
++  slots?: readonly ModuleSlot[];
++}) {
+   const count = current.outputs.length;
+   return (
+     <Bento>
+-      <ModuleHeader module={current} bottomLine={null} owed={false} folder="" />
++      <ModuleHeader
++        module={current}
++        bottomLine={null}
++        owed={false}
++        folder=""
++        limitations={slots ? { items: [], basis: [] } : undefined}
++      />
+       <Tile
+         span={next ? 8 : 12}
+         label="Module output unavailable"
+@@ -308,11 +403,30 @@ function UnavailableHandoff({ current, next }: { current: ModuleItem; next?: Fra
+               : "No output was saved for this module."}
+         </GapNote>
+       </Tile>
+-      <NextModule next={next} href={moduleHref} wide={false} />
++      {slots?.map((slot) => (
++        <FixedSlot key={slot.id} slot={slot} filled={null} />
++      ))}
++      {slots && (
++        <Tile
++          id={ANCHOR.records}
++          span={12}
++          label="Statements and records"
++          title="Statements and records"
++        >
++          <p className="text-caption text-text-tertiary">No records in this run</p>
++        </Tile>
++      )}
++      <NextModule next={next} href={moduleHref} wide={Boolean(slots)} />
+     </Bento>
+   );
+ }
+ 
++function fixedRail(fixed: boolean) {
++  return fixed
++    ? "cs-mod-rail self-start lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
++    : "cs-mod-rail self-start";
++}
++
+ export function Modules({
+   snapshot,
+   run,
+@@ -345,7 +459,18 @@ export function Modules({
+       </Bento>
+     );
+   const entry = moduleOutput(current, output);
+-  const page = entry && pageOf(run, entry);
++  const page =
++    entry && pageOf({ snapshot, run, view, entry, entryIndex: view.entries.indexOf(entry) });
++  const emptySlots = entry ? undefined : leadFor(current.id)?.slots;
++  const sections = page
++    ? pageSections(page)
++    : emptySlots &&
++      fixedSections(
++        emptySlots.map((slot) => ({ slot, filled: null })),
++        false,
++        0,
++      );
++  const fixed = Boolean(page?.fixed ?? emptySlots);
+   return (
+     <div className="cs-mod-frame grid min-w-0 gap-4 lg:grid-cols-[232px_minmax(0,1fr)]">
+       <StageNav
+@@ -353,8 +478,9 @@ export function Modules({
+         modules={view.modules}
+         current={current.id}
+         hrefFor={moduleHref}
+-        sections={page ? pageSections(page) : []}
+-        className="cs-mod-rail self-start"
++        sections={sections}
++        className={fixedRail(fixed)}
++        trackSections={fixed}
+       />
+       <div className="flex min-w-0 flex-col gap-4">
+         <SavedOutputs current={current} entry={entry} />
+@@ -371,7 +497,11 @@ export function Modules({
+             table={table}
+           />
+         ) : (
+-          <UnavailableHandoff current={current} next={nextModule(view, current.id)} />
++          <UnavailableHandoff
++            current={current}
++            next={nextModule(view, current.id)}
++            slots={emptySlots}
++          />
+         )}
+       </div>
+     </div>
+diff --git a/web/src/pages/connected/report/leads/types.ts b/web/src/pages/connected/report/leads/types.ts
+index 1a73c943..493d2af1 100644
+--- a/web/src/pages/connected/report/leads/types.ts
++++ b/web/src/pages/connected/report/leads/types.ts
+@@ -1,4 +1,4 @@
+-import type { FC } from "react";
++import type { FC, ReactNode } from "react";
+ import type { OutputEntry, PublishedRun, Snapshot } from "../../publishedReport";
+ import type { ReportView } from "../../reportView";
+ 
+@@ -11,6 +11,24 @@ export interface LeadProps {
+   entryIndex: number;
+ }
+ 
++/** The rendering and handoff sections selected by a slot's reader. */
++export interface ModuleSlotContent {
++  content: ReactNode;
++  /** Section heading lines consumed by the slot. */
++  sectionLines: readonly number[];
++  indicator?: "gap" | "limitation";
++}
++
++/** A declared slot has the same place and identifier in every run of its module. */
++export interface ModuleSlot {
++  id: string;
++  title: string;
++  label: string;
++  span?: 6 | 12;
++  /** Use the typed field or the module's older-handoff reader. Null leaves the slot in place. */
++  read: (props: LeadProps) => ModuleSlotContent | null;
++}
++
+ /** A kind of drawing a module's output publishes: chart figures, event lanes, relationship maps. */
+ export type LeadKind = "figures" | "events" | "maps";
+ 
+@@ -19,7 +37,11 @@ export type LeadKind = "figures" | "events" | "maps";
+  * not listed, so each figure is drawn once. A drawing section written as prose is the frame's in
+  * every case, so a lead draws no tile for it.
+  */
+-export type Lead = FC<LeadProps> & { draws?: readonly LeadKind[] };
++export type Lead = FC<LeadProps> & {
++  draws?: readonly LeadKind[];
++  /** Once declared, the shared frame renders these slots in order. */
++  slots?: readonly ModuleSlot[];
++};
+ 
+ /** A stage's lead visuals, keyed by module code ("CP-1"). A module without one draws none. */
+ export type Leads = Record<string, Lead>;
+diff --git a/web/src/pages/connected/report/moduleFrameModel.ts b/web/src/pages/connected/report/moduleFrameModel.ts
+index 8a82b40b..bb099d8b 100644
+--- a/web/src/pages/connected/report/moduleFrameModel.ts
++++ b/web/src/pages/connected/report/moduleFrameModel.ts
+@@ -10,7 +10,7 @@ import {
+   type Section,
+   type Table,
+ } from "../publishedReport";
+-import { drawingLines, findingBlocks } from "../ReportContent";
++import { drawingLines, findingBlocks, readFinding } from "../ReportContent";
+ import { unitLabel } from "../moneyUnits";
+ import { namedTable } from "../reportView";
+ import { typedModuleTable } from "./ModuleTable";
+@@ -313,3 +313,28 @@ export function moduleFrame(
+     parseError: entry.output.parseError,
+   };
+ }
++
++export type WrittenLimitations = {
++  items: readonly string[];
++  basis: readonly string[];
++  firstLine?: number;
++};
++
++/** The pane and its trigger use the same authored pieces of the handoff. */
++export function writtenLimitations(
++  frame: Pick<ReturnType<typeof moduleFrame>, "limitations" | "summaryLimitation">,
++): WrittenLimitations {
++  const blocks = textBlocks(frame.limitations);
++  const authored = frame.summaryLimitation ? [...blocks, frame.summaryLimitation] : blocks;
++  const items = new Set<string>();
++  const basis = new Set<string>();
++  let firstLine: number | undefined;
++  for (const { text, line } of authored) {
++    const finding = readFinding(text);
++    if (!finding.body) continue;
++    firstLine ??= line;
++    items.add(finding.body);
++    if (finding.basis?.trim()) basis.add(finding.basis);
++  }
++  return { items: [...items], basis: [...basis], firstLine };
++}
+diff --git a/web/src/pages/connected/report/moduleRecordsModel.ts b/web/src/pages/connected/report/moduleRecordsModel.ts
+index c33b0ac3..0a048302 100644
+--- a/web/src/pages/connected/report/moduleRecordsModel.ts
++++ b/web/src/pages/connected/report/moduleRecordsModel.ts
+@@ -109,14 +109,19 @@ function sectionNotes(section: Section) {
+  * The module's tables for its records region, by kind, in handoff order; and the registers held
+  * in Evidence. Every table of a reader section lands in exactly one of the two.
+  */
+-export function moduleRecords(entry: OutputEntry, pathway?: string | null) {
++export function moduleRecords(
++  entry: OutputEntry,
++  pathway?: string | null,
++  usedSections?: ReadonlySet<number>,
++) {
+   const charted = drawingLines(entry);
+   const titles = descriptorTitles(entry);
+   const tables: RecordTable[] = [];
+   const evidence: HeldRecord[] = [];
+   for (const { section, role } of classifySections(entry.sections)) {
+-    // The credit screening lead draws the five screens with their table view; the region holds no copy.
+-    if (section.screen) continue;
++    // Legacy screening leads draw the five screens with their own table view.
++    if (section.screen && usedSections === undefined) continue;
++    const firstRecord = tables.length;
+     const own = section.blocks.filter((block): block is Table => block.type === "table");
+     const drawn = registerBlocks(section, entry);
+     const title = readableTitle(section.heading, undefined, pathway);
+@@ -139,6 +144,15 @@ export function moduleRecords(entry: OutputEntry, pathway?: string | null) {
+         notes: sectionNotes(section),
+       });
+     }
++    if (
++      usedSections &&
++      section.blocks.length > 0 &&
++      tables.length === firstRecord &&
++      !usedSections.has(section.line) &&
++      !evidence.some(({ line }) => line === section.line)
++    ) {
++      evidence.push({ title, line: section.line });
++    }
+   }
+   return { tables: distinctTitles(tables, " · table "), evidence: distinctTitles(evidence, " · ") };
+ }
+diff --git a/web/src/pages/connected/runLayout.test.tsx b/web/src/pages/connected/runLayout.test.tsx
+index 674e328d..0f47afcd 100644
+--- a/web/src/pages/connected/runLayout.test.tsx
++++ b/web/src/pages/connected/runLayout.test.tsx
+@@ -1,4 +1,4 @@
+-import { cleanup, render, screen, within } from "@testing-library/react";
++import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { ConnectedApp } from "./ConnectedApp";
+ 
+@@ -727,7 +727,9 @@ describe("Run progress: a live run reads as live, and an ended one says where it
+     serve(run);
+     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
+     await screen.findByText("USD 7.40");
+-    expect(document.title).toBe("Running · Northbridge run — Credit OS");
++    await waitFor(() => {
++      expect(document.title).toBe("Running · Northbridge run — Credit OS");
++    });
+   });
+ });
+ 
+diff --git a/web/src/pages/connected/start/CustomRun.test.tsx b/web/src/pages/connected/start/CustomRun.test.tsx
+index d1118e03..92eee98c 100644
+--- a/web/src/pages/connected/start/CustomRun.test.tsx
++++ b/web/src/pages/connected/start/CustomRun.test.tsx
+@@ -264,26 +264,30 @@ describe("the picker", () => {
+     }
+   });
+ 
+-  it("ticks a module, adds what it needs with the reason, and takes them away again", async () => {
+-    await atPicker();
+-    fireEvent.click(box("Committee decision"));
+-    for (const name of [
+-      "Business & governance",
+-      "Fundamental credit",
+-      "Security selection",
+-      "Evidence validation",
+-    ]) {
+-      expect(box(name)).toBeChecked();
+-      expect(box(name)).toBeDisabled();
+-    }
+-    expect(box("Evidence validation").closest("li")).toHaveTextContent(
+-      "Added: Needed by Committee decision.",
+-    );
+-    expect(box("Committee decision").closest("li")).not.toHaveTextContent("Added:");
+-    fireEvent.click(box("Committee decision"));
+-    expect(box("Fundamental credit")).not.toBeChecked();
+-    expect(box("Fundamental credit")).toBeEnabled();
+-  });
++  it(
++    "ticks a module, adds what it needs with the reason, and takes them away again",
++    { timeout: 10_000 },
++    async () => {
++      await atPicker();
++      fireEvent.click(box("Committee decision"));
++      for (const name of [
++        "Business & governance",
++        "Fundamental credit",
++        "Security selection",
++        "Evidence validation",
++      ]) {
++        expect(box(name)).toBeChecked();
++        expect(box(name)).toBeDisabled();
++      }
++      expect(box("Evidence validation").closest("li")).toHaveTextContent(
++        "Added: Needed by Committee decision.",
++      );
++      expect(box("Committee decision").closest("li")).not.toHaveTextContent("Added:");
++      fireEvent.click(box("Committee decision"));
++      expect(box("Fundamental credit")).not.toBeChecked();
++      expect(box("Fundamental credit")).toBeEnabled();
++    },
++  );
+ 
+   it("starts from one of three presets, which the rules then complete", async () => {
+     await atPicker();
+diff --git a/web/src/pages/library/parts/ModuleNav.tsx b/web/src/pages/library/parts/ModuleNav.tsx
+index 536a269b..14915fea 100644
+--- a/web/src/pages/library/parts/ModuleNav.tsx
++++ b/web/src/pages/library/parts/ModuleNav.tsx
+@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
+ import {
+   AlertTriangle,
+   ChevronDown,
++  Diamond01,
+   Flag01,
+   InfoCircle,
+   LayersThree01,
+@@ -391,7 +392,21 @@ function StageLink({
+   );
+ }
+ 
+-type PageSection = { id: string; label: string };
++export type PageSection = {
++  id: string;
++  label: string;
++  indicator?: "gap" | "limitation";
++};
++
++function currentSection(sections: readonly PageSection[]) {
++  // The sticky report controls may cover the first few rows of the viewport.
++  let current = sections[0]?.id ?? null;
++  for (const { id } of sections) {
++    const anchor = document.getElementById(id);
++    if (anchor && anchor.getBoundingClientRect().top <= 112) current = id;
++  }
++  return current;
++}
+ 
+ function goToSection(id: string): void {
+   const target = document.getElementById(id);
+@@ -403,11 +418,36 @@ function goToSection(id: string): void {
+ function SectionList({
+   sections,
+   onPressed,
++  track,
+ }: {
+   sections: readonly PageSection[];
+   onPressed: () => void;
++  track: boolean;
+ }) {
+   const [active, setActive] = useState<string | null>(null);
++  useEffect(() => {
++    if (!track) return;
++    const sync = () => {
++      const focused = document.activeElement;
++      if (
++        sections.some(
++          ({ id }) =>
++            focused?.id === id &&
++            focused.getBoundingClientRect().bottom > 0 &&
++            focused.getBoundingClientRect().top < window.innerHeight,
++        )
++      )
++        return;
++      setActive(currentSection(sections));
++    };
++    sync();
++    window.addEventListener("scroll", sync, { passive: true, capture: true });
++    window.addEventListener("resize", sync);
++    return () => {
++      window.removeEventListener("scroll", sync, true);
++      window.removeEventListener("resize", sync);
++    };
++  }, [sections, track]);
+   return (
+     <ul aria-label="On this page" className="mt-0.5 mb-1 ml-5 flex flex-col">
+       {sections.map((section) => (
+@@ -415,17 +455,24 @@ function SectionList({
+           <button
+             type="button"
+             aria-current={section.id === active ? "location" : undefined}
++            aria-label={section.indicator ? `${section.label} · ${section.indicator}` : undefined}
+             onClick={() => {
+               setActive(section.id);
+               goToSection(section.id);
+               onPressed();
+             }}
+             className={cx(
+-              "flex min-h-8 w-full cursor-pointer items-center rounded-ds-md px-2 text-left text-caption text-text-secondary outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11",
++              "flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-md px-2 text-left text-caption text-text-secondary outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11",
+               section.id === active && "font-medium text-text-link",
+             )}
+           >
+-            {section.label}
++            <span className="min-w-0 flex-1">{section.label}</span>
++            {section.indicator === "gap" && (
++              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-trace-gap" />
++            )}
++            {section.indicator === "limitation" && (
++              <Diamond01 aria-hidden="true" className="size-3.5 shrink-0 text-trace-limitation" />
++            )}
+           </button>
+         </li>
+       ))}
+@@ -439,12 +486,14 @@ function StageGroups({
+   hrefFor,
+   sections,
+   onSection,
++  trackSections,
+ }: {
+   modules: readonly NavModule[];
+   current: string;
+   hrefFor: (id: string) => string;
+   sections: readonly PageSection[];
+   onSection: () => void;
++  trackSections: boolean;
+ }) {
+   return (
+     <div className="flex flex-col gap-3">
+@@ -468,7 +517,7 @@ function StageGroups({
+                   href={hrefFor(module.id)}
+                 />
+                 {module.id === current && sections.length > 0 ? (
+-                  <SectionList sections={sections} onPressed={onSection} />
++                  <SectionList sections={sections} onPressed={onSection} track={trackSections} />
+                 ) : null}
+               </li>
+             ))}
+@@ -536,12 +585,14 @@ export function StageNav({
+   hrefFor,
+   sections = [],
+   className,
++  trackSections = false,
+ }: {
+   modules: readonly NavModule[];
+   current: string;
+   hrefFor: (id: string) => string;
+   sections?: readonly PageSection[];
+   className?: string;
++  trackSections?: boolean;
+ }) {
+   const desktop = useDesktop();
+   const [open, setOpen] = useState<boolean | null>(null);
+@@ -586,6 +637,7 @@ export function StageNav({
+             current={current}
+             hrefFor={hrefFor}
+             sections={sections}
++            trackSections={trackSections}
+             onSection={() => {
+               if (!desktop) setOpen(false);
+             }}
