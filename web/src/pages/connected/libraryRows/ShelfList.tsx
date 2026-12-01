@@ -41,17 +41,18 @@ export function ShelfList({
       {groupBy === "none" && <h2 className="sr-only">Issuers</h2>}
       {sections.map(({ heading, groups }) => {
         const list = (
-          <div className="overflow-hidden rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)]">
+          <div
+            role="table"
+            aria-label={heading ? `Issuers, ${heading}` : "Issuers"}
+            className="overflow-hidden rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)]"
+          >
             <ShelfHeader />
-            <ul
-              aria-label={heading ? `Issuers, ${heading}` : "Issuers"}
-              className="divide-y divide-[var(--cs-border)]"
-            >
+            <ul role="rowgroup" className="divide-y divide-[var(--cs-border)]">
               {groups.map((group) => (
                 <IssuerRow
                   key={group.key}
                   group={group}
-                  sectorSlot={slots.get(group.newest.sector)}
+                  sectorSlot={slots.get(group.standing.sector)}
                   news={news}
                   next={stateOf(group.linked?.id)}
                   wantNext={want}

@@ -55,7 +55,7 @@ function updatedAt(group: IssuerGroup): string {
 }
 
 const byName = (a: IssuerGroup, b: IssuerGroup) =>
-  a.newest.name.localeCompare(b.newest.name) || a.key.localeCompare(b.key);
+  a.standing.name.localeCompare(b.standing.name) || a.key.localeCompare(b.key);
 
 /**
  * The groups ordered for the shelf. "issuer": by name. "updated": newest publication first, an issuer
@@ -99,8 +99,8 @@ export function sectionsOf(
   for (const group of groups) {
     const heading =
       by === "sector"
-        ? group.newest.sector || "Sector not recorded"
-        : group.pathway || group.newest.title || "Pathway not recorded";
+        ? group.standing.sector || "Sector not recorded"
+        : group.pathway || group.standing.title || "Pathway not recorded";
     sections.set(heading, [...(sections.get(heading) ?? []), group]);
   }
   const unrecorded = new Set(["Sector not recorded", "Pathway not recorded"]);

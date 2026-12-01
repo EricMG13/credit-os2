@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BarChartSquare01, ChevronDown, ChevronRight, Rss01 } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
 import { StatusShape } from "@/components/status/shapes";
@@ -17,23 +17,56 @@ import { coverageHref, newsCount, type ShelfIndex } from "./shelf";
  * news, links. Rows are dense list rows (40px minimum), not cards.
  */
 export const ROW_GRID =
-  "lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_3.75rem_8.5rem_5.5rem_minmax(0,1.9fr)_3rem_5.75rem]";
+  "lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_5.25rem_8.5rem_5.5rem_minmax(0,1.9fr)_3rem_5.75rem]";
 
-/** Column labels drawn once above a list of rows; the rows carry their own accessible names. */
+/** The column names, in grid order; the last column (Open, View in Coverage) is named for a screen reader only. */
+const COLUMNS = [
+  "Issuer",
+  "Latest report",
+  "Period",
+  "State",
+  "Runs",
+  "Next event",
+  "News",
+  "",
+] as const;
+
+/**
+ * Column labels drawn once above a list of rows. They are the table's column headers (WCAG 1.3.1),
+ * exposed to a screen reader and visible from 1024px up.
+ */
 export function ShelfHeader() {
   return (
     <div
-      aria-hidden="true"
+      role="row"
       className={`hidden gap-x-3 border-b border-[var(--cs-border)] px-3 py-1.5 text-caption font-medium text-[var(--cs-ink-muted)] lg:grid ${ROW_GRID}`}
     >
-      <span>Issuer</span>
-      <span>Latest report</span>
-      <span>Period</span>
-      <span>State</span>
-      <span>Runs</span>
-      <span>Next event</span>
-      <span>News</span>
-      <span />
+      {COLUMNS.map((name, at) => (
+        <span key={name || String(at)} role="columnheader">
+          {name || <span className="sr-only">Open and View in Coverage</span>}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One value of a row, a cell of the table. Where the value alone does not say what it is (a date,
+ * a period), `label` is read before it, so it never depends on the header being in reach.
+ */
+function Cell({
+  label,
+  className,
+  children,
+}: {
+  label?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div role="cell" className={className}>
+      {label && <span className="sr-only">{`${label}: `}</span>}
+      {children}
     </div>
   );
 }
@@ -91,9 +124,14 @@ function StateChip({ state, pathway }: { state: RunState; pathway: string }) {
       size="sm"
       color={state === "Partial" ? "warning" : "gray"}
       icon={<StatusShape shape={shape} />}
-      className={state === "Partial" ? "gap-1.5 pl-2" : "gap-1 text-text-primary"}
+      className={cx(
+        "max-w-full min-w-0",
+        state === "Partial" ? "gap-1.5 pl-2" : "gap-1 text-text-primary",
+      )}
     >
-      {label}
+      <span className="truncate" title={label}>
+        {label}
+      </span>
     </Badge>
   );
 }
@@ -238,7 +276,7 @@ function Runs({ group }: { group: IssuerGroup }) {
           <a href={`${reportPath(entry.id)}${suffix}`} className={cx(textLinkClass(), QUIET_LINK)}>
             <span>
               <span data-text>{text}</span>
-              <span className="sr-only">{` for ${group.newest.name}, run of ${identity}`}</span>
+              <span className="sr-only">{` for ${group.standing.name}, run of ${identity}`}</span>
             </span>
           </a>
         );
@@ -252,7 +290,7 @@ function Runs({ group }: { group: IssuerGroup }) {
               <span className="cs-num text-text-secondary">{periodLabel(entry.period)}</span>
             )}
             <StateChip state={state} pathway={label} />
-            {group.published && entry.id === group.newest.id && <Badge color="gray">Latest</Badge>}
+            {entry.id === group.latestPublishedId && <Badge color="gray">Latest</Badge>}
             {sameDay && <Badge color="gray">Same as-of date</Badge>}
             {time && (
               <span className="cs-num font-mono text-caption text-[var(--cs-ink-muted)]">
@@ -300,7 +338,7 @@ export function IssuerRow({
 }) {
   const [open, setOpen] = useState(false);
   const panel = useId();
-  const { newest, linked, published, pathway, entries } = group;
+  const { standing, linked, published, pathway, entries } = group;
   const hasSignal = useHasSignal();
   const row = useRef<HTMLLIElement>(null);
   const seen = useSeen(row);
@@ -309,25 +347,26 @@ export function IssuerRow({
     if ((seen || open) && linkedId && wantNext) wantNext(linkedId);
   }, [seen, open, linkedId, wantNext]);
   const count = entries.length;
-  const reportTitle = pathway || newest.title || "Credit report";
-  const reportIdentity = `${reportTitle}, ${asOfDate(newest.date)}`;
+  const reportTitle = pathway || standing.title || "Credit report";
+  const reportIdentity = `${reportTitle}, ${asOfDate(standing.date)}`;
   // Nothing of an unpublished run stands for the issuer: no date, no period, only the state.
-  const period = published && newest.period ? periodLabel(newest.period) : "";
+  const period = published && standing.period ? periodLabel(standing.period) : "";
   const stories = newsCount(group, news);
   return (
     <li ref={row}>
       <div
+        role="row"
         className={`grid min-h-10 grid-cols-1 items-center gap-x-3 gap-y-1 px-3 py-1.5 hover:bg-[var(--cs-surface-muted)] sm:grid-cols-2 ${ROW_GRID}`}
       >
-        <div className="flex min-w-0 flex-col">
+        <Cell className="flex min-w-0 flex-col">
           <h3 className="truncate font-display text-[14px] leading-tight font-semibold text-text-primary">
-            {newest.name}
+            {standing.name}
           </h3>
-          {(newest.ticker || newest.sector) && (
+          {(standing.ticker || standing.sector) && (
             <p className="truncate text-caption text-[var(--cs-ink-muted)]">
-              {newest.ticker}
-              {newest.ticker && newest.sector && " · "}
-              {newest.sector && sectorSlot !== undefined && (
+              {standing.ticker}
+              {standing.ticker && standing.sector && " · "}
+              {standing.sector && sectorSlot !== undefined && (
                 <span
                   aria-hidden="true"
                   data-sector-dot=""
@@ -335,16 +374,19 @@ export function IssuerRow({
                   className="cs-sector-dot"
                 />
               )}
-              {newest.sector}
+              {standing.sector}
             </p>
           )}
-        </div>
-        <div className="flex min-w-0 flex-col text-xs leading-tight text-[var(--cs-ink-secondary)]">
+        </Cell>
+        <Cell
+          label="Latest report"
+          className="flex min-w-0 flex-col text-xs leading-tight text-[var(--cs-ink-secondary)]"
+        >
           {published ? (
             <>
               <span className="truncate">{reportTitle}</span>
-              <time className="cs-num" dateTime={newest.date}>
-                {asOfDate(newest.date)}
+              <time className="cs-num" dateTime={standing.date}>
+                {asOfDate(standing.date)}
               </time>
             </>
           ) : (
@@ -353,19 +395,22 @@ export function IssuerRow({
               <span className="sr-only">No published report</span>
             </span>
           )}
-        </div>
-        <span className="cs-num text-xs text-[var(--cs-ink-secondary)]">
+        </Cell>
+        <Cell
+          label="Period"
+          className="cs-num text-xs whitespace-nowrap text-[var(--cs-ink-secondary)]"
+        >
           {period || (
             <>
               <span aria-hidden="true">–</span>
               <span className="sr-only">Period not stated</span>
             </>
           )}
-        </span>
-        <div>
+        </Cell>
+        <Cell className="min-w-0">
           <StateChip state={group.state} pathway={pathway} />
-        </div>
-        <div>
+        </Cell>
+        <Cell>
           <button
             type="button"
             aria-expanded={open}
@@ -378,7 +423,7 @@ export function IssuerRow({
             <span className="cs-num">
               {`${String(count)} ${count === 1 ? "run" : "runs"}`}
               <span className="sr-only">
-                {`, ${open ? "Hide" : "Show"} runs for ${newest.name}`}
+                {`, ${open ? "Hide" : "Show"} runs for ${standing.name}`}
               </span>
             </span>
             {open ? (
@@ -387,18 +432,18 @@ export function IssuerRow({
               <ChevronRight aria-hidden className="size-3.5 shrink-0" />
             )}
           </button>
-        </div>
-        <div className="min-w-0">
+        </Cell>
+        <Cell label="Next event" className="min-w-0">
           <NextEventCell group={group} next={next} />
-        </div>
-        <div>
-          <NewsCell count={stories} issuer={newest.name} />
-        </div>
-        <div className="flex items-center justify-end gap-2">
+        </Cell>
+        <Cell>
+          <NewsCell count={stories} issuer={standing.name} />
+        </Cell>
+        <Cell className="flex items-center justify-end gap-2">
           {published && (
-            <a href={reportPath(newest.id)} className="cs-report-link">
+            <a href={reportPath(standing.id)} className="cs-report-link">
               <span>
-                Open <span className="sr-only">{`— ${newest.name}, ${reportIdentity}`}</span>
+                Open <span className="sr-only">{`— ${standing.name}, ${reportIdentity}`}</span>
               </span>
             </a>
           )}
@@ -408,30 +453,34 @@ export function IssuerRow({
             className={cx(textLinkClass(), QUIET_LINK, "justify-center")}
           >
             <BarChartSquare01 aria-hidden="true" className="size-4" />
-            <span className="sr-only">{`View in Coverage for ${newest.name}`}</span>
+            <span className="sr-only">{`View in Coverage for ${standing.name}`}</span>
           </a>
-        </div>
+        </Cell>
       </div>
       {open && (
-        <section
-          id={panel}
-          aria-label={`Runs, ${newest.name}`}
-          className="grid min-w-0 content-start gap-2 border-t border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-2"
-        >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h4 className="text-small font-medium text-text-primary">
-              Runs across pathways, newest first
-            </h4>
-            {hasSignal && (
-              <QuietLink
-                href={`/signal?issuer=${encodeURIComponent(newest.name)}`}
-                label="Discuss in Signal"
-                context={newest.name}
-              />
-            )}
+        <div role="row">
+          <div role="cell" aria-colspan={COLUMNS.length}>
+            <section
+              id={panel}
+              aria-label={`Runs, ${standing.name}`}
+              className="grid min-w-0 content-start gap-2 border-t border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-2"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h4 className="text-small font-medium text-text-primary">
+                  Runs across pathways, newest first
+                </h4>
+                {hasSignal && (
+                  <QuietLink
+                    href={`/signal?issuer=${encodeURIComponent(standing.name)}`}
+                    label="Discuss in Signal"
+                    context={standing.name}
+                  />
+                )}
+              </div>
+              <Runs group={group} />
+            </section>
           </div>
-          <Runs group={group} />
-        </section>
+        </div>
       )}
     </li>
   );

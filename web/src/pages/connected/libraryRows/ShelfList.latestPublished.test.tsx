@@ -133,7 +133,7 @@ it("breaks a same-day tie to the later publication, then to Full over Lite", () 
       },
     },
   });
-  expect(later[0]?.newest.id).toBe("b-lite");
+  expect(later[0]?.standing.id).toBe("b-lite");
   const same = groupIssuers({
     catalogue: {
       real: [entry("a-lite", "2026-03-31", "FY2026"), entry("b-full", "2026-03-31", "FY2026")],
@@ -145,7 +145,7 @@ it("breaks a same-day tie to the later publication, then to Full over Lite", () 
       },
     },
   });
-  expect(same[0]?.newest.id).toBe("b-full");
+  expect(same[0]?.standing.id).toBe("b-full");
 });
 
 it("shows a dash and No report published, with no date or period, for an issuer with nothing published", () => {

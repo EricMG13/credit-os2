@@ -19,7 +19,7 @@ it("groups an unpublished newest run alone, with no report to open, apart from t
     workspace: { runs: { g25: { folder: "g-2025", issuerKey: "gamma", pathway: null } } },
   };
   const groups = groupIssuers(index);
-  expect(groups.map((group) => [group.newest.id, group.state, group.linked?.id])).toEqual([
+  expect(groups.map((group) => [group.standing.id, group.state, group.linked?.id])).toEqual([
     ["g-2026", "No report published", undefined],
     ["g-2025", "Delivered", "g-2025"],
   ]);
@@ -38,7 +38,7 @@ it("always opens the report of the run it draws: a row's linked run is its newes
     },
   };
   for (const group of groupIssuers(index))
-    expect(group.linked === undefined || group.linked === group.newest).toBe(true);
+    expect(group.linked === undefined || group.linked === group.standing).toBe(true);
 });
 
 it("gives the first five sectors slots 3, 4, 5, 6, 8 in order of first appearance, then slot 8", () => {
@@ -198,12 +198,14 @@ it("promotes Partial to a first-class RunState in RUN_STATES and isolates partia
       },
     },
   });
-  expect(groups.map((g) => [g.newest.id, g.state])).toEqual([
+  expect(groups.map((g) => [g.standing.id, g.state])).toEqual([
     ["std-1", "Delivered"],
     ["part-1", "Partial"],
   ]);
-  expect(groups.filter((g) => g.state === "Delivered").map((g) => g.newest.id)).toEqual(["std-1"]);
-  expect(groups.filter((g) => g.state === "Partial").map((g) => g.newest.id)).toEqual(["part-1"]);
+  expect(groups.filter((g) => g.state === "Delivered").map((g) => g.standing.id)).toEqual([
+    "std-1",
+  ]);
+  expect(groups.filter((g) => g.state === "Partial").map((g) => g.standing.id)).toEqual(["part-1"]);
 });
 
 it("marks a verified relative_value run with assessmentScope standard as Partial both unfiltered and filtered", () => {

@@ -45,7 +45,7 @@ it("R18-5: a newer run the service has not published nests under its issuer with
     ["d-2025", "Delivered"],
   ]);
   // The row draws, and Open leads to, the latest PUBLISHED report, not the newer unpublished run.
-  expect(group?.newest.id).toBe("d-2025");
+  expect(group?.standing.id).toBe("d-2025");
   expect(group?.linked?.id).toBe("d-2025");
   expect([...(group?.openable ?? [])]).toEqual(["d-2025"]);
   expect(group?.state).toBe("Delivered");
@@ -100,5 +100,5 @@ it("R18-6: Halden's authored runs make one row; the run without a report is nest
     "2025-09-30 Delivered",
   ]);
   expect([...(group?.openable ?? [])].sort()).toEqual(["2025-09-30", "2026-03-31", "2026-09-30"]);
-  expect(group?.newest.id).toBe("2026-09-30");
+  expect(group?.standing.id).toBe("2026-09-30");
 });

@@ -67,7 +67,7 @@ describe("Library batch findings", () => {
     reply(library);
     render(<ReportLibrary />);
     await screen.findByRole("heading", { name: "Northbridge" });
-    const row = within(screen.getByRole("list", { name: "Issuers" }));
+    const row = within(screen.getByRole("table", { name: "Issuers" }));
     expect(row.getByText("Delivered")).toBeVisible();
     expect(row.getByText("Industrials", { selector: "p" })).toBeVisible();
     expect(document.body).not.toHaveTextContent("raw-north-key");

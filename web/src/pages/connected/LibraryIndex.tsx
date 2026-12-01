@@ -185,7 +185,7 @@ function MatchRuns({
   const { sectors, pathways } = libraryChoices(snapshot);
   const states = RUN_STATES.filter((state) => groups.some((group) => group.state === state));
   const slots = sectorSlots(snapshot);
-  const shownSectors = new Set(rows.map((group) => group.newest.sector).filter(Boolean));
+  const shownSectors = new Set(rows.map((group) => group.standing.sector).filter(Boolean));
   const fullLegend: LegendEntry[] = [...slots]
     .filter(([sector]) => shownSectors.has(sector))
     .map(([sector, slot]) => ({
@@ -433,22 +433,22 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
       allGroups.flatMap((group) => {
         const primary: PaletteDestination = {
           id: `issuer-${group.key}`,
-          label: group.newest.name,
+          label: group.standing.name,
           href: group.published
-            ? reportPath(group.newest.id)
-            : `/?q=${encodeURIComponent(group.newest.name)}`,
+            ? reportPath(group.standing.id)
+            : `/?q=${encodeURIComponent(group.standing.name)}`,
           group: "Issuers",
           detail: group.published
-            ? `${shortPathway(group.pathway || group.newest.title || "") || "Credit report"} · ${asOfDate(group.newest.date)}`
+            ? `${shortPathway(group.pathway || group.standing.title || "") || "Credit report"} · ${asOfDate(group.standing.date)}`
             : "No report published · Filter in Library",
           keywords: [
-            group.newest.ticker ?? "",
-            group.newest.sector,
-            group.newest.period,
+            group.standing.ticker ?? "",
+            group.standing.sector,
+            group.standing.period,
             group.pathway,
-            group.newest.date,
-            asOfDate(group.newest.date),
-            shortAsOfDate(group.newest.date),
+            group.standing.date,
+            asOfDate(group.standing.date),
+            shortAsOfDate(group.standing.date),
           ]
             .filter(Boolean)
             .join(" "),
@@ -467,13 +467,13 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
           const qual = collides ? [time, dup ? ordinal(pos) : ""].filter(Boolean).join(", ") : "";
           return {
             id: `issuer-${group.key}-rel-${catalogue.id}`,
-            label: `${group.newest.name} · ${shortPathway(pw) || "Credit report"}`,
+            label: `${group.standing.name} · ${shortPathway(pw) || "Credit report"}`,
             href: reportPath(run.folder),
             group: "Issuers",
             detail: `${timing === "Newer report" ? "Newer" : timing} · ${asOfDate(catalogue.date)}${qual ? ` (${qual})` : ""}`,
             keywords: [
-              group.newest.ticker ?? "",
-              group.newest.sector,
+              group.standing.ticker ?? "",
+              group.standing.sector,
               catalogue.period,
               pw,
               catalogue.date,
@@ -495,7 +495,7 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
   const rows = groups.filter(
     (group) =>
       matchesQuery(group, filters.query) &&
-      (filters.sector === "all" || group.newest.sector === filters.sector) &&
+      (filters.sector === "all" || group.standing.sector === filters.sector) &&
       (filters.state === "all" || group.state === filters.state),
   );
   const hasFilters =

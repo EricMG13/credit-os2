@@ -28,8 +28,16 @@ export type IssuerGroup = {
    * pathway; under a pathway filter, the latest published run of that pathway. With nothing
    * published, the newest run, which the row draws as having no report.
    */
-  newest: CatalogueRun;
-  /** The selected run when it has a published report to open, else the newest that has one. */
+  standing: CatalogueRun;
+  /**
+   * The run that carries the "Latest" badge in the run panel: the issuer's latest published run
+   * across all pathways whatever filter is on (R18-14); none where nothing is published.
+   */
+  latestPublishedId: string | undefined;
+  /**
+   * The run whose report the row reads dates from: the run it draws, when that has a published
+   * report. A row with no report of its own reads no other run's (R18-17).
+   */
   linked: CatalogueRun | undefined;
   /** The ids of the runs that have a published report to open. */
   openable: ReadonlySet<string>;
@@ -152,13 +160,15 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
       );
     const openable = new Set(items.flatMap(({ run, catalogue }) => (run ? [catalogue.id] : [])));
     const published = selected.run;
+    const latest = selectIssuerEntry(items);
     const state = runStateOf(published, Boolean(index.preview));
     return [
       {
         key,
         entries,
-        newest: selected.catalogue,
-        linked: published ? selected.catalogue : entries.find((entry) => openable.has(entry.id)),
+        standing: selected.catalogue,
+        latestPublishedId: latest?.run ? latest.catalogue.id : undefined,
+        linked: published ? selected.catalogue : undefined,
         openable,
         published,
         pathway: runPathway(published ?? { pathway: null }, selected.catalogue),

@@ -186,7 +186,7 @@ describe("a library address", () => {
       }),
     );
     open();
-    const row = within(await screen.findByRole("list", { name: "Issuers" }));
+    const row = within(await screen.findByRole("table", { name: "Issuers" }));
     expect(row.getByText("No report published")).toBeVisible();
     expect(row.queryByRole("link", { name: /^Open / })).toBeNull();
   });
@@ -196,7 +196,7 @@ describe("a library address", () => {
     open();
     expect(await screen.findByText("Retained test record.")).toBeVisible();
     expect(
-      within(screen.getByRole("list", { name: "Issuers" })).getByText("Test preview"),
+      within(screen.getByRole("table", { name: "Issuers" })).getByText("Test preview"),
     ).toBeVisible();
   });
 });
