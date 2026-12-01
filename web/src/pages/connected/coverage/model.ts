@@ -690,7 +690,8 @@ function inFilters(data: Reply, row: Row, filters: Filters): boolean {
   // R17-19: a pathway is its id; R17-18: a report state is the Library's word the server wrote on the run.
   if (filters.pathways.length > 0 && !filters.pathways.includes(run?.pathway ?? "")) return false;
   if (filters.states.length > 0 && !filters.states.includes(run?.state ?? "")) return false;
-  if (filters.news7d) {
+  // R16-29: with the news store unreadable the filter is not applied (the rail says so), not every issuer dropped.
+  if (filters.news7d && !data.newsError) {
     const entry = data.news && Object.hasOwn(data.news, issuer.key) ? data.news[issuer.key] : undefined;
     if (!entry || entry.count7d < 1) return false;
   }
@@ -740,19 +741,26 @@ export type PeerWhy =
   | "same sector and rating bucket"
   | "same sector"
   | "same rating bucket"
-  | "closest net leverage";
+  | "closest net leverage"
+  | "same period group";
 
 const sectorStated = (sector: string | null | undefined): sector is string =>
   sector !== null && sector !== undefined && !["", "unclassified"].includes(sector.trim().toLowerCase());
 
-export function peerWhy(data: Reply, issuer: Issuer, peer: Peer["peers"][number]): PeerWhy {
+/**
+ * `statesNet`: the issuer states a net leverage in the group. The service orders by net leverage only then
+ * (R16-28), so without one a peer sharing nothing else is listed for the group alone.
+ */
+export function peerWhy(data: Reply, issuer: Issuer, peer: Peer["peers"][number], statesNet: boolean): PeerWhy {
   if (peer.named) return "named peer";
   const other = data.issuers.find((item) => item.key === peer.issuer);
   const sector = sectorStated(issuer.sector) && issuer.sector === other?.sector;
   const bucket = ratingOf(data, issuer.key)?.bucket;
   const bucketed = bucket !== undefined && bucket !== "NR" && bucket === ratingOf(data, peer.issuer)?.bucket;
   if (sector && bucketed) return "same sector and rating bucket";
-  return sector ? "same sector" : bucketed ? "same rating bucket" : "closest net leverage";
+  if (sector) return "same sector";
+  if (bucketed) return "same rating bucket";
+  return statesNet ? "closest net leverage" : "same period group";
 }
 
 /** The unit an issuer's net leverage is written in for the group; "" where it has no stated figure. */
@@ -764,6 +772,26 @@ export const netLeverageUnit = (rows: readonly Row[], issuer: string): string =>
 /** Why an issuer's module has no typed table, as the reply states it (`not in this run`, `not in pathway`). */
 export const typedState = (issuer: Issuer, module: string): TypedState | undefined =>
   issuer.typed && Object.hasOwn(issuer.typed, module) ? issuer.typed[module] : undefined;
+
+const NO_FIGURE = "no figure in this period group";
+
+/**
+ * R16-19 / L-c: the one reason a figure is missing, on the grid and the panel. A gap the table wrote
+ * gives its stated reason. Where the issuer states the field in any period group of its newest run, it is
+ * only missing from this one; the typed-state words (`not in this run`, `not in pathway`, `unreadable`,
+ * with the reason the reply gives) only where it states the field in none.
+ */
+export function missingWhy(data: Reply, row: Row, field: string): string {
+  const cell = cellOf(row, field, "");
+  if (cell?.fact.gap && cell.fact.reason) return cell.fact.reason;
+  const run = latestRun(row.issuer);
+  const stated = run ? factsOf(data, run.key, field).some((item) => !item.gap && item.at !== null) : false;
+  if (stated) return NO_FIGURE;
+  const module = data.fields.find((item) => item.id === field)?.module ?? "";
+  const typed = typedState(row.issuer, module);
+  if (!typed || typed.state === "typed") return NO_FIGURE;
+  return typed.reason ? `${typed.state}: ${typed.reason}` : typed.state;
+}
 
 /** A composite's place on the rating scale, strongest first; -1 for `NR` or a symbol not on it. */
 const ratingPlace = (composite: string) => RATING_SCALE.findIndex((item) => item === composite);

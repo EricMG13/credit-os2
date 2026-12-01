@@ -28,6 +28,15 @@ function exactNumber(text: string): number {
   return Number(top) / Number(bottom);
 }
 
+/** R² is drawn to two places always ("0.00", "0.50"); the fit returns it without trailing zeros (L4). */
+const twoPlaces = (value: Dec) => {
+  const [whole = "0", fraction = ""] = value.split(".");
+  return `${whole}.${fraction.padEnd(2, "0")}`;
+};
+
+/** A scatter needs this many plotted points; fewer are drawn as a table of the figures (DESIGN.md). */
+const FEWEST = 3;
+const NEEDS = "three";
 const W0 = 720;
 const H = 380;
 const PAD = { left: 64, right: 24, top: 20, bottom: 48 };
@@ -103,11 +112,45 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
       p.name,
       `${label} ${displayNumber(p.x, p.xUnit)}`,
       `${measureLabel} ${displayNumber(p.y, p.yUnit)}`,
-      line ? words.get(p.key) : undefined,
+      line && words.has(p.key) ? `${words.get(p.key) ?? ""}, computed` : undefined,
     ]
       .filter(Boolean)
       .join(" · ");
   const shown = points.find((p) => p.key === hover);
+  // R16-22: under three plotted points the figures are the display; a plot of one or two dots says nothing.
+  const few = points.length > 0 && points.length < FEWEST;
+
+  const table = (
+    <div
+      className="cs-cov-table-wrap mt-2"
+      role="region"
+      aria-label="Scatter table"
+      // The box scrolls sideways: it is named and reachable from the keyboard (DESIGN.md render check).
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+    >
+    <table className="cs-cov-table">
+      <thead>
+        <tr>
+          <th scope="col">Issuer</th>
+          <th scope="col" className="text-right">{label}</th>
+          <th scope="col" className="text-right">{measureLabel}</th>
+          {line && fit && <th scope="col">Against the line (computed)</th>}
+        </tr>
+      </thead>
+      <tbody>
+        {points.map((p) => (
+          <tr key={p.key}>
+            <th scope="row">{p.name}</th>
+            <td className="text-right tabular-nums">{displayNumber(p.x, p.xUnit, "table")}</td>
+            <td className="text-right tabular-nums">{displayNumber(p.y, p.yUnit, "table")}</td>
+            {line && fit && <td>{words.get(p.key)}</td>}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    </div>
+  );
 
   return (
     <section aria-label="Scatter" className="cs-cov-card flex flex-col gap-4">
@@ -142,24 +185,31 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
             ))}
           </select>
         </label>
-        <label className="flex min-h-8 items-center gap-2 text-small">
-          <input
-            type="checkbox"
-            checked={line}
-            onChange={(event) => {
-              setLine(event.target.checked);
-            }}
-          />
-          Fitted line
-        </label>
+        {!few && (
+          <label className="flex min-h-8 items-center gap-2 text-small">
+            <input
+              type="checkbox"
+              checked={line}
+              onChange={(event) => {
+                setLine(event.target.checked);
+              }}
+            />
+            Fitted line
+          </label>
+        )}
         <p className="text-small text-text-secondary">
-          {total} of {rows.length} issuers have both figures
+          {few && total === rows.length
+            ? `${String(total)} ${total === 1 ? "issuer has" : "issuers have"} both figures`
+            : `${String(total)} of ${String(rows.length)} issuers have both figures`}
           {total > points.length ? `; ${String(points.length)} plotted, ${String(total - points.length)} in another unit` : ""}
           {rows.length > total ? `; ${String(rows.length - total)} missing a figure` : ""}
+          {few ? `; a scatter needs ${NEEDS}` : ""}
         </p>
       </div>
       {points.length === 0 ? (
         <p className="text-text-secondary">No issuer in this group has both figures.</p>
+      ) : few ? (
+        table
       ) : (
         <div className="grid grid-cols-[minmax(0,1fr)_240px] items-start gap-4">
           <div ref={plotRef} className="min-w-0">
@@ -230,7 +280,7 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
                   <span className="cs-cov-computed">fitted line, computed</span>
                   <span>
                     {" "}
-                    R² {fit.r2 ?? "not defined"} · {fit.count} issuers
+                    R² {fit.r2 === null ? "not defined" : twoPlaces(fit.r2)} · {fit.count} issuers
                   </span>
                 </p>
               ) : (
@@ -241,38 +291,10 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
           </div>
         </div>
       )}
-      {points.length > 0 && (
+      {points.length >= FEWEST && (
         <details className="text-small">
           <summary className="inline-flex min-h-8 cursor-pointer items-center text-text-link">Table view</summary>
-          <div
-            className="cs-cov-table-wrap mt-2"
-            role="region"
-            aria-label="Scatter table"
-            // The box scrolls sideways: it is named and reachable from the keyboard (DESIGN.md render check).
-            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-            tabIndex={0}
-          >
-          <table className="cs-cov-table">
-            <thead>
-              <tr>
-                <th scope="col">Issuer</th>
-                <th scope="col" className="text-right">{label}</th>
-                <th scope="col" className="text-right">{measureLabel}</th>
-                {line && fit && <th scope="col">Against the line (computed)</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {points.map((p) => (
-                <tr key={p.key}>
-                  <th scope="row">{p.name}</th>
-                  <td className="text-right tabular-nums">{displayNumber(p.x, p.xUnit, "table")}</td>
-                  <td className="text-right tabular-nums">{displayNumber(p.y, p.yUnit, "table")}</td>
-                  {line && fit && <td>{words.get(p.key)}</td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
+          {table}
         </details>
       )}
     </section>

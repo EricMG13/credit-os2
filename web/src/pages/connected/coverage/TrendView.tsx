@@ -96,8 +96,7 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
                   <line x1={PAD.left} x2={W - PAD.right} y1={H - PAD.bottom} y2={H - PAD.bottom} className="cs-cov-grid" />
                   {drawn.ordered && have.length > 1 && (
                     <polyline
-                      className="cs-cov-fit"
-                      fill="none"
+                      className="cs-cov-trend"
                       points={have.map(({ fact, index }) => `${String(x(index))},${String(y(fact.at ?? 0))}`).join(" ")}
                     />
                   )}

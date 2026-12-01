@@ -106,7 +106,10 @@ function AsOf({
   );
 }
 
-/** What the tint and marks mean, from the bands this page applies (the admin's, else the defaults). */
+/**
+ * What the tint and marks mean, from the bands this page applies (the admin's, else the defaults): a key
+ * strip, one item per mark (R16-20), each line at most 72 characters.
+ */
 function Legend({ market }: { market: Market | null | undefined }) {
   const band = (key: string, fallback: readonly [number, number]) => {
     const found = market && Object.hasOwn(market.bands, key) ? market.bands[key] : undefined;
@@ -114,18 +117,26 @@ function Legend({ market }: { market: Market | null | undefined }) {
   };
   const [lw, lh] = band("leverage", [5.5, 7]);
   const [cw, ch] = band("cover", [2.5, 2]);
+  const [fw, fh] = band("fcf_debt", [5, 0]);
   const x = (value: number) => displayNumber(String(value), "x");
+  const pc = (value: number) => displayNumber(String(value), "%");
   return (
-    <p className="cs-cov-legend">
-      <span className="cs-cov-warm">warm</span> and <span className="cs-cov-hot">hot</span> tint a
-      credit figure: leverage warm from {x(lw)}, hot from {x(lh)}; interest cover warm under {x(cw)}
-      , hot under {x(ch)}. ▲ ▼ mark a figure above or below its group median, computed over the
-      issuers shown; none under three issuers. 3Y DM marks count instruments, not issuers: an
-      instrument is set against those of its seniority, tenor, rating bucket and currency. c =
-      computed composite of the agency ratings; Liquidity c = cash + undrawn committed facilities,
-      computed. Δ = the change from a year earlier, computed from the two figures each cell names; a
-      money measure shows its growth.
-    </p>
+    <ul className="cs-cov-legend" aria-label="Key">
+      <li>
+        <span className="cs-cov-warm">warm</span> leverage from {x(lw)} · cover under {x(cw)} · FCF
+        / debt under {pc(fw)}
+      </li>
+      <li>
+        <span className="cs-cov-hot">hot</span> leverage from {x(lh)} · cover under {x(ch)} · FCF /
+        debt under {pc(fh)}
+      </li>
+      <li>△ above · ▽ below · ○ at the group median (computed; three or more)</li>
+      <li>3Y DM marks count instruments, not issuers</li>
+      <li>An instrument is set against its seniority, tenor, bucket, currency</li>
+      <li>Δ = the change from a year earlier, computed; green better, red worse.</li>
+      <li>▲ ▼ mark a Δ only; a money Δ shows growth, any other its difference</li>
+      <li>c = computed: composite rating; liquidity = cash + undrawn facilities</li>
+    </ul>
   );
 }
 
@@ -143,6 +154,15 @@ function arrival(data: Reply): { issuer: string | null; group: string | null } {
   return { issuer, group: found ?? null };
 }
 
+/** The screen-defining part of the page's state (the search box is not stored with a screen). */
+const shownState = (
+  view: View,
+  group: string | null,
+  columns: readonly string[],
+  sort: Sort,
+  filters: Filters,
+) => JSON.stringify([view, group, columns, sort, { ...filters, query: "" }]);
+
 function Dashboard({ data: served }: { data: Reply }) {
   const data = useMemo(() => readerData(served), [served]);
   const [start] = useState(() => arrival(served));
@@ -157,6 +177,8 @@ function Dashboard({ data: served }: { data: Reply }) {
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
   const [added, setAdded] = useState<ScreenRecord[]>([]);
+  // The screen last applied and the page state it produced: its chip stays pressed while the page shows it.
+  const [applied, setApplied] = useState<{ id: string; seen: string } | null>(null);
   const screens = useResource(listScreens);
 
   const group = groupOf(data.periodGroups, pick);
@@ -201,11 +223,17 @@ function Dashboard({ data: served }: { data: Reply }) {
     );
     const known = new Set(catalogue.map((column) => column.id));
     const ids = screen.columns.filter((id) => known.has(id));
+    const next = ids.length > 0 ? ids : DEFAULT_COLUMNS;
+    const nextFilters = filtersOf(screen, filters.query);
     setView(screen.view);
     setPick(screen.periodGroup);
-    setColumnIds(ids.length > 0 ? ids : DEFAULT_COLUMNS);
+    setColumnIds(next);
     setSort(screen.sort);
-    setFilters(filtersOf(screen, filters.query));
+    setFilters(nextFilters);
+    setApplied({
+      id: screen.id,
+      seen: shownState(screen.view, screen.periodGroup, next, screen.sort, nextFilters),
+    });
   };
   const save = () => {
     const title = name.trim();
@@ -243,7 +271,10 @@ function Dashboard({ data: served }: { data: Reply }) {
             listed.map((screen) => (
               <Chip
                 key={screen.id}
-                pressed={false}
+                pressed={
+                  applied?.id === screen.id &&
+                  applied.seen === shownState(view, pick, columnIds, sort, filters)
+                }
                 onPress={() => {
                   apply(screen);
                 }}
@@ -282,6 +313,12 @@ function Dashboard({ data: served }: { data: Reply }) {
           )}
         </div>
         <AsOf market={data.market} error={data.marketError} />
+        {data.newsError && (
+          <p role="status" className="cs-cov-asof">
+            <AlertTriangle className="size-4" aria-hidden="true" />
+            {data.newsError}
+          </p>
+        )}
         <label className="cs-cov-search">
           <SearchLg className="size-4" aria-hidden="true" />
           <input

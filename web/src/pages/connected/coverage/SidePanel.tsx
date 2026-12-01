@@ -13,6 +13,7 @@ import {
   instrumentsOf,
   marketDrawn,
   marketPosition,
+  missingWhy,
   netLeverageUnit,
   peersOf,
   peerWhy,
@@ -54,6 +55,10 @@ function Strip({ stats, value }: { stats: Stats; value: string }) {
 }
 
 const NO_UNIT = "no unit stated";
+const NO_FIGURE = "no figure in this period group";
+
+/** A reason as a sentence of the panel (the grid draws the same words as a title). */
+const sentence = (reason: string) => `${reason.charAt(0).toUpperCase()}${reason.slice(1).replace(/\.$/u, "")}.`;
 
 /** Why a figure is not set against the group: its unit or heading is not the cohort's (R16-8). */
 function notCompared(unit: string, heading: string, group: ColumnStats): string {
@@ -88,7 +93,7 @@ function Quartiles({ data, rows, row, column }: { data: Reply; rows: readonly Ro
       ) : (
         <p className="text-caption text-text-secondary">
           {cell.value === null
-            ? "No figure in this period group."
+            ? sentence(column.field ? missingWhy(data, row, column.field) : NO_FIGURE)
             : group && !member
               ? notCompared(unit, shown.cell?.heading ?? "liquidity", group)
               : "Fewer than three issuers have a figure; no quartiles."}
@@ -158,7 +163,8 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
   useLayoutEffect(() => {
     const node = aside.current;
     const made = drawer && node ? inertOutside(node, backdrop.current) : [];
-    if (drawer && node && !node.contains(document.activeElement)) heading.current?.focus();
+    // R16-23: opening the panel moves focus to its heading, as a drawer or as the third column (no trap, no inert).
+    if (node && !node.contains(document.activeElement)) heading.current?.focus();
     const exit = closing;
     return () => {
       for (const sibling of made) sibling.removeAttribute("inert");
@@ -306,7 +312,7 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
         {peers && peers.peers.length > 0 ? (
           <ul className="flex flex-col gap-1.5">
             {peers.peers.map((peer) => {
-              const why = peerWhy(data, issuer, peer);
+              const why = peerWhy(data, issuer, peer, peers.netLeverage !== null);
               // R16-12: the basis is a small tag beside the name and the figure sits on the right; where the
               // tag already says "net leverage" the figure's words are kept for readers of the page only.
               const words = why === "closest net leverage" ? "sr-only" : "";
@@ -350,10 +356,11 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
             ))}
           </ul>
         ) : (
-          <p className="text-small text-text-secondary">–</p>
+          <p className="text-small text-text-secondary">{data.newsError ?? "–"}</p>
         )}
         {news && news.channel && (
-          <a href={news.channel} className="mt-1 inline-block text-small text-text-link hover:underline">
+          // The channel is a hash path inside Signal (R17); Signal is its own page, so it leaves Coverage (R16-26).
+          <a href={`/signal${news.channel}`} className="mt-1 inline-block text-small text-text-link hover:underline">
             Open the Signal channel
           </a>
         )}

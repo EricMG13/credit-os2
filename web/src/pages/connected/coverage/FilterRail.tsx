@@ -260,12 +260,14 @@ export function FilterRail({ data, rows, filters, onChange, options }: Props) {
           <input
             type="checkbox"
             checked={filters.news7d}
+            disabled={Boolean(data.newsError)}
             onChange={(event) => {
               set({ news7d: event.target.checked });
             }}
           />
           Stories in the last 7 days
         </label>
+        {data.newsError && <p className="text-caption text-text-secondary">{data.newsError}</p>}
       </Group>
     </nav>
   );

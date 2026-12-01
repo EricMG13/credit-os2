@@ -719,13 +719,14 @@ describe("R16-11: below 1440 the drawer takes focus, closes on Escape and gives 
     );
   });
 
-  it("neither takes focus nor closes on Escape where the panel is a column (1440 and over)", async () => {
+  it("takes focus to its heading but does not close on Escape where the panel is a column (1440 and over)", async () => {
     stubWidth(false);
     serve(build(["a", "b"], []));
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Issuer A panel" }));
     const panel = await screen.findByRole("complementary", { name: "Issuer A panel" });
-    expect(panel.contains(document.activeElement)).toBe(false);
+    // R16-23 (critique M6): opening the column moves focus to its heading; it was left on the row's button.
+    expect(document.activeElement).toBe(within(panel).getByRole("heading", { level: 2 }));
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.getByRole("complementary", { name: "Issuer A panel" })).toBeTruthy();
   });
@@ -956,7 +957,8 @@ describe("B5: the scatter caption counts what it plots, what is in another unit 
     fireEvent.click(await screen.findByRole("button", { name: "Scatter" }));
     expect(
       await screen.findByText(
-        "3 of 4 issuers have both figures; 2 plotted, 1 in another unit; 1 missing a figure",
+        // R16-22: with fewer than three plotted points the caption also says why no plot is drawn.
+        "3 of 4 issuers have both figures; 2 plotted, 1 in another unit; 1 missing a figure; a scatter needs three",
       ),
     ).toBeTruthy();
   });

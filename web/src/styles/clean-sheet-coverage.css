@@ -135,6 +135,8 @@
 
   .cs-cov-table-wrap {
     @apply relative min-w-0 overflow-x-auto rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
+    /* The pinned Issuer column's width (R16-17): a focused cell is scrolled clear of it, never under it. */
+    scroll-padding-left: 208px;
   }
 
   .cs-cov-table-wrap:focus-visible {
@@ -158,6 +160,8 @@
   .cs-cov-table tbody th {
     @apply px-3 py-1.5 align-middle;
     font-variant-numeric: tabular-nums lining-nums;
+    /* Figures, changes, dates and agency marks never wrap (R16-24); only the issuer's name may. */
+    white-space: nowrap;
   }
 
   .cs-cov-sort {
@@ -216,9 +220,14 @@
     @apply text-caption text-text-tertiary;
   }
 
+  /* The key: one item per mark, laid side by side; no paragraph (R16-20). */
   .cs-cov-legend {
-    @apply mt-3 text-caption text-text-secondary;
-    max-width: 72ch;
+    @apply mt-3 flex flex-wrap items-center text-caption text-text-secondary;
+    gap: 6px 20px;
+  }
+
+  .cs-cov-legend li {
+    @apply inline-flex items-center gap-1.5;
   }
 
   .cs-cov-legend .cs-cov-warm,
@@ -252,8 +261,14 @@
     fill: var(--cs-accent);
     stroke: var(--cs-surface);
     stroke-width: 1.5;
-    cursor: pointer;
     outline: none;
+  }
+
+  /* A reported measure over its periods is a solid line; only the computed fitted line is dashed (R16-21). */
+  .cs-cov-trend {
+    stroke: var(--cs-accent);
+    stroke-width: 2;
+    fill: none;
   }
 
   .cs-cov-dot:focus-visible {
@@ -287,9 +302,39 @@
     @apply max-w-[180px] overflow-hidden text-ellipsis whitespace-nowrap;
   }
 
+  /*
+   * R16-17: the Issuer column is pinned at the left edge, above the cells that scroll under it, on the card's
+   * surface (hover and selection tint it as they tint the row). Its width is the scroll box's scroll-padding.
+   */
+  .cs-cov-table thead th.cs-cov-name,
   .cs-cov-table tbody td.cs-cov-name {
-    @apply max-w-[220px] leading-tight;
+    position: sticky;
+    left: 0;
+    width: 208px;
+    min-width: 208px;
+    max-width: 208px;
+    background: var(--cs-surface);
+    box-shadow: inset -1px 0 0 var(--cs-border);
+  }
+
+  .cs-cov-table thead th.cs-cov-name {
+    z-index: 20;
+    background: var(--cs-surface-muted);
+  }
+
+  .cs-cov-table tbody td.cs-cov-name {
+    @apply leading-tight;
+    z-index: 1;
     display: table-cell;
+    white-space: normal;
+  }
+
+  .cs-cov-table tbody tr:hover td.cs-cov-name {
+    background: var(--cs-surface-muted);
+  }
+
+  .cs-cov-table tbody tr[data-selected] td.cs-cov-name {
+    @apply bg-surface-selected;
   }
 
   .cs-cov-name a {

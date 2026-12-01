@@ -10,12 +10,12 @@ import {
   instrumentsOf,
   LIQUIDITY,
   marketPosition,
+  missingWhy,
   RUN_START,
   ratingOf,
   shownIn,
   temperature,
   threeYear,
-  typedState,
   type Column,
   type ColumnStats,
   type Reply,
@@ -37,7 +37,8 @@ type Props = {
   onSelect: (issuer: string) => void;
 };
 
-const MARK = { above: "▲", below: "▼", at: "●" } as const;
+/** Hollow marks place a figure against the group median; filled ▲ ▼ mean a change only (R16-18). */
+const MARK = { above: "△", below: "▽", at: "○" } as const;
 
 /**
  * Where a figure sits against the group median: a mark and its words, computed. Only for a row whose
@@ -59,6 +60,18 @@ function Position({ row, value, group, unit }: { row: Row; value: string; group:
   );
 }
 
+/** The column header says "YoY"; the cell keeps it for screen readers only (R16-24). */
+const YEAR_ON_YEAR = / YoY$/u;
+
+/** A figure that is not there, with the one reason the grid and the panel give (R16-19). */
+function Missing({ why }: { why: string }) {
+  return (
+    <span title={why}>
+      –<span className="sr-only">{why}</span>
+    </span>
+  );
+}
+
 const TEMP_WORD = { warm: "warm", hot: "hot" } as const;
 type Temperature = ReturnType<typeof temperature>;
 
@@ -76,13 +89,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
   const cell = (row: Row, column: Column, shown: Shown, temp: Temperature) => {
     const run = row.issuer.runs[0];
     if (column.field && !shown.cell) {
-      const module = data.fields.find((item) => item.id === column.field)?.module ?? "";
-      const why = typedState(row.issuer, module)?.state ?? "no figure in this period group";
-      return (
-        <span title={why}>
-          –<span className="sr-only">{why}</span>
-        </span>
-      );
+      return <Missing why={missingWhy(data, row, column.field)} />;
     }
     if (column.id === "issuer") {
       return run ? (
@@ -127,7 +134,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
           {shown.text}
           {place && (
             <span className="cs-cov-position" title={place.text}>
-              <span aria-hidden="true">{place.sign > 0 ? "▲" : place.sign < 0 ? "▼" : "●"}</span>
+              <span aria-hidden="true">{MARK[place.sign > 0 ? "above" : place.sign < 0 ? "below" : "at"]}</span>
               <span className="sr-only">{place.text}</span>
             </span>
           )}
@@ -146,7 +153,8 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
           title={`${word}; ${found.computedFrom}`}
         >
           <span aria-hidden="true">{arrow}</span>
-          {found.text}
+          {found.text.replace(YEAR_ON_YEAR, "")}
+          <span className="sr-only"> YoY</span>
           <sup className="cs-cov-c">
             c<span className="sr-only"> {found.computedFrom}</span>
           </sup>
@@ -168,18 +176,24 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
       );
     }
     if (column.field && column.numeric) {
+      if (shown.value === null) return <Missing why={missingWhy(data, row, column.field)} />;
       return (
         <span className="inline-flex items-baseline justify-end gap-1.5">
           {temp !== "none" && <span className="cs-cov-temp">{TEMP_WORD[temp]}</span>}
           {shown.text}
-          {shown.value !== null && (
-            <Position row={row} value={shown.value} group={stats.get(column.id) ?? undefined} unit={shown.cell?.unit ?? ""} />
-          )}
+          <Position row={row} value={shown.value} group={stats.get(column.id) ?? undefined} unit={shown.cell?.unit ?? ""} />
         </span>
       );
     }
     if (column.id === "news") {
       const entry = data.news && Object.hasOwn(data.news, row.issuer.key) ? data.news[row.issuer.key] : undefined;
+      // R16-29: a Signal store failure is not "no linked issuer"; the dash says so to the pointer and the reader.
+      if (!entry && data.newsError)
+        return (
+          <span role="img" title={data.newsError} aria-label={data.newsError}>
+            –
+          </span>
+        );
       if (!entry) return shown.text;
       const latest = entry.latest ? `${entry.latest.headline}, ${entry.latest.date}` : "";
       return (
@@ -211,7 +225,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
                   key={column.id}
                   scope="col"
                   aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-                  className={column.numeric ? "text-right" : undefined}
+                  className={cx(column.numeric && "text-right", column.id === "issuer" && "cs-cov-name")}
                 >
                   <button
                     type="button"
