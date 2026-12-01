@@ -223,7 +223,7 @@ class RvBookRead:
         lines: list[str] = []
         for found in self.tabs:
             if found.result.startswith(HEADER_CHANGED):
-                lines.append(f"{HEADER_CHANGED}{found.tab}, {found.result[len(HEADER_CHANGED):]}")
+                lines.append(f"{HEADER_CHANGED}{found.tab}, {found.result[len(HEADER_CHANGED) :]}")
             elif found.kept and found.result in (TAB_NOT_FOUND, NO_ISSUER_TABLE):
                 lines.append(f"{HEADER_CHANGED}{found.tab}, {found.result}")
         return tuple(lines)
@@ -352,7 +352,11 @@ def _first_columns(header: _Header, names: Sequence[str]) -> list[tuple[int, str
 
 
 def _block(
-    title: str, rows: workbook.Rows, header: _Header, headers: Sequence[_Header], names: Sequence[str]
+    title: str,
+    rows: workbook.Rows,
+    header: _Header,
+    headers: Sequence[_Header],
+    names: Sequence[str],
 ) -> Block:
     columns = _first_columns(header, names)
     body = tuple(
@@ -398,7 +402,9 @@ def _issuer_rows(
 def _tab(title: str, rows: workbook.Rows, read_at: datetime) -> TabRead:
     headers = _headers(rows)
     averages = tuple(
-        _block(title, rows, h, headers, SECTOR_AVERAGE_COLUMNS) for h in headers if h.kind == "sector"
+        _block(title, rows, h, headers, SECTOR_AVERAGE_COLUMNS)
+        for h in headers
+        if h.kind == "sector"
     )
     indexes = tuple(
         _block(title, rows, h, headers, INDEX_COLUMNS) for h in headers if h.kind == "index"
