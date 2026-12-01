@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { entry, table } from "../overview/rows.fixture";
-import { leadProps, tableSection } from "./lead.fixture";
-import { SourceReadinessLead } from "./sourceReadiness";
+import { tableSection } from "./lead.fixture";
+import { readinessPage } from "./readiness.fixture";
 
 afterEach(cleanup);
 
@@ -28,12 +28,12 @@ it("routes the overall input gate's citations to its table trace", () => {
       ),
     ],
   );
-  render(<SourceReadinessLead {...leadProps(handoff)} />);
+  render(readinessPage(handoff));
   const tile = within(screen.getByRole("region", { name: "Overall source readiness" }));
   expect(tile.getByText("Ready")).toBeVisible();
   expect(tile.getByRole("link", { name: /Source for/ })).toHaveAttribute(
     "href",
-    "/report/run#evidence/run%2FCP-0~hash-CP-0-9",
+    "/report/run#evidence/run%2FCP-0~hash-CP-0-11",
   );
   fireEvent.click(tile.getByRole("button", { name: "Table view: Overall source readiness" }));
   expect(tile.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
@@ -65,7 +65,7 @@ it.each([
       ),
     ],
   );
-  render(<SourceReadinessLead {...leadProps(handoff)} />);
+  render(readinessPage(handoff));
   const tile = within(screen.getByRole("region", { name: "Overall source readiness" }));
   fireEvent.click(tile.getByRole("button", { name: "Table view: Overall source readiness" }));
   expect(tile.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([

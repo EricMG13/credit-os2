@@ -1,6 +1,7 @@
 import type { OutputEntry } from "../../publishedReport";
 import { IN_EVIDENCE, namesSource, safeText } from "./kit/reader";
-import { allTables, columnOf, tableWith } from "./kit/tables";
+import { allTables, tableWith } from "./kit/tables";
+import { uniqueColumnOf } from "./read";
 
 /** The mark a row's state is drawn with; `other` is any word the page does not know, drawn neutral. */
 export type ReadinessMark = "ready" | "limited" | "conditional" | "blocked" | "other";
@@ -52,48 +53,41 @@ export type ReadinessRow = {
   line: number;
 };
 
-export type SourceReadiness =
-  | { kind: "absent" }
-  | {
-      kind: "overall";
-      line: number;
-      word: string;
-      mark: ReadinessMark;
-      context: string;
-      headers: string[];
-      cells: string[];
-    }
-  | {
-      kind: "ready";
-      line: number;
-      /** The handoff's own name for the free-text column. */
-      reasonHeader: string;
-      rows: ReadinessRow[];
-      /** Whether a table of the entry could carry the key evidence located or the conflicts. */
-      hasEvidenceTable: boolean;
-    };
-
 const readable = (text: string, fallback: string) => safeText(text) || fallback;
 
-const OBJECTIVE = "Objective and profile";
-const OVERALL_HEADERS = ["Gate field", "Readiness boundary"];
+const GATE_SHAPES = [
+  {
+    field: "Gate field",
+    context: "Resolved input",
+    verdict: "Readiness boundary",
+    row: "Objective and profile",
+  },
+  {
+    field: "Required field",
+    context: "Readiness effect",
+    verdict: "Entry value or resolution",
+    row: "Overall source determination",
+  },
+] as const;
 const OVERALL_STATE =
   /^\s*`?(READY_WITH_LIMITATIONS|READY_WITH_LIMITATION|NOT_READY|CONDITIONAL|BLOCKED|READY)`?(?:\s+|(?=:)|$)(.*)$/i;
 
 /** The objective-level verdict in CP-0's gate; other readiness tables retain their own scope. */
-function overallReadiness(entry: OutputEntry) {
-  const found = allTables(entry).filter(
-    ({ heading, table }) =>
-      heading.trim() === "T1 Input gate" &&
-      OVERALL_HEADERS.every((header) => table.headers.includes(header)),
-  );
+export function overallReadiness(entry: OutputEntry) {
+  const found = allTables(entry).flatMap(({ heading, table }) => {
+    if (heading.trim().toLowerCase() !== "t1 input gate") return [];
+    return GATE_SHAPES.filter(
+      ({ field, verdict }) => table.headers.includes(field) && table.headers.includes(verdict),
+    ).map((shape) => ({ table, shape }));
+  });
   const [one] = found;
   if (found.length !== 1 || !one) return null;
-  const field = columnOf(one.table, "Gate field");
-  const input = columnOf(one.table, "Resolved input");
-  const boundary = columnOf(one.table, "Readiness boundary");
+  const { table, shape } = one;
+  const field = uniqueColumnOf(table, shape.field);
+  const input = uniqueColumnOf(table, shape.context);
+  const boundary = uniqueColumnOf(table, shape.verdict);
   if (field < 0 || boundary < 0) return null;
-  const rows = one.table.rows.filter((row) => row.cells[field]?.trim() === OBJECTIVE);
+  const rows = table.rows.filter((row) => row.cells[field]?.trim() === shape.row);
   const [row] = rows;
   if (rows.length !== 1 || !row) return null;
   const raw = row.cells[boundary] ?? "";
@@ -109,21 +103,17 @@ function overallReadiness(entry: OutputEntry) {
     ? `${state.word}${separator === ":" ? ": " : ` ${separator} `}${words}`
     : state.word;
   return {
-    kind: "overall" as const,
-    line: one.table.line,
+    line: row.line,
     word: state.word,
     mark: state.mark,
-    context,
-    headers: input < 0 ? OVERALL_HEADERS : ["Gate field", "Resolved input", "Readiness boundary"],
+    context: words,
+    headers: input < 0 ? [shape.field, shape.verdict] : [shape.field, shape.context, shape.verdict],
     cells:
       input < 0
-        ? [OBJECTIVE, boundaryText]
-        : [OBJECTIVE, safeText(row.cells[input] ?? ""), boundaryText],
+        ? [shape.row, boundaryText]
+        : [shape.row, safeText(row.cells[input] ?? ""), boundaryText],
   };
 }
-
-/** A header that could hold the key evidence located or the conflicts and duplicates. */
-const evidenceHeader = (header: string) => /evidence|conflict|duplicate/i.test(header);
 
 /**
  * The handoff's two shapes of readiness table. `Area | Readiness | Key limitation` is the contract's;
@@ -132,14 +122,23 @@ const evidenceHeader = (header: string) => /evidence|conflict|duplicate/i.test(h
  * and its free-text column `Evidence demand and available support`.
  */
 const SHAPES = [
-  { area: "Area", reason: "Key limitation" },
-  { area: "Consumer", reason: "Bounded limitations carried" },
-  { area: "Canonical consumer", reason: "Evidence demand and available support" },
+  { area: "Area", state: "Readiness", reason: "Key limitation" },
+  { area: "Consumer", state: "Readiness", reason: "Bounded limitations carried" },
+  {
+    area: "Canonical consumer",
+    state: "Readiness",
+    reason: "Evidence demand and available support",
+  },
+  {
+    area: "Analytical capability",
+    state: "Source readiness",
+    reason: "Restricted decision or remaining requirement",
+  },
 ] as const;
 
 function readinessTable(entry: OutputEntry) {
   for (const shape of SHAPES) {
-    const table = tableWith(entry, [shape.area, "Readiness", shape.reason]);
+    const table = tableWith(entry, [shape.area, shape.state, shape.reason]);
     if (table) return { table, ...shape };
   }
   return null;
@@ -161,28 +160,47 @@ function holdOf(command: string | undefined) {
 }
 
 /** The readiness table as rows, or why there is nothing to draw. */
-export function sourceReadiness(entry: OutputEntry): SourceReadiness {
+export function sourceReadiness(entry: OutputEntry) {
   const found = readinessTable(entry);
-  if (!found || found.table.rows.length === 0) return overallReadiness(entry) ?? { kind: "absent" };
+  if (!found || found.table.rows.length === 0) return null;
   const { table } = found;
-  const [area, readiness, limitation, command] = [
-    found.area,
-    "Readiness",
-    found.reason,
-    "Command",
-  ].map((name) => columnOf(table, name));
+  const area = uniqueColumnOf(table, found.area);
+  const readiness = uniqueColumnOf(table, found.state);
+  const limitation = uniqueColumnOf(table, found.reason);
+  const command = uniqueColumnOf(table, "Command");
+  if (area < 0 || readiness < 0 || limitation < 0) return null;
   const rows = table.rows.map((row): ReadinessRow => {
-    const text = row.cells[limitation ?? -1] ?? "";
+    const text = row.cells[limitation] ?? "";
     return {
-      area: readable(row.cells[area ?? -1] ?? "", IN_EVIDENCE),
-      ...readinessWord(row.cells[readiness ?? -1]),
+      area: readable(row.cells[area] ?? "", IN_EVIDENCE),
+      ...readinessWord(row.cells[readiness]),
       reason: namesSource(text) ? REASON_IN_EVIDENCE : readable(text, NO_LIMITATION),
-      hold: holdOf(row.cells[command ?? -1]),
+      hold: holdOf(row.cells[command]),
       line: row.line,
     };
   });
-  const hasEvidenceTable = allTables(entry).some(
-    ({ table: other }) => other !== table && other.headers.some(evidenceHeader),
+  return { line: table.line, reasonHeader: found.reason, rows };
+}
+
+/** Only CP-0's evidence trace supplies evidence and conflicts for this slot. */
+export function readinessEvidence(entry: OutputEntry) {
+  const headers = ["Material conclusion and lineage", "Exact evidence or located content"];
+  const found = allTables(entry).filter(
+    ({ heading, table }) =>
+      heading.trim().toLowerCase() === "t6 evidence trace" &&
+      headers.every((header) => table.headers.includes(header)),
   );
-  return { kind: "ready", line: table.line, reasonHeader: found.reason, rows, hasEvidenceTable };
+  const [one] = found;
+  if (found.length !== 1 || !one?.table.rows.length) return null;
+  const columns = headers.map((header) => uniqueColumnOf(one.table, header));
+  if (columns.some((column) => column < 0)) return null;
+  return {
+    line: one.table.line,
+    headers: ["Finding", "Evidence located"],
+    rows: one.table.rows.map(({ line, cells }) => ({
+      line,
+      cells: columns.map((column) => safeText(cells[column] ?? "")),
+    })),
+    type: "table" as const,
+  };
 }
