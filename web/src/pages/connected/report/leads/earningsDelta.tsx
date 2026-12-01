@@ -1,9 +1,18 @@
+import { periodLabel } from "@/utils/periodLabel";
+import { moneyCode } from "@/utils/moneyNotation";
+import { displayNumber } from "@/utils/displayNumber";
+import { evidencePath } from "../../publishedReport";
+import { PublishedSource } from "../PublishedTrace";
+import { financialTable, slotSections } from "./foundation/financialSlots";
+import { tableUnder } from "./kit/tables";
 import { GapNote } from "../overview/Tile";
 import {
   NO_BRIDGE,
   NO_KPIS,
   NO_RESULTS,
+  bridges,
   earningsDelta,
+  earningsResults,
   hasVarianceRegister,
   withMark,
   type Bridge,
@@ -13,7 +22,7 @@ import {
   type Side,
   type Unstated,
 } from "./earningsDeltaData";
-import { changePeriod } from "./kit/changes";
+import { changePeriod, yearApart } from "./kit/changes";
 import { FigureTile, GapTile, LeadFrame, type TableViewData } from "./kit/LeadFrame";
 import {
   Dumbbell,
@@ -26,7 +35,7 @@ import {
 } from "./kit/marks";
 import { group } from "./kit/numbers";
 import { UnreadFigures } from "./kit/UnreadFigures";
-import type { Lead, LeadProps } from "./types";
+import type { Lead, LeadProps, ModuleSlot } from "./types";
 
 const RESULTS_NAME = "Prior and current results";
 const KPIS_NAME = "Margins and KPIs";
@@ -325,6 +334,22 @@ function bridgeTable(bridge: Shown): TableViewData {
   };
 }
 
+function BridgeFigure({ bridge }: { bridge: Shown }) {
+  return (
+    <Measured fallback={640}>
+      {(width) => (
+        <Waterfall
+          width={width}
+          unit={bridge.unit || "unit not read"}
+          axisStart="auto"
+          rows={waterfallRows(bridge)}
+          legend={{ level: "Opening", closing: "Closing" }}
+        />
+      )}
+    </Measured>
+  );
+}
+
 function BridgeTile({ props, bridge }: { props: LeadProps; bridge: Shown }) {
   return (
     <FigureTile
@@ -338,17 +363,7 @@ function BridgeTile({ props, bridge }: { props: LeadProps; bridge: Shown }) {
       notes={bridge.notes}
       table={bridgeTable(bridge)}
     >
-      <Measured fallback={640}>
-        {(width) => (
-          <Waterfall
-            width={width}
-            unit={bridge.unit || "unit not read"}
-            axisStart="auto"
-            rows={waterfallRows(bridge)}
-            legend={{ level: "Opening", closing: "Closing" }}
-          />
-        )}
-      </Measured>
+      <BridgeFigure bridge={bridge} />
     </FigureTile>
   );
 }
@@ -450,3 +465,137 @@ export const EarningsDeltaLead: Lead = (props) => {
 
 // The lead draws the variance bridge and both pair figures itself; any other chart table is listed as stated.
 EarningsDeltaLead.draws = ["figures"] as const;
+
+const RESULTS = "Results";
+const BRIDGE = "Variance bridge";
+
+function writtenResults(lead: LeadProps) {
+  const table = tableUnder(lead.entry, "Headline results");
+  if (!table) return null;
+  const [measure, prior, current, change] = table.headers;
+  if (!prior || !current || measure !== "Measure" || change !== "Change") return null;
+  if (!changePeriod(prior) || !changePeriod(current)) return null;
+  return financialTable(
+    lead,
+    {
+      ...table,
+      headers: [
+        measure,
+        periodLabel(prior),
+        periodLabel(current),
+        yearApart(prior, current) ? "Δ YoY" : change,
+      ],
+      rows: table.rows.map(({ line, cells }) => ({ line, cells: cells.slice(0, 4) })),
+    },
+    RESULTS,
+    new Set([1, 2, 3]),
+  );
+}
+
+function resultsSlot(lead: LeadProps) {
+  const written = writtenResults(lead);
+  if (written) return written;
+  const results = earningsResults(lead.entry);
+  if (results.kind !== "ready") return null;
+  const pairs = [
+    ...results.groups.flatMap(({ unit, drawn }) => drawn.map((pair) => ({ pair, unit }))),
+    ...results.unstated,
+  ].sort((a, b) => a.pair.line - b.pair.line);
+  const shared = sharedPeriods(pairs.map(({ pair }) => pair));
+  return financialTable(
+    lead,
+    {
+      type: "table",
+      line: results.line,
+      headers: [
+        "Measure",
+        shared ? periodLabel(shared.prior) : "Prior",
+        shared ? periodLabel(shared.current) : "Current",
+        shared && yearApart(shared.prior, shared.current) ? "Δ YoY" : "Change",
+      ],
+      rows: pairs.map(({ pair }) => {
+        const shown = (one: Side, period: string | null) => {
+          const value =
+            one.kind === "number"
+              ? (one.written ?? displayNumber(one.text, pair.sourceUnit, "table"))
+              : one.kind === "gap"
+                ? "–"
+                : one.text;
+          return shared || !period ? value : `${periodLabel(period)} · ${value}`;
+        };
+        return {
+          line: pair.line,
+          cells: [
+            pair.label,
+            shown(pair.prior, pair.priorPeriod),
+            shown(pair.current, pair.currentPeriod),
+            moneyCode(pair.sourceUnit)
+              ? displayNumber(pair.change?.text || "–", pair.sourceUnit, "table")
+              : (pair.change?.text ?? ""),
+          ],
+        };
+      }),
+    },
+    RESULTS,
+    new Set([1, 2, 3]),
+  );
+}
+
+const deltaSlots: readonly ModuleSlot[] = [
+  { id: "results", title: RESULTS, label: RESULTS, read: resultsSlot },
+  {
+    id: "variance-bridge",
+    title: BRIDGE,
+    label: BRIDGE,
+    read: (lead) => {
+      const items = bridges(lead.entry);
+      if (!items.length) return null;
+      const reconciled = items.filter((item) => item.kind === "bridge");
+      return {
+        sectionLines: slotSections(
+          lead.entry,
+          reconciled.map(({ line }) => line),
+        ),
+        indicator: reconciled.length ? undefined : "gap",
+        content: (
+          <div className="grid gap-6">
+            {items.map((bridge) =>
+              bridge.kind === "bridge" ? (
+                <div key={bridge.line} className="grid min-w-0 gap-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <h4 className="text-small font-medium">{bridge.title}</h4>
+                    <PublishedSource
+                      href={evidencePath(lead.run.folder, lead.entry, bridge.line)}
+                      name={bridge.title}
+                    >
+                      Source
+                    </PublishedSource>
+                  </div>
+                  <BridgeFigure bridge={bridge} />
+                </div>
+              ) : (
+                <div key={bridge.line} className="flex items-start justify-between gap-2">
+                  <span>–</span>
+                  <PublishedSource
+                    href={evidencePath(lead.run.folder, lead.entry, bridge.line)}
+                    name={bridge.title}
+                    context={{
+                      heading: bridge.title,
+                      statement: "",
+                      details: [],
+                      notes: { gaps: [bridge.message] },
+                    }}
+                  >
+                    Source
+                  </PublishedSource>
+                </div>
+              ),
+            )}
+          </div>
+        ),
+      };
+    },
+  },
+];
+
+EarningsDeltaLead.slots = deltaSlots;

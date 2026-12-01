@@ -1,7 +1,7 @@
 import { readerText, type OutputEntry, type Table } from "../../publishedReport";
 import { namesSource, reasonText, safeText } from "./kit/reader";
 import { difference, group, readCell, signOf, sum } from "./kit/numbers";
-import { allTables, normalLabel, tableName, tableWith } from "./kit/tables";
+import { allTables, normalLabel, tableName, tableUnder, tableWith } from "./kit/tables";
 
 /*
  * Reads what the CP-1D contract names (src/deploy_vii/bindings/cp1d.py, src/deploy_workflow/owners/cp1d.py):
@@ -94,7 +94,7 @@ function stepTable(entry: OutputEntry): { table: Table; heading: string } | null
 }
 
 /** The currency and scale the module states for its monetary amounts ("USD millions"), or "". */
-function statedUnit(entry: OutputEntry) {
+export function qualityMoneyUnit(entry: OutputEntry) {
   const pattern =
     /monetary (?:amounts|quantities) are (?:consolidated )?((?:[A-Z]{3}|US\$)\s+(?:thousands|millions|billions))/i;
   for (const { blocks } of entry.sections)
@@ -401,7 +401,9 @@ export function readBridge(entry: OutputEntry): Bridge | BridgeGap {
     return gapOf("This page could not read two steps of the bridge.", stated, heading);
   // Without a unit column the module's own statement of its monetary unit is the unit.
   const units = new Set(
-    table.rows.map((row) => (unitAt < 0 ? statedUnit(entry) : (row.cells[unitAt] ?? "").trim())),
+    table.rows.map((row) =>
+      unitAt < 0 ? qualityMoneyUnit(entry) : (row.cells[unitAt] ?? "").trim(),
+    ),
   );
   const [unit = ""] = units;
   if (units.size !== 1 || !unit)
@@ -652,4 +654,69 @@ export function chartTitleOf(heading: string) {
   if (!heading.startsWith("Chart data: ")) return null;
   const name = heading.slice("Chart data: ".length).trim();
   return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+type LadderRow = {
+  label: string;
+  ebitda: string;
+  leverage: Side;
+  delta: string;
+  line: number;
+};
+
+type LadderCase = { label: string; rows: LadderRow[] };
+
+export function qualityLadder(entry: OutputEntry) {
+  const table = tableUnder(entry, "T1D.6 Leverage Sensitivity");
+  if (!table?.rows.length) return null;
+  const unit = qualityMoneyUnit(entry);
+  const total = table.headers.indexOf("Total leverage");
+  const ebitda = table.headers.indexOf("EBITDA");
+  const delta = table.headers.findIndex((header) => /^vs\.? reported$/i.test(header));
+  if (table.headers[0] === "Basis" && total >= 0) {
+    return {
+      line: table.line,
+      debt: "",
+      unit,
+      cases: [
+        {
+          label: "Leverage",
+          rows: table.rows.map(({ cells, line }) => ({
+            label: safeText(cells[0] ?? ""),
+            ebitda: cells[ebitda] ?? "",
+            leverage: sideOf(cells[total] ?? ""),
+            delta: cells[delta] ?? "",
+            line,
+          })),
+        },
+      ],
+    };
+  }
+
+  const reported = table.headers.indexOf("On Reported EBITDA");
+  const supported = table.headers.indexOf("On Quality-Adjusted EBITDA");
+  const [main] = table.rows;
+  if (table.headers[0] !== "Metric" || reported < 0 || supported < 0 || !main) return null;
+  const columns = table.headers.flatMap((label, at) =>
+    /^On .+EBITDA$/i.test(label) ? [{ label: label.slice(3), at }] : [],
+  );
+  const debt =
+    /\bcarrying debt ([-−]?\d[\d,.]*) \/ annual EBITDA\b/i.exec(main.cells[0] ?? "")?.[1] ?? "";
+  const cases: LadderCase[] = table.rows.map(({ cells, line }, at) => ({
+    label:
+      at === 0 && /\bsupported-only\b/i.test(cells[supported] ?? "")
+        ? "Supported-only"
+        : safeText(cells[0] ?? ""),
+    rows: columns.map(({ label, at }) => {
+      const cell = cells[at] ?? "";
+      return {
+        label,
+        ebitda: /\bdenominator ([-−]?\d[\d,.]*)\b/i.exec(cell)?.[1] ?? "",
+        leverage: leadingMultiple(cell),
+        delta: at === supported ? (cells[delta] ?? "") : "",
+        line,
+      };
+    }),
+  }));
+  return { line: table.line, debt, unit, cases };
 }
