@@ -158,7 +158,7 @@ it("R18-19: Open is a quiet link button, not the primary action; Coverage is a t
   const row = within(screen.getByRole("listitem"));
   const open = row.getByRole("link", { name: /^Open/ });
   expect(open).toHaveAttribute("href", "/report/pub-1");
-  expect(open.className).toContain("text-brand-secondary");
+  expect(open.className).toContain("text-secondary");
   expect(open.className).not.toContain("bg-brand-solid");
   const coverage = row.getByRole("link", { name: /^View in Coverage/ });
   expect(coverage).toHaveTextContent(/^View in Coverage for Published Co$/);

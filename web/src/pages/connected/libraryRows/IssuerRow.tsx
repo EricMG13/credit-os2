@@ -482,7 +482,7 @@ export function IssuerRow({
           {published && (
             <Button
               href={reportPath(standing.id)}
-              color="link-color"
+              color="link-gray"
               size="sm"
               className="min-h-8 min-w-9 justify-center"
             >
