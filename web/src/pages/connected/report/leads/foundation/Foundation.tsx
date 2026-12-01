@@ -15,9 +15,11 @@ import {
 } from "./foundationData";
 import { InterestCoverTile } from "./InterestCover";
 import { MaturityTile } from "./Maturity";
+import { MarginTile, readMargins } from "./Margins";
 import { NetDebtTile } from "./NetDebt";
 import { PeriodsTile } from "./Periods";
 import { SegmentsTile } from "./Segments";
+import { foundationSlots } from "./template";
 
 const FIGURES: readonly FoundationFigure[] = [
   "earnings",
@@ -70,28 +72,39 @@ function nothingToDraw(props: LeadProps) {
  * figure draws one gap.
  */
 function Foundation(props: LeadProps) {
+  const margins = readMargins(props);
+  const noFigures = nothingToDraw(props);
   return (
     <LeadFrame props={props}>
-      {nothingToDraw(props) ? (
+      {noFigures && !margins ? (
         <GapTile span={12} label="Financial foundation" kicker="Financial foundation">
           This page could not read a figure of the financial foundation.
         </GapTile>
       ) : (
         <div className="contents lg:[&>section]:self-start">
-          <EarningsDebtTile lead={props} />
-          <CashLadderTile lead={props} />
-          <NetDebtTile lead={props} />
-          <EbitdaBridgeTile lead={props} />
-          <SegmentsTile lead={props} />
-          <InterestCoverTile lead={props} />
-          <DebtStackTile lead={props} />
-          {/* The wall takes the whole row when no periods tile shares it. */}
-          <MaturityTile lead={props} span={showPeriodsTile(props.entry) ? 6 : 12} />
-          {showPeriodsTile(props.entry) && <PeriodsTile lead={props} />}
-          <UnreadFigures lead={props} drawn={drawn(props)} />
+          <MarginTile lead={props} data={margins} />
+          {!noFigures && <FoundationFigures {...props} />}
         </div>
       )}
     </LeadFrame>
+  );
+}
+
+function FoundationFigures(props: LeadProps) {
+  return (
+    <>
+      <EarningsDebtTile lead={props} />
+      <CashLadderTile lead={props} />
+      <NetDebtTile lead={props} />
+      <EbitdaBridgeTile lead={props} />
+      <SegmentsTile lead={props} />
+      <InterestCoverTile lead={props} />
+      <DebtStackTile lead={props} />
+      {/* The wall takes the whole row when no periods tile shares it. */}
+      <MaturityTile lead={props} span={showPeriodsTile(props.entry) ? 6 : 12} />
+      {showPeriodsTile(props.entry) && <PeriodsTile lead={props} />}
+      <UnreadFigures lead={props} drawn={drawn(props)} />
+    </>
   );
 }
 
@@ -101,3 +114,5 @@ function Foundation(props: LeadProps) {
  */
 export const FoundationLead: Lead = Foundation;
 FoundationLead.draws = ["figures"];
+
+FoundationLead.slots = foundationSlots;

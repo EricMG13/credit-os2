@@ -17,6 +17,8 @@ export interface ModuleSlotContent {
   /** Section heading lines consumed by the slot. */
   sectionLines: readonly number[];
   indicator?: "gap" | "limitation";
+  /** The supplied content already has its own chart tile and source control. */
+  presentation?: "tile";
 }
 
 /** A declared slot has the same place and identifier in every run of its module. */

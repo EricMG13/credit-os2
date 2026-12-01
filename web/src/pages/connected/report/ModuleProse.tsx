@@ -218,6 +218,20 @@ export function FixedSlot({
   filled: ModuleSlotContent | null;
   href?: string;
 }) {
+  if (filled?.presentation === "tile") {
+    return (
+      <div
+        id={ANCHOR.slot(slot.id)}
+        tabIndex={-1}
+        className={cx(
+          "min-w-0 scroll-mt-4 rounded-ds-sm focus-visible:outline-2 focus-visible:outline-focus",
+          slot.span === 6 ? "lg:col-span-6" : "lg:col-span-12",
+        )}
+      >
+        {filled.content}
+      </div>
+    );
+  }
   return (
     <Tile
       id={ANCHOR.slot(slot.id)}

@@ -30,26 +30,37 @@ function fixture(outputs: OutputEntry[]) {
   };
 }
 
+function marginsGap() {
+  return within(screen.getByRole("region", { name: "Margins and KPIs" }));
+}
+
+function openMarginsEvidence() {
+  fireEvent.click(marginsGap().getByRole("button", { name: /1 gap/ }));
+  return within(screen.getByRole("dialog")).getByRole("link", { name: "Open in Evidence" });
+}
+
 it("defaults to financial foundation and the designated output, retaining alternate trace identity", () => {
   const props = fixture([output("a"), output("b", true)]);
   const { rerender } = render(<Modules {...props} />);
   expect(
     screen.getByRole("heading", { level: 2, name: "Financial foundation" }),
   ).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Open Evidence" })).toHaveAttribute(
+  expect(openMarginsEvidence()).toHaveAttribute(
     "href",
     `/report/retained%20case#evidence/b~${"b".repeat(64)}`,
   );
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   const saved = within(screen.getByRole("navigation", { name: "Saved outputs" }));
   expect(saved.getByRole("link", { name: "Output used in report" })).toHaveAttribute(
     "aria-current",
     "page",
   );
   rerender(<Modules {...props} output="0" />);
-  expect(screen.getByRole("link", { name: "Open Evidence" })).toHaveAttribute(
+  expect(openMarginsEvidence()).toHaveAttribute(
     "href",
     `/report/retained%20case#evidence/a~${"a".repeat(64)}`,
   );
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(saved.getByRole("link", { name: "Saved output 1" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -61,7 +72,7 @@ it("defaults to financial foundation and the designated output, retaining altern
 
 it("allows the sole retained output without a designation but withholds ambiguous multiples", () => {
   const { rerender } = render(<Modules {...fixture([output("a")])} />);
-  expect(screen.getByRole("link", { name: "Open Evidence" })).toBeInTheDocument();
+  expect(marginsGap().getByText("–")).toBeVisible();
   rerender(<Modules {...fixture([output("a"), output("b")])} />);
   expect(screen.getByRole("heading", { name: "Module output unavailable" })).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Open Evidence" })).toBeNull();
@@ -235,7 +246,7 @@ it("skips no heading level on a module page that draws a relationship map", () =
     selected: true,
     output: {
       id: "m",
-      module: "CP-1",
+      module: "CP-2",
       label: "m",
       href: "",
       sha256: "m".repeat(64),
@@ -251,7 +262,10 @@ it("skips no heading level on a module page that draws a relationship map", () =
       { heading: "Transmission", level: 3, line: 19, blocks: [map] },
     ],
   };
-  const { container } = render(<Modules {...fixture([entry])} />);
+  const props = fixture([]);
+  props.view.modules[0] = { ...props.view.modules[0], outputs: [entry] } as View["modules"][number];
+  props.view.entries = [entry];
+  const { container } = render(<Modules {...props} module="CP-2" />);
   expect(screen.getByRole("heading", { name: "Credit-risk transmission" })).toBeInTheDocument();
   const levels = Array.from(container.querySelectorAll("h1,h2,h3,h4,h5,h6"), (node) =>
     Number(node.tagName.slice(1)),

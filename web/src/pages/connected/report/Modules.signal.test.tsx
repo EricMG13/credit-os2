@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { CatalogueRun, OutputEntry, PublishedRun, Snapshot, Table } from "../publishedReport";
 import type { buildReportView } from "../reportView";
@@ -18,8 +18,8 @@ const SECTIONS: OutputEntry["sections"] = [
       {
         type: "table",
         line: 41,
-        headers: ["Period", "Total debt / EBITDA", "Net debt / EBITDA"],
-        rows: [{ line: 43, cells: ["FY2024", "6.53", "4.88"] }],
+        headers: ["Period", "Total debt / EBITDA", "Net debt / EBITDA", "Reporting unit"],
+        rows: [{ line: 43, cells: ["FY2024", "6.53", "4.88", "x"] }],
       },
     ],
   },
@@ -159,10 +159,17 @@ const SIGNAL = /better-mark|worse-mark|scale-better|scale-worse/;
 const drawnSignal = (root: HTMLElement) =>
   [...root.querySelectorAll("*")].filter((node) => SIGNAL.test(node.getAttribute("class") ?? ""));
 
-// Colour-signal-build ruling R2: better and worse marks belong to a stated reading, never to Downside.
-it("draws better and worse marks on the CP-1 page from the same catalogue (positive control)", () => {
-  const { container } = page("CP-1");
-  expect(drawnSignal(container).length).toBeGreaterThan(0);
+it("maps the written CP-1 figures to their own temperature bands", () => {
+  page("CP-1");
+  const gauges = within(screen.getByRole("region", { name: "Credit gauges" }));
+  expect(gauges.getByText("6.53x").closest("[data-temperature]")).toHaveAttribute(
+    "data-temperature",
+    "warm",
+  );
+  expect(gauges.getByText("4.88x").closest("[data-temperature]")).toHaveAttribute(
+    "data-temperature",
+    "none",
+  );
 });
 
 it("draws no better or worse mark on the CP-2A Downside page", () => {

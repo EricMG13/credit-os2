@@ -68,6 +68,8 @@ type OtherPeriod = { period: string; text: string };
 
 export type Pair = {
   label: string;
+  /** The source unit keeps its currency identity after grouping the chart by display unit. */
+  sourceUnit: string;
   line: number;
   priorPeriod: string | null;
   currentPeriod: string | null;
@@ -426,6 +428,7 @@ function chartPairs(
         prior: side(cell(row.cells, prior)),
         current: side(cell(row.cells, current)),
         unit: unitName,
+        sourceUnit: unitText,
       }),
     };
   });
@@ -502,7 +505,7 @@ function statement(entry: OutputEntry): Statement {
   return {
     kind: "table",
     table,
-    unit: stated ? unitLabel(stated) : null,
+    unit: stated ?? null,
     prior,
     current,
     statedAgrees: annual.length === 2,
@@ -544,7 +547,7 @@ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
     if (figures.some((cell) => !percents.includes(cell)))
       return { kind: "gap", reason: NO_PERCENT, line: table.line };
   } else if (unit === null) return { kind: "gap", reason: NO_UNIT, line: table.line };
-  const unitName = margins ? "%" : (unit ?? "");
+  const unitName = margins ? "%" : unitLabel(unit ?? "");
   const pairs = rows.map((row, at) => {
     const [priorCell, currentCell] = cells[at] ?? [];
     const stateds = change < 0 || !read.statedAgrees ? undefined : row.cells[change];
@@ -558,6 +561,7 @@ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
         prior: margins ? percentSide(priorCell) : side(priorCell),
         current: margins ? percentSide(currentCell) : side(currentCell),
         unit: unitName,
+        sourceUnit: margins ? "%" : (unit ?? ""),
         statedCell: stateds,
         others: others.map((column) => ({
           period: column.label,
@@ -705,10 +709,14 @@ export type EarningsDelta = {
   kpis: PairFigure;
 };
 
+export function earningsResults(entry: OutputEntry) {
+  return chartPairs(entry, RESULTS, true, TWICE_RESULTS) ?? statementPairs(entry, false);
+}
+
 export function earningsDelta(entry: OutputEntry): EarningsDelta {
   return {
     bridges: bridges(entry),
-    movers: chartPairs(entry, RESULTS, true, TWICE_RESULTS) ?? statementPairs(entry, false),
+    movers: earningsResults(entry),
     kpis: chartPairs(entry, KPIS, false, TWICE_KPIS) ?? statementPairs(entry, true),
   };
 }
