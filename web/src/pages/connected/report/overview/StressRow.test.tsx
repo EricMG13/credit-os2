@@ -683,8 +683,17 @@ it("draws a fraction the handoff declares, as the Downside page does", () => {
     .map((figure) => figure.getAttribute("aria-label") ?? "")
     .join(" ");
   expect(readings).not.toMatch(/FCF \/ debt, fraction (?:stated, not drawn|no figure)/);
-  // The full value stays in the note beneath.
-  expect(tile).toHaveTextContent("0.075562700964630225080385852090032154341");
+  // Drawn as the Downside page draws a fraction (utils/displayNumber.cases.json: 7.6%, –0.3%);
+  // the full written value stays in the trace drawer.
+  expect(panel).toHaveTextContent("7.6%");
+  expect(panel).toHaveTextContent("4.4%");
+  expect(panel).toHaveTextContent("–0.3%");
+  expect(panel).not.toHaveTextContent("0.0755627");
+  expect(readings).toContain("FCF / debt, fraction 7.6%");
+  // The axis reads in percent too, so it matches the bar labels.
+  const axis = [...(panel?.querySelectorAll("[data-axis] text") ?? [])].map((t) => t.textContent);
+  expect(axis.length).toBeGreaterThan(0);
+  expect(axis.every((label) => /%$/.test(label))).toBe(true);
 });
 
 it("S17-2-1 says why a case named in the key has no figure", () => {

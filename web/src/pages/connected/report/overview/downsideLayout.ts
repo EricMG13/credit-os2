@@ -1,5 +1,6 @@
 import { displayNumber } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
+import { isFractionMeasure } from "../downsideReferences";
 import { ticks } from "../../visuals/visualData";
 import { textWidth, thinTicks, wrapText } from "./chartText";
 import { figureText } from "./notes";
@@ -34,17 +35,19 @@ export function qualifiedMoney(measure: string, text: string) {
 }
 
 /**
- * A cell's figure as the Overview draws it: a money measure through `displayNumber` (-5.1250 in
- * "USD millions" is –$5m, as on the Downside page); every other measure as written. The written
+ * A cell's figure as the Overview draws it: a money or declared-fraction measure through
+ * `displayNumber` (-5.1250 in "USD millions" is –$5m, 0.0756 in a fraction is 7.6%, as on the
+ * Downside page); every other measure as written. The written
  * value stays in the trace drawer.
  */
 export function stressFigure(measure: string, text: string) {
   const figure = figureText(stressLabel(text));
   const unit = /\(([^()]+)\)$/.exec(measure.trim())?.[1] ?? "";
-  if (!moneyCode(unit)) return figure;
+  const fraction = isFractionMeasure(measure);
+  if (!fraction && !moneyCode(unit)) return figure;
   // The written value leads and a rounded companion may follow in brackets: "-5.1250 (−USD 5.13 million)".
   const written = (figure.split(/;| \(/u)[0] ?? figure).trim().replaceAll("−", "-");
-  return displayNumber(written, unit);
+  return displayNumber(written, fraction ? "fraction" : unit);
 }
 
 /** Where a case's name starts: after its swatch and the gap. */
@@ -67,7 +70,14 @@ function panelLayout(panel: DownsidePanel, room: number) {
   );
   const labels = Math.min(Math.max(DOWNSIDE.labels, longest + 8), room / 2);
   const bars = room - labels;
-  const scale = ticks(panel.cells.map((cell) => cell.value));
+  // A declared fraction's axis reads in percent, as its bar labels do.
+  const scale = ticks(
+    panel.cells.map((cell) => cell.value),
+    false,
+    isFractionMeasure(panel.measure)
+      ? (value) => displayNumber(String(value), "fraction")
+      : undefined,
+  );
   const low = scale[0]?.value ?? panel.min;
   const top = scale.at(-1)?.value ?? panel.max;
   const { zero, at } = panelScale({ ...panel, min: low, max: top }, bars);
