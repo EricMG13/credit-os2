@@ -111,26 +111,28 @@ function WrittenAnswers({
             <summary className="min-h-8 cursor-pointer rounded-ds-xs py-1 font-medium wrap-anywhere text-text-primary focus-visible:outline-2 focus-visible:outline-focus">
               {text}
             </summary>
-            <div className="reading-copy grid gap-2 py-2 text-body wrap-anywhere text-text-secondary">
-              {answer?.state && <p className="text-small font-medium">{answer.state}</p>}
-              {answer?.text ? (
-                <p>{answer.text}</p>
-              ) : (
-                <MissingValue
-                  subject="Research answer"
-                  reason="No answer is linked to this question."
-                />
-              )}
-              {answer?.contrary && (
-                <p>
-                  <strong>Contrary evidence</strong> {answer.contrary}
-                </p>
-              )}
-              {answer?.uncertainty && (
-                <p>
-                  <strong>Uncertainty</strong> {answer.uncertainty}
-                </p>
-              )}
+            <div className="flex min-w-0 items-start justify-between gap-2 py-2">
+              <div className="reading-copy grid min-w-0 gap-2 text-body wrap-anywhere text-text-secondary">
+                {answer?.state && <p className="text-small font-medium">{answer.state}</p>}
+                {answer?.text ? (
+                  <p>{answer.text}</p>
+                ) : (
+                  <MissingValue
+                    subject="Research answer"
+                    reason="No answer is linked to this question."
+                  />
+                )}
+                {answer?.contrary && (
+                  <p>
+                    <strong>Contrary evidence</strong> {answer.contrary}
+                  </p>
+                )}
+                {answer?.uncertainty && (
+                  <p>
+                    <strong>Uncertainty</strong> {answer.uncertainty}
+                  </p>
+                )}
+              </div>
               {answer && answer.line !== line && (
                 <Trace href={href(answer.line)} name={`Answer to ${text}`} />
               )}
