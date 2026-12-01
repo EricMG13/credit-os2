@@ -1,8 +1,19 @@
+import { displayMinus } from "@/utils/displayNumber";
+
 /**
  * A written figure as an exact decimal string: optional "-", digits, optional "." digits. No exponent.
  * `compare` and `abs` expect normalised values produced by `dec`, `stats` or `difference`.
  */
 export type Dec = string;
+
+/** The unit a market measure is written in: DM and spread in "bps", yield in "%". */
+export type MeasureUnit = "bps" | "%";
+
+/** A written figure, accepting one trailing "%" only for a percent measure; null for anything else. */
+function readMeasure(text: string, unit: MeasureUnit): Dec | null {
+  if (unit === "%" && text.endsWith("%")) return dec(text.slice(0, -1));
+  return dec(text);
+}
 
 export type Stats = { count: number; min: Dec; q1: Dec; median: Dec; q3: Dec; max: Dec };
 
@@ -142,7 +153,14 @@ export function median(values: readonly string[]): Dec | null {
 }
 
 export type FitPoint = { key: string; x: string; y: string };
-type FitDistance = { key: string; distance: Dec; words: string };
+type FitDistance = {
+  key: string;
+  /** Whole basis points, half away from zero. */
+  distance: Dec;
+  words: string;
+  /** Only where a non-zero distance rounds to "0": the exact distance in bps as a reduced fraction. */
+  exact?: string;
+};
 export type Fit = {
   count: number;
   /** Slope, intercept and R² to two places, half away from zero, from exact arithmetic. */
@@ -154,22 +172,40 @@ export type Fit = {
   distances: FitDistance[];
 };
 
-/** "20bps below line", "90bps above line"; a distance that rounds to nothing is "on the line". */
-export function lineWords(distance: Dec): string {
+/**
+ * "20bps below line", "90bps above line". A zero distance is "on the line" only when it is exactly zero:
+ * `exact` (a fraction such as "-1/4") says a non-zero distance rounded to zero, worded "less than 1bps".
+ */
+export function lineWords(distance: Dec, exact?: string): string {
   const sign = compare(distance, "0");
-  if (sign === 0) return "on the line";
+  if (sign === 0) {
+    if (exact === undefined) return "on the line";
+    return `less than 1bps ${exact.startsWith("-") ? "below" : "above"} line`;
+  }
   return `${abs(distance)}bps ${sign < 0 ? "below" : "above"} line`;
+}
+
+function gcd(a: bigint, b: bigint): bigint {
+  return b === 0n ? a : gcd(b, a % b);
+}
+
+/** num/den (den > 0) as a reduced fraction text, or undefined when it is exactly zero. */
+function fractionText(num: bigint, den: bigint): string | undefined {
+  if (num === 0n) return undefined;
+  const g = gcd(num < 0n ? -num : num, den);
+  return `${(num / g).toString()}/${(den / g).toString()}`;
 }
 
 /**
  * Least-squares line of y on x over five or more points, in exact integer arithmetic; rounding
  * happens once, at the end. `yUnit` says what y is written in: "bps" gives distances as they are,
- * "percent" gives them times 100 (as bps). Null under five points, any non-figure, or every x equal.
+ * "percent" gives them times 100 (as bps) and reads a y written with one trailing "%". Null under five
+ * points, any non-figure, or every x equal.
  */
 export function fitLine(points: readonly FitPoint[], yUnit: "bps" | "percent"): Fit | null {
   if (points.length < 5) return null;
   const xs = parseAll(points.map((p) => p.x));
-  const ys = parseAll(points.map((p) => p.y));
+  const ys = parseAll(points.map((p) => (yUnit === "percent" && p.y.endsWith("%") ? p.y.slice(0, -1) : p.y)));
   if (!xs || !ys) return null;
   const scale = Math.max(scaleOf(xs), scaleOf(ys));
   const X = xs.map((v) => raise(v, scale));
@@ -189,8 +225,15 @@ export function fitLine(points: readonly FitPoint[], yUnit: "bps" | "percent"): 
   const times = yUnit === "percent" ? 100n : 1n;
   const distances = points.map((p, i) => {
     const num = ((Y[i] as bigint) * n * b - a * (X[i] as bigint) * n - sy * b + a * sx) * times;
-    const distance = roundedRatio(num, n * b * unit, 0);
-    return { key: p.key, distance, words: lineWords(distance) };
+    const den = n * b * unit;
+    const distance = roundedRatio(num, den, 0);
+    const exact = distance === "0" ? fractionText(num, den) : undefined;
+    return {
+      key: p.key,
+      distance,
+      words: lineWords(distance, exact),
+      ...(exact === undefined ? {} : { exact }),
+    };
   });
   return {
     count: points.length,
@@ -220,6 +263,9 @@ export type MarketGroup = {
 };
 
 /**
+ * `unit` is the measure's written unit ("%" accepts one trailing percent sign on each value). Median and
+ * distances stay in that unit; `marketTooltip` draws a percent distance times 100 as bps.
+ *
  * The instruments sharing the target's seniority, tenor bucket, rating bucket, currency and measure
  * (the target included), each with its exact distance from the group median. Counts instruments, not
  * issuers. Null under three instruments with a figure.
@@ -227,6 +273,7 @@ export type MarketGroup = {
 export function marketGroup(
   points: readonly MarketPoint[],
   target: Omit<MarketPoint, "key" | "value">,
+  unit: MeasureUnit = "bps",
 ): MarketGroup | null {
   const same = (p: MarketPoint) =>
     p.seniority === target.seniority &&
@@ -235,7 +282,7 @@ export function marketGroup(
     p.currency === target.currency &&
     p.measure === target.measure;
   const members = points.flatMap((p) => {
-    const value = p.value === null ? null : dec(p.value);
+    const value = p.value === null ? null : readMeasure(p.value, unit);
     return same(p) && value !== null ? [{ key: p.key, value }] : [];
   });
   if (members.length < 3) return null;
@@ -254,17 +301,26 @@ const TENOR_SHORT: Readonly<Record<string, string>> = {
   "over 5 years": ">5y",
 };
 
-/** `+62bps vs median of 7 (1L · 3–5y · B), computed`; the distance is rounded half away from zero to whole bps. */
+/**
+ * `+62bps vs median of 7 (1L · 3–5y · B), computed`. `distance` is in the measure's unit; a percent
+ * measure is times 100. Rounded half away from zero to whole bps; a non-zero distance that rounds to
+ * nothing is `<1bps` (as `displayNumber` draws it), a true zero stays `0bps`. A negative distance uses the
+ * minus `displayNumber` draws inline.
+ */
 export function marketTooltip(
   distance: Dec,
   count: number,
   seniority: string,
   tenor: string,
   bucket: string,
+  unit: MeasureUnit = "bps",
 ): string {
   const ratio = parse(distance);
-  const whole = roundedRatio(ratio.n, 10n ** BigInt(ratio.scale), 0);
-  const sign = compare(whole, "0");
-  const shown = sign > 0 ? `+${whole}` : sign < 0 ? `−${abs(whole)}` : "0";
-  return `${shown}bps vs median of ${String(count)} (${seniority} · ${TENOR_SHORT[tenor] ?? tenor} · ${bucket}), computed`;
+  const times = unit === "%" ? 100n : 1n;
+  const whole = roundedRatio(ratio.n * times, 10n ** BigInt(ratio.scale), 0);
+  const sign = compare(distance, "0");
+  const magnitude = whole === "0" && sign !== 0 ? "<1" : abs(whole);
+  const shown = sign > 0 ? `+${magnitude}bps` : sign < 0 ? displayMinus(`${magnitude}bps`, "inline") : "0bps";
+  const short = (Object.hasOwn(TENOR_SHORT, tenor) ? TENOR_SHORT[tenor] : undefined) ?? tenor;
+  return `${shown} vs median of ${String(count)} (${seniority} · ${short} · ${bucket}), computed`;
 }
