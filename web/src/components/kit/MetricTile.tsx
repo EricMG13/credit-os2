@@ -34,9 +34,11 @@ function temperatureName(level: "warm" | "hot", band: string): string {
 }
 
 const TILE =
-  "flex flex-col gap-2 rounded-ds-lg border border-border-hairline bg-surface-card p-4 shadow-card";
+  "relative flex flex-col gap-2 rounded-ds-lg border border-border-hairline bg-surface-card p-4 shadow-card";
 const LINK =
-  "transition duration-150 hover:-translate-y-px hover:shadow-card-hover motion-reduce:transition-none motion-reduce:hover:translate-y-0";
+  "transition duration-150 hover:-translate-y-px hover:shadow-card-hover motion-reduce:transition-none motion-reduce:hover:translate-y-0 has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-focus-ring";
+const STRETCH =
+  "outline-hidden after:absolute after:inset-0 after:rounded-ds-lg after:content-['']";
 
 /** One headline figure: label and source, the value (with its temperature dot), then period, basis and change. */
 export function MetricTile({
@@ -54,8 +56,16 @@ export function MetricTile({
   const body = (
     <>
       <div className="flex items-start justify-between gap-2">
-        <span className="text-small font-medium text-text-small-strong">{label}</span>
-        <span className="flex size-8 flex-none items-center justify-center">{source}</span>
+        {href === undefined ? (
+          <span className="text-small font-medium text-text-small-strong">{label}</span>
+        ) : (
+          <a href={href} className={cx("text-small font-medium text-text-small-strong", STRETCH)}>
+            {label}
+          </a>
+        )}
+        <span className="relative z-10 flex size-8 flex-none items-center justify-center">
+          {source}
+        </span>
       </div>
       <div className="flex items-center gap-2">
         <span className="text-h1 tabular-nums">{value}</span>
@@ -69,24 +79,18 @@ export function MetricTile({
               data-band={temperature.band}
               aria-label={temperatureName(temperature.level, temperature.band)}
               className={cx(
-                "size-2 flex-none rounded-ds-full outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2",
+                "relative z-10 size-2 flex-none rounded-ds-full outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2",
                 temperature.level === "warm" ? "bg-pastel-amber-ink" : "bg-pastel-red-ink",
               )}
             />
           </Tooltip>
         )}
       </div>
-      <div className="flex items-center gap-2 text-caption text-text-secondary">
+      <div className="flex items-center gap-2 text-small text-text-secondary">
         <span>{basis == null ? period : `${period} · ${basis}`}</span>
         {delta != null && <DeltaBadge {...delta} />}
       </div>
     </>
   );
-  return href === undefined ? (
-    <div className={TILE}>{body}</div>
-  ) : (
-    <a href={href} className={cx(TILE, LINK)}>
-      {body}
-    </a>
-  );
+  return <div className={cx(TILE, href !== undefined && LINK)}>{body}</div>;
 }
