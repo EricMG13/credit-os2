@@ -90,12 +90,12 @@ it("preserves the Northbridge register gap and written 3.1x without inferring cl
   expect(register).toHaveTextContent("nothing to report");
   expect(within(register).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
     "href",
-    `/report/run#evidence/fixture%2FCP-5~${identity.sha256}-49`,
+    `/report/run#evidence/fixture%2FCP-5~${identity.sha256}-53`,
   );
   fireEvent.keyDown(register, { key: "Escape" });
 
   const findings = within(region("Findings"));
-  fireEvent.click(findings.getByText("Key findings", { selector: "summary" }));
+  fireEvent.click(findings.getByText("Interest cover is thin at 3.1x", { selector: "summary" }));
   expect(findings.getByText("The synthetic issuer's cover is thin at 3.1x.")).toBeVisible();
   const minor = within(clearance).getByRole("button", {
     name: "Show sources for the recorded minor count",
@@ -123,14 +123,14 @@ it("keeps unavailable clearance, the written register gap and authored counts in
   expect(register.getByText("Not supplied: nothing to report")).toBeVisible();
   expect(register.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
     "href",
-    `/report/run#evidence/fixture%2FCP-5~${identity.sha256}-49`,
+    `/report/run#evidence/fixture%2FCP-5~${identity.sha256}-53`,
   );
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 
   for (const [severity, value, line] of [
-    ["Critical", "0", 41],
-    ["Material", "0", 42],
-    ["Minor", "1", 43],
+    ["Critical", "0", 45],
+    ["Material", "0", 46],
+    ["Minor", "1", 47],
   ] as const) {
     const row = within(table.getByRole("row", { name: new RegExp(severity) }));
     expect(row.getByRole("cell", { name: value })).toBeVisible();
