@@ -373,7 +373,8 @@ function PanelRows({
           const style = caseStyle(index);
           const mark = proFormaMark(panel.measure, bar.text);
           const shown = bar.value === null ? "–" : formatMeasure(panel.measure, bar.text, "inline");
-          const distance = bar.value === null ? "" : nearestReference(bar.value, refs);
+          const distance =
+            bar.value === null ? "" : nearestReference(bar.value, refs, panel.measure);
           const severity =
             item?.role === "control"
               ? "control"
@@ -432,7 +433,7 @@ function PanelRows({
                       key={ref.line}
                       data-reference={ref.label}
                       data-reference-value={ref.exact}
-                      title={levelLabel(ref)}
+                      title={levelLabel(ref, panel.measure)}
                       className="absolute -inset-y-0.5 border-l border-dashed border-text-secondary"
                       style={{ left: share(at(ref.value)) }}
                     />
@@ -478,7 +479,11 @@ function SmallMultiples({
           .map((bar, at) => {
             const item = cases[at];
             if (bar.value === null) return `${item?.name ?? ""} missing`;
-            const distance = nearestReference(bar.value, referencesFor(panel.measure, levels));
+            const distance = nearestReference(
+              bar.value,
+              referencesFor(panel.measure, levels),
+              panel.measure,
+            );
             const figure = formatMeasure(panel.measure, bar.text, "inline");
             const mark = proFormaMark(panel.measure, bar.text);
             const name =
@@ -746,14 +751,17 @@ export function DownsideTile({
           </div>
           <Legend items={keyed} />
           {levels
-            .filter((level) => placed.some(({ measure }) => referencesFor(measure, [level]).length))
-            .map((level) => (
+            .flatMap((level) => {
+              const on = placed.find(({ measure }) => referencesFor(measure, [level]).length);
+              return on ? [{ level, measure: on.measure }] : [];
+            })
+            .map(({ level, measure }) => (
               <div key={level.line} className="flex min-w-0 items-center gap-2 text-caption">
                 <span
                   aria-hidden="true"
                   className="w-4 flex-none border-t border-dashed border-text-secondary"
                 />
-                <span>{referenceCaption(level)}</span>
+                <span>{referenceCaption(level, measure)}</span>
                 <Trace href={href(level.line)} name={level.label} />
               </div>
             ))}

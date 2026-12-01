@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useForecastWidth } from "./useForecastWidth";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
+import { displayNumber } from "@/utils/displayNumber";
+import { periodLabel } from "@/utils/periodLabel";
 import { parsePeriod } from "@/utils/periodOrder";
 import { GapNote, Tile } from "../report/overview/Tile";
 import {
@@ -1090,6 +1092,16 @@ function tableRows(slots: Slot[], schedule: PathSchedule) {
   );
 }
 
+/** A leverage figure in the table: two places from the written decimal (spec 1.2). */
+const tableMultiple = (cell: MeasureCell) =>
+  cell.value === null ? cell.display : displayNumber(cell.exact, "x", "table");
+
+/** The figure outside the forecast on this row, or nothing. */
+function historyText(measure: Measure, row: Slot) {
+  const cell = historyAt(measure, row);
+  return cell ? tableMultiple(cell) : "";
+}
+
 function PathTable({
   drawn,
   slots,
@@ -1150,16 +1162,16 @@ function PathTable({
             return (
               <tr key={slotKey(row)} className="border-b border-border-hairline">
                 <th scope="row" className="py-2 pr-4 text-left font-mono font-normal">
-                  {row.label}
+                  {periodLabel(row.label)}
                 </th>
                 {reported && (
                   <td className="py-2 pr-4 font-mono tabular-nums">
-                    {row.kind === "history" ? (historyAt(measure, row)?.display ?? "") : ""}
+                    {row.kind === "history" ? historyText(measure, row) : ""}
                   </td>
                 )}
                 {unplaced && (
                   <td className="py-2 pr-4 font-mono tabular-nums">
-                    {row.kind === "unplaced" ? (historyAt(measure, row)?.display ?? "") : ""}
+                    {row.kind === "unplaced" ? historyText(measure, row) : ""}
                   </td>
                 )}
                 {drawn.map((item) => {
@@ -1169,7 +1181,7 @@ function PathTable({
                     ? "Not published"
                     : cell.value === null
                       ? drawnReason(cell.reason) || cell.display
-                      : cell.display;
+                      : tableMultiple(cell);
                   return (
                     <td
                       key={item.group}

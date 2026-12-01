@@ -482,11 +482,12 @@ it("compares one period across cases with credit stats and P&L rows in their len
     }),
   );
   fireEvent.click(
-    within(screen.getByRole("group", { name: "Year" })).getByRole("button", { name: "FY2026E" }),
+    // Spec 1.1: `FY2025E` is drawn `FY25E`.
+    within(screen.getByRole("group", { name: "Year" })).getByRole("button", { name: "FY26E" }),
   );
   expect(statement().getByRole("cell", { name: "1050" })).toBeInTheDocument();
   expect(statement().getByRole("cell", { name: "840" })).toBeInTheDocument();
-  expect(statement().queryByRole("columnheader", { name: "FY2027E" })).toBeNull();
+  expect(statement().queryByRole("columnheader", { name: "FY27E" })).toBeNull();
   // Accounts, ratios and growth rates are one table; each band heading names its kind.
   expect(statement().getByRole("cell", { name: "4.19x" })).toBeInTheDocument();
   expect(statement().getByRole("cell", { name: "n.a." })).toBeInTheDocument();
@@ -524,8 +525,9 @@ it("keeps differently dated partial years out of comparisons while retaining eac
     }),
   );
   const periods = within(screen.getByRole("group", { name: "Year" }));
-  expect(periods.getByRole("button", { name: "FY2026E" })).toBeInTheDocument();
-  expect(periods.queryByRole("button", { name: "FY2027E" })).toBeNull();
+  // Spec 1.1: `FY2025E` is drawn `FY25E`.
+  expect(periods.getByRole("button", { name: "FY26E" })).toBeInTheDocument();
+  expect(periods.queryByRole("button", { name: "FY27E" })).toBeNull();
   expect(caseItem("Base case").textContent).toContain("FY2027E · 2026-04-01 to 2027-03-31");
   expect(caseItem("Downside shock").textContent).toContain("FY2027E · 2026-10-01 to 2027-03-31");
 });
@@ -599,8 +601,9 @@ it("withholds duplicated comparison periods and traces every retained date for t
     }),
   );
   const periods = within(screen.getByRole("group", { name: "Year" }));
-  expect(periods.getByRole("button", { name: "FY2026E" })).toBeInTheDocument();
-  expect(periods.queryByRole("button", { name: "FY2027E" })).toBeNull();
+  // Spec 1.1: `FY2025E` is drawn `FY25E`.
+  expect(periods.getByRole("button", { name: "FY26E" })).toBeInTheDocument();
+  expect(periods.queryByRole("button", { name: "FY27E" })).toBeNull();
   // The line item traced in the selected case's own years.
   fireEvent.click(caseButton(/^Base case/u));
   traceRevenue();

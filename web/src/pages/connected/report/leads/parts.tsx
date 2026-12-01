@@ -22,10 +22,20 @@ import {
 
 type Span = Parameters<typeof Tile>[0]["span"];
 
-/** The one trace control of a figure, row or paragraph. */
-export function Trace({ href, name }: { href: string; name: string }) {
+/**
+ * The one trace control of a figure, row or paragraph. `written` keeps every row of a whole table
+ * in the pane as written, for a figure that draws them rounded (D-18).
+ */
+export function Trace({ href, name, written }: { href: string; name: string; written?: boolean }) {
   return (
-    <PublishedSource href={href} name={name} linkLabel={`Source for ${name}`}>
+    <PublishedSource
+      href={href}
+      name={name}
+      linkLabel={`Source for ${name}`}
+      context={
+        written ? { heading: name, statement: "", details: [], showWrittenRows: true } : undefined
+      }
+    >
       View source
     </PublishedSource>
   );

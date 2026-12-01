@@ -208,7 +208,9 @@ describe("shortSnapshotData: accounting negatives", () => {
     });
   });
 
-  it("prints a percent measure's change in percentage points, a multiple or money in its own unit", () => {
+  // Spec 1.2 changeText: a percentage changes in bps, a multiple in x; "pp" only where a module
+  // wrote one and it is quoted.
+  it("prints a percent measure's change in bps, a multiple or money in its own unit", () => {
     const [margin, bracket, money] = figuresOf([
       ["Operating margin", "18.4%", "FY2023", SOURCE],
       ["Operating margin", "17.2%", "FY2024", SOURCE],
@@ -217,12 +219,17 @@ describe("shortSnapshotData: accounting negatives", () => {
       ["Liquidity", "USD 1,050m", "FY2023", SOURCE],
       ["Liquidity", "USD 1,200m", "FY2024", SOURCE],
     ]);
-    expect(margin?.change).toMatchObject({ text: "-1.2", size: "1.2 percentage points", sign: -1 });
-    expect(bracket?.change).toMatchObject({ size: "0.4 percentage points", sign: -1 });
+    expect(margin?.change).toMatchObject({
+      text: "-1.2",
+      growth: { inline: "–120bps YoY", grid: "(120bps) YoY" },
+      sign: -1,
+    });
+    expect(bracket?.change).toMatchObject({ growth: { inline: "–40bps YoY" }, sign: -1 });
     expect(money?.change).toMatchObject({ size: "USD 150m", tone: "better" });
   });
 
-  it("writes the percent change as percentage points in the strip and the table view, never as a bare %", () => {
+  // Spec 1.2 changeText: `51.6% → 52.6%` is drawn `+100bps YoY`; a table has parentheses (A-1).
+  it("writes the percent change in bps in the strip and the table view, never as a bare %", () => {
     renderSnapshotPage(
       snapshot([
         ["Operating margin", "18.4%", "FY2023", SOURCE],
@@ -230,9 +237,7 @@ describe("shortSnapshotData: accounting negatives", () => {
       ]),
     );
     const margin = cell("Operating margin, FY24");
-    expect(margin?.querySelector('[data-part="change"]')).toHaveTextContent(
-      /^−1\.2 percentage points$/,
-    );
+    expect(margin?.querySelector('[data-part="change"]')).toHaveTextContent(/^–120bps YoY$/);
     expect(margin?.querySelector("svg[role=img]")?.getAttribute("aria-label")).toBe(
       "Operating margin: 18.4% in FY23, 17.2% in FY24",
     );
@@ -241,8 +246,8 @@ describe("shortSnapshotData: accounting negatives", () => {
         name: "Table",
       }),
     );
-    expect(document.body.textContent).toContain("−1.2 percentage points");
-    expect(document.body.textContent).not.toMatch(/−1\.2%/);
+    expect(document.body.textContent).toContain("(120bps) YoY");
+    expect(document.body.textContent).not.toMatch(/[−–]1\.2%|percentage points/);
   });
 
   it("keeps the positive control: 2.9x to 3.3x is +0.4x, better", () => {
@@ -268,14 +273,15 @@ describe("shortSnapshotData: accounting negatives", () => {
       current: { text: "(3.3)x" },
     });
     expect(pct).toMatchObject({
-      change: { text: "-0.4", size: "0.4 percentage points", sign: -1, tone: "none" },
+      // Spec 1.2 changeText: a percentage changes in bps.
+      change: { text: "-0.4", growth: { inline: "–40bps YoY" }, sign: -1, tone: "none" },
       marks: { suffix: "%" },
       current: { text: "(3.3%)" },
     });
     expect(other?.change).toMatchObject({ text: "-4", sign: -1, tone: "none" });
   });
 
-  it("draws the ruler without brackets in its ticks, the change as -0.4x with no word, the figures as written", () => {
+  it("draws the ruler without brackets in its ticks, the change as -0.40x with no word, the figures as written", () => {
     renderSnapshotPage(
       snapshot([
         ["Interest cover", "(2.9x)", "FY2023", SOURCE],
@@ -286,7 +292,8 @@ describe("shortSnapshotData: accounting negatives", () => {
     );
     const cover = document.querySelector('li[data-figure="Interest cover, FY24"]');
     expect(cover).toHaveTextContent("(3.30x)");
-    expect(cover?.querySelector('[data-part="change"]')).toHaveTextContent(/^−0\.4x$/);
+    // Spec 1.2 changeText: a multiple changes at two places with its period word (`+0.26x YoY`).
+    expect(cover?.querySelector('[data-part="change"]')).toHaveTextContent(/^–0\.40x YoY$/);
     expect(cover).toHaveTextContent("from (2.90x) in FY23");
     const ticks = [...(cover?.querySelectorAll("svg[role=img] text") ?? [])].map(
       (t) => t.textContent,
@@ -335,7 +342,8 @@ describe("ShortSnapshotLead", () => {
     expect(within(tile).queryByText(/more figures? (is|are)/)).toBeNull();
     const leverage = cell("Total leverage, FY24");
     expect(leverage).toHaveTextContent("6.10x");
-    expect(leverage?.querySelector('[data-part="change"]')).toHaveTextContent("+0.5x worse");
+    // Spec 1.2 changeText: `6.27x → 6.53x` is drawn `+0.26x YoY`.
+    expect(leverage?.querySelector('[data-part="change"]')).toHaveTextContent("+0.50x YoY worse");
     expect(leverage?.querySelector('[data-part="change"]')).toHaveClass("text-worse-mark");
     expect(leverage).toHaveTextContent("from 5.60x in FY23");
     expect(within(leverage as HTMLElement).getByRole("img")).toHaveAccessibleName(
@@ -647,5 +655,20 @@ This additional passage belongs in Records.
         fireEvent.keyDown(drawer, { key: "Escape" });
       }
     }
+  });
+});
+
+// Spec 1.2 changeText, by hand: 6.53 - 6.27 = 0.26x; 48.022670 - 47.805619 = 0.217051 points,
+// 21.7051 bps, half-up 22bps. The difference is exact decimal arithmetic.
+describe("spec 1.2 non-money changes", () => {
+  it("draws a multiple's change in x and a margin's in bps", () => {
+    const [leverage, margin] = figuresOf([
+      ["Total leverage", "6.27x", "FY2023", SOURCE],
+      ["Total leverage", "6.53x", "FY2024", SOURCE],
+      ["EBITDA margin", "47.805619%", "FY2023", SOURCE],
+      ["EBITDA margin", "48.022670%", "FY2024", SOURCE],
+    ]);
+    expect(leverage?.change?.growth?.inline).toBe("+0.26x YoY");
+    expect(margin?.change?.growth?.inline).toBe("+22bps YoY");
   });
 });

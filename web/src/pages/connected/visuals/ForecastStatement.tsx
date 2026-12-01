@@ -527,7 +527,10 @@ function ColumnControls({
       {view === "compare" && period !== undefined && (
         <Segmented
           label="Year"
-          segments={periods.map((key) => ({ key, label: key }))}
+          segments={periods.map((key) => ({
+            key,
+            label: caseMode === undefined ? key : periodLabel(key),
+          }))}
           current={period}
           onSelect={setPeriod}
         />
@@ -590,8 +593,15 @@ function StatementView({
   const qualification = "Interest basis qualification";
   const lender = caseMode !== undefined;
   const analysis = caseMode === "one" && facts.view === "selected";
+  // The one-year view's band names the compared year, so it is compacted with the headers.
+  const yearBand = `Forecast · ${facts.period ?? ""}`;
   const columns = lender
-    ? facts.shown.map((column) => ({ ...column, label: periodLabel(column.label) }))
+    ? facts.shown.map((column) => ({
+        ...column,
+        label: periodLabel(column.label),
+        band:
+          column.band === yearBand ? `Forecast · ${periodLabel(facts.period ?? "")}` : column.band,
+      }))
     : facts.shown;
   return (
     <div className="grid min-w-0 content-start gap-3">

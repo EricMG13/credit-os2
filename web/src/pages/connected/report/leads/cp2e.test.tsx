@@ -4,8 +4,9 @@ import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot } from "../../publishedReport";
 import type { buildReportView } from "../../reportView";
 import { Modules } from "../Modules";
+import { PublishedTraceProvider } from "../PublishedTrace";
 import { entry, table } from "../overview/rows.fixture";
-import { bottomLine, EVENT_HEADERS, tableSection } from "./lead.fixture";
+import { bottomLine, EVENT_HEADERS, leadProps, tableSection } from "./lead.fixture";
 import { fixtureEntry, retained } from "./markdown.fixture";
 
 afterEach(cleanup);
@@ -216,10 +217,11 @@ it("draws the rate-shock grid first when the handoff carries it, its two steps a
   const [first, second] = within(figure).getAllByRole("listitem");
   if (!first || !second) throw new Error("rate steps missing");
   expect(within(first).getByText("+100 bp")).toBeVisible();
-  expect(within(first).getByText("USD 8.00m")).toBeVisible();
-  expect(within(first).getByText("USD 5.00m")).toBeVisible();
+  // D-18 / spec 1.2: money as whole millions (`463.996` US$m is `$464m`).
+  expect(within(first).getByText("$8m")).toBeVisible();
+  expect(within(first).getByText("$5m")).toBeVisible();
   expect(within(second).getByText("+200 bp")).toBeVisible();
-  expect(within(second).getByText("USD 16.00m")).toBeVisible();
+  expect(within(second).getByText("$16m")).toBeVisible();
   expect(within(tile).getByRole("heading")).toHaveTextContent(/^Rate sensitivity$/);
   expect(within(second).getByText("–")).toHaveAttribute("aria-label", "Value not available");
   expect(within(second).getByRole("link", { name: "Source for +200 bp" })).toHaveAttribute(
@@ -371,7 +373,8 @@ it("draws three or more stated steps as a ladder on one axis", () => {
   render(macroPage(made));
   const tile = screen.getByRole("region", { name: "Rate sensitivity" });
   expect(within(tile).getByRole("img")).toHaveAccessibleName(
-    "Rate sensitivity: +100 bp SOFR: USD 8 million; +200 bp SOFR: USD 16 million; +300 bp SOFR: USD 24 million.",
+    // D-18 / spec 1.2: drawn money is compact; the bars keep the written cells for the checks.
+    "Rate sensitivity: +100 bp SOFR: $8m; +200 bp SOFR: $16m; +300 bp SOFR: $24m.",
   );
   expect(
     [...tile.querySelectorAll("[data-bar]")].map((bar) => bar.getAttribute("data-bar")),
@@ -652,4 +655,69 @@ it("retains rate rows with different cash measurement periods as written", () =>
   expect(rate.queryByRole("img")).toBeNull();
   expect(rate.getByText("a month")).toBeVisible();
   expect(rate.getByText("$60m a year")).toBeVisible();
+});
+
+// D-18 / spec 1.2: a percentage is drawn at one place, half-up (3.0792553191... is 3.1%) and a
+// multiple at two (3.0561224... is 3.06x). Figures already at reading precision keep the module's
+// words, and the table view and the pane keep the written cell.
+it("rounds a ratio written at calculation precision on the card and keeps the written cell", () => {
+  render(macroPage(h3()));
+  const tile = screen.getByRole("region", { name: "Rate sensitivity" });
+  const list = within(tile).getByRole("list", { name: "Rate sensitivity" });
+  expect(list).toHaveTextContent("interest burden 3.1% of historical FCF");
+  expect(list).not.toHaveTextContent("3.0792553");
+  fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
+  expect(
+    within(tile).getByRole("cell", {
+      name: /interest burden 3\.0792553191489361702127659574468085106% of historical FCF/,
+    }),
+  ).toBeInTheDocument();
+});
+
+// D-18: "The written value stays in the trace drawer". A ladder has no row control, so the tile's
+// pane carries every row as written.
+it("keeps every written rate step in the pane of a ladder that draws them rounded", () => {
+  const made = entry(
+    "CP-2E",
+    [],
+    [
+      {
+        heading: "T2F.5 — Sensitivity register",
+        level: 4,
+        line: 9,
+        blocks: [
+          table(
+            10,
+            ["Sensitivity", "Estimated Cash Impact", "Source"],
+            [
+              ["+100 bp SOFR", "USD 8.40 million", "S1"],
+              ["+200 bp SOFR", "USD 16.80 million", "S1"],
+              ["+300 bp SOFR", "USD 25.20 million", "S1"],
+            ],
+          ),
+        ],
+      },
+    ],
+  );
+  // A trace address names its handoff by a SHA-256.
+  made.output.sha256 = "a".repeat(64);
+  const { run } = leadProps(made);
+  render(
+    <PublishedTraceProvider
+      snapshot={{ chips: {} } as Snapshot}
+      folder={run.folder}
+      entries={[made]}
+      route="modules"
+    >
+      {macroPage(made)}
+    </PublishedTraceProvider>,
+  );
+  const tile = screen.getByRole("region", { name: "Rate sensitivity" });
+  expect(tile).toHaveTextContent("$17m");
+  expect(tile).not.toHaveTextContent("16.80");
+  fireEvent.click(within(tile).getByRole("button", { name: "Show sources for Rate sensitivity" }));
+  const pane = screen.getByRole("dialog");
+  fireEvent.click(within(pane).getByText(/^Written figures · /));
+  for (const written of ["USD 8.40 million", "USD 16.80 million", "USD 25.20 million"])
+    expect(within(pane).getByText(written)).toBeInTheDocument();
 });

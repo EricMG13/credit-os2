@@ -114,6 +114,7 @@ const cell = (period: string, value: number | null, display = String(value)): Me
   start: "",
   end: "",
   display,
+  exact: value === null ? "" : String(value),
   value,
   reason: value === null ? "not calculated" : "",
 });
@@ -391,6 +392,7 @@ it("ties on the figures as the reader sees them", () => {
     start: "",
     end: "",
     display,
+    exact: String(value),
     value,
     reason: "",
   });

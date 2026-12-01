@@ -889,14 +889,19 @@ async function checkDownside(report, modules, artifacts, channel, page) {
   const scenarios = report.getByRole("region", { name: "Downside scenarios", exact: true });
   const chart = scenarios.getByRole("img", { name: /^Stressed flows and credit metrics\./u });
   const reading = await chart.getAttribute("aria-label");
-  // 10.00 and 0.00 USD millions under §1.2 (whole millions); the control is named in its case name
-  // (title case, spec §4) and a written zero stays a figure, apart from a missing value.
-  assert.match(
+  // Worked by hand from T2DS.4: 10.00, 0.00 and -5.1250 USD millions under §1.2 (whole millions, a
+  // minus sign outside a table, A-1). The one level T2DS.6 states on a drawn measure is FCF zero, so
+  // only FCF bars carry a distance (§4 Downside): 10 over it, at it, and 5.125 below it. Cover and
+  // leverage state no level. The control is named in its case name (title case, spec §4), a written
+  // zero stays a figure, and the third case's leverage is missing.
+  assert.equal(
     reading,
-    /Stressed FCF \(\$m\): Control \(Unstressed\) \$10m(?: · [^,]+)?, Cost Shock \$0m(?: · [^,]+)?, /u,
+    "Stressed flows and credit metrics. " +
+      "Stressed FCF ($m): Control (Unstressed) $10m · +$10m over $0m, Cost Shock $0m · at $0m, " +
+      "Cost and Rate Shock –$5m · –$5m below $0m. " +
+      "All-in cover (x): Control (Unstressed) 3.10x, Cost Shock 2.00x, Cost and Rate Shock 1.40x. " +
+      "Net leverage (x): Control (Unstressed) 1.25x, Cost Shock 1.30x, Cost and Rate Shock missing.",
   );
-  // -5.1250 USD millions: negative, outside a table (§1.2, A-1).
-  assert.match(reading, /, Cost and Rate Shock –\$5m(?: · [^,]+)?\. All-in cover \(x\): /u);
   await chart.locator('[data-bar="0.00"]').waitFor({ state: "attached" });
   await chart.locator('[data-bar="-5.1250 (−USD 5.13 million)"]').waitFor({ state: "attached" });
   await checkScenarioTable(scenarios, page);
@@ -1023,12 +1028,13 @@ async function checkMacro(report, modules, artifacts, channel, page) {
   await shock("+100 bp").waitFor();
   assert.deepEqual(await hedges("+100 bp"), [
     ["Before hedges", "After hedges"],
-    ["USD 8.00m", "USD 5.00m"],
+    // D-18: money in whole millions; the Table view below keeps the written cell.
+    ["$8m", "$5m"],
   ]);
   // §1.3: the unreported after-hedge result is "–", never zero, with its reason in the source pane.
   assert.deepEqual(await hedges("+200 bp"), [
     ["Before hedges", "After hedges"],
-    ["USD 16.00m", "–"],
+    ["$16m", "–"],
   ]);
   const unreported = rates.getByRole("button", { name: "Show sources for +200 bp", exact: true });
   assert.equal(await unreported.getAttribute("data-trace-state"), "gap");
@@ -1117,7 +1123,8 @@ async function checkSecurities(report, modules, artifacts, channel, page) {
   // The loan's EUR bid stays a bid with its own yield and margin; it is never drawn as a last trade.
   const loan = await terms("Synthetic term loan");
   assert.equal(loan["Bid price"], "99.25 points");
-  assert.equal(loan.YTM, "6.08%");
+  // §1.2: a percentage at one place (T "Instrument data" writes 6.08).
+  assert.equal(loan.YTM, "6.1%");
   assert.equal(loan["3Y DM"], "260 bp");
   assert.equal(loan["Quote date"], "Mar-25");
   assert.equal(loan.Size, "€850m");
@@ -1125,8 +1132,9 @@ async function checkSecurities(report, modules, artifacts, channel, page) {
   assert.equal(await card("Synthetic term loan").locator("[data-bar]").count(), 0);
   await card("Synthetic term loan").getByText("Requires More Work", { exact: true }).waitFor();
   for (const [name, price, ytm, size] of [
-    ["Synthetic secured notes", "93.80 points", "7.0100%", "$550m"],
-    ["Synthetic unsecured notes", "88.12 points", "8.9000%", "$400m"],
+    // §1.2: written 7.0100 and 8.9000 at one place; the records below keep the written cells.
+    ["Synthetic secured notes", "93.80 points", "7.0%", "$550m"],
+    ["Synthetic unsecured notes", "88.12 points", "8.9%", "$400m"],
   ]) {
     const quoted = await terms(name);
     assert.equal(quoted["Last price"], price);
@@ -1287,11 +1295,12 @@ async function checkForecastPresentation(report, page, channel) {
     .getByRole("button", { name: "Table", exact: true })
     .click();
   // The base is 388 / 315 = 1.23x and the downside is 454.6 / 252 = 1.80x.
-  // FY2026E follows reported FY2025; CP-1 prints 500 of maturities for that year.
+  // FY2026E follows reported FY2025; CP-1 prints 500 of maturities for that year. §1.1 draws the
+  // written `FY2026E` as `FY26E`.
   const byCase = leverage.getByRole("table", { name: "Net leverage by case", exact: true });
   const firstForecastYear = byCase
     .getByRole("row")
-    .filter({ has: page.getByRole("rowheader", { name: "FY2026E", exact: true }) });
+    .filter({ has: page.getByRole("rowheader", { name: "FY26E", exact: true }) });
   await firstForecastYear.waitFor();
   assert.deepEqual(await firstForecastYear.getByRole("cell").allInnerTexts(), [
     "",
@@ -1505,9 +1514,10 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
     .getByRole("group", { name: "Grid columns", exact: true })
     .getByRole("button", { name: "Compare one year", exact: true })
     .click();
+  // §1.1: the compared year reads as the column headers do.
   await report
     .getByRole("group", { name: "Year", exact: true })
-    .getByRole("button", { name: "FY2026E", exact: true })
+    .getByRole("button", { name: "FY26E", exact: true })
     .click();
   await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).waitFor();
   await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();

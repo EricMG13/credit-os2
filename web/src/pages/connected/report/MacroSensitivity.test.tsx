@@ -60,7 +60,8 @@ it("draws one step as stated figures, its verified zero after hedging kept", () 
   const [step] = within(steps).getAllByRole("listitem");
   if (!step) throw new Error("step missing");
   expect(within(step).getByText("+100 bp")).toBeVisible();
-  expect(within(step).getByText("USD 8.00m")).toBeVisible();
+  // D-18 / spec 1.2: money in whole millions; a cell with no currency of its own stays as written.
+  expect(within(step).getByText("$8m")).toBeVisible();
   // A stated zero is a figure, never a gap.
   expect(within(step).getByText("0.00")).toBeVisible();
   expect(within(step).queryByText(/Not supplied|Not stated/)).toBeNull();

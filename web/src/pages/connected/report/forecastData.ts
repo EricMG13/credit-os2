@@ -38,6 +38,8 @@ export type MeasureCell = {
   end: string;
   /** The cell's display text, word for word. */
   display: string;
+  /** The cell's written decimal text, which a display figure is rounded from. */
+  exact: string;
   /** The cell's exact value when its status is a value; null otherwise (never zero). */
   value: number | null;
   reason: string;
@@ -108,6 +110,7 @@ function measureCell(
     start: column.start,
     end: column.end,
     display: word(raw?.display),
+    exact: word(raw?.exact),
     value: status === "value" ? amount(word(raw?.exact)) : null,
     reason: word(raw?.reason),
   };
@@ -142,8 +145,8 @@ function measureRow(grid: Grid, pattern: RegExp, prefer?: RegExp) {
 
 const BASE = "Base case";
 const byBaseFirst = (a: string, b: string) => Number(b === BASE) - Number(a === BASE);
-const toEntry = ({ period, start, end, display, value, reason }: MeasureCell) =>
-  [period, { period, start, end, display, value, reason }] as const;
+const toEntry = ({ period, start, end, display, exact, value, reason }: MeasureCell) =>
+  [period, { period, start, end, display, exact, value, reason }] as const;
 
 const toPeriod = ({ period }: MeasureCell) => period;
 

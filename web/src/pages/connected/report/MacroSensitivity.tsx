@@ -1,4 +1,6 @@
 import { BarCell } from "@/components/kit/BarCell";
+import { readDecimal } from "@/utils/decimalText";
+import { displayNumber } from "@/utils/displayNumber";
 import {
   blocked,
   containsReference,
@@ -274,6 +276,21 @@ function rateRow(cells: readonly string[], currency: string) {
 
 const AFTER = "After hedges";
 
+const ONE_AMOUNT = /^([+−-]?)([A-Z]{3})\s*([+−-]?[\d,]+(?:\.\d+)?)\s*(?:million|m)$/;
+
+/**
+ * A rate-shock cell that is one amount in the reporting currency's millions, in whole millions
+ * (D-18); any other cell as the reader reads it. The table view and the pane keep it as written.
+ */
+function drawnMillions(text: string, currency: string) {
+  const read = readerCell(text);
+  const [, sign = "", code, digits = ""] = ONE_AMOUNT.exec(read) ?? [];
+  const figure = `${sign}${digits}`;
+  return code === currency && readDecimal(figure)
+    ? displayNumber(figure, `${currency} millions`)
+    : read;
+}
+
 /** A row's after-hedges figure as written, or its stated gap as the one gap chip. */
 function AfterValue({ net, placed }: { net: string; placed: boolean }) {
   const text = readerCell(net);
@@ -319,7 +336,15 @@ function statedMoneyUnit(texts: readonly string[], currency: string) {
 }
 
 /** Fewer than three steps: each step's stated figures in words, with its trace; no chart. */
-function StatedSteps({ rows, href }: { rows: readonly RateRow[]; href: Href }) {
+function StatedSteps({
+  rows,
+  currency,
+  href,
+}: {
+  rows: readonly RateRow[];
+  currency: string;
+  href: Href;
+}) {
   return (
     <ul aria-label="Added annual interest by rate shock" className="flex flex-col">
       {rows.map((row) => (
@@ -333,7 +358,9 @@ function StatedSteps({ rows, href }: { rows: readonly RateRow[]; href: Href }) {
               items={[
                 {
                   key: "Before hedges",
-                  value: <Figure className="text-small">{readerCell(row.gross)}</Figure>,
+                  value: (
+                    <Figure className="text-small">{drawnMillions(row.gross, currency)}</Figure>
+                  ),
                 },
                 {
                   key: AFTER,
@@ -342,7 +369,7 @@ function StatedSteps({ rows, href }: { rows: readonly RateRow[]; href: Href }) {
                       {row.after === null ? (
                         <span aria-label="Value not available">–</span>
                       ) : (
-                        readerCell(row.net)
+                        drawnMillions(row.net, currency)
                       )}
                     </Figure>
                   ),
@@ -393,7 +420,7 @@ export function RateLadderTile({
   const reading = drawn
     .map(
       ({ step, gross, net }) =>
-        `${step}: before hedges ${readerCell(gross)}, after hedges ${net ? readerCell(net) : "not stated"}`,
+        `${step}: before hedges ${drawnMillions(gross, currency)}, after hedges ${net ? drawnMillions(net, currency) : "not stated"}`,
     )
     .join("; ");
   const left = read
@@ -419,10 +446,11 @@ export function RateLadderTile({
           </>
         )
       }
-      trace={<Trace href={href(table.line)} name="Added annual interest" />}
+      // The ladder has no row control, so its pane carries every row as written (D-18).
+      trace={<Trace href={href(table.line)} name="Added annual interest" written={ladder} />}
       figure={
         placed && !ladder ? (
-          <StatedSteps rows={drawn} href={href} />
+          <StatedSteps rows={drawn} currency={currency} href={href} />
         ) : ladder ? (
           <Ladder
             label={`Added annual interest by rate shock, in ${unit}: ${reading}.`}
@@ -433,8 +461,8 @@ export function RateLadderTile({
               at: row.before / top,
               figure: (
                 <span className="flex flex-col items-end gap-0.5">
-                  <span>{readerCell(row.gross)}</span>
-                  <AfterHedges net={row.net} placed={row.after !== null} />
+                  <span>{drawnMillions(row.gross, currency)}</span>
+                  <AfterHedges net={drawnMillions(row.net, currency)} placed={row.after !== null} />
                 </span>
               ),
               bar: { "data-case": "Before hedges" },

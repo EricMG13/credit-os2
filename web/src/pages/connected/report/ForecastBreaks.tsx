@@ -689,7 +689,9 @@ function StressMultiple({
   const lines = cases.map((item) => wrapName(item.name, Math.max(4, Math.floor(names / 6.5))));
   const distances = panels.map((panel, index) =>
     panel.cells.map((cell) =>
-      cell.value === null ? "" : nearestReference(cell.value, references[index] ?? []),
+      cell.value === null
+        ? ""
+        : nearestReference(cell.value, references[index] ?? [], panel.measure),
     ),
   );
   const notes = distances.map((panel) =>
@@ -791,7 +793,7 @@ function StressMultiple({
                   strokeDasharray="3 3"
                   className="stroke-text-secondary"
                 >
-                  <title>{levelLabel(level)}</title>
+                  <title>{levelLabel(level, panel.measure)}</title>
                 </line>
               ))}
               {panel.cells.map((cell, row) => {
@@ -934,9 +936,10 @@ function StressPart({ view, folder }: { view: ReportView; folder: string }) {
       </Part>
     );
   const levels = downsideReferences(entry);
-  const pictured = levels.filter((level) =>
-    data.panels.some(({ measure }) => referencesFor(measure, [level]).length > 0),
-  );
+  const pictured = levels.flatMap((level) => {
+    const on = data.panels.find(({ measure }) => referencesFor(measure, [level]).length > 0);
+    return on ? [{ level, measure: on.measure }] : [];
+  });
   const assumptions = (downsideNotes(entry) ?? []).map(({ lead, text }) => `${lead}${text}`);
   const limitations = data.panels.flatMap((panel) =>
     panel.cells.flatMap((cell, index) => {
@@ -970,13 +973,13 @@ function StressPart({ view, folder }: { view: ReportView; folder: string }) {
       <div role="group" aria-label="Point-in-time stress" className="grid gap-2">
         {pictured.length > 0 && (
           <div aria-label="Downside reference levels" className="grid gap-1">
-            {pictured.map((level) => (
+            {pictured.map(({ level, measure }) => (
               <div key={level.line} className="flex min-w-0 items-center gap-2 text-caption">
                 <span
                   aria-hidden="true"
                   className="w-4 flex-none border-t border-dashed border-text-secondary"
                 />
-                <span className="flex-1">{referenceCaption(level)}</span>
+                <span className="flex-1">{referenceCaption(level, measure)}</span>
                 {rowTrace(folder, entry, level.line, level.label)}
               </div>
             ))}
