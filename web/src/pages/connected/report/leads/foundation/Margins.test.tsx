@@ -81,7 +81,10 @@ it("collapses wholly absent margin rows and preserves their table on demand", ()
   );
   render(<FoundationLead {...leadProps(input)} />);
   const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
-  expect(scope.queryByRole("table")).toBeNull();
-  fireEvent.click(scope.getByText("1 margin · no percentages supplied"));
+  const summary = scope.getByText("1 margin · no percentages supplied");
+  const disclosure = summary.closest("details");
+  expect(disclosure).not.toHaveAttribute("open");
+  fireEvent.click(summary);
+  expect(disclosure).toHaveAttribute("open");
   expect(scope.getByRole("row", { name: /Operating margin/ })).toBeVisible();
 });
