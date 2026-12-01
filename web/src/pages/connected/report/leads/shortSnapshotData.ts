@@ -8,7 +8,7 @@ import { changeBetween, changePeriod, yearApart, type ChangePeriod } from "./kit
 import { group, readCell } from "./kit/numbers";
 import { citesSource, IN_EVIDENCE, reasonText, safeText } from "./kit/reader";
 import { allTables } from "./kit/tables";
-import { tone } from "../../signal";
+import { changeText, tone } from "../../signal";
 
 /*
  * Reads what the CP-L10 contract names. The current method (src/deploy_vii/methods/cpl10.md, ruling
@@ -45,6 +45,8 @@ export type KeyFigure = {
     size: string;
     sign: -1 | 0 | 1;
     tone: "better" | "worse" | "flat" | "none";
+    /** A money change as growth with its period label ("+20.0% YoY"), by `changeText`; null for any other unit. */
+    growth: { inline: string; grid: string } | null;
   } | null;
   /** Both figures as numbers for a mark. */
   marks: { prior: number; current: number; suffix: string } | null;
@@ -214,10 +216,10 @@ function pair(measure: string, a: Row, b: Row) {
   let marks: KeyFigure["marks"] = null;
   if (p && c) {
     marks = { prior: Number(p.number), current: Number(c.number), suffix: c.suffix };
-    const unit = (part: NonNullable<typeof p>) => `${part.prefix}|${part.suffix}`;
+    const unitKey = (part: NonNullable<typeof p>) => `${part.prefix}|${part.suffix}`;
     const made = changeBetween(
-      { period: priorPeriod, cell: p.number, unit: unit(p) },
-      { period: currentPeriod, cell: c.number, unit: unit(c) },
+      { period: priorPeriod, cell: p.number, unit: unitKey(p) },
+      { period: currentPeriod, cell: c.number, unit: unitKey(c) },
     );
     const key = TONE_KEYS[norm(measure)];
     if (made && made.sign !== null) {
@@ -234,9 +236,21 @@ function pair(measure: string, a: Row, b: Row) {
         key === "coverage" ||
         c.suffix.toLowerCase() === "x";
       const crossing = ratio && (marks.prior < 0 || marks.current < 0);
+      const unit = `${c.prefix}${c.suffix === "m" ? "" : " "}${c.suffix}`;
+      const growth = (context: "inline" | "grid") =>
+        moneyCode(unit)
+          ? changeText(made.text, unit, {
+              priorPeriod: priorPeriod.label,
+              currentPeriod: currentPeriod.label,
+              priorValue: p.number,
+              context,
+            })
+          : null;
+      const [inline, grid] = [growth("inline"), growth("grid")];
       change = {
         text: made.text,
         size,
+        growth: inline !== null && grid !== null ? { inline, grid } : null,
         sign: made.sign,
         tone: key && !crossing ? tone(key, made.text, marks.current, marks.prior) : "none",
       };

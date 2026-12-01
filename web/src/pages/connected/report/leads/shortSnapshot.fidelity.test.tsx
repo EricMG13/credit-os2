@@ -36,6 +36,7 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
     const tile = show(
       snapshot(["USD 100m", "FY2024 / 2024-09-30"], ["USD 120m", "FY2025 / 2025-12-31"]),
     );
+    // Reason (COMMON.md): outside Evidence a period is drawn compact (FY2024 / 2024-09-30 -> FY24) and money with its symbol (USD 100m -> $100m); the written value stays in the trace drawer.
     expect(within(tile).getByText("Revenue, FY24")).toBeVisible();
     expect(within(tile).getByText("Revenue, FY25")).toBeVisible();
     expect(within(tile).getByText("$100m")).toBeVisible();
@@ -56,6 +57,7 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
           .slice(0, -1),
       ),
     ).toEqual([
+      // Reason: compact period and $ symbol as above; the gap cells are the spec's `–`.
       ["FY24", "$100m", "–", "–", "–"],
       ["FY25", "$120m", "–", "–", "–"],
     ]);
@@ -100,9 +102,11 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
           ["USD 120m", `FY2025 / 2025-09-30${second}`],
         ),
       );
+      // Reason: the screen draws the compact period (FY24) and `$100m`; the drawer below still shows the written `FY2025 / ...` and `USD 120m`.
       expect(within(tile).getByText(`Revenue, ${current}`)).toBeVisible();
       expect(within(tile).getByText(`from $100m in ${prior}`, { exact: false })).toBeVisible();
-      expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+USD 20m better");
+      // Spec 1.2: a money change is drawn as growth (20 on a base of 100 is +20.0%), YoY for periods a year apart, never the amount (the amount stays in the pane). The word is the DESIGN.md direction table's (revenue: higher is better).
+      expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+20.0% YoY better");
       expect(tile.textContent).not.toContain("Annual p.");
       expect(tile.textContent).not.toContain("10-K");
       fireEvent.click(
@@ -127,7 +131,7 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
           .getAllByRole("cell")
           .map((cell) => cell.textContent)
           .slice(0, -1),
-      ).toEqual([current, "$120m", prior, "$100m", "+USD 20m"]);
+      ).toEqual([current, "$120m", prior, "$100m", "+20.0% YoY"]); // spec 1.2: growth, not the amount (20 on 100)
     },
   );
 
@@ -150,6 +154,7 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
         ["USD 120m", "FY2025 / 2025-09-30 53 weeks Annual p. 3"],
       ),
     );
+    // Reason: compact period and `$` symbol on screen; written value kept in the drawer.
     expect(within(tile).getByText("Revenue, FY25")).toBeVisible();
     expect(within(tile).getByText("$120m")).toBeVisible();
     expect(tile.querySelector("[data-part=change]")).toBeNull();
@@ -164,7 +169,8 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
       ),
     );
     expect(within(tile).getByText("Revenue, FY25 (restated)")).toBeVisible();
-    expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+USD 20m better");
+    // Spec 1.2: a money change is drawn as growth (20 on a base of 100 is +20.0%), YoY for periods a year apart, never the amount (the amount stays in the pane). The word is the DESIGN.md direction table's (revenue: higher is better).
+    expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+20.0% YoY better");
   });
 
   it("shows bare impossible calendar dates as written and withholds arithmetic", () => {
@@ -181,6 +187,7 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
     const read = readKeyFigures(input);
     if (read.state !== "ready") throw new Error(read.reason);
     expect(read.figures[0]).toMatchObject({ change: null, marks: null });
+    // Reason: compact period and `$` symbol on screen.
     expect(within(tile).getByText("from $100m in FY24")).toBeVisible();
     expect(tile.querySelector("[data-part=change]")).toBeNull();
   });
@@ -190,9 +197,11 @@ describe("Short Snapshot fidelity to the synthetic key-figure table", () => {
     ["FY2024 / 2024-09-30", "FY2025 / 2025-09-30"],
   ])("preserves valid grouping and compares comparable periods %s and %s", (prior, current) => {
     const tile = show(snapshot(["USD 1,000m", prior], ["USD 1,200m", current]));
+    // Reason: compact period and `$` symbol (USD 1,200m -> $1,200m) on screen.
     expect(within(tile).getByText("Revenue, FY25")).toBeVisible();
     expect(within(tile).getByText("$1,200m")).toBeVisible();
-    expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+USD 200m better");
+    // Spec 1.2: growth, 200 on a base of 1,000 is +20.0% YoY; the amount stays in the pane.
+    expect(tile.querySelector("[data-part=change]")?.textContent).toBe("+20.0% YoY better");
     expect(within(tile).getByText("from $1,000m in FY24", { exact: false })).toBeVisible();
   });
 });

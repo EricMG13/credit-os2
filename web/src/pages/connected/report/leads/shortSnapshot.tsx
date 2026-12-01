@@ -70,7 +70,7 @@ function KeyFigureCell({ item, href }: { item: KeyFigure; href: ReturnType<typeo
       <div className="text-caption text-text-secondary">
         {change && (
           <span data-part="change" className={cx("tabular-nums", word && TONE_TEXT[word])}>
-            {signed(change.sign, change.size)}
+            {change.growth ? change.growth.inline : signed(change.sign, change.size)}
             {word ? ` ${word}` : ""}
           </span>
         )}
@@ -126,7 +126,7 @@ function keyFiguresSlot(props: LeadProps): ModuleSlotContent | null {
               amount(current) || "–",
               (prior && snapshotPeriod(prior.period)) || "–",
               (prior && amount(prior)) || "–",
-              change ? signed(change.sign, change.size) : "–",
+              change ? (change.growth?.grid ?? signed(change.sign, change.size)) : "–",
             ],
             end: (
               <div className="flex">

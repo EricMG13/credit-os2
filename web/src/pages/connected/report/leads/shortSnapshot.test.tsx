@@ -341,8 +341,9 @@ describe("ShortSnapshotLead", () => {
     expect(within(leverage as HTMLElement).getByRole("img")).toHaveAccessibleName(
       "Total leverage: 5.60x in FY23, 6.10x in FY24",
     );
+    // Reason (spec 1.2): a money change is drawn as growth, 150 on 1,050 = 14.2857...% = +14.3%, YoY; the amount stays in the pane.
     expect(cell("Liquidity, FY24")?.querySelector('[data-part="change"]')).toHaveTextContent(
-      "+USD 150m better",
+      "+14.3% YoY better",
     );
     expect(within(tile).getByRole("heading", { level: 3 })).toHaveTextContent(/^Key figures$/);
   });
