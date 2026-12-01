@@ -68,6 +68,30 @@ def connect(path: Path) -> sqlite3.Connection:
             kind TEXT NOT NULL, result TEXT NOT NULL, created INTEGER NOT NULL,
             PRIMARY KEY(run, id)
         );
+        CREATE TABLE IF NOT EXISTS metered_policies (
+            run TEXT PRIMARY KEY REFERENCES runs(id), model TEXT NOT NULL,
+            effort TEXT NOT NULL, client TEXT NOT NULL, provider TEXT NOT NULL,
+            input_usd_per_million INTEGER NOT NULL CHECK(input_usd_per_million >= 0),
+            output_usd_per_million INTEGER NOT NULL CHECK(output_usd_per_million >= 0),
+            max_output_tokens INTEGER NOT NULL CHECK(max_output_tokens > 0),
+            max_input_tokens INTEGER NOT NULL CHECK(max_input_tokens > 0),
+            approved_data TEXT NOT NULL,
+            admission TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS metered_requests (
+            run TEXT NOT NULL, attempt TEXT NOT NULL, request_id TEXT NOT NULL,
+            admitted INTEGER NOT NULL, max_cost INTEGER NOT NULL CHECK(max_cost >= 0),
+            actual INTEGER, accounted_for INTEGER NOT NULL DEFAULT 0
+                CHECK(accounted_for IN (0, 1)),
+            PRIMARY KEY(run, attempt, request_id),
+            FOREIGN KEY(run, attempt) REFERENCES attempts(run, id)
+        );
+        CREATE TABLE IF NOT EXISTS attempt_settlements (
+            run TEXT NOT NULL, attempt TEXT NOT NULL,
+            actual INTEGER NOT NULL CHECK(actual >= 0),
+            PRIMARY KEY(run, attempt),
+            FOREIGN KEY(run, attempt) REFERENCES attempts(run, id)
+        );
         """
     )
     columns = {row["name"] for row in db.execute("PRAGMA table_info(runs)")}
@@ -185,6 +209,106 @@ def approved_policy(args: argparse.Namespace) -> str | None:
     ):
         raise ValueError("allowlist valid model and effort pairs, with medium for Astra and Fable")
     return json.dumps(policy, sort_keys=True)
+
+
+def _positive_int(name: str, value: object) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+    return value
+
+
+METERED_POLICY_FIELDS = {
+    "client",
+    "provider",
+    "model",
+    "effort",
+    "input_usd_per_million",
+    "output_usd_per_million",
+    "max_output_tokens",
+    "max_input_tokens",
+    "approved_data",
+    "admission",
+}
+
+
+def metered_policy_json(args: argparse.Namespace) -> str:
+    """Validate a metered route policy and return its canonical JSON."""
+    if args.client != "openchamber":
+        raise ValueError("metered dispatch requires the OpenChamber client")
+    raw = args.policy.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != args.shown_policy:
+        raise ValueError("metered policy differs from the approved card")
+    policy = json.loads(raw)
+    if not isinstance(policy, dict) or set(policy) != METERED_POLICY_FIELDS:
+        raise ValueError("invalid metered policy fields")
+    if not all(
+        isinstance(policy[f], str) and policy[f].strip()
+        for f in ("provider", "model", "effort", "approved_data", "admission")
+    ):
+        raise ValueError("metered policy must name provider, model, effort, data and admission")
+    if policy["provider"] != "openai":
+        raise ValueError("only the verified direct OpenAI Responses route is supported")
+    if not _valid_model_effort(policy["model"], policy["effort"]):
+        raise ValueError("metered model/effort pair is not allowlisted")
+    max_output = _positive_int("max_output_tokens", policy["max_output_tokens"])
+    max_input = _positive_int("max_input_tokens", policy["max_input_tokens"])
+    if max_output == 0 or max_input == 0:
+        raise ValueError("token bounds must be strictly positive")
+    if policy["admission"] != "responses-v1":
+        raise ValueError("admission must bind the Responses transport")
+    _positive_int("input_usd_per_million", policy["input_usd_per_million"])
+    _positive_int("output_usd_per_million", policy["output_usd_per_million"])
+    return json.dumps(policy, sort_keys=True)
+
+
+def _valid_model_effort(model: str, effort: str) -> bool:
+    if effort != "high":
+        return False
+    return model == "gpt-6.2-sol-ultrafast"
+
+
+def add_metered_policy(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    policy = metered_policy_json(args)
+    body: dict[str, object] = json.loads(policy)
+    db.execute("BEGIN IMMEDIATE")
+    row = db.execute("SELECT id FROM runs WHERE id=?", (args.run,)).fetchone()
+    if row is None:
+        raise ValueError("unknown run")
+    prior = db.execute("SELECT * FROM metered_policies WHERE run=?", (args.run,)).fetchone()
+    if prior is not None:
+        same = all(
+            prior[field] == body[field] for field in METERED_POLICY_FIELDS if field != "admission"
+        )
+        if not same or prior["admission"] != body["admission"]:
+            raise ValueError("run already has a different metered policy")
+        db.rollback()
+        emit({"ok": True, "run": args.run, "replayed": True})
+        return
+    db.execute(
+        """INSERT INTO metered_policies VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            args.run,
+            body["model"],
+            body["effort"],
+            body["client"],
+            body["provider"],
+            body["input_usd_per_million"],
+            body["output_usd_per_million"],
+            body["max_output_tokens"],
+            body["max_input_tokens"],
+            body["approved_data"],
+            body["admission"],
+        ),
+    )
+    event(
+        db,
+        args.run,
+        f"metered-policy:{args.run}",
+        "metered-policy",
+        {"model": body["model"], "effort": body["effort"], "provider": body["provider"]},
+    )
+    db.commit()
+    emit({"ok": True, "run": args.run, "model": body["model"]})
 
 
 def valid_route(route: object) -> bool:
@@ -723,6 +847,11 @@ def arguments() -> argparse.Namespace:
     merged = sub.add_parser("merged")
     for field in ("run", "id", "candidate", "merged_sha", "target"):
         merged.add_argument(field)
+    metered = sub.add_parser("metered-policy")
+    metered.add_argument("run")
+    metered.add_argument("policy", type=Path)
+    metered.add_argument("--shown-policy", required=True)
+    metered.add_argument("--client", default="openchamber")
     return parser.parse_args()
 
 
@@ -740,6 +869,7 @@ def main() -> int:
         "status": status_run,
         "accept": accept_run,
         "merged": merged_run,
+        "metered-policy": add_metered_policy,
     }
     try:
         args = arguments()

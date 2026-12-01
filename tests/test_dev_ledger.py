@@ -206,6 +206,11 @@ def test_existing_ledger_schema_adds_approved_base_without_losing_runs(tmp_path:
     with connect(path) as db:
         row = db.execute("SELECT id,base_sha FROM runs WHERE id='old'").fetchone()
         assert tuple(row) == ("old", None)
+        # The metered tables are added without touching the existing run.
+        tables = {
+            r["name"] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert {"metered_policies", "metered_requests", "attempt_settlements"} <= tables
 
 
 def test_failed_or_missing_worker_observation_blocks_acceptance(tmp_path: Path) -> None:
