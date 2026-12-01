@@ -960,11 +960,6 @@ focus and blur. The marker and row still receive their own activation callbacks.
   from search extracts where the report says so. `confidence-review` was a self-check of the
   measures against the prepared instructions; `rewrite-tournament` was not run (one small tool).
 
-## 2026-11-25 — Offline replay
-
-- PR 97 verified 75 TransDigm views across 15 module pages and Forecast. The final integrated web suite passed 8,939 checks. Git history retains the detailed run and test record.
-- The written downside interest basis differs from the calculation grid. Preserve both figures and trace their separate inputs.
-
 ## 2026-12-01 — Redo R09 · Financial foundation
 
 - Wave 2 base `0013432184c8382fd84d61b46af28a1bc6bc45b4` includes R04 #276 and R05 #277.
@@ -997,3 +992,8 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - N-86 verified Legal & covenants at `c4fc76305` on `217da92a0`. 1,632 focused tests and 18 offline Chrome and Edge views checked the single x scale, independent reported and tested ratios, typed and older basket amounts and gaps, exact sources, fixed slots and no viewport overflow. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the integrated M2 candidate.
 - N-88 verified Refinancing & LME at `51e35789d` on `86c89cfc6`. 1,633 focused tests and 18 offline Chrome and Edge views checked original maturity and committed-resource amounts, gaps and grouped periods, explicit typed path coordinates, legacy direction, exact traces, fixed slots and no viewport overflow. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the integrated M2 candidate.
 - N-90 verified Recovery & fulcrum at `bf3856b23` on `71877d122`. 1,643 focused tests and 12 offline Chrome and Edge views checked exact class allocations, the scenario-bound fulcrum, zero and gaps, raw rows and focus, gated TransDigm, fixed slots and no viewport overflow. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the integrated M2 candidate.
+
+## 2026-12-01 — Redo R13 · Evidence
+- N-109. Clean tested code `a28cb7de40e6dc7284e53c80de34d3c7cec2b65c` on `513601859e3b5bfa85bcd7e3f32aee5b8b8f7c32`. 341 targeted tests, build, types, scoped lint and formatting, Knip, and quality gate passed. Independent review verified separation of incomparable fiscal and calendar periods and the ordering of authored dates.
+- Eighteen offline Chrome and Edge views checked retained TransDigm, saved synthetic Northbridge and separate typed R07 at 1024, 1280 and 1440 px. The 4.88x CP-1 trace opens line 379 with focus restored, typed gaps use their exact published rows, Audit starts closed, and all timeline markers clear labels by 12 px in the retained fixture. No viewport overflow.
+- Impeccable detector and rendered review passed. Eight Kit captures exactly matched the retained reference. Confidence and rewrite review retained authored periods and counts. A legacy Records-navigation assertion also fails on the parent. No issuer providers ran. Recheck integrated M2 and obtain the owner’s merge approval.
