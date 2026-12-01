@@ -160,7 +160,14 @@ def _input_refusal(input_field: object) -> str | None:
         if refused:
             return refused
         itype = item.get("type")
-        if itype not in (None, "message", "input_text", "function_call_output"):
+        if itype not in (
+            None,
+            "message",
+            "input_text",
+            "function_call",
+            "function_call_output",
+            "output_text",
+        ):
             return f"input type {itype!r} is not priced by the metered policy"
     return None
 
