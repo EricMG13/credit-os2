@@ -638,6 +638,8 @@ function StatementView({
   );
 }
 
+const isWrittenValue = (cell: unknown) => record(cell).status === "value";
+
 export function ForecastStatement({
   model,
   selectedCase,
@@ -658,7 +660,7 @@ export function ForecastStatement({
   selectedRawGroup?: string;
   source?: ForecastSource;
 }) {
-  const [basis, setBasis] = useState("written");
+  const [pick, setPick] = useState<{ key: string; basis: string } | null>(null);
   const cashflow = record(record(model).cashflow);
   const main = gridOf(cashflow);
   const other = gridOf(cashflow.other);
@@ -670,6 +672,21 @@ export function ForecastStatement({
     candidate.columns.some(({ group }) => group === selectedRawGroup);
   const published = caseMode === undefined ? null : writtenForecastOf(cashflow.written);
   const units = word(cashflow.units) || reportingUnits || "";
+  // The grid opens on the written lines only when a forecast-year cell of a written row has a
+  // value; the reported column and the calculated ratios are added whatever the module wrote.
+  // The analyst's pick holds until the case or the run (its id or its written lines) changes.
+  const viewKey = JSON.stringify([
+    selectedCase,
+    selectedRawGroup,
+    caseMode,
+    record(model).runId,
+    cashflow.written,
+  ]);
+  const hasWritten = published?.rows.some(({ cells }) => cells.some(isWrittenValue)) ?? false;
+  const basis = pick?.key === viewKey ? pick.basis : hasWritten ? "written" : "calculated";
+  const setBasis = (next: string) => {
+    setPick({ key: viewKey, basis: next });
+  };
   const written = published !== null && basis === "written";
   const mainGrid = written ? lenderGridOf(published, main, other, units) : (grid ?? main);
   const showMain = matches(mainGrid);
