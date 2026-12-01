@@ -1,8 +1,7 @@
 # Verification record
 
 Keep one running record here. A pass applies only to the stated scope. Earlier verification of the
-engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
-`VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
 ## 2026-12-01 — Authored leads in ordinary report paragraphs
 
@@ -997,3 +996,4 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - N-80 verified the fixed Liquidity layout at `788e270be` on `f0eeb02a6`. 213 focused tests and 26 offline Chrome and Edge views checked exact bridge amounts, non-overlapping axis labels, written runway limits, typed zero versus gap, dates, sources, and Research regressions. Eight Kit captures matched. USD 0. Recheck the reconciled PR candidate before merge.
 - N-81 verified Rates, FX & hedging at `affe0dd2d` on `aa2a0090e`. 245 focused tests and 12 offline Chrome and Edge views checked rounded figures and exact traces, comparable shocks, zero versus gap, FX geography versus currency exposure, and hedge terms and dates. Eight Kit captures matched. USD 0. Target reconciliation remains pending.
 - N-82 verified Ratings & triggers at `62770e778` on `dd2cd4659`. 279 focused tests and 12 offline Chrome and Edge views checked agency columns, facility-only and historical ratings, shared-unit ladders, missing triggers, stated notches, dates and exact source rows. Eight Kit captures matched. USD 0. Target reconciliation remains pending.
+- N-84 verified Source readiness at `129f6df3f` on `42d06691a`. 1,631 focused tests and 12 offline Chrome and Edge views checked the fixed slots, historical overall and area scopes, conditional and inapplicable states, exact conflict and date traces, keyboard focus and missing values. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the integrated M2 candidate before merge.
