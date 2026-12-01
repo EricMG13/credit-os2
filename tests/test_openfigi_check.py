@@ -764,19 +764,31 @@ def test_each_warning_names_its_cause(
         enabled=True,
         options=Time().options(transport=Recorder(lambda f, c: Reply(500, {}, b""))),
     )
-    assert any("batch of 1 FIGIs failed: HTTP 500" in m for m in caplog.messages)
+    assert "OpenFIGI check: a batch of 1 FIGIs failed: HTTP 500" in caplog.messages
     caplog.clear()
     run_check(
         _entries(25),
         enabled=True,
         options=Time().options(transport=Recorder(lambda f, c: Reply(401, {}, b""))),
     )
-    assert any("stopped (HTTP 401): 15 FIGIs not sent" in m for m in caplog.messages)
+    assert "OpenFIGI check stopped (HTTP 401): 15 FIGIs not sent" in caplog.messages
     caplog.clear()
     monkeypatch.setenv(KEY_VARIABLE, "abc\n")
     run_check(_entries(1), enabled=True, options=Time().options(transport=Recorder()))
-    assert any("unusable key format" in m and KEY_VARIABLE in m for m in caplog.messages)
+    assert (
+        f"OpenFIGI check sent nothing: {KEY_VARIABLE} has an unusable key format" in caplog.messages
+    )
     caplog.clear()
     monkeypatch.delenv(KEY_VARIABLE)
     _live(_entries(10_010), Time(), transport=Recorder())
-    assert any("10 FIGIs not sent (cap)" in m for m in caplog.messages)
+    assert "OpenFIGI check: 10 FIGIs not sent (cap)" in caplog.messages
+
+
+def test_a_malformed_figi_and_a_skipped_figi_without_a_prior_keep_their_own_figi(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv(KEY_VARIABLE, "abc\n")
+    entries = [FigiEntry("not a figi", NAME, "a"), FigiEntry(FIGI, NAME, "b")]
+    result = run_check(entries, enabled=True, options=Time().options(transport=Recorder()))
+    assert result.results["not a figi"].figi == "not a figi"
+    assert result.results[FIGI].figi == FIGI
