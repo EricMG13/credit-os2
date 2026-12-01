@@ -213,6 +213,51 @@ def test_existing_ledger_schema_adds_approved_base_without_losing_runs(tmp_path:
         assert {"metered_policies", "metered_requests", "attempt_settlements"} <= tables
 
 
+def test_old_single_model_policy_migrates_to_model_and_effort_key(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "old.sqlite"
+    old_policy = """CREATE TABLE metered_policies (
+        run TEXT PRIMARY KEY REFERENCES runs(id), model TEXT NOT NULL,
+        effort TEXT NOT NULL, client TEXT NOT NULL, provider TEXT NOT NULL,
+        input_usd_per_million INTEGER NOT NULL, output_usd_per_million INTEGER NOT NULL,
+        max_output_tokens INTEGER NOT NULL, max_input_tokens INTEGER NOT NULL,
+        approved_data TEXT NOT NULL, admission TEXT NOT NULL)"""
+    with sqlite3.connect(path) as db:
+        db.execute(
+            """CREATE TABLE runs (
+               id TEXT PRIMARY KEY, spec TEXT NOT NULL, plan TEXT NOT NULL,
+               cap INTEGER NOT NULL, workers INTEGER NOT NULL,
+               revision INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'approved',
+               created INTEGER NOT NULL)"""
+        )
+        db.execute("INSERT INTO runs(id,spec,plan,cap,workers,created) VALUES('old','s','p',0,1,1)")
+        db.execute(old_policy)
+        db.execute(
+            """INSERT INTO metered_policies VALUES
+               ('old','gpt-6.2-sol-ultrafast','high','openchamber','openai',
+                8000,12000,8000,64000,'text-tools','responses-v1')"""
+        )
+    from tools.dev_ledger import connect
+
+    with connect(path) as db:
+        row = db.execute(
+            "SELECT run, model, effort FROM metered_policies WHERE run='old'"
+        ).fetchone()
+        assert tuple(row) == ("old", "gpt-6.2-sol-ultrafast", "high")
+        # The new (run, model, effort) key admits a second model on the same run.
+        db.execute(
+            """INSERT INTO metered_policies VALUES
+               ('old','gpt-4o','low','openchamber','openai',
+                4000,6000,8000,64000,'text-tools','responses-v1')"""
+        )
+        keys = {
+            (r["model"], r["effort"])
+            for r in db.execute("SELECT model, effort FROM metered_policies WHERE run='old'")
+        }
+        assert keys == {("gpt-6.2-sol-ultrafast", "high"), ("gpt-4o", "low")}
+
+
 def test_failed_or_missing_worker_observation_blocks_acceptance(tmp_path: Path) -> None:
     import sqlite3
 

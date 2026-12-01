@@ -72,11 +72,25 @@ def cost_snapshot(
 # --- Ledger admission -------------------------------------------------------
 
 
-def load_metered_policy(db: sqlite3.Connection, run: str) -> dict[str, Any]:
-    row = db.execute("SELECT * FROM metered_policies WHERE run=?", (run,)).fetchone()
+def load_metered_policy(
+    db: sqlite3.Connection, run: str, model: str, effort: str
+) -> dict[str, Any]:
+    """The run's approved policy for one model and effort, or raises."""
+    row = db.execute(
+        "SELECT * FROM metered_policies WHERE run=? AND model=? AND effort=?",
+        (run, model, effort),
+    ).fetchone()
     if row is None:
-        raise ValueError("run has no approved metered policy")
+        raise ValueError("run has no approved metered policy for this model and effort")
     return dict(row)
+
+
+def list_metered_policies(db: sqlite3.Connection, run: str) -> list[dict[str, Any]]:
+    """Every approved model/effort route a run may call, ordered by model then effort."""
+    rows = db.execute(
+        "SELECT * FROM metered_policies WHERE run=? ORDER BY model, effort", (run,)
+    ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def assert_run_eligible(db: sqlite3.Connection, run: str) -> None:

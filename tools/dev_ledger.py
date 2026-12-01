@@ -69,14 +69,15 @@ def connect(path: Path) -> sqlite3.Connection:
             PRIMARY KEY(run, id)
         );
         CREATE TABLE IF NOT EXISTS metered_policies (
-            run TEXT PRIMARY KEY REFERENCES runs(id), model TEXT NOT NULL,
+            run TEXT NOT NULL REFERENCES runs(id), model TEXT NOT NULL,
             effort TEXT NOT NULL, client TEXT NOT NULL, provider TEXT NOT NULL,
             input_usd_per_million INTEGER NOT NULL CHECK(input_usd_per_million >= 0),
             output_usd_per_million INTEGER NOT NULL CHECK(output_usd_per_million >= 0),
             max_output_tokens INTEGER NOT NULL CHECK(max_output_tokens > 0),
             max_input_tokens INTEGER NOT NULL CHECK(max_input_tokens > 0),
             approved_data TEXT NOT NULL,
-            admission TEXT NOT NULL
+            admission TEXT NOT NULL,
+            PRIMARY KEY(run, model, effort)
         );
         CREATE TABLE IF NOT EXISTS metered_requests (
             run TEXT NOT NULL, attempt TEXT NOT NULL, request_id TEXT NOT NULL,
@@ -97,6 +98,37 @@ def connect(path: Path) -> sqlite3.Connection:
     columns = {row["name"] for row in db.execute("PRAGMA table_info(runs)")}
     if "base_sha" not in columns:
         db.execute("ALTER TABLE runs ADD COLUMN base_sha TEXT")
+    # A request can use any approved OpenAI model at any approved effort, so a run may hold
+    # several rows. Migrate the single-row-per-run shape to one-row-per-(model, effort).
+    policy_pk = [
+        row["name"] for row in db.execute("PRAGMA table_info(metered_policies)") if row["pk"]
+    ]
+    if policy_pk == ["run"]:
+        db.executescript(
+            """
+            ALTER TABLE metered_policies RENAME TO metered_policies_legacy;
+            CREATE TABLE metered_policies (
+                run TEXT NOT NULL REFERENCES runs(id), model TEXT NOT NULL,
+                effort TEXT NOT NULL, client TEXT NOT NULL, provider TEXT NOT NULL,
+                input_usd_per_million INTEGER NOT NULL CHECK(input_usd_per_million >= 0),
+                output_usd_per_million INTEGER NOT NULL CHECK(output_usd_per_million >= 0),
+                max_output_tokens INTEGER NOT NULL CHECK(max_output_tokens > 0),
+                max_input_tokens INTEGER NOT NULL CHECK(max_input_tokens > 0),
+                approved_data TEXT NOT NULL,
+                admission TEXT NOT NULL,
+                PRIMARY KEY(run, model, effort)
+            );
+            INSERT OR IGNORE INTO metered_policies
+                (run, model, effort, client, provider, input_usd_per_million,
+                 output_usd_per_million, max_output_tokens, max_input_tokens,
+                 approved_data, admission)
+                SELECT run, model, effort, client, provider, input_usd_per_million,
+                       output_usd_per_million, max_output_tokens, max_input_tokens,
+                       approved_data, admission
+                FROM metered_policies_legacy;
+            DROP TABLE metered_policies_legacy;
+            """
+        )
     return db
 
 
@@ -266,15 +298,26 @@ def add_metered_policy(db: sqlite3.Connection, args: argparse.Namespace) -> None
     row = db.execute("SELECT id FROM runs WHERE id=?", (args.run,)).fetchone()
     if row is None:
         raise ValueError("unknown run")
-    prior = db.execute("SELECT * FROM metered_policies WHERE run=?", (args.run,)).fetchone()
+    prior = db.execute(
+        "SELECT * FROM metered_policies WHERE run=? AND model=? AND effort=?",
+        (args.run, body["model"], body["effort"]),
+    ).fetchone()
     if prior is not None:
         same = all(
             prior[field] == body[field] for field in METERED_POLICY_FIELDS if field != "admission"
         )
         if not same or prior["admission"] != body["admission"]:
-            raise ValueError("run already has a different metered policy")
+            raise ValueError("run already approved a different policy for this model and effort")
         db.rollback()
-        emit({"ok": True, "run": args.run, "replayed": True})
+        emit(
+            {
+                "ok": True,
+                "run": args.run,
+                "model": body["model"],
+                "effort": body["effort"],
+                "replayed": True,
+            }
+        )
         return
     db.execute(
         """INSERT INTO metered_policies VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
@@ -295,12 +338,12 @@ def add_metered_policy(db: sqlite3.Connection, args: argparse.Namespace) -> None
     event(
         db,
         args.run,
-        f"metered-policy:{args.run}",
+        f"metered-policy:{args.run}:{body['model']}:{body['effort']}",
         "metered-policy",
         {"model": body["model"], "effort": body["effort"], "provider": body["provider"]},
     )
     db.commit()
-    emit({"ok": True, "run": args.run, "model": body["model"]})
+    emit({"ok": True, "run": args.run, "model": body["model"], "effort": body["effort"]})
 
 
 def valid_route(route: object) -> bool:

@@ -323,13 +323,6 @@ def test_metered_policy_validation_refuses_bad_routes(tmp_path: Path) -> None:
     import sys
 
     db = make_db(tmp_path, cap=100_000, workers=1)
-    with connect(db) as conn:
-        start_run(
-            conn,
-            __import__("argparse").Namespace(
-                run="run-b", spec="s", plan="p", cap=100_000, workers=1
-            ),
-        )
     policy = {
         "client": "openchamber",
         "provider": "openai",
@@ -342,74 +335,56 @@ def test_metered_policy_validation_refuses_bad_routes(tmp_path: Path) -> None:
         "approved_data": "text-tools",
         "admission": "responses-v1",
     }
-    policy_path = tmp_path / "policy.json"
-    policy_path.write_text(json.dumps(policy))
-    shown = hashlib.sha256(policy_path.read_bytes()).hexdigest()
-
     ledger = Path(__file__).parents[1] / "tools" / "dev_ledger.py"
-    ok = subprocess.run(
-        [
-            sys.executable,
-            str(ledger),
-            "--db",
-            str(db),
-            "metered-policy",
-            "run-a",
-            str(policy_path),
-            "--shown-policy",
-            shown,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert ok.returncode == 0
 
-    # Data-driven: a different OpenAI model at a different effort is accepted for a new run.
-    other_model = dict(policy, model="gpt-4o", effort="low")
-    other_path = tmp_path / "other.json"
-    other_path.write_text(json.dumps(other_model))
-    shown_other = hashlib.sha256(other_path.read_bytes()).hexdigest()
-    accepted = subprocess.run(
-        [
-            sys.executable,
-            str(ledger),
-            "--db",
-            str(db),
-            "metered-policy",
-            "run-b",
-            str(other_path),
-            "--shown-policy",
-            shown_other,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert accepted.returncode == 0, accepted.stderr
+    def approve(run: str, body: dict[str, object]) -> subprocess.CompletedProcess[str]:
+        path = tmp_path / f"{run}-{body.get('model')}-{body.get('effort')}.json"
+        path.write_text(json.dumps(body))
+        return subprocess.run(
+            [
+                sys.executable,
+                str(ledger),
+                "--db",
+                str(db),
+                "metered-policy",
+                run,
+                str(path),
+                "--shown-policy",
+                hashlib.sha256(path.read_bytes()).hexdigest(),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
+    assert approve("run-a", policy).returncode == 0
+    # A different model on the same run is accepted (data-driven allow-list, per model).
+    assert approve("run-a", dict(policy, model="gpt-4o", effort="low")).returncode == 0
+    # The same model at a different effort is a distinct, equally valid route.
+    assert approve("run-a", dict(policy, effort="medium")).returncode == 0
     # A non-OpenAI provider is still refused: the allow-list is OpenAI models only.
-    bad = dict(policy, provider="anthropic")
-    bad_path = tmp_path / "bad.json"
-    bad_path.write_text(json.dumps(bad))
-    shown_bad = hashlib.sha256(bad_path.read_bytes()).hexdigest()
-    refused = subprocess.run(
-        [
-            sys.executable,
-            str(ledger),
-            "--db",
-            str(db),
-            "metered-policy",
-            "run-a",
-            str(bad_path),
-            "--shown-policy",
-            shown_bad,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert refused.returncode == 2
+    assert approve("run-a", dict(policy, provider="anthropic")).returncode == 2
+
+
+def test_run_lists_and_loads_each_approved_model_and_effort(tmp_path: Path) -> None:
+    from tools.dev_meter import list_metered_policies, load_metered_policy
+
+    db = make_db(tmp_path, cap=100_000, workers=1)
+    add_metered_policy(db, run="run-a", model="gpt-6.2-sol-ultrafast", effort="high")
+    add_metered_policy(db, run="run-a", model="gpt-4o", effort="low")
+    add_metered_policy(db, run="run-a", model="gpt-4o", effort="medium")
+
+    with connect(db) as conn:
+        routes = list_metered_policies(conn, "run-a")
+        assert {(r["model"], r["effort"]) for r in routes} == {
+            ("gpt-6.2-sol-ultrafast", "high"),
+            ("gpt-4o", "low"),
+            ("gpt-4o", "medium"),
+        }
+        row = load_metered_policy(conn, "run-a", "gpt-4o", "medium")
+        assert row["model"] == "gpt-4o" and row["effort"] == "medium"
+        with pytest.raises(ValueError, match="no approved metered policy"):
+            load_metered_policy(conn, "run-a", "gpt-4o", "max")
 
 
 def test_unapproved_route_is_refused_before_upstream(tmp_path: Path) -> None:
