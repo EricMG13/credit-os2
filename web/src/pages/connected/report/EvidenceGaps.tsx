@@ -2,194 +2,40 @@ import { useState } from "react";
 import { StatsStrip } from "@/components/kit/StatsStrip";
 import { moduleName } from "../api";
 import { readFinding } from "../ReportContent";
-import {
-  classifySections,
-  evidencePath,
-  readerText,
-  type OutputEntry,
-  type PublishedRun,
-  type Section,
-  type Table,
-} from "../publishedReport";
+import { evidencePath, readerText, type OutputEntry, type PublishedRun } from "../publishedReport";
 import { richParts } from "../richText";
 import { Tile } from "./overview/Tile";
 import { handoffName } from "./evidenceLabels";
+import {
+  gapCounts,
+  readGaps,
+  registerGapRows,
+  type GapReaderSeverity,
+  type RegisterGapRow,
+} from "./gapReader";
 import { moduleFrame } from "./moduleFrameModel";
 import { PublishedSource } from "./PublishedTrace";
 
+export {
+  collectGaps,
+  gapSeverity,
+  hasRecordedGap,
+  untitledGaps as untitledGapRows,
+} from "./gapReader";
+
 const SEVERITIES = ["Critical", "Material", "Minor", "Scope limit"] as const;
-type Severity = (typeof SEVERITIES)[number];
-type GapRecord = {
-  line: number;
-  title: string;
-  severity: string | null;
-  details: string;
-  area: string | null;
-};
-type GapItem = { entry: OutputEntry; section: Section; gap: GapRecord };
-type UntitledGap = { entry: OutputEntry; line: number };
+type Severity = GapReaderSeverity;
 
-const LEGACY_SEVERITIES: readonly [Severity, RegExp][] = [
-  ["Critical", /\bcritical\b/i],
-  ["Material", /\b(?:material|high)\b/i],
-  ["Scope limit", /\b(?:scope|use limitation|use restriction|boundary|decision limitation)\b/i],
-  ["Minor", /\b(?:minor|low|medium)\b/i],
-];
+const rowsOf = (entries: OutputEntry[], module?: string) =>
+  registerGapRows(readGaps(entries, { module }));
 
-/** Spec 3.2(2): the first rule that matches; where none does, Minor (the written word is in the pane). */
-export function gapSeverity(raw: string | null): Severity {
-  return LEGACY_SEVERITIES.find(([, pattern]) => pattern.test(raw ?? ""))?.[0] ?? "Minor";
-}
-
-const INLINE =
-  /^(Critical|Material|High|Scope limit(?:ation)?|Scope|Use limitation|Use restriction|Boundary|Decision limitation|Minor|Medium|Low)(?: severity)?:\s*/i;
-const SEVERITY_FIELD = /\bSeverity:\s*([^.\n]+)(?:\.|$)/i;
-const BARE_ID = /^(?:[A-Z]{1,4}-?\d+[a-z]?|[A-Z0-9]+(?:-[A-Z0-9]+)+-\d+|G[A-Z]{5,})$/;
-const EMPTY = /^(?:[-–—]|none|no|nil|n\/?a|n\.a\.|not stated)\.?$/i;
-const hasWords = (value: string) => Boolean(value.trim()) && !EMPTY.test(value.trim());
-
-function tableGapRecords(block: Table) {
-  const rows: GapRecord[] = [];
-  const untitled: number[] = [];
-  const headers = block.headers.map((header) => header.trim().toLowerCase());
-  if (headers.includes("earlier ref") && headers.includes("current ref")) return { rows, untitled };
-  const severity = headers.findIndex((header) => /\bseverity\b/.test(header));
-  const area = headers.findIndex((header) => /^(?:area|category|type)$/.test(header));
-  const explicitTitle = headers.findIndex((header) => /^(?:gap )?title$/.test(header));
-  const title =
-    explicitTitle >= 0
-      ? explicitTitle
-      : headers.findIndex((header) =>
-          /^(?:gap(?: or restriction| description)?|issue|item|shortfall|risk|missing(?: item)?)$/.test(
-            header,
-          ),
-        );
-  const description = headers.findIndex(
-    (header, index) =>
-      index !== title &&
-      /^(?:what (?:is|was|could|cannot|remains) |description$|gap description$|(?:missing|unresolved) (?:data|evidence|item)$)/.test(
-        header,
-      ),
-  );
-  // Comparison and contextual tables may sit in Gaps without containing gap records.
-  if (title < 0 && severity < 0 && description < 0) return { rows, untitled };
-  for (const row of block.rows) {
-    const cell = (index: number) => row.cells[index]?.trim() ?? "";
-    const own = cell(title);
-    const hasId = BARE_ID.test(own);
-    const titleIndex = hasId || title < 0 ? description : title;
-    const authored = cell(titleIndex);
-    const rawSeverity = cell(severity) || null;
-    // A published no-gap sentinel can still carry explanatory text in its other cells.
-    if (/^(?:none|no|nil)\.?$/i.test(own) && !rawSeverity) continue;
-    const prefix = rawSeverity === null ? INLINE.exec(authored) : null;
-    const words = prefix ? authored.slice(prefix[0].length) : authored;
-    if (!hasWords(words) || BARE_ID.test(words)) {
-      if (row.cells.some(hasWords)) untitled.push(row.line);
-      continue;
-    }
-    const typedArea =
-      cell(area) ||
-      (headers[severity] === "type / severity"
-        ? rawSeverity?.match(/^(.+?)\s+[/]\s+/)?.[1]
-        : undefined);
-    rows.push({
-      line: row.line,
-      title: hasId ? `${own} · ${words}` : words,
-      severity: rawSeverity ?? prefix?.[1] ?? null,
-      area: hasWords(typedArea ?? "") ? (typedArea ?? null) : null,
-      details: block.headers
-        .flatMap((header, index) =>
-          index !== titleIndex && index !== title && index !== severity && cell(index)
-            ? [`${header}: ${cell(index)}`]
-            : [],
-        )
-        .join("\n"),
-    });
-  }
-  return { rows, untitled };
-}
-
-function proseGap(text: string, line: number): GapRecord | null {
-  const { body } = readFinding(text);
-  const written = body.trim().replace(/^[-*]\s+/, "");
-  if (!hasWords(written)) return null;
-  const prefix = INLINE.exec(written);
-  const field = SEVERITY_FIELD.exec(written);
-  const title = prefix
-    ? written.slice(prefix[0].length)
-    : field
-      ? written.slice(0, field.index).trimEnd()
-      : written;
-  return hasWords(title)
-    ? {
-        line,
-        title,
-        details: written,
-        severity: prefix?.[1] ?? field?.[1]?.trim() ?? null,
-        area: null,
-      }
-    : null;
-}
-
-function gapRecords(blocks: Section["blocks"]) {
-  const rows: GapRecord[] = [];
-  const untitled: number[] = [];
-  for (const block of blocks) {
-    if (block.type === "text") {
-      const gap = proseGap(block.text, block.line);
-      if (gap) rows.push(gap);
-    } else if (block.type === "table") {
-      const parsed = tableGapRecords(block);
-      for (const gap of parsed.rows) rows.push(gap);
-      for (const line of parsed.untitled) untitled.push(line);
-    }
-  }
-  return { rows, untitled };
-}
-
-export function hasRecordedGap(blocks: Section["blocks"]) {
-  return gapRecords(blocks).rows.length > 0;
-}
-
-function gapSections(entry: OutputEntry) {
-  return classifySections(entry.sections)
-    .filter(({ role }) => role === "gaps")
-    .map(({ section }) => ({ entry, section, parsed: gapRecords(section.blocks) }));
-}
-
-/** Every authored gap row, including alternate saved handoffs. */
-export function collectGaps(entries: OutputEntry[], module?: string): GapItem[] {
-  return entries
-    .filter(({ output }) => !module || output.module === module)
-    .flatMap(gapSections)
-    .flatMap(({ entry, section, parsed }) => parsed.rows.map((gap) => ({ entry, section, gap })));
-}
-
-export function untitledGapRows(entries: OutputEntry[], module?: string): UntitledGap[] {
-  return entries
-    .filter(({ output }) => !module || output.module === module)
-    .flatMap(gapSections)
-    .flatMap(({ entry, parsed }) => parsed.untitled.map((line) => ({ entry, line })));
-}
-
-function tally(items: GapItem[]) {
-  return items.reduce(
-    (counts, { gap }) => {
-      counts[gapSeverity(gap.severity)] += 1;
-      return counts;
-    },
-    { Critical: 0, Material: 0, Minor: 0, "Scope limit": 0 },
-  );
-}
-
-function ordered(items: GapItem[]) {
-  const rank = ({ gap }: GapItem) => SEVERITIES.indexOf(gapSeverity(gap.severity));
+function ordered(items: RegisterGapRow[]) {
+  const rank = ({ severity }: RegisterGapRow) => SEVERITIES.indexOf(severity);
   return [...items].sort((left, right) => rank(left) - rank(right));
 }
 
-export function GapCounts({ items }: { items: GapItem[] }) {
-  const counts = tally(items);
+export function GapCounts({ items }: { items: RegisterGapRow[] }) {
+  const counts = gapCounts(items);
   return (
     <StatsStrip
       label="Gaps by severity"
@@ -198,24 +44,24 @@ export function GapCounts({ items }: { items: GapItem[] }) {
   );
 }
 
-function GapSource({ folder, item }: { folder: string; item: GapItem }) {
-  const { entry, gap } = item;
+function GapSource({ folder, item }: { folder: string; item: RegisterGapRow }) {
+  const { entry, line, reason } = item;
   return (
     <PublishedSource
-      href={evidencePath(folder, entry, gap.line)}
-      name={gap.title}
-      linkLabel={`Show sources for ${gap.title}`}
+      href={evidencePath(folder, entry, line)}
+      name={reason}
+      linkLabel={`Show sources for ${reason}`}
     >
       Open handoff line
     </PublishedSource>
   );
 }
 
-function highestGaps(items: GapItem[]) {
+function highestGaps(items: RegisterGapRow[]) {
   const seen = new Set<string>();
   return ordered(items)
-    .filter(({ gap }) => {
-      const title = gap.title
+    .filter(({ reason }) => {
+      const title = reason
         .replace(/^[A-Z]{1,4}-?\d+[a-z]? · /, "")
         .replace(/\s+/g, " ")
         .trim()
@@ -230,7 +76,7 @@ function highestGaps(items: GapItem[]) {
 type GapProps = { run: PublishedRun; entries: OutputEntry[]; module?: string };
 
 export function GapSummary({ run, entries, module }: GapProps) {
-  const items = collectGaps(entries, module);
+  const items = rowsOf(entries, module);
   const highest = highestGaps(items);
   return (
     <Tile span={12} label="Gaps summary" title="Highest gaps" className="cs-mod-card">
@@ -238,17 +84,15 @@ export function GapSummary({ run, entries, module }: GapProps) {
       {highest.length > 0 ? (
         <ol className="divide-y divide-border-hairline">
           {highest.map((item) => {
-            const { entry, gap } = item;
+            const { entry, line, reason, severity } = item;
             return (
               <li
-                key={`${entry.output.id}:${String(gap.line)}`}
+                key={`${entry.output.id}:${String(line)}`}
                 className="flex min-w-0 items-start gap-3 py-2 text-small"
               >
-                <span className="w-24 shrink-0 font-medium text-text-primary">
-                  {gapSeverity(gap.severity)}
-                </span>
+                <span className="w-24 shrink-0 font-medium text-text-primary">{severity}</span>
                 <span className="line-clamp-1 min-w-0 flex-1 wrap-anywhere text-text-primary">
-                  {richParts(readerText(gap.title, run.pathway))}
+                  {richParts(readerText(reason, run.pathway))}
                 </span>
                 <GapSource folder={run.folder} item={item} />
               </li>
@@ -271,7 +115,7 @@ function GapGrid({
   onFilter,
   pathway,
 }: {
-  items: GapItem[];
+  items: RegisterGapRow[];
   modules: string[];
   filter: GapFilter | null;
   onFilter: (filter: GapFilter | null) => void;
@@ -296,7 +140,7 @@ function GapGrid({
         <tbody>
           {modules.map((id) => {
             const name = moduleName(id, pathway);
-            const counts = tally(items.filter(({ entry }) => entry.output.module === id));
+            const counts = gapCounts(items.filter((row) => row.module === id));
             return (
               <tr key={id} className="border-t border-border-hairline">
                 <th scope="row" className="px-4 py-2 font-medium">
@@ -331,7 +175,7 @@ function GapGrid({
 
 const GAP_COLUMNS = ["Severity", "Gap", "Module", "Area", "Trace"];
 
-function GapLedger({ run, items }: { run: PublishedRun; items: GapItem[] }) {
+function GapLedger({ run, items }: { run: PublishedRun; items: RegisterGapRow[] }) {
   if (!items.length)
     return <p className="text-small text-text-secondary">No gaps for this selection.</p>;
   return (
@@ -349,18 +193,20 @@ function GapLedger({ run, items }: { run: PublishedRun; items: GapItem[] }) {
         </thead>
         <tbody>
           {items.map((item) => {
-            const { entry, gap } = item;
+            const { entry, line, reason, severity, affected, area } = item;
             return (
               <tr
-                key={`${entry.output.id}:${String(gap.line)}`}
+                key={`${entry.output.id}:${String(line)}`}
                 className="border-t border-border-hairline align-top"
               >
-                <td className="px-4 py-3">{gapSeverity(gap.severity)}</td>
+                <td className="px-4 py-3">{severity}</td>
                 <th scope="row" className="px-4 py-3 font-medium">
-                  {richParts(readerText(gap.title, run.pathway))}
+                  {richParts(readerText(reason, run.pathway))}
                 </th>
                 <td className="px-4 py-3">{handoffName(entry, run.pathway)}</td>
-                <td className="px-4 py-3">{gap.area ? readerText(gap.area, run.pathway) : "—"}</td>
+                <td className="px-4 py-3">
+                  {(area ?? affected) ? readerText(area ?? affected ?? "", run.pathway) : "—"}
+                </td>
                 <td className="px-4 py-2">
                   <GapSource folder={run.folder} item={item} />
                 </td>
@@ -421,15 +267,12 @@ function ModuleLimitations({ run, entries, module }: GapProps) {
 
 export function EvidenceGaps({ run, entries, module }: GapProps) {
   const [filter, setFilter] = useState<GapFilter | null>(null);
-  const items = collectGaps(entries, module);
+  const items = rowsOf(entries, module);
   const modules = [...new Set(entries.map(({ output }) => output.module))].filter(
     (id) => !module || id === module,
   );
   const shown = filter
-    ? items.filter(
-        ({ entry, gap }) =>
-          entry.output.module === filter.module && gapSeverity(gap.severity) === filter.severity,
-      )
+    ? items.filter((row) => row.module === filter.module && row.severity === filter.severity)
     : items;
   return (
     <>

@@ -2,7 +2,7 @@ import { readParagraph, type OutputEntry, type Row, type Table } from "../../pub
 import { bottomLine } from "../overview/read";
 import { readCell } from "./kit/numbers";
 import { IN_EVIDENCE, reasonText, safeText as readerSafe } from "./kit/reader";
-import { allTables, rowLabelled, tableUnder } from "./kit/tables";
+import { allTables, rowLabelled } from "./kit/tables";
 import { mapOf } from "./read";
 
 /** A handoff's words for a working page; null when they name a source (the trace control has it). */
@@ -295,17 +295,6 @@ export function issues(entry: OutputEntry): Issues {
 
 // ---------------------------------------------------------------------------------------------
 // Clearance verdict
-
-/** Exact counts from the review's own confidence table, including explicit zeros. */
-export function writtenCounts(entry: OutputEntry) {
-  const table = tableUnder(entry, "Confidence inputs");
-  if (table?.headers.join("|") !== "Input|Value") return [];
-  return KNOWN_SEVERITY.flatMap((severity) => {
-    const row = rowLabelled(table, severity);
-    const value = row?.cells[1]?.trim();
-    return row && value && /^\d+$/.test(value) ? [{ severity, value, line: row.line }] : [];
-  });
-}
 
 export type Shape = "filled" | "half" | "slash" | "ring";
 
