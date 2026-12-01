@@ -51,7 +51,10 @@ function stubWidth(drawer: boolean): (next: boolean) => void {
  * stands in for that, so a test sees the focus a browser would leave.
  */
 function focusIgnoresInert() {
-  const real = HTMLElement.prototype.focus;
+  const real: (this: HTMLElement, options?: FocusOptions) => void = Reflect.get(
+    HTMLElement.prototype,
+    "focus",
+  );
   vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
     this: HTMLElement,
     options?: FocusOptions,
@@ -842,8 +845,9 @@ describe("R16-14 (third round): the drawer hands focus on in a browser, has a ba
     await openA();
     const backdrops = document.querySelectorAll(".cs-cov-backdrop");
     expect(backdrops).toHaveLength(1);
-    expect(backdrops[0]!.closest("[inert]")).toBeNull();
-    expect(backdrops[0]!.getAttribute("aria-hidden")).toBe("true");
+    const [backdrop] = backdrops;
+    expect(backdrop?.closest("[inert]")).toBeNull();
+    expect(backdrop?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("has no backdrop at 1440 and over", async () => {
@@ -899,13 +903,13 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
     const row = await rowOf("Issuer A");
-    const headers = screen.getAllByRole("columnheader").map((item) => item.textContent ?? "");
-    const cell = row.querySelectorAll("td")[
+    const headers = screen.getAllByRole("columnheader").map((item) => item.textContent);
+    const cell = cellsOf(row)[
       headers.findIndex((item) => item.startsWith("Δ Net lev YoY"))
     ] as HTMLElement;
     const words = "computed from FY2024 4.50x and FY2023 5.00x";
     expect(cell.querySelector("[title]")?.getAttribute("title")).toContain(words);
-    expect(cell.textContent).toContain(`${words}`);
+    expect(cell.textContent).toContain(words);
     expect(within(cell).getByText(/^c$/, { selector: "sup" })).toBeTruthy();
   });
 
@@ -913,7 +917,7 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
     serve(revenue());
     render(<Coverage />);
     await rowOf("Issuer A");
-    const text = document.body.textContent ?? "";
+    const text = document.body.textContent;
     expect(text.split("Δ = the change from a year earlier").length - 1).toBe(1);
   });
 
@@ -926,7 +930,7 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
     const names = screen
       .getAllByRole("link")
       .map((item) => item.textContent)
-      .filter((text) => text?.startsWith("Issuer"));
+      .filter((text) => text.startsWith("Issuer"));
     expect(names).toEqual(["Issuer B", "Issuer A", "Issuer C"]);
   });
 });
@@ -960,15 +964,8 @@ describe("B5: the scatter caption counts what it plots, what is in another unit 
 
 describe("B6: one agency's chips follow its scale", () => {
   it("lists Moody's Ba1, Ba3, B1, B3", async () => {
-    const moodys = (symbol: string): Rating =>
-      ({
-        composite: "B",
-        bucket: "B",
-        source: "market",
-        instrument: null,
-        unmapped: [],
-        agencies: [{ agency: "Moody's", rating: symbol, date: "2026-11-30" }],
-      }) as unknown as Rating;
+    const moodys = (symbol: string) =>
+      rating("B", "B", [{ agency: "Moody's", rating: symbol, date: "2026-11-30" }]);
     serve(
       build(["a", "b", "c", "d"], [], {
         ratings: { a: moodys("B1"), b: moodys("Ba1"), c: moodys("B3"), d: moodys("Ba3") },
