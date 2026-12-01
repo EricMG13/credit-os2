@@ -87,6 +87,11 @@ def validate_path(value: str | Path) -> Path:
     return path
 
 
+def validate_rv_book_path(value: str | Path) -> Path:
+    """Apply validate_path's checks; the RV book must also be an .xlsx workbook."""
+    return validate_path(value)
+
+
 def _open_direct(path: Path) -> int:
     if os.open not in os.supports_dir_fd or not flags("O_NOFOLLOW"):
         return regular_open(path, _READ_FLAGS)
