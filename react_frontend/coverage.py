@@ -14,10 +14,11 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT, STATED_GAP
+from deploy_workflow.credit_os.handoff_fields import STATED_GAP
 from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
+from deploy_workflow.prose_checks import without_lead_lines
 from deploy_workflow.signal.store import StoreError
 from react_frontend import coverage_market, coverage_peers, coverage_periods, coverage_typed
 from react_frontend import market as market_desk
@@ -167,7 +168,7 @@ def _cell(
 
 
 def _number(text: str) -> float | None:
-    return float(text.replace(",", "")) if PLAIN_AMOUNT.fullmatch(text) else None
+    return coverage_typed.number(text)
 
 
 def _slug(*parts: str) -> str:
@@ -285,8 +286,9 @@ def _summary_facts(
 
 def _passage(block: dict[str, Any]) -> dict[str, Any]:
     """A paragraph or list item without its marker, its `Basis:` line kept apart."""
-    lines = block["text"].split("\n")
-    basis = lines.pop()[7:] if lines[-1].startswith("Basis: ") else None
+    written = without_lead_lines(list(enumerate(block["text"].split("\n"), 1)))
+    lines = [line for _, line in written]
+    basis = lines.pop()[7:] if lines and lines[-1].startswith("Basis: ") else None
     text = _BULLET_LEAD.sub("", " ".join(lines).strip())
     fact = {"period": None, "row": None, "text": text, "at": None, "line": block["line"]}
     return fact if basis is None else {**fact, "basis": basis}

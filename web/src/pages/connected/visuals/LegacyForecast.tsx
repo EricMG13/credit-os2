@@ -22,6 +22,8 @@ import {
 } from "./scenarioPeriods";
 
 interface GridColumn {
+  caseKey?: string;
+  writtenGroup?: string;
   label: string;
   group: string;
   start: string;
@@ -29,6 +31,8 @@ interface GridColumn {
 }
 
 interface GridRow {
+  id?: string;
+  writtenUnit?: string;
   kind?: string;
   label: string;
   band: string;
@@ -46,6 +50,7 @@ export function gridOf(raw: unknown): Grid | null {
   const columns = items(data.columns).map((rawColumn) => {
     const column = record(rawColumn);
     return {
+      caseKey: word(column.case) || undefined,
       label: word(column.label),
       group: word(column.group),
       start: word(column.start),
@@ -56,6 +61,7 @@ export function gridOf(raw: unknown): Grid | null {
   const rows = items(data.rows).map((rawRow) => {
     const row = record(rawRow);
     return {
+      id: word(row.id) || undefined,
       label: word(row.label),
       band: word(row.band),
       kind: word(row.kind),

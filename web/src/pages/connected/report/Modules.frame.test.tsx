@@ -106,10 +106,7 @@ it("draws the frame in reading order: header, findings beside the counter, limit
     if (at)
       expect(order[at - 1]?.compareDocumentPosition(item)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   const header = screen.getByRole("region", { name: "Fundamental credit" });
-  expect(within(header).getByText("The credit is sound but thin.")).not.toBeVisible();
-  within(header)
-    .getAllByText("Bottom line", { selector: "summary" })
-    .forEach((summary) => fireEvent.click(summary));
+  expect(within(header).getByText("The credit is sound but thin.")).toBeVisible();
   expect(within(header).getByText("The credit is sound but thin.")).toBeVisible();
   expect(within(header).getByText("Cover is the risk.")).toBeVisible();
   expect(within(header).getByText("Credit · stage 3 of 5")).toBeVisible();
@@ -186,7 +183,6 @@ it("draws a blocked module as not assessable with the reason as written", () => 
   const header = screen.getByRole("region", { name: "Fundamental credit" });
   expect(header).toHaveClass("border-dashed");
   expect(within(header).getByText("Not assessable")).toBeVisible();
-  fireEvent.click(within(header).getByText("Bottom line", { selector: "summary" }));
   expect(
     within(header).getByText("Not assessable: the executed documents were not supplied."),
   ).toBeVisible();

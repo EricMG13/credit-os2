@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { entry, table } from "../overview/rows.fixture";
-import { RatingsLead } from "./cp2h";
-import { bottomLine, leadProps, tableSection } from "./lead.fixture";
+import { bottomLine, EVENT_HEADERS, tableSection } from "./lead.fixture";
+import { ratingsPage } from "./ratings.fixture";
 
 afterEach(cleanup);
 
-// No CP-2H handoff is retained: both tables are built from the contract (chart-data header and T2R.1 columns).
+// Independent contract examples for the trigger table and rating register.
 const TRIGGERS = [
   "Agency",
   "Trigger",
@@ -25,6 +25,7 @@ const REGISTER = [
   "source",
   "locator",
   "status",
+  "Notches to next trigger",
 ];
 
 function ratings(options: { triggers?: string[][]; register?: string[][]; gap?: string } = {}) {
@@ -86,6 +87,7 @@ const REGISTER_ROWS = [
     "Release",
     "p.1",
     "Current",
+    "1",
   ],
   [
     "Synthetic Agency B",
@@ -96,299 +98,212 @@ const REGISTER_ROWS = [
     "Release",
     "p.2",
     "Current",
+    "0",
   ],
 ];
 
-it("groups the trigger bullets by agency with each value as written, and gives a table view", () => {
-  render(<RatingsLead {...leadProps(ratings({ triggers: TRIGGER_ROWS }))} />);
-  const tile = screen.getByRole("region", { name: "Rating triggers" });
-  const groupA = within(tile).getByRole("group", { name: "Synthetic Agency A" });
-  expect(within(groupA).getByText("Net leverage")).toBeVisible();
+const TITLES = [
+  "Rating register",
+  "Rating triggers",
+  "Rating dates",
+  "Findings",
+  "Statements and records",
+];
+const slots = () =>
+  screen
+    .getAllByRole("region")
+    .map((region) => region.getAttribute("aria-label"))
+    .filter((title) => title !== null && TITLES.includes(title));
+
+it("draws trigger ladders by agency on the same axis for a shared unit", () => {
+  const later = [
+    "Synthetic Agency C",
+    "Maximum leverage",
+    "6.5",
+    "9.1",
+    "Passes at or below",
+    "x",
+    "",
+  ];
+  render(ratingsPage(ratings({ triggers: [...TRIGGER_ROWS, later] })));
+  expect(slots()).toEqual(TITLES);
+  const trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
+  const agencyA = within(trigger.getByRole("group", { name: "Synthetic Agency A" }));
+  const agencyB = within(trigger.getByRole("group", { name: "Synthetic Agency B" }));
+  const agencyC = within(trigger.getByRole("group", { name: "Synthetic Agency C" }));
+  const first = agencyA.getByRole("img", {
+    name: /Net leverage: 6.10x against a threshold of 6.50x/,
+  });
+  const last = agencyC.getByRole("img", {
+    name: /Maximum leverage: 9.10x against a threshold of 6.50x/,
+  });
+  const mark = (node: HTMLElement) =>
+    (node.querySelector("[data-threshold]") as HTMLElement).style.left;
+  expect(mark(first)).toBe("65%");
+  expect(mark(last)).toBe(mark(first));
+  expect(first.querySelector("[data-threshold]")?.previousElementSibling).toHaveClass("bg-chart-1");
   expect(
-    within(groupA).getByRole("img", { name: /Net leverage: 6.1x against a threshold of 6.5x/ }),
+    agencyB.getByRole("img", { name: /FFO \/ debt: 12.0% against a threshold of 10.0%/ }),
   ).toBeVisible();
-  expect(within(groupA).getByText("Passes at or below")).toBeVisible();
-  expect(within(tile).getByRole("group", { name: "Synthetic Agency B" })).toBeVisible();
-  expect(within(groupA).getAllByRole("link", { name: /Source for/ })[0]).toHaveAttribute(
+  expect(agencyA.getByText("Passes at or below")).toBeVisible();
+  expect(agencyA.getByRole("link", { name: "Source for Net leverage" })).toHaveAttribute(
     "href",
-    expect.stringContaining("#evidence/"),
+    expect.stringMatching(/-7$/),
   );
-  fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
-  expect(within(tile).getAllByRole("cell", { name: "Passes at or above" })[0]).toBeVisible();
+  expect(agencyA.getByText("–")).toBeVisible();
+  expect(agencyA.queryByText(/Cover not split|Synthetic\./i)).toBeNull();
+  expect(agencyA.getAllByRole("img")).toHaveLength(1);
+  fireEvent.click(trigger.getByRole("button", { name: "Table" }));
+  expect(trigger.getByRole("cell", { name: "Not supplied: cover not split" })).toBeVisible();
 });
 
-// Colour-signal-build ruling R1: CP-2H's bullets stay blue (its file is not part of that build).
-it("keeps the trigger bars in the primary blue", () => {
-  const { container } = render(<RatingsLead {...leadProps(ratings({ triggers: TRIGGER_ROWS }))} />);
-  const bars = container.querySelectorAll("[data-threshold]");
-  expect(bars.length).toBeGreaterThan(0);
-  for (const bar of bars) expect(bar.previousElementSibling).toHaveClass("bg-chart-1");
-});
-
-it("gives the reason, not a bar or a zero, for a trigger the module did not supply", () => {
-  render(<RatingsLead {...leadProps(ratings({ triggers: TRIGGER_ROWS }))} />);
-  const groupA = within(screen.getByRole("region", { name: "Rating triggers" })).getByRole(
-    "group",
-    {
-      name: "Synthetic Agency A",
-    },
-  );
-  expect(within(groupA).getByText("Interest cover")).toBeVisible();
-  expect(within(groupA).getByText("Cover not split")).toBeVisible();
-  expect(within(groupA).getAllByRole("img")).toHaveLength(1);
-  expect(within(groupA).queryByText("0")).toBeNull();
-});
-
-it("draws the rating register as written, with outlook as a word", () => {
-  render(
-    <RatingsLead {...leadProps(ratings({ triggers: TRIGGER_ROWS, register: REGISTER_ROWS }))} />,
-  );
-  const tile = screen.getByRole("region", { name: "Rating register" });
-  expect(within(tile).getByText("BB-")).toBeVisible();
-  expect(within(tile).getByText("Negative watch")).toBeVisible();
-  expect(within(tile).getByText("Synthetic Issuer")).toBeVisible();
-  expect(within(tile).getByText("Ba3")).toBeVisible();
-  // One trace per register row, and the figure's own.
-  expect(within(tile).getAllByRole("link", { name: /Source for Synthetic/ })).toHaveLength(2);
-  expect(within(tile).getByRole("link", { name: "Source for Rating register" })).toBeVisible();
-});
-
-it("says why when the triggers are a stated gap or the tables are absent", () => {
-  render(<RatingsLead {...leadProps(ratings({ gap: "no agency trigger stated" }))} />);
-  // A chart the module declared undrawn is stated once, with its reason, in the module's limitations
-  // (the frame; see cp2hReal.test.tsx): the lead does not state it again.
-  expect(screen.queryByRole("region", { name: "Rating triggers" })).toBeNull();
-  const register = screen.getByRole("region", { name: "Rating register" });
-  expect(within(register).getByText("This page could not read the rating history.")).toBeVisible();
-  expect(register.textContent).not.toMatch(/Built from the module's contract/);
-  cleanup();
-  render(<RatingsLead {...leadProps(ratings())} />);
+it("places agencies in columns with scope, outlook, date and explicitly stated notches", () => {
+  render(ratingsPage(ratings({ triggers: TRIGGER_ROWS, register: REGISTER_ROWS })));
+  expect(slots()).toEqual(TITLES);
+  const register = within(screen.getByRole("region", { name: "Rating register" }));
+  const agencyA = within(register.getByRole("region", { name: "Synthetic Agency A" }));
+  const agencyB = within(register.getByRole("region", { name: "Synthetic Agency B" }));
+  for (const word of ["BB-", "Negative watch", "Synthetic Issuer", "30 Jun 2025"])
+    expect(agencyA.getByText(word)).toBeVisible();
+  expect(agencyA.getByText(/notch to next trigger/)).toHaveTextContent("1 notch to next trigger");
   expect(
-    within(screen.getByRole("region", { name: "Rating triggers" })).getByText(
-      "This page could not read rating triggers.",
+    agencyA.getByRole("link", { name: "Source for Synthetic Agency A · Synthetic Issuer" }),
+  ).toHaveAttribute("href", expect.stringMatching(/-32$/));
+  expect(agencyB.getByText("Ba3")).toBeVisible();
+  expect(agencyB.getByText(/notches to next trigger/)).toHaveTextContent(
+    "0 notches to next trigger",
+  );
+  expect(register.getByRole("link", { name: "Source for Rating register" })).toBeVisible();
+});
+
+it("keeps superseded and combined secondary ratings out of the agency columns", () => {
+  const old = [
+    "Synthetic Agency A",
+    "Synthetic Issuer",
+    "B+",
+    "Stable",
+    "2024-01-15",
+    "Release",
+    "p.1",
+    "Superseded",
+    "",
+  ];
+  const joint = ["Moody's/S&P", "Loan A", "Ba3 / BB-", "", "", "Release", "p.1", "Secondary", ""];
+  render(ratingsPage(ratings({ register: [old, joint, ...REGISTER_ROWS] })));
+  const register = within(screen.getByRole("region", { name: "Rating register" }));
+  const agencyA = within(register.getByRole("region", { name: "Synthetic Agency A" }));
+  expect(agencyA.getByText("BB-")).toBeVisible();
+  expect(agencyA.queryByText("B+")).toBeNull();
+  expect(register.queryByRole("region", { name: "Moody's/S&P" })).toBeNull();
+  fireEvent.click(register.getByText("Other rating records"));
+  expect(register.getByText("B+")).toBeVisible();
+  expect(register.getByText("Superseded")).toBeVisible();
+  expect(register.getByText("15 Jan 2024")).toBeVisible();
+  expect(register.getByText("Ba3 / BB-")).toBeVisible();
+  expect(register.getByText("Secondary")).toBeVisible();
+  fireEvent.click(register.getByRole("button", { name: "Table" }));
+  const raw = register.getAllByRole("row", { name: /^Synthetic Agency A/ })[0];
+  expect(raw).toHaveTextContent("2024-01-15");
+  expect(raw).toHaveTextContent("Superseded");
+  expect(register.getByRole("table")).not.toHaveTextContent(/p\.1|Release/);
+});
+
+it("preserves all slots for absence, a stated gap and a blocked handoff", () => {
+  const gap = ratings({ gap: "no agency trigger stated" });
+  const { rerender } = render(ratingsPage(gap));
+  expect(slots()).toEqual(TITLES);
+  let trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
+  expect(trigger.getByText("Value not available")).toBeVisible();
+  expect(trigger.queryByText(/no agency trigger stated/i)).toBeNull();
+  fireEvent.click(trigger.getByRole("button", { name: /Sources/ }));
+  expect(screen.getByRole("dialog")).toHaveTextContent(/no agency trigger stated/i);
+  fireEvent.click(screen.getByRole("button", { name: /Close/ }));
+  rerender(ratingsPage(ratings()));
+  expect(slots()).toEqual(TITLES);
+  for (const name of TITLES.slice(0, -1))
+    expect(
+      within(screen.getByRole("region", { name })).getByText("Value not available"),
+    ).toBeVisible();
+  rerender(
+    ratingsPage(entry("CP-2H", [], bottomLine("Not assessable: no agency rating was supplied."))),
+  );
+  expect(slots()).toEqual(TITLES);
+  trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
+  expect(trigger.queryByRole("img")).toBeNull();
+});
+
+it("keeps an unplaced rating date with the exact event trace", () => {
+  const made = ratings({ register: REGISTER_ROWS });
+  made.sections.push(
+    tableSection(
+      "Events: Ratings",
+      table(80, EVENT_HEADERS, [
+        [
+          "2025-03-31",
+          "day",
+          "2025-03-31",
+          "Example affirmation",
+          "Historical — affirmed",
+          "p.1",
+          "Rating",
+        ],
+        ["TBD", "unknown", "—", "Unplaced observation", "Historical — observed", "p.2", "Rating"],
+      ]),
     ),
+  );
+  render(ratingsPage(made));
+  const dates = within(screen.getByRole("region", { name: "Rating dates" }));
+  expect(dates.getByText("Example affirmation")).toBeVisible();
+  expect(dates.getByRole("list", { name: /rows not placed/ })).toHaveTextContent(
+    "Unplaced observation",
+  );
+  expect(dates.getByRole("link", { name: "Source for Unplaced observation" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-83$/),
+  );
+});
+
+it("holds compound reporting units and keeps signed or exact source values separate", () => {
+  const triggers = [
+    ["Synthetic Agency A", "Leverage per rating_report.pdf p. 2", "5.0x", "(12.3)", "", "x", "S."],
+    ["Synthetic Agency B", "FFO / debt", "12%", "15", "Minimum", "%", "S."],
+  ];
+  render(ratingsPage(ratings({ triggers })));
+  const trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
+  expect(trigger.getByRole("img", { name: /–12.30x against a threshold of 5.00x/ })).toBeVisible();
+  expect(
+    trigger.getByRole("img", { name: /FFO \/ debt: 15.0% against a threshold of 12.0%/ }),
   ).toBeVisible();
-});
-
-it("draws nothing for a blocked module", () => {
-  const { container } = render(
-    <RatingsLead
-      {...leadProps(
-        entry("CP-2H", [], bottomLine("Not assessable: no agency rating was supplied.")),
-      )}
-    />,
+  expect(screen.getByRole("region", { name: "Rating triggers" })).not.toHaveTextContent(
+    /rating_report|%%|xx/,
   );
-  expect(container).toBeEmptyDOMElement();
+  fireEvent.click(trigger.getByRole("button", { name: "Table" }));
+  expect(trigger.getByRole("cell", { name: "(12.3)" })).toBeVisible();
+  expect(trigger.getByRole("cell", { name: "5.0x" })).toBeVisible();
 });
 
-it("shows an empty trigger cell as missing in the table view, not a crash", () => {
+it("leaves a trigger without an agency unplotted and keeps the written numbers in Table", () => {
   render(
-    <RatingsLead
-      {...leadProps(
-        ratings({
-          triggers: [["Synthetic Agency A", "Net leverage", "6.5", "6.1", "", "x", "Synthetic."]],
-        }),
-      )}
-    />,
-  );
-  const tile = screen.getByRole("region", { name: "Rating triggers" });
-  fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
-  expect(within(tile).getByRole("row", { name: /^Net leverage/ })).toBeVisible();
-});
-
-it("draws a trigger's texts without source references and names a register row without an agency", () => {
-  render(
-    <RatingsLead
-      {...leadProps(
-        ratings({
-          triggers: [
-            [
-              "Synthetic Agency A",
-              "Leverage per rating_report.pdf p. 2",
-              "6.5",
-              "6.1",
-              "Per CP-2 view",
-              "x",
-              "Synthetic.",
-            ],
+    ratingsPage(
+      ratings({
+        triggers: [
+          [
+            "Not supplied: no agency was named",
+            "Net leverage",
+            "6.5",
+            "6.1",
+            "Maximum",
+            "x",
+            "Synthetic.",
           ],
-          register: [
-            ["", "Synthetic Issuer", "BB-", "Stable", "2025-06-30", "Release", "p.1", "Current"],
-          ],
-        }),
-      )}
-    />,
+        ],
+      }),
+    ),
   );
-  const tile = screen.getByRole("region", { name: "Rating triggers" });
-  expect(tile.textContent).not.toMatch(/rating_report|CP-2/);
-  fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
-  expect(tile.textContent).not.toMatch(/rating_report|CP-2/);
-  const register = screen.getByRole("region", { name: "Rating register" });
-  expect(within(register).getByRole("link", { name: "Source for Row 1" })).toBeVisible();
-});
-
-it("keeps each trigger's unit and basis in the table view, and one shared basis under the figure", () => {
-  render(<RatingsLead {...leadProps(ratings({ triggers: TRIGGER_ROWS }))} />);
-  const tile = screen.getByRole("region", { name: "Rating triggers" });
-  expect(within(tile).getByRole("heading", { level: 3 })).toHaveTextContent(/^Rating triggers$/);
-  expect(within(tile).getByText("Synthetic.")).toBeVisible();
-  fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
-  const row = within(tile).getByRole("row", { name: /^FFO \/ debt/ });
-  expect(
-    within(row)
-      .getAllByRole("cell")
-      .map((item) => item.textContent)
-      .slice(0, 6),
-  ).toEqual(["Synthetic Agency B", "10%", "12%", "Passes at or above", "%", "Synthetic."]);
-});
-
-// Review 3, P4: a cell that already carries its unit prints as written; a bare number takes it.
-it("prints a trigger cell with its unit once: 12%, (12.3x), 5.0x", () => {
-  render(
-    <RatingsLead
-      {...leadProps(
-        ratings({
-          triggers: [
-            [
-              "Synthetic Agency A",
-              "Net leverage",
-              "5.0x",
-              "(12.3)",
-              "Passes at or below",
-              "x",
-              "S.",
-            ],
-            ["Synthetic Agency B", "FFO / debt", "12%", "15", "Passes at or above", "%", "S."],
-          ],
-        }),
-      )}
-    />,
-  );
-  const tile = screen.getByRole("region", { name: "Rating triggers" });
-  expect(
-    within(tile).getByRole("img", {
-      name: /Net leverage: \(12\.3x\) against a threshold of 5\.0x\./,
-    }),
-  ).toBeVisible();
-  expect(
-    within(tile).getByRole("img", { name: /FFO \/ debt: 15% against a threshold of 12%\./ }),
-  ).toBeVisible();
-  expect(tile.textContent).not.toMatch(/%%|\)x|xx/);
-  fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
-  const leverage = within(tile).getByRole("row", { name: /^Net leverage/ });
-  expect(
-    within(leverage)
-      .getAllByRole("cell")
-      .map((item) => item.textContent)
-      .slice(0, 3),
-  ).toEqual(["Synthetic Agency A", "5.0x", "(12.3x)"]);
-  const ffo = within(tile).getByRole("row", { name: /^FFO/ });
-  expect(within(ffo).getAllByRole("cell")[1]).toHaveTextContent(/^12%$/);
-});
-
-// Review 3, P1: a superseded rating must not read as in force: every column of the register is drawn.
-it("draws each rating's effective date and status beside it, and every column in the table view", () => {
-  render(
-    <RatingsLead
-      {...leadProps(
-        ratings({
-          register: [
-            [
-              "Fitch",
-              "Senior notes",
-              "B+",
-              "Rating Watch Positive",
-              "2025-01-15",
-              "Release",
-              "p.1",
-              "Superseded",
-            ],
-            ...REGISTER_ROWS,
-          ],
-        }),
-      )}
-    />,
-  );
-  const tile = screen.getByRole("region", { name: "Rating register" });
-  const [fitch] = within(within(tile).getByRole("list", { name: "Rating register" })).getAllByRole(
-    "listitem",
-  );
-  if (!fitch) throw new Error("register row missing");
-  expect(within(fitch).getByText("B+")).toBeVisible();
-  expect(within(fitch).getByText("Superseded")).toBeVisible();
-  expect(within(fitch).getByText("2025-01-15")).toBeVisible();
-  expect(within(fitch).getByText("Rating Watch Positive")).toBeVisible();
-  expect(within(fitch).getByText("Senior notes")).toBeVisible();
-  fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
-  const row = within(tile).getByRole("row", { name: /^Fitch/ });
-  expect(
-    within(row)
-      .getAllByRole("cell")
-      .map((item) => item.textContent)
-      .slice(0, 5),
-  ).toEqual(["Senior notes", "B+", "Rating Watch Positive", "2025-01-15", "Superseded"]);
-  expect(tile.textContent).not.toMatch(/p\.1|Release/);
-});
-
-// Review 4, Q3(b): agency groups read as headings, with the agency's rating and outlook beside them.
-it("heads each agency's triggers with a heading and its rating and outlook from the register", () => {
-  render(
-    <RatingsLead {...leadProps(ratings({ triggers: TRIGGER_ROWS, register: REGISTER_ROWS }))} />,
-  );
-  const tile = screen.getByRole("region", { name: "Rating triggers" });
-  const groupA = within(tile).getByRole("group", { name: "Synthetic Agency A" });
-  const heading = within(groupA).getByRole("heading", { level: 4, name: "Synthetic Agency A" });
-  // A heading style distinct from the test names, a hairline above the group.
-  expect(heading).toHaveClass("text-h4");
-  expect(within(groupA).getByText("Net leverage")).not.toHaveClass("text-h4");
-  expect(groupA).toHaveClass("border-t", "border-border-hairline");
-  const chip = within(groupA).getByText("BB- · Negative watch");
-  expect(heading.parentElement).toContainElement(chip);
-  // The bullets sit beneath the heading.
-  expect(within(groupA).getByRole("list", { name: "Synthetic Agency A triggers" })).toBeVisible();
-  const groupB = within(tile).getByRole("group", { name: "Synthetic Agency B" });
-  expect(within(groupB).getByText("Ba3 · Stable")).toBeVisible();
-  // Review 4, Q5: the ratings stack in the column beside the triggers.
-  const register = screen.getByRole("region", { name: "Rating register" });
-  expect(register.parentElement).toHaveClass("lg:col-span-4", "flex-col");
-});
-
-it("draws no rating chip where the register states none for the agency, nor a superseded one", () => {
-  render(
-    <RatingsLead
-      {...leadProps(
-        ratings({
-          triggers: TRIGGER_ROWS,
-          register: [
-            [
-              "Synthetic Agency A",
-              "Synthetic Issuer",
-              "B+",
-              "Stable",
-              "2024-01-15",
-              "Release",
-              "p.1",
-              "Superseded",
-            ],
-            [
-              "Synthetic Agency A",
-              "Synthetic Issuer",
-              "BB-",
-              "",
-              "2025-06-30",
-              "Release",
-              "p.2",
-              "Current",
-            ],
-          ],
-        }),
-      )}
-    />,
-  );
-  const tile = screen.getByRole("region", { name: "Rating triggers" });
-  const groupA = within(tile).getByRole("group", { name: "Synthetic Agency A" });
-  expect(within(groupA).getByText("BB-")).toBeVisible();
-  expect(within(groupA).queryByText(/B\+/)).toBeNull();
-  const groupB = within(tile).getByRole("group", { name: "Synthetic Agency B" });
-  expect(groupB.querySelectorAll("[data-rating]")).toHaveLength(0);
+  const trigger = within(screen.getByRole("region", { name: "Rating triggers" }));
+  expect(trigger.getByRole("group", { name: "Agency not stated" })).toBeVisible();
+  expect(trigger.queryByRole("img")).toBeNull();
+  fireEvent.click(trigger.getByRole("button", { name: "Table" }));
+  expect(trigger.getByRole("cell", { name: "6.5" })).toBeVisible();
+  expect(trigger.getByRole("cell", { name: "6.1" })).toBeVisible();
 });

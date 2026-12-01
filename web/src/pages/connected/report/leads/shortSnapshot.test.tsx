@@ -1,10 +1,11 @@
 // Synthetic, built from the module contract (src/deploy_vii/methods/cpl10.md, the Key figures table
 // `Measure | Value | Period | Source`; src/deploy_vii/bindings/cpl10.py); not a real handoff —
 // unproven on a real run. CP-L10 has never run on a real case.
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { entry, section, table } from "../overview/rows.fixture";
-import { leadProps } from "./fixtures/load";
+import { sectionsOf } from "./markdown.fixture";
+import { renderSnapshotPage, SNAPSHOT_SHA } from "./shortSnapshot.fixture";
 import { readChangeScreen, readKeyFigures } from "./shortSnapshotData";
 import { ShortSnapshotLead } from "./shortSnapshot";
 
@@ -207,7 +208,9 @@ describe("shortSnapshotData: accounting negatives", () => {
     });
   });
 
-  it("prints a percent measure's change in percentage points, a multiple or money in its own unit", () => {
+  // Spec 1.2 changeText: a percentage changes in bps, a multiple in x; "pp" only where a module
+  // wrote one and it is quoted.
+  it("prints a percent measure's change in bps, a multiple or money in its own unit", () => {
     const [margin, bracket, money] = figuresOf([
       ["Operating margin", "18.4%", "FY2023", SOURCE],
       ["Operating margin", "17.2%", "FY2024", SOURCE],
@@ -216,32 +219,35 @@ describe("shortSnapshotData: accounting negatives", () => {
       ["Liquidity", "USD 1,050m", "FY2023", SOURCE],
       ["Liquidity", "USD 1,200m", "FY2024", SOURCE],
     ]);
-    expect(margin?.change).toMatchObject({ text: "-1.2", size: "1.2 percentage points", sign: -1 });
-    expect(bracket?.change).toMatchObject({ size: "0.4 percentage points", sign: -1 });
+    expect(margin?.change).toMatchObject({
+      text: "-1.2",
+      growth: { inline: "–120bps YoY", grid: "(120bps) YoY" },
+      sign: -1,
+    });
+    expect(bracket?.change).toMatchObject({ growth: { inline: "–40bps YoY" }, sign: -1 });
     expect(money?.change).toMatchObject({ size: "USD 150m", tone: "better" });
   });
 
-  it("writes the percent change as percentage points in the strip and the table view, never as a bare %", () => {
-    render(
-      <ShortSnapshotLead
-        {...leadProps(
-          snapshot([
-            ["Operating margin", "18.4%", "FY2023", SOURCE],
-            ["Operating margin", "17.2%", "FY2024", SOURCE],
-          ]),
-        )}
-      />,
+  // Spec 1.2 changeText: `51.6% → 52.6%` is drawn `+100bps YoY`; a table has parentheses (A-1).
+  it("writes the percent change in bps in the strip and the table view, never as a bare %", () => {
+    renderSnapshotPage(
+      snapshot([
+        ["Operating margin", "18.4%", "FY2023", SOURCE],
+        ["Operating margin", "17.2%", "FY2024", SOURCE],
+      ]),
     );
-    const margin = cell("Operating margin, FY2024");
-    expect(margin?.querySelector('[data-part="change"]')).toHaveTextContent(
-      /^−1\.2 percentage points$/,
+    const margin = cell("Operating margin, FY24");
+    expect(margin?.querySelector('[data-part="change"]')).toHaveTextContent(/^–120bps YoY$/);
+    expect(margin?.querySelector("svg[role=img]")?.getAttribute("aria-label")).toBe(
+      "Operating margin: 18.4% in FY23, 17.2% in FY24",
     );
-    expect(margin?.querySelector("svg")?.getAttribute("aria-label")).toBe(
-      "Operating margin: 18.4% in FY2023, 17.2% in FY2024",
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Key figures" })).getByRole("button", {
+        name: "Table",
+      }),
     );
-    fireEvent.click(screen.getByRole("button", { name: /Table view/ }));
-    expect(document.body.textContent).toContain("−1.2 percentage points");
-    expect(document.body.textContent).not.toMatch(/−1\.2%/);
+    expect(document.body.textContent).toContain("(120bps) YoY");
+    expect(document.body.textContent).not.toMatch(/[−–]1\.2%|percentage points/);
   });
 
   it("keeps the positive control: 2.9x to 3.3x is +0.4x, better", () => {
@@ -267,35 +273,35 @@ describe("shortSnapshotData: accounting negatives", () => {
       current: { text: "(3.3)x" },
     });
     expect(pct).toMatchObject({
-      change: { text: "-0.4", size: "0.4 percentage points", sign: -1, tone: "none" },
+      // Spec 1.2 changeText: a percentage changes in bps.
+      change: { text: "-0.4", growth: { inline: "–40bps YoY" }, sign: -1, tone: "none" },
       marks: { suffix: "%" },
       current: { text: "(3.3%)" },
     });
     expect(other?.change).toMatchObject({ text: "-4", sign: -1, tone: "none" });
   });
 
-  it("draws the ruler without brackets in its ticks, the change as -0.4x with no word, the figures as written", () => {
-    render(
-      <ShortSnapshotLead
-        {...leadProps(
-          snapshot([
-            ["Interest cover", "(2.9x)", "FY2023", SOURCE],
-            ["Interest cover", "(3.3x)", "FY2024", SOURCE],
-            ["Free cash flow", "(1,158)", "FY2023", SOURCE],
-            ["Free cash flow", "(1,160)", "FY2024", SOURCE],
-          ]),
-        )}
-      />,
+  it("draws the ruler without brackets in its ticks, the change as -0.40x with no word, the figures as written", () => {
+    renderSnapshotPage(
+      snapshot([
+        ["Interest cover", "(2.9x)", "FY2023", SOURCE],
+        ["Interest cover", "(3.3x)", "FY2024", SOURCE],
+        ["Free cash flow", "(1,158)", "FY2023", SOURCE],
+        ["Free cash flow", "(1,160)", "FY2024", SOURCE],
+      ]),
     );
-    const cover = document.querySelector('li[data-figure="Interest cover, FY2024"]');
-    expect(cover).toHaveTextContent("(3.3x)");
-    expect(cover?.querySelector('[data-part="change"]')).toHaveTextContent(/^−0\.4x$/);
-    expect(cover).toHaveTextContent("from (2.9x) in FY2023");
-    const ticks = [...(cover?.querySelectorAll("svg text") ?? [])].map((t) => t.textContent);
+    const cover = document.querySelector('li[data-figure="Interest cover, FY24"]');
+    expect(cover).toHaveTextContent("(3.30x)");
+    // Spec 1.2 changeText: a multiple changes at two places with its period word (`+0.26x YoY`).
+    expect(cover?.querySelector('[data-part="change"]')).toHaveTextContent(/^–0\.40x YoY$/);
+    expect(cover).toHaveTextContent("from (2.90x) in FY23");
+    const ticks = [...(cover?.querySelectorAll("svg[role=img] text") ?? [])].map(
+      (t) => t.textContent,
+    );
     expect(ticks.length).toBeGreaterThan(0);
     for (const tick of ticks) expect(tick).not.toMatch(/[()]/);
     expect(ticks.every((tick) => /^[-−]/.test(tick))).toBe(true);
-    const fcf = document.querySelector('li[data-figure="Free cash flow, FY2024"]');
+    const fcf = document.querySelector('li[data-figure="Free cash flow, FY24"]');
     expect(fcf?.querySelector('[data-part="change"]')).toHaveTextContent(/^−2 worse$/);
     expect(fcf).toHaveTextContent("(1,160)");
   });
@@ -309,62 +315,62 @@ describe("no source reference in what is drawn", () => {
     const read = readKeyFigures(snapshot([["Revenue", cited, "FY2024", SOURCE]]));
     if (read.state !== "ready") throw new Error(read.reason);
     expect(JSON.stringify(read)).not.toMatch(/TDG|10-K|page 45/);
-    render(
-      <ShortSnapshotLead
-        {...leadProps(
-          snapshot(
-            [["Revenue", cited, "FY2024", SOURCE]],
-            [screenOf(["Topic", "Prior", "Current"], [["Cash", "see C07 in T4.4", "1"]])],
-          ),
-        )}
-      />,
+    renderSnapshotPage(
+      snapshot(
+        [["Revenue", cited, "FY2024", SOURCE]],
+        [screenOf(["Topic", "Prior", "Current"], [["Cash", "see C07 in T4.4", "1"]])],
+      ),
     );
-    fireEvent.click(screen.getAllByRole("button", { name: /Table view/ })[0] as HTMLElement);
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Key figures" })).getByRole("button", {
+        name: "Table",
+      }),
+    );
     expect(document.body.textContent).not.toMatch(/TDG|10-K|page 45|C07|T4\.4/);
-    expect(screen.getAllByText("Detail is in Evidence.").length).toBeGreaterThan(0);
+    expect(screen.getByRole("region", { name: "Change screen" })).toHaveTextContent(
+      "Detail is in Evidence.",
+    );
   });
 });
 
 describe("ShortSnapshotLead", () => {
   it("draws every figure, nothing hidden behind a count, prior to current where a year apart", () => {
-    render(<ShortSnapshotLead {...leadProps(snapshot())} />);
+    renderSnapshotPage(snapshot());
     const tile = screen.getByRole("region", { name: "Key figures" });
     // Nine rows, two of them pairs: seven figures, all drawn.
     expect(tile.querySelectorAll("li[data-figure]")).toHaveLength(7);
     expect(within(tile).queryByText(/more figures? (is|are)/)).toBeNull();
-    const leverage = cell("Total leverage, FY2024");
-    expect(leverage).toHaveTextContent("6.1x");
-    expect(leverage?.querySelector('[data-part="change"]')).toHaveTextContent("+0.5x worse");
+    const leverage = cell("Total leverage, FY24");
+    expect(leverage).toHaveTextContent("6.10x");
+    // Spec 1.2 changeText: `6.27x → 6.53x` is drawn `+0.26x YoY`.
+    expect(leverage?.querySelector('[data-part="change"]')).toHaveTextContent("+0.50x YoY worse");
     expect(leverage?.querySelector('[data-part="change"]')).toHaveClass("text-worse-mark");
-    expect(leverage).toHaveTextContent("from 5.6x in FY2023");
+    expect(leverage).toHaveTextContent("from 5.60x in FY23");
     expect(within(leverage as HTMLElement).getByRole("img")).toHaveAccessibleName(
-      "Total leverage: 5.6x in FY2023, 6.1x in FY2024",
+      "Total leverage: 5.60x in FY23, 6.10x in FY24",
     );
-    expect(cell("Liquidity, FY2024")?.querySelector('[data-part="change"]')).toHaveTextContent(
-      "+USD 150m better",
+    // Reason (spec 1.2): a money change is drawn as growth, 150 on 1,050 = 14.2857...% = +14.3%, YoY; the amount stays in the pane.
+    expect(cell("Liquidity, FY24")?.querySelector('[data-part="change"]')).toHaveTextContent(
+      "+14.3% YoY better",
     );
     expect(within(tile).getByRole("heading", { level: 3 })).toHaveTextContent(/^Key figures$/);
   });
 
   it("draws a pair as a ruler from the earlier to the later figure, never a two-point sparkline", () => {
-    render(<ShortSnapshotLead {...leadProps(snapshot())} />);
-    const leverage = cell("Total leverage, FY2024");
+    renderSnapshotPage(snapshot());
+    const leverage = cell("Total leverage, FY24");
     expect(leverage?.querySelectorAll("polyline")).toHaveLength(0);
     expect(leverage?.querySelectorAll("circle").length).toBeGreaterThan(0);
     expect(leverage?.querySelectorAll("polygon")).toHaveLength(1);
   });
 
   it("puts every figure's value on its own line, in the same row of its band, however long its label", () => {
-    render(
-      <ShortSnapshotLead
-        {...leadProps(
-          snapshot([
-            ["Interest coverage", "2.30x", "FY2024", SOURCE],
-            ["Cash", "1", "FY2024", SOURCE],
-            ["Net debt", "Not supplied: not stated", "FY2024", SOURCE],
-          ]),
-        )}
-      />,
+    renderSnapshotPage(
+      snapshot([
+        ["Interest coverage", "2.30x", "FY2024", SOURCE],
+        ["Cash", "1", "FY2024", SOURCE],
+        ["Net debt", "Not supplied: not stated", "FY2024", SOURCE],
+      ]),
     );
     for (const item of document.querySelectorAll("li[data-figure]")) {
       // Four rows in a fixed order: label, value, change line, mark; the subgrid aligns the bands.
@@ -373,94 +379,92 @@ describe("ShortSnapshotLead", () => {
       expect(item.children[0]?.tagName).toBe("P");
       expect(item.children[1]?.tagName).toBe("DIV");
     }
-    expect(cell("Interest coverage, FY2024")?.children[1]).toHaveTextContent("2.30x");
+    expect(cell("Interest coverage, FY24")?.children[1]).toHaveTextContent("2.30x");
   });
 
   it("a single-period figure shows its period and no prior, no ruler and no change", () => {
-    render(<ShortSnapshotLead {...leadProps(snapshot())} />);
-    const net = cell("Net leverage, FY2024");
-    expect(net).toHaveTextContent("5.0x");
+    renderSnapshotPage(snapshot());
+    const net = cell("Net leverage, FY24");
+    expect(net).toHaveTextContent("5.00x");
     expect(net).not.toHaveTextContent("from");
-    expect(net?.querySelector("svg")).toBeNull();
+    expect(net?.querySelector("svg[role=img]")).toBeNull();
   });
 
-  it("draws a missing figure as the hatched chip with the module's reason, and 'source dash' as a dash", () => {
-    render(
-      <ShortSnapshotLead
-        {...leadProps(
-          snapshot([
-            ["Revenue", "Not supplied: not stated in the filing", "FY2024", SOURCE],
-            ["Debt", "Not supplied: source dash", "FY2024", SOURCE],
-            ["Cash", "0", "FY2024", SOURCE],
-          ]),
-        )}
-      />,
+  it("moves both written missing causes to their row drawers and preserves zero", () => {
+    renderSnapshotPage(
+      snapshot([
+        ["Revenue", "Not supplied: not stated in the filing", "FY2024", SOURCE],
+        ["Debt", "Not supplied: source dash", "FY2024", SOURCE],
+        ["Cash", "0", "FY2024", SOURCE],
+      ]),
     );
-    const revenue = cell("Revenue, FY2024");
-    expect(revenue?.querySelector(".gap-hatch")).toHaveTextContent("not stated in the filing");
-    expect(cell("Debt, FY2024")?.querySelector("[data-gap]")).toHaveTextContent(/^—$/);
-    // A stated zero is a value, not a gap.
-    expect(cell("Cash, FY2024")).toHaveTextContent("0");
-    expect(cell("Cash, FY2024")?.querySelector(".gap-hatch")).toBeNull();
+    const revenue = screen.getByRole("button", { name: "Show sources for Revenue, FY24" });
+    expect(cell("Revenue, FY24")).toHaveTextContent("Value not available");
+    fireEvent.click(revenue);
+    expect(screen.getByRole("dialog")).toHaveTextContent("Not supplied: not stated in the filing");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Show sources for Debt, FY24" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Not supplied: source dash");
+    expect(cell("Cash, FY24")).toHaveTextContent("0");
+    expect(cell("Cash, FY24")).not.toHaveTextContent("Value not available");
   });
 
   it("puts no better or worse word on a measure the owner's table does not know, or where no change is printed", () => {
-    render(
-      <ShortSnapshotLead
-        {...leadProps(
-          snapshot([
-            ["Cash", "5", "FY2024", SOURCE],
-            ["Cash", "9", "FY2023", SOURCE],
-            ["Net leverage", "5.10x", "LTM Mar-2025", SOURCE],
-            ["Net leverage", "4.88x", "FY2024", SOURCE],
-          ]),
-        )}
-      />,
+    renderSnapshotPage(
+      snapshot([
+        ["Cash", "5", "FY2024", SOURCE],
+        ["Cash", "9", "FY2023", SOURCE],
+        ["Net leverage", "5.10x", "LTM Mar-2025", SOURCE],
+        ["Net leverage", "4.88x", "FY2024", SOURCE],
+      ]),
     );
-    const cash = cell("Cash, FY2024");
+    const cash = cell("Cash, FY24");
     expect(cash?.querySelector('[data-part="change"]')).toHaveTextContent("−4");
     expect(cash).not.toHaveTextContent(/better|worse/);
-    expect(cell("Net leverage, LTM Mar-2025")).not.toHaveTextContent(/better|worse/);
-    expect(cell("Net leverage, FY2024")).not.toHaveTextContent(/better|worse/);
-    expect(cell("Net leverage, FY2024")?.querySelector('[data-part="change"]')).toBeNull();
+    expect(cell("Net leverage, LTM Mar-25")).not.toHaveTextContent(/better|worse/);
+    expect(cell("Net leverage, FY24")).not.toHaveTextContent(/better|worse/);
+    expect(cell("Net leverage, FY24")?.querySelector('[data-part="change"]')).toBeNull();
   });
 
-  it("gives the figure one trace control and a table view, and draws no source column or reference", () => {
-    render(<ShortSnapshotLead {...leadProps(snapshot())} />);
-    expect(screen.getAllByRole("link", { name: "Source for the key figures" })).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: /Table view/ }));
+  it("gives a value one trace in each view without exposing source references on the page", () => {
+    renderSnapshotPage(snapshot());
+    expect(
+      screen.getAllByRole("button", { name: "Show sources for Total leverage, FY24" }),
+    ).toHaveLength(1);
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Key figures" })).getByRole("button", {
+        name: "Table",
+      }),
+    );
     expect(screen.getByRole("table")).toBeVisible();
     expect(document.body.textContent).not.toMatch(/Canonical data foundation|CP-1|CP-L10/);
   });
 
   it("draws one plain gap tile when there is no key figures table", () => {
-    render(<ShortSnapshotLead {...leadProps(snapshot(null))} />);
-    expect(screen.getByText(/This page could not read the key figures\./)).toBeVisible();
-    expect(screen.queryByRole("img")).toBeNull();
-    expect(document.querySelectorAll(".gap-hatch")).toHaveLength(1);
+    renderSnapshotPage(snapshot(null));
+    const figures = within(screen.getByRole("region", { name: "Key figures" }));
+    fireEvent.click(figures.getByRole("button", { name: /sources.*gap/i }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("not in this run");
+    expect(figures.queryByRole("img")).toBeNull();
   });
 
   it("draws one figure from a one-row table", () => {
-    render(<ShortSnapshotLead {...leadProps(snapshot([["Cash", "5", "FY2024", SOURCE]]))} />);
+    renderSnapshotPage(snapshot([["Cash", "5", "FY2024", SOURCE]]));
     const tile = screen.getByRole("region", { name: "Key figures" });
     expect(tile.querySelectorAll("li[data-figure]")).toHaveLength(1);
   });
 
   it("lists the change screen with a direction word only where the table states one, markers stripped", () => {
-    render(
-      <ShortSnapshotLead
-        {...leadProps(
-          snapshot(FIGURES, [
-            screenOf(
-              ["Topic", "Prior", "Current", "Direction", "Change"],
-              [
-                ["Liquidity", "1,050", "1,200", "Up", "Liquidity rose [E3]."],
-                ["Maturities", "2026", "2027", "", ""],
-              ],
-            ),
-          ]),
-        )}
-      />,
+    renderSnapshotPage(
+      snapshot(FIGURES, [
+        screenOf(
+          ["Topic", "Prior", "Current", "Direction", "Change"],
+          [
+            ["Liquidity", "1,050", "1,200", "Up", "Liquidity rose [E3]."],
+            ["Maturities", "2026", "2027", "", ""],
+          ],
+        ),
+      ]),
     );
     const tile = screen.getByRole("region", { name: "Change screen" });
     const items = within(tile).getAllByRole("listitem");
@@ -473,21 +477,21 @@ describe("ShortSnapshotLead", () => {
     expect(items[1]).not.toHaveTextContent(/Up|Down/);
   });
 
-  it("says why a change screen in another shape is not drawn, and draws none when there is none", () => {
-    const { unmount } = render(
-      <ShortSnapshotLead
-        {...leadProps(
-          snapshot(FIGURES, [section("Screen", 40, table(41, ["Topic", "Notes"], [["A", "b"]]))]),
-        )}
-      />,
+  it("shows a distinct gap for a malformed change screen and keeps an absent change slot", () => {
+    const { unmount } = renderSnapshotPage(
+      snapshot(FIGURES, [section("Screen", 40, table(41, ["Topic", "Notes"], [["A", "b"]]))]),
     );
-    expect(screen.getByText(/could not read the change screen/)).toBeVisible();
+    const change = within(screen.getByRole("region", { name: "Change screen" }));
+    fireEvent.click(change.getByRole("button", { name: /sources.*gap/i }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("could not read the change screen");
     unmount();
-    render(<ShortSnapshotLead {...leadProps(snapshot())} />);
-    expect(screen.queryByRole("region", { name: "Change screen" })).toBeNull();
+    renderSnapshotPage(snapshot());
+    expect(screen.getByRole("region", { name: "Change screen" })).toHaveTextContent(
+      "Value not available",
+    );
   });
 
-  it("a blocked module draws nothing: the frame states it", () => {
+  it("holds the fixed slots without drawing blocked figures", () => {
     const blocked = entry(
       "CP-L10",
       [],
@@ -508,35 +512,162 @@ describe("ShortSnapshotLead", () => {
         },
       ],
     );
-    const { container } = render(<ShortSnapshotLead {...leadProps(blocked)} />);
-    expect(container).toBeEmptyDOMElement();
+    renderSnapshotPage(blocked);
+    expect(screen.getByRole("region", { name: "Key figures" })).toHaveTextContent(
+      "Value not available",
+    );
+    expect(screen.getByRole("region", { name: "Change screen" })).toHaveTextContent(
+      "Value not available",
+    );
+    expect(screen.getByRole("region", { name: "Findings" })).toHaveTextContent(
+      "Value not available",
+    );
   });
 
   it("says nothing derived, never names the module in a kicker, and draws none of the typed figures", () => {
-    render(<ShortSnapshotLead {...leadProps(snapshot())} />);
+    renderSnapshotPage(snapshot());
     expect(document.body.textContent).not.toMatch(/derived|the module|from the handoff/i);
     expect(ShortSnapshotLead.draws).toEqual([]);
   });
 
   it("never doubles a full stop in a reason, a label or the change screen text", () => {
-    render(
-      <ShortSnapshotLead
-        {...leadProps(
-          snapshot(
-            [
-              ["Revenue", "Not supplied: not stated.", "FY2024", SOURCE],
-              ["Cash", "5", "FY2023", SOURCE],
-              ["Cash", "9", "FY2024", SOURCE],
-            ],
-            [screenOf(["Topic", "Prior", "Current", "Change"], [["Cash", "5", "9", "Cash rose."]])],
-          ),
-        )}
-      />,
+    renderSnapshotPage(
+      snapshot(
+        [
+          ["Revenue", "Not supplied: not stated.", "FY2024", SOURCE],
+          ["Cash", "5", "FY2023", SOURCE],
+          ["Cash", "9", "FY2024", SOURCE],
+        ],
+        [screenOf(["Topic", "Prior", "Current", "Change"], [["Cash", "5", "9", "Cash rose."]])],
+      ),
     );
     expect(document.body.textContent).not.toContain("..");
     for (const el of document.querySelectorAll("[aria-label]"))
       expect(el.getAttribute("aria-label"), el.getAttribute("aria-label") ?? "").not.toContain(
         "..",
       );
+  });
+});
+
+describe("ordinary Short snapshot through Modules with synthetic handoffs", () => {
+  const extra = sectionsOf(
+    "\n".repeat(60) +
+      `## Findings
+### Bottom line
+Synthetic fixture only. No issuer conclusion is made.
+
+### Key findings
+The synthetic figures test leverage and liquidity.
+
+### Contrary evidence and what would change the view
+A real handoff with sourced values would be required.
+
+### Limitations
+Invented figures supply no issuer evidence.
+
+### Supplemental note
+This additional passage belongs in Records.
+`,
+  ).slice(1);
+
+  it.each([
+    ["positive", FIGURES],
+    ["missing", null],
+  ] as const)("keeps the same slots and written passages in the %s fixture", (_scope, figures) => {
+    const handoff = snapshot(figures);
+    handoff.sections.splice(1, 0, ...extra);
+    renderSnapshotPage(handoff);
+
+    expect(
+      within(screen.getByRole("list", { name: "On this page" }))
+        .getAllByRole("button")
+        .map((button) => button.textContent.trim()),
+    ).toEqual(["Bottom line", "Key figures", "Change screen", "Findings", "Records"]);
+    expect(screen.getByText("Synthetic fixture only. No issuer conclusion is made.")).toBeVisible();
+    const findings = within(screen.getByRole("region", { name: "Findings" }));
+    fireEvent.click(findings.getByText("Key findings", { selector: "summary" }));
+    expect(findings.getByText("The synthetic figures test leverage and liquidity.")).toBeVisible();
+    fireEvent.click(
+      findings.getByText("Contrary evidence and what would change the view", {
+        selector: "summary",
+      }),
+    );
+    expect(
+      findings.getByText("A real handoff with sourced values would be required."),
+    ).toBeVisible();
+    expect(screen.queryByText("This additional passage belongs in Records.")).toBeNull();
+    const records = within(screen.getByRole("region", { name: "Statements and records" }));
+    fireEvent.click(records.getByRole("button", { name: "Show records" }));
+    expect(records.getByRole("link", { name: "Supplemental note" })).toBeVisible();
+  });
+
+  it("keeps downstream-only tables out of the snapshot", () => {
+    renderSnapshotPage(
+      snapshot(FIGURES, [
+        {
+          heading: "Next module",
+          level: 2,
+          line: 60,
+          blocks: [
+            table(61, HEAD, [["Unpublished leverage", "99x", "FY2024", SOURCE]]),
+            table(67, ["Topic", "Prior", "Current"], [["Unpublished change", "1", "2"]]),
+          ],
+        },
+      ]),
+    );
+    expect(cell("Total leverage, FY24")).toHaveTextContent("6.10x");
+    expect(screen.getByRole("region", { name: "Change screen" })).toHaveTextContent(
+      "Value not available",
+    );
+    expect(document.body).not.toHaveTextContent(/Unpublished leverage|Unpublished change/);
+  });
+
+  it("opens each raw prior and current value against its exact row from Figure and Table", () => {
+    renderSnapshotPage(snapshot());
+    const figures = within(screen.getByRole("region", { name: "Key figures" }));
+    expect(cell("Total leverage, FY24")).toHaveTextContent("6.10x");
+    expect(cell("Total leverage, FY24")).toHaveTextContent("from 5.60x in FY23");
+    expect(cell("Interest coverage, FY24")).toHaveTextContent("2.30x");
+    expect(cell("Liquidity, FY24")).toHaveTextContent("$1,200m");
+    expect(cell("Liquidity, FY24")).toHaveTextContent("from $1,050m in FY23");
+    expect(cell("Cash, FY24")).toHaveTextContent("0");
+
+    for (const view of ["Figure", "Table"]) {
+      fireEvent.click(figures.getByRole("button", { name: view }));
+      for (const [label, period, value, line] of [
+        ["Total leverage, FY24", "FY2024", "6.1x", 13],
+        ["Total leverage, FY23", "FY2023", "5.6x", 14],
+        ["Interest coverage, FY24", "FY2024", "2.30x", 16],
+        ["Liquidity, FY24", "FY2024", "USD 1,200m", 17],
+        ["Liquidity, FY23", "FY2023", "USD 1,050m", 18],
+        ["Cash, FY24", "FY2024", "0", 20],
+      ] as const) {
+        fireEvent.click(figures.getByRole("button", { name: `Show sources for ${label}` }));
+        const drawer = screen.getByRole("dialog");
+        expect(within(drawer).getByText(period)).toBeVisible();
+        expect(within(drawer).getByText(value)).toBeVisible();
+        expect(drawer).toHaveTextContent("Canonical data foundation");
+        expect(within(drawer).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+          "href",
+          `/report/run#evidence/run%2FCP-L10~${SNAPSHOT_SHA}-${String(line)}`,
+        );
+        fireEvent.keyDown(drawer, { key: "Escape" });
+      }
+    }
+  });
+});
+
+// Spec 1.2 changeText, by hand: 6.53 - 6.27 = 0.26x; 48.022670 - 47.805619 = 0.217051 points,
+// 21.7051 bps, half-up 22bps. The difference is exact decimal arithmetic.
+describe("spec 1.2 non-money changes", () => {
+  it("draws a multiple's change in x and a margin's in bps", () => {
+    const [leverage, margin] = figuresOf([
+      ["Total leverage", "6.27x", "FY2023", SOURCE],
+      ["Total leverage", "6.53x", "FY2024", SOURCE],
+      ["EBITDA margin", "47.805619%", "FY2023", SOURCE],
+      ["EBITDA margin", "48.022670%", "FY2024", SOURCE],
+    ]);
+    expect(leverage?.change?.growth?.inline).toBe("+0.26x YoY");
+    expect(margin?.change?.growth?.inline).toBe("+22bps YoY");
   });
 });

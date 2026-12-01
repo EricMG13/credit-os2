@@ -462,3 +462,31 @@ def test_a_period_written_label_slash_end_joins_only_when_the_end_matches() -> N
         "FY2024 / 2024-06-30": None,
         "Nine months ended 2024-12-31": None,
     }
+
+
+def test_a_figure_with_one_leading_plus_is_the_same_positive_number_r15_33() -> None:
+    cases = {
+        "+1.70": 1.7,
+        "+1,094": 1094.0,
+        "+0": 0.0,
+        "-1.70": -1.7,
+        "1.70": 1.7,
+        "+": None,
+        "++1": None,
+        "+-1": None,
+        "-+1": None,
+        "+ 1": None,
+        "": None,
+    }
+    assert {text: coverage_typed.number(text) for text in cases} == cases
+
+
+def test_a_signed_headroom_fact_keeps_its_written_text_and_is_read_as_the_number_r15_33() -> None:
+    raw = _proof("CP-1").replace(
+        "| net leverage | FY2024 | 2.25 | x |", "| net leverage | FY2024 | +1.70 | x |"
+    )
+    assert "+1.70" in raw
+    page = coverage.coverage(_publication([("alpha", "CP-1", raw, None)]))
+    assert page is not None
+    [net] = [f for f in _facts(page, "cp-1/coverage-data/net-leverage") if f["period"] == "FY2024"]
+    assert (net["text"], net["at"], net["gap"]) == ("+1.70", 1.7, False)

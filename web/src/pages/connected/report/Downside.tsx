@@ -1,4 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { displayNumber } from "@/utils/displayNumber";
+import { readDecimal } from "@/utils/decimalText";
+import { MissingMark } from "@/components/gap/MissingValue";
+import { Fragment } from "react";
 import {
   blocked,
   containsReference,
@@ -9,22 +12,23 @@ import {
 } from "../publishedReport";
 import { namedTable } from "../reportView";
 import { amount, distinct, sharePosition } from "../visuals/visualData";
-import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
-import { Bento } from "./overview/Tile";
-import {
-  BarRow,
-  caseStyle,
-  CompactGap,
-  GapCell,
-  KeyValues,
-  LeadFigure,
-  statedGap,
-  Trace,
-} from "./leads/parts";
+import { Bento, Tile } from "./overview/Tile";
+import { PublishedSource } from "./PublishedTrace";
+import { BarRow, caseStyle, CompactGap, LeadFigure, Trace } from "./leads/parts";
 import { Legend, MarkSwatch } from "./leads/kit/marks/Legend";
-import { closed, CELL_IN_EVIDENCE, readerCell } from "./leads/read";
+import { closed, readerCell } from "./leads/read";
 import { sourceOf, writtenTable } from "./leads/written";
+import {
+  referencesFor,
+  levelLabel,
+  referenceCaption,
+  nearestReference,
+  reachedReference,
+  proFormaMark,
+  isFractionMeasure,
+  type DownsideReference,
+} from "./downsideReferences";
 
 const SCENARIOS = [
   "Scenario ID",
@@ -194,8 +198,8 @@ function perMeasure(table: Table): Table {
     ...table,
     headers: ["Metric", ...rows.map(({ cells }) => cells[0] ?? ""), "Source"],
     rows: measures.map((measure, at) => ({
-      // The row of a measure is the table's first row: every case's cell for it lies in that table.
-      line: rows[0]?.line ?? table.line,
+      // A transposed measure spans all source rows.
+      line: table.line,
       cells: [measure, ...rows.map(({ cells }) => cells[at + 1] ?? ""), ""],
     })),
   };
@@ -271,18 +275,25 @@ export function downsideView(entry: OutputEntry) {
         sharePosition(interest) !== null,
     ) &&
     control.length === 1;
-  return { matrix, control: consistent ? control[0] : undefined, cases: consistent ? cases : [] };
+  return {
+    matrix,
+    registerLine: (register ?? written ?? typedRegister)?.line,
+    control: consistent ? control[0] : undefined,
+    cases: consistent ? cases : [],
+  };
 }
 
 /** A stressed measure's cell as a number on the measure's stated unit; null when it does not read. */
 function position(measure: string, cell: string) {
   const unit = /\(([A-Z]{3}) millions?\)$/.exec(measure)?.[1];
-  if (!unit && !/\((?:x|%|fraction)\)$/.test(measure)) {
+  if (!unit && !isFractionMeasure(measure) && !/\((?:x|%)\)$/.test(measure)) {
     // A measure with no stated unit: a cell opening with a multiple ("6.53x", "4.88x; pro forma 6.02x") is read as that multiple.
     const multiple = /^(-?\d+(?:\.\d+)?)x(?:;|$)/.exec(cell.trim())?.[1];
-    return multiple === undefined ? null : Number(multiple);
+    return multiple === undefined ? null : amount(multiple);
   }
   const numeric = cell.replaceAll("−", "-");
+  if (/\(x\)$/u.test(measure)) return amount(numeric.split(";")[0] ?? "", "x");
+  if (/\(%\)$/u.test(measure)) return amount(numeric, "%");
   const direct = amount(numeric);
   if (direct !== null) return direct;
   if (!unit) return null;
@@ -297,13 +308,17 @@ function position(measure: string, cell: string) {
     : null;
 }
 
-function readerDetail(value: string) {
-  const cell = readerCell(value);
-  return cell === CELL_IN_EVIDENCE ? "See the scenario evidence." : cell;
+/** Title case for a published scenario name, preserving existing acronyms. */
+function caseName({ name }: { name: string }) {
+  const label = readerCell(name);
+  return (
+    label.replace(/(^|[\s(/-])([a-z])/gu, (initial, prefix: string, letter: string, at: number) =>
+      prefix === " " && /^(?:and|or|of|the|to|in|for)\b/u.test(label.slice(at + 1))
+        ? initial
+        : prefix + letter.toUpperCase(),
+    ) || "Not stated"
+  );
 }
-
-/** A case's name as a working page draws it: a name carrying a code or a register id is in Evidence. */
-const caseName = ({ name }: { name: string }) => readerCell(name) || "Not stated";
 
 export function scenarioShareLabel(text: string) {
   if (sharePosition(text) === null) return text;
@@ -320,7 +335,7 @@ export function scenarioShareLabel(text: string) {
 export const share = (at: number) => `${String(Number((at * 100).toFixed(6)))}%`;
 
 type CaseRole = "control" | "other";
-type MultiplePanel = { measure: string; bars: { text: string; value: number }[] };
+type MultiplePanel = { measure: string; bars: { text: string; value: number | null }[] };
 
 /** A figure and nothing else ("10.00", "-5.1250", "3.1x", "12%"): it is never broken across lines. */
 const PLAIN_FIGURE = /^[\u2212-]?[\d,]+(?:\.\d+)?[x%]?$/;
@@ -328,11 +343,20 @@ const PLAIN_FIGURE = /^[\u2212-]?[\d,]+(?:\.\d+)?[x%]?$/;
 function PanelRows({
   panel,
   cases,
+  levels,
 }: {
+  levels: readonly DownsideReference[];
   panel: MultiplePanel;
   cases: readonly { name: string; role: CaseRole }[];
 }) {
-  const values = panel.bars.map(({ value }) => value);
+  const refs = referencesFor(panel.measure, levels);
+  const values = [
+    ...panel.bars.flatMap(({ text, value }) => {
+      const mark = proFormaMark(panel.measure, text);
+      return value === null ? [] : mark ? [value, mark.value] : [value];
+    }),
+    ...refs.map(({ value }) => value),
+  ];
   const min = Math.min(0, ...values);
   const max = Math.max(0, ...values);
   const span = max - min || 1;
@@ -341,12 +365,22 @@ function PanelRows({
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <h4 className="text-caption font-medium wrap-anywhere text-text-secondary">
-        {panel.measure}
+        {measureName(panel.measure)}
       </h4>
       <ul className="flex flex-col gap-2">
         {panel.bars.map((bar, index) => {
           const item = cases[index];
           const style = caseStyle(index);
+          const mark = proFormaMark(panel.measure, bar.text);
+          const shown = bar.value === null ? "–" : formatMeasure(panel.measure, bar.text, "inline");
+          const distance =
+            bar.value === null ? "" : nearestReference(bar.value, refs, panel.measure);
+          const severity =
+            item?.role === "control"
+              ? "control"
+              : bar.value !== null && reachedReference(bar.value, refs)
+                ? "reached"
+                : "stress";
           return (
             <li key={index} className="flex min-w-0 flex-col gap-1">
               <span className="flex items-baseline justify-between gap-3">
@@ -376,16 +410,45 @@ function PanelRows({
                     PLAIN_FIGURE.test(bar.text) ? "whitespace-nowrap" : "max-w-[60%] wrap-anywhere",
                   )}
                 >
-                  {bar.text}
+                  {shown}
                 </span>
               </span>
-              <BarRow
-                start={zero}
-                end={at(bar.value)}
-                zero={zero}
-                tone={style.tone}
-                bar={{ "data-bar": bar.text }}
-              />
+              {bar.value !== null && (
+                <BarRow
+                  start={zero}
+                  end={at(bar.value)}
+                  zero={zero}
+                  tone="neutral"
+                  className={
+                    severity !== "control"
+                      ? severity === "reached"
+                        ? "[&>[data-bar]]:bg-error-mark"
+                        : "[&>[data-bar]]:bg-error-edge"
+                      : undefined
+                  }
+                  bar={{ "data-bar": bar.text, "data-severity": severity }}
+                >
+                  {refs.map((ref) => (
+                    <span
+                      key={ref.line}
+                      data-reference={ref.label}
+                      data-reference-value={ref.exact}
+                      title={levelLabel(ref, panel.measure)}
+                      className="absolute -inset-y-0.5 border-l border-dashed border-text-secondary"
+                      style={{ left: share(at(ref.value)) }}
+                    />
+                  ))}
+                  {mark && (
+                    <span
+                      data-pro-forma={mark.label}
+                      title={`Pro forma ${mark.label}`}
+                      className="absolute top-1/2 size-2.5 -translate-1/2 rounded-full border border-text-primary bg-surface-card"
+                      style={{ left: share(at(mark.value)) }}
+                    />
+                  )}
+                </BarRow>
+              )}
+              {distance && <span className="text-caption text-text-secondary">{distance}</span>}
             </li>
           );
         })}
@@ -396,24 +459,40 @@ function PanelRows({
 
 /**
  * Few cases across a few measures: one panel a measure, every case a bar on that measure's own
- * scale from zero, each value as written. Each case has its colour and marker by register order; the control is named in words.
+ * scale from zero. Register order fixes case markers, and the control is named in words.
  */
 function SmallMultiples({
   label,
   cases,
   panels,
+  levels,
 }: {
   label: string;
+  levels: readonly DownsideReference[];
   cases: readonly { name: string; role: CaseRole }[];
   panels: readonly MultiplePanel[];
 }) {
   const reading = panels
     .map(
       (panel) =>
-        `${panel.measure}: ${panel.bars
+        `${measureName(panel.measure)}: ${panel.bars
           .map((bar, at) => {
             const item = cases[at];
-            return `${item?.name ?? ""}${item?.role === "control" ? " (control)" : ""} ${bar.text}`;
+            if (bar.value === null) return `${item?.name ?? ""} missing`;
+            const distance = nearestReference(
+              bar.value,
+              referencesFor(panel.measure, levels),
+              panel.measure,
+            );
+            const figure = formatMeasure(panel.measure, bar.text, "inline");
+            const mark = proFormaMark(panel.measure, bar.text);
+            const name =
+              item?.role === "control" && !/control/i.test(item.name)
+                ? `${item.name} (control)`
+                : (item?.name ?? "");
+            return [`${name} ${figure}`, distance, mark && `separate pro forma ${mark.label}`]
+              .filter(Boolean)
+              .join(" · ");
           })
           .join(", ")}`,
     )
@@ -425,7 +504,7 @@ function SmallMultiples({
         className="grid grid-cols-1 gap-x-6 gap-y-5 @lg:grid-cols-2 @3xl:grid-cols-3"
       >
         {panels.map((panel) => (
-          <PanelRows key={panel.measure} panel={panel} cases={cases} />
+          <PanelRows key={panel.measure} panel={panel} cases={cases} levels={levels} />
         ))}
       </div>
     </div>
@@ -441,116 +520,171 @@ const measureName = (measure: string) =>
     (_, code: string) => `(${unitLabel(`${code} millions`)})`,
   );
 
-const NOT_STATED = /^Not (?:supplied|calculated|calculable|stated)\b/i;
-
-/** A case's stated gap on a measure: its name, and the gap's word and reason as the module writes them. */
-function StatedGap({ name, text }: { name: string; text: string }) {
-  const cell = readerCell(text);
-  const gap = statedGap(cell);
-  return (
-    <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-2">
-      <span>{name}</span>
-      {gap ? <GapCell word={gap.word} reason={gap.reason} /> : <GapCell word={cell} />}
-    </span>
-  );
+/** Format the written magnitude only after checking its unit and any rounded companion. */
+function formatMeasure(measure: string, cell: string, context: "table" | "inline") {
+  const value = position(measure, cell);
+  if (value === null) return "–";
+  const unit =
+    /\(([A-Z]{3} millions?)\)$/u.exec(measure)?.[1] ??
+    (isFractionMeasure(measure) ? "fraction" : /\(%\)$/u.test(measure) ? "%" : "x");
+  const written = (cell.split(/;| \(/u)[0] ?? cell).trim().replace(/\s*[x%]$/iu, "");
+  return displayNumber(readDecimal(written) ? written : String(value), unit, context);
 }
 
-/** Each measure of the results, placed when every case's cell reads on the measure's own unit. */
+/** Measures share their own axis. Missing cases leave a dash and never produce a bar. */
 function casePanels(matrix: Table, cases: readonly Case[]) {
   const columns = cases.map(({ id }) => matrix.headers.indexOf(id));
   const measures = matrix.rows.map(({ cells }) => cells[0] ?? "");
-  const placed: MultiplePanel[] = [];
-  const unplaced: ReactNode[] = [];
-  if (!distinct(measures)) return { placed, unplaced };
-  for (const { cells } of matrix.rows) {
+  if (!distinct(measures)) return [];
+  return matrix.rows.flatMap(({ cells }) => {
     const measure = cells[0] ?? "";
-    if (containsReference(measure)) continue;
-    const texts = columns.map((at) => cells[at] ?? "");
-    const values = texts.map((text) => position(measure, text));
-    const name = readerCell(measure);
-    if (values.every((value) => value !== null)) {
-      placed.push({
-        measure: measureName(name),
-        bars: texts.map((text, at) => ({ text: readerCell(text), value: values[at] ?? 0 })),
-      });
-      continue;
-    }
-    const stated = texts.flatMap((text, at) =>
-      values[at] === null && NOT_STATED.test(text)
-        ? [<StatedGap key={at} name={cases[at] ? caseName(cases[at]) : ""} text={text} />]
-        : [],
-    );
-    unplaced.push(
-      stated.length ? (
-        <span key={name} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span>{`${name} is not drawn.`}</span>
-          {stated}
-        </span>
-      ) : (
-        `${name} is not drawn; the table has its cells as written.`
-      ),
-    );
-  }
-  return { placed, unplaced };
+    if (containsReference(measure)) return [];
+    const bars = columns.map((at) => ({
+      text: readerCell(cells[at] ?? ""),
+      value: position(measure, cells[at] ?? ""),
+    }));
+    return bars.some(({ value }) => value !== null) ? [{ measure, bars }] : [];
+  });
 }
 
-/**
- * A case as the module states it, each detail under the module's own header, with its own trace
- * to the scenario's row; the control is named as the control.
- */
-function CaseDetails({
-  selected,
-  control = false,
-  href,
-}: {
-  selected: Case;
-  control?: boolean;
-  href: (line: number) => string;
-}) {
-  const items = (
-    [
-      ["EBITDA decline", scenarioShareLabel(selected.decline)],
-      ["Cash-interest increase", scenarioShareLabel(selected.interest)],
-      [selected.anchorLabel ?? "Anchor", selected.anchor],
-      [selected.scopeLabel ?? "What the assumption leaves out", selected.scope],
-      ["Category", selected.category],
-      ["Confidence", selected.confidence],
-    ] as const
-  )
-    .filter(([, value]) => value)
-    .map(([key, value]) => ({ key, value: readerDetail(value) }));
-  const name = `${caseName(selected)} scenario`;
-  return (
-    <div
-      role="group"
-      aria-label={control ? `${name} (control)` : name}
-      className="flex min-w-0 items-start justify-between gap-3"
-    >
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="text-small font-medium text-text-secondary">
-          {control ? `${caseName(selected)} (control)` : caseName(selected)}
-        </span>
-        <KeyValues items={items} />
-      </span>
-      <Trace href={href(selected.line)} name={name} />
-    </div>
-  );
-}
+const SCENARIO_METRICS: readonly [string, RegExp][] = [
+  ["Net leverage", /^(?:net leverage|net debt \/ EBITDA)(?: \(x\))?$/iu],
+  [
+    "Cover",
+    /^(?:(?:all-in|interest|(?:net )?cash[- ]interest) cover(?:age)?|EBITDA \/ (?:net )?cash interest)(?: \(x\))?$/iu,
+  ],
+  ["FCF / debt", /^FCF \/ debt(?:, fraction| \(fraction\)| \(%\))?$/iu],
+];
 
-function resultsTable(matrix: Table, cases: readonly Case[], href: (line: number) => string) {
+function ScenarioTable({ data, href }: { data: View; href: (line: number) => string }) {
+  const { matrix, cases, registerLine } = data;
   const columns = cases.map(({ id }) => matrix.headers.indexOf(id));
-  return {
-    head: ["Measure", ...cases.map(caseName)],
-    rows: matrix.rows.map(({ cells, line }) => {
-      const label = readerCell(cells[0] ?? "");
+  const rows = [
+    {
+      label: "Assumptions",
+      basis: undefined,
+      line: registerLine,
+      cells: cases.map(({ decline, interest }) => (
+        <>
+          <span className="block">
+            EBITDA decline {displayNumber(decline.split(" ")[0], "fraction", "table")}
+          </span>
+          <span className="block">
+            Cash-interest increase {displayNumber(interest.split(" ")[0], "fraction", "table")}
+          </span>
+        </>
+      )),
+    },
+    {
+      label: "Basis · confidence",
+      basis: undefined,
+      line: registerLine,
+      cells: cases.map(
+        ({ category, confidence }) =>
+          readerCell([category, confidence].filter(Boolean).join(" · ")) || <MissingMark />,
+      ),
+    },
+    ...SCENARIO_METRICS.map(([label, pattern]) => {
+      const matching = matrix.rows.filter(({ cells }) => pattern.test(cells[0] ?? ""));
+      const row = matching.length === 1 ? matching[0] : undefined;
+      const measure = row?.cells[0] ?? "";
       return {
         label,
-        cells: columns.map((at) => readerCell(cells[at] ?? "") || null),
-        end: <Trace href={href(line)} name={label} />,
+        basis: label === "Cover" ? readerCell(measure.replace(/ \(x\)$/u, "")) : undefined,
+        line: row?.line ?? matrix.line,
+        cells: columns.map((at) => {
+          const cell = row?.cells[at] ?? "";
+          const mark = proFormaMark(measure, cell);
+          const value = formatMeasure(measure, cell, "table");
+          if (value === "–") return <MissingMark />;
+          return (
+            <>
+              <span className="font-mono tabular-nums">{value}</span>
+              {mark && (
+                <span className="ml-2 text-caption whitespace-nowrap text-text-secondary">
+                  PF {mark.label}
+                </span>
+              )}
+            </>
+          );
+        }),
       };
     }),
-    endHeading: "Source",
-  };
+  ];
+  return (
+    <div
+      role="region"
+      aria-label="Scenario comparison"
+      // A keyboard user can scroll to every case within the panel.
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+      className="min-w-0 overflow-x-auto rounded-ds-xs outline-focus-ring focus-visible:outline-2"
+    >
+      <table
+        className="w-full table-fixed border-collapse text-small"
+        style={{ minWidth: 152 + 86 * cases.length }}
+      >
+        <caption className="sr-only">Scenario comparison</caption>
+        <thead>
+          <tr className="border-b border-border-control text-left">
+            <th
+              scope="col"
+              className="sticky left-0 z-1 w-[6.75rem] bg-surface-card px-2 py-2 text-text-secondary"
+            >
+              Measure
+            </th>
+            {cases.map((item) => (
+              <th key={item.id} scope="col" className="px-2 py-2 font-medium text-text-primary">
+                {caseName(item)
+                  .split(/(?<=\/)/u)
+                  .map((part, index) => (
+                    <Fragment key={index}>
+                      {index > 0 && <wbr />}
+                      {part}
+                    </Fragment>
+                  ))}
+              </th>
+            ))}
+            <th scope="col" className="w-11">
+              <span className="sr-only">Source</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ label, basis, cells, line }) => (
+            <tr key={label} className="border-b border-border-hairline">
+              <th
+                scope="row"
+                className="sticky left-0 z-1 bg-surface-card px-2 py-2.5 text-left align-top font-medium text-text-secondary"
+              >
+                {label}
+                {basis && (
+                  <span className="block text-caption font-normal text-text-tertiary">{basis}</span>
+                )}
+              </th>
+              {cells.map((cell, index) => (
+                <td key={cases[index]?.id} className="px-2 py-2.5 align-top text-text-primary">
+                  {cell}
+                </td>
+              ))}
+              <td className="align-middle">
+                {line !== undefined && (
+                  <PublishedSource
+                    href={href(line)}
+                    name={label}
+                    linkLabel={`Source for ${label}`}
+                    context={{ heading: label, statement: "", details: [], showWrittenRows: true }}
+                  >
+                    View source
+                  </PublishedSource>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 const RESULTS_NAME = "Stressed flows and credit metrics";
@@ -561,17 +695,26 @@ export function DownsideTile({
   data,
   href,
   span,
+  levels = [],
 }: {
+  levels?: readonly DownsideReference[];
   data: View;
   href: (line: number) => string;
   span: 4 | 6 | 8 | 12;
 }) {
   const { matrix, control, cases } = data;
-  const alternatives = cases.filter(({ id }) => id !== control?.id);
-  const [chosen, setChosen] = useState(alternatives[0]?.id);
-  const selected = alternatives.find(({ id }) => id === chosen) ?? alternatives[0];
-  const trace = <Trace href={href(matrix.line)} name={RESULTS_NAME} />;
-  if (!control || !selected)
+  // The chart draws display figures, so its pane keeps every result as the handoff wrote it (D-18).
+  const trace = (
+    <PublishedSource
+      href={href(matrix.line)}
+      name={RESULTS_NAME}
+      linkLabel={`Source for ${RESULTS_NAME}`}
+      context={{ heading: RESULTS_NAME, statement: "", details: [], showWrittenRows: true }}
+    >
+      View source
+    </PublishedSource>
+  );
+  if (!control)
     return (
       <LeadFigure
         span={span}
@@ -587,7 +730,7 @@ export function DownsideTile({
         table={writtenTable(sourceOf(matrix), href)}
       />
     );
-  const { placed, unplaced } = casePanels(matrix, cases);
+  const placed = casePanels(matrix, cases);
   const roles = cases.map((item) => {
     const role: CaseRole = item.id === control.id ? "control" : "other";
     return { name: caseName(item), role };
@@ -597,41 +740,39 @@ export function DownsideTile({
     const text = role === "control" && !/control/i.test(name) ? `${name} (control)` : name;
     return { kind: shape, tone, text };
   });
-  const choice = (
-    <Segmented
-      label="Stress case to compare with the unstressed control"
-      className="cs-lead-stress"
-      segments={alternatives.map((item) => ({ key: item.id, label: caseName(item) }))}
-      current={selected.id}
-      onSelect={setChosen}
-    />
-  );
   return (
-    <LeadFigure
-      span={span}
-      label={TITLE}
-      title={TITLE}
-      basis={readerDetail(control.anchor)}
-      legend={placed.length > 0 ? <Legend items={keyed} /> : undefined}
-      trace={trace}
-      controls={choice}
-      className="wrap-anywhere"
-      figure={
-        placed.length > 0 ? (
-          <SmallMultiples label={RESULTS_NAME} cases={roles} panels={placed} />
-        ) : (
-          <CompactGap>
-            This page could not place any measure of these results on one stated basis.
-          </CompactGap>
-        )
-      }
-      table={resultsTable(matrix, cases, href)}
-      notes={[
-        <CaseDetails key="details" selected={selected} href={href} />,
-        <CaseDetails key="control" selected={control} control href={href} />,
-        ...unplaced,
-      ]}
-    />
+    <Tile span={span} label={TITLE} title={TITLE} className="w-full self-start wrap-anywhere">
+      <ScenarioTable data={data} href={href} />
+      {placed.length > 0 ? (
+        <div className="grid gap-3 border-t border-border-subtle pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-small font-medium text-text-primary">{RESULTS_NAME}</h4>
+            {trace}
+          </div>
+          <Legend items={keyed} />
+          {levels
+            .flatMap((level) => {
+              const on = placed.find(({ measure }) => referencesFor(measure, [level]).length);
+              return on ? [{ level, measure: on.measure }] : [];
+            })
+            .map(({ level, measure }) => (
+              <div key={level.line} className="flex min-w-0 items-center gap-2 text-caption">
+                <span
+                  aria-hidden="true"
+                  className="w-4 flex-none border-t border-dashed border-text-secondary"
+                />
+                <span>{referenceCaption(level, measure)}</span>
+                <Trace href={href(level.line)} name={level.label} />
+              </div>
+            ))}
+          <SmallMultiples label={RESULTS_NAME} cases={roles} panels={placed} levels={levels} />
+        </div>
+      ) : (
+        <CompactGap>
+          This page could not place any measure of these results on one stated basis.
+        </CompactGap>
+      )}
+    </Tile>
   );
 }
 

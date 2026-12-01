@@ -35,7 +35,7 @@
     },
     {
       "text": "+3",
-      "expect": null
+      "expect": "3"
     },
     {
       "text": "n.m.",

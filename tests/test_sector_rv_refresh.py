@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from canned_r07_tables import current_answer
 from openpyxl import Workbook
 from test_cpos_launch import (
     INSTRUCTION_BUDGET,
-    answer,
     context_file,
     issuer_folder,
 )
@@ -449,7 +449,7 @@ def test_failed_refresh_allows_end_to_end_cpos_run_handoffs_to_complete(tmp_path
             "sources": {n: _sha(raw) for n, raw in task.sources.items()},
             "handoffs": {m: {"sha256": _sha(raw)} for m, raw in task.handoffs.items()},
         }
-        return answer(ctx_dict, routes).encode("utf-8")
+        return current_answer(ctx_dict, routes).encode("utf-8")
 
     delivered = run_handoffs(
         syn_manifest,

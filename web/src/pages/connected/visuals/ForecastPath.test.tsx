@@ -379,9 +379,10 @@ it("keeps an actual year and a forecast year of the same fiscal year apart, by t
       .getAllByRole("cell")
       .map((cell) => cell.textContent);
   // Columns: Reported, Base case. The reported figure is never put in the case's column.
-  expect(row("FY2025")).toEqual(["2.50x", ""]);
-  expect(row("FY2025E")).toEqual(["", "2.20x"]);
-  expect(row("FY2026E")).toEqual(["", "2.00x"]);
+  // Spec 1.1: `FY2024` is drawn `FY24`, `FY2025E` is drawn `FY25E`.
+  expect(row("FY25")).toEqual(["2.50x", ""]);
+  expect(row("FY25E")).toEqual(["", "2.20x"]);
+  expect(row("FY26E")).toEqual(["", "2.00x"]);
 });
 
 it("draws every schedule row of a year that has two, side by side and in the table", () => {
@@ -567,9 +568,10 @@ it("draws a figure the period rule cannot place last, after the forecast years, 
       .slice(1)
       .map((row) => [...row.children].map((cell) => cell.textContent)),
   ).toEqual([
-    ["FY2024", "5.50x", "", ""],
-    ["FY2025E", "", "", "4.60x"],
-    ["FY2026E", "", "", "4.10x"],
+    // Spec 1.1: row headers in compact notation; a label the parser cannot read stays.
+    ["FY24", "5.50x", "", ""],
+    ["FY25E", "", "", "4.60x"],
+    ["FY26E", "", "", "4.10x"],
     ["Run rate", "", "6.60x", ""],
   ]);
 });
@@ -589,13 +591,14 @@ it("states every period's figure in its own row of the table, reported apart fro
     .slice(1)
     .map((row) => [...row.children].map((cell) => cell.textContent));
   expect(rows).toEqual([
-    ["FY2023", "6.10x", "", ""],
-    ["FY2024", "5.50x", "", ""],
-    ["YTD Jun 2025", "5.40x", "", ""],
-    ["LTM Jun 2025", "5.20x", "", ""],
-    ["PF LTM Jun 2025", "4.90x", "", ""],
-    ["FY2025E", "", "4.60x", "5.00x"],
-    ["FY2026E", "", "4.10x", "5.30x"],
+    // Spec 1.1: `FY2024` is `FY24`, `LTM to 2026-09-30` is `LTM Sep-26`, `FY2025E` is `FY25E`.
+    ["FY23", "6.10x", "", ""],
+    ["FY24", "5.50x", "", ""],
+    ["YTD Jun-25", "5.40x", "", ""],
+    ["LTM Jun-25", "5.20x", "", ""],
+    ["PF LTM Jun-25", "4.90x", "", ""],
+    ["FY25E", "", "4.60x", "5.00x"],
+    ["FY26E", "", "4.10x", "5.30x"],
   ]);
 });
 
@@ -626,9 +629,10 @@ it("draws a maturity under its reported fiscal year, and under the forecast year
     .slice(1)
     .map((row) => [...row.children].map((cell) => cell.textContent));
   expect(rows).toEqual([
-    ["FY2024", "2.50x", "", "120"],
-    ["FY2025E", "", "2.20x", ""],
-    ["FY2026E", "", "2.00x", "500"],
+    // Spec 1.1: row headers in compact notation.
+    ["FY24", "2.50x", "", "120"],
+    ["FY25E", "", "2.20x", ""],
+    ["FY26E", "", "2.00x", "500"],
   ]);
 });
 
@@ -697,4 +701,28 @@ it("leaves out an axis period label that would print over a neighbour, keeping t
       half * 7,
     );
   });
+});
+
+// Spec 1.1: row headers read `FY26E`. Spec 1.2: a multiple is drawn at two places, half-up on the
+// written decimal text (4.125 is 4.13x), a negative one in parentheses in a table (A-1).
+it("draws the net leverage table in compact periods and two-place multiples", () => {
+  draw(
+    measureOf(cols("Base case", ["FY2026E", "FY2027E", "FY2028E"]), [
+      value("4.123"),
+      value("4.125"),
+      value("-0.5"),
+    ]),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Table" }));
+  const table = within(screen.getByRole("region", { name: "Net leverage table" }));
+  expect(table.getAllByRole("rowheader").map((cell) => cell.textContent)).toEqual([
+    "FY26E",
+    "FY27E",
+    "FY28E",
+  ]);
+  expect(table.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+    "4.12x",
+    "4.13x",
+    "(0.50x)",
+  ]);
 });

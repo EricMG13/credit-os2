@@ -116,7 +116,7 @@ function tracedStatement(
   return () => {
     const selection = calls.filter(({ name }) => name === "Revenue").at(-1)?.selection;
     if (!selection) throw new Error("The Revenue row asked for no source");
-    return forecastTraceContext(published as unknown as ForecastModel, {}, "Revenue", selection);
+    return forecastTraceContext(published, {}, "Revenue", selection);
   };
 }
 
@@ -269,9 +269,9 @@ it("draws a missing cell in place as the gap cell, with its reason reachable", (
   ]);
   const cells = within(rowOf("Revenue")).getAllByRole("cell");
   expect(cells.map((cell) => cell.textContent)).toEqual([
-    "100",
+    "$100m",
     "n.a.",
-    "120",
+    "$120m",
     "Show sources for Revenue",
   ]);
   expect(cells[0]?.className).toContain("font-mono");
@@ -691,9 +691,9 @@ it("draws a year missing inside the selected case's span as Not published, in pl
     .getAllByRole("cell")
     .map((cell) => cell.getAttribute("aria-label") ?? cell.textContent);
   expect(cells.slice(0, 3)).toEqual([
-    "100",
+    "$100m",
     "Not published This case publishes no FY2026E column.",
-    "120",
+    "$120m",
   ]);
 });
 
@@ -725,7 +725,7 @@ it("leads the selected case with the latest reported period, never a pro forma o
     "FY2026E",
     "FY2027E",
   ]);
-  expect(within(rowOf("Revenue")).getByRole("cell", { name: "98" })).toBeInTheDocument();
+  expect(within(rowOf("Revenue")).getByRole("cell", { name: "$98m" })).toBeInTheDocument();
 });
 
 it("reads an actual year the rule reads, whatever its spelling", () => {
@@ -878,5 +878,306 @@ it("finds a year missing inside a case's span from the years the rule reads", ()
       .getAllByRole("cell")
       .slice(0, 3)
       .map((cell) => cell.getAttribute("aria-label") ?? cell.textContent),
-  ).toEqual(["100", "Not published This case publishes no FY2027E column.", "120"]);
+  ).toEqual(["$100m", "Not published This case publishes no FY2027E column.", "$120m"]);
+});
+
+it("lays out the lender model with exact endpoints, credit marks and a separate trend column", () => {
+  const columns = [
+    { label: "LTM FY2025", group: "Last twelve months", start: "2024-04-01", end: "2025-03-31" },
+    ...[2026, 2027, 2028].map((year) => ({
+      label: `FY${String(year)}E`,
+      group: "Base case",
+      start: `${String(year)}-04-01`,
+      end: `${String(year + 1)}-03-31`,
+    })),
+  ];
+  const rows = [
+    { label: "Revenue", band: "Revenue", kind: "money", values: ["300", "310", "350", "375"] },
+    {
+      label: "Revenue YoY growth",
+      band: "Revenue",
+      kind: "percent",
+      values: ["0", "-0.02", "0", "0.025"],
+    },
+    {
+      label: "Distributions",
+      band: "Cash and liquidity",
+      kind: "money",
+      values: ["1", "0", "0", "0"],
+    },
+    {
+      label: "Closing cash",
+      band: "Cash and liquidity",
+      kind: "money",
+      values: ["9", "12", "15", "18"],
+    },
+    {
+      label: "Net leverage (net debt / EBITDA)",
+      band: "Credit metrics",
+      kind: "multiple",
+      values: ["2", "5.4999", "5.5", "7"],
+    },
+    {
+      label: "Cash proxy / closing debt",
+      band: "Credit metrics",
+      kind: "percent",
+      values: ["0", "0", "0.01", "-0.03"],
+    },
+    {
+      label: "FCF / debt",
+      band: "Credit metrics",
+      kind: "percent",
+      values: ["0.1", "0", "0.01", "-0.03"],
+    },
+  ];
+  render(
+    <ForecastStatement
+      caseMode="one"
+      selectedRawGroup="Base case"
+      model={{
+        cashflow: {
+          units: "USD millions",
+          columns,
+          rows: rows.map(({ values, ...row }) => ({ ...row, cells: values.map(value) })),
+        },
+      }}
+    />,
+  );
+
+  expect(
+    grid()
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent),
+  ).toEqual([
+    "Measure",
+    "Actual",
+    "Forecast · Base case",
+    "Δ computed",
+    "Trend",
+    "LTM A",
+    "FY26E",
+    "FY27E",
+    "FY28E",
+  ]);
+  expect(grid().getByRole("columnheader", { name: "LTM A" })).toHaveAttribute(
+    "title",
+    "LTM FY2025 · 2024-04-01 to 2025-03-31",
+  );
+  for (const group of ["P&L", "Cash flow", "Balance sheet", "Credit stats"])
+    expect(grid().getByRole("rowheader", { name: group })).toBeVisible();
+  const scoped = (name: string) =>
+    within(grid().getByRole("rowheader", { name }).closest("tr") as HTMLElement);
+  const revenue = scoped("Revenue");
+  expect(revenue.getByRole("cell", { name: /\+\$65m/u })).toHaveAttribute(
+    "title",
+    "Computed · FY2028E 375 less FY2026E 310",
+  );
+  expect(revenue.getByRole("img", { name: "Revenue, FY2026E to FY2028E" }).closest("td")).toBe(
+    revenue.getAllByRole("cell")[5],
+  );
+  expect(scoped("Revenue YoY growth").getByText("(2.0%)").closest("td")).toHaveClass(
+    "text-worse-mark",
+  );
+  expect(scoped("Revenue YoY growth").getByRole("cell", { name: /\+450bps/u })).toHaveClass(
+    "text-action",
+  );
+  const leverage = scoped("Net leverage (net debt / EBITDA)");
+  expect(leverage.getByRole("cell", { name: "5.50x" })).toBeInTheDocument();
+  expect(leverage.getByText("Warm").parentElement).toHaveAttribute("data-temperature", "warm");
+  expect(leverage.getByText("Hot").parentElement).toHaveAttribute("data-temperature", "hot");
+  expect(scoped("Cash proxy / closing debt").queryByText("Warm")).toBeNull();
+  expect(scoped("FCF / debt").getAllByText("Warm")).toHaveLength(2);
+});
+
+it("withholds change and trend when the prior forecast has a repeated short-period basis", () => {
+  const columns = [2026, 2027, 2028].map((year) => ({
+    label: `FY${String(year)}E`,
+    group: "Base case",
+    start: `${String(year)}-07-01`,
+    end: `${String(year)}-12-31`,
+  }));
+  render(<ForecastStatement model={model(columns)} caseMode="one" selectedRawGroup="Base case" />);
+  expect(grid().getByText("Trend")).toBeVisible();
+  expect(grid().queryByRole("img")).toBeNull();
+  expect(grid().queryByRole("cell", { name: /Computed/ })).toBeNull();
+});
+
+function publishedModel(cashflow: object): ForecastModel {
+  return {
+    id: "model",
+    issuerKey: "issuer",
+    runId: "current",
+    runFolder: "current",
+    href: "",
+    download: "",
+    sources: [],
+    cashflow: { limits: [], ...cashflow },
+  };
+}
+
+it("shows authored lines in their own basis and traces exact amounts, bounds and written gaps", () => {
+  const cols = [
+    { label: "FY2026E", group: "Base case", start: "2025-07-01", end: "2026-06-30" },
+    { label: "FY2027E", group: "Base case", start: "2026-07-01", end: "2027-06-30" },
+  ];
+  const current = { label: "LTM FY2025", group: "Last twelve months" };
+  const typed = (id: string, label: string, band: string, cells: Record<string, unknown>[]) => ({
+    id,
+    label,
+    band,
+    kind: "money",
+    total: true,
+    cells,
+  });
+  const cashflow = {
+    units: "GBP millions",
+    columns: [current, ...cols],
+    rows: [
+      typed("calc_revenue", "Revenue", "Revenue", ["90", "100", "110"].map(value)),
+      {
+        label: "Net leverage (net debt / EBITDA)",
+        band: "Credit metrics",
+        kind: "multiple",
+        cells: ["2.5", "5.75", "7.1"].map(value),
+      },
+    ],
+    written: {
+      units: "GBP thousands",
+      columns: cols,
+      rows: [
+        typed("revenue", "Revenue", "Profit and loss", ["101500.001", "112500.001"].map(value)),
+        typed("business_unit:Revenue", "Revenue", "Profit and loss", ["8000", "9000"].map(value)),
+        typed("cost_of_sales", "Cost of sales or issuer cost line", "Profit and loss", [
+          { ...value("-1000"), line: "Direct services" },
+          { ...value("-5000"), line: "Materials cost" },
+        ]),
+        typed("fcf", "Free cash flow", "Cash flow", [
+          { ...value("0.0000"), basis: "Cash fully allocated to capex." },
+          gap("The analyst supplied no FY2027E FCF."),
+        ]),
+      ],
+    },
+  };
+  const source = (name: string, selection: ForecastSelection = {}) => {
+    const context = forecastTraceContext(publishedModel(cashflow), {}, name, selection);
+    return <output>{JSON.stringify(context)}</output>;
+  };
+  render(
+    <ForecastStatement
+      model={{ cashflow }}
+      caseMode="one"
+      selectedRawGroup="Base case"
+      source={source}
+    />,
+  );
+  const [consolidated, unit] = grid().getAllByRole("rowheader", { name: "Revenue" });
+  const revenue = within(consolidated?.closest("tr") as HTMLElement);
+  expect(revenue.getByText("£90m")).toBeVisible();
+  expect(revenue.getByText("£102m")).toBeVisible();
+  expect(revenue.queryByText("£100m")).toBeNull();
+  expect(revenue.getByText(/101500\.001 GBP thousands/, { selector: "output" })).toHaveTextContent(
+    /90 GBP millions/,
+  );
+  expect(
+    within(unit?.closest("tr") as HTMLElement).getByText(/8000 GBP thousands/, {
+      selector: "output",
+    }),
+  ).toBeVisible();
+  const cost = within(
+    grid()
+      .getByRole("rowheader", { name: "Cost of sales or issuer cost line" })
+      .closest("tr") as HTMLElement,
+  );
+  expect(cost.getByText("(£1m)")).toBeVisible();
+  expect(cost.getByText("(£5m)")).toBeVisible();
+  expect(cost.queryByText(/^Computed/u)).toBeNull();
+  expect(cost.getByText(/Materials cost/, { selector: "output" })).toHaveTextContent(
+    /Direct services/,
+  );
+  const fcf = within(
+    grid().getByRole("rowheader", { name: "Free cash flow" }).closest("tr") as HTMLElement,
+  );
+  expect(fcf.getByText("£0m")).toBeVisible();
+  expect(
+    fcf.getByRole("cell", { name: /^n\.a\. The analyst supplied no FY2027E FCF/ }),
+  ).toBeVisible();
+  expect(fcf.getByText(/0\.0000 GBP thousands/)).toHaveTextContent(/Cash fully allocated to capex/);
+  expect(grid().getByText("5.75x").closest("[data-temperature]")).toHaveAttribute(
+    "data-temperature",
+    "warm",
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
+  expect(grid().getByText("£100m")).toBeVisible();
+  expect(grid().queryByRole("rowheader", { name: "Free cash flow" })).toBeNull();
+});
+
+it("leaves an unaligned ratio unavailable and excludes its other-date value from the written trace", () => {
+  const period = {
+    label: "FY2026E",
+    group: "Downside case",
+    start: "2025-07-01",
+    end: "2026-06-30",
+  };
+  const row = {
+    id: "fcf",
+    label: "Free cash flow",
+    kind: "money",
+    band: "Cash flow",
+    cells: [value("0")],
+  };
+  const cashflow = {
+    units: "USD millions",
+    notes: ["Downside case is the stress case: a shock applied to the base-case drivers."],
+    columns: [{ ...period, start: "2025-10-01" }],
+    rows: [
+      {
+        label: "Net leverage (net debt / EBITDA)",
+        kind: "multiple",
+        band: "Credit metrics",
+        cells: [value("7")],
+      },
+    ],
+    written: {
+      units: "USD millions",
+      columns: [{ ...period, case: "DOWNSIDE", group: "Downside stress (shock on base drivers)" }],
+      rows: [row],
+    },
+  };
+  render(
+    <ForecastStatement
+      model={{ cashflow }}
+      caseMode="one"
+      selectedRawGroup="Downside case"
+      source={(name, selection = {}) => (
+        <output>
+          {forecastTraceContext(publishedModel(cashflow), {}, name, selection).statement}
+        </output>
+      )}
+    />,
+  );
+  expect(grid().getByText("$0m")).toBeVisible();
+  expect(
+    grid().getByRole("cell", { name: /no unique ratio for this case and recorded date span/ }),
+  ).toBeVisible();
+  expect(grid().queryByText("7.00x")).toBeNull();
+  expect(grid().queryByText(/2025-10-01/)).toBeNull();
+});
+
+// Spec 1.1: `FY2025E` is drawn `FY25E`; the lender grid's Year buttons and its one-year column
+// band read as its column headers do. The model keeps the written label.
+it("draws the lender grid's compared year in compact notation", () => {
+  render(
+    <ForecastStatement
+      model={model(
+        ["Base case", "Downside case"].flatMap((group) =>
+          ["FY2026E", "FY2027E"].map((label) => ({ label, group })),
+        ),
+      )}
+      caseMode="all"
+    />,
+  );
+  showColumns("Compare one year");
+  expect(yearButtons().map((button) => button.textContent)).toEqual(["FY26E", "FY27E"]);
+  expect(screen.getByRole("table", { name: "Forecast grid" })).not.toHaveTextContent("FY2026E");
 });

@@ -441,7 +441,7 @@ type TableForm = {
   /** Room for a bar column's bar beside its figure. */
   wideBars?: boolean;
   /** A cell's own drawing (a stated gap as a chip); undefined falls back to the text. */
-  drawCell?: (column: number, cell: string) => ReactNode | undefined;
+  drawCell?: (column: number, cell: string, line: number) => ReactNode | undefined;
   /** The records form: tighter rows in the small size; a text cell wraps between 12 and 28
    * characters; a figure or a date stays on one line; the first column keeps its minimum at every
    * width; a bar column's header sits over its figures. */
@@ -515,7 +515,7 @@ function cellContent({
     );
   }
   if (!cell.trim()) return <span aria-label={emptyLabel}>—</span>;
-  const drawn = amountCell(amounts, column, cell, line) ?? form.drawCell?.(column, cell);
+  const drawn = amountCell(amounts, column, cell, line) ?? form.drawCell?.(column, cell, line);
   if (drawn !== undefined && drawn !== null) return drawn;
   const held = form.records ? heldText(cell) : null;
   return held ? <span className={held}>{richParts(cell, shown)}</span> : richParts(cell, shown);

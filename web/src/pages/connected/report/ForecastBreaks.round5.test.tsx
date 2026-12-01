@@ -1,3 +1,4 @@
+import { fireEvent, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { OutputEntry } from "../publishedReport";
 import { entryOf, renderBreaks, stressedMetrics, table } from "./ForecastBreaks.fixture";
@@ -30,6 +31,14 @@ const downside = (rows: string[][], kind = "Analyst Interpretation; Medium") =>
   ]);
 
 const breaks = (entry: OutputEntry) => renderBreaks([entry]);
+function paneText() {
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Point-in-time stress" })).getByRole("button", {
+      name: /^Sources/iu,
+    }),
+  );
+  return screen.getByRole("dialog").textContent;
+}
 
 it("C4-4 draws no file, page or note from a case's classification", () => {
   const { container } = breaks(
@@ -40,8 +49,8 @@ it("C4-4 draws no file, page or note from a case's classification", () => {
   );
   const text = container.textContent;
   expect(text).not.toMatch(/credit_agreement|p\.12|Note 4/u);
-  expect(text).toContain("Reason recorded in model evidence.");
-  expect(text).toContain("control: Control, not a forecast.");
+  expect(paneText()).toContain("control: Control, not a forecast.");
+  expect(screen.getByRole("dialog")).toHaveTextContent("credit_agreement.pdf");
 });
 
 it("C4-4 sets aside a citing bracket and keeps the module's words", () => {
@@ -51,7 +60,7 @@ it("C4-4 sets aside a citing bracket and keeps the module's words", () => {
       "Analyst Interpretation; Medium (see p.12)",
     ),
   );
-  expect(container.textContent).toContain("cost shock: Analyst Interpretation; Medium.");
+  expect(paneText()).toContain("cost shock: Analyst Interpretation; Medium");
   expect(container.textContent).not.toMatch(/p\.12/u);
 });
 
@@ -59,8 +68,8 @@ it("C4-1 states a short bare value labelled stated, not drawn, in the notes", ()
   const { container } = breaks(downside([["FCF / debt", "0.0756", "0.0437", "F"]]));
   const text = container.textContent;
   expect(text).toContain("Stated, not drawn");
-  expect(text).toContain("control, FCF / debt: 0.0756.");
-  expect(text).toContain("cost shock, FCF / debt: 0.0437.");
+  expect(paneText()).toContain("control, FCF / debt: 0.0756");
+  expect(screen.getByRole("dialog")).toHaveTextContent("cost shock, FCF / debt: 0.0437");
 });
 
 it("C4-R1 keeps a citing case's name before the reader sentence", () => {
@@ -71,6 +80,6 @@ it("C4-R1 keeps a citing case's name before the reader sentence", () => {
     ),
   );
   const text = container.textContent;
-  expect(text).toContain("cost shock: Reason recorded in model evidence.");
+  expect(paneText()).toContain("cost shock: Analyst Interpretation per credit_agreement.pdf");
   expect(text).not.toMatch(/credit_agreement|p\.12/u);
 });

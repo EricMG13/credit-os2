@@ -22,10 +22,20 @@ import {
 
 type Span = Parameters<typeof Tile>[0]["span"];
 
-/** The one trace control of a figure, row or paragraph. */
-export function Trace({ href, name }: { href: string; name: string }) {
+/**
+ * The one trace control of a figure, row or paragraph. `written` keeps every row of a whole table
+ * in the pane as written, for a figure that draws them rounded (D-18).
+ */
+export function Trace({ href, name, written }: { href: string; name: string; written?: boolean }) {
   return (
-    <PublishedSource href={href} name={name} linkLabel={`Source for ${name}`}>
+    <PublishedSource
+      href={href}
+      name={name}
+      linkLabel={`Source for ${name}`}
+      context={
+        written ? { heading: name, statement: "", details: [], showWrittenRows: true } : undefined
+      }
+    >
       View source
     </PublishedSource>
   );
@@ -76,16 +86,29 @@ function CardCell({ cell }: { cell: TableRowData["cells"][number] }) {
 }
 
 /**
- * A table in its named region from sm up; below sm, one card per row, its label as the card's
- * heading, every other column as the two-column key-value list, its trace in the card's head.
+ * A table in its named region from sm up; below sm, one card per row. Prose-heavy registers can
+ * use cards at every width, with the labels above their values.
  */
-export function TableOrCards({ label, table }: { label: string; table: LeadTable }) {
+export function TableOrCards({
+  label,
+  table,
+  cardsOnly = false,
+}: {
+  label: string;
+  table: LeadTable;
+  cardsOnly?: boolean;
+}) {
   return (
     <>
-      <div className="hidden min-w-0 sm:block">
-        <TableRegion label={label} table={table} />
-      </div>
-      <ul aria-label={label} className="flex min-w-0 flex-col gap-3 sm:hidden">
+      {!cardsOnly && (
+        <div className="hidden min-w-0 sm:block">
+          <TableRegion label={label} table={table} />
+        </div>
+      )}
+      <ul
+        aria-label={label}
+        className={cx("flex min-w-0 flex-col gap-3", !cardsOnly && "sm:hidden")}
+      >
         {table.rows.map((row, at) => (
           <li
             key={`${String(at)}-${row.label}`}
@@ -98,6 +121,7 @@ export function TableOrCards({ label, table }: { label: string; table: LeadTable
               {row.end}
             </span>
             <KeyValues
+              stacked={cardsOnly}
               items={row.cells.map((cell, column) => ({
                 key: table.head[column + 1] ?? "",
                 value: <CardCell cell={cell} />,
@@ -1149,10 +1173,6 @@ export function LaneTile({
     />
   );
 }
-
-/** Whether a lane holds enough placed events for its event axis. */
-export const laneHasAxis = (lane: Lane | null) =>
-  lane?.state === "ready" && lane.events.length >= AXIS_FROM;
 
 /**
  * One of the module's node maps as a tile: its stated edges with any gap rows marked, the map's

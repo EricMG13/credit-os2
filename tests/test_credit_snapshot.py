@@ -304,6 +304,24 @@ def test_a_handoff_that_is_not_utf8_gaps_its_blocks_and_reads_the_rest(caplog):
     assert where(snapshot, "Header", "Issuer")[0].kind == "copied"
 
 
+@pytest.mark.parametrize("marker", ["", "- ", "* ", "1. "])
+def test_an_r06_lead_line_is_never_a_historical_performance_cell(marker):
+    """Reader metadata contract R06: `Lead:` is a field; the paragraph under it stays."""
+    indent = "  " if marker else ""
+    handoff = (
+        "## Findings\n\n### Bottom line\n\n"
+        f"{marker}Lead: Revenue rose in the period\n{indent}Revenue rose on volume.\n"
+        "Basis: annual.txt, page 2\n\n### Key findings\n\n"
+        f"{marker}Lead: Margin held\n{indent}Margin held through the period.\n"
+    )
+    snapshot = snap.gather(run_of(full(**{"CP-1B": handoff})))
+    cells = where(snapshot, "Historical performance")
+    assert [(c.row, c.text, c.line) for c in cells] == [
+        ("Bottom line 1", f"{indent}Revenue rose on volume.", 6),
+        ("Key findings 1", f"{indent}Margin held through the period.", 12),
+    ]
+
+
 def test_a_row_label_that_repeats_in_a_block_gets_a_number_not_a_merge():
     twice = FIXTURE["CP-1A"].replace("| 2026-H2 | Completion", "| 2026-Q2 | Completion")
     snapshot = snap.gather(run_of({"CP-1A": twice}))

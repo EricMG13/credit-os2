@@ -1,5 +1,6 @@
 """Period chart tables with no body rows, and a malformed liquidity header beside net debt."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -515,3 +516,170 @@ def test_rate_grid_preserves_an_archived_handoff_and_rejects_duplicated_aliases(
     )
     [issue] = rate_grid_issues(duplicate)
     assert "write one interest-rate shock table" in issue
+
+
+def test_forward_credit_coverage_refuses_a_ratio_the_calculation_contradicts():
+    text = (Path(__file__).resolve().parents[1] / "proof/handoffs/CP-2G.md").read_text()
+    # By hand, base FY2026: EBITDA 1050 x 0.30 = 315; interest 36, tax and working capital 105,
+    # capex 42, so cash flow 132; debt 550, cash 100 + 132 - 20 - 50 = 162; net debt 388, over
+    # 315 = 1.2317..., so 1.23 and nothing else at two places.
+    row = "| net leverage (Base) | FY2026E | 1.23 | x |"
+    (issue,) = coverage_issues(
+        "CP-2G", text.replace(row, row.replace("1.23", "9.99")), money="US$m"
+    )
+    assert "`net leverage (Base)`" in issue and "FY2026E" in issue
+    assert "REFERENCE" in issue and "write `1.23`" in issue
+    for stated in ("1.24", "-1.23", "1.2", "1", "1.230", "1.2318", "0"):
+        changed = text.replace(row, row.replace("1.23", stated))
+        assert coverage_issues("CP-2G", changed, money="US$m"), stated
+    for stated in ("1.232", "1.2317", "Not supplied: not assessed"):
+        changed = text.replace(row, row.replace("1.23", stated))
+        assert coverage_issues("CP-2G", changed, money="US$m") == (), stated
+    # FY+2 downside cover, 270.816 / 36.3 = 7.4605...: the second year is bound too.
+    row = "| interest cover (Downside) | FY2027E | 7.46 | x |"
+    changed = text.replace(row, row.replace("7.46", "10.26"))
+    (issue,) = coverage_issues("CP-2G", changed, money="US$m")
+    assert "DOWNSIDE" in issue and "write `7.46`" in issue
+
+
+def _ratio_handoff(values: dict[str, str], *, cash: str = "0", **changes: object) -> str:
+    """A synthetic CP-2G block, flat for three years. Base by hand, FY2026: EBITDA 1000 x 0.225 =
+    225, interest 2000 x 0.1 = 200, so cover is exactly 1.125; cash flow 25, so with no opening
+    cash net debt is 1975 and net leverage 8.777...; FY2027 closing cash 50, net leverage 8.666...
+    """
+
+    def driver(value: str) -> dict[str, object]:
+        return {
+            "values": [value] * 3,
+            "category": "Analyst Interpretation",
+            "rationale": "Synthetic.",
+            "limitation": None,
+        }
+
+    base = {
+        "revenue": "1000",
+        "ebitda": "225",
+        "interest": "200",
+        "taxes": "0",
+        "wc": "0",
+        "capex": "0",
+        "fcf": "25",
+        "debt": "2000",
+        "cash": cash,
+        "undrawn": "0",
+    }
+    drivers = {
+        "revenue_growth": "0",
+        "ebitda_margin": "0.225",
+        "capex_pct_revenue": "0",
+        "tax_wc_pct_revenue": "0",
+        "interest_rate": "0.1",
+        "dividends": "0",
+        "debt_repayment": "0",
+    }
+    block = {
+        "schema_version": "cpos-forecast-inputs/1",
+        "base": {k: {"amount": v, "reason": None} for k, v in base.items()},
+        "base_drivers": {k: driver(v) for k, v in drivers.items()},
+        "downside_shock": None,
+        "years": [
+            {"year": y, "start": f"{y}-01-01", "end": f"{y}-12-31"} for y in (2026, 2027, 2028)
+        ],
+        "scope_limits": ["Synthetic."],
+        **{
+            k: ({"ebitda_margin": driver(v)} if k == "downside_drivers" else v)
+            for k, v in changes.items()
+        },
+    }
+    rows = "".join(
+        f"| {field} ({case}) | {period} | "
+        f"{values.get(f'{field} ({case}) {period}', 'Not supplied: not assessed')} | x | S. |\n"
+        for period in ("FY2026E", "FY2027E")
+        for case in ("Base", "Downside")
+        for field in ("net leverage", "interest cover")
+    )
+    return (
+        "## Findings\n\n### Forecast inputs (machine-readable)\n\n"
+        f"```json\n{json.dumps(block)}\n```\n\n### Coverage data\n\n"
+        "| Field | Period | Value | Unit | Basis |\n| --- | --- | --- | --- | --- |\n" + rows
+    )
+
+
+def _ratio_issues(values: dict[str, str], **block: object) -> tuple[str, ...]:
+    return coverage_issues("CP-2G", _ratio_handoff(values, **block), money=None)
+
+
+def test_forward_credit_coverage_rounds_half_up_at_two_places_or_more():
+    key = "interest cover (Base) FY2026E"
+    assert _ratio_issues({key: "1.13"}) == ()
+    assert _ratio_issues({key: "1.125"}) == ()
+    assert _ratio_issues({key: "1.12"})  # half even would give this
+    assert _ratio_issues({key: "1.1"})
+    assert _ratio_issues({"net leverage (Base) FY2026E": "8.78"}) == ()
+    assert _ratio_issues({"net leverage (Base) FY2027E": "8.67"}) == ()
+    assert _ratio_issues({"net leverage (Base) FY2027E": "8.78"})
+
+
+def test_forward_credit_coverage_keeps_the_sign_of_a_net_cash_position():
+    # Opening cash 2225 closes FY2026 at 2250: net debt -250 over 225 is -1.111...
+    key = "net leverage (Base) FY2026E"
+    assert _ratio_issues({key: "-1.11"}, cash="2225") == ()
+    assert _ratio_issues({key: "1.11"}, cash="2225")
+
+
+def test_forward_credit_downside_is_the_publishers_downside_case():
+    # Downside drivers: margin 0.18 gives EBITDA 180, cover 0.90. A further 20% shock over
+    # them gives EBITDA 144 and, with the rate unchanged, cover 0.72.
+    key = "interest cover (Downside) FY2026E"
+    shock = {"ebitda_decline": "0.2", "rate_increase": "0"}
+    both = {"downside_drivers": "0.18", "downside_shock": shock}
+    assert _ratio_issues({key: "0.72"}, **both) == ()
+    (issue,) = _ratio_issues({key: "0.90"}, **both)
+    assert "case DOWNSIDE)" in issue and "write `0.72`" in issue
+    assert _ratio_issues({key: "0.90"}, downside_drivers="0.18") == ()
+    # The shock over the base drivers: EBITDA 180, cover 0.90.
+    assert _ratio_issues({key: "0.90"}, downside_shock=shock) == ()
+    (issue,) = _ratio_issues({key: "1.13"})
+    assert "no downside case" in issue and "Not supplied: <reason>" in issue
+
+
+def test_forward_credit_coverage_never_states_a_ratio_the_calculation_lacks():
+    # Opening cash -100 leaves FY2026 closing cash at -75: the publisher withholds net leverage.
+    key = "net leverage (Base) FY2026E"
+    for stated in ("0.00", "9.22"):
+        (issue,) = _ratio_issues({key: stated}, cash="-100")
+        assert "cash is negative before funding" in issue and "Not supplied:" in issue
+    assert _ratio_issues({}, cash="-100") == ()
+    # A block no calculation can read supports no stated ratio, and gaps stay valid.
+    broken = _ratio_handoff({key: "8.78"}).replace('"scope_limits"', '"other"')
+    (issue,) = coverage_issues("CP-2G", broken, money=None)
+    assert "no forecast can be calculated" in issue
+    gaps = _ratio_handoff({}).replace('"scope_limits"', '"other"')
+    assert coverage_issues("CP-2G", gaps, money=None) == ()
+
+
+def test_forward_credit_instructions_name_the_downside_case_and_the_rounding():
+    text = coverage_instructions("CP-2G")
+    assert "DOWNSIDE_DRIVERS" in text and "REFERENCE" in text
+    assert "half up to two decimal places" in text
+
+
+@pytest.mark.parametrize("chart", ["+0.6x", "0.6x"])
+@pytest.mark.parametrize("cell", ["+0.6", "0.6"])
+def test_legal_coverage_accepts_a_signed_copy_of_a_positive_headroom(
+    legal_handoff: str, chart: str, cell: str
+):
+    text = legal_handoff.replace("0.6x | Passes at or above", f"{chart} | Passes at or above")
+    text = text.replace("| 0.6 | x |", f"| {cell} | x |")
+    assert coverage_issues("CP-4", text, money="US$m") == ()
+
+
+@pytest.mark.parametrize(
+    ("chart", "cell"),
+    [("+0.6x", "-0.6"), ("-0.6x", "+0.6"), ("-0.6x", "0.6"), ("+0.6x", "++0.6"),
+     ("+0.6x", "+-0.6"), ("-0.6x", "+-0.6"), ("+0.6x", "+0.7"), ("+0.6x", "+")],
+)  # fmt: skip
+def test_legal_coverage_never_changes_a_headroom_sign(legal_handoff: str, chart: str, cell: str):
+    text = legal_handoff.replace("0.6x | Passes at or above", f"{chart} | Passes at or above")
+    text = text.replace("| 0.6 | x |", f"| {cell} | x |")
+    assert coverage_issues("CP-4", text, money="US$m")
