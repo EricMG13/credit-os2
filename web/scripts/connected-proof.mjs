@@ -827,19 +827,17 @@ async function checkModuleRecords(report, page, modules) {
     /Filing p\.1/u,
   );
   await modules.getByRole("link", { name: /^Fundamental credit, Delivered/u }).click();
-  // The fixed CP-2 view intentionally holds this register in Evidence. Verify its routed handoff
-  // row there instead of expecting it in the lead or presenting it as a module record.
+  // The fixed CP-2 view keeps this table in its on-demand records tile, outside the lead.
   const records = report.getByRole("region", { name: "Statements and records", exact: true });
   await records.getByRole("button", { name: "Show records", exact: true }).click();
-  const held = records.getByRole("link", { name: "Monitoring triggers", exact: true });
-  const href = await held.getAttribute("href");
-  assert.match(href, /#evidence\/.+~[0-9a-f]{64}-\d+$/u);
-  await held.click();
-  await page.waitForURL(new URL(href, page.url()).href);
-  await report.getByText("Interest cover", { exact: true }).waitFor();
-  await report.getByText("Below 3.1x", { exact: true }).waitFor();
-  await report.getByText("Not supplied: no agreed floor", { exact: true }).waitFor();
-  await report.getByText(/Filing p\.1; synthetic threshold/u).waitFor();
+  await records.getByText("Below 3.1x", { exact: true }).waitFor();
+  await records.getByText("Not supplied: no agreed floor", { exact: true }).waitFor();
+  assert.equal(await records.getByRole("img").count(), 0);
+  await checkTraceFocus(
+    page,
+    records.getByRole("button", { name: "Show sources for Interest cover", exact: true }),
+    /Filing p\.1; synthetic threshold/u,
+  );
 }
 
 // 44ed8a0e and 55fa2d6e rebuilt the lead figures: the Figure / Table radio is a two-button group
