@@ -110,14 +110,20 @@ def _optional(value: object, make: Any) -> Any:
     return None if value is None else make(value)
 
 
-def _range(value: object, what: str) -> dict[str, str | None]:
+MARKET_MEASURES = ("dm", "spread", "yield")
+
+
+def _range(value: object, what: str, field: str = "") -> dict[str, str | None]:
     """`{min, max}` with an optional `unit` (R17-27): only a figure stated in exactly that unit is
-    compared; without one, any unit is."""
+    compared; without one, any unit is. A market measure has a fixed unit (bps, %), so a `unit`
+    on `dm`, `spread` or `yield` is refused (R17-31)."""
     both = _keys(value, ("min", "max", "unit"), what, required=("min", "max"))
     low = _optional(both["min"], lambda v: decimal_text(v, what))
     high = _optional(both["max"], lambda v: decimal_text(v, what))
     if low is not None and high is not None and Decimal(low) > Decimal(high):
         raise ScreenError(f"{what}: min is above max")
+    if "unit" in both and field in MARKET_MEASURES:
+        raise ScreenError(f"{what}: {field} has a fixed unit, so a range takes no unit")
     unit = {"unit": _text(both["unit"], f"{what} unit", 40)} if "unit" in both else {}
     return {"min": low, "max": high, **unit}
 
@@ -156,7 +162,8 @@ def _filters(value: object) -> dict[str, Any]:
             _choice(t, TENORS, "a tenor") for t in _kind(one.get("tenor", []), list, "tenor")
         ],
         "ranges": {
-            _text(k, "a range field", MAX_ID): _range(v, "a range") for k, v in ranges.items()
+            _text(k, "a range field", MAX_ID): _range(v, "a range", str(k))
+            for k, v in ranges.items()
         },
         "trend": _trend(one.get("trend")),
         "pathway": _texts(one.get("pathway", []), "a pathway", MAX_NAME),

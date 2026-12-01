@@ -204,8 +204,9 @@ def test_hostile_text_is_stored_and_returned_as_plain_data(svc):
     assert held["libraryKey"] == "javascript:alert(1)"  # text: the page decides what a link is
 
 
-def test_format_one_carries_no_issuer_data(svc):
-    svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(WRITER))
+def test_format_one_carries_no_issuer_data(svc, root):
+    assert svc.call("POST", "/api/issuers", body=ACME, cookie=cookie(OWNER))[0] == 200
+    assert rows(root, "SELECT name FROM issuers") == [("Acme Corp",)]
     svc.call("POST", "/api/issuers/1/follow", cookie=cookie(READER))
     plain = snapshot(svc, READER)
     assert "issuers" not in plain["channels"] and "issuers" not in plain["feed"]
