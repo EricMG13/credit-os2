@@ -116,7 +116,7 @@ function tracedStatement(
   return () => {
     const selection = calls.filter(({ name }) => name === "Revenue").at(-1)?.selection;
     if (!selection) throw new Error("The Revenue row asked for no source");
-    return forecastTraceContext(published as unknown as ForecastModel, {}, "Revenue", selection);
+    return forecastTraceContext(published, {}, "Revenue", selection);
   };
 }
 
