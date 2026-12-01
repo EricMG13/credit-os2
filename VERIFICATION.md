@@ -992,3 +992,7 @@ focus and blur. The marker and row still receive their own activation callbacks.
   Candidate integration and the combined M2 review are pending.
 
 - Integrated with R05 `759bf763d` at `1c3200608`. 711 focused tests and 48 Chrome and Edge views passed. The test-only follow-up checked fixed Findings, evidence links, structured units and gauge bands. All 136 module tests passed.
+
+## 2026-12-01 — Redo R10 Fundamental credit
+
+- Fixed ranked findings, transmission and outlook slots from tested `370d6e6ed` on `19c34c417`. The retained TransDigm and synthetic Northbridge reports passed source, keyboard and layout checks in Chrome and Edge. The eight captures match the approved Kit. Redo N-63. USD 0.
