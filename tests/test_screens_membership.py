@@ -99,12 +99,13 @@ def _levels(*steps: str | None, tmp_path: Path) -> list[list[str]]:
 
 
 def test_a_figure_crossing_below_a_level_notifies_once(tmp_path: Path) -> None:
-    assert _levels("2.10", "1.95", tmp_path=tmp_path) == [[], ["interest cover crossed below 2.00"]]
+    got = _levels("2.10", "1.95", tmp_path=tmp_path)
+    assert got == [[], ["interest cover 1.95, crossed below 2.00"]]
 
 
 def test_previous_on_the_boundary_counts_as_not_below(tmp_path: Path) -> None:
     got = _levels("2.00", "1.95", tmp_path=tmp_path / "b")
-    assert got == [[], ["interest cover crossed below 2.00"]]
+    assert got == [[], ["interest cover 1.95, crossed below 2.00"]]
 
 
 def test_a_missing_figure_is_not_a_side(tmp_path: Path) -> None:
@@ -131,7 +132,8 @@ def test_above_a_level_and_exact_decimals(tmp_path: Path) -> None:
         ],
         tmp_path,
     )
-    assert got == [[], ["net leverage crossed above 4.0000000000000001"]]  # a float sees no change
+    # a float sees no change
+    assert got == [[], ["net leverage 4.0000000000000002, crossed above 4.0000000000000001"]]
 
 
 def test_a_new_signal_story_notifies_for_a_member_only(tmp_path: Path) -> None:

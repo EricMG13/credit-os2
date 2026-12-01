@@ -47,6 +47,8 @@ export type LibraryIssuerSummary = {
   libraryHref: string;
   pathway: string;
   asOf: string;
+  /** The catalogue's own date text, for compact displays. */
+  date: string;
   netLeverage: string | null;
   coverage: string | null;
   cash: string | null;
@@ -55,6 +57,8 @@ export type LibraryIssuerSummary = {
 
 type SignalLibraryValue = {
   issuers: ReadonlyMap<string, LibraryIssuerSummary>;
+  /** Read the service's links again: an issuer write may have linked or unlinked one. */
+  refreshLinks: () => void;
   inboundIssuer: string | null;
   dismissInboundIssuer: () => void;
 };
@@ -132,6 +136,7 @@ function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssu
         (published.pathway ? pathwayName(published.pathway) : catalogue.title) ||
         "Pathway not recorded",
       asOf: asOfDate(catalogue.date),
+      date: catalogue.date,
       netLeverage: metricText(catalogue.metrics["net_leverage"]),
       coverage: metricText(catalogue.metrics["coverage"]),
       cash: metricText(catalogue.metrics["cash"]),
@@ -212,6 +217,10 @@ function inboundIssuerParam(
 export function SignalLibraryProvider({ route, children }: { route: string; children: ReactNode }) {
   const [base, setBase] = useState<ReadonlyMap<string, LibraryIssuerSummary>>(() => new Map());
   const [links, setLinks] = useState<readonly SignalLink[]>([]);
+  const [linksRead, setLinksRead] = useState(0);
+  const refreshLinks = useCallback(() => {
+    setLinksRead((count) => count + 1);
+  }, []);
   // A Signal issuer's name reaches its Library issuer only through the service's link (explicit,
   // or automatic by SEC number, ticker or exact name), so Signal and Coverage agree.
   const issuers = useMemo(() => withLinks(base, links), [base, links]);
@@ -254,7 +263,7 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [linksRead]);
 
   const [dismissedIssuer, setDismissedIssuer] = useState<string | null>(null);
   const rawInbound = useMemo(() => inboundIssuerParam(route), [route]);
@@ -270,8 +279,8 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
     setDismissedIssuer(rawInbound);
   }, [rawInbound]);
   const value = useMemo<SignalLibraryValue>(
-    () => ({ issuers, inboundIssuer, dismissInboundIssuer }),
-    [issuers, inboundIssuer, dismissInboundIssuer],
+    () => ({ issuers, refreshLinks, inboundIssuer, dismissInboundIssuer }),
+    [issuers, refreshLinks, inboundIssuer, dismissInboundIssuer],
   );
 
   return <SignalLibraryContext value={value}>{children}</SignalLibraryContext>;
@@ -302,7 +311,17 @@ export function useMatchingLibraryIssuers(names: readonly string[]): LibraryIssu
   return matched;
 }
 
+/** Whether a bridge to the Library is mounted (the live page): its absence is not "not linked". */
+export function useHasLibraryBridge(): boolean {
+  return useContext(SignalLibraryContext) !== null;
+}
+
 const NOOP = () => undefined;
+
+/** Asks the bridge to read `/connected/signal-linked` again; nothing where there is no bridge (the design-reference app). */
+export function useRefreshLibraryLinks(): () => void {
+  return useContext(SignalLibraryContext)?.refreshLinks ?? NOOP;
+}
 
 export function useInboundIssuer(): string | null {
   return useContext(SignalLibraryContext)?.inboundIssuer ?? null;

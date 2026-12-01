@@ -106,17 +106,20 @@ describe("LandingPage", () => {
 });
 
 describe("NotificationsBell", () => {
-  it("stays hidden in read-only mode and loads /connected/activity only on open", async () => {
+  it("stays hidden in read-only mode and reads /connected/activity on mount, then lists it on open", async () => {
     const { container } = render(<NotificationsBell readOnly signal />);
     expect(container).toBeEmptyDOMElement();
 
     const fetchMock = stubRoutes({
       "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
     });
-    render(<NotificationsBell readOnly={false} signal />);
-    expect(fetchMock).not.toHaveBeenCalled();
+    render(<NotificationsBell readOnly={false} signal watch />);
+    // R17-32: the closed bell reads the unread count on mount, so it is not read on open alone.
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith("/connected/activity", expect.anything());
+    });
 
-    fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
     const dialog = await screen.findByRole("dialog", { name: "Notifications" });
     expect(await within(dialog).findByRole("link", { name: "Northbridge Holdco" })).toHaveAttribute(
       "href",
@@ -175,7 +178,7 @@ const SCREEN_NOTES = {
       kind: "level",
       issuer: "harbour",
       issuerName: "Harbour Midco",
-      message: "Harbour Midco interest cover crossed below 2.00",
+      message: "interest cover 1.95x, crossed below 2.00x",
       at: "2026-11-27T09:55:00Z",
       read: true,
     },
@@ -201,9 +204,20 @@ describe("NotificationsBell screen notifications", () => {
     const dialog = await screen.findByRole("dialog", { name: "Notifications" });
     const section = await within(dialog).findByRole("region", { name: "Screen notifications" });
     expect(within(section).getByText("Northbridge Holdco left Leverage watch")).toBeVisible();
+    // R17-36: a level crossing names the issuer, the figure and the level; each links to Coverage.
     expect(
-      within(section).getByText("Harbour Midco interest cover crossed below 2.00"),
-    ).toBeVisible();
+      within(section).getByRole("link", {
+        name: "Harbour Midco: interest cover 1.95x, crossed below 2.00x",
+      }),
+    ).toHaveAttribute("href", "/coverage?issuer=harbour");
+    expect(
+      within(section).getByRole("link", { name: "Northbridge Holdco left Leverage watch" }),
+    ).toHaveAttribute("href", "/coverage?issuer=northbridge");
+    // R17-36: the meta line is the time only, with no kind word and no screen name repeated.
+    const first = within(section).getByRole("link", { name: /Northbridge Holdco left/ });
+    expect(first.closest("li")).toHaveTextContent(
+      "Northbridge Holdco left Leverage watch28 Nov 2026, 09:55 UTC",
+    );
     // One of the two is unread on the server.
     expect(within(section).getAllByLabelText("Unread")).toHaveLength(1);
     // Run activity is still there beside it.

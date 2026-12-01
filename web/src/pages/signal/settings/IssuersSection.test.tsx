@@ -15,14 +15,14 @@ const ISSUER = {
 } satisfies SignalSettingsIssuer;
 
 describe("IssuersSection", () => {
-  it("never shows the service's unlinked marker as a Library key", () => {
+  it("never shows the service's unlinked marker or a stored key as a Library key", () => {
     render(<IssuersSection issuers={[ISSUER]} filings={null} />);
-    expect(screen.getByText("Unlinked by an Admin")).toBeVisible();
+    expect(screen.queryByText("Unlinked by an Admin")).toBeNull();
     expect(document.body.textContent).not.toContain("(not linked)");
   });
 });
 
-describe("IssuersSection's issuer form and the Library link (R17-29)", () => {
+describe("IssuersSection's issuer form and the Library link (R17-29, R17-35)", () => {
   const LINKED = { ...ISSUER, libraryKey: "id:gamma" } satisfies SignalSettingsIssuer;
 
   async function save(admin: boolean) {
@@ -52,14 +52,9 @@ describe("IssuersSection's issuer form and the Library link (R17-29)", () => {
     expect(request[0].body).toEqual({ name: "Gamma Corp", aliases: [], cik: null });
   });
 
-  it("offers an Admin the field and posts the key it holds", async () => {
+  it("offers an Admin no Library key field either (R17-35) and posts none: the service keeps the stored key", async () => {
     const { hasField, request } = await save(true);
-    expect(hasField).toBe(true);
-    expect(request[0].body).toEqual({
-      name: "Gamma Corp",
-      aliases: [],
-      cik: null,
-      libraryKey: "id:gamma",
-    });
+    expect(hasField).toBe(false);
+    expect(request[0].body).toEqual({ name: "Gamma Corp", aliases: [], cik: null });
   });
 });
