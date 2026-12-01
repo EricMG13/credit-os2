@@ -62,14 +62,14 @@ below 100 without a unit (a count); in a measure's Earlier and Current cells eve
 from __future__ import annotations
 
 import re
-from collections import Counter
 import unicodedata
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
-from deploy_workflow.changes import decimal, number
-from deploy_workflow.credit_os_catalogue import period_order
+from deploy_workflow.changes import CHART_MEASURES, decimal, number, same_period
+from deploy_workflow.credit_os_catalogue import definition_key, period_order
 from deploy_workflow.credit_os_chips import (
     BASIS_COMPARISON,
     BASIS_EARLIER_RUN,
@@ -919,7 +919,7 @@ def _dated_passage_issues(lines: Sequence[str], pack: Mapping[str, Any]) -> list
         if line.startswith("Basis: "):
             items = line.removeprefix("Basis: ").removesuffix(".").split("; ")
             selected = [by_basis[item] for item in items if item in by_basis]
-            for sentence in re.split(r"(?<=[.!?])\s+", " ".join(paragraph)):
+            for sentence in _sentences(" ".join(paragraph)):
                 if selected and all(
                     _trajectory_paragraph([sentence], rows[i], pack, i) for i in selected
                 ):
@@ -975,15 +975,29 @@ def _trajectory_citations(rows: Sequence[Mapping[str, Any]]) -> list[str]:
     return items
 
 
+# The balances: stated at a date, so periods of different length still compare. Every other label
+# (flows and the ratios built on them, and any label not listed) needs periods of one span.
+_STOCK_LABELS = frozenset(
+    column.casefold()
+    for key, _, column in CHART_MEASURES
+    if key in ("cash", "undrawn", "gross_debt", "net_debt")
+)
+
+
 def _observed_trend(previous: Mapping[str, Any], point: Mapping[str, Any]) -> str | None:
-    """Read direction only across distinct periods of the same stated quantity and definition."""
-    if not all(
-        previous.get(k) == point.get(k) and point.get(k) for k in ("unit", "label", "definition")
-    ):
+    """Read direction only across distinct periods of the same stated quantity and definition
+    (definitions compared as the pack compares them, `definition_key`)."""
+    if not all(previous.get(k) == point.get(k) and point.get(k) for k in ("unit", "label")):
         return None
-    earlier = period_order(previous.get("period") or "")
-    later = period_order(point.get("period") or "")
+    definitions = (previous.get("definition"), point.get("definition"))
+    if not all(definitions) or definition_key(definitions[0]) != definition_key(definitions[1]):
+        return None
+    periods = (previous.get("period") or "", point.get("period") or "")
+    earlier, later = (period_order(period) for period in periods)
     if earlier is None or later is None or earlier[0] != later[0] or earlier[1:4] >= later[1:4]:
+        return None
+    spans_differ = point["label"].casefold() not in _STOCK_LABELS and earlier[4] != later[4]
+    if same_period(*periods) or spans_differ:  # a restatement of one period is no movement
         return None
     if previous.get("value") is None or point.get("value") is None:
         return None
@@ -1012,6 +1026,11 @@ def _metric_claim(statement: str, labels: set[str]) -> bool:
     return bool(direction and any(re.search(rf"\b{re.escape(label)}\b", lower) for label in labels))
 
 
+def _sentences(text: str) -> list[str]:
+    """Split at a sentence end, also one closed by bold marks (`**We view ... elevated.**`)."""
+    return re.split(r"(?:(?<=[.!?])|(?<=[.!?]\*\*))\s+", text)
+
+
 def _trajectory_paragraph(
     lines: list[str], row: Mapping[str, Any], pack: Mapping[str, Any], index: int
 ) -> list[str]:
@@ -1025,8 +1044,8 @@ def _trajectory_paragraph(
         for label, key in (("Confidence", "confidence"), ("Scorecard average", "scorecard_avg"))
     )
     quoted = str(row.get("bottom_line") or "")
-    quotations = set(re.split(r"(?<=[.!?])\s+", quoted))
-    sentences = re.split(r"(?<=[.!?])\s+", " ".join(lines))
+    quotations = set(_sentences(quoted))
+    sentences = _sentences(" ".join(lines))
     issues = []
     for sentence in sentences:
         statement = sentence.rstrip(".")
@@ -1044,7 +1063,7 @@ def _trajectory_paragraph(
 
 
 def _trajectory_issues(lines: list[str], pack: Mapping[str, Any]) -> list[str]:
-    if lines.count(f"### {TRAJECTORY}") != 1:
+    if [line.strip() for line in lines].count(f"### {TRAJECTORY}") != 1:
         return [f"`### {TRAJECTORY}` must appear exactly once."]
     rows = pack["run_history"]
     citations = _trajectory_citations(rows)
@@ -1413,7 +1432,7 @@ def cp8_issues(text: str, pack: Mapping[str, Any], held: Sequence[str] = ()) -> 
         trajectory, lines = _trajectory_sections(lines)
         issues.extend(_trajectory_issues(trajectory, pack))
         issues.extend(_dated_passage_issues(lines, pack))
-        if f"### {TRAJECTORY}" in lines:
+        if f"### {TRAJECTORY}" in (line.strip() for line in lines):
             issues.append("The cross-run trajectory belongs in Findings.")
     issues += _basis_issues(lines, pack)
     issues += _passage_issues(lines, pack, said_nc, sizes)

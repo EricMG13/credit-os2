@@ -697,7 +697,8 @@ CP8_BLOCK = (
     "Sources` and are never named in a Basis line.\n\n"
 )
 CP8_TRAJECTORY_BLOCK = (
-    "For the longitudinal pack, add `### Cross-run trajectory & summary` inside Key findings. "
+    "For the longitudinal pack, add `### Cross-run trajectory & summary` under `## Findings`, "
+    "not inside Key findings. "
     "Cover every row of run_history, including this run, in the supplied order. Write one "
     "paragraph per run on the credit view and implications within that pathway. Follow each "
     "paragraph with exactly `Basis: Cross-run trajectory (<as_of>, <pathway>)` using the "

@@ -207,3 +207,95 @@ def test_cross_run_basis_in_another_passage_supports_only_its_cited_observation(
 def test_trajectory_hidden_in_nonfinding_sections_is_refused():
     hidden = HANDOFF.replace(TRAJECTORY, "") + "\n## Sources\n" + TRAJECTORY
     assert "The cross-run trajectory belongs in Findings." in cp8_issues(hidden, HISTORY_PACK)
+
+
+def _last_two(first: dict, second: dict, label: str = "Net debt") -> tuple[str, dict]:
+    """The handoff and pack with the last two observations replaced (rows 3 and 4)."""
+    pack = deepcopy(HISTORY_PACK)
+    series = pack["measure_series"][0]
+    series["label"] = label
+    for point in series["points"]:
+        point["label"] = label
+    series["points"][2].update(first)
+    series["points"][3].update(second)
+    old, new = series["points"][2], series["points"][3]
+    text = (
+        HANDOFF.replace("Net debt", label)
+        .replace("0 USD millions (FY2024)", f"{old['value']} USD millions ({old['period']})")
+        .replace("60.00 USD millions (Q1 2025)", f"{new['value']} USD millions ({new['period']})")
+    )
+    return text, pack
+
+
+def test_a_restatement_of_one_period_supports_no_direction():
+    text, pack = _last_two(
+        {"value": "100", "period": "FY2024 / 2024-09-30"}, {"value": "60.00", "period": "FY2024"}
+    )
+    text = text.replace("Net debt rose.", "Net debt fell.")
+    assert cp8_issues(text, pack)
+    assert cp8_issues(text.replace("Net debt fell.", ""), pack) == ()
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Free cash flow",
+        "FCF",
+        "EBITDA / cash interest",
+        "Total debt / EBITDA",
+        "Net debt / EBITDA",
+        "Total debt / Adjusted EBITDA",
+    ],
+)
+def test_a_flow_derived_series_supports_no_direction_across_period_spans(label):
+    text, pack = _last_two(
+        {"value": "400", "period": "FY2024"}, {"value": "100", "period": "Q1 2025"}, label
+    )
+    text = text.replace(f"{label} rose.", f"{label} fell.")
+    assert cp8_issues(text, pack)
+    assert cp8_issues(text.replace(f"{label} fell.", ""), pack) == ()
+
+
+def test_a_flow_series_supports_a_direction_across_periods_of_one_span():
+    text, pack = _last_two(
+        {"value": "400", "period": "Q1 2024"},
+        {"value": "100", "period": "Q1 2025"},
+        "Free cash flow",
+    )
+    assert cp8_issues(text.replace("Free cash flow rose.", "Free cash flow fell."), pack) == ()
+
+
+@pytest.mark.parametrize("label", ["Cash", "Undrawn committed facilities", "Gross debt"])
+def test_a_stock_series_supports_a_direction_across_period_spans(label):
+    text, pack = _last_two(
+        {"value": "0", "period": "FY2024"}, {"value": "60.00", "period": "Q1 2025"}, label
+    )
+    assert cp8_issues(text, pack) == ()
+
+
+def test_definitions_differing_only_by_page_locator_keep_the_direction():
+    pack = deepcopy(HISTORY_PACK)
+    points = pack["measure_series"][0]["points"]
+    points[2]["definition"] = "Carrying debt less cash; annual report p120."
+    points[3]["definition"] = "Carrying debt less cash; annual report p118."
+    assert cp8_issues(HANDOFF, pack) == ()
+    points[3]["definition"] = "Principal debt less cash; annual report p118."
+    assert cp8_issues(HANDOFF, pack)
+    assert cp8_issues(HANDOFF.replace("Net debt rose.", ""), pack) == ()
+
+
+def test_an_exact_copy_of_a_bold_bottom_line_first_sentence_passes():
+    pack = deepcopy(HISTORY_PACK)
+    first = "**We view leverage of 4.20x as elevated for the rating.**"
+    pack["run_history"][0]["bottom_line"] = f"{first} Refinancing risk is manageable."
+    text = HANDOFF.replace("The earliest assessment found elevated debt.", first)
+    assert cp8_issues(text, pack) == ()
+    assert cp8_issues(text.replace("4.20x", "4.30x"), pack)
+
+
+def test_the_trajectory_heading_is_counted_with_trailing_space():
+    heading = "### Cross-run trajectory & summary\n"
+    spaced = HANDOFF.replace(heading, heading.replace("\n", " \n"))
+    assert cp8_issues(spaced, HISTORY_PACK) == ()
+    hidden = HANDOFF + "\n## Sources\n### Cross-run trajectory & summary \n"
+    assert "The cross-run trajectory belongs in Findings." in cp8_issues(hidden, HISTORY_PACK)
