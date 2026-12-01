@@ -41,10 +41,6 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The register heading pattern for an id: "T2F.4 — Floating exposure", "#### t2f.4 — hedge register". */
 const registerHeading = (id: string) => new RegExp(`^[*\`]*${escaped(id)}(?![\\w.])`, "i");
 
-/** Whether the module wrote a section headed by the register id, read or not. */
-export const hasRegister = (entry: OutputEntry, id: string) =>
-  entry.sections.some((section) => registerHeading(id).test(section.heading.trim()));
-
 /**
  * A register the method names by id: the one table under a heading that starts with the id ("T2F.4 —
  * Floating exposure", "T2F.4 - Floating-rate exposure", "#### t2f.4 — hedge register") whose header

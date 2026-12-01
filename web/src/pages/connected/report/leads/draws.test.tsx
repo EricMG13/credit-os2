@@ -13,6 +13,7 @@ import { SecurityLead } from "./cp3";
 import { RefinancingLead } from "./cp3c";
 import { MarketLead } from "./cp3d";
 import { LegalLead } from "./cp4";
+import { legalPage } from "./legal.fixture";
 import { RestructuringLead } from "./cp4c";
 import { ResearchLead } from "./cpdr";
 import { CREDIT_LEADS } from "./credit";
@@ -107,11 +108,13 @@ it("CP-3 does not draw lane Instruments", () => {
   expect(container.textContent).not.toMatch(/Synthetic call|Synthetic review/);
 });
 
-it("CP-4 does not draw lane Legal", () => {
-  // proof/handoffs/CP-4.md: the store publishes `Events: Legal`; the maps are its own.
-  const { container } = render(<LegalLead {...leadProps(proofHandoff("CP-4"))} />);
-  expect(container.textContent).not.toMatch(/Synthetic call|Synthetic review/);
-  expect(container.textContent).toContain("Synthetic link");
+it("CP-4 draws its published Legal lane and maps within their slots", () => {
+  const { container } = render(legalPage(proofHandoff("CP-4")));
+  const dates = container.querySelector("#module-slot-legal-dates");
+  const entity = container.querySelector("#module-slot-entities");
+  expect(dates).toHaveTextContent("Synthetic review");
+  expect(entity).toHaveTextContent("Synthetic link");
+  expect(entity).not.toHaveTextContent("Synthetic review");
 });
 
 it("CP-2G draws no map, lane or chart of its own module", () => {
