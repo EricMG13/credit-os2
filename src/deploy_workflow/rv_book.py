@@ -411,7 +411,9 @@ def _tab(title: str, rows: workbook.Rows, read_at: datetime) -> TabRead:
     )
     issuers = [h for h in headers if h.kind == "issuer"]
     notes = tuple(f"second issuer table at line {h.number} not read" for h in issuers[1:])
-    result, found, shown = NO_ISSUER_TABLE, (), {}
+    result = NO_ISSUER_TABLE
+    found: tuple[RvRow, ...] = ()
+    shown: dict[str, str] = {}
     if issuers:
         first = issuers[0]
         names = {name for _, name, _ in first.columns}
