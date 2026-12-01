@@ -402,7 +402,7 @@ def valid_route(route: object) -> bool:
     ):
         return False
     model_parts = re.split(r"[^a-z]+", route["model"].lower())
-    effort = route["effort"]
+    effort: str = route["effort"]
     if "astra" in model_parts:
         return effort == "medium"
     if "fable" in model_parts:
