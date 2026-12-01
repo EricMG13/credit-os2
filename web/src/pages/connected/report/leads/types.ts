@@ -1,4 +1,4 @@
-import type { FC } from "react";
+import type { FC, ReactNode } from "react";
 import type { OutputEntry, PublishedRun, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
 
@@ -11,6 +11,24 @@ export interface LeadProps {
   entryIndex: number;
 }
 
+/** The rendering and handoff sections selected by a slot's reader. */
+export interface ModuleSlotContent {
+  content: ReactNode;
+  /** Section heading lines consumed by the slot. */
+  sectionLines: readonly number[];
+  indicator?: "gap" | "limitation";
+}
+
+/** A declared slot has the same place and identifier in every run of its module. */
+export interface ModuleSlot {
+  id: string;
+  title: string;
+  label: string;
+  span?: 6 | 12;
+  /** Use the typed field or the module's older-handoff reader. Null leaves the slot in place. */
+  read: (props: LeadProps) => ModuleSlotContent | null;
+}
+
 /** A kind of drawing a module's output publishes: chart figures, event lanes, relationship maps. */
 export type LeadKind = "figures" | "events" | "maps";
 
@@ -19,7 +37,11 @@ export type LeadKind = "figures" | "events" | "maps";
  * not listed, so each figure is drawn once. A drawing section written as prose is the frame's in
  * every case, so a lead draws no tile for it.
  */
-export type Lead = FC<LeadProps> & { draws?: readonly LeadKind[] };
+export type Lead = FC<LeadProps> & {
+  draws?: readonly LeadKind[];
+  /** Once declared, the shared frame renders these slots in order. */
+  slots?: readonly ModuleSlot[];
+};
 
 /** A stage's lead visuals, keyed by module code ("CP-1"). A module without one draws none. */
 export type Leads = Record<string, Lead>;

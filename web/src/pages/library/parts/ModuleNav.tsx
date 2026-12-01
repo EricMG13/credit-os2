@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import {
   AlertTriangle,
   ChevronDown,
+  Diamond01,
   Flag01,
   InfoCircle,
   LayersThree01,
@@ -391,7 +392,21 @@ function StageLink({
   );
 }
 
-type PageSection = { id: string; label: string };
+export type PageSection = {
+  id: string;
+  label: string;
+  indicator?: "gap" | "limitation";
+};
+
+function currentSection(sections: readonly PageSection[]) {
+  // The sticky report controls may cover the first few rows of the viewport.
+  let current = sections[0]?.id ?? null;
+  for (const { id } of sections) {
+    const anchor = document.getElementById(id);
+    if (anchor && anchor.getBoundingClientRect().top <= 112) current = id;
+  }
+  return current;
+}
 
 function goToSection(id: string): void {
   const target = document.getElementById(id);
@@ -403,11 +418,36 @@ function goToSection(id: string): void {
 function SectionList({
   sections,
   onPressed,
+  track,
 }: {
   sections: readonly PageSection[];
   onPressed: () => void;
+  track: boolean;
 }) {
   const [active, setActive] = useState<string | null>(null);
+  useEffect(() => {
+    if (!track) return;
+    const sync = () => {
+      const focused = document.activeElement;
+      if (
+        sections.some(
+          ({ id }) =>
+            focused?.id === id &&
+            focused.getBoundingClientRect().bottom > 0 &&
+            focused.getBoundingClientRect().top < window.innerHeight,
+        )
+      )
+        return;
+      setActive(currentSection(sections));
+    };
+    sync();
+    window.addEventListener("scroll", sync, { passive: true, capture: true });
+    window.addEventListener("resize", sync);
+    return () => {
+      window.removeEventListener("scroll", sync, true);
+      window.removeEventListener("resize", sync);
+    };
+  }, [sections, track]);
   return (
     <ul aria-label="On this page" className="mt-0.5 mb-1 ml-5 flex flex-col">
       {sections.map((section) => (
@@ -415,17 +455,24 @@ function SectionList({
           <button
             type="button"
             aria-current={section.id === active ? "location" : undefined}
+            aria-label={section.indicator ? `${section.label} · ${section.indicator}` : undefined}
             onClick={() => {
               setActive(section.id);
               goToSection(section.id);
               onPressed();
             }}
             className={cx(
-              "flex min-h-8 w-full cursor-pointer items-center rounded-ds-md px-2 text-left text-caption text-text-secondary outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11",
+              "flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-md px-2 text-left text-caption text-text-secondary outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11",
               section.id === active && "font-medium text-text-link",
             )}
           >
-            {section.label}
+            <span className="min-w-0 flex-1">{section.label}</span>
+            {section.indicator === "gap" && (
+              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-trace-gap" />
+            )}
+            {section.indicator === "limitation" && (
+              <Diamond01 aria-hidden="true" className="size-3.5 shrink-0 text-trace-limitation" />
+            )}
           </button>
         </li>
       ))}
@@ -439,12 +486,14 @@ function StageGroups({
   hrefFor,
   sections,
   onSection,
+  trackSections,
 }: {
   modules: readonly NavModule[];
   current: string;
   hrefFor: (id: string) => string;
   sections: readonly PageSection[];
   onSection: () => void;
+  trackSections: boolean;
 }) {
   return (
     <div className="flex flex-col gap-3">
@@ -468,7 +517,7 @@ function StageGroups({
                   href={hrefFor(module.id)}
                 />
                 {module.id === current && sections.length > 0 ? (
-                  <SectionList sections={sections} onPressed={onSection} />
+                  <SectionList sections={sections} onPressed={onSection} track={trackSections} />
                 ) : null}
               </li>
             ))}
@@ -536,12 +585,14 @@ export function StageNav({
   hrefFor,
   sections = [],
   className,
+  trackSections = false,
 }: {
   modules: readonly NavModule[];
   current: string;
   hrefFor: (id: string) => string;
   sections?: readonly PageSection[];
   className?: string;
+  trackSections?: boolean;
 }) {
   const desktop = useDesktop();
   const [open, setOpen] = useState<boolean | null>(null);
@@ -586,6 +637,7 @@ export function StageNav({
             current={current}
             hrefFor={hrefFor}
             sections={sections}
+            trackSections={trackSections}
             onSection={() => {
               if (!desktop) setOpen(false);
             }}

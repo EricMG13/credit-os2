@@ -10,7 +10,7 @@ import {
   type Section,
   type Table,
 } from "../publishedReport";
-import { drawingLines, findingBlocks } from "../ReportContent";
+import { drawingLines, findingBlocks, readFinding } from "../ReportContent";
 import { unitLabel } from "../moneyUnits";
 import { namedTable } from "../reportView";
 import { typedModuleTable } from "./ModuleTable";
@@ -312,4 +312,29 @@ export function moduleFrame(
     missing: missingPassages(entry, bottomLine ? [...drawn, "Bottom line"] : drawn),
     parseError: entry.output.parseError,
   };
+}
+
+export type WrittenLimitations = {
+  items: readonly string[];
+  basis: readonly string[];
+  firstLine?: number;
+};
+
+/** The pane and its trigger use the same authored pieces of the handoff. */
+export function writtenLimitations(
+  frame: Pick<ReturnType<typeof moduleFrame>, "limitations" | "summaryLimitation">,
+): WrittenLimitations {
+  const blocks = textBlocks(frame.limitations);
+  const authored = frame.summaryLimitation ? [...blocks, frame.summaryLimitation] : blocks;
+  const items = new Set<string>();
+  const basis = new Set<string>();
+  let firstLine: number | undefined;
+  for (const { text, line } of authored) {
+    const finding = readFinding(text);
+    if (!finding.body) continue;
+    firstLine ??= line;
+    items.add(finding.body);
+    if (finding.basis?.trim()) basis.add(finding.basis);
+  }
+  return { items: [...items], basis: [...basis], firstLine };
 }

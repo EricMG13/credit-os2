@@ -1,5 +1,6 @@
 import { ArrowRight } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
+import { MissingValue } from "@/components/gap/MissingValue";
 import { cx } from "@/utils/cx";
 import { FindingParagraph } from "../ReportContent";
 import { evidencePath, readParagraph, readerText, type OutputEntry } from "../publishedReport";
@@ -7,6 +8,7 @@ import { traceKey } from "../reportView";
 import { richParts } from "../richText";
 import { typedModuleTable } from "./ModuleTable";
 import { Anchor, ANCHOR, HeldTrace } from "./ModuleFrame";
+import type { ModuleSlot, ModuleSlotContent } from "./leads/types";
 import type { DrawingGap, ProseSection } from "./moduleFrameModel";
 import { proseWithoutMachinery, statedGapLabel } from "./moduleRecordsModel";
 import { GapNote, Tile } from "./overview/Tile";
@@ -116,6 +118,7 @@ function ProseTile({
               trace={traceKey(entry, block.line)}
               href={evidencePath(folder, entry, block.line)}
               pathway={pathway}
+              disclosure={prose.title}
             />
           </div>
         ))}
@@ -201,6 +204,34 @@ export function DrawingGapTile({
           </div>
         );
       })}
+    </Tile>
+  );
+}
+
+/** Draw exactly one declared slot. The reader's absence uses the existing missing-value pane. */
+export function FixedSlot({
+  slot,
+  filled,
+  href,
+}: {
+  slot: ModuleSlot;
+  filled: ModuleSlotContent | null;
+  href?: string;
+}) {
+  return (
+    <Tile
+      id={ANCHOR.slot(slot.id)}
+      span={slot.span ?? 12}
+      label={slot.title}
+      title={slot.title}
+      tone={filled ? "plain" : "gap"}
+      className="scroll-mt-4"
+    >
+      {filled ? (
+        filled.content
+      ) : (
+        <MissingValue subject={slot.title} reason="not in this run" evidenceHref={href} />
+      )}
     </Tile>
   );
 }
