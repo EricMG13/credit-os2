@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { displayColumns, type OutputEntry, type Table } from "../../publishedReport";
+import { displayColumns, type Table } from "../../publishedReport";
 import type { SourceTable } from "../../visuals/visualData";
 import { unitCells } from "../../moneyUnits";
 import { Disclosure, LeadGap, Trace, type LeadTable } from "./parts";
