@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type { ReactElement } from "react";
 
 type GroupHeaderProps = {
@@ -38,15 +39,23 @@ type RunsPartProps = {
 
 /** The full-row list of an expanded issuer's runs, each with its Changes and Deliverables links. */
 export function RunsPart({ runs }: RunsPartProps): ReactElement {
+  const base = useId();
   return (
     <ul className="flex flex-col gap-1">
-      {runs.map((run) => (
-        <li key={run.id} className="flex items-center gap-4">
-          <span>{run.label}</span>
-          <a href={run.changesHref}>Changes</a>
-          <a href={run.deliverablesHref}>Deliverables</a>
-        </li>
-      ))}
+      {runs.map((run) => {
+        const labelId = `${base}-${run.id}`;
+        return (
+          <li key={run.id} className="flex items-center gap-4">
+            <span id={labelId}>{run.label}</span>
+            <a href={run.changesHref} aria-describedby={labelId}>
+              Changes
+            </a>
+            <a href={run.deliverablesHref} aria-describedby={labelId}>
+              Deliverables
+            </a>
+          </li>
+        );
+      })}
     </ul>
   );
 }

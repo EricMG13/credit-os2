@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { asOfDate } from "@/pages/connected/runFigures";
+import { readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import type { FigureCell, LibraryDisplayRow, LibraryTableRow } from "./model";
 
@@ -40,7 +41,7 @@ function textCell(read: (row: LibraryTableRow) => string | null) {
 function figureCell(render: LibraryCellRender, read: (row: LibraryTableRow) => FigureCell | null) {
   return issuerCell((display) => {
     const figure = read(display.row);
-    if (!figure) return null;
+    if (!figure || !readDecimal(figure.value)) return null;
     return (
       <span className="inline-flex items-center gap-2">
         <span>{displayNumber(figure.value, figure.unit, "table")}</span>
@@ -56,7 +57,6 @@ export function libraryColumns(render: LibraryCellRender): LibraryColumn<Library
       key: "issuer",
       header: "Issuer",
       sortable: true,
-      pinned: true,
       cell: issuerCell((display) => (
         <span className="inline-flex items-center gap-2">
           {render.expand(display)}
@@ -81,7 +81,6 @@ export function libraryColumns(render: LibraryCellRender): LibraryColumn<Library
       key: "totalLev",
       header: "Total lev",
       numeric: true,
-      align: "end",
       sortable: true,
       cell: figureCell(render, (r) => r.totalLev),
     },
@@ -89,7 +88,6 @@ export function libraryColumns(render: LibraryCellRender): LibraryColumn<Library
       key: "netLev",
       header: "Net lev",
       numeric: true,
-      align: "end",
       sortable: true,
       cell: figureCell(render, (r) => r.netLev),
     },
@@ -97,7 +95,6 @@ export function libraryColumns(render: LibraryCellRender): LibraryColumn<Library
       key: "intCover",
       header: "Int cover",
       numeric: true,
-      align: "end",
       sortable: true,
       cell: figureCell(render, (r) => r.intCover),
     },
