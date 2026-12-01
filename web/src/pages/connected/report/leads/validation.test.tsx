@@ -236,6 +236,42 @@ describe("issues", () => {
     expect(issues(twice).contradictions.state).toBe("duplicate");
     expect(issues(twice).total).toBe(0);
   });
+  it("reads one physical register once when its headers satisfy both formats", () => {
+    const mixed = tbl(
+      "Gaps",
+      [
+        "Gap",
+        "Why it matters",
+        "Affected modules",
+        "Severity",
+        "Action",
+        "ID",
+        "Severity or disposition",
+        "Affected conclusion or decision",
+        "What remains unresolved and why it matters",
+        "Required correction or evidence",
+      ],
+      [
+        "Debt schedule missing",
+        "Maturities unknown",
+        "CP-1",
+        "Critical",
+        "Get debt schedule",
+        "D1",
+        "CRITICAL; Open",
+        "Debt completeness",
+        "No maturity dates",
+        "Provide the schedule",
+      ],
+    );
+    const read = issues(cp5(mixed));
+    expect(read.gaps.state).toBe("rows");
+    expect(read.total).toBe(1);
+    expect(remediation(cp5(mixed))?.[0]?.action).toEqual({
+      kind: "text",
+      text: "Get debt schedule",
+    });
+  });
   it("lists the remediation actions in the handoff's order, with no priority of our own", () => {
     expect(remediation(full())?.map((item) => item.action)).toEqual([
       { kind: "text", text: "Obtain the signed debt schedule" },
@@ -313,9 +349,11 @@ describe("ClearanceLead", () => {
       /listed|Counted from|\d+ (?:issues|gaps|contradictions)/i,
     );
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
-    const cells = [...tile.querySelectorAll("table td")].map((cell) => cell.textContent);
-    expect(cells).toContain("Minor");
-    expect(cells).toContain("Gap: Cover ratio dated");
+    const tableView = within(within(tile).getByRole("table"));
+    const row = within(tableView.getByRole("row", { name: /Minor.*Cover ratio dated/ }));
+    expect(row.getByRole("rowheader", { name: "Minor" })).toBeVisible();
+    expect(row.getByRole("cell", { name: "Gap: Cover ratio dated" })).toBeVisible();
+    const cells = tableView.getAllByRole("cell").map((cell) => cell.textContent);
     expect(cells.join("|")).not.toMatch(/gaps \d|: \d|\b\d+ listed/);
     expect(
       [...tile.querySelectorAll("[data-group]")].some((group) => /^\d/.test(group.textContent)),
