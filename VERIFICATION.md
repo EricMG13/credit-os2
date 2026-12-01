@@ -995,7 +995,10 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Chrome and Edge at 1024, 1280 and 1440 px verified eight fixed slots, retained written values,
   the TransDigm +21bps margin with 47.81% and 48.02% in its pane, $1,880m and $1,236m free cash
   flow, and synthetic Northbridge's missing margin. Checked exact trace targets and return of focus.
-- Confidence review covered missing versus zero, dated versus pro forma periods, rounding, source
-  identity, alternate outputs and prose. The inline rewrite review retained shared readers and
-  dropped redundant scans. The eight Kit images match R04's reusable components baseline.
-- N-61 holds proof. USD 0. Remaining R09 module pages and the combined M2 review are pending.
+- Reviewed missing versus zero, periods, rounding, source identity and alternate outputs.
+  The in-chat rewrite review retained the existing readers and avoided repeated parsing.
+- N-61 holds the earlier proof. N-62 tests `7b28a3b8672db73e49010584a335c668746cae14` against
+  `c79c8e4ca`. 752 tests and 48 browser views passed across the four R09 modules and both issuers.
+  Checked exact results, leverage, support and peer gaps. Eight Kit images matched R04.
+  Build, typecheck, scoped lint, format, quality gate and Impeccable review passed. USD 0.
+  Candidate integration and the combined M2 review are pending.
