@@ -92,7 +92,7 @@ def _number(text: object) -> Decimal | None:
     `+` is the same positive number, as `coverage_typed.number` reads it (R15-33)."""
     if not isinstance(text, str) or not text.isascii():
         return None
-    plain = text[1:] if text.startswith("+") else text
+    plain = text[1:] if text.startswith("+") and not text.startswith("+-") else text
     if PLAIN_AMOUNT.fullmatch(plain) is None:
         return None
     return Decimal(plain.replace(",", ""))
