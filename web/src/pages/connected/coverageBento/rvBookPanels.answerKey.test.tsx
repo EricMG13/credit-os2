@@ -12,7 +12,7 @@ import type {
   SectorAverageColumn,
   SectorAverageRow,
 } from "./rvBookPanels";
-import { IndexStatisticsPanel, SectorAveragesPanel } from "./RvBookPanels";
+import { IndexStatisticsPanel, SectorAveragesPanel } from "./RvBookPanelViews";
 import type { RvCell } from "./rvCell";
 
 // The literal values of tests/fixtures/market-data/index-statistics.csv (the Index ID column is

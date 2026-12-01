@@ -113,6 +113,7 @@ export function sectorAveragesTable(
 ): PanelTable | null {
   const seen = new Set<RatingBucket>();
   for (const { bucket } of rows) {
+    if (!RATING_BUCKETS.includes(bucket)) throw new Error(`rating bucket ${bucket} is not offered`);
     if (seen.has(bucket)) throw new Error(`rating bucket ${bucket} is given more than once`);
     seen.add(bucket);
   }
