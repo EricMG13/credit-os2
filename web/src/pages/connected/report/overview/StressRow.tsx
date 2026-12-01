@@ -2,42 +2,32 @@ import { Fragment } from "react";
 import {
   FORECAST_INPUTS,
   evidencePath,
-  withUnit,
   type OutputEntry,
   type PublishedRun,
   type Snapshot,
 } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
-import { figureSource, moduleSource, type FigureSource } from "./figureData";
+import { moduleSource } from "./figureData";
 import { FigureGap, FigureSourceControl, GapPattern, Key } from "./figureParts";
 import { FigureTile } from "./figureTile";
 import {
-  NoteText,
   ReasonNotes,
-  basisNoteList,
   figureText,
   cellReading as stressReading,
   cellWord,
-  gapText,
   stressNoteText,
-  gapWord,
   labelText,
   plainNotes,
-  readerCell,
   type Note,
   type NoteHref,
 } from "./notes";
 import {
-  BULLET,
   PATH,
-  bulletGeometry,
   downsidePanels,
   stressLabel,
   forwardPath,
-  headroomTests,
   pathGeometry,
   type DownsidePanel,
-  type HeadroomTest,
 } from "./stressData";
 import { categoryAt } from "./category";
 import {
@@ -48,254 +38,13 @@ import {
   rowLayout,
   type PanelLayout,
 } from "./downsideLayout";
-import { TEXT, inside, thinTicks } from "./chartText";
+import { TEXT } from "./chartText";
 import { pathLayout } from "./pathLayout";
 import { Figure } from "./Tile";
 import { entryLine } from "./traceLine";
 import { useFrameWidth } from "./useFrameWidth";
 
 type RowProps = { snapshot: Snapshot; run: PublishedRun; view: ReportView };
-type Ready = Extract<FigureSource, { state: "ready" }>;
-
-const shown = (test: HeadroomTest, cell: HeadroomTest["current"]) =>
-  cell.value === null ? gapWord(cell.text) : withUnit(figureText(cell.text), test.unit);
-
-/** The bullet's marks across `width` pixels, from the test's shares of its scale. */
-function bulletMarks(test: HeadroomTest, width: number) {
-  const geometry = bulletGeometry(test);
-  if (!geometry) return null;
-  const x = (share: number) => BULLET.left + share * (width - 2 * BULLET.left);
-  const { share } = geometry;
-  const ticks = geometry.ticks.map((tick) => {
-    const value = Number(tick.label.replaceAll(",", ""));
-    return {
-      label: withUnit(tick.label, test.unit),
-      x: x((tick.x - BULLET.left) / (BULLET.right - BULLET.left)),
-      value,
-    };
-  });
-  return {
-    current: x(share.current),
-    threshold: x(share.threshold),
-    ticks: thinTicks(ticks, width),
-  };
-}
-
-function BulletChart({ test }: { test: HeadroomTest }) {
-  const { frame, measured } = useFrameWidth();
-  const width = measured === null || measured <= 0 ? BULLET.width : Math.round(measured);
-  const marks = bulletMarks(test, width);
-  if (!marks) return null;
-  const { current, threshold } = marks;
-  const low = Math.min(current, threshold);
-  const high = Math.max(current, threshold);
-  const value = shown(test, test.current);
-  const headroom = test.headroom ? `${test.headroom} headroom` : null;
-  const limit = shown(test, test.threshold);
-  return (
-    <div ref={frame} className="min-w-0">
-      <svg
-        viewBox={`0 0 ${String(width)} 100`}
-        width="100%"
-        role="img"
-        aria-label={`${test.label}: ${value} against a threshold of ${limit}${test.headroom ? `, headroom ${test.headroom}` : ""}.`}
-      >
-        {headroom && (
-          <>
-            <text
-              x={inside((low + high) / 2, headroom, width, "body")}
-              y="16"
-              textAnchor="middle"
-              fontSize={TEXT}
-              className="fill-text-secondary font-body"
-            >
-              {headroom}
-            </text>
-            <path
-              d={`M${String(low)} 30V23H${String(high)}V30`}
-              fill="none"
-              className="stroke-text-tertiary"
-            />
-          </>
-        )}
-        <rect
-          x={BULLET.left}
-          y="34"
-          width={width - 2 * BULLET.left}
-          height="20"
-          rx="4"
-          className="fill-border-hairline"
-        />
-        <line
-          data-threshold
-          x1={threshold}
-          y1="34"
-          x2={threshold}
-          y2="54"
-          strokeWidth="2"
-          className="stroke-text-tertiary"
-        />
-        <circle
-          data-current
-          cx={current}
-          cy="44"
-          r="5"
-          className="fill-surface-subtle stroke-text-primary"
-          strokeWidth="2"
-        />
-        <text
-          x={inside(current, value, width)}
-          y="69"
-          textAnchor="middle"
-          fontSize={TEXT}
-          className="fill-text-primary font-mono font-medium"
-        >
-          {value}
-        </text>
-        <text
-          x={inside(threshold, limit, width)}
-          y="84"
-          textAnchor="middle"
-          fontSize={TEXT}
-          className="fill-text-primary font-mono font-medium"
-        >
-          {limit}
-        </text>
-        <g data-axis>
-          {marks.ticks.map((tick, at) => (
-            <text
-              key={at}
-              x={tick.x}
-              y="95"
-              textAnchor="middle"
-              fontSize={TEXT}
-              className="fill-text-tertiary font-mono"
-            >
-              {tick.label}
-            </text>
-          ))}
-        </g>
-      </svg>
-    </div>
-  );
-}
-
-/** The cell a test has no figure for, the current value first. */
-const gapCell = (test: HeadroomTest) =>
-  test.current.value === null ? test.current : test.threshold;
-
-/** Why a test has no marks: the handoff's reason, or its cell as written when that is all it says. */
-function TestGap({ test, href }: { test: HeadroomTest; href: NoteHref }) {
-  const cell = gapCell(test);
-  const text = gapText(cell);
-  if (text === null) return null;
-  return (
-    <span className="text-caption font-normal text-text-secondary">
-      <NoteText note={{ text, line: test.line }} href={href} />
-    </span>
-  );
-}
-
-/** A further test in one line: its current and threshold marks, or the gap the handoff states. */
-function TestRow({ test, href }: { test: HeadroomTest; href: NoteHref }) {
-  const geometry = bulletGeometry(test);
-  return (
-    <li className="flex flex-col gap-1.5 border-t border-border-hairline pt-3">
-      <span className="flex items-baseline justify-between gap-3 text-small">
-        <span className="text-text-primary">{test.label}</span>
-        {geometry ? (
-          <Figure className="text-small">
-            {shown(test, test.current)}
-            <span className="text-text-tertiary"> / {shown(test, test.threshold)}</span>
-          </Figure>
-        ) : (
-          <span className="rounded-ds-xs border border-dashed border-border-gap px-1.5 text-caption font-normal text-gap-text">
-            {gapWord(gapCell(test).text)}
-          </span>
-        )}
-      </span>
-      {geometry ? (
-        <span aria-hidden="true" className="relative block h-2 rounded-ds-full bg-surface-subtle">
-          <span
-            data-threshold
-            className="absolute -inset-y-1 w-0.5 bg-text-primary"
-            style={{ left: `${String(geometry.share.threshold * 100)}%` }}
-          />
-          <span
-            data-current
-            className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-text-primary bg-surface-subtle"
-            style={{ left: `${String(geometry.share.current * 100)}%` }}
-          />
-        </span>
-      ) : (
-        <TestGap test={test} href={href} />
-      )}
-      {test.direction.trim() && (
-        <span className="text-caption font-normal text-text-tertiary">
-          <NoteText note={{ text: test.direction, line: test.line }} href={href} />
-        </span>
-      )}
-    </li>
-  );
-}
-
-/** The lead test in words: its value against its threshold, then its direction as the module
- * wrote it, or a link to it where it cites a source. */
-function LeadSentence({ test, href }: { test: HeadroomTest; href: NoteHref }) {
-  const direction = test.direction.trim();
-  const words = direction ? readerCell(direction) : "";
-  const figures = `${shown(test, test.current)} against a threshold of ${shown(test, test.threshold)}`;
-  return (
-    <span className="text-small text-text-secondary">
-      {words === null ? (
-        <>
-          {`${figures}. `}
-          <NoteText note={{ text: direction, line: test.line }} href={href} />
-        </>
-      ) : (
-        `${figures}${words ? `. ${words}${/[.!?]$/.test(words) ? "" : "."}` : "."}`
-      )}
-    </span>
-  );
-}
-
-function Headroom({ source, href }: { source: Ready; href: NoteHref }) {
-  const tests = headroomTests(source.table, source.descriptor);
-  const lead = tests?.find((test) => bulletGeometry(test) !== null);
-  if (!tests || !lead)
-    return <FigureGap reason="The covenant table states no test with both a level and a value." />;
-  return (
-    <>
-      <div className="flex flex-col gap-1">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <Figure className="text-h1">{lead.headroom ?? shown(lead, lead.current)}</Figure>
-          <span className="text-small text-text-secondary">
-            {lead.headroom ? `headroom, ${lead.label}` : lead.label}
-          </span>
-        </div>
-        <LeadSentence test={lead} href={href} />
-      </div>
-      <BulletChart test={lead} />
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Key tone="primary">Current</Key>
-        <span className="flex items-center gap-1.5 text-caption font-normal text-text-secondary">
-          <span aria-hidden="true" className="h-2.5 w-0.5 bg-text-primary" />
-          Threshold
-        </span>
-      </div>
-      {tests.length > 1 && (
-        <ul className="flex flex-col gap-3">
-          {/* Labels can repeat, so a test's place is its key. */}
-          {tests.map((test, at) =>
-            test === lead ? null : <TestRow key={at} test={test} href={href} />,
-          )}
-        </ul>
-      )}
-      <ReasonNotes notes={basisNoteList(source.table)} href={href} />
-    </>
-  );
-}
-
 type Downside = NonNullable<ReturnType<typeof downsidePanels>>;
 
 const cellReading = (cell: DownsidePanel["cells"][number] | undefined) =>
@@ -804,38 +553,16 @@ function downsideSource(view: ReportView) {
   return { ...source, data, line: data?.line ?? entryLine(source.entry) };
 }
 
-/** Row 5, stress: room to the covenant levels, the downside cases, and where leverage goes. */
+/** Downside cases and forward leverage, with covenant tests in the credit gauges. */
 export function StressRow({ run, view }: RowProps) {
-  const headroom = figureSource(view, "CP-4", "Covenant headroom", "Legal & covenants");
   const downside = downsideSource(view);
   const forward = forwardSource(view);
   const model = moduleSource(view, "CP-2G", "Forward credit model");
-  const headroomLine = headroom.state === "ready" ? headroom.table.line : entryLine(headroom.entry);
   return (
     <>
       <FigureTile
         fit
-        span={4}
-        title="Covenant headroom"
-        basis="Each test against its threshold"
-        trace={
-          <FigureSourceControl
-            folder={run.folder}
-            entry={headroom.entry}
-            line={headroomLine}
-            name="covenant headroom"
-          />
-        }
-      >
-        {headroom.state === "ready" ? (
-          <Headroom source={headroom} href={hrefOf(run.folder, headroom.entry, headroomLine)} />
-        ) : (
-          <FigureGap reason={headroom.reason} />
-        )}
-      </FigureTile>
-      <FigureTile
-        fit
-        span={5}
+        span={8}
         title="Downside scenarios"
         basis="Each stressed metric by case, from zero"
         trace={
@@ -855,7 +582,7 @@ export function StressRow({ run, view }: RowProps) {
       </FigureTile>
       <FigureTile
         fit
-        span={3}
+        span={4}
         title="Forward path"
         basis={forward.path?.measure ?? "Net leverage by forecast period"}
         trace={

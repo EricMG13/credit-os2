@@ -10,9 +10,11 @@ import { MacroLead } from "./cp2e";
 import { ForwardLead } from "./cp2g";
 import { RatingsLead } from "./cp2h";
 import { SecurityLead } from "./cp3";
+import { securityPage } from "./security.fixture";
 import { RefinancingLead } from "./cp3c";
 import { MarketLead } from "./cp3d";
 import { LegalLead } from "./cp4";
+import { legalPage } from "./legal.fixture";
 import { RestructuringLead } from "./cp4c";
 import { ResearchLead } from "./cpdr";
 import { CREDIT_LEADS } from "./credit";
@@ -27,11 +29,11 @@ const DRAWS: [string, Lead, LeadKind[]][] = [
   ["CP-1A", BusinessLead, ["maps", "events"]],
   ["CP-DR", ResearchLead, ["events"]],
   ["CP-2", CreditLead, ["maps"]],
-  ["CP-2A", DownsideLead, ["figures"]],
+  ["CP-2A", DownsideLead, ["figures", "maps"]],
   ["CP-2D", LiquidityLead, ["figures", "events"]],
   ["CP-2E", MacroLead, ["figures", "events"]],
   ["CP-2G", ForwardLead, []],
-  ["CP-2H", RatingsLead, ["figures"]],
+  ["CP-2H", RatingsLead, ["figures", "events"]],
   ["CP-3", SecurityLead, ["figures"]],
   ["CP-3C", RefinancingLead, ["figures", "events"]],
   ["CP-3D", MarketLead, ["figures"]],
@@ -95,29 +97,41 @@ function withPart(made: OutputEntry, kind: "map" | "lane" | "chart", name: strin
   return made;
 }
 
-it("CP-2A does not draw its stress scenario map", () => {
-  // proof/handoffs/CP-2A.md: the store publishes `Map: stress scenario`.
-  const { container } = render(<DownsideLead {...leadProps(proofHandoff("CP-2A"))} />);
-  expect(container.textContent).not.toMatch(/Synthetic A|Synthetic link/);
-});
-
-it("CP-2H does not draw lane Ratings", () => {
-  const made = withPart(entry("CP-2H", [], []), "lane", "Ratings");
-  const { container } = render(<RatingsLead {...leadProps(made)} />);
-  expect(container.textContent).not.toContain(KEPT);
+it("CP-2A draws the published stress map with both lanes and the written relationship", () => {
+  const { container, getByRole, getByText } = render(
+    <DownsideLead {...leadProps(proofHandoff("CP-2A"))} />,
+  );
+  expect(getByRole("heading", { name: "Supports credit" })).toBeVisible();
+  expect(getByRole("heading", { name: "Pressures credit" })).toBeVisible();
+  expect(getByText("Synthetic link · Assumption")).toBeVisible();
+  expect(container.querySelector("[data-map-edge] > path")).toHaveAttribute(
+    "stroke-dasharray",
+    "7 4",
+  );
+  expect(
+    [...container.querySelectorAll("[data-map-node]")].map((node) =>
+      node.getAttribute("data-map-node"),
+    ),
+  ).toEqual(["Synthetic A", "Synthetic B"]);
+  expect(getByRole("link", { name: "Source for Stress flow" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("#evidence/"),
+  );
 });
 
 it("CP-3 does not draw lane Instruments", () => {
   // proof/handoffs/CP-3.md: the store publishes `Events: Instruments`.
-  const { container } = render(<SecurityLead {...leadProps(proofHandoff("CP-3"))} />);
+  const { container } = render(securityPage(proofHandoff("CP-3")));
   expect(container.textContent).not.toMatch(/Synthetic call|Synthetic review/);
 });
 
-it("CP-4 does not draw lane Legal", () => {
-  // proof/handoffs/CP-4.md: the store publishes `Events: Legal`; the maps are its own.
-  const { container } = render(<LegalLead {...leadProps(proofHandoff("CP-4"))} />);
-  expect(container.textContent).not.toMatch(/Synthetic call|Synthetic review/);
-  expect(container.textContent).toContain("Synthetic link");
+it("CP-4 draws its published Legal lane and maps within their slots", () => {
+  const { container } = render(legalPage(proofHandoff("CP-4")));
+  const dates = container.querySelector("#module-slot-legal-dates");
+  const entity = container.querySelector("#module-slot-entities");
+  expect(dates).toHaveTextContent("Synthetic review");
+  expect(entity).toHaveTextContent("Synthetic link");
+  expect(entity).not.toHaveTextContent("Synthetic review");
 });
 
 it("CP-2G draws no map, lane or chart of its own module", () => {
@@ -136,13 +150,6 @@ it("CP-2 draws no event lane", () => {
   expect(container.textContent).not.toContain(KEPT);
   // Its own map is drawn: proof/handoffs/CP-2.md `Map: credit-risk transmission`.
   expect(container.textContent).toContain("Synthetic link");
-});
-
-it("CP-DR draws no map", () => {
-  const made = withPart(proofHandoff("CP-DR"), "map", "support and contradiction");
-  const { container } = render(<ResearchLead {...leadProps(made)} />);
-  expect(container.textContent).not.toContain(KEPT);
-  expect(container.textContent).toContain("Synthetic call");
 });
 
 it.each([

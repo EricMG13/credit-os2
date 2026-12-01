@@ -22,7 +22,7 @@ Missing clearance details, no earlier run, blocked modules, missing periods and 
 
 ## Fixture coverage
 
-[Overview row tests](../../../web/src/pages/connected/report/overview/callRows.test.tsx), the [pipeline layout test](../../../web/src/pages/connected/report/overview/PipelineRow.layout.test.tsx) and [structure row test](../../../web/src/pages/connected/report/overview/StructureRow.test.tsx) cover individual readers and layout states. They do not provide a complete de-identified `Snapshot` answer key spanning all five groups, limitations and events.
+[Overview row tests](../../../web/src/pages/connected/report/overview/callRows.test.tsx), the [credit gauges test](../../../web/src/pages/connected/report/overview/OverviewCreditGauges.test.tsx) and [structure row test](../../../web/src/pages/connected/report/overview/StructureRow.test.tsx) cover individual readers and layout states. They do not provide a complete de-identified `Snapshot` answer key spanning all five groups, limitations and events.
 
 ## Offline placeholder wireframe
 

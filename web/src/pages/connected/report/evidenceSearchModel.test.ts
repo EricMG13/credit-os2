@@ -107,8 +107,8 @@ it("finds gaps by title or module and opens the gap's handoff line", () => {
     `/report/case#evidence/case%2FCP-1.md~${sha}-12`,
   ]);
   expect(found.map(({ detail }) => detail)).toEqual([
-    "Fundamental credit · High",
-    "Financial foundation · Alternate handoff · High",
+    "Fundamental credit",
+    "Financial foundation · Alternate handoff",
   ]);
   expect(searchEvidence("fundamental credit", entries, run).gaps.map(({ href }) => href)).toEqual([
     at(12),

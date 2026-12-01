@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { UsesOfCash } from "./ForecastCash";
+import { SourcesAndUses } from "./ForecastCash";
 
 const columns = ["FY2025E", "FY2026E"].map((label) => ({
   label,
@@ -24,7 +24,7 @@ it("draws a cell's reason through the reader rule, never its file, page or regis
     reason: "Dividends not modelled (T2E.3.r03) see credit_agreement.pdf page 4",
   };
   const { container } = render(
-    <UsesOfCash
+    <SourcesAndUses
       model={{
         cashflow: {
           units: "USD millions",
@@ -39,10 +39,10 @@ it("draws a cell's reason through the reader rule, never its file, page or regis
       caseName="Base case"
     />,
   );
-  expect(container.textContent).not.toMatch(/credit_agreement|\.pdf|page 4|T2E\.3/u);
-  expect(
-    screen.getByText("FY2025E Distributions: Reason recorded in model evidence."),
-  ).toBeTruthy();
-  // An empty reason keeps today's fallback, with no suffix.
-  expect(screen.getByText("FY2026E Debt repayment: No value published")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "FY25E" }));
+  fireEvent.click(screen.getByRole("button", { name: "Table" }));
+  expect(container.innerHTML).not.toMatch(/credit_agreement|\.pdf|page 4|T2E\.3/u);
+  expect(screen.getByRole("cell", { name: /Reason recorded in model evidence/u })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "FY26E" }));
+  expect(screen.getAllByRole("cell", { name: /No value published/u }).length).toBeGreaterThan(0);
 });

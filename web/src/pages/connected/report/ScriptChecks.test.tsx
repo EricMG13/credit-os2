@@ -104,11 +104,11 @@ function show(records?: ScriptCheckRecord[], target = "checks/CP-1") {
 afterEach(cleanup);
 
 it.each([undefined, []])(
-  "has no tab or panel for missing records and falls back from checks to Summary",
+  "keeps the old checks location in Audit and reports missing records",
   (records) => {
     show(records);
-    expect(screen.queryByText("Script checks")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Run evidence" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Audit" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { name: "No script checks recorded" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   },
 );
@@ -127,10 +127,7 @@ it("renders accepted record identity, exact figures, zero tolerance and status w
   expect(within(strip).getByText("disagreed")).toBeVisible();
   expect(within(strip).getByText("1")).toBeVisible();
   expect(countCell("Financial foundation", "disagreed")).toHaveTextContent(/^1$/);
-  expect(screen.getByRole("link", { name: /Script checks/ })).toHaveAttribute(
-    "href",
-    "#evidence/checks/CP-1",
-  );
+  expect(screen.getByRole("link", { name: "Audit" })).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("option", { name: "Financial foundation" })).toBeInTheDocument();
 });
 

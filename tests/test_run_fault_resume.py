@@ -57,7 +57,7 @@ from unittest import mock
 sys.path.insert(0, {tests_dir!r})
 sys.path.insert(0, {fixtures_dir!r})
 from canned_provider_launcher import cp8_answer
-from test_cpos_launch import covenant_answer
+from canned_r07_tables import current_covenant_answer
 
 from deploy_workflow.model.adapter import AdapterReply
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
@@ -90,7 +90,11 @@ def main(argv: list[str]) -> int:
             output_tokens=5,
             reasoning_tokens=0,
         )
-        text = cp8_answer(context, out) if module_id == "CP-8" else covenant_answer(context, routes)
+        text = (
+            cp8_answer(context, out)
+            if module_id == "CP-8"
+            else current_covenant_answer(context, routes)
+        )
         call = ToolCall("1", "write_handoff", {{"markdown": text}})
         turn = Turn("", (call,), usage, "tool_use", adapter._model.model, "fake", 200, billed)
         return AdapterReply(

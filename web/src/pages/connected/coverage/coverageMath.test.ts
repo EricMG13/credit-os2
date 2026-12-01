@@ -393,3 +393,25 @@ describe("the line is drawn from its exact coefficients (R15-30)", () => {
     });
   });
 });
+
+describe("one leading + is the same positive number (R15-33, signed headroom)", () => {
+  it.each([
+    ["+1.70", "1.7"],
+    ["+1,094", "1094"],
+    ["+0", "0"],
+    ["+007", "7"],
+  ])("dec %s", (text, want) => {
+    expect(dec(text)).toBe(want);
+  });
+
+  it.each(["+", "++1", "+-1", "-+1", "+ 1", "+1.", "+.5"])("dec %s is not a number", (text) => {
+    expect(dec(text)).toBeNull();
+  });
+
+  it("a signed figure is counted in the cohort statistics", () => {
+    const s = stats(["+1.70", "2.50", "-0.30"]) as Stats;
+    expect([s.count, s.min, s.median, s.max]).toEqual([3, "-0.3", "1.7", "2.5"]);
+    expect(difference("+1.70", "+0.20")).toBe("1.5");
+    expect(sum(["+1.70", "+0.30"])).toBe("2");
+  });
+});

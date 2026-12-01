@@ -6,11 +6,19 @@ import { creditTemperature } from "@/utils/creditColour";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { moneyCode } from "@/utils/moneyNotation";
-import { evidencePath } from "../../../publishedReport";
+import { evidencePath, type OutputEntry } from "../../../publishedReport";
 import { PublishedSource } from "../../PublishedTrace";
 import { columnOf, latestReportedItem, tableUnder } from "../kit/tables";
 import { readCell } from "../kit/numbers";
 import type { LeadProps } from "../types";
+
+const NET = {
+  field: "net leverage",
+  label: "Net leverage",
+  chart: "Chart data: leverage",
+  column: "Net debt / EBITDA",
+  temperature: "netLeverage",
+} as const;
 
 const FIELDS = [
   {
@@ -20,13 +28,7 @@ const FIELDS = [
     column: "Total debt / EBITDA",
     temperature: "grossLeverage",
   },
-  {
-    field: "net leverage",
-    label: "Net leverage",
-    chart: "Chart data: leverage",
-    column: "Net debt / EBITDA",
-    temperature: "netLeverage",
-  },
+  NET,
   {
     field: "interest cover",
     label: "Interest cover",
@@ -43,8 +45,8 @@ const FIELDS = [
   },
 ] as const;
 
-function points(lead: LeadProps, field: (typeof FIELDS)[number], typed: boolean) {
-  const table = tableUnder(lead.entry, typed ? "Coverage data" : field.chart);
+function points(entry: OutputEntry, field: (typeof FIELDS)[number], typed: boolean) {
+  const table = tableUnder(entry, typed ? "Coverage data" : field.chart);
   if (!table) return [];
   const period = columnOf(table, "Period");
   const value = columnOf(table, typed ? "Value" : field.column);
@@ -64,13 +66,20 @@ function points(lead: LeadProps, field: (typeof FIELDS)[number], typed: boolean)
     }));
 }
 
+function gaugePoint(entry: OutputEntry, field: (typeof FIELDS)[number]) {
+  const typed = points(entry, field, true);
+  return latestReportedItem(
+    typed.length ? typed : points(entry, field, false),
+    (point) => point.period,
+  );
+}
+
+/** The same written net-leverage field used in Financial foundation's gauge. */
+export const foundationNetPoint = (entry: OutputEntry) => gaugePoint(entry, NET);
+
 export function foundationGauges(lead: LeadProps) {
   const selected = FIELDS.map((field) => {
-    const typed = points(lead, field, true);
-    const current = latestReportedItem(
-      typed.length ? typed : points(lead, field, false),
-      (point) => point.period,
-    );
+    const current = gaugePoint(lead.entry, field);
     if (!current) return { label: field.label };
     return { label: field.label, temperature: field.temperature, current };
   });

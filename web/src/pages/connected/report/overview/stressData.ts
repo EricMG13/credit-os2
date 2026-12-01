@@ -64,11 +64,14 @@ export const BULLET = { width: 408, left: 8, right: 400 } as const;
  * A test's value and threshold on one scale that holds zero, of either sign; null when either is
  * not a number. `zero` is where the current value's bar starts.
  */
-export function bulletGeometry(test: HeadroomTest) {
+export function bulletGeometry(
+  test: HeadroomTest,
+  axis?: readonly { label: string; value: number }[],
+) {
   const { value: current } = test.current;
   const { value: threshold } = test.threshold;
   if (current === null || threshold === null) return null;
-  const scale = ticks([current, threshold]);
+  const scale = axis ?? ticks([current, threshold]);
   const low = scale[0]?.value ?? 0;
   const top = scale.at(-1)?.value ?? 1;
   const share = (value: number) => (value - low) / (top - low);

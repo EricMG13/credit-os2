@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
-import { RestructuringLead } from "./cp4c";
-import { leadProps, markdownHandoff, tableLineOf } from "./lead.fixture";
+import { recoveryPage } from "./recovery.fixture";
+import { markdownHandoff, tableLineOf } from "./lead.fixture";
 import { sectionsOf } from "./markdown.fixture";
 
 afterEach(cleanup);
@@ -88,7 +88,7 @@ function restructuring(markdown = RESTRUCTURING, charts = [allocation(1), alloca
 }
 
 it("draws the value allocation of the first scenario as a waterfall, steps as written", () => {
-  render(<RestructuringLead {...leadProps(restructuring())} />);
+  render(recoveryPage(restructuring()));
   const tile = screen.getByRole("region", { name: "Value allocation" });
   const figure = within(tile).getByRole("img");
   expect(figure).toHaveAccessibleName(
@@ -110,7 +110,7 @@ it("draws the value allocation of the first scenario as a waterfall, steps as wr
 });
 
 it("switches scenarios with a pressed button group, the table following", () => {
-  render(<RestructuringLead {...leadProps(restructuring())} />);
+  render(recoveryPage(restructuring()));
   const tile = screen.getByRole("region", { name: "Value allocation" });
   const second = within(tile).getByRole("button", { name: "Scenario 2" });
   expect(within(tile).getByRole("button", { name: "Scenario 1" })).toHaveAttribute(
@@ -143,13 +143,11 @@ it("reads a value allocation the store withheld from the handoff, and says it do
     step("Senior unsecured notes", "-200"),
   );
   render(
-    <RestructuringLead
-      {...leadProps(
-        restructuring(broken, [
-          { ...allocation(2), table: lineOf(broken, "Chart data: value allocation — scenario 2") },
-        ]),
-      )}
-    />,
+    recoveryPage(
+      restructuring(broken, [
+        { ...allocation(2), table: lineOf(broken, "Chart data: value allocation — scenario 2") },
+      ]),
+    ),
   );
   const tile = screen.getByRole("region", { name: "Value allocation" });
   expect(within(tile).getByRole("button", { name: "Scenario 1" })).toHaveAttribute(
@@ -161,15 +159,19 @@ it("reads a value allocation the store withheld from the handoff, and says it do
   // It says it is shown as a table, so the steps are drawn as written in the figure's place.
   const steps = within(tile).getByRole("region", { name: "Value allocation table" });
   expect(within(steps).getByRole("cell", { name: "-200" })).toBeVisible();
-  expect(
-    within(tile).getByRole("link", { name: "Source for Value allocation — scenario 1" }),
-  ).toHaveAttribute("href", expect.stringContaining("#evidence/"));
+  fireEvent.click(within(tile).getByRole("button", { name: "Sources · 1 note" }));
+  const sources = within(screen.getByRole("dialog"));
+  expect(sources.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("#evidence/"),
+  );
+  fireEvent.click(sources.getByRole("button", { name: /close/i }));
   fireEvent.click(within(tile).getByRole("button", { name: "Scenario 2" }));
   expect(within(tile).getByRole("img")).toHaveAccessibleName(/Enterprise value 800/);
 });
 
 it("draws claim against recovery per class and scenario, the stated recovery % and gaps", () => {
-  render(<RestructuringLead {...leadProps(restructuring())} />);
+  render(recoveryPage(restructuring()));
   const tile = screen.getByRole("region", { name: "Recovery by class" });
   const figure = within(tile).getByRole("img");
   expect(figure).toHaveAccessibleName(
@@ -190,35 +192,32 @@ it("draws claim against recovery per class and scenario, the stated recovery % a
 });
 
 it("draws the plan treatment as written, and the gaps when the module wrote none", () => {
-  render(<RestructuringLead {...leadProps(restructuring())} />);
+  render(recoveryPage(restructuring()));
   const plan = screen.getByRole("region", { name: "Plan treatment" });
   expect(within(plan).getByText("Prepackaged plan")).toBeVisible();
   expect(within(plan).getByText("Term loan reinstated; notes exchanged for equity")).toBeVisible();
   cleanup();
-  render(
-    <RestructuringLead {...leadProps(handoff("## Findings\n\n### Bottom line\n\nThin.\n"))} />,
-  );
-  for (const [name, text] of [
-    ["Value allocation", "This page could not read the value allocation."],
-    ["Recovery by class", "This page could not read the recovery by class."],
-    ["Plan treatment", "This page could not read the plan treatment."],
-  ] as const)
-    expect(within(screen.getByRole("region", { name })).getByText(text)).toBeVisible();
+  render(recoveryPage(handoff("## Findings\n\n### Bottom line\n\nThin.\n")));
+  for (const name of ["Value allocation", "Recovery by class", "Plan treatment"])
+    expect(
+      within(screen.getByRole("region", { name })).getByText("Value not available"),
+    ).toBeInTheDocument();
   // Ruling vii: no build note on the reader's page.
   expect(screen.queryByText(/Built from the module's contract/)).toBeNull();
 });
 
-it("draws nothing for a blocked module", () => {
+it("retains fixed gaps when the module is blocked", () => {
   const { container } = render(
-    <RestructuringLead
-      {...leadProps(
-        handoff(
-          "## Findings\n\n### Bottom line\n\nNot assessable: the distress gate is not met.\n",
-        ),
-      )}
-    />,
+    recoveryPage(
+      handoff("## Findings\n\n### Bottom line\n\nNot assessable: the distress gate is not met.\n"),
+    ),
   );
-  expect(container).toBeEmptyDOMElement();
+  expect(container.querySelector("[data-bar]")).toBeNull();
+  expect(
+    within(screen.getByRole("region", { name: "Value allocation" })).getByText(
+      "Value not available",
+    ),
+  ).toBeInTheDocument();
 });
 
 it("puts claims in more than one unit in the table view with the reason, not on one scale", () => {
@@ -226,7 +225,7 @@ it("puts claims in more than one unit in the table view with the reason, not on 
     "| Senior unsecured notes | Scenario 1 | 600 | 250 | 41.7 | US$m |",
     "| Senior unsecured notes | Scenario 1 | 600 | 250 | 41.7 | EUR m |",
   );
-  render(<RestructuringLead {...leadProps(restructuring(mixed))} />);
+  render(recoveryPage(restructuring(mixed)));
   const tile = screen.getByRole("region", { name: "Recovery by class" });
   expect(tile.querySelectorAll("[data-bar]")).toHaveLength(0);
   expect(
@@ -237,17 +236,13 @@ it("puts claims in more than one unit in the table view with the reason, not on 
 });
 
 it("names a plan path without a name by its place", () => {
-  render(
-    <RestructuringLead
-      {...leadProps(restructuring(RESTRUCTURING.replace("| Prepackaged plan |", "|  |")))}
-    />,
-  );
+  render(recoveryPage(restructuring(RESTRUCTURING.replace("| Prepackaged plan |", "|  |"))));
   const tile = screen.getByRole("region", { name: "Plan treatment" });
   expect(within(tile).getByRole("link", { name: "Source for Row 1" })).toBeVisible();
 });
 
 it("puts the scenario switch in the control row beside Figure / Table", () => {
-  render(<RestructuringLead {...leadProps(restructuring())} />);
+  render(recoveryPage(restructuring()));
   const tile = screen.getByRole("region", { name: "Value allocation" });
   expect(within(tile).getByRole("group", { name: "Scenario" }).parentElement).toBe(
     within(tile).getByRole("group", { name: "Value allocation: figure or table" }).parentElement,
@@ -257,8 +252,8 @@ it("puts the scenario switch in the control row beside Figure / Table", () => {
 });
 
 // Review 4, Q3(a) and Q5.
-it("names the waterfall's tones in words and stacks recovery and plan beside it", () => {
-  render(<RestructuringLead {...leadProps(restructuring())} />);
+it("names the waterfall tones and keeps fixed sections in order", () => {
+  render(recoveryPage(restructuring()));
   const tile = screen.getByRole("region", { name: "Value allocation" });
   // Review 6, V5: allocations to claimants, no rise in either scenario.
   for (const word of ["Opening and closing", "Allocated"])
@@ -268,27 +263,26 @@ it("names the waterfall's tones in words and stacks recovery and plan beside it"
   expect(within(tile).getByRole("img").querySelectorAll("[data-connector]").length).toBeGreaterThan(
     0,
   );
-  expect(tile).toHaveClass("lg:col-span-8");
-  const column = screen.getByRole("region", { name: "Recovery by class" }).parentElement;
-  expect(column).toHaveClass("lg:col-span-4", "self-start");
-  expect(screen.getByRole("region", { name: "Plan treatment" }).parentElement).toBe(column);
+  const recovery = screen.getByRole("region", { name: "Recovery by class" });
+  const plan = screen.getByRole("region", { name: "Plan treatment" });
+  for (const slot of [tile, recovery, plan]) expect(slot).toHaveClass("lg:col-span-12");
+  expect(tile.compareDocumentPosition(recovery) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(recovery.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("makes a value allocation that is only a gap one full row, recovery and plan beneath", () => {
   render(
-    <RestructuringLead
-      {...leadProps(
-        handoff(
-          RESTRUCTURING.replace(
-            /### Chart data: value allocation[\s\S]*?(?=### Chart data: recovery)/,
-            "",
-          ),
+    recoveryPage(
+      handoff(
+        RESTRUCTURING.replace(
+          /### Chart data: value allocation[\s\S]*?(?=### Chart data: recovery)/,
+          "",
         ),
-      )}
-    />,
+      ),
+    ),
   );
   expect(screen.getByRole("region", { name: "Value allocation" })).toHaveClass("lg:col-span-12");
-  expect(screen.getByRole("region", { name: "Plan treatment" })).toHaveClass("lg:col-span-6");
+  expect(screen.getByRole("region", { name: "Plan treatment" })).toHaveClass("lg:col-span-12");
 });
 
 // A verbatim excerpt of the replayed TDG handoff: no restructuring is activated, so every amount is
@@ -338,7 +332,7 @@ it("states the module's own gap for the fulcrum and draws one allocation when no
     kind: "waterfall",
     amount: 1,
   }));
-  render(<RestructuringLead {...leadProps(handoff(REAL, { charts }))} />);
+  render(recoveryPage(handoff(REAL, { charts })));
   const tile = screen.getByRole("region", { name: "Value allocation" });
   expect(within(tile).getByText("No marginal value allocation")).toBeVisible();
   expect(within(tile).getAllByText("Not supplied").length).toBeGreaterThan(0);
@@ -414,7 +408,7 @@ it("S16-1-2: labels each stated fulcrum with the scenario or value range its reg
     sections: sectionsOf(FULCRUM_MARKDOWN),
     selected: true,
   };
-  render(<RestructuringLead {...leadProps(entry)} />);
+  render(recoveryPage(entry));
   const tile = screen.getByRole("region", { name: "Value allocation" });
   // The chosen scenario is the first one (Scenario 1: EV 1,000; its register row states "Equity holders").
   expect(within(tile).getByText(/Equity holders/)).toBeVisible();

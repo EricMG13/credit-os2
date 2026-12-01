@@ -1,9 +1,9 @@
 import path from "node:path";
 // Synthetic, built from the module contract (src/deploy_vii/cp6_committee.py: the Final-bias
 // register, T6A.4 "Bear cross-examination" and the portfolio-limits chart); not a real handoff.
-// No real CP-6 handoff is retained. The thin case uses the retained synthetic CP-6 fixture.
+// The case evidence is in the separately scoped TransDigm replay and Northbridge fixtures.
 // Every expected value below is written out by hand.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OutputEntry, Section } from "../../publishedReport";
 import { entry as buildEntry, table } from "../overview/rows.fixture";
@@ -118,9 +118,11 @@ describe("stance", () => {
     expect(stance(cp6()).state).toBe("gap");
   });
   it("keeps a stated gap as a gap, with its reason", () => {
-    expect(stance(cp6(bias("Not supplied: no committee view", "x", "Low")))).toEqual({
+    const section = bias("Not supplied: no committee view", "x", "Low");
+    expect(stance(cp6(section))).toEqual({
       state: "gap",
       reason: "no committee view",
+      line: (section.blocks[0]?.line ?? 0) + 2,
     });
   });
   it("refuses a Final-bias table with two rows", () => {
@@ -164,6 +166,7 @@ describe("ledger", () => {
     expect(ledger(cp6(empty))).toEqual({
       state: "none",
       reason: "None in the Committee decision submission (challenges)",
+      line: (empty.blocks[0]?.line ?? 0) + 2,
     });
   });
   it("is absent without the table and refuses two", () => {
@@ -199,6 +202,19 @@ describe("CommitteeLead", () => {
   it("draws the gap when no action bias is stated but the challenged points are", () => {
     renderLead(cp6(tbl("T6A.4", LEDGER_HEADERS, claim(1))));
     expect(screen.getByText(/This page could not read an action bias\./)).toBeVisible();
+  });
+  it("keeps a structured challenged point anchored in Figure and Table views", () => {
+    const register = tbl("T6A.4", LEDGER_HEADERS, claim(1));
+    renderLead(cp6(register));
+    const challenges = within(screen.getByRole("region", { name: "Challenged points" }));
+    const href = `/report/run#evidence/run%2FCP-6~hash-CP-6-${String((register.blocks[0]?.line ?? 0) + 2)}`;
+    expect(challenges.getByRole("link", { name: "Source for Point 1" })).toHaveAttribute(
+      "href",
+      href,
+    );
+    fireEvent.click(challenges.getByRole("button", { name: /Table view: Cross-examination/ }));
+    const row = within(challenges.getByRole("row", { name: /Point 1/ }));
+    expect(row.getByRole("link", { name: "Source for Point 1" })).toHaveAttribute("href", href);
   });
   it("draws one ledger row per claim with a verdict gap that is always the same designed words", () => {
     renderLead(FULL());
@@ -269,9 +285,9 @@ describe("CommitteeLead", () => {
       screen.getByText(/This page could not read the cross-examination of the credit case\./),
     ).toBeVisible();
   });
-  it("draws one trace control per figure and no source reference", () => {
+  it("draws a trace control per figure and per claim without printing source references", () => {
     const { container } = renderLead(FULL());
-    expect(screen.getAllByRole("link", { name: /Source for/ })).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: /Source for/ })).toHaveLength(4);
     expect(container.textContent).not.toMatch(/\bCP-\d|T6A|T2\./);
   });
   it("draws the challenged point as the row's subject, with the module's own column names and no bull or bear words", () => {
@@ -365,18 +381,18 @@ describe("layout, titles and what the lead draws", () => {
     for (const name of ["Committee stance", "Challenged points"])
       expect(place(name)).toContain("self-start");
   });
-  it("draws one gap tile, and no other tile, for a committee decision with nothing readable, even with limits and events tables", () => {
-    renderLead(cp6Entry());
-    expect(screen.getAllByRole("region")).toHaveLength(1);
-    expect(screen.getByRole("region", { name: "Committee decision" })).toHaveTextContent(
-      "This page could not read the committee decision.",
+  it.each([
+    [cp6Entry, "nothing to report"],
+    [cp6, "This page could not read the cross-examination of the credit case."],
+  ] as const)("keeps both standalone lead slots when their readings are absent", (load, reason) => {
+    renderLead(load());
+    expect(
+      screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent),
+    ).toEqual(["Committee stance", "Challenged points"]);
+    expect(screen.getByRole("region", { name: "Committee stance" })).toHaveTextContent(
+      "This page could not read an action bias.",
     );
-    cleanup();
-    renderLead(cp6());
-    expect(screen.getAllByRole("region")).toHaveLength(1);
-    expect(screen.getByRole("region", { name: "Committee decision" })).toHaveTextContent(
-      "This page could not read the committee decision.",
-    );
+    expect(screen.getByRole("region", { name: "Challenged points" })).toHaveTextContent(reason);
   });
   it("offers Show more only for text long enough to clamp", () => {
     renderLead(
@@ -445,6 +461,6 @@ it("draws the replayed handoff's bear cross-examination as written, not a page f
     ).length,
   ).toBeGreaterThan(0);
   expect(
-    within(tile).getAllByRole("columnheader", { name: /what would prove bear wrong/i }).length,
+    within(tile).getAllByText(/what would prove bear wrong/i, { selector: "dt" }).length,
   ).toBeGreaterThan(0);
 });

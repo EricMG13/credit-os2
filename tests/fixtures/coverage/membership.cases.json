@@ -1199,6 +1199,190 @@
       "members": [
         "b"
       ]
+    },
+    {
+      "name": "k-leading-plus-is-the-same-figure",
+      "reply": {
+        "issuers": [
+          {
+            "key": "a",
+            "name": "A",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "ra",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rb",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "c",
+            "name": "C",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rc",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "d",
+            "name": "D",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "rd",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          },
+          {
+            "key": "e",
+            "name": "E",
+            "sector": "Industrials",
+            "runs": [
+              {
+                "key": "re",
+                "pathway": "credit_snapshot",
+                "state": "Delivered"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "id": "cp-1/coverage-data/net-leverage",
+            "module": "CP-1",
+            "group": "Coverage data",
+            "label": "net leverage",
+            "kind": "number",
+            "series": "period",
+            "typed": true
+          }
+        ],
+        "facts": [
+          {
+            "field": "cp-1/coverage-data/net-leverage",
+            "issuer": "a",
+            "run": "ra",
+            "period": "FY2024",
+            "row": null,
+            "text": "+3.5",
+            "at": 3.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/net-leverage",
+            "issuer": "b",
+            "run": "rb",
+            "period": "FY2024",
+            "row": null,
+            "text": "3.5",
+            "at": 3.5,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/net-leverage",
+            "issuer": "c",
+            "run": "rc",
+            "period": "FY2024",
+            "row": null,
+            "text": "+-3.5",
+            "at": null,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/net-leverage",
+            "issuer": "d",
+            "run": "rd",
+            "period": "FY2024",
+            "row": null,
+            "text": "++3.5",
+            "at": null,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          },
+          {
+            "field": "cp-1/coverage-data/net-leverage",
+            "issuer": "e",
+            "run": "re",
+            "period": "FY2024",
+            "row": null,
+            "text": "+5.0",
+            "at": 5.0,
+            "gap": false,
+            "unit": "x",
+            "group": "FY/2024-Q4"
+          }
+        ],
+        "periodGroups": {
+          "groups": [
+            {
+              "id": "FY/2024-Q4",
+              "members": [
+                {
+                  "issuer": "a",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "b",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "c",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "d",
+                  "period": "FY2024"
+                },
+                {
+                  "issuer": "e",
+                  "period": "FY2024"
+                }
+              ]
+            }
+          ],
+          "opens": "FY/2024-Q4"
+        }
+      },
+      "filters": {
+        "ranges": {
+          "cp-1/coverage-data/net-leverage": {
+            "min": "3",
+            "max": "4",
+            "unit": "x"
+          }
+        }
+      },
+      "periodGroup": "FY/2024-Q4",
+      "members": [
+        "a",
+        "b"
+      ]
     }
   ]
 }

@@ -303,6 +303,18 @@ def test_the_assumption_register_is_found_by_its_register_id(heading):
     assert register["rows"] == [["B1", "Revenue growth", "0.1"]]
 
 
+@pytest.mark.parametrize("marker", ["", "- "])
+def test_the_assumption_register_intro_leaves_out_an_r06_lead_line(marker):
+    indent = "  " if marker else ""
+    sections = store.sections_of(
+        "## Findings\n\n### T2H.3 — Assumption register\n\n"
+        f"{marker}Lead: Vectors are ordered\n{indent}Vectors are ordered by case.\n\n"
+        "| a | b |\n|---|---|\n| 1 | 2 |\n"
+    )
+    register = store.register_of(sections)
+    assert register is not None and register["intro"] == f"{indent}Vectors are ordered by case."
+
+
 def test_the_forecast_notes_send_no_case_elsewhere():
     """The notes do not claim a case lives elsewhere: every computed case is shown."""
     assert not any("stays in the calculation" in note for note in store.CASHFLOW_NOTES)

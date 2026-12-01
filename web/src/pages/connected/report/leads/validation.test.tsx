@@ -2,14 +2,15 @@ import path from "node:path";
 // Synthetic, built from the module contract (src/deploy_vii/cp5_integrity.py registers and
 // methods/cp5.md); not a real handoff. No real CP-5 handoff is retained. The empty/thin case uses
 // the retained synthetic CP-5 fixture. Every expected value below is written out by hand.
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OutputEntry, Section } from "../../publishedReport";
 import { entry as buildEntry, table } from "../overview/rows.fixture";
-import { cp5Entry, leadProps } from "./fixtures/load";
+import { cp5Entry } from "./fixtures/load";
 import { fixtureEntry } from "./markdown.fixture";
 import { ClearanceLead } from "./validation";
-import { clearance, issues, moduleIntegrity, remediation } from "./validationData";
+import { renderValidationSlots } from "./validation.fixture";
+import { clearance, gapRegister, issues, moduleIntegrity } from "./validationData";
 
 afterEach(cleanup);
 
@@ -85,7 +86,7 @@ describe("clearance", () => {
     expect(clearance(full())).toMatchObject({
       status: "Restricted",
       scope: "over the evaluated set",
-      notEvaluated: "Security selection",
+      notEvaluated: { text: "Security selection" },
       shape: "half",
       source: "verdict",
     });
@@ -125,6 +126,11 @@ describe("clearance", () => {
     expect(clearance(gap)).toBeNull();
   });
 });
+
+function remediation(entry: OutputEntry) {
+  const { gaps } = gapRegister(entry);
+  return gaps.state === "rows" ? gaps.issues : null;
+}
 
 describe("issues", () => {
   it("counts the rows of both registers by severity word, in the handoff's order", () => {
@@ -223,12 +229,48 @@ describe("issues", () => {
     expect(found.gaps.state).toBe("absent");
     expect(found.contradictions.state).toBe("absent");
     expect(found.total).toBe(0);
-    expect(found.placeholders).toEqual(["nothing to report"]);
+    expect(found.placeholders).toEqual([{ line: 49, reason: "nothing to report" }]);
   });
   it("refuses a duplicated register instead of choosing one", () => {
     const twice = cp5(CONTRADICTIONS, CONTRADICTIONS);
     expect(issues(twice).contradictions.state).toBe("duplicate");
     expect(issues(twice).total).toBe(0);
+  });
+  it("reads one physical register once when its headers satisfy both formats", () => {
+    const mixed = tbl(
+      "Gaps",
+      [
+        "Gap",
+        "Why it matters",
+        "Affected modules",
+        "Severity",
+        "Action",
+        "ID",
+        "Severity or disposition",
+        "Affected conclusion or decision",
+        "What remains unresolved and why it matters",
+        "Required correction or evidence",
+      ],
+      [
+        "Debt schedule missing",
+        "Maturities unknown",
+        "CP-1",
+        "Critical",
+        "Get debt schedule",
+        "D1",
+        "CRITICAL; Open",
+        "Debt completeness",
+        "No maturity dates",
+        "Provide the schedule",
+      ],
+    );
+    const read = issues(cp5(mixed));
+    expect(read.gaps.state).toBe("rows");
+    expect(read.total).toBe(1);
+    expect(remediation(cp5(mixed))?.[0]?.action).toEqual({
+      kind: "text",
+      text: "Get debt schedule",
+    });
   });
   it("lists the remediation actions in the handoff's order, with no priority of our own", () => {
     expect(remediation(full())?.map((item) => item.action)).toEqual([
@@ -259,7 +301,7 @@ describe("module integrity", () => {
   });
 });
 
-const render5 = (entry: OutputEntry) => render(<ClearanceLead {...leadProps(entry)} />);
+const render5 = renderValidationSlots;
 
 describe("ClearanceLead", () => {
   it("draws the status word with its shape, the scope quietly and each issue as a row under its severity word", () => {
@@ -269,6 +311,9 @@ describe("ClearanceLead", () => {
     expect(tile.querySelector("[data-clearance]")?.textContent).toBe("Restricted");
     expect(within(tile).getByText("over the evaluated set")).toBeVisible();
     expect(tile.querySelector('[data-shape="half"]')).not.toBeNull();
+    expect(
+      within(tile).getByText("Evaluated set: Financial foundation, Fundamental credit"),
+    ).toBeVisible();
     expect(within(tile).getByText("Not evaluated: Security selection")).toBeVisible();
     // The words in the handoff's order of first appearance: the gaps register comes first.
     const groups = [...tile.querySelectorAll("li[data-group]")];
@@ -304,9 +349,11 @@ describe("ClearanceLead", () => {
       /listed|Counted from|\d+ (?:issues|gaps|contradictions)/i,
     );
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
-    const cells = [...tile.querySelectorAll("table td")].map((cell) => cell.textContent);
-    expect(cells).toContain("Minor");
-    expect(cells).toContain("Gap: Cover ratio dated");
+    const tableView = within(within(tile).getByRole("table"));
+    const row = within(tableView.getByRole("row", { name: /Minor.*Cover ratio dated/ }));
+    expect(row.getByRole("rowheader", { name: "Minor" })).toBeVisible();
+    expect(row.getByRole("cell", { name: "Gap: Cover ratio dated" })).toBeVisible();
+    const cells = tableView.getAllByRole("cell").map((cell) => cell.textContent);
     expect(cells.join("|")).not.toMatch(/gaps \d|: \d|\b\d+ listed/);
     expect(
       [...tile.querySelectorAll("[data-group]")].some((group) => /^\d/.test(group.textContent)),
@@ -336,7 +383,7 @@ describe("ClearanceLead", () => {
   it("draws one trace control per figure and no source reference on the page", () => {
     const { container } = render5(full());
     const links = screen.getAllByRole("link", { name: /Source for/ });
-    expect(links).toHaveLength(2);
+    expect(links).toHaveLength(14);
     expect(container.textContent).not.toMatch(/CP-5-GAP|T5B|\bCP-\d/);
   });
   it("lists the module integrity chips with a shape and a word each", () => {
@@ -364,13 +411,11 @@ describe("ClearanceLead", () => {
     expect(items[2]).toContain("MaterialAction not supplied: owner not named");
     expect(tile.textContent).not.toMatch(/priority|first/i);
   });
-  it("says the page could not read a list of issues, with no pip and no zero, for the thin synthetic handoff", () => {
+  it("says the page could not read a list of issues, without inferring issue rows for the thin synthetic handoff", () => {
     const { container } = render5(cp5Entry());
     expect(container.querySelectorAll("[data-pip]")).toHaveLength(0);
     expect(
-      screen.getByText(
-        "This page could not read a list of gaps or contradictions. It reads: nothing to report.",
-      ),
+      screen.getByText("This page could not read a list of gaps. It reads: nothing to report."),
     ).toBeVisible();
     expect(screen.queryByText("No issues are listed.")).toBeNull();
     // The thin handoff's bottom line is the header's: the status says only that none was read.
@@ -394,6 +439,23 @@ describe("ClearanceLead", () => {
     expect(screen.getByText("No issues are listed.")).toBeVisible();
     expect(screen.getByText(/No gap actions are listed\./)).toBeVisible();
     expect(screen.getAllByText("Restricted")[0]).toBeVisible();
+  });
+  it("treats a header-only register as unreadable", () => {
+    const headings = ["Gap ID", "Gap", "Why it matters", "Affected modules", "Severity", "Action"];
+    render5(cp5(VERDICT, tbl("Gaps", headings)));
+    expect(screen.getByText("This page could not read a list of gaps.")).toBeVisible();
+    expect(screen.getByText("This page could not read the actions for the gaps.")).toBeVisible();
+    expect(screen.queryByText("No gap actions are listed.")).toBeNull();
+  });
+  it("names the unread duplicate register rather than claiming an empty list", () => {
+    const duplicate = { ...CONTRADICTIONS };
+    render5(cp5(VERDICT, CONTRADICTIONS, duplicate));
+    expect(
+      screen.getByText(
+        "This page found more than one list of contradictions and read none of them.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("No issues are listed.")).toBeNull();
   });
   it("draws counts from the one register present and says the page could not read the other", () => {
     const { container } = render5(cp5(VERDICT, CONTRADICTIONS));
@@ -434,7 +496,7 @@ describe("ClearanceLead", () => {
   });
   it("draws each issue's mark at a real size and keeps Material off the blue 'better' colour", () => {
     const { container } = render5(full());
-    const marks = [...container.querySelectorAll("li[data-issue] svg")];
+    const marks = [...container.querySelectorAll("li[data-issue] > svg")];
     expect(marks).toHaveLength(5);
     for (const mark of marks) {
       expect(Number(mark.getAttribute("width"))).toBeGreaterThanOrEqual(14);
@@ -522,8 +584,13 @@ describe("titles and what the lead draws", () => {
     const titles = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     expect(titles).toEqual(["Clearance", "Remediation"]);
   });
-  it("draws no typed figure, event lane or map", () => {
-    expect(ClearanceLead.draws).toEqual([]);
+  it("declares the same slots even when the registers or map are absent", () => {
+    expect(ClearanceLead.slots?.map(({ id }) => id)).toEqual([
+      "clearance",
+      "remediation",
+      "support-map",
+      "findings",
+    ]);
   });
   it("uses the one gap tile when the status, the issues and the actions are all absent", () => {
     render5(cp5());

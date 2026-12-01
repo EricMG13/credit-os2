@@ -117,10 +117,10 @@ it("shows the paired observed quote with all authored digits and keeps the unquo
   const view = securityView(dataset("1 Oct 2026", [basis("2026-10-01")]), "2026-10-02");
   if (!view) throw new Error("missing security review");
   render(<Securities data={view} href={(line) => `#evidence/5-${String(line)}`} />);
-  // Each last-trade yield as written, with its bar against the largest stated yield; the unquoted
-  // loan has no yield and no bar.
-  expect(within(instrumentRow("Secured notes")).getByText("7.005000%")).toBeInTheDocument();
-  expect(within(instrumentRow("Unsecured notes")).getByText("9.12%")).toBeInTheDocument();
+  // Each last-trade yield with its bar against the largest stated yield, at one place (spec 1.2);
+  // the unquoted loan has no yield and no bar.
+  expect(within(instrumentRow("Secured notes")).getByText("7.0%")).toBeInTheDocument();
+  expect(within(instrumentRow("Unsecured notes")).getByText("9.1%")).toBeInTheDocument();
   expect(bars()).toEqual(["Secured notes", "Unsecured notes"]);
   // 7.005 of 9.12 is about 76.81% of the track; the largest is the whole track.
   const [secured, unsecured] = widths("[data-bar]");
@@ -175,7 +175,8 @@ it("draws one card per instrument for a phone: name, rank, bars, recommendation 
   expect(within(list).getAllByRole("listitem")).toHaveLength(3);
   const secured = card("Secured notes");
   expect(within(secured).getByText("First lien")).toBeInTheDocument();
-  expect(within(secured).getByText("7.005000%")).toBeInTheDocument();
+  // Spec 1.2: a percentage is drawn at one place.
+  expect(within(secured).getByText("7.0%")).toBeInTheDocument();
   expect(within(secured).getByText("$99.00")).toBeInTheDocument();
   expect(within(secured).getByText("Neutral")).toBeInTheDocument();
   expect(within(secured).getByRole("link", { name: "Source for Secured notes" })).toHaveAttribute(
@@ -276,9 +277,9 @@ it("keeps an unlocated price in its card without using it in the comparison", ()
   if (!view) throw new Error("missing security review");
   render(<Securities data={view} href={(line) => `#evidence/5-${String(line)}`} />);
   expect(within(instrumentRow("Secured notes")).getByText(/\$99\.00/)).toBeInTheDocument();
-  // The unlocated quote's stated yield is shown as written, with no bar; a stated yield is never
-  // labelled Not supplied.
-  expect(within(instrumentRow("Secured notes")).getByText("7.005000%")).toBeInTheDocument();
+  // The unlocated quote's stated yield is shown at one place (spec 1.2), with no bar; a stated
+  // yield is never labelled Not supplied.
+  expect(within(instrumentRow("Secured notes")).getByText("7.0%")).toBeInTheDocument();
   expect(within(instrumentRow("Secured notes")).queryByText("Not supplied")).toBeNull();
   expect(bars()).toEqual([]);
   expect(document.querySelectorAll("[data-price]")).toHaveLength(0);
@@ -354,8 +355,8 @@ it("says in the reader's words that no pair of comparable last trades is supplie
   expect(note).toHaveAttribute("role", "note");
   // The note speaks of the run; only the ruling-iv gap line names the handoff.
   expect(note.textContent).not.toMatch(/handoff/i);
-  // The yields stay as written in the table, with no bar.
-  expect(within(instrumentRow("Secured notes")).getByText("7.005000%")).toBeInTheDocument();
+  // The yields stay in the table, at one place (spec 1.2), with no bar.
+  expect(within(instrumentRow("Secured notes")).getByText("7.0%")).toBeInTheDocument();
   expect(bars()).toEqual([]);
 });
 

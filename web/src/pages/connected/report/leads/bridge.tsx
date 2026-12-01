@@ -197,22 +197,28 @@ export function Bridge({ steps, unit, label }: { steps: Step[]; unit: string; la
       </ol>
       <div aria-hidden="true" className={columns}>
         <span />
-        <span className="relative h-4">
-          {scale.map((tick, index) => (
-            <span
-              key={tick.value}
-              className={`absolute font-mono text-caption text-text-tertiary tabular-nums ${
-                index === 0
-                  ? ""
-                  : index === scale.length - 1
-                    ? "-translate-x-full"
-                    : "-translate-x-1/2"
-              }`}
-              style={{ left: share(at(tick.value)) }}
-            >
-              {tick.label}
-            </span>
-          ))}
+        <span className="relative h-4 @container">
+          {scale.map((tick, index) => {
+            const edge = index === 0 || index === scale.length - 1;
+            const density =
+              index === Math.floor(scale.length / 2) ? "@[9rem]:block" : "@[24rem]:block";
+            return (
+              <span
+                key={tick.value}
+                data-bridge-tick={tick.value}
+                className={`absolute whitespace-nowrap font-mono text-caption text-text-tertiary tabular-nums ${
+                  edge
+                    ? index === 0
+                      ? ""
+                      : "-translate-x-full"
+                    : `hidden -translate-x-1/2 ${density}`
+                }`}
+                style={{ left: share(at(tick.value)) }}
+              >
+                {tick.label}
+              </span>
+            );
+          })}
         </span>
       </div>
       <p className="sr-only">{`Amounts in ${unitLabel(unit)}.`}</p>

@@ -58,7 +58,7 @@ function conditionOf(cell: string) {
 }
 
 /** A test's cell as written, with the row's unit when it is a number. */
-export const shown = (test: HeadroomTest, cell: HeadroomTest["current"]) =>
+const shown = (test: HeadroomTest, cell: HeadroomTest["current"]) =>
   cell.value === null ? cell.text : withStatedUnit(cell.text, test.unit);
 
 /** A position on the bullet's scale as a share of its track. */
@@ -94,8 +94,20 @@ function Term({ name, children }: { name: string; children: ReactNode }) {
   );
 }
 
-function BulletRow({ test, href, tone }: { test: LeadTest; href?: string; tone: BarTone }) {
-  const geometry = bulletGeometry(test);
+type BulletAxis = NonNullable<Parameters<typeof bulletGeometry>[1]>;
+
+function BulletRow({
+  test,
+  href,
+  tone,
+  axis,
+}: {
+  test: LeadTest;
+  href?: string;
+  tone: BarTone;
+  axis?: BulletAxis;
+}) {
+  const geometry = bulletGeometry(test, axis);
   const ends = geometry ? [geometry.ticks[0], geometry.ticks.at(-1)] : [];
   return (
     <li className="flex min-w-0 flex-col gap-2 border-t border-border-hairline pt-3 first:border-t-0 first:pt-0">
@@ -194,17 +206,20 @@ function BulletRow({ test, href, tone }: { test: LeadTest; href?: string; tone: 
  * (current, threshold, headroom, direction), the missing one as a gap with its reason, and a bar only
  * when current and threshold are both plain numbers. `href(index)` is the trace of `tests[index]`.
  * The bar takes `tone` (primary blue unless a lead says it is only a measured amount: neutral).
+ * A caller comparing tests may supply a common axis for each reporting unit.
  */
 export function Bullets({
   label,
   tests,
   href,
   tone = "primary",
+  axes,
 }: {
   label: string;
   tests: readonly LeadTest[];
   href?: (index: number) => string;
   tone?: BarTone;
+  axes?: ReadonlyMap<string, BulletAxis>;
 }) {
   const reader = useId();
   return (
@@ -222,6 +237,7 @@ export function Bullets({
             test={test}
             href={href?.(at)}
             tone={tone}
+            axis={axes?.get(test.unit)}
           />
         ))}
       </ul>

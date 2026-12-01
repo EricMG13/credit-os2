@@ -23,8 +23,9 @@ it("draws the bear cross-examination and the stance gap when no stance is stated
   );
   render(<CommitteeLead {...leadProps(handoff)} />);
   const tile = within(screen.getByRole("region", { name: "Challenged points" }));
-  const claims = within(tile.getByRole("table"));
-  expect(claims.getByRole("cell", { name: "Cash interest was 1.50x cash flow." })).toBeVisible();
+  expect(tile.queryByRole("table")).toBeNull();
+  const claims = within(tile.getByRole("list", { name: "Challenged points" }));
+  expect(claims.getByText("Cash interest was 1.50x cash flow.")).toBeVisible();
   expect(claims.getByRole("link", { name: "Source for Cash conversion" })).toHaveAttribute(
     "href",
     "/report/run#evidence/run%2FCP-6~hash-CP-6-42",

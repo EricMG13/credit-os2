@@ -48,10 +48,11 @@ function scaleOf(xs: readonly Scaled[]): number {
   return xs.reduce((m, x) => Math.max(m, x.scale), 0);
 }
 
-/** Exactly the service's PLAIN_AMOUNT, commas removed; null for anything else. */
+/** The service's PLAIN_AMOUNT after one leading "+" (R15-33), commas removed; null for anything else. */
 export function dec(text: string): Dec | null {
-  if (!PLAIN_AMOUNT.test(text)) return null;
-  const x = parse(text.replaceAll(",", ""));
+  const plain = text.startsWith("+") && !text.startsWith("+-") ? text.slice(1) : text;
+  if (!PLAIN_AMOUNT.test(plain)) return null;
+  const x = parse(plain.replaceAll(",", ""));
   return render(x.n, x.scale);
 }
 

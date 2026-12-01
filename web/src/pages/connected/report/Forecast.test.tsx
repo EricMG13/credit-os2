@@ -280,9 +280,13 @@ it("draws the Forecast tiles for a published model in place of section jumps", (
   // The cases' figures and the model are drawn with their values: each case in the header's
   // switch, the selected case's cash proxy under it.
   const items = within(screen.getByRole("group", { name: "Case" })).getAllByRole("button");
-  expect(items.map((item) => item.textContent)).toEqual(["Base case", "Downside case"]);
+  expect(items.map((item) => item.textContent)).toEqual(["Base", "Upside", "Downside", "All"]);
   expect(screen.getByLabelText("Selected case cash proxy")).toHaveTextContent("12");
-  fireEvent.click(items[1] as HTMLElement);
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Case" })).getByRole("button", {
+      name: /^Downside case/u,
+    }),
+  );
   expect(screen.getByLabelText("Selected case cash proxy")).toHaveTextContent("6");
   expect(document.getElementById("forecast-model")).not.toBeNull();
   expect(window.location.hash).toBe("");

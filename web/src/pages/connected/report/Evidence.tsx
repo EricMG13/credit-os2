@@ -1,7 +1,6 @@
 import { Button } from "@/components/base/buttons/button";
 import { ArrowRight } from "@untitledui/icons";
 import { Segmented } from "@/components/kit/Segmented";
-import { StatsStrip } from "@/components/kit/StatsStrip";
 import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { moduleName, type Mode } from "../api";
@@ -17,18 +16,19 @@ import {
   type PublishedRun,
   type Section,
   type Snapshot,
-  type ScriptCheckRecord,
   type Table,
 } from "../publishedReport";
 import { handoffBlockAt, HandoffDownload, PublishedTable, traceDetails } from "../ReportContent";
 import { ArtifactDownloads } from "./ArtifactDownloads";
 import { ReportRecord } from "./Record";
-import { namedTable } from "../reportView";
+import { namedTable, type ReportView } from "../reportView";
 import { plainText, richParts } from "../richText";
 import { forecastHandoff, RecordedModelQualifications, type ForecastModel } from "./ForecastRecord";
 import { ScriptChecks } from "./ScriptChecks";
 import { BARE_MODULE_CODE, handoffName } from "./evidenceLabels";
-import { collectGaps, EvidenceGaps, GapSummary } from "./EvidenceGaps";
+import { EvidenceGaps, untitledGapRows } from "./EvidenceGaps";
+import { EvidenceTrust } from "./EvidenceTrust";
+import { EvidenceAuditDetails } from "./EvidenceAudit";
 import { EvidenceHandoffs } from "./EvidenceHandoffs";
 import { drawnSections, lineIsHidden } from "./evidenceDrawn";
 import { Disclosure } from "./evidenceKit";
@@ -282,213 +282,94 @@ function EvidenceCitation({
   );
 }
 
-function EvidenceSummary({
-  entries,
-  module,
-  sourceGroups,
-  checks,
-  snapshot,
-}: {
-  entries: OutputEntry[];
-  module?: string;
-  sourceGroups: SourceGroup[];
-  checks: ScriptCheckRecord[];
-  snapshot: Snapshot;
-}) {
-  const selected = entries.filter((item) => !module || item.output.module === module);
-  const handoffs = selected.filter((item) => item.selected).length;
-  const sources = sourceGroups.reduce(
-    (total, { rows }) =>
-      total + rows.filter((source) => !module || source.readBy.includes(module)).length,
-    0,
-  );
-  const gaps = collectGaps(entries, module).length;
-  const outcomes = checks
-    .filter((record) => !module || record.module === module)
-    .flatMap((record) => record.outcomes);
-  const ran = outcomes.filter((outcome) => outcome.status !== "not checked").length;
-  const unlocated = selected.filter((entry) =>
-    Object.entries(snapshot.chips).some(
-      ([key, chips]) =>
-        key.startsWith(`${entry.output.id}:`) &&
-        !lineIsHidden(entry, Number(key.slice(key.lastIndexOf(":") + 1))) &&
-        chips.some(
-          (chip) =>
-            chip.quote_found === false ||
-            /not located|not found|could not be located/i.test(chip.reason ?? ""),
-        ),
-    ),
-  ).length;
-  const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
-  const open = (tab: string, label: string) => (
-    <a
-      href={`#evidence/${tab}${module ? `/${module}` : ""}`}
-      className="inline-flex min-h-8 w-fit items-center rounded-ds-xs text-caption text-text-link underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-    >
-      {label}
-    </a>
-  );
-  return (
-    <section aria-label="Run evidence" className="grid min-w-0 gap-2 lg:col-span-12">
-      <h3 className="text-h4 font-medium text-text-primary">Run evidence</h3>
-      <StatsStrip
-        label="What this run holds"
-        stats={[
-          {
-            label: plural(gaps, "recorded gap", "recorded gaps"),
-            value: String(gaps),
-            mark: open("gaps", "Open Gaps"),
-          },
-          {
-            label: plural(handoffs, "designated handoff", "designated handoffs"),
-            value: String(handoffs),
-            mark: open("record", "Open Record"),
-          },
-          {
-            label: plural(sources, "source file", "source files"),
-            value: String(sources),
-            mark: open("sources", "Open Sources"),
-          },
-          {
-            label: "script checks ran",
-            value: `${String(ran)} of ${String(outcomes.length)}`,
-            mark: checks.length > 0 ? open("checks", "Open Checks") : undefined,
-          },
-          {
-            label: plural(
-              unlocated,
-              "handoff with an unlocated Basis",
-              "handoffs with an unlocated Basis",
-            ),
-            value: String(unlocated),
-          },
-        ]}
-      />
-    </section>
-  );
-}
+const tabs = [
+  { key: "trust", label: "Trust" },
+  { key: "find", label: "Find a figure" },
+  { key: "missing", label: "What's missing" },
+  { key: "audit", label: "Audit" },
+] as const;
+type EvidenceTab = (typeof tabs)[number]["key"];
 
-const tabs = ["Summary", "Trace", "Sources", "Gaps", "Script checks", "Record"] as const;
-type EvidenceTab = (typeof tabs)[number];
-
-const tabRoute = (tab: EvidenceTab) => (tab === "Script checks" ? "checks" : tab.toLowerCase());
-
-/** Places on the Record tab a link can land on: the notes, the run record (and the comparison note in it), the files. */
+const LEGACY_TAB = new Map<string, EvidenceTab>([
+  ["summary", "trust"],
+  ["trace", "find"],
+  ["sources", "trust"],
+  ["gaps", "missing"],
+  ["checks", "audit"],
+  ["record", "audit"],
+]);
 const RECORD_TARGETS = ["notes", "run", "comparison", "files"] as const;
 type RecordTarget = (typeof RECORD_TARGETS)[number];
 const asRecordTarget = (word: string | undefined) => RECORD_TARGETS.find((item) => item === word);
 
-function evidenceRoute(entries: OutputEntry[], target: string | undefined, hasChecks: boolean) {
-  const [section, second, third] = (target ?? "").split("/");
-  const recordTarget =
-    section === "record" ? (asRecordTarget(second) ?? asRecordTarget(third)) : undefined;
-  // "-" stands for no module where a later part follows: the Sources address of one file's row.
-  const module =
-    (asRecordTarget(second) && section === "record") || second === "-" ? undefined : second;
-  const sourceRow = section === "sources" ? /^file-(\d+)$/.exec(third ?? "")?.[1] : undefined;
+function evidenceRoute(entries: OutputEntry[], target: string | undefined) {
+  const [section = "", second, third] = (target ?? "").split("/");
+  const explicitRecord = section === "record";
+  const recordTarget = explicitRecord
+    ? (asRecordTarget(second) ?? asRecordTarget(third))
+    : undefined;
+  const module = (explicitRecord && asRecordTarget(second)) || second === "-" ? undefined : second;
+  const sourceDetails = section === "sources";
+  const file = sourceDetails ? /^file-(\d+)$/.exec(third ?? "")?.[1] : undefined;
   const location = section ? resolveEvidenceLocation(entries, section) : null;
-  const namedTab =
-    section === "checks" && !hasChecks
-      ? "Summary"
-      : tabs.find((label) => tabRoute(label) === section);
+  const namedTab = tabs.find(({ key }) => key === section)?.key ?? LEGACY_TAB.get(section);
   const invalidTraceAddress = Boolean(section && !namedTab && !location);
-  const tab = location ? "Trace" : (namedTab ?? (invalidTraceAddress ? "Trace" : "Summary"));
-  const selectedIndex = location?.index ?? -1;
-  const entry = location?.entry;
-  const selectedModule = entry?.output.module ?? module;
-  const line = location?.line;
+  const tab = namedTab ?? (section ? "find" : "trust");
   return {
     module,
     location,
     invalidTraceAddress,
     tab,
-    selectedIndex,
-    entry,
-    selectedModule,
-    line,
     recordTarget,
-    sourceRow: sourceRow === undefined ? undefined : Number(sourceRow),
+    sourceDetails,
+    sourceRow: file === undefined ? undefined : Number(file),
+    explicitAudit: explicitRecord || section === "checks",
+    checksOnly: section === "checks",
+    traceIndex: section === "trace",
   };
 }
 
 function EvidenceNavigation({
-  entries,
+  modules,
   tab,
   selectedModule,
-  checks,
-  search,
   pathway,
-  searching,
 }: {
-  entries: OutputEntry[];
+  modules: string[];
   tab: EvidenceTab;
   selectedModule?: string;
-  checks: ScriptCheckRecord[];
-  search: ReactNode;
   pathway?: string | null;
-  /** While a query is typed the matches replace the page, so the tabs and the module filter step aside. */
-  searching: boolean;
 }) {
-  const outcomes = checks
-    .filter((record) => !selectedModule || record.module === selectedModule)
-    .flatMap((record) => record.outcomes);
-  const ran = outcomes.filter((outcome) => outcome.status !== "not checked").length;
-  const segments = tabs
-    .filter((item) => item !== "Script checks" || checks.length > 0)
-    .map((item) =>
-      item === "Script checks"
-        ? {
-            key: tabRoute(item),
-            label: (
-              <>
-                Checks
-                <span className="font-mono text-caption tabular-nums">
-                  {String(ran)} of {String(outcomes.length)}
-                </span>
-              </>
-            ),
-            accessibleLabel: `Script checks, ${String(ran)} of ${String(outcomes.length)}`,
-            href: `#evidence/checks${selectedModule ? `/${selectedModule}` : ""}`,
-          }
-        : {
-            key: tabRoute(item),
-            label: item,
-            href: `#evidence/${tabRoute(item)}${selectedModule ? `/${selectedModule}` : ""}`,
-          },
-    );
+  const href = (key: EvidenceTab, module?: string) =>
+    `#evidence/${key}${module ? `/${module}` : ""}`;
   return (
     <>
       <h2 className="font-display text-h2">Evidence</h2>
-      {search}
-      <div
-        className="cs-mod-tabs flex flex-wrap items-end justify-between gap-3"
-        hidden={searching}
-      >
-        <Segmented label="Evidence sections" current={tabRoute(tab)} segments={segments} />
-        <label className="grid gap-1 text-small">
-          Module
-          <select
-            className={`${field} min-h-8 max-[480px]:min-h-11`}
-            value={selectedModule ?? ""}
-            onChange={(event) => {
-              window.location.assign(
-                `#evidence/${tabRoute(tab)}${event.target.value ? `/${event.target.value}` : ""}`,
-              );
-            }}
-          >
-            <option value="">All modules</option>
-            {[
-              ...new Set([
-                ...entries.map((item) => item.output.module),
-                ...checks.map((record) => record.module),
-              ]),
-            ].map((id) => (
-              <option value={id} key={id}>
-                {moduleName(id, pathway)}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="cs-mod-tabs flex flex-wrap items-end justify-between gap-3">
+        <Segmented
+          label="Evidence sections"
+          current={tab}
+          segments={tabs.map((item) => ({ ...item, href: href(item.key, selectedModule) }))}
+        />
+        {(tab !== "find" || selectedModule) && (
+          <label className="grid gap-1 text-small">
+            Module
+            <select
+              className={`${field} min-h-8 max-[480px]:min-h-11`}
+              value={selectedModule ?? ""}
+              onChange={(event) => {
+                window.location.assign(href(tab, event.target.value));
+              }}
+            >
+              <option value="">All modules</option>
+              {modules.map((id) => (
+                <option value={id} key={id}>
+                  {moduleName(id, pathway)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
     </>
   );
@@ -549,19 +430,19 @@ function useLandOn(address: string | undefined, id: string | undefined) {
 
 const CLAIM_ID = "evidence-claim";
 
-/** Where an Evidence address lands: a place on Record, one file's row on Sources, or the trace asked for. */
-function landingId(
-  tab: EvidenceTab,
-  recordTarget: RecordTarget | undefined,
-  sourceRow: number | undefined,
-  traced: boolean,
-  claim: boolean,
-) {
-  if (tab === "Record" && recordTarget)
+/** Where a saved Evidence address lands when its original section is drawn. */
+function landingId({
+  recordTarget,
+  sourceRow,
+  location,
+  claim,
+}: Pick<ReturnType<typeof evidenceRoute>, "recordTarget" | "sourceRow" | "location"> & {
+  claim: boolean;
+}) {
+  if (recordTarget)
     return `evidence-record-${recordTarget === "comparison" ? "run" : recordTarget}`;
-  if (tab === "Sources" && sourceRow !== undefined) return sourceRowId(sourceRow);
-  if (!traced) return undefined;
-  // A traced line lands on its claim tile; a whole handoff, or a line it does not hold, on the heading.
+  if (sourceRow !== undefined) return sourceRowId(sourceRow);
+  if (!location) return undefined;
   return claim ? CLAIM_ID : "evidence-trace";
 }
 
@@ -592,7 +473,7 @@ function HandoffIndex({
             href={`#evidence/record${module ? `/${module}` : ""}/files`}
             className="rounded-ds-xs text-text-link underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
           >
-            Hashes and downloads are on Record
+            Hashes and downloads are in Audit
           </a>
           .
         </>
@@ -621,11 +502,6 @@ function HandoffIndex({
       )}
     </Tile>
   );
-}
-
-/** The short list of handoffs: on Summary, and on Trace while nothing is chosen. */
-function showHandoffIndex(tab: EvidenceTab, entry: OutputEntry | undefined, invalid: boolean) {
-  return tab === "Summary" || (tab === "Trace" && !entry && !invalid);
 }
 
 function assumptionSourceLines(
@@ -727,15 +603,7 @@ function AssumptionRegister({
   );
 }
 
-export function ReportEvidence({
-  snapshot,
-  run,
-  entries,
-  target,
-  comparison,
-  mode,
-  models = [],
-}: {
+type EvidenceProps = {
   snapshot: Snapshot;
   run: PublishedRun;
   entries: OutputEntry[];
@@ -743,191 +611,226 @@ export function ReportEvidence({
   comparison?: ReactNode;
   mode: Mode;
   models?: ForecastModel[];
+  view?: ReportView;
+};
+
+function AuditRecord({
+  run,
+  entries,
+  mode,
+  module,
+  models,
+  recordTarget,
+}: EvidenceProps & {
+  module?: string;
+  recordTarget?: RecordTarget;
 }) {
-  const checks = run.evidence.scriptChecks ?? [];
-  const {
-    module,
-    invalidTraceAddress,
-    tab,
-    selectedIndex,
-    entry,
-    selectedModule,
-    line,
-    recordTarget,
-    sourceRow,
-  } = evidenceRoute(entries, target, checks.length > 0);
+  return (
+    <>
+      <Disclosure
+        id="evidence-record-run"
+        title="Show the run record"
+        hint="Calls, cap, spend, models and comparison"
+        open={
+          recordTarget === "run" ||
+          recordTarget === "comparison" ||
+          Boolean(run.changes?.note || run.changes?.problem)
+        }
+      >
+        <ReportRecord run={run} entries={entries} module={module} mode={mode} />
+      </Disclosure>
+      <EvidenceHandoffs entries={entries} module={module} run={run} />
+      <div id="evidence-record-files" tabIndex={-1} className="min-w-0 outline-none lg:col-span-12">
+        {run.evidence.downloads.length > 0 ? (
+          <ArtifactDownloads folder={run.folder} />
+        ) : (
+          <Tile
+            span={12}
+            label="Model and calculation files"
+            title="Model and calculation files"
+            className="cs-mod-card"
+          >
+            <p className="text-small text-text-secondary">
+              No model or calculation downloads are listed for this run.
+            </p>
+          </Tile>
+        )}
+      </div>
+      {(!module || module === "CP-2G") && models && models.length > 0 && (
+        <Disclosure
+          id="evidence-record-notes"
+          title="Show model notes, limitations and assumption registers"
+          hint={`${String(models.length)} ${models.length === 1 ? "model" : "models"}, as recorded for the forecast`}
+          open={recordTarget === "notes"}
+        >
+          <RecordedModelQualifications models={models} />
+          {models.map((model) => (
+            <AssumptionRegister
+              key={model.id}
+              model={model}
+              entries={entries}
+              folder={run.folder}
+              pathway={run.pathway}
+            />
+          ))}
+        </Disclosure>
+      )}
+    </>
+  );
+}
+
+function FindFigure({
+  entries,
+  run,
+  snapshot,
+  module,
+}: Pick<EvidenceProps, "entries" | "run" | "snapshot"> & { module?: string }) {
+  const [query, setQuery] = useState("");
+  const found = searchEvidence(
+    query,
+    module ? entries.filter(({ output }) => output.module === module) : entries,
+    run,
+    snapshot,
+  );
+  return (
+    <div className="grid min-w-0 gap-3 lg:col-span-12">
+      <EvidenceSearchField value={query} onChange={setQuery} />
+      <EvidenceSearchStatus query={query} found={found} />
+      {query.trim() && <EvidenceSearchResults found={found} />}
+    </div>
+  );
+}
+
+export function ReportEvidence(props: EvidenceProps) {
+  const { snapshot, run, entries, target, comparison } = props;
+  const { evidence } = run;
+  const checks = evidence.scriptChecks ?? [];
+  const route = evidenceRoute(entries, target);
+  const { module, tab, location, recordTarget, sourceDetails, sourceRow, traceIndex } = route;
+  const entry = location?.entry;
+  const line = location?.line;
   const claim = Boolean(
     entry && line !== undefined && !lineIsHidden(entry, line) && handoffBlockAt(entry, line),
   );
-  const landing = landingId(tab, recordTarget, sourceRow, Boolean(entry), claim);
+  const landing = landingId({ ...route, claim });
   useLandOn(landing && target, landing);
-  // A query belongs to the address it was typed at: following a result (a new address) clears it.
-  const [typed, setTyped] = useState({ text: "", target });
-  const query = typed.target === target ? typed.text : "";
-  const setQuery = (text: string) => {
-    setTyped({ text, target });
-  };
-  const found = searchEvidence(query, entries, run);
-  const { evidence } = run;
-  const sourceGroups: SourceGroup[] = [
+  const modules = [
+    ...new Set([
+      ...entries.map((item) => item.output.module),
+      ...checks.map((record) => record.module),
+    ]),
+  ];
+  const sources: SourceGroup[] = [
     { label: "Used by a module", rows: evidence.sources },
     { label: "Supplied, not used", rows: evidence.unused },
     { label: "Not recorded as used", rows: evidence.unrecorded },
   ];
-  const downloads =
-    evidence.downloads.length > 0 ? (
-      <ArtifactDownloads folder={run.folder} />
-    ) : (
-      <Tile
-        span={12}
-        label="Model and calculation files"
-        title="Model and calculation files"
-        className="cs-mod-card"
-      >
-        <p className="text-small text-text-secondary">
-          No model or calculation downloads are listed for this run.
-        </p>
-      </Tile>
-    );
+
   return (
     <div className="cs-mod-frame grid min-w-0 gap-5">
       <EvidenceNavigation
-        entries={entries}
+        modules={modules}
         tab={tab}
-        selectedModule={selectedModule}
-        checks={checks}
+        selectedModule={entry?.output.module ?? module}
         pathway={run.pathway}
-        searching={Boolean(query.trim())}
-        search={
-          <div className="grid min-w-0 gap-2">
-            <EvidenceSearchField value={query} onChange={setQuery} />
-            <EvidenceSearchStatus query={query} found={found} />
-          </div>
-        }
       />
-      {query.trim() ? (
-        <EvidenceSearchResults found={found} />
-      ) : (
-        <Bento>
-          {tab === "Summary" && (
-            <>
-              <EvidenceSummary
-                entries={entries}
-                module={module}
-                sourceGroups={sourceGroups}
-                checks={checks}
-                snapshot={snapshot}
-              />
-              <GapSummary run={run} entries={entries} module={module} />
-            </>
-          )}
-          {entry && (
-            <h3 id="evidence-trace" tabIndex={-1} className="sr-only">
-              {`Trace: ${moduleName(entry.output.module, run.pathway)}${
-                line === undefined ? ", whole handoff" : `, handoff line ${String(line)}`
-              }`}
-            </h3>
-          )}
-          {entry && line !== undefined && (
-            <TraceSplit
-              snapshot={snapshot}
-              run={run}
-              entry={entry}
-              line={line}
-              index={selectedIndex}
-              claimId={CLAIM_ID}
-            />
-          )}
-          {entry && <EvidenceHandoff snapshot={snapshot} run={run} entry={entry} line={line} />}
-          {tab === "Trace" && invalidTraceAddress && (
-            <section
-              role="alert"
-              className="grid min-w-0 gap-2 rounded-ds-lg border border-warning-edge bg-warning-fill p-5 sm:p-6 lg:col-span-12"
-            >
-              <h3 className="text-h4 font-medium text-warning-text">Evidence link unavailable</h3>
-              <p className="text-text-secondary">
-                This link does not match a saved handoff in this report. Go to Summary and choose a
-                handoff from the list.
-              </p>
-            </section>
-          )}
-          {tab === "Sources" && (
-            <EvidenceSources
-              sourceGroups={sourceGroups}
+      <Bento>
+        {tab === "trust" && !sourceDetails && (
+          <EvidenceTrust
+            run={run}
+            entries={entries}
+            sources={sources}
+            checks={checks}
+            snapshot={snapshot}
+            module={module}
+          />
+        )}
+        {sourceDetails && (
+          <EvidenceSources
+            sourceGroups={sources}
+            module={module}
+            modules={[...new Set(entries.map((item) => item.output.module))]}
+            entries={entries}
+            snapshot={snapshot}
+            folder={run.folder}
+            pathway={run.pathway}
+            rowTarget={sourceRow}
+          />
+        )}
+        {tab === "find" && (
+          <FindFigure
+            key={JSON.stringify([run.folder, target])}
+            entries={entries}
+            run={run}
+            snapshot={snapshot}
+            module={module}
+          />
+        )}
+        {entry && (
+          <h3 id="evidence-trace" tabIndex={-1} className="sr-only">
+            {`Trace: ${moduleName(entry.output.module, run.pathway)}${
+              line === undefined ? ", whole handoff" : `, handoff line ${String(line)}`
+            }`}
+          </h3>
+        )}
+        {location && line !== undefined && (
+          <TraceSplit
+            snapshot={snapshot}
+            run={run}
+            entry={location.entry}
+            line={line}
+            index={location.index}
+            claimId={CLAIM_ID}
+          />
+        )}
+        {entry && <EvidenceHandoff snapshot={snapshot} run={run} entry={entry} line={line} />}
+        {route.invalidTraceAddress && (
+          <section
+            role="alert"
+            className="grid min-w-0 gap-2 rounded-ds-lg border border-warning-edge bg-warning-fill p-5 sm:p-6 lg:col-span-12"
+          >
+            <h3 className="text-h4 font-medium text-warning-text">Evidence link unavailable</h3>
+            <p className="text-text-secondary">
+              This link does not match a saved handoff in this report. Find a figure to choose
+              another location.
+            </p>
+          </section>
+        )}
+        {traceIndex && <HandoffIndex entries={entries} module={module} run={run} />}
+        {traceIndex && (!module || module === "CP-8") && comparison && (
+          <div className="min-w-0 lg:col-span-12">{comparison}</div>
+        )}
+        {tab === "missing" && (
+          <EvidenceGaps
+            key={JSON.stringify([run.folder, module])}
+            run={run}
+            entries={entries}
+            module={module}
+          />
+        )}
+        {tab === "audit" && (
+          <EvidenceAuditDetails
+            key={JSON.stringify([run.folder, target])}
+            initiallyOpen={route.explicitAudit}
+            run={run}
+            snapshot={snapshot}
+            view={props.view}
+            entries={entries}
+            module={module}
+          >
+            <ScriptChecks
+              records={checks}
               module={module}
-              modules={[...new Set(entries.map((item) => item.output.module))]}
-              entries={entries}
-              snapshot={snapshot}
-              folder={run.folder}
               pathway={run.pathway}
-              rowTarget={sourceRow}
+              untitled={untitledGapRows(entries, module)}
+              folder={run.folder}
             />
-          )}
-          {tab === "Trace" && !entry && !invalidTraceAddress && (
-            <Tile span={12} label="Choose something to trace" className="cs-mod-card">
-              <p className="text-text-secondary">
-                Open a handoff below, or select the source icon beside a finding, row or figure and
-                choose Open in Evidence.
-              </p>
-            </Tile>
-          )}
-          {tab === "Record" && (
-            <Disclosure
-              id="evidence-record-run"
-              title="Show the run record"
-              hint="calls, cap, spend and models; the comparison note when the run has one"
-              open={
-                recordTarget === "run" ||
-                recordTarget === "comparison" ||
-                Boolean(run.changes?.note || run.changes?.problem)
-              }
-            >
-              <ReportRecord run={run} entries={entries} module={module} mode={mode} />
-            </Disclosure>
-          )}
-          {showHandoffIndex(tab, entry, invalidTraceAddress) && (
-            <HandoffIndex entries={entries} module={module} run={run} />
-          )}
-          {tab === "Record" && (
-            <>
-              <EvidenceHandoffs entries={entries} module={module} run={run} />
-              <div
-                id="evidence-record-files"
-                tabIndex={-1}
-                className="min-w-0 outline-none lg:col-span-12"
-              >
-                {downloads}
-              </div>
-            </>
-          )}
-          {tab === "Record" && (!module || module === "CP-2G") && models.length > 0 && (
-            <Disclosure
-              id="evidence-record-notes"
-              title="Show model notes, limitations and assumption registers"
-              hint={`${String(models.length)} ${models.length === 1 ? "model" : "models"}, as recorded for the forecast`}
-              open={recordTarget === "notes"}
-            >
-              <RecordedModelQualifications models={models} />
-              {models.map((model) => (
-                <AssumptionRegister
-                  key={model.id}
-                  model={model}
-                  entries={entries}
-                  folder={run.folder}
-                  pathway={run.pathway}
-                />
-              ))}
-            </Disclosure>
-          )}
-          {tab === "Trace" && !entry && (!module || module === "CP-8") && comparison && (
-            <div className="min-w-0 lg:col-span-12">{comparison}</div>
-          )}
-          {tab === "Gaps" && <EvidenceGaps run={run} entries={entries} module={module} />}
-          {tab === "Script checks" && (
-            <ScriptChecks records={checks} module={module} pathway={run.pathway} />
-          )}
-        </Bento>
-      )}
+            {!route.checksOnly && (
+              <AuditRecord {...props} module={module} recordTarget={recordTarget} />
+            )}
+          </EvidenceAuditDetails>
+        )}
+      </Bento>
     </div>
   );
 }

@@ -85,7 +85,7 @@ it("C7-R1 focus lands on the trace heading when the line is in a hidden section"
 
 it("C7-R2 a chip on a hidden paragraph is not counted as an unlocated Basis", () => {
   draw(cp1, undefined, snap({ "out:4": [hiddenChip] }));
-  expect(screen.getByText("handoffs with an unlocated Basis")).toBeInTheDocument();
+  expect(screen.queryByText(/with an unlocated Basis/)).toBeNull();
 });
 
 it("C7-R2 citationsByFile skips a citation on a hidden line", () => {

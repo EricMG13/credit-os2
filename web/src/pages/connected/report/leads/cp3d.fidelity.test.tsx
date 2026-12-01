@@ -2,8 +2,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { entry, section, table } from "../overview/rows.fixture";
-import { MarketLead } from "./cp3d";
-import { leadProps } from "./lead.fixture";
+import { marketPage } from "./market.fixture";
 
 it.each(["Evaluated price (per SEC filing)", "Evaluated price per 10-K"])(
   "retains the evaluated price and no-trade qualification when the source class is %s",
@@ -19,6 +18,9 @@ it.each(["Evaluated price (per SEC filing)", "Evaluated price per 10-K"])(
       "Reporting unit",
       "Basis and limitation",
     ];
+    const evaluatedBasis =
+      "Yield inferred from evaluated prices; no transaction confirmed (quote_tape.xlsx p. 2). Annual report.";
+    const evaluatedClass = sourceClass + "; no trade corroboration from dealer_quotes.xlsx, page 4";
     const output = entry(
       "CP-3D",
       [{ title, table: 4, kind: "scatter", unit: "%" }],
@@ -27,18 +29,36 @@ it.each(["Evaluated price (per SEC filing)", "Evaluated price per 10-K"])(
           "Chart data: yield against maturity",
           3,
           table(4, headers, [
-            ["Notes 2027", "2027-05-01", "6.10", "181 bp", "2026-03-02", "Last trade", "%", ""],
+            [
+              "Notes 2027",
+              "2027-05-01",
+              "6.10",
+              "181 bp",
+              "2026-03-02",
+              evaluatedClass,
+              "%",
+              evaluatedBasis,
+            ],
             [
               "Notes 2029",
               "2029-07-01",
               "7.25",
               "212 bp",
               "2026-03-02",
-              sourceClass + "; no trade corroboration from dealer_quotes.xlsx, page 4",
+              evaluatedClass,
               "%",
-              "Yield inferred from evaluated prices; no transaction confirmed (quote_tape.xlsx p. 2). Annual report.",
+              evaluatedBasis,
             ],
-            ["Notes 2031", "2031-12-01", "8.00", "240 bp", "2026-03-02", "Last trade", "%", ""],
+            [
+              "Notes 2031",
+              "2031-12-01",
+              "8.00",
+              "240 bp",
+              "2026-03-02",
+              evaluatedClass,
+              "%",
+              evaluatedBasis,
+            ],
             [
               "Loan 2033",
               "2033-12-01",
@@ -54,7 +74,7 @@ it.each(["Evaluated price (per SEC filing)", "Evaluated price per 10-K"])(
       ],
     );
 
-    render(<MarketLead {...leadProps(output)} />);
+    render(marketPage(output));
     const tile = within(screen.getByRole("region", { name: title }));
     const figure = tile.getByRole("img");
     expect(figure.querySelectorAll("[data-point]")).toHaveLength(3);
@@ -67,7 +87,7 @@ it.each(["Evaluated price (per SEC filing)", "Evaluated price per 10-K"])(
     expect(tile.queryByText("Observed yield")).toBeNull();
     const points = within(tile.getByRole("list", { name: "Instruments by maturity" }));
     const evaluated = points.getByText("Notes 2029").closest("li");
-    expect(evaluated).toHaveTextContent("7.25%");
+    expect(evaluated).toHaveTextContent("7.3%");
     expect(evaluated).toHaveTextContent(/Evaluated price; no trade corroboration/i);
     expect(evaluated).toHaveTextContent(
       /Yield inferred from evaluated prices; no transaction confirmed/i,
@@ -80,12 +100,14 @@ it.each(["Evaluated price (per SEC filing)", "Evaluated price per 10-K"])(
 
     fireEvent.click(tile.getByRole("button", { name: "Table" }));
     expect(
-      tile.getByRole("cell", { name: /Evaluated price; no trade corroboration/i }),
+      tile.getAllByRole("cell", { name: /Evaluated price; no trade corroboration/i }).at(0),
     ).toBeVisible();
     expect(
-      tile.getByRole("cell", {
-        name: /Yield inferred from evaluated prices; no transaction confirmed/i,
-      }),
+      tile
+        .getAllByRole("cell", {
+          name: /Yield inferred from evaluated prices; no transaction confirmed/i,
+        })
+        .at(0),
     ).toBeVisible();
     expect(tile.queryByText(/SEC filing|10-K|annual report|dealer_quotes|quote_tape/i)).toBeNull();
   },
