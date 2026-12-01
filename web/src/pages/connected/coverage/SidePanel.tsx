@@ -1,7 +1,9 @@
 import { XClose } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { displayNumber } from "@/utils/displayNumber";
+import { AgencyMark } from "./AgencyMark";
 import {
+  agenciesOf,
   columnStats,
   F_COVER,
   LIQUIDITY,
@@ -10,10 +12,15 @@ import {
   instrumentsOf,
   marketDrawn,
   marketPosition,
+  netLeverageUnit,
   peersOf,
+  peerWhy,
   ratingOf,
+  rowsOf,
+  RUN_START,
   threeYear,
   type Column,
+  type ColumnStats,
   type PeriodGroup,
   type Reply,
   type Row,
@@ -45,10 +52,21 @@ function Strip({ stats, value }: { stats: Stats; value: string }) {
   );
 }
 
+const NO_UNIT = "no unit stated";
+
+/** Why a figure is not set against the group: its unit or heading is not the cohort's (R16-8). */
+function notCompared(unit: string, heading: string, group: ColumnStats): string {
+  if (unit !== group.unit) return `Not compared: ${unit || NO_UNIT} against the group's ${group.unit || NO_UNIT}.`;
+  if (heading !== group.heading) return `Not compared: ${heading} against the group's ${group.heading}.`;
+  return "Not compared with the group.";
+}
+
 function Quartiles({ data, rows, row, column }: { data: Reply; rows: readonly Row[]; row: Row; column: Column }) {
   const shown = shownIn(data, row, column);
   const cell = { value: shown.value, unit: shown.unit ?? shown.cell?.unit ?? "" };
-  const stats = columnStats(rows, column)?.stats ?? null;
+  const group = columnStats(rows, column);
+  const member = group?.members.some((item) => item.issuer === row.issuer.key) ?? false;
+  const stats = member ? (group?.stats ?? null) : null;
   const unit = cell.unit;
   return (
     <li className="flex flex-col gap-1">
@@ -68,7 +86,11 @@ function Quartiles({ data, rows, row, column }: { data: Reply; rows: readonly Ro
         </>
       ) : (
         <p className="text-caption text-text-secondary">
-          {cell.value === null ? "No figure in this period group." : "Fewer than three issuers have a figure; no quartiles."}
+          {cell.value === null
+            ? "No figure in this period group."
+            : group && !member
+              ? notCompared(unit, shown.cell?.heading ?? "liquidity", group)
+              : "Fewer than three issuers have a figure; no quartiles."}
         </p>
       )}
     </li>
@@ -91,8 +113,10 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
   }));
   columns.push({ id: LIQUIDITY, label: "Liquidity", numeric: true, fieldLabel: "liquidity (cash + undrawn, computed)" });
   const peers = peersOf(data.peers, group.id, issuer.key);
-  const news = data.news && Object.hasOwn(data.news, issuer.key) ? data.news[issuer.key] : undefined;
+  const everyone = rowsOf(data, group);
+  const unitOfPeer = (key: string) => netLeverageUnit(everyone, key);
   const held = threeYear(instrumentsOf(data.market, issuer.key));
+  const news = data.news && Object.hasOwn(data.news, issuer.key) ? data.news[issuer.key] : undefined;
   const all = rows.flatMap((item) => instrumentsOf(data.market, item.issuer.key));
   const place = held ? marketPosition(all, held, "dm") : null;
   const stories = news?.stories.slice(0, 3) ?? [];
@@ -103,7 +127,10 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
         <div className="min-w-0">
           <h2 className="font-display text-h3 wrap-anywhere">
             {run ? (
-              <a href={`/report/${encodeURIComponent(run.folder)}`} className="text-text-link hover:underline">
+              <a
+                href={`/report/${encodeURIComponent(run.folder)}`}
+                className="inline-flex min-h-8 items-center text-text-link hover:underline"
+              >
                 {issuer.name}
               </a>
             ) : (
@@ -112,14 +139,37 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
           </h2>
           <p className="text-small text-text-secondary">
             {issuer.sector ?? "Sector not recorded"} · {group.label.split(" (")[0]}
-            {rating && rating.composite !== "NR" ? ` · ${rating.composite} (composite, computed)` : ""}
-            {rating?.reason ? ` · ${rating.reason}` : ""}
           </p>
         </div>
         <button type="button" className="cs-cov-open" aria-label="Close panel" onClick={onClose}>
           <XClose className="size-4" aria-hidden="true" />
         </button>
       </header>
+
+      <section aria-label="Ratings">
+        <h3 className="mb-2 text-small font-semibold">Ratings</h3>
+        {rating && rating.composite !== "NR" && (
+          <p className="text-small">
+            <span className="font-medium">{rating.composite}</span>{" "}
+            <span className="cs-cov-computed">computed composite</span>
+            {rating.source === RUN_START && <span className="text-text-secondary"> · {RUN_START}</span>}
+          </p>
+        )}
+        {agenciesOf(rating).length > 0 ? (
+          <ul className="mt-1 flex flex-col gap-1">
+            {agenciesOf(rating).map((item) => (
+              <li key={item.agency} className="flex items-baseline justify-between gap-2 text-small">
+                <span className="text-text-secondary">{item.agency}</span>
+                <AgencyMark item={item} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-small text-text-secondary">
+            No agency rating{rating?.reason ? `: ${rating.reason}` : ""}.
+          </p>
+        )}
+      </section>
 
       <section aria-label="Figures against the group">
         <h3 className="mb-2 text-small font-semibold">Against the group</h3>
@@ -139,14 +189,28 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
 
       <section aria-label="Nearest peers">
         <h3 className="mb-2 text-small font-semibold">Nearest peers</h3>
+        <p className="mb-1 text-caption text-text-secondary">
+          by named peers, then sector, rating bucket and net leverage, computed
+        </p>
+        {peers && (
+          <p className="mb-1.5 text-small">
+            {peers.netLeverage === null
+              ? "No net leverage for this issuer"
+              : `This issuer: net leverage ${displayNumber(peers.netLeverage, unitOfPeer(issuer.key))}`}
+          </p>
+        )}
         {peers && peers.peers.length > 0 ? (
           <ul className="flex flex-col gap-1.5">
             {peers.peers.map((peer) => (
-              <li key={peer.issuer} className="flex items-baseline justify-between gap-2 text-small">
+              <li key={peer.issuer} className="flex flex-col text-small">
                 <span className="min-w-0 wrap-anywhere">
-                  {peer.name} <span className="text-text-secondary">{peer.named ? "named in the peer benchmark" : "computed"}</span>
+                  {peer.name} <span className="text-text-secondary">{peerWhy(data, issuer, peer)}</span>
                 </span>
-                <span className="tabular-nums">{peer.netLeverage === null ? "–" : displayNumber(peer.netLeverage, "x")}</span>
+                <span className="tabular-nums text-text-secondary">
+                  {peer.netLeverage === null
+                    ? "no net leverage"
+                    : `net leverage ${displayNumber(peer.netLeverage, unitOfPeer(peer.issuer))}`}
+                </span>
               </li>
             ))}
           </ul>

@@ -75,17 +75,27 @@ const WHEN = new Intl.DateTimeFormat("en-GB", {
 });
 
 /** "As of": the market read time, with a mark when a read was missed. */
-function AsOf({ market, error }: { market: Market | null | undefined; error: string | null | undefined }) {
+function AsOf({
+  market,
+  error,
+}: {
+  market: Market | null | undefined;
+  error: string | null | undefined;
+}) {
   if (error) return <p className="cs-cov-asof">{error}</p>;
   if (!market) return <p className="cs-cov-asof">Market data: not available here</p>;
   if (market.readAt === null) return <p className="cs-cov-asof">Market data: not read yet</p>;
   return (
     <p className="cs-cov-asof">
       <span>
-        Market data as of <time dateTime={market.readAt}>{`${WHEN.format(new Date(market.readAt))} UTC`}</time>
+        Market data as of{" "}
+        <time dateTime={market.readAt}>{`${WHEN.format(new Date(market.readAt))} UTC`}</time>
       </span>
       {market.stale && (
-        <span className="cs-cov-stale" title="A read was missed; these values are the last good read.">
+        <span
+          className="cs-cov-stale"
+          title="A read was missed; these values are the last good read."
+        >
           <AlertTriangle className="size-4" aria-hidden="true" />
           stale
         </span>
@@ -105,10 +115,13 @@ function Legend({ market }: { market: Market | null | undefined }) {
   const x = (value: number) => displayNumber(String(value), "x");
   return (
     <p className="cs-cov-legend">
-      <span className="cs-cov-warm">warm</span> and <span className="cs-cov-hot">hot</span> tint a credit figure:
-      leverage warm from {x(lw)}, hot from {x(lh)}; interest cover warm under {x(cw)}, hot under {x(ch)}. ▲ ▼ mark a
-      figure above or below its group median, computed over the issuers shown; none under three issuers.
-      {" "}c = computed composite of the agency ratings; Liquidity c = cash + undrawn committed facilities, computed.
+      <span className="cs-cov-warm">warm</span> and <span className="cs-cov-hot">hot</span> tint a
+      credit figure: leverage warm from {x(lw)}, hot from {x(lh)}; interest cover warm under {x(cw)}
+      , hot under {x(ch)}. ▲ ▼ mark a figure above or below its group median, computed over the
+      issuers shown; none under three issuers. 3Y DM marks count instruments, not issuers: an
+      instrument is set against those of its seniority, tenor, rating bucket and currency. c =
+      computed composite of the agency ratings; Liquidity c = cash + undrawn committed facilities,
+      computed.
     </p>
   );
 }
@@ -117,9 +130,11 @@ function Legend({ market }: { market: Market | null | undefined }) {
 function arrival(data: Reply): { issuer: string | null; group: string | null } {
   const issuer = new URLSearchParams(window.location.search).get("issuer");
   const groups = data.periodGroups?.groups ?? [];
-  if (!issuer || !data.issuers.some((item) => item.key === issuer)) return { issuer: null, group: null };
+  if (!issuer || !data.issuers.some((item) => item.key === issuer))
+    return { issuer: null, group: null };
   const holds = (id: string | undefined) =>
-    groups.find((item) => item.id === id)?.members.some((member) => member.issuer === issuer) ?? false;
+    groups.find((item) => item.id === id)?.members.some((member) => member.issuer === issuer) ??
+    false;
   const opens = data.periodGroups?.opens ?? undefined;
   const found = holds(opens) ? opens : groups.find((item) => holds(item.id))?.id;
   return { issuer, group: found ?? null };
@@ -137,6 +152,7 @@ function Dashboard({ data: served }: { data: Reply }) {
   const [selected, setSelected] = useState<string | null>(start.issuer);
   const [name, setName] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [notice, setNotice] = useState("");
   const [added, setAdded] = useState<ScreenRecord[]>([]);
   const screens = useResource(listScreens);
 
@@ -159,17 +175,29 @@ function Dashboard({ data: served }: { data: Reply }) {
           ? BUCKETS
           : [
               ...new Set(
-                inGroup.map((row) => ratingFilterValue(ratingOf(data, row.issuer.key), filters.ratingBasis)),
+                inGroup.map((row) =>
+                  ratingFilterValue(ratingOf(data, row.issuer.key), filters.ratingBasis),
+                ),
               ),
             ].sort(),
       sectors: [...new Set(inGroup.flatMap((row) => row.issuer.sector ?? []))].sort(),
-      pathways: [...new Set(inGroup.flatMap((row) => row.issuer.runs[0]?.pathwayTitle ?? []))].sort(),
+      pathways: [
+        ...new Set(inGroup.flatMap((row) => row.issuer.runs[0]?.pathwayTitle ?? [])),
+      ].sort(),
     }),
     [data, inGroup, filters.ratingBasis],
   );
   const open = ordered.find((row) => row.issuer.key === selected);
 
   const apply = (screen: ScreenRecord) => {
+    const gone =
+      screen.periodGroup !== null &&
+      !(data.periodGroups?.groups ?? []).some((item) => item.id === screen.periodGroup);
+    setNotice(
+      gone
+        ? `The period group of "${screen.name}" is no longer in the data; showing ${groupOf(data.periodGroups, null)?.label ?? "no group"}.`
+        : "",
+    );
     const known = new Set(catalogue.map((column) => column.id));
     const ids = screen.columns.filter((id) => known.has(id));
     setView(screen.view);
@@ -200,7 +228,9 @@ function Dashboard({ data: served }: { data: Reply }) {
   };
   const onSort = (id: string) => {
     setSort((now) =>
-      now?.field === id && now.dir === "asc" ? { field: id, dir: "desc" } : { field: id, dir: "asc" },
+      now?.field === id && now.dir === "asc"
+        ? { field: id, dir: "desc" }
+        : { field: id, dir: "asc" },
     );
   };
 
@@ -265,6 +295,12 @@ function Dashboard({ data: served }: { data: Reply }) {
         </label>
       </div>
 
+      {notice && (
+        <p role="status" className="text-small text-text-secondary">
+          {notice}
+        </p>
+      )}
+
       <div className="cs-cov-controls">
         <label className="cs-cov-field">
           <span>Period group</span>
@@ -319,14 +355,23 @@ function Dashboard({ data: served }: { data: Reply }) {
       </div>
 
       <div className="cs-cov-body" data-panel={open ? "open" : "closed"}>
-        <FilterRail data={data} filters={filters} onChange={setFilters} options={options} />
+        <FilterRail
+          data={data}
+          rows={inGroup}
+          filters={filters}
+          onChange={setFilters}
+          options={options}
+        />
         <div className="min-w-0">
           {!group ? (
             <p className="cs-cov-card text-text-secondary">
-              No period group yet: issuers join one when their run states a period kind and an end date.
+              No period group yet: issuers join one when their run states a period kind and an end
+              date.
             </p>
           ) : ordered.length === 0 ? (
-            <p className="cs-cov-card text-text-secondary">No issuer in this group matches these filters.</p>
+            <p className="cs-cov-card text-text-secondary">
+              No issuer in this group matches these filters.
+            </p>
           ) : view === "grid" ? (
             <>
               <GridView
@@ -341,7 +386,7 @@ function Dashboard({ data: served }: { data: Reply }) {
               <Legend market={data.market} />
             </>
           ) : view === "scatter" ? (
-            <ScatterView data={data} rows={ordered} />
+            <ScatterView data={data} rows={shown} />
           ) : (
             <TrendView data={data} rows={ordered} />
           )}
@@ -373,7 +418,11 @@ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
       <PageHeader title="Coverage" />
       <section className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-4">
         {error && (
-          <CleanErrorState title="Coverage could not be loaded" description={error} onRetry={retry} />
+          <CleanErrorState
+            title="Coverage could not be loaded"
+            description={error}
+            onRetry={retry}
+          />
         )}
         {value === undefined && !error && (
           <div role="status" aria-label="Loading coverage" className="cs-cov-card">

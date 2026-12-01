@@ -85,13 +85,20 @@
     grid-template-columns: 248px minmax(0, 1fr) 340px;
   }
 
+  /* Below 1440 the panel is a drawer over the grid, not a third column that narrows it (R16-7). */
+  @media (max-width: 1439px) {
+    .cs-cov-body[data-panel="open"] {
+      grid-template-columns: 248px minmax(0, 1fr);
+    }
+    .cs-cov-body[data-panel="open"] .cs-cov-panel {
+      @apply fixed top-20 right-4 bottom-4 z-30 w-[340px] overflow-y-auto shadow-2;
+    }
+  }
+
   @media (max-width: 1279px) {
     .cs-cov-body,
     .cs-cov-body[data-panel="open"] {
       grid-template-columns: 208px minmax(0, 1fr);
-    }
-    .cs-cov-body[data-panel="open"] .cs-cov-panel {
-      @apply fixed top-20 right-4 bottom-4 z-30 w-[340px] overflow-y-auto shadow-2;
     }
   }
 
@@ -125,12 +132,16 @@
     @apply relative min-w-0 overflow-x-auto rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
   }
 
+  .cs-cov-table-wrap:focus-visible {
+    @apply outline-2 outline-offset-2 outline-focus-ring;
+  }
+
   .cs-cov-table {
     @apply w-full border-collapse text-left text-small;
   }
 
   .cs-cov-table thead th {
-    @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-2 text-caption font-semibold text-[var(--cs-ink-secondary)];
+    @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-1 text-caption font-semibold text-[var(--cs-ink-secondary)];
   }
 
   .cs-cov-table tbody tr {
@@ -145,11 +156,11 @@
   }
 
   .cs-cov-sort {
-    @apply cursor-pointer font-semibold whitespace-nowrap;
+    @apply inline-flex min-h-8 min-w-8 cursor-pointer items-center font-semibold whitespace-nowrap;
   }
 
   .cs-cov-open {
-    @apply inline-flex size-8 items-center justify-center rounded-ds-sm text-text-secondary hover:bg-surface-selected;
+    @apply inline-flex size-8 shrink-0 items-center justify-center rounded-ds-sm text-text-secondary hover:bg-surface-selected;
   }
 
   .cs-cov-warm {
@@ -182,6 +193,18 @@
 
   .cs-cov-computed {
     @apply border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
+  }
+
+  .cs-cov-watch {
+    @apply rounded-[var(--cs-radius-chip)] border px-1 text-caption font-medium whitespace-nowrap;
+    border-color: var(--color-warning-edge);
+    color: var(--color-warning-text);
+  }
+
+  .cs-cov-bound-problem {
+    @apply text-caption;
+    grid-column: 1 / -1;
+    color: var(--color-error-text);
   }
 
   .cs-cov-position {
@@ -246,7 +269,7 @@
   .cs-cov-multiples {
     @apply grid;
     gap: 16px;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fill, 300px);
   }
 
   .cs-cov-panel {
@@ -265,6 +288,10 @@
   }
 
   .cs-cov-name a {
+    @apply inline-flex min-h-8 items-center;
+  }
+
+  .cs-cov-clamp {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -272,6 +299,6 @@
   }
 
   .cs-cov-c {
-    @apply ml-0.5 rounded-[var(--cs-radius-chip)] border border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] px-1 text-[10px] font-semibold leading-none text-[var(--cs-accent)];
+    @apply ml-0.5 rounded-[var(--cs-radius-chip)] border border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] px-1 text-caption font-semibold leading-none text-[var(--cs-accent)];
   }
 }

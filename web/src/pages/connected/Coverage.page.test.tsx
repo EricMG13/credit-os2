@@ -1,4 +1,12 @@
-import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { Coverage } from "./Coverage";
 import type { Coverage as Data, Fact, Issuer } from "./coverageData";
 
@@ -16,13 +24,27 @@ type Spec = {
   net?: string;
   cover?: string;
   dm?: { text: string; seniority?: string; tenor?: string; bucket?: string };
-  rating?: { composite: string; bucket: string; agencies: { agency: string; rating: string; date: string | null }[] };
+  rating?: {
+    composite: string;
+    bucket: string;
+    agencies: { agency: string; rating: string; date: string | null }[];
+  };
 };
 
 function fact(issuer: string, field: string, text: string, unit: string, period = "FY2024"): Fact {
   return {
-    field, issuer, run: `${issuer}-run`, period, row: null, text, at: Number(text), unit,
-    line: 1, output: "o", sha256: SHA, group: GROUP,
+    field,
+    issuer,
+    run: `${issuer}-run`,
+    period,
+    row: null,
+    text,
+    at: Number(text),
+    unit,
+    line: 1,
+    output: "o",
+    sha256: SHA,
+    group: GROUP,
   };
 }
 
@@ -32,24 +54,45 @@ function build(specs: Spec[], more: Partial<Data> = {}): Data {
     name: `Issuer ${s.key.toUpperCase()}`,
     sector: "Aerospace",
     runs: [
-      { key: `${s.key}-run`, folder: `${s.key}-folder`, asOf: "2024-09-30", pathway: "p", pathwayTitle: "Full credit assessment", cells: {}, other: [] },
+      {
+        key: `${s.key}-run`,
+        folder: `${s.key}-folder`,
+        asOf: "2024-09-30",
+        pathway: "p",
+        pathwayTitle: "Full credit assessment",
+        cells: {},
+        other: [],
+      },
     ],
   }));
   const facts = specs.flatMap((s) => [
     ...(s.net ? [fact(s.key, NET, s.net, "x")] : []),
     ...(s.cover ? [fact(s.key, COVER, s.cover, "x")] : []),
     ...(s.cash ? [fact(s.key, "cp-1/coverage-data/cash", s.cash[0], s.cash[1])] : []),
-    ...(s.undrawn ? [fact(s.key, "cp-1/coverage-data/undrawn-committed-facilities", s.undrawn[0], s.undrawn[1])] : []),
+    ...(s.undrawn
+      ? [fact(s.key, "cp-1/coverage-data/undrawn-committed-facilities", s.undrawn[0], s.undrawn[1])]
+      : []),
   ]);
   const instruments = specs.flatMap((s, at) =>
     s.dm
       ? [
           {
-            issuer: s.key, line: at + 2, instrument: `${s.key} 2030`, seniority: s.dm.seniority ?? "1L", currency: "USD",
-            maturity: { text: "2030-06-30" }, tenor: s.dm.tenor ?? "3 to 5 years", ratings: [],
-            composite: "B", compositeBucket: s.dm.bucket ?? "B", computed: true,
-            price: { missing: true }, size: { text: "500" }, yield: { missing: true },
-            dm: { text: s.dm.text, unit: "bps" }, spread: { missing: true },
+            issuer: s.key,
+            line: at + 2,
+            instrument: `${s.key} 2030`,
+            seniority: s.dm.seniority ?? "1L",
+            currency: "USD",
+            maturity: { text: "2030-06-30" },
+            tenor: s.dm.tenor ?? "3 to 5 years",
+            ratings: [],
+            composite: "B",
+            compositeBucket: s.dm.bucket ?? "B",
+            computed: true,
+            price: { missing: true },
+            size: { text: "500" },
+            yield: { missing: true },
+            dm: { text: s.dm.text, unit: "bps" },
+            spread: { missing: true },
           },
         ]
       : [],
@@ -58,31 +101,82 @@ function build(specs: Spec[], more: Partial<Data> = {}): Data {
     columns: [],
     issuers,
     fields: [
-      { id: NET, module: "CP-1", group: "Coverage data", label: "net leverage", kind: "number", series: "period" },
-      { id: COVER, module: "CP-1", group: "Coverage data", label: "interest cover", kind: "number", series: "period" },
-      { id: "cp-1/coverage-data/cash", module: "CP-1", group: "Coverage data", label: "cash", kind: "number", series: "period" },
-      { id: "cp-1/coverage-data/undrawn-committed-facilities", module: "CP-1", group: "Coverage data", label: "undrawn committed facilities", kind: "number", series: "period" },
+      {
+        id: NET,
+        module: "CP-1",
+        group: "Coverage data",
+        label: "net leverage",
+        kind: "number",
+        series: "period",
+      },
+      {
+        id: COVER,
+        module: "CP-1",
+        group: "Coverage data",
+        label: "interest cover",
+        kind: "number",
+        series: "period",
+      },
+      {
+        id: "cp-1/coverage-data/cash",
+        module: "CP-1",
+        group: "Coverage data",
+        label: "cash",
+        kind: "number",
+        series: "period",
+      },
+      {
+        id: "cp-1/coverage-data/undrawn-committed-facilities",
+        module: "CP-1",
+        group: "Coverage data",
+        label: "undrawn committed facilities",
+        kind: "number",
+        series: "period",
+      },
     ],
     facts,
     periodGroups: {
       groups: [
         {
-          id: GROUP, kind: "FY", year: 2024, quarter: 3, label: "FY · Q3-24 (" + String(specs.length) + " issuers)",
+          id: GROUP,
+          kind: "FY",
+          year: 2024,
+          quarter: 3,
+          label: "FY · Q3-24 (" + String(specs.length) + " issuers)",
           issuerCount: specs.length,
-          members: specs.map((s) => ({ issuer: s.key, name: `Issuer ${s.key.toUpperCase()}`, period: "FY2024", end: "2024-09-30" })),
+          members: specs.map((s) => ({
+            issuer: s.key,
+            name: `Issuer ${s.key.toUpperCase()}`,
+            period: "FY2024",
+            end: "2024-09-30",
+          })),
         },
       ],
       leftOut: [],
       opens: GROUP,
     },
     market: {
-      readAt: "2026-12-01T12:00:00+00:00", stale: false,
-      bands: { leverage: [5.5, 7], cover: [2.5, 2], fcf_debt: [5, 0], liquidity: [1.5, 1], covenant_headroom: [15, 5] },
+      readAt: "2026-12-01T12:00:00+00:00",
+      stale: false,
+      bands: {
+        leverage: [5.5, 7],
+        cover: [2.5, 2],
+        fcf_debt: [5, 0],
+        liquidity: [1.5, 1],
+        covenant_headroom: [15, 5],
+      },
       instruments,
       issuers: Object.fromEntries(
         specs.map((s) => [
           s.key,
-          { composite: s.rating?.composite ?? "NR", bucket: s.rating?.bucket ?? "NR", source: s.rating ? "market" : null, instrument: null, agencies: s.rating?.agencies ?? [], unmapped: [] },
+          {
+            composite: s.rating?.composite ?? "NR",
+            bucket: s.rating?.bucket ?? "NR",
+            source: s.rating ? "market" : null,
+            instrument: null,
+            agencies: s.rating?.agencies ?? [],
+            unmapped: [],
+          },
         ]),
       ),
     },
@@ -119,11 +213,18 @@ const cellsOf = (row: HTMLElement) => within(row).getAllByRole("cell");
 it("draws the composite as BB with computed, and each agency as written", async () => {
   serve(
     build([
-      { key: "a", rating: { composite: "BB", bucket: "BB", agencies: [
-        { agency: "Moody's", rating: "Ba2", date: null },
-        { agency: "S&P", rating: "BB-", date: null },
-        { agency: "Fitch", rating: "BB", date: null },
-      ] } },
+      {
+        key: "a",
+        rating: {
+          composite: "BB",
+          bucket: "BB",
+          agencies: [
+            { agency: "Moody's", rating: "Ba2", date: null },
+            { agency: "S&P", rating: "BB-", date: null },
+            { agency: "Fitch", rating: "BB", date: null },
+          ],
+        },
+      },
     ]),
   );
   render(<Coverage />);
@@ -131,7 +232,8 @@ it("draws the composite as BB with computed, and each agency as written", async 
   expect(cellsOf(row)[1]?.textContent).toContain("BB");
   expect(cellsOf(row)[1]?.textContent).toContain("computed");
   fireEvent.click(screen.getByText("Columns"));
-  for (const name of ["Moody's", "S&P", "Fitch"]) fireEvent.click(screen.getByRole("checkbox", { name }));
+  for (const name of ["Moody's", "S&P", "Fitch"])
+    fireEvent.click(screen.getByRole("checkbox", { name }));
   const text = (await rowOf("Issuer A")).textContent;
   expect(text).toContain("Ba2");
   expect(text).toContain("BB-");
@@ -147,8 +249,15 @@ it("tints net leverage and cover by the bands, and not a missing figure", async 
     ]),
   );
   render(<Coverage />);
-  const rows = new Map<string, HTMLElement>(await Promise.all(["A", "B", "C", "D"].map(async (k) => [`Issuer ${k}`, await rowOf(`Issuer ${k}`)] as [string, HTMLElement])));
-  const tint = (name: string, at: number) => cellsOf(rows.get(name) as HTMLElement)[at]?.className ?? "";
+  const rows = new Map<string, HTMLElement>(
+    await Promise.all(
+      ["A", "B", "C", "D"].map(
+        async (k) => [`Issuer ${k}`, await rowOf(`Issuer ${k}`)] as [string, HTMLElement],
+      ),
+    ),
+  );
+  const tint = (name: string, at: number) =>
+    cellsOf(rows.get(name) as HTMLElement)[at]?.className ?? "";
   expect(tint("Issuer A", 4)).toContain("cs-cov-warm");
   expect(tint("Issuer B", 4)).toContain("cs-cov-hot");
   expect(tint("Issuer C", 4)).not.toMatch(/cs-cov-(warm|hot)/);
@@ -200,8 +309,25 @@ it("opens on the reply's group, shows its label and note, and names nobody left 
   const data = build([{ key: "a" }, { key: "b" }]);
   data.periodGroups = {
     groups: [
-      { id: "LTM/2024-Q3", kind: "LTM", year: 2024, quarter: 3, label: "LTM · Q3-24 (7 issuers)", issuerCount: 7, note: "ends Jul-24 to Sep-24", members: [{ issuer: "a", name: "Issuer A", period: "LTM", end: "2024-09-30" }] },
-      { id: GROUP, kind: "FY", year: 2024, quarter: 3, label: "FY · Q3-24 (1 issuer)", issuerCount: 1, members: [{ issuer: "b", name: "Issuer B", period: "FY2024", end: "2024-09-30" }] },
+      {
+        id: "LTM/2024-Q3",
+        kind: "LTM",
+        year: 2024,
+        quarter: 3,
+        label: "LTM · Q3-24 (7 issuers)",
+        issuerCount: 7,
+        note: "ends Jul-24 to Sep-24",
+        members: [{ issuer: "a", name: "Issuer A", period: "LTM", end: "2024-09-30" }],
+      },
+      {
+        id: GROUP,
+        kind: "FY",
+        year: 2024,
+        quarter: 3,
+        label: "FY · Q3-24 (1 issuer)",
+        issuerCount: 1,
+        members: [{ issuer: "b", name: "Issuer B", period: "FY2024", end: "2024-09-30" }],
+      },
     ],
     leftOut: [{ issuer: "z", name: "Issuer Z", period: null, reason: "end date not stated" }],
     opens: "LTM/2024-Q3",
@@ -209,7 +335,7 @@ it("opens on the reply's group, shows its label and note, and names nobody left 
   serve(data);
   render(<Coverage />);
   await screen.findByRole("link", { name: "Issuer A" });
-  const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Period group" }) ;
+  const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Period group" });
   expect(select.selectedOptions[0]?.textContent).toBe("LTM · Q3-24 (7 issuers)");
   expect(screen.getByText("ends Jul-24 to Sep-24")).toBeTruthy();
   expect(screen.queryByText(/Issuer Z/)).toBeNull();
@@ -232,8 +358,24 @@ it("opens on ?issuer= with the panel open, in a group that holds the issuer", as
   const data = build([{ key: "a" }, { key: "b" }]);
   data.periodGroups = {
     groups: [
-      { id: "LTM/2024-Q3", kind: "LTM", year: 2024, quarter: 3, label: "LTM · Q3-24 (1 issuer)", issuerCount: 1, members: [{ issuer: "a", name: "Issuer A", period: "LTM", end: "2024-09-30" }] },
-      { id: GROUP, kind: "FY", year: 2024, quarter: 3, label: "FY · Q3-24 (1 issuer)", issuerCount: 1, members: [{ issuer: "b", name: "Issuer B", period: "FY2024", end: "2024-09-30" }] },
+      {
+        id: "LTM/2024-Q3",
+        kind: "LTM",
+        year: 2024,
+        quarter: 3,
+        label: "LTM · Q3-24 (1 issuer)",
+        issuerCount: 1,
+        members: [{ issuer: "a", name: "Issuer A", period: "LTM", end: "2024-09-30" }],
+      },
+      {
+        id: GROUP,
+        kind: "FY",
+        year: 2024,
+        quarter: 3,
+        label: "FY · Q3-24 (1 issuer)",
+        issuerCount: 1,
+        members: [{ issuer: "b", name: "Issuer B", period: "FY2024", end: "2024-09-30" }],
+      },
     ],
     leftOut: [],
     opens: "LTM/2024-Q3",
@@ -249,7 +391,30 @@ it("says there are no saved screens when the service has none, and lists chips w
   render(<Coverage />);
   expect(await screen.findByText("No saved screens")).toBeTruthy();
   cleanup();
-  serve(build([{ key: "a" }]), [{ id: "1", name: "Stressed", owner: "u", shared: false, deskDefault: false, view: "grid", periodGroup: null, columns: [], sort: null, filters: { rating: null, sector: [], tenor: [], ranges: {}, trend: null, pathway: [], state: [], news7d: false }, notify: { membership: false, levels: [], news: false } }]);
+  serve(build([{ key: "a" }]), [
+    {
+      id: "1",
+      name: "Stressed",
+      owner: "u",
+      shared: false,
+      deskDefault: false,
+      view: "grid",
+      periodGroup: null,
+      columns: [],
+      sort: null,
+      filters: {
+        rating: null,
+        sector: [],
+        tenor: [],
+        ranges: {},
+        trend: null,
+        pathway: [],
+        state: [],
+        news7d: false,
+      },
+      notify: { membership: false, levels: [], news: false },
+    },
+  ]);
   render(<Coverage />);
   await waitFor(() => {
     expect(screen.getByRole("button", { name: "Stressed" })).toBeTruthy();
@@ -275,7 +440,9 @@ it("sums cash and undrawn facilities as computed liquidity; a missing figure or 
   const liquidity = async (name: string) => cellsOf(await rowOf(name))[6];
   expect((await liquidity("Issuer A"))?.textContent).toContain("$750m");
   expect((await liquidity("Issuer A"))?.textContent).toContain("computed");
-  expect((await liquidity("Issuer A"))?.querySelector("[title]")?.getAttribute("title")).toContain("cash $300m + undrawn committed facilities $450m, computed");
+  expect((await liquidity("Issuer A"))?.querySelector("[title]")?.getAttribute("title")).toContain(
+    "cash $300m + undrawn committed facilities $450m, computed",
+  );
   expect((await liquidity("Issuer B"))?.textContent).toBe("–");
   expect((await liquidity("Issuer C"))?.textContent).toBe("–");
 });

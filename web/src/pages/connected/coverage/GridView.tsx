@@ -3,18 +3,22 @@ import { ChevronRight } from "@untitledui/icons";
 import { displayNumber } from "@/utils/displayNumber";
 import { compareDecimal, readDecimal } from "@/utils/decimalText";
 import { cx } from "@/utils/cx";
+import { AgencyMark } from "./AgencyMark";
 import {
+  agencyOf,
   columnStats,
   deltaOf,
   instrumentsOf,
   LIQUIDITY,
   marketPosition,
+  RUN_START,
   ratingOf,
   shownIn,
   temperature,
   threeYear,
   typedState,
   type Column,
+  type ColumnStats,
   type Reply,
   type Row,
 } from "./model";
@@ -35,8 +39,13 @@ type Props = {
 
 const MARK = { above: "▲", below: "▼", at: "●" } as const;
 
-/** Where a figure sits against the group median: a mark and its words, computed. */
-function Position({ value, median, unit }: { value: string; median: string; unit: string }) {
+/**
+ * Where a figure sits against the group median: a mark and its words, computed. Only for a row whose
+ * figure is one of the cohort's members (R16-8): a figure in another unit is not compared.
+ */
+function Position({ row, value, group, unit }: { row: Row; value: string; group: ColumnStats | undefined; unit: string }) {
+  const median = group?.stats?.median;
+  if (median === undefined || !group?.members.some((member) => member.issuer === row.issuer.key)) return null;
   const [v, m] = [readDecimal(value), readDecimal(median)];
   if (!v || !m) return null;
   const where = compareDecimal(v, m);
@@ -84,7 +93,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
             event.stopPropagation();
           }}
         >
-          {row.issuer.name}
+          <span className="cs-cov-clamp">{row.issuer.name}</span>
         </a>
       ) : (
         row.issuer.name
@@ -93,16 +102,21 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     if (column.id === "rating") {
       const rating = ratingOf(data, row.issuer.key);
       const computed = (rating?.agencies.length ?? 0) > 0;
+      const entered = rating?.source === RUN_START ? ` (${RUN_START})` : "";
       return (
         <span className="inline-flex items-baseline gap-1.5">
           <span className="font-medium">{shown.text}</span>
           {computed && (
-            <sup className="cs-cov-c" title="computed composite of the agency ratings">
+            <sup className="cs-cov-c" title={`computed composite of the agency ratings${entered}`}>
               c<span className="sr-only"> computed</span>
             </sup>
           )}
         </span>
       );
+    }
+    if (column.agency) {
+      const found = agencyOf(ratingOf(data, row.issuer.key), column.agency);
+      return found ? <AgencyMark item={found} stacked /> : "–";
     }
     if (column.measure === "dm") {
       const held = threeYear(instrumentsOf(data.market, row.issuer.key));
@@ -134,7 +148,6 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
       );
     }
     if (column.id === LIQUIDITY) {
-      const median = stats.get(column.id)?.stats?.median;
       return shown.value === null ? (
         "–"
       ) : (
@@ -143,19 +156,18 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
           <sup className="cs-cov-c">
             c<span className="sr-only"> computed: {shown.computedFrom}</span>
           </sup>
-          {median !== undefined && <Position value={shown.value} median={median} unit={shown.unit ?? ""} />}
+          <Position row={row} value={shown.value} group={stats.get(column.id) ?? undefined} unit={shown.unit ?? ""} />
         </span>
       );
     }
     if (column.field && column.numeric) {
       const temp = temperature(shown.cell ?? null, column.fieldLabel ?? "", data.market);
-      const median = stats.get(column.id)?.stats?.median;
       return (
         <span className="inline-flex items-baseline justify-end gap-1.5">
           {temp !== "none" && <span className="cs-cov-temp">{TEMP_WORD[temp]}</span>}
           {shown.text}
-          {median !== undefined && shown.value !== null && (
-            <Position value={shown.value} median={median} unit={shown.cell?.unit ?? ""} />
+          {shown.value !== null && (
+            <Position row={row} value={shown.value} group={stats.get(column.id) ?? undefined} unit={shown.cell?.unit ?? ""} />
           )}
         </span>
       );
@@ -175,7 +187,14 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
   };
 
   return (
-    <div className="cs-cov-table-wrap" role="region" aria-label="Coverage grid">
+    <div
+      className="cs-cov-table-wrap"
+      role="region"
+      aria-label="Coverage grid"
+      // The box scrolls sideways: it is named and reachable from the keyboard (DESIGN.md render check).
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+    >
       <table className="cs-cov-table">
         <thead>
           <tr>

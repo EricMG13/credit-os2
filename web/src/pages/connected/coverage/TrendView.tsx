@@ -3,9 +3,10 @@ import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { fieldUnits, trend, type Fact } from "../coverageData";
 import { dec } from "./coverageMath";
-import { dataFields, F_NET, type Reply, type Row } from "./model";
+import { dataFields, F_NET, fieldNames, type Reply, type Row } from "./model";
 
-const W = 280;
+/** Drawn at 1:1 inside a 300px card, so chart text keeps the size the page sets. */
+const W = 252;
 const H = 120;
 const PAD = { left: 10, right: 10, top: 22, bottom: 24 };
 
@@ -28,7 +29,8 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
   const y = (value: number) => H - PAD.bottom - ((value - lo) / (hi - lo || 1)) * (H - PAD.top - PAD.bottom);
   const x = (index: number) =>
     PAD.left + (drawn.periods.length < 2 ? 0.5 : index / (drawn.periods.length - 1)) * (W - PAD.left - PAD.right);
-  const label = fields.find((item) => item.id === field)?.label ?? "";
+  const names = fieldNames(data);
+  const label = names.get(field) ?? "";
 
   return (
     <section aria-label="Trend" className="flex flex-col gap-4">
@@ -44,7 +46,7 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
           >
             {fields.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.label}
+                {names.get(item.id) ?? item.label}
               </option>
             ))}
           </select>
@@ -84,10 +86,13 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
             const last = have[have.length - 1];
             return (
               <li key={item.run.key} className="cs-cov-card flex flex-col gap-1">
-                <a href={`/report/${encodeURIComponent(item.run.folder)}`} className="font-medium text-text-link hover:underline">
+                <a
+                  href={`/report/${encodeURIComponent(item.run.folder)}`}
+                  className="inline-flex min-h-8 items-center font-medium text-text-link hover:underline"
+                >
                   {item.name}
                 </a>
-                <svg viewBox={`0 0 ${String(W)} ${String(H)}`} role="img" aria-label={`${item.name}, ${label}, ${have.map(({ fact }) => `${periodLabel(fact.period ?? "")} ${draw(fact, unit)}`).join(", ")}`}>
+                <svg width={W} height={H} viewBox={`0 0 ${String(W)} ${String(H)}`} role="img" aria-label={`${item.name}, ${label}, ${have.map(({ fact }) => `${periodLabel(fact.period ?? "")} ${draw(fact, unit)}`).join(", ")}`}>
                   <line x1={PAD.left} x2={W - PAD.right} y1={H - PAD.bottom} y2={H - PAD.bottom} className="cs-cov-grid" />
                   {drawn.ordered && have.length > 1 && (
                     <polyline
@@ -124,8 +129,15 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
       )}
       {drawn.series.length > 0 && (
         <details className="text-small">
-          <summary className="cursor-pointer text-text-link">Table view</summary>
-          <div className="cs-cov-table-wrap mt-2">
+          <summary className="inline-flex min-h-8 cursor-pointer items-center text-text-link">Table view</summary>
+          <div
+            className="cs-cov-table-wrap mt-2"
+            role="region"
+            aria-label="Trend table"
+            // The box scrolls sideways: it is named and reachable from the keyboard (DESIGN.md render check).
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+            tabIndex={0}
+          >
             <table className="cs-cov-table">
               <thead>
                 <tr>

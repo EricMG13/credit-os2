@@ -155,7 +155,10 @@ type PeerEntry = {
 /** Period group id, then issuer key, to that issuer's three nearest peers. */
 type Peers = Record<
   string,
-  Record<string, { computed: boolean; fewer: boolean; netLeverage: string | null; peers: readonly PeerEntry[] }>
+  Record<
+    string,
+    { computed: boolean; fewer: boolean; netLeverage: string | null; peers: readonly PeerEntry[] }
+  >
 >;
 export type Coverage = {
   columns: readonly { code: string; title: string }[];

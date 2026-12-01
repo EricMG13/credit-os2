@@ -1,0 +1,525 @@
+import {
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { Coverage } from "./Coverage";
+import {
+  build,
+  CASH,
+  fact,
+  instrument,
+  NET,
+  UNDRAWN,
+  type Options,
+  type Rating,
+} from "./coverage/replyFixture";
+
+configure({ asyncUtilTimeout: 4000 });
+
+type Posted = { url: string; body: unknown };
+
+function serve(body: unknown, screens: unknown = null): Posted[] {
+  const posts: Posted[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((address: string, init?: RequestInit) => {
+      if (address.includes("/connected/screens")) {
+        if (init?.method === "POST") {
+          const saved = { id: "s1", owner: "u", ...(JSON.parse(init.body as string) as object) };
+          posts.push({ url: address, body: saved });
+          return Promise.resolve(new Response(JSON.stringify(saved), { status: 200 }));
+        }
+        return Promise.resolve(
+          screens === null
+            ? new Response("{}", { status: 404 })
+            : new Response(JSON.stringify({ screens }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+    }),
+  );
+  return posts;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/coverage");
+});
+
+const rowOf = async (name: string) =>
+  (await screen.findByRole("link", { name })).closest("tr") as HTMLElement;
+const cellsOf = (row: HTMLElement) => within(row).getAllByRole("cell");
+const rating = (
+  composite: string,
+  bucket: string,
+  agencies: Rating["agencies"] = [],
+  source: string | null = "market",
+): Rating => ({
+  composite,
+  bucket,
+  source,
+  instrument: null,
+  agencies,
+  unmapped: [],
+});
+const openPanel = async (name: string) => {
+  window.history.replaceState(null, "", `/coverage?issuer=${name}`);
+  render(<Coverage />);
+  return within(
+    await screen.findByRole("complementary", { name: `Issuer ${name.toUpperCase()} panel` }),
+  );
+};
+
+describe("R16-5: nearest peers state their basis and their figure", () => {
+  const peers = (own: string | null): NonNullable<Options["peers"]> => ({
+    "FY/2024-Q3": {
+      a: {
+        computed: true,
+        fewer: false,
+        netLeverage: own,
+        peers: [
+          { issuer: "b", name: "Issuer B", named: true, netLeverage: "8.34" },
+          { issuer: "c", name: "Issuer C", named: false, netLeverage: "26.56" },
+          { issuer: "d", name: "Issuer D", named: false, netLeverage: "4.10" },
+          { issuer: "e", name: "Issuer E", named: false, netLeverage: "5.25" },
+          { issuer: "f", name: "Issuer F", named: false, netLeverage: "6.00" },
+        ],
+      },
+    },
+  });
+  const data = (own: string | null, unit = "x") =>
+    build(
+      ["a", "b", "c", "d", "e", "f"],
+      ["8.34", "26.56", "4.10", "5.25", "6.00"].map((text, at) =>
+        fact("bcdef"[at] ?? "", NET, text, unit),
+      ),
+      {
+        peers: peers(own),
+        sectors: { d: "Defence", f: "Defence" },
+        ratings: {
+          a: rating("B", "B"),
+          b: rating("B", "B"),
+          c: rating("B", "B"),
+          d: rating("B", "B"),
+          e: rating("BB", "BB"),
+          f: rating("BB", "BB"),
+        },
+      },
+    );
+  const section = async () => (await openPanel("a")).getByRole("region", { name: "Nearest peers" });
+
+  it("gives the method in one line", async () => {
+    serve(data("7.10"));
+    expect((await section()).textContent).toContain(
+      "by named peers, then sector, rating bucket and net leverage, computed",
+    );
+  });
+
+  it("says why each peer is there and draws its net leverage with the field's unit", async () => {
+    serve({ ...data("7.10"), facts: [...data("7.10").facts, fact("a", NET, "7.10", "x")] });
+    const items = within(await section()).getAllByRole("listitem");
+    const text = (name: string) =>
+      items.find((item) => item.textContent.includes(name))?.textContent ?? "";
+    expect(text("Issuer B")).toContain("named peer");
+    expect(text("Issuer B")).toContain("net leverage 8.34x");
+    expect(text("Issuer C")).toContain("same sector and rating bucket");
+    expect(text("Issuer D")).toContain("same rating bucket");
+    expect(text("Issuer E")).toContain("same sector");
+    expect(text("Issuer E")).not.toContain("rating bucket");
+    expect(text("Issuer F")).toContain("closest net leverage");
+  });
+
+  it("takes the unit from the field, never a fixed x", async () => {
+    serve(data("7.10", "times"));
+    const text = (await section()).textContent;
+    expect(text).toContain("net leverage 8.34 times");
+    expect(text).not.toMatch(/8\.34x/);
+  });
+
+  it("draws the issuer's own net leverage as the reference, or says it has none", async () => {
+    serve({ ...data("7.10"), facts: [...data("7.10").facts, fact("a", NET, "7.10", "x")] });
+    expect((await section()).textContent).toContain("This issuer: net leverage 7.10x");
+    cleanup();
+    serve(data(null));
+    expect((await section()).textContent).toContain("No net leverage for this issuer");
+  });
+
+  it("still says fewer than three", async () => {
+    const d = data("7.10");
+    d.peers = {
+      "FY/2024-Q3": { a: { computed: true, fewer: true, netLeverage: "7.10", peers: [] } },
+    };
+    serve(d);
+    expect((await section()).textContent.toLowerCase()).toContain("fewer than three");
+  });
+});
+
+describe("R16-6: each agency rating is drawn as written with its date", () => {
+  const withAgencies = (agencies: Rating["agencies"], source: string | null = "market") =>
+    build(["a"], [], { ratings: { a: rating("BB", "BB", agencies, source) } });
+  const chooseAgencies = () => {
+    fireEvent.click(screen.getByText("Columns"));
+    for (const name of ["Moody's", "S&P", "Fitch"])
+      fireEvent.click(screen.getByRole("checkbox", { name }));
+  };
+
+  it("draws the date in the header form beside the rating", async () => {
+    serve(withAgencies([{ agency: "Moody's", rating: "Ba2", date: "2024-09-30" }]));
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    chooseAgencies();
+    const text = (await rowOf("Issuer A")).textContent;
+    expect(text).toContain("Ba2");
+    expect(text).toContain("30 Sep 2024");
+  });
+
+  it("draws a date it cannot read as written", async () => {
+    serve(withAgencies([{ agency: "S&P", rating: "BB-", date: "Q1 2024" }]));
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    chooseAgencies();
+    expect((await rowOf("Issuer A")).textContent).toContain("Q1 2024");
+  });
+
+  it("draws a watch mark beside the rating, not in it and not dropped", async () => {
+    serve(withAgencies([{ agency: "Moody's", rating: "Ba2 *-", date: "2024-09-30", watch: "*-" }]));
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    chooseAgencies();
+    const row = await rowOf("Issuer A");
+    const mark = row.querySelector(".cs-cov-watch");
+    expect(mark?.textContent).toContain("*-");
+    expect(mark?.getAttribute("title")).toContain("on watch");
+    expect(row.textContent).toContain("Ba2");
+    expect(row.textContent.match(/\*-/g)).toHaveLength(1);
+  });
+
+  it("says the date is not stated, in the title and for a screen reader", async () => {
+    serve(withAgencies([{ agency: "Fitch", rating: "BB", date: null }]));
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    chooseAgencies();
+    const row = await rowOf("Issuer A");
+    expect(row.querySelector('[title*="date not stated"]')).not.toBeNull();
+    expect(
+      [...row.querySelectorAll(".sr-only")].some((node) =>
+        node.textContent.includes("date not stated"),
+      ),
+    ).toBe(true);
+  });
+
+  it("lists the agencies with their dates in the panel and names a rating entered at run start", async () => {
+    serve(
+      withAgencies(
+        [{ agency: "Moody's", rating: "B1", date: "2025-02-28" }],
+        "entered at run start",
+      ),
+    );
+    const panel = await openPanel("a");
+    const ratings = panel.getByRole("region", { name: "Ratings" }).textContent;
+    expect(ratings).toContain("B1");
+    expect(ratings).toContain("28 Feb 2025");
+    expect(ratings).toContain("entered at run start");
+  });
+
+  it("shows market-held agency dates in the panel too", async () => {
+    serve(withAgencies([{ agency: "S&P", rating: "BB-", date: "2024-03-15" }]));
+    const panel = await openPanel("a");
+    expect(panel.getByRole("region", { name: "Ratings" }).textContent).toContain("15 Mar 2024");
+  });
+});
+
+describe("R16-7: every scroll box is named and focusable", () => {
+  it("names the grid's box and puts it in the tab order", async () => {
+    serve(build(["a"], []));
+    render(<Coverage />);
+    const box = await screen.findByRole("region", { name: "Coverage grid" });
+    expect(box.tabIndex).toBe(0);
+  });
+
+  it("does the same for the trend table", async () => {
+    serve(build(["a"], [fact("a", NET, "5.00", "x")]));
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    fireEvent.click(screen.getByRole("button", { name: "Trend" }));
+    const box = screen.getByRole("region", { name: "Trend table" });
+    expect(box.tabIndex).toBe(0);
+    expect(box.className).toContain("cs-cov-table-wrap");
+  });
+
+  it("does the same for the scatter table", async () => {
+    serve(
+      build(["a"], [fact("a", NET, "5.00", "x")], {
+        instruments: [instrument("a", 2, { dm: { text: "100", unit: "bps" } })],
+      }),
+    );
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    fireEvent.click(screen.getByRole("button", { name: "Scatter" }));
+    expect(screen.getByRole("region", { name: "Scatter table" }).tabIndex).toBe(0);
+  });
+});
+
+describe("R16-8: a figure in another unit is not compared with the group", () => {
+  const liquid = (issuer: string, cash: string, unit: string) => [
+    fact(issuer, CASH, cash, unit),
+    fact(issuer, UNDRAWN, "0", unit),
+  ];
+  const data = () =>
+    build(
+      ["a", "b", "c", "d"],
+      [
+        ...liquid("a", "100", "US$m"),
+        ...liquid("b", "200", "US$m"),
+        ...liquid("c", "300", "US$m"),
+        ...liquid("d", "250", "EURm"),
+      ],
+    );
+  const LIQ = 6;
+
+  it("marks a member against the median and none for the other unit", async () => {
+    serve(data());
+    render(<Coverage />);
+    expect(cellsOf(await rowOf("Issuer A"))[LIQ]?.textContent).toContain(
+      "below group median $200m, computed",
+    );
+    const other = cellsOf(await rowOf("Issuer D"))[LIQ]?.textContent;
+    expect(other).toContain("€250m");
+    expect(other).not.toMatch(/group median/);
+  });
+
+  it("gives the panel no quartiles for the other unit, and says what was not compared", async () => {
+    serve(data());
+    const panel = await openPanel("d");
+    const figures = panel.getByRole("region", { name: "Figures against the group" }).textContent;
+    expect(figures).toContain("Not compared: EURm against the group's US$m");
+    expect(figures).not.toMatch(/median €200m/);
+  });
+
+  it("gives the panel the quartiles for a member", async () => {
+    serve(data());
+    const panel = await openPanel("a");
+    expect(panel.getByRole("region", { name: "Figures against the group" }).textContent).toContain(
+      "Quartiles $100m · median $200m · $300m, 3 issuers, computed",
+    );
+  });
+
+  it("does not mark a fraction FCF / debt against a percent cohort", async () => {
+    const fcf = "cp-2a/coverage-data/fcf-debt";
+    serve(
+      build(
+        ["a", "b", "c", "d"],
+        [
+          fact("a", fcf, "3", "%"),
+          fact("b", fcf, "4", "%"),
+          fact("c", fcf, "5", "%"),
+          fact("d", fcf, "0.05", "fraction"),
+        ],
+      ),
+    );
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    fireEvent.click(screen.getByText("Columns"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "FCF / debt" }));
+    const at = screen
+      .getAllByRole("columnheader")
+      .findIndex((head) => head.textContent.startsWith("FCF / debt"));
+    const text = cellsOf(await rowOf("Issuer D"))[at]?.textContent;
+    expect(text).toContain("5.0%");
+    expect(text).not.toMatch(/group median/);
+  });
+});
+
+describe("L1: the never-drawn words are absent with the panel open and the fitted line on", () => {
+  it("holds on the panel, the scatter and its fitted line", async () => {
+    const xs = ["1", "2", "3", "4", "5"];
+    const ys = ["100", "300", "200", "400", "500"];
+    serve(
+      build(
+        xs.map((x) => `p${x}`),
+        xs.map((x) => fact(`p${x}`, NET, x, "x")),
+        {
+          instruments: xs.map((x, at) =>
+            instrument(`p${x}`, at + 2, { dm: { text: ys[at] ?? "", unit: "bps" } }),
+          ),
+        },
+      ),
+    );
+    await openPanel("p3");
+    const words =
+      /\b(score|weight|cheap|rich|attractive|improving|deteriorating|recommendation)\b/i;
+    expect(document.body.textContent).not.toMatch(words);
+    fireEvent.click(screen.getByRole("button", { name: "Scatter" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Fitted line" }));
+    expect(screen.getByText(/fitted line, computed/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(words);
+  });
+});
+
+describe("L2: the page's states", () => {
+  it("says a retained preview is a test preview", async () => {
+    serve({ ...build(["a"], []), preview: { reason: "Retained preview of one run." } });
+    render(<Coverage />);
+    expect(await screen.findByText("Retained preview of one run.")).toBeTruthy();
+    expect(screen.getByText("Test preview")).toBeTruthy();
+  });
+
+  it("offers the Library, not a run, when read-only with nothing published", async () => {
+    serve({ ...build([], []) });
+    render(<Coverage readOnly />);
+    const link = await screen.findByRole("link", { name: "Open the Library" });
+    expect(link.getAttribute("href")).toBe("/");
+    expect(screen.queryByRole("link", { name: "Start a run" })).toBeNull();
+  });
+
+  it("offers a run from a live empty page", async () => {
+    serve({ ...build([], []) });
+    render(<Coverage />);
+    expect((await screen.findByRole("link", { name: "Start a run" })).getAttribute("href")).toBe(
+      "/start",
+    );
+  });
+
+  it("offers no run on an empty preview", async () => {
+    serve({ ...build([], []), preview: { reason: "Retained preview." } });
+    render(<Coverage />);
+    expect(await screen.findByRole("link", { name: "Open the Library" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Start a run" })).toBeNull();
+  });
+
+  it("draws a module code in a field's label as the module's name", async () => {
+    const d = build(["a"], []);
+    d.fields = d.fields.map((item) =>
+      item.id === NET ? { ...item, label: "net leverage per CP-2" } : item,
+    );
+    serve(d);
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    fireEvent.click(screen.getByText("Columns"));
+    expect(document.body.textContent).not.toMatch(/CP-\d/);
+    expect(document.body.textContent).toContain("net leverage per Fundamental credit");
+  });
+});
+
+describe("L4: scatter tick labels are drawn from exact decimals", () => {
+  it("rounds 1.255 to 1.26x (a float would give 1.25x)", async () => {
+    const xs = ["1.005", "1.1", "1.5", "1.9", "2.005"];
+    const ys = ["100", "200", "300", "400", "500"];
+    serve(
+      build(
+        xs.map((_, at) => `p${String(at)}`),
+        xs.map((x, at) => fact(`p${String(at)}`, NET, x, "x")),
+        {
+          instruments: xs.map((_, at) =>
+            instrument(`p${String(at)}`, at + 2, { dm: { text: ys[at] ?? "", unit: "bps" } }),
+          ),
+        },
+      ),
+    );
+    render(<Coverage />);
+    await screen.findByRole("link", { name: "Issuer P0" });
+    fireEvent.click(screen.getByRole("button", { name: "Scatter" }));
+    const ticks = [...document.querySelectorAll("text.cs-cov-tick")].map(
+      (node) => node.textContent,
+    );
+    expect(ticks.slice(0, 5)).toEqual(["1.01x", "1.26x", "1.51x", "1.76x", "2.01x"]);
+    expect(ticks.slice(5)).toEqual(["100bps", "200bps", "300bps", "400bps", "500bps"]);
+  });
+});
+
+describe("R16-10: a range states its unit and saves it", () => {
+  const liquid = (issuer: string, cash: string, unit: string) => [
+    fact(issuer, CASH, cash, unit),
+    fact(issuer, UNDRAWN, "0", unit),
+  ];
+  const data = () =>
+    build(
+      ["a", "b", "c"],
+      [...liquid("a", "600", "US$m"), ...liquid("b", "600", "JPYm"), ...liquid("c", "500", "US$m")],
+    );
+  const NAME = "Liquidity: cash + undrawn, computed (US$m)";
+
+  it("labels the liquidity range with the cohort's unit and admits only that unit", async () => {
+    serve(data());
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    fireEvent.change(screen.getByLabelText(`${NAME} minimum`), { target: { value: "500" } });
+    expect(screen.getByRole("link", { name: "Issuer A" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Issuer C" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
+  });
+
+  it("saves the unit in the range record", async () => {
+    const posts = serve(data());
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    fireEvent.change(screen.getByLabelText(`${NAME} minimum`), { target: { value: "500" } });
+    fireEvent.change(screen.getByLabelText("Name for this screen"), {
+      target: { value: "Cash rich" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save screen" }));
+    await waitFor(() => {
+      expect(posts).toHaveLength(1);
+    });
+    const body = posts[0]?.body as { filters: { ranges: Record<string, unknown> } };
+    expect(body.filters.ranges).toEqual({ liquidity: { min: "500", max: null, unit: "US$m" } });
+  });
+});
+
+describe("L6: a bound that is not a number is said", () => {
+  it("shows 'not a number' beside the bound and admits nobody on it", async () => {
+    serve(build(["a"], [fact("a", NET, "6.53", "x")]));
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    fireEvent.change(screen.getByLabelText("Net leverage (x) maximum"), {
+      target: { value: "5x" },
+    });
+    expect(screen.getByText("not a number")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
+  });
+});
+
+describe("Info: legend and saved-screen fall-back", () => {
+  it("says the DM marks count instruments", async () => {
+    serve(build(["a"], []));
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    expect(document.body.textContent).toContain("3Y DM marks count instruments");
+  });
+
+  it("says when a saved screen's period group is no longer there", async () => {
+    const record = {
+      id: "1",
+      name: "Old group",
+      owner: "u",
+      shared: false,
+      deskDefault: false,
+      view: "grid",
+      periodGroup: "LTM/1999-Q1",
+      columns: [],
+      sort: null,
+      filters: {
+        rating: null,
+        sector: [],
+        tenor: [],
+        ranges: {},
+        trend: null,
+        pathway: [],
+        state: [],
+        news7d: false,
+      },
+      notify: { membership: false, levels: [], news: false },
+    };
+    serve(build(["a"], []), [record]);
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Old group" }));
+    expect((await screen.findByRole("status")).textContent).toContain("Old group");
+    expect(screen.getByRole("status").textContent).toContain("no longer");
+  });
+});

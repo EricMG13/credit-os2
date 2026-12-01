@@ -18,13 +18,19 @@ export type ScreenRecord = {
     rating: { basis: RatingBasis; values: string[] } | null;
     sector: string[];
     tenor: string[];
-    ranges: Record<string, { min: string | null; max: string | null }>;
+    /** `unit` is the unit the bounds are in, for a money or percent range (R16-10, R17-27). */
+    ranges: Record<string, { min: string | null; max: string | null; unit?: string }>;
     trend: { field: string; span: "YoY" | "QoQ"; word: "better" | "worse" | "no change" } | null;
     pathway: string[];
     state: string[];
     news7d: boolean;
   };
-  notify: {
+  /**
+   * The owner's alerts. A shared screen read by anyone else has no `notify` key at all (R17), so the
+   * page never assumes one. A level's `field` is a numeric typed field id only, never dm, spread,
+   * yield or liquidity.
+   */
+  notify?: {
     membership: boolean;
     levels: { field: string; op: "above" | "below"; level: string }[];
     news: boolean;
@@ -71,7 +77,11 @@ export function recordOf(name: string, now: ScreenView): Omit<ScreenRecord, "id"
       ranges: Object.fromEntries(
         Object.entries(filters.ranges).map(([key, range]) => [
           key,
-          { min: range.min.trim() || null, max: range.max.trim() || null },
+          {
+            min: range.min.trim() || null,
+            max: range.max.trim() || null,
+            ...(range.unit === undefined ? {} : { unit: range.unit }),
+          },
         ]),
       ),
       trend: filters.trend,
@@ -95,7 +105,7 @@ export function filtersOf(record: ScreenRecord, query: string): Filters {
     ranges: Object.fromEntries(
       Object.entries(filters.ranges).map(([key, range]) => [
         key,
-        { min: range.min ?? "", max: range.max ?? "" },
+        { min: range.min ?? "", max: range.max ?? "", ...(range.unit === undefined ? {} : { unit: range.unit }) },
       ]),
     ),
     trend: filters.trend,
