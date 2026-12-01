@@ -855,5 +855,6 @@ def test_a_leading_lead_field_line_is_not_part_of_the_drawn_passage() -> None:
     ]
     page = coverage.coverage(snapshot)
     assert page is not None
-    texts = [f["text"] for f in page["facts"] if f["field"] == "cp-2/reader-summary/bottomline"]
+    key = "cp-2/reader-summary/bottomline"
+    texts = [f["text"] for f in page["facts"] if f["field"] == key]
     assert texts == ["Net leverage fell to 4.8x."]
