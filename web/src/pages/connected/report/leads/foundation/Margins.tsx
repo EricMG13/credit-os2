@@ -61,10 +61,12 @@ function MarginMark({
   label,
   positions: [earlier, current],
   axis: [low, high],
+  changeScale,
 }: {
   label: string;
   positions: [number, number];
   axis: [number, number];
+  changeScale: number;
 }) {
   const range = high - low;
   if (!Number.isFinite(range)) return null;
@@ -77,8 +79,11 @@ function MarginMark({
     return (
       <span aria-hidden="true" className="grid h-2 w-12 items-center">
         <span
+          data-margin-change-bar=""
           className="h-1 min-w-px rounded-full bg-text-secondary"
-          style={{ width: `${String(width)}%` }}
+          style={{
+            width: `${String(Math.min(100, (Math.abs(current - earlier) / changeScale) * 100))}%`,
+          }}
         />
       </span>
     );
@@ -114,6 +119,8 @@ function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
     levels.flatMap(({ read }) => (read?.position == null ? [] : [read.position])),
   );
   const axis: [number, number] = [Math.min(0, ...plotted), Math.max(100, ...plotted)];
+  const changes = rows.map(({ exact }) => Math.abs(Number(exact))).filter(Number.isFinite);
+  const changeScale = Math.max(1, ...changes);
   return (
     <table className="w-full border-collapse text-left text-small">
       <thead className="border-b border-border-hairline text-text-secondary">
@@ -163,6 +170,7 @@ function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
                       <MarginMark
                         label={label}
                         axis={axis}
+                        changeScale={changeScale}
                         positions={[before.read.position, after.read.position]}
                       />
                     )}
