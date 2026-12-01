@@ -1,15 +1,28 @@
 import type { ReactNode } from "react";
+import { MissingValue } from "@/components/gap/MissingValue";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../../api";
+import { FindingParagraph, findingBlocks, readFinding } from "../../ReportContent";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
-import { namedTable } from "../../reportView";
+import { edgeMap } from "../../visuals/EdgeMap";
+import { namedTable, traceKey } from "../../reportView";
 import { figureSource, moduleSource } from "../overview/figureData";
 import { DeltaBar } from "../overview/marks";
 import { figureShown, lastTwo, periodSeries, type Point, type Series } from "../overview/read";
 import { Bento, Figure, Tile } from "../overview/Tile";
 import { Bullets, leadTests } from "./bullet";
 import { withDraws } from "./draws";
-import { GapCell, LeadGap, MapTile, Notes, statedGap, Trace, Beside } from "./parts";
+import {
+  GapCell,
+  LeadFigure,
+  LeadGap,
+  MapTile,
+  Notes,
+  statedGap,
+  Trace,
+  Beside,
+  edgeTable,
+} from "./parts";
 import {
   CELL_IN_EVIDENCE,
   columnOf,
@@ -20,8 +33,11 @@ import {
   drawsNothing,
   sectionParagraphs,
   statedInProse,
+  type MapRead,
 } from "./read";
-import type { LeadProps } from "./types";
+import { slotSections } from "./foundation/financialSlots";
+import { PublishedSource } from "../PublishedTrace";
+import type { LeadProps, ModuleSlot } from "./types";
 
 const LEDGER_HEADER = [
   "direction",
@@ -35,16 +51,71 @@ const LEDGER_HEADER = [
   "as_of",
 ].join("|");
 
-type Item = { rank: number; label: string; mechanism: string; line: number };
+type Item = {
+  rank: number;
+  label: string;
+  mechanism: string;
+  why?: string;
+  effect?: string;
+  /** The line the effect was read from, when it is another row than this one. */
+  effectLine?: number;
+  figure?: string;
+  /** The driver's name as written, for matching one row to another; empty when none is written. */
+  name: string;
+  line: number;
+};
 /**
  * `unplaced`: rows whose direction is neither side, as "<label> (<direction as written>)"; `words`:
- * each side's heading in the module's own word for it, as first written.
+ * each side's heading in the module's own word for it, as first written; `table`: the rows read,
+ * with the columns a reader may see; `oneSequence`: ranks run once across both sides, not per side.
  */
 type Ledger = {
   strengths: Item[];
   weaknesses: Item[];
   unplaced: string[];
   words: { strengths: string; weaknesses: string };
+  table: Table;
+  oneSequence: boolean;
+};
+
+type Table = Extract<OutputEntry["sections"][number]["blocks"][number], { type: "table" }>;
+
+/** The typed table's columns a reader may see; the rest are source identities held in Evidence. */
+const TYPED_READER = [
+  "direction",
+  "rank",
+  "label",
+  "mechanism",
+  "why",
+  "credit effect",
+  "figure",
+  "as_of",
+];
+
+function readerColumns(table: Table, names: readonly string[]): Table {
+  const kept = names.map((name) => columnOf(table, name)).filter((column) => column >= 0);
+  return {
+    ...table,
+    // A column key ("as_of") drawn as words ("As of").
+    headers: kept.map((column) =>
+      (table.headers[column] ?? "")
+        .replaceAll("_", " ")
+        .replace(/^./, (first) => first.toUpperCase()),
+    ),
+    rows: table.rows.map(({ cells, line }) => ({
+      line,
+      cells: kept.map((column) => cells[column] ?? ""),
+    })),
+  };
+}
+
+const nameOf = (text: string) => {
+  const name = text
+    .replace(/\*\*|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  return name === "—" || name === "-" ? "" : name;
 };
 
 const byRank = (a: Item, b: Item) => a.rank - b.rank;
@@ -74,29 +145,44 @@ function place(ledger: Ledger, sides: Sides, direction: string, item: Item) {
 
 /** The typed strengths and weaknesses table, wherever the module put it. */
 function typedLedger(entry: LeadProps["entry"]): Ledger | null {
-  const found = entry.sections
-    .flatMap(({ blocks }) => blocks)
-    .find(
-      (block) =>
-        block.type === "table" &&
-        block.headers.map((name) => name.trim().toLowerCase()).join("|") === LEDGER_HEADER,
-    );
-  if (found?.type !== "table") return null;
+  const required = LEDGER_HEADER.split("|");
+  const matches = entry.sections.flatMap(({ blocks }) =>
+    blocks.filter(
+      (block) => block.type === "table" && required.every((header) => columnOf(block, header) >= 0),
+    ),
+  );
+  const [found] = matches;
+  if (matches.length !== 1 || found?.type !== "table") return null;
+  const columns = {
+    direction: columnOf(found, "direction"),
+    rank: columnOf(found, "rank"),
+    label: columnOf(found, "label"),
+    mechanism: columnOf(found, "mechanism"),
+    why: columnOf(found, "why"),
+    effect: columnOf(found, "credit effect"),
+    figure: columnOf(found, "figure"),
+  };
   const ledger: Ledger = {
     strengths: [],
     weaknesses: [],
     unplaced: [],
     words: { strengths: "STRENGTH", weaknesses: "WEAKNESS" },
+    table: readerColumns(found, TYPED_READER),
+    oneSequence: false,
   };
   const sides = { strength: "strengths", weakness: "weaknesses" } as const;
   for (const { cells, line } of found.rows) {
     const item = {
-      rank: rankOf(cells[1] ?? ""),
-      label: labelOf(cells[2] ?? ""),
-      mechanism: written(cells[3] ?? ""),
+      rank: rankOf(cells[columns.rank] ?? ""),
+      label: labelOf(cells[columns.label] ?? ""),
+      name: nameOf(cells[columns.label] ?? ""),
+      mechanism: written(cells[columns.mechanism] ?? ""),
+      why: written(cells[columns.why] ?? ""),
+      effect: written(cells[columns.effect] ?? ""),
+      figure: written(cells[columns.figure] ?? "").replace(/^In Evidence$/, ""),
       line,
     };
-    place(ledger, sides, cells[0] ?? "", item);
+    place(ledger, sides, cells[columns.direction] ?? "", item);
   }
   return ledger;
 }
@@ -118,12 +204,17 @@ function filterLedger(entry: LeadProps["entry"]): Ledger | null {
     weaknesses: [],
     unplaced: [],
     words: { strengths: "Positive", weaknesses: "Negative" },
+    table: found,
+    oneSequence: true,
   };
   const sides = { positive: "strengths", negative: "weaknesses" } as const;
   for (const { cells, line } of found.rows) {
     const item = {
       rank: rankOf(cells[at.rank] ?? ""),
       label: labelOf(cells[at.driver] ?? ""),
+      name: nameOf(cells[at.driver] ?? ""),
+      why: written(cells[at.mechanic] ?? ""),
+      effect: written(cells[at.implication] ?? ""),
       mechanism: [at.mechanic, at.implication]
         .map((column) => (column < 0 ? "" : written(cells[column] ?? "")))
         .filter(Boolean)
@@ -182,9 +273,28 @@ function Column({
 
 const LEDGER = "Strengths and weaknesses";
 
+/**
+ * A typed row that states no credit effect takes the materiality filter's own, only where one typed
+ * row and one filter row on the same side write the same driver name. Anything looser stays a gap.
+ */
+function withFilterEffects(typed: Ledger, filter: Ledger | null): Ledger {
+  if (!filter) return typed;
+  const side = (key: "strengths" | "weaknesses") =>
+    typed[key].map((item) => {
+      if (item.effect || !item.name) return item;
+      const same = (other: Item) => other.name === item.name;
+      const [match, ...more] = filter[key].filter(same);
+      if (!match?.effect || more.length || typed[key].filter(same).length > 1) return item;
+      return { ...item, effect: match.effect, effectLine: match.line };
+    });
+  return { ...typed, strengths: side("strengths"), weaknesses: side("weaknesses") };
+}
+
 /** The ledger the page draws: the typed table, or the materiality filter, or none. */
 function ledgerOf(entry: LeadProps["entry"]) {
-  return typedLedger(entry) ?? filterLedger(entry) ?? null;
+  const filter = filterLedger(entry);
+  const typed = typedLedger(entry);
+  return typed ? withFilterEffects(typed, filter) : filter;
 }
 
 /** The ranked ledger's title when the module also wrote a passage under the plain one. */
@@ -521,3 +631,407 @@ export const CreditLead = withDraws(
   },
   ["maps"],
 );
+
+const RANKS = [1, 2, 3] as const;
+const TRANSMISSION = "Credit-risk transmission";
+const OUTLOOK = "Outlook";
+
+/** One of a side's three places: the row drawn there, or why none is. */
+type Place = { rank?: number; item?: Item; reason: string };
+
+const ABSENT = "not in this run";
+
+/** A side whose ranks run from 1 on their own: each place is the one row written at its rank. */
+function sidePlaces(items: readonly Item[]): Place[] {
+  return RANKS.map((rank) => {
+    const [item, ...more] = items.filter((other) => other.rank === rank);
+    return more.length
+      ? { rank, reason: "More than one row is written at this rank; they are in Records." }
+      : { rank, item, reason: ABSENT };
+  });
+}
+
+/**
+ * A side of one sequence shared with the other side: its first three rows in rank order, each under
+ * its written rank. A row with no rank, or one repeated on the side, takes no place.
+ */
+function sequencePlaces(items: readonly Item[]): Place[] {
+  const ranked = items
+    .filter(
+      (item) =>
+        Number.isFinite(item.rank) && items.filter(({ rank }) => rank === item.rank).length === 1,
+    )
+    .sort(byRank);
+  const reason =
+    ranked.length < items.length
+      ? "Rows on this side without one rank of their own are in Records."
+      : ABSENT;
+  return RANKS.map((_, at) => {
+    const item = ranked[at];
+    return { rank: item?.rank, item, reason };
+  });
+}
+
+function GapOr({ text, subject, href }: { text?: string; subject: string; href: string }) {
+  return text || <MissingValue subject={subject} reason={ABSENT} evidenceHref={href} />;
+}
+
+function RankedColumn({
+  title,
+  places,
+  weakness = false,
+  href,
+}: {
+  title: string;
+  places: readonly Place[];
+  weakness?: boolean;
+  href: ReturnType<typeof leadHref>;
+}) {
+  return (
+    <div className="grid content-start gap-2 md:row-span-4 md:[grid-template-rows:subgrid]">
+      <h4 className="font-medium text-text-primary">{title}</h4>
+      <ol aria-label={title} className="grid gap-2 md:row-span-3 md:[grid-template-rows:subgrid]">
+        {places.map(({ rank, item, reason }, at) => {
+          const name = `${title}, ${rank === undefined ? "place" : "rank"} ${String(rank ?? at + 1)}`;
+          return (
+            <li
+              key={item?.line ?? `empty-${String(at)}`}
+              className={cx(
+                "grid min-w-0 content-start gap-2 rounded-ds-sm border border-l border-border-subtle p-3",
+                weakness ? "border-l-[var(--color-worse-mark)]" : "border-l-action",
+              )}
+            >
+              <div className="flex min-w-0 items-start justify-between gap-2">
+                <div className="flex min-w-0 gap-2 text-small">
+                  {rank !== undefined && (
+                    <span className="shrink-0 font-mono font-medium text-text-secondary">
+                      #{rank}
+                    </span>
+                  )}
+                  <span className="font-medium text-text-primary">{item?.label ?? "–"}</span>
+                </div>
+                {item ? (
+                  !item.figure && <Trace href={href(item.line)} name={item.label} />
+                ) : (
+                  <PublishedSource
+                    href={href()}
+                    name={name}
+                    context={{
+                      heading: name,
+                      statement: "",
+                      details: [],
+                      notes: { gaps: [reason] },
+                    }}
+                  >
+                    Source
+                  </PublishedSource>
+                )}
+              </div>
+              {item ? (
+                <>
+                  <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-small">
+                    <dt className="font-medium text-text-secondary">Why</dt>
+                    <dd className="wrap-anywhere">
+                      <GapOr
+                        text={item.why || item.mechanism}
+                        subject={`${item.label}, why`}
+                        href={href(item.line)}
+                      />
+                    </dd>
+                    <dt className="font-medium text-text-secondary">Credit effect</dt>
+                    <dd className="wrap-anywhere">
+                      <GapOr
+                        text={item.effect}
+                        subject={`${item.label}, credit effect`}
+                        href={href(item.line)}
+                      />
+                      {item.effectLine !== undefined && (
+                        <Trace href={href(item.effectLine)} name={`${item.label}: credit effect`} />
+                      )}
+                    </dd>
+                  </dl>
+                  {item.figure && (
+                    <a
+                      href={href(item.line)}
+                      aria-label={`Source for ${item.label}: ${item.figure}`}
+                      className="w-fit rounded-ds-sm border border-border-control px-2 py-1 font-mono text-caption text-text-link outline-focus-ring hover:bg-action-subtle focus-visible:outline-2"
+                    >
+                      {item.figure}
+                    </a>
+                  )}
+                </>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+type WrittenBlock = Extract<OutputEntry["sections"][number]["blocks"][number], { type: "text" }>;
+
+function CreditPassage({
+  lead,
+  block,
+  heading,
+}: {
+  lead: LeadProps;
+  block: WrittenBlock;
+  heading: string;
+}) {
+  return (
+    <FindingParagraph
+      block={block}
+      trace={traceKey(lead.entry, block.line)}
+      href={evidencePath(lead.run.folder, lead.entry, block.line)}
+      pathway={lead.run.pathway}
+      disclosure={heading}
+    />
+  );
+}
+
+function rankedSlot(lead: LeadProps) {
+  const ledger = ledgerOf(lead.entry);
+  const placesOf = ledger?.oneSequence ? sequencePlaces : sidePlaces;
+  const strengths = placesOf(ledger?.strengths ?? []);
+  const weaknesses = placesOf(ledger?.weaknesses ?? []);
+  const selected = [...strengths, ...weaknesses].flatMap(({ item }) => item?.line ?? []);
+  const unshown = ledger?.table.rows.filter(({ line }) => !selected.includes(line)) ?? [];
+  const fallback = selected.length
+    ? []
+    : findingBlocks(lead.entry.sections, lead.entry)
+        .filter(({ heading }) => heading === LEDGER)
+        .flatMap(({ blocks }) => blocks.filter((block) => block.type === "text"));
+  return {
+    sectionLines: slotSections(lead.entry, [...selected, ...fallback.map(({ line }) => line)]),
+    indicator: selected.length ? undefined : ("gap" as const),
+    unshownRows: ledger && unshown.length ? [{ ...ledger.table, rows: unshown }] : undefined,
+    content: (
+      <div className="grid gap-4">
+        <div className="grid min-w-0 gap-x-4 gap-y-2 md:grid-cols-2">
+          <RankedColumn title="Strengths" places={strengths} href={leadHref(lead)} />
+          <RankedColumn title="Weaknesses" places={weaknesses} href={leadHref(lead)} weakness />
+        </div>
+        {fallback.map((block) => (
+          <CreditPassage key={block.line} lead={lead} block={block} heading="Unranked findings" />
+        ))}
+      </div>
+    ),
+  };
+}
+
+/** How a paragraph may open its range: "Over the next", "Over", "Within the coming". */
+const OVER = String.raw`(?:over|across|within|during|in|for)\s+(?:the\s+)?(?:(?:next|coming)\s+)?`;
+const TO = String.raw`\s*(?:[–—-]|\bto\b)\s*`;
+
+/**
+ * The openings that place a paragraph in a horizon (REF_CP-2 step 08: "Short-term outlook: 12-24
+ * months. Medium-term outlook: 3-5 years."): the horizon's range or its name. Nothing else places
+ * one; an unplaced paragraph is drawn beneath the horizons.
+ */
+function opening(from: string, to: string, unit: string, term: string) {
+  const range = `${from}(?:\\s*${unit})?${TO}${to}\\s*${unit}\\b`;
+  return new RegExp(
+    [
+      `^(?:${OVER}${range}`,
+      `${range}\\s*:`,
+      String.raw`(?:in|over)\s+the\s+${term}[- ]term\b`,
+      String.raw`(?:the\s+)?${term}[- ]term\s+outlook\b`,
+      String.raw`${term}[- ]term\s*(?:\([^)]*\)\s*)?:)`,
+    ].join("|"),
+    "i",
+  );
+}
+
+const HORIZONS = [
+  {
+    label: "12–24m",
+    heading: /^(?:12[–-]24m|(?:near|short)[- ]term outlook)$/i,
+    paragraph: opening("(?:12|twelve)", "(?:24|twenty[- ]four)", "months", "(?:near|short)"),
+  },
+  {
+    label: "3–5y",
+    heading: /^(?:3[–-]5y|medium[- ]term outlook)$/i,
+    paragraph: opening("(?:3|three)", "(?:5|five)", "years", "medium"),
+  },
+  {
+    label: "Downside",
+    heading: /^(?:downside|qualitative downside)$/i,
+    paragraph: /^a realistic downside\b/i,
+  },
+  {
+    label: "Management levers",
+    heading: /^management levers$/i,
+    paragraph: /^management could\b/i,
+  },
+] as const;
+
+/** A section holding several horizons' paragraphs: the module's own, or step 08's name. */
+const OUTLOOK_SECTION = /^Outlook(?: and qualitative downside|, tailwinds (?:and|&) headwinds)?$/i;
+
+function outlookSlot(lead: LeadProps) {
+  const sections = findingBlocks(lead.entry.sections, lead.entry);
+  const horizons = HORIZONS.map(({ label, heading, paragraph }) => {
+    const blocks = sections
+      .flatMap((section) =>
+        section.blocks.filter(
+          (block) =>
+            block.type === "text" &&
+            (heading.test(section.heading) ||
+              (OUTLOOK_SECTION.test(section.heading) &&
+                paragraph.test(readFinding(block.text).body.replace(/^[*_]+/, "")))),
+        ),
+      )
+      .filter((block) => block.type === "text");
+    return { label, blocks };
+  });
+  const placed = horizons.flatMap(({ blocks }) => blocks.map(({ line }) => line));
+  // The slot takes the whole section, so every paragraph of it is drawn here.
+  const others = sections
+    .filter(({ heading }) => OUTLOOK_SECTION.test(heading))
+    .flatMap(({ blocks }) => blocks)
+    .filter((block) => block.type === "text")
+    .filter(({ line }) => !placed.includes(line));
+  return {
+    sectionLines: slotSections(lead.entry, [...placed, ...others.map(({ line }) => line)]),
+    indicator: horizons.some(({ blocks }) => blocks.length) ? undefined : ("gap" as const),
+    content: (
+      <div className="grid min-w-0 gap-3 md:grid-cols-2">
+        {horizons.map(({ label, blocks }) => (
+          <section
+            key={label}
+            aria-label={label}
+            className="grid min-w-0 content-start gap-2 rounded-ds-sm border border-border-subtle p-3"
+          >
+            <h4 className="text-small font-medium text-text-primary">{label}</h4>
+            {blocks.length ? (
+              blocks.map((block) => (
+                <CreditPassage
+                  key={block.line}
+                  lead={lead}
+                  block={block}
+                  heading="Read the outlook"
+                />
+              ))
+            ) : (
+              <MissingValue
+                subject={label}
+                reason="not in this run"
+                evidenceHref={leadHref(lead)()}
+              />
+            )}
+          </section>
+        ))}
+        {others.length > 0 && (
+          <div className="grid min-w-0 gap-2 md:col-span-2">
+            {others.map((block) => (
+              <CreditPassage
+                key={block.line}
+                lead={lead}
+                block={block}
+                heading="Other outlook passages"
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    ),
+  };
+}
+
+function findingsSlot(lead: LeadProps) {
+  const sections = findingBlocks(lead.entry.sections, lead.entry).filter(({ heading }) =>
+    /^(Key findings|Against the view|What would change it|Contrary evidence and what would change the view)$/i.test(
+      heading,
+    ),
+  );
+  const findings = sections.flatMap(({ blocks, heading }) =>
+    blocks.flatMap((block) => (block.type === "text" ? [{ block, heading }] : [])),
+  );
+  if (!findings.length) return null;
+  return {
+    sectionLines: sections.map(({ line }) => line),
+    content: (
+      <div className="grid gap-2">
+        {findings.map(({ block, heading }) => (
+          <CreditPassage key={block.line} lead={lead} block={block} heading={heading} />
+        ))}
+      </div>
+    ),
+  };
+}
+
+function Transmission({
+  map,
+  lead,
+}: {
+  map: Exclude<MapRead, { state: "absent" }>;
+  lead: LeadProps;
+}) {
+  const href = leadHref(lead);
+  const graph =
+    map.state === "ready" && map.edges.length > 1 && !map.gaps.length
+      ? edgeMap({
+          line: map.line,
+          headers: ["From", "Relationship", "Edge type", "To", "Evidence"],
+          rows: map.edges.map(({ from, relationship, type, to }) => [
+            from,
+            relationship,
+            type,
+            to,
+            "",
+          ]),
+          evidenceInDrawer: true,
+        })
+      : null;
+  if (graph && map.state === "ready") {
+    return (
+      <LeadFigure
+        span={12}
+        label={TRANSMISSION}
+        title={TRANSMISSION}
+        trace={<Trace href={href(map.line)} name={TRANSMISSION} />}
+        figure={graph}
+        table={edgeTable(map.edges, href)}
+      />
+    );
+  }
+  return (
+    <MapTile
+      map={map}
+      href={href}
+      span={12}
+      label={TRANSMISSION}
+      title={TRANSMISSION}
+      absent="not in this run"
+      typeColours
+    />
+  );
+}
+
+const creditSlots: readonly ModuleSlot[] = [
+  { id: "ranked-findings", title: RANKED, label: "Ranked findings", read: rankedSlot },
+  {
+    id: "transmission",
+    title: TRANSMISSION,
+    label: "Transmission",
+    read: (lead) => {
+      const map = mapOf(lead.entry, "credit-risk transmission");
+      if (map.state === "absent") return null;
+      return {
+        presentation: "tile",
+        sectionLines: slotSections(lead.entry, [map.line]),
+        indicator: map.state === "gap" ? "gap" : undefined,
+        content: <Transmission map={map} lead={lead} />,
+      };
+    },
+  },
+  { id: "outlook", title: OUTLOOK, label: OUTLOOK, read: outlookSlot },
+  { id: "findings", title: "Findings", label: "Findings", read: findingsSlot },
+];
+
+CreditLead.slots = creditSlots.map((slot) => ({
+  ...slot,
+  read: (lead) => (drawsNothing(lead.entry) ? null : slot.read(lead)),
+}));

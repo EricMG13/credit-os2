@@ -126,7 +126,7 @@ function drawn() {
 
 afterEach(cleanup);
 
-it("draws the module's figures directly under the header, before the findings and Limitations", () => {
+it("keeps the Fundamental credit slots in reading order and the limitation in its drawer", () => {
   renderModule([
     passage("Limitations", 2),
     passage("Bottom line", 4),
@@ -134,28 +134,31 @@ it("draws the module's figures directly under the header, before the findings an
     passage(CONTRARY, 8),
     TRANSMISSION,
   ]);
-  // Fundamental credit's lead draws the transmission map, under the header and before the findings.
-  expect(drawn()).toEqual([
+  const names = [
     "Credit analysis",
+    "Ranked strengths and weaknesses",
     "Credit-risk transmission",
-    "Key findings",
-    CONTRARY,
-    "Limitations of this module",
-  ]);
+    "Outlook",
+    "Findings",
+    "Statements and records",
+  ];
+  const regions = names.map((name) => screen.getByRole("region", { name }));
+  regions.slice(1).forEach((region, index) => {
+    expect(regions[index]?.compareDocumentPosition(region)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  const findings = within(screen.getByRole("region", { name: "Findings" }));
+  fireEvent.click(findings.getByText("Key findings", { selector: "summary" }));
+  expect(findings.getByText("Key findings says so.")).toBeVisible();
+  fireEvent.click(screen.getByText("1 limitation"));
+  expect(within(screen.getByRole("dialog")).getByText(/Limitations says so/)).toBeVisible();
 });
 
-it("draws the Limitations gap last when the module wrote none", () => {
+it("keeps the missing transmission slot and the header count of zero", () => {
   renderModule([passage("Bottom line", 4), passage("Key findings", 6), passage(CONTRARY, 8)]);
-  // The output declares a transmission map whose table is not there: the lead says it could not read it.
-  expect(drawn()).toEqual([
-    "Credit analysis",
-    "Credit-risk transmission",
-    "Key findings",
-    CONTRARY,
-    "Limitations of this module",
-  ]);
-  expect(screen.getByRole("region", { name: "Limitations of this module" })).toHaveTextContent(
-    "Not established for this run",
+  const transmission = screen.getByRole("region", { name: "Credit-risk transmission" });
+  expect(transmission).toHaveTextContent("Value not available");
+  expect(screen.getByRole("region", { name: "Credit analysis" })).toHaveTextContent(
+    "0 limitations",
   );
 });
 
@@ -231,9 +234,9 @@ it("opens the records on the newly named table when the address changes within t
   expect(screen.getByText("Principal stated")).toBeInTheDocument();
 });
 
-const FIXED_FINANCIAL_MODULES = ["CP-1", "CP-1B", "CP-1C", "CP-1D"];
+const FIXED_MODULES = ["CP-1", "CP-1B", "CP-1C", "CP-1D", "CP-2"];
 
-it.each(MODULE_CODES.filter((code) => !FIXED_FINANCIAL_MODULES.includes(code)))(
+it.each(MODULE_CODES.filter((code) => !FIXED_MODULES.includes(code)))(
   "%s draws a drawing section written as prose once, in the module's words",
   (module) => {
     const words = "The issuer did not disclose the segment split, so no mix is drawn.";
@@ -258,29 +261,29 @@ it.each(MODULE_CODES.filter((code) => !FIXED_FINANCIAL_MODULES.includes(code)))(
   },
 );
 
-it.each(FIXED_FINANCIAL_MODULES)(
-  "%s lists an unused passage under the module's Records",
-  (module) => {
-    renderModule([passage("Bottom line", 4), passage("Chart data: segment mix", 40)], module);
-    expect(screen.queryByText("Chart data: segment mix says so.")).toBeNull();
-    const records = within(screen.getByRole("region", { name: "Statements and records" }));
-    fireEvent.click(records.getByRole("button", { name: "Show records" }));
-    const held = within(records.getByRole("list", { name: "Held in Evidence" }));
-    expect(held.getByRole("link", { name: /segment mix/i })).toHaveAttribute(
-      "href",
-      expect.stringMatching(/#evidence\/.+-40$/u),
-    );
-  },
-);
+it.each(FIXED_MODULES)("%s lists an unused passage under the module's Records", (module) => {
+  renderModule([passage("Bottom line", 4), passage("Chart data: segment mix", 40)], module);
+  expect(screen.queryByText("Chart data: segment mix says so.")).toBeNull();
+  const records = within(screen.getByRole("region", { name: "Statements and records" }));
+  fireEvent.click(records.getByRole("button", { name: "Show records" }));
+  const held = within(records.getByRole("list", { name: "Held in Evidence" }));
+  expect(held.getByRole("link", { name: /segment mix/i })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/#evidence\/.+-40$/u),
+  );
+});
 
-it("still draws the header and the way to Evidence when the handoff has no sections", () => {
+it("keeps the header, slots and Evidence link when a Fundamental credit handoff is empty", () => {
   renderModule([]);
-  expect(screen.getByRole("region", { name: "Credit analysis" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Credit analysis" })).toHaveTextContent("Bottom line");
+  expect(screen.getByRole("region", { name: "Statements and records" })).toHaveTextContent(
+    "No records in this run",
+  );
+  const transmission = within(screen.getByRole("region", { name: "Credit-risk transmission" }));
+  fireEvent.click(transmission.getByRole("button"));
   expect(
-    screen.getByText(/This module wrote no findings in this report format/),
-  ).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Open Evidence" })).toBeInTheDocument();
-  expect(screen.queryByRole("region", { name: "Statements and records" })).toBeNull();
+    within(screen.getByRole("dialog")).getByRole("link", { name: "Open in Evidence" }),
+  ).toHaveAttribute("href", expect.stringContaining("#evidence/"));
 });
 
 it("draws no chart card for a chart descriptor and keeps its table under Chart tables", () => {

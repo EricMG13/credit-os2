@@ -280,14 +280,21 @@ afterEach(cleanup);
 const CODE = /\(CP-[A-Za-z0-9]+\)/;
 type Sections = OutputEntry["sections"];
 
+// These cases exercise generic passage rendering on a module without a fixed template.
 function renderSections(sections: Sections, extra: Partial<OutputEntry["output"]> = {}) {
   const entry = output("c", true);
-  entry.output = { ...entry.output, module: "CP-2", ...extra };
+  const module = "CP-2B";
+  entry.output = { ...entry.output, module, ...extra };
   entry.sections = sections;
   const props = fixture([]);
-  props.view.modules[0] = { ...props.view.modules[0], outputs: [entry] } as View["modules"][number];
+  props.view.modules[0] = {
+    id: module,
+    name: "Credit analysis",
+    state: "Delivered",
+    outputs: [entry],
+  };
   props.view.entries = [entry];
-  return render(<Modules {...props} module="CP-2" />);
+  return render(<Modules {...props} module={module} />);
 }
 
 const FINDINGS: Sections[number] = { heading: "Findings", level: 2, line: 1, blocks: [] };

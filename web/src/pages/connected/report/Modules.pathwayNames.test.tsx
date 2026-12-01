@@ -42,7 +42,7 @@ function draw(pathway: string) {
 
 it("names CP-L10 by the credit screening pathway's own name in the module's findings", () => {
   draw("credit_screening");
-  const findings = screen.getByRole("region", { name: "Key findings" });
+  const findings = screen.getByRole("region", { name: "Findings" });
   fireEvent.click(within(findings).getByText("Key findings", { selector: "summary" }));
   expect(within(findings).getByText("Credit screening flags cover.")).toBeVisible();
   screen

@@ -16,6 +16,11 @@ export interface ModuleSlotContent {
   content: ReactNode;
   /** Section heading lines consumed by the slot. */
   sectionLines: readonly number[];
+  /** Rows the slot read but does not draw, with reader columns only: Records draws them. */
+  unshownRows?: readonly Extract<
+    OutputEntry["sections"][number]["blocks"][number],
+    { type: "table" }
+  >[];
   indicator?: "gap" | "limitation";
   /** The supplied content already has its own chart tile and source control. */
   presentation?: "tile";

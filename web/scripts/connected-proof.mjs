@@ -827,13 +827,15 @@ async function checkModuleRecords(report, page, modules) {
     /Filing p\.1/u,
   );
   await modules.getByRole("link", { name: /^Fundamental credit, Delivered/u }).click();
-  const watch = report.getByRole("region", { name: "Monitoring triggers", exact: true });
-  await watch.getByText("Below 3.1x", { exact: true }).waitFor();
-  await watch.getByText("Not supplied: no agreed floor", { exact: true }).waitFor();
-  assert.equal(await watch.getByRole("img").count(), 0);
+  // The fixed CP-2 view keeps this table in its on-demand records tile, outside the lead.
+  const records = report.getByRole("region", { name: "Statements and records", exact: true });
+  await records.getByRole("button", { name: "Show records", exact: true }).click();
+  await records.getByText("Below 3.1x", { exact: true }).waitFor();
+  await records.getByText("Not supplied: no agreed floor", { exact: true }).waitFor();
+  assert.equal(await records.getByRole("img").count(), 0);
   await checkTraceFocus(
     page,
-    watch.getByRole("button", { name: "Show sources for Interest cover", exact: true }),
+    records.getByRole("button", { name: "Show sources for Interest cover", exact: true }),
     /Filing p\.1; synthetic threshold/u,
   );
 }
