@@ -1,6 +1,6 @@
 // S1 redesign: the report header (breadcrumb, name, sector, fact chips, section control), the
 // Overview assembled from its tile rows in the mockup's order, and History reached from the header.
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportReader } from "./ReportLibrary";
 import type { Block, Section, Snapshot } from "./publishedReport";
@@ -174,12 +174,17 @@ it("keeps the limitations and dates anchors on their tiles", async () => {
   open("#overview/limitations");
   const limits = await screen.findByRole("heading", { name: "What this run could not do" });
   expect(limits).toHaveAttribute("id", "overview-limitations");
-  expect(document.activeElement).toBe(limits);
+  // The heading can be found before the passive effect that focuses it has run.
+  await waitFor(() => {
+    expect(document.activeElement).toBe(limits);
+  });
   cleanup();
   open("#overview/dates");
   const dates = await screen.findByRole("heading", { name: "Dates to watch" });
   expect(dates).toHaveAttribute("id", "overview-dates");
-  expect(document.activeElement).toBe(dates);
+  await waitFor(() => {
+    expect(document.activeElement).toBe(dates);
+  });
 });
 
 it("heads every report page with the breadcrumb, the name, the sector line and quiet fact chips", async () => {
