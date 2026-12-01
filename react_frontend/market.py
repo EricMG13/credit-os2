@@ -352,11 +352,12 @@ def issuer_identities(
             MarketIssuer(key, name, _text(entry.get("cik")), _text(entry.get("ticker")), aliases)
         )
     if signal_root and (signal_root / "signal" / "signal.db").is_file():
+        library = {key: tuple(held) for key, held in found.items()}  # before any Signal identity
         with closing(signal_store.open_db(signal_root)) as db:
             for linked in signal_issuers.every(db):
                 key = linked.library_key
                 if key in found:  # explicit links only; None and UNLINKED are not keys (R17-15)
-                    found[key].append(_signal_identity(key, linked, found))
+                    found[key].append(_signal_identity(key, linked, library))
     return tuple(issuer for listed in found.values() for issuer in listed)
 
 

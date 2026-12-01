@@ -297,3 +297,19 @@ def test_library_details_name_the_latest_run_of_each_key() -> None:
     }
     assert screens.library_details(publication) == {"id:a": "credit_snapshot, as of 2026-11-01"}
     assert screens.library_details(None) == {}
+
+
+def test_a_signal_identity_is_checked_against_library_identifiers_only(tmp_path: Path) -> None:
+    """L1: two explicit Admin links whose names fold equal ("Straße"/"STRASSE") each keep the
+    name: the check reads the Library's identifiers, not the Signal identities added before it, so
+    a market row of that name reaches both and stays unmatched (ambiguity, D-17), in either order."""
+    from deploy_workflow.market_file import MarketRow, match_market_rows
+
+    with closing(store.open_db(tmp_path)) as db:
+        issuers.add_issuer(db, Form("Straße Holdings", (), None, "id:pgi"), "Admin")
+        issuers.add_issuer(db, Form("STRASSE HOLDINGS", (), None, "id:opco"), "Admin")
+    found = market.issuer_identities(_two_issuer_publication(), tmp_path)
+    added = sorted((i.key, i.name) for i in found if i.name.casefold() == "strasse holdings")
+    assert added == [("id:opco", "STRASSE HOLDINGS"), ("id:pgi", "Straße Holdings")]
+    row = MarketRow(1, {"issuer": "Strasse Holdings", "instrument": "6% 2030"})
+    assert match_market_rows([row], found)[0].issuer is None
