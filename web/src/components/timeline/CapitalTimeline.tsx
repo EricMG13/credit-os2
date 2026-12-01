@@ -33,7 +33,7 @@ export function CapitalTimeline({
   const from = Date.parse(start.date);
   const to = Date.parse(end.date);
   return (
-    <div>
+    <div className={source ? styles.sourcedChart : undefined}>
       <div className={styles.timeline} aria-hidden="true">
         {earlier && <span className={styles.timelineBreak}>//</span>}
         <div className={cx(styles.timelineAxis, source && styles.sourcedAxis)}>
@@ -57,7 +57,7 @@ export function CapitalTimeline({
         </div>
       </div>
       {earlier && <p className={styles.earlier}>{earlier}</p>}
-      <ul className={styles.events}>
+      <ul className={cx(styles.events, source && styles.sourcedEvents)}>
         {events.map(({ date, dateLabel, name, display, kind, line }) => {
           const Icon = eventIcons[kind];
           return (

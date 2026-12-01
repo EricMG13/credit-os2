@@ -61,13 +61,13 @@ function CapitalFigures({ data, href }: { data: Capital | null; href: Href }) {
           reason="No dated capital events with amounts were stated."
         />
       )}
-      <section aria-label="LTM capital allocation">
+      <section aria-label="LTM capital allocation" className="@container">
         <h4 className="text-small font-medium text-text-primary">{`LTM to ${periodLabel(data.end.date)} · recorded amounts`}</h4>
-        <dl className="mt-2 grid gap-2 border-y border-border-hairline py-2 sm:grid-cols-3">
+        <dl className="mt-2 grid gap-1 border-y border-border-hairline py-2 @[35rem]:grid-cols-3 @[35rem]:gap-2">
           {data.totals.map(({ label, total }) => (
             <div
               key={label}
-              className="flex min-w-0 items-center justify-between gap-2 px-2 text-small"
+              className="flex min-w-0 items-center justify-between gap-2 pr-1 text-small @[35rem]:px-2"
             >
               <dt>{label}</dt>
               <dd className="flex items-center gap-1 tabular-nums">

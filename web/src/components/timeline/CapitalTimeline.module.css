@@ -93,3 +93,13 @@
 .events [data-kind="Financing"] {
   --event-color: var(--color-category-4);
 }
+
+.sourcedChart {
+  container-type: inline-size;
+}
+
+@container (max-width: 34rem) {
+  .sourcedEvents {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
