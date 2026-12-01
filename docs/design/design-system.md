@@ -645,6 +645,11 @@ category and cap-band colours and the brand scale keep their Light values in Dar
 | `scale-amount-4`          | `#F59E0B` | `#975A06` | `#8A6A20` | Signal scale step (text-primary on it)                                                              |
 | `scale-amount-5`          | `#D97706` | `#B45309` | `#7C5A18` | Signal scale step (text-primary on it)                                                              |
 
+Accent as text (proposed): `action` stays `#1D4ED8` as the background under white text in every theme, but
+that blue cannot be read as text on the Dark and Dim grounds (1.65:1 to 2.19:1 on the accent tint). In Dark and
+Dim the clean sheet's `--cs-accent` (text, current item, tab underline) therefore resolves to `text-link`;
+backgrounds that carry white text use `--color-action` directly. Light is unchanged.
+
 The printable report paper (`.report-export-paper`) stays Light in Dark and Dim: `theme.css` re-declares, on the
 paper, every property the Dark and Dim blocks set and every property declared from them, with its Light
 declaration (`reportExport.css` pins six tokens itself).

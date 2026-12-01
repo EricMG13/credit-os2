@@ -661,4 +661,63 @@ describe("themes", () => {
       },
     );
   });
+
+  // Accent as text (--cs-accent): action stays the primary-action background under white text, so in
+  // Dark and Dim the text role of the clean sheet's accent follows text-link.
+  describe("the clean sheet's accent as text", () => {
+    const sheet = lf(readFileSync(path.join(here, "clean-sheet.css"), "utf8"));
+    const body = (css: string): Map<string, string> =>
+      new Map(
+        [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map(
+          (d) => [need(d[1], "name"), need(d[2], "value").trim()] as const,
+        ),
+      );
+    // Declarations of every rule whose selector list holds the theme's attribute selector.
+    const sheetTheme = (name: "dark" | "dim"): Map<string, string> =>
+      new Map(
+        [...sheet.matchAll(/((?::root\[data-theme="[a-z]+"\]\s*,?\s*)+)\{([^}]*)\}/g)]
+          .filter((m) => need(m[1], "selectors").includes(`[data-theme="${name}"]`))
+          .flatMap((m) => [...body(need(m[2], "rule"))]),
+      );
+    const sheetRootRules = body(need(/(?:^|\n):root\s*\{([^}]*)\}/.exec(sheet)?.[1], "sheet root"));
+    const themeRoot = body(need(/\n:root \{([^}]*)\}/.exec(theme)?.[1], "theme root"));
+    const atTheme = body(need(/@theme \{([\s\S]*?)\n\}\n/.exec(theme)?.[1], "@theme"));
+
+    function hexIn(t: Theme, name: string): string {
+      const scopes: Map<string, string>[] =
+        t === "light"
+          ? [sheetRootRules, themeRoot, atTheme]
+          : [sheetTheme(t), blocks[t], sheetRootRules, themeRoot, atTheme];
+      let value: string | undefined = `var(${name})`;
+      for (let hops = 0; hops < 10; hops++) {
+        const ref = /^var\((--[\w-]+)\)$/.exec(value);
+        if (ref === null) break;
+        value = scopes.map((m) => m.get(ref[1] ?? "")).find((v) => v !== undefined);
+        if (value === undefined) throw new Error(`${name} does not resolve in ${t}`);
+      }
+      return need(/^#[0-9a-f]{6}$/i.exec(value)?.[0], `${name} in ${t} as a hex`).toLowerCase();
+    }
+
+    it.each(THEMES)("reads --cs-accent at 4.5:1 on the clean sheet grounds in %s", (t) => {
+      for (const ground of [
+        "--cs-accent-soft",
+        "--cs-surface",
+        "--cs-canvas",
+        "--cs-surface-muted",
+      ]) {
+        const value = ratio(hexIn(t, "--cs-accent"), hexIn(t, ground));
+        expect(
+          value,
+          `--cs-accent on ${ground} in ${t}: ${value.toFixed(2)}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    it.each(THEMES)("keeps text-on-action at 4.5:1 on the action colour in %s", (t) => {
+      const value = ratio(hexIn(t, "--color-text-on-action"), hexIn(t, "--color-action"));
+      expect(value, `text-on-action on action in ${t}: ${value.toFixed(2)}`).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    });
+  });
 });

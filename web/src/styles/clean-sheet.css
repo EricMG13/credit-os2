@@ -47,6 +47,13 @@
   --cs-rail-narrow: 56px;
   --cs-rail-wide: 240px;
 }
+/* Accent as text (links, current item, tab underline) follows the link blue in Dark and Dim: the action
+   blue stays the primary-action background under white text (--color-action) and is too dark to read as
+   text on the dark grounds. theme.test.ts checks it. */
+:root[data-theme="dark"],
+:root[data-theme="dim"] {
+  --cs-accent: var(--color-text-link);
+}
 :where([data-density="compact"]) {
   --cs-row-h: var(--cs-row-h-compact);
 }
@@ -297,7 +304,7 @@
   @apply inline-flex items-center rounded-[var(--cs-radius-chip)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-1.5 py-px font-mono text-xs font-medium text-[var(--cs-ink-secondary)];
 }
 .cs-primary-cta {
-  @apply inline-flex min-h-[var(--cs-control-h)] min-w-8 items-center justify-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--cs-accent)] px-3.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--cs-accent-hover)];
+  @apply inline-flex min-h-[var(--cs-control-h)] min-w-8 items-center justify-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--color-action)] px-3.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--color-action-hover)];
 }
 .cs-dialog {
   margin: 72px auto auto;
@@ -439,7 +446,7 @@
   background-color: var(--color-scale-worse-2);
 }
 .cs-report-link {
-  @apply inline-flex min-h-9 items-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--cs-accent)] px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--cs-accent-hover)] hover:no-underline max-[480px]:min-h-11;
+  @apply inline-flex min-h-9 items-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--color-action)] px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--color-action-hover)] hover:no-underline max-[480px]:min-h-11;
 }
 :where([data-density="compact"]) .cs-filter-bar {
   padding: 6px;
