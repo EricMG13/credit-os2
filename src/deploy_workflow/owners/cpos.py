@@ -1241,8 +1241,9 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
 
 
 def _cp8_unaccepted(error: BaseException) -> bool:
-    """Whether a failure of CP-8's loop is "not accepted within its bounds" or "its hold does not
-    fit the cap": the two refusals the run survives. A provider stop, an overrun, an interrupted or
+    """Whether a failure of CP-8's loop is "not accepted within its bounds", "its hold does not fit
+    the cap" or "its request is over the model's context" (`ContextTooLong`, raised before the call
+    is sent): the three refusals the run survives. A provider stop, an overrun, an interrupted or
     already started call is not one of them."""
     return isinstance(error, (BudgetExhausted, ContextTooLong)) or str(error).startswith(
         ("cpos_live_not_accepted: CP-8", "cpos_module_failed: CP-8")

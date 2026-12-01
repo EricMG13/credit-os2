@@ -998,8 +998,9 @@ def folder_digest(root: Path, answers: Answers) -> str:
 
 
 def bound(value: str, prior: str) -> str:
-    """Bind the frozen history reference, legacy folder choice or explicit absence to the digest.
-    Older records without a choice retain their original digest."""
+    """``value`` (a digest) with the approved comparison folded in: the frozen history reference, a
+    legacy run folder name or ``none`` (owner, 2026-11-12: what CP-8 compares with is part of what
+    is approved). Older records without a choice retain their original digest."""
     if not prior:
         return value
     return hashlib.sha256(f"{value}\nprior={prior}".encode()).hexdigest()
@@ -1451,17 +1452,17 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                 except OSError as error:  # a file went away while it was being read: it changed
                     log.warning("summary %s: the files could not be read: %s", sid, error)
                     return {"error": _CHANGED}
+                if before != after:
+                    return {"error": _CHANGED}
+                # Bind the server's frozen comparison inputs into the approval digest.
+                chosen = cpos_history.store_approved(
+                    layout.engine,
+                    prepared.directory,
+                    prepared.plan,
+                    _sha256_bytes(context_bytes(answers)),
+                )
             except ValueError as refusal:  # Refused, ContextRefused and LaunchRefused included
-                return {"error": _without_path(str(refusal), files)}
-            if before != after:
-                return {"error": _CHANGED}
-            # Bind the server's frozen comparison inputs into the approval digest.
-            chosen = cpos_history.store_approved(
-                layout.engine,
-                prepared.directory,
-                prepared.plan,
-                _sha256_bytes(context_bytes(answers)),
-            )
+                return {"error": _without_path(_without_path(str(refusal), files), work)}
             issued_cap_text, shown_estimate = _custom_estimate(prepared) if custom else ("", None)
             approved = bound(after, chosen)
             web_lookup_on = (
@@ -2246,13 +2247,13 @@ def _prepare_resume_candidate(
     high_modules = BALANCED_HIGH_MODULES if balanced else ()
     custom = old_record.pathway == CUSTOM
     old_plan = _read_old_plan(layout.runs / old_record.id)
-    prior_arg = cpos_history.store_approved(
-        layout.engine,
-        layout.runs / old_record.id,
-        old_plan,
-        _sha256_bytes(_read_regular_bytes(drop / _CONTEXT_NAME)),
-    )
     try:
+        prior_arg = cpos_history.store_approved(
+            layout.engine,
+            layout.runs / old_record.id,
+            old_plan,
+            _sha256_bytes(_read_regular_bytes(drop / _CONTEXT_NAME)),
+        )
         prepared = prepare(
             drop / _CONTEXT_NAME,
             drop,
@@ -2267,7 +2268,8 @@ def _prepare_resume_candidate(
             refresh_rv=False,
         )
     except (LaunchRefused, ValueError) as err:
-        raise Refused(_without_path(str(err), drop)) from err
+        shown = _without_path(str(err), layout.runs / old_record.id)
+        raise Refused(_without_path(shown, drop)) from err
     _verify_plan_parity(old_plan, prepared)
     return prepared, config, balanced, cap_ceiling, previous_cap
 
