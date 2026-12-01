@@ -635,7 +635,8 @@ OWNER_HEADERS = {
 # answer key stays independent of prose_checks.DATA_MODULES.
 DATA_MODULE_IDS = frozenset({"CP-0", "CP-PARSE", "CP-1", "CP-1C"})
 PASSAGES = (
-    "### Key findings\n\nLead: Interest cover is thin at 3.1x\nThe synthetic issuer's cover is thin at 3.1x.\n"
+    "### Key findings\n\nLead: Interest cover is thin at 3.1x\n"
+    "The synthetic issuer's cover is thin at 3.1x.\n"
     "Basis: annual.txt, page 2\n\n"
     "### Contrary evidence and what would change the view\n\n"
     "Lead: A USD 1,250 million refinancing would change the view\n"
@@ -762,6 +763,14 @@ def test_cp1d_synthetic_registers_copy_both_cp1_bridge_ids():
         assert text.count(f"| {ident} |") == 2
 
 
+def coverage_section(module: str) -> list[str]:
+    if module not in {"CP-1", "CP-1A", "CP-1B", "CP-1D"}:
+        return []
+    fixture = (ROOT / "proof" / "handoffs" / f"{module}.md").read_text()
+    coverage = fixture.split("### Coverage data\n", 1)[1].split("\n## ", 1)[0]
+    return ["### Coverage data", coverage, ""]
+
+
 def answer(context: dict, plan_routes: list) -> str:
     # A context a test writes by hand carries no `run`: its pathway is then unnamed (None).
     pathway = context.get("run", {}).get("pathway")
@@ -815,10 +824,7 @@ def answer(context: dict, plan_routes: list) -> str:
     for heading, table in OWNER_TABLES.get(context["module_id"], {}).items():
         lines += [f"### {heading}", "", table, ""]
     lines += OWNED_SECTIONS.get(context["module_id"], [])
-    if context["module_id"] in {"CP-1", "CP-1A", "CP-1B", "CP-1D"}:
-        fixture = (ROOT / "proof" / "handoffs" / f"{context['module_id']}.md").read_text()
-        coverage = fixture.split("### Coverage data\n", 1)[1].split("\n## ", 1)[0]
-        lines += ["### Coverage data", coverage, ""]
+    lines += coverage_section(context["module_id"])
     # The fixture slice carries the screening's own tables and registers; every other module
     # writes the registers its pathway's method requires.
     lines += screening_sections() if screening else register_rows(context["module_id"], pathway)

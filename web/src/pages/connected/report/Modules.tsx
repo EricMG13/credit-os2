@@ -1,6 +1,6 @@
 import { createElement, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
-import { StageNav } from "@/pages/library/parts/ModuleNav";
+import { StageNav, type PageSection } from "@/pages/library/parts/ModuleNav";
 import { RunContext } from "@/pages/library/parts/RunContext";
 import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import type { Trace } from "@/pages/library/slice";
@@ -8,6 +8,7 @@ import { sectionTraces, traceForConfidence, traceForLine } from "../ReportConten
 import {
   evidenceHref,
   evidencePath,
+  passages,
   type OutputEntry,
   type PublishedRun,
   type Snapshot,
@@ -16,9 +17,10 @@ import { moduleState, traceKey, type ReportView } from "../reportView";
 import { CompanyProfile } from "./CompanyProfile";
 import { ModuleConfidence } from "./Confidence";
 import { leadFor } from "./leads";
+import type { LeadProps, ModuleSlot } from "./leads/types";
 import { LeadEvidence } from "./leads/kit/LeadFrame";
 import { framed, ModuleFigures, moduleFigures } from "./ModuleFigures";
-import { CONTRARY, KEY_FINDINGS, moduleFrame } from "./moduleFrameModel";
+import { CONTRARY, KEY_FINDINGS, moduleFrame, writtenLimitations } from "./moduleFrameModel";
 import {
   ANCHOR,
   ModuleFindings,
@@ -28,7 +30,7 @@ import {
   chartGaps,
   type FrameModule,
 } from "./ModuleFrame";
-import { ProseTiles } from "./ModuleProse";
+import { FixedSlot, ProseTiles } from "./ModuleProse";
 import { ModuleRecords } from "./ModuleRecords";
 import { ModuleStats } from "./ModuleStats";
 import { moduleRecords } from "./moduleRecordsModel";
@@ -71,7 +73,8 @@ function nextModule(view: ReportView, id: string): FrameModule | undefined {
 }
 
 /** Everything the page draws for one module output, read once per render. */
-function pageOf(run: PublishedRun, entry: OutputEntry) {
+function pageOf(props: LeadProps) {
+  const { run, entry } = props;
   const pathway = run.pathway;
   const figures = moduleFigures(entry, run);
   const Lead = leadFor(entry.output.module);
@@ -89,15 +92,74 @@ function pageOf(run: PublishedRun, entry: OutputEntry) {
     frame.summaryLimitation ||
     gaps.length,
   );
-  const records = moduleRecords(entry, pathway);
-  const hasRecords = records.tables.length > 0 || records.evidence.length > 0;
-  return { figures, Lead, kinds, frame, gaps, limitations, hasRecords };
+  const fixed = Lead?.slots?.map((slot) => ({
+    slot,
+    filled: frame.parseError ? null : slot.read(props),
+  }));
+  const usedSections = fixed ? consumedSections(entry, fixed) : undefined;
+  const records = fixed ? undefined : moduleRecords(entry, pathway);
+  const hasRecords = Boolean(records?.tables.length || records?.evidence.length);
+  const limitationNotes = fixed ? writtenLimitations(frame) : undefined;
+  return {
+    figures,
+    Lead,
+    kinds,
+    frame,
+    gaps,
+    limitations,
+    hasRecords,
+    fixed,
+    usedSections,
+    limitationNotes,
+  };
+}
+
+function consumedSections(
+  entry: OutputEntry,
+  slots: readonly { filled: ReturnType<ModuleSlot["read"]> }[],
+) {
+  const selected = slots.flatMap(({ filled }) => filled?.sectionLines ?? []);
+  const bottom = passages(entry.sections).find(({ heading }) => heading === "Bottom line");
+  if (bottom) selected.push(bottom.line);
+  return new Set(selected);
+}
+
+function fixedSections(
+  slots: readonly { slot: ModuleSlot; filled: ReturnType<ModuleSlot["read"]> }[],
+  bottomPresent: boolean,
+  limitCount: number,
+): PageSection[] {
+  return [
+    {
+      id: ANCHOR.bottomLine,
+      label: "Bottom line",
+      indicator: bottomPresent ? undefined : "gap",
+    },
+    ...slots.map(({ slot, filled }) => ({
+      id: ANCHOR.slot(slot.id),
+      label: slot.label,
+      indicator: filled ? filled.indicator : ("gap" as const),
+    })),
+    { id: ANCHOR.records, label: "Records", indicator: limitCount > 0 ? "limitation" : undefined },
+  ];
 }
 
 type Page = ReturnType<typeof pageOf>;
 
 /** The page's sections the navigator lists under this module, in page order. */
-function pageSections({ frame, limitations, hasRecords }: Page) {
+function pageSections({
+  frame,
+  limitations,
+  hasRecords,
+  fixed,
+  limitationNotes,
+}: Page): PageSection[] {
+  if (fixed)
+    return fixedSections(
+      fixed,
+      Boolean(frame.bottomLine && !frame.parseError),
+      limitationNotes?.items.length ?? 0,
+    );
   const has = (passage: string, section: unknown) =>
     Boolean(section) || frame.missing.includes(passage);
   return [
@@ -165,7 +227,7 @@ function ModulePage({
   table?: string;
 }) {
   const [open, setOpen] = useState<string | null>(null);
-  const { figures, Lead, kinds, frame, gaps } = page;
+  const { figures, Lead, kinds, frame, gaps, fixed, usedSections } = page;
   const index = view.entries.indexOf(entry);
   const traces = pageTraces(snapshot, entry, index, run.pathway);
   const module = { ...current, state: moduleState(entry) };
@@ -185,8 +247,9 @@ function ModulePage({
           folder={run.folder}
           pathway={run.pathway}
           basis={frame.basis}
+          limitations={page.limitationNotes}
           about={
-            current.id === "CP-1A" ? (
+            !fixed && current.id === "CP-1A" ? (
               <CompanyProfile entry={entry} folder={run.folder} pathway={run.pathway} />
             ) : undefined
           }
@@ -201,49 +264,66 @@ function ModulePage({
             )
           }
         />
-        {isEmpty(page) && <EmptyHandoff run={run} entry={entry} />}
-        <ModuleStats entry={entry} catalogue={view.catalogue} folder={run.folder} />
-        {Lead && (
-          // A lead that draws nothing (a blocked or unreadable module) leaves no empty row behind.
-          <div className="min-w-0 empty:hidden lg:col-span-12">
-            <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
-              {/* leadFor returns a component defined once at module scope, never one made here. */}
-              {createElement(Lead, { snapshot, run, view, entry, entryIndex: index })}
-            </LeadEvidence.Provider>
-          </div>
+        {fixed ? (
+          <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
+            {fixed.map(({ slot, filled }) => (
+              <FixedSlot
+                key={slot.id}
+                slot={slot}
+                filled={filled}
+                href={evidencePath(run.folder, entry)}
+              />
+            ))}
+          </LeadEvidence.Provider>
+        ) : (
+          <>
+            {isEmpty(page) && <EmptyHandoff run={run} entry={entry} />}
+            <ModuleStats entry={entry} catalogue={view.catalogue} folder={run.folder} />
+            {Lead && (
+              // A lead that draws nothing (a blocked or unreadable module) leaves no empty row behind.
+              <div className="min-w-0 empty:hidden lg:col-span-12">
+                <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
+                  {/* leadFor returns a component defined once at module scope, never one made here. */}
+                  {createElement(Lead, { snapshot, run, view, entry, entryIndex: index })}
+                </LeadEvidence.Provider>
+              </div>
+            )}
+            <ModuleFindings
+              keyFindings={frame.keyFindings}
+              contrary={frame.contrary}
+              hollow={{ findings: frame.hollow["Key findings"], contrary: frame.hollow[CONTRARY] }}
+              missing={frame.missing}
+              entry={entry}
+              folder={run.folder}
+              pathway={run.pathway}
+            />
+            <ModuleLimitations
+              section={frame.limitations}
+              hollow={frame.hollow.Limitations}
+              owed={frame.missing.includes("Limitations")}
+              gaps={gaps}
+              entry={entry}
+              folder={run.folder}
+              span={12}
+              pathway={run.pathway}
+              summaryLimitation={frame.summaryLimitation}
+            />
+            <ProseTiles
+              prose={frame.prose}
+              entry={entry}
+              folder={run.folder}
+              pathway={run.pathway}
+            />
+            <ModuleFigures
+              entry={entry}
+              run={run}
+              view={view}
+              figures={figures}
+              kinds={kinds}
+              gaps={frame.drawingGaps}
+            />
+          </>
         )}
-        {/* Screen map: the findings follow the lead (P2), the limitations follow the contrary evidence, then the module's
-            own other sections;
-            the module's other drawings (dates, maps, limits: P3) and its records come after. */}
-        <ModuleFindings
-          keyFindings={frame.keyFindings}
-          contrary={frame.contrary}
-          hollow={{ findings: frame.hollow["Key findings"], contrary: frame.hollow[CONTRARY] }}
-          missing={frame.missing}
-          entry={entry}
-          folder={run.folder}
-          pathway={run.pathway}
-        />
-        <ModuleLimitations
-          section={frame.limitations}
-          hollow={frame.hollow.Limitations}
-          owed={frame.missing.includes("Limitations")}
-          gaps={gaps}
-          entry={entry}
-          folder={run.folder}
-          span={12}
-          pathway={run.pathway}
-          summaryLimitation={frame.summaryLimitation}
-        />
-        <ProseTiles prose={frame.prose} entry={entry} folder={run.folder} pathway={run.pathway} />
-        <ModuleFigures
-          entry={entry}
-          run={run}
-          view={view}
-          figures={figures}
-          kinds={kinds}
-          gaps={frame.drawingGaps}
-        />
         <ModuleRecords
           // A new address that names the records opens them on its table, as a first draw does.
           key={records ? `records:${table ?? ""}` : "page"}
@@ -251,6 +331,7 @@ function ModulePage({
           entry={entry}
           anchorId={ANCHOR.records}
           initiallyOpen={records}
+          usedSections={usedSections}
           initialTable={table}
         />
         <NextModule next={next} href={moduleHref} wide />
@@ -289,11 +370,25 @@ function SavedOutputs({ current, entry }: { current: ModuleItem; entry?: OutputE
   );
 }
 
-function UnavailableHandoff({ current, next }: { current: ModuleItem; next?: FrameModule }) {
+function UnavailableHandoff({
+  current,
+  next,
+  slots,
+}: {
+  current: ModuleItem;
+  next?: FrameModule;
+  slots?: readonly ModuleSlot[];
+}) {
   const count = current.outputs.length;
   return (
     <Bento>
-      <ModuleHeader module={current} bottomLine={null} owed={false} folder="" />
+      <ModuleHeader
+        module={current}
+        bottomLine={null}
+        owed={false}
+        folder=""
+        limitations={slots ? { items: [], basis: [] } : undefined}
+      />
       <Tile
         span={next ? 8 : 12}
         label="Module output unavailable"
@@ -308,9 +403,28 @@ function UnavailableHandoff({ current, next }: { current: ModuleItem; next?: Fra
               : "No output was saved for this module."}
         </GapNote>
       </Tile>
-      <NextModule next={next} href={moduleHref} wide={false} />
+      {slots?.map((slot) => (
+        <FixedSlot key={slot.id} slot={slot} filled={null} />
+      ))}
+      {slots && (
+        <Tile
+          id={ANCHOR.records}
+          span={12}
+          label="Statements and records"
+          title="Statements and records"
+        >
+          <p className="text-caption text-text-tertiary">No records in this run</p>
+        </Tile>
+      )}
+      <NextModule next={next} href={moduleHref} wide={Boolean(slots)} />
     </Bento>
   );
+}
+
+function fixedRail(fixed: boolean) {
+  return fixed
+    ? "cs-mod-rail self-start lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
+    : "cs-mod-rail self-start";
 }
 
 export function Modules({
@@ -345,7 +459,18 @@ export function Modules({
       </Bento>
     );
   const entry = moduleOutput(current, output);
-  const page = entry && pageOf(run, entry);
+  const page =
+    entry && pageOf({ snapshot, run, view, entry, entryIndex: view.entries.indexOf(entry) });
+  const emptySlots = entry ? undefined : leadFor(current.id)?.slots;
+  const sections = page
+    ? pageSections(page)
+    : emptySlots &&
+      fixedSections(
+        emptySlots.map((slot) => ({ slot, filled: null })),
+        false,
+        0,
+      );
+  const fixed = Boolean(page?.fixed ?? emptySlots);
   return (
     <div className="cs-mod-frame grid min-w-0 gap-4 lg:grid-cols-[232px_minmax(0,1fr)]">
       <StageNav
@@ -353,8 +478,9 @@ export function Modules({
         modules={view.modules}
         current={current.id}
         hrefFor={moduleHref}
-        sections={page ? pageSections(page) : []}
-        className="cs-mod-rail self-start"
+        sections={sections}
+        className={fixedRail(fixed)}
+        trackSections={fixed}
       />
       <div className="flex min-w-0 flex-col gap-4">
         <SavedOutputs current={current} entry={entry} />
@@ -371,7 +497,11 @@ export function Modules({
             table={table}
           />
         ) : (
-          <UnavailableHandoff current={current} next={nextModule(view, current.id)} />
+          <UnavailableHandoff
+            current={current}
+            next={nextModule(view, current.id)}
+            slots={emptySlots}
+          />
         )}
       </div>
     </div>

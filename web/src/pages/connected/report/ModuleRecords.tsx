@@ -538,6 +538,7 @@ export function ModuleRecords({
   anchorId,
   initiallyOpen = false,
   initialTable,
+  usedSections,
 }: {
   run: Run;
   entry: OutputEntry;
@@ -546,11 +547,13 @@ export function ModuleRecords({
   initiallyOpen?: boolean;
   /** The table the address names, shown first. */
   initialTable?: string;
+  usedSections?: ReadonlySet<number>;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   const body = useId();
-  const { tables, evidence } = moduleRecords(entry, run.pathway);
-  if (!tables.length && !evidence.length) return null;
+  const { tables, evidence } = moduleRecords(entry, run.pathway, usedSections);
+  const hasRecords = tables.length > 0 || evidence.length > 0;
+  if (!hasRecords && usedSections === undefined) return null;
   const Chevron = open ? ChevronUp : ChevronDown;
   const toggle = (
     <button
@@ -578,9 +581,9 @@ export function ModuleRecords({
     TITLE
   );
   return (
-    <Tile span={12} label={TITLE} title={title} trace={toggle}>
+    <Tile span={12} label={TITLE} title={title} trace={hasRecords ? toggle : undefined}>
       <p className="-mt-3 text-caption text-text-tertiary">
-        {countLine(tables.length, evidence.length)}
+        {hasRecords ? countLine(tables.length, evidence.length) : "No records in this run"}
       </p>
       {open && (
         <div id={body} className="flex min-w-0 flex-col gap-4">
