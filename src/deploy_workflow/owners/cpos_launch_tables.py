@@ -1397,7 +1397,10 @@ class BridgeFlag:
             if self.total == _BRIDGE_ROWS["fcf"]
             else "Adjusted EBITDA and the written steps"
         )
-        return f"{self.period}: {self.total} is written as {self.written:f} but {basis} give {self.computed:f}."
+        return (
+            f"{self.period}: {self.total} is written as {self.written:f} but {basis} give "
+            f"{self.computed:f}."
+        )
 
 
 def _bridge_number(cell: str) -> Decimal | None:
