@@ -313,12 +313,24 @@ test("a retained test preview says so, as the Library does", async () => {
   expect(await screen.findByText("Retained preview of one run.")).toBeInTheDocument();
 });
 
-test("nothing published is said plainly, with the one action that fixes it", async () => {
+test("nothing published is said plainly, with run and RV Book access", async () => {
   answer(null);
   render(<Coverage />);
   expect(await screen.findByText("No published runs yet")).toBeInTheDocument();
   expect(screen.getAllByRole("link", { name: "Start a run" })).toHaveLength(1);
   expect(screen.getByRole("link", { name: "Start a run" })).toHaveAttribute("href", "/start");
+  expect(screen.getByRole("link", { name: "Open RV Book" })).toHaveAttribute(
+    "href",
+    "/coverage?view=rv-book",
+  );
+});
+
+test("a fresh workspace can open the RV Book runner check before any publication", async () => {
+  window.history.replaceState(null, "", "/coverage?view=rv-book");
+  answer(null);
+  render(<Coverage />);
+  expect(await screen.findByRole("button", { name: "Check Bloomberg runner" })).toBeVisible();
+  expect(screen.getByText("No RV book or market rows in this snapshot")).toBeVisible();
 });
 
 test("a read-only page with nothing published offers the Library, never a run", async () => {
