@@ -17,6 +17,25 @@ COUNT = 3
 NET_LEVERAGE = coverage_typed.field_id("CP-1", "net leverage")
 _OWN_ROWS = frozenset({"borrower", "issuer"})
 _OUT = frozenset({"excluded", "not comparable"})
+_OUT_MARKS = ("excluded", "not comparable")
+
+
+def _register_names(block: Mapping[str, Any]) -> list[str]:
+    """The older CP-1C `T4.1 Peer universe register` (R15-21): names in `Entity Name`, kept as
+    written; a row whose `Peer Category Label` is Borrower/Issuer, Excluded or Not Comparable is
+    left out (the free-text exclusion column is not read: it qualifies peers too)."""
+    heads = [str(h).strip().casefold() for h in block["headers"]]
+    at = heads.index("peer category label")
+    names = []
+    for row in block["rows"]:
+        cells = [str(c).strip() for c in row["cells"]]
+        label = cells[at].casefold() if at < len(cells) else ""
+        if not cells[0] or label.startswith(("borrower", "issuer")):
+            continue
+        if any(mark in label for mark in _OUT_MARKS):
+            continue
+        names.append(cells[0])
+    return names
 
 
 def named_peers(sections: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -26,7 +45,11 @@ def named_peers(sections: Sequence[Mapping[str, Any]]) -> list[str]:
         for block in section["blocks"]:
             if block["type"] != "table" or not block["headers"]:
                 continue
-            if block["headers"][0].strip().casefold() != "peer":
+            first = block["headers"][0].strip().casefold()
+            heads = {str(h).strip().casefold() for h in block["headers"]}
+            if first == "entity name" and "peer category label" in heads:
+                return _register_names(block)
+            if first != "peer":
                 continue
             names = []
             for row in block["rows"]:

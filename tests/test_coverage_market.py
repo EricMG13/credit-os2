@@ -27,7 +27,13 @@ IDENTITIES = (
 )
 RUN_START = {
     "northbridge": [
-        {"label": "B1", "agency": "Moody's", "scope": "issuer", "outlook": "", "date": "2026-11-01"}
+        {
+            "agency": "Moody's",
+            "scope": "issuer",
+            "rating": "B1",
+            "outlook": "Negative",
+            "as_of": "2025-02-28",
+        }
     ]
 }
 
@@ -98,7 +104,7 @@ def test_issuer_rating_run_start_fallback() -> None:
     rating = out["issuers"]["northbridge"]
     assert (rating["composite"], rating["bucket"]) == ("B+", "B")
     assert rating["source"] == "entered at run start"
-    assert rating["agencies"] == [{"agency": "Moody's", "rating": "B1", "date": "2026-11-01"}]
+    assert rating["agencies"] == [{"agency": "Moody's", "rating": "B1", "date": "2025-02-28"}]
     assert out["issuers"]["viasat"]["composite"] == "NR"
     assert out["issuers"]["viasat"]["source"] is None
 

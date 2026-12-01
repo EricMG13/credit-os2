@@ -184,9 +184,9 @@ def _issuer_rating(
             "unmapped": unmapped,
         }
     written = [
-        (r["agency"], r["label"], r.get("date") or None)
+        (r["agency"], r["rating"], r.get("as_of") or None)
         for r in entered
-        if r.get("scope") == "issuer" and r.get("label")
+        if r.get("scope") == "issuer" and r.get("rating")
     ]
     agencies, unmapped, combined = _mapped(written)
     return {
@@ -208,7 +208,8 @@ def market_reply(
     """The reply's `market`: matched instruments, each issuer's rating, the temperature bands.
 
     `snapshot` is the desk's `Snapshot`; `identities` come from `market.issuer_identities`;
-    `run_start_ratings` maps an issuer key to its catalogue entry's `ratings`."""
+    `run_start_ratings` maps an issuer key to its newest run's context `ratings` (keys `agency`,
+    `scope`, `rating`, `outlook`, `as_of`; R15-20)."""
     matched = match_market_rows(snapshot.rows, identities)
     held: dict[str, list[tuple[dict[str, Any], tuple[int, Decimal | None]]]] = {}
     flat: list[dict[str, Any]] = []  # file order

@@ -9,16 +9,14 @@ import re
 from collections.abc import Sequence
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT, STATED_GAP
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
-from react_frontend import coverage_periods, coverage_typed
+from react_frontend import coverage_market, coverage_peers, coverage_periods, coverage_typed
+from react_frontend import market as market_desk
 from react_frontend.library_cards import _blocked, _bottom_line, _designated_output
-
-if TYPE_CHECKING:
-    from react_frontend import market as market_desk
 
 BASE_PATHWAY = "credit_snapshot"
 NO_COLUMN = frozenset({"CP-MODEL"})  # The Model is a destination, not an analytical module.
@@ -506,6 +504,30 @@ def _period_groups(
     return {"groups": listed, "leftOut": left, "opens": coverage_periods.opening(listed)}, where
 
 
+def _run_start(catalogued: dict[str, Any]) -> list[dict[str, str]]:
+    """A run's ratings as entered at run start, in the context's own keys (R15-20). The
+    publication carries them on the catalogue entry, built from the run's pinned context.json
+    (`ratings`: agency, scope, rating, outlook, as_of); none entered gives none."""
+    return [
+        {
+            "agency": str(item.get("agency", "")),
+            "scope": str(item.get("scope", "")),
+            "rating": str(item.get("label", "")),
+            "outlook": str(item.get("outlook", "")),
+            "as_of": str(item.get("date", "")),
+        }
+        for item in catalogued.get("ratings") or ()
+    ]
+
+
+def _named(workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]]) -> list[str]:
+    """The peer names written by the issuer's newest run's CP-1C handoff."""
+    for code, out in outputs:
+        if code == "CP-1C":
+            return coverage_peers.named_peers(workspace.get("handoffs", {}).get(out["sha256"], []))
+    return []
+
+
 def coverage(
     snapshot: dict[str, Any] | None,
     *,
@@ -528,6 +550,7 @@ def coverage(
     issuers: dict[str, dict[str, Any]] = {}
     assessed: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     records: dict[str, dict[str, Any]] = {}
+    by_catalogue = {c["id"]: c for c in snapshot["catalogue"].get("real", [])}
     for catalogued in snapshot["catalogue"].get("real", []):  # The catalogue's order.
         if catalogued["id"] not in by_folder:
             continue
@@ -559,6 +582,15 @@ def coverage(
         for field, fact in _run_facts(workspace, assessed[newest]):
             fields.setdefault(field["id"], field)
             facts.append({"field": field["id"], "issuer": issuer["key"], "run": newest, **fact})
+    newest_run = {key: issuer["runs"][0]["key"] for key, issuer in issuers.items()}
+    start = {
+        key: _run_start(by_catalogue[records[run]["folder"]]) for key, run in newest_run.items()
+    }
+    named = {key: _named(workspace, assessed[run]) for key, run in newest_run.items()}
+    for key, run in newest_run.items():
+        terms = records[run].get("issuerTerms")
+        if isinstance(terms, list) and terms:
+            issuers[key]["aliases"] = [t for t in terms if isinstance(t, str)]
     groups, where = _period_groups(periods)
     ends_of: dict[str, dict[str, str]] = {}
     for (issuer_key, label), (_, end) in where.items():
@@ -569,12 +601,25 @@ def coverage(
         matched = coverage_periods.match_label(fact["period"] or "", ends)
         if matched is not None and (fact.get("typed") or "mappedFrom" in fact):
             fact["group"] = where[(fact["issuer"], matched)][0]
+    market = (
+        None
+        if desk is None
+        else coverage_market.market_reply(
+            desk.snapshot(),
+            desk.bands(),
+            market_desk.issuer_identities(snapshot, signal_root),
+            start,
+        )
+    )
+    buckets = {k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()}
+    ordered = sorted(issuers.values(), key=lambda item: str(item["name"]).casefold())
     return {
         "columns": cols,
-        "issuers": sorted(issuers.values(), key=lambda item: str(item["name"]).casefold()),
+        "issuers": ordered,
         "fields": list(fields.values()),
         "facts": facts,
         "periodGroups": groups,
-        "market": None,
+        "market": market,
+        "peers": coverage_peers.peers_reply(ordered, facts, groups, buckets, named),
         "preview": snapshot.get("preview"),
     }

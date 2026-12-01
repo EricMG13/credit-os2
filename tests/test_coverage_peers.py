@@ -71,3 +71,19 @@ def test_named_peers_read_from_cp1c_table() -> None:
     }
     assert cp.named_peers([{"heading": "Peer universe", "blocks": [table]}]) == ["P1", "P4"]
     assert cp.named_peers([]) == []
+
+
+def test_named_peers_read_the_older_peer_universe_register() -> None:
+    """Hand-copied from the TransDigm CP-1C `T4.1 Peer universe register` (R15-21)."""
+    table = {
+        "type": "table",
+        "headers": ["Entity Name", "Peer Category Label", "Source of Selection"],
+        "rows": [
+            {"cells": ["TransDigm Group Incorporated (borrower)", "Borrower/Issuer", "x"]},
+            {"cells": ["StandardAero, Inc.", "Sector Peer", "Research questions TDR.4-TDR.6"]},
+            {"cells": ["HEICO Corporation", "Sector Peer", "Research questions TDR.4-TDR.6"]},
+            {"cells": ["Karman; Signia Aerospace", "Excluded/Not Comparable", "search"]},
+        ],
+    }
+    sections = [{"heading": "T4.1 Peer universe register", "blocks": [table]}]
+    assert cp.named_peers(sections) == ["StandardAero, Inc.", "HEICO Corporation"]

@@ -220,6 +220,14 @@ class Desk:
             with closing(self._connect()) as db:
                 return _retained(db, _read_options(db), _last_read(db), self._clock())
 
+    def bands(self) -> dict[str, tuple[float, float]]:
+        """The admin's current temperature bands; the defaults before any option is saved."""
+        with self._lock:
+            if not self._store.exists():
+                return dict(DEFAULT_BANDS)
+            with closing(self._connect()) as db:
+                return dict(_read_options(db).bands)
+
     def admin_status(self, issuers: Sequence[MarketIssuer] = ()) -> dict[str, object]:
         with self._lock:
             if not self._store.exists():
