@@ -72,21 +72,27 @@ export function ForecastPlanningGrid({
           // A table can scroll horizontally when the run records a longer horizon.
           // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
           tabIndex={0}
-          className="min-w-0 overflow-x-auto rounded-ds-sm border border-border-subtle outline-focus-ring focus-visible:outline-2"
+          className="relative min-w-0 overflow-x-auto rounded-ds-sm border border-border-subtle outline-focus-ring focus-visible:outline-2"
         >
-          <table className="w-full min-w-[36rem] border-collapse text-small">
+          <table
+            className="w-full table-fixed border-collapse text-small"
+            style={{ minWidth: 204 + 84 * years.length }}
+          >
             <caption className="sr-only">Forecast assumptions by year</caption>
             <thead className="bg-surface-subtle text-text-secondary">
               <tr>
-                <th scope="col" className="px-3 py-2 text-left">
+                <th
+                  scope="col"
+                  className="sticky left-0 z-1 w-40 bg-surface-subtle px-2 py-2 text-left"
+                >
                   Driver
                 </th>
                 {years.map(({ label }, index) => (
-                  <th key={index} scope="col" className="min-w-24 px-3 py-2 text-right font-mono">
+                  <th key={index} scope="col" className="px-2 py-2 text-right font-mono">
                     {label ?? "–"}
                   </th>
                 ))}
-                <th scope="col" className="w-12 px-2 py-2">
+                <th scope="col" className="w-11">
                   <span className="sr-only">Sources</span>
                 </th>
               </tr>
@@ -104,7 +110,10 @@ export function ForecastPlanningGrid({
                 </tr>
                 {rows.map((row) => (
                   <tr key={row.id} className="border-t border-border-hairline align-top">
-                    <th scope="row" className="px-3 py-2 text-left font-medium">
+                    <th
+                      scope="row"
+                      className="sticky left-0 z-1 bg-surface-card px-2 py-2 text-left font-medium"
+                    >
                       {row.name}
                       {row.unit && (
                         <span className="ml-1 font-normal text-text-secondary">
@@ -113,7 +122,7 @@ export function ForecastPlanningGrid({
                       )}
                     </th>
                     {row.cells.map(({ base, changes }, index) => (
-                      <td key={index} className="px-3 py-2 text-right">
+                      <td key={index} className="px-2 py-2 text-right">
                         {(!row.shock || changes.length === 0) && (
                           <span className="font-mono tabular-nums">{base}</span>
                         )}
@@ -128,7 +137,7 @@ export function ForecastPlanningGrid({
                         ))}
                       </td>
                     ))}
-                    <td className="px-2 py-1">
+                    <td className="py-1">
                       {source?.(`${row.name} assumptions`, { case: "", inputPaths: row.inputs })}
                     </td>
                   </tr>

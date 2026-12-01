@@ -26,6 +26,7 @@ import type { PublishedTraceContext } from "./PublishedTrace";
 const TARGET_ROOM = "flex min-h-8 items-center max-[480px]:min-h-11";
 
 export type ForecastModel = ReturnType<typeof buildReportView>["models"][number];
+type TraceModel = { cashflow: unknown };
 
 function pathDetails(
   document: Record<string, unknown>,
@@ -41,14 +42,16 @@ function pathDetails(
 }
 
 export function forecastHandoff(model: ForecastModel, entries: OutputEntry[], folder: string) {
+  const sources = Array.isArray(model.sources) ? model.sources : [];
   const matches = entries.filter(
     ({ output }) =>
       output.module === "CP-2G" &&
-      (model.sources.some(
+      (sources.some(
         (item) => item.sha256 === output.sha256 && (!item.output || item.output === output.id),
       ) ||
-        (model.sources.length === 0 &&
+        (sources.length === 0 &&
           model.runFolder === folder &&
+          typeof model.download === "string" &&
           model.download.endsWith("/annual.md") &&
           output.href === model.download.replace(/annual\.md$/, "CP-2G.md"))),
   );
@@ -108,7 +111,7 @@ function atPath(value: Record<string, unknown>, path: string[]) {
   );
 }
 
-function rawGroups(model: ForecastModel) {
+function rawGroups(model: TraceModel) {
   const cashflow = record(model.cashflow);
   return [gridOf(cashflow), gridOf(cashflow.other)].flatMap((grid) => (grid ? [grid] : []));
 }
@@ -156,7 +159,7 @@ function includesPeriod(selection: ForecastSelection, column: Grid["columns"][nu
   return !selection.periodEnd || selection.periodEnd === column.end;
 }
 
-function selectedValues(model: ForecastModel, rowName: string, selection: ForecastSelection) {
+function selectedValues(model: TraceModel, rowName: string, selection: ForecastSelection) {
   const cashflow = record(model.cashflow);
   const downside = stringsIn(cashflow.notes).find((note) => note.startsWith("Downside case is"));
   const names = forecastCaseNames(cashflow);
@@ -182,7 +185,7 @@ function selectedValues(model: ForecastModel, rowName: string, selection: Foreca
 }
 
 function writtenTrace(
-  model: ForecastModel,
+  model: TraceModel,
   name: string,
   selection: ForecastSelection,
 ): PublishedTraceContext {
@@ -240,7 +243,7 @@ function columnLabel(column: Grid["columns"][number], group: string) {
 
 /** Exact retained fields for this figure's drawer; no forecast arithmetic is performed here. */
 export function forecastTraceContext(
-  model: ForecastModel,
+  model: TraceModel,
   document: Record<string, unknown>,
   name: string,
   selection: ForecastSelection,
@@ -287,7 +290,7 @@ export function forecastTraceContext(
 }
 
 function forecastInputBasis(
-  model: ForecastModel,
+  model: TraceModel,
   document: Record<string, unknown>,
   rowName: string,
   selection: ForecastSelection,
@@ -314,7 +317,7 @@ function forecastInputBasis(
 }
 
 function addCaseDrivers(
-  model: ForecastModel,
+  model: TraceModel,
   document: Record<string, unknown>,
   rowName: string,
   selection: ForecastSelection,
@@ -333,7 +336,7 @@ function addCaseDrivers(
   return missingBasis;
 }
 
-function forecastCases(model: ForecastModel, downsideNote: string, selection: ForecastSelection) {
+function forecastCases(model: TraceModel, downsideNote: string, selection: ForecastSelection) {
   const available = rawGroups(model).flatMap((grid) =>
     grid.columns.filter((column) => isForecastPeriod(column.label)).map((column) => column.group),
   );

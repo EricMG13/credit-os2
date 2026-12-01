@@ -89,7 +89,7 @@ function useStacked() {
   return { ref, stacked };
 }
 
-function CaseSwitch({
+export function ForecastCaseSwitch({
   cases,
   current,
   onSelect,
@@ -356,7 +356,7 @@ export function ForecastHeader({
         </div>
         <div className="flex min-w-0 flex-col items-start gap-3 lg:max-w-[60%] lg:items-end">
           {/* New case names are measured afresh, on one line. */}
-          <CaseSwitch
+          <ForecastCaseSwitch
             key={cases.map(({ name }) => name).join("\n")}
             cases={cases}
             current={current}

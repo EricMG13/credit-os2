@@ -1020,6 +1020,7 @@ export function WhatBreaks({
   schedule,
   source,
   trace,
+  showForecastLimitationsLink = true,
 }: {
   view: ReportView;
   folder: string;
@@ -1029,6 +1030,7 @@ export function WhatBreaks({
   schedule: BreaksSchedule;
   source?: ForecastSource;
   trace?: ReactNode;
+  showForecastLimitationsLink?: boolean;
 }) {
   return (
     <Tile span={4} label="What breaks, and when" title="What breaks, and when" trace={trace}>
@@ -1039,12 +1041,14 @@ export function WhatBreaks({
           This page shows the model&apos;s liquidity and the maturity schedule apart; it does not
           set one against the other.
         </span>
-        <a
-          href="#modules/CP-2G"
-          className="inline-flex min-h-8 w-fit items-center rounded-ds-xs font-medium underline underline-offset-2 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11"
-        >
-          {`${moduleName("CP-2G")}'s limitations`}
-        </a>
+        {showForecastLimitationsLink && (
+          <a
+            href="#modules/CP-2G"
+            className="inline-flex min-h-8 w-fit items-center rounded-ds-xs font-medium underline underline-offset-2 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11"
+          >
+            {`${moduleName("CP-2G")}'s limitations`}
+          </a>
+        )}
       </p>
       <SchedulePart schedule={schedule} folder={folder} />
       <CovenantPart view={view} folder={folder} />
