@@ -77,6 +77,7 @@ from deploy_workflow.signal import (
     feedview,
     group_view,
     ingest,
+    issuer_ai,
     issuer_view,
     issuers,
     logos,
@@ -209,6 +210,7 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
         read = _Read(db, user, now, fmt)
         checked = _checked(read)
         held = _Cards(db, user, now, ai_on=on, fmt=fmt)
+        held.issuer_check = _issuer_check_active(ai)
         parts = group_view.build(
             db, user, now, focus=focus.thread, story_cost=held.cost, stories=reading.condition
         )
@@ -285,11 +287,24 @@ def _lists(
         settings["issuers"] = issuer_view.settings(
             db, {row["id"]: (row, h) for row, h in checked}, now
         )
+        if _issuer_check_active(ai) and user is not None and user.role in ("writer", "owner"):
+            _add_issuer_counts(db, settings["issuers"])
         settings["filings"] = issuer_view.filings_line(db)
         held = logos.logo_ids(db)
         for row in settings["sources"]:
             row["logo"] = int(row["id"]) in held
     return channels, settings
+
+
+def _issuer_check_active(ai: ai_gate.Status | None) -> bool:
+    return ai is not None and ai.state == "on" and bool(ai.gate.issuer_scope)
+
+
+def _add_issuer_counts(db: sqlite3.Connection, rows: list[Json]) -> None:
+    counts = issuer_ai.counts(db)
+    for row in rows:
+        if (count := counts.get(int(row["id"]))) is not None:
+            row["aiMatch"] = count
 
 
 def _feed(
@@ -456,10 +471,17 @@ def _story(cards: _Cards, card: feedview.Card, threaded: Json) -> Json:
     if cards.read.fmt == 2:
         story["source"].update(id=str(card.source_id), logo=card.source_id in cards.logos)
         named = cards.issuers.get(card.id, [])[:MAX_STORY_ISSUERS]
-        story["issuers"] = [{"id": str(n), "name": name} for n, name in named]
+        story["issuers"] = [_issuer_match(cards, card.id, n, name) for n, name in named]
         table = cards.tables.get(card.id) if card.kind == MARKET else None
         story["market"] = None if table is None else market.delivered(*table, cards.now)
     return story
+
+
+def _issuer_match(cards: _Cards, story_id: int, issuer_id: int, name: str) -> Json:
+    row: Json = {"id": str(issuer_id), "name": name}
+    if (story_id, issuer_id) in cards.doubted:
+        row["doubt"] = True
+    return row
 
 
 class _Cards:
@@ -481,6 +503,8 @@ class _Cards:
         self.found: dict[int, feedview.Card] = {}
         self.ai: dict[int, ai_view.StoryAi] = {}
         self.issuers: dict[int, list[tuple[int, str]]] = {}
+        self.issuer_check = False
+        self.doubted: set[tuple[int, int]] = set()
         self.tables: dict[int, tuple[date, list[market.Row]]] = {}
         self.rank: group_view.Ranker | None = None  # the Top order, once the stories are chosen
         self.logos = logos.logo_ids(db) if fmt == 2 else frozenset()  # sources with a logo
@@ -495,6 +519,8 @@ class _Cards:
         if self.read.fmt == 2:
             self.issuers.update(issuers.of_stories(self.db, missing))
             self.tables.update(market.tables(self.db, missing))
+            if self.issuer_check:
+                self.doubted.update(issuer_ai.doubts(self.db, missing))
 
     def story(self, story_id: int, threaded: Json) -> Json | None:
         card = self.found.get(story_id)

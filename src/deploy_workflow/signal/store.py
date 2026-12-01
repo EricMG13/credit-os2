@@ -537,6 +537,19 @@ AFTER UPDATE OF id,name,kind,url,state,proposed_by,created_at ON sources BEGIN
 END;
 """
 
+_MIGRATION_11 = """
+ALTER TABLE issuers ADD COLUMN match_revision INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE issuer_story_ai(
+    issuer_id INTEGER NOT NULL REFERENCES issuers(id) ON DELETE CASCADE,
+    story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    about INTEGER NOT NULL CHECK(about IN (0,1)),
+    config_id TEXT NOT NULL,
+    written_at TEXT NOT NULL,
+    PRIMARY KEY(issuer_id, story_id)
+);
+CREATE INDEX idx_issuer_story_ai_story ON issuer_story_ai(story_id);
+"""
+
 # Ordered; later slices append. Index i holds the script that brings the schema to version i + 1.
 MIGRATIONS = [
     _MIGRATION_1,
@@ -549,6 +562,7 @@ MIGRATIONS = [
     _MIGRATION_8,
     _MIGRATION_9,
     _MIGRATION_10,
+    _MIGRATION_11,
 ]
 _BUSY_SECONDS = 30
 RELEASED = 2  # versions a released build made, before stores recorded their scripts' hash
