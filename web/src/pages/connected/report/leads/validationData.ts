@@ -347,16 +347,14 @@ export function clearanceGap(entry: OutputEntry) {
   return value.kind === "gap" ? { line: status.line, reason: saidText(value) } : null;
 }
 
-/** A clause that states a severity count ("Critical Issues: 1."): a module-written count, never drawn. */
-const WRITTEN_COUNT =
-  /^(?:critical|material|minor|scope[- ]limit)\s+(?:issues|gaps)?\s*:\s*\d+\.?$/i;
+/** A clause stating a severity count ("Critical Issues: 1.", "Material Issues: 1 (covenant);"): module-written, never drawn (O-6). */
+const COUNT_CLAUSE =
+  /(?<=^|\.\s+|;\s*)(?:critical|material|minor|scope[- ]limit)(?:\s+(?:issues?|gaps?))?\s*:\s*(?:\d+|none|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:\([^()]*\))?\s*(?:[.;]|$)\s*/gi;
 
-/** The clauses of a decision sentence after its status, in order, without the severity counts. */
-function withoutCounts(clauses: string) {
-  return (clauses.match(/[^.]+(?:\.|$)/g) ?? [])
-    .map((clause) => clause.trim())
-    .filter((clause) => clause !== "" && !WRITTEN_COUNT.test(clause))
-    .join(" ");
+/** The module's words after its status with each count clause cut out by span; every other character as written. */
+export function withoutCounts(clauses: string) {
+  const kept = clauses.replace(COUNT_CLAUSE, "");
+  return kept === clauses ? clauses : kept.trimEnd();
 }
 
 const DECISION = /^CLEARANCE DECISION:\s*([^.]+)\.\s*(.*)$/is;
