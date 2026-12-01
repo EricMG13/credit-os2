@@ -143,6 +143,7 @@ dispatch separately on the rollout candidate. Local Claude authentication is una
 a live Fable test is pending.
 
 Credit OS2 uses subscription access for development work. The plan and pre-merge review roles
-select Astra medium on Codex and Fable medium on Claude. Automatic route changes also honor
+select Astra medium on Codex and Fable high on Claude (`mx-architect`; owner, 2026-12-01).
+Automatic route changes also honor
 the effort limit. A quota or identity failure pauses the affected work and produces a status
 update for the owner.
