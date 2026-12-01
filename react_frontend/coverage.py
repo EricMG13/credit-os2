@@ -8,12 +8,17 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from functools import cache
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT, STATED_GAP
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
+from react_frontend import coverage_periods, coverage_typed
 from react_frontend.library_cards import _blocked, _bottom_line, _designated_output
+
+if TYPE_CHECKING:
+    from react_frontend import market as market_desk
 
 BASE_PATHWAY = "credit_snapshot"
 NO_COLUMN = frozenset({"CP-MODEL"})  # The Model is a destination, not an analytical module.
@@ -146,8 +151,11 @@ def _cell(
     if _blocked(output, sections):
         return {"state": "not-assessable"}, output
     cell = {"state": "assessed", "gaps": _stated_gaps(output, sections)}
-    if output.get("issue"):
+    typed = coverage_typed.read(code, sections)
+    if output.get("issue") or typed.state == coverage_typed.UNREADABLE or typed.unknown:
         cell["issue"] = True  # A fixed table was not in its shape, so its figures are not read.
+    if typed.unknown:  # Field names no list holds are counted, never dropped silently.
+        cell["unknownFields"] = typed.unknown
     return cell, output
 
 
@@ -340,6 +348,11 @@ def _output_facts(
         # A bridge's steps are the module's own names, not a measure shared across issuers.
         if table is not None and chart.get("kind") != "waterfall":
             found.extend(_chart_facts(code, chart, table))
+    typed = coverage_typed.read(code, sections)
+    if typed.state == coverage_typed.TYPED:
+        found.extend(coverage_typed.facts(code, typed))
+    elif typed.state == coverage_typed.NOT_IN_RUN:  # An older run: exact mappings only.
+        found.extend(m for f, fa in list(found) if (m := coverage_typed.older(f, fa)) is not None)
     # Where the fact is read, for the link to its run's Evidence page; the page draws neither.
     where = {"output": output["id"], "sha256": output["sha256"]}
     return [(field, {**fact, **where}) for field, fact in found]
@@ -412,8 +425,97 @@ def _order(issuer: dict[str, Any]) -> None:
         )
 
 
-def coverage(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The page's whole reply for an admitted publication; None when nothing is published."""
+def _absent_state(record: dict[str, Any], code: str) -> str:
+    """Why a module has no handoff in the run, from the run's own plan."""
+    asked = record.get("requested")
+    if not isinstance(asked, list):
+        return "plan-unknown"
+    return "no-handoff" if code in asked else coverage_typed.NOT_IN_PATHWAY
+
+
+def _typed_states(
+    workspace: dict[str, Any],
+    record: dict[str, Any],
+    entry: dict[str, Any],
+    outputs: list[tuple[str, dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    """Each typed module's state in the issuer's newest run: typed, not in this run, not in
+    pathway or unreadable (a malformed table); any other cell state as the cell says it."""
+    read = {
+        code: coverage_typed.read(code, workspace.get("handoffs", {}).get(out["sha256"], []))
+        for code, out in outputs
+    }
+    cells = {**{item["code"]: item for item in entry["other"]}, **entry["cells"]}
+    states: dict[str, dict[str, Any]] = {}
+    for code in coverage_typed.MODULE_FIELDS:
+        if code in read:
+            state: dict[str, Any] = {"state": read[code].state}
+            if read[code].reason:
+                state["reason"] = read[code].reason
+            if read[code].unknown:
+                state["unknownFields"] = read[code].unknown
+        else:
+            cell = cells.get(code)
+            raw = cell["state"] if cell else _absent_state(record, code)
+            state = {"state": coverage_typed.NOT_IN_PATHWAY if raw == "not-in-pathway" else raw}
+        states[code] = state
+    return states
+
+
+def _issuer_periods(
+    workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]]
+) -> tuple[list[coverage_periods.Period], list[dict[str, Any]]]:
+    """The periods of the issuer's CP-1 (typed rows, else an older run's Period table) and those
+    left out; an issuer whose CP-1 cannot be read has no period and says so."""
+    sections = next(
+        (
+            workspace.get("handoffs", {}).get(out["sha256"], [])
+            for code, out in outputs
+            if code == "CP-1"
+        ),
+        None,
+    )
+    found: list[coverage_periods.Period] = []
+    left: list[dict[str, Any]] = []
+    if sections is not None:
+        typed = coverage_typed.read("CP-1", sections)
+        if typed.state == coverage_typed.TYPED:
+            found, left = coverage_periods.from_typed(typed.rows)
+        else:  # An older run, or a typed table that cannot be read: its period table.
+            found, left = coverage_periods.from_period_table(sections)
+    if not found and not left:
+        left = [{"period": None, "reason": coverage_periods.NO_END}]
+    return found, left
+
+
+def _period_groups(
+    held: dict[str, tuple[str, list[coverage_periods.Period], list[dict[str, Any]]]],
+) -> tuple[dict[str, Any], dict[tuple[str, str], tuple[str, str]]]:
+    """The reply's period groups and each (issuer, period label) -> its group."""
+    listed = coverage_periods.groups({key: (name, found) for key, (name, found, _) in held.items()})
+    left = [
+        {"issuer": key, "name": name, **item}
+        for key, (name, _, items) in held.items()
+        for item in items
+    ]
+    where = {
+        (member["issuer"], member["period"]): (group["id"], member["end"])
+        for group in listed
+        for member in group["members"]
+    }
+    return {"groups": listed, "leftOut": left, "opens": coverage_periods.opening(listed)}, where
+
+
+def coverage(
+    snapshot: dict[str, Any] | None,
+    *,
+    desk: market_desk.Desk | None = None,
+    signal_root: Path | None = None,
+) -> dict[str, Any] | None:
+    """The page's whole reply for an admitted publication; None when nothing is published.
+
+    `desk` and `signal_root` are the market desk and Signal's root the service threads here; the
+    reply's `market` is null until the market read is attached (preview has no desk)."""
     if snapshot is None:
         return None
     workspace = snapshot["workspace"]
@@ -425,10 +527,12 @@ def coverage(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
     fixed_columns = (fixed, frozenset(fixed))
     issuers: dict[str, dict[str, Any]] = {}
     assessed: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    records: dict[str, dict[str, Any]] = {}
     for catalogued in snapshot["catalogue"].get("real", []):  # The catalogue's order.
         if catalogued["id"] not in by_folder:
             continue
         key, record = by_folder[catalogued["id"]]
+        records[key] = record
         entry, assessed[key] = _run_cells(workspace, key, record, catalogued, fixed_columns)
         issuer_key = str(record.get("issuerKey") or record["folder"])
         issuer = issuers.setdefault(
@@ -443,16 +547,34 @@ def coverage(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
         issuer["runs"].append(entry)
     fields: dict[str, dict[str, Any]] = {}
     facts = []
+    periods: dict[str, tuple[str, list[coverage_periods.Period], list[dict[str, Any]]]] = {}
     for issuer in issuers.values():
         _order(issuer)
         newest = issuer["runs"][0]["key"]  # The page reads facts of each issuer's newest run only.
+        issuer["typed"] = _typed_states(
+            workspace, records[newest], issuer["runs"][0], assessed[newest]
+        )
+        found, left = _issuer_periods(workspace, assessed[newest])
+        periods[issuer["key"]] = (str(issuer["name"]), found, left)
         for field, fact in _run_facts(workspace, assessed[newest]):
             fields.setdefault(field["id"], field)
             facts.append({"field": field["id"], "issuer": issuer["key"], "run": newest, **fact})
+    groups, where = _period_groups(periods)
+    ends_of: dict[str, dict[str, str]] = {}
+    for (issuer_key, label), (_, end) in where.items():
+        ends_of.setdefault(issuer_key, {})[label] = end
+    for fact in facts:
+        # Only a typed or mapped fact whose Period is, as written, an issuer's CP-1 period joins.
+        ends = ends_of.get(fact["issuer"], {})
+        matched = coverage_periods.match_label(fact["period"] or "", ends)
+        if matched is not None and (fact.get("typed") or "mappedFrom" in fact):
+            fact["group"] = where[(fact["issuer"], matched)][0]
     return {
         "columns": cols,
         "issuers": sorted(issuers.values(), key=lambda item: str(item["name"]).casefold()),
         "fields": list(fields.values()),
         "facts": facts,
+        "periodGroups": groups,
+        "market": None,
         "preview": snapshot.get("preview"),
     }

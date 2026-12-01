@@ -151,3 +151,26 @@ export function series(
     return fact && value !== null ? [{ issuer, run, fact, value }] : [];
   });
 }
+
+export type GroupEntry = { issuer: string; value: string | null };
+export type GroupStats = {
+  members: { issuer: string; value: Dec }[];
+  left: string[];
+  stats: Stats | null;
+};
+
+/**
+ * Statistics over the issuers of one period group for one field (rule 2): only stated figures count;
+ * an issuer with none is listed in `left`, never counted as zero; fewer than three figures give no
+ * statistics.
+ */
+export function groupStats(entries: readonly GroupEntry[]): GroupStats {
+  const members: GroupStats["members"] = [];
+  const left: string[] = [];
+  for (const entry of entries) {
+    const value = entry.value === null ? null : dec(entry.value);
+    if (value === null) left.push(entry.issuer);
+    else members.push({ issuer: entry.issuer, value });
+  }
+  return { members, left, stats: stats(members.map((m) => m.value)) };
+}

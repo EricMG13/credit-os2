@@ -1,0 +1,73 @@
+"""R15-7 peers: the X / P1..P6 key is copied by hand from the brief."""
+
+from __future__ import annotations
+
+from react_frontend import coverage_peers as cp
+
+# name: (net leverage, sector, rating bucket) -- hand key; P6 has no figure.
+KEY = {
+    "X": ("4.0", "A", "B"),
+    "P1": ("4.5", "A", "B"),
+    "P2": ("4.1", "A", "BB"),
+    "P3": ("4.0", "C", "B"),
+    "P4": ("6.0", "A", "B"),
+    "P5": ("4.0", "C", "CCC"),
+    "P6": (None, "A", "B"),
+}
+GID = "FY/2024-Q3"
+
+
+def _inputs(names: list[str]) -> tuple[list, list, dict, dict]:
+    issuers = [{"key": n, "name": n, "sector": KEY[n][1]} for n in names]
+    facts = [
+        {
+            "field": cp.NET_LEVERAGE,
+            "issuer": n,
+            "group": GID,
+            "text": KEY[n][0],
+            "gap": False,
+            "row": None,
+        }
+        for n in names
+        if KEY[n][0] is not None
+    ]
+    groups = {"groups": [{"id": GID, "members": [{"issuer": n} for n in names]}]}
+    return issuers, facts, groups, {n: KEY[n][2] for n in names}
+
+
+def test_peers_of_x_are_p1_p4_p2() -> None:
+    issuers, facts, groups, buckets = _inputs(list(KEY))
+    out = cp.peers_reply(issuers, facts, groups, buckets, {})[GID]["X"]
+    assert [p["issuer"] for p in out["peers"]] == ["P1", "P4", "P2"]
+    assert out["computed"] is True and out["fewer"] is False
+    assert out["peers"][0]["netLeverage"] == "4.5"
+
+
+def test_named_peers_come_first_and_fewer_is_stated() -> None:
+    issuers, facts, groups, buckets = _inputs(["X", "P1", "P5"])
+    out = cp.peers_reply(issuers, facts, groups, buckets, {"X": ["p5", "Nobody"]})[GID]["X"]
+    assert [(p["issuer"], p["named"]) for p in out["peers"]] == [("P5", True), ("P1", False)]
+    assert out["fewer"] is True
+
+
+def test_alias_matches_exactly_and_no_fuzzy() -> None:
+    issuers, facts, groups, buckets = _inputs(["X", "P1", "P2", "P3"])
+    issuers[1]["aliases"] = ["peer one ltd"]
+    out = cp.peers_reply(issuers, facts, groups, buckets, {"X": ["Peer One Ltd", "P"]})[GID]["X"]
+    assert out["peers"][0] == {"issuer": "P1", "name": "P1", "named": True, "netLeverage": "4.5"}
+
+
+def test_named_peers_read_from_cp1c_table() -> None:
+    table = {
+        "type": "table",
+        "headers": ["Peer", "Comparability"],
+        "rows": [
+            {"cells": ["Borrower", "Comparable"]},
+            {"cells": ["P1", "Comparable"]},
+            {"cells": ["P2", "Not comparable"]},
+            {"cells": ["P3", "Excluded"]},
+            {"cells": ["P4", "Partly comparable"]},
+        ],
+    }
+    assert cp.named_peers([{"heading": "Peer universe", "blocks": [table]}]) == ["P1", "P4"]
+    assert cp.named_peers([]) == []

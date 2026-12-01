@@ -90,7 +90,7 @@ export function sum(values: readonly string[]): Dec | null {
 }
 
 /** Median of integers already on one scale; two middle figures are halved by adding a decimal place. */
-function median(sorted: readonly bigint[], scale: number): Dec {
+function medianOf(sorted: readonly bigint[], scale: number): Dec {
   const mid = sorted.length >> 1;
   if (sorted.length % 2 === 1) return render(sorted[mid] as bigint, scale);
   const total = (sorted[mid - 1] as bigint) + (sorted[mid] as bigint);
@@ -108,9 +108,9 @@ export function stats(values: readonly string[]): Stats | null {
   return {
     count: sorted.length,
     min: render(sorted[0] as bigint, scale),
-    q1: median(sorted.slice(0, half), scale),
-    median: median(sorted, scale),
-    q3: median(sorted.slice(half + odd), scale),
+    q1: medianOf(sorted.slice(0, half), scale),
+    median: medianOf(sorted, scale),
+    q3: medianOf(sorted.slice(half + odd), scale),
     max: render(sorted[sorted.length - 1] as bigint, scale),
   };
 }
@@ -123,4 +123,148 @@ export function band(value: string, of: Stats): 0 | 1 | 2 | 3 {
   if (compare(v, of.median) <= 0) return 1;
   if (compare(v, of.q3) <= 0) return 2;
   return 3;
+}
+
+/** Round num/den (den > 0) to `places` decimals, half away from zero, and write it as a trimmed `Dec`. */
+function roundedRatio(num: bigint, den: bigint, places: number): Dec {
+  const scaled = (num < 0n ? -num : num) * 10n ** BigInt(places);
+  const magnitude = (2n * scaled + den) / (2n * den);
+  return render(num < 0n ? -magnitude : magnitude, places);
+}
+
+/** The median of figures (two middle figures are averaged exactly); null for none or any non-figure. */
+export function median(values: readonly string[]): Dec | null {
+  const xs = parseAll(values);
+  if (!xs || xs.length === 0) return null;
+  const scale = scaleOf(xs);
+  const sorted = xs.map((x) => raise(x, scale)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return medianOf(sorted, scale);
+}
+
+export type FitPoint = { key: string; x: string; y: string };
+type FitDistance = { key: string; distance: Dec; words: string };
+export type Fit = {
+  count: number;
+  /** Slope, intercept and R² to two places, half away from zero, from exact arithmetic. */
+  slope: Dec;
+  intercept: Dec;
+  /** Null when every y is the same (R² is undefined, not one). */
+  r2: Dec | null;
+  /** Each point's distance from the line in whole basis points, in the order given. */
+  distances: FitDistance[];
+};
+
+/** "20bps below line", "90bps above line"; a distance that rounds to nothing is "on the line". */
+export function lineWords(distance: Dec): string {
+  const sign = compare(distance, "0");
+  if (sign === 0) return "on the line";
+  return `${abs(distance)}bps ${sign < 0 ? "below" : "above"} line`;
+}
+
+/**
+ * Least-squares line of y on x over five or more points, in exact integer arithmetic; rounding
+ * happens once, at the end. `yUnit` says what y is written in: "bps" gives distances as they are,
+ * "percent" gives them times 100 (as bps). Null under five points, any non-figure, or every x equal.
+ */
+export function fitLine(points: readonly FitPoint[], yUnit: "bps" | "percent"): Fit | null {
+  if (points.length < 5) return null;
+  const xs = parseAll(points.map((p) => p.x));
+  const ys = parseAll(points.map((p) => p.y));
+  if (!xs || !ys) return null;
+  const scale = Math.max(scaleOf(xs), scaleOf(ys));
+  const X = xs.map((v) => raise(v, scale));
+  const Y = ys.map((v) => raise(v, scale));
+  const n = BigInt(points.length);
+  const sum1 = (v: readonly bigint[]) => v.reduce((t, q) => t + q, 0n);
+  const sx = sum1(X);
+  const sy = sum1(Y);
+  const sxx = sum1(X.map((q) => q * q));
+  const syy = sum1(Y.map((q) => q * q));
+  const sxy = sum1(X.map((q, i) => q * (Y[i] as bigint)));
+  const b = n * sxx - sx * sx;
+  if (b === 0n) return null;
+  const a = n * sxy - sx * sy;
+  const unit = 10n ** BigInt(scale);
+  const varY = n * syy - sy * sy;
+  const times = yUnit === "percent" ? 100n : 1n;
+  const distances = points.map((p, i) => {
+    const num = ((Y[i] as bigint) * n * b - a * (X[i] as bigint) * n - sy * b + a * sx) * times;
+    const distance = roundedRatio(num, n * b * unit, 0);
+    return { key: p.key, distance, words: lineWords(distance) };
+  });
+  return {
+    count: points.length,
+    slope: roundedRatio(a, b, 2),
+    intercept: roundedRatio(sy * b - a * sx, n * b * unit, 2),
+    r2: varY === 0n ? null : roundedRatio(a * a, b * varY, 2),
+    distances,
+  };
+}
+
+export type MarketPoint = {
+  key: string;
+  seniority: string;
+  /** Tenor bucket as sent, e.g. "3 to 5 years". */
+  tenor: string;
+  bucket: string;
+  currency: string;
+  measure: string;
+  /** Written value; null or a non-figure leaves the instrument out (never zero). */
+  value: string | null;
+};
+export type MarketGroup = {
+  count: number;
+  median: Dec;
+  /** Exact distance from the median for each instrument in the group. */
+  members: { key: string; value: Dec; distance: Dec }[];
+};
+
+/**
+ * The instruments sharing the target's seniority, tenor bucket, rating bucket, currency and measure
+ * (the target included), each with its exact distance from the group median. Counts instruments, not
+ * issuers. Null under three instruments with a figure.
+ */
+export function marketGroup(
+  points: readonly MarketPoint[],
+  target: Omit<MarketPoint, "key" | "value">,
+): MarketGroup | null {
+  const same = (p: MarketPoint) =>
+    p.seniority === target.seniority &&
+    p.tenor === target.tenor &&
+    p.bucket === target.bucket &&
+    p.currency === target.currency &&
+    p.measure === target.measure;
+  const members = points.flatMap((p) => {
+    const value = p.value === null ? null : dec(p.value);
+    return same(p) && value !== null ? [{ key: p.key, value }] : [];
+  });
+  if (members.length < 3) return null;
+  const mid = median(members.map((m) => m.value));
+  if (mid === null) return null;
+  return {
+    count: members.length,
+    median: mid,
+    members: members.map((m) => ({ ...m, distance: difference(m.value, mid) as Dec })),
+  };
+}
+
+const TENOR_SHORT: Readonly<Record<string, string>> = {
+  "under 3 years": "<3y",
+  "3 to 5 years": "3–5y",
+  "over 5 years": ">5y",
+};
+
+/** `+62bps vs median of 7 (1L · 3–5y · B), computed`; the distance is rounded half away from zero to whole bps. */
+export function marketTooltip(
+  distance: Dec,
+  count: number,
+  seniority: string,
+  tenor: string,
+  bucket: string,
+): string {
+  const ratio = parse(distance);
+  const whole = roundedRatio(ratio.n, 10n ** BigInt(ratio.scale), 0);
+  const sign = compare(whole, "0");
+  const shown = sign > 0 ? `+${whole}` : sign < 0 ? `−${abs(whole)}` : "0";
+  return `${shown}bps vs median of ${String(count)} (${seniority} · ${TENOR_SHORT[tenor] ?? tenor} · ${bucket}), computed`;
 }

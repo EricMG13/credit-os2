@@ -12,9 +12,24 @@ export const DIRECTION: Readonly<Record<string, "lower" | "higher">> = {
   "cp-3c/refinancing-need/committed-resources": "higher",
 };
 
+/**
+ * Typed fields (R15-13, DESIGN.md), keyed by the base name written in COVERAGE_FIELDS / R07_COVERAGE_FIELDS
+ * (a written qualifier in parentheses is not part of the key). Cash and every field not listed have no direction.
+ */
+export const TYPED_DIRECTION: Readonly<Record<string, "lower" | "higher">> = {
+  "net leverage": "lower",
+  "gross leverage": "lower",
+  "interest cover": "higher",
+  "undrawn committed facilities": "higher",
+  revenue: "higher",
+  "EBITDA adjusted": "higher",
+  "tightest test headroom": "higher",
+  "notches to next trigger": "higher",
+};
+
 /** Null when the field has no ruled direction, or a "lower" field is negative at either end (a negative multiple). */
 export function verdict(field: string, value: Dec, change: Dec): "better" | "worse" | "none" | null {
-  const wanted = DIRECTION[field];
+  const wanted = DIRECTION[field] ?? TYPED_DIRECTION[field];
   if (wanted === undefined) return null;
   const earlier = difference(value, change);
   if (wanted === "lower" && (earlier === null || compare(value, "0") < 0 || compare(earlier, "0") < 0)) return null;
@@ -44,4 +59,41 @@ export function headroom(threshold: Fact, current: Fact): Dec | null {
   return BELOW.has(word)
     ? difference(threshold.text, current.text)
     : difference(current.text, threshold.text);
+}
+
+export type Trend = {
+  /** Calendar gap between the two period ends. */
+  apart: "year" | "quarter";
+  change: Dec;
+  word: "better" | "worse" | "no change" | "up" | "down";
+};
+
+/** Whole calendar months from `earlier` to `current` (ISO dates, the day ignored); null if not dates. */
+function monthsBetween(earlier: string, current: string): number | null {
+  const m = /^(\d{4})-(\d{2})-\d{2}$/;
+  const a = m.exec(earlier);
+  const b = m.exec(current);
+  if (!a || !b) return null;
+  return (Number(b[1]) - Number(a[1])) * 12 + (Number(b[2]) - Number(a[2]));
+}
+
+/**
+ * The difference between a figure and the same figure a year or a quarter earlier (period end dates
+ * 12 or 3 calendar months apart; any other gap is null). The direction table decides better, worse
+ * or no change; a field with no direction (or a negative multiple) reads up, down or no change.
+ */
+export function trend(
+  field: string,
+  current: { value: Dec; end: string },
+  earlier: { value: Dec; end: string },
+): Trend | null {
+  const months = monthsBetween(earlier.end, current.end);
+  const apart = months === 12 ? "year" : months === 3 ? "quarter" : null;
+  if (apart === null) return null;
+  const change = difference(current.value, earlier.value);
+  if (change === null) return null;
+  const judged = verdict(field, current.value, change);
+  if (judged === "better" || judged === "worse") return { apart, change, word: judged };
+  const sign = compare(change, "0");
+  return { apart, change, word: sign === 0 ? "no change" : sign > 0 ? "up" : "down" };
 }
