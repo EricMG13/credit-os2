@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 import uuid
@@ -30,9 +31,12 @@ if not __package__:
 
 from tools.dev_ledger import connect, project_database
 from tools.dev_meter import Price, cost_snapshot, load_metered_policy, reserve, settle_request
+from tools.dev_meter_sol import MODEL as SOL_MODEL
+from tools.dev_meter_sol import StandardBilling, pin_request
 
 OPENAI_V1 = "https://api.openai.com/v1"
 PATH = "/responses"
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -213,6 +217,99 @@ def _attributable_usage(usage: object) -> tuple[int, int] | None:
     return input_tokens, output_tokens
 
 
+class RequestRefused(ValueError):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class RequestBilling:
+    price: Price
+    maximum: int
+    sol: StandardBilling | None
+
+    def actual(self, response: dict[str, Any] | None) -> int | None:
+        if response is None:
+            return None
+        if self.sol is not None:
+            return self.sol.actual(response)
+        usage = _attributable_usage(response.get("usage"))
+        return _usage_cost(self.price, *usage) if usage is not None else None
+
+
+def _output_bound(body: dict[str, Any], ceiling: int) -> int:
+    requested = body.get("max_output_tokens")
+    if requested is None:
+        return ceiling
+    try:
+        bound = int(requested)
+    except (TypeError, ValueError, OverflowError):
+        raise RequestRefused(400, "max_output_tokens must be an integer") from None
+    if bound <= 0:
+        raise RequestRefused(400, "max_output_tokens must be positive")
+    if bound > ceiling:
+        raise RequestRefused(403, "request output bound exceeds the approved ceiling")
+    return bound
+
+
+def _prepare_request(
+    body: dict[str, Any], policy: dict[str, Any]
+) -> tuple[dict[str, Any], RequestBilling]:
+    refusal = _refusal(body)
+    if refusal is not None:
+        raise RequestRefused(403, refusal)
+    if not body.get("input"):
+        raise RequestRefused(400, "request must carry input")
+    if body.get("instructions") is not None and not isinstance(body["instructions"], str):
+        raise RequestRefused(400, "instructions must be a string")
+    price = Price(int(policy["input_usd_per_million"]), int(policy["output_usd_per_million"]))
+    max_input = int(policy["max_input_tokens"])
+    max_output = int(policy["max_output_tokens"])
+    outgoing = {
+        **body,
+        "service_tier": "default",
+        "max_output_tokens": _output_bound(body, max_output),
+    }
+    sol = None
+    if body["model"] == SOL_MODEL:
+        pin_request(outgoing, max_input)
+        # Count all forwarded fields, including structured text schemas and tool definitions.
+        billable = outgoing
+        maximum = StandardBilling(price, max_input, max_output).maximum()
+        sol = StandardBilling(price, max_input, outgoing["max_output_tokens"])
+    else:
+        billable = {
+            key: body[key]
+            for key in ("input", "instructions", "tools")
+            if body.get(key) is not None
+        }
+        _, maximum = cost_snapshot(
+            price, 0, 0, max_input_tokens=max_input, max_output_tokens=max_output
+        )
+    if len(json.dumps(billable).encode()) + FRAMING_OVERHEAD_TOKENS > max_input:
+        raise RequestRefused(403, "request context exceeds the approved data bound")
+    return outgoing, RequestBilling(price, maximum, sol)
+
+
+def _forward_response(cfg: GatewayConfig, outgoing: dict[str, Any], forward: Any) -> Any:
+    headers = {
+        "Authorization": f"Bearer {cfg.api_key}",
+        "Content-Type": "application/json",
+        "OpenAI-Beta": "responses=1",
+    }
+    upstream_url = f"{cfg.upstream.rstrip('/')}{PATH}"
+    send = _https_forward if forward is None else forward
+    try:
+        status, data = send(upstream_url, headers, outgoing)
+    except (OSError, RuntimeError, ValueError) as exc:
+        _LOG.warning("Metered upstream failure: %s; reservation retained", type(exc).__name__)
+        raise RequestRefused(502, "upstream request failed; reservation retained") from None
+    if status != 200:
+        raise RequestRefused(502, "upstream returned a non-200 response")
+    return data
+
+
 def handle_responses(
     cfg: GatewayConfig,
     body: dict[str, Any],
@@ -238,84 +335,18 @@ def handle_responses(
     try:
         with connect(cfg.db) as db:
             policy = load_metered_policy(db, cfg.run, model, effort)
+            outgoing, billing = _prepare_request(body, policy)
+            request_id = uuid.uuid4().hex
+            reserve(db, cfg.run, cfg.attempt, request_id, max_cost=billing.maximum)
+        data = _forward_response(cfg, outgoing, forward)
+    except RequestRefused as exc:
+        return exc.status, {"error": str(exc)}
     except ValueError as exc:
         return 403, {"error": str(exc)}
-    price = Price(int(policy["input_usd_per_million"]), int(policy["output_usd_per_million"]))
-    max_output_tokens = int(policy["max_output_tokens"])
-    max_input_tokens = int(policy["max_input_tokens"])
+    return _settle_completion(cfg, request_id, billing, data, stream=bool(outgoing.get("stream")))
 
-    # Enforce the approved bounds on the outgoing request before admitting it: the
-    # reservation below prices these limits, so the request must not exceed them.
-    refusal = _refusal(body)
-    if refusal is not None:
-        return 403, {"error": refusal}
-    input_field = body.get("input")
-    if not input_field:
-        return 400, {"error": "request must carry input"}
-    billable: Any = {"input": input_field}
-    if body.get("instructions") is not None:
-        if not isinstance(body["instructions"], str):
-            return 400, {"error": "instructions must be a string"}
-        billable["instructions"] = body["instructions"]
-    if body.get("tools") is not None:
-        billable["tools"] = body["tools"]  # local tool definitions are serialized input
-    if len(json.dumps(billable).encode()) + FRAMING_OVERHEAD_TOKENS > max_input_tokens:
-        # A token is at least one byte, so the byte count is a guaranteed upper bound on
-        # the visible token count; add provider framing overhead and refuse anything that
-        # cannot fit the approved ceiling.
-        return 403, {"error": "request context exceeds the approved data bound"}
 
-    outgoing: dict[str, Any] = dict(body)
-    requested_output = outgoing.get("max_output_tokens")
-    if requested_output is None:
-        outgoing["max_output_tokens"] = max_output_tokens
-    else:
-        try:
-            requested = int(requested_output)
-        except (TypeError, ValueError):
-            return 400, {"error": "max_output_tokens must be an integer"}
-        if requested <= 0:
-            return 400, {"error": "max_output_tokens must be positive"}
-        if requested > max_output_tokens:
-            return 403, {"error": "request output bound exceeds the approved ceiling"}
-        outgoing["max_output_tokens"] = requested
-
-    # The pinned price is the Standard tier, so every request is forced to it.
-    outgoing["service_tier"] = "default"
-
-    _minimum, maximum = cost_snapshot(
-        price,
-        0,
-        0,
-        max_input_tokens=max_input_tokens,
-        max_output_tokens=max_output_tokens,
-    )
-    request_id = uuid.uuid4().hex
-    try:
-        with connect(cfg.db) as db:
-            reserve(db, cfg.run, cfg.attempt, request_id, max_cost=maximum)
-    except ValueError as exc:
-        return 403, {"error": str(exc)}
-
-    headers = {
-        "Authorization": f"Bearer {cfg.api_key}",
-        "Content-Type": "application/json",
-        "OpenAI-Beta": "responses=1",
-    }
-    upstream_url = f"{cfg.upstream.rstrip('/')}{PATH}"
-    if forward is None:
-        forward = _https_forward
-    try:
-        status, data = forward(upstream_url, headers, outgoing)
-    except (OSError, RuntimeError, ValueError) as exc:
-        return 502, {"error": f"upstream failed: {exc}"}
-    if status != 200:
-        return 502, {"error": "upstream returned a non-200 response"}
-
-    if bool(outgoing.get("stream")):
-        raw = data if isinstance(data, (bytes, bytearray)) else json.dumps(data).encode()
-        return _settle_stream(cfg, request_id, price, maximum, bytes(raw))
-
+def _decode_completion(data: Any) -> tuple[int, Any]:
     if isinstance(data, (bytes, bytearray)):
         try:
             data = json.loads(bytes(data))
@@ -323,45 +354,38 @@ def handle_responses(
             return 502, {"error": "upstream returned an unreadable response"}
     if not isinstance(data, dict) or "id" not in data or not isinstance(data["id"], str):
         return 502, {"error": "upstream response is missing data.id"}
-    usage = _attributable_usage(data.get("usage"))
-    if usage is None:
-        # Completed but unattributable: the full hold stays so the attempt cannot spend
-        # headroom it has not proven free (spec: unknown usage keeps its hold).
-        return 200, data
-    input_tokens, output_tokens = usage
-    actual = _usage_cost(price, input_tokens, output_tokens)
-    if actual > maximum:
-        # An overrun beyond the reserved maximum must be reconciled, never silently
-        # settled at the ceiling; keep the full hold and leave the request unaccounted.
+    return 200, data
+
+
+def _settle_completion(
+    cfg: GatewayConfig,
+    request_id: str,
+    billing: RequestBilling,
+    data: Any,
+    *,
+    stream: bool,
+) -> tuple[int, Any]:
+    """Return the provider payload; release funds only after a priced completion."""
+    if stream:
+        data = bytes(data) if isinstance(data, (bytes, bytearray)) else json.dumps(data).encode()
+        response = _stream_response(data)
+    else:
+        status, response = _decode_completion(data)
+        if status != 200:
+            return status, response
+        data = response
+    actual = billing.actual(response)
+    if actual is None or actual > billing.maximum:
+        _LOG.warning("Metered completion not settled; reservation retained for %s", request_id)
         return 200, data
     with connect(cfg.db) as db:
         settle_request(db, cfg.run, cfg.attempt, request_id, actual)
     return 200, data
 
 
-def _settle_stream(
-    cfg: GatewayConfig, request_id: str, price: Price, maximum: int, raw: bytes
-) -> tuple[int, Any]:
-    """Settle a streaming completion from its ``response.completed`` event.
-
-    Returns the raw SSE bytes to the caller so the worker receives its stream unchanged.
-    A stream that ends without a ``response.completed`` event (disconnect, truncation)
-    keeps the full hold rather than fabricating zero usage.
-    """
-    usage = _stream_usage(raw)
-    if usage is None:
-        return 200, raw
-    input_tokens, output_tokens = usage
-    actual = _usage_cost(price, input_tokens, output_tokens)
-    if actual > maximum:
-        return 200, raw  # overrun: hold retained for reconciliation
-    with connect(cfg.db) as db:
-        settle_request(db, cfg.run, cfg.attempt, request_id, actual)
-    return 200, raw
-
-
-def _stream_usage(raw: bytes) -> tuple[int, int] | None:
-    """``(input_tokens, output_tokens)`` from a Responses SSE stream, else ``None``."""
+def _stream_response(raw: bytes) -> dict[str, Any] | None:
+    """Read the provider's single completed response event; never guess a bill."""
+    completed = None
     for line in raw.splitlines():
         if not line.startswith(b"data:"):
             continue
@@ -375,9 +399,10 @@ def _stream_usage(raw: bytes) -> tuple[int, int] | None:
         if not isinstance(event, dict) or event.get("type") != "response.completed":
             continue
         response = event.get("response")
-        if isinstance(response, dict):
-            return _attributable_usage(response.get("usage"))
-    return None
+        if completed is not None or not isinstance(response, dict):
+            return None
+        completed = response
+    return completed
 
 
 def _https_forward(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
