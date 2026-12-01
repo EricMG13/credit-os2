@@ -32,9 +32,8 @@ def test_validate_refuses_a_csv_path_in_any_case(tmp_path: Path, name: str):
 def test_read_refuses_a_csv_path_and_reads_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ):
-    from deploy_workflow.rv_book import read_rv_book
-
     from deploy_workflow import market_file
+    from deploy_workflow.rv_book import read_rv_book
 
     def fail(*args: object, **kwargs: object) -> bytes:
         raise AssertionError("the file was read")
