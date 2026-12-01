@@ -4,7 +4,8 @@
 from Adjusted EBITDA, and in a year with none from Reported EBITDA, labelled as such ("Start from Reported
 EBITDA"); rulings G-28 and G-29 in `docs/superpowers/design-grill/01-ruling-design-grill.md`).** No method text is
 newly selected and no method file changed: the selected revisions and hashes in
-`docs/reuse/selected-methods/manifest.json` stay as they are, and CP-1's `REF_CP-1_STEPS.md` step 5 already asks for
+`docs/reuse/selected-methods/manifest.json` stay as they are, and CP-1's `REF_CP-1_STEPS.md` section 05
+(cash flow statement coverage), item 2, already asks for
 operating cash flow before and after working capital and the working-capital change. The project-written transport
 rules gain `Cash conversion contract G29 v1` in CP-1's pinned instructions. CP-1's Coverage data gains
 `working capital` in the issuer's money unit, and its `T4.5 Cash flow statement` is asked for the bridge rows
@@ -14,12 +15,15 @@ sources do not state is written `Not supplied: <reason>` and nothing is computed
 launch's CP-1 answer a reconciliation check reads Adjusted EBITDA less cash interest and cash taxes, plus the change in
 working capital and other operating items, against operating cash flow, and operating cash flow plus capital
 expenditures against free cash flow, within 0.5 of the unit (proposed; owner to confirm). A difference is recorded as
-a flag naming both totals and never rejects the answer (coordinator's interim rule, 2026-12-01). The check never reads
+a flag naming both totals and never rejects the answer (coordinator's interim rule, 2026-12-01). A statement written in thousands is
+scaled exactly to the money unit; a row in another unit or currency leaves the period unchecked. The check never reads
 Reported EBITDA, does not run for a period with a gap or without Adjusted EBITDA, and never runs on a retained,
-resumed or CP-8 prior read. CP-1's period rule asks for quarterly statement columns and an LTM period (Period table
-and Coverage data only) where the sources hold them, each with its period kind and end date, and no column padded.
-Earnings changes (CP-1B) and Forward credit model (CP-2G) are unchanged: their existing period checks refuse such
-columns, so G-28's quarterly and LTM columns for them wait on a later revision. A previously pinned run keeps its
+resumed or CP-8 prior read. CP-1's period rule asks for quarterly statement columns where the
+sources hold them, keeps LTM out of statement column headers, and writes every period stated, LTM included, in the
+Period table and Coverage data with its period kind and end date; no column is padded.
+Earnings changes (CP-1B) and Forward credit model (CP-2G) are unchanged: their existing period checks refuse such columns
+(`method_scripts_cp1b._t44` refuses a T4.4 holding more than one period kind with a year-earlier column;
+CP-2G's `_check_flow_period` resolves only fiscal-year or twelve-month flow headers), so G-28's quarterly and LTM columns for them wait on a later revision. A previously pinned run keeps its
 original contract (`Coverage data contract R06 v1`). Selected source revision: the rulings above. Limit: offline
 proof only; no model has read this text.
 

@@ -1885,8 +1885,9 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # Redo R06 adds pinned Coverage rows, leads and gap severity instructions. Only four
 # pathways exceed their prior fixture limits. Their measured added text is included below.
 # 2026-12-01 (S7-T1, G-29): CP-1's cash conversion contract paragraph, `working capital` and the
-# quarterly/LTM period sentence add text; only relative_value exceeds its prior ceiling (+118), so
-# only relative_value rises, to 1,077,496; the other ten ceilings hold unchanged.
+# quarterly/LTM period sentence add text; only relative_value exceeds its prior ceiling (+204,
+# after the S7-T1 review reworded the period sentence), so only relative_value rises, to
+# 1,077,582; the other ten ceilings hold unchanged.
 INSTRUCTION_BUDGET = {
     "credit_screening": 346_500,
     "deep_credit_assessment": 1_903_059,
@@ -1899,7 +1900,7 @@ INSTRUCTION_BUDGET = {
     "distressed_restructuring": 1_188_321,
     "earnings_update": 661_559,
     "portfolio_decision": 956_947,
-    "relative_value": 1_077_496,
+    "relative_value": 1_077_582,  # G-29
     "short_snapshot": 165_772,
 }
 
@@ -2282,8 +2283,8 @@ def _with_quarter_and_ltm(raw: str) -> str:
 def test_a_cp1_answer_following_the_period_sentence_passes_the_check(tmp_path):  # G-28, G-29
     prepared, old, context = good_task(tmp_path, "CP-1")
     current = (prepared.directory / prepared.plan.instructions["CP-1"].path).read_bytes()
-    assert b"headed in the `Q1 2025` form" in current
-    assert b"Write an LTM period only in the Period table and Coverage data" in current
+    assert b"(`Q1 2025` form)" in current
+    assert b"do not head a statement column with an LTM period" in current
     task = dataclasses.replace(old, instructions=current)
     raw = answer(context, list(prepared.plan.layout.routes))
     text = _with_quarter_and_ltm(raw)

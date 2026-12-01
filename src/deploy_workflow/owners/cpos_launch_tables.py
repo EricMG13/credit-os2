@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal, localcontext
 from typing import Any, cast
 
 from deploy_workflow import confidence, method_scripts, method_scripts_cp2e
@@ -217,11 +217,12 @@ def _coverage_period_rule(module: str) -> str:
         return (
             "Use the exact Period labels and End dates of your Period table. "
             f"Use period kind from {', '.join(COVERAGE_PERIOD_KINDS)}. "
-            "Where the sources hold quarterly figures, give each quarter its own column in the "
-            "statements, headed in the `Q1 2025` form. Write an LTM period only in the Period "
-            "table and Coverage data (every field, gaps allowed), each with its period kind "
-            "(`Q` or `LTM`) and period end date. Do not write a period kind the sources do not "
-            "hold, and do not pad a column. "
+            "Head statement columns only with fiscal-year or quarter periods (`Q1 2025` form) "
+            "where the sources hold quarterly figures; do not head a statement column with an "
+            "LTM period. Write each period you state, an LTM period included, in the Period "
+            "table and in Coverage data (every field, gaps allowed) with its period kind "
+            "(`FY`, `Q` or `LTM`) and its period end date. A period kind the sources do not "
+            "hold is not written and no column is padded. "
         )
     if module == "CP-2":
         return (
@@ -1391,10 +1392,12 @@ class BridgeFlag:
 
     @property
     def text(self) -> str:
-        return (
-            f"{self.period}: {self.total} is written as {self.written:f} but Adjusted EBITDA and "
-            f"the written steps give {self.computed:f}."
+        basis = (
+            "Net Cash from Operating Activities and Capital Expenditures as written"
+            if self.total == _BRIDGE_ROWS["fcf"]
+            else "Adjusted EBITDA and the written steps"
         )
+        return f"{self.period}: {self.total} is written as {self.written:f} but {basis} give {self.computed:f}."
 
 
 def _bridge_number(cell: str) -> Decimal | None:
@@ -1416,42 +1419,71 @@ def _bridge_cells(text: str) -> tuple[list[str], dict[str, list[list[str]]]] | N
     return header, {n: [r for r in rows if r[0] == n] for n in names}
 
 
-def _bridge_adjusted(text: str) -> dict[str, list[str]]:
-    """Each Period's `EBITDA adjusted` values in the Coverage data (a repeat is two entries)."""
+def _bridge_adjusted(text: str) -> dict[str, list[tuple[str, str]]]:
+    """Each Period's `EBITDA adjusted` (Value, Unit) in the Coverage data (a repeat is two)."""
     table = heading_table(text, COVERAGE_HEADING)
-    if isinstance(table, str) or [c.casefold() for c in table[0][:3]] != [
+    if isinstance(table, str) or [c.casefold() for c in table[0][:4]] != [
         "field",
         "period",
         "value",
+        "unit",
     ]:
         return {}
-    found: dict[str, list[str]] = {}
+    found: dict[str, list[tuple[str, str]]] = {}
     for row in table[1]:
-        if row[0] == "EBITDA adjusted":
-            found.setdefault(row[1], []).append(row[2])
+        if row[0] == "EBITDA adjusted" and len(row) > 3:
+            found.setdefault(row[1], []).append((row[2], row[3]))
     return found
 
 
+_BRIDGE_ROW_UNIT = re.compile(r"([A-Z]{3}) (millions|thousands)", re.ASCII)
+_BRIDGE_MONEY_UNIT = re.compile(r"US\$m|[A-Z]{3}m", re.ASCII)
+
+
+def _bridge_scale(row_units: list[str], money_unit: str) -> int | None:
+    """How many of the statement rows' units make one of the Coverage money unit: 1 where every
+    row is in millions, 1,000 where every row is in thousands, of the money unit's currency.
+    None (the period is not checked) for a mixed, other or unreadable unit or another currency."""
+    if _BRIDGE_MONEY_UNIT.fullmatch(money_unit) is None:
+        return None
+    currency = "USD" if money_unit == "US$m" else money_unit[:3]
+    found = [_BRIDGE_ROW_UNIT.fullmatch(unit) for unit in row_units]
+    if any(f is None or f[1] != currency for f in found):
+        return None
+    scales = {1000 if cast(re.Match[str], f)[2] == "thousands" else 1 for f in found}
+    return scales.pop() if len(scales) == 1 else None
+
+
 def _bridge_period(
-    header: list[str], rows: dict[str, list[list[str]]], adjusted: dict[str, list[str]], label: str
+    header: list[str],
+    rows: dict[str, list[list[str]]],
+    adjusted: dict[str, list[tuple[str, str]]],
+    label: str,
 ) -> tuple[BridgeFlag, ...]:
-    """The flags of one period column, none unless all eight figures are numbers."""
+    """The flags of one period column, none unless all eight figures are numbers in a readable
+    unit of the Coverage money unit's currency."""
     column = header.index(label)
     cells = [rows[name] for name in _BRIDGE_ROWS.values()]
     stated = adjusted.get(label, [])
     if any(len(found) != 1 for found in cells) or len(stated) != 1:
         return ()
-    figures = [_bridge_number(found[0][column]) for found in cells]
-    start = _bridge_number(stated[0])
-    if start is None or any(figure is None for figure in figures):
+    if any(len(found[0]) != len(header) for found in cells):
         return ()
-    interest, taxes, wc, other, ocf, capex, fcf = (cast(Decimal, f) for f in figures)
-    ocf_sum = start - interest - taxes + wc + other
-    flags = []
-    if abs(ocf_sum - ocf) > BRIDGE_TOLERANCE:
-        flags.append(BridgeFlag(label, _BRIDGE_ROWS["ocf"], ocf_sum, ocf))
-    if abs(ocf + capex - fcf) > BRIDGE_TOLERANCE:
-        flags.append(BridgeFlag(label, _BRIDGE_ROWS["fcf"], ocf + capex, fcf))
+    per = _bridge_scale([found[0][-3] for found in cells], stated[0][1])
+    figures = [_bridge_number(found[0][column]) for found in cells]
+    start = _bridge_number(stated[0][0])
+    if per is None or start is None or any(figure is None for figure in figures):
+        return ()
+    # Wide enough that no cell the check reads (MAX_CELL characters) is rounded by the sums.
+    with localcontext(Context(prec=100)):
+        scaled = [cast(Decimal, f).scaleb(-3).normalize() if per == 1000 else f for f in figures]
+        interest, taxes, wc, other, ocf, capex, fcf = (cast(Decimal, f) for f in scaled)
+        ocf_sum = start - interest - taxes + wc + other
+        flags = []
+        if abs(ocf_sum - ocf) > BRIDGE_TOLERANCE:
+            flags.append(BridgeFlag(label, _BRIDGE_ROWS["ocf"], ocf_sum, ocf))
+        if abs(ocf + capex - fcf) > BRIDGE_TOLERANCE:
+            flags.append(BridgeFlag(label, _BRIDGE_ROWS["fcf"], ocf + capex, fcf))
     return tuple(flags)
 
 
