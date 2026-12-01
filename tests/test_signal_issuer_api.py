@@ -258,7 +258,11 @@ def test_only_the_owner_sets_changes_or_clears_the_library_link(svc, root):
     assert refused[0] == 403 and refused[2] == {"error": "only an admin can link an issuer"}
     assert rows(root, "SELECT COUNT(*) FROM issuers") == [(0,)]
     # A writer's create without a key (omitted, null or "") is fine.
-    for body in ({"name": "Alpha"}, {"name": "Beta", "libraryKey": None}, {"name": "Gamma", "libraryKey": ""}):
+    for body in (
+        {"name": "Alpha"},
+        {"name": "Beta", "libraryKey": None},
+        {"name": "Gamma", "libraryKey": ""},
+    ):
         assert svc.call("POST", "/api/issuers", body=body, cookie=cookie(WRITER))[0] == 200
     assert rows(root, "SELECT COUNT(*) FROM issuers") == [(3,)]
     assert svc.call("POST", "/api/issuers", body=link, cookie=cookie(OWNER))[0] == 200  # id 4
@@ -274,7 +278,9 @@ def test_only_the_owner_sets_changes_or_clears_the_library_link(svc, root):
     assert svc.call("POST", "/api/issuers/4/edit", body=same, cookie=cookie(WRITER))[0] == 200
     omitted = {"name": "Acme Again"}
     assert svc.call("POST", "/api/issuers/4/edit", body=omitted, cookie=cookie(WRITER))[0] == 200
-    assert rows(root, "SELECT name, library_key FROM issuers WHERE id=4") == [("Acme Again", "id:acme")]
+    assert rows(root, "SELECT name, library_key FROM issuers WHERE id=4") == [
+        ("Acme Again", "id:acme")
+    ]
     off = {"name": "Acme Again", "libraryKey": None}
     assert svc.call("POST", "/api/issuers/4/edit", body=off, cookie=cookie(OWNER))[0] == 200
     assert rows(root, "SELECT library_key FROM issuers WHERE id=4") == [(None,)]

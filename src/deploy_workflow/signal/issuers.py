@@ -495,10 +495,11 @@ def link_key(issuer: Issuer, library: Sequence[LibraryIssuer]) -> str | None:
     """The Library key `issuer` is linked to, or None (unmatched). An explicit ``library_key``
     wins, and the ``UNLINKED`` override leaves the issuer unmatched. Otherwise the first step that
     finds a Library issuer decides: CIK, then ticker, then an exact name or alias (case folded),
-    never a fuzzy match. A Library issuer whose CIK differs from the Signal issuer's CIK (both stated)
-    never links by ticker, name or alias (R17-30). A step that finds two Library issuers is ambiguous and leaves the issuer
-    unmatched. Signal holds no ticker field, so the ticker step reads the Signal issuer's aliases
-    (they hold the ticker a writer gave) against the Library's ticker, compared case folded."""
+    never a fuzzy match. A Library issuer whose CIK differs from the Signal issuer's (both stated)
+    never links by ticker, name or alias (R17-30). A step that finds two Library issuers is
+    ambiguous and leaves the issuer unmatched. Signal holds no ticker field, so the ticker step
+    reads the Signal issuer's aliases (they hold the ticker a writer gave) against the Library's
+    ticker, compared case folded."""
     return _linked(issuer, library)[0]
 
 

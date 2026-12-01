@@ -16,9 +16,10 @@ alias or CIK another issuer has, or the limit reached. The reader reads the snap
 `aliases` is a list of text; `cik` and `libraryKey` are text or null. On create, an absent key, null
 or "" is none. On edit, `name` is required and an ABSENT key keeps the stored value (a page that
 never sent `cik` cannot take it off, so it cannot pause an approved filing source by accident); an
-explicit null (or "", or `[]` for `aliases`) takes it off. Only the owner (the account Admin) sets,
-changes or clears `libraryKey` (D-17): a writer's key that differs from the stored one (none on
-create) is a 403 and nothing is written; the same or an absent key proceeds and the stored one stays.
+explicit null (or "", or `[]` for `aliases`) takes it off. Only the owner (the account Admin)
+sets, changes or clears `libraryKey` (D-17): a writer's key that differs from the stored one (none
+on create) is a 403 and nothing is written; the same or an absent key proceeds and the stored one
+stays.
 """
 
 from __future__ import annotations

@@ -218,7 +218,7 @@ def test_screens_without_a_notification_switch_are_not_evaluated(store: Store) -
 
 def test_two_evaluators_of_one_baseline_store_its_change_once(tmp_path: Path) -> None:
     """L2: two processes share one screens.db and both read the same baseline; the second to record
-    the move finds the stored baseline is no longer the one it evaluated against and stores nothing."""
+    the move finds the stored baseline is not the one it evaluated against and stores nothing."""
     one, two = Store(tmp_path), Store(tmp_path)
     made = _create(one, 1, notify={"membership": True})
     first = one.to_evaluate()[0]
