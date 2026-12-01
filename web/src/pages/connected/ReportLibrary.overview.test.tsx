@@ -208,15 +208,16 @@ it("heads every report page with the breadcrumb, the name, the sector line and q
   expect(facts.map((fact) => fact.textContent)).toEqual([
     "Synthetic test",
     "Full credit assessment",
-    expect.stringMatching(/^As of 31 Mar\w* 2026 · FY2025$/u),
+    "As of 31 Mar 2026 · FY25",
     "$m",
     "Moody's B1 · Negative",
     "Ratings entered at run start",
   ]);
   expect(within(header).queryByRole("link", { name: "Earlier runs" })).toBeNull();
-  expect(
-    within(header).getByRole("button", { name: "Switch run: Full · 31 Mar 2026" }),
-  ).toHaveAttribute("aria-expanded", "false");
+  expect(within(header).getByRole("button", { name: "Switch run: Full · Mar-26" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
   expect(within(header).getByRole("link", { name: "Run progress" })).toHaveAttribute(
     "href",
     "/run/acme",
@@ -236,24 +237,36 @@ it("heads every report page with the breadcrumb, the name, the sector line and q
   expect(within(header).queryByText(/acme-old|acmeKey|CP-6/)).toBeNull();
 });
 
-it("lists published runs by exact issuer key, with date, pathway, state and Changes destinations", async () => {
+it("lists this issuer’s runs and compares the pinned prior on the current report", async () => {
   const snap = snapshot();
+  const current = snap.workspace.runs.acmeKey;
   const prior = snap.workspace.runs.oldKey;
+  if (!current || !prior) throw new Error("Missing comparison fixtures");
+  prior.pathway = "lite_credit_assessment";
+  current.changes = {
+    pack: {
+      schema: "cpos-changes/4",
+      prior: { run: "acme-old", as_of: "2025-03-31", pathway: "lite_credit_assessment" },
+      current: { as_of: "2026-03-31", pathway: "credit_snapshot" },
+    },
+  };
   const duplicateFolder = { ...prior, folder: "duplicate-run" };
   Object.assign(snap.workspace.runs, {
     duplicate: duplicateFolder,
     duplicateAlias: duplicateFolder,
+    anotherDate: { ...prior, folder: "history-run", asOf: "2024-03-31" },
     sameName: { ...prior, folder: "different-issuer", issuerKey: "other", asOf: "2025-09-30" },
   });
   open("#overview", snap);
-  const trigger = await screen.findByRole("button", { name: "Switch run: Full · 31 Mar 2026" });
+  const trigger = await screen.findByRole("button", { name: "Switch run: Full · Mar-26" });
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   expect(trigger).toHaveAttribute("aria-expanded", "true");
   const menu = await screen.findByRole("menu", { name: /Switch run: Full/ });
-  const runItems = within(menu).getAllByRole("menuitem", { name: /Full credit assessment/ });
+  const runItems = within(menu).getAllByRole("menuitem", { name: /credit assessment/ });
   expect(runItems.map((item) => [item.getAttribute("href"), item.textContent])).toEqual([
     ["/report/acme#overview", "Full credit assessment31 Mar 2026Finished · This run"],
-    ["/report/acme-old#overview", "Full credit assessment31 Mar 2025Finished"],
+    ["/report/acme-old#overview", "Lite credit assessment31 Mar 2025Finished"],
+    ["/report/history-run#overview", "Lite credit assessment31 Mar 2024Finished"],
   ]);
   expect(within(menu).getByRole("menuitem", { name: "All runs of this issuer" })).toHaveAttribute(
     "href",
@@ -263,11 +276,21 @@ it("lists published runs by exact issuer key, with date, pathway, state and Chan
     key: "ArrowRight",
   });
   const compare = await screen.findByRole("menu", { name: /Compare with/ });
+  expect(within(compare).getAllByRole("menuitem")).toHaveLength(1);
   expect(
-    within(compare)
-      .getAllByRole("menuitem")
-      .map((item) => item.getAttribute("href")),
-  ).toEqual(["/report/acme#changes", "/report/acme-old#changes"]);
+    within(compare).getByRole("menuitem", {
+      name: "Lite credit assessment, 31 Mar 2025, Finished",
+    }),
+  ).toHaveAttribute("href", "#changes");
+});
+
+it("keeps run navigation available when no comparison was published", async () => {
+  open("#overview");
+  const trigger = await screen.findByRole("button", { name: "Switch run: Full · Mar-26" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const menu = await screen.findByRole("menu", { name: /Switch run: Full/ });
+  expect(within(menu).queryByRole("menuitem", { name: "Compare with…" })).toBeNull();
+  expect(within(menu).getAllByRole("menuitem", { name: /Full credit assessment/ })).toHaveLength(2);
 });
 
 it("draws the sections as one segmented control, Calendar included and current where open", async () => {
