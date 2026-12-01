@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import sys
 import time
 import traceback
 import zipfile
@@ -21,7 +22,7 @@ import pytest
 from openpyxl import Workbook
 from rv_book_workbook import build_rv_book
 
-from deploy_workflow import market_file
+from deploy_workflow import market_file, rv_book
 from deploy_workflow.market_file import MarketFileError
 from deploy_workflow.rv_book import (
     ISSUER_HEADERS,
@@ -345,16 +346,14 @@ def test_a_cell_reference_that_is_not_ascii_raises_market_file_error():
         parse_rv_book(raw, read_at=ONE)
 
 
-def test_many_header_rows_with_data_between_read_within_a_small_budget():
+def test_many_header_rows_with_data_between_each_read_their_own_rows():
     rows = []
     for block in range(1000):
         top = block * 21 + 1
         rows.append(raw_row(top, ["Rating", "# Issuers", "Bid"]))
         rows.extend(raw_row(top + k, ["Ba2", "4", "99.5"]) for k in range(1, 21))
     raw = raw_book("".join(rows))
-    started = time.perf_counter()
     tab = parse_rv_book(raw, read_at=ONE).tab("t")
-    assert time.perf_counter() - started < 2
     assert len(tab.sector_averages) == 1000
     assert all(len(block.rows) == 20 for block in tab.sector_averages)
 
@@ -478,3 +477,124 @@ def test_the_path_messages_say_what_was_refused(tmp_path: Path, monkeypatch: pyt
         market_file.validate_rv_book_path(real)
     assert str(unreadable.value) == "Market file path could not be read."
     assert unreadable.value.__cause__ is None and unreadable.value.__suppress_context__
+
+
+# --- fix round 2 ---------------------------------------------------------------------------------
+
+
+def test_a_million_digit_date_cell_is_not_read_as_a_number_or_a_date():
+    from deploy_vii.inputs import portfolio_export
+
+    text = "9" * 1_000_000
+    cell = portfolio_export.Cell(text, numeric=True, date_format=True)
+    started = time.perf_counter()
+    assert rv_book._value("Maturity", cell) == RvValue(None, token=text)
+    assert rv_book._value("Company", cell) == RvValue(text)
+    assert rv_book._value("Bid", cell) == RvValue(None, token=text)
+    assert time.perf_counter() - started < 1
+    plain = portfolio_export.Cell(text, numeric=True)
+    assert rv_book._value("Bid", plain) == RvValue(None, token=text)
+    assert time.perf_counter() - started < 1
+
+
+def test_a_million_digit_cell_in_a_workbook_reads_without_a_number_or_a_date():
+    text = "9" * 1_000_000
+    for letter, expected in (("N", RvValue(None, token=text)), ("A", RvValue(text))):
+        row = first_row(styled_row(letter, text, 1))
+        found = [v for v in row.values.values() if text in (v.value, v.token)]
+        assert found == [expected]
+
+
+@pytest.mark.parametrize("lexeme", ["1E+400", "1E-330"])
+def test_a_percent_cell_outside_the_double_range_is_not_supplied(lexeme: str):
+    row = first_row(styled_row("Q", lexeme, 2))
+    assert row.values["Δ1D"] == RvValue(None, token=lexeme)
+
+
+TEXT_COLUMNS = (
+    "Company",
+    "Borrower Name",
+    "Core Business Description",
+    "Sub-Sector",
+    "Sub-Group",
+    "Public/Private",
+    "Bloomberg ID",
+    "FIGI",
+    "Loan Type",
+    "Ranking",
+    "Ratings",
+)
+
+
+@pytest.mark.parametrize("token", ["#N/A N/A", "#N/A Field Not Applicable", "#NA"])
+def test_a_not_available_token_in_any_text_column_is_never_supplied(token: str):
+    canonical = {"Bloomberg ID": "Bloomberg", "Ratings": "Rating"}
+    for name in TEXT_COLUMNS:
+        row = parse_rv_book(one_row(**{name: token}), read_at=ONE).tab("tab").rows[0]
+        assert row.values[canonical.get(name, name)] == RvValue(None, token=token), name
+
+
+@pytest.mark.parametrize("token", ["#N/A N/A", "#N/A Field Not Applicable"])
+def test_a_not_available_token_in_a_bics_column_is_never_supplied(token: str):
+    heads = [*WRITTEN, "BICS_LEVEL_1_SECTOR_NAME", "BICS_LEVEL_2_INDUSTRY_GROUP_NAME"]
+    rows = table({**SAMPLE, heads[-1]: token, heads[-2]: token}, header=heads)
+    row = parse_rv_book(mini({"tab": rows}), read_at=ONE).tab("tab").rows[0]
+    assert row.values[heads[-1]] == RvValue(None, token=token)
+    assert row.values[heads[-2]] == RvValue(None, token=token)
+
+
+def test_a_slash_keeps_a_not_available_composite_as_text():
+    for text in ("#N/A N/A / B-", "#N/A / B-"):
+        row = parse_rv_book(one_row(Ratings=text), read_at=ONE).tab("tab").rows[0]
+        assert row.values["Rating"] == RvValue(text)
+
+
+class CountingRows(list):  # type: ignore[type-arg]
+    """Rows that count the elements copied out by slicing."""
+
+    copied = 0
+
+    def __getitem__(self, index: Any) -> Any:
+        found = super().__getitem__(index)
+        if isinstance(index, slice):
+            type(self).copied += len(found)
+        return found
+
+
+def header_rows(count: int, spans: int, *, data: int = 0) -> CountingRows:
+    from deploy_vii.inputs.portfolio_export import Cell
+
+    width = [Cell("Rating"), Cell("# Issuers"), Cell("")]
+    rows = CountingRows()
+    for number in range(1, count + 1):
+        rows.append((number, [*(cell for _ in range(spans) for cell in width)]))
+    for number in range(count + 1, count + data + 1):
+        rows.append((number, [Cell("x")]))
+    return rows
+
+
+def work(rows: CountingRows) -> tuple[int, int]:
+    """Profile events (Python and C calls) of reading the tab, and the elements sliced."""
+    calls = 0
+
+    def count(frame: Any, event: str, arg: Any) -> None:
+        nonlocal calls
+        calls += event in ("call", "c_call")
+
+    CountingRows.copied = 0
+    sys.setprofile(count)
+    try:
+        rv_book._tab("t", rows, ONE)
+    finally:
+        sys.setprofile(None)
+    return calls, CountingRows.copied
+
+
+@pytest.mark.parametrize(("rows", "spans"), [(200, 1), (20, 50)])
+def test_the_header_scan_grows_linearly_with_the_headers_and_copies_no_rows(rows: int, spans: int):
+    small, copied_small = work(header_rows(rows, spans))
+    double_rows, copied_rows = work(header_rows(rows * 2, spans))
+    double_spans, copied_spans = work(header_rows(rows, spans * 2))
+    assert copied_small == copied_rows == copied_spans == 0
+    assert double_rows < small * 2.5
+    assert double_spans < small * 2.5

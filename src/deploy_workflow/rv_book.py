@@ -147,7 +147,8 @@ _ERROR_CODES = frozenset(
         "#PYTHON!",
     }
 )
-_NOT_AVAILABLE = re.compile(r"#N/?A(?: [A-Za-z. ]+)?", re.IGNORECASE)
+_NOT_AVAILABLE = re.compile(r"#N/?A(?: (?:N/A|[A-Za-z.]+))*", re.IGNORECASE)
+_MAX_LEXEME = 40  # a longer numeric text is never read as a number or a date
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]{1,3})?")
 _PARSE_ERRORS = (
     BadZipFile,
@@ -242,6 +243,7 @@ class _Header:
     stop: int
     columns: tuple[tuple[int, str, str], ...]  # position, canonical name, as written
     texts: frozenset[str]  # folded text of every cell in the span
+    limit: int = _NO_LIMIT  # the row of the next header over these columns
 
 
 def _at(cells: Sequence[workbook.Cell], position: int) -> workbook.Cell:
@@ -252,8 +254,13 @@ def _is_error(text: str) -> bool:
     return text.upper() in _ERROR_CODES or _NOT_AVAILABLE.fullmatch(text) is not None
 
 
+def _bounded(text: str) -> bool:
+    """A plain decimal short enough to read as a number or a date serial."""
+    return len(text) <= _MAX_LEXEME and _DECIMAL.fullmatch(text) is not None
+
+
 def _shown(cell: workbook.Cell) -> str:
-    if (cell.date_format or cell.percent_format) and not _DECIMAL.fullmatch(cell.text):
+    if (cell.date_format or cell.percent_format) and not _bounded(cell.text):
         return cell.text
     if cell.date_format:
         day = workbook.read_date(cell)
@@ -262,13 +269,14 @@ def _shown(cell: workbook.Cell) -> str:
 
 
 def _number(cell: workbook.Cell) -> RvValue:
-    if cell.date_format or (cell.percent_format and not _DECIMAL.fullmatch(cell.text)):
+    if cell.date_format or not _bounded(cell.text):
         return RvValue(None, token=cell.text)
-    shown = workbook.percent_text(cell.text, None) if cell.percent_format else cell.text
-    shown = shown.removesuffix("%") if cell.percent_format else shown
-    if _DECIMAL.fullmatch(shown):
-        return RvValue(Decimal(shown))
-    return RvValue(None, token=cell.text)
+    if not cell.percent_format:
+        return RvValue(Decimal(cell.text))
+    shown = workbook.percent_text(cell.text, None)
+    if not shown.endswith("%"):  # outside a double's range: not a percentage as shown
+        return RvValue(None, token=cell.text)
+    return RvValue(Decimal(shown.removesuffix("%")))
 
 
 def _value(name: str, cell: workbook.Cell) -> RvValue:
@@ -279,7 +287,7 @@ def _value(name: str, cell: workbook.Cell) -> RvValue:
     if name in _NUMERIC:
         return _number(cell)
     if name == "Maturity":
-        bounded = not cell.date_format or _DECIMAL.fullmatch(cell.text) is not None
+        bounded = not cell.date_format or _bounded(cell.text)
         day = workbook.read_date(cell) if bounded else None
         return RvValue(None, token=cell.text) if day is None else RvValue(day)
     return RvValue(_shown(cell))
@@ -333,28 +341,39 @@ def _headers(rows: workbook.Rows) -> list[_Header]:
     return found
 
 
-def _header_line(header: _Header) -> int:
-    return header.number
-
-
 def _row_line(row: tuple[int, list[workbook.Cell]]) -> int:
     return row[0]
 
 
-def _body(
-    rows: workbook.Rows, header: _Header, later: Sequence[_Header]
-) -> list[tuple[int, list[workbook.Cell]]]:
-    """The rows under a header: to the first blank row within its span, the next header row whose
-    columns overlap this one's, or the sheet end. `later` holds the headers by row number."""
-    first = bisect_right(later, header.number, key=_header_line)
-    limit = next(
-        (h.number for h in later[first:] if h.start < header.stop and header.start < h.stop),
-        _NO_LIMIT,
-    )
+def _limited(headers: list[_Header]) -> list[_Header]:
+    """The headers, each with the row of the next header over any of its columns, in one pass
+    from the bottom: `nearest` holds each column's nearest later header row."""
+    nearest: dict[int, int] = {}
+    limits = [_NO_LIMIT] * len(headers)
+    end = len(headers)
+    while end:
+        start = end - 1
+        while start and headers[start - 1].number == headers[end - 1].number:
+            start -= 1
+        for index in range(start, end):
+            span = range(headers[index].start, headers[index].stop)
+            limits[index] = min(
+                (nearest.get(column, _NO_LIMIT) for column in span), default=_NO_LIMIT
+            )
+        for header in headers[start:end]:
+            nearest.update(dict.fromkeys(range(header.start, header.stop), header.number))
+        end = start
+    return [replace(header, limit=limit) for header, limit in zip(headers, limits, strict=True)]
+
+
+def _body(rows: workbook.Rows, header: _Header) -> list[tuple[int, list[workbook.Cell]]]:
+    """The rows under a header: to the first blank row within its span, the next header row over
+    its columns, or the sheet end."""
     found: list[tuple[int, list[workbook.Cell]]] = []
     expected = header.number + 1
-    for number, cells in rows[bisect_right(rows, header.number, key=_row_line) :]:
-        if number >= limit or number != expected:
+    for index in range(bisect_right(rows, header.number, key=_row_line), len(rows)):
+        number, cells = rows[index]
+        if number >= header.limit or number != expected:
             break
         if not any(_at(cells, i).text for i in range(header.start, header.stop)):
             break
@@ -377,13 +396,12 @@ def _block(
     title: str,
     rows: workbook.Rows,
     header: _Header,
-    headers: Sequence[_Header],
     names: Sequence[str],
 ) -> Block:
     columns = _first_columns(header, names)
     body = tuple(
         MappingProxyType({name: _value(name, _at(cells, pos)) for pos, name, _ in columns})
-        for _, cells in _body(rows, header, headers)
+        for _, cells in _body(rows, header)
     )
     found = tuple(name for _, name, _ in columns)
     return Block(
@@ -407,9 +425,7 @@ def _header_problem(header: _Header) -> str | None:
     return None
 
 
-def _issuer_rows(
-    title: str, rows: workbook.Rows, header: _Header, headers: Sequence[_Header]
-) -> tuple[RvRow, ...]:
+def _issuer_rows(title: str, rows: workbook.Rows, header: _Header) -> tuple[RvRow, ...]:
     columns = _first_columns(header, _TABLE_NAMES)
     return tuple(
         RvRow(
@@ -417,20 +433,16 @@ def _issuer_rows(
             number,
             MappingProxyType({name: _value(name, _at(cells, pos)) for pos, name, _ in columns}),
         )
-        for number, cells in _body(rows, header, headers)
+        for number, cells in _body(rows, header)
     )
 
 
 def _tab(title: str, rows: workbook.Rows, read_at: datetime) -> TabRead:
-    headers = _headers(rows)
+    headers = _limited(_headers(rows))
     averages = tuple(
-        _block(title, rows, h, headers, SECTOR_AVERAGE_COLUMNS)
-        for h in headers
-        if h.kind == "sector"
+        _block(title, rows, h, SECTOR_AVERAGE_COLUMNS) for h in headers if h.kind == "sector"
     )
-    indexes = tuple(
-        _block(title, rows, h, headers, INDEX_COLUMNS) for h in headers if h.kind == "index"
-    )
+    indexes = tuple(_block(title, rows, h, INDEX_COLUMNS) for h in headers if h.kind == "index")
     issuers = [h for h in headers if h.kind == "issuer"]
     notes = tuple(f"second issuer table at line {h.number} not read" for h in issuers[1:])
     result = NO_ISSUER_TABLE
@@ -446,7 +458,7 @@ def _tab(title: str, rows: workbook.Rows, read_at: datetime) -> TabRead:
             result = problem
         else:
             result = READ
-            found = _issuer_rows(title, rows, first, headers)
+            found = _issuer_rows(title, rows, first)
             shown = {name: written for _, name, written in _first_columns(first, _TABLE_NAMES)}
     stamp = read_at if result == READ else None
     return TabRead(
