@@ -41,6 +41,13 @@ function tableRows(markdown: string, heading: string): string[][] {
   return rows.slice(2);
 }
 
+/** One cell of a table row; a short row fails the test rather than reading as a blank. */
+function cell(row: readonly string[], at: number): string {
+  const value = row[at];
+  if (value === undefined) throw new Error(`row has no cell ${String(at)}: ${row.join(" | ")}`);
+  return value;
+}
+
 describe("periodKinds", () => {
   it.each(CASES.map((c, i) => [i, c] as const))("case %i", (_i, { periods, kinds }) => {
     expect(periodKinds(periods)).toEqual(kinds);
@@ -51,13 +58,13 @@ describe("periodKinds", () => {
   it("reads the Northbridge proof's written period kinds", () => {
     const written = tableRows(handoff, "Coverage data")
       .filter((row) => row[0] === "period kind")
-      .map((row) => ({ label: row[1], kind: row[2] }));
+      .map((row) => ({ label: cell(row, 1), kind: cell(row, 2) }));
     expect(written.length).toBeGreaterThan(0);
     expect(periodKinds(written)).toEqual(["FY"]);
   });
 
   it("reads the Northbridge proof's labels alone", () => {
-    const labels = tableRows(handoff, "Period table").map((row) => ({ label: row[0] }));
+    const labels = tableRows(handoff, "Period table").map((row) => ({ label: cell(row, 0) }));
     expect(labels.length).toBeGreaterThan(0);
     expect(periodKinds(labels)).toEqual(["FY"]);
   });
