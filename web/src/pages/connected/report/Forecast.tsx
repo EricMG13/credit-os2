@@ -27,7 +27,6 @@ import {
   gridOf,
 } from "../visuals/LegacyForecast";
 import { canCompareLeverage, LeveragePath } from "../visuals/ForecastPath";
-import { RunCharts } from "./RunCharts";
 import { ForecastStatement } from "../visuals/ForecastStatement";
 import { PublishedSource } from "./PublishedTrace";
 import {
@@ -933,13 +932,6 @@ export function Forecast({
             }}
           />
         )}
-        <div
-          id="forecast-run-charts"
-          tabIndex={-1}
-          className="cs-mod-card min-w-0 scroll-mt-4 rounded-ds-lg border border-border-subtle bg-surface-card p-5 focus:outline-2 focus:outline-offset-2 focus:outline-focus sm:p-6 lg:col-span-12"
-        >
-          <RunCharts view={view} folder={run.folder} />
-        </div>
       </Bento>
     </div>
   );
