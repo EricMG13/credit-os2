@@ -45,7 +45,7 @@ def plain(tmp_path_factory: pytest.TempPathFactory) -> Any:
     return read(build_rv_book(tmp_path_factory.mktemp("rv") / "book.xlsx"))
 
 
-# --- 1. Rows read ----------------------------------------------------------------------------------
+# --- 1. Rows read
 
 
 def test_each_issuer_tab_reads_its_rows_and_the_book_reads_171(plain: Any):
@@ -94,7 +94,7 @@ def test_the_first_software_row_reads_as_the_brief_lists(plain: Any):
     assert {name: first.values[name] for name in expected} == expected
 
 
-# --- 3. A real zero --------------------------------------------------------------------------------
+# --- 3. A real zero
 
 
 def test_aurmiums_zero_changes_are_zero_and_supplied(plain: Any):
@@ -108,7 +108,7 @@ def test_aurmiums_zero_changes_are_zero_and_supplied(plain: Any):
         assert row.values[name].value is not None
 
 
-# --- 4. Dirty tokens -------------------------------------------------------------------------------
+# --- 4. Dirty tokens
 
 
 def test_every_dirty_token_cell_reads_not_supplied_with_its_token(plain: Any):
@@ -153,7 +153,7 @@ def test_formula_cells_read_their_saved_values_not_their_formulas(tmp_path: Path
     assert formulas.tab("software").rows == plain.tab("software").rows
 
 
-# --- 6. Header change keeps the last good rows -----------------------------------------------------
+# --- 6. Header change keeps the last good rows
 
 
 def test_a_changed_header_keeps_the_first_read_for_that_tab_only(tmp_path: Path):
@@ -206,7 +206,7 @@ def test_a_renamed_company_header_reads_missing_company_and_keeps_rows(tmp_path:
     assert merged.header_changes() == ("header changed: software, missing Company",)
 
 
-# --- 7. Index statistics ---------------------------------------------------------------------------
+# --- 7. Index statistics
 
 
 def test_index_statistics_hold_four_rows_inside_the_schema_bounds(plain: Any):
@@ -235,7 +235,7 @@ def test_index_statistics_hold_four_rows_inside_the_schema_bounds(plain: Any):
             )
 
 
-# --- 8. Sector averages ----------------------------------------------------------------------------
+# --- 8. Sector averages
 
 
 @pytest.mark.parametrize("sector", list(ISSUER_SHEETS))
@@ -283,7 +283,7 @@ def test_a_ratings_block_beside_the_table_does_not_join_it(tmp_path: Path):
     assert tab.sector_averages[0].line == 1
 
 
-# --- A-M3: error-typed cells -----------------------------------------------------------------------
+# --- A-M3: error-typed cells
 
 
 def test_an_error_cell_and_a_formula_saving_an_error_read_not_supplied_with_the_text(
