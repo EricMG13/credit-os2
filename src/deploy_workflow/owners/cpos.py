@@ -424,7 +424,7 @@ def _retain_cash_bridge(task: HandoffTask, response: bytes, note: Path) -> None:
         return
     try:
         _write_cash_bridge_note(text, note)
-    except Exception:  # noqa: BLE001 - the S7 T1 documented fail-open, logged below
+    except Exception:  # the S7 T1 documented fail-open, logged below
         # The one fail-open of this flag (owner's interim rule, S7 brief T1): the record is an
         # aid, so a fault in it must not lose the paid response that is put next. It is logged
         # with its traceback and the module goes on without a note.

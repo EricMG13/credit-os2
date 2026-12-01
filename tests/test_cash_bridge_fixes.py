@@ -11,14 +11,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from cash_bridge_helper import A, C, one  # noqa: E402
-from test_cpos_cash_bridge_record import Launch, accepted, answer_of, fresh, notes  # noqa: E402
+from cash_bridge_helper import A, C, one
+from test_cpos_cash_bridge_record import Launch, accepted, answer_of, fresh, notes
 
-from deploy_workflow.owners import cpos, cpos_launch  # noqa: E402
-from deploy_workflow.owners.cpos import HandoffTask  # noqa: E402
-from deploy_workflow.owners.cpos_launch_review import _review_lines  # noqa: E402
-from deploy_workflow.run_start import submissions as sub  # noqa: E402
-from deploy_workflow.owners.cpos_launch_tables import cash_bridge_flags  # noqa: E402
+from deploy_workflow.owners import cpos, cpos_launch
+from deploy_workflow.owners.cpos import HandoffTask
+from deploy_workflow.owners.cpos_launch_review import _review_lines
+from deploy_workflow.owners.cpos_launch_tables import cash_bridge_flags
+from deploy_workflow.run_start import submissions as sub
 
 BRIDGE_KEYS = ("interest", "taxes", "wc", "other", "ocf", "capex", "fcf")
 
