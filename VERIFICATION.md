@@ -970,12 +970,7 @@ focus and blur. The marker and row still receive their own activation callbacks.
   from search extracts where the report says so. `confidence-review` was a self-check of the
   measures against the prepared instructions; `rewrite-tournament` was not run (one small tool).
 
-## 2026-11-25 — Offline replay
-
-- PR 97 verified 75 TransDigm views across 15 module pages and Forecast. The final integrated web suite passed 8,939 checks. Git history retains the detailed run and test record.
-- The written downside interest basis differs from the calculation grid. Preserve both figures and trace their separate inputs.
-
-## 2026-12-01 — Redo R09 financial modules
+## 2026-12-01 — Redo R09 · Financial foundation
 
 - N-61 and N-62 hold the fixed Financial foundation, Earnings changes, Earnings quality and Peer benchmark checks. Reference `7b28a3b86` on `c79c8e4ca` passed 752 tests, 48 Chrome and Edge views and eight Kit matches. The panes retained source units, periods, zero and gaps. USD 0.
 
@@ -989,3 +984,7 @@ focus and blur. The marker and row still receive their own activation callbacks.
 
 - Redo N-64 through N-70 record the case control, assumptions, lender grid, written forecast, cash waterfall, stress thresholds and Downside layout. Reference `52d599558` on `c3fb7f669` passed 511 tests and 12 paired Chrome and Edge checks. Its 12 broader test failures reproduced on the base. Eight Kit captures match. USD 0.
 - Forecast keeps written and calculated figures on their own bases. Downside and What breaks share compatible thresholds. The Forward credit model and the combined M2 owner review remain pending.
+
+## 2026-12-01 — Redo R14 market settings
+
+- R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.
