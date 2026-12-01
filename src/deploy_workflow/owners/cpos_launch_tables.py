@@ -191,6 +191,18 @@ LEGAL_COVERAGE_PERIOD_RULE = (
     "are gaps with the gate reason. "
 )
 
+LEGAL_NO_CAPACITY_PERIOD_RULE = (
+    "Use one Period for the current assessment. Covenant testing and capacity are outside "
+    "this analysis scope. Give the tightest test, its level and headroom (Unit x) and both "
+    "basket capacity fields as gaps that give this reason. State MFN and each named blocker "
+    "only from this scope's evidence, else give gaps. "
+)
+
+
+def _capacity_in_scope(phases: Sequence[str]) -> bool:
+    """CP-4's covenant tests, chart and T4C.5 baskets belong to Covenant capacity (CP-4A)."""
+    return not phases or "CP-4A" in phases
+
 
 def _coverage_period_rule(module: str) -> str:
     if module == "CP-1":
@@ -226,7 +238,7 @@ def _coverage_period_rule(module: str) -> str:
     return "Use the stated period of your finding or the current period with an explicit gap. "
 
 
-def coverage_instructions(module: str) -> str:
+def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
     fields = _coverage_fields(module)
     if fields is None:
         return ""
@@ -252,7 +264,11 @@ def coverage_instructions(module: str) -> str:
             "Required fields"
         )
     if module == "CP-4":
-        period_rule = LEGAL_COVERAGE_PERIOD_RULE
+        period_rule = (
+            LEGAL_COVERAGE_PERIOD_RULE
+            if _capacity_in_scope(phases)
+            else LEGAL_NO_CAPACITY_PERIOD_RULE
+        )
         fields = {**fields, **dict.fromkeys((LEGAL_LEVEL, LEGAL_HEADROOM), "test unit")}
         count = (
             "For each named blocker write one `blocker (Name)` row, Unit `yes/no`, "
@@ -289,9 +305,16 @@ def coverage_instructions(module: str) -> str:
     )
 
 
-def split_cell_instructions(module: str) -> str:
+def split_cell_instructions(module: str, phases: Sequence[str] = ()) -> str:
     if module == "CP-3":
         return f"{SPLIT_CELLS_PIN}. {cpos_security_tables.INSTRUCTIONS}\n\n"
+    if module == "CP-4" and not _capacity_in_scope(phases):
+        return (
+            f"{SPLIT_CELLS_PIN}. Covenant capacity is outside this analysis scope. In Findings "
+            f"write one `### {LEGAL_BASKETS_HEADING}` table headed "
+            f"`| {' | '.join(LEGAL_BASKETS_COLUMNS)} |` with one row named {NO_ASSESSED_BASKET} "
+            "and `Not supplied: <reason>` in every other cell.\n\n"
+        )
     if module == "CP-4":
         return (
             f"{SPLIT_CELLS_PIN}. In Findings write one `### {LEGAL_BASKETS_HEADING}` "
