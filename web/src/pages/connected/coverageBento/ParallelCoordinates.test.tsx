@@ -33,8 +33,7 @@ describe("ParallelCoordinates", () => {
       axes: AXES,
       lines: [line("x", "1", "5"), line("y", "2", "6"), line("z", null, "#N/A N/A")],
     };
-    const lines = [...props.lines.slice(0, 2), { ...line("z", null, null) }];
-    const { container } = render(<ParallelCoordinates {...props} lines={lines} />);
+    const { container } = render(<ParallelCoordinates {...props} />);
     expect(container.querySelectorAll("path[data-issuer]")).toHaveLength(2);
     expect(container.querySelector("path[data-issuer='z']")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Table" }));
