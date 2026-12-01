@@ -894,8 +894,7 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - Checked: `tools/quality_gate.py` exit 0; `tests/test_instruction_metrics.py` 3 passed, expected
   values counted by hand from a literal text. The tool's deep and lite totals (1,815,970 and
   677,194 characters) equal `tools/cp1_check_proof.py --instructions` on the same tree.
-- Corrected while checking: a first count of unsent reference files (347) was wrong; they are
-  sections of bundles that are sent. The measure now excludes them (5, all CP-0).
+- Corrected while checking: a first count of unsent reference files (347) was wrong; they are sections of bundles that are sent. The measure now excludes them (5, all CP-0).
 - Offline stage of the trial (third pass): `tools/instruction_trial.py` and
   `tests/test_instruction_trial.py` (5 passed; gate exit 0), four restructured method texts under
   `trial/arms/C/` written by agents, and `offline/` results. Groups A, B and C of CP-3, CP-4, CP-5
@@ -997,3 +996,4 @@ focus and blur. The marker and row still receive their own activation callbacks.
 
 - Fixed ranked findings, transmission and outlook slots from tested `370d6e6ed` on `19c34c417`. The retained TransDigm and synthetic Northbridge reports passed source, keyboard and layout checks in Chrome and Edge. The eight captures match the approved Kit. Redo N-63. USD 0.
 - N-76 verified Business & governance revenue mix at `5055770ce` on `b9698b811`. 96 tests and 12 offline Chrome and Edge checks covered reconciled segments, estimated end markets, YoY, written gaps and source focus. Eight Kit captures matched. USD 0. Corporate structure, capital allocation and operating-model work remains open.
+- N-77 verified Capital allocation at `712e36a4f` on `d2df20412`. 100 tests and 12 offline browser checks covered the 24-month axis, exact LTM source totals, missing values, October events beyond the September cutoff, and narrow-card layout. Eight Kit captures matched. USD 0.
