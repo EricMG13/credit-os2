@@ -1,9 +1,9 @@
 # Credit OS2 development coordinator
 Revised operating specification · 27 November 2026 · pilot scope is software development in EricMG13/credit-os2. CP-OS continues to own paid issuer workflows. Project policy applies to the development coordinator in the initiating Claude, Codex, or Gemini (Antigravity) session.
 
-Use subscription access for development workers and reviewers. Use Astra at medium effort on
+Use subscription access by default for development workers and reviewers. Use Astra at medium effort on
 Codex, Fable at medium effort on Claude, and the `GEMINI.md` Gemini model ladder on Antigravity
-when those clients are selected. If the approved subscription route cannot be verified or has no
+when those clients are selected. If the approved route cannot be verified or has no
 capacity, queue that work and report the reason.
 
 ## The user contract
@@ -48,6 +48,26 @@ Pilot defaults require owner approval with the plan. At ten eligible first revie
 Use one coordinator-owned durable run record available to the executing client. Stamp each transition with run ID, event ID, decision revision, expected prior state and attempt ID. A single atomic conditional update accepts the transition once. The owner account and run must match. “Explain” has no state transition. A duplicate reply returns its previous result. A conflicting reply to an old decision shows the current choice. Bind each worker to the approved spec/plan pair and its dependencies. On redirect, pause or cancel affected writers, advance the decision revision and reject late results at integration. Reuse unaffected work after checking its assumptions. On restart reconcile leases, Git and open checks before retrying. If clients cannot share these semantics, keep one authoritative client for that run.
 
 The approval card names a wall-clock deadline, per-attempt time limit, maximum parallel workers and monetary limit or approved unmetered route. Proposed pilot ceiling is four active workers per project, with one slot available for verification or recovery and at most two independent builders per feature. Atomically reserve headroom across concurrent runs before dispatch, including reviews, retries and model experiments. Reconcile actual usage once and release unused reservations. A missing price needs an approved upper bound or an explicitly authorized unmetered route. Expired or interrupted calls retain a conservative reservation until reconciled. At timeout cancel where supported, checkpoint the branch and try a bounded alternative only if capacity remains.
+
+### Metered dispatch exception for `redo`
+
+The exception applies only to new native GPT subagents in the `redo` OpenChamber coordination
+task. The only allowed route is the OpenAI API model `openai/gpt-6.2-sol-ultrafast` at `high`.
+It never changes the model of a running session or the route for separate builder sessions.
+Before dispatch:
+
+1. Use a fresh coordinator session on main after this amendment is merged. Reconcile it with
+   the existing `redo` ledger and show approval of the amended plan, exact route, total USD cap
+   and per-attempt USD cap. Keep the existing deadline, concurrency ceiling, and fix limits.
+2. Verify the provider, model, effort, actual billing mode and a metered ledger path that
+   atomically reserves the maximum charge before dispatch. The approved cap must cover every
+   attempt, including review, retry, and any calls billed after a timeout. An attempt count is
+   not a monetary limit, and the subscription-only ledger path cannot authorize metered work.
+3. Keep the API key in the launching environment. Never copy it into a work order, repository,
+   ledger, or log. No paid issuer runs are approved by this exception.
+4. Reconcile the billed usage to the reserved amount. Keep unreconciled reservations held.
+   Fail closed if spend, identity or available headroom cannot be verified. Queue the work
+   instead of falling back to a different route.
 
 | Situation | Who acts and when |
 |---|---|

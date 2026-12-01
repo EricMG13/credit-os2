@@ -144,10 +144,16 @@ Record confirmed finding and repair evidence, resolved model/effort, scope, time
 cost against the existing run. Treat unknown or mixed causation as ungraded for route changes.
 Apply only model routes within approved bounds and qualified for that client and environment.
 
-Use subscription access for development workers and reviewers. Use Astra at medium effort on
+Use subscription access by default for development workers and reviewers. Use Astra at medium effort on
 Codex, Fable at medium effort on Claude, and the `GEMINI.md` Gemini model ladder on Antigravity
-when those clients are selected. If the approved subscription route cannot be verified or has no
+when those clients are selected. If the approved route cannot be verified or has no
 capacity, queue that work and report the reason.
+
+For `redo` only, a fresh OpenChamber coordinator on a revision that includes the merged
+amendment may dispatch new native GPT subagents through the OpenAI API at
+`openai/gpt-6.2-sol-ultrafast#high`, subject to the specification's metered-dispatch requirements.
+Until those requirements are verified, keep this route queued. This exception does not change
+existing builder routes, any other project's defaults, or paid issuer-run approvals.
 
 ### Launching workers from a Codex chat
 
