@@ -500,6 +500,51 @@ def test_stream_without_a_completed_event_keeps_the_hold(tmp_path: Path) -> None
     assert rows[0]["actual"] is None
 
 
+def test_local_function_call_history_is_forwarded_and_settled(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+
+    seen: dict[str, object] = {}
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        seen["body"] = body
+        return 200, {"id": "resp", "usage": {"input_tokens": 20_000, "output_tokens": 0}}
+
+    history = [
+        {
+            "type": "function_call",
+            "name": "patch",
+            "arguments": '{"path":"synthetic.txt"}',
+            "call_id": "c1",
+        },
+        {"type": "function_call_output", "call_id": "c1", "output": "after"},
+    ]
+    status, _ = handle_responses(cfg(db), {"model": "gpt-test", "input": history}, forward=forward)
+    assert status == 200
+    assert seen["body"]["input"] == history  # tool output reaches the provider
+    assert ledgers(db)[0]["accounted_for"] == 1
+
+
+def test_unknown_input_type_is_still_refused(tmp_path: Path) -> None:
+    db = tmp_path / "metered.sqlite"
+    assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
+    add_policy(db, policy_file(tmp_path))
+    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    called: list[object] = []
+
+    def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
+        called.append(1)
+        return 200, {"id": "resp", "usage": {}}
+
+    status, _ = handle_responses(
+        cfg(db), {"model": "gpt-test", "input": [{"type": "weird"}]}, forward=forward
+    )
+    assert status == 403
+    assert not called
+
+
 def test_reasoning_encrypted_content_is_allowed(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
