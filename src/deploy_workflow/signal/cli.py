@@ -23,10 +23,8 @@ from deploy_workflow.signal import (
     cli_logos,
     fetch,
     groups,
-    threads,
-)
-from deploy_workflow.signal import (
     ingest as signal_ingest,
+    threads,
 )
 from deploy_workflow.signal.feeds import FeedError
 from deploy_workflow.signal.fetch import FetchRefused, check_address, check_form
