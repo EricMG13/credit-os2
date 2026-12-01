@@ -106,8 +106,8 @@ describe("Button", () => {
         </Button>,
       );
       const link = screen.getByRole("link", { name: "Back" });
-      // G-18: the secondary edge is a border-control border, no longer a ring.
-      expect(link).toHaveClass("text-md", "border-border-control", "inline-flex");
+      // G-18: the secondary edge is a before-layer border, no longer a ring.
+      expect(link).toHaveClass("text-md", "before:border-border-control", "inline-flex");
       expect(link.querySelector("[data-icon=leading]")).not.toBeNull();
       expect(link.querySelector("[data-text]")).toHaveClass("px-0.5");
     });
@@ -139,7 +139,7 @@ describe("Button", () => {
 });
 
 // G-18 (owner: remove the Navy shadow on the button): no variant draws a box-shadow (no shadow-xs-skeuomorphic,
-// no ring); the secondary edge is a 1 px border-control border with the padding reduced by 1 px.
+// no ring); the secondary edge is a 1 px border-control border on the before layer, so the box is unchanged.
 // Class lists a Button without href rendered at origin/main (taken from that revision's
 // button.tsx), frozen here: the link branch must not add classes to the plain button.
 const PLAIN_BUTTON_CLASSES: [string, string][] = [
@@ -149,7 +149,7 @@ const PLAIN_BUTTON_CLASSES: [string, string][] = [
   ],
   [
     "secondary",
-    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg text-sm font-semibold before:rounded-[7px] border border-border-control bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover px-[calc(var(--spacing)*3.5-1px)] py-[calc(var(--spacing)*2.5-1px)] data-icon-only:p-[calc(var(--spacing)*2.5-1px)]",
+    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3.5 py-2.5 text-sm font-semibold data-icon-only:p-2.5 bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover before:inset-0 before:rounded-lg before:border before:border-border-control before:pointer-events-none *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover",
   ],
   [
     "tertiary",
@@ -169,7 +169,7 @@ const PLAIN_BUTTON_CLASSES: [string, string][] = [
   ],
   [
     "secondary/sm/disabled",
-    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg text-sm font-semibold before:rounded-[7px] border border-border-control bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover px-[calc(var(--spacing)*3-1px)] py-[calc(var(--spacing)*2-1px)] data-icon-only:p-[calc(var(--spacing)*2-1px)]",
+    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3 py-2 text-sm font-semibold data-icon-only:p-2 bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover before:inset-0 before:rounded-lg before:border before:border-border-control before:pointer-events-none *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover",
   ],
   [
     "primary/lg/loading",
@@ -208,11 +208,11 @@ describe("Button shadow (G-18)", () => {
     },
   );
 
-  it("draws the secondary edge as a border-control border", () => {
+  it("draws the secondary edge on the before layer, with no layout change", () => {
     render(<Button color="secondary">Edge</Button>);
     expect(screen.getByRole("button", { name: "Edge" })).toHaveClass(
-      "border",
-      "border-border-control",
+      "before:border",
+      "before:border-border-control",
     );
   });
 });

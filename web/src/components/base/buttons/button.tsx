@@ -24,30 +24,18 @@ export const styles = sortCx({
     sm: {
       root: "gap-1 rounded-lg px-3 py-2 text-sm font-semibold before:rounded-[7px] data-icon-only:p-2",
       linkRoot: "gap-1 *:data-text:underline-offset-3",
-      // G-18: the 1 px secondary border adds width, so the padding gives it back.
-      borderRoot:
-        "px-[calc(var(--spacing)*3-1px)] py-[calc(var(--spacing)*2-1px)] data-icon-only:p-[calc(var(--spacing)*2-1px)]",
     },
     md: {
       root: "gap-1 rounded-lg px-3.5 py-2.5 text-sm font-semibold before:rounded-[7px] data-icon-only:p-2.5",
       linkRoot: "gap-1 *:data-text:underline-offset-4",
-      // G-18: the 1 px secondary border adds width, so the padding gives it back.
-      borderRoot:
-        "px-[calc(var(--spacing)*3.5-1px)] py-[calc(var(--spacing)*2.5-1px)] data-icon-only:p-[calc(var(--spacing)*2.5-1px)]",
     },
     lg: {
       root: "gap-1.5 rounded-lg px-4 py-2.5 text-md font-semibold before:rounded-[7px] data-icon-only:p-3",
       linkRoot: "gap-1.5 *:data-text:underline-offset-4",
-      // G-18: the 1 px secondary border adds width, so the padding gives it back.
-      borderRoot:
-        "px-[calc(var(--spacing)*4-1px)] py-[calc(var(--spacing)*2.5-1px)] data-icon-only:p-[calc(var(--spacing)*3-1px)]",
     },
     xl: {
       root: "gap-1.5 rounded-lg px-4.5 py-3 text-md font-semibold before:rounded-[7px] data-icon-only:p-3.5",
       linkRoot: "gap-1.5 *:data-text:underline-offset-4",
-      // G-18: the 1 px secondary border adds width, so the padding gives it back.
-      borderRoot:
-        "px-[calc(var(--spacing)*4.5-1px)] py-[calc(var(--spacing)*3-1px)] data-icon-only:p-[calc(var(--spacing)*3.5-1px)]",
     },
   },
 
@@ -63,7 +51,9 @@ export const styles = sortCx({
     },
     secondary: {
       root: [
-        "border border-border-control bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover",
+        "bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover",
+        // G-18: the 1 px edge is drawn on the before layer, so there is no shadow, ring or layout change.
+        "before:inset-0 before:rounded-lg before:border before:border-border-control before:pointer-events-none",
         // Icon styles
         "*:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover",
       ].join(" "),
@@ -224,7 +214,6 @@ function buttonClasses(
     styles.sizes[size].root,
     styles.colors[color].root,
     isLinkType && styles.sizes[size].linkRoot,
-    color === "secondary" && styles.sizes[size].borderRoot,
     loading && "pointer-events-none",
     loading && "[&>*:not([data-icon=loading])]:opacity-0",
     className,
