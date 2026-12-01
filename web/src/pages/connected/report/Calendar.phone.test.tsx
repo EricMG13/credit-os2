@@ -100,7 +100,7 @@ it("F5a: a rule after the period's end sits past the span and before the next ev
 it("F5b: on a phone the as-of rule keeps its date label on the horizontal axis", () => {
   mockViewport(390);
   draw(december, "2026-12-15");
-  expect(screen.getByText("As of 15 December 2026")).toBeInTheDocument();
+  expect(screen.getByText("As of 15 Dec 2026")).toBeInTheDocument(); // §1.1.
   expect(document.querySelector("[data-as-of-rule='2026-12-15']")).not.toBeNull();
 });
 

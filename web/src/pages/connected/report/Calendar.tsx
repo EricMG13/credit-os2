@@ -17,11 +17,11 @@ import { EventAxis } from "../visuals/EventAxis";
 import {
   EVENT_HEADERS,
   EVENT_LANES,
+  eventDateLabel,
   eventRecords,
   recordedRange,
   type EventRecord,
 } from "../visuals/EventLane";
-import { asOfDate } from "../runFigures";
 import { publishedTables, word } from "../visuals/visualData";
 import { Bento, GapNote, Tile, Well } from "./overview/Tile";
 import { PublishedSource } from "./PublishedTrace";
@@ -302,7 +302,7 @@ function DateCell({ cells }: { cells: string[] }) {
     <td data-label="Date" className={CELL}>
       <span className="min-w-0">
         <span className="cs-num font-mono whitespace-nowrap tabular-nums">
-          {cells[0] || <Missing />}
+          {cells[0] ? eventDateLabel(cells[0]) : "–"}
         </span>{" "}
         <span className="text-text-tertiary">{cells[1]}</span>
         <span className="text-caption text-text-tertiary">
@@ -310,7 +310,7 @@ function DateCell({ cells }: { cells: string[] }) {
           <span
             className={published && /^\d/.test(published) ? "cs-num whitespace-nowrap" : undefined}
           >
-            {published || <Missing />}
+            {published ? eventDateLabel(published) : "–"}
           </span>
         </span>
       </span>
@@ -450,7 +450,7 @@ function CalendarFigure({ rows, asOf }: { rows: CalendarRow[]; asOf: string | nu
         <figure aria-label="Published events" className="grid min-w-0 gap-3">
           <EventAxis
             events={events}
-            asOf={time === null || !asOf ? null : { time, text: asOf, label: asOfDate(asOf) }}
+            asOf={time === null || !asOf ? null : { time, text: asOf }}
             rowId={rowId}
             onSelect={(index) => {
               if (table.current) table.current.open = true;

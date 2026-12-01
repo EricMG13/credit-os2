@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from deploy_workflow.model.pricing import price_of, request_reservation_usd
+from deploy_workflow.signal.issuer_ai import Scope
 
 FRAMING_TOKENS = 4096
 
@@ -22,6 +23,7 @@ class Prompt:
     system: str
     user: str
     max_output: int  # tokens
+    issuer_scope: Scope = ()
 
 
 def reservation_usd(config_id: str, prompt: Prompt) -> Decimal:

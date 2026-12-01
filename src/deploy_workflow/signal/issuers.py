@@ -278,6 +278,8 @@ def _query(phrases: Sequence[str]) -> str:
 def _rematch(db: sqlite3.Connection, issuer: Issuer) -> None:
     """Hold exactly the stories the issuer's rule names: its phrases over every story but filings
     and market posts (one index query), and its filing source's stories."""
+    db.execute("UPDATE issuers SET match_revision=match_revision+1 WHERE id=?", (issuer.id,))
+    db.execute("DELETE FROM issuer_story_ai WHERE issuer_id=?", (issuer.id,))
     db.execute("DELETE FROM issuer_stories WHERE issuer_id=?", (issuer.id,))
     db.execute(
         "INSERT OR IGNORE INTO issuer_stories(issuer_id, story_id)"
