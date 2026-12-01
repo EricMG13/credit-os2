@@ -947,17 +947,7 @@ focus and blur. The marker and row still receive their own activation callbacks.
   `test_instruction_trial.py`, `test_library_index.py`, 86 passed; CP-4's brief and rule unchanged
   (compared with the version before). No model run of any of the five; no run evidence for them.
   Merged `main` at `bc0a025` (conflicts in this file and `.importlinter`; both sides kept).
-- Pre-merge review (`mx-architect`, code and instruction changes): no High, four Medium, five Low.
-  The four Medium (a live CP-5 rule dropped by the trim; reader notes lost for a source in a
-  subfolder; a missing or partial notes folder accepted; summarised or cut-off replies kept as
-  notes) fixed by `mx-feature`, only the first test-first for all cases by its own account;
-  rechecked here: 118 passed in six test files, CP-5 keeps the rule, gate exit 0. Not run in
-  this session (skills absent): `confidence-review`, `rewrite-tournament`, the refactoring sweep,
-  `adversarial-reviewer`.
-- Not verified (second pass adds the parts of one request and a trial review; nothing built):
-  any effect of length on module output (no model run); token figures are estimates; the overridden and requirement counts are keyword counts; guidance read
-  from search extracts where the report says so. `confidence-review` was a self-check of the
-  measures against the prepared instructions; `rewrite-tournament` was not run (one small tool).
+- Pre-merge review fixed four Medium findings covering a dropped CP-5 rule, subfolder reader notes, partial notes, and truncated replies. Recheck passed 118 tests and the CP-5 rule and gate. The model was not run and length effects were unverified. Git history retains the detailed review and scope.
 
 ## 2026-12-01 — Redo R09 · Financial foundation
 
@@ -997,3 +987,8 @@ focus and blur. The marker and row still receive their own activation callbacks.
 - N-108. Clean tested code `100121127155a3e9449451be9a5e8f4bf85e3510` on `d0d9a55b83bfcc8d61f80f97138a1c56ec406d2c`. Target `58c4212b4f41ba864380b59fb8323da2f5953728` adds only the Security verification record. 175 targeted tests, build, types, scoped lint and formatting, Knip, quality gate, and scoped Sol review passed.
 - Twelve offline Chrome and Edge views checked TransDigm and separate typed synthetic R07 at 1024, 1280 and 1440 px. The 7.0100% and 8.9000% quotes kept exact trace values. The EUR bid and unsupported estimates kept their written gaps. Regressions cover conflicting pricing versus citation-only variation. Default text used 92.6–95.4% of the available row width with no overflow.
 - Impeccable detector and rendered review passed. Eight Kit captures exactly matched the retained reference. Confidence and rewrite review kept the specific quote qualifiers, original table and trace. No issuer providers ran. Recheck on the reconciled M2 candidate and obtain the owner’s merge approval.
+
+## 2026-12-01 — Redo R12 · Evidence validation
+- N-112. Initial runtime `4bdd178f35ce0e10250a6a01c75a7b94ec2c9a17` passed 205 focused tests. Reconciled runtime `b337855effe392f76fd033cd52d7dc7cd5b44c6f` on Market #293 `4e504de924bd8098f9e720177522c66f5df1ac09` passed 160 focused tests, production build and 12 offline Chrome and Edge views at 1024, 1280 and 1440 px.
+- TransDigm kept 1/1/1, the blocked decision and its exact CP-5 line 155, three open exceptions, four preserved dispositions and CP5-001's original action. Northbridge kept the unavailable clearance, exact gap and traced 0/0/1. A mixed duplicate remains uncertainty. Remediation overflow went from 61 px to zero at 1024 in both browsers.
+- Sol re-review, Impeccable detector and rendered review passed. All eight Kit captures matched on repeat. The first run had 8- and 44-pixel differences in two Edge captures. The supplemental audit flags complexity and one styling finding for pre-merge disposition. No issuer providers ran. Combined M2 and owner merge approval remain pending.
