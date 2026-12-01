@@ -21,8 +21,7 @@ const OVERALL = "Overall source readiness";
 const AREAS = "Readiness by area";
 const EVIDENCE = "Key evidence located and conflicts";
 
-// The state columns of the matrix, by their grid line in a wide report rail; the last two lines hold the
-// reason, and "other" has a column only when a row states a word the page does not know.
+// The state columns of the matrix in a wide report rail. Reasons get the remaining space.
 const COLUMN: Record<ReadinessMark, string> = {
   ready: "@min-[52rem]:col-start-2",
   limited: "@min-[52rem]:col-start-3",
@@ -31,8 +30,8 @@ const COLUMN: Record<ReadinessMark, string> = {
   other: "@min-[52rem]:col-start-6",
 };
 const COLUMNS = {
-  four: "@min-[52rem]:grid-cols-[minmax(9rem,1.1fr)_repeat(4,minmax(0,1fr))_minmax(12rem,2fr)]",
-  five: "@min-[52rem]:grid-cols-[minmax(9rem,1.1fr)_repeat(5,minmax(0,1fr))_minmax(12rem,2fr)]",
+  four: "@min-[52rem]:grid-cols-[minmax(8rem,1.2fr)_repeat(4,4rem)_minmax(0,3.6fr)]",
+  five: "@min-[52rem]:grid-cols-[minmax(8rem,1.2fr)_repeat(5,4rem)_minmax(0,3.6fr)]",
 } as const;
 const REASON_AT = { four: "@min-[52rem]:col-start-6", five: "@min-[52rem]:col-start-7" } as const;
 const HEAD: Record<ReadinessMark, string> = {
@@ -107,7 +106,9 @@ function MatrixHead({ layout, reasonHeader }: { layout: Layout; reasonHeader: st
     >
       <span>Area</span>
       {marks.map((mark) => (
-        <span key={mark}>{HEAD[mark]}</span>
+        <span key={mark} className="text-center">
+          {HEAD[mark]}
+        </span>
       ))}
       <span>{reasonHeader}</span>
     </div>
@@ -117,30 +118,25 @@ function MatrixHead({ layout, reasonHeader }: { layout: Layout; reasonHeader: st
 function MatrixRow({ row, layout, href }: { row: ReadinessRow; layout: Layout; href: string }) {
   return (
     <li
-      className={`grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-border-hairline py-2.5 last:border-b-0 @min-[52rem]:min-h-10 @min-[52rem]:gap-y-0 ${COLUMNS[layout]}`}
+      className={`grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-border-hairline py-2.5 last:border-b-0 @min-[52rem]:items-start ${COLUMNS[layout]}`}
     >
-      <span className="min-w-0 text-small font-medium wrap-anywhere text-text-primary @min-[52rem]:row-span-2 @min-[52rem]:row-start-1">
+      <span className="min-w-0 text-small font-medium wrap-anywhere text-text-primary @min-[52rem]:row-start-1">
         {row.area}
       </span>
       <span
         data-state={row.mark}
-        className={`flex min-w-0 items-center gap-2 text-small text-text-primary @min-[52rem]:row-start-1 ${COLUMN[row.mark]}`}
+        className={`flex min-w-0 items-center gap-2 text-small text-text-primary @min-[52rem]:row-start-1 @min-[52rem]:flex-col @min-[52rem]:gap-1 @min-[52rem]:text-center @min-[52rem]:text-caption ${COLUMN[row.mark]}`}
       >
         <ReadinessMarkShape mark={row.mark} />
         <span className="wrap-anywhere">{row.word}</span>
       </span>
-      {row.hold && (
-        <span
-          data-hold
-          className={`col-span-2 min-w-0 text-caption wrap-anywhere text-text-secondary @min-[52rem]:col-span-1 @min-[52rem]:row-start-2 @min-[52rem]:mt-0.5 ${COLUMN[row.mark]}`}
-        >
-          {row.hold}
-        </span>
-      )}
       <div
-        className={`col-span-2 flex min-w-0 items-center justify-between gap-2 text-small text-text-secondary @min-[52rem]:col-span-1 @min-[52rem]:row-span-2 @min-[52rem]:row-start-1 ${REASON_AT[layout]}`}
+        className={`col-span-2 flex min-w-0 items-start justify-between gap-2 text-small text-text-secondary @min-[52rem]:col-span-1 @min-[52rem]:row-start-1 ${REASON_AT[layout]}`}
       >
-        <span className="min-w-0 wrap-anywhere">{row.reason}</span>
+        <div className="min-w-0 wrap-anywhere">
+          {row.hold && <p className="mb-1 text-caption font-medium">{row.hold}</p>}
+          <p>{row.reason}</p>
+        </div>
         <Trace href={href} name={row.area} />
       </div>
     </li>

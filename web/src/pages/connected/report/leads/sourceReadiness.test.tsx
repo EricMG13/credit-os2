@@ -574,8 +574,7 @@ describe("SourceReadinessLead", () => {
     expect(row.className).toContain("grid-cols-[minmax(0,1fr)_auto]");
     expect(row.className).toContain("@min-[52rem]:grid-cols-");
     const reason = within(row).getByText("Peer financials were not supplied.");
-    expect(reason.parentElement?.className).toContain("col-span-2");
-    expect(reason.parentElement?.className).toContain("@min-[52rem]:col-span-1");
+    expect(reason.closest(".col-span-2")?.className).toContain("@min-[52rem]:col-span-1");
     // Text on a phone is the page's caption size or larger, never smaller.
     expect(row.querySelector("[class*='text-[']")).toBeNull();
   });
