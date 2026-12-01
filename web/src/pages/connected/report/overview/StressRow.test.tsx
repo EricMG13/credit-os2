@@ -305,7 +305,11 @@ it("draws every measure the handoff states, in its order and as written, each on
     "EBITDA / cash interest (x)",
   ]);
   expect(downsideTile()).not.toHaveTextContent(/states no stressed/);
-  expect(drawnTexts(downsideTile())).toContain("-5.1250 (−USD 5.13 million)");
+  expect(drawnTexts(downsideTile())).toContain("–$5m");
+  expect(downsideTile()).not.toHaveTextContent(/-5\.1250|USD 5\.13 million/);
+  expect(downsideTile().querySelector("svg")?.getAttribute("aria-label") ?? "").not.toMatch(
+    /-5\.1250|USD 5\.13 million/,
+  );
   // Each panel on its own scale from zero: in proportion within a panel, not across panels.
   const width = (name: string, text: string) =>
     x(downsideTile().querySelector(`[data-panel="${name}"] [data-bar="${text}"]`) ?? null, "width");
