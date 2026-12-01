@@ -82,7 +82,7 @@ function build(specs: Spec[], more: Partial<Data> = {}): Data {
     },
     peers: {},
     ...more,
-  } as Data;
+  };
 }
 
 function serve(body: Data, screens: unknown = null) {
@@ -126,7 +126,7 @@ it("draws the composite as BB with computed, and each agency as written", async 
   expect(cellsOf(row)[1]?.textContent).toContain("computed");
   fireEvent.click(screen.getByText("Columns"));
   for (const name of ["Moody's", "S&P", "Fitch"]) fireEvent.click(screen.getByRole("checkbox", { name }));
-  const text = (await rowOf("Issuer A")).textContent ?? "";
+  const text = (await rowOf("Issuer A")).textContent;
   expect(text).toContain("Ba2");
   expect(text).toContain("BB-");
 });
@@ -141,7 +141,7 @@ it("tints net leverage and cover by the bands, and not a missing figure", async 
     ]),
   );
   render(<Coverage />);
-  const rows = new Map(await Promise.all(["A", "B", "C", "D"].map(async (k) => [`Issuer ${k}`, await rowOf(`Issuer ${k}`)] as const)));
+  const rows = new Map<string, HTMLElement>(await Promise.all(["A", "B", "C", "D"].map(async (k) => [`Issuer ${k}`, await rowOf(`Issuer ${k}`)] as [string, HTMLElement])));
   const tint = (name: string, at: number) => cellsOf(rows.get(name) as HTMLElement)[at]?.className ?? "";
   expect(tint("Issuer A", 4)).toContain("cs-cov-warm");
   expect(tint("Issuer B", 4)).toContain("cs-cov-hot");
@@ -203,7 +203,7 @@ it("opens on the reply's group, shows its label and note, and names nobody left 
   serve(data);
   render(<Coverage />);
   await screen.findByRole("link", { name: "Issuer A" });
-  const select = screen.getByRole("combobox", { name: "Period group" }) as HTMLSelectElement;
+  const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Period group" }) ;
   expect(select.selectedOptions[0]?.textContent).toBe("LTM · Q3-24 (7 issuers)");
   expect(screen.getByText("ends Jul-24 to Sep-24")).toBeTruthy();
   expect(screen.queryByText(/Issuer Z/)).toBeNull();
