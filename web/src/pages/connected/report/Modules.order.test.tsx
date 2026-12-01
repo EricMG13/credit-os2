@@ -249,6 +249,7 @@ const FIXED_MODULES = [
   "CP-3",
   "CP-4",
   "CP-3C",
+  "CP-3D",
   "CP-4C",
 ];
 
