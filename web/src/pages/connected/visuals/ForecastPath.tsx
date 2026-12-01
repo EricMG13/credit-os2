@@ -79,13 +79,17 @@ type Slot = {
 const slotKey = (slot: Slot) => `${slot.kind}-${slot.label}`;
 const isForecast = (slot: Slot) => slot.kind === "forecast";
 
+export function canCompareLeverage(measure: Measure) {
+  return measure.compared && measure.cases.length > 1 && measure.cases.length <= MOST_CASES;
+}
+
 /** The cases drawn: all of them when they share a period, else the selected case alone. */
 function drawnCases(measure: Measure, group: string | undefined) {
   // A selected case the measure has no row for is not replaced by another case.
   const selected =
     group === undefined ? measure.cases[0] : measure.cases.find((item) => item.group === group);
   if (!selected) return { selected: undefined, drawn: [] };
-  const all = measure.compared && measure.cases.length <= MOST_CASES;
+  const all = canCompareLeverage(measure);
   return { selected, drawn: all ? measure.cases : [selected] };
 }
 

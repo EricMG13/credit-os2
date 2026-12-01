@@ -10,7 +10,7 @@ it("S2: a stated level the page cannot read is an amount; a written gap is a rea
   const text = container.textContent;
   expect(text).toContain("Level Amount recorded in model evidence.");
   expect(text).toContain("Current Reason recorded in model evidence.");
-  expect(text).toContain("Cost shock, Net leverage (x): Amount recorded in model evidence.");
+  expect(text).not.toContain("Cost shock, Net leverage (x): Amount recorded in model evidence.");
   expect(text).not.toMatch(/E12|Note 4|credit_agreement/u);
   expect(screen.getByRole("img").getAttribute("aria-label")).toContain(
     "Net leverage (x) Amount recorded in model evidence.",

@@ -1,15 +1,14 @@
+import { displayNumber } from "@/utils/displayNumber";
 import type { ReactNode } from "react";
 import { useForecastWidth } from "../visuals/useForecastWidth";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../api";
 import { evidencePath, unitLabel, type OutputEntry } from "../publishedReport";
 import type { ReportView } from "../reportView";
-import { sentence } from "../visuals/drawnQualifications";
 import {
   drawnCellText,
   drawnGapReason,
   drawnGapText,
-  drawnNote,
   wroteGap,
   cellsOf,
   absentText,
@@ -34,6 +33,7 @@ import {
 import { gapSlotHeight } from "./leads/kit/marks/GapSlot";
 import { XScrollFrame, YGrid } from "./leads/kit/marks/parts";
 import { moduleSource } from "./overview/figureData";
+import { amount } from "../visuals/visualData";
 import { cellWord, gapReading, stressNoteText } from "./overview/notes";
 import {
   downsideNotes,
@@ -43,6 +43,17 @@ import {
 } from "./overview/stressData";
 import { Figure, Tile } from "./overview/Tile";
 import { PublishedSource } from "./PublishedTrace";
+import {
+  downsideReferences,
+  referencesFor,
+  levelLabel,
+  referenceCaption,
+  nearestReference,
+  reachedReference,
+  proFormaMark,
+  isFractionMeasure,
+  type DownsideReference,
+} from "./downsideReferences";
 import type { ForecastSource } from "./ForecastRecord";
 
 /** The maturity schedule as the page reads it, with the reason when there is none. */
@@ -659,27 +670,49 @@ function StressMultiple({
   cases,
   panels,
   traces,
+  levels,
 }: {
+  levels: readonly DownsideReference[];
   cases: { id: string; name: string; control: boolean }[];
   panels: DownsidePanel[];
   /** Each panel's source control, in panel order. */
   traces: ReactNode[];
 }) {
-  const { ref, width } = useForecastWidth(400, 260);
-  const across = (width - NAMES) / panels.length >= 150 ? panels.length : 1;
+  const { ref, width } = useForecastWidth(400);
+  const references = panels.map(({ measure }) => referencesFor(measure, levels));
+  const hasReferences = references.some((items) => items.length > 0);
+  const across = !hasReferences && (width - NAMES) / panels.length >= 150 ? panels.length : 1;
   // Stacked panels leave room for whole scenario names.
   const names = across === 1 ? Math.min(168, Math.round(width * 0.4)) : NAMES;
   const room = (width - names - GUTTER * across) / across;
   // Whole names, wrapped: a row grows to hold its name's lines.
   const lines = cases.map((item) => wrapName(item.name, Math.max(4, Math.floor(names / 6.5))));
-  const heights = lines.map((name) => Math.max(ROW, name.length * LINE + 14));
+  const distances = panels.map((panel, index) =>
+    panel.cells.map((cell) =>
+      cell.value === null ? "" : nearestReference(cell.value, references[index] ?? []),
+    ),
+  );
+  const notes = distances.map((panel) =>
+    panel.map((value) => (value ? wrapName(value, Math.max(6, Math.floor(room / 6.5))) : [])),
+  );
+  const heights = lines.map(
+    (name, row) =>
+      Math.max(ROW, name.length * LINE + 14) +
+      LINE * Math.max(0, ...notes.map((panel) => panel[row]?.length ?? 0)),
+  );
   const offsets = heights.map((_, row) => heights.slice(0, row).reduce((sum, h) => sum + h, 0));
   const block = HEAD + heights.reduce((sum, h) => sum + h, 0) + 8;
   const height = Math.ceil(panels.length / across) * block;
   const reading = cases
     .map(
       (item, at) =>
-        `${item.name}: ${panels.map((panel) => `${panel.measure} ${cellReading(panel.cells[at])}`).join(", ")}`,
+        `${item.name}: ${panels
+          .map((panel, index) =>
+            [panel.measure, cellReading(panel.cells[at]), distances[index]?.[at]]
+              .filter(Boolean)
+              .join(" "),
+          )
+          .join(", ")}`,
     )
     .join(". ");
   return (
@@ -690,15 +723,22 @@ function StressMultiple({
         width={width}
         height={height}
         viewBox={`0 0 ${String(width)} ${String(height)}`}
-        className="block max-w-full"
+        className="block h-auto w-full"
       >
         {panels.map((panel, index) => {
           const top = Math.floor(index / across) * block;
           const left = names + GUTTER + (index % across) * (room + GUTTER);
           // The bars leave room for their figures, so no figure runs past its panel.
           const bars = Math.max(40, room - LABEL);
-          const span = panel.max - panel.min || 1;
-          const at = (value: number) => left + ((value - panel.min) / span) * bars;
+          const linesForPanel = references[index] ?? [];
+          const referenceValues = [
+            ...linesForPanel.map(({ value }) => value),
+            ...panel.cells.flatMap(({ text }) => proFormaMark(panel.measure, text)?.value ?? []),
+          ];
+          const min = Math.min(panel.min, ...referenceValues);
+          const max = Math.max(panel.max, ...referenceValues);
+          const span = max - min || 1;
+          const at = (value: number) => left + ((value - min) / span) * bars;
           return (
             <g key={panel.measure}>
               {/* Stacked panels have the full width for their title, above the names. */}
@@ -739,8 +779,25 @@ function StressMultiple({
                 y2={top + block - 6}
                 className="stroke-border-container"
               />
+              {linesForPanel.map((level) => (
+                <line
+                  key={level.line}
+                  data-reference={level.label}
+                  data-reference-value={level.exact}
+                  x1={at(level.value)}
+                  x2={at(level.value)}
+                  y1={top + HEAD}
+                  y2={top + block - 6}
+                  strokeDasharray="3 3"
+                  className="stroke-text-secondary"
+                >
+                  <title>{levelLabel(level)}</title>
+                </line>
+              ))}
               {panel.cells.map((cell, row) => {
-                const y = top + HEAD + (offsets[row] ?? 0) + ((heights[row] ?? ROW) - 16) / 2;
+                const secondary = notes[index]?.[row] ?? [];
+                const bandHeight = (heights[row] ?? ROW) - secondary.length * LINE;
+                const y = top + HEAD + (offsets[row] ?? 0) + (bandHeight - 16) / 2;
                 if (cell.value === null)
                   return (
                     <text key={row} x={left} y={y + 13} className="fill-gap-text text-caption">
@@ -749,6 +806,7 @@ function StressMultiple({
                   );
                 // Zero is a tick on the zero line; any other figure is a bar of at least 3px on its
                 // own side of the line, so a small figure never reads as zero.
+                const mark = proFormaMark(panel.measure, cell.text);
                 const zero = cell.value === 0;
                 const size = zero ? 0 : Math.max(3, Math.abs(at(cell.value) - at(0)));
                 const from = cell.value < 0 ? at(0) - size : at(0);
@@ -772,17 +830,43 @@ function StressMultiple({
                         width={size}
                         height="16"
                         rx="2"
-                        // No signal colour: the figure's sign and its side of zero say it.
-                        className={cases[row]?.control ? "fill-chart-3" : "fill-chart-1"}
+                        className={
+                          cases[row]?.control
+                            ? "fill-text-tertiary"
+                            : reachedReference(cell.value, linesForPanel)
+                              ? "fill-error-mark"
+                              : "fill-error-edge"
+                        }
                       />
                     )}
+                    {mark && (
+                      <circle
+                        cx={at(mark.value)}
+                        cy={y + 8}
+                        r="4"
+                        data-pro-forma={mark.label}
+                        className="fill-surface-card stroke-text-primary"
+                      >
+                        <title>{`Pro forma ${mark.label}`}</title>
+                      </circle>
+                    )}
                     <text
-                      x={end + 4}
+                      x={Math.max(end + 4, mark ? at(mark.value) + 6 : 0)}
                       y={y + 12}
                       className="fill-text-primary font-mono text-caption"
                     >
                       {lead(drawnCellText(cell.text))}
                     </text>
+                    {secondary.map((line, at) => (
+                      <text
+                        key={at}
+                        x={left}
+                        y={y + 27 + at * LINE}
+                        className="fill-text-secondary text-caption"
+                      >
+                        {line}
+                      </text>
+                    ))}
                   </g>
                 );
               })}
@@ -819,6 +903,18 @@ function StressMultiple({
   );
 }
 
+function compactFractions(panel: DownsidePanel): DownsidePanel {
+  if (!isFractionMeasure(panel.measure)) return panel;
+  const cells = panel.cells.map((cell) => {
+    const value = amount(cell.text);
+    return value === null
+      ? cell
+      : { ...cell, value, text: displayNumber(cell.text, "fraction", "inline") };
+  });
+  const values = cells.flatMap(({ value }) => value ?? []);
+  return { ...panel, cells, min: Math.min(0, ...values), max: Math.max(0, ...values) };
+}
+
 function StressPart({ view, folder }: { view: ReportView; folder: string }) {
   const name = moduleName("CP-2A");
   const { entry, reason } = moduleSource(view, "CP-2A", name);
@@ -837,44 +933,59 @@ function StressPart({ view, folder }: { view: ReportView; folder: string }) {
         >{`${name} states no stressed metric that can be drawn.`}</ModuleGap>
       </Part>
     );
-  const notes = [
-    // The module's own classification and case names can cite a source: drawn by the page's rule.
-    ...(downsideNotes(entry) ?? []).map(({ lead, text }) => `${lead}${drawnNote(text)}`),
-    ...data.panels.flatMap((panel) =>
-      panel.cells.flatMap((cell, at) => {
-        const scenario = data.cases[at]?.name ?? "";
-        if (cell.value === null) {
-          // The cell's own words: the module's stated reason, or the text it wrote in full.
-          const words = stressNoteText(cell);
-          return words === null
-            ? []
-            : [
-                `${scenario}, ${panel.measure}: ${sentence(wroteGap(cell) ? drawnGapReason(words) : drawnCellText(words))}`,
-              ];
-        }
-        const text = drawnCellText(cell.text);
-        return lead(text) !== text ? [`${scenario}, ${panel.measure}: ${text}.`] : [];
-      }),
-    ),
-  ];
+  const levels = downsideReferences(entry);
+  const pictured = levels.filter((level) =>
+    data.panels.some(({ measure }) => referencesFor(measure, [level]).length > 0),
+  );
+  const assumptions = (downsideNotes(entry) ?? []).map(({ lead, text }) => `${lead}${text}`);
+  const limitations = data.panels.flatMap((panel) =>
+    panel.cells.flatMap((cell, index) => {
+      const label = `${data.cases[index]?.name ?? ""}, ${panel.measure}`;
+      const words =
+        stressNoteText(cell) ??
+        (cell.value !== null && lead(cell.text) !== cell.text ? cell.text : null);
+      return words !== null ? [`${label}: ${words}`] : [];
+    }),
+  );
   return (
     <Part
       title="Point-in-time stress"
-      detail={`${name}: one-period stresses, not forecast years; each column one scale from zero`}
+      detail="Downside scenarios and their recorded reference levels"
       trace={
         <PublishedSource
           href={evidencePath(folder, entry, data.line)}
           name="Point-in-time stress"
           linkLabel="Source for point-in-time stress"
+          context={{
+            heading: "Point-in-time stress",
+            statement: "",
+            details: [],
+            notes: { basis: assumptions, limitations },
+          }}
         >
           View source
         </PublishedSource>
       }
     >
       <div role="group" aria-label="Point-in-time stress" className="grid gap-2">
+        {pictured.length > 0 && (
+          <div aria-label="Downside reference levels" className="grid gap-1">
+            {pictured.map((level) => (
+              <div key={level.line} className="flex min-w-0 items-center gap-2 text-caption">
+                <span
+                  aria-hidden="true"
+                  className="w-4 flex-none border-t border-dashed border-text-secondary"
+                />
+                <span className="flex-1">{referenceCaption(level)}</span>
+                {rowTrace(folder, entry, level.line, level.label)}
+              </div>
+            ))}
+          </div>
+        )}
         <StressMultiple
           cases={data.cases}
-          panels={data.panels}
+          panels={data.panels.map(compactFractions)}
+          levels={levels}
           traces={data.panels.map((panel) =>
             // The measure's own matrix row; where the table records none, the table, named so.
             panel.line === undefined
@@ -888,12 +999,6 @@ function StressPart({ view, folder }: { view: ReportView; folder: string }) {
               : rowTrace(folder, entry, panel.line, `stress, ${panel.measure}`),
           )}
         />
-        <ul className="grid gap-1 text-caption text-text-secondary">
-          {notes.map((note, at) => (
-            // Two cases can state the same note: the index keeps the keys apart.
-            <li key={`${String(at)}:${note}`}>{note}</li>
-          ))}
-        </ul>
       </div>
     </Part>
   );

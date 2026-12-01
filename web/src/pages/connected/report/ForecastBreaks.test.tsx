@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { OutputEntry } from "../publishedReport";
 import type { ReportView } from "../reportView";
@@ -369,9 +369,17 @@ it("draws the stress scenarios as one small multiple with each cell's figure and
   const reading = stress.getByRole("img").getAttribute("aria-label") ?? "";
   expect(reading).toContain("Control (unstressed): All-in cover (x) 3.10");
   expect(reading).toContain("Cost shock: All-in cover (x) 2.00, Net leverage (x) not calculated");
+  expect(stress.queryByText(/net debt is missing/)).toBeNull();
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Point-in-time stress" })).getByRole("button", {
+      name: /^Sources/iu,
+    }),
+  );
   expect(
-    stress.getByText(/Cost shock, Net leverage \(x\): net debt is missing/),
-  ).toBeInTheDocument();
+    within(screen.getByRole("dialog")).getByText(
+      /Cost shock, Net leverage \(x\): net debt is missing/,
+    ),
+  ).toBeVisible();
 });
 
 it("names why a part cannot be drawn: no downside module, no liquidity for the case", () => {
@@ -516,7 +524,15 @@ it("labels a figure with its leading multiple and keeps the module's qualificati
   );
   expect(labels).toContain("4.88x");
   expect(labels).not.toContain(QUALIFIED);
-  expect(stress.getByText(new RegExp(`Net leverage: ${QUALIFIED}`))).toBeInTheDocument();
+  expect(stress.getByRole("img").querySelector('[data-pro-forma="6.02x"]')).not.toBeNull();
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Point-in-time stress" })).getByRole("button", {
+      name: /^Sources/iu,
+    }),
+  );
+  expect(
+    within(screen.getByRole("dialog")).getByText(new RegExp(`Net leverage: ${QUALIFIED}`)),
+  ).toBeVisible();
 });
 
 // Verbatim rows of the replayed TDG refinancing handoff's "Funding gap" table: the Horizon row states a
@@ -690,4 +706,37 @@ it("preserves No value stated on blank maturity cells and avoids an inverted bre
   for (const line of debtSvg.querySelectorAll("line[stroke-dasharray]")) {
     expect(Number(line.getAttribute("y2"))).toBeGreaterThanOrEqual(Number(line.getAttribute("y1")));
   }
+});
+
+it("draws a stated threshold on its own measure's scale and traces its exact break row", () => {
+  const entry = downside();
+  entry.sections.push({
+    heading: "T2B.6 Break-point register",
+    level: 4,
+    line: 130,
+    blocks: [
+      table(
+        132,
+        ["Test", "Level", "Required EBITDA decline"],
+        [
+          ["All-in cover watch", "2.5x", "12.4%"],
+          ["Interest coverage watch", "1.0x", "38.7%"],
+          ["Net leverage watch level", "", "32%"],
+        ],
+      ),
+    ],
+  });
+  breaks([entry]);
+  const panel = within(screen.getByRole("group", { name: "Point-in-time stress" }));
+  const drawing = panel.getByRole("img");
+  const lines = [...drawing.querySelectorAll("[data-reference]")];
+  expect(lines.map((line) => line.getAttribute("data-reference-value"))).toEqual(["2.5"]);
+  expect(lines[0]).toHaveAttribute("stroke-dasharray", "3 3");
+  expect(drawing).toHaveAccessibleName(/\+0\.60x over 2\.50x watch/);
+  expect(drawing).toHaveAccessibleName(/−0\.50x below 2\.50x watch/);
+  expect(panel.getByRole("link", { name: "Source for All-in cover watch" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/134$/u) as string,
+  );
+  expect(panel.queryByText(/38\.7%|32%/)).toBeNull();
 });

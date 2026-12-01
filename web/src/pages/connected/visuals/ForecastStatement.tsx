@@ -1,3 +1,6 @@
+import { displayNumber } from "@/utils/displayNumber";
+import { periodLabel } from "@/utils/periodLabel";
+import { parsePeriod } from "@/utils/periodOrder";
 import { useState } from "react";
 import { Segmented } from "@/components/kit/Segmented";
 import { readerText } from "../publishedReport";
@@ -19,6 +22,14 @@ import {
   scenarioComparisonNotice,
 } from "./scenarioPeriods";
 import { orderPeriods } from "@/utils/periodOrder";
+import {
+  lenderChange,
+  lenderMoney,
+  lenderSection,
+  lenderSections,
+  lenderTemperature,
+} from "./forecastLenderRows";
+import { forecastCoordinate, lenderGridOf, writtenForecastOf } from "./forecastWritten";
 
 const families = {
   accounts: "Accounts",
@@ -28,6 +39,7 @@ const families = {
 } as const;
 type Family = keyof typeof families;
 type View = "selected" | "all" | "compare" | "history";
+type CaseMode = "one" | "all";
 
 function familyOf(row: Grid["rows"][number]): Family {
   const growth = /\b(?:YoY |annual )?growth$/i.test(row.label);
@@ -88,6 +100,7 @@ type StatementColumn = ReturnType<typeof statementColumns>[number];
 type ShownColumn = GridColumn & {
   source: StatementColumn | null;
   missing?: string;
+  missingDisplay?: string;
   /** The period a source-less case column would represent in the forecast series. */
   forecast?: boolean;
 };
@@ -97,10 +110,20 @@ const NOT_PUBLISHED = "Not published";
 /** The rows a long statement opens on: the rows the model marks `total`, and the exact rows the
  * page's own measure reading charts above (net leverage, interest cover, accessible liquidity),
  * matched by row identity, never by a word in a label. */
-function keyRowsOf(charted: readonly string[]): KeyRows {
+function keyRowsOf(charted: readonly string[], lender: boolean): KeyRows {
   return {
-    matches: (row) => row.total || charted.includes(row.label),
-    description: "Totals and the leverage, cover and liquidity rows read above",
+    matches: (row) =>
+      row.total ||
+      charted.includes(row.label) ||
+      (lender &&
+        ((row.band === "P&L" && /(?:growth|margin)$/iu.test(row.label)) ||
+          (row.band === "Credit stats" &&
+            /^(?:(?:Total|Gross|Net) leverage|Interest coverage|FCF \/ |Cash proxy \/ )/u.test(
+              row.label,
+            )))),
+    description: lender
+      ? "Totals, growth, margins and credit measures"
+      : "Totals and the leverage, cover and liquidity rows read above",
   };
 }
 
@@ -169,13 +192,31 @@ function selectedView(
   selected: StatementColumn[],
   projections: StatementColumn[],
   history: StatementColumn[],
+  lender = false,
 ) {
   const lead = selected.length ? selected : projections;
   if (!lead.length) return history.map((column) => shownOf(column, readerText(column.group)));
-  return [
-    ...latestActual(history).map((column) => shownOf(column, "Actual")),
-    ...caseColumns(lead, []),
-  ];
+  const actual = lender
+    ? latestActual(history.filter(({ label }) => parsePeriod(label)?.periodClass === "ltm"))
+    : latestActual(history);
+  const ltm = actual[0];
+  const reported = lender
+    ? [
+        {
+          label: "LTM A",
+          band: "Actual",
+          source: ltm ?? null,
+          title: ltm
+            ? [ltm.label, ltm.start && ltm.end ? `${ltm.start} to ${ltm.end}` : ""]
+                .filter(Boolean)
+                .join(" · ")
+            : undefined,
+          missing: "The model publishes no identifiable last-twelve-month column.",
+          missingDisplay: "–",
+        },
+      ]
+    : actual.map((column) => shownOf(column, "Actual"));
+  return [...reported, ...caseColumns(lead, [])];
 }
 
 /** One column per case for one year; a case with no column for it reads "Not published". */
@@ -199,6 +240,7 @@ function displayedColumns(
   caseNames: CaseNames,
   requestedView: View,
   requestedPeriod: string,
+  caseMode?: CaseMode,
 ) {
   const columns = statementColumns(grid, selectedCase, selectedRawGroup, caseNames);
   const projections = columns.filter(({ forecast }) => forecast);
@@ -221,13 +263,14 @@ function displayedColumns(
     .map(({ period }) => period);
   const period = periods.includes(requestedPeriod) ? requestedPeriod : periods.at(-1);
   const views = new Map<View, ShownColumn[]>([
-    ["selected", selectedView(selected, projections, history)],
+    ["selected", selectedView(selected, projections, history, caseMode === "one")],
   ]);
   // Every case over the years kept for the comparison, a year a case does not publish said so;
   // with no year in common nothing is compared, so no year is said to be missing either.
   const cases = new Set(projections.map(({ rawGroup }) => rawGroup));
   if (cases.size > 1 && !comparison.noSharedPeriod)
     views.set("all", caseColumns(projections, comparison.periods));
+  else if (caseMode === "all") views.set("all", selectedView([], projections, history));
   if (period !== undefined) views.set("compare", compareView(projections, period));
   if (history.length)
     views.set(
@@ -279,26 +322,72 @@ function gridSelection({
   };
 }
 
-function gridRows(grid: Grid, shown: ShownColumn[], period: string | undefined): GridRow[] {
+function statementCell(
+  cell: Record<string, unknown> | undefined,
+  kind: string | undefined,
+  units: string,
+) {
+  if (cell?.status !== "value" || typeof cell.exact !== "string") return cell ?? {};
+  if (!DECIMAL.test(cell.exact) || !Number.isFinite(Number(cell.exact))) return cell;
+  const reportingUnit = word(cell.reportingUnit) || units;
+  const amount = kind === "money" ? lenderMoney(cell.exact, reportingUnit) : null;
+  if (amount) return { ...cell, display: displayNumber(amount.exact, amount.unit, "table") };
+  const unit = kind === "percent" ? "fraction" : kind === "multiple" ? "x" : "";
+  return unit ? { ...cell, display: displayNumber(cell.exact, unit, "table") } : cell;
+}
+
+function gridRows(
+  grid: Grid,
+  shown: ShownColumn[],
+  period: string | undefined,
+  units: string,
+  layout: { lender: boolean; analysis: boolean },
+): GridRow[] {
   const unpublished = {
     status: "absent",
     display: NOT_PUBLISHED,
     reason: `This case publishes no ${period ?? ""} column.`,
   };
-  return grid.rows.map((row) => ({
-    label: row.label,
-    band: row.band,
-    total: row.total,
-    family: families[familyOf(row)],
-    trend: forecastTrend(row, shown),
-    cells: shown.map(({ source, missing }) =>
-      source
-        ? (row.cells[source.index] ?? {})
-        : missing
-          ? { ...unpublished, reason: missing }
-          : unpublished,
-    ),
-  }));
+  const comparable = comparableColumns(shown, layout.analysis);
+  const rows = grid.rows.map((row) => {
+    const band = layout.lender ? lenderSection(row.label, row.band) : row.band;
+    const comparison = trendValues(row, comparable);
+    const rowUnit = row.writtenUnit ?? units;
+    return {
+      label: row.label,
+      band,
+      total: row.total,
+      family: families[familyOf(row)],
+      writtenRowId: row.writtenUnit ? row.id : undefined,
+      trend: comparison?.trend,
+      change: layout.analysis ? changeOf(row, rowUnit, comparison) : undefined,
+      cells: shown.map(({ source, missing, missingDisplay }) => {
+        if (!source)
+          return missing
+            ? { ...unpublished, reason: missing, display: missingDisplay ?? unpublished.display }
+            : unpublished;
+        const original = row.cells[source.index];
+        const cell = statementCell(
+          row.writtenUnit && original ? { reportingUnit: row.writtenUnit, ...original } : original,
+          row.kind,
+          rowUnit,
+        );
+        if (!layout.lender || cell.status !== "value") return cell;
+        const exact = exactFigure(cell);
+        if (exact === null) return cell;
+        return {
+          ...cell,
+          temperature: lenderTemperature(row.label, row.kind, exact, source.forecast),
+          signed: row.kind === "percent" && /(?:growth|change)$/iu.test(row.label) ? exact : "",
+        };
+      }),
+    };
+  });
+  const rank = (band: string) => {
+    const index = lenderSections.indexOf(band);
+    return index === -1 ? lenderSections.length : index;
+  };
+  return layout.lender ? rows.sort((a, b) => rank(a.band) - rank(b.band)) : rows;
 }
 
 const DECIMAL = /^-?\d+(?:\.\d+)?$/u;
@@ -318,74 +407,109 @@ function dateShape(column: StatementColumn, year: number): string | null {
     const date = new Date(`${value}T00:00:00Z`);
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
   };
-  if (!validDate(start) || !validDate(end) || start > end || Number(end.slice(0, 4)) !== year)
-    return null;
+  if (!validDate(start) || !validDate(end) || start > end) return null;
   const startYear = Number(start.slice(0, 4));
-  if (year - startYear < 0 || year - startYear > 1) return null;
+  const endYear = Number(end.slice(0, 4));
+  if (year !== startYear && year !== endYear) return null;
+  const afterEnd = new Date(`${end}T00:00:00Z`);
+  afterEnd.setUTCDate(afterEnd.getUTCDate() + 1);
+  if (afterEnd.toISOString().slice(0, 10) !== `${String(startYear + 1)}-${start.slice(5)}`)
+    return null;
   return `${start.slice(5)}:${end.slice(5)}:${String(year - startYear)}`;
 }
 
-/** A trend uses only one row's own fiscal-year cells, on one case and one repeated annual basis. */
-function forecastTrend(row: Grid["rows"][number], shown: ShownColumn[]) {
+/** Only one series of consecutive full fiscal years on one repeated basis can supply endpoints. */
+function comparableColumns(shown: ShownColumn[], analysis: boolean) {
   const projections = shown.filter(({ source, forecast }) => forecast || source?.forecast);
   const candidates = projections.length
     ? projections
-    : shown.filter(({ source }) => source !== null);
-  const columns = candidates.map(({ source }) => source);
-  if (columns.length < 3 || columns.some((column) => column === null)) return undefined;
-  const comparable = columns.filter((column): column is StatementColumn => column !== null);
-  const groups = new Set(comparable.map(({ rawGroup }) => rawGroup));
-  if (groups.size !== 1) return undefined;
-  const fiscalYears: number[] = [];
+    : analysis
+      ? []
+      : shown.filter(({ source }) => source !== null);
+  const columns = candidates.flatMap(({ source }) => (source ? [source] : []));
+  if (columns.length < (analysis ? 2 : 3) || columns.length !== candidates.length) return [];
+  const [first] = columns;
+  if (!first) return [];
   let previousYear: number | undefined;
-  for (const { label } of comparable) {
-    const year = fiscalYear(label);
-    if (year === null || (previousYear !== undefined && year !== previousYear + 1))
-      return undefined;
-    fiscalYears.push(year);
+  let shape: string | undefined;
+  for (const column of columns) {
+    const year = fiscalYear(column.label);
+    if (
+      column.rawGroup !== first.rawGroup ||
+      year === null ||
+      (previousYear !== undefined && year !== previousYear + 1)
+    )
+      return [];
+    const basis = dateShape(column, year);
+    if (basis === null || (shape !== undefined && shape !== basis)) return [];
+    shape = basis;
     previousYear = year;
   }
-  const shapes: (string | null)[] = [];
-  for (const [index, column] of comparable.entries()) {
-    const year = fiscalYears[index];
-    if (year === undefined) return undefined;
-    shapes.push(dateShape(column, year));
-  }
-  if (shapes.some((shape) => shape === null) || new Set(shapes).size !== 1) return undefined;
-  const values = comparable.map(({ index }) => exactFigure(row.cells[index]));
-  if (
-    values.filter((value) => value !== null).length < 3 ||
-    values.some((value) => value !== null && !Number.isFinite(Number(value)))
-  )
-    return undefined;
-  const first = comparable[0]?.label;
-  const last = comparable.at(-1)?.label;
+  return columns;
+}
+
+function trendValues(row: Grid["rows"][number], columns: StatementColumn[]) {
+  const first = columns[0]?.label;
+  const last = columns.at(-1)?.label;
   if (!first || !last) return undefined;
-  return { values, label: `${row.label}, ${first} to ${last}` };
+  const cells = columns.map(({ index }) => row.cells[index]);
+  if (row.writtenUnit && row.id === "cost_of_sales") {
+    const costLines = new Set(
+      cells.flatMap((cell) =>
+        cell?.status === "value" ? [word(cell.line) || "Cost of sales"] : [],
+      ),
+    );
+    if (costLines.size > 1) return undefined;
+  }
+  const values = cells.map(exactFigure);
+  const count = values.filter((value) => value !== null && Number.isFinite(Number(value))).length;
+  const trend =
+    count >= 3 && values.every((value) => value === null || Number.isFinite(Number(value)))
+      ? { values, label: `${row.label}, ${first} to ${last}` }
+      : undefined;
+  return { first, last, from: values[0], to: values.at(-1), trend };
+}
+
+function changeOf(
+  row: Grid["rows"][number],
+  units: string,
+  comparison: ReturnType<typeof trendValues>,
+): GridRow["change"] {
+  if (!comparison?.from || !comparison.to) return undefined;
+  const { first, last, from, to } = comparison;
+  const change = lenderChange(from, to, row.kind, units);
+  const unit = row.writtenUnit ? ` ${row.writtenUnit}` : "";
+  return (
+    change && { ...change, basis: `Computed · ${last} ${to}${unit} less ${first} ${from}${unit}` }
+  );
 }
 
 function ColumnControls({
   facts,
   setView,
   setPeriod,
+  caseMode,
 }: {
   facts: ReturnType<typeof displayedColumns>;
+  caseMode?: CaseMode;
   setView: (view: View) => void;
   setPeriod: (period: string) => void;
 }) {
   const { view, period, periods, hasSelected, hasProjections, hasHistory, canCompare, canShowAll } =
     facts;
   const segments = [
-    {
-      key: "selected",
-      label: hasSelected
-        ? "Selected case"
-        : hasProjections
-          ? "Forecast periods"
-          : "Recorded periods",
-    },
-    ...(canShowAll ? [{ key: "all", label: "All cases" }] : []),
-    ...(canCompare ? [{ key: "compare", label: "Compare one year" }] : []),
+    caseMode === "all"
+      ? { key: "all", label: "Forecast periods" }
+      : {
+          key: "selected",
+          label: hasSelected
+            ? "Selected case"
+            : hasProjections
+              ? "Forecast periods"
+              : "Recorded periods",
+        },
+    ...(!caseMode && canShowAll ? [{ key: "all", label: "All cases" }] : []),
+    ...(caseMode !== "one" && canCompare ? [{ key: "compare", label: "Compare one year" }] : []),
     ...(hasHistory && hasProjections ? [{ key: "history", label: "History" }] : []),
   ];
   return (
@@ -420,10 +544,15 @@ function StatementView({
   selectedRawGroup,
   caseNames,
   limits,
+  units,
   source,
   keyRows,
+  caseMode,
+  written = false,
 }: {
+  written?: boolean;
   keyRows: KeyRows;
+  caseMode?: CaseMode;
   grid: Grid;
   name: string;
   /** A visible heading, only where the grid is not the tile's own. */
@@ -432,9 +561,10 @@ function StatementView({
   selectedRawGroup?: string;
   caseNames: CaseNames;
   limits: string[];
+  units: string;
   source?: ForecastSource;
 }) {
-  const [requestedView, setView] = useState<View>("selected");
+  const [requestedView, setView] = useState<View>(caseMode === "all" ? "all" : "selected");
   const [requestedPeriod, setPeriod] = useState("");
   const facts = displayedColumns(
     grid,
@@ -443,8 +573,13 @@ function StatementView({
     caseNames,
     requestedView,
     requestedPeriod,
+    caseMode,
   );
   const selection = gridSelection(facts);
+  if (written)
+    selection.coordinates = facts.shown.flatMap(({ source }) =>
+      source ? [forecastCoordinate({ ...source, group: source.rawGroup })] : [],
+    );
   const trace =
     source &&
     ((label: string, extra: ForecastSelection) => source(label, { ...selection, ...extra }));
@@ -453,11 +588,16 @@ function StatementView({
     ? unique(limits.filter((text) => /^Base interest\b/i.test(text)))
     : [];
   const qualification = "Interest basis qualification";
+  const lender = caseMode !== undefined;
+  const analysis = caseMode === "one" && facts.view === "selected";
+  const columns = lender
+    ? facts.shown.map((column) => ({ ...column, label: periodLabel(column.label) }))
+    : facts.shown;
   return (
     <div className="grid min-w-0 content-start gap-3">
       {heading && <h3 className="text-small font-semibold">{heading}</h3>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <ColumnControls facts={facts} setView={setView} setPeriod={setPeriod} />
+        <ColumnControls facts={facts} setView={setView} setPeriod={setPeriod} caseMode={caseMode} />
       </div>
       {facts.notice && (
         <p role="status" className="text-small text-text-secondary">
@@ -466,11 +606,16 @@ function StatementView({
       )}
       <ForecastGrid
         name={name}
-        columns={facts.shown}
-        rows={gridRows(grid, facts.shown, facts.period)}
-        gapNotes={{ [NOT_PUBLISHED]: "the case publishes no column for this year." }}
+        columns={columns}
+        rows={gridRows(grid, facts.shown, facts.period, units, { lender, analysis })}
+        lender={lender}
+        analysis={analysis}
+        keepEmptyRows={written}
+        gapNotes={{
+          [NOT_PUBLISHED]: "the case publishes no column for this year.",
+        }}
         keyRows={keyRows}
-        source={trace && ((row) => trace(row, { row }))}
+        source={trace && ((row, writtenRowId) => trace(row, { row, writtenRowId }))}
       />
       <GridQualifications
         items={interest.map((text) => ({
@@ -488,9 +633,14 @@ export function ForecastStatement({
   selectedCase,
   selectedRawGroup,
   source,
+  reportingUnits,
+  caseMode,
   chartedRows = [],
 }: {
   model: unknown;
+  /** Display unit recovered from the matched inputs and the same run when the old grid omitted it. */
+  reportingUnits?: string;
+  caseMode?: CaseMode;
   /** The exact rows the page charts above the grid, by their labels as the model writes them. */
   chartedRows?: readonly string[];
   selectedCase?: string;
@@ -498,28 +648,68 @@ export function ForecastStatement({
   selectedRawGroup?: string;
   source?: ForecastSource;
 }) {
+  const [basis, setBasis] = useState("written");
   const cashflow = record(record(model).cashflow);
   const main = gridOf(cashflow);
   const other = gridOf(cashflow.other);
   if (!main) return <p>This model has no readable calculation record.</p>;
   const grid = joinCases(main, other);
+  const matches = (candidate: Grid) =>
+    caseMode !== "one" ||
+    selectedRawGroup === undefined ||
+    candidate.columns.some(({ group }) => group === selectedRawGroup);
+  const published = caseMode === undefined ? null : writtenForecastOf(cashflow.written);
+  const units = word(cashflow.units) || reportingUnits || "";
+  const written = published !== null && basis === "written";
+  const mainGrid = written ? lenderGridOf(published, main, other, units) : (grid ?? main);
+  const showMain = matches(mainGrid);
+  const otherGrid = !written && !grid && other && matches(other) ? other : null;
   const props = {
+    caseMode,
     selectedCase,
     selectedRawGroup,
     // The model's one case naming, whether its grids are drawn joined or as two statements.
     caseNames: forecastCaseNames(cashflow),
     limits: stringsIn(cashflow.limits),
+    units,
     source,
-    keyRows: keyRowsOf(chartedRows),
+    keyRows: keyRowsOf(chartedRows, caseMode !== undefined),
   };
   return (
     <div className="grid min-w-0 gap-5">
-      <StatementView grid={grid ?? main} name="Forecast grid" {...props} />
-      {!grid && other && (
+      {published && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <Segmented
+            label="Model basis"
+            current={basis}
+            onSelect={setBasis}
+            segments={[
+              { key: "written", label: "Written forecast" },
+              { key: "calculated", label: "Calculated model" },
+            ]}
+          />
+          {written && (
+            <p className="text-caption text-text-secondary">
+              Credit stats use the calculated model.
+            </p>
+          )}
+        </div>
+      )}
+      {showMain && (
         <StatementView
-          grid={other}
-          name="Other forecast cases"
-          heading="Other forecast cases"
+          key={JSON.stringify([selectedRawGroup, caseMode, written])}
+          grid={mainGrid}
+          name="Forecast grid"
+          written={written}
+          {...props}
+        />
+      )}
+      {otherGrid && (
+        <StatementView
+          key={JSON.stringify([selectedRawGroup, caseMode])}
+          grid={otherGrid}
+          name={showMain ? "Other forecast cases" : "Forecast grid"}
+          heading={showMain ? "Other forecast cases" : undefined}
           {...props}
         />
       )}

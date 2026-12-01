@@ -2,12 +2,20 @@ import { useId } from "react";
 import type { SourceTable } from "./visualData";
 
 const MAP = ["From", "Relationship", "Edge type", "To", "Evidence"];
-const BOX = { width: 170, height: 64, column: 320, row: 104, pad: 20 };
+const STANDARD = { width: 170, height: 64, column: 320, row: 104, pad: 20 };
+const COMPACT = { width: 132, height: 64, column: 186, row: 84, pad: 12 };
 const DASHES = [undefined, "7 4", "3 4", "10 4 2 4"];
+const STRESS_TYPES = new Map<string, number>([
+  ["explanation", 0],
+  ["assumption", 1],
+  ["test outcome", 2],
+]);
 type Edge = { from: string; to: string; type: string; relationship: string; evidence: string };
 type Point = { x: number; y: number };
 
-function layout(edges: Edge[]) {
+type Box = typeof STANDARD;
+
+function layout(edges: Edge[], box: Box) {
   const names = [...new Set(edges.flatMap(({ from, to }) => [from, to]))];
   const out = new Map<string, string[]>();
   function reaches(from: string, to: string) {
@@ -46,32 +54,32 @@ function layout(edges: Edge[]) {
       const depth = depths.get(name) ?? 0;
       const slot = slots.get(depth) ?? 0;
       slots.set(depth, slot + 1);
-      return [name, { x: BOX.pad + depth * BOX.column, y: BOX.pad + slot * BOX.row }] as const;
+      return [name, { x: box.pad + depth * box.column, y: box.pad + slot * box.row }] as const;
     }),
   );
   return {
     nodes,
     loops,
-    width: BOX.pad * 2 + (slots.size - 1) * BOX.column + BOX.width,
-    height: BOX.pad * 2 + (Math.max(...slots.values()) - 1) * BOX.row + BOX.height,
+    width: box.pad * 2 + (slots.size - 1) * box.column + box.width,
+    height: box.pad * 2 + (Math.max(...slots.values()) - 1) * box.row + box.height,
   };
 }
 
-function edgePath(from: Point, to: Point, loopDepth: number, offset: number) {
+function edgePath(from: Point, to: Point, loopDepth: number, offset: number, box: Box) {
   if (loopDepth > 0) {
-    const x = from.x + BOX.width / 2 - 25;
-    const dest = to.x + BOX.width / 2 + 25;
-    const y = from.y + BOX.height;
-    const end = to.y + BOX.height;
+    const x = from.x + box.width / 2 - 25;
+    const dest = to.x + box.width / 2 + 25;
+    const y = from.y + box.height;
+    const end = to.y + box.height;
     return {
       path: `M${String(x)},${String(y)} V${String(loopDepth)} H${String(dest)} V${String(end)}`,
       x: (x + dest) / 2,
       y: loopDepth,
     };
   }
-  const x = from.x + BOX.width;
-  const y = from.y + BOX.height / 2 + offset;
-  const end = to.y + BOX.height / 2 + offset;
+  const x = from.x + box.width;
+  const y = from.y + box.height / 2 + offset;
+  const end = to.y + box.height / 2 + offset;
   const mid = (x + to.x) / 2;
   return {
     path: `M${String(x)},${String(y)} C${String(mid)},${String(y)} ${String(mid)},${String(end)} ${String(to.x)},${String(end)}`,
@@ -80,10 +88,21 @@ function edgePath(from: Point, to: Point, loopDepth: number, offset: number) {
   };
 }
 
-function EdgeDiagram({ edges, evidenceInDrawer }: { edges: Edge[]; evidenceInDrawer?: boolean }) {
+function EdgeDiagram({
+  edges,
+  evidenceInDrawer,
+  compactKey,
+}: {
+  edges: Edge[];
+  evidenceInDrawer?: boolean;
+  compactKey?: boolean;
+}) {
   const arrow = useId();
-  const { nodes, width, height, loops } = layout(edges);
+  const box = compactKey ? COMPACT : STANDARD;
+  const { nodes, width, height, loops } = layout(edges, box);
   const types = [...new Set(edges.map((edge) => edge.type))];
+  const dash = (type: string, index: number) =>
+    DASHES[(compactKey ? (STRESS_TYPES.get(type.toLowerCase()) ?? index) : index) % DASHES.length];
   const arcs = loops.filter(Boolean).length;
   const pairSizes = new Map<string, number>();
   for (const edge of edges) {
@@ -101,20 +120,21 @@ function EdgeDiagram({ edges, evidenceInDrawer }: { edges: Edge[]; evidenceInDra
     const order = pairPositions.get(pair) ?? 0;
     pairPositions.set(pair, order + 1);
     const count = pairSizes.get(pair) ?? 1;
-    const separation = Math.min(20, (BOX.height - 12) / count);
+    const separation = Math.min(20, (box.height - 12) / count);
     if (loops[index]) loopPosition += 1;
     const route = edgePath(
       from,
       to,
       loops[index] ? height + loopPosition * 24 - 15 : 0,
       (order - (count - 1) / 2) * separation,
+      box,
     );
     routes.push({ edge, index, route });
   }
   return (
-    <div className="grid gap-4">
+    <div className="@container grid gap-4">
       <div
-        className="overflow-x-auto"
+        className="min-w-0 overflow-x-auto outline-focus-ring focus-visible:outline-2"
         role="region"
         aria-label="Directed relationship map"
         // This region scrolls horizontally when the graph exceeds the card width.
@@ -152,7 +172,7 @@ function EdgeDiagram({ edges, evidenceInDrawer }: { edges: Edge[]; evidenceInDra
                   fill="none"
                   stroke="var(--color-text-secondary)"
                   strokeWidth="1.5"
-                  strokeDasharray={DASHES[types.indexOf(edge.type) % DASHES.length]}
+                  strokeDasharray={dash(edge.type, types.indexOf(edge.type))}
                   markerEnd={`url(#${arrow})`}
                 />
                 <circle
@@ -177,7 +197,7 @@ function EdgeDiagram({ edges, evidenceInDrawer }: { edges: Edge[]; evidenceInDra
           {[...nodes].map(([name, { x, y }]) => (
             <g key={name} data-map-node={name}>
               <title>{name}</title>
-              <foreignObject x={x} y={y} width={BOX.width} height={BOX.height}>
+              <foreignObject x={x} y={y} width={box.width} height={box.height}>
                 <div className="flex h-full items-center justify-center rounded-ds-md border border-border-control bg-surface-card px-2 text-center text-small font-semibold break-words text-text-primary">
                   <span className="line-clamp-3">{name}</span>
                 </div>
@@ -186,15 +206,40 @@ function EdgeDiagram({ edges, evidenceInDrawer }: { edges: Edge[]; evidenceInDra
           ))}
         </svg>
       </div>
-      <ol aria-label="Connection key" className="grid list-decimal gap-2 pl-5 text-small">
+      {compactKey && (
+        <ul
+          aria-label="Edge types"
+          className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-secondary"
+        >
+          {types.map((type, index) => (
+            <li key={type} className="flex items-center gap-1.5">
+              <svg aria-hidden="true" width="24" height="8">
+                <path
+                  d="M0 4H24"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeDasharray={dash(type, index)}
+                />
+              </svg>
+              {type}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ol
+        aria-label="Connection key"
+        className={`grid list-decimal gap-x-8 gap-y-2 pl-5 text-small ${compactKey ? "@2xl:grid-cols-2" : ""}`}
+      >
         {edges.map(({ from, relationship, type, to, evidence }, index) => (
           <li key={index}>
-            <p>
-              <strong>{from}</strong> → <strong>{to}</strong> · {type}
-            </p>
+            {!compactKey && (
+              <p>
+                <strong>{from}</strong> → <strong>{to}</strong> · {type}
+              </p>
+            )}
             <p className="text-text-secondary">
               {relationship}
-              {evidenceInDrawer ? "" : ` · ${evidence}`}
+              {compactKey ? ` · ${type}` : evidenceInDrawer ? "" : ` · ${evidence}`}
             </p>
           </li>
         ))}
@@ -203,7 +248,7 @@ function EdgeDiagram({ edges, evidenceInDrawer }: { edges: Edge[]; evidenceInDra
   );
 }
 
-export function edgeMap(table: SourceTable) {
+export function edgeMap(table: SourceTable, { compactKey }: { compactKey?: boolean } = {}) {
   if (table.headers.join("\0") !== MAP.join("\0")) return null;
   const edges = table.rows.flatMap(
     ([from = "", relationship = "", type = "", to = "", evidence = ""]) =>
@@ -212,5 +257,7 @@ export function edgeMap(table: SourceTable) {
         : [{ from, relationship, type, to, evidence }],
   );
   if (!edges.length || edges.length !== table.rows.length) return null;
-  return <EdgeDiagram edges={edges} evidenceInDrawer={table.evidenceInDrawer} />;
+  return (
+    <EdgeDiagram edges={edges} evidenceInDrawer={table.evidenceInDrawer} compactKey={compactKey} />
+  );
 }
