@@ -909,3 +909,9 @@ focus and blur. The marker and row still receive their own activation callbacks.
 ## 2026-12-01 — Redo R14 market settings
 
 - R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.
+
+## 2026-12-01 — Agent routing sync
+
+- Syncs the owner's routing rules of 2026-12-01 into the repo copies: `mx-architect` (Fable, high) is the only Fable agent, for the pre-merge review and development documents; `mx-advisor` moves to Opus 5.5 high; ledger lines are written at merge. `tools/dev_ledger.py` now accepts Fable only at high effort (Astra stays medium). Gates: 56 tests in `test_dev_ledger`, `test_dev_dispatch` and `test_repo_rules` passed; ruff check and format exit 0; agent drift check exit 0. USD 0.
+- Reviews & Ledger: docs sync by the coordinator with an `mx-feature` docs review (1M: `valid_route` rejected Fable at high) → `mx-scaffold` test-first fix, then a second commit for the owner's high-only correction → `mx-precise` PASS (`H=0/M=0`). Ledger: `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`.
+- Not verified: `test_gemini_hooks.py::test_hook_ignores_eslint_ignored_web_file` needs `web/node_modules`, absent in the fresh worktree; no live Fable dispatch exercised the route check.
