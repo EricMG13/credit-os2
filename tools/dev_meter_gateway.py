@@ -110,6 +110,9 @@ def _refusal(body: dict[str, Any]) -> str | None:
     reasoning = body.get("reasoning")
     if reasoning is not None and (not isinstance(reasoning, dict) or set(reasoning) - {"effort"}):
         return "reasoning options beyond effort are not priced by the approved metered policy"
+    tier = body.get("service_tier")
+    if tier is not None and tier != "default":
+        return "service_tier is not the approved Standard tier"
     return _tool_refusal(body.get("tools")) or _input_refusal(body.get("input"))
 
 
@@ -261,6 +264,9 @@ def handle_responses(
         if requested > max_output_tokens:
             return 403, {"error": "request output bound exceeds the approved ceiling"}
         outgoing["max_output_tokens"] = requested
+
+    # The pinned price is the Standard tier, so every request is forced to it.
+    outgoing["service_tier"] = "default"
 
     _minimum, maximum = cost_snapshot(
         price,
