@@ -60,7 +60,12 @@ const TIP = "bottom right";
 
 const LOOK = {
   gap: { Icon: AlertTriangle, shape: "triangle", color: "text-trace-gap", name: "gap" },
-  limitation: { Icon: Diamond01, shape: "diamond", color: "text-trace-limitation", name: "limitation" },
+  limitation: {
+    Icon: Diamond01,
+    shape: "diamond",
+    color: "text-trace-limitation",
+    name: "limitation",
+  },
   note: { Icon: InfoCircle, shape: "info", color: "text-trace-note", name: "note" },
   source: { Icon: FileSearch02, shape: "file", color: "text-text-tertiary", name: "reference" },
 } as const;
