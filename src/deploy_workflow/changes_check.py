@@ -82,6 +82,7 @@ from deploy_workflow.credit_os_chips import (
     BASIS_EARLIER_RUN,
     module_names,
 )
+from deploy_workflow.method_scripts import currency_of, scale_of
 
 ISSUER = "What changed: the issuer"
 ANALYSIS = "What changed: the analysis"
@@ -944,7 +945,7 @@ def _prose_paragraphs(lines: Sequence[str]) -> list[tuple[list[int], list[str]]]
 
 
 _RUN_SCOPE = re.compile(r"(?i)^(?:the )?(current|earlier|previous|prior) (?:run['’]s )?")
-_LIST_MARKER = re.compile(r"^[-*+]\s+")
+_LIST_MARKER = re.compile(r"^(?:[-*+]|\d{1,2}[.)])\s+")
 _VALUE_JOINS = (": ", " is ", " was ", " stood at ")
 _CHANGE_JOINS = (" rose by ", " fell by ", " increased by ", " decreased by ")
 _DIRECTION_FORMS = ("rose", "fell", "was unchanged")
@@ -1032,15 +1033,49 @@ def _unit_text(unit: str | None) -> str:
     return "" if not unit else unit if unit in ("x", "%") else f" {unit}"
 
 
-def _cell_matches(first: Figure, after: str, cell: Mapping[str, Any]) -> bool:
-    """`first` and the text `after` it are this cell's signed value and unit, and a bracket that
-    follows is its period."""
+class _Written(NamedTuple):
+    """The currency written before a figure (empty: none) and the text after the figure."""
+
+    currency: str
+    after: str
+
+
+def _written(rest: str, first: Figure) -> _Written | None:
+    """How `first` opens `rest`: nothing but a sign, a bracket and at most one currency before its
+    digits (None: other text stands there)."""
+    lead = rest[: first.start]
+    found = re.search(_CURR_TOKEN, lead)
+    currency = found[0] if found else ""
+    if lead.replace(currency, "", 1).strip(" -−("):
+        return None
+    after = rest[first.end :]
+    return _Written(currency, after.replace(")", "", 1) if currency and "(" in lead else after)
+
+
+def _after_unit(written: _Written, unit: str | None) -> str | None:
+    """The text after the unit, when what is written around the figure is `unit`: after a currency,
+    that currency and its scale (a bare `$` is USD); else the unit's own text."""
+    if not written.currency:
+        text = _slashed(_unit_text(unit))
+        return written.after[len(text) :] if written.after.startswith(text) else None
+    scale = _CURR_SCALE_AFTER.match(written.after)
+    currency = "USD" if written.currency == "$" else currency_of(written.currency)
+    if (
+        not unit
+        or not scale
+        or (currency, scale_of(scale[0])) != (currency_of(unit), scale_of(unit))
+    ):
+        return None
+    return written.after[scale.end() :]
+
+
+def _cell_matches(first: Figure, written: _Written, cell: Mapping[str, Any]) -> bool:
+    """`first` is this cell's signed value and unit, and a following bracket is its period."""
     if cell.get("value") is None or first.signed != decimal(cell["value"]):
         return False
-    unit = _slashed(_unit_text(cell.get("unit")))
-    if not after.startswith(unit):
+    rest = _after_unit(written, cell.get("unit"))
+    if rest is None:
         return False
-    rest = after[len(unit) :]
     if not rest.lstrip().startswith("("):
         return True
     period = cell.get("period")
@@ -1074,23 +1109,18 @@ def _wrong_figure(text: str, facts: _Facts) -> str | None:
                 continue
             rest = claim[len(name) + len(join) :]
             figures = _figures(rest)
-            if (
-                not figures
-                or rest[: figures[0].start].strip(" -−(")
-                or figures[0].size not in facts.sizes
-            ):
+            if not figures or figures[0].size not in facts.sizes:
                 return None
-            first, after = figures[0], rest[figures[0].end :]
+            first = figures[0]
+            written = _written(rest, first)
+            if written is None:
+                return None
             if join in _VALUE_JOINS and any(
-                _cell_matches(first, after, cell) for side in sides for cell in held.cells[side]
+                _cell_matches(first, written, cell) for side in sides for cell in held.cells[side]
             ):
                 return None
             unit = held.changes.get(first.size)
-            if (
-                unit is not None
-                and not first.minus
-                and after.startswith(_slashed(_unit_text(unit)))
-            ):
+            if unit is not None and not first.minus and _after_unit(written, unit) is not None:
                 return None
             runs = " or ".join(f"{_RUN_WORD[side]} run" for side in sides)
             return (
@@ -1121,6 +1151,17 @@ def _register_claims(
     return issues
 
 
+def _list_items(lines: Sequence[str]) -> list[str]:
+    """Each list item, and the lead-in, as one text with its wrapped lines."""
+    items: list[str] = []
+    for line in (raw.strip() for raw in lines):
+        if items and not _LIST_MARKER.match(line):
+            items[-1] += f" {line}"
+        else:
+            items.append(line)
+    return items
+
+
 def _scoped_passages(
     lines: list[str],
     pack: Mapping[str, Any],
@@ -1136,10 +1177,13 @@ def _scoped_passages(
     issues = _register_claims(tables, facts)
     for indices, items in _prose_paragraphs(lines):
         selected = [by_basis[item] for item in items if item in by_basis]
-        paragraph = " ".join(lines[i].strip() for i in indices)
         if not selected:
-            issues += [x for s in _sentences(paragraph) if (x := _observation_issue(s, facts))]
+            sentences = (
+                s for item in _list_items([lines[i] for i in indices]) for s in _sentences(item)
+            )
+            issues += [x for s in sentences if (x := _observation_issue(s, facts))]
             continue
+        paragraph = " ".join(lines[i].strip() for i in indices)
         if len(selected) > 1:
             issues.append("Give each historical paragraph one dated run Basis.")
         issues += _trajectory_paragraph([paragraph], rows[selected[0]], pack, selected[0], facts)

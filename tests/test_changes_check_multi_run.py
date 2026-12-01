@@ -762,3 +762,70 @@ def test_ordinary_prose_that_contradicts_no_pack_figure_passes(prose):
 def test_ordinary_prose_may_print_a_figure_a_sent_handoff_holds(prose):
     text = _key_findings(prose, "Credit view (CP-2)")
     assert cp8_issues(text, HISTORY_PACK, tuple(HELD.values())) == ()
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "- Leverage fell by 0.60x\n- Current cash is 300 US$m",
+        "1. Leverage fell by 0.60x\n2. Current cash is 300 US$m",
+        "1) Leverage fell by 0.60x\n2) Cash rose",
+        "- Leverage fell by 0.60x\n- Cash rose",
+        "The main changes:\n- Current cash is 300 US$m.",
+        "- Leverage fell by 0.60x\n- Current cash is\n  300 US$m",
+    ],
+)
+def test_each_list_item_is_checked_on_its_own(prose):
+    assert cp8_issues(_key_findings(prose), HISTORY_PACK)
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "- Leverage fell by 0.60x\n- Current cash is 250 US$m (FY2024)",
+        "- Leverage fell by 0.60x\n- Cash fell",
+        "1. Leverage fell by 0.60x\n2. Current cash is 250 US$m",
+        "The main changes:\n- Current cash is 250 US$m.",
+        "- Current cash is\n  250 US$m (FY2024)",
+        "- We note that\n  cash rose",
+    ],
+)
+def test_correct_list_items_and_wrapped_lines_pass(prose):
+    assert cp8_issues(_key_findings(prose), HISTORY_PACK) == ()
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "Current cash is US$ 300m.",
+        "Current cash is US$ 250m (FY2023).",
+        "Current cash is US$ 250bn.",
+        "Current cash is US$ 250.",
+        "Current cash is CHF 250m.",
+        "Current cash is €250 million.",
+        "Current cash is US$ -250m.",
+        "Current cash is (US$ 250m).",
+        "Current leverage is US$ 3.60m.",
+        "Current net debt is USD -60.00 million (Q1 2025).",
+        "Cash fell by CHF 50m.",
+        "Cash rose by US$ 50m.",
+    ],
+)
+def test_a_wrong_currency_first_figure_is_refused(prose):
+    assert cp8_issues(_key_findings(prose), HISTORY_PACK)
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "Current cash is US$ 250m (FY2024).",
+        "Current cash is US$250 million.",
+        "Current cash is $250m.",
+        "Earlier cash was US$ 300mn (FY2023).",
+        "Current net debt is USD 60.00 million (Q1 2025).",
+        "Cash fell by US$ 50m.",
+        "Cash fell by US$50 million as EBITDA grew.",
+    ],
+)
+def test_a_correct_currency_first_figure_passes(prose):
+    assert cp8_issues(_key_findings(prose), HISTORY_PACK) == ()
