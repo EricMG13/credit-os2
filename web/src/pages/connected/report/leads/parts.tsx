@@ -1150,10 +1150,6 @@ export function LaneTile({
   );
 }
 
-/** Whether a lane holds enough placed events for its event axis. */
-export const laneHasAxis = (lane: Lane | null) =>
-  lane?.state === "ready" && lane.events.length >= AXIS_FROM;
-
 /**
  * One of the module's node maps as a tile: its stated edges with any gap rows marked, the map's
  * stated gap, or, when the handoff has no such map, `absent` in words.

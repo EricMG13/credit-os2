@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { OutputEntry, PublishedRun } from "../../publishedReport";
-import { RefinancingLead } from "./cp3c";
-import { leadProps, markdownHandoff, tableLineOf } from "./lead.fixture";
+import type { OutputEntry } from "../../publishedReport";
+import { markdownHandoff, tableLineOf } from "./lead.fixture";
+import { refinancingPage } from "./refinancing.fixture";
 
 afterEach(() => {
   cleanup();
@@ -67,7 +67,7 @@ function slots(figure: HTMLElement) {
 }
 
 it("draws debt maturing and committed resources as two marks per year, as written, on one scale", () => {
-  render(<RefinancingLead {...leadProps(made())} />);
+  render(refinancingPage(made()));
   const tile = screen.getByRole("region", { name: "Refinancing need" });
   expect(within(tile).getByRole("heading", { level: 3 })).toHaveTextContent(/^Refinancing need$/);
   const figure = within(tile).getByRole("img");
@@ -76,9 +76,9 @@ it("draws debt maturing and committed resources as two marks per year, as writte
   );
   // Each amount labelled as written under its year.
   expect([...figure.querySelectorAll("[data-figure]")].map((label) => label.textContent)).toEqual([
-    "500",
-    "300",
-    "1,250",
+    "$500m",
+    "$300m",
+    "$1,250m",
   ]);
   // One scale from zero for both series, its top 1,250: 500 is 40%, 300 is 24%.
   expect(slots(figure)).toEqual([
@@ -92,7 +92,7 @@ it("draws debt maturing and committed resources as two marks per year, as writte
     ["FY2027", [["1,250", "100%"]]],
   ]);
   expect(within(tile).getByText("$m")).toBeVisible();
-  expect(within(tile).getByText("Synthetic.")).toBeVisible();
+  expect(within(tile).queryByText("Synthetic.")).toBeNull();
 });
 
 it("keeps a slot for a year with no row and lists a row not labelled by a year as written", () => {
@@ -100,14 +100,17 @@ it("keeps a slot for a year with no row and lists a row not labelled by a year a
     "| Synthetic. |\n\n### Events",
     "| Synthetic. |\n| Thereafter | 900 | Not supplied: no facility beyond 2029 | US$m | Synthetic. |\n\n### Events",
   );
-  render(<RefinancingLead {...leadProps(made(spaced))} />);
+  render(refinancingPage(made(spaced)));
   const figure = within(screen.getByRole("region", { name: "Refinancing need" })).getByRole("img");
   expect(slots(figure).map(([year]) => year)).toEqual(["FY2026", "FY2027", "FY2028", "FY2029"]);
   expect(slots(figure)[1]).toEqual(["FY2027", []]);
-  const unplaced = within(figure).getByRole("list", { name: "Rows not placed by year" });
+  const unplaced = screen.getByRole("list", { name: "Rows not placed by year" });
   expect(within(unplaced).getByText("Thereafter")).toBeInTheDocument();
-  expect(within(unplaced).getByText("900")).toBeInTheDocument();
-  expect(within(unplaced).getByText("No facility beyond 2029")).toBeInTheDocument();
+  expect(within(unplaced).getByText("$900m")).toBeInTheDocument();
+  expect(within(unplaced).getByRole("link", { name: "Source for Thereafter" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("#evidence/"),
+  );
   expect(figure.querySelector('[data-slot="Thereafter"]')).toBeNull();
 });
 
@@ -119,25 +122,27 @@ it("places a row by the year the period rule reads, and lists a period that is n
       "| Synthetic. |\n\n### Events",
       "| Synthetic. |\n| LTM 2027 | 900 | 100 | US$m | Synthetic. |\n\n### Events",
     );
-  render(<RefinancingLead {...leadProps(made(written))} />);
+  render(refinancingPage(made(written)));
   const figure = within(screen.getByRole("region", { name: "Refinancing need" })).getByRole("img");
   expect(slots(figure).map(([year]) => year)).toEqual(["FY26", "2027", "FY2028E"]);
   expect(slots(figure)[1]).toEqual(["2027", []]);
-  const unplaced = within(figure).getByRole("list", { name: "Rows not placed by year" });
+  const unplaced = screen.getByRole("list", { name: "Rows not placed by year" });
   expect(within(unplaced).getByText("LTM 2027")).toBeInTheDocument();
-  expect(within(unplaced).getByText("900")).toBeInTheDocument();
+  expect(within(unplaced).getByText("$900m")).toBeInTheDocument();
 });
 
 it("draws a stated gap in the figure's place with its reason, never zero, and no shortfall", () => {
-  render(<RefinancingLead {...leadProps(made())} />);
+  render(refinancingPage(made()));
   const figure = within(screen.getByRole("region", { name: "Refinancing need" })).getByRole("img");
   expect(figure.querySelectorAll("[data-gap]")).toHaveLength(1);
-  const gaps = within(figure).getByRole("list", { name: "Amounts not supplied" });
-  expect(within(gaps).getByText("Committed resources, FY2027")).toBeInTheDocument();
-  expect(within(gaps).getByText("Not supplied")).toBeInTheDocument();
-  expect(within(gaps).getByText("No commitment is stated")).toBeInTheDocument();
-  // G7: the shared gap cell, no raw "Not supplied: reason" and no hatched swatch.
-  expect(within(figure).queryByText(/Not supplied: /)).toBeNull();
+  const gaps = within(screen.getByRole("list", { name: "Amounts without bars" }));
+  expect(gaps.getByText("FY27")).toBeInTheDocument();
+  expect(gaps.getByText("–")).toBeInTheDocument();
+  expect(gaps.getByRole("link", { name: "Source for FY2027" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("#evidence/"),
+  );
+  expect(gaps.queryByText(/no commitment is stated/i)).toBeNull();
   expect(figure.querySelector(".gap-hatch")).toBeNull();
   expect(
     [...figure.querySelectorAll("[data-figure]")].map((label) => label.textContent),
@@ -146,7 +151,7 @@ it("draws a stated gap in the figure's place with its reason, never zero, and no
 });
 
 it("has a table view with each cell as written, its unit and basis per row, one trace per row", () => {
-  render(<RefinancingLead {...leadProps(made())} />);
+  render(refinancingPage(made()));
   const tile = screen.getByRole("region", { name: "Refinancing need" });
   fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
   expect(within(tile).getByRole("cell", { name: "1,250" })).toBeVisible();
@@ -162,14 +167,14 @@ it("has a table view with each cell as written, its unit and basis per row, one 
 });
 
 it("lists the liability-management paths as written and the refinancing dates", () => {
-  render(<RefinancingLead {...leadProps(made())} />);
-  const paths = screen.getByRole("list", { name: "Liability-management paths" });
+  render(refinancingPage(made()));
+  const paths = screen.getByRole("list", { name: "Paths without both assessed levels" });
   const [extend, drop] = within(paths).getAllByRole("listitem");
   if (!extend || !drop) throw new Error("two paths");
   expect(within(extend).getByText("Amend and extend")).toBeVisible();
-  expect(within(extend).getByText("Feasible with consent")).toBeVisible();
-  expect(within(extend).getByText("Rising")).toBeVisible();
-  expect(within(drop).getByText("Insufficient Information")).toBeVisible();
+  expect(within(extend).getByText(/Feasible with consent/)).toBeVisible();
+  expect(within(extend).getByText(/Rising/)).toBeVisible();
+  expect(within(drop).getByText(/Insufficient Information/)).toBeVisible();
   expect(within(paths).queryByText("Filing p.4")).toBeNull();
   const dates = screen.getByRole("list", { name: "Refinancing dates" });
   expect(
@@ -179,37 +184,28 @@ it("lists the liability-management paths as written and the refinancing dates", 
   ).toEqual([expect.stringContaining("2025-03-31"), expect.stringContaining("2026")]);
 });
 
-it("states the gaps when the module wrote neither table, and draws nothing when blocked", () => {
-  render(<RefinancingLead {...leadProps(handoff("## Findings\n\n### Bottom line\n\nThin.\n"))} />);
-  expect(
-    within(screen.getByRole("region", { name: "Refinancing need" })).getByText(
-      "This page could not read the refinancing need.",
-    ),
-  ).toBeVisible();
-  const paths = screen.getByRole("region", { name: "Liability-management paths" });
-  expect(
-    within(paths).getByText("This page could not read the liability-management paths."),
-  ).toBeVisible();
-  expect(paths.textContent).not.toMatch(/Built from the module's contract/);
-  expect(screen.queryByRole("list", { name: "Refinancing dates" })).toBeNull();
-  cleanup();
-  const { container } = render(
-    <RefinancingLead
-      {...leadProps(
-        handoff(
-          "## Findings\n\n### Bottom line\n\nNot assessable: no debt schedule was supplied.\n",
-        ),
-      )}
-    />,
-  );
-  expect(container).toBeEmptyDOMElement();
+it("preserves fixed gaps on empty and blocked reports", () => {
+  for (const bottom of ["Thin.", "Not assessable: no debt schedule was supplied."]) {
+    render(refinancingPage(handoff(`## Findings\n\n### Bottom line\n\n${bottom}\n`)));
+    for (const name of [
+      "Refinancing need",
+      "Liability-management paths",
+      "Refinancing dates",
+      "Findings",
+    ]) {
+      const tile = screen.getByRole("region", { name });
+      expect(within(tile).getByText("Value not available")).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("list", { name: "Refinancing dates" })).toBeNull();
+    cleanup();
+  }
 });
 
 it("draws the module's stated reason when the whole table is a gap", () => {
   const gap = handoff("## Findings\n\n### Bottom line\n\nThin.\n", {
     chartGaps: [{ title: "Refinancing need", table: 9, gap: "no maturity schedule in the files" }],
   });
-  render(<RefinancingLead {...leadProps(gap)} />);
+  render(refinancingPage(gap));
   expect(
     within(screen.getByRole("region", { name: "Refinancing need" })).getByText(
       "No maturity schedule in the files",
@@ -221,7 +217,7 @@ it("says the store withheld the need table, traces it and opens the table as wri
   const withheld = handoff(MARKDOWN, {
     events: [{ lane: "Refinancing", table: lineOf(MARKDOWN, "Events: Refinancing"), gap: null }],
   });
-  render(<RefinancingLead {...leadProps(withheld)} />);
+  render(refinancingPage(withheld));
   const tile = screen.getByRole("region", { name: "Refinancing need" });
   expect(within(tile).getByText("This page could not draw this table.")).toBeVisible();
   expect(within(tile).getByRole("link", { name: "Source for Refinancing need" })).toHaveAttribute(
@@ -235,11 +231,9 @@ it("says the store withheld the need table, traces it and opens the table as wri
 
 it("puts amounts in more than one unit in the table view with the reason, not on one scale", () => {
   render(
-    <RefinancingLead
-      {...leadProps(
-        made(MARKDOWN.replace("| FY2026 | 500 | 300 | US$m |", "| FY2026 | 500 | 300 | EUR m |")),
-      )}
-    />,
+    refinancingPage(
+      made(MARKDOWN.replace("| FY2026 | 500 | 300 | US$m |", "| FY2026 | 500 | 300 | EUR m |")),
+    ),
   );
   const tile = screen.getByRole("region", { name: "Refinancing need" });
   expect(tile.querySelectorAll("[data-bar]")).toHaveLength(0);
@@ -250,16 +244,14 @@ it("puts amounts in more than one unit in the table view with the reason, not on
 
 it("draws no source reference in a period or a cell of the need table", () => {
   render(
-    <RefinancingLead
-      {...leadProps(
-        made(
-          MARKDOWN.replace("| FY2026 | 500 |", "| FY2026 (CP-3C) | 500 |").replace(
-            "Not supplied: no commitment is stated",
-            "Not supplied: see facility_agreement.pdf p. 9",
-          ),
+    refinancingPage(
+      made(
+        MARKDOWN.replace("| FY2026 | 500 |", "| FY2026 (CP-3C) | 500 |").replace(
+          "Not supplied: no commitment is stated",
+          "Not supplied: see facility_agreement.pdf p. 9",
         ),
-      )}
-    />,
+      ),
+    ),
   );
   const tile = screen.getByRole("region", { name: "Refinancing need" });
   expect(tile.textContent).not.toMatch(/facility_agreement|CP-3C/);
@@ -270,12 +262,12 @@ it("draws no source reference in a period or a cell of the need table", () => {
 // Review 4, Q6: a year the module states no row for says so in its slot.
 it("says No row stated in a year's slot that has no row", () => {
   const spaced = MARKDOWN.replace("| FY2027 | 1,250 |", "| FY2029 | 1,250 |");
-  render(<RefinancingLead {...leadProps(made(spaced))} />);
+  render(refinancingPage(made(spaced)));
   const tile = screen.getByRole("region", { name: "Refinancing need" });
   const empty = within(tile).getAllByText("No row stated");
   expect(empty).toHaveLength(2);
   // In the slot of its year, with no figure beside it.
-  expect(empty[0]?.parentElement).toHaveTextContent(/^FY2027No row stated$/);
+  expect(empty[0]?.parentElement).toHaveTextContent(/^FY27No row stated$/);
   expect(empty[0]?.parentElement?.querySelector("[data-figure]")).toBeNull();
 });
 
@@ -293,15 +285,28 @@ const lanes = (count: number) => {
   );
 };
 
-// Review 4, Q5: the shorter tiles stack beside the need; an axis lane takes the full row.
-it("stacks the paths and a short lane in one column beside the need", () => {
-  render(<RefinancingLead {...leadProps(made())} />);
-  const need = screen.getByRole("region", { name: "Refinancing need" });
-  const paths = screen.getByRole("region", { name: "Liability-management paths" });
-  const dates = screen.getByRole("region", { name: "Refinancing dates" });
-  expect(need).toHaveClass("lg:col-span-8");
-  expect(paths.parentElement).toBe(dates.parentElement);
-  expect(paths.parentElement).toHaveClass("lg:col-span-4", "self-start");
+it("keeps full-width slots in the same order with and without typed data", () => {
+  for (const entry of [made(), handoff("## Findings\n\n### Bottom line\n\nThin.\n")]) {
+    render(refinancingPage(entry));
+    const names = [
+      "Refinancing need",
+      "Liability-management paths",
+      "Refinancing dates",
+      "Findings",
+      "Statements and records",
+    ];
+    const slots = names.map((name) => screen.getByRole("region", { name }));
+    for (const [at, section] of slots.entries()) {
+      const next = slots[at + 1];
+      if (next)
+        expect(
+          section.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+    }
+    expect(slots[0]).toHaveClass("lg:col-span-12");
+    expect(slots[1]).toHaveClass("lg:col-span-12");
+    cleanup();
+  }
 });
 
 it("gives a lane of three dated rows the full row, its axis drawn with the run's as-of date", () => {
@@ -320,11 +325,7 @@ it("gives a lane of three dated rows the full row, its axis drawn with the run's
     },
   );
   const three = lanes(3);
-  const props = {
-    ...leadProps(made(three)),
-    run: { folder: "run", asOf: "2025-06-30" } as PublishedRun,
-  };
-  const { container } = render(<RefinancingLead {...props} />);
+  const { container } = render(refinancingPage(made(three), "2025-06-30"));
   const dates = screen.getByRole("region", { name: "Refinancing dates" });
   expect(dates).toHaveClass("lg:col-span-12");
   expect(dates.parentElement).not.toBe(
@@ -334,15 +335,38 @@ it("gives a lane of three dated rows the full row, its axis drawn with the run's
   expect(container.querySelector("[data-as-of-rule='2025-06-30']")).not.toBeNull();
 });
 
-it("makes a need that is only a gap one full row, the paths and dates side by side under it", () => {
-  render(
-    <RefinancingLead
-      {...leadProps(handoff(`## Findings\n\n### Bottom line\n\nThin.\n\n${EVENTS}\n${PATHS}`))}
-    />,
-  );
-  expect(screen.getByRole("region", { name: "Refinancing need" })).toHaveClass("lg:col-span-12");
-  expect(screen.getByRole("region", { name: "Liability-management paths" })).toHaveClass(
-    "lg:col-span-6",
-  );
-  expect(screen.getByRole("region", { name: "Refinancing dates" })).toHaveClass("lg:col-span-6");
+it("places the typed axes independently and keeps unrated and partial paths below", () => {
+  const typed = `### Refinancing paths
+
+| Path | Feasibility | Likelihood |
+| --- | --- | --- |
+| Consensual refinancing | High | Medium |
+| Amend and extend | High | Medium |
+| Uptier | Low | High |
+| Exchange offer | High | Stable |
+| No path assessed | Not assessed | Not assessed |
+`;
+  render(refinancingPage(made(MARKDOWN.replace(PATHS, typed))));
+  const region = within(screen.getByRole("region", { name: "Liability-management paths" }));
+  const grid = region.getByRole("table");
+  const same = grid.querySelector('[data-feasibility="High"][data-likelihood="Medium"]');
+  expect(same).toHaveTextContent("Consensual refinancing");
+  expect(same).toHaveTextContent("Amend and extend");
+  expect(same?.querySelectorAll("a")).toHaveLength(2);
+  const uptake = grid.querySelector('[data-feasibility="Low"][data-likelihood="High"]');
+  expect(uptake).toHaveTextContent("Uptier");
+  expect(uptake?.querySelector('[class*="bg-error-mark"]')).not.toBeNull();
+  expect(
+    region.getByRole("list", { name: "Paths without both assessed levels" }),
+  ).toHaveTextContent("Exchange offer");
+  expect(grid).not.toHaveTextContent("Stable");
+  expect(grid).not.toHaveTextContent("No path assessed");
+});
+
+it("keeps an explicitly stated zero distinct from a missing commitment", () => {
+  render(refinancingPage(made(MARKDOWN.replace("500 | 300", "500 | 0"))));
+  const tile = screen.getByRole("region", { name: "Refinancing need" });
+  expect(tile.querySelector('[data-bar="0"]')).not.toBeNull();
+  expect(within(tile).getByText("$0m")).toBeInTheDocument();
+  expect(tile.querySelectorAll("[data-gap]")).toHaveLength(1);
 });
