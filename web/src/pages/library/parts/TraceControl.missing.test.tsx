@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { BottomLine } from "./BottomLine";
 import { RunContext } from "./RunContext";
 import { TraceButton, TraceControl } from "./TraceControl";
+import { localTrace } from "./TraceParts";
 
 const LABEL = "Show sources for this finding";
 const MARKER = `${LABEL}: no source recorded`;
@@ -59,7 +60,7 @@ it("says no source was recorded in the tooltip on keyboard focus", async () => {
 it("draws a held trace as a control, not a marker, and throws for a key the run does not hold", () => {
   const open = vi.fn();
   render(
-    <RunContext.Provider value={{ traces: { held: { title: "t" } as never }, open }}>
+    <RunContext.Provider value={{ traces: { held: localTrace("Finding", {}) }, open }}>
       <TraceControl trace="held" label={LABEL} />
     </RunContext.Provider>,
   );

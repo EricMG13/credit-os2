@@ -1,8 +1,10 @@
-import { FileSearch02, FileX02 } from "@untitledui/icons";
-import { useContext } from "react";
+import { AlertTriangle, Diamond01, FileSearch02, InfoCircle } from "@untitledui/icons";
+import { useContext, type ReactNode } from "react";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { cx } from "@/utils/cx";
 import { RunContext } from "./RunContext";
+import { useSourcedTrace } from "./TraceCitations";
+import { traceState, type TraceState } from "./TraceParts";
 
 /** Put on the element that holds a control, so hovering the figure reveals it. */
 export const TRACE_HOST = "group/trace relative";
@@ -27,6 +29,9 @@ export function TraceControl({
   label: string;
 }) {
   const run = useContext(RunContext);
+  const held = useSourcedTrace(
+    run && trace != null && Object.hasOwn(run.traces, trace) ? run.traces[trace] : undefined,
+  );
   if (run === null) throw new Error("TraceControl was drawn outside a RunFrame");
   if (trace === null || trace === undefined) {
     return <MissingTrace label={label} />;
@@ -37,6 +42,8 @@ export function TraceControl({
   return (
     <TraceButton
       label={label}
+      status={held ? traceState(held) : undefined}
+      labelWithState={false}
       open={() => {
         run.open(trace);
       }}
@@ -50,19 +57,98 @@ export function TraceControl({
  */
 const TIP = "bottom right";
 
-export function TraceButton({ label, open }: { label: string; open: () => void }) {
+const LOOK = {
+  gap: { Icon: AlertTriangle, shape: "triangle", color: "text-trace-gap", name: "gap" },
+  limitation: {
+    Icon: Diamond01,
+    shape: "diamond",
+    color: "text-trace-limitation",
+    name: "limitation",
+  },
+  note: { Icon: InfoCircle, shape: "info", color: "text-trace-note", name: "note" },
+  source: { Icon: FileSearch02, shape: "file", color: "text-text-tertiary", name: "reference" },
+} as const;
+
+function TraceGlyph({ state }: { state: TraceState }) {
+  const { Icon, shape, color } = LOOK[state];
+  return <Icon aria-hidden="true" data-shape={shape} className={cx("size-4 shrink-0", color)} />;
+}
+
+export function TraceLegend() {
   return (
-    <Tooltip title="Show sources" placement={TIP}>
+    <ul
+      aria-label="Source icon legend"
+      className="flex flex-wrap gap-x-4 gap-y-2 border-t border-border-hairline pt-4 text-caption text-text-secondary"
+    >
+      {(Object.keys(LOOK) as TraceState[]).map((state) => (
+        <li key={state} className="flex items-center gap-1.5">
+          <TraceGlyph state={state} />
+          {state === "source"
+            ? "Source only"
+            : LOOK[state].name.replace(/^./, (first) => first.toUpperCase())}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function TraceButton({
+  label,
+  open,
+  status = { state: "source", count: 0 },
+  children,
+  labelWithState = true,
+}: {
+  label: string;
+  open: () => void;
+  status?: ReturnType<typeof traceState>;
+  children?: ReactNode;
+  labelWithState?: boolean;
+}) {
+  const { state, count } = status;
+  const summary =
+    state === "source" && count < 2
+      ? label
+      : `Sources · ${String(count)} ${LOOK[state].name}${count === 1 ? "" : "s"}`;
+  const description = summary === label || children ? undefined : labelWithState ? label : summary;
+  return (
+    <Tooltip title={summary} placement={TIP}>
       <TooltipTrigger
-        aria-label={label}
+        type="button"
+        aria-label={children ? undefined : labelWithState ? summary : label}
+        ref={(button) => {
+          if (description) button?.setAttribute("aria-description", description);
+          else button?.removeAttribute("aria-description");
+        }}
+        aria-haspopup="dialog"
+        data-trace-state={state}
         onPress={open}
         className={cx(
           FOOTPRINT,
+          "outline-hidden",
+          children
+            ? "w-auto gap-1.5 px-2 text-caption font-medium whitespace-nowrap text-text-secondary"
+            : "gap-0.5",
+          !children && count > 1 && "w-auto min-w-8 px-1",
           "cursor-pointer transition-colors duration-150 motion-reduce:transition-none",
           "border-transparent text-text-tertiary hover:border-border-control hover:bg-action-subtle hover:text-action focus-visible:border-border-control focus-visible:ring-focus group-hover/trace:border-border-control in-data-[sources=on]:border-border-control",
         )}
       >
-        <FileSearch02 aria-hidden="true" className="size-4" />
+        <TraceGlyph state={state} />
+        {children ??
+          (count > 1 && (
+            <span
+              aria-hidden="true"
+              data-count={count}
+              className={cx(
+                "text-caption font-semibold tabular-nums",
+                LOOK[state].color,
+                !labelWithState && "before:content-[attr(data-count)]",
+              )}
+            >
+              {labelWithState ? count : null}
+            </span>
+          ))}
       </TooltipTrigger>
     </Tooltip>
   );
@@ -85,7 +171,7 @@ function MissingTrace({ label }: { label: string }) {
           "border-border-gap text-gap-text focus-visible:ring-focus",
         )}
       >
-        <FileX02 aria-hidden="true" className="size-4" />
+        <TraceGlyph state="gap" />
       </TooltipTrigger>
     </Tooltip>
   );

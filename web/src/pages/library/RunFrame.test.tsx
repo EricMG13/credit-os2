@@ -289,9 +289,9 @@ describe("Trace drawer", () => {
       ),
     ).toBeVisible();
     expect(drawer.getAllByText("lender-presentation-nov-2026.pdf · p. 9").length).toBe(2);
-    expect(drawer.getByText("Qualification")).toBeVisible();
+    const limitations = within(drawer.getByRole("region", { name: "Limitations" }));
     expect(
-      drawer.getByText(
+      limitations.getByText(
         "EBITDA is on the company-adjusted basis. The reported figure is not established for this run.",
       ),
     ).toBeVisible();
@@ -305,7 +305,7 @@ describe("Trace drawer", () => {
     renderFrame({ library: slice });
     openDrawer();
     expect(screen.queryByText("Source excerpt")).toBeNull();
-    expect(screen.queryByText("Qualification")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Limitations" })).toBeNull();
   });
 
   it("collapses and expands a branch with a click on its summary", () => {

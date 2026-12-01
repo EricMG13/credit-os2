@@ -10,10 +10,19 @@ export const TraceCitations = createContext<
   ((evidenceItem: string) => TraceCitation[] | undefined) | null
 >(null);
 
+type Enrich = (trace: SourcedTrace) => SourcedTrace;
+const TraceMetadata = createContext<Enrich | null>(null);
+
 /** The trace with its citations: its own where it carries them, else the page's lookup by address. */
-export function useSourcedTrace(trace: SourcedTrace): SourcedTrace {
+export function useSourcedTrace(trace: SourcedTrace): SourcedTrace;
+export function useSourcedTrace(trace: SourcedTrace | undefined): SourcedTrace | undefined;
+export function useSourcedTrace(trace: SourcedTrace | undefined) {
   const lookup = useContext(TraceCitations);
-  if (trace.citations !== undefined || lookup === null) return trace;
-  const citations = lookup(trace.evidenceItem);
-  return citations === undefined ? trace : { ...trace, citations };
+  const enrich = useContext(TraceMetadata);
+  if (!trace) return undefined;
+  const result =
+    trace.notes === undefined && trace.citations === undefined ? (enrich?.(trace) ?? trace) : trace;
+  if (result.citations !== undefined || lookup === null) return result;
+  const citations = lookup(result.evidenceItem);
+  return citations === undefined ? result : { ...result, citations };
 }

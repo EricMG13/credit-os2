@@ -4,6 +4,7 @@ import {
   basisOf,
   TraceBasis,
   TraceClaim,
+  TraceLimitations,
   TraceSourcePassage,
   withoutBasis,
   type SourcedTrace,
@@ -28,17 +29,26 @@ const trace = (over: Partial<SourcedTrace> = {}): SourcedTrace => ({
   ...over,
 });
 
-it("draws the claim with its qualification as a captioned line", () => {
-  render(<TraceClaim trace={trace()} />);
+it("draws the claim and puts its qualification in Limitations (§1.3)", () => {
+  const item = trace();
+  render(
+    <>
+      <TraceClaim trace={item} />
+      <TraceLimitations trace={item} />
+    </>,
+  );
   expect(screen.getByText("The claim")).toBeVisible();
   expect(screen.getByText("Cover is thin.")).toBeVisible();
-  expect(screen.getByText("Qualification")).toBeVisible();
-  expect(screen.getByText("Company-adjusted basis.")).toBeVisible();
+  expect(
+    within(screen.getByRole("region", { name: "Limitations" })).getByText(
+      "Company-adjusted basis.",
+    ),
+  ).toBeVisible();
 });
 
 it("draws no qualification caption when the trace has none", () => {
-  render(<TraceClaim trace={trace({ qualification: null })} />);
-  expect(screen.queryByText("Qualification")).toBeNull();
+  render(<TraceLimitations trace={trace({ qualification: null })} />);
+  expect(screen.queryByRole("region", { name: "Limitations" })).toBeNull();
 });
 
 it("draws the source passage with its location", () => {
@@ -116,6 +126,19 @@ it("takes the Basis row out of the derivation so the basis is drawn once", () =>
   const withBasis = trace().derivation;
   expect(withBasis.children.map(({ label }) => label)).toEqual(["Basis"]);
   expect(withoutBasis(withBasis).children).toEqual([]);
+});
+
+it("omits the generated no-page marker from the derivation, but not a real citation", () => {
+  const placeholder = {
+    label: "no page",
+    value: "",
+    note: "the row cites no page or register",
+    children: [],
+  };
+  const cited = { ...placeholder, note: "The source name is recorded but no page was attested." };
+  expect(withoutBasis({ ...trace().derivation, children: [placeholder, cited] }).children).toEqual([
+    cited,
+  ]);
 });
 
 it("reads the basis line from the derivation's Basis node", () => {
