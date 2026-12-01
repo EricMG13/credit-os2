@@ -352,19 +352,41 @@ def issuer_identities(
             MarketIssuer(key, name, _text(entry.get("cik")), _text(entry.get("ticker")), aliases)
         )
     if signal_root and (signal_root / "signal" / "signal.db").is_file():
-        library = [
-            signal_issuers.LibraryIssuer(i.key, i.name, i.cik, i.ticker, tuple(i.aliases))
-            for held in found.values()
-            for i in held
-        ]
         with closing(signal_store.open_db(signal_root)) as db:
             for linked in signal_issuers.every(db):
-                # An explicit key, else the automatic link; UNLINKED leaves it out (R17-6).
-                key = signal_issuers.link_key(linked, library)
-                if key in found:
-                    found[key].append(
-                        MarketIssuer(key, linked.name, linked.cik or "", aliases=linked.aliases)
-                    )
+                key = linked.library_key
+                if key in found:  # explicit links only; None and UNLINKED are not keys (R17-15)
+                    found[key].append(_signal_identity(key, linked, found))
+    return tuple(issuer for listed in found.values() for issuer in listed)
+
+
+def _folded(text: str) -> str:
+    return text.strip().casefold()
+
+
+def _plain_cik(text: str) -> str:
+    return text.lstrip("0") if text.isascii() and text.isdigit() and len(text) <= 10 else ""
+
+
+def _signal_identity(
+    key: str, linked: signal_issuers.Issuer, found: Mapping[str, Sequence[MarketIssuer]]
+) -> MarketIssuer:
+    """A Signal issuer's identifiers for its explicit Library key, leaving out any CIK, name or
+    alias that is another Library issuer's own identifier: the Library's identities win (R17-15)."""
+    ciks: set[str] = set()
+    texts: set[str] = set()
+    for other, held in found.items():
+        if other != key:
+            for one in held:
+                ciks.add(_plain_cik(one.cik))
+                texts.update(_folded(t) for t in (one.name, one.ticker, *one.aliases))
+    cik = linked.cik or ""
+    return MarketIssuer(
+        key,
+        "" if _folded(linked.name) in texts else linked.name,
+        "" if _plain_cik(cik) in ciks else cik,
+        aliases=tuple(a for a in linked.aliases if _folded(a) not in texts),
+    )
     return tuple(issuer for listed in found.values() for issuer in listed)
 
 

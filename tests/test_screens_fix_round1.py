@@ -389,16 +389,14 @@ def test_links_reply_says_how_each_link_was_made() -> None:
         LibraryIssuer("t", "Thor", ticker="THO"),
     ]
 
-    def issuer(**more: object) -> Issuer:
-        base = {
-            "id": 1,
-            "name": "X",
-            "aliases": (),
-            "cik": None,
-            "library_key": None,
-            "source_id": None,
-        }
-        return Issuer(**{**base, **more})  # type: ignore[arg-type]
+    def issuer(
+        *,
+        name: str = "X",
+        aliases: tuple[str, ...] = (),
+        cik: str | None = None,
+        library_key: str | None = None,
+    ) -> Issuer:
+        return Issuer(1, name, aliases, cik, library_key, None)
 
     assert link_via(issuer(cik="0000123456"), library) == "CIK"
     assert link_via(issuer(aliases=("tho",)), library) == "ticker"
