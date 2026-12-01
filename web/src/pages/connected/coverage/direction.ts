@@ -101,7 +101,7 @@ export type Trend = {
  * else, such as FY2024 against an LTM, is null). The direction table decides better, worse or no
  * change; a field with no direction (or a negative multiple) reads up, down or no change.
  */
-export function trend(
+export function changeTrend(
   field: string,
   current: { value: Dec; period: string },
   earlier: { value: Dec; period: string },

@@ -14,11 +14,11 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT, STATED_GAP
-from deploy_workflow.signal.store import StoreError
+from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
+from deploy_workflow.signal.store import StoreError
 from react_frontend import coverage_market, coverage_peers, coverage_periods, coverage_typed
 from react_frontend import market as market_desk
 from react_frontend import screens as screen_service

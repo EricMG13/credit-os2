@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Fact } from "../coverageData";
-import { TYPED_DIRECTION, headroom, trend, verdict } from "./direction";
+import { TYPED_DIRECTION, headroom, changeTrend, verdict } from "./direction";
 import cases from "./coverageMath.cases.json";
 import type { Trend } from "./direction";
 
@@ -88,7 +88,7 @@ describe("typed field directions (R15-13)", () => {
     expect(verdict("cp-2h/coverage-data/notches-to-next-trigger", "4", "1")).toBe("better");
     expect(verdict("cp-1/coverage-data/tightest-test-headroom", "4", "1")).toBeNull();
     expect(
-      trend("cp-2/coverage-data/interest-cover", { value: "4", period: "2025-04-30" }, { value: "3", period: "2024-04-30" })?.word,
+      changeTrend("cp-2/coverage-data/interest-cover", { value: "4", period: "2025-04-30" }, { value: "3", period: "2024-04-30" })?.word,
     ).toBe("up");
   });
   it("judges a typed field and leaves cash and others without a direction", () => {
@@ -110,11 +110,11 @@ type TrendCase = {
 
 describe("trend", () => {
   it.each(cases.trend as TrendCase[])("$name", ({ field, current, earlier, expect: want }) => {
-    expect(trend(field, current, earlier)).toEqual(want);
+    expect(changeTrend(field, current, earlier)).toEqual(want);
   });
   it("uses none of the valuation words", () => {
     for (const c of cases.trend as TrendCase[]) {
-      expect(JSON.stringify(trend(c.field, c.current, c.earlier))).not.toMatch(
+      expect(JSON.stringify(changeTrend(c.field, c.current, c.earlier))).not.toMatch(
         /improv|deteriorat|score|weight/i,
       );
     }
@@ -124,23 +124,23 @@ describe("trend", () => {
 describe("trend reads the written period labels (R15-15)", () => {
   const at = (value: string, period: string) => ({ value, period });
   it("FY2023 to FY2024 is a year apart, however the fiscal ends fall", () => {
-    expect(trend("net leverage", at("3.0", "FY2024"), at("3.5", "FY2023"))).toEqual({
+    expect(changeTrend("net leverage", at("3.0", "FY2024"), at("3.5", "FY2023"))).toEqual({
       apart: "year",
       change: "-0.5",
       word: "better",
     });
   });
   it("FY2024 against LTM Sep-24 and LTM Jun-24 to LTM Sep-24 give no trend", () => {
-    expect(trend("revenue", at("110", "LTM Sep-24"), at("100", "FY2024"))).toBeNull();
-    expect(trend("revenue", at("110", "LTM Sep-24"), at("100", "LTM Jun-24"))).toBeNull();
+    expect(changeTrend("revenue", at("110", "LTM Sep-24"), at("100", "FY2024"))).toBeNull();
+    expect(changeTrend("revenue", at("110", "LTM Sep-24"), at("100", "LTM Jun-24"))).toBeNull();
   });
   it("a field named after Object.prototype has no direction", () => {
     expect(verdict("constructor", "4", "1")).toBeNull();
     expect(verdict("toString", "4", "1")).toBeNull();
-    expect(trend("constructor", at("5", "FY2024"), at("4", "FY2023"))?.word).toBe("up");
+    expect(changeTrend("constructor", at("5", "FY2024"), at("4", "FY2023"))?.word).toBe("up");
   });
   it("a typed field named by its reply id maps back to its base name exactly", () => {
-    expect(trend("cp-1/coverage-data/net-leverage", at("3.0", "FY2024"), at("3.5", "FY2023"))?.word).toBe("better");
+    expect(changeTrend("cp-1/coverage-data/net-leverage", at("3.0", "FY2024"), at("3.5", "FY2023"))?.word).toBe("better");
     expect(verdict("cp-1/coverage-data/interest-cover", "4", "1")).toBe("better");
     expect(verdict("cp-1/coverage-data/net-leverages", "4", "1")).toBeNull();
     expect(verdict("cp-1/other-group/net-leverage", "4", "1")).toBeNull();

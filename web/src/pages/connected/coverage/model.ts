@@ -14,7 +14,7 @@ import {
 import { changeText } from "../signal";
 import { dec, sum, marketGroup, marketTooltip, type Dec, type MarketPoint } from "./coverageMath";
 import { commonest, groupStats, type GroupEntry, type GroupStats } from "./cohort";
-import { trend as trendOf, type Trend } from "./direction";
+import { changeTrend as trendOf, type Trend } from "./direction";
 
 /** The reply's own parts, read off `Coverage` (coverageData.ts holds them unexported). */
 export type Market = NonNullable<Coverage["market"]>;
