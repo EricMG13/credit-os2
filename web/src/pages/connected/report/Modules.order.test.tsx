@@ -246,6 +246,7 @@ const FIXED_MODULES = [
   "CP-2D",
   "CP-2E",
   "CP-2H",
+  "CP-4",
 ];
 
 it.each(MODULE_CODES.filter((code) => !FIXED_MODULES.includes(code)))(
