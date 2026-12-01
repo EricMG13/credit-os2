@@ -1,0 +1,16 @@
+@media (prefers-reduced-motion: no-preference) {
+  .figure[data-revealed] {
+    animation: reveal 320ms cubic-bezier(0.2, 0.75, 0.3, 1);
+  }
+}
+
+@keyframes reveal {
+  from {
+    clip-path: inset(0 12% 0 0);
+    opacity: 0.78;
+  }
+  to {
+    clip-path: inset(0);
+    opacity: 1;
+  }
+}

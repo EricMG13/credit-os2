@@ -20,6 +20,7 @@ import { Withheld } from "@/components/gap/Withheld";
 import { MetricCard } from "@/components/metric/MetricCard";
 import { Timeline } from "@/components/timeline/Timeline";
 import { KitInputSelect } from "@/pages/Kit7c";
+import { KitTransDigm } from "@/pages/KitTransDigm";
 import { KitTableProgress } from "@/pages/Kit7d";
 import { KitOverlays } from "@/pages/Kit7e";
 import { KitFileUpload } from "@/pages/Kit7f";
@@ -122,6 +123,7 @@ export function Kit() {
   return (
     <div className="text-text-primary">
       <PageHeader title="Component kit" />
+      <KitTransDigm />
 
       <section className="mt-8 flex flex-col gap-4">
         <h2 className="font-display text-h2 text-text-primary">Button</h2>

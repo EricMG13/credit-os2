@@ -1,0 +1,91 @@
+.earlier {
+  color: var(--color-text-secondary);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.timeline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 12px 24px 0;
+}
+
+.timelineBreak {
+  font-weight: 650;
+  color: var(--color-text-secondary);
+}
+
+.timelineAxis {
+  position: relative;
+  flex: auto;
+  height: 3px;
+  display: flex;
+  justify-content: space-between;
+  background: var(--color-border-subtle);
+}
+
+.timelineAxis > span {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--event-color);
+  transform: translate(-50%, -45%);
+  border: 1px solid var(--color-surface-card);
+}
+
+.timelineAxis small {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  margin-block-start: 11px;
+}
+
+.earlier {
+  margin-block-end: 8px;
+}
+
+.events {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 15px;
+  margin-block-start: 8px;
+  font-size: var(--text-small);
+}
+
+.events li {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  padding-block: 8px;
+  border-block-start: 1px solid var(--color-border-subtle);
+}
+
+.events li > svg {
+  margin-block-start: 3px;
+  color: var(--event-color);
+}
+
+.events strong,
+.events li span {
+  display: block;
+  line-height: 1.45;
+}
+
+.events li span {
+  color: var(--color-text-secondary);
+}
+
+.timelineAxis [data-kind="Acquisition"],
+.events [data-kind="Acquisition"] {
+  --event-color: var(--color-category-1);
+}
+
+.timelineAxis [data-kind="Dividend"],
+.events [data-kind="Dividend"] {
+  --event-color: var(--color-worse-mark);
+}
+
+.timelineAxis [data-kind="Financing"],
+.events [data-kind="Financing"] {
+  --event-color: var(--color-category-4);
+}
