@@ -36,7 +36,7 @@ function options(argv) {
     else if (arg === "--widths")
       found.widths = argv[(i += 1)].split(",").map(Number);
     else if (arg === "--stress") found.stress = true;
-    else if (arg === "--theme") found.theme = argv[(i += 1)];
+    else if (arg === "--theme") found.theme = argv[(i += 1)] ?? "";
     else found.pages.push(arg);
   }
   const badTheme =

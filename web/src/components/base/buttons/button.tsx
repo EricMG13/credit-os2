@@ -26,28 +26,28 @@ export const styles = sortCx({
       linkRoot: "gap-1 *:data-text:underline-offset-3",
       // G-18: the 1 px secondary border adds width, so the padding gives it back.
       borderRoot:
-        "px-[calc(var(--spacing)*3-1px)]! py-[calc(var(--spacing)*2-1px)]! data-icon-only:p-[calc(var(--spacing)*2-1px)]!",
+        "px-[calc(var(--spacing)*3-1px)] py-[calc(var(--spacing)*2-1px)] data-icon-only:p-[calc(var(--spacing)*2-1px)]",
     },
     md: {
       root: "gap-1 rounded-lg px-3.5 py-2.5 text-sm font-semibold before:rounded-[7px] data-icon-only:p-2.5",
       linkRoot: "gap-1 *:data-text:underline-offset-4",
       // G-18: the 1 px secondary border adds width, so the padding gives it back.
       borderRoot:
-        "px-[calc(var(--spacing)*3.5-1px)]! py-[calc(var(--spacing)*2.5-1px)]! data-icon-only:p-[calc(var(--spacing)*2.5-1px)]!",
+        "px-[calc(var(--spacing)*3.5-1px)] py-[calc(var(--spacing)*2.5-1px)] data-icon-only:p-[calc(var(--spacing)*2.5-1px)]",
     },
     lg: {
       root: "gap-1.5 rounded-lg px-4 py-2.5 text-md font-semibold before:rounded-[7px] data-icon-only:p-3",
       linkRoot: "gap-1.5 *:data-text:underline-offset-4",
       // G-18: the 1 px secondary border adds width, so the padding gives it back.
       borderRoot:
-        "px-[calc(var(--spacing)*4-1px)]! py-[calc(var(--spacing)*2.5-1px)]! data-icon-only:p-[calc(var(--spacing)*3-1px)]!",
+        "px-[calc(var(--spacing)*4-1px)] py-[calc(var(--spacing)*2.5-1px)] data-icon-only:p-[calc(var(--spacing)*3-1px)]",
     },
     xl: {
       root: "gap-1.5 rounded-lg px-4.5 py-3 text-md font-semibold before:rounded-[7px] data-icon-only:p-3.5",
       linkRoot: "gap-1.5 *:data-text:underline-offset-4",
       // G-18: the 1 px secondary border adds width, so the padding gives it back.
       borderRoot:
-        "px-[calc(var(--spacing)*4.5-1px)]! py-[calc(var(--spacing)*3-1px)]! data-icon-only:p-[calc(var(--spacing)*3.5-1px)]!",
+        "px-[calc(var(--spacing)*4.5-1px)] py-[calc(var(--spacing)*3-1px)] data-icon-only:p-[calc(var(--spacing)*3.5-1px)]",
     },
   },
 
