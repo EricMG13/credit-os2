@@ -12,9 +12,31 @@ import type { IssuerGroup, RunState, SectorSlot } from "./group";
 import { useSeen, type NextEventState } from "./nextEvent";
 import { coverageHref, newsCount, type ShelfIndex } from "./shelf";
 
-/** The shelf's columns at 1024px and up: issuer, latest report, runs, next event, news, links. */
+/**
+ * The shelf's columns at 1024px and up: issuer, latest report, period, state, runs, next event,
+ * news, links. Rows are dense list rows (40px minimum), not cards.
+ */
 export const ROW_GRID =
-  "lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.5fr)_6rem_minmax(0,1.4fr)_4.25rem_minmax(7.5rem,auto)]";
+  "lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_3.75rem_8.5rem_5.5rem_minmax(0,1.9fr)_3rem_5.75rem]";
+
+/** Column labels drawn once above a list of rows; the rows carry their own accessible names. */
+export function ShelfHeader() {
+  return (
+    <div
+      aria-hidden="true"
+      className={`hidden gap-x-3 border-b border-[var(--cs-border)] px-3 py-1.5 text-caption font-medium text-[var(--cs-ink-muted)] lg:grid ${ROW_GRID}`}
+    >
+      <span>Issuer</span>
+      <span>Latest report</span>
+      <span>Period</span>
+      <span>State</span>
+      <span>Runs</span>
+      <span>Next event</span>
+      <span>News</span>
+      <span />
+    </div>
+  );
+}
 
 const QUIET_LINK = "cs-quiet-link";
 
@@ -117,7 +139,14 @@ const UNPLACED =
 function NextEventCell({ group, next }: { group: IssuerGroup; next: NextEventState }) {
   if (!group.linked)
     return <span className="text-xs text-[var(--cs-ink-muted)]">No report to read dates from</span>;
-  if (next.status === "idle" || next.status === "loading")
+  if (next.status === "idle")
+    return (
+      <span className="text-xs text-[var(--cs-ink-muted)]">
+        <span aria-hidden="true">–</span>
+        <span className="sr-only">Dates are read when the row comes into view</span>
+      </span>
+    );
+  if (next.status === "loading")
     return <span className="text-xs text-[var(--cs-ink-muted)]">Checking dates…</span>;
   if (next.status === "unknown")
     return (
@@ -126,23 +155,37 @@ function NextEventCell({ group, next }: { group: IssuerGroup; next: NextEventSta
   if (next.status === "failed")
     return <span className="text-xs text-[var(--cs-ink-secondary)]">Dates unavailable</span>;
   if (next.status === "none")
-    return <span className="text-xs text-[var(--cs-ink-secondary)]">No upcoming date stated</span>;
+    return <span className="text-xs text-[var(--cs-ink-secondary)]">No dated event</span>;
   if (!("event" in next)) return null;
   const { event } = next;
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-small wrap-anywhere">
-        <time dateTime={isoDay(event.date)} className="cs-num font-medium text-[var(--cs-ink)]">
+    <div className="flex min-w-0 flex-col" title={event.name}>
+      <p className="m-0 flex min-w-0 items-baseline gap-x-1.5 text-xs">
+        <time
+          dateTime={isoDay(event.date)}
+          className="cs-num shrink-0 font-medium whitespace-nowrap text-[var(--cs-ink)]"
+        >
           {asOfDate(event.date)}
         </time>
-        <span title={event.name} className="line-clamp-2 min-w-0 text-[var(--cs-ink-secondary)]">
-          {event.name}
-        </span>
+        <span className="truncate text-[var(--cs-ink-secondary)]">{event.name}</span>
       </p>
-      {event.withinRecordedPeriod && (
-        <span className="text-caption text-text-secondary">{WITHIN_PERIOD}</span>
+      {(event.withinRecordedPeriod || event.unplaced) && (
+        <span className="text-caption text-text-secondary">
+          <span
+            aria-hidden="true"
+            title={`${event.withinRecordedPeriod ? WITHIN_PERIOD : ""} ${event.unplaced ? UNPLACED : ""}`.trim()}
+          >
+            {[
+              event.withinRecordedPeriod && "Date unresolved",
+              event.unplaced && "Earlier date possible",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+          {event.withinRecordedPeriod && <span className="sr-only">{WITHIN_PERIOD}</span>}
+          {event.unplaced && <span className="sr-only">{UNPLACED}</span>}
+        </span>
       )}
-      {event.unplaced && <span className="text-caption text-gap-text">{UNPLACED}</span>}
     </div>
   );
 }
@@ -272,16 +315,16 @@ export function IssuerRow({
   const period = newest.period ? periodLabel(newest.period) : "";
   const stories = newsCount(group, news);
   return (
-    <li ref={row} className="cs-bento-row">
+    <li ref={row}>
       <div
-        className={`grid grid-cols-1 items-center gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-2 ${ROW_GRID}`}
+        className={`grid min-h-10 grid-cols-1 items-center gap-x-3 gap-y-1 px-3 py-1.5 hover:bg-[var(--cs-surface-muted)] sm:grid-cols-2 ${ROW_GRID}`}
       >
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <h3 className="font-display text-[16px] leading-snug font-semibold text-text-primary">
+        <div className="flex min-w-0 flex-col">
+          <h3 className="truncate font-display text-[14px] leading-tight font-semibold text-text-primary">
             {newest.name}
           </h3>
           {(newest.ticker || newest.sector) && (
-            <p className="text-xs text-[var(--cs-ink-muted)]">
+            <p className="truncate text-caption text-[var(--cs-ink-muted)]">
               {newest.ticker}
               {newest.ticker && newest.sector && " · "}
               {newest.sector && sectorSlot !== undefined && (
@@ -296,20 +339,16 @@ export function IssuerRow({
             </p>
           )}
         </div>
-        <div className="flex min-w-0 flex-col items-start gap-1">
-          <p className="text-xs text-[var(--cs-ink-secondary)]">
-            {published && (
-              <>
-                <span>{reportTitle}</span>
-                <span aria-hidden="true"> · </span>
-                <span className="cs-num">{period || "–"}</span>
-                <span aria-hidden="true"> · </span>
-              </>
-            )}
-            <time className="cs-num" dateTime={newest.date}>
-              {asOfDate(newest.date)}
-            </time>
-          </p>
+        <div className="flex min-w-0 flex-col text-xs leading-tight text-[var(--cs-ink-secondary)]">
+          {published && <span className="truncate">{reportTitle}</span>}
+          <time className="cs-num" dateTime={newest.date}>
+            {asOfDate(newest.date)}
+          </time>
+        </div>
+        <span className="cs-num text-xs text-[var(--cs-ink-secondary)]">
+          {period || <span aria-label="Period not stated">–</span>}
+        </span>
+        <div>
           <StateChip state={group.state} pathway={pathway} />
         </div>
         <div>
@@ -320,7 +359,7 @@ export function IssuerRow({
             onClick={() => {
               setOpen((was) => !was);
             }}
-            className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] px-2.5 text-xs font-medium whitespace-nowrap text-[var(--cs-ink-secondary)] transition-colors hover:border-[var(--cs-ink-secondary)] hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)]"
+            className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] px-2 text-xs font-medium whitespace-nowrap text-[var(--cs-ink-secondary)] transition-colors hover:border-[var(--cs-ink-secondary)] hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)]"
           >
             <span className="cs-num">
               {`${String(count)} ${count === 1 ? "run" : "runs"}`}
@@ -341,7 +380,7 @@ export function IssuerRow({
         <div>
           <NewsCell count={stories} issuer={newest.name} />
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex items-center justify-end gap-2">
           {published && (
             <a href={reportPath(newest.id)} className="cs-report-link">
               <span>
@@ -349,12 +388,13 @@ export function IssuerRow({
               </span>
             </a>
           )}
-          <a href={coverageHref(group)} className={cx(textLinkClass(), QUIET_LINK)}>
-            <BarChartSquare01 aria-hidden="true" className="mr-1 inline size-3.5" />
-            <span>
-              <span data-text>View in Coverage</span>
-              <span className="sr-only">{` for ${newest.name}`}</span>
-            </span>
+          <a
+            href={coverageHref(group)}
+            title="View in Coverage"
+            className={cx(textLinkClass(), QUIET_LINK, "justify-center")}
+          >
+            <BarChartSquare01 aria-hidden="true" className="size-4" />
+            <span className="sr-only">{`View in Coverage for ${newest.name}`}</span>
           </a>
         </div>
       </div>
@@ -362,7 +402,7 @@ export function IssuerRow({
         <section
           id={panel}
           aria-label={`Runs, ${newest.name}`}
-          className="grid min-w-0 content-start gap-2 border-t border-border-hairline p-4 sm:px-5"
+          className="grid min-w-0 content-start gap-2 border-t border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-2"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h4 className="text-small font-medium text-text-primary">

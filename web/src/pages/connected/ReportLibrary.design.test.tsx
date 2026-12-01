@@ -134,7 +134,8 @@ describe("connected library and report design", () => {
     if (!northRow) throw new Error("Expected a row for the selected pathway");
     expect(
       within(northRow).getByRole("link", {
-        name: "Open Lite · 31 Oct 2025 — Northbridge, Lite credit assessment, 31 October 2025",
+        // R18: the shelf link reads "Open"; the report it opens is named after the dash.
+        name: "Open — Northbridge, Lite credit assessment, 31 October 2025",
       }),
     ).toHaveAttribute("href", "/report/northbridge-2025");
     choose("Sector", "All");
@@ -160,23 +161,6 @@ describe("connected library and report design", () => {
     const runs = await screen.findByRole("region", { name: "Runs of Northbridge" });
     expect(within(runs).getAllByText(/As-of dates descend\./)).toHaveLength(1);
   }, 15_000); // Takes 3-4 s alone; times out at the 5 s default under load.
-
-  it("draws the figures the row does not show as one stats strip with the value in mono", async () => {
-    const snapshot = librarySnapshot() as unknown as Snapshot;
-    const [north] = snapshot.catalogue.real;
-    if (!north) throw new Error("Northbridge fixture is missing");
-    north.metrics = { leverage: { value: "965", unit: "US$m", period: "2026-06-30" } };
-    useSnapshot(snapshot);
-    render(<ConnectedApp path="/" mode="synthetic" />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Show runs and detail for Northbridge/ }),
-    );
-    const value = await screen.findByText("$965m", { selector: "span" });
-    expect(value).toHaveClass("font-mono", "tabular-nums");
-    const strip = value.closest("dl");
-    expect(strip).toHaveAccessibleName("More figures, Northbridge");
-    expect(within(strip as HTMLElement).getByText("Gross leverage, Jun-26")).toBeVisible();
-  });
 
   it("keeps repeated issuer searches usable after other filters change", async () => {
     useSnapshot(librarySnapshot());

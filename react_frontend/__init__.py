@@ -163,7 +163,12 @@ def _library_index(layout: Layout, signal_root: Path | None = None) -> http_base
         "preview": visible.get("preview"),
     }
     # News by Library key where Signal holds a store (live mode); no store, no `news` key.
-    news = screens.signal_news(signal_root, _library_issuers(layout), datetime.now(UTC))
+    answers = signal_root is not None and (signal_root / "signal" / "signal.db").is_file()
+    news = (
+        screens.signal_news(signal_root, _library_issuers(layout), datetime.now(UTC))
+        if answers
+        else None
+    )
     return http_base.Reply(
         200, library_cards.with_news(payload, news), {"Cache-Control": "no-store"}
     )

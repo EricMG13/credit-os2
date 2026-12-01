@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import type { IssuerGroup, SectorSlot } from "./group";
-import { IssuerRow } from "./IssuerRow";
+import { IssuerRow, ShelfHeader } from "./IssuerRow";
 import { useNextEvents } from "./nextEvent";
 import { useScopedSnapshots } from "./rowSnapshot";
 import { sectionsOf, sortGroups, type GroupBy, type ShelfIndex, type SortBy } from "./shelf";
@@ -38,21 +38,24 @@ export function ShelfList({
       {groupBy === "none" && <h2 className="sr-only">Issuers</h2>}
       {sections.map(({ heading, groups }) => {
         const list = (
-          <ul
-            aria-label={heading ? `Issuers, ${heading}` : "Issuers"}
-            className="cs-bento-list grid gap-1.5"
-          >
-            {groups.map((group) => (
-              <IssuerRow
-                key={group.key}
-                group={group}
-                sectorSlot={slots.get(group.newest.sector)}
-                news={news}
-                next={stateOf(group.linked?.id)}
-                wantNext={want}
-              />
-            ))}
-          </ul>
+          <div className="overflow-hidden rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)]">
+            <ShelfHeader />
+            <ul
+              aria-label={heading ? `Issuers, ${heading}` : "Issuers"}
+              className="divide-y divide-[var(--cs-border)]"
+            >
+              {groups.map((group) => (
+                <IssuerRow
+                  key={group.key}
+                  group={group}
+                  sectorSlot={slots.get(group.newest.sector)}
+                  news={news}
+                  next={stateOf(group.linked?.id)}
+                  wantNext={want}
+                />
+              ))}
+            </ul>
+          </div>
         );
         return heading ? (
           <section key={heading} aria-label={heading} className="grid gap-1.5">

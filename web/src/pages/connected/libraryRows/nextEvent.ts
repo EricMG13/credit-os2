@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { serviceText } from "../api";
 import { outputEntries, type Snapshot } from "../publishedReport";
 import { buildCalendar, upcomingCalendarRows } from "../report/Calendar";
@@ -57,9 +57,13 @@ export type NextEventState =
 export function useNextEvents(load: LoadSnapshot) {
   const [wanted, setWanted] = useState<ReadonlySet<string>>(new Set());
   const [states, setStates] = useState<ReadonlyMap<string, NextEventState>>(new Map());
+  // Folders already answered, a failure included: a failed read is not asked again as more rows
+  // scroll into view; it stays "Dates unavailable" for the life of this view.
+  const answered = useRef(new Set<string>());
   useEffect(() => {
     let current = true;
     for (const folder of wanted) {
+      if (answered.current.has(folder)) continue;
       void load(folder)
         .then((snapshot) => {
           const event = snapshot ? nextDatedEvent(snapshot, folder) : "unknown";
@@ -69,7 +73,9 @@ export function useNextEvents(load: LoadSnapshot) {
         })
         .catch(() => ({ status: "failed" }) as const)
         .then((value) => {
-          if (current) setStates((previous) => new Map(previous).set(folder, value));
+          if (!current) return;
+          answered.current.add(folder);
+          setStates((previous) => new Map(previous).set(folder, value));
         });
     }
     return () => {
