@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from .bics_sectors import UNCLASSIFIED, Sector, TabMapping, sector_of
@@ -77,10 +77,12 @@ def _index(rows: Sequence[RvRow], header: str) -> dict[str, list[RvRow]]:
     return found
 
 
-def _rows_for(index: Mapping[str, list[RvRow]], names: set[str]) -> list[RvRow]:
-    """Rows under any of the names, in the book's order and each once."""
+def _rows_for(
+    index: Mapping[str, list[RvRow]], order: Mapping[int, int], names: set[str]
+) -> list[RvRow]:
+    """Rows under any of the names, each once, in the order the book gave them."""
     picked = {id(row): row for name in names for row in index.get(name, ())}
-    return list(picked.values())
+    return sorted(picked.values(), key=lambda row: order[id(row)])
 
 
 def _borrower_key(row: RvRow) -> str | None:
@@ -98,7 +100,9 @@ def _sector(rows: Sequence[RvRow], mapping: TabMapping) -> tuple[Sector, str | N
     first = sectors[0]
     if any((s.l1, s.l2) != (first.l1, first.l2) for s in sectors[1:]):
         return _NO_SECTOR, SECTORS_DIFFER
-    return first, None
+    l3 = first.l3 if all(s.l3 == first.l3 for s in sectors) else None
+    sub_group = first.sub_group if all(s.sub_group == first.sub_group for s in sectors) else None
+    return replace(first, l3=l3, sub_group=sub_group), None
 
 
 def _matched(issuer: str, by: MatchedBy, rows: list[RvRow], mapping: TabMapping) -> IssuerMatch:
@@ -112,6 +116,7 @@ def _matched(issuer: str, by: MatchedBy, rows: list[RvRow], mapping: TabMapping)
 
 class _Book:
     def __init__(self, rows: Sequence[RvRow], aliases: Sequence[Alias]) -> None:
+        self.order = {id(row): position for position, row in enumerate(rows)}
         self.by_borrower = _index(rows, "Borrower Name")
         self.by_company = _index(rows, "Company")
         self.aliases: dict[str, set[str]] = defaultdict(set)
@@ -120,21 +125,23 @@ class _Book:
 
     def find(self, names: set[str]) -> tuple[MatchedBy, list[RvRow], str | None] | None:
         """The first step that finds rows: (step, rows, reason when it spans two issuers)."""
-        by_name = _rows_for(self.by_borrower, names)
+        by_name = _rows_for(self.by_borrower, self.order, names)
         if by_name:
             return "borrower name", by_name, _spans(by_name)
-        by_company = _rows_for(self.by_company, names)
+        by_company = _rows_for(self.by_company, self.order, names)
         if by_company:
             return "company", by_company, _spans(by_company)
         borrowers = {b for name in names for b in self.aliases.get(name, ())}
-        by_alias = _rows_for(self.by_borrower, borrowers)
+        by_alias = _rows_for(self.by_borrower, self.order, borrowers)
         if by_alias:
             return "alias", by_alias, _spans(by_alias)
         return None
 
 
 def _spans(rows: Sequence[RvRow]) -> str | None:
-    return TWO_RV_ISSUERS if len({_borrower_key(row) for row in rows}) > 1 else None
+    """Two supplied Borrower Names among the rows are two RV book issuers."""
+    keys = {_borrower_key(row) for row in rows} - {None}
+    return TWO_RV_ISSUERS if len(keys) > 1 else None
 
 
 def _shared_names(issuers: Sequence[RvIssuer]) -> set[str]:
