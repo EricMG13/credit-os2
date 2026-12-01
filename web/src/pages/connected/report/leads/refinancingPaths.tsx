@@ -66,13 +66,15 @@ function pathTone(name: string) {
     : "border-error-mark/30 bg-error-mark/10 text-text-primary";
 }
 
-function PathChip({ path, href }: { path: Path; href: string }) {
+function PathChip({ path, href, placed = false }: { path: Path; href: string; placed?: boolean }) {
   return (
     <div
-      className={`flex min-w-0 items-center justify-between gap-1 rounded-ds-sm border pl-2 text-caption ${pathTone(path.name)}`}
+      className={`flex min-w-0 items-center justify-between gap-1 rounded-ds-sm border pl-2 text-caption ${pathTone(path.name)} ${placed ? "@max-[36rem]:flex-col @max-[36rem]:items-stretch @max-[36rem]:gap-0" : ""}`}
     >
       <span className="min-w-0 py-1 font-medium wrap-anywhere">{path.name}</span>
-      <Trace href={href} name={path.name} />
+      <div className="flex flex-none justify-end">
+        <Trace href={href} name={path.name} />
+      </div>
     </div>
   );
 }
@@ -120,7 +122,7 @@ function PathsGrid({ paths, href }: { paths: PlacedPath[]; href: (line: number) 
                   {paths
                     .filter((path) => path.x === x && path.y === y)
                     .map((path) => (
-                      <PathChip key={path.line} path={path} href={href(path.line)} />
+                      <PathChip key={path.line} path={path} href={href(path.line)} placed />
                     ))}
                 </div>
               </td>
