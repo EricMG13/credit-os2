@@ -26,8 +26,7 @@ def _fact(issuer: str, text: str) -> dict[str, Any]:
 def _reply(*pairs: tuple[str, str]) -> dict[str, Any]:
     return {
         "issuers": [
-            {"key": k, "name": k, "sector": "Tech", "runs": [{"pathway": "full"}]}
-            for k, _ in pairs
+            {"key": k, "name": k, "sector": "Tech", "runs": [{"pathway": "full"}]} for k, _ in pairs
         ],
         "fields": [{"id": LEV, "label": "net leverage", "typed": True}],
         "facts": [_fact(k, t) for k, t in pairs],
