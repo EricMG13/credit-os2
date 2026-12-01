@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Fact } from "../coverageData";
-import { headroom, verdict } from "./direction";
+import { TYPED_DIRECTION, headroom, trend, verdict } from "./direction";
+import cases from "./coverageMath.cases.json";
+import type { Trend } from "./direction";
 
 const NET = "cp-1/leverage/net-debt-ebitda";
 const UNDRAWN = "cp-1/liquidity/undrawn-committed-facilities";
@@ -58,5 +60,68 @@ describe("headroom", () => {
     expect(headroom(t, row("3.2", { line: 8 }))).toBeNull();
     expect(headroom(t, row("3.2", { run: "other" }))).toBeNull();
     expect(headroom(t, row("3.2", { output: "p" }))).toBeNull();
+  });
+});
+
+describe("typed field directions (R15-13)", () => {
+  it("lists exactly the ruled fields", () => {
+    expect(TYPED_DIRECTION).toEqual({
+      "net leverage": "lower",
+      "gross leverage": "lower",
+      "interest cover": "higher",
+      "undrawn committed facilities": "higher",
+      revenue: "higher",
+      "EBITDA adjusted": "higher",
+      "tightest test headroom": "higher",
+      "notches to next trigger": "higher",
+    });
+  });
+  it("judges a typed field and leaves cash and others without a direction", () => {
+    expect(verdict("net leverage", "4.0", "-0.4")).toBe("better");
+    expect(verdict("gross leverage", "-1", "-0.4")).toBeNull();
+    expect(verdict("revenue", "90", "-10")).toBe("worse");
+    expect(verdict("cash", "600", "-37")).toBeNull();
+    expect(verdict("capex", "600", "-37")).toBeNull();
+  });
+});
+
+type TrendCase = {
+  name: string;
+  field: string;
+  current: { value: string; period: string };
+  earlier: { value: string; period: string };
+  expect: Trend | null;
+};
+
+describe("trend", () => {
+  it.each(cases.trend as TrendCase[])("$name", ({ field, current, earlier, expect: want }) => {
+    expect(trend(field, current, earlier)).toEqual(want);
+  });
+  it("uses none of the valuation words", () => {
+    for (const c of cases.trend as TrendCase[]) {
+      expect(JSON.stringify(trend(c.field, c.current, c.earlier))).not.toMatch(
+        /improv|deteriorat|score|weight/i,
+      );
+    }
+  });
+});
+
+describe("trend reads the written period labels (R15-15)", () => {
+  const at = (value: string, period: string) => ({ value, period });
+  it("FY2023 to FY2024 is a year apart, however the fiscal ends fall", () => {
+    expect(trend("net leverage", at("3.0", "FY2024"), at("3.5", "FY2023"))).toEqual({
+      apart: "year",
+      change: "-0.5",
+      word: "better",
+    });
+  });
+  it("FY2024 against LTM Sep-24 and LTM Jun-24 to LTM Sep-24 give no trend", () => {
+    expect(trend("revenue", at("110", "LTM Sep-24"), at("100", "FY2024"))).toBeNull();
+    expect(trend("revenue", at("110", "LTM Sep-24"), at("100", "LTM Jun-24"))).toBeNull();
+  });
+  it("a field named after Object.prototype has no direction", () => {
+    expect(verdict("constructor", "4", "1")).toBeNull();
+    expect(verdict("toString", "4", "1")).toBeNull();
+    expect(trend("constructor", at("5", "FY2024"), at("4", "FY2023"))?.word).toBe("up");
   });
 });
