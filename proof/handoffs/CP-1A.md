@@ -2,20 +2,24 @@
 
 ### Bottom line
 
+Lead: One item was observed
 The synthetic issuer shows one observed item.
 
 ### Key findings
 
+Lead: Interest cover is thin at 3.1x
 The synthetic issuer's cover is thin at 3.1x.
 Basis: annual.txt, page 2
 
 ### Contrary evidence and what would change the view
 
+Lead: A USD 1,250 million refinancing would change the view
 Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 
 ### Limitations
 
-- Synthetic data only in the cp one a case, so no conclusion carries weight.
+- Lead: The synthetic evidence supports no conclusion
+  Synthetic data only in the cp one a case, so no conclusion carries weight.
 
 ### Company and operating model
 
@@ -31,6 +35,7 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 
 ### Transaction summary and new debt issues
 
+Lead: One finding was located
 A located finding.
 
 ### Events: Issuer history
@@ -111,9 +116,7 @@ A located finding.
 
 ### gaps_ledger - Register
 
-| Item | Value |
-| --- | --- |
-| Observed | Not supplied: nothing to report |
+None.
 
 ### conflict_log - Register
 
@@ -168,6 +171,15 @@ A located finding.
 | Item | Value |
 | --- | --- |
 | Observed | Not supplied: nothing to report |
+
+### Coverage data
+
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| sponsor | FY2024 | Not supplied: no sponsor is identified | text | Company profile |
+| ownership type | FY2024 | Not supplied: ownership type is not stated | text | Company profile |
+| segment count | FY2024 | Not supplied: no segment count is stated | count | Revenue business mix register |
+| largest segment's share of revenue | FY2024 | Not supplied: no segment revenue shares are stated | % | Revenue business mix register |
 
 ## Calculations
 

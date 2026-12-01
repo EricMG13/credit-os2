@@ -639,11 +639,11 @@ export function blocked(entry: OutputEntry) {
   const first = classifySections(entry.sections).find(
     ({ section }) => section.level === 3 && section.blocks.length > 0,
   );
-  return first?.role === "passage" && first.section.heading === "Bottom line"
-    ? first.section.blocks
-        .find((block) => block.type === "text")
-        ?.text.startsWith("Not assessable:") === true
-    : entry.output.state?.established === false;
+  if (first?.role !== "passage" || first.section.heading !== "Bottom line") {
+    return entry.output.state?.established === false;
+  }
+  const text = first.section.blocks.find((block) => block.type === "text");
+  return text !== undefined && readParagraph(text.text).body.startsWith("Not assessable:");
 }
 
 const DATA_MODULES = ["CP-0", "CP-PARSE", "CP-1", "CP-1C"];
@@ -685,6 +685,10 @@ const SEE_REGISTER = /^\[\s*see\s+[^\]]*\bT[A-Z0-9]{0,5}\.\d/;
 
 export function readParagraph(text: string) {
   const lines = text.split("\n");
+  // A typed lead is metadata. The paragraph and its Basis line remain at the source locator.
+  if (/^\s*(?:(?:[-*]|\d+\.)\s+)?Lead: \S/.test(lines[0] ?? "") && lines[1]?.trim()) {
+    lines.shift();
+  }
   let lastContent = lines.length - 1;
   while (lastContent >= 0 && !lines[lastContent]?.trim()) lastContent -= 1;
   const match = lines[lastContent]?.match(/^ {0,3}Basis:\s?(.*)$/);

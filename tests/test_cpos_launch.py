@@ -870,8 +870,19 @@ def provider(monkeypatch, request, tmp_path):
 
 
 def _provider(monkeypatch, calls):
-    # These old tests exercise ordering, persistence and delivery through the former HTTP route.
-    # Keep that route local to the fixture; real CLI routing is covered by the Copilot tests below.
+    # These old replies exercise ordering, persistence and delivery through the former HTTP route.
+    # Their instructions use the prior transport contract. proof/test_launcher.py proves the new
+    # instruction pins with the current canned Copilot replies.
+    current_instructions = cpos_launch._instructions
+
+    def old_instructions(run, module, routes, *, context):
+        return (
+            current_instructions(run, module, routes, context=context)
+            .replace(cpos_launch.READER_METADATA_RULES.encode(), b"", 1)
+            .replace(cpos_launch.coverage_instructions(module).encode(), b"", 1)
+        )
+
+    monkeypatch.setattr(cpos_launch, "_instructions", old_instructions)
     monkeypatch.setattr(cpos, "_require_live_route", lambda config: None)
     monkeypatch.setattr(cpos_launch, "_require_live_route", lambda config: None)
 
@@ -1823,20 +1834,22 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # distressed_restructuring 1,163,240 to 1,163,581; relative_value 1,064,886 to 1,065,227).
 # Only lite_credit_assessment exceeds its prior ceiling (+341), so only lite_credit_assessment
 # rises to 688,265; the other ten ceilings hold unchanged.
+# Redo R06 adds pinned Coverage rows, leads and gap severity instructions. Only four
+# pathways exceed their prior fixture limits. Their measured added text is included below.
 INSTRUCTION_BUDGET = {
     "credit_screening": 346_500,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 688_265,
+    "lite_credit_assessment": 697_223,
     "credit_snapshot": 1_667_319,
     "covenant_refinancing": 1_157_279,
     "distressed_restructuring": 1_188_321,
-    "earnings_update": 653_501,  # owner, 2026-11-16: CP-1A joins; 2026-11-28 voice rules
+    "earnings_update": 661_559,
     "portfolio_decision": 956_947,
-    "relative_value": 1_073_045,
-    "short_snapshot": 162_665,
+    "relative_value": 1_077_378,
+    "short_snapshot": 165_772,
 }
 
 
@@ -2112,6 +2125,101 @@ def test_checker_accepts_a_complete_handoff(tmp_path):
     assert _checked_handoff(task, raw, checker(prepared.layout)) == ()
 
 
+def test_coverage_is_checked_only_against_the_task_instruction_pin(tmp_path):
+    prepared, old, context = good_task(tmp_path, "CP-1")
+    raw = answer(context, list(prepared.plan.layout.routes)).encode()
+    new = dataclasses.replace(
+        old,
+        instructions=(prepared.directory / prepared.plan.instructions["CP-1"].path).read_bytes(),
+    )
+    assert b"Coverage data contract R06 v1." in new.instructions
+    old = dataclasses.replace(
+        old, instructions=b"Historical instructions mention Coverage data contract R06 v1 only."
+    )
+    assert _checked_handoff(old, raw, checker(prepared.layout)) == ()
+    assert any(
+        issue.startswith("CP-1 `### Coverage data`:")
+        for issue in _checked_handoff(new, raw, checker(prepared.layout))
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "complaint"),
+    [
+        ("| capex | FY2024 |", "| unknown | FY2024 |", "needs capex"),
+        ("| cash | FY2024 | 275", "| net debt | FY2024 | 275", "repeats for"),
+        ("| revenue | FY2024 | 2250", "| revenue | FY2024 | 2024-09-30", "plain decimal"),
+        ("| cash | FY2024 | 275 | US$m", "| cash | FY2024 | 275 | EURm", "Unit as `US$m`"),
+        ("| period kind | FY2024 | FY", "| period kind | FY2024 | 2024-09-30", "period kind from"),
+        (
+            "| period end date | FY2024 | 2024-09-30",
+            "| period end date | FY2024 | 2024-09-29",
+            "must equal",
+        ),
+    ],
+)
+def test_the_checker_repairs_typed_coverage_rows(tmp_path, old, new, complaint):
+    prepared, task, context = good_task(tmp_path, "CP-1")
+    canned = (ROOT / "proof/handoffs/CP-1.md").read_text()
+    coverage = canned.split("### Coverage data", 1)[1].split("## Calculations", 1)[0]
+    assert old in coverage
+    raw = answer(context, list(prepared.plan.layout.routes))
+    raw = raw.replace("## Calculations", "### Coverage data" + coverage + "## Calculations", 1)
+    pinned = (prepared.directory / prepared.plan.instructions["CP-1"].path).read_bytes()
+    task = dataclasses.replace(task, instructions=pinned)
+    check = checker(prepared.layout)
+    assert not any(
+        issue.startswith("CP-1 `### Coverage data`:")
+        for issue in _checked_handoff(task, raw.encode(), check)
+    )
+    issues = _checked_handoff(task, raw.replace(old, new, 1).encode(), check)
+    assert any(
+        issue.startswith("CP-1 `### Coverage data`:") and complaint in issue for issue in issues
+    ), issues
+
+
+@pytest.mark.parametrize(
+    ("lead", "severity", "title", "complaint"),
+    [
+        ("Credit quality is clear", "Material", "Source gap", None),
+        (None, "Material", "Source gap", "separate `Lead:"),
+        (
+            (
+                "One two three four five six seven eight nine ten eleven twelve "
+                "thirteen fourteen fifteen sixteen"
+            ),
+            "Material",
+            "Source gap",
+            "one to 15 words",
+        ),
+        ("Credit quality is clear", "Urgent", "Source gap", "Severity must be one of"),
+        ("Credit quality is clear", "Minor", "", "non-empty gap title"),
+    ],
+)
+def test_pinned_reader_metadata_checks_paragraphs_and_gap_titles(
+    tmp_path, lead, severity, title, complaint
+):
+    prepared, task, context = good_task(tmp_path, "CP-0")
+    raw = answer(context, list(prepared.plan.layout.routes))
+    raw = raw.replace(
+        READER_BOTTOM_LINE, (f"Lead: {lead}\n" if lead is not None else "") + READER_BOTTOM_LINE, 1
+    )
+    gaps = f"| Severity | Gap |\n| --- | --- |\n| {severity} | {title} |\n\n"
+    raw = re.sub(r"## Gaps\n.*?(?=^## )", f"## Gaps\n\n{gaps}", raw, flags=re.MULTILINE | re.DOTALL)
+    instructions = (prepared.directory / prepared.plan.instructions["CP-0"].path).read_bytes()
+    task = dataclasses.replace(task, instructions=instructions)
+    assert b"Reader metadata contract R06 v1." in task.instructions
+    issues = [
+        issue
+        for issue in _checked_handoff(task, raw.encode(), checker(prepared.layout))
+        if issue.startswith(("CP-0 Lead", "CP-0 `Gaps`"))
+    ]
+    if complaint is None:
+        assert issues == []
+    else:
+        assert any(complaint in issue for issue in issues), issues
+
+
 def legal_declared(task: HandoffTask, legal: str) -> HandoffTask:
     """The task with its run context declaring `attachments.legal_documents` as ``legal``."""
     data = json.loads(task.sources["context"])
@@ -2316,9 +2424,11 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # PROSE_PASSAGES and _VOICE_HEAD changed before METHOD_MARK, so the value was recomputed again
 # (897c4e0b...). 2026-11-28 (OD-01 register scope restoration & 15-module enforcement): CP-4
 # joined REGISTER_SCOPE_MODULES with PRESENCE_RULE and its zero-cut section of
-# CPOS_REGISTER_SCOPE.md, so the value was recomputed (04e1de16...). The constant keeps its name.
+# CPOS_REGISTER_SCOPE.md, so the value was recomputed (04e1de16...).
+# Redo R06 adds the reader metadata contract before METHOD_MARK. The same executed input
+# measures d4d9969b... with that contract. The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "04e1de1603810b656eac4fd0f3e564fe8a999f5aa8cb50f1b8d7381527369829"
+    "d4d9969b37a38faf77eb38770fc5b6ef365be79547d5ec4be85f06fdf327ab24"
 )
 
 
