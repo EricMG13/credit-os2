@@ -3412,7 +3412,7 @@
   "tests/test_report_passport_kind.py": "62d047b40e115679e5dcdfafaea51238875c4335",
   "tests/test_report_view_effective_pathway.py": "00432a5e61d350eefcd8821dd6ef7e16b7f16063",
   "tests/test_report_view_review.py": "7d8728110e7f1474add4a2e946ec60f790f9ff6a",
-  "tests/test_reporting_currency_proof.py": "0ca66916b8c10586be9967e3f3cdf8c8328ddc89",
+  "tests/test_reporting_currency_proof.py": "7dc0fc52d6dd5b92eae5f779b38f09e94b9f94b8",
   "tests/test_research_intake_empty_items.py": "f7ef5e52700c6b3eb764606d83afbeae8103af3b",
   "tests/test_research_weblookup_review.py": "21eaf25ce6c25d7dc518164c5bdac961d5abd753",
   "tests/test_run_expectations_documents.py": "3c9775b81a060d50e1050db0cda3d0e6ee2e0e7d",
@@ -3613,7 +3613,7 @@
   "web/scripts/offline-network.mjs": "e7c712cca540b223128c5e421ceb50d92c7b1b47",
   "web/scripts/open-from-disk.mjs": "b82ea4acbfdf0dfcc18247f2d6a10af651a0bea6",
   "web/scripts/policy.test.mjs": "e695510bb746c051387f00849ad725735cf56c2e",
-  "web/scripts/reporting-currency-pages.mjs": "b0b893dd31d2f28db1ad4f5cf13fc6a5981ef05f",
+  "web/scripts/reporting-currency-pages.mjs": "6611351ecbdd84b3bb3afab31a7027c4752cee13",
   "web/scripts/route-paths.d.mts": "b04fd54137b35a0c76685be2466ad5617c13566f",
   "web/scripts/route-paths.mjs": "d429aec5ccca2c5737588234f5b5953f3d984300",
   "web/scripts/route-visits.mjs": "9366f46602d8e94752b4c798455d6f1f63878e27",
@@ -5121,7 +5121,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "98f0f282a691a33c9849c2e949c22c2017e9c2b4",
- "head_date": "2026-12-01T22:24:48Z",
- "last_pack": 96
+ "head": "4b3f0e9f1922924400c99d7b43cd30c766af397f",
+ "head_date": "2026-12-01T22:33:05Z",
+ "last_pack": 97
 }
