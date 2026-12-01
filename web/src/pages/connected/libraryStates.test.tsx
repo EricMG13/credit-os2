@@ -170,7 +170,7 @@ describe("a library with a report", () => {
 
 describe("a library address", () => {
   it("clearing the filters leaves the address's other parameters alone", async () => {
-    window.history.replaceState(null, "", "/?sector=Mining&ref=mail");
+    window.history.replaceState(null, "", "/?sector=Mining&ref=mail"); // G-18
     serve(ok(FILLED));
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));

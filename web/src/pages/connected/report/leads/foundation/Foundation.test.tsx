@@ -46,6 +46,7 @@ describe("the composition", () => {
 
   it("keeps every tile as tall as its content, never stretched to the tile beside it", () => {
     render(<FoundationLead {...leadProps(threePeriodCp1())} />);
+    expect(spans().at(-1)).toBe("12");
     for (const name of ["Interest cover", "Debt stack", "Debt maturities"]) {
       const tile = screen.getByRole("region", { name });
       const wrapper = tile.parentElement?.className ?? "";

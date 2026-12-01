@@ -58,10 +58,9 @@ function nothingToDraw(props: LeadProps) {
  * CP-1 Financial foundation (screen map, Modules > Financials), in rows of neighbours of like
  * height: earnings against debt and leverage in one composed figure (12); the cash conversion
  * ladder beside net debt (7 + 5); the EBITDA bridge beside segments (6 + 6); interest cover beside
- * the debt stack, the pair of credit-structure figures (6 + 6); the maturity wall last, on the full row.
- * Every
- * tile is as tall as its content, never stretched to its neighbour. A published chart none of
- * these tiles draws follows as its stated rows (kit `UnreadFigures`); a handoff with no drawable
+ * the debt stack, the pair of credit-structure figures (6 + 6); the maturity wall last, on the
+ * full row. Every tile is as tall as its content, never stretched to its neighbour. A published
+ * chart none of these tiles draws follows as its stated rows (kit `UnreadFigures`); a handoff with no drawable
  * figure draws one gap.
  */
 function Foundation(props: LeadProps) {
