@@ -4,7 +4,7 @@ import { Button } from "@/components/base/buttons/button";
 import { cx } from "@/utils/cx";
 import { Segmented } from "@/components/kit/Segmented";
 import { periodLabel } from "@/utils/periodLabel";
-import { changesSentence } from "../api";
+import { changesSentence, pathwayName } from "../api";
 import {
   comparisonRows,
   containsReference,
@@ -197,14 +197,17 @@ type Trace = ReturnType<typeof comparisonTrace>;
 function ComparedDates({ change }: { change: PublishedChanges }) {
   const { prior, current } = change.pack ?? {};
   if (!prior?.as_of || !current?.as_of) return null;
+  const pathwaysDiffer = prior.pathway !== current.pathway;
   return (
     <p className="flex flex-wrap items-center gap-2 text-small text-text-secondary">
       <span className="cs-num rounded-ds-xs bg-surface-subtle px-2 py-1 whitespace-nowrap">
         Earlier run, as of {periodLabel(prior.as_of, { kind: "as-of" })}
+        {pathwaysDiffer && ` · ${pathwayName(prior.pathway)}`}
       </span>
       <ArrowRight aria-hidden="true" className="size-4 text-text-tertiary" />
       <span className="cs-num rounded-ds-xs bg-surface-selected px-2 py-1 whitespace-nowrap text-text-link">
         This run, as of {periodLabel(current.as_of, { kind: "as-of" })}
+        {pathwaysDiffer && ` · ${pathwayName(current.pathway)}`}
       </span>
     </p>
   );

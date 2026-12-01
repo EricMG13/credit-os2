@@ -140,6 +140,7 @@ export type PublishedChanges = {
   note?: string | null;
   problem?: string | null;
   pack?: {
+    schema?: string;
     measures?: Measure[];
     omitted?: Record<string, string>;
     prior?: ComparisonRun & { run: string };
@@ -427,6 +428,18 @@ export function runTiming(run: Pick<PublishedRun, "asOf" | "period">) {
   return [date, run.period !== run.asOf ? run.period : ""].filter(Boolean).join(" · ");
 }
 
+function comparisonPathways(prior: string, current: string, schema?: string) {
+  // The /4 publication has checked case identity and custom module scope against the pinned runs.
+  return (
+    prior === current ||
+    (schema === "cpos-changes/4" &&
+      Boolean(prior) &&
+      Boolean(current) &&
+      prior !== "custom" &&
+      current !== "custom")
+  );
+}
+
 export function comparisonForRun(run: PublishedRun, runs: Record<string, PublishedRun>) {
   const change = run.changes;
   if (!change?.pack || change.problem) return change;
@@ -443,8 +456,8 @@ export function comparisonForRun(run: PublishedRun, runs: Record<string, Publish
     earlier.folder !== run.folder &&
     earlier.asOf === prior.as_of &&
     earlier.pathway === prior.pathway &&
-    run.pathway === prior.pathway &&
     run.pathway === current.pathway &&
+    comparisonPathways(prior.pathway, current.pathway, change.pack.schema) &&
     run.asOf === current.as_of
   )
     return change;

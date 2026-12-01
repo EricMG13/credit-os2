@@ -371,7 +371,9 @@ const ReportPage = memo(function ReportPage({
             view={view}
             tab={tab}
             facts={{ mode, preview: Boolean(snapshot.preview), labels }}
-            runSwitcher={<RunSwitcher snapshot={snapshot} run={run} catalogue={catalogue} />}
+            runSwitcher={
+              <RunSwitcher snapshot={snapshot} run={run} catalogue={catalogue} change={change} />
+            }
             utilities={!snapshot.preview && <RunProgressLink id={run.folder} />}
           />
           {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
