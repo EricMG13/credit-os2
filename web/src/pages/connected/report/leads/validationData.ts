@@ -309,15 +309,17 @@ export function writtenCounts(entry: OutputEntry) {
 
 export type Shape = "filled" | "half" | "slash" | "ring";
 
+type ClearanceDetail = { text: string; line: number };
+
 export type Clearance = {
   /** The status as the verdict row wrote it, without the "over the evaluated set" scope. */
   status: string | null;
   scope: string | null;
-  evaluated: string | null;
-  notEvaluated: string | null;
-  limit: string | null;
+  evaluated: ClearanceDetail | null;
+  notEvaluated: ClearanceDetail | null;
+  limit: ClearanceDetail | null;
   /** The paragraph the module wrote directly under its decision sentence, as written. */
-  after: { text: string; line: number } | null;
+  after: ClearanceDetail | null;
   shape: Shape | null;
   decisionSentence?: true;
   source: "verdict" | "bottom line";
@@ -366,7 +368,7 @@ function clearanceSentence(entry: OutputEntry): Clearance | null {
       const match = DECISION.exec(readParagraph(block.text).body.trim());
       const status = match?.[1] ? safeText(match[1].trim()) : null;
       if (!match || !status) continue;
-      const rest = (match[2] ?? "").trim();
+      const limit = safeText(match[2] ?? "");
       const next = blocks[at + 1];
       const after = next?.type === "text" ? safeText(readParagraph(next.text).body) : null;
       return {
@@ -375,7 +377,7 @@ function clearanceSentence(entry: OutputEntry): Clearance | null {
         scope: null,
         evaluated: null,
         notEvaluated: null,
-        limit: rest ? safeText(rest) : null,
+        limit: limit ? { text: limit, line: block.line } : null,
         shape: shapeOf(status),
         decisionSentence: true,
         source: "verdict",
@@ -393,15 +395,16 @@ export function clearance(entry: OutputEntry): Clearance | null {
   if (verdict && status && stated?.kind === "text") {
     const word = stated.text.replace(SCOPE_SUFFIX, "").trim();
     const detail = (label: string) => {
-      const value = said(rowLabelled(verdict, label)?.cells[1]);
-      return value.kind === "text" ? value.text : null;
+      const row = rowLabelled(verdict, label);
+      const value = said(row?.cells[1]);
+      return row && value.kind === "text" ? { text: value.text, line: row.line } : null;
     };
     const outside = detail("Not evaluated");
     return {
       status: word === "" ? stated.text : word,
       scope: SCOPE_SUFFIX.test(stated.text) ? "over the evaluated set" : null,
       evaluated: detail("Evaluated set"),
-      notEvaluated: outside !== null && outside.toLowerCase() !== "none" ? outside : null,
+      notEvaluated: outside !== null && outside.text.toLowerCase() !== "none" ? outside : null,
       limit: detail("Scope"),
       after: null,
       shape: shapeOf(word),

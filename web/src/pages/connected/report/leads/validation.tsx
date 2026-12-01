@@ -358,6 +358,13 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
   const counts = verdict?.decisionSentence ? [] : writtenCounts(entry);
   const href = leadHref(props);
   const statusReason = gap?.reason ?? CLEARANCE_UNREAD;
+  const details = [
+    { label: "Evaluated set", detail: verdict?.evaluated },
+    { label: "Not evaluated", detail: verdict?.notEvaluated },
+    { label: "Scope", detail: verdict?.limit },
+  ].flatMap(({ label, detail }) =>
+    detail ? [{ label, value: detail.text, line: detail.line }] : [],
+  );
   const rows: ClearanceRow[] = [
     verdict?.status
       ? {
@@ -366,9 +373,7 @@ function clearanceSlot(props: LeadProps): ModuleSlotContent {
           line: verdict.line,
         }
       : { label: "Status", value: null, reason: statusReason, line: gap?.line },
-    ...(verdict?.evaluated ? [{ label: "Evaluated set", value: verdict.evaluated }] : []),
-    ...(verdict?.notEvaluated ? [{ label: "Not evaluated", value: verdict.notEvaluated }] : []),
-    ...(verdict?.limit ? [{ label: "Scope", value: verdict.limit }] : []),
+    ...details,
     ...(verdict?.after
       ? [{ label: "Clearance note", value: verdict.after.text, line: verdict.after.line }]
       : []),
@@ -485,17 +490,17 @@ function ClearanceStatus({
       </div>
       {verdict.evaluated && (
         <p className="text-caption text-text-secondary wrap-anywhere">
-          Evaluated set: {verdict.evaluated}
+          Evaluated set: {verdict.evaluated.text}
         </p>
       )}
       {verdict.notEvaluated && (
         <p className="text-caption text-text-secondary wrap-anywhere">
-          Not evaluated: {verdict.notEvaluated}
+          Not evaluated: {verdict.notEvaluated.text}
         </p>
       )}
       {verdict.limit && (
         <p className="text-caption text-text-secondary text-pretty wrap-anywhere">
-          {verdict.limit}
+          {verdict.limit.text}
         </p>
       )}
       {verdict.after && (

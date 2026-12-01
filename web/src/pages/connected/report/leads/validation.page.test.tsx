@@ -174,3 +174,57 @@ Committee use is limited.
   );
   expect(drawer).not.toHaveTextContent("Obtain the executed agreement");
 });
+
+it("links the replay's Clearance Scope row to the complete decision on line 155", () => {
+  renderValidationPage(replay());
+  const clearance = within(region("Clearance"));
+  fireEvent.click(clearance.getByRole("button", { name: /Table view: Clearance status/ }));
+  const scope = within(clearance.getByRole("row", { name: /^Scope\b/ }));
+  expect(
+    scope.getByRole("cell", {
+      name: /Critical Issues: 1.*Material Issues: 1.*Minor Issues: 1.*Committee Use: Blocked/,
+    }),
+  ).toBeVisible();
+  fireEvent.click(scope.getByRole("button", { name: "Show sources for Scope" }));
+  const drawer = within(screen.getByRole("dialog"));
+  expect(drawer.getByText(/CLEARANCE DECISION: Fail.*Committee Use: Blocked/)).toBeVisible();
+  expect(drawer.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    `/report/run#evidence/fixture%2FCP-5~${identity.sha256}-155`,
+  );
+});
+
+it("links each table verdict detail to its own written row", () => {
+  const entry = proof();
+  entry.sections = sectionsOf(`## Findings
+### Bottom line
+Committee use is restricted.
+
+### Integrity verdict
+| Item | Value |
+| --- | --- |
+| Status | Restricted over the evaluated set |
+| Evaluated set | CP-1, CP-2 |
+| Not evaluated | CP-3 |
+| Scope | Covers the evaluated analyses only. |
+`);
+  renderValidationPage(entry);
+  const clearance = within(region("Clearance"));
+  fireEvent.click(clearance.getByRole("button", { name: /Table view: Clearance status/ }));
+  for (const [label, value, line] of [
+    ["Evaluated set", "Financial foundation, Fundamental credit", 9],
+    ["Not evaluated", "Security selection", 10],
+    ["Scope", "Covers the evaluated analyses only.", 11],
+  ] as const) {
+    const row = within(clearance.getByRole("row", { name: new RegExp(`^${label}\\b`) }));
+    expect(row.getByRole("cell", { name: value })).toBeVisible();
+    fireEvent.click(row.getByRole("button", { name: `Show sources for ${label}` }));
+    const drawer = within(screen.getByRole("dialog"));
+    expect(drawer.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+      "href",
+      `/report/run#evidence/fixture%2FCP-5~${identity.sha256}-${String(line)}`,
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent(value);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  }
+});

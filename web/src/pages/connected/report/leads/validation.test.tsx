@@ -86,7 +86,7 @@ describe("clearance", () => {
     expect(clearance(full())).toMatchObject({
       status: "Restricted",
       scope: "over the evaluated set",
-      notEvaluated: "Security selection",
+      notEvaluated: { text: "Security selection" },
       shape: "half",
       source: "verdict",
     });
