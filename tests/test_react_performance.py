@@ -88,11 +88,22 @@ def publication(tmp_path: Path) -> tuple[Layout, dict[str, Any]]:
     return layout, snapshot
 
 
-def test_scope_keeps_history_metadata_and_only_valid_comparison_content() -> None:
+@pytest.mark.parametrize(
+    ("schema", "prior_pathway", "include_prior"),
+    [
+        (None, "credit_snapshot", True),
+        ("cpos-changes/4", "lite_credit_assessment", True),
+        ("cpos-changes/3", "lite_credit_assessment", False),
+        ("cpos-changes/4", "custom", False),
+    ],
+)
+def test_scope_keeps_history_metadata_and_only_valid_comparison_content(
+    schema: str | None, prior_pathway: str, include_prior: bool
+) -> None:
     earlier = {
         "folder": "earlier",
         "issuerKey": "issuer",
-        "pathway": "credit_snapshot",
+        "pathway": prior_pathway,
         "asOf": "2025-11-16",
         "period": "FY2025",
         "modules": {"CP-1": {"outputs": ["earlier/CP-1.md"]}},
@@ -106,7 +117,8 @@ def test_scope_keeps_history_metadata_and_only_valid_comparison_content() -> Non
         "modules": {"CP-1": {"outputs": ["current/CP-1.md"]}},
         "changes": {
             "pack": {
-                "prior": {"run": "earlier", "as_of": "2025-11-16", "pathway": "credit_snapshot"},
+                **({"schema": schema} if schema else {}),
+                "prior": {"run": "earlier", "as_of": "2025-11-16", "pathway": prior_pathway},
                 "current": {"as_of": "2026-11-16", "pathway": "credit_snapshot"},
             }
         },
@@ -194,9 +206,10 @@ def test_scope_keeps_history_metadata_and_only_valid_comparison_content() -> Non
             "firstModelCall": {"started": "2026-11-26T12:06:41.374957+00:00", "attempt": 1},
         },
     }
-    assert set(scoped["workspace"]["outputs"]) == {"earlier/CP-1.md", "current/CP-1.md"}
-    assert set(scoped["workspace"]["handoffs"]) == {"e" * 64, "c" * 64}
-    assert set(scoped["chips"]) == {"earlier/CP-1.md:1", "current/CP-1.md:1"}
+    expected = {"earlier", "current"} if include_prior else {"current"}
+    assert set(scoped["workspace"]["outputs"]) == {f"{folder}/CP-1.md" for folder in expected}
+    assert set(scoped["workspace"]["handoffs"]) == {folder[0] * 64 for folder in expected}
+    assert set(scoped["chips"]) == {f"{folder}/CP-1.md:1" for folder in expected}
     assert {row["id"] for row in scoped["catalogue"]["real"]} == {"earlier", "current", "history"}
     assert "activity" not in scoped or scoped["activity"] == {}
     assert sources.scoped(snapshot, "absent") is None
