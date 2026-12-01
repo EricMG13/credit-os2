@@ -16,7 +16,7 @@ one click away in the source pane.
 ## Scope
 
 In: the display rules (§1), the shell (§2), fixed module layouts and typed module output (§3),
-the report pages (§4), Evidence (§5), Coverage with its market file (§6), Library (§7); the shared
+the report pages (§4), Evidence (§5), Coverage with the RV book (§6), Library (§7); the shared
 component kit and themes (§1.7, §1.8, §1.9); the RV book reader and the OpenFIGI check (§6.2,
 §6.2a); the Thesis composer and distribution (§8, later phase, work PC); landing, login and
 Signal screens (§9, later phase, spec to follow).
@@ -132,23 +132,24 @@ where a module wrote one and it is quoted.
   card or section, it is not drawn (G-5); its gaps are counted on the module's source icon and
   listed in Evidence › What's missing. No caveat sentence, "Synthetic data: …" row, basis line
   or footnote is drawn on a card, row, chart or under a chart; each is in the pane.
-- A module's limitations are a count in the module header ("3 limitations") opening the pane, and
-  a list under Evidence › What's missing.
 - The "Highlight source icons" switch is removed.
 - The pane groups caveats by figure: one entry per figure (its name), then each distinct
   reason once, followed by the periods it covers ("Distributions — the period history does not
   carry this line: FY25, LTM FY25, Prior LTM; no year to date: PYTD, YTD"). It never repeats a
   reason per period.
-- A module's limitations are its source icon's count and a list under Evidence › What's
-  missing. Overview draws one link, "N limitations", opening What's missing.
+- A module's limitations are the count on its source icon in the module header, which opens the
+  pane, and a list under Evidence › What's missing (G-8). Overview draws one link,
+  "N limitations", opening What's missing.
 
 ### 1.4 Spacing and type (D-24)
 
-Tokens in `web/src/styles/clean-sheet.css`, recorded in `DESIGN.md`, used by every screen: 4 px
-grid; row height 40 px (32 px compact); card padding 16 px; label to value 12 px; table column gap
-16 px; cards 24 px apart; sections 40 px apart; body line height at least 1.5; text measure at
-most 72 characters; body text at full contrast; figures in the text face with tabular numerals,
-right-aligned in tables. No Geist Mono for figures; mono stays for hashes and codes on Evidence.
+Spacing tokens (`--cs-*`) in `web/src/styles/clean-sheet.css` and type tokens (`--text-*`) in
+`web/src/styles/theme.css`, which also holds the colour, radius and shadow tokens (§1.9.1); all
+are recorded in `DESIGN.md` and used by every screen: 4 px grid; row height 40 px (32 px
+compact); card padding 16 px; label to value 12 px; table column gap 16 px; cards 24 px apart;
+sections 40 px apart; body line height at least 1.5; text measure at most 72 characters; body
+text at full contrast; figures in the text face with tabular numerals, right-aligned in tables.
+No Geist Mono for figures; mono stays for hashes and codes on Evidence.
 
 - Small text (14 px and under) is near-black: it uses `text-primary` or a new
   `text-small-strong` token whose value S1 proposes and the owner approves (G-18). Nothing
@@ -317,9 +318,12 @@ repeated here.
   `pastel-green`, `pastel-green-soft`, `pastel-grey`, `pastel-red-soft`, `pastel-red`,
   `pastel-amber`, `pastel-blue`, and two category-only roles, `pastel-violet` and `pastel-teal`
   (each `-fill` and `-ink`; names and roles are frozen in §1.9.1). Light ink values start from the
-  existing hexes (better `#15803D`, worse `#C2410C`, limitation `#B45309`, note `#1D4ED8`, gap
-  `#DC2626`); light fills start from `DESIGN.md`'s status fills where one exists (`#FEF2F2`,
-  `#FFF7ED`, `#E9EEF4`). Dark and Dim values: S1 proposes, the owner approves.
+  existing hexes, one per ink as §1.9.1 aliases them: `pastel-green-ink` `#15803D` (better),
+  `pastel-amber-ink` `#B45309` (limitation), `pastel-blue-ink` `#1D4ED8` (note), and one
+  `pastel-red-ink` for both worse and gap, **proposed** `#C2410C` (today's worse mark; today's
+  gap red `#DC2626` is under 4.5:1 on `#FEF2F2` and on `surface-subtle`). Light fills start from
+  `DESIGN.md`'s status fills where one exists (`#FEF2F2`, `#FFF7ED`, `#E9EEF4`). Dark and Dim
+  values: S1 proposes, the owner approves.
 - Every ink on its fill, and every text token on every surface, meets 4.5:1 in all three themes,
   checked by `web/src/styles/theme.test.ts`. Whether the 8 px dots must also meet 3:1 against the
   card (WCAG 1.4.11) is owner to decide.
@@ -340,11 +344,16 @@ coordinator on the owner's word, and announced to every dependant.
 What is frozen: file paths, export names, prop names and types, token names and roles, and the
 rules. What is not frozen: colour values, px values marked **proposed**, and internal markup.
 
+The contracts: tokens and themes (§1.9.1, S1); the delta badge, metric tile, source icon,
+chips, empty rule, bento grid, and table shape and select (§1.9.2 to §1.9.8, S2); gap reader
+rows (§1.9.9, S3).
+
 #### 1.9.1 Tokens and themes (owner: S1)
 
 File `web/src/styles/theme.css`; register `docs/design/design-system.md`. Tokens are CSS custom
 properties in the existing `--color-<name>` form, so the utilities are `bg-<name>`,
-`text-<name>` and `border-<name>`.
+`text-<name>` and `border-<name>`. The spacing tokens of §1.4 (`--cs-*`) stay in
+`web/src/styles/clean-sheet.css`.
 
 Pastel roles. Each has a fill and an ink: `--color-pastel-<role>-fill` and
 `--color-pastel-<role>-ink`.
@@ -483,8 +492,8 @@ export function TraceButton(props: {
   ("Sources · 2 limitations").
 - A row with a run trace uses `TraceControl`. A row with none (an admin list, a Library or
   Coverage cell flagged by a check) uses `TraceButton` with its own `status` and `open`.
-- A module's gap and limitation counts come from S3's gap reader (its export names are in S3's
-  report), never from a count the module wrote. S7's period-kind reader
+- A module's gap and limitation counts come from S3's gap reader (§1.9.9; its function names
+  are in S3's report), never from a count the module wrote. S7's period-kind reader
   (`web/src/utils/periodKinds.ts`) and S5's row-windowing hook are named the same way, in their
   owners' reports.
 
@@ -598,11 +607,190 @@ export function BentoCard(props: BentoCardProps): ReactElement | null;
   order follows the source order.
 - `BentoCard` applies the empty rule (§1.9.6) and the depth tokens (`shadow-card`, hairline).
 
+#### 1.9.8 Table shape and select (owner: S2; landing L-S2a; G-11, G-19, G-31)
+
+New files `web/src/components/application/table/data-table.tsx` and
+`web/src/components/base/select/select-menu.tsx`, beside the existing `Table` (`table.tsx`) and
+`Select` (`select.tsx`), which use `react-aria-components` (already pinned; no new package).
+`DataTable` and `SelectMenu` are typed fronts for those two components and draw through them;
+neither is a second table or select. `Table`, its parts and `Select` keep their present
+signatures, because pages S2 does not own call them (Signal settings, Calendar, the older
+static library); S2 changes their look to §1.7.6 and §1.7.10. A table or select that S3, S4, S5
+or S6 adds or rebuilds uses the two exports below; no session draws a table shell or a select
+of its own.
+
+```ts
+// data-table.tsx
+export interface DataTableColumn<Row> {
+  /** Stable id. The sort state names a column by it. */
+  key: string;
+  /** The heading text. */
+  header: string;
+  /** "end" right-aligns the heading and its cells. Default "start"; `numeric` implies "end". */
+  align?: "start" | "end";
+  /** A figure column: tabular numerals, right-aligned (§1.4). */
+  numeric?: boolean;
+  /** The heading is a sort control and shows the sort direction. */
+  sortable?: boolean;
+  /** Keeps the column in view when the table scrolls sideways (Coverage's Issuer column, §6.3). */
+  pinned?: boolean;
+  /** The cell. `null`, `undefined` or "" is a missing figure and is drawn `–` (§1.2). */
+  cell: (row: Row) => ReactNode;
+}
+
+export interface DataTableSort {
+  column: string;
+  direction: "ascending" | "descending";
+}
+
+export interface DataTableProps<Row> {
+  /** The table's accessible name. */
+  label: string;
+  columns: readonly DataTableColumn<Row>[];
+  /** Drawn in the order given. The table never sorts, filters, groups or windows rows. */
+  rows: readonly Row[];
+  /** A stable id per row. */
+  rowId: (row: Row) => string;
+  /** The sorted column and its direction; `null` or omitted when no column is sorted. */
+  sort?: DataTableSort | null;
+  /** Called when a sortable heading is pressed. The caller reorders `rows`. */
+  onSortChange?: (sort: DataTableSort) => void;
+  /** A data row's height in px (§1.4): 40 report (default), 36 Library, 32 compact or Coverage. */
+  rowHeight?: 40 | 36 | 32;
+  /** The header row stays at the top of the scroll box, which the caller then owns. */
+  stickyHeader?: boolean;
+  /**
+   * A row for which this returns an element is drawn as one cell across every column, and
+   * `cell` is not called for it: a group header, or the open part of an expanded row. A full
+   * row is as tall as its content, not `rowHeight`.
+   */
+  fullRow?: (row: Row) => ReactNode;
+}
+
+export function DataTable<Row>(props: DataTableProps<Row>): ReactElement | null;
+
+// select-menu.tsx
+export interface SelectMenuOption<T extends string> {
+  value: T;
+  label: string;
+}
+
+export interface SelectMenuProps<T extends string> {
+  /** The field's name: always the accessible name, drawn above the control unless `labelHidden`. */
+  label: string;
+  labelHidden?: boolean;
+  options: readonly SelectMenuOption<T>[];
+  /** `null` when nothing is chosen; the control then reads "Select", as `Select` does today. */
+  value: T | null;
+  onChange: (value: T) => void;
+  disabled?: boolean;
+}
+
+export function SelectMenu<T extends string>(props: SelectMenuProps<T>): ReactElement | null;
+```
+
+- Look: §1.7.6 for the table, §1.7.10 for the select. The table formats nothing: a figure cell
+  holds `displayNumber` output and a change cell holds a `DeltaBadge`; one fact per cell; the
+  source icon is the caller's last column. `Table.Cell` draws a missing child as "n.a." today;
+  `DataTable` draws `–`.
+- Sorting: pressing a sortable heading calls `onSortChange` with that column, ascending first
+  and descending on the next press. The table never reorders rows. Where a caller sorts, a row
+  whose figure in that column is missing sorts last in both directions (G-19 for Library;
+  **proposed** for every other sortable table).
+- Scroll: by default `DataTable` draws its own sideways scroll box, named by `label` and
+  focusable. With `stickyHeader` it draws none: the header sticks to the caller's scroll box,
+  which the caller names and makes focusable (`check-render.cjs` fails otherwise). A `pinned`
+  column stays in view in both cases, and a focused cell is never hidden under it (§6.3).
+- Expandable row: the caller owns which rows are open. It draws the control in a cell (a button
+  carrying `aria-expanded`) and adds the open part to `rows` as a full row beneath its parent.
+  A collapsible group header is a full row in the same way. The place and words of the control
+  are **proposed** by the session that draws it (O-19).
+- Empty rule (§1.9.6): with no rows `DataTable` returns `null`; it never draws a "no data" row.
+  `BentoCard` cannot see inside a `DataTable` element, so a card whose table would have no rows
+  is dropped by its slot reader returning `null` (§1.9.6 item 5); the table is not a fourth
+  form of the rule. A page with no rows draws its page-level state (item 7). `SelectMenu`
+  returns `null` when given no option (**proposed**, as the chips of §1.9.5 do).
+- `labelHidden` is **proposed**: no ruling fixes where a select's label is drawn; the accessible
+  name is always `label`.
+- S5's Library table composes S2's `application/table` through `DataTable` from L-S5b: S5's
+  model orders, filters and groups the rows; its windowing hook passes only the rows in view and
+  keeps the space for the rest outside the table, in the scroll box it owns (`stickyHeader`);
+  group headers and open rows are full rows. Before L-S2a it copies nothing from this
+  contract's component.
+- Dependants: S3, S4 (the admin page), S5, S6, WP.
+
+#### 1.9.9 Gap reader rows (owner: S3; landing L-S3a; G-16, G-5, G-8)
+
+File `web/src/pages/connected/report/gapReader.ts` (new, beside `EvidenceGaps.tsx`). One reader
+returns every gap, limitation and unfilled slot of a run as rows of one shape. The row is frozen
+here; the reader's function names and arguments are in S3's report.
+
+```ts
+export type GapReaderKind = "register-gap" | "limitation" | "unfilled-slot";
+
+/** The four words of §3.2 item 2. */
+export type GapReaderSeverity = "Critical" | "Material" | "Minor" | "Scope limit";
+
+export interface GapReaderRow {
+  kind: GapReaderKind;
+  /** The module whose handoff holds the row, as the run's output entry names it. */
+  module: string;
+  /** A register gap's severity by §3.2 item 2 (no word read: "Minor"); else `null`. */
+  severity: GapReaderSeverity | null;
+  /** The words a list draws, as written (below). */
+  reason: string;
+  /** Rows with one key are one row (below). */
+  dedupKey: string;
+}
+```
+
+- `module` is a code for matching: a page draws the module's name, never the code.
+- `register-gap`: one titled row of a module's gap register, or of any other table or passage
+  that a gap list reads on `design/base` when the fix starts (§3.2 item 2). `reason` is the
+  gap's title as written. A gap row without a title gives no row; it is reported among the
+  run's checks (§5).
+- `limitation`: one limitation a module wrote under its Limitations heading, read as
+  `runLimitations` reads it on `design/base` (a `Lead:` line belongs to its paragraph and is not
+  a second row; a method note is not a limitation; an earlier-format handoff's summary
+  limitation is one). `reason` is the limitation as written.
+- `unfilled-slot`: one template slot nothing fills (§3.1, §1.9.6), produced by S2's helper in
+  `report/leads/kit/` (its name is in S2's report). `reason` is the slot's label, a colon and
+  the reason as written, or "not in this run" where the handoff has no such section (the form
+  is **proposed**). The reader takes these rows as an argument and returns them among its own;
+  it does not look for unfilled slots itself.
+- `severity` is `null` for a limitation and an unfilled slot because no ruling gives either a
+  severity (**proposed**); they are in no severity count.
+- `dedupKey`: the reader returns one row per key, the first in the run's module order. For a
+  register gap and a limitation the reader builds the key from the module, the kind and the
+  written words. For an unfilled slot S2's helper builds it as the module, `unfilled-slot` and
+  the slot's name, joined by `|`. The key carries the module, so a limitation two modules both
+  write is two rows and each module's icon counts its own (**proposed**; `runLimitations` on
+  `design/base` keeps such a limitation once for the run).
+- Counts and lists. Each is computed from the reader's rows and from nothing else; no page reads
+  a gap table, a Limitations section or a module-written count by another path:
+  - a count by severity (the Clearance card's chips, Evidence › Trust, the What's missing grid)
+    is the number of `register-gap` rows with that severity;
+  - a module's source icon counts its `register-gap` and `unfilled-slot` rows as gaps and its
+    `limitation` rows as limitations, and takes its state by §1.9.4's priority;
+  - Overview's "N limitations" is the number of `limitation` rows of the run;
+  - What's missing lists every row, and its limitations grid lists the `limitation` rows.
+- A count the module wrote is never drawn as the count. A written count that disagrees is not
+  drawn on any page; it is kept in Evidence › Audit only (O-6, owner, 2026-12-01).
+- A figure's own icon keeps `traceState` (§1.9.4). This contract covers the counts and lists of a
+  module and of a run.
+- S3's reader may carry further fields its lists need (area, the written severity words, the
+  trace). They are named in S3's report and are not frozen here.
+- Until L-S3a is on its branch, S2's helper returns this shape and exports no type of its own
+  (Fallow fails on a duplicate export name); from then on it imports `GapReaderRow`.
+- Dependants: S2 (the source icon's counts, Overview's link, the unfilled-slot helper), S3's own
+  Clearance card, Trust and What's missing.
+
 ## 2. Shell (D-46, D-47)
 
 - A left panel: a 56 px rail with the logo symbol at its top (icon only), then icons for
-  Coverage, Library, Signal, Runs. It opens to 240 px on hover or keyboard focus, showing
-  "Credit OS" beside the logo and labels beside the icons, and can be pinned.
+  Coverage, Library, Signal, Runs, in that order. It opens to 240 px on hover or keyboard focus,
+  showing "Credit OS" beside the logo and labels beside the icons, and can be pinned (kept per
+  browser).
   At its foot: Account & settings, Help, the account menu (theme: System, Light, Dark, Dim;
   display density; sign out) and, for an
   admin, Admin. Coverage is the page the application opens on.
@@ -628,7 +816,8 @@ flow. Two runs of different shape show the same page apart from their gaps.
 
 Every module page: header (name, state, source icon with the module's gap and limitation
 counts, confidence gauge §1.7.3), Bottom line and Key findings (§1.7.8), the module's slots
-(§4) as a bento grid (§1.7.9), the jump menu, Records.
+(§4) as a bento grid (§1.7.9), the jump menu (§1.7.10; D-21: fixed short labels per module,
+current section marked), Records.
 
 Prose (D-34, amended 2026-12-01 by
 [`docs/rulings/2026-12-01-lead-less-prose.md`](../../rulings/2026-12-01-lead-less-prose.md)): each
@@ -653,15 +842,16 @@ Delivery writes no lead of its own.
    One gap reader serves every count and list: the module's source icon, the Clearance card,
    Evidence › Trust and What's missing. A count is the number of rows that reader returns for a
    severity. A count the module writes (for example in "Confidence inputs") is never drawn as the
-   count; how a disagreeing written count is shown is owner to decide (O-6). The reader reads
-   every table that any of these lists reads on `design/base` when the fix starts (the union), so no gap
-   listed today drops out.
+   count; a written count that disagrees is not drawn on any page and is kept in Evidence › Audit
+   only (O-6, owner, 2026-12-01). The reader reads every table that any of these lists reads on
+   `design/base` when the fix starts (the union), so no gap listed today drops out. Its rows are
+   frozen in §1.9.9.
 3. **Coverage data.** One table per module, `| Field | Period | Value | Unit | Basis |`, the
    fields fixed below; a field the module cannot state is `Not supplied: <reason>`.
 
 | Module | Fields |
 |---|---|
-| Financial foundation | revenue; EBITDA reported; EBITDA adjusted; EBITDA margin; capex; FCF; total debt; net debt; gross leverage; net leverage; secured leverage; interest cover; cash; undrawn committed facilities; fiscal year end; period kind and end date for each period; working capital; enterprise value; equity value |
+| Financial foundation | revenue; EBITDA reported; EBITDA adjusted; EBITDA margin; capex; FCF; total debt; net debt; gross leverage; net leverage; secured leverage; interest cover; cash; undrawn committed facilities; fiscal year end; period kind and end date for each period; working capital; enterprise value; equity value (which module writes EV and equity, on book or market value, and whether it also writes each class's share of EV, is owner to decide, O-9) |
 | Earnings changes | revenue growth YoY; EBITDA growth YoY; margin change |
 | Earnings quality | add-backs as a share of EBITDA; quality-adjusted EBITDA; quality-adjusted leverage |
 | Business & governance | sponsor; ownership type; segment count; largest segment's share of revenue |
@@ -678,10 +868,12 @@ Delivery writes no lead of its own.
 4. **Forecast lines** (Forward credit model's inputs block, per case and year, each optional
    with a reason): revenue by business unit; revenue; cost of sales or the issuer's own cost
    line; gross profit; operating expenses; EBITDA; add-backs; adjusted EBITDA; D&A; EBIT; cash
-   interest; tax; working capital (the cash conversion bridge runs EBITDA, cash interest, cash
-   taxes, working capital, other operating items as written, operating cash flow, capex, FCF; no
-   unexplained residual is drawn); capex; FCF (replacing "cash proxy"); dividends; debt
-   repayment; closing cash; closing debt.
+   interest; tax; working capital (the cash conversion bridge starts from Adjusted EBITDA, or in
+   a year with no Adjusted EBITDA from Reported EBITDA, labelled as such, and then runs cash
+   interest, cash taxes, working capital, other operating items as written, operating cash flow,
+   capex, FCF; no unexplained residual is drawn; G-29's reconciliation check does not run for a
+   year with no Adjusted EBITDA; owner, 2026-12-01); capex; FCF (replacing "cash proxy");
+   dividends; debt repayment; closing cash; closing debt.
 5. **Split cells** (D-38): Security selection's comparables and instrument tables, Refinancing &
    LME's paths (`Path | Feasibility | Likelihood`, each of Low, Medium, High or Not assessed) and
    Legal & covenants' baskets (`Basket | Type | Floor | Share of EBITDA | Ratio test`) are typed
@@ -698,15 +890,19 @@ on it); only its drawing changes.
 
 Each line is a slot; the form is fixed. Decision numbers are in the ruling.
 
-**Overview.** The call (Bottom line, §1.7.8); the confidence gauge cell; credit tiles (§1.7.1: gross leverage
-with net and PF beneath, cover, tightest covenant, liquidity); Key findings; the Clearance card
-(Evidence validation, two cells); "Against the view" and "What would change it"; maturity wall;
-structure; downside (amounts by §1.2: `–$5m`); forward path; dates to watch; one link
-"N limitations". No "What this run could not do" block.
+**Overview.** The call (Bottom line, §1.7.8; open where there is no lead, §3.1, O-20); the
+confidence gauge cell; credit tiles (§1.7.1: gross leverage with net and PF beneath; cover; the
+tightest covenant level on a scale, the current ratio `–` when not supplied; liquidity), with no
+figure repeated elsewhere on the page; Key findings; the Clearance card (Evidence validation,
+two cells); "Against the view" and "What would change it"; maturity wall; structure by rank;
+downside (amounts by §1.2: `–$5m`); forward path; dates to watch; one link "N limitations". No
+"What this run could not do" block.
 
-**Financial foundation.** Period chips (§1.7.7); tiles; Margins and KPIs table (`Metric | FY23 | FY24 | Δ YoY`, the last
-column a delta badge, no bar); earnings and debt (dumbbell; its right column the delta badge);
-cash conversion waterfall (§3.2 item 4); debt stack; maturities. No Periods card.
+**Financial foundation.** Period chips (§1.7.7); tiles; Margins and KPIs table (`Metric | FY23 |
+FY24 | Δ YoY`, margins only, the last column a delta badge, no bar); earnings and debt (dumbbell;
+its right column the delta badge); cash conversion waterfall (§3.2 item 4: it starts from
+Adjusted EBITDA, or from Reported EBITDA, labelled as such, in a year with no Adjusted EBITDA);
+debt stack; maturities. No Periods card.
 
 **Earnings changes.** Period chips (§1.7.7); Results table with a delta badge column; bridge
 waterfall. **Earnings quality.** Leverage
@@ -737,9 +933,9 @@ grouped Growth and margin, Cash uses, Financing, units in the row label; the bas
 case beneath only where it differs; a case control Base, Upside, Downside, All). The model:
 `LTM A | FY25E | FY26E | FY27E | CAGR or Δ | trend`, rows P&L (§3.2 item 4, with growth and margin
 rows), Cash flow, Balance sheet, Credit stats (gross and net leverage, cover, FCF / debt), thin
-rules between groups, signed figures blue and red, credit stats with the temperature tint, one
-control bar (§1.7.4) holding the case chips, the period chips and "Show all rows". Sources and
-uses waterfall for the selected year. What breaks:
+rules between groups, signed figures blue and red, credit stats with the temperature dot (§1.5;
+G-3), one control bar (§1.7.4) holding the case chips, the period chips and "Show all rows".
+Sources and uses waterfall for the selected year. What breaks:
 the Downside reference lines. No list of notes under any chart. Credit-stat tiles compare
 each forecast year with the last actual (`0.29x · –1.96x vs LTM`). The link "Open the forecast"
 is a secondary button. "Chart tables from this run" is not on Forecast; it is under
@@ -748,7 +944,22 @@ Evidence › Audit.
 **Legal & covenants.** Test ladder: one scale in x, each test a labelled line at its level, and
 one mark for Financial foundation's reported net leverage labelled "reported net lev 4.88x · not
 the tested ratio"; basket table (§3.2 item 5; capacity and usage `–` when not supplied, one note
-for the table). **Refinancing & LME.** Need by year (maturities against committed resources);
+for the table).
+
+**Legal & covenants, Structure card** (G-13), a full row, in place of the Legal entities and
+Intercreditor maps the page draws today. Left: the entity chain, holdings → borrower →
+guarantors, top to bottom, entities as text (no white boxes), each link a pastel, labelled
+connector (Ownership, Guarantee, Payment rank; three distinct pastel roles, each with its
+word; **proposed** `pastel-blue`, `pastel-violet` and `pastel-teal`, none of which means better
+or worse). Right: the capital structure ladder, a stacked bar and a table `Class | Amount | Cum.
+lev | % EV`, rows Cash (drawn negative), Secured, Unsecured, Subordinated, Net debt, Equity, EV.
+EV, Equity and `% EV` are not drawn until the module writes EV and equity. Delivery adds no
+analysis, so `% EV` is drawn only when the module writes it, unless the owner approves it as a
+ruled computation labelled computed (O-9). Amounts and cumulative leverage are drawn as the
+module wrote them; the page does not reconcile them. Which support map joins the card is owner
+to decide (O-9).
+
+**Refinancing & LME.** Need by year (maturities against committed resources);
 paths grid (Feasibility across, Likelihood up, chips blue to red from consensual to coercive,
 "Not assessed" in one row beneath). **Recovery & fulcrum.** Waterfall by class with the fulcrum
 marked. **Security selection.**
@@ -761,7 +972,8 @@ Recommendation are chips (§1.7.5, §1.5); the mapping of module words not on th
 example "Neutral") is owner to decide (O-8).
 Comparables table (`Comparator | Rank | Moody's | S&P | Fitch |
 Mat | Size | YTM | 3Y DM | Δ vs reference`, the issuer's instrument pinned first, peers then
-benchmarks, Δ as a diverging bar) with a DM-against-maturity scatter; instrument matrix (terms
+benchmarks, Δ as a delta badge in its own column, no bar: G-7, G-11) with a DM-against-maturity
+scatter; instrument matrix (terms
 in a header line, Fundamental, RV and Structural chips in blue, red or grey with their words, the
 final bucket a badge, rationale behind "Why"). **Ratings & triggers.** Agencies as columns;
 trigger ladder (a status naming a past action is marked or set apart:
@@ -804,19 +1016,22 @@ reported among the run's checks, not drawn as a gap.
 1. Handoffs: the typed Coverage data tables (§3.2), with readers for older runs; an older run's
    absent field is "not in this run".
 2. The RV book (§6.2), labelled "RV book" with its read time.
-3. Ratings entered at run start, dated, only where the market file has none for the issuer.
+3. Ratings entered at run start, dated, only where the RV book has none for the issuer.
 
 ### 6.2 RV book reader and admin (D-5, D-6, D-8, D-43)
 
-Admin only (Account & settings › Admin): workbook path; interval (default 60 minutes, 15 to
-1,440); on or off; last successful read, row count per tab, last error; read history; the
-credit temperature bands; the tab → BICS mapping table; the alias list; the unmatched list;
-header-change reports; the OpenFIGI switch and flags (§6.2a).
+Admin only (Account & settings › Admin; no reader sees it): workbook path; interval (default 60
+minutes, 15 to 1,440); on or off; last successful read, row count per tab, last error; read
+history; the credit temperature bands; the tab → BICS mapping table; the alias list; the
+unmatched list; header-change reports; the OpenFIGI switch and flags (§6.2a).
 
 The source is the desk's RV book `.xlsx`, saved by the desk after it refreshes its formulas
 (whether `.xlsm` is also accepted is owner to decide; the real file's type is not verified).
 The application opens it read-only, reads each cell's saved value, and never recalculates,
-refreshes or writes it. A formula cell with no saved value is not supplied.
+refreshes or writes it. A formula cell with no saved value is not supplied. A `.csv` file is not
+accepted: G-21 replaces the flat file of one row per instrument, and the RV book is a workbook
+of tabs. The `.csv` sheets under `tests/fixtures/market-data/` are fixtures a test builds a
+workbook from.
 
 Each sheet is searched for an issuer table by header name. Header names are matched
 case-insensitively after spaces are collapsed, and these forms are one header: `Bloomberg` and
@@ -828,11 +1043,13 @@ optional `BICS_LEVEL_1_SECTOR_NAME` and `BICS_LEVEL_2_INDUSTRY_GROUP_NAME`. Whic
 required, and how the second ("peers") layout is read, is owner to decide (O-13).
 
 `#N/A N/A`, `#N/A Field Not Applicable`, `#NAME?` and any other error token are not supplied,
-never zero; the token is kept for the admin. A real `0` is zero.
+never zero; the token is kept for the admin. A real `0` is zero. Values are drawn as the RV book
+gives them, under §1.2.
 
 A tab read at the last good read whose header row no longer matches keeps its last good rows,
 and the admin sees "header changed: <tab>, missing <headers>". A file that cannot be read keeps
-all last good data and records the error. A value is stale after one missed read.
+all last good data and records the error. A value is stale after one missed read; stale values
+stay visible with a mark.
 
 Sectors (G-20): L1 = `BICS_LEVEL_1_SECTOR_NAME`, L2 = `BICS_LEVEL_2_INDUSTRY_GROUP_NAME`, as
 written. Where both are blank, L1/L2 come from the admin's tab mapping table. Where neither
@@ -874,15 +1091,25 @@ A 12-column bento with 32 px rows. It is built from the Coverage page as the Wav
 finishes R16 (O-4); what R16 settled and G-24 does not change stays.
 
 - **Top strip** (12 columns): saved screens; "RV book · read hh:mm" (with the stale mark);
-  period group; search; filter chips (`https://21st.dev/@andrewlu0/components/filters`) for
-  rating, sector L1/L2, tenor bucket, DM, spread and yield ranges, net leverage, cover, trend,
-  pathway or state, news.
-- **Main** (8 columns): the issuer grid. Default columns Issuer, L1/L2, Rating, 3Y DM, Δ DM 1M,
-  YTM, Net lev, Total lev, Senior lev (each leverage with a delta badge), Cover, News. Sort,
-  column chooser, pinned header, 32 px rows.
-- **Side** (4 columns, stacked): scatter against DM; RV-book sector averages; index stats; the
-  selected issuer's quartiles and peers. Each panel can expand to 12 columns and has a
-  compact/detailed depth toggle. Trend is a panel.
+  period group; the count of issuers with no end date (§6.4); search; filter chips
+  (`https://21st.dev/@andrewlu0/components/filters`) for
+  rating (composite or one agency, with NR), sector L1/L2, tenor bucket, DM, spread and yield
+  ranges, ranges for net leverage, cover and liquidity, trend (measure, YoY or QoQ, better,
+  worse, no change), pathway or state, news in the last 7 days.
+- **Main** (8 columns): the issuer grid, a row per issuer. Default columns Issuer, L1/L2, Rating,
+  3Y DM, Δ DM 1M, YTM, Net lev, Total lev, Senior lev (each leverage with a delta badge), Cover,
+  News. Sort, pinned header, 32 px rows, and a column chooser over every Coverage data field,
+  the three agency columns and the RV-book market fields. A credit metric in a band carries the
+  temperature dot (§1.5; G-3). An issuer with no figure for the period group shows `–`; there
+  is no "issuers left out" text block (issuers with no end date are the top strip's count,
+  §6.4).
+- **Side** (4 columns, stacked): a scatter of any numeric field against DM, spread or yield (DM
+  first), points labelled on hover, the fitted line (§6.5) off by default; RV-book sector
+  averages; index stats; the selected issuer's panel (its figures against the group's
+  quartiles, nearest peers by D-14, the latest three Signal stories, "Open report"). Selecting
+  a row fills that panel; the issuer's name opens its report. Each panel can expand to 12
+  columns and has a compact/detailed depth toggle. Trend is a panel: small multiples of one
+  measure over the issuers' reported periods.
 - The legend is in header tooltips. No paragraph of legend text, and no warm or hot words.
   A tooltip still names what a colour or mark means, so colour is never the only signal.
 - Kept from R16's rulings: the Issuer column stays pinned when the grid scrolls sideways, and
@@ -906,8 +1133,9 @@ An issuer belongs through its Period table end date. Example: FY ending 2024-09-
 2024-09-30 are one group (FY, 2024 Q3); FY ending 2024-12-31 is another (FY, 2024 Q4); an LTM
 ending 2024-09-30 is not in the FY group. The control offers the groups newest first as
 `LTM · Q3-24 (7 issuers)`, opening on the newest group holding the most issuers. An issuer with
-no end date is left out with "end date not stated". The header notes `ends Jul-24 to Sep-24`
-when months differ.
+no end date belongs to no group. Such issuers are one count in the top strip (§6.3; **proposed**
+words "N with no end date"), which opens a list naming each one; no paragraph is drawn (owner,
+2026-12-01). The header notes `ends Jul-24 to Sep-24` when months differ.
 
 ### 6.5 Computed, each labelled "computed" with its inputs (D-9, D-11, D-13, D-14)
 
@@ -933,7 +1161,8 @@ recommendation.
 
 ### 6.6 Saved screens and notifications (D-16)
 
-A screen stores filters, columns, sort, view and period group, per account; shared screens are
+A screen stores filters, sort, chosen columns and period group, per account (G-24 has no views
+to store); shared screens are
 read-only to others; an admin may mark one a desk default. A screen may notify its owner in the
 Notifications drawer when an issuer enters or leaves it (after a market read or a publication),
 when a chosen figure crosses a chosen level, or when an issuer in it has a new Signal story.
@@ -952,11 +1181,12 @@ issuer's Signal channel. Signal stays live-mode only.
 A table (§1.7.6) with 36 px rows, a sticky header and rows virtualised so hundreds of issuers
 stay responsive. Rows group by Sector L1, each group collapsible with its count. Columns:
 Issuer, Sector L1, Sector L2, Report (pathway, period, state), Total lev, Senior lev, Net lev,
-Int cover (each with a YoY delta badge), Rating, Next event, Open. No liquidity column. Which
-field "Senior lev" reads and which rating is shown is owner to decide (O-18). Sort by any
-column; a missing figure is `–` and sorts last in both directions. Filters: sector, pathway,
-rating, period; search. A row expands to its runs, with Changes and Deliverables links. Each
-row has "View in Coverage". No issuer-count pill and no State filter.
+Int cover (each with a YoY delta badge), Rating, Next event (date and short label), Open. No
+liquidity column. Which field "Senior lev" reads and which rating is shown is owner to decide
+(O-18). Sort by any column; a missing figure is `–` and sorts last in both directions. Filters:
+sector, pathway, rating, period; search. A row expands to its runs (all pathways together), with
+Changes and Deliverables links. Each row has "View in Coverage". No issuer-count pill and no
+State filter. A preview notice is drawn once at the top.
 
 ## 8. Deliverables: Thesis composer and distribution (new, later phase, G-25, G-26)
 

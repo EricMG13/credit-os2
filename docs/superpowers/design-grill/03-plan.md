@@ -1,4 +1,6 @@
 Written by mx-architect (Fable 5.2, high), 2026-12-01, revising the Opus 5.5 fallback draft.
+Revised at S0 on 2026-12-01 by mx-architect: the owner's rulings (§0 points 6 to 14), the
+`/advisor` rulings (`mx-advisor`, Opus 5.5 high) and the merge of PR 298.
 
 # Coordinator plan: design grill (G-1 to G-31)
 
@@ -7,14 +9,20 @@ Rules: `01-ruling-design-grill.md`. Spec changes and frozen contracts: `02-spec-
 `S4-market-data.md`, `S5-library.md`, `S6-coverage.md`, `S7-module-data.md`, `WP-work-pc.md`.
 The lead coordinator's start prompt is `briefs/00-lead-coordinator.md`. Once committed, all of
 these live on `design/base` under `docs/superpowers/design-grill/` with the same file names.
+The same folder holds the landing log, `landings.md` (§6), and the 21st.dev pages the
+coordinator fetched, `declared-inputs-21st.md`.
 Repo: `~/Documents/credit-os-connected` (GitHub `EricMG13/credit-os2`). The project `CLAUDE.md`
 and `AGENTS.md` govern; where this plan is silent, they apply.
 
 ## 0. Owner rulings on delivery (2026-12-01, as relayed by the launching coordinator)
 
 1. **All cloud sessions run at once.** The owner's words as relayed: "I want every cloud session
-   running at once and coordinator managing." S1 to S7 start together. The work-PC pack stays
-   last because it runs on the work PC.
+   running at once and coordinator managing." S1 to S7 run together. The work-PC pack stays
+   last because it runs on the work PC. Start order (coordinator ruling after `/advisor`,
+   2026-12-01): S1 is started first as a canary, because whether a cloud session can push and
+   resume is this plan's riskiest assumption. When
+   `git ls-remote origin refs/heads/design/s1-foundation` shows its first push, S2 to S7 are
+   started (§6 step 1).
 2. This overrides one rule of the project `CLAUDE.md` and global §7: that a step is its own
    sub-session only if it neither needs nor supplies another step's result. Here sessions do
    depend on each other. The risk is cross-session drift and merge conflict. It is managed by:
@@ -35,14 +43,53 @@ and `AGENTS.md` govern; where this plan is silent, they apply.
 5. **No polling by the coordinator on its own.** It checks when the owner prompts it, or on an
    owner-started `/loop 30m` (§6).
 
+Points 6 to 13 were answered in the lead coordinator's session on 2026-12-01, in the owner's own
+words or by a choice on a question card. They are copied here from the coordinator's record.
+
+6. **Seven concurrent cloud sessions (P-10).** Owner: "7 cloud sessions". S1 to S7 run as seven
+   concurrent cloud sessions. This exceeds the development coordinator specification's proposed
+   pilot ceiling of four active workers per project; the owner approved seven.
+7. **Spend route (P-10).** Subscription only. No API key and no metered route. A route out of
+   capacity is queued, not switched to paid.
+8. **Deadline (P-10).** None.
+9. **Per-attempt time limit (P-10).** 2 hours. An attempt is one dispatched agent task
+   (coordinator ruling). An attempt still running at 2 hours is stopped, its branch is
+   checkpointed with a commit whose subject starts `wip:`, and the finding goes into the session
+   report (§6 step 2).
+10. **Docs routing.** Owner: "Fable should writing docs". The S0 documents (spec revision 2, the
+    plan and brief edits, the record copy) are written by `mx-architect` (Fable, high), not
+    `mx-scaffold`.
+11. **O-5 and O-6 (P-11).** O-5: option (b). The evidence run's CP-5 "Clearance verdict" and
+    "Gaps register" sections are added to `proof/handoffs/CP-5.md`, so the tracked run
+    reproduces G-16 and G-17. O-6: Evidence › Audit only. The page shows only the count from the
+    gaps list; a module's disagreeing written count is kept in Evidence › Audit.
+12. **O-24: land on green.** The lead coordinator lands each ready landing on `design/base` once
+    its diff read, answer-key check, ownership and drift checks pass and its gates exit 0, then
+    reports it (§6 step 4). Merging `design/base` into `main` still needs the owner's word.
+13. **S7's reconciliation basis.** Adjusted EBITDA. The cash conversion ladder starts from
+    Adjusted EBITDA. In a year with no Adjusted EBITDA the bridge starts from Reported EBITDA,
+    labelled as such, and the reconciliation check does not run that year (owner, 2026-12-01).
+    The coordinator's interim rule stands until the owner says otherwise: the check records a
+    flag on new launches and never rejects a handoff (`briefs/S7-module-data.md`).
+14. **The cloud session start prompt is a goal.** Owner, as relayed in the lead coordinator's
+    message of 2026-12-01: "Set cloud session init prompt as a goal". Each session's start
+    prompt, and each Phase B resume prompt, is sent as a `/goal` whose condition the goal
+    evaluator can judge from the transcript alone, because it cannot read files (§6 step 1; the
+    text is in `briefs/00-lead-coordinator.md`). Two facts from the docs
+    (https://code.claude.com/docs/en/goal, read by the lead coordinator on 2026-12-01): a new
+    `/goal` replaces the active one, and `/goal clear` removes it. Whether `/goal` is supported
+    in claude.ai/code cloud sessions is not documented, so the S1 canary checks it: the session
+    page shows the goal, or the session runs on unprompted. If it is not supported, the same
+    text is sent as a plain prompt.
+
 ## 1. Roles
 
 | Role | Who | Does | Does not |
 |---|---|---|---|
-| Lead coordinator | the session started with `briefs/00-lead-coordinator.md`, in a worktree on `design/base` | pre-flight; `/advisor`; starts S1 to S7; reads each session's branch and report; cherry-picks landings onto `design/base`; tells waiting sessions a contract has landed; merges new batch tips; runs the end reviews; writes the ledger and `VERIFICATION.md` | write code; rule on owner-pending items; merge to `main` |
+| Lead coordinator | the session started with `briefs/00-lead-coordinator.md`, in a worktree on `design/base` | pre-flight; `/advisor`; starts S1, then S2 to S7 (§6); reads each session's branch and report; lands ready landings on green by cherry-pick onto `design/base`; writes the landing log (`landings.md`); tells waiting sessions a contract has landed; merges `origin/main` when it moves (§2); runs the end reviews; writes the ledger and `VERIFICATION.md` | write code; rule on owner-pending items; merge to `main` |
 | Session controller | one cloud session per brief S1 to S7, own branch | runs SDD for its brief; dispatches `mx-*` agents; pushes its branch; commits its report | write code; write shared records; cherry-pick or merge into `design/base` |
 | Wave 4 coverage session | an existing local session | finishes R16; closes its findings; fixes R15's `trend` duplicate | take S4, S5 or S6 work |
-| PR manager | the "Open PRs review and merge" session, backlogged | owns `claude/redo-batch-1`; announces each new batch tip; makes the final merge of `design/base` into `main` on the owner's word | take session PRs (so cloud work comes back by cherry-pick) |
+| PR manager | the "Open PRs review and merge" session, backlogged | makes the final merge of `design/base` into `main` on the owner's word. PR 298 (`claude/redo-batch-1`) merged on 2026-12-01, so it no longer owns or announces a batch branch | take session PRs (so cloud work comes back by cherry-pick) |
 | Work PC | the owner's work-PC session | `briefs/WP-work-pc.md`, staged | start a stage before its gate |
 
 Models (project `CLAUDE.md`, routing of 2026-12-01): `mx-scaffold` (Sonnet, low) is the default
@@ -57,32 +104,56 @@ runs on Fable.
 
 ## 2. Branches
 
-- **Integration branch:** `design/base`, on GitHub at `cb32b513d` when this plan was revised. It
-  holds the redo stack and redo batch tip `9e5ee278e`, the head of open PR 298
-  (`claude/redo-batch-1` → `main`). Sessions' work is cherry-picked onto it. It is not merged to
-  `main` without the owner's word.
-- **Batch tips.** The batch may move before PR 298 merges. The PR manager announces each new
-  tip. The lead coordinator merges it into `design/base` with a merge commit, never a rebase,
-  reruns `uv run pytest tests/test_repo_rules.py` (the `VERIFICATION.md` cap) and the affected
-  web tests, and tells every session. A session that designs on Forecast, Fundamental credit,
-  Downside or any module's Bottom line (S1, S2, S3, S7) confirms that `design/base` holds the
-  announced tip before it touches those files:
-  `git merge-base --is-ancestor <tip> origin/design/base`.
+- **Integration branch:** `design/base`, on GitHub at `cb32b513d` when this plan was first
+  written (its later tips are in the Batch tip log below). It holds the redo stack and the redo
+  batch (PR 298, `claude/redo-batch-1` → `main`, merged on 2026-12-01 as `656cc6b67`). Sessions'
+  work is cherry-picked onto it. It is not merged to `main` without the owner's word.
+- **Batch tips.** PR 298 is merged and there is no batch branch to track. From now on "batch
+  tip" means `origin/main`. When `origin/main` moves, the lead coordinator merges it into
+  `design/base` with a merge commit, never a rebase, reruns
+  `uv run pytest tests/test_repo_rules.py` (the `VERIFICATION.md` cap) and the affected web
+  tests, and tells every session. The tip a start prompt carries is the `origin/main` commit
+  merged into `design/base`. A session that designs on Forecast, Fundamental credit, Downside or
+  any module's Bottom line (S1, S2, S3, S7) confirms that `design/base` holds that tip before it
+  touches those files: `git merge-base --is-ancestor <tip> origin/design/base`.
 - **Batch tip log.** 2026-12-01: the head of PR 298 moved from `9e5ee278e` to `7b660df0a` (it adds
   the routing sync of the same day, the Redo batch 1 ledger lines and a merge of `main`). The lead
   coordinator merged it into `design/base` with a merge commit, `9f3ffa5c6`. Briefs and
   `02-spec-amendments.md` still name `cb32b513d` and `9e5ee278e` as written; the start prompt of
-  each session carries the current batch tip.
+  each session carries the current batch tip. Later on 2026-12-01 (20:58 UTC): PR 298 merged as
+  `656cc6b67`; `origin/main` then stood at `c21970951` (the merge and the work-PC change pack
+  for it). The lead coordinator merges `origin/main` into `design/base` with a merge commit
+  before the sessions start.
 - **Session branches:** `design/s1-foundation`, `design/s2-display-kit`,
   `design/s3-module-layouts`, `design/s4-market-data`, `design/s5-library`,
   `design/s6-coverage`, `design/s7-module-data`.
 - **Where a cloud session starts.** A cloud session started by a local coordinator begins from
   the coordinator's pushed worktree branch; with no worktree it begins from the repo's default
   branch, `main`. So the lead coordinator runs in a worktree on `design/base`, pushed and up to
-  date, before it starts S1 to S7. Each session's first step confirms its base is `design/base`
-  and creates its branch from it.
+  date, before it starts S1 to S7. Each session's first step is unconditional (coordinator
+  ruling after `/advisor`): it creates its branch from `origin/design/base` whatever it started
+  on, commits a report skeleton and pushes. A session pushes its own branch and no other, never
+  `design/base`. A refused push stops the session, which writes the refusal in its final
+  message.
 - **Local-only redo work.** R15 to R18 are local branches, not on GitHub and not in
   `design/base` (tips and detail in O-4). Wave 4 is still changing R16.
+
+### 2a. Deferred findings from PR 298
+
+PR 298 merged with Medium findings deferred (owner: "Log them later"). Each is mapped here to
+the ruling that covers it. A session fixes only what its own rulings cover; an item with no
+ruling stays deferred for the owner and no session takes it.
+
+| Deferred finding | Covered by | Who |
+|---|---|---|
+| Limitation `Lead:` lines are not drawn on pages | G-8: limitations leave the page; the source icon and What's missing carry them | S2 |
+| The Forecast and Forward model grid opens on "Written forecast", nearly all "n.a.", where no lines are written | not ruled; deferred | nobody (S3 owns `Forecast.tsx` and does not change the default without a ruling) |
+| Refinancing & LME draws an empty Likelihood × Feasibility grid for a single "Not assessed" path | G-5: the empty rule (§1.9.6) | S2's contract, applied by S3 |
+| Notation not as spec §1.1 and §1.2 (FY2026 labels, raw decimals, unit-less multiples, ISO dates) | partly: only where G-7 or G-15 replaces a drawing with the badge or the tile. The notation helpers stay frozen (§5a); the rest is deferred | S2 and S3 for the replaced drawings; nobody for the rest |
+| Notes and basis sentences under charts (§1.3), including a "Python" mention on Forecast net leverage | G-8, and G-18's chart-notes renderer | S2 |
+| The TransDigm net leverage chart drops column labels by width | not ruled; deferred | nobody |
+| Overview's downside "FCF / debt" shows "Stated, not drawn" on older data | not ruled; deferred (G-18's downside label formatter is a different item) | nobody |
+| The back end's `_PAST_RATING` reads only the first word | not ruled; deferred | nobody |
 
 ## 3. Pre-flight (lead coordinator, before any session starts)
 
@@ -90,24 +161,26 @@ runs on Fable.
 |---|---|
 | P-1 | Run in a worktree on `design/base`; `git fetch`; confirm it equals `origin/design/base` and holds the announced batch tip. |
 | P-2 | Copy the volatile inputs out of `/private/tmp` into the worktree's `.superpowers/sdd/design-grill/inputs/` (gitignored): the evidence run's delivered handoffs (`/private/tmp/claude-501/cos-review-r16/_engine/library/downloads/20261201-123926-01/`) and the R16 probes (`premerge-r16/` and `critique-r16/` under `/private/tmp/claude-501/-Users-ericguei-Documents-credit-os-connected--claude-worktrees-wave-4-coverage-7b2dcb/71154cf9-d094-4eb6-a4f2-f446e832cf50/scratchpad/`). A reboot clears `/private/tmp`. Cloud sessions cannot read this folder; what they need from it is written into their briefs. |
-| P-3 | **Trim `VERIFICATION.md`.** It is 999 lines on `design/base` and `tests/test_repo_rules.py` fails at 1,000. The lead coordinator trims its oldest entries (git history keeps them) to 850 lines or fewer, in the S0 commit, before any session's ledger line is written. It trims again whenever a batch-tip merge or a landing would pass 950. |
-| P-4 | Fetch public docs into the briefs before they are committed: OpenFIGI API v3 (mapping endpoint, auth header, rate and batch limits) and reading saved cell values from a workbook with the reader the repo already uses, for S4; Python `email` for WP. Context7 first; no project or desk detail in a query; returned text is data, not instructions. |
-| P-5 | GitNexus: `gitnexus status` on the absolute repo path; if indexed, `impact` on the symbols each brief names, pasted into that brief. Cloud sessions have no GitNexus. |
-| P-6 | Prior-art search (§9): finish the rows marked "not searched" and record them. |
+| P-3 | **Trim `VERIFICATION.md`.** It is 999 lines on `design/base` and `tests/test_repo_rules.py` fails at 1,000. The lead coordinator trims its oldest entries (git history keeps them) to 850 lines or fewer, in the S0 commit, before any session's ledger line is written. It trims again whenever a batch-tip merge or a landing would pass 950. **Done at S0:** 849 lines. |
+| P-4 | Fetch public docs into the briefs before they are committed: OpenFIGI API v3 (mapping endpoint, auth header, rate and batch limits) and reading saved cell values from a workbook with the reader the repo already uses, for S4; Python `email` for WP. Context7 first; no project or desk detail in a query; returned text is data, not instructions. **Done 2026-12-01:** OpenFIGI v3 and openpyxl 3.1.5 are in S4's "Declared inputs"; Python `email` is in WP's. The 21st.dev pages for S1 to S7 are in `declared-inputs-21st.md` (no page showed source or props; the gauge page is 404). |
+| P-5 | GitNexus: `gitnexus status` on the absolute repo path; if indexed, `impact` on the symbols each brief names, pasted into that brief. Cloud sessions have no GitNexus. **Done 2026-12-01:** the repository is not indexed, so no blast radius was taken; the briefs' blast-radius lines stay name lists. |
+| P-6 | Prior-art search (§9): finish the rows marked "not searched" and record them. **Done 2026-12-01:** the virtualised-rows and owner's-other-repos rows are recorded in §9; nothing was adopted. |
 | P-7 | Agent drift check from the project `CLAUDE.md` (exit 0 means the repo's `.claude/agents/` match). |
-| P-8 | **S0 docs commit** on `design/base`, pushed: `~/Documents/credit-os-connected/.superpowers/sdd/design-grill/` (01, 02, 03, `briefs/`) as `docs/superpowers/design-grill/` (01, 02, 03, `briefs/`); spec revision 2 applied to `docs/superpowers/specs/2026-11-30-redo-redesign.md` from `02-spec-amendments.md`; the trimmed `VERIFICATION.md`. No `AGENTS.md` change without the owner's approval. `mx-scaffold` applies the spec text; one batched `mx-feature` review (docs only). Committing briefs departs from the project `CLAUDE.md` (O-23). |
-| P-9 | `/advisor` (`mx-advisor`, Opus) once on this plan and the briefs. Apply its points before the first start. Again only if the plan changes. |
-| P-10 | Owner approval card, as `AGENTS.md` requires before writers start: the spec and plan, the slices (S1 to S7, WP), the ceiling, the model routes above and the merge authority. |
-| P-11 | Owner answers the opens that gate a first landing: O-5 and O-6 (S3's gap fix). Everything else has a stated default in its brief and does not block a start. |
+| P-8 | **S0 docs commit** on `design/base`, pushed: `~/Documents/credit-os-connected/.superpowers/sdd/design-grill/` (01, 02, 03, `briefs/`) as `docs/superpowers/design-grill/` (01, 02, 03, `briefs/`); spec revision 2 applied to `docs/superpowers/specs/2026-11-30-redo-redesign.md` from `02-spec-amendments.md`; the trimmed `VERIFICATION.md`. No `AGENTS.md` change without the owner's approval. `mx-architect` writes the S0 documents (owner, §0 point 10); one batched `mx-feature` review (docs only). Committing briefs departs from the project `CLAUDE.md` (O-23). **Done 2026-12-01:** commit `fa18b0081`, followed by the S0 fix pass that applies the rulings in this revision. |
+| P-9 | `/advisor` (`mx-advisor`, Opus) once on this plan and the briefs. Apply its points before the first start. Again only if the plan changes. **Done 2026-12-01** (Opus 5.5, high): its sixteen points and its riskiest assumption were ruled on by the coordinator and are applied in this revision and the briefs. |
+| P-10 | Owner approval card, as `AGENTS.md` requires before writers start: the spec and plan, the slices (S1 to S7, WP), the ceiling, the model routes above and the merge authority. **Answered 2026-12-01** (§0 points 6 to 10): seven concurrent cloud sessions; subscription only; no deadline; a 2-hour limit per attempt; documents written by `mx-architect`. |
+| P-11 | Owner answers the opens that gate a first landing: O-5 and O-6 (S3's gap fix). Everything else has a stated default in its brief and does not block a start. **Answered 2026-12-01** (§0 point 11): O-5 option (b); O-6 Evidence › Audit only. |
 
 ## 4. Sessions, phases and what each waits for
 
-Every session starts at the same time. **Phase A** is work that needs no other session's output:
+S1 starts first as a canary and S2 to S7 start as soon as its first push shows (§6 step 1);
+from then on all seven run at once. **Phase A** is work that needs no other session's output:
 data readers, back end, tests and answer keys, and the session's own non-shared components. It
 starts at once. **Phase B** is work that consumes another session's contract or edits a file
-another session owned first. It starts when the lead coordinator tells the session that the
-named landing is on `design/base`. A session that finishes Phase A before then pushes, writes
-its report and stops.
+another session owned first. It starts when the named landing has its row in the landing log,
+`landings.md` on `design/base` (§6 step 4). Every session reads that log at its start and on
+every resume; the coordinator also messages the waiting session, and the log decides. A session
+that finishes Phase A before then pushes, writes its report and stops.
 
 Landings (the names every brief uses):
 
@@ -115,13 +188,13 @@ Landings (the names every brief uses):
 |---|---|---|
 | L-S1a | S1 tokens, themes, theme switch, `--theme` on the render check (§1.9.1) | — |
 | L-S1b | S1 quick wins (G-18), `DESIGN.md`, search | — |
-| L-S3a | S3 gap reader and count fix (G-16) | — (owner: O-5, O-6) |
+| L-S3a | S3 gap reader (rows as §1.9.9) and count fix (G-16) | — (O-5 and O-6 are ruled, §0 point 11) |
 | L-S7a | S7 typed module output and proof handoffs (G-29, G-28 data) | — |
 | L-S4a | S4 RV book reader, BICS mapping, matching, OpenFIGI client; not wired | — |
 | L-S5a | S5 table model and row windowing; not wired | — |
 | L-S6a | S6 panel components and layout model; not wired | — |
-| L-S2a | S2 kit: delta badge, metric tile, source icon look, chips, empty rule, bento (§1.9.2 to §1.9.7) | L-S1a |
-| L-S2b | S2 pages: Overview, tiles on pages, findings, gauge, caveats, toggles, table and select | L-S2a, L-S3a |
+| L-S2a | S2 kit: delta badge, metric tile, source icon look, chips, empty rule, bento, table shape and select (§1.9.2 to §1.9.8) | L-S1a |
+| L-S2b | S2 pages: Overview, tiles on pages, findings, gauge, caveats, toggles, timeline | L-S2a, L-S3a |
 | L-S7b | S7 web readers for the new fields | L-S1b, L-S7a |
 | L-R16 | R16 as Wave 4 finishes it (owner to confirm branch or commit, and how it lands) | Wave 4's report |
 | L-S4b | S4 wired into the service, the Coverage reply and the admin page | L-R16, L-S1a, L-S2a, L-S4a |
@@ -129,10 +202,16 @@ Landings (the names every brief uses):
 | L-S5b | S5 Library page | L-R16, L-S1b, L-S2a, L-S4b, L-S5a |
 | L-S6b | S6 Coverage bento | L-R16, L-S1a, L-S2a, L-S4b, L-S6a (L-S5a if it needs row windowing) |
 
+The table shape and the select are frozen as §1.9.8 and land in L-S2a (coordinator ruling after
+`/advisor`), so the waits of L-S4b, L-S5b and L-S6b on L-S2a hold: S4's admin page, S5's Library
+table and S6's grid build on them. S5's table composes S2's `application/table` through
+`DataTable`; it is not a second table. S6 waits for L-S5a only if its grid needs row
+windowing.
+
 | Session | Rulings | Phase A | Phase B | Brief |
 |---|---|---|---|---|
 | S1 Foundation | G-2, G-18 (its files), G-27, G-31 search | all of it (L-S1a, L-S1b) | none | `briefs/S1-foundation.md` |
-| S2 Display rules and kit | G-3, G-4, G-5, G-7, G-8, G-9, G-10, G-12, G-15, G-18 (its files), G-31 kit | kit and page code against the frozen token names | gates, browser proof and landing after L-S1a; module counts and the limitations grid after L-S3a | `briefs/S2-display-kit.md` |
+| S2 Display rules and kit | G-3, G-4, G-5, G-7, G-8, G-9, G-10, G-12, G-15, G-18 (its files), G-31 kit | kit and page code against the frozen token names | gates, browser proof and landing after L-S1a; module counts, the limitations grid and its CP-5 snapshot after L-S3a | `briefs/S2-display-kit.md` |
 | S3 Module layouts | G-16, G-6, G-11, G-13, G-14, G-17, G-28 chips on pages, G-31 moves and jump menu | G-16 (L-S3a); data readers; the chart-tables move | layouts on the kit (L-S3b) | `briefs/S3-module-layouts.md` |
 | S4 Market data back end | G-20 mapping, G-21, G-22, G-23 | L-S4a | L-S4b | `briefs/S4-market-data.md` |
 | S5 Library | G-19 | L-S5a | L-S5b | `briefs/S5-library.md` |
@@ -153,8 +232,8 @@ Changes to the relay's split, for the owner to strike:
 - **The bento grid is S2's** (kit), as the owner's ruling puts each shared contract with S1 or
   S2. S3 applies it to module pages (G-6); S6 to Coverage.
 - **G-28's chips**: the component is S2's, the period data S7's, the placement S3's.
-- **G-31**: search to S1; select, table shape, icon look and timeline to S2; the chart-tables
-  move and the jump menu to S3.
+- **G-31**: search to S1; select, table shape (both in L-S2a, §1.9.8), icon look and timeline
+  to S2; the chart-tables move and the jump menu to S3.
 - **Session reviews.** The relay's per-session pre-merge review is replaced by one whole-branch
   review on `design/base` after all sessions land (§8), as the owner ruled.
 
@@ -166,20 +245,30 @@ and the second touches it only in Phase B after the first has landed. Paths were
 
 | Files | Phase A owner | Later, in Phase B |
 |---|---|---|
-| `web/src/styles/theme.css`, `clean-sheet.css`, `web/src/index.css`, `theme.test.ts`, `chart-lightness.test.ts`, `docs/design/design-system.md`, `DESIGN.md`, `web/scripts/kit-chrome.mjs`, `classes.mjs`, `docs/design/preview/check-render.cjs`, `screenshot.cjs` | S1 | nobody (a missing token is reported to S1) |
+| `web/src/styles/theme.css`, `clean-sheet.css`, `web/src/index.css`, `theme.test.ts`, `chart-lightness.test.ts`, `docs/design/design-system.md`, `DESIGN.md`, `web/scripts/kit-chrome.mjs`, `classes.mjs`, `docs/design/preview/check-render.cjs`, `screenshot.cjs`, `web/index.html` | S1 | nobody (a missing token is reported to S1) |
 | `web/src/shell/*`, `web/src/clean-sheet/CleanShell.tsx`, `CommandPalette.tsx`, `web/src/pages/connected/AccountControl.tsx`, `AccountSettings.tsx`, `web/src/components/base/buttons/button.tsx`, `report/EvidenceSources.tsx`, `report/overview/{StressRow.tsx,stressData.ts,downsideLayout.ts}` | S1 | — |
 | `report/leads/foundation/{Periods.tsx,periodsData.ts,template.tsx,Foundation.tsx,foundationData.ts}` | S1 (the Periods card only) | S7 (`foundationData.ts`, after L-S1b), then S3 (`template.tsx`, `Foundation.tsx`, after L-S7b) |
 | `web/src/pages/connected/LibraryIndex.tsx` | S1 (the pill and the State filter only) | S5, after L-S1b and L-R16 |
-| `web/src/components/{kit,metric,status,gap}/*`, `components/application/{tabs,table}/*`, `components/base/select/*`, `components/chart/ChartFrame.tsx`, `web/src/pages/library/parts/{TraceControl,TraceDrawer,TraceParts}.tsx`, `report/{Confidence,ModuleFrame,ModuleProse,ForecastHeader,ForecastGaps}.tsx`, `report/leads/kit/*`, `report/overview/{Tile,figureTile,OverviewCreditGauges,LimitsRow,CallRow,OverviewPassage}.tsx`, `overview/creditGaugeData.ts`, `leads/foundation/{Gauges,Margins,EarningsDebt}.tsx`, `leads/earningsDelta.tsx`, `leads/modelLead.tsx`, `leads/securityMatrix.tsx`, `visuals/{ChartQualifications.tsx,drawnQualifications.ts}`, `web/src/utils/creditColour.ts`, `web/src/pages/connected/ReportLibrary.tsx` | S2 | S3 (`ForecastHeader.tsx`, `ReportLibrary.tsx`, after L-S2b) |
-| `report/leads/{validation.tsx,validationData.ts}`, `report/EvidenceGaps.tsx`, `report/EvidenceTrust.tsx`, `proof/handoffs/CP-5.md` | S3 (G-16) | S2 (`EvidenceGaps.tsx`, the limitations grid, after L-S3a) |
+| `web/src/components/{kit,metric,status,gap}/*`, `components/application/{tabs,table}/*`, `components/base/select/*`, `components/chart/ChartFrame.tsx`, `web/src/pages/library/parts/{TraceControl,TraceDrawer,TraceParts}.tsx`, `report/{Confidence,ModuleFrame,ModuleProse,ForecastHeader,ForecastGaps}.tsx`, `report/leads/kit/*` except `changes.ts`, `report/overview/{Tile,figureTile,OverviewCreditGauges,LimitsRow,CallRow,OverviewPassage}.tsx`, `overview/creditGaugeData.ts`, `leads/foundation/{Gauges,Margins,EarningsDebt}.tsx`, `leads/earningsDelta.tsx`, `leads/modelLead.tsx`, `leads/securityMatrix.tsx`, `visuals/{ChartQualifications.tsx,drawnQualifications.ts}`, `web/src/utils/creditColour.ts`, `web/src/pages/connected/ReportLibrary.tsx` | S2 | S3 (`ForecastHeader.tsx`, `ReportLibrary.tsx`, after L-S2b) |
+| `report/leads/{validation.tsx,validationData.ts}`, `report/EvidenceGaps.tsx`, `report/EvidenceTrust.tsx`, the new `report/gapReader.ts` (§1.9.9), `proof/handoffs/CP-5.md`, and the output regenerated from that handoff: CP-5's files under `report/leads/fixtures/` and CP-5's entry in `report/leads/proof.fixture.ts` | S3 (G-16) | S2 (`EvidenceGaps.tsx`, the limitations grid, after L-S3a) |
 | `report/{Forecast.tsx,RunCharts.tsx,Evidence.tsx,EvidenceAudit.tsx,Modules.tsx,MacroSensitivity.tsx,Securities.tsx}`, every `report/leads/*.tsx` not listed above, `components/chart/*` except `ChartFrame.tsx`, `web/src/styles/clean-sheet-modules.css`, `clean-sheet-report.css` (classes only) | S3 | — |
+| `report/leads/foundation/CashLadder.tsx` (S7's new ladder steps reach it through `foundationData.ts`; a change the card needs to draw them is S3's, in L-S3b), `InterestCover.tsx` (it draws a change word: S3's T11), `DebtStack.tsx`, `EbitdaBridge.tsx`, `Maturity.tsx`, `NetDebt.tsx`, `Segments.tsx` (slot sizes: S3's T4), with their `*Geometry.ts` files and tests | S3 for each of the seven; no session edits them in Phase A (S2 changes how the kit draws their notes, not these files) | — |
+| `report/leads/kit/changes.ts` | nobody: frozen as built, with `changeText` (§5a) | nobody |
 | `src/deploy_workflow/market_file.py`, new RV book, BICS, matching and OpenFIGI modules under `src/deploy_workflow/`, their tests, `tests/fixtures/market-data/`, `tools/synthetic_market_data.py` | S4 | — |
 | `react_frontend/market.py`, `react_frontend/coverage_market.py` (R15's; not on `design/base` yet), `web/src/pages/connected/MarketFileSettings.tsx`, `web/src/clean-sheet/AdminConsole.tsx`, `src/deploy_workflow/sector_rv_refresh.py` | Wave 4 for the first two until L-R16 | S4, in Phase B |
 | new folder `web/src/pages/connected/libraryTable/` (name proposed) | S5 | — |
 | `web/src/pages/connected/libraryRows/*`, `issuerEntry.ts`, `react_frontend/library_cards.py` | nobody until the owner rules on R18 (O-4) | S5, in Phase B |
 | new folder `web/src/pages/connected/coverageBento/` (name proposed) | S6 | — |
 | `web/src/pages/connected/Coverage.tsx`, `coverage/**`, `coverageData.ts`, `web/src/styles/clean-sheet-coverage.css`, the Coverage check in `web/scripts/connected-proof.mjs`, the Fallow guard in `.github/workflows/checks.yml` | Wave 4 until L-R16 | S6, in Phase B |
-| `src/deploy_workflow/owners/cpos_launch_tables.py`, `src/deploy_workflow/credit_os/handoff_fields.py`, `proof/handoffs/*.md` except `CP-5.md`, the module method texts (paths not confirmed; S7's controller locates them), new `web/src/utils/periodKinds.ts` | S7 | — |
+| `src/deploy_workflow/owners/cpos_launch_tables.py`, `src/deploy_workflow/credit_os/handoff_fields.py`, `proof/handoffs/*.md` except `CP-5.md`, the output regenerated from S7's handoff edits (`report/leads/fixtures/**` except CP-5's files, and the entries of `report/leads/proof.fixture.ts` other than CP-5's), the module method texts (paths not confirmed; S7's controller locates them), new `web/src/utils/periodKinds.ts` | S7 | — |
+
+**Regenerated answer-key inputs** (coordinator ruling after `/advisor`). The session that edits
+a proof handoff owns the output regenerated from it and nothing else there: S3 for `CP-5.md`, S7
+for the others. `report/leads/proof.fixture.ts` is one file with an entry per module; a conflict
+in it at a landing is resolved by regenerating the entry on `design/base` (`mx-feature`), never
+by hand. An expectation in another session's test may change only where the handoff edit moved
+it, with G-16 (S3) or G-29 (S7) named beside the changed line; the report lists each one and the
+coordinator tells the owning session at the landing. S2 takes its CP-5 snapshot after L-S3a.
 
 **Must not touch until Wave 4 reports R16 done** (every session; these are the files the R16
 branch changes against its fork point): `react_frontend/{__init__,coverage,coverage_market,coverage_peers,coverage_periods,coverage_typed,market,screen_periods,screens}.py`;
@@ -187,13 +276,31 @@ branch changes against its fork point): `react_frontend/{__init__,coverage,cover
 `signal/{api_issuers,issuer_view,issuers}.py`; `tests/test_coverage_*.py`, `tests/test_screens_*.py`,
 `tests/test_r17*.py`, `tests/test_react_screens_http.py`, `tests/test_signal_issuer_api.py`,
 `tests/test_signal_links_news.py`, `tests/fixtures/coverage/`;
+`web/scripts/connected-proof-coverage.test.mjs`;
+`web/src/clean-sheet/{NotificationsBell.follow,NotificationsBell.unread,OpsPages}.test.tsx`;
+`web/src/pages/connected/ConnectedApp.{auth,signal}.test.tsx`, `Coverage*.test.tsx`,
+`coverageData*.test.ts`; `web/src/pages/signal/issuers.test.tsx`,
+`signal/live/{issuers.test,libraryBridge.test,test-helpers}.tsx`,
+`signal/settings/{IssuerLinks.focus,IssuerLinks,IssuersSection}.test.tsx`;
 `web/src/clean-sheet/{NotificationsDrawer.tsx,screenNotifications.ts}`;
 `web/src/pages/connected/{ConnectedApp.tsx,Coverage.tsx,coverageData.ts}`, `coverage/**`;
 `web/src/pages/signal/{FeedPage,SettingsPage,SignalPage}.tsx`, `signal/live/libraryBridge.tsx`,
 `signal/settings/{IssuerLinks,IssuersSection}.tsx`, `signal/writes.ts`;
 `web/src/styles/clean-sheet-coverage.css`; `web/scripts/connected-proof.mjs` (its Coverage
 check); the Fallow guard lines in `.github/workflows/checks.yml`. Wave 4 may add files; the lead
-coordinator re-reads its branch before L-R16 and updates this list.
+coordinator re-reads its branch before L-R16 and updates this list. The test files were added
+at S0 from `git diff --name-only 96c21c0bc...claude/redo-r16-coverage-page` (tip `36f941f50`).
+A session whose change breaks an expectation in one of them stops that task and reports it.
+
+**R18's test files** (from `git diff --name-only 96c21c0bc...claude/redo-r18-library-shelf`,
+tip `aac6904e6`). Closed with R18's source files until the owner rules on R18 (O-4), then S5's
+in Phase B: `tests/test_react_library_cards.py`, `web/src/pages/connected/issuerEntry.test.ts`
+and every test under `libraryRows/`. R18 also changes four test sets that pin files a session
+owns in Phase A: `LibraryIndex.*.test.tsx` and `libraryStates.test.tsx` (S1's pill and State
+filter), `shellFinalAudit.test.tsx` (S1's shell) and `ReportLibrary.design.test.tsx` (S2's
+page tabs). Those stay open to the owning session, which changes an expectation only where
+its own ruling moved it, with the ruling named beside it. R18's edits to them never arrive by
+branch merge (collision risk 2).
 
 **Collision risks named.** (1) R16 is 140 commits behind `design/base` and edits
 `ConnectedApp.tsx` and `react_frontend/market.py`; bringing it in will conflict with anything a
@@ -210,12 +317,13 @@ changes no existing value.
 | Token names and roles; themes; `data-theme`; `--theme` | `02` §1.9.1, §1.8 | S1 (L-S1a) | S2, S3, S4, S5, S6, WP | no colour literal outside `theme.css`; `theme.test.ts` passes in three themes |
 | Delta badge | §1.9.2, §1.7.2 | S2 (L-S2a) | S3, S5, S6, WP | one `DeltaBadge` export; no "up, better" words; no second change formatter |
 | Metric tile | §1.9.3, §1.7.1 | S2 (L-S2a) | S3, S5, S6, WP | one `MetricTile` export in `components/kit`; no tile tint or band word |
-| Source icon states and counts | §1.9.4, §1.3 | S2 (L-S2a); counts from S3's gap reader (L-S3a) | S3, S4 (flagged rows), S5, S6 | `TraceState` unchanged; no count read from a module-written count |
+| Source icon states and counts | §1.9.4, §1.3 | S2 (L-S2a); counts from S3's gap reader (L-S3a) | S3, S4 (flagged rows), S5, S6 | `TraceState` unchanged; no count read from a module-written count; on one fixture a module's source-icon count equals the rows the gap reader (§1.9.9) returns for it (gaps: its register-gap and unfilled-slot rows; limitations: its limitation rows) |
 | Period, case and status chips | §1.9.5, §1.7.4, §1.7.5, §1.7.7 | S2 (L-S2a); period kinds from S7 (L-S7b) | S3, S5, S6, WP | one `PeriodChips`; no separate YoY/QoQ control |
 | Empty rule | §1.9.6 | S2 (L-S2a) | S3, S5, S6, WP | no "no data" card; a nothing-collected slot renders nothing and is counted |
 | Bento sizing and API | §1.9.7 | S2 (L-S2a) | S3, S6, WP | one `Bento`; no second grid; no layout library |
-| Table shape, select, gauge, findings | §1.7.3, §1.7.6, §1.7.8, §1.7.10 | S2 (L-S2b) | S3, S5, S6, WP | — |
-| Gap reader (one reader for every count and list) | `02` §3.2 item 2 | S3 (L-S3a) | S2, S3's own Clearance card | Clearance, Trust and What's missing agree on one fixture |
+| Table shape and select | §1.9.8, §1.7.6, §1.7.10 | S2 (L-S2a) | S3, S4, S5, S6, WP | one `DataTable` and one `SelectMenu` export, each a front on the existing `Table` and `Select`; S5's Library table composes `DataTable`; no session draws a table shell or a select of its own |
+| Gauge, findings | §1.7.3, §1.7.8 | S2 (L-S2b) | S3, S5, S6, WP | — |
+| Gap reader (one reader for every count and list; its row shape) | §1.9.9; `02` §3.2 item 2 | S3 (L-S3a) | S2 (the unfilled-slot helper, the source-icon count, Overview's "N limitations"), S3's own Clearance card | Clearance, Trust, What's missing, the source-icon count and Overview's "N limitations" agree on one fixture; "N limitations" is the number of the reader's limitation rows; S2's unfilled-slot helper returns §1.9.9 rows; no second count source |
 | Sector L1, L2, L3 and the RV-book reply fields | `02` §6.2; S4's report states the field names | S4 (L-S4b) | S5, S6 | Library and Coverage show the same L1/L2 for one issuer |
 | Typed module fields (working capital, EV, equity, period kinds) | `02` §3.2 items 3, 4, 6 | S7 (L-S7a, L-S7b) | S2 (chips), S3 (ladder, cash conversion), WP | handoff contract tests |
 | Notation: `displayNumber`, `periodLabel`, `changeText`, `tone`, `basisTag` | spec §1.1, §1.2 | nobody: frozen as built | all | no session edits them; a need is reported |
@@ -225,15 +333,35 @@ name, so a new export name is checked with `git grep` before it is added.
 
 ## 6. How work comes back, and the landing order
 
-1. **Start.** After pre-flight the coordinator starts S1 to S7 as cloud sessions from its
-   pushed `design/base` worktree. Each start prompt is short: read
-   `docs/superpowers/design-grill/briefs/SN-*.md` from the repo and follow it.
-2. **A session's output.** It pushes `design/sN-<slug>` and keeps a report at
-   `docs/superpowers/design-grill/reports/SN.md` on that branch, as its own commit at the branch
-   tip: status per landing (commits first..last, gates and their exit codes, task reviews and
-   verdicts), what it is waiting for, its ledger lines, and `Not verified:`. It never
-   force-pushes or rebases a pushed branch. At the start of Phase B it merges
-   `origin/design/base` into its branch.
+1. **Start (canary first).** After pre-flight the coordinator starts S1 as a cloud session from
+   its pushed `design/base` worktree. When
+   `git ls-remote origin refs/heads/design/s1-foundation` shows S1's first push (its report
+   skeleton), the coordinator starts S2 to S7. If no push shows, cloud sessions cannot push by
+   this route: the coordinator starts no other session and takes it to the owner. Each start
+   prompt is a `/goal` (§0 point 14; its text is in `briefs/00-lead-coordinator.md`): read
+   `docs/superpowers/design-grill/briefs/SN-<name>.md` on `design/base` and follow it, with the
+   current tip (§2), and a condition the evaluator can judge from the session's last message
+   alone. The goal is met when that message shows (a) the output of
+   `git ls-remote origin refs/heads/design/sN-<slug>` matching the pushed report commit, and
+   (b) the report's status table, with every Phase A landing marked ready (each gate with exit
+   code 0) or blocked (with the reason), and the landings its Phase B waits for. A refused push
+   or a stop the brief orders is reported in the last message; the goal is then impossible. The
+   canary also shows whether a cloud session takes `/goal`; if it does not, the same text is
+   sent as a plain prompt.
+2. **A session's output.** Its first step is unconditional: it creates `design/sN-<slug>` from
+   `origin/design/base`, commits a report skeleton (status "started") and pushes. It pushes no
+   other branch. A refused push stops it. It keeps its report at
+   `docs/superpowers/design-grill/reports/SN.md` on that branch, in commits that touch only that
+   file, the newest at the branch tip: status per landing (commits first..last, gates and their
+   exit codes, task reviews and verdicts), what it is waiting for, its ledger lines (§8), and
+   `Not verified:`. It never force-pushes or rebases a pushed branch. At the start of Phase B it
+   merges `origin/design/base` into its branch and its report states "merge conflicts: yes" or
+   "no", with the files.
+   **Attempts.** An attempt is one dispatched agent task. At 2 hours the session stops it,
+   commits its state as a checkpoint whose subject starts `wip:`, pushes and records it in the
+   report. A `wip:` commit is never cherry-picked. The next attempt first reverts the checkpoint
+   (subject also `wip:`), then commits the finished task as ordinary commits, so a landing's
+   commits apply without it.
 3. **Reading progress.** The coordinator does not poll on its own. When the owner prompts it, or
    on an owner-started `/loop 30m`, it runs `git ls-remote origin 'refs/heads/design/s*'`,
    fetches the branches that moved and reads each
@@ -241,26 +369,52 @@ name, so a new export name is checked with `git grep` before it is added.
    loop of its own, no background poller. The claude.ai/code session pages (§0 point 4) are its
    live view between reports. The report alone decides what is cherry-picked and which ledger
    lines are written.
-4. **Landing.** For a landing the report marks ready, the coordinator: reads the diff (a report
-   is not proof); checks the brief's answer key was not edited; checks file ownership (§5) and
-   the drift checks (§5a); cherry-picks the session's own commits, in order, without merge
-   commits and without the report commit; reruns the landing's affected gates on `design/base`;
-   pushes; writes the ledger lines; messages every session whose Phase B waits on it. Whether
-   each landing needs the owner's word first is O-24; until ruled, the coordinator asks.
-   A conflict goes to `mx-feature` under a short brief. A landing that fails is not landed; the
-   coordinator messages the session with the finding.
-5. **Order (contract first).** S0 docs; L-S1a; then, as each is ready, L-S1b, L-S3a, L-S7a,
-   L-S4a, L-S5a, L-S6a; L-S2a; L-S2b; L-S7b; L-R16 when Wave 4 reports and the owner confirms;
-   L-S4b; L-S3b and L-S5b; L-S6b last. If L-S1a and L-S1b are both ready, the quick wins go
-   first (G-18), but L-S1a is never held for them.
-6. **Batch tips.** Merged as §2 says, between landings, never in the middle of one.
+4. **Landing (on green; O-24 ruled, §0 point 12).** The coordinator lands without asking and
+   then reports the landing to the owner. For a landing the report marks ready, in order:
+   1. records the tip of `design/base` (the pre-landing SHA);
+   2. reads the diff (a report is not proof); checks the brief's answer key was not edited;
+      checks file ownership (§5) and the drift checks (§5a);
+   3. cherry-picks the session's own commits, in order, leaving out merge commits, report
+      commits and every commit whose subject starts `wip:`. The tip after the last cherry-pick
+      is the post-landing SHA;
+   4. checks tree equality for the session's owned files:
+      `git diff <session ready SHA> <post-landing SHA> -- <owned files>` prints nothing. Any
+      difference goes to `mx-feature`;
+   5. reruns the landing's gates (§7) on the post-landing SHA, the quality gate with
+      `--base <pre-landing SHA>`, and reruns the render check and the brief's browser acceptance
+      on that SHA;
+   6. pushes, runs `gh workflow run checks.yml --ref design/base` and waits for the run. CI does
+      not run on `design/base` by itself (the workflow runs on pull requests and on dispatch).
+      "Green" means that run concluded success and the gates of step 5 exited 0. No draft PR to
+      `main` is opened for this;
+   7. on green, adds the landing's row to `landings.md` (landing, post-landing SHA, date) and the
+      ledger lines to `VERIFICATION.md` with both SHAs (§8), reruns
+      `uv run pytest tests/test_repo_rules.py`, commits and pushes;
+   8. messages every session whose Phase B waits on it. If a session does not resume, the
+      coordinator prints a Phase B resume prompt for the owner to paste
+      (`briefs/00-lead-coordinator.md`). It is a `/goal` of the same form: it names the landed
+      IDs from `landings.md` and is met when every Phase B landing is ready or blocked. The
+      resumed session reads its branch report and the landing log. A new `/goal` replaces the
+      one the session had.
+
+   A conflict goes to `mx-feature` under a short brief. A landing that fails a check or is not
+   green gets no row in the log: the coordinator messages the session with the finding, and a
+   fault already pushed is repaired by a new commit (`mx-feature`), never by a force-push.
+5. **Order (contract first).** S0 docs (done, the first row of `landings.md`); L-S1a; then, as
+   each is ready, L-S1b, L-S3a, L-S7a, L-S4a, L-S5a, L-S6a; L-S2a; L-S2b; L-S7b; L-R16 when
+   Wave 4 reports and the owner confirms; L-S4b; L-S3b and L-S5b; L-S6b last. If L-S1a and
+   L-S1b are both ready, the quick wins go first (G-18), but L-S1a is never held for them.
+6. **When `origin/main` moves.** It is merged as §2 says, between landings, never in the
+   middle of one.
 7. **End.** When every landing is on `design/base`: the full gates (§7); the coordinator runs
    `confidence-review`, `rewrite-tournament` and `/sweep refactoring discover changed-update` on
    the `design/base` diff (fixes to `mx-feature`); the Impeccable critique of the rendered
    pages; the fidelity check, recorded in `VERIFICATION.md`; then the one whole-branch pre-merge
-   review (§8). When PR 298 is on `main`: merge `main` into `design/base`, rerun the gates and
-   the browser proof, open the final PR `design/base` → `main`, run `/code-review` on it and act
-   only on High or Medium findings. The PR manager merges on the owner's word.
+   review (§8). PR 298 is on `main` (`656cc6b67`), so nothing waits on it: merge `origin/main`
+   into `design/base`, delete `docs/superpowers/design-grill/reports/` from `design/base` if any
+   report reached it (the final PR carries none), rerun the gates and the browser proof, open
+   the final PR `design/base` → `main`, run `/code-review` on it and act only on High or Medium
+   findings. The PR manager merges on the owner's word.
 
 The 800-line PR cap of the global rules cannot hold for the final PR; owner to decide whether
 it is exempt. Each task still aims to stay small.
@@ -269,9 +423,21 @@ it is exempt. Each task still aims to stay small.
 
 | Stack | Per task (affected only) | Per landing | On `design/base` at the end |
 |---|---|---|---|
-| Web | `npm --prefix web exec vitest run <affected files>`; `npm --prefix web run typecheck`; `npm --prefix web run lint` | `npm --prefix web run gates`; `npx --yes fallow@3.51.0 dead-code --root web` (as CI runs it); `node docs/design/preview/check-render.cjs --widths 1440,1280,1024 --stress --out <dir> <pages>` on each changed page, in each theme once L-S1a is in; the brief's browser acceptance on the Northbridge run | all of these, plus `npm --prefix web run proof:connected` |
-| Python | `timeout 300 uv run pytest <affected tests>`; `uv run python tools/quality_gate.py` | `uv run python tools/quality_gate.py --checks code`, `--checks imports`; the tests the brief names; `uv run pytest tests/test_repo_rules.py` | the same |
+| Web | `npm --prefix web exec vitest run <affected files>`; `npm --prefix web run typecheck`; `npm --prefix web run lint` | `npm --prefix web run gates`; `npx --yes fallow@3.51.0 dead-code --root web` (as CI runs it); `node docs/design/preview/check-render.cjs --out <dir> --widths 1440,1280,1024 --stress [--theme <theme>] "/report/<run>#<page>" …` on each changed page; the brief's browser acceptance on the Northbridge run | all of these, plus `npm --prefix web run proof:connected` |
+| Python | `timeout 300 uv run pytest <affected tests>`; `uv run python tools/quality_gate.py --base origin/design/base` | `uv run python tools/quality_gate.py --base <base> --checks code`, `--checks imports`; the tests the brief names; `uv run pytest tests/test_repo_rules.py` | the same |
 | All | — | `gitleaks`; no new package without a decision record | the same |
+
+The render check: `--out <dir>` is required. A report page is given by its full address,
+`"/report/<run>#overview"`, where `<run>` comes from the report address that
+`docs/design/preview/drive-synthetic-run.cjs` prints; a page outside a report is its plain path
+(`"/library"`). `--theme <theme>` is passed once per theme (light, dark, dim) and only after
+L-S1a is on `design/base`: the option does not exist before it.
+
+The quality gate compares with `origin/main` unless told otherwise, which on these branches
+would take in all of `design/base`. A session passes `--base origin/design/base`. The lead
+coordinator passes `--base <pre-landing SHA>` at each landing (§6 step 4). The dispatched
+`checks.yml` run compares its changed-code job with `HEAD~1` only, so it does not replace that
+local run.
 
 A Phase A landing whose gates need another session's landing (S2 before L-S1a) is "built, not
 done", and its report says so. A cloud session that lacks a tool, `gh` or a skill skips that
@@ -284,7 +450,7 @@ thread, process or file-limit failure is simulated by patching the call to raise
 
 | Step | Agent | When |
 |---|---|---|
-| Plan critique | `mx-advisor` (Opus) | once, P-9; again only if the plan changes |
+| Plan critique | `mx-advisor` (Opus) | once, P-9 (done 2026-12-01); again only if the plan changes |
 | Implementation | `mx-scaffold` by default where the task brief has a full spec and a pattern to copy; else `mx-feature` | every task |
 | Task review | `mx-precise` (Opus) per code task; one batched `mx-feature` review for docs, config and decision-record tasks | after each task, in the session |
 | Sensitive review | `mx-adversary` (Opus, xhigh): S4 only (the OpenFIGI key and outbound call; path validation; the order of reads, last-good data and admin edits), and WP stage 3 (recipients, attachments, send log). `mx-invariants` if S4's correctness depends on a read, a check and an admin edit interleaving. Never on UI, layout, copy, docs or tests | on those diffs, in the session |
@@ -300,9 +466,13 @@ reports its exit code. Risk named: one review at the end reads a large diff. It 
 the per-task reviews, the coordinator's read of every landing, and the drift checks of §5a.
 
 Ledger: the lead coordinator writes each task's line into `VERIFICATION.md` when its landing is
-cherry-picked: `<session>-T<n> agent=<name> fix-rounds=<n> gates-first-pass=<y|n|n/a>`. A line
-above 3 fix rounds goes to the owner. Sessions return their lines in their report and write no
-shared record.
+landed: `<session>-T<n> agent=<name> fix-rounds=<n> gates-first-pass=<y|n|n/a>
+model=<requested>/<observed> effort=<requested>/<observed> wall=<minutes>m
+cost=<amount|subscription>`, on one line. The observed model and effort are what the agent
+reported; where a session cannot see them it writes `unverified` and never copies the requested
+value. Cost is `subscription` when the route is unmetered. Each landing's entry also records the
+pre-landing and post-landing SHAs of `design/base` (§6 step 4). A line above 3 fix rounds goes
+to the owner. Sessions return their lines in their report and write no shared record.
 
 ## 9. Prior-art search record
 
@@ -328,8 +498,11 @@ An empty search does not prove nothing exists.
 | A Phase A is thin and a session idles | cost with no output | Phase A lists are in each brief; a session that finishes pushes, reports and stops |
 | R16 still moving; 140 commits behind | S4, S5, S6 Phase B blocked; conflicts when it lands | closed file list (§5); owner confirms "R16 done" and the route in (O-4) |
 | R15 to R18 exist only on one machine | lost work | owner to decide on pushing them (O-4) |
-| PR 298 fix rounds move the batch | a session overrides a fix | batch-tip rule (§2); merge commits only |
-| `VERIFICATION.md` at 999 of 1,000 lines | `test_repo_rules` fails on the first ledger line | P-3 trim, then a 950-line watch |
+| `origin/main` moves (PR 298 is merged; work-PC packs and other PRs follow) | a session overrides a fix | the tip rule (§2); merge commits only |
+| A cloud session cannot push or does not resume (the riskiest assumption) | seven sessions with no output; Phase B never starts | S1 first as a canary (§6 step 1); the landing log read at every start and resume; a resume prompt the owner pastes |
+| CI does not run on `design/base` by itself | a red landing looks green | a dispatched `checks.yml` run after every landing, plus the local gates with `--base <pre-landing SHA>` (§6 step 4, §7) |
+| An attempt runs past 2 hours | a half-done task on a branch | the `wip:` checkpoint rule (§6 step 2); a `wip:` commit never lands |
+| `VERIFICATION.md` near its 1,000-line cap (849 after the P-3 trim) | `test_repo_rules` fails on a ledger line | the 950-line watch (P-3) |
 | Cloud sessions cannot report or read local files | lost status; missing inputs | branch report is the source of truth; needed inputs are written into the briefs; skipped steps named under `Not verified:` |
 | The evidence run and R16 probes live in `/private/tmp` | lost on reboot | P-2 |
 | 21st.dev components pull packages (motion, icon sets, Radix, TanStack, d3) | dependency creep; CSP (everything is self-hosted); licences | adapt onto `react-aria-components`, Tailwind and Recharts, already pinned; any package needs a decision record; licence recorded per component |
@@ -348,8 +521,12 @@ An empty search does not prove nothing exists.
 - The work-PC Outlook `.eml` test (O-3).
 - The two BDP columns on the work PC (O-28).
 - "R16 done": the branch or commit, the route onto `design/base`, and R18 (O-4).
-- Every other open item in `01-ruling-design-grill.md` (O-5 to O-11, O-13 to O-25, O-29), the
-  `AGENTS.md` wording there, and the proposed values marked in `02-spec-amendments.md`.
+- Every other open item in `01-ruling-design-grill.md` (O-7 to O-11, O-13 to O-23, O-25, O-29;
+  O-5, O-6 and O-24 are ruled, §0), the `AGENTS.md` wording there, and the proposed values
+  marked in `02-spec-amendments.md`.
+- Whether S7's reconciliation check ever does more than record a flag (§0 point 13: the interim
+  rule stands until the owner says otherwise).
+- The deferred PR 298 findings that no ruling covers (§2a).
 - Whether the final PR is exempt from the 800-line cap.
 
 Each brief gives the default a session uses until the owner rules. Where there is no safe
@@ -365,15 +542,24 @@ default, the brief says stop.
    candidate and base they were run on.
 4. The whole-branch review has no open High or Medium finding. Low and Info findings are fixed
    in one batch or listed for the owner.
-5. PR 298 is on `main`; `main` is merged into `design/base`; the final PR has passed
-   `/code-review`; the owner has given the word; the PR manager has merged it.
+5. PR 298 is on `main` (done: `656cc6b67`, 2026-12-01); `origin/main` is merged into
+   `design/base`; the final PR carries no `reports/` folder and has passed `/code-review`; the
+   owner has given the word; the PR manager has merged it.
 6. Every task has its ledger line and `VERIFICATION.md` is under its cap.
 7. The work-PC pack has passed each stage in order, function before visuals, including the
    Outlook test.
 
-Not verified: GitNexus (the repository is not indexed, so no blast radius was taken); any
-21st.dev page or licence; whether a cloud session starts from
-the coordinator's pushed worktree branch as relayed; whether the session-transcript tool or the
-claude.ai/code pages work for cloud sessions; R16's final layout and file list (still changing);
-the owner's rulings in §0 were relayed by the launching coordinator and were not seen in the
-owner's own words, except the one sentence quoted.
+Not verified: GitNexus (the repository is not indexed, so no blast radius was taken); 21st.dev
+component source and props (no fetched page shows them), the gauge page (404) and the licences
+shown as "unknown" or "no-license"; whether a cloud session starts from the coordinator's pushed
+worktree branch as relayed, and whether it can push and resume (the canary tests it); whether
+the session-transcript tool or the claude.ai/code pages work for cloud sessions; that
+`gh workflow run checks.yml --ref design/base` is accepted (the workflow declares
+`workflow_dispatch`; no run was dispatched); R16's final layout and file list (still changing;
+the test files added to §5 were read from the local R16 and R18 branch tips named there, and the
+advisor's own list of them was not among this revision's inputs); the rulings in §0 points 1 to
+5 were relayed by the launching coordinator and were not seen in the owner's own words, except
+the one sentence quoted, points 6 to 13 were copied from the lead coordinator's record of the
+owner's answers, and point 14 from the lead coordinator's message; whether `/goal` is supported
+in claude.ai/code cloud sessions (not documented; the S1 canary checks it), and the two `/goal`
+facts in §0 point 14, which the lead coordinator read and this revision's writer did not.

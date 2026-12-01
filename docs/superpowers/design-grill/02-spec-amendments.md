@@ -10,6 +10,9 @@ copy already holds the lead-less prose amendment to §3.1 and the unsettled-rati
 on the S1 and S3 mock-ups (O-19). Colours are token names; a hex appears only where `DESIGN.md`
 or the spec already has it.
 
+The spec as it stands is these blocks plus the last section, "Corrections at S0". §1.9 below is
+edited in place and matches the spec word for word.
+
 Owner opens (O-n) are listed in `01-ruling-design-grill.md`. Where a rule depends on one, the text
 says "owner to decide".
 
@@ -257,11 +260,16 @@ coordinator on the owner's word, and announced to every dependant.
 What is frozen: file paths, export names, prop names and types, token names and roles, and the
 rules. What is not frozen: colour values, px values marked **proposed**, and internal markup.
 
+The contracts: tokens and themes (§1.9.1, S1); the delta badge, metric tile, source icon,
+chips, empty rule, bento grid, and table shape and select (§1.9.2 to §1.9.8, S2); gap reader
+rows (§1.9.9, S3).
+
 ### 1.9.1 Tokens and themes (owner: S1)
 
 File `web/src/styles/theme.css`; register `docs/design/design-system.md`. Tokens are CSS custom
 properties in the existing `--color-<name>` form, so the utilities are `bg-<name>`,
-`text-<name>` and `border-<name>`.
+`text-<name>` and `border-<name>`. The spacing tokens of §1.4 (`--cs-*`) stay in
+`web/src/styles/clean-sheet.css`.
 
 Pastel roles. Each has a fill and an ink: `--color-pastel-<role>-fill` and
 `--color-pastel-<role>-ink`.
@@ -400,8 +408,8 @@ export function TraceButton(props: {
   ("Sources · 2 limitations").
 - A row with a run trace uses `TraceControl`. A row with none (an admin list, a Library or
   Coverage cell flagged by a check) uses `TraceButton` with its own `status` and `open`.
-- A module's gap and limitation counts come from S3's gap reader (its export names are in S3's
-  report), never from a count the module wrote. S7's period-kind reader
+- A module's gap and limitation counts come from S3's gap reader (§1.9.9; its function names
+  are in S3's report), never from a count the module wrote. S7's period-kind reader
   (`web/src/utils/periodKinds.ts`) and S5's row-windowing hook are named the same way, in their
   owners' reports.
 
@@ -514,6 +522,184 @@ export function BentoCard(props: BentoCardProps): ReactElement | null;
 - Source order is the slot order of §4. Dense packing may lift a later card into a gap; focus
   order follows the source order.
 - `BentoCard` applies the empty rule (§1.9.6) and the depth tokens (`shadow-card`, hairline).
+
+### 1.9.8 Table shape and select (owner: S2; landing L-S2a; G-11, G-19, G-31)
+
+New files `web/src/components/application/table/data-table.tsx` and
+`web/src/components/base/select/select-menu.tsx`, beside the existing `Table` (`table.tsx`) and
+`Select` (`select.tsx`), which use `react-aria-components` (already pinned; no new package).
+`DataTable` and `SelectMenu` are typed fronts for those two components and draw through them;
+neither is a second table or select. `Table`, its parts and `Select` keep their present
+signatures, because pages S2 does not own call them (Signal settings, Calendar, the older
+static library); S2 changes their look to §1.7.6 and §1.7.10. A table or select that S3, S4, S5
+or S6 adds or rebuilds uses the two exports below; no session draws a table shell or a select
+of its own.
+
+```ts
+// data-table.tsx
+export interface DataTableColumn<Row> {
+  /** Stable id. The sort state names a column by it. */
+  key: string;
+  /** The heading text. */
+  header: string;
+  /** "end" right-aligns the heading and its cells. Default "start"; `numeric` implies "end". */
+  align?: "start" | "end";
+  /** A figure column: tabular numerals, right-aligned (§1.4). */
+  numeric?: boolean;
+  /** The heading is a sort control and shows the sort direction. */
+  sortable?: boolean;
+  /** Keeps the column in view when the table scrolls sideways (Coverage's Issuer column, §6.3). */
+  pinned?: boolean;
+  /** The cell. `null`, `undefined` or "" is a missing figure and is drawn `–` (§1.2). */
+  cell: (row: Row) => ReactNode;
+}
+
+export interface DataTableSort {
+  column: string;
+  direction: "ascending" | "descending";
+}
+
+export interface DataTableProps<Row> {
+  /** The table's accessible name. */
+  label: string;
+  columns: readonly DataTableColumn<Row>[];
+  /** Drawn in the order given. The table never sorts, filters, groups or windows rows. */
+  rows: readonly Row[];
+  /** A stable id per row. */
+  rowId: (row: Row) => string;
+  /** The sorted column and its direction; `null` or omitted when no column is sorted. */
+  sort?: DataTableSort | null;
+  /** Called when a sortable heading is pressed. The caller reorders `rows`. */
+  onSortChange?: (sort: DataTableSort) => void;
+  /** A data row's height in px (§1.4): 40 report (default), 36 Library, 32 compact or Coverage. */
+  rowHeight?: 40 | 36 | 32;
+  /** The header row stays at the top of the scroll box, which the caller then owns. */
+  stickyHeader?: boolean;
+  /**
+   * A row for which this returns an element is drawn as one cell across every column, and
+   * `cell` is not called for it: a group header, or the open part of an expanded row. A full
+   * row is as tall as its content, not `rowHeight`.
+   */
+  fullRow?: (row: Row) => ReactNode;
+}
+
+export function DataTable<Row>(props: DataTableProps<Row>): ReactElement | null;
+
+// select-menu.tsx
+export interface SelectMenuOption<T extends string> {
+  value: T;
+  label: string;
+}
+
+export interface SelectMenuProps<T extends string> {
+  /** The field's name: always the accessible name, drawn above the control unless `labelHidden`. */
+  label: string;
+  labelHidden?: boolean;
+  options: readonly SelectMenuOption<T>[];
+  /** `null` when nothing is chosen; the control then reads "Select", as `Select` does today. */
+  value: T | null;
+  onChange: (value: T) => void;
+  disabled?: boolean;
+}
+
+export function SelectMenu<T extends string>(props: SelectMenuProps<T>): ReactElement | null;
+```
+
+- Look: §1.7.6 for the table, §1.7.10 for the select. The table formats nothing: a figure cell
+  holds `displayNumber` output and a change cell holds a `DeltaBadge`; one fact per cell; the
+  source icon is the caller's last column. `Table.Cell` draws a missing child as "n.a." today;
+  `DataTable` draws `–`.
+- Sorting: pressing a sortable heading calls `onSortChange` with that column, ascending first
+  and descending on the next press. The table never reorders rows. Where a caller sorts, a row
+  whose figure in that column is missing sorts last in both directions (G-19 for Library;
+  **proposed** for every other sortable table).
+- Scroll: by default `DataTable` draws its own sideways scroll box, named by `label` and
+  focusable. With `stickyHeader` it draws none: the header sticks to the caller's scroll box,
+  which the caller names and makes focusable (`check-render.cjs` fails otherwise). A `pinned`
+  column stays in view in both cases, and a focused cell is never hidden under it (§6.3).
+- Expandable row: the caller owns which rows are open. It draws the control in a cell (a button
+  carrying `aria-expanded`) and adds the open part to `rows` as a full row beneath its parent.
+  A collapsible group header is a full row in the same way. The place and words of the control
+  are **proposed** by the session that draws it (O-19).
+- Empty rule (§1.9.6): with no rows `DataTable` returns `null`; it never draws a "no data" row.
+  `BentoCard` cannot see inside a `DataTable` element, so a card whose table would have no rows
+  is dropped by its slot reader returning `null` (§1.9.6 item 5); the table is not a fourth
+  form of the rule. A page with no rows draws its page-level state (item 7). `SelectMenu`
+  returns `null` when given no option (**proposed**, as the chips of §1.9.5 do).
+- `labelHidden` is **proposed**: no ruling fixes where a select's label is drawn; the accessible
+  name is always `label`.
+- S5's Library table composes S2's `application/table` through `DataTable` from L-S5b: S5's
+  model orders, filters and groups the rows; its windowing hook passes only the rows in view and
+  keeps the space for the rest outside the table, in the scroll box it owns (`stickyHeader`);
+  group headers and open rows are full rows. Before L-S2a it copies nothing from this
+  contract's component.
+- Dependants: S3, S4 (the admin page), S5, S6, WP.
+
+### 1.9.9 Gap reader rows (owner: S3; landing L-S3a; G-16, G-5, G-8)
+
+File `web/src/pages/connected/report/gapReader.ts` (new, beside `EvidenceGaps.tsx`). One reader
+returns every gap, limitation and unfilled slot of a run as rows of one shape. The row is frozen
+here; the reader's function names and arguments are in S3's report.
+
+```ts
+export type GapReaderKind = "register-gap" | "limitation" | "unfilled-slot";
+
+/** The four words of §3.2 item 2. */
+export type GapReaderSeverity = "Critical" | "Material" | "Minor" | "Scope limit";
+
+export interface GapReaderRow {
+  kind: GapReaderKind;
+  /** The module whose handoff holds the row, as the run's output entry names it. */
+  module: string;
+  /** A register gap's severity by §3.2 item 2 (no word read: "Minor"); else `null`. */
+  severity: GapReaderSeverity | null;
+  /** The words a list draws, as written (below). */
+  reason: string;
+  /** Rows with one key are one row (below). */
+  dedupKey: string;
+}
+```
+
+- `module` is a code for matching: a page draws the module's name, never the code.
+- `register-gap`: one titled row of a module's gap register, or of any other table or passage
+  that a gap list reads on `design/base` when the fix starts (§3.2 item 2). `reason` is the
+  gap's title as written. A gap row without a title gives no row; it is reported among the
+  run's checks (§5).
+- `limitation`: one limitation a module wrote under its Limitations heading, read as
+  `runLimitations` reads it on `design/base` (a `Lead:` line belongs to its paragraph and is not
+  a second row; a method note is not a limitation; an earlier-format handoff's summary
+  limitation is one). `reason` is the limitation as written.
+- `unfilled-slot`: one template slot nothing fills (§3.1, §1.9.6), produced by S2's helper in
+  `report/leads/kit/` (its name is in S2's report). `reason` is the slot's label, a colon and
+  the reason as written, or "not in this run" where the handoff has no such section (the form
+  is **proposed**). The reader takes these rows as an argument and returns them among its own;
+  it does not look for unfilled slots itself.
+- `severity` is `null` for a limitation and an unfilled slot because no ruling gives either a
+  severity (**proposed**); they are in no severity count.
+- `dedupKey`: the reader returns one row per key, the first in the run's module order. For a
+  register gap and a limitation the reader builds the key from the module, the kind and the
+  written words. For an unfilled slot S2's helper builds it as the module, `unfilled-slot` and
+  the slot's name, joined by `|`. The key carries the module, so a limitation two modules both
+  write is two rows and each module's icon counts its own (**proposed**; `runLimitations` on
+  `design/base` keeps such a limitation once for the run).
+- Counts and lists. Each is computed from the reader's rows and from nothing else; no page reads
+  a gap table, a Limitations section or a module-written count by another path:
+  - a count by severity (the Clearance card's chips, Evidence › Trust, the What's missing grid)
+    is the number of `register-gap` rows with that severity;
+  - a module's source icon counts its `register-gap` and `unfilled-slot` rows as gaps and its
+    `limitation` rows as limitations, and takes its state by §1.9.4's priority;
+  - Overview's "N limitations" is the number of `limitation` rows of the run;
+  - What's missing lists every row, and its limitations grid lists the `limitation` rows.
+- A count the module wrote is never drawn as the count. A written count that disagrees is not
+  drawn on any page; it is kept in Evidence › Audit only (O-6, owner, 2026-12-01).
+- A figure's own icon keeps `traceState` (§1.9.4). This contract covers the counts and lists of a
+  module and of a run.
+- S3's reader may carry further fields its lists need (area, the written severity words, the
+  trace). They are named in S3's report and are not frozen here.
+- Until L-S3a is on its branch, S2's helper returns this shape and exports no type of its own
+  (Fallow fails on a duplicate export name); from then on it imports `GapReaderRow`.
+- Dependants: S2 (the source icon's counts, Overview's link, the unfilled-slot helper), S3's own
+  Clearance card, Trust and What's missing.
 
 ## §2 Shell
 
@@ -821,7 +1007,141 @@ Credit Snapshot PDF.
 - "Redo review" summary: add a line pointing to
   `docs/superpowers/design-grill/01-ruling-design-grill.md`.
 
+## Corrections at S0 (2026-12-01)
+
+Changes made to the spec after revision 2 was applied, under the coordinator's rulings on the S0
+known issues and the owner's rulings of 2026-12-01. The blocks above are as first written,
+except §1.9. Each line gives the text now in the spec, or names what was dropped and the ruling
+that replaces it. "Rev 1" is the spec before revision 2.
+
+Placed:
+
+- **§4 Legal & covenants, Structure card.** The spec held no "Legal entities and Intercreditor
+  maps" text to replace, so the block is a new paragraph after the basket table. It opens
+  "**Legal & covenants, Structure card** (G-13), a full row, in place of the Legal entities and
+  Intercreditor maps the page draws today." and runs on from "Left:" as the block reads, with
+  both O-9 holds. "**Refinancing & LME.**" starts the next paragraph.
+- **§3.2 item 3, Financial foundation row.** The O-9 hold is in the cell: "working capital;
+  enterprise value; equity value (which module writes EV and equity, on book or market value,
+  and whether it also writes each class's share of EV, is owner to decide, O-9)".
+
+Kept:
+
+- **Three paragraphs no block quotes** stay in the spec because they carry interim rules: §1.5's
+  O-10 hold, §1.5's O-25 hold, and §8's closing paragraph (O-8, O-21).
+
+Restored (rev 1 rules that no G-ruling amends):
+
+- **§2, first bullet.** "… Coverage, Library, Signal, Runs, in that order." and "… and can be
+  pinned (kept per browser)."
+- **§3.1.** "… the jump menu (§1.7.10; D-21: fixed short labels per module, current section
+  marked), Records."
+- **§4 Overview.** "The call (Bottom line, §1.7.8; open where there is no lead, §3.1, O-20);".
+- **§4 Overview, tiles and structure** (round 2). "credit tiles (§1.7.1: gross leverage with net
+  and PF beneath; cover; the tightest covenant level on a scale, the current ratio `–` when not
+  supplied; liquidity), with no figure repeated elsewhere on the page" and "structure by rank".
+  A `–` inside a drawn element is not G-5's empty card.
+- **§4 Financial foundation** (round 2). "Margins and KPIs table (`Metric | FY23 | FY24 | Δ YoY`,
+  margins only, the last column a delta badge, no bar)". G-7 changes how the change is drawn,
+  not what the table holds.
+- **§6.2, admin.** "Admin only (Account & settings › Admin; no reader sees it): …".
+- **§6.2, values.** After "A real `0` is zero.": "Values are drawn as the RV book gives them,
+  under §1.2."
+- **§6.2, stale values.** "A value is stale after one missed read; stale values stay visible with
+  a mark."
+- **§6.3, top strip.** The filter chips are for "rating (composite or one agency, with NR),
+  sector L1/L2, tenor bucket, DM, spread and yield ranges, ranges for net leverage, cover and
+  liquidity, trend (measure, YoY or QoQ, better, worse, no change), pathway or state, news in
+  the last 7 days".
+- **§6.3, main.** "the issuer grid, a row per issuer"; after the default columns: "Sort, pinned
+  header, 32 px rows, and a column chooser over every Coverage data field, the three agency
+  columns and the RV-book market fields. A credit metric in a band carries the temperature dot
+  (§1.5; G-3). An issuer with no figure for the period group shows `–`; there is no "issuers
+  left out" text block (issuers with no end date are the top strip's count, §6.4)."
+- **§6.3, side.** "a scatter of any numeric field against DM, spread or yield (DM first), points
+  labelled on hover, the fitted line (§6.5) off by default; RV-book sector averages; index
+  stats; the selected issuer's panel (its figures against the group's quartiles, nearest peers
+  by D-14, the latest three Signal stories, "Open report"). Selecting a row fills that panel;
+  the issuer's name opens its report." and "Trend is a panel: small multiples of one measure
+  over the issuers' reported periods."
+- **§7.** "Next event (date and short label)"; "A row expands to its runs (all pathways
+  together), with Changes and Deliverables links."; and, at the end, "A preview notice is drawn
+  once at the top." A preview still exists: `LibraryIndex.tsx` on `design/base` draws the
+  preview's reason.
+
+Dropped (a G-ruling replaces each):
+
+- **§6.2, `.csv`.** Rev 1's reader took `.xlsx` or `.csv`. G-21 reads the RV book workbook as it
+  is, so the spec now says: "A `.csv` file is not accepted: G-21 replaces the flat file of one
+  row per instrument, and the RV book is a workbook of tabs. The `.csv` sheets under
+  `tests/fixtures/market-data/` are fixtures a test builds a workbook from."
+- **§6.3.** The one control for Grid, Scatter or Trend and the left filter rail (G-24: all are
+  on the page at once; chips replace the rail); the default columns Index rtg, Sector,
+  Liquidity and Δ Net lev YoY (G-24's defaults; each stays in the column chooser); the
+  temperature tint (G-3: the dot); the "as of" time (G-24: "RV book · read hh:mm").
+- **§6.6, view** (round 2). "A screen stores filters, sort, chosen columns and period group, per
+  account (G-24 has no views to store)". Rev 1 also stored a "view"; G-24 draws the grid and the
+  panels at once.
+- **§7.** The ticker, runs and news-count columns, sorting by "last updated" and grouping by
+  pathway (G-19's column list, "sort by any column" and Sector L1 groups); "No metric tiles"
+  (G-19 replaces D-48 and adds the leverage and cover columns).
+
+Contradictions resolved in favour of the G-ruling:
+
+- **§1.3, limitations.** The two bullets are one, in the second one's place: "A module's
+  limitations are the count on its source icon in the module header, which opens the pane, and
+  a list under Evidence › What's missing (G-8). Overview draws one link, "N limitations",
+  opening What's missing."
+- **§4 Forward credit model.** "credit stats with the temperature dot (§1.5; G-3)".
+- **§4 Security selection, comparables.** "Δ as a delta badge in its own column, no bar: G-7,
+  G-11".
+- **Scope › In and §6.1 item 3.** "Coverage with the RV book (§6)"; "only where the RV book has
+  none for the issuer" (G-21).
+- **§1.4 and §1.9.1, token files.** On `design/base` the spacing tokens (`--cs-*`) are in
+  `clean-sheet.css` and the colour, radius, type and shadow tokens in `theme.css`. §1.4 opens:
+  "Spacing tokens (`--cs-*`) in `web/src/styles/clean-sheet.css` and type tokens (`--text-*`)
+  in `web/src/styles/theme.css`, which also holds the colour, radius and shadow tokens
+  (§1.9.1); all are recorded in `DESIGN.md` and used by every screen: …". §1.9.1 adds: "The
+  spacing tokens of §1.4 (`--cs-*`) stay in `web/src/styles/clean-sheet.css`."
+- **§1.8, light inks.** §1.9.1 aliases `worse-mark` and `trace-gap` to one `pastel-red-ink`, so
+  §1.8 reads: "Light ink values start from the existing hexes, one per ink as §1.9.1 aliases
+  them: `pastel-green-ink` `#15803D` (better), `pastel-amber-ink` `#B45309` (limitation),
+  `pastel-blue-ink` `#1D4ED8` (note), and one `pastel-red-ink` for both worse and gap,
+  **proposed** `#C2410C` (today's worse mark; today's gap red `#DC2626` is under 4.5:1 on
+  `#FEF2F2` and on `surface-subtle`)."
+
+Frozen contracts (§1.9 above is edited in place):
+
+- **§1.9.8 Table shape and select** (owner S2, landing L-S2a): new.
+- **§1.9.9 Gap reader rows** (owner S3, landing L-S3a): new.
+- **§1.9 opening** lists the nine contracts and their owners; **§1.9.4**'s last bullet points to
+  §1.9.9.
+
+Owner rulings of 2026-12-01 applied:
+
+- **§3.2 item 2 (O-6).** "… is never drawn as the count; a written count that disagrees is not
+  drawn on any page and is kept in Evidence › Audit only (O-6, owner, 2026-12-01). … Its rows
+  are frozen in §1.9.9."
+- **§6.4 and §6.3, issuers with no end date (O-32; round 2).** §6.4: "An issuer with no end date
+  belongs to no group. Such issuers are one count in the top strip (§6.3; **proposed** words
+  "N with no end date"), which opens a list naming each one; no paragraph is drawn (owner,
+  2026-12-01)." §6.3's top strip gains "the count of issuers with no end date (§6.4);" after
+  the period group. This replaces rev 1's "is left out with "end date not stated"" and R16's
+  drawing nothing.
+- **§3.2 item 4 and §4 Financial foundation, the bridge's basis (G-29; round 2).** §3.2 item 4:
+  "the cash conversion bridge starts from Adjusted EBITDA, or in a year with no Adjusted EBITDA
+  from Reported EBITDA, labelled as such, and then runs cash interest, cash taxes, working
+  capital, other operating items as written, operating cash flow, capex, FCF; no unexplained
+  residual is drawn; G-29's reconciliation check does not run for a year with no Adjusted
+  EBITDA; owner, 2026-12-01". §4: "cash conversion waterfall (§3.2 item 4: it starts from
+  Adjusted EBITDA, or from Reported EBITDA, labelled as such, in a year with no Adjusted
+  EBITDA)".
+
 Not verified: every 21st.dev URL and licence (none opened); the OpenFIGI endpoint, header name
 and limits; the BDP field names; the RV book's real file type, header rows and tab list; the
 proposed px values on a rendered page; that the existing contrast test can hold three themes
-without restructuring; R16's final layout (not finished when this was written).
+without restructuring; R16's final layout (not finished when this was written). For the S0
+corrections: no code was run against §1.9.8 or §1.9.9 (that `DataTable` can be built on `Table`
+with a sticky header, a pinned column and full rows is not proved); the contrast figures in
+§1.8 were computed by the WCAG formula, not by `theme.test.ts`; that no tracked run holds a
+limitation two modules share (§1.9.9's key was not exercised on one).

@@ -10,9 +10,10 @@ This is a decision record. It does not lift the paid-run pause and carries no `l
 latest redo build (folder `~/Desktop/bad design/`: `fix`, `replace`, `boring`, `bad design redo`;
 file names are the owner's complaint) and the notes in
 `~/Desktop/bad design/user notes/design notes.rtf`, and answered a grilling session. The rulings
-below (G-1 to G-31) are taken from the session's relay,
-`design-grill/00-rulings-input.md`. That relay does not carry the owner's exact words, so none is
-quoted here; the wording is the recording session's. It approves rules, not a build. The spec
+below (G-1 to G-31) are taken from the session's relay. The relay file is not committed (it is
+`00-rulings-input.md` in the lead coordinator's `.superpowers/sdd/design-grill/` folder), and
+nothing here needs it to be read. It does not carry the owner's exact words, so none is quoted
+here; the wording is the recording session's. It approves rules, not a build. The spec
 text changes are in `02-spec-amendments.md`; the plan is `03-plan.md`.
 
 Once committed this record lives on `design/base` at
@@ -299,7 +300,7 @@ required.png`, `replace/if run fails…png`. Amends: replaces spec §7 and D-48.
 Net lev puts `–` last in both directions.
 
 **G-20 Sectors.** BICS, not BCLASS. L1 is the BICS Sector, L2 the BICS Industry Group (the
-owner's list in `00-rulings-input.md`). Source: two pasted-value BDP columns added to the RV
+list in `briefs/S4-market-data.md`). Source: two pasted-value BDP columns added to the RV
 book (`BICS_LEVEL_1_SECTOR_NAME`, `BICS_LEVEL_2_INDUSTRY_GROUP_NAME`), added on the work PC.
 Fallback: a mapping table from RV-book tab to L1/L2. L3 is the RV book Sub-Sector. Sub-Group is
 kept for peer matching. Evidence: notes ("Standardise sector classification"),
@@ -378,7 +379,13 @@ EV, equity and cash for the capital structure; quarterly and LTM columns. Eviden
 `fix/needs EV equity and cash for complete cap table, check SSIM credit snapshot.png`,
 `replace/should be inside source chip.png`. Amends: spec §3.2 items 3 and 4. Acceptance: on the
 proof handoffs, Financial foundation's cash conversion steps from EBITDA through working capital
-to FCF with no unexplained residual.
+to FCF with no unexplained residual. Basis (owner, 2026-12-01): the cash conversion ladder
+starts from Adjusted EBITDA; a year with no Adjusted EBITDA skips the reconciliation check. In
+such a year the bridge starts from Reported EBITDA, labelled as such (owner, 2026-12-01, card
+answer "Start from Reported EBITDA").
+Interim rule (coordinator, 2026-12-01; it stands until the owner says otherwise): the check
+records a flag and never rejects a handoff, and it applies only to new launches; retained
+handoffs, CP-8 and resume reads are never rejected for a missing working-capital row.
 
 **G-30 Landing, login and Signal.** Built last on the work PC. Landing and login: 21st.dev
 animated-beam (module pipeline), data-connector-showcase, gradient-wave, grid-pulse,
@@ -431,14 +438,13 @@ Found while writing (owner to decide):
   labels R15 writes ("Q · Q3-26"; 25 groups, 17 with two issuers or fewer), a trend that joins
   different period kinds, two notations for a negative ("–180bps" and "(0.40x)"), and the peers
   `coverage_peers` lists for an issuer with no net leverage (D-14).
-- **O-5 The evidence run is in `/private/tmp`.** Owner to decide: (a) freeze its 17 delivered
-  handoffs into the repo as a design fixture (after a scan for names and paths), or (b) add the
-  evidence run's CP-5 "Clearance verdict" and "Gaps register" sections to
-  `proof/handoffs/CP-5.md` so the tracked run reproduces G-16 and G-17. Recommendation: (b), as
-  the smaller change.
-- **O-6 Written counts that disagree with the list.** Under G-16 the count follows the list. Owner
-  to decide whether a module's disagreeing written count is shown (for example as an amber
-  limitation in the pane) or only kept in Evidence › Audit.
+- **O-5 Ruled (owner, 2026-12-01): option (b).** The evidence run's CP-5 "Clearance verdict"
+  and "Gaps register" sections are added to `proof/handoffs/CP-5.md`, so the tracked run
+  reproduces G-16 and G-17. The question was that the evidence run is in `/private/tmp`; option
+  (a), freezing its 17 delivered handoffs into the repo as a design fixture, was not chosen.
+- **O-6 Ruled (owner, 2026-12-01): Evidence › Audit only.** The page shows only the count from
+  the gaps list (G-16); a module's written count that disagrees is kept in Evidence › Audit and
+  is not shown on the page or in the pane.
 - **O-7 Scope limit.** Spec §3.2 has four severities; G-17 names three chips. Owner to decide
   whether Scope limit gets a chip.
 - **O-8 Recommendation words.** CP-3 writes "Neutral" and "Requires More Work"; G-12's scale has
@@ -502,10 +508,10 @@ Found while writing (owner to decide):
   `.superpowers/sdd/<plan>/` and are never committed. This plan commits them under
   `docs/superpowers/design-grill/` so cloud sessions can read them. Owner to confirm, and to say
   whether this record also needs an entry under `docs/rulings/`.
-- **O-24 Landing a session.** The relay says the coordinator merges into `design/base` "only on
-  the owner's word". The start instruction requires the owner's word only for `main`. Owner to
-  decide whether each session's cherry-pick onto `design/base` needs a separate word. Until
-  ruled, the coordinator asks before each one.
+- **O-24 Ruled (owner, 2026-12-01): land on green.** The lead coordinator lands each ready
+  landing on `design/base` once its diff read, answer-key check, ownership and drift checks pass
+  and its gates exit 0, then reports it. No separate word is needed for a landing. Merging
+  `design/base` into `main` still needs the owner's word.
 - **O-25 Signature blue.** G-27 keeps saturated blue for primary actions only. Links, the focus
   ring, the current-tab underline and positive figures in models and Forecast use the same blue
   today. Owner to decide on the S1 mock-up which of them move to a pastel ink.
@@ -525,7 +531,20 @@ Found while writing (owner to decide):
   book's Δ 1M as written and does not call it a DM change.
 - **O-31 Delivery rulings.** The owner's rulings on running all cloud sessions at once, on the
   Wave 4 session and on how the coordinator watches progress are recorded in `03-plan.md` §0 as
-  relayed. They change delivery, not a design rule above.
+  relayed. They change delivery, not a design rule above. Owner, 2026-12-01: S1 to S7 run as
+  seven concurrent cloud sessions (the dev-coordinator spec proposes a pilot ceiling of four
+  active workers per project; the owner approved seven); subscription only, with no API key and
+  no metered route, and a route out of capacity is queued, not switched to paid; no deadline; a
+  2-hour limit per attempt (an attempt still running at 2 hours is stopped, its branch
+  checkpointed, and the finding goes into the session report); the S0 documents are written by
+  `mx-architect`, not `mx-scaffold`.
+- **O-32 Ruled (owner, 2026-12-01): count in the top strip.** Coverage issuers that belong to no
+  period group because they state no end date are shown as one count in the top strip, which
+  opens a list of them; no paragraph is drawn. This replaces the spec's note (§6.4, an issuer
+  "left out with "end date not stated"") and R16's behaviour of drawing nothing, which G-24
+  would otherwise have kept; R16's page test asserts that behaviour and changes under this
+  ruling. The count's words are **proposed** in spec §6.4 (O-19). Relayed by the lead
+  coordinator from the owner's card answer.
 
 ## The `AGENTS.md` change this needs (for the owner to approve)
 

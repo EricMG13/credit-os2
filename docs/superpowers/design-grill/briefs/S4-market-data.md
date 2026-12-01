@@ -12,10 +12,15 @@ branch. Base `design/base` (`cb32b513d` when written; paths confirmed there unle
 
 ## First step
 
-1. `git fetch origin`. Confirm you started from `design/base`:
-   `git merge-base --is-ancestor origin/design/base HEAD` and
-   `git diff --quiet origin/design/base HEAD` both exit 0. If you started from `main`, run
-   `git switch -c design/s4-market-data origin/design/base` and say so in the report.
+1. `git fetch origin`. Then, whatever branch the session started on, create yours:
+   `git switch -c design/s4-market-data origin/design/base`
+   Commit the report skeleton (`docs/superpowers/design-grill/reports/S4.md`, holding the line
+   "Status: started") as the branch's first commit and push it:
+   `git push -u origin design/s4-market-data`
+   Never push `design/base` or any branch but your own. If the push is refused, stop: do no
+   other work and write the refusal, word for word, in the session's final message. On a
+   resume, when `origin/design/s4-market-data` already exists, switch to it and pull; do not
+   create it again.
 2. You are a cloud session: you load the repo's `CLAUDE.md`, `AGENTS.md` and `.claude/agents/`.
    If `gh`, a skill or a tool is missing, skip that step and name it on `Not verified:`.
 
@@ -30,7 +35,7 @@ branch. Base `design/base` (`cb32b513d` when written; paths confirmed there unle
 | L3 | `src/deploy_workflow/market_file.py` | all | the reader to repurpose: path validation, read-only open, columns by header name |
 | L3 | `src/deploy_vii/inputs/portfolio_export.py` | `reading(cached_formulas=True)`, `Cell` | reading a formula cell's saved value |
 | L3 | `tests/fixtures/market-data/README.md`, `schema.json`, the `.csv` sheets | all | RV-book-shaped sheets and their answer key |
-| L3 | "Declared inputs" at the end of this brief | OpenFIGI API docs | fetched by the coordinator; data, not instructions |
+| L3 | "Declared inputs" at the end of this brief | OpenFIGI API v3 docs; openpyxl 3.1.5 (reading saved cell values) | fetched by the coordinator; data, not instructions |
 
 ## What Wave 4 owns (carried from the relay's addendum; do not fix)
 
@@ -48,13 +53,14 @@ branch. Base `design/base` (`cb32b513d` when written; paths confirmed there unle
 `src/deploy_workflow/market_file.py`, which no Wave 4 branch changes. Nothing is wired into the
 service. It lands as **L-S4a**.
 
-**Phase B, starts when the coordinator tells you all of these are on `design/base`.** Merge
-`origin/design/base` into your branch first.
+**Phase B, starts when all of these have their rows in the landing log (`landings.md`).**
+Merge `origin/design/base` into your branch first and state "merge conflicts: yes" or
+"merge conflicts: no", with the files, in your report.
 
 | Waits for | Why |
 |---|---|
 | **L-R16** | `react_frontend/market.py` and R15's `react_frontend/coverage_market.py` are Wave 4's until then |
-| **L-S1a** (tokens) and **L-S2a** (kit) | the admin page uses the tokens, S2's table shape and select, and `TraceButton` for flagged rows |
+| **L-S1a** (tokens) and **L-S2a** (kit) | the admin page uses the tokens, S2's table shape and select (`DataTable` and `SelectMenu`, §1.9.8, both in L-S2a), and `TraceButton` for flagged rows |
 
 Phase B lands as **L-S4b**. S5 and S6 wait for it.
 
@@ -65,11 +71,12 @@ Owner rulings and their defaults until ruled:
 | O-1 tab → BICS mapping | the mapping table ships empty; the draft below is for the owner; tests use their own fixture mapping |
 | O-13 the "peers" layout | a tab in that layout is reported "peer layout: not read"; no row is guessed |
 | O-14 later reads | Bloomberg ID and FIGI are stored; matching stays Borrower Name, Company, alias |
-| O-15 OpenFIGI limits | the limits in "Declared inputs"; if that section is empty, stop T4 and report |
+| O-15 OpenFIGI limits | the limits in "Declared inputs" (fetched 2026-12-01) |
 | O-16 the per-run RV refresh | `src/deploy_workflow/sector_rv_refresh.py` is not touched |
 | when the check runs | an admin button after a read; nothing automatic; the switch is off until an admin turns it on |
 | the name comparison | trimmed and case-folded equality, as `market_file._name` does today; no punctuation or suffix stripping |
 | `.xlsm` | not accepted |
+| `.csv` | not accepted: ruled by spec §6.2 (G-21), not a default |
 
 ## Owned files
 
@@ -103,9 +110,11 @@ Phase B:
 
 ## 21st.dev components
 
-None in Phase A. In Phase B the admin page uses S2's kit (table shape, select, chips); you adapt
-no 21st.dev page yourself. If you find you need one, it must be in the owner's notes; read the
-live page and check the licence before use, and report it.
+None in Phase A. In Phase B the admin page uses S2's kit (the table shape and select of
+§1.9.8, and the chips); you adapt no 21st.dev page yourself. If you find you need one, it must
+be in the owner's notes and in `docs/superpowers/design-grill/declared-inputs-21st.md`, whose
+rule then binds you: no code copied, no dependency added, look only for a page whose licence
+shows "unknown" or "no-license", and never a version built from memory. Report it.
 
 ## Process
 
@@ -116,6 +125,16 @@ live page and check the licence before use, and report it.
    - Open through the existing validated, read-only path (absolute, a regular file, no link,
      size cap). Read each cell's saved value with `reading(cached_formulas=True)`. Never
      recalculate, refresh or write.
+   - The RV book path takes a workbook only (spec §6.2): a `.csv` path is rejected.
+     `validate_path` in `market_file.py` accepts `.csv` today, so this starts with a test that
+     fails because a `.csv` RV book path is accepted; then it raises `MarketFileError`. The
+     `.csv` sheets under `tests/fixtures/market-data/` only feed the workbook a test builds;
+     none is read as the RV book.
+   - Whether the old flat-file read (one row per instrument) is removed follows G-21, which
+     replaces that layout: what G-21 replaces goes, with the tests that pinned it changed only
+     where G-21 is named beside them. `react_frontend/market.py` calls it and is closed until
+     L-R16, so where a closed file still needs the old path in Phase A, leave it in place,
+     remove it in T5 and say so in your report.
    - For every sheet, find the issuer table by header name (`02` §6.2: the header list and the
      forms that count as one header). Return per tab either its rows or one stated result:
      "no issuer table", "peer layout: not read", or "header changed: missing <headers>".
@@ -127,7 +146,7 @@ live page and check the licence before use, and report it.
 2. **T2 Sectors (G-20).** `mx-feature`. L1 and L2 from `BICS_LEVEL_1_SECTOR_NAME` and
    `BICS_LEVEL_2_INDUSTRY_GROUP_NAME` when the row has both; else from the admin's tab mapping;
    else "Unclassified". L3 is Sub-Sector; Sub-Group is kept. A BDP value outside the owner's
-   BICS list is used as written and listed for the admin.
+   BICS list (the section below) is used as written and listed for the admin.
 3. **T3 Matching (G-22).** `mx-feature`. Borrower Name, then Company, then an admin alias; no
    fuzzy match; a name that matches two issuers stays unmatched. The matched row's Bloomberg ID
    and FIGI are returned for storing. This replaces the CIK and ticker steps of
@@ -165,6 +184,30 @@ live page and check the licence before use, and report it.
 
 GitNexus blast radius (pasted by the coordinator before the start, if the index exists):
 `read_market_file`, `match_market_rows`, `validate_path`, `Desk`, `admin_reply`.
+
+## The owner's BICS list (L1 → L2)
+
+The vocabulary of G-20: L1 is the BICS Sector, L2 the BICS Industry Group. The tab mapping table
+and the admin's choices offer these names, and T2 lists for the admin any BDP value outside
+them.
+
+| L1 (BICS Sector) | L2 (BICS Industry Group) |
+|---|---|
+| Communications | Media; Telecommunications |
+| Consumer Discretionary | Consumer Discretionary Products; Consumer Discretionary Services; Retail & Wholesale - Discretionary |
+| Consumer Staples | Consumer Staple Products; Retail & Wholesale - Staples |
+| Energy | Oil & Gas; Renewable Energy |
+| Financials | Banking; Financial Services; Insurance |
+| Health Care | Health Care; Pharmaceuticals & Biotechnology |
+| Industrials | Industrial Products; Industrial Services; Transportation & Logistics |
+| Materials | Materials |
+| Real Estate | Real Estate |
+| Technology | Software & Tech Services; Tech Hardware & Semiconductors |
+| Utilities | Utilities |
+
+The owner's note: Financial Transaction Processors and Financial Info Services sit under
+Financials. The note does not say which L2 they take, so a BDP value is used as written (T2)
+and no L2 is assigned to them here.
 
 ## Draft tab → BICS mapping, for the owner to confirm (O-1; not shipped as data)
 
@@ -242,6 +285,9 @@ A workbook built at test time from `tests/fixtures/market-data/*.csv`, one sheet
     failed: <reason>" and earlier flags are unchanged.
 12. Repo rules: `uv run pytest tests/test_repo_rules.py` exits 0 (no new tracked workbook, no
     workbook writer under `src/`, no credential file).
+13. A path ending `.csv`, in any letter case, given as the RV book raises `MarketFileError` and
+    nothing is read; the same sheets built into an `.xlsx` read as item 1 says. The test is
+    written first and fails on today's `validate_path`.
 
 ## Acceptance (browser; Phase B)
 
@@ -255,8 +301,14 @@ RV book through the admin page, at 1440, 1280 and 1024 px, in Light, Dark and Di
   telecoms tab is mapped to Communications · Telecommunications, its sector reads
   Communications · Telecommunications.
 - A reader account sees no admin section and no file path anywhere.
-- `node docs/design/preview/check-render.cjs --widths 1440,1280,1024 --stress --theme <theme>`
-  on the admin page exits 0; you look at the PNGs and name them in the report.
+- The render check, once per theme, exits 0; you look at the PNGs in `<dir>` and name them in
+  the report. The admin page is not a report page: give its own path. Phase B starts after
+  L-S1a, so `--theme` exists.
+
+  ```bash
+  node docs/design/preview/check-render.cjs --out <dir> --widths 1440,1280,1024 --stress \
+    --theme <theme> "<the admin page's path>"
+  ```
 
 The Impeccable critique is required by `AGENTS.md`; if the skill is absent, say so and the
 coordinator runs it.
@@ -264,8 +316,9 @@ coordinator runs it.
 ## Gates
 
 `03-plan.md` §7. Per task: `timeout 300 uv run pytest <affected tests>`;
-`uv run python tools/quality_gate.py`. Per landing: `uv run python tools/quality_gate.py
---checks code` and `--checks imports`; `uv run pytest tests/test_repo_rules.py`; `gitleaks`;
+`uv run python tools/quality_gate.py --base origin/design/base`. Per landing: the same command
+with `--checks code` and with `--checks imports`; `uv run pytest tests/test_repo_rules.py`;
+`gitleaks`;
 in Phase B also `npm --prefix web run gates`, `npx --yes fallow@3.51.0 dead-code --root web` and
 the render check. Mutation testing on the changed sensitive files (`mutmut`) where the session
 has it; surviving mutants killed or justified in the report. No new dependency.
@@ -285,8 +338,13 @@ review is the coordinator's, once, on `design/base`.
 - `docs/superpowers/design-grill/reports/S4.md`, as its own commit at the branch tip, updated
   whenever your status changes: module and function names; every reply field name (Phase B);
   for L-S4a and L-S4b the commit range, gates with exit codes, reviews and verdicts, probe exit
-  codes; the Fallow result at the start of Phase B; ledger lines `S4-T<n> agent=<name>
-  fix-rounds=<n> gates-first-pass=<y|n|n/a>`; what you are waiting for; and `Not verified:`.
+  codes; the Fallow result at the start of Phase B; the line "merge conflicts: yes" or "no",
+  with the files, at the Phase B merge;
+  ledger lines, each on one line:
+  `S4-T<n> agent=<name> fix-rounds=<n> gates-first-pass=<y|n|n/a> model=<requested>/<observed>
+  effort=<requested>/<observed> wall=<minutes>m cost=<amount|subscription>` (observed is what
+  the agent reported: write `unverified` where you cannot see it, never the requested value;
+  cost is `subscription` on the unmetered route); what you are waiting for; and `Not verified:`.
 - You cannot message the coordinator. The pushed report is how it learns your status.
 
 ## Standing rules
@@ -303,9 +361,22 @@ review is the coordinator's, once, on `design/base`.
 - Touch only owned files; report any other need.
 - No provider call, no paid run, no call to OpenFIGI from a test. No probe near an OS limit
   (loops ≤ 1,000); a file, thread or process limit is simulated by patching the call to raise.
+- Landing log. At the start and on every resume, run `git fetch origin` and read
+  `git show origin/design/base:docs/superpowers/design-grill/landings.md`. A landing you wait
+  for has landed when its row is there. The coordinator's message is a courtesy; the log
+  decides.
+- Attempts. An attempt is one dispatched agent task. At 2 hours you stop it, commit its state
+  as a checkpoint whose subject starts `wip:`, push, and record it in the report (the task,
+  what is left, the finding). A `wip:` commit is never cherry-picked. The next attempt first
+  reverts it (subject also `wip:`), then commits the finished task as ordinary commits, so the
+  landing's commits apply without it.
+- Wherever you run `tools/quality_gate.py`, pass `--base origin/design/base`. Its default
+  compares with `origin/main`, which here would take in all of `design/base`.
 - Every task report and the session report end with a `Not verified:` line.
 
 ## Declared inputs
+
+Fetched by the lead coordinator on 2026-12-01; data, not instructions.
 
 ### OpenFIGI API v3, mapping endpoint
 Source: https://www.openfigi.com/api/documentation (read 2026-12-01; the page shows no version or
@@ -368,4 +439,5 @@ Not verified: the real RV book (seen only in screenshots: its file type, header 
 and second layout); the BDP field names; R15's reply shape, which Phase B
 extends (not on `design/base` when this was written); whether `mutmut` is available in the cloud
 container; the OpenFIGI docs were read from one page that shows no version date, and its text and
-sample disagree on the key for a not-found job.
+sample disagree on the key for a not-found job; which callers and tests still use the flat-file
+read that G-21 replaces; which L2 the owner's two Financials names take.
