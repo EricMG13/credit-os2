@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 import { cx } from "@/utils/cx";
 
 const ITEM =
-  "relative flex min-h-8 items-center gap-2 rounded-ds-sm border pr-3 pl-4 text-small font-medium whitespace-nowrap outline-focus-ring transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11";
-const ON = "border-action-subtle-hover bg-surface-selected text-text-link";
+  "flex min-h-8 items-center rounded-ds-sm border px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11";
+const ON = "border-border-hairline bg-surface-card text-text-primary";
 const OFF = "border-transparent text-text-secondary hover:bg-surface-card hover:text-text-primary";
 
 export interface Segment {
@@ -16,7 +16,7 @@ export interface Segment {
 
 /**
  * One segmented control: sections of a page (links, `aria-current`) or views of a tile (buttons,
- * `aria-pressed`). The current segment carries the accent tint and a dot.
+ * `aria-pressed`). The current segment is a raised card-coloured segment with a hairline border.
  */
 export function Segmented({
   label,
@@ -31,14 +31,6 @@ export function Segmented({
   onSelect?: (key: string) => void;
   className?: string;
 }) {
-  // The dot sits in the segment's own left padding (16 px: 4 clear, the 6 px dot, 6 clear), so
-  // choosing a segment never changes a width.
-  const dot = (
-    <span
-      aria-hidden="true"
-      className="absolute top-1/2 left-1 size-1.5 -translate-y-1/2 rounded-ds-full bg-action"
-    />
-  );
   const frame = cx(
     "flex w-fit max-w-full flex-wrap gap-0.5 rounded-ds-md border border-border-hairline bg-surface-subtle p-1",
     className,
@@ -55,7 +47,6 @@ export function Segmented({
         className={cx(classes, "cursor-pointer")}
         onClick={() => onSelect?.(segment.key)}
       >
-        {on && dot}
         {segment.label}
       </button>
     ) : (
@@ -66,7 +57,6 @@ export function Segmented({
         aria-current={on ? "page" : undefined}
         className={classes}
       >
-        {on && dot}
         {segment.label}
       </a>
     );
