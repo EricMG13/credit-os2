@@ -360,8 +360,10 @@ export function modelLimitations(entry: OutputEntry | undefined): Limitation[] {
       const lines = block.text.split("\n");
       const items: { line: number; parts: string[] }[] = [];
       lines.forEach((line, at) => {
-        // A paragraph's Basis line belongs to its trace, never to its words.
+        // A paragraph's Basis line belongs to its trace, never to its words; its Lead is a field.
         if (/^\s*Basis:/u.test(line)) return;
+        if (at === 0 && /^\s*(?:(?:[-*]|\d+\.)\s+)?Lead: \S/u.test(line) && lines[1]?.trim())
+          return;
         const bullet = /^\s*[-*]\s+(.*)$/u.exec(line);
         const last = items.at(-1);
         if (bullet || !last) items.push({ line: block.line + at, parts: [bullet?.[1] ?? line] });

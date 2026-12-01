@@ -39,6 +39,7 @@ from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.cp2_scorecard import ASSESSMENTS
+from deploy_workflow.prose_checks import without_lead_lines
 
 _LOG = logging.getLogger(__name__)
 SNAPSHOT, INPUTS, MATRIX = "Snapshot", "Inputs", "Matrix"
@@ -1101,7 +1102,7 @@ class _Builder:
         # The validated table has a header and separator immediately before its first data row.
         start, end = table.rows[0].line - 2, table.rows[-1].line
         notes = []
-        for number, text in section:
+        for number, text in without_lead_lines(section):
             line = text.strip()
             if not line or start <= number <= end:
                 continue

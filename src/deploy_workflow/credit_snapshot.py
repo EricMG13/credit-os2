@@ -76,6 +76,7 @@ from deploy_workflow.owners.cpos_cp1_check import (
     stated_asset_type,
 )
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
+from deploy_workflow.prose_checks import without_lead_lines
 
 _LOG = logging.getLogger(__name__)
 
@@ -1217,7 +1218,7 @@ def _paragraphs(
     table = _Table(doc.module, title, (), ())
     cells: list[SnapshotCell] = []
     last = title
-    for line, text in rows:
+    for line, text in without_lead_lines(rows):
         stripped = text.strip()
         if _not_prose(stripped):
             continue
