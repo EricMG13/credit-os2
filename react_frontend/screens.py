@@ -214,14 +214,14 @@ def _in_range(value: Decimal | None, bounds: Mapping[str, str | None]) -> bool:
 def _rating_ok(view: _Reply, issuer: str, rating: Mapping[str, Any]) -> bool:
     """What the page's `ratingFilterValue` compares (R17-21): composite, the A-6 bucket (the
     composite symbol is kept as well); one agency, its rating without the watch mark (carried
-    separately, R15-27), `NR` where it gives none. An issuer the market read does not hold has no
-    rating known, and is no member."""
-    found = view.market_issuers.get(issuer)
-    if found is None:
-        return False
+    separately, R15-27), `NR` where it gives none. An issuer with no entry has no rating: `NR`,
+    as on the page. A reply with no market read never reaches here (`evaluate` skips it)."""
+    found = view.market_issuers.get(issuer) or {}  # no entry: no rating, NR (R17-26)
     values = set(rating["values"])
     if rating["basis"] == "composite":
-        return bool({found.get("composite"), found.get("bucket")} & values)
+        return bool({found.get("composite"), found.get("bucket")} & values) or (
+            not found and "NR" in values
+        )
     held = {a["agency"]: a for a in found.get("agencies", [])}.get(_AGENCY[rating["basis"]])
     if held is None:
         return "NR" in values

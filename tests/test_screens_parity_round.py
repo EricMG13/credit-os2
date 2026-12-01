@@ -161,3 +161,24 @@ def test_set_library_key_writes_only_the_key_when_a_rename_lands_first(tmp_path:
     with closing(store.open_db(tmp_path)) as db:
         after = issuers.get(db, one)
     assert (after.name, after.library_key) == ("Acme Holdings Renamed", "id:acme")
+
+
+@pytest.mark.parametrize("market", [None, {"readAt": None, "instruments": [], "issuers": {}}])
+def test_a_rating_screen_is_skipped_without_a_market_read(market: Any) -> None:
+    from react_frontend import screens
+
+    screen = {
+        "id": "s",
+        "name": "S",
+        "periodGroup": None,
+        "filters": {
+            "rating": {"basis": "composite", "values": ["NR"]}, "sector": [], "tenor": [],
+            "ranges": {}, "trend": None, "pathway": [], "state": [], "news7d": False,
+        },
+        "notify": {"membership": True, "levels": [], "news": False},
+    }  # fmt: skip
+    reply = {
+        "issuers": [{"key": "a", "name": "A", "runs": [{}]}],
+        "fields": [], "facts": [], "periodGroups": {"groups": [], "opens": None}, "market": market,
+    }  # fmt: skip
+    assert screens.evaluate(screen, reply, {}, None, NOW) is None

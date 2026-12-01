@@ -268,9 +268,9 @@ def test_rating_filter_by_composite_bucket_agency_and_nr() -> None:
     comp = lambda *v, basis="composite": _screen(rating={"basis": basis, "values": list(v)})
     assert _members(comp("BB"), reply) == {"a"}
     assert _members(comp("BB-"), reply) == {"a"}
-    assert _members(comp("NR"), reply) == {"b"}  # d is not in the market read: no rating known
+    assert _members(comp("NR"), reply) == {"b", "d"}  # d has no ratings entry: NR (R17-26)
     assert _members(comp("BB-", basis="sp"), reply) == {"a"}
-    assert _members(comp("NR", basis="sp"), reply) == {"b", "c"}
+    assert _members(comp("NR", basis="sp"), reply) == {"b", "c", "d"}
 
 
 def test_dm_ranges_read_the_3y_instrument_and_tenor_any_instrument() -> None:
