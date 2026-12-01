@@ -89,7 +89,7 @@ def _no_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(KEY_VARIABLE, raising=False)
 
 
-# --- Each flag by its own case ---------------------------------------------------------------------
+# --- Each flag by its own case
 
 
 def test_a_reply_that_matches_the_borrower_name_raises_no_flag_and_no_type_flag():
@@ -190,7 +190,7 @@ def test_without_a_key_no_key_header_is_sent():
     assert "x-openfigi-apikey" not in {name.casefold() for name in transport.headers[0]}
 
 
-# --- The key ---------------------------------------------------------------------------------------
+# --- The key
 
 
 def _assert_key_absent(caplog: pytest.LogCaptureFixture, result: Any) -> None:
@@ -242,7 +242,7 @@ def test_a_key_that_is_not_plain_text_sends_nothing_and_is_never_shown(
         assert "abc" not in record.getMessage() and "abc" not in repr(record.args)
 
 
-# --- The switch ------------------------------------------------------------------------------------
+# --- The switch
 
 
 def test_with_the_switch_off_neither_the_default_post_nor_a_transport_is_called(
@@ -265,7 +265,7 @@ def test_with_the_switch_off_neither_the_default_post_nor_a_transport_is_called(
     assert run_check([_entry()], enabled=False).results == {}
 
 
-# --- A failed batch ---------------------------------------------------------------------------------
+# --- A failed batch
 
 
 def test_a_failed_second_batch_marks_only_its_figis_and_keeps_earlier_flags():
