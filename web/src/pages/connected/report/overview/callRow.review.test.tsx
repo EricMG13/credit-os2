@@ -335,7 +335,8 @@ it("sizes the bottom line by its length on the ramp, never below the headline fi
   const long = entry("CP-2", [text("Bottom line", words)]);
   render(<CallRow snapshot={snapshot} run={on(long)} view={view([long], long)} />);
   const shown = screen.getByText(words);
-  expect(shown).toHaveClass("text-h3", "lg:text-metric");
+  expect(shown).not.toBeVisible();
+  expect(screen.getByText("Read the module's text", { selector: "summary" })).toBeVisible();
   expect(shown.className).not.toMatch(/text-display/);
 });
 

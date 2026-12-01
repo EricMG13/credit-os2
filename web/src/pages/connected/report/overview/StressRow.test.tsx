@@ -1,5 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { StressRow } from "./StressRow";
 import { downsideCases } from "./stressData";
@@ -132,80 +132,6 @@ const drawnTexts = (region: HTMLElement) =>
     return lines.length ? lines.join(" ") : text.textContent;
   });
 
-it("places the current value and the threshold on one scale from zero, and lists every other test", () => {
-  render(<StressRow {...rowProps([covenants])} />);
-  const tile = screen.getByRole("region", { name: "Covenant headroom" });
-  const start = 8;
-  const current = x(tile.querySelector("[data-current]"), "cx");
-  const threshold = x(tile.querySelector("[data-threshold]"), "x1");
-  expect((current - start) / (threshold - start)).toBeCloseTo(4.2 / 5.0, 6);
-  expect(within(tile).getByText("0.8x")).toBeVisible();
-  expect(
-    within(tile).getByText("4.2x against a threshold of 5.0x. Passes at or below."),
-  ).toBeVisible();
-  const others = within(tile).getAllByRole("listitem");
-  expect(others).toHaveLength(2);
-  expect(others[1]).toHaveTextContent("Minimum liquidity");
-  expect(others[1]).toHaveTextContent("Not supplied");
-  expect(others[1]).toHaveTextContent("not stated");
-  // The missing current value is not drawn as an empty bar.
-  expect(others[1]?.querySelector("[data-current]")).toBeNull();
-  expect(others[0]?.querySelector("[data-current]")).not.toBeNull();
-});
-
-it("draws current and threshold as separate neutral marks, including when they coincide", () => {
-  render(
-    <StressRow
-      {...rowProps([
-        covenantsOf([
-          ["Net leverage", "5.0", "5.0", "0.0x", "At threshold", "x", ""],
-          ["Minimum EBITDA", "-50", "-20", "30", "Passes at or above", "US$m", ""],
-        ]),
-      ])}
-    />,
-  );
-  const tile = headroomTile();
-  const current = tile.querySelector("[data-current]");
-  const threshold = tile.querySelector("[data-threshold]");
-  expect(current?.tagName.toLowerCase()).toBe("circle");
-  expect(threshold?.tagName.toLowerCase()).toBe("line");
-  expect(current?.getAttribute("class")).not.toMatch(/chart-1|chart-/);
-  expect(current?.getAttribute("cx")).toBe(threshold?.getAttribute("x1"));
-  const further = within(tile).getAllByRole("listitem")[0];
-  expect(further?.querySelector("[data-current]")).not.toBeNull();
-  expect(further?.querySelector("[data-threshold]")).not.toBeNull();
-  expect(further?.querySelector(".bg-chart-1")).toBeNull();
-});
-
-it("draws the blocked module's own reason in place of the headroom figure", () => {
-  const blocked = entry(
-    "CP-4",
-    [],
-    [
-      { heading: "Findings", level: 2, line: 3, blocks: [] },
-      {
-        heading: "Bottom line",
-        level: 3,
-        line: 4,
-        blocks: [
-          {
-            type: "text",
-            line: 5,
-            end: 5,
-            text: "Not assessable: no executed governing document available.",
-          },
-        ],
-      },
-    ],
-  );
-  render(<StressRow {...rowProps([blocked])} />);
-  const tile = screen.getByRole("region", { name: "Covenant headroom" });
-  expect(
-    within(tile).getByText("Not assessable: no executed governing document available."),
-  ).toBeVisible();
-  expect(within(tile).queryByRole("img")).toBeNull();
-});
-
 // Restored (round 2, N2): the per-measure small multiples are back, so the base's own test is.
 it("draws each stressed metric's bars from zero in proportion, and a gap where a case has no figure", () => {
   render(<StressRow {...rowProps([downside])} />);
@@ -242,108 +168,11 @@ it("joins only neighbouring forecast periods that both have a figure", () => {
   expect(within(tile).getByText("Net leverage (net debt / Adj EBITDA)")).toBeVisible();
 });
 
-it("says why when the run has no covenant module, downside module or forecast model", () => {
+it("says why when the run has no downside module or forecast model", () => {
   render(<StressRow {...rowProps([])} />);
-  expect(screen.getByText("Legal & covenants did not run in this run.")).toBeVisible();
   expect(screen.getByText("Downside did not run in this run.")).toBeVisible();
   expect(screen.getByText("No forecast model was published for this run.")).toBeVisible();
   expect(screen.queryByRole("img")).toBeNull();
-});
-
-const HEADS = [
-  "Test",
-  "Threshold",
-  "Current",
-  "Headroom",
-  "Direction",
-  "Reporting unit",
-  "Basis and limitation",
-];
-
-function covenantsOf(rows: string[][]) {
-  return entry(
-    "CP-4",
-    [
-      {
-        title: "Covenant headroom",
-        table: 43,
-        kind: "bullet",
-        direction: 4,
-        label: [0],
-        threshold: 1,
-        current: 2,
-        headroom: 3,
-        unit: "",
-      },
-    ],
-    [section("Chart data: covenant headroom", 42, table(43, HEADS, rows))],
-  );
-}
-
-const headroomTile = () => screen.getByRole("region", { name: "Covenant headroom" });
-
-it("draws a negative stated value as a figure, and keeps the module's own word for a gap", () => {
-  render(
-    <StressRow
-      {...rowProps([
-        covenantsOf([
-          ["Net leverage", "5.0", "4.2", "0.8x", "Passes at or below", "x", ""],
-          ["Minimum EBITDA", "-50", "-20", "30", "Passes at or above", "US$m", ""],
-          ["Fixed charge", "1.1", "Not calculated: covenant suspended", "", "", "x", ""],
-        ]),
-      ])}
-    />,
-  );
-  const [ebitda, charge] = within(headroomTile()).getAllByRole("listitem");
-  expect(ebitda).toHaveTextContent("-$20m / -$50m");
-  expect(ebitda).not.toHaveTextContent("Not supplied");
-  expect(ebitda?.querySelector("[data-current]")).not.toBeNull();
-  expect(charge).toHaveTextContent("Not calculated");
-  expect(charge).toHaveTextContent("covenant suspended");
-  expect(charge).not.toHaveTextContent("Not supplied");
-});
-
-it("places a negative lead test and its threshold on one scale that holds zero", () => {
-  render(
-    <StressRow
-      {...rowProps([
-        covenantsOf([["Minimum EBITDA", "-50", "-20", "30", "Passes at or above", "US$m", ""]]),
-      ])}
-    />,
-  );
-  const tile = headroomTile();
-  const current = x(tile.querySelector("[data-current]"), "cx");
-  const threshold = x(tile.querySelector("[data-threshold]"), "x1");
-  const zeroTick = [...tile.querySelectorAll("[data-axis] text")].find((tick) =>
-    /^\$?0(?:\.0+)?(?:m)?$/.test(tick.textContent),
-  );
-  if (zeroTick === undefined) throw new Error("Zero tick is missing from the scale");
-  const zero = x(zeroTick, "x");
-  expect(Math.abs(current - zero) / Math.abs(zero - threshold)).toBeCloseTo(20 / 50, 2);
-  expect(
-    within(tile).getByText("-$20m against a threshold of -$50m. Passes at or above."),
-  ).toBeVisible();
-});
-
-it("prints the test label as written and draws each test reason through the reader rule", () => {
-  const covenants = covenantsOf([
-    ["Net Leverage (CFR)", "5.0", "4.2", "0.8x", "Passes at or below", "x", ""],
-    ["Liquidity", "100", "Not supplied: facility agreement page 45", "", "", "US$m", ""],
-    ["Cover", "2.0", "Not supplied: CP-1C did not reconcile it", "", "", "x", ""],
-    ["Cover", "2.0", "2.5", "0.5x", "", "x", ""],
-  ]);
-  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  render(<StressRow {...rowProps([covenants])} />);
-  const tile = headroomTile();
-  expect(within(tile).getByText("headroom, Net Leverage (CFR)")).toBeVisible();
-  expect(tile).not.toHaveTextContent(/page 45|CP-1C/);
-  expect(within(tile).getByText("Peer benchmark did not reconcile it")).toBeVisible();
-  expect(within(tile).getByRole("link", { name: "Read the reason in Evidence" })).toHaveAttribute(
-    "href",
-    evidencePath("run", covenants, 46),
-  );
-  expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
-  errors.mockRestore();
 });
 
 function downsideWith(rows: string[][]) {
@@ -626,32 +455,6 @@ it("reads a figure with its unit, and draws a cell with no figure through the re
   expect(within(tile).getByRole("link", { name: "Read the reason in Evidence" })).toBeVisible();
 });
 
-it("draws every covenant cell and label through the reader rule", () => {
-  const covenants = covenantsOf([
-    ["Net leverage [E3]", "5.0", "4.2", "0.8x (CP-4-CALC-01)", "Passes at or below", "x", ""],
-    [
-      "Interest cover",
-      "2.0",
-      "n.m. per notes_2024.pdf page 88",
-      "",
-      "Passes at or above per credit_agreement.pdf page 88",
-      "x",
-      "Unaudited; see notes_2024.pdf page 9",
-    ],
-  ]);
-  render(<StressRow {...rowProps([covenants])} />);
-  const tile = headroomTile();
-  expect(tile).not.toHaveTextContent(/\[E3\]|CP-4-CALC-01|notes_2024|credit_agreement|page 88/);
-  expect(within(tile).getByText("0.8x")).toBeVisible();
-  expect(within(tile).getByText("headroom, Net leverage")).toBeVisible();
-  const [cover] = within(tile).getAllByRole("listitem");
-  expect(cover).toHaveTextContent("No figure");
-  expect(cover).not.toHaveTextContent("No value stated");
-  expect(within(tile).getAllByRole("link", { name: "Read the reason in Evidence" })).toHaveLength(
-    3,
-  );
-});
-
 it("keeps the per-measure exports callable with their earlier arguments", async () => {
   const { downsidePanels, panelScale } = await import("./stressData");
   const data = downsidePanels(downside);
@@ -925,15 +728,6 @@ it("S17-2-1 says why a case named in the key has no figure", () => {
 });
 
 // Colour-signal-build rulings R1 and R2: expected values are written out by hand.
-it("draws no band, share or better/worse colour on the covenant tile", () => {
-  render(<StressRow {...rowProps([covenants])} />);
-  const tile = screen.getByRole("region", { name: "Covenant headroom" });
-  expect(tile.innerHTML).not.toMatch(
-    /better-mark|worse-mark|scale-better|scale-worse|cap-band|scale-amount|category-|warning-|error-|success-/,
-  );
-  expect(tile.textContent).not.toContain("%");
-});
-
 it("draws one colour a case, the same in every panel, with a swatch beside each name", () => {
   render(<StressRow {...rowProps([downside])} />);
   const tile = downsideTile();
