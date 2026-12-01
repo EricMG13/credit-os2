@@ -377,6 +377,7 @@ describe("browser surfaces", () => {
 // The three themes (02-spec-amendments sections 1.8 and 1.9.1): Light is the @theme block, Dark and
 // Dim are the `:root[data-theme]` blocks, and the register's "Theme values" table carries all three.
 describe("themes", () => {
+  const BLACK = `#${"0".repeat(6)}`;
   type Theme = "light" | "dark" | "dim";
   const THEMES: Theme[] = ["light", "dark", "dim"];
   const ROLES = [
@@ -533,6 +534,8 @@ describe("themes", () => {
 
     it("keeps the label on action, each status text on its fill and the focus ring legible", () => {
       atLeast(t, "text-on-action", "action");
+      atLeast(t, "text-on-action", "action-hover");
+      atLeast(t, "text-on-action", "action-pressed");
       atLeast(t, "text-on-action", "bg-error-solid");
       for (const status of ["success", "warning", "error", "info"]) {
         atLeast(t, `${status}-text`, `${status}-fill`);
@@ -562,7 +565,100 @@ describe("themes", () => {
     for (const t of THEMES) expect(hexOf("text-small-strong", t)).toBe(hexOf("text-tertiary", t));
     expect(hexOf("surface-raised", "light")).toBe(hexOf("surface-card", "light"));
     for (const t of ["dark", "dim"] as const) {
-      expect(hexOf("surface-raised", t)).not.toBe(hexOf("surface-card", t));
+      // lighter = further from black
+      expect(
+        ratio(hexOf("surface-raised", t), BLACK),
+        `surface-raised is lighter than surface-card in ${t}`,
+      ).toBeGreaterThan(ratio(hexOf("surface-card", t), BLACK));
     }
+  });
+
+  // The printable report paper stays Light in every theme (reportExport.css pins six tokens itself;
+  // theme.css re-declares the rest, so nothing else takes a Dark or Dim value on the paper).
+  describe("the export paper", () => {
+    const decls = (body: string): Map<string, string> =>
+      new Map(
+        [...body.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([\w-]+)\s*:\s*([^;]+);/g)].map((d) => [
+          need(d[1], "name"),
+          need(d[2], "value").trim(),
+        ]),
+      );
+    const exportCss = lf(
+      readFileSync(
+        path.resolve(webRoot, "src", "pages", "connected", "export", "reportExport.css"),
+        "utf8",
+      ),
+    );
+    const pinned = new Set(
+      [
+        ...decls(
+          need(/\.report-export-paper\s*\{([^}]*)\}/.exec(exportCss)?.[1], "paper rule"),
+        ).keys(),
+      ].filter((n) => n.startsWith("--")),
+    );
+    const paperBody = need(
+      /:root\[data-theme="dark"\]\s+\.report-export-paper\s*,\s*:root\[data-theme="dim"\]\s+\.report-export-paper\s*\{([^}]*)\}/.exec(
+        theme,
+      )?.[1],
+      "the paper block in theme.css",
+    );
+    const paper = decls(paperBody);
+    const rootBody = decls(need(/:root\s*\{([^}]*)\}/.exec(theme)?.[1], "plain :root rule"));
+    const settle = (start: string | undefined, look: (n: string) => string | undefined): string => {
+      let value = start;
+      for (let hops = 0; hops < 8 && value !== undefined; hops++) {
+        const next = /^var\((--[a-z0-9_-]+)\)$/.exec(value)?.[1];
+        if (next === undefined) break;
+        value = look(next);
+      }
+      return need(value, "a resolved value");
+    };
+
+    // Properties declared on :root with a var() to a themed property are settled on <html>, so the
+    // paper must re-declare them too: the dependants of the dark-block names and of the pinned ones.
+    const sheetRoot = decls(
+      need(
+        /(?:^|\n):root\s*\{([^}]*)\}/.exec(
+          lf(readFileSync(path.join(here, "clean-sheet.css"), "utf8")),
+        )?.[1],
+        "clean-sheet :root rule",
+      ),
+    );
+    const atThemeBody = decls(need(/@theme \{([\s\S]*?)\n\}\n/.exec(theme)?.[1], "@theme body"));
+    const lightSource = new Map<string, string>([...atThemeBody, ...rootBody, ...sheetRoot]);
+    function dependants(seeds: Set<string>): Set<string> {
+      const found = new Set(seeds);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const [name, value] of lightSource) {
+          if (found.has(name) || !name.startsWith("--")) continue;
+          if ([...found].some((n) => value.includes(`var(${n})`))) {
+            found.add(name);
+            grew = true;
+          }
+        }
+      }
+      return found;
+    }
+
+    it.each(["dark", "dim"] as const)(
+      "re-declares what the %s block sets and what depends on it, as Light",
+      (name) => {
+        const seeds = new Set([...blocks[name].keys(), ...pinned]);
+        const expected = [...dependants(seeds)].filter((n) => !pinned.has(n)).sort();
+        const own = [...paper.keys()].filter((n) => n.startsWith("--")).sort();
+        expect(
+          own,
+          `custom properties on the paper vs the ${name} block and its dependants`,
+        ).toEqual(expected);
+        expect(paper.get("color-scheme")).toBe("light");
+        for (const prop of expected) {
+          expect(
+            settle(paper.get(prop), (n) => paper.get(n) ?? lightSource.get(n)),
+            `${prop} on the paper`,
+          ).toBe(settle(lightSource.get(prop), (n) => lightSource.get(n)));
+        }
+      },
+    );
   });
 });
