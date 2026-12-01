@@ -26,9 +26,11 @@ const regions = () => tiles().map((region) => region.getAttribute("aria-label"))
 const spans = () => tiles().map((region) => /lg:col-span-(\d+)/.exec(region.className)?.[1]);
 
 describe("the composition", () => {
-  it("draws the eight tiles in rows of neighbours: 12, 7 + 5, 6 + 6, 6 + 6, then the wall across the row", () => {
+  it("draws Margins and KPIs before the existing figure rows", () => {
     render(<FoundationLead {...leadProps(cp1Entry())} />);
+    // Redo D-23 places the margin comparison before the earnings figure.
     expect(regions()).toEqual([
+      "Margins and KPIs",
       "Earnings and debt",
       "Cash conversion",
       "Net debt",
@@ -39,13 +41,13 @@ describe("the composition", () => {
       "Debt maturities",
     ]);
     // The wall is the last, unpaired figure: it takes the whole row.
-    expect(spans()).toEqual(["12", "7", "5", "6", "6", "6", "6", "12"]);
+    expect(spans()).toEqual(["12", "12", "7", "5", "6", "6", "6", "6", "12"]);
   });
 
   it("adds the periods tile beside the wall only for three periods (or another kind, or a gap)", () => {
     render(<FoundationLead {...leadProps(threePeriodCp1())} />);
     expect(regions().slice(-2)).toEqual(["Debt maturities", "Periods"]);
-    expect(spans()).toEqual(["12", "7", "5", "6", "6", "6", "6", "6", "6"]);
+    expect(spans()).toEqual(["12", "12", "7", "5", "6", "6", "6", "6", "6", "6"]);
   });
 
   it("keeps every tile as tall as its content, never stretched to the tile beside it", () => {
@@ -74,7 +76,7 @@ describe("the composition", () => {
 describe("gaps", () => {
   it("draws one plain gap for an absent figure, in that figure's place", () => {
     render(<FoundationLead {...leadProps(dropTable(cp1Entry(), "Segment schedule"))} />);
-    expect(regions()).toHaveLength(8);
+    expect(regions()).toHaveLength(9);
     const segments = screen.getByRole("region", { name: "Segments" });
     expect(segments.textContent).toBe("SegmentsThis page could not read the segment schedule.");
     expect(segments.className).not.toMatch(/gap-hatch/);
@@ -193,7 +195,7 @@ describe("every published chart of Financial foundation is drawn by the lead", (
       expect(descriptorTitles(entry)).toEqual(expected);
       render(<FoundationLead {...leadProps(entry)} />);
       // Nothing is left to the stated-rows fallback: every chart is in one of the lead's own tiles.
-      expect(regions()).toHaveLength(name === "three-period mutation" ? 9 : 8);
+      expect(regions()).toHaveLength(name === "three-period mutation" ? 10 : 9);
       for (const title of expected) {
         const drawn = DRAWN_BY[title];
         expect(drawn, title).toBeDefined();
