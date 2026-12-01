@@ -25,7 +25,7 @@ import {
 } from "./parts";
 import {
   CELL_IN_EVIDENCE,
-  columnOf,
+  uniqueColumnOf,
   leadHref,
   mapOf,
   readerCell,
@@ -148,19 +148,20 @@ function typedLedger(entry: LeadProps["entry"]): Ledger | null {
   const required = LEDGER_HEADER.split("|");
   const matches = entry.sections.flatMap(({ blocks }) =>
     blocks.filter(
-      (block) => block.type === "table" && required.every((header) => columnOf(block, header) >= 0),
+      (block) =>
+        block.type === "table" && required.every((header) => uniqueColumnOf(block, header) >= 0),
     ),
   );
   const [found] = matches;
   if (matches.length !== 1 || found?.type !== "table") return null;
   const columns = {
-    direction: columnOf(found, "direction"),
-    rank: columnOf(found, "rank"),
-    label: columnOf(found, "label"),
-    mechanism: columnOf(found, "mechanism"),
-    why: columnOf(found, "why"),
-    effect: columnOf(found, "credit effect"),
-    figure: columnOf(found, "figure"),
+    direction: uniqueColumnOf(found, "direction"),
+    rank: uniqueColumnOf(found, "rank"),
+    label: uniqueColumnOf(found, "label"),
+    mechanism: uniqueColumnOf(found, "mechanism"),
+    why: uniqueColumnOf(found, "why"),
+    effect: uniqueColumnOf(found, "credit effect"),
+    figure: uniqueColumnOf(found, "figure"),
   };
   const ledger: Ledger = {
     strengths: [],
@@ -192,11 +193,11 @@ function filterLedger(entry: LeadProps["entry"]): Ledger | null {
   const found = registerTable(entry, "T2.10", ["Rank", "Driver", "Direction"]);
   if (!found) return null;
   const at = {
-    rank: columnOf(found, "Rank"),
-    driver: columnOf(found, "Driver"),
-    direction: columnOf(found, "Direction"),
-    mechanic: columnOf(found, "Risk Mechanic"),
-    implication: columnOf(found, "Credit Implication"),
+    rank: uniqueColumnOf(found, "Rank"),
+    driver: uniqueColumnOf(found, "Driver"),
+    direction: uniqueColumnOf(found, "Direction"),
+    mechanic: uniqueColumnOf(found, "Risk Mechanic"),
+    implication: uniqueColumnOf(found, "Credit Implication"),
   };
   if (at.rank < 0 || at.driver < 0 || at.direction < 0) return null;
   const ledger: Ledger = {
@@ -362,7 +363,7 @@ const Caption = ({ children }: { children: ReactNode }) => (
 /** A row's own "Basis and limitation" cell in a chart table, as a working page shows it. */
 function basisAt(entry: OutputEntry, chart: string, line: number | undefined) {
   const table = namedTable(entry, `Chart data: ${chart}`, ["Period", "Reporting unit"]);
-  const column = table ? columnOf(table, "Basis and limitation") : -1;
+  const column = table ? uniqueColumnOf(table, "Basis and limitation") : -1;
   const row = table?.rows.find((item) => item.line === line);
   return column < 0 || !row ? "" : readerCell(row.cells[column] ?? "");
 }

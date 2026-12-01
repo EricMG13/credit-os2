@@ -8,7 +8,7 @@ import { clauses } from "./kit/reader";
 import { CompactGap, GapCell, KeyValues, LeadFigure, LeadGap, statedGap, Trace } from "./parts";
 import {
   chartOf,
-  columnOf,
+  uniqueColumnOf,
   CELL_IN_EVIDENCE,
   leadHref,
   readerCell,
@@ -71,7 +71,7 @@ function quoteDetail(text: string) {
 }
 
 function quoteTable(table: SourceTable): SourceTable {
-  const columns = new Set([columnOf(table, SOURCE_CLASS), columnOf(table, BASIS)]);
+  const columns = new Set([uniqueColumnOf(table, SOURCE_CLASS), uniqueColumnOf(table, BASIS)]);
   return {
     ...table,
     rows: table.rows.map((row) =>
@@ -81,10 +81,10 @@ function quoteTable(table: SourceTable): SourceTable {
 }
 
 function quotes(table: SourceTable, sharedBasis: string) {
-  const at = COLUMNS.map((name) => columnOf(table, name));
+  const at = COLUMNS.map((name) => uniqueColumnOf(table, name));
   if (at.some((column) => column < 0)) return null;
   const [name = 0, maturity = 1, yieldAt = 2, , , source = -1] = at;
-  const basis = columnOf(table, BASIS);
+  const basis = uniqueColumnOf(table, BASIS);
   const scope = table.rows.map((row) => row[yieldAt] ?? "");
   return table.rows.map((row, index) => {
     const unit = row.at(-2) ?? "";
@@ -256,7 +256,7 @@ function QuoteDetails({ details }: { details: readonly string[] }) {
 }
 
 function sharedBasis(table: SourceTable) {
-  const basis = columnOf(table, BASIS);
+  const basis = uniqueColumnOf(table, BASIS);
   const notes = new Set(table.rows.map((row) => row[basis] ?? ""));
   const [note] = notes;
   return notes.size === 1 && note !== CELL_IN_EVIDENCE ? (note ?? "") : "";

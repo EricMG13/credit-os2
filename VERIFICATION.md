@@ -14,17 +14,12 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Tested against GitHub main `91e52d37a4075a8802e0e20a4bfa3bd7b67639a0`, with candidate source SHA-256
   `4415347e8305358f64696197a75b9dece180c93050673503201552f064984bd9`. Active workspace files match the candidate.
 - Bound the Coverage check to the launch configuration. macOS Chrome 158 and Edge 158 passed all four status scenarios,
-  empty-root access, constant figures, no command execution or external request, and keyboard focus after the response.
-  Both also passed the full synthetic connected proof. Evidence is in the local WPC-01 run directory.
-- 198 Python and 46 frontend tests passed. Build, changed-file ESLint, formatting, import and quality gates passed.
-  Windows-targeted mypy passed. The two native Windows kernel cases skipped on macOS. No live provider or Bloomberg ran.
-- Confidence review fixed fresh-root access and keyboard focus, and checked denial before parsing and status/data separation.
-  Rewrite review retained kernel job enforcement over sampling and a GET status endpoint over using run context or invoking the runner.
+  empty-root access, constant figures, no command execution or external request, and keyboard focus after the response. Both also passed the full synthetic connected proof. Evidence is in the local WPC-01 run directory.
+- 198 Python and 46 frontend tests passed. Build, changed-file ESLint, formatting, import and quality gates passed. Windows-targeted mypy passed. The two native Windows kernel cases skipped on macOS. No live provider or Bloomberg ran.
+- Confidence review fixed fresh-root access and keyboard focus, and checked denial before parsing and status/data separation. Rewrite review retained kernel job enforcement over sampling and a GET status endpoint over using run context or invoking the runner.
 - The owner waived Impeccable. Windows service-account and licensed refresh evidence are pending the work-PC instructions.
-- PR integration rechecked on main `68443530b02868565e05f7e929f5ec2c20e0df59`, candidate source SHA-256
-  `ec58e64a7e300cebd97a46ab8bee9ae4f0e11291567c0ade481cf03682709d99`. The fix files were carried byte for byte.
-  Quality, import and Win32 type checks, focused lint and formatting, and Fallow passed. 256 Python and 87 frontend
-  tests passed, with two expected Windows skips. macOS Chrome and Edge each passed all four Bloomberg states
+- PR integration rechecked on main `68443530b02868565e05f7e929f5ec2c20e0df59`, candidate source SHA-256 `ec58e64a7e300cebd97a46ab8bee9ae4f0e11291567c0ade481cf03682709d99`. The fix files were carried byte for byte.
+  Quality, import and Win32 type checks, focused lint and formatting, and Fallow passed. 256 Python and 87 frontend tests passed, with two expected Windows skips. macOS Chrome and Edge each passed all four Bloomberg states
   and the synthetic intake-to-published-report workflow on the integrated build.
   The separately checksummed source handoff records the earlier tested base and remains local.
 
@@ -914,3 +909,14 @@ focus and blur. The marker and row still receive their own activation callbacks.
 ## 2026-12-01 — Redo R14 market settings
 
 - R14 verifies CSV and XLSX reads, hourly replacement, retained history and the admin boundary. The original candidate `a71ab10e7` on `f5c99d442` passed 36 Python tests, 12 web tests and six offline Chrome and Edge views. N-51 records the scoped proof. Native Windows paths were outside the run. USD 0.
+
+## 2026-12-01 — Redo R10
+
+- Fixed ranked findings, transmission and outlook slots from tested `370d6e6ed` on `19c34c417`. The retained TransDigm and synthetic Northbridge reports passed source, keyboard and layout checks in Chrome and Edge. The eight captures match the approved Kit. Redo N-63. USD 0.
+- N-76 verified Business & governance revenue mix at `5055770ce` on `b9698b811`. 96 tests and 12 offline Chrome and Edge checks covered reconciled segments, estimated end markets, YoY, written gaps and source focus. Eight Kit captures matched. USD 0. Corporate structure, capital allocation and operating-model work remains open.
+- N-77 verified Capital allocation at `712e36a4f` on `d2df20412`. 100 tests and 12 offline browser checks covered the 24-month axis, exact LTM source totals, missing values, October events beyond the September cutoff, and narrow-card layout. Eight Kit captures matched. USD 0.
+- N-78 verified the fixed Business & governance layout at `a30a1b8ec` on `9171b4faf`. 193 targeted tests and 12 offline Chrome and Edge views covered debt attribution, both credit lanes and exact source rows, revenue and capital regressions, gaps, focus restoration and layout. All eight Kit captures matched the reuse baseline. USD 0. Recheck the reconciled candidate before merge.
+- N-79 verified the Research questions template at `d0b292ed0` on `9272b9cfd`. 191 focused tests and 14 offline Chrome and Edge views covered the retained synthesis, catalyst gaps and dates, exact traces, and a labelled synthetic answer join. Eight Kit captures matched the reuse baseline. USD 0. Recheck on the reconciled PR target.
+- N-80 verified the fixed Liquidity layout at `788e270be` on `f0eeb02a6`. 213 focused tests and 26 offline Chrome and Edge views checked exact bridge amounts, non-overlapping axis labels, written runway limits, typed zero versus gap, dates, sources, and Research regressions. Eight Kit captures matched. USD 0. Recheck the reconciled PR candidate before merge.
+- N-81 verified Rates, FX & hedging at `affe0dd2d` on `aa2a0090e`. 245 focused tests and 12 offline Chrome and Edge views checked rounded figures and exact traces, comparable shocks, zero versus gap, FX geography versus currency exposure, and hedge terms and dates. Eight Kit captures matched. USD 0. Target reconciliation remains pending.
+- N-82 verified Ratings & triggers at `62770e778` on `dd2cd4659`. 279 focused tests and 12 offline Chrome and Edge views checked agency columns, facility-only and historical ratings, shared-unit ladders, missing triggers, stated notches, dates and exact source rows. Eight Kit captures matched. USD 0. Target reconciliation remains pending.

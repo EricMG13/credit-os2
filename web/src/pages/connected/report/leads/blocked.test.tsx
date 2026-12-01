@@ -1,5 +1,6 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
+import { Modules } from "../Modules";
 import { entry } from "../overview/rows.fixture";
 import { CREDIT_LEADS } from "./credit";
 import { bottomLine, leadProps } from "./lead.fixture";
@@ -33,7 +34,23 @@ it.each(LEADS)(
   (module, Lead) => {
     const made = entry(module, [], [...bottomLine("Leverage is high.")]);
     made.output.state = { established: false, declared: null };
-    const { container } = render(<Lead {...leadProps(made)} />);
+    const props = leadProps(made);
+    if (Lead.slots) {
+      render(
+        <Modules
+          run={props.run}
+          snapshot={{ ...props.snapshot, chips: {} }}
+          view={{
+            ...props.view,
+            modules: [{ id: module, name: module, state: "Delivered", outputs: [made] }],
+          }}
+        />,
+      );
+      expect(screen.getByText("Leverage is high.")).toBeInTheDocument();
+      expect(screen.queryByText("Not assessable", { exact: true })).not.toBeInTheDocument();
+      return;
+    }
+    const { container } = render(<Lead {...props} />);
     expect(container).not.toBeEmptyDOMElement();
     expect(container.textContent).not.toMatch(/Not assessable/);
   },

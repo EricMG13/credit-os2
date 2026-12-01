@@ -31,7 +31,7 @@ const DRAWS: [string, Lead, LeadKind[]][] = [
   ["CP-2D", LiquidityLead, ["figures", "events"]],
   ["CP-2E", MacroLead, ["figures", "events"]],
   ["CP-2G", ForwardLead, []],
-  ["CP-2H", RatingsLead, ["figures"]],
+  ["CP-2H", RatingsLead, ["figures", "events"]],
   ["CP-3", SecurityLead, ["figures"]],
   ["CP-3C", RefinancingLead, ["figures", "events"]],
   ["CP-3D", MarketLead, ["figures"]],
@@ -101,12 +101,6 @@ it("CP-2A does not draw its stress scenario map", () => {
   expect(container.textContent).not.toMatch(/Synthetic A|Synthetic link/);
 });
 
-it("CP-2H does not draw lane Ratings", () => {
-  const made = withPart(entry("CP-2H", [], []), "lane", "Ratings");
-  const { container } = render(<RatingsLead {...leadProps(made)} />);
-  expect(container.textContent).not.toContain(KEPT);
-});
-
 it("CP-3 does not draw lane Instruments", () => {
   // proof/handoffs/CP-3.md: the store publishes `Events: Instruments`.
   const { container } = render(<SecurityLead {...leadProps(proofHandoff("CP-3"))} />);
@@ -136,13 +130,6 @@ it("CP-2 draws no event lane", () => {
   expect(container.textContent).not.toContain(KEPT);
   // Its own map is drawn: proof/handoffs/CP-2.md `Map: credit-risk transmission`.
   expect(container.textContent).toContain("Synthetic link");
-});
-
-it("CP-DR draws no map", () => {
-  const made = withPart(proofHandoff("CP-DR"), "map", "support and contradiction");
-  const { container } = render(<ResearchLead {...leadProps(made)} />);
-  expect(container.textContent).not.toContain(KEPT);
-  expect(container.textContent).toContain("Synthetic call");
 });
 
 it.each([

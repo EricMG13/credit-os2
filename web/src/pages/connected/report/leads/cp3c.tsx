@@ -20,7 +20,7 @@ import {
 } from "./parts";
 import {
   chartOf,
-  columnOf,
+  uniqueColumnOf,
   eventsOf,
   leadHref,
   readerCell,
@@ -44,8 +44,8 @@ export const spoken = (cell: Cell) =>
   cell.value === null ? `not supplied${cell.reason ? ` (${cell.reason})` : ""}` : cell.text;
 
 function needRows(table: SourceTable) {
-  const [debt, resources] = MEASURES.map((name) => columnOf(table, name));
-  const period = columnOf(table, "Period");
+  const [debt, resources] = MEASURES.map((name) => uniqueColumnOf(table, name));
+  const period = uniqueColumnOf(table, "Period");
   if (debt === undefined || resources === undefined || [debt, resources, period].includes(-1))
     return null;
   const scope = table.rows.flatMap((row) => [row[debt] ?? "", row[resources] ?? ""]);
@@ -373,7 +373,7 @@ function Paths({
         reason="This page could not read the liability-management paths."
       />
     );
-  const columns = ["Path Type", ...PATH_FIELDS].map((name) => columnOf(table, name));
+  const columns = ["Path Type", ...PATH_FIELDS].map((name) => uniqueColumnOf(table, name));
   return (
     <Tile span={span} label={label} title={label} className="w-full self-start">
       <ul aria-label={label} className="flex flex-col">
