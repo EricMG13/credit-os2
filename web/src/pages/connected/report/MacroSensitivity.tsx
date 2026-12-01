@@ -23,7 +23,7 @@ import {
   Trace,
   type LeadTable,
 } from "./leads/parts";
-import { readerCell } from "./leads/read";
+import { readerCell, registerTable } from "./leads/read";
 
 const RATE = [
   "Shock",
@@ -55,7 +55,7 @@ function canonicalTable(entry: OutputEntry, id: string, title: string, headers: 
   return signature === expected || signature === `${expected}|Source` ? matched : undefined;
 }
 
-function retainedRate(entry: OutputEntry) {
+export function retainedRate(entry: OutputEntry) {
   const ledger = canonicalTable(entry, "", "Calculations", [
     "ID",
     "Calculation",
@@ -137,14 +137,7 @@ function retainedRateRowsMatch(
   );
 }
 
-export function macroView(entry: OutputEntry) {
-  if (
-    entry.output.module !== "CP-2E" ||
-    entry.output.parseError ||
-    entry.output.state?.established === false ||
-    blocked(entry)
-  )
-    return null;
+export function macroCurrency(entry: OutputEntry) {
   const operands = canonicalTable(entry, "T2F.1", "Sourced operands", [
     "Operand",
     "Value",
@@ -152,9 +145,16 @@ export function macroView(entry: OutputEntry) {
   ]);
   const statedCurrency =
     namedRow(operands, ({ cells }) => cells[0] === "Reporting currency")?.cells[1] ?? "";
-  const currency = /^[A-Z]{3}$/.test(statedCurrency) ? statedCurrency : "";
-  const rate = canonicalTable(entry, "T2F.3", "Interest rate shock", RATE);
-  const fx = canonicalTable(entry, "T2F.4", "Currency shock", FX);
+  return /^[A-Z]{3}$/.test(statedCurrency) ? statedCurrency : "";
+}
+
+export function macroShockTable(entry: OutputEntry, measure: "rate" | "fx") {
+  return measure === "rate"
+    ? canonicalTable(entry, "T2F.3", "Interest rate shock", RATE)
+    : canonicalTable(entry, "T2F.4", "Currency shock", FX);
+}
+
+export function macroTerms(entry: OutputEntry) {
   const hedges =
     canonicalTable(entry, "T2F.5", "Hedging", ["Item", "Value", "Convention"]) ??
     namedTable(entry, "T2F.3 — Hedging register", [
@@ -166,13 +166,30 @@ export function macroView(entry: OutputEntry) {
       "Coverage Status",
       "Limitation",
       "Source",
-    ]);
-  const fxExposure = namedTable(entry, "T2F.6 — FX exposure and mismatch register", [
-    "Exposure Type",
-    "Natural Hedge?",
-    "Limitation",
-    "Source",
-  ]);
+    ]) ??
+    registerTable(entry, "T2F.3", ["Hedge Type", "Notional"]);
+  const fxExposure =
+    namedTable(entry, "T2F.6 — FX exposure and mismatch register", [
+      "Exposure Type",
+      "Natural Hedge?",
+      "Limitation",
+      "Source",
+    ]) ?? registerTable(entry, "T2F.6", ["Exposure Type", "Natural Hedge?", "Limitation"]);
+  return { hedges, fxExposure };
+}
+
+export function macroView(entry: OutputEntry) {
+  if (
+    entry.output.module !== "CP-2E" ||
+    entry.output.parseError ||
+    entry.output.state?.established === false ||
+    blocked(entry)
+  )
+    return null;
+  const currency = macroCurrency(entry);
+  const rate = macroShockTable(entry, "rate");
+  const fx = macroShockTable(entry, "fx");
+  const { hedges, fxExposure } = macroTerms(entry);
   const fxGap = foreignGap(entry);
   const retained = rate?.rows.length ? null : retainedRate(entry);
   if (
@@ -347,11 +364,13 @@ export function RateLadderTile({
   currency,
   href,
   span,
+  title = "Added annual interest",
 }: {
   table: Table;
   currency: string;
   href: Href;
   span: Span;
+  title?: string;
 }) {
   const read = table.rows.map(({ cells, line }) => ({
     line,
@@ -382,8 +401,8 @@ export function RateLadderTile({
   return (
     <LeadFigure
       span={span}
-      label="Added annual interest"
-      title="Added annual interest"
+      label={title}
+      title={title}
       basis={placed ? unit : undefined}
       legend={
         ladder && (
@@ -646,7 +665,7 @@ export function ForeignShareTile({
   return (
     <LeadGap
       span={span}
-      label="Foreign share"
+      label="Foreign-currency share"
       title="Foreign-currency share"
       reason={reason}
       trace={fxGap && <Trace href={href(fxGap.line)} name="Currency exposure limitation" />}
@@ -666,13 +685,14 @@ export function HedgeTermsTile({
 }) {
   const terms: LeadTable | undefined = hedges ? writtenTable(sourceOf(hedges), href) : undefined;
   const currency = exposures ? writtenTable(sourceOf(exposures), href) : undefined;
-  if (!terms && !currency) return null;
+  const line = hedges?.line ?? exposures?.line;
+  if ((!terms && !currency) || line === undefined) return null;
   return (
     <Tile
       span={12}
       label="Hedge terms"
       title="Hedge terms"
-      trace={hedges && <Trace href={href(hedges.line)} name="Hedge terms" />}
+      trace={<Trace href={href(line)} name="Hedge terms" />}
       className="w-full self-start"
     >
       {terms && <Disclosure label="Hedge terms" summary="Show the hedge terms" table={terms} />}

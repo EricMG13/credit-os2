@@ -234,7 +234,17 @@ it("opens the records on the newly named table when the address changes within t
   expect(screen.getByText("Principal stated")).toBeInTheDocument();
 });
 
-const FIXED_MODULES = ["CP-1", "CP-1A", "CP-1B", "CP-1C", "CP-1D", "CP-2", "CP-DR", "CP-2D"];
+const FIXED_MODULES = [
+  "CP-1",
+  "CP-1A",
+  "CP-1B",
+  "CP-1C",
+  "CP-1D",
+  "CP-2",
+  "CP-DR",
+  "CP-2D",
+  "CP-2E",
+];
 
 it.each(MODULE_CODES.filter((code) => !FIXED_MODULES.includes(code)))(
   "%s draws a drawing section written as prose once, in the module's words",
@@ -286,28 +296,31 @@ it("keeps the header, slots and Evidence link when a Fundamental credit handoff 
   ).toHaveAttribute("href", expect.stringContaining("#evidence/"));
 });
 
-it.each(["CP-2", "CP-2D"])("%s keeps unused chart descriptors under Chart tables", (module) => {
-  renderModule(
-    [
-      passage("Bottom line", 4),
-      passage("Key findings", 6),
-      passage(CONTRARY, 8),
-      passage("Limitations", 10),
-      LEVERAGE,
-    ],
-    module,
-  );
-  expect(screen.queryByRole("heading", { name: "Leverage" })).toBeNull();
-  // The navigator lists the page's sections, never a chart that is not drawn.
-  const sections = within(screen.getByRole("list", { name: "On this page" }));
-  expect(sections.queryByRole("button", { name: "Leverage" })).toBeNull();
-  const records = within(screen.getByRole("region", { name: "Statements and records" }));
-  fireEvent.click(records.getByRole("button", { name: "Show records" }));
-  const kinds = within(records.getByRole("group", { name: "Record kind" }));
-  fireEvent.click(kinds.getByRole("button", { name: /^Chart tables/ }));
-  expect(records.getByRole("heading", { name: "Leverage" })).toBeInTheDocument();
-  expect(records.getByText("4.1x")).toBeInTheDocument();
-});
+it.each(["CP-2", "CP-2D", "CP-2E"])(
+  "%s keeps unused chart descriptors under Chart tables",
+  (module) => {
+    renderModule(
+      [
+        passage("Bottom line", 4),
+        passage("Key findings", 6),
+        passage(CONTRARY, 8),
+        passage("Limitations", 10),
+        LEVERAGE,
+      ],
+      module,
+    );
+    expect(screen.queryByRole("heading", { name: "Leverage" })).toBeNull();
+    // The navigator lists the page's sections, never a chart that is not drawn.
+    const sections = within(screen.getByRole("list", { name: "On this page" }));
+    expect(sections.queryByRole("button", { name: "Leverage" })).toBeNull();
+    const records = within(screen.getByRole("region", { name: "Statements and records" }));
+    fireEvent.click(records.getByRole("button", { name: "Show records" }));
+    const kinds = within(records.getByRole("group", { name: "Record kind" }));
+    fireEvent.click(kinds.getByRole("button", { name: /^Chart tables/ }));
+    expect(records.getByRole("heading", { name: "Leverage" })).toBeInTheDocument();
+    expect(records.getByText("4.1x")).toBeInTheDocument();
+  },
+);
 
 it("keeps the Liquidity limitations in the header drawer and the written view in its slot", () => {
   renderModule(

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { OutputEntry, Table } from "../../publishedReport";
 import { unitLabel } from "../../publishedReport";
 import { ticks } from "../../visuals/visualData";
@@ -8,31 +9,35 @@ import {
   foreignGap,
   FxShocksTile,
   HedgeTermsTile,
-  macroView,
+  macroCurrency,
+  macroShockTable,
+  macroTerms,
+  retainedRate,
   RateLadderTile,
   RetainedCoverTile,
 } from "../MacroSensitivity";
 import { Key } from "../overview/figureParts";
-import { Bento, Figure } from "../overview/Tile";
+import { Figure } from "../overview/Tile";
 import { withDraws } from "./draws";
-import { onlyGaps, OtherCharts, sourceOf, writtenTable } from "./written";
-import { GapCell, LaneTile, LeadFigure, LeadGap, statedGap, Trace, Beside } from "./parts";
+import { sourceOf, writtenTable } from "./written";
+import { CompactGap, GapCell, LeadFigure, statedGap, Trace } from "./parts";
+import { slotSections } from "./foundation/financialSlots";
+import { datedSlot, slotPassages } from "./kit/slotContent";
+import { displayNumber } from "@/utils/displayNumber";
 import {
   columnOf,
-  eventsOf,
   leadHref,
   leadingMillions,
   readerCell,
   registerTable,
   drawsNothing,
-  statedInProse,
 } from "./read";
-import type { LeadProps } from "./types";
+import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 
 type Href = (line: number) => string;
 
 const LADDER = "Rate sensitivity";
-const STEP = /(?:^|[\s(])\+\s?(\d+(?:\.\d+)?)\s?bp\b/;
+const STEP = /(?:^|[\s(])\+\s?(\d+(?:\.\d+)?)\s?bps?\b/i;
 
 const SECOND_AMOUNT = /\b[A-Z]{3} ?[+−-]?\d|\d(?:[\d,]*\d)?(?:\.\d+)? ?(?:million|billion|bn)\b/;
 const RANGE_ON = /^\s*(?:to|or|and|[–—-])\s*[+−-]?\d/i;
@@ -56,38 +61,49 @@ function soleAmount(text: string) {
   return amount && amount.written === text.trim() ? amount : null;
 }
 
+function compactMoney(amount: NonNullable<ReturnType<typeof leadingMillions>>) {
+  const digits = /\d[\d,.]*/.exec(amount.written)?.[0];
+  const sign = /[+−-]/.exec(amount.written)?.[0] ?? "";
+  return digits ? displayNumber(`${sign}${digits}`, `${amount.currency} millions`) : amount.written;
+}
+
 /** A cash-impact cell that states a result: neither empty, a dash nor a stated gap. */
 const stated = (text: string) => Boolean(text) && !/^[—–-]$/.test(text) && !statedGap(text);
 
 /**
- * The skill's T2F.5 rows, each as written: its step, its cash impact and its own qualifier (the
- * "FCF / Liquidity Implication" cell, e.g. "Included in, not additional to, …"); `single` is the
- * amount of a "+N bp" step whose impact states exactly one. The headline is the first row that
- * states a result, whatever its cell parses to.
+ * T2F.5's stated rate cases. A chart compares distinct steps with a common cash basis.
+ * The headline is the first row that states a result.
  */
 function sensitivityRows(table: Table) {
   const label = columnOf(table, "Sensitivity");
   const impact = columnOf(table, "Estimated Cash Impact");
-  const qualifier = columnOf(table, "FCF / Liquidity Implication");
   const rows = table.rows.map(({ line, cells }) => {
-    const text = readerCell(cells[impact] ?? "");
+    const written = cells[impact] ?? "";
+    const text = readerCell(written);
+    const shock = STEP.exec(cells[label] ?? "")?.[1];
+    const single = singleAmount(written);
     return {
       line,
       name: readerCell(cells[label] ?? ""),
       text,
-      qualifier: qualifier < 0 ? "" : readerCell(cells[qualifier] ?? ""),
-      step: STEP.test(cells[label] ?? ""),
-      single: singleAmount(text),
+      step: shock === undefined ? null : Number(shock),
+      single,
+      cashBasis: single ? written.trim().slice(single.written.length).trim().toLowerCase() : null,
     };
   });
   const head = rows.find((row) => stated(row.text));
-  const steps = rows.filter((row) => row.step);
+  const steps = rows.filter((row) => row.step !== null);
   const currencies = new Set(steps.map(({ single }) => single?.currency));
-  // A ladder only when every "+N bp" step states one amount, in one currency, none below zero.
+  // Equal shocks describe cases or time points. Keep their written qualifiers beside the values.
   const ladder =
     steps.length >= 3 &&
+    new Set(steps.map(({ step }) => step)).size === steps.length &&
     currencies.size === 1 &&
-    steps.every(({ single }) => single && single.value >= 0)
+    new Set(steps.map(({ cashBasis }) => cashBasis)).size === 1 &&
+    steps.every(
+      ({ single, step }) =>
+        single && single.value >= 0 && step !== null && Number.isFinite(step) && step > 0,
+    )
       ? steps.flatMap(({ single, ...row }) => (single ? [{ ...row, money: single }] : []))
       : null;
   const ordered = head ? [head, ...rows.filter((row) => row !== head)] : rows;
@@ -102,13 +118,17 @@ function Impact({ row, headline }: { row: Row; headline: boolean }) {
   const gap = statedGap(row.text);
   if (gap) return <GapCell word={gap.word} reason={gap.reason} />;
   if (!row.text) return <GapCell word="Not stated" />;
-  if (!headline) return <Figure className="text-small wrap-anywhere">{row.text}</Figure>;
-  // The headline's one stated amount in large type and its words after it; a cell stating two
-  // amounts, a range or a qualifier is the headline whole.
+  // A range, a compound result or a qualified amount stays in the module's words.
   const rest = row.single ? row.text.slice(row.single.written.length).trim() : "";
+  if (!headline) {
+    const shown = row.single
+      ? [compactMoney(row.single), rest].filter(Boolean).join(" ")
+      : row.text;
+    return <Figure className="text-small wrap-anywhere">{shown}</Figure>;
+  }
   return row.single ? (
     <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-      <Figure className="text-h3 font-medium">{row.single.written}</Figure>
+      <Figure className="text-h3 font-medium">{compactMoney(row.single)}</Figure>
       {rest && <span className="text-small wrap-anywhere text-text-secondary">{rest}</span>}
     </span>
   ) : (
@@ -116,8 +136,8 @@ function Impact({ row, headline }: { row: Row; headline: boolean }) {
   );
 }
 
-/** Every row of the sensitivity table as written, the first stated one first: impact and qualifier together. */
-function StatedSteps({ read }: { read: Read }) {
+/** Every written case in its original order, with a source pane for each case. */
+function StatedSteps({ read, href }: { read: Read; href: Href }) {
   return (
     <ul aria-label={LADDER} className="flex flex-col">
       {read.rows.map((row) => {
@@ -126,17 +146,13 @@ function StatedSteps({ read }: { read: Read }) {
           <li
             key={row.line}
             data-headline={headline ? "" : undefined}
-            className="flex min-w-0 flex-col gap-1 border-t border-border-hairline py-3 first:border-t-0 first:pt-0"
+            className="flex min-w-0 items-start justify-between gap-2 border-t border-border-hairline py-3 first:border-t-0 first:pt-0"
           >
-            <span className="text-small wrap-anywhere text-text-secondary">{row.name}</span>
-            <span className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <span className="grid min-w-0 gap-1">
+              <span className="text-small wrap-anywhere text-text-secondary">{row.name}</span>
               <Impact row={row} headline={headline} />
-              {row.qualifier && (
-                <span className="min-w-0 text-small wrap-anywhere text-text-secondary">
-                  {row.qualifier}
-                </span>
-              )}
             </span>
+            <Trace href={href(row.line)} name={row.name} />
           </li>
         );
       })}
@@ -151,10 +167,10 @@ function SensitivityTile({ table, href }: { table: Table; href: Href }) {
   const { ladder } = read;
   const scale = ticks([0, ...(ladder ?? []).map(({ money }) => money.value)]);
   const top = scale.at(-1)?.value || 1;
-  const words = ladder ? read.rows.filter((row) => !row.step) : [];
+  const words = ladder ? read.rows.filter((row) => row.step === null) : [];
   return (
     <LeadFigure
-      span={8}
+      span={12}
       label={LADDER}
       title={LADDER}
       basis={
@@ -171,16 +187,21 @@ function SensitivityTile({ table, href }: { table: Table; href: Href }) {
               key: row.line,
               label: row.name,
               at: row.money.value / top,
-              figure: row.money.written,
+              figure: compactMoney(row.money),
               bar: { "data-bar": row.money.written },
             }))}
           />
         ) : (
-          <StatedSteps read={read} />
+          <StatedSteps read={read} href={href} />
         )
       }
       table={writtenTable(sourceOf(table), href)}
-      notes={words.map((row) => [row.name, row.text, row.qualifier].filter(Boolean).join(": "))}
+      notes={words.map((row) => (
+        <span key={row.line} className="flex min-w-0 items-start justify-between gap-2">
+          <span className="wrap-anywhere">{[row.name, row.text].filter(Boolean).join(" · ")}</span>
+          <Trace href={href(row.line)} name={row.name} />
+        </span>
+      ))}
     />
   );
 }
@@ -191,16 +212,18 @@ function sensitivityTable(entry: OutputEntry) {
   return table?.rows.length ? table : undefined;
 }
 
-const HEDGED = "Hedged against unhedged";
-const HEDGED_TITLE = "Hedged and unhedged floating-rate debt";
+const HEDGED = "Hedged and unhedged floating-rate debt";
 
 /** T2F.4's hedged and unhedged floating-rate debt: one bar of the two stated amounts. */
-function HedgedTile({ entry, href, span }: { entry: OutputEntry; href: Href; span: 8 | 12 }) {
-  const table = registerTable(entry, "T2F.4", ["Metric", "Amount"]);
-  const metric = table ? columnOf(table, "Metric") : -1;
-  const amount = table ? columnOf(table, "Amount") : -1;
-  const row = (name: string) =>
-    table?.rows.find(({ cells }) => cells[metric]?.trim().toLowerCase() === name.toLowerCase());
+function HedgedTile({ table, href }: { table: Table; href: Href }) {
+  const metric = columnOf(table, "Metric");
+  const amount = columnOf(table, "Amount");
+  const row = (name: string) => {
+    const matches = table.rows.filter(
+      ({ cells }) => cells[metric]?.trim().toLowerCase() === name.toLowerCase(),
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  };
   const parts = [
     ["hedged", "Hedged floating-rate debt"],
     ["unhedged", "Unhedged floating-rate debt"],
@@ -212,28 +235,36 @@ function HedgedTile({ entry, href, span }: { entry: OutputEntry; href: Href; spa
   const [hedged, unhedged] = parts;
   const gross = row("Gross floating-rate debt");
   const grossText = gross?.cells[amount] ?? "";
-  const drawable =
+  const grossAmount = soleAmount(grossText);
+  const total = (hedged?.value?.value ?? 0) + (unhedged?.value?.value ?? 0);
+  const comparable =
     hedged?.value &&
     unhedged?.value &&
     hedged.value.currency === unhedged.value.currency &&
     hedged.value.value >= 0 &&
     unhedged.value.value >= 0 &&
-    hedged.value.value + unhedged.value.value > 0;
-  if (!table || !drawable || !hedged.value || !unhedged.value)
+    total > 0;
+  const agreesWithGross =
+    !grossAmount ||
+    (grossAmount.currency === hedged?.value?.currency &&
+      Math.abs(total - grossAmount.value) <= Number.EPSILON * Math.max(total, 1) * 2);
+  if (!comparable || !agreesWithGross || !hedged.value || !unhedged.value)
     return (
-      <LeadGap
-        span={span}
+      <LeadFigure
+        span={12}
         label={HEDGED}
-        title={HEDGED_TITLE}
-        reason={
-          table
-            ? "This page could not read hedged and unhedged floating-rate debt as two amounts in one currency."
-            : "This page could not read the floating-rate debt."
+        title={HEDGED}
+        trace={<Trace href={href(table.line)} name={HEDGED} />}
+        figure={
+          <CompactGap>
+            {comparable
+              ? "The stated hedged and unhedged amounts do not reconcile to stated gross floating-rate debt."
+              : "Comparable hedged and unhedged amounts in one currency are needed for the split."}
+          </CompactGap>
         }
-        trace={table && <Trace href={href(table.line)} name={HEDGED} />}
+        table={writtenTable(sourceOf(table), href)}
       />
     );
-  const total = hedged.value.value + unhedged.value.value;
   const rows = [
     hedged,
     unhedged,
@@ -241,9 +272,9 @@ function HedgedTile({ entry, href, span }: { entry: OutputEntry; href: Href; spa
   ];
   return (
     <LeadFigure
-      span={span}
+      span={12}
       label={HEDGED}
-      title={HEDGED_TITLE}
+      title={HEDGED}
       legend={
         <>
           <Key tone="primary">Hedged</Key>
@@ -272,14 +303,14 @@ function HedgedTile({ entry, href, span }: { entry: OutputEntry; href: Href; spa
           <div aria-hidden="true" className="flex flex-wrap justify-between gap-x-4 gap-y-1">
             <span className="flex flex-col">
               <span className="text-small text-text-secondary">Hedged</span>
-              <span className="font-mono text-small text-text-primary tabular-nums">
-                {hedged.text}
+              <span className="text-small text-text-primary tabular-nums">
+                {compactMoney(hedged.value)}
               </span>
             </span>
             <span className="flex flex-col items-end">
               <span className="text-small text-text-secondary">Unhedged</span>
-              <span className="font-mono text-small text-text-primary tabular-nums">
-                {unhedged.text}
+              <span className="text-small text-text-primary tabular-nums">
+                {compactMoney(unhedged.value)}
               </span>
             </span>
           </div>
@@ -295,93 +326,152 @@ function HedgedTile({ entry, href, span }: { entry: OutputEntry; href: Href; spa
         })),
         endHeading: "Source",
       }}
-      notes={soleAmount(grossText) ? [`Gross floating-rate debt: ${grossText.trim()}`] : []}
     />
   );
 }
 
-/** CP-2E: what a rate shock costs, how much of the floating debt is hedged, and the hedge terms. */
-export const MacroLead = withDraws(
-  function MacroLead(props: LeadProps) {
-    const { entry, run } = props;
-    if (drawsNothing(entry)) return null;
-    const evidence = leadHref(props);
-    const href: Href = (line) => evidence(line);
-    const data = macroView(entry);
-    const hedges = data?.hedges ?? registerTable(entry, "T2F.3", ["Hedge Type", "Notional"]);
-    const sensitivity = sensitivityTable(entry);
-    const first = data?.rate?.rows.length ? (
-      <RateLadderTile table={data.rate} currency={data.currency} href={href} span={8} />
-    ) : sensitivity ? (
-      <SensitivityTile table={sensitivity} href={href} />
-    ) : null;
-    // A lane the module wrote as prose only is the frame's, in the module's words.
-    const dates = !statedInProse(entry, "Events: Hedges") && (
-      <LaneTile
-        lane={eventsOf(entry, "Hedges")}
+function sourcedTile(
+  lead: LeadProps,
+  lines: readonly (number | undefined)[],
+  content: ReactNode,
+): ModuleSlotContent {
+  return { presentation: "tile", sectionLines: slotSections(lead.entry, lines), content };
+}
+
+function rateSlot(lead: LeadProps) {
+  const { entry } = lead;
+  const href = leadHref(lead);
+  const table = macroShockTable(entry, "rate");
+  if (table?.rows.length)
+    return sourcedTile(
+      lead,
+      [table.line],
+      <RateLadderTile
+        table={table}
+        currency={macroCurrency(entry)}
+        href={href}
         span={12}
-        label="Hedge dates"
-        title="Hedge dates"
-        href={evidence}
-        asOf={run.asOf}
-      />
+        title={LADDER}
+      />,
     );
-    // The foreign share comes from a currency register or the module's FX limitation; with
-    // neither written there is no tile, and a gap only where one is written and not read.
-    const currency = entry.sections.some(({ heading }) => /\bFX\b.*\bregister\b/i.test(heading));
-    // The module's gap is read from the entry itself: a handoff whose registers the page does not
-    // recognise (no `data`) still states it.
-    const fxGap = data?.fxGap ?? foreignGap(entry);
-    const foreign = (fxGap || currency) && <ForeignShareTile fxGap={fxGap} href={href} span={12} />;
-    const terms = <HedgeTermsTile hedges={hedges} exposures={data?.fxExposure} href={href} />;
-    const others = <OtherCharts entry={entry} module="CP-2E" href={evidence} drawn={[]} />;
-    const short = onlyGaps(entry, []);
-    return (
-      <Bento>
-        {first ? (
-          <>
-            {first}
-            <Beside>
-              <HedgedTile entry={entry} href={href} span={12} />
-              {foreign}
-            </Beside>
-          </>
-        ) : (
-          <>
-            {/* A first tile that is only a gap is one compact row; the hedged split takes its place. */}
-            <LeadGap
-              span={12}
-              label={LADDER}
-              title={LADDER}
-              reason="This page could not read the cash cost of each rate shock."
-            />
-            <HedgedTile entry={entry} href={href} span={foreign ? 8 : 12} />
-            {foreign && <Beside>{foreign}</Beside>}
-          </>
-        )}
-        {data?.retained && <RetainedCoverTile retained={data.retained} href={href} span={12} />}
-        {data?.fx?.rows.length && (hedges || data.fxExposure) ? (
-          <>
-            <FxShocksTile table={data.fx} currency={data.currency} href={href} span={8} />
-            <Beside>
-              {terms}
-              {short && others}
-            </Beside>
-            {!short && others}
-          </>
-        ) : (
-          <>
-            {data?.fx?.rows.length ? (
-              <FxShocksTile table={data.fx} currency={data.currency} href={href} span={12} />
-            ) : null}
-            {terms}
-            {others}
-          </>
-        )}
-        {/* The hedge dates take the last row whole: a dated list beside a two-step table leaves a hole. */}
-        {dates}
-      </Bento>
-    );
+  const sensitivity = sensitivityTable(entry);
+  return sensitivity
+    ? sourcedTile(lead, [sensitivity.line], <SensitivityTile table={sensitivity} href={href} />)
+    : slotPassages(lead, ["chart data: rate sensitivity", "interest rate shock"]);
+}
+
+const slots: readonly ModuleSlot[] = [
+  { id: "rate-sensitivity", title: LADDER, label: "Rates", read: rateSlot },
+  {
+    id: "floating-rate-debt",
+    title: HEDGED,
+    label: "Floating-rate debt",
+    read: (lead) => {
+      const table = registerTable(lead.entry, "T2F.4", ["Metric", "Amount"]);
+      return table?.rows.length
+        ? sourcedTile(lead, [table.line], <HedgedTile table={table} href={leadHref(lead)} />)
+        : null;
+    },
   },
-  ["figures", "events"],
-);
+  {
+    id: "all-in-cover",
+    title: "All-in cover",
+    label: "All-in cover",
+    read: (lead) => {
+      const value = macroShockTable(lead.entry, "rate")?.rows.length
+        ? null
+        : retainedRate(lead.entry);
+      return value
+        ? sourcedTile(
+            lead,
+            [],
+            <RetainedCoverTile retained={value} href={leadHref(lead)} span={12} />,
+          )
+        : null;
+    },
+  },
+  {
+    id: "currency-strengthening",
+    title: "Foreign-currency strengthening",
+    label: "Currency shocks",
+    read: (lead) => {
+      const table = macroShockTable(lead.entry, "fx");
+      return table?.rows.length
+        ? sourcedTile(
+            lead,
+            [table.line],
+            <FxShocksTile
+              table={table}
+              currency={macroCurrency(lead.entry)}
+              href={leadHref(lead)}
+              span={12}
+            />,
+          )
+        : slotPassages(lead, ["currency shock"]);
+    },
+  },
+  {
+    id: "currency-share",
+    title: "Foreign-currency share",
+    label: "Currency share",
+    read: (lead) => {
+      const gap = foreignGap(lead.entry);
+      return gap
+        ? {
+            ...sourcedTile(
+              lead,
+              [],
+              <ForeignShareTile fxGap={gap} href={leadHref(lead)} span={12} />,
+            ),
+            indicator: "gap",
+          }
+        : null;
+    },
+  },
+  {
+    id: "hedge-terms",
+    title: "Hedge terms",
+    label: "Hedge terms",
+    read: (lead) => {
+      const { hedges, fxExposure } = macroTerms(lead.entry);
+      return hedges?.rows.length || fxExposure?.rows.length
+        ? sourcedTile(
+            lead,
+            [hedges?.line, fxExposure?.line],
+            <HedgeTermsTile hedges={hedges} exposures={fxExposure} href={leadHref(lead)} />,
+          )
+        : null;
+    },
+  },
+  {
+    id: "hedge-dates",
+    title: "Hedge dates",
+    label: "Hedge dates",
+    read: (lead) => datedSlot(lead, "Hedges", "Hedge dates"),
+  },
+  {
+    id: "macro-and-hedging-view",
+    title: "Macro and hedging view",
+    label: "Macro and hedging view",
+    read: (lead) =>
+      slotPassages(lead, [
+        "macro and hedging view",
+        "macro-exposure summary",
+        "credit implication",
+      ]),
+  },
+  {
+    id: "macro-findings",
+    title: "Findings",
+    label: "Findings",
+    read: (lead) =>
+      slotPassages(lead, ["key findings", "contrary evidence and what would change the view"]),
+  },
+];
+
+export const MacroLead = withDraws(() => null, ["figures", "events"]);
+
+MacroLead.slots = slots.map((slot) => ({
+  ...slot,
+  read: (lead) => (drawsNothing(lead.entry) ? null : slot.read(lead)),
+}));
