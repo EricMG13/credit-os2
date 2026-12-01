@@ -551,6 +551,35 @@ it("does not position a calendar month by its month number on the fiscal timelin
   expect(coverage.namedOnly.map(({ period }) => period)).toEqual(["Jul 2024"]);
 });
 
+it.each([
+  {
+    name: "mixed periods",
+    periods: ["FY2024", "Jul 2024", "Q3 FY2024", "Apr 2024"],
+    timeline: ["Q3 FY2024", "FY2024"],
+    namedOnly: ["Apr 2024", "Jul 2024"],
+  },
+  {
+    name: "fiscal periods alone",
+    periods: ["FY2024", "Q3 FY2024"],
+    timeline: ["Q3 FY2024", "FY2024"],
+    namedOnly: [],
+  },
+  {
+    name: "calendar periods alone",
+    periods: ["Jul 2024", "Apr 2024"],
+    timeline: ["Apr 2024", "Jul 2024"],
+    namedOnly: [],
+  },
+])(
+  "preserves comparable positions without exact dates in $name",
+  ({ periods, timeline, namedOnly }) => {
+    const readiness = readinessCoverage(periods.map((period) => ["", "Filing", period, "1"]));
+    const coverage = sourceCoverage([], [readiness]);
+    expect(coverage.timeline.map(({ period }) => period)).toEqual(timeline);
+    expect(coverage.namedOnly.map(({ period }) => period)).toEqual(namedOnly);
+  },
+);
+
 it.each(["2024-06-29", "2024-05-30"])(
   "keeps an undated fiscal label out when dated anchors meet or conflict (%s)",
   (nextEnd) => {

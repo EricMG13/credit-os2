@@ -167,16 +167,25 @@ function orderCoverage(keyed: KeyedCoverage[]) {
   const dated = keyed
     .flatMap((item) => (item.dated ? [{ ...item, dated: item.dated }] : []))
     .sort((a, b) => comparePeriodKeys(a.dated, b.dated));
-  const fiscal = keyed
+  const undated = keyed
     .flatMap((item) => (item.named && !item.dated ? [{ ...item, named: item.named }] : []))
     .sort((a, b) => compareFiscalEnds(a.named.key, b.named.key));
   const unplaced = keyed.filter(({ named, dated }) => !named && !dated).map(({ period }) => period);
-  if (dated.length === 0)
-    return { timeline: fiscal.map(({ period }) => period), namedOnly: [], unplaced };
+  if (dated.length === 0) {
+    const fiscal = undated.filter(({ named }) => named.fiscalEnd);
+    return {
+      timeline: (fiscal.length > 0 ? fiscal : undated).map(({ period }) => period),
+      namedOnly:
+        fiscal.length > 0
+          ? undated.filter(({ named }) => !named.fiscalEnd).map(({ period }) => period)
+          : [],
+      unplaced,
+    };
+  }
 
   const slots = new Map<number, CoveragePeriod[]>();
   const namedOnly: CoveragePeriod[] = [];
-  for (const { period, named } of fiscal) {
+  for (const { period, named } of undated) {
     const slot = named.fiscalEnd && fiscalPosition(named.fiscalEnd, dated);
     if (slot === null) {
       namedOnly.push(period);
