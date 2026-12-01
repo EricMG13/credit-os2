@@ -1,0 +1,1959 @@
+diff --git a/web/src/components/chart/AssumptionHeatGrid.module.css b/web/src/components/chart/AssumptionHeatGrid.module.css
+new file mode 100644
+index 00000000..6526b53d
+--- /dev/null
++++ b/web/src/components/chart/AssumptionHeatGrid.module.css
+@@ -0,0 +1,35 @@
++.heat {
++  width: 100%;
++  border-collapse: collapse;
++  font-size: var(--text-small);
++}
++
++.heat th,
++.heat td {
++  padding: 8px 6px;
++  border-block-end: 1px solid var(--color-border-subtle);
++  text-align: end;
++  line-height: 1.5;
++}
++
++.heat th:first-child {
++  padding-inline-start: 0;
++  text-align: start;
++}
++
++.heat th {
++  font-weight: 550;
++}
++
++.heat td {
++  font-weight: 550;
++  border-inline-start: 2px solid var(--color-surface-card);
++}
++
++.heat [data-heat="high"] {
++  background-color: var(--color-scale-position-3);
++}
++
++.heat [data-heat="low"] {
++  background-color: var(--color-scale-position-2);
++}
+diff --git a/web/src/components/chart/AssumptionHeatGrid.tsx b/web/src/components/chart/AssumptionHeatGrid.tsx
+new file mode 100644
+index 00000000..4bf03284
+--- /dev/null
++++ b/web/src/components/chart/AssumptionHeatGrid.tsx
+@@ -0,0 +1,57 @@
++import styles from "./AssumptionHeatGrid.module.css";
++
++type Cell = { value: number | null; display: string };
++
++const comparable = (value: number | null | undefined): value is number =>
++  typeof value === "number" && Number.isFinite(value);
++
++export function AssumptionHeatGrid({
++  basis,
++  periods,
++  rows,
++}: {
++  basis: string;
++  periods: readonly string[];
++  rows: readonly { name: string; cells: readonly Cell[] }[];
++}) {
++  return (
++    <table className={styles.heat}>
++      <thead>
++        <tr>
++          <th scope="col">{basis}</th>
++          {periods.map((period) => (
++            <th key={period} scope="col">
++              {period}
++            </th>
++          ))}
++        </tr>
++      </thead>
++      <tbody>
++        {rows.map(({ name, cells }) => {
++          const figures = cells.flatMap(({ value }) => (comparable(value) ? [value] : []));
++          const highest = Math.max(...figures);
++          const varies = figures.length > 1 && highest !== Math.min(...figures);
++          return (
++            <tr key={name}>
++              <th scope="row">{name}</th>
++              {periods.map((period, index) => {
++                const cell = cells[index];
++                const heat =
++                  varies && comparable(cell?.value)
++                    ? cell.value === highest
++                      ? "high"
++                      : "low"
++                    : undefined;
++                return (
++                  <td key={period} data-heat={heat}>
++                    {cell?.display ?? "–"}
++                  </td>
++                );
++              })}
++            </tr>
++          );
++        })}
++      </tbody>
++    </table>
++  );
++}
+diff --git a/web/src/components/chart/ChartYearTabs.tsx b/web/src/components/chart/ChartYearTabs.tsx
+new file mode 100644
+index 00000000..47479174
+--- /dev/null
++++ b/web/src/components/chart/ChartYearTabs.tsx
+@@ -0,0 +1,36 @@
++import { useState, type ReactNode } from "react";
++import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
++
++type Year = { id: string; label: string; chart: ReactNode };
++
++export function ChartYearTabs({
++  label,
++  years,
++}: {
++  label: string;
++  years: readonly [Year, ...Year[]];
++}) {
++  const [selected, setSelected] = useState(years[0].id);
++  const current = years.some(({ id }) => id === selected) ? selected : years[0].id;
++  return (
++    <Tabs
++      selectedKey={current}
++      onSelectionChange={(key) => {
++        setSelected(String(key));
++      }}
++    >
++      <TabList aria-label={label} type="underline">
++        {years.map(({ id, label }) => (
++          <Tab key={id} id={id}>
++            {label}
++          </Tab>
++        ))}
++      </TabList>
++      {years.map(({ id, chart }) => (
++        <TabPanel key={id} id={id}>
++          {chart}
++        </TabPanel>
++      ))}
++    </Tabs>
++  );
++}
+diff --git a/web/src/components/chart/DivergingRows.module.css b/web/src/components/chart/DivergingRows.module.css
+new file mode 100644
+index 00000000..a067d275
+--- /dev/null
++++ b/web/src/components/chart/DivergingRows.module.css
+@@ -0,0 +1,41 @@
++.diverging li {
++  display: grid;
++  grid-template-columns: minmax(100px, 1fr) 1fr 75px;
++  gap: 10px;
++  align-items: center;
++  border-block-end: 1px solid var(--color-border-subtle);
++  padding-block: 10px;
++  font-size: var(--text-small);
++}
++
++.diverging strong {
++  text-align: end;
++  font-weight: 625;
++}
++
++.divergingTrack {
++  position: relative;
++  height: 16px;
++  background: var(--color-scale-neutral-1);
++}
++
++.divergingTrack::after {
++  position: absolute;
++  inset-block: -2px;
++  left: 50%;
++  border-inline-start: 1px solid var(--color-text-secondary);
++  content: "";
++}
++
++.divergingTrack i {
++  position: absolute;
++  inset-block: 2px;
++  left: 50%;
++  background: var(--color-chart-1);
++}
++
++.divergingTrack i[data-negative] {
++  right: 50%;
++  left: auto;
++  background: var(--color-worse-mark);
++}
+diff --git a/web/src/components/chart/DivergingRows.tsx b/web/src/components/chart/DivergingRows.tsx
+new file mode 100644
+index 00000000..fbfd2a68
+--- /dev/null
++++ b/web/src/components/chart/DivergingRows.tsx
+@@ -0,0 +1,29 @@
++import styles from "./DivergingRows.module.css";
++
++export function DivergingRows({
++  maximum,
++  rows,
++}: {
++  maximum: number;
++  rows: readonly { name: string; position: number | null; display: string }[];
++}) {
++  const scaled = Number.isFinite(maximum) && maximum > 0;
++  return (
++    <ul className={styles.diverging}>
++      {rows.map(({ name, position, display }) => (
++        <li key={name}>
++          <span>{name}</span>
++          <span className={styles.divergingTrack} aria-hidden="true">
++            {scaled && position !== null && Math.abs(position) <= maximum && (
++              <i
++                data-negative={position < 0 || undefined}
++                style={{ width: `${String((Math.abs(position) / (maximum * 2)) * 100)}%` }}
++              />
++            )}
++          </span>
++          <strong>{display}</strong>
++        </li>
++      ))}
++    </ul>
++  );
++}
+diff --git a/web/src/components/chart/LeverageLadder.module.css b/web/src/components/chart/LeverageLadder.module.css
+new file mode 100644
+index 00000000..08f8f7e5
+--- /dev/null
++++ b/web/src/components/chart/LeverageLadder.module.css
+@@ -0,0 +1,45 @@
++.ladder p {
++  color: var(--color-text-secondary);
++  font-size: var(--text-small);
++  line-height: 1.5;
++}
++
++.ladder p {
++  margin-block-end: 8px;
++}
++
++.ladder table {
++  width: 100%;
++  border-collapse: collapse;
++  font-size: var(--text-small);
++}
++
++.ladder th,
++.ladder td {
++  padding: 8px 6px;
++  border-block-end: 1px solid var(--color-border-subtle);
++  text-align: end;
++  line-height: 1.5;
++}
++
++.ladder th:first-child {
++  padding-inline-start: 0;
++  text-align: start;
++}
++
++.ladder th {
++  font-weight: 550;
++}
++
++.ladder td:nth-child(3) {
++  position: relative;
++  isolation: isolate;
++}
++
++.ladderBar {
++  position: absolute;
++  z-index: -1;
++  inset: 20% auto 20% 0;
++  border-radius: 4px;
++  background: var(--color-scale-position-3);
++}
+diff --git a/web/src/components/chart/LeverageLadder.tsx b/web/src/components/chart/LeverageLadder.tsx
+new file mode 100644
+index 00000000..3cc39cd4
+--- /dev/null
++++ b/web/src/components/chart/LeverageLadder.tsx
+@@ -0,0 +1,57 @@
++import styles from "./LeverageLadder.module.css";
++
++type LeverageRow = {
++  name: string;
++  earnings: string;
++  leverage: string;
++  position: number | null;
++  change: string | null;
++};
++
++export function LeverageLadder({
++  debt,
++  maximum,
++  rows,
++}: {
++  debt: string;
++  maximum: number;
++  rows: readonly LeverageRow[];
++}) {
++  const scaled = Number.isFinite(maximum) && maximum > 0;
++  return (
++    <div className={styles.ladder}>
++      <p>
++        Carrying debt <strong>{debt}</strong>
++      </p>
++      <table>
++        <thead>
++          <tr>
++            <th scope="col">EBITDA basis</th>
++            <th scope="col">EBITDA</th>
++            <th scope="col">Leverage</th>
++            <th scope="col">vs reported</th>
++          </tr>
++        </thead>
++        <tbody>
++          {rows.map(({ name, earnings, leverage, position, change }) => (
++            <tr key={name}>
++              <th scope="row">{name}</th>
++              <td>{earnings}</td>
++              <td>
++                {scaled && position !== null && position >= 0 && position <= maximum && (
++                  <span
++                    className={styles.ladderBar}
++                    aria-hidden="true"
++                    style={{ width: `${String((position / maximum) * 100)}%` }}
++                  />
++                )}
++                {leverage}
++              </td>
++              <td>{change ?? "–"}</td>
++            </tr>
++          ))}
++        </tbody>
++      </table>
++    </div>
++  );
++}
+diff --git a/web/src/components/chart/PartDonut.module.css b/web/src/components/chart/PartDonut.module.css
+new file mode 100644
+index 00000000..1b04e25b
+--- /dev/null
++++ b/web/src/components/chart/PartDonut.module.css
+@@ -0,0 +1,77 @@
++.mix {
++  display: grid;
++  grid-template-columns: minmax(120px, 0.9fr) minmax(180px, 1.1fr);
++  align-items: center;
++  gap: 12px;
++}
++
++.ring {
++  display: grid;
++  place-items: center;
++  isolation: isolate;
++  min-width: 0;
++}
++
++.ring svg,
++.ring > span {
++  grid-area: 1 / 1;
++}
++
++.ring svg {
++  width: min(100%, 200px);
++}
++
++.ring > span {
++  display: grid;
++  justify-items: center;
++}
++
++.ring strong {
++  font-size: 1.25rem;
++  font-weight: 675;
++  letter-spacing: -0.02em;
++}
++
++.ring small {
++  font-size: 12px;
++  color: var(--color-text-secondary);
++}
++
++.segmentLabels > div {
++  display: grid;
++  grid-template-columns: 1fr auto;
++  align-items: baseline;
++  gap: 8px;
++  border-block-end: 1px solid var(--color-border-subtle);
++  padding-block: 10px;
++  font-size: var(--text-small);
++}
++
++.segmentLabels dt {
++  display: flex;
++  align-items: baseline;
++  gap: 8px;
++}
++
++.segmentLabels dt span {
++  width: 8px;
++  height: 8px;
++  border-radius: 50%;
++  flex: none;
++}
++
++.segmentLabels dd {
++  font-weight: 625;
++}
++
++@media (max-width: 1100px) {
++  .mix {
++    grid-template-columns: 180px minmax(180px, 1fr);
++  }
++}
++
++@media (max-width: 430px) {
++  .mix {
++    grid-template-columns: minmax(0, 1fr);
++  }
++}
+diff --git a/web/src/components/chart/PartDonut.tsx b/web/src/components/chart/PartDonut.tsx
+new file mode 100644
+index 00000000..3b3f32cb
+--- /dev/null
++++ b/web/src/components/chart/PartDonut.tsx
+@@ -0,0 +1,72 @@
++import styles from "./PartDonut.module.css";
++
++type Part = { name: string; amount: number; display: string; color: string };
++
++function describesWhole(parts: readonly Part[], total: number) {
++  if (!Number.isFinite(total) || total <= 0) return false;
++  const sum = parts.reduce((value, part) => value + part.amount, 0);
++  return (
++    parts.every((part) => Number.isFinite(part.amount) && part.amount >= 0) &&
++    Math.abs(sum - total) <= total * Number.EPSILON * parts.length
++  );
++}
++
++/** A part-to-whole figure. Display strings are supplied independently of the arc geometry. */
++export function PartDonut({
++  parts,
++  total,
++  display,
++  centerLabel,
++}: {
++  parts: readonly Part[];
++  total: number;
++  display: string;
++  centerLabel: string;
++}) {
++  let start = 0;
++  const drawRing = describesWhole(parts, total);
++  return (
++    <div className={styles.mix}>
++      <div className={styles.ring}>
++        <svg viewBox="0 0 110 110" aria-hidden="true">
++          {drawRing &&
++            parts.map(({ name, amount, color }) => {
++              const share = (amount / total) * 100;
++              const offset = (-start / total) * 100;
++              start += amount;
++              return (
++                <circle
++                  key={name}
++                  cx="55"
++                  cy="55"
++                  r="44"
++                  fill="none"
++                  stroke={color}
++                  strokeWidth="13"
++                  pathLength="100"
++                  strokeDasharray={`${String(share)} ${String(100 - share)}`}
++                  strokeDashoffset={offset}
++                  transform="rotate(-90 55 55)"
++                />
++              );
++            })}
++        </svg>
++        <span>
++          <strong>{display}</strong>
++          <small>{centerLabel}</small>
++        </span>
++      </div>
++      <dl className={styles.segmentLabels}>
++        {parts.map(({ name, display: amount, color }) => (
++          <div key={name}>
++            <dt>
++              <span aria-hidden="true" style={{ backgroundColor: color }} />
++              {name}
++            </dt>
++            <dd>{amount}</dd>
++          </div>
++        ))}
++      </dl>
++    </div>
++  );
++}
+diff --git a/web/src/components/chart/RevealFigure.module.css b/web/src/components/chart/RevealFigure.module.css
+new file mode 100644
+index 00000000..c6909106
+--- /dev/null
++++ b/web/src/components/chart/RevealFigure.module.css
+@@ -0,0 +1,16 @@
++@media (prefers-reduced-motion: no-preference) {
++  .figure[data-revealed] {
++    animation: reveal 320ms cubic-bezier(0.2, 0.75, 0.3, 1);
++  }
++}
++
++@keyframes reveal {
++  from {
++    clip-path: inset(0 12% 0 0);
++    opacity: 0.78;
++  }
++  to {
++    clip-path: inset(0);
++    opacity: 1;
++  }
++}
+diff --git a/web/src/components/chart/RevealFigure.tsx b/web/src/components/chart/RevealFigure.tsx
+new file mode 100644
+index 00000000..85795e93
+--- /dev/null
++++ b/web/src/components/chart/RevealFigure.tsx
+@@ -0,0 +1,27 @@
++import { useEffect, useRef, useState, type ReactNode } from "react";
++import styles from "./RevealFigure.module.css";
++
++export function RevealFigure({ children }: { children: ReactNode }) {
++  const ref = useRef<HTMLDivElement>(null);
++  const [seen, setSeen] = useState(false);
++
++  useEffect(() => {
++    if (!ref.current || typeof IntersectionObserver === "undefined") return;
++    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
++    const observer = new IntersectionObserver((entries) => {
++      if (!entries.some((entry) => entry.isIntersecting)) return;
++      setSeen(true);
++      observer.disconnect();
++    });
++    observer.observe(ref.current);
++    return () => {
++      observer.disconnect();
++    };
++  }, []);
++
++  return (
++    <div ref={ref} className={styles.figure} data-revealed={seen || undefined}>
++      {children}
++    </div>
++  );
++}
+diff --git a/web/src/components/chart/StressBars.module.css b/web/src/components/chart/StressBars.module.css
+new file mode 100644
+index 00000000..49ea23c8
+--- /dev/null
++++ b/web/src/components/chart/StressBars.module.css
+@@ -0,0 +1,73 @@
++.stressLegend {
++  color: var(--color-text-secondary);
++  font-size: var(--text-small);
++  line-height: 1.5;
++}
++
++.stressLegend {
++  display: flex;
++  flex-wrap: wrap;
++  column-gap: 16px;
++  margin-block-end: 10px;
++}
++
++.stressLegend span::before {
++  content: "";
++  display: inline-block;
++  width: 16px;
++  border-block-start: 2px dashed var(--color-worse-mark);
++  margin-inline-end: 6px;
++  vertical-align: middle;
++}
++
++.stressLegend span[data-tone="warm"]::before {
++  border-color: var(--color-trace-limitation);
++}
++
++.severity ul {
++  display: grid;
++  gap: 11px;
++}
++
++.severity li > div:first-child {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 10px;
++  margin-block-end: 4px;
++  font-size: var(--text-small);
++}
++
++.severity li > div:first-child span {
++  text-align: end;
++}
++
++.stressTrack {
++  position: relative;
++  height: 12px;
++  background: var(--color-scale-neutral-1);
++}
++
++.marker {
++  position: absolute;
++  inset-block: -2px;
++  border-inline-start: 1px dashed var(--color-worse-mark);
++}
++
++.marker[data-tone="warm"] {
++  border-color: var(--color-trace-limitation);
++}
++
++.bar {
++  display: block;
++  height: 100%;
++  background: var(--color-scale-neutral-3);
++}
++
++.severity [data-level="warm"] .bar {
++  background: var(--color-scale-worse-3);
++}
++
++.severity [data-level="hot"] .bar {
++  background: var(--color-worse-mark);
++}
+diff --git a/web/src/components/chart/StressBars.tsx b/web/src/components/chart/StressBars.tsx
+new file mode 100644
+index 00000000..d18623db
+--- /dev/null
++++ b/web/src/components/chart/StressBars.tsx
+@@ -0,0 +1,69 @@
++import styles from "./StressBars.module.css";
++
++type Threshold = { label: string; position: number; tone: "warm" | "hot" };
++type StressRow = {
++  name: string;
++  display: string;
++  position: number | null;
++  tone: "neutral" | "warm" | "hot";
++  description: string;
++};
++
++function marker(line: Threshold, maximum: number) {
++  return (
++    <span
++      key={line.label}
++      className={styles.marker}
++      data-tone={line.tone}
++      style={{ left: `${String((line.position / maximum) * 100)}%` }}
++    />
++  );
++}
++
++export function StressBars({
++  rows,
++  thresholds,
++  maximum,
++}: {
++  rows: readonly StressRow[];
++  thresholds: readonly Threshold[];
++  maximum: number;
++}) {
++  const scale = Number.isFinite(maximum) && maximum > 0;
++  const visible = scale
++    ? thresholds.filter(({ position }) => position >= 0 && position <= maximum)
++    : [];
++  const front = visible.at(-1);
++  return (
++    <div className={styles.severity}>
++      <p className={styles.stressLegend}>
++        {visible.map(({ label, tone }) => (
++          <span key={label} data-tone={tone}>
++            {label}
++          </span>
++        ))}
++      </p>
++      <ul>
++        {rows.map(({ name, display, position, description, tone }) => (
++          <li key={name} data-level={tone}>
++            <div>
++              <strong>{name}</strong>
++              <span>{display}</span>
++            </div>
++            <div className={styles.stressTrack} aria-hidden="true">
++              {visible.slice(0, -1).map((line) => marker(line, maximum))}
++              {scale && position !== null && position >= 0 && position <= maximum && (
++                <span
++                  className={styles.bar}
++                  style={{ width: `${String((position / maximum) * 100)}%` }}
++                />
++              )}
++              {front && marker(front, maximum)}
++            </div>
++            <span className="sr-only">{description}</span>
++          </li>
++        ))}
++      </ul>
++    </div>
++  );
++}
+diff --git a/web/src/components/chart/redoVisuals.test.tsx b/web/src/components/chart/redoVisuals.test.tsx
+new file mode 100644
+index 00000000..b175ab3b
+--- /dev/null
++++ b/web/src/components/chart/redoVisuals.test.tsx
+@@ -0,0 +1,120 @@
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, expect, test } from "vitest";
++import { CreditGaugeStrip } from "@/components/metric/CreditGaugeStrip";
++import { CapitalTimeline } from "@/components/timeline/CapitalTimeline";
++import { AssumptionHeatGrid } from "./AssumptionHeatGrid";
++import { PartDonut } from "./PartDonut";
++import { StressBars } from "./StressBars";
++
++afterEach(cleanup);
++
++test("only draws proportional arcs for a whole and keeps the supplied figures", () => {
++  const parts = [
++    { name: "Services", amount: 0.1, display: "€0.10m", color: "red" },
++    { name: "Products", amount: 0.2, display: "€0.20m", color: "blue" },
++  ];
++  const { container, rerender } = render(
++    <PartDonut parts={parts} total={0.3} display="€0.30m" centerLabel="Sales" />,
++  );
++  const arcs = container.querySelectorAll("circle");
++  expect(arcs).toHaveLength(2);
++  expect(Number(arcs[1]?.getAttribute("stroke-dashoffset"))).toBeCloseTo(-100 / 3);
++  rerender(<PartDonut parts={parts} total={0.4} display="€0.40m" centerLabel="Sales" />);
++  expect(container.querySelector("circle")).toBeNull();
++  expect(screen.getByText("€0.20m")).toBeVisible();
++});
++
++test("keeps a missing metric untinted and distinguishes it from measured zero", () => {
++  render(
++    <CreditGaugeStrip
++      gauges={[
++        { label: "Interest cover", value: null, temperature: "hot" },
++        { label: "Net leverage", value: "0.00x", temperature: "none" },
++      ]}
++    />,
++  );
++  expect(screen.getByText("Interest cover").parentElement).toHaveAttribute(
++    "data-temperature",
++    "none",
++  );
++  expect(screen.getByText("–")).toBeVisible();
++  expect(screen.getByText("0.00x")).toBeVisible();
++  expect(screen.queryByText("Hot")).toBeNull();
++});
++
++test("retains table alignment and skips blank cells in heat comparisons", () => {
++  render(
++    <AssumptionHeatGrid
++      basis="Base"
++      periods={["FY26E", "FY27E", "FY28E", "FY29E"]}
++      rows={[
++        {
++          name: "Cash tax rate",
++          cells: [
++            { value: 18, display: "18.0%" },
++            { value: null, display: "–" },
++            { value: 0, display: "0.0%" },
++          ],
++        },
++      ]}
++    />,
++  );
++  const cells = screen.getAllByRole("cell");
++  expect(cells).toHaveLength(4);
++  expect(cells[0]).toHaveAttribute("data-heat", "high");
++  expect(cells[1]).not.toHaveAttribute("data-heat");
++  expect(cells[2]).toHaveAttribute("data-heat", "low");
++  expect(cells[3]).toHaveTextContent("–");
++});
++
++test("renders independently scaled reference lines and preserves missing stress figures", () => {
++  const { container } = render(
++    <StressBars
++      maximum={10}
++      thresholds={[
++        { label: "Watch 6x", position: 6, tone: "warm" },
++        { label: "Test 8x", position: 8, tone: "hot" },
++        { label: "Beyond scale", position: 12, tone: "hot" },
++      ]}
++      rows={[
++        { name: "Downside", display: "–", position: null, tone: "neutral", description: "Missing" },
++      ]}
++    />,
++  );
++  expect(container.querySelector('[style="left: 60%;"]')).toBeInTheDocument();
++  expect(container.querySelector('[style="left: 80%;"]')).toBeInTheDocument();
++  expect(container.querySelector('[style*="width:"]')).toBeNull();
++  expect(screen.queryByText("Beyond scale")).toBeNull();
++  expect(screen.getByText("–")).toBeVisible();
++});
++
++test("places events within the time window and keeps the written event list", () => {
++  const { container } = render(
++    <CapitalTimeline
++      start={{ date: "2024-01-01", label: "Jan-24" }}
++      end={{ date: "2026-01-01", label: "Jan-26" }}
++      earlier="2019 · Incorporation"
++      events={[
++        {
++          date: "2024-01-01",
++          dateLabel: "Jan-24",
++          name: "Issue",
++          display: "$100m",
++          amount: 100,
++          kind: "Financing",
++        },
++        {
++          date: "2027-01-01",
++          dateLabel: "Jan-27",
++          name: "Redemption",
++          display: "$100m",
++          amount: 100,
++          kind: "Financing",
++        },
++      ]}
++    />,
++  );
++  expect(container.querySelector('[title="Issue"]')).toHaveStyle({ left: "0%" });
++  expect(container.querySelector('[title="Redemption"]')).toBeNull();
++  expect(screen.getByText("Redemption")).toBeVisible();
++});
+diff --git a/web/src/components/metric/CreditGaugeStrip.module.css b/web/src/components/metric/CreditGaugeStrip.module.css
+new file mode 100644
+index 00000000..bc2d3aa7
+--- /dev/null
++++ b/web/src/components/metric/CreditGaugeStrip.module.css
+@@ -0,0 +1,59 @@
++.gauges {
++  display: grid;
++  grid-template-columns: repeat(4, minmax(0, 1fr));
++  gap: 1px;
++  background: var(--color-border-subtle);
++  border: 1px solid var(--color-border-subtle);
++  border-radius: 8px;
++  overflow: hidden;
++}
++
++.gauge {
++  display: grid;
++  gap: 12px;
++  align-content: start;
++  background: var(--color-surface-card);
++  padding: 12px;
++  font-size: var(--text-small);
++}
++
++.gauge[data-temperature="warm"] {
++  background: var(--color-warning-fill);
++}
++
++.gauge[data-temperature="hot"] {
++  background: var(--color-error-fill);
++}
++
++.gauge dt {
++  font-weight: 560;
++}
++
++.gauge dd {
++  display: flex;
++  align-items: baseline;
++  flex-wrap: wrap;
++  gap: 5px 8px;
++  line-height: 1.45;
++}
++
++.gauge strong {
++  font-size: 24px;
++  line-height: 1.15;
++  letter-spacing: -0.025em;
++  font-weight: 660;
++}
++
++.gauge span:not(.temperature) {
++  width: 100%;
++}
++
++.temperature {
++  font-size: 12px;
++  font-weight: 650;
++  color: var(--color-warning-text);
++}
++
++.gauge[data-temperature="hot"] .temperature {
++  color: var(--color-error-text);
++}
+diff --git a/web/src/components/metric/CreditGaugeStrip.tsx b/web/src/components/metric/CreditGaugeStrip.tsx
+new file mode 100644
+index 00000000..f7c09292
+--- /dev/null
++++ b/web/src/components/metric/CreditGaugeStrip.tsx
+@@ -0,0 +1,46 @@
++import styles from "./CreditGaugeStrip.module.css";
++
++type Gauge = {
++  label: string;
++  value: string | null;
++  temperature: "none" | "warm" | "hot";
++  detail?: string | null;
++  change?: { text: string; direction: "better" | "worse" | "flat" };
++};
++
++/** Comparison wording and credit direction come from the report's selected evidence. */
++export function CreditGaugeStrip({ gauges }: { gauges: readonly Gauge[] }) {
++  return (
++    <dl className={styles.gauges}>
++      {gauges.map(({ label, value, temperature, detail, change }) => (
++        <div
++          key={label}
++          className={styles.gauge}
++          data-temperature={value === null ? "none" : temperature}
++        >
++          <dt>{label}</dt>
++          <dd>
++            <strong>{value ?? "–"}</strong>
++            {value !== null && temperature !== "none" && (
++              <span className={styles.temperature}>{temperature === "warm" ? "Warm" : "Hot"}</span>
++            )}
++            {change && (
++              <span
++                className={
++                  change.direction === "flat"
++                    ? undefined
++                    : change.direction === "better"
++                      ? "text-better-mark"
++                      : "text-worse-mark"
++                }
++              >
++                {change.text}
++              </span>
++            )}
++            {detail && <span>{detail}</span>}
++          </dd>
++        </div>
++      ))}
++    </dl>
++  );
++}
+diff --git a/web/src/components/path/CreditFlow.module.css b/web/src/components/path/CreditFlow.module.css
+new file mode 100644
+index 00000000..82c1cb17
+--- /dev/null
++++ b/web/src/components/path/CreditFlow.module.css
+@@ -0,0 +1,134 @@
++.flow {
++  display: grid;
++  gap: 12px;
++}
++
++.columns,
++.path {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr) 48px minmax(0, 1fr);
++  align-items: stretch;
++}
++
++.columns {
++  padding-inline: 16px;
++  color: var(--color-text-secondary);
++  font-size: var(--text-small);
++  font-weight: 500;
++}
++
++.columns span:nth-child(2) {
++  grid-column: 3;
++}
++
++.columns span:nth-child(3) {
++  grid-column: 5;
++}
++
++.support,
++.pressure {
++  border: 1px solid color-mix(in srgb, var(--lane-ink) 18%, var(--color-border-subtle));
++  border-radius: 12px;
++  background: color-mix(in srgb, var(--lane-ink) 4%, var(--color-surface-card));
++  padding: 14px 15px 15px;
++}
++
++.support {
++  --lane-ink: var(--color-action);
++}
++
++.pressure {
++  --lane-ink: var(--color-worse-mark);
++}
++
++.support h3,
++.pressure h3 {
++  color: var(--lane-ink);
++  font-weight: 650;
++  font-size: var(--text-small);
++  margin-block: 0 8px;
++}
++
++.paths {
++  display: grid;
++  gap: 8px;
++}
++
++.path {
++  transition: opacity 160ms ease-out;
++}
++
++.flow:has(.path:hover) .path:not(:hover) {
++  opacity: 0.55;
++}
++
++.node,
++.effect {
++  display: flex;
++  min-height: 48px;
++  align-items: center;
++  padding: 8px 12px;
++  border: 1px solid var(--color-border-subtle);
++  border-radius: 8px;
++  background: var(--color-surface-card);
++  font-size: var(--text-small);
++  font-weight: 525;
++  line-height: 1.5;
++}
++
++.effect {
++  border-color: color-mix(in srgb, var(--lane-ink) 25%, var(--color-border-subtle));
++  background: color-mix(in srgb, var(--lane-ink) 8%, var(--color-surface-card));
++  font-weight: 650;
++}
++
++.connector {
++  align-self: center;
++  display: flex;
++  align-items: center;
++  padding-inline: 4px;
++  color: var(--lane-ink);
++}
++
++.connector > span[aria-hidden] {
++  flex: 1;
++  margin-inline-end: -5px;
++}
++
++.solid,
++.dash,
++.dot {
++  border-block-start: 2px solid currentColor;
++}
++
++.dash {
++  border-block-start-style: dashed;
++}
++
++.dot {
++  border-block-start-style: dotted;
++}
++
++.legend {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px 20px;
++  color: var(--color-text-secondary);
++  font-size: var(--text-small);
++}
++
++.legend li {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++}
++
++.legend li span {
++  width: 20px;
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .path {
++    transition: none;
++  }
++}
+diff --git a/web/src/components/path/CreditFlow.tsx b/web/src/components/path/CreditFlow.tsx
+new file mode 100644
+index 00000000..264ba3fd
+--- /dev/null
++++ b/web/src/components/path/CreditFlow.tsx
+@@ -0,0 +1,79 @@
++import { ArrowRight } from "@untitledui/icons";
++import styles from "./CreditFlow.module.css";
++
++type FlowEvidence = "Management language" | "Documentary fact" | "Analyst interpretation";
++export type CreditPath = {
++  nodes: readonly [string, string, string];
++  links: readonly [FlowEvidence, FlowEvidence];
++};
++
++const EVIDENCE: Record<FlowEvidence, string | undefined> = {
++  "Management language": styles.dash,
++  "Documentary fact": styles.solid,
++  "Analyst interpretation": styles.dot,
++};
++
++export function CreditFlow({
++  supports,
++  pressures,
++}: {
++  supports: readonly CreditPath[];
++  pressures: readonly CreditPath[];
++}) {
++  return (
++    <div className={styles.flow}>
++      <div className={styles.columns} aria-hidden="true">
++        <span>Operating driver</span>
++        <span>Transmission</span>
++        <span>Credit effect</span>
++      </div>
++      <FlowLane label="Supports credit" paths={supports} tone="support" />
++      <FlowLane label="Pressures credit" paths={pressures} tone="pressure" />
++      <ul className={styles.legend} aria-label="Connection evidence">
++        {Object.entries(EVIDENCE).map(([kind, style]) => (
++          <li key={kind}>
++            <span aria-hidden="true" className={style} />
++            {kind}
++          </li>
++        ))}
++      </ul>
++    </div>
++  );
++}
++
++function FlowLane({
++  label,
++  paths,
++  tone,
++}: {
++  label: string;
++  paths: readonly CreditPath[];
++  tone: "support" | "pressure";
++}) {
++  return (
++    <section aria-label={label} className={styles[tone]}>
++      <h3>{label}</h3>
++      <ul className={styles.paths}>
++        {paths.map(({ nodes, links }) => (
++          <li className={styles.path} key={nodes[0]}>
++            <span className={styles.node}>{nodes[0]}</span>
++            <Connector kind={links[0]} />
++            <span className={styles.node}>{nodes[1]}</span>
++            <Connector kind={links[1]} />
++            <span className={styles.effect}>{nodes[2]}</span>
++          </li>
++        ))}
++      </ul>
++    </section>
++  );
++}
++
++function Connector({ kind }: { kind: FlowEvidence }) {
++  return (
++    <span className={styles.connector}>
++      <span className="sr-only">{kind}</span>
++      <span aria-hidden="true" className={EVIDENCE[kind]} />
++      <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
++    </span>
++  );
++}
+diff --git a/web/src/components/timeline/CapitalTimeline.module.css b/web/src/components/timeline/CapitalTimeline.module.css
+new file mode 100644
+index 00000000..8f37e293
+--- /dev/null
++++ b/web/src/components/timeline/CapitalTimeline.module.css
+@@ -0,0 +1,91 @@
++.earlier {
++  color: var(--color-text-secondary);
++  font-size: var(--text-small);
++  line-height: 1.5;
++}
++
++.timeline {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  margin: 10px 12px 24px 0;
++}
++
++.timelineBreak {
++  font-weight: 650;
++  color: var(--color-text-secondary);
++}
++
++.timelineAxis {
++  position: relative;
++  flex: auto;
++  height: 3px;
++  display: flex;
++  justify-content: space-between;
++  background: var(--color-border-subtle);
++}
++
++.timelineAxis > span {
++  position: absolute;
++  aspect-ratio: 1;
++  border-radius: 50%;
++  background: var(--event-color);
++  transform: translate(-50%, -45%);
++  border: 1px solid var(--color-surface-card);
++}
++
++.timelineAxis small {
++  color: var(--color-text-secondary);
++  font-size: 12px;
++  margin-block-start: 11px;
++}
++
++.earlier {
++  margin-block-end: 8px;
++}
++
++.events {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 0 15px;
++  margin-block-start: 8px;
++  font-size: var(--text-small);
++}
++
++.events li {
++  display: flex;
++  align-items: start;
++  gap: 8px;
++  padding-block: 8px;
++  border-block-start: 1px solid var(--color-border-subtle);
++}
++
++.events li > svg {
++  margin-block-start: 3px;
++  color: var(--event-color);
++}
++
++.events strong,
++.events li span {
++  display: block;
++  line-height: 1.45;
++}
++
++.events li span {
++  color: var(--color-text-secondary);
++}
++
++.timelineAxis [data-kind="Acquisition"],
++.events [data-kind="Acquisition"] {
++  --event-color: var(--color-category-1);
++}
++
++.timelineAxis [data-kind="Dividend"],
++.events [data-kind="Dividend"] {
++  --event-color: var(--color-worse-mark);
++}
++
++.timelineAxis [data-kind="Financing"],
++.events [data-kind="Financing"] {
++  --event-color: var(--color-category-4);
++}
+diff --git a/web/src/components/timeline/CapitalTimeline.tsx b/web/src/components/timeline/CapitalTimeline.tsx
+new file mode 100644
+index 00000000..61370a27
+--- /dev/null
++++ b/web/src/components/timeline/CapitalTimeline.tsx
+@@ -0,0 +1,70 @@
++import { Bank, Building01, CoinsHand } from "@untitledui/icons";
++import styles from "./CapitalTimeline.module.css";
++
++const eventIcons = { Acquisition: Building01, Dividend: CoinsHand, Financing: Bank };
++type Event = {
++  name: string;
++  kind: keyof typeof eventIcons;
++  date: string;
++  dateLabel: string;
++  amount: number;
++  display: string;
++};
++type Limit = { date: string; label: string };
++
++export function CapitalTimeline({
++  start,
++  end,
++  earlier,
++  events,
++}: {
++  start: Limit;
++  end: Limit;
++  earlier?: string;
++  events: readonly Event[];
++}) {
++  const from = Date.parse(start.date);
++  const to = Date.parse(end.date);
++  return (
++    <div>
++      <div className={styles.timeline} aria-hidden="true">
++        {earlier && <span className={styles.timelineBreak}>//</span>}
++        <div className={styles.timelineAxis}>
++          {events.map(({ name, date, kind, amount }) => {
++            const time = Date.parse(date);
++            if (!(from < to && time >= from && time <= to)) return null;
++            const position = (time - from) / (to - from);
++            const size = amount >= 0 && Number.isFinite(amount) ? Math.sqrt(amount) / 4 : 0;
++            return (
++              <span
++                key={name + date}
++                title={name}
++                data-kind={kind}
++                style={{ left: `${String(position * 100)}%`, width: 7 + size }}
++              />
++            );
++          })}
++          <small>{start.label}</small>
++          <small>{end.label}</small>
++        </div>
++      </div>
++      {earlier && <p className={styles.earlier}>{earlier}</p>}
++      <ul className={styles.events}>
++        {events.map(({ date, dateLabel, name, display, kind }) => {
++          const Icon = eventIcons[kind];
++          return (
++            <li key={name + date} data-kind={kind}>
++              <Icon aria-hidden="true" className="size-4 shrink-0" />
++              <div>
++                <strong>{name}</strong>
++                <span>
++                  {display} · {dateLabel}
++                </span>
++              </div>
++            </li>
++          );
++        })}
++      </ul>
++    </div>
++  );
++}
+diff --git a/web/src/pages/Kit.tsx b/web/src/pages/Kit.tsx
+index 4489f79c..8d489566 100644
+--- a/web/src/pages/Kit.tsx
++++ b/web/src/pages/Kit.tsx
+@@ -20,6 +20,7 @@ import { Withheld } from "@/components/gap/Withheld";
+ import { MetricCard } from "@/components/metric/MetricCard";
+ import { Timeline } from "@/components/timeline/Timeline";
+ import { KitInputSelect } from "@/pages/Kit7c";
++import { KitTransDigm } from "@/pages/KitTransDigm";
+ import { KitTableProgress } from "@/pages/Kit7d";
+ import { KitOverlays } from "@/pages/Kit7e";
+ import { KitFileUpload } from "@/pages/Kit7f";
+@@ -122,6 +123,7 @@ export function Kit() {
+   return (
+     <div className="text-text-primary">
+       <PageHeader title="Component kit" />
++      <KitTransDigm />
+ 
+       <section className="mt-8 flex flex-col gap-4">
+         <h2 className="font-display text-h2 text-text-primary">Button</h2>
+diff --git a/web/src/pages/Kit7e.test.tsx b/web/src/pages/Kit7e.test.tsx
+index e9f5dc20..8ac81b38 100644
+--- a/web/src/pages/Kit7e.test.tsx
++++ b/web/src/pages/Kit7e.test.tsx
+@@ -71,14 +71,29 @@ describe("Drawer on the kit page", () => {
+     await closed();
+   });
+ 
+-  it("opens and closes in 200ms or less on the slide-in classes", async () => {
+-    render(<Kit />);
+-    await open("Open drawer");
+-    const classes = [...document.querySelectorAll("[class*='duration-']")].map((el) =>
+-      el.getAttribute("class"),
++  it("caps both drawer entry and exit animation classes at 200ms", () => {
++    // The DOM after findByRole can already be at rest. Check the transient class
++    // declarations on the drawer itself, including its overlay and panel.
++    const source = readFileSync(
++      path.join(
++        root,
++        "web",
++        "src",
++        "components",
++        "application",
++        "slideout-menus",
++        "slideout-menu.tsx",
++      ),
++      "utf8",
+     );
+-    for (const c of classes) {
+-      expect(c).not.toMatch(/duration-(?!200\b|100\b)\d+/);
++    for (const phase of ["in", "out"]) {
++      const durations = [
++        ...source.matchAll(new RegExp(`duration-(\\d+) animate-${phase}\\b`, "g")),
++      ];
++      expect(durations).toHaveLength(2);
++      for (const [, duration] of durations) {
++        expect(Number(duration)).toBeLessThanOrEqual(200);
++      }
+     }
+   });
+ 
+diff --git a/web/src/pages/KitTransDigm.module.css b/web/src/pages/KitTransDigm.module.css
+new file mode 100644
+index 00000000..c52ae06d
+--- /dev/null
++++ b/web/src/pages/KitTransDigm.module.css
+@@ -0,0 +1,74 @@
++.kit {
++  display: grid;
++  gap: 24px;
++  margin-block: 32px 48px;
++  color: var(--color-text-primary);
++  font-variant-numeric: tabular-nums;
++}
++
++.title h2 {
++  color: var(--color-text-primary);
++  font-weight: 650;
++  font-size: 28px;
++  line-height: 1.2;
++  letter-spacing: -0.025em;
++}
++
++.title p,
++.heading p {
++  color: var(--color-text-secondary);
++  font-size: var(--text-small);
++  line-height: 1.5;
++}
++
++.title p {
++  margin-block-start: 6px;
++}
++
++.figure {
++  min-width: 0;
++  border: 1px solid var(--color-border-subtle);
++  border-radius: 12px;
++  padding: 16px;
++  background: var(--color-surface-card);
++}
++
++.figure svg :global(.font-mono) {
++  font-family: var(--font-body);
++  font-variant-numeric: tabular-nums;
++}
++
++.heading {
++  display: flex;
++  align-items: start;
++  justify-content: space-between;
++  gap: 12px;
++  margin-block-end: 16px;
++}
++
++.heading h3 {
++  font-size: 18px;
++  line-height: 1.35;
++  letter-spacing: -0.015em;
++  font-weight: 650;
++}
++
++.heading p {
++  margin-block-start: 2px;
++}
++
++.grid {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 24px;
++}
++
++.wide {
++  grid-column: 1 / -1;
++}
++
++@media (max-width: 1100px) {
++  .grid {
++    grid-template-columns: minmax(0, 1fr);
++  }
++}
+diff --git a/web/src/pages/KitTransDigm.tsx b/web/src/pages/KitTransDigm.tsx
+new file mode 100644
+index 00000000..b137578a
+--- /dev/null
++++ b/web/src/pages/KitTransDigm.tsx
+@@ -0,0 +1,344 @@
++import { useId, type ReactNode } from "react";
++import { AssumptionHeatGrid } from "@/components/chart/AssumptionHeatGrid";
++import { ChartYearTabs } from "@/components/chart/ChartYearTabs";
++import { DivergingRows } from "@/components/chart/DivergingRows";
++import { LeverageLadder } from "@/components/chart/LeverageLadder";
++import { PartDonut } from "@/components/chart/PartDonut";
++import { RevealFigure } from "@/components/chart/RevealFigure";
++import { StressBars } from "@/components/chart/StressBars";
++import { CreditGaugeStrip } from "@/components/metric/CreditGaugeStrip";
++import { CapitalTimeline } from "@/components/timeline/CapitalTimeline";
++import { CreditFlow } from "@/components/path/CreditFlow";
++import { Waterfall, type WaterfallRow } from "@/pages/connected/report/leads/kit/marks/Waterfall";
++import { useFigureWidth } from "@/pages/connected/report/leads/kit/useWidth";
++import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
++import { localTrace, type TraceNotes } from "@/pages/library/parts/TraceParts";
++import { creditTemperature } from "@/utils/creditColour";
++import { cx } from "@/utils/cx";
++import { displayNumber } from "@/utils/displayNumber";
++import { periodLabel } from "@/utils/periodLabel";
++import {
++  assumptions,
++  capitalEvents,
++  cashBridge,
++  downside,
++  filing,
++  flowEvidence,
++  leverage,
++  pressures,
++  segments,
++  supports,
++} from "./kitTransDigmData";
++import styles from "./KitTransDigm.module.css";
++
++const money = (written: string) => displayNumber(written, "US$m");
++const ratio = (written: string | null) => displayNumber(written, "x");
++const page = (number: string) => `${filing}, page ${number}`;
++
++function Figure({
++  title,
++  period = "FY24",
++  notes,
++  className,
++  children,
++}: {
++  title: string;
++  period?: string;
++  notes: TraceNotes;
++  className?: string;
++  children: ReactNode;
++}) {
++  const id = useId();
++  return (
++    <section className={cx(styles.figure, className)} aria-labelledby={id}>
++      <header className={styles.heading}>
++        <div>
++          <h3 id={id}>{title}</h3>
++          <p>{period}</p>
++        </div>
++        <LocalTrace trace={localTrace(title, notes)} />
++      </header>
++      <RevealFigure>{children}</RevealFigure>
++    </section>
++  );
++}
++
++const gauges = [
++  {
++    label: "Gross leverage",
++    value: "6.53",
++    unit: "x",
++    temperature: creditTemperature("grossLeverage", "6.53"),
++    detail: "Net 4.88x · PF 6.02x",
++    change: "+0.26x YoY",
++    direction: "worse",
++  },
++  {
++    label: "Interest cover",
++    value: "3.29",
++    unit: "x",
++    temperature: creditTemperature("interestCover", "3.29"),
++    detail: null,
++    change: "+0.58x YoY",
++    direction: "better",
++  },
++  {
++    label: "Covenant test ratio",
++    value: null,
++    unit: "x",
++    temperature: "none",
++    detail: "7.50x ceiling",
++    change: null,
++    direction: null,
++  },
++  {
++    label: "Cash liquidity",
++    value: "7267",
++    unit: "US$m",
++    temperature: "none",
++    detail: "PF $2,919m",
++    change: null,
++    direction: null,
++  },
++] as const;
++
++const cashFlows = [
++  { name: "Operating cash flow", value: 2045 },
++  { name: "Capital expenditures", value: -165 },
++  { name: "Acquisitions", value: -2347 },
++  { name: "Financing cash flow", value: 3171 },
++] as const;
++
++function CashWaterfall({ rows }: { rows: readonly WaterfallRow[] }) {
++  const [ref, width] = useFigureWidth(460);
++  const figures = rows.map((row) =>
++    row.kind === "gap" ? row : { ...row, text: money(row.text), asWritten: true },
++  );
++  return (
++    <div ref={ref}>
++      <Waterfall rows={figures} unit="USD millions" width={width} />
++    </div>
++  );
++}
++
++export function KitTransDigm() {
++  return (
++    <section className={styles.kit} aria-labelledby="transdigm-visuals">
++      <div className={styles.title}>
++        <h2 id="transdigm-visuals">TransDigm credit visuals</h2>
++        <p>30 Sep 2024 · Retained issuer analysis</p>
++      </div>
++      <Figure
++        title="Operating model to credit"
++        notes={{
++          recorded: flowEvidence.map((value, index) => ({
++            label:
++              [...supports, ...pressures][Math.floor(index / 2)]?.links[index % 2] ?? "Connection",
++            value,
++          })),
++          references: [page("4"), `${filing}, pages 10–13`, `${filing}, pages 54–55`],
++        }}
++      >
++        <CreditFlow supports={supports} pressures={pressures} />
++      </Figure>
++      <Figure
++        title="Credit gauges"
++        notes={{
++          recorded: [
++            { label: "Reported leverage", value: "6.53x" },
++            { label: "Net leverage", value: "4.88x" },
++            { label: "Dividend-only pro forma net leverage", value: "6.02x" },
++            { label: "Interest cover", value: "3.29x" },
++            { label: "Cash liquidity", value: "USD 7,267 million" },
++            { label: "Pro forma cash liquidity", value: "USD 2,919 million" },
++            { label: "Ordinary springing maintenance ceiling", value: "7.50x" },
++          ],
++          gaps: ["Not supplied: certified maintenance ratio"],
++          basis: [
++            "FY2024 carrying-value debt over reported EBITDA",
++            "Interest cover uses interest paid net",
++          ],
++          references: [page("73"), page("123"), "d887611dex101.htm.jsonl, page 188"],
++        }}
++      >
++        <CreditGaugeStrip
++          gauges={gauges.map(({ label, value, unit, temperature, detail, change, direction }) => ({
++            label,
++            value: value === null ? null : displayNumber(value, unit),
++            temperature,
++            detail,
++            change: change ? { text: change, direction } : undefined,
++          }))}
++        />
++      </Figure>
++      <div className={styles.grid}>
++        <Figure
++          title="Revenue by segment"
++          notes={{
++            recorded: segments.map(({ name, written }) => ({
++              label: name,
++              value: `${written} USD millions`,
++            })),
++            references: [page("164")],
++          }}
++        >
++          <PartDonut
++            parts={segments.map(({ name, value, written, color }) => ({
++              name,
++              amount: value,
++              display: money(written),
++              color,
++            }))}
++            display={money("7940")}
++            total={7940}
++            centerLabel="Total revenue"
++          />
++        </Figure>
++        <Figure
++          title="Leverage by EBITDA basis"
++          notes={{
++            recorded: leverage.map(({ name, earnings, ratio: written }) => ({
++              label: name,
++              value: `${earnings} USD millions · ${written}x`,
++            })),
++            basis: ["FY2024 inherited carrying debt 24880 / annual EBITDA"],
++          }}
++        >
++          <LeverageLadder
++            debt={money("24880")}
++            maximum={8}
++            rows={leverage.map(({ name, value, earnings, ratio: text, delta }) => ({
++              name,
++              position: value,
++              earnings: money(earnings),
++              leverage: ratio(text),
++              change: delta,
++            }))}
++          />
++        </Figure>
++        <Figure
++          title="Capital allocation timeline"
++          period="Sep-22 → Sep-24"
++          className={styles.wide}
++          notes={{
++            recorded: capitalEvents.map(({ name, date, value }) => ({
++              label: name,
++              value: `${date} · ${value} USD millions`,
++            })),
++            references: [
++              page("5"),
++              page("39"),
++              page("54"),
++              page("131"),
++              page("133"),
++              page("135"),
++              page("137"),
++            ],
++          }}
++        >
++          <CapitalTimeline
++            start={{ date: "2022-09-30", label: "Sep-22" }}
++            end={{ date: "2024-09-30", label: "Sep-24" }}
++            earlier="1993 · Company inception"
++            events={capitalEvents.map(({ date, name, value, kind }) => ({
++              date,
++              name,
++              kind,
++              dateLabel: periodLabel(date),
++              amount: Number(value),
++              display: money(value),
++            }))}
++          />
++        </Figure>
++        <Figure
++          title="Forecast assumptions"
++          period="FY25E–FY27E"
++          notes={{
++            recorded: assumptions.map(({ name, values }) => ({
++              label: name,
++              value: values.join(" · "),
++            })),
++            basis: ["Base drivers and forecast years from the retained forward credit model"],
++          }}
++        >
++          <AssumptionHeatGrid
++            basis="Base case"
++            periods={["FY25E", "FY26E", "FY27E"]}
++            rows={assumptions.map(({ name, values }) => ({
++              name,
++              cells: values.map((value) => ({
++                value: Number(value),
++                display: displayNumber(value, "fraction", "grid"),
++              })),
++            }))}
++          />
++        </Figure>
++        <Figure
++          title="Gross leverage under stress"
++          notes={{
++            recorded: downside.map(({ name, ratio: written }) => ({
++              label: name,
++              value: `${written}x`,
++            })),
++            basis: ["Gross leverage reaches analyst 8x watch"],
++          }}
++        >
++          <StressBars
++            maximum={14}
++            thresholds={[
++              { label: "Hot band 7.00x", position: 7, tone: "warm" },
++              { label: "Analyst watch 8.00x", position: 8, tone: "hot" },
++            ]}
++            rows={downside.map(({ name, ratio: text, value, distance, severity, tone }) => ({
++              name,
++              position: value,
++              display: `${ratio(text)} · ${distance}`,
++              description: severity,
++              tone,
++            }))}
++          />
++        </Figure>
++        <Figure
++          title="Selected cash flows"
++          notes={{
++            recorded: cashFlows.map(({ name, value }) => ({
++              label: name,
++              value: `${String(value)} USD millions`,
++            })),
++            references: [page("123")],
++          }}
++        >
++          <DivergingRows
++            maximum={3171}
++            rows={cashFlows.map(({ name, value }) => ({
++              name,
++              position: value,
++              display: displayNumber(value > 0 ? `+${String(value)}` : String(value), "US$m"),
++            }))}
++          />
++        </Figure>
++        <Figure
++          title="Operating cash to free cash flow"
++          period="FY23–FY24"
++          notes={{
++            recordedRows: Object.entries(cashBridge).map(([period, rows]) => [
++              { label: "Period", value: period === "FY24" ? "FY2024" : "FY2023" },
++              ...rows.flatMap((row) =>
++                row.kind === "gap" ? [] : [{ label: row.label, value: `${row.text} USD millions` }],
++              ),
++            ]),
++            references: [page("123")],
++          }}
++        >
++          <ChartYearTabs
++            label="Cash waterfall year"
++            years={[
++              { id: "FY24", label: "FY24", chart: <CashWaterfall rows={cashBridge.FY24} /> },
++              { id: "FY23", label: "FY23", chart: <CashWaterfall rows={cashBridge.FY23} /> },
++            ]}
++          />
++        </Figure>
++      </div>
++    </section>
++  );
++}
+diff --git a/web/src/pages/kitTransDigmData.ts b/web/src/pages/kitTransDigmData.ts
+new file mode 100644
+index 00000000..930ceb2b
+--- /dev/null
++++ b/web/src/pages/kitTransDigmData.ts
+@@ -0,0 +1,109 @@
++import type { CreditPath } from "@/components/path/CreditFlow";
++import type { WaterfallRow } from "@/pages/connected/report/leads/kit/marks/Waterfall";
++
++// TransDigm FY2024 retained replay, 20261125-162721-01. Raw evidence strings stay in the source pane.
++export const filing = "TDG_2024-09-30_10-K_0001260221-24-000083_tdg-20240930.htm.jsonl";
++
++export const supports = [
++  {
++    nodes: [
++      "Proprietary installed components",
++      "Repeat replacement demand",
++      "Cash-flow durability",
++    ],
++    links: ["Management language", "Analyst interpretation"],
++  },
++] as const satisfies readonly CreditPath[];
++
++export const pressures = [
++  {
++    nodes: ["Certification requirements", "Supply continuity dependency", "Cash-flow volatility"],
++    links: ["Documentary fact", "Analyst interpretation"],
++  },
++  {
++    nodes: [
++      "Debt-funded distribution",
++      "Reduced retained creditor cushion",
++      "Refinancing sensitivity",
++    ],
++    links: ["Analyst interpretation", "Analyst interpretation"],
++  },
++] as const satisfies readonly CreditPath[];
++
++export const flowEvidence = [
++  "Generate aftermarket consumption over aircraft life",
++  "Supports debt-service resilience",
++  "Delay substitution of suppliers and inputs",
++  "Disruption can delay shipments and cash receipts",
++  "Adds obligations without operating assets",
++  "Makes operating decline harder to absorb",
++] as const;
++
++export const segments = [
++  { name: "Power & Control", value: 3941, written: "3941", color: "var(--color-chart-1)" },
++  { name: "Airframe", value: 3809, written: "3809", color: "var(--color-chart-2)" },
++  { name: "Non-aviation", value: 190, written: "190", color: "var(--color-chart-4)" },
++] as const;
++
++export const leverage = [
++  { name: "Reported", earnings: "3813", ratio: "6.53", value: 6.53, delta: null },
++  { name: "Issuer-adjusted", earnings: "4173", ratio: "5.96", value: 5.96, delta: "–0.57x" },
++  { name: "Quality-adjusted", earnings: "3813", ratio: "6.53", value: 6.53, delta: "0.00x" },
++] as const;
++
++export const capitalEvents = [
++  { date: "2023-11-27", name: "Special dividend", value: "2020", kind: "Dividend" },
++  { date: "2024-03-01", name: "FPT acquisition", value: "57", kind: "Acquisition" },
++  { date: "2024-05-21", name: "SEI acquisition", value: "171", kind: "Acquisition" },
++  { date: "2024-06-06", name: "CPI Electron Device Business", value: "1385", kind: "Acquisition" },
++  { date: "2024-07-31", name: "Raptor Scientific", value: "647", kind: "Acquisition" },
++  { date: "2024-09-19", name: "Dividend recap financing", value: "3000", kind: "Financing" },
++] as const;
++
++export const assumptions = [
++  { name: "Revenue growth", values: ["0.10", "0.07", "0.06"] },
++  { name: "EBITDA margin", values: ["0.4802", "0.4802", "0.4802"] },
++  { name: "Capex / revenue", values: ["0.03", "0.03", "0.03"] },
++  { name: "Cash taxes and WC / revenue", values: ["0.1059", "0.1059", "0.1059"] },
++  { name: "Interest rate", values: ["0.0613", "0.0613", "0.0613"] },
++] as const;
++
++export const downside = [
++  {
++    name: "Control",
++    ratio: "6.53",
++    value: 6.53,
++    distance: "–1.47x below 8.00x",
++    severity: "Below watch",
++    tone: "neutral",
++  },
++  {
++    name: "Shipment / mix stress",
++    ratio: "8.16",
++    value: 8.16,
++    distance: "+0.16x over 8.00x",
++    severity: "Above watch",
++    tone: "warm",
++  },
++  {
++    name: "Deep operating stress",
++    ratio: "13.05",
++    value: 13.05,
++    distance: "+5.05x over 8.00x",
++    severity: "Above watch",
++    tone: "hot",
++  },
++] as const;
++
++export const cashBridge: Record<"FY24" | "FY23", readonly WaterfallRow[]> = {
++  FY24: [
++    { kind: "level", label: "Operating cash flow", value: 2045, text: "2045" },
++    { kind: "step", label: "Capital expenditures", value: -165, text: "-165" },
++    { kind: "closing", label: "Free cash flow", value: 1880, text: "1880" },
++  ],
++  FY23: [
++    { kind: "level", label: "Operating cash flow", value: 1375, text: "1375" },
++    { kind: "step", label: "Capital expenditures", value: -139, text: "-139" },
++    { kind: "closing", label: "Free cash flow", value: 1236, text: "1236" },
++  ],
++};
