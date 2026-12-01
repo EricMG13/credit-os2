@@ -185,7 +185,7 @@ it("opens Trust with four fixed totals and shows at most five distinct gaps in r
   for (const [label, count] of [
     ["Critical", 1],
     ["Material", 2],
-    ["Minor", 3],
+    ["Minor", 5],
     ["Scope limit", 1],
   ] as const) {
     expect(counts.getByText(label).closest("div")?.querySelector("dd")).toHaveTextContent(
@@ -194,8 +194,10 @@ it("opens Trust with four fixed totals and shows at most five distinct gaps in r
   }
   const list = within(screen.getByRole("region", { name: "Gaps summary" }));
   expect(list.getAllByRole("listitem")).toHaveLength(5);
-  expect(list.getByText("2 with unclassified severity")).toBeVisible();
-  expect(list.queryByText("Severity was omitted")).toBeNull();
+  // Spec 3.2(2): a word no rule matches, and no word at all, are Minor, in the handoff's order.
+  expect(list.queryByText(/unclassified/i)).toBeNull();
+  expect(list.getAllByRole("listitem")[3]).toHaveTextContent("No severity mapping");
+  expect(list.getAllByRole("listitem")[4]).toHaveTextContent("Severity was omitted");
   expect(list.getAllByRole("listitem")[0]).toHaveTextContent("Liquidity could not be established");
   expect(list.getAllByRole("listitem")[1]).toHaveTextContent("Legal perimeter is incomplete");
   expect(list.getAllByText("Legal perimeter is incomplete")).toHaveLength(1);
@@ -206,7 +208,7 @@ it("cross-filters severity and module, puts untitled rows on Audit, and keeps th
   const missing = draw({ target: "missing", entries: [foundation, other], picked: northbridge });
   const initialLedger = within(screen.getByRole("table", { name: "Recorded gaps" }));
   expect(initialLedger.getByRole("row", { name: /Severity was omitted/ })).toHaveTextContent(
-    "Unclassified",
+    "Minor",
   );
   const grid = within(screen.getByRole("table", { name: "Gap counts by severity and module" }));
   const cell = grid.getByRole("button", { name: "Financial foundation, Material: 1" });
@@ -238,6 +240,17 @@ it("cross-filters severity and module, puts untitled rows on Audit, and keeps th
     `/report/northbridge#evidence/${evidenceToken(foundation, 19)}`,
   );
   expect(screen.getByRole("heading", { name: "Unused handoff sections" })).toBeVisible();
+});
+
+it("keeps a word no rule names in the pane of the gap it counts as Minor", async () => {
+  draw({ target: "missing", entries: [foundation], picked: northbridge });
+  const ledger = within(screen.getByRole("table", { name: "Recorded gaps" }));
+  const row = ledger.getByRole("row", { name: /No severity mapping/ });
+  expect(row.firstElementChild).toHaveTextContent("Minor");
+  fireEvent.click(
+    within(row).getByRole("button", { name: "Show sources for No severity mapping" }),
+  );
+  expect(await screen.findByRole("dialog")).toHaveTextContent("Unrecognized");
 });
 
 it("counts only completed checks and excludes not checked outcomes", () => {
@@ -278,8 +291,10 @@ it.each([
   ["boundary / minor", "Scope limit"],
   ["critical boundary", "Critical"],
   ["Low", "Minor"],
-  [null, null],
-  ["unranked", null],
+  [null, "Minor"],
+  ["unranked", "Minor"],
+  ["Moderate", "Minor"],
+  ["None", "Minor"],
 ] as const)("maps legacy severity %s to %s", (written, mapped) => {
   expect(gapSeverity(written)).toBe(mapped);
 });

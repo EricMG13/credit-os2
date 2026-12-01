@@ -55,13 +55,13 @@ it("collects every gap row the handoffs wrote and filters by module", () => {
   ]);
 });
 
-it("counts only the gaps with a recognized written severity", () => {
+it("counts every gap, one with no written severity as Minor", () => {
   render(<GapCounts items={collectGaps(entries)} />);
   const strip = within(screen.getByLabelText("Gaps by severity"));
   for (const [severity, count] of [
     ["Critical", 1],
     ["Material", 2],
-    ["Minor", 1],
+    ["Minor", 2],
     ["Scope limit", 0],
   ] as const) {
     expect(strip.getByText(severity).closest("div")?.querySelector("dd")).toHaveTextContent(
@@ -133,8 +133,21 @@ it("titles a gap whose Gap cell is only an id with the words beside it, and keep
   expect(tabled?.gap.severity).toBe("MATERIAL");
 });
 
-it("shows an unclassified prose gap by its own words in the ledger", () => {
+it("shows a prose gap with no written severity by its own words in the ledger, as Minor", () => {
   render(<EvidenceGaps run={run} entries={[real]} />);
   const row = screen.getByRole("row", { name: /No legal permission is inferred from payments/ });
-  expect(row).toHaveTextContent("Unclassified");
+  expect(row.firstElementChild).toHaveTextContent("Minor");
+});
+
+it("counts a gap written with a word no rule names as Minor, in the totals and the grid", () => {
+  const odd = [entry("CP-1", [["Odd word gap", "Moderate", "x"]])];
+  render(<EvidenceGaps run={run} entries={odd} />);
+  render(<GapSummary run={run} entries={odd} />);
+  expect(
+    within(screen.getByLabelText("Gaps by severity")).getByText("Minor").closest("div"),
+  ).toHaveTextContent("1");
+  expect(
+    screen.getByRole("button", { name: "Financial foundation, Minor: 1" }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("list")).toHaveTextContent("Odd word gap");
 });

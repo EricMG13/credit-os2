@@ -176,7 +176,7 @@ it("draws recorded forecast inputs without the Markdown code fence, values exact
   expect(container.textContent).not.toContain("```");
 });
 
-it("sorts recognized severities in order and lists unclassified separately at the end", () => {
+it("sorts severities in order, one with no written word among the Minor rows", () => {
   const entry = entryWith("CP-2D", [
     {
       heading: "Gaps",
@@ -206,9 +206,9 @@ it("sorts recognized severities in order and lists unclassified separately at th
     "High one",
     "High two",
     "Low one",
+    "Unranked one",
     "Medium one",
     "Low two",
-    "Unranked one",
   ]);
   expect(table.querySelector('th[scope="rowgroup"]')).toBeNull();
 });
