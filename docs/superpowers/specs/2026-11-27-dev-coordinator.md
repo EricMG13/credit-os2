@@ -1,10 +1,11 @@
 # Credit OS2 development coordinator
-Revised operating specification · 27 November 2026 · pilot scope is software development in EricMG13/credit-os2. CP-OS continues to own paid issuer workflows. Project policy applies to the development coordinator in the initiating Claude, Codex, or Gemini (Antigravity) session.
+Revised operating specification · 27 November 2026, amended 1 December 2026 · pilot scope is software development in EricMG13/credit-os2. CP-OS continues to own paid issuer workflows. Project policy applies to the development coordinator in the initiating Claude, Codex, Gemini (Antigravity), or OpenChamber session.
 
-Use subscription access by default for development workers and reviewers. Use Astra at medium effort on
-Codex, Fable at medium effort on Claude, and the `GEMINI.md` Gemini model ladder on Antigravity
-when those clients are selected. If the approved route cannot be verified or has no
-capacity, queue that work and report the reason.
+Use subscription access by default for development workers and reviewers. Use Astra at medium
+effort on Codex, Fable at medium effort on Claude, and the `GEMINI.md` Gemini model ladder on
+Antigravity when those clients are selected. The owner may approve metered development routes,
+including API-key access through OpenChamber, under [Metered API routes](#metered-api-routes).
+If the approved route cannot be verified, bounded or run within capacity, queue it and report why.
 
 ## The user contract
 
@@ -16,6 +17,10 @@ capacity, queue that work and report the reason.
    its Sub-agents page. The approval card identifies where the owner can watch workers. Use a
    separate worker session only with the owner's approval of ledger and artifact visibility for
    that work.
+   In OpenChamber, use native child agents attached to the coordinator chat when that launch
+   control can enforce the approved route. Record each child's session ID and attempt ID in the
+   shared ledger. A separate OpenChamber worktree session remains an option when explicitly
+   approved; the card identifies how the owner will follow it and where the evidence will appear.
 
 ## What the analyst sees
 
@@ -49,26 +54,6 @@ Use one coordinator-owned durable run record available to the executing client. 
 
 The approval card names a wall-clock deadline, per-attempt time limit, maximum parallel workers and monetary limit or approved unmetered route. Proposed pilot ceiling is four active workers per project, with one slot available for verification or recovery and at most two independent builders per feature. Atomically reserve headroom across concurrent runs before dispatch, including reviews, retries and model experiments. Reconcile actual usage once and release unused reservations. A missing price needs an approved upper bound or an explicitly authorized unmetered route. Expired or interrupted calls retain a conservative reservation until reconciled. At timeout cancel where supported, checkpoint the branch and try a bounded alternative only if capacity remains.
 
-### Metered dispatch exception for `redo`
-
-The exception applies only to new native GPT subagents in the `redo` OpenChamber coordination
-task. The only allowed route is the OpenAI API model `openai/gpt-6.2-sol-ultrafast` at `high`.
-It never changes the model of a running session or the route for separate builder sessions.
-Before dispatch:
-
-1. Use a fresh coordinator session on main after this amendment is merged. Reconcile it with
-   the existing `redo` ledger and show approval of the amended plan, exact route, total USD cap
-   and per-attempt USD cap. Keep the existing deadline, concurrency ceiling, and fix limits.
-2. Verify the provider, model, effort, actual billing mode and a metered ledger path that
-   atomically reserves the maximum charge before dispatch. The approved cap must cover every
-   attempt, including review, retry, and any calls billed after a timeout. An attempt count is
-   not a monetary limit, and the subscription-only ledger path cannot authorize metered work.
-3. Keep the API key in the launching environment. Never copy it into a work order, repository,
-   ledger, or log. No paid issuer runs are approved by this exception.
-4. Reconcile the billed usage to the reserved amount. Keep unreconciled reservations held.
-   Fail closed if spend, identity or available headroom cannot be verified. Queue the work
-   instead of falling back to a different route.
-
 | Situation | Who acts and when |
 |---|---|
 | In-scope defect, stale proof, failed test, or worker timeout | Coordinator acts immediately. Verify the cause, retry or repair under the existing two substantive fix rounds, then invoke the project’s bounded escalation. Post an update when the outcome or deadline changes. |
@@ -77,6 +62,31 @@ Before dispatch:
 | Background improvement or duplicate Low | Queue in the existing record. Give it review time only when it changes the accepted outcome or during scheduled assessment. |
 
 Before merge, require a fresh verifier for the declared scope, complete applicable checks and owner authorization against the candidate SHA and target base. Require proof that the browser served the candidate build, using a revision identifier and a fixture that distinguishes old and new behavior. Bind the approval to the tested integration tree. Re-evaluate on base movement or head change and verify the merged tree corresponds. Missing required proof gives an incomplete scope Ungraded for completion; any known H/M remains visible as Bad at detection. For a contract-only API change, verify its contract and record the evidence for a conclusion of no visible impact. Impeccable assesses the rendered experience; the independently specified examples establish numerical correctness.
+
+### Metered API routes
+
+API-key access is permitted for development coordination, implementation, review and
+verification after owner approval. The approval card identifies the client, provider, model,
+effort, roles, allowed data, billing mode, maximum total USD spend, maximum USD per attempt,
+timeout and concurrency. Adding a route to an existing run requires approval of the delta;
+subscription approval, a zero-spend cap and an attempt count do not authorize API charges.
+This policy does not change a running worker's route or authorize issuer data to be sent to
+an unapproved provider, paid issuer execution, deployment or merge.
+
+Before dispatch, verify the resolved route and billing mode. Use an admission path that
+atomically reserves the maximum charge against both the run and project budgets and enforces
+the per-attempt bound, including retries and usage that can accrue after cancellation. Settle
+once against attributable billed usage and retain the reservation until reconciled. Keep API
+keys in the launching environment, never in work orders, the repository, the ledger or logs.
+If billing, the route, limits or available headroom cannot be verified, queue the attempt
+without switching routes.
+
+Policy permission is not dispatch support. The current `tools/dev_ledger.py` dispatch-policy
+validator does not accept OpenChamber or metered routes, and `tools/dev_dispatch.py` does not
+launch metered workers. Do not omit the policy, claim a metered route is unmetered, or dispatch
+outside the admission path to get around these limits. An OpenChamber coordinator may operate
+the run and perform work that does not require a new unsupported dispatch; queue those
+dispatches until a compatible admission and accounting path is verified.
 
 ## Route decisions in production
 

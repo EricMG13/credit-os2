@@ -144,16 +144,14 @@ Record confirmed finding and repair evidence, resolved model/effort, scope, time
 cost against the existing run. Treat unknown or mixed causation as ungraded for route changes.
 Apply only model routes within approved bounds and qualified for that client and environment.
 
-Use subscription access by default for development workers and reviewers. Use Astra at medium effort on
-Codex, Fable at medium effort on Claude, and the `GEMINI.md` Gemini model ladder on Antigravity
-when those clients are selected. If the approved route cannot be verified or has no
-capacity, queue that work and report the reason.
-
-For `redo` only, a fresh OpenChamber coordinator on a revision that includes the merged
-amendment may dispatch new native GPT subagents through the OpenAI API at
-`openai/gpt-6.2-sol-ultrafast#high`, subject to the specification's metered-dispatch requirements.
-Until those requirements are verified, keep this route queued. This exception does not change
-existing builder routes, any other project's defaults, or paid issuer-run approvals.
+OpenChamber is an approved client for development coordination. An approved development plan
+may use it for builders, reviewers and verifiers. Subscription access remains the default: Astra
+at medium effort on Codex, Fable at medium effort on Claude, and the `GEMINI.md` Gemini model
+ladder on Antigravity. The owner may approve API-key access, including through OpenChamber,
+for a specific development run under the specification's
+[metered API requirements](docs/superpowers/specs/2026-11-27-dev-coordinator.md#metered-api-routes).
+Queue any route that cannot be verified, bounded or run within capacity. Development API
+approval does not authorize paid issuer execution or merge.
 
 ### Launching workers from a Codex chat
 
@@ -162,7 +160,7 @@ Codex chat. Keep that chat as their parent so their messages, tool activity and 
 appear on its Sub-agents page. State this launch mode in the approval card and record the assigned
 agent and attempt ID in the run ledger.
 
-Use the approved subscription model and effort. Record requested settings separately from observed
+Use the approved model, effort and access mode. Record requested settings separately from observed
 settings. An unverifiable route stays ungraded for model trials. If the native client cannot support
 an approved route or verification requirement, report the gap and queue the affected work. Use a
 separate worker session only when the owner explicitly accepts that its activity will appear through
