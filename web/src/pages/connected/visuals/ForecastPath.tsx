@@ -20,7 +20,7 @@ import { unitLabel } from "../publishedReport";
 import { drawnAmount, drawnReason, EVIDENCE_AMOUNT, sentence } from "./drawnQualifications";
 import { historyNotes, periodsInOrder, unplacedNote } from "./scenarioPeriods";
 import { ticks } from "./visualData";
-import { thinTicks } from "../report/overview/chartText";
+import { textWidth } from "../report/overview/chartText";
 import { AMOUNT_BAR, amountTone } from "../report/leads/foundation/amountTone";
 
 /** The maturity schedule as its module publishes it, drawn under the fiscal years of the same axis. */
@@ -199,7 +199,10 @@ function geometry(width: number, slots: Slot[], values: number[], lane: boolean,
   const low = scale[0]?.value ?? 0;
   const high = scale.at(-1)?.value ?? 1;
   const y = (value: number) => BOTTOM - ((value - low) / (high - low || 1)) * (BOTTOM - TOP);
-  return { x, y, step, right, width, scale, height: lane ? LANE_BASE + 10 : AXIS + 14 };
+  // A second or third row of period labels grows the drawing so none is clipped.
+  const rows = Math.max(1, ...axisLabels(slots, step, x).map(({ row }) => row + 1));
+  const labelled = AXIS + (rows - 1) * AXIS_ROW + 14;
+  return { x, y, step, right, width, scale, height: Math.max(labelled, lane ? LANE_BASE + 10 : 0) };
 }
 type Geometry = ReturnType<typeof geometry>;
 
@@ -715,17 +718,29 @@ function History({ measure, slots, g }: { measure: Measure; slots: Slot[]; g: Ge
   );
 }
 
+/** A row of period labels sits this far below the one above it. */
+const AXIS_ROW = 14;
+
+/**
+ * Each column's axis label and the row it is drawn on. The words are the compact period when the
+ * columns are narrow; a label that would touch a neighbour on its row drops to the next row, so
+ * every column keeps its label.
+ */
+function axisLabels(slots: Slot[], step: number, x: (at: number) => number) {
+  const narrow = step < 64;
+  const ends: number[] = [];
+  return slots.map((slot, at) => {
+    const label = narrow ? slot.label.replace(/^FY\d{2}/u, "FY") : slot.label;
+    const half = textWidth(label, "mono") / 2;
+    let row = ends.findIndex((end) => x(at) - half >= end + 6);
+    if (row < 0) row = ends.length;
+    ends[row] = x(at) + half;
+    return { label, row };
+  });
+}
+
 function Axis({ slots, g }: { slots: Slot[]; g: Geometry }) {
-  const narrow = g.step < 64;
-  const words = slots.map((slot) => (narrow ? slot.label.replace(/^FY\d{2}/u, "FY") : slot.label));
-  // A label that would print over a neighbour is left out (the first and the latest are kept
-  // first), as axis ticks are; its point keeps its place and the figure's reading names every period.
-  const kept = new Set(
-    thinTicks(
-      words.map((label, at) => ({ label, x: g.x(at), at })),
-      g.width,
-    ).map(({ x }) => x),
-  );
+  const labels = axisLabels(slots, g.step, g.x);
   return (
     <g>
       {slots.map((slot, at) => (
@@ -733,11 +748,11 @@ function Axis({ slots, g }: { slots: Slot[]; g: Geometry }) {
           key={slotKey(slot)}
           data-axis-period={slot.label}
           x={g.x(at)}
-          y={AXIS}
+          y={AXIS + (labels[at]?.row ?? 0) * AXIS_ROW}
           textAnchor="middle"
           className="fill-text-secondary font-mono text-caption"
         >
-          {kept.has(g.x(at)) ? words[at] : ""}
+          {labels[at]?.label}
         </text>
       ))}
     </g>
