@@ -302,7 +302,10 @@ it("draws the 3Y DM of the most senior seniority's 3 to 5 year instrument, else 
   );
   render(<Coverage />);
   expect(cellsOf(await rowOf("Issuer A"))[3]?.textContent).toContain("0bps");
-  expect(cellsOf(await rowOf("Issuer B"))[3]?.textContent).toBe("–");
+  // R16-35: the dash carries its reason for screen readers (visible text stays "–").
+  expect(cellsOf(await rowOf("Issuer B"))[3]?.textContent).toBe(
+    "–No 3–5 year instrument for this issuer.",
+  );
 });
 
 it("opens on the reply's group, shows its label and note, and names nobody left out", async () => {

@@ -214,10 +214,13 @@ describe("R16-20 / R16-27 / L-a: the legend is a key strip", () => {
     ).toBe(true);
     const filled = items.filter((item) => /[▲▼]/u.test(item));
     expect(filled).toHaveLength(1);
-    expect(filled[0]).toMatch(/^▲ ▼ mark a Δ only/);
+    expect(filled[0]).toMatch(/^▲ ▼ ● mark a Δ only/);
+    expect(filled[0]).toMatch(/● no change/);
     const change = items.find((item) => item.startsWith("Δ = ")) ?? "";
     expect(change).toMatch(/green better/);
-    expect(change).toMatch(/red worse/);
+    // R16 re-critique L2: the worse colour is named as drawn (DESIGN.md: red-orange, drawn orange).
+    expect(change).toMatch(/orange worse/);
+    expect(change).not.toMatch(/red worse/);
     expect(items.some((item) => item.startsWith("c ") && item.includes("computed"))).toBe(true);
   });
 });
@@ -328,7 +331,17 @@ describe("L1: an applied saved screen's chip is pressed", () => {
 
 describe("R16-21: trend lines are solid", () => {
   it("draws the connecting line with the trend class, not the dashed fitted-line class", async () => {
-    serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
+    // R16-36: a line needs three points; two are drawn as figures.
+    serve(
+      build(
+        ["a"],
+        [
+          fact("a", NET, "5.00", "x", "FY2022", null),
+          fact("a", NET, "4.80", "x", "FY2023", null),
+          fact("a", NET, "4.50", "x"),
+        ],
+      ),
+    );
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Trend" }));
     const line = document.querySelector("polyline");
@@ -438,20 +451,25 @@ describe("R16-28: a peer's basis tag is true", () => {
   });
 });
 
-describe("R16-29: a news failure is drawn", () => {
+describe("R16-29 / R16-33: a news failure is drawn", () => {
   const failed = (): Data => ({
     ...build(["a"], [fact("a", NET, "4.00", "x")]),
     newsError: "news unavailable",
   });
 
+  // R16-33 (supersedes the "–" the R16-29 round drew): the cell says "unavailable" in the tertiary
+  // text colour, and the page notice is the stale pill's style with the ruled words.
   it("shows a page notice, marks the News cell, and says so in the panel", async () => {
     serve(failed());
     render(<Coverage />);
     const cell = cellsOf(await rowOf("Issuer A"))[COL.news] as HTMLElement;
-    expect(
-      screen.getAllByRole("status").some((node) => node.textContent.includes("news unavailable")),
-    ).toBe(true);
-    expect(cell.textContent).toBe("–");
+    const notice = screen
+      .getAllByRole("status")
+      .find((node) => node.textContent.includes("News unavailable"));
+    expect(notice?.textContent).toBe("News unavailable: News column and 7-day filter off");
+    expect(notice?.querySelector(".cs-cov-stale")).not.toBeNull();
+    expect(cell.textContent).toBe("unavailable");
+    expect(cell.querySelector(".text-text-tertiary")?.textContent).toBe("unavailable");
     const mark = cell.querySelector("[title]");
     expect(mark?.getAttribute("title")).toBe("news unavailable");
     expect(mark?.getAttribute("aria-label")).toBe("news unavailable");
@@ -469,5 +487,234 @@ describe("R16-29: a news failure is drawn", () => {
     const box = screen.getByRole("checkbox", { name: /Stories in the last 7 days/ });
     expect((box as HTMLInputElement).disabled).toBe(true);
     expect(box.closest("fieldset, nav, div")?.textContent).toContain("news unavailable");
+  });
+
+  // R16-29 re-review (rr/r29_saved_news7d.probe): a saved screen holding news7d is ignored while newsError is set.
+  it("applies a saved screen that holds the 7-day filter without dropping an issuer", async () => {
+    const record = {
+      id: "1",
+      name: "With news",
+      owner: "u",
+      shared: false,
+      deskDefault: false,
+      view: "grid",
+      periodGroup: null,
+      columns: [],
+      sort: null,
+      filters: {
+        rating: null,
+        sector: [],
+        tenor: [],
+        ranges: {},
+        trend: null,
+        pathway: [],
+        state: [],
+        news7d: true,
+      },
+      notify: { membership: false, levels: [], news: false },
+    };
+    serve(
+      {
+        ...build(["a", "b"], [fact("a", NET, "4.00", "x"), fact("b", NET, "5.00", "x")]),
+        newsError: "news unavailable",
+      },
+      [record],
+    );
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "With news" }));
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", { name: /Stories in the last 7 days/ })
+        .disabled,
+    ).toBe(true);
+    expect(screen.getByText("2 of 2 issuers")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Issuer A" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Issuer B" })).toBeTruthy();
+  });
+});
+
+describe("R16-34: the open-panel control lives in the pinned Issuer cell", () => {
+  it("is in the Issuer cell, keeps data-open-panel, and leaves no Details column", async () => {
+    serve(build(["a", "b"], [fact("a", NET, "4.00", "x"), fact("b", NET, "5.00", "x")]));
+    render(<Coverage />);
+    const row = await rowOf("Issuer A");
+    const opener = within(cellsOf(row)[0] as HTMLElement).getByRole("button", {
+      name: "Open Issuer A panel",
+    });
+    expect(opener.getAttribute("data-open-panel")).toBe("a");
+    // Issuer, Index rtg, Sector, 3Y DM, Net lev, Int cover, Liquidity, Δ, News: nine cells, no tenth.
+    expect(cellsOf(row)).toHaveLength(9);
+    expect(screen.getAllByRole("columnheader")).toHaveLength(9);
+    expect(screen.queryByRole("columnheader", { name: "Details" })).toBeNull();
+  });
+
+  it("clicking it opens the panel once, without the row's own click opening a second", async () => {
+    serve(build(["a", "b"], [fact("a", NET, "4.00", "x"), fact("b", NET, "5.00", "x")]));
+    render(<Coverage />);
+    const row = await rowOf("Issuer B");
+    fireEvent.click(within(row).getByRole("button", { name: "Open Issuer B panel" }));
+    expect(await screen.findByRole("complementary", { name: "Issuer B panel" })).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: "Issuer A panel" })).toBeNull();
+  });
+});
+
+describe("R16-35: the 3Y DM line gives the real reason", () => {
+  const MISSING_TENOR = "No 3–5 year instrument for this issuer.";
+  const SMALL_GROUP = "No market group of three to compare with.";
+  const reason = async () => {
+    const panel = within(await screen.findByRole("complementary", { name: "Issuer A panel" }));
+    const line = panel.getByText("3Y DM").closest("li") as HTMLElement;
+    return {
+      value: line.querySelector(".font-medium")?.textContent,
+      note: line.querySelector("p")?.textContent,
+    };
+  };
+
+  it("an issuer with no instrument in the 3–5 year bucket is told so, in the panel and the grid cell", async () => {
+    serve(
+      build(["a", "b", "c"], [], {
+        instruments: [
+          instrument("a", 1, { tenor: "7 to 10 years", ...dm("100") }),
+          instrument("b", 2, dm("110")),
+          instrument("c", 3, dm("120")),
+        ],
+      }),
+    );
+    render(<Coverage />);
+    const row = await rowOf("Issuer A");
+    const cell = cellsOf(row)[COL.dm] as HTMLElement;
+    expect(visible(cell)).toBe("–");
+    expect(cell.querySelector("[title]")?.getAttribute("title")).toBe(MISSING_TENOR);
+    expect(cell.textContent).toContain(MISSING_TENOR);
+    fireEvent.click(within(row).getByRole("button", { name: "Open Issuer A panel" }));
+    expect(await reason()).toEqual({ value: "–", note: MISSING_TENOR });
+  });
+
+  it("an issuer whose market group is under three is told that, in the panel and the grid cell", async () => {
+    serve(
+      build(["a", "b"], [], {
+        instruments: [instrument("a", 1, dm("100")), instrument("b", 2, dm("110"))],
+      }),
+    );
+    render(<Coverage />);
+    const row = await rowOf("Issuer A");
+    const cell = cellsOf(row)[COL.dm] as HTMLElement;
+    expect(visible(cell)).toBe("100bps");
+    expect(cell.querySelector("[title]")?.getAttribute("title")).toBe(SMALL_GROUP);
+    expect(cell.textContent).toContain(SMALL_GROUP);
+    fireEvent.click(within(row).getByRole("button", { name: "Open Issuer A panel" }));
+    expect(await reason()).toEqual({ value: "100bps", note: SMALL_GROUP });
+  });
+
+  it("a 3–5 year instrument whose market file gives no DM is not called a small group", async () => {
+    serve(
+      build(["a", "b", "c"], [], {
+        instruments: [
+          instrument("a", 1),
+          instrument("b", 2, dm("110")),
+          instrument("c", 3, dm("120")),
+        ],
+      }),
+    );
+    render(<Coverage />);
+    const row = await rowOf("Issuer A");
+    fireEvent.click(within(row).getByRole("button", { name: "Open Issuer A panel" }));
+    const { note } = await reason();
+    expect(note).toBe("The market file gives no DM for this instrument.");
+  });
+});
+
+describe("R16-36: a Trend card with fewer than three points draws figures as text", () => {
+  const cardOf = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Trend" }));
+    return (await screen.findByRole("link", { name: "Issuer A" })).closest("li") as HTMLElement;
+  };
+
+  it("one point: the compact period and the figure as text, no chart", async () => {
+    serve(build(["a"], [fact("a", NET, "4.50", "x")]));
+    render(<Coverage />);
+    const card = await cardOf();
+    expect(card.querySelector("svg")).toBeNull();
+    expect(card.querySelector("polyline")).toBeNull();
+    expect(card.textContent).toBe("Issuer AFY244.50x");
+  });
+
+  it("two points: both as text in period order, no line", async () => {
+    serve(
+      build(
+        ["a"],
+        [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x", "FY2024")],
+      ),
+    );
+    render(<Coverage />);
+    const card = await cardOf();
+    expect(card.querySelector("svg")).toBeNull();
+    expect(card.textContent).toBe("Issuer AFY235.00xFY244.50x");
+  });
+
+  it("three points are still a chart: a line and a labelled image", async () => {
+    serve(
+      build(
+        ["a"],
+        [
+          fact("a", NET, "5.00", "x", "FY2022", null),
+          fact("a", NET, "4.80", "x", "FY2023", null),
+          fact("a", NET, "4.50", "x", "FY2024"),
+        ],
+      ),
+    );
+    render(<Coverage />);
+    const card = await cardOf();
+    expect(card.querySelector("polyline")).not.toBeNull();
+    expect(within(card).getByRole("img")).toBeTruthy();
+  });
+});
+
+describe("R16-37: focusing a control in the grid's scroll box scrolls it clear", () => {
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it("calls scrollIntoView with nearest block and inline on the focused control", async () => {
+    const calls: { node: Element; options: unknown }[] = [];
+    Element.prototype.scrollIntoView = function (this: Element, options?: unknown) {
+      calls.push({ node: this, options });
+    };
+    serve(build(["a"], [fact("a", NET, "4.00", "x")]));
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    const sort = within(screen.getByRole("region", { name: "Coverage grid" })).getByRole("button", {
+      name: "Net lev",
+    });
+    sort.focus();
+    expect(calls).toEqual([{ node: sort, options: { block: "nearest", inline: "nearest" } }]);
+  });
+
+  it("does not scroll when the scroll box itself takes focus", async () => {
+    let called = 0;
+    Element.prototype.scrollIntoView = () => {
+      called += 1;
+    };
+    serve(build(["a"], [fact("a", NET, "4.00", "x")]));
+    render(<Coverage />);
+    await rowOf("Issuer A");
+    screen.getByRole("region", { name: "Coverage grid" }).focus();
+    expect(called).toBe(0);
+  });
+});
+
+describe("The scatter caption agrees in number", () => {
+  it("says 1 of 4 issuers has both figures", async () => {
+    serve(
+      build(["a", "b", "c", "d"], [fact("a", NET, "4.00", "x")], {
+        instruments: [instrument("a", 1, dm("200"))],
+      }),
+    );
+    render(<Coverage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Scatter" }));
+    expect(
+      await screen.findByText(
+        "1 of 4 issuers has both figures; 3 missing a figure; a scatter needs three",
+      ),
+    ).toBeTruthy();
   });
 });

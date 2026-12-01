@@ -4,9 +4,11 @@ import { displayNumber } from "@/utils/displayNumber";
 import { compareDecimal, readDecimal } from "@/utils/decimalText";
 import { cx } from "@/utils/cx";
 import { AgencyMark } from "./AgencyMark";
+import { scrollClear } from "./scrollClear";
 import {
   agencyOf,
   columnStats,
+  dmReason,
   instrumentsOf,
   LIQUIDITY,
   marketPosition,
@@ -92,19 +94,40 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
       return <Missing why={missingWhy(data, row, column.field)} />;
     }
     if (column.id === "issuer") {
-      return run ? (
-        <a
-          href={`/report/${encodeURIComponent(run.folder)}`}
-          title={row.issuer.name}
-          className="font-medium text-text-link hover:underline"
-          onClick={(event) => {
-            event.stopPropagation();
-          }}
-        >
-          <span className="cs-cov-clamp">{row.issuer.name}</span>
-        </a>
-      ) : (
-        row.issuer.name
+      // R16-34: the open-panel control sits in this pinned cell, so handing focus back to it never scrolls the grid sideways.
+      const on = selected === row.issuer.key;
+      return (
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0">
+            {run ? (
+              <a
+                href={`/report/${encodeURIComponent(run.folder)}`}
+                title={row.issuer.name}
+                className="font-medium text-text-link hover:underline"
+                onClick={(event) => {
+                  event.stopPropagation();
+                }}
+              >
+                <span className="cs-cov-clamp">{row.issuer.name}</span>
+              </a>
+            ) : (
+              row.issuer.name
+            )}
+          </span>
+          <button
+            type="button"
+            className="cs-cov-open"
+            aria-label={`Open ${row.issuer.name} panel`}
+            aria-pressed={on}
+            data-open-panel={row.issuer.key}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelect(row.issuer.key);
+            }}
+          >
+            <ChevronRight className="size-4" aria-hidden="true" />
+          </button>
+        </div>
       );
     }
     if (column.id === "rating") {
@@ -129,9 +152,12 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     if (column.measure === "dm") {
       const held = threeYear(instrumentsOf(data.market, row.issuer.key));
       const place = held ? marketPosition(instruments, held, "dm") : null;
+      // R16-35: where no mark is drawn the cell says why, as the panel does.
+      const why = dmReason(held, place);
       return (
-        <span className="inline-flex items-baseline justify-end gap-1.5">
+        <span className="inline-flex items-baseline justify-end gap-1.5" title={why ?? undefined}>
           {shown.text}
+          {why && <span className="sr-only">{why}</span>}
           {place && (
             <span className="cs-cov-position" title={place.text}>
               <span aria-hidden="true">{MARK[place.sign > 0 ? "above" : place.sign < 0 ? "below" : "at"]}</span>
@@ -187,11 +213,11 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     }
     if (column.id === "news") {
       const entry = data.news && Object.hasOwn(data.news, row.issuer.key) ? data.news[row.issuer.key] : undefined;
-      // R16-29: a Signal store failure is not "no linked issuer"; the dash says so to the pointer and the reader.
+      // R16-29 / R16-33: a Signal store failure is not "no linked issuer"; the cell says "unavailable".
       if (!entry && data.newsError)
         return (
-          <span role="img" title={data.newsError} aria-label={data.newsError}>
-            –
+          <span role="img" title={data.newsError} aria-label={data.newsError} className="text-text-tertiary">
+            unavailable
           </span>
         );
       if (!entry) return shown.text;
@@ -214,6 +240,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
       // The box scrolls sideways: it is named and reachable from the keyboard (DESIGN.md render check).
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
+      onFocus={scrollClear}
     >
       <table className="cs-cov-table">
         <thead>
@@ -240,9 +267,6 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
                 </th>
               );
             })}
-            <th scope="col">
-              <span className="sr-only">Details</span>
-            </th>
           </tr>
         </thead>
         <tbody>
@@ -278,21 +302,6 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
                     </td>
                   );
                 })}
-                <td className="text-right">
-                  <button
-                    type="button"
-                    className="cs-cov-open"
-                    aria-label={`Open ${row.issuer.name} panel`}
-                    aria-pressed={on}
-                    data-open-panel={row.issuer.key}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onSelect(row.issuer.key);
-                    }}
-                  >
-                    <ChevronRight className="size-4" aria-hidden="true" />
-                  </button>
-                </td>
               </tr>
             );
           })}

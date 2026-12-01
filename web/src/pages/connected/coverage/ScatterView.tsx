@@ -3,6 +3,7 @@ import { displayNumber } from "@/utils/displayNumber";
 import { decimalText, readDecimal } from "@/utils/decimalText";
 import { cx } from "@/utils/cx";
 import { groupStats } from "./cohort";
+import { scrollClear } from "./scrollClear";
 import { useWidth } from "./useWidth";
 import { compare, fitLine, type Dec, type Fit } from "./coverageMath";
 import {
@@ -128,6 +129,7 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
       // The box scrolls sideways: it is named and reachable from the keyboard (DESIGN.md render check).
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
+      onFocus={scrollClear}
     >
     <table className="cs-cov-table">
       <thead>
@@ -200,7 +202,7 @@ export function ScatterView({ data, rows }: { data: Reply; rows: readonly Row[] 
         <p className="text-small text-text-secondary">
           {few && total === rows.length
             ? `${String(total)} ${total === 1 ? "issuer has" : "issuers have"} both figures`
-            : `${String(total)} of ${String(rows.length)} issuers have both figures`}
+            : `${String(total)} of ${String(rows.length)} ${total === 1 ? "issuers has" : "issuers have"} both figures`}
           {total > points.length ? `; ${String(points.length)} plotted, ${String(total - points.length)} in another unit` : ""}
           {rows.length > total ? `; ${String(rows.length - total)} missing a figure` : ""}
           {few ? `; a scatter needs ${NEEDS}` : ""}

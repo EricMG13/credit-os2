@@ -3,6 +3,7 @@ import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { fieldUnits, trend, type Fact } from "../coverageData";
 import { dec } from "./coverageMath";
+import { scrollClear } from "./scrollClear";
 import { dataFields, F_NET, fieldNames, type Reply, type Row } from "./model";
 
 /** Drawn at 1:1 inside a 300px card, so chart text keeps the size the page sets. */
@@ -92,35 +93,49 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
                 >
                   {item.name}
                 </a>
-                <svg width={W} height={H} viewBox={`0 0 ${String(W)} ${String(H)}`} role="img" aria-label={`${item.name}, ${label}, ${have.map(({ fact }) => `${periodLabel(fact.period ?? "")} ${draw(fact, unit)}`).join(", ")}`}>
-                  <line x1={PAD.left} x2={W - PAD.right} y1={H - PAD.bottom} y2={H - PAD.bottom} className="cs-cov-grid" />
-                  {drawn.ordered && have.length > 1 && (
-                    <polyline
-                      className="cs-cov-trend"
-                      points={have.map(({ fact, index }) => `${String(x(index))},${String(y(fact.at ?? 0))}`).join(" ")}
-                    />
-                  )}
-                  {have.map(({ fact, index }) => (
-                    <circle key={fact.line} cx={x(index)} cy={y(fact.at ?? 0)} r={3.5} className="cs-cov-dot" />
-                  ))}
-                  {[first, last].map((end, at) =>
-                    end && (at === 0 || end !== first) ? (
-                      <text key={at} x={x(end.index)} y={y(end.fact.at ?? 0) - 8} textAnchor={at === 0 ? "start" : "end"} className="cs-cov-tick">
-                        {draw(end.fact, unit)}
+                {have.length === 0 ? (
+                  <p className="text-small text-text-secondary">No single figure for any period.</p>
+                ) : have.length < 3 ? (
+                  // R16-36 / DESIGN.md: fewer than three marks is a figure, not a chart. Compact period and figure, none clipped.
+                  <dl className="m-0 flex flex-col gap-1 text-small">
+                    {have.map(({ fact }) => (
+                      <div key={fact.line} className="flex items-baseline justify-between gap-3">
+                        <dt className="text-text-secondary">{periodLabel(fact.period ?? "")}</dt>
+                        <dd className="m-0 font-medium tabular-nums">{draw(fact, unit)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : (
+                  <svg width={W} height={H} viewBox={`0 0 ${String(W)} ${String(H)}`} role="img" aria-label={`${item.name}, ${label}, ${have.map(({ fact }) => `${periodLabel(fact.period ?? "")} ${draw(fact, unit)}`).join(", ")}`}>
+                    <line x1={PAD.left} x2={W - PAD.right} y1={H - PAD.bottom} y2={H - PAD.bottom} className="cs-cov-grid" />
+                    {drawn.ordered && have.length > 1 && (
+                      <polyline
+                        className="cs-cov-trend"
+                        points={have.map(({ fact, index }) => `${String(x(index))},${String(y(fact.at ?? 0))}`).join(" ")}
+                      />
+                    )}
+                    {have.map(({ fact, index }) => (
+                      <circle key={fact.line} cx={x(index)} cy={y(fact.at ?? 0)} r={3.5} className="cs-cov-dot" />
+                    ))}
+                    {[first, last].map((end, at) =>
+                      end && (at === 0 || end !== first) ? (
+                        <text key={at} x={x(end.index)} y={y(end.fact.at ?? 0) - 8} textAnchor={at === 0 ? "start" : "end"} className="cs-cov-tick">
+                          {draw(end.fact, unit)}
+                        </text>
+                      ) : null,
+                    )}
+                    {first && (
+                      <text x={x(first.index)} y={H - 6} textAnchor="start" className="cs-cov-tick">
+                        {periodLabel(first.fact.period ?? "")}
                       </text>
-                    ) : null,
-                  )}
-                  {first && (
-                    <text x={x(first.index)} y={H - 6} textAnchor="start" className="cs-cov-tick">
-                      {periodLabel(first.fact.period ?? "")}
-                    </text>
-                  )}
-                  {last && last !== first && (
-                    <text x={x(last.index)} y={H - 6} textAnchor="end" className="cs-cov-tick">
-                      {periodLabel(last.fact.period ?? "")}
-                    </text>
-                  )}
-                </svg>
+                    )}
+                    {last && last !== first && (
+                      <text x={x(last.index)} y={H - 6} textAnchor="end" className="cs-cov-tick">
+                        {periodLabel(last.fact.period ?? "")}
+                      </text>
+                    )}
+                  </svg>
+                )}
               </li>
             );
           })}
@@ -136,6 +151,7 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
             // The box scrolls sideways: it is named and reachable from the keyboard (DESIGN.md render check).
             // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
             tabIndex={0}
+            onFocus={scrollClear}
           >
             <table className="cs-cov-table">
               <thead>

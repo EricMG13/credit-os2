@@ -6,6 +6,7 @@ import { AgencyMark } from "./AgencyMark";
 import {
   agenciesOf,
   columnStats,
+  dmReason,
   F_COVER,
   LIQUIDITY,
   shownIn,
@@ -292,7 +293,7 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
               <span className="text-small text-text-secondary">3Y DM</span>
               <span className="font-medium tabular-nums">{held ? marketDrawn(held.dm) : "–"}</span>
             </div>
-            <p className="text-caption text-text-secondary">{place ? place.text : "No market group of three to compare with."}</p>
+            <p className="text-caption text-text-secondary">{place ? place.text : dmReason(held, place)}</p>
           </li>
         </ul>
       </section>

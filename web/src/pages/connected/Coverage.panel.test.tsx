@@ -996,14 +996,10 @@ describe("B7: Trend opens on the most common unit", () => {
     render(<Coverage />);
     fireEvent.click(await screen.findByRole("button", { name: "Trend" }));
     fireEvent.change(await screen.findByLabelText("Measure"), { target: { value: REVENUE } });
-    const panels = screen
-      .getAllByRole("img")
-      .map((item) => item.getAttribute("aria-label") ?? "")
-      .filter((label) => label.includes("revenue"));
-    expect(panels.map((label) => label.split(",")[0])).toEqual([
-      "Issuer A",
-      "Issuer B",
-      "Issuer C",
-    ]);
+    // R16-36: a card with one point draws its figure as text, not as an img; read the cards by their link.
+    const cards = [...document.querySelectorAll(".cs-cov-multiples > li a")].map(
+      (item) => item.textContent,
+    );
+    expect(cards).toEqual(["Issuer A", "Issuer B", "Issuer C"]);
   });
 });

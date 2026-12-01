@@ -131,6 +131,20 @@ export function threeYear(instruments: readonly MarketInstrument[]): MarketInstr
   return same.sort(bySenior)[0] ?? null;
 }
 
+/**
+ * R16-35: why a 3Y DM carries no mark against a market group, in the words the grid's cell and the panel share.
+ * `held` is the issuer's 3Y instrument, `place` its position over the group (null where there is none to draw).
+ * Null where a mark is drawn, so nothing is explained that is not missing.
+ */
+export function dmReason(
+  held: MarketInstrument | null,
+  place: { text: string } | null,
+): string | null {
+  if (!held) return "No 3–5 year instrument for this issuer.";
+  if (marketText(held.dm, "dm") === null) return "The market file gives no DM for this instrument.";
+  return place ? null : "No market group of three to compare with.";
+}
+
 export type Measure = "dm" | "spread" | "yield";
 export const MEASURES: readonly { id: Measure; label: string }[] = [
   { id: "dm", label: "3Y DM" },

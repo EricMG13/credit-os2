@@ -131,10 +131,9 @@ function Legend({ market }: { market: Market | null | undefined }) {
         debt under {pc(fh)}
       </li>
       <li>△ above · ▽ below · ○ at the group median (computed; three or more)</li>
-      <li>3Y DM marks count instruments, not issuers</li>
-      <li>An instrument is set against its seniority, tenor, bucket, currency</li>
-      <li>Δ = the change from a year earlier, computed; green better, red worse.</li>
-      <li>▲ ▼ mark a Δ only; a money Δ shows growth, any other its difference</li>
+      <li>3Y DM marks count instruments (seniority, tenor, bucket, currency)</li>
+      <li>Δ = the change from a year earlier, computed; green better, orange worse</li>
+      <li>▲ ▼ ● mark a Δ only (● no change); money shows growth, else difference</li>
       <li>c = computed: composite rating; liquidity = cash + undrawn facilities</li>
     </ul>
   );
@@ -314,9 +313,12 @@ function Dashboard({ data: served }: { data: Reply }) {
         </div>
         <AsOf market={data.market} error={data.marketError} />
         {data.newsError && (
+          // R16-33: styled as the stale pill; the reply's own words stay on the News cells, the panel and the rail.
           <p role="status" className="cs-cov-asof">
-            <AlertTriangle className="size-4" aria-hidden="true" />
-            {data.newsError}
+            <span className="cs-cov-stale" title={data.newsError}>
+              <AlertTriangle className="size-4" aria-hidden="true" />
+              News unavailable: News column and 7-day filter off
+            </span>
           </p>
         )}
         <label className="cs-cov-search">
