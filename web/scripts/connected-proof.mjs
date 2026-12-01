@@ -1727,7 +1727,7 @@ async function checkFinishedReport(page, open, scriptRequests, channel, run) {
   );
   const report = page.locator("main");
   await report.getByText("Full credit assessment", { exact: true }).waitFor();
-  await report.getByText("As of 31 March 2025", { exact: true }).waitFor();
+  await report.getByText("As of 31 Mar 2025", { exact: true }).waitFor();
   await report
     .getByText("The synthetic issuer shows one observed item.", { exact: false })
     .first()
