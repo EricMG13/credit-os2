@@ -71,23 +71,97 @@ def _request_effort(body: dict[str, Any]) -> str:
     return str(body.get("effort", "high"))
 
 
+HOSTED_TOOL_TYPES = frozenset(
+    {
+        "web_search",
+        "web_search_preview",
+        "file_search",
+        "computer",
+        "computer_use_preview",
+        "code_interpreter",
+        "mcp",
+        "local_shell",
+    }
+)
+
+# Conservative provider framing (system prompt, tool framing) counted against the input
+# bound on top of the visible bytes, so the reservation covers the whole billed context.
+FRAMING_OVERHEAD_TOKENS = 512
+
+MEDIA_KEYS = ("input_image", "input_file", "file_id", "image_url", "file_url", "file_data")
+
+
 def _refusal(body: dict[str, Any]) -> str | None:
     """A reason the request is not billable by the approved policy, or ``None``.
 
-    Tool definitions are local and are counted toward the input byte bound below, so a
-    non-empty ``tools`` list is priced, not refused. Streaming is settled from the
-    ``response.completed`` event. Only context the pinned price plainly cannot cover is
-    refused before any upstream byte.
+    Tool definitions are local and counted toward the input byte bound; streaming is
+    settled from the ``response.completed`` event. Only context the pinned price plainly
+    cannot cover is refused before any upstream byte.
     """
     if body.get("conversation") is not None:
         return "conversation carry is not priced by the approved metered policy"
     if body.get("previous_response_id") is not None:
         return "previous_response_id is not priced by the approved metered policy"
-    if body.get("include"):
-        return "include is not priced by the approved metered policy"
+    include = body.get("include")
+    if include and include != ["reasoning.encrypted_content"]:
+        return "include requests an unsupported or unpriced output field"
+    if body.get("store"):
+        return "store is not priced by the approved metered policy"
     reasoning = body.get("reasoning")
     if reasoning is not None and (not isinstance(reasoning, dict) or set(reasoning) - {"effort"}):
         return "reasoning options beyond effort are not priced by the approved metered policy"
+    return _tool_refusal(body.get("tools")) or _input_refusal(body.get("input"))
+
+
+def _tool_refusal(tools: object) -> str | None:
+    if tools is None:
+        return None
+    if not isinstance(tools, list):
+        return "tools must be a list"
+    for tool in tools:
+        if not isinstance(tool, dict):
+            return "each tool must be an object"
+        if tool.get("type") == "function":
+            if not isinstance(tool.get("name"), str) or not tool["name"]:
+                return "function tools must carry a name"
+            continue
+        if tool.get("type") in HOSTED_TOOL_TYPES:
+            return "hosted tools are not approved by the metered policy"
+        return f"tool type {tool.get('type')!r} is not an approved local function"
+    return None
+
+
+def _input_refusal(input_field: object) -> str | None:
+    def scan(value: object) -> str | None:
+        if isinstance(value, dict):
+            if any(key in value for key in MEDIA_KEYS):
+                return "remote media or stored-file references are not priced by the metered policy"
+            for item in value.values():
+                refused = scan(item)
+                if refused:
+                    return refused
+            return None
+        if isinstance(value, list):
+            for item in value:
+                refused = scan(item)
+                if refused:
+                    return refused
+            return None
+        return None
+
+    if isinstance(input_field, str):
+        return None
+    if not isinstance(input_field, list):
+        return "input must be a string or a message list"
+    for item in input_field:
+        if not isinstance(item, dict):
+            return "input items must be objects"
+        refused = scan(item)
+        if refused:
+            return refused
+        itype = item.get("type")
+        if itype not in (None, "message", "input_text", "function_call_output"):
+            return f"input type {itype!r} is not priced by the metered policy"
     return None
 
 
@@ -160,9 +234,10 @@ def handle_responses(
         billable["instructions"] = body["instructions"]
     if body.get("tools") is not None:
         billable["tools"] = body["tools"]  # local tool definitions are serialized input
-    if len(json.dumps(billable).encode()) > max_input_tokens:
+    if len(json.dumps(billable).encode()) + FRAMING_OVERHEAD_TOKENS > max_input_tokens:
         # A token is at least one byte, so the byte count is a guaranteed upper bound on
-        # the input token count; refuse anything that cannot fit the approved ceiling.
+        # the visible token count; add provider framing overhead and refuse anything that
+        # cannot fit the approved ceiling.
         return 403, {"error": "request context exceeds the approved data bound"}
 
     outgoing: dict[str, Any] = dict(body)
