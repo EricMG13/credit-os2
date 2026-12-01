@@ -5,8 +5,10 @@ from __future__ import annotations
 import gzip
 import ipaddress
 import json
+import logging
 import os
 import re
+import sqlite3
 import sys
 import threading
 from collections.abc import Iterator, Mapping
@@ -48,6 +50,7 @@ from . import (
     auth_routes,
     coverage,
     deliverables,
+    library_cards,
     market,
     portfolio,
     run_activity,
@@ -55,9 +58,9 @@ from . import (
     signal_host,
     sources,
 )
-from . import library_cards
 from .library_cards import lead_summary, not_assessable_modules
 
+_LOG = logging.getLogger(__name__)
 PROJECT = Path(__file__).resolve().parent.parent
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
 RUN_PAGE = re.compile(rf"/run/{RUN_ID.pattern}/?")
@@ -139,6 +142,24 @@ def _report_metadata(workspace: dict[str, Any], record: dict[str, Any], key: str
 LIBRARY_PATH = "/connected/library"
 
 
+def _library_news(signal_root: Path | None, library: list[Any]) -> dict[str, Any] | None:
+    """News by Library key, or None where there is none to show.
+
+    Documented fail-open: a Signal store that cannot be read (``sqlite3.Error``, ``OSError``) costs
+    the shelf its news counts only. The reply then carries no ``news`` key, so no row draws a count
+    (never zero), and the cause is logged as a warning. Any other error is a defect and propagates.
+    """
+    try:
+        return screens.signal_news(signal_root, library, datetime.now(UTC))
+    except (sqlite3.Error, OSError) as error:
+        _LOG.warning(
+            "Library news left out: Signal's store could not be read (%s: %s)",
+            type(error).__name__,
+            error,
+        )
+        return None
+
+
 def _library_index(layout: Layout, signal_root: Path | None = None) -> http_base.Reply:
     snapshot = admission.published(layout)
     if snapshot is None:
@@ -163,12 +184,8 @@ def _library_index(layout: Layout, signal_root: Path | None = None) -> http_base
         "preview": visible.get("preview"),
     }
     # News by Library key where Signal holds a store (live mode); no store, no `news` key.
-    answers = signal_root is not None and (signal_root / "signal" / "signal.db").is_file()
-    news = (
-        screens.signal_news(signal_root, _library_issuers(layout), datetime.now(UTC))
-        if answers
-        else None
-    )
+    library = screens.library_issuers(market.issuer_identities(visible, None))
+    news = _library_news(signal_root, library)
     return http_base.Reply(
         200, library_cards.with_news(payload, news), {"Cache-Control": "no-store"}
     )

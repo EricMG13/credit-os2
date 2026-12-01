@@ -6,9 +6,11 @@ import json
 from typing import Any
 
 import pytest
+from signal_app import Live
 
 from deploy_workflow.inbox.layout import Layout
 from react_frontend import _library_index, library_cards
+from tests.test_react_frontend_signal import call
 
 
 def publication(
@@ -467,3 +469,51 @@ def test_library_reply_has_no_news_for_an_unlinked_issuer_or_without_a_store(
     assert _library_index(layout, signal_root).body["news"] == {}
     assert "news" not in _library_index(layout, tmp_path / "no-store").body
     assert "news" not in _library_index(layout).body
+
+
+# R18 branch fix round: an unreadable Signal store costs the shelf its news counts, not the shelf.
+def test_library_reply_survives_a_signal_store_that_is_not_a_database(
+    tmp_path: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    layout = publication(tmp_path / "pub", [("CP-2", "Stable.")])
+    signal_root = tmp_path / "sig"
+    (signal_root / "signal").mkdir(parents=True)
+    (signal_root / "signal" / "signal.db").write_bytes(b"not a sqlite database" * 64)
+    with caplog.at_level("WARNING", logger="react_frontend"):
+        reply = _library_index(layout, signal_root)
+    assert reply.status == 200
+    assert "case-key" in reply.body["workspace"]["runs"]
+    assert "news" not in reply.body  # absent, never an empty or zero count
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert "DatabaseError" in caplog.records[0].getMessage()
+
+
+def test_library_reply_does_not_hide_an_error_that_is_not_a_store_error(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import react_frontend
+
+    def broken(*_: Any) -> None:
+        raise ValueError("a defect, not a store problem")
+
+    monkeypatch.setattr(react_frontend.screens, "signal_news", broken)
+    layout = publication(tmp_path / "pub", [("CP-2", "Stable.")])
+    signal_root = tmp_path / "sig"
+    _signal_store(signal_root, "issuer", stories=1)
+    with pytest.raises(ValueError, match="a defect"):
+        _library_index(layout, signal_root)
+
+
+def test_library_route_over_http_carries_news_from_the_signal_store(tmp_path: Any) -> None:
+    signal_root = tmp_path / "sig"
+    _signal_store(signal_root, "issuer", stories=3)
+    with Live(signal_root) as app:
+        served = publication(tmp_path / "pub", [("CP-2", "Stable.")])
+        target = app.server.scheduler.layout.engine / "library"
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "data.js").write_bytes((served.engine / "library" / "data.js").read_bytes())
+        status, raw, _ = call(app.server, "/connected/library")
+    body = json.loads(raw)
+    assert status == 200
+    assert body["news"]["issuer"]["count7d"] == 3
+    assert "case-key" in body["workspace"]["runs"]
