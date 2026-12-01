@@ -7,6 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
+import time
+import traceback
+import zipfile
 from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
@@ -249,3 +253,179 @@ def test_a_tab_that_never_had_rows_is_not_kept():
     second = parse_rv_book(_book(a=[["note"]]), read_at=TWO)
     merged = merge_last_good(first, second)
     assert merged.tab("a").kept is False and merged.header_changes() == ()
+
+
+# --- fix round 1: hostile and unusual workbooks, built as raw parts -------------------------------
+
+NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+RNS = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+PACKAGE = "http://schemas.openxmlformats.org/package/2006/relationships"
+STYLES = (
+    f"<styleSheet {NS}><cellXfs>"
+    '<xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="10"/></cellXfs></styleSheet>'
+)
+HEADS = list(ISSUER_HEADERS)
+
+
+def column(n: int) -> str:
+    name = ""
+    while n:
+        n, rest = divmod(n - 1, 26)
+        name = chr(65 + rest) + name
+    return name
+
+
+def text_cell(ref: str, text: str) -> str:
+    return f'<c r="{ref}" t="inlineStr"><is><t>{text}</t></is></c>'
+
+
+def raw_row(number: int, texts: list[str]) -> str:
+    cells = "".join(text_cell(f"{column(i + 1)}{number}", t) for i, t in enumerate(texts) if t)
+    return f'<row r="{number}">{cells}</row>'
+
+
+def raw_book(data: str, *, method: int = zipfile.ZIP_DEFLATED) -> bytes:
+    buffer = BytesIO()
+    sheets = '<sheets><sheet name="t" sheetId="1" r:id="rId1"/></sheets>'
+    rel = '<Relationship Id="rId1" Type="ws" Target="worksheets/sheet1.xml"/>'
+    with zipfile.ZipFile(buffer, "w", method) as parts:
+        parts.writestr("[Content_Types].xml", "<Types/>")
+        parts.writestr("xl/workbook.xml", f"<workbook {NS} {RNS}>{sheets}</workbook>")
+        parts.writestr(
+            "xl/_rels/workbook.xml.rels", f'<Relationships xmlns="{PACKAGE}">{rel}</Relationships>'
+        )
+        parts.writestr(
+            "xl/worksheets/sheet1.xml", f"<worksheet {NS}><sheetData>{data}</sheetData></worksheet>"
+        )
+        parts.writestr("xl/styles.xml", STYLES)
+    return buffer.getvalue()
+
+
+def styled_row(letter: str, lexeme: str, style: int) -> bytes:
+    body = text_cell("B2", "Acme") + f'<c r="{letter}2" s="{style}"><v>{lexeme}</v></c>'
+    return raw_book(raw_row(1, HEADS) + f'<row r="2">{body}</row>')
+
+
+def first_row(raw: bytes) -> Any:
+    return parse_rv_book(raw, read_at=ONE).tab("t").rows[0]
+
+
+@pytest.mark.parametrize(
+    ("letter", "style"), [("N", 1), ("A", 1), ("Q", 1), ("Q", 2), ("L", 2), ("A", 2)]
+)
+@pytest.mark.parametrize(
+    "lexeme", ["1E+999999999999999999", "1E+1000000", "1E+9999999999999999999"]
+)
+def test_a_huge_exponent_in_a_date_or_percent_cell_is_not_supplied_and_fast(
+    letter: str, style: int, lexeme: str
+):
+    started = time.perf_counter()
+    row = first_row(styled_row(letter, lexeme, style))
+    assert time.perf_counter() - started < 2
+    expected = RvValue(lexeme) if letter == "A" else RvValue(None, token=lexeme)
+    assert [v for v in row.values.values() if lexeme in (v.value, v.token)] == [expected]
+
+
+def test_a_corrupted_lzma_member_raises_market_file_error():
+    raw = raw_book(raw_row(1, HEADS), method=zipfile.ZIP_LZMA)
+    info = zipfile.ZipFile(BytesIO(raw)).getinfo("xl/worksheets/sheet1.xml")
+    at = info.header_offset
+    start = at + 30 + int.from_bytes(raw[at + 26 : at + 28], "little")
+    start += int.from_bytes(raw[at + 28 : at + 30], "little")
+    bad = bytearray(raw)
+    for i in range(4):
+        bad[start + 9 + i] ^= 0xA5
+    with pytest.raises(MarketFileError):
+        parse_rv_book(bytes(bad), read_at=ONE)
+
+
+def test_a_cell_reference_that_is_not_ascii_raises_market_file_error():
+    raw = raw_book('<row r="1"><c r="ß1" t="inlineStr"><is><t>x</t></is></c></row>')
+    with pytest.raises(MarketFileError):
+        parse_rv_book(raw, read_at=ONE)
+
+
+def test_many_header_rows_with_data_between_read_within_a_small_budget():
+    rows = []
+    for block in range(1000):
+        top = block * 21 + 1
+        rows.append(raw_row(top, ["Rating", "# Issuers", "Bid"]))
+        rows.extend(raw_row(top + k, ["Ba2", "4", "99.5"]) for k in range(1, 21))
+    raw = raw_book("".join(rows))
+    started = time.perf_counter()
+    tab = parse_rv_book(raw, read_at=ONE).tab("t")
+    assert time.perf_counter() - started < 2
+    assert len(tab.sector_averages) == 1000
+    assert all(len(block.rows) == 20 for block in tab.sector_averages)
+
+
+def test_a_very_long_cell_is_not_case_folded_as_a_header_candidate(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from deploy_vii.inputs import portfolio_export
+
+    lengths: list[int] = []
+    original = portfolio_export.folded
+
+    def spy(text: str) -> str:
+        lengths.append(len(text))
+        return original(text)
+
+    monkeypatch.setattr(portfolio_export, "folded", spy)
+    parse_rv_book(raw_book(raw_row(1, ["x" * 50_000, "Bid"])), read_at=ONE)
+    assert lengths and max(lengths) < 1000
+
+
+def test_a_block_beside_the_table_does_not_cut_it_short():
+    rows = [WRITTEN + [None] * 3]
+    for k in range(10):
+        rows.append([{**SAMPLE, "Company": f"C{k}"}.get(name) for name in WRITTEN] + [None] * 3)
+    rows[5] = rows[5][:-3] + [None, "Index", "Index ID"]
+    tab = parse_rv_book(mini({"tab": rows}), read_at=ONE).tab("tab")
+    assert tab.result == READ and len(tab.rows) == 10
+    assert len(tab.index_statistics) == 1
+
+
+def test_a_kept_tab_that_became_a_peer_layout_is_listed():
+    first = parse_rv_book(_book(a=table(SAMPLE)), read_at=ONE)
+    peers = [["Group", "Company", "Bloomberg ID", "Loan Type", "Ratings", "Size", "Bid"]]
+    merged = merge_last_good(first, parse_rv_book(_book(a=peers), read_at=TWO))
+    assert merged.header_changes() == ("header changed: a, peer layout: not read",)
+
+
+def test_a_not_available_token_may_carry_dots_but_not_a_slash():
+    dotted = first_row(
+        raw_book(
+            raw_row(1, HEADS)
+            + raw_row(2, ["", "", "", "", "", "", "", "", "", "", "#N/A Requesting Data..."])
+        )
+    )
+    assert dotted.values["Rating"] == RvValue(None, token="#N/A Requesting Data...")
+    slashed = one_row(Ratings="#N/A N/A / B-")
+    assert parse_rv_book(slashed, read_at=ONE).tab("tab").rows[0].values["Rating"] == RvValue(
+        "#N/A N/A / B-"
+    )
+
+
+def test_a_suffix_that_only_casefolds_to_xlsx_is_refused(tmp_path: Path):
+    path = tmp_path / "book.xlſx"
+    path.write_bytes(b"x")
+    with pytest.raises(MarketFileError):
+        market_file.validate_rv_book_path(path)
+
+
+def test_a_hard_linked_workbook_is_refused(tmp_path: Path):
+    real = build_rv_book(tmp_path / "real.xlsx")
+    twin = tmp_path / "twin.xlsx"
+    os.link(real, twin)
+    with pytest.raises(MarketFileError, match="links") as refused:
+        market_file.validate_rv_book_path(twin)
+    assert str(tmp_path) not in str(refused.value)
+    with pytest.raises(MarketFileError):
+        read_rv_book(twin, read_at=ONE)
+
+
+def test_a_failed_read_leaves_no_path_in_the_formatted_chain(tmp_path: Path):
+    with pytest.raises(MarketFileError) as refused:
+        read_rv_book(tmp_path / "absent.xlsx", read_at=ONE)
+    assert str(tmp_path) not in "".join(traceback.format_exception(refused.value))
