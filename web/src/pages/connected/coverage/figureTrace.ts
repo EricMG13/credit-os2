@@ -1,14 +1,18 @@
 // S6-Q31: the sources of a Coverage figure, for the kit's trace drawer. One citation per plotted fact
 // (its own output, text and hash), a gap citing its stated reason, a market point citing the market read.
 // Nothing is computed or invented: what a fact does not state stays null.
-import { localTrace, type SourcedTrace, type TraceCitation } from "@/pages/library/parts/TraceParts";
+import {
+  localTrace,
+  type SourcedTrace,
+  type TraceCitation,
+} from "@/pages/library/parts/TraceParts";
 import type { Coverage, Fact } from "../coverageData";
 import type { Measure } from "./model";
 
 type Instrument = NonNullable<Coverage["market"]>["instruments"][number];
 
 /** How a reader names an issuer key and a field id; where none is given the written key and id are the label. */
-export type FigureNames = {
+type FigureNames = {
   issuer?: (key: string) => string;
   field?: (id: string) => string;
 };
@@ -58,5 +62,8 @@ export function figureTrace(
       },
     ];
   });
-  return { ...localTrace(title, {}), citations: [...facts.map((fact) => factCitation(fact, names)), ...market] };
+  return {
+    ...localTrace(title, {}),
+    citations: [...facts.map((fact) => factCitation(fact, names)), ...market],
+  };
 }
