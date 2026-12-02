@@ -2280,11 +2280,10 @@ STEP_IDS = (STEP_ID,)
 SCHEMAS: Mapping[str, type[Contract]] = {STEP_ID: DecisionLedgerSubmission}
 SUBMISSION_INPUT = STEP_ID.replace("_", "-") + "-submission"  # the tail input id of a settled head
 NOT_AN_OBJECT = "(root): the payload is not a JSON object"
-THESIS_OPTIONAL = (
-    "exit_trigger",
-    "expected_spread_return",
-    "expected_rating_path",
-    "expected_hold",
+THESIS_OPTIONAL: tuple[str, ...] = tuple(
+    name
+    for name, field in Thesis.model_fields.items()
+    if field.annotation is ThesisField and name not in THESIS_REQUIRED
 )
 
 
