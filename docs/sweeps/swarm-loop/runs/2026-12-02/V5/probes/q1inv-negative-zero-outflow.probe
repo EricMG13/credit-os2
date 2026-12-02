@@ -1,0 +1,37 @@
+"""A zero outflow amount must stay zero ("never -0"): model_interface documents it and
+model/_cells.no_negative_zero ("a negative zero is zero") supplies it. Synthetic book, offline."""
+import sys
+from datetime import date
+from decimal import Decimal
+
+from deploy_vii.contracts import Citation
+from deploy_vii.financial_contracts import (
+    Disclosure, FinancialBook, FinancialPeriod, Observation, StatementLine,
+)
+from deploy_vii.statement_output import _cells
+
+C = Citation(source_id="S1", source_sha256="a" * 64, locator="p.4", quote="Cost of sales 0")
+NONE = Disclosure(status="not_applicable", explanation="Synthetic.", citations=(C,))
+period = FinancialPeriod(
+    period_id="fy-2024", fiscal_year="2024", fiscal_quarter=None, period_type="FY",
+    start_date=date(2024, 1, 1), end_date=date(2024, 12, 31), day_count=None,
+    audit_status="Synthetic", currency="USD", unit="MILLIONS", accounting_basis="IFRS",
+    entity_perimeter="group", citations=(C,),
+)
+line = StatementLine(
+    line_id="IS.cogs", statement="IS", item_id="cogs", label="Cost of sales", period_id="fy-2024",
+    display_priority=1, line_kind="detail",
+    value=Observation(observation_id="o1", status="known", amount=Decimal("0"), citations=(C,)),
+)
+book = FinancialBook(
+    book_id="b", entity_perimeter="group", accounting_basis="IFRS", currency="USD",
+    unit="MILLIONS", periods=(period,), accounts=(), addbacks=(), segments=(), kpis=(),
+    facilities=(), pro_forma=(), statement_lines=(line,), segment_allocation=(),
+    addback_disclosure=NONE, segment_disclosure=NONE,
+)
+cell = next(c for c in _cells(book) if c.item_id == "cogs" and c.line_id == "IS.cogs")
+print("source_amount     :", repr(cell.source_amount), "expected Decimal('0')")
+print("normalized_amount :", repr(cell.normalized_amount), "expected Decimal('0') (never -0)")
+print("normalization     :", cell.normalization)
+print("json              :", cell.model_dump_json(include={"source_amount", "normalized_amount"}))
+sys.exit(1 if cell.normalized_amount.is_signed() else 0)

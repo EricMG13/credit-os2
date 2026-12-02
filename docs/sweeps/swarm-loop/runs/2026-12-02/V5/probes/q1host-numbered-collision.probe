@@ -1,0 +1,10 @@
+"""numbered_labels must keep every chart point distinct, even when a label already reads 'A (1)'."""
+import sys
+from deploy_vii.financial_series import numbered_labels
+
+got = numbered_labels(["A", "A", "A (1)"])
+# oracle: docs/superpowers/specs/2026-11-25-chart-periods.md (a chart point is series+category,
+# equal labels must not share one); expected: all three results distinct.
+print("actual  :", got)
+print("expected: three distinct labels")
+sys.exit(0 if len(set(got)) == len(got) else 1)

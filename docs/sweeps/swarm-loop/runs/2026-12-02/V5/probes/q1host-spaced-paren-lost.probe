@@ -1,0 +1,16 @@
+"""A printed negative `( 567 )` (spaces inside the parentheses) must not vanish without trace.
+
+Oracle: statement_extract module docstring ("A line the rules cannot parse is never stubbed as
+data; a candidate such line ... is recorded in ExtractedTable.omitted as printed"; a split
+`(250 )` counts as a candidate) and AGENTS.md (missing content stays an explicit gap).
+Expected: the line is returned as data or listed in `omitted`.
+"""
+import sys
+from deploy_vii.statement_extract import extract_statement_lines
+
+control = extract_statement_lines("Net loss  1,234  (567 )", "p1")
+hostile = extract_statement_lines("Net loss  1,234  ( 567 )", "p1")
+print("control (567 )  : lines=%d omitted=%d" % (len(control.lines), len(control.omitted)))
+print("hostile ( 567 ) : lines=%d omitted=%d" % (len(hostile.lines), len(hostile.omitted)))
+print("expected: hostile lines+omitted >= 1")
+sys.exit(0 if (len(hostile.lines) + len(hostile.omitted)) >= 1 else 1)

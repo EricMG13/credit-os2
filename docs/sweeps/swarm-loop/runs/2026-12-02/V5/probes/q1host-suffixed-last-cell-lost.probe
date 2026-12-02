@@ -1,0 +1,19 @@
+"""A data row whose last cell carries a trailing sign or footnote mark vanishes without trace.
+
+Oracle: statement_extract module docstring (a candidate line is "recorded in
+ExtractedTable.omitted as printed"; "A line the rules cannot parse is never stubbed as data") and
+AGENTS.md (missing handoff content remains an explicit gap). Expected: each row is either
+returned as data or listed in `omitted`; here neither happens.
+"""
+import sys
+
+from deploy_vii.statement_extract import extract_statement_lines
+
+bad = 0
+for last in ("1,234-", "1,234*", "(1,234)*", "1,234†", "1,234 €"):
+    text = f"Total assets  2,000  {last}"
+    table = extract_statement_lines(text, "p1")
+    seen = len(table.lines) + len(table.omitted)
+    print(f"{text!r}: lines={len(table.lines)} omitted={len(table.omitted)} (expected >= 1)")
+    bad += seen == 0
+sys.exit(1 if bad else 0)

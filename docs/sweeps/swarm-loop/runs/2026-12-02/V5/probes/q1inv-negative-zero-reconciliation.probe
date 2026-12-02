@@ -1,0 +1,15 @@
+"""Same convention as q1inv-negative-zero-outflow: a zero outflow is zero, never -0
+(model_interface._observed comment; model/_cells.no_negative_zero). Offline, synthetic."""
+import sys
+from decimal import Decimal
+
+from deploy_vii.contracts import Citation
+from deploy_vii.financial_contracts import Observation
+from deploy_vii.financial_reconciliation import _term
+
+C = Citation(source_id="S1", source_sha256="a" * 64, locator="p.4", quote="Cost of sales 0")
+obs = Observation(observation_id="o1", status="known", amount=Decimal("0"), citations=(C,))
+term = _term("cogs", obs, outflow=True)
+print("original_amount:", repr(term.original_amount), "expected Decimal('0')")
+print("amount         :", repr(term.amount), "expected Decimal('0') (never -0)")
+sys.exit(1 if term.amount is not None and term.amount.is_signed() else 0)
