@@ -53,7 +53,16 @@ function draw(
   return { ...view, onSort, onSelect };
 }
 
-const headings = () => screen.getAllByRole("columnheader").map((head) => head.textContent);
+// Heading label with every [hidden] descendant (the help span) excluded.
+const headingName = (head: Element): string => {
+  const copy = head.cloneNode(true) as Element;
+  copy.querySelectorAll("[hidden]").forEach((node) => {
+    node.remove();
+  });
+  return copy.textContent;
+};
+// names, not textContent: L-S2b puts help text in the heading (B1h-1)
+const headings = () => screen.getAllByRole("columnheader").map((head) => headingName(head));
 
 /** A row is the `tr` holding the issuer's link. */
 const rowOf = (name: string) => screen.getByRole("link", { name }).closest("tr") as HTMLElement;
