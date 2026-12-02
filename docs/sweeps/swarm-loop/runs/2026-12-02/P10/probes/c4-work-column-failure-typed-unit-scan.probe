@@ -1,0 +1,39 @@
+"""c4-work: financial_workflow._column_failure rescans every statement line of the book for each
+mapped column of each row just to decide `typed_unit` (a fact of the book, source and locator), so
+the quality read is rows x columns x lines. Deterministic proxy: generator resumptions (profile
+'call' events of <genexpr> frames) inside _column_failure's source range while the tracked
+test file tests/test_financial_workflow.py runs (offline, tracked fixtures, no provider), per
+_column_failure call. Exit 1 while the average passes 50 (now ~440; a hoisted set gives ~0)."""
+import inspect, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
+import pytest
+import deploy_workflow.financial_workflow as fw
+
+first = fw._column_failure.__code__.co_firstlineno
+last = first + len(inspect.getsourcelines(fw._column_failure)[0])
+calls = resumes = 0
+FILE = fw.__file__
+
+
+def profiler(frame, event, arg):
+    global calls, resumes
+    if event == "call" and frame.f_code.co_filename == FILE:
+        if frame.f_code.co_name == "_column_failure":
+            calls += 1
+        elif frame.f_code.co_name == "<genexpr>" and first <= frame.f_code.co_firstlineno <= last:
+            resumes += 1
+
+
+sys.setprofile(profiler)
+code = pytest.main(["-q", "-p", "no:cacheprovider", str(ROOT / "tests/test_financial_workflow.py"),
+                    "-m", "not live and not browser and not slow"])
+sys.setprofile(None)
+average = resumes / calls if calls else 0
+print(f"pytest exit {code}; _column_failure calls {calls}; genexpr resumptions inside {resumes}; "
+      f"average {average:.1f}")
+bad = code != 0 or calls == 0 or average > 50
+print("FAIL" if bad else "PASS")
+sys.exit(1 if bad else 0)
