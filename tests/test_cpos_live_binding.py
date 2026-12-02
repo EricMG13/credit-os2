@@ -70,19 +70,17 @@ def _plain(task):
 
 @pytest.mark.parametrize("entry", ["handoffs", "comparison"])
 @pytest.mark.parametrize(
-    ("execution", "executor", "message"),
+    ("executor", "message"),
     [
-        ("live-provider", "plain", MODE),
-        ("synthetic", "live", MODE),
-        ("live-provider", "cap", BINDING),
-        ("live-provider", "directory", BINDING),
-        ("live-provider", "check", BINDING),
-        ("live-provider", "route", ROUTE),
+        ("plain", MODE),
+        ("live", MODE),
+        ("cap", BINDING),
+        ("directory", BINDING),
+        ("check", BINDING),
+        ("route", ROUTE),
     ],
 )
-def test_a_run_not_bound_to_its_live_executor_is_refused(
-    case, tmp_path, entry, execution, executor, message
-):
+def test_a_run_not_bound_to_its_live_executor_is_refused(case, tmp_path, entry, executor, message):
     directory = tmp_path / "run"
     check = case.check
     if executor == "plain":
@@ -95,6 +93,7 @@ def test_a_run_not_bound_to_its_live_executor_is_refused(
             check=(lambda task, raw: ()) if executor == "check" else check,
         )
     run = run_handoffs if entry == "handoffs" else run_comparison
+    manifest = _manifest(case, entry, "synthetic" if executor == "live" else "live-provider")
     with pytest.raises(ValueError) as refused:
-        run(_manifest(case, entry, execution), directory, execute=execute, check=check)
+        run(manifest, directory, execute=execute, check=check)
     assert str(refused.value) == message
