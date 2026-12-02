@@ -11,6 +11,7 @@ import math
 import os
 import re
 import stat
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Never
@@ -117,7 +118,9 @@ def table_row(line: str) -> str | None:
 def source_table_cells(value: str) -> list[str]:
     """Cells of one row: one boundary pipe is dropped each side, so `||` is an empty cell."""
     inner = value.strip().removeprefix("|").removesuffix("|")
-    return [c.strip() for c in re.split(r"(?<!\\)\|", inner)]
+    # Repeated cell values share one string. Interned strings are released when unreferenced on
+    # the pinned Python (pyproject: >=3.13,<3.14); on 3.12 they would be immortal.
+    return [sys.intern(c.strip()) for c in re.split(r"(?<!\\)\|", inner)]
 
 
 def table_block(lines: list[str], i: int) -> tuple[dict[str, Any], int]:
