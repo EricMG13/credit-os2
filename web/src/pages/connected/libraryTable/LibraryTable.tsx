@@ -425,8 +425,7 @@ export function LibraryTable({
         ...(measured.pinned > 0 ? { scrollPaddingLeft: measured.pinned } : {}),
       }}
       // Scroll anchoring would move scrollTop when the spacers change; the window owns it.
-      // The clean sheet sets every table row to its density height (`.cs-main table tr`); an issuer row is 36 px (§1.4).
-      className="overflow-auto outline-focus-ring focus-visible:outline-2 [&_tr.group]:h-9! [overflow-anchor:none]"
+      className="overflow-auto outline-focus-ring focus-visible:outline-2 [overflow-anchor:none]"
       {...keys}
     >
       <div aria-hidden="true" style={{ height: rowWindow.before }} />
