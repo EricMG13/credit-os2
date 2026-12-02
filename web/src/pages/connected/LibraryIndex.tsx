@@ -7,7 +7,7 @@ import { CleanEmptyState, CleanErrorState } from "../../clean-sheet/Limitations"
 import { useCanStart } from "./startAction";
 import { getLibraryIndex } from "./publishedReport";
 import { isUnreachable } from "./useResource";
-import { groupIssuers, type IssuerGroup } from "./libraryRows/group";
+import { groupIssuers } from "./libraryRows/group";
 import { filtersFromAddress, writeFiltersToAddress } from "./libraryTable/address";
 import { libraryDesk, libraryTableRows, type LibraryReply } from "./libraryTable/adapter";
 import { LibraryFilterBar } from "./libraryTable/LibraryFilterBar";
@@ -17,7 +17,6 @@ import {
   libraryFilterChoices,
   NO_LIBRARY_FILTERS,
   type LibraryFilters,
-  type LibraryTableRow,
 } from "./libraryTable/model";
 import { libraryQuickItems } from "./libraryTable/quickItems";
 
@@ -115,19 +114,6 @@ function activeSummary(filters: LibraryFilters, total: number) {
     : "Clear filters to see the full library.";
 }
 
-/**
- * T6a's adapter writes the catalogue's `issuer` (the ticker, else the upper-cased id) as the row's
- * issuer; the column and the search read the issuer's name, which the same group holds as `name`.
- * Reported to the coordinator; drop this when the adapter writes the name.
- */
-function nameIssuers(rows: LibraryTableRow[], groupOf: ReadonlyMap<string, IssuerGroup>) {
-  return rows.map((row) => {
-    const group = groupOf.get(row.id);
-    if (!group) throw new Error(`Library row "${row.id}" has no issuer group`);
-    return { ...row, issuer: group.newest.name };
-  });
-}
-
 function LibraryBody({ index }: { index: LibraryReply }) {
   const [filters, setFilters] = useState<LibraryFilters>(filtersFromAddress);
   const search = useRef<HTMLInputElement>(null);
@@ -146,7 +132,7 @@ function LibraryBody({ index }: { index: LibraryReply }) {
 
   const groups = useMemo(() => groupIssuers(index), [index]);
   const groupOf = useMemo(() => new Map(groups.map((group) => [group.key, group])), [groups]);
-  const allRows = useMemo(() => nameIssuers(libraryTableRows(index), groupOf), [index, groupOf]);
+  const allRows = useMemo(() => libraryTableRows(index), [index]);
   const choices = useMemo(() => libraryFilterChoices(allRows), [allRows]);
   const rows = useMemo(() => filterLibraryRows(allRows, filters), [allRows, filters]);
   useRegisterQuickItems(useMemo(() => libraryQuickItems(groups), [groups]));

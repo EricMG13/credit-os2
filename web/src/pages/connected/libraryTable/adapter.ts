@@ -144,7 +144,7 @@ function rowOf(index: LibraryReply, group: IssuerGroup): LibraryTableRow {
   const gaps = [...(secured.gap ? [secured.gap] : []), ...desk.gaps];
   return {
     id: group.key,
-    issuer: drawn.issuer,
+    issuer: drawn.name,
     ...desk.sectors,
     pathway: group.pathway,
     period: drawn.period,
