@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
-const { chromium } = require("playwright");
+const { launchBrowser } = require("./test-browser.cjs");
 
 const CHECK = path.join(__dirname, "check-render.cjs");
 
@@ -27,14 +27,7 @@ const TARGET_UNDER = /^target under 32px/;
 let browser;
 
 test.before(async () => {
-  try {
-    browser = await chromium.launch();
-  } catch (error) {
-    if (!process.env.CHROMIUM_PATH) throw error;
-    browser = await chromium.launch({
-      executablePath: process.env.CHROMIUM_PATH,
-    });
-  }
+  browser = await launchBrowser();
 });
 
 test.after(async () => {
@@ -91,18 +84,14 @@ test("3. visible 20x20 button fails", async () => {
 });
 
 test("4. 20x20 tabindex=-1 button without aria-hidden still fails", async () => {
-  const failures = await targetFailures(
-    `<button tabindex="-1" style="${SMALL}">Go</button>`,
-  );
+  const failures = await targetFailures(`<button tabindex="-1" style="${SMALL}">Go</button>`);
   assert.equal(failures.length, 1, failures.join("\n"));
   assert.match(failures[0], /target under 32px \(20x20\)/);
 });
 
 test("5. visible 40x40 button passes", async () => {
   assert.deepEqual(
-    await targetFailures(
-      `<button style="width:40px;height:40px;padding:0;border:0">Go</button>`,
-    ),
+    await targetFailures(`<button style="width:40px;height:40px;padding:0;border:0">Go</button>`),
     [],
   );
 });
