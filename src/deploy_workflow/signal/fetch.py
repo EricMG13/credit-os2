@@ -315,8 +315,8 @@ def _validator(response: ResponseLike, name: str) -> str | None:
 
 
 def _is_star(value: str) -> bool:
-    """`*` is only the If-None-Match wildcard (RFC 9110 8.8.3), never an entity tag."""
-    return value.strip().removeprefix("W/") == "*"
+    """Whether any comma-separated part reads as the If-None-Match wildcard (RFC 9110 8.8.3)."""
+    return any(part.strip().removeprefix("W/").startswith("*") for part in value.split(","))
 
 
 def _ok_body(response: ResponseLike, budget: _Budget) -> bytes:
@@ -356,6 +356,11 @@ def _stored(value: str | None, *, etag: bool = False) -> str | None:
     if value is None or not _VALIDATOR.fullmatch(value) or (etag and _is_star(value)):
         return None
     return value
+
+
+def sendable(etag: str | None, modified: str | None) -> tuple[str | None, str | None]:
+    """The stored validator pair as `fetch` will actually send it."""
+    return _stored(etag, etag=True), _stored(modified)
 
 
 def _certifi_bundle() -> str | None:

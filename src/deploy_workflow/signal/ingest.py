@@ -112,8 +112,10 @@ def _store_entries(
 
 def _check_source(db: sqlite3.Connection, source: sqlite3.Row, now: datetime, plan: _Plan) -> Check:
     previous = last_check(db, source["id"])
-    etag = previous["etag"] if previous else None
-    modified = previous["modified"] if previous else None
+    # the pair fetch will really send decides "unconditional", the 304 fallback and the error Check
+    etag, modified = fetch.sendable(
+        previous["etag"] if previous else None, previous["modified"] if previous else None
+    )
     try:
         fetched = plan.fetch(source["url"], etag, modified)
         if fetched.body is None:
