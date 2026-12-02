@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import type { Coverage } from "../coverageData";
 import { SidePanel } from "./SidePanel";
 import { groupOf, rowsOf, type Reply } from "./model";
-import { build, fact, NET, type Rating } from "./replyFixture";
+import { build, fact, instrument, NET, type Rating } from "./replyFixture";
 
 afterEach(cleanup);
 
@@ -12,7 +12,9 @@ function panel(data: Reply, depth: "compact" | "detailed", key = "a", onClose = 
   const rows = rowsOf(data, group);
   const row = rows.find((item) => item.issuer.key === key);
   if (!row) throw new Error("no row");
-  return render(<SidePanel data={data} group={group} rows={rows} row={row} onClose={onClose} depth={depth} />);
+  return render(
+    <SidePanel data={data} group={group} rows={rows} row={row} onClose={onClose} depth={depth} />,
+  );
 }
 
 const news: NonNullable<Coverage["news"]> = {
@@ -42,20 +44,34 @@ describe("SidePanel", () => {
     expect(screen.queryByRole("link", { name: "Open the Signal channel" })).toBeNull();
     cleanup();
     panel(withNews, "detailed");
-    expect(screen.getByRole("link", { name: "Open the Signal channel" })).toHaveAttribute("href", "/signal/issuer/a");
+    expect(screen.getByRole("link", { name: "Open the Signal channel" })).toHaveAttribute(
+      "href",
+      "/signal/issuer/a",
+    );
     expect(screen.getByText("A story", { exact: false })).toBeTruthy();
     cleanup();
     panel({ ...build(["a"], []), newsError: "news unavailable" }, "detailed");
-    expect(within(screen.getByRole("region", { name: "Latest stories" })).getByText("news unavailable")).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Latest stories" })).getByText("news unavailable"),
+    ).toBeTruthy();
   });
 
   it("Detailed Ratings say there is no agency rating where none is written", () => {
     panel(build(["a"], []), "detailed");
-    expect(within(screen.getByRole("region", { name: "Ratings" })).getByText(/No agency rating/)).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Ratings" })).getByText(/No agency rating/),
+    ).toBeTruthy();
   });
 
   it("Detailed Ratings draw a written composite", () => {
-    const rating: Rating = { composite: "B+", bucket: "B", source: null, instrument: null, agencies: [], unmapped: [] };
+    const rating: Rating = {
+      composite: "B+",
+      bucket: "B",
+      source: null,
+      instrument: null,
+      agencies: [],
+      unmapped: [],
+    };
     panel(build(["a"], [], { ratings: { a: rating } }), "detailed");
     expect(within(screen.getByRole("region", { name: "Ratings" })).getByText("B+")).toBeTruthy();
   });
@@ -69,7 +85,9 @@ describe("SidePanel", () => {
     const row = rows[0];
     if (!row) throw new Error("no row");
     render(<SidePanel data={bare} group={group} rows={rows} row={row} onClose={vi.fn()} />);
-    expect(screen.getByRole("heading", { level: 3, name: "Issuer A" }).querySelector("a")).toBeNull();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "Issuer A" }).querySelector("a"),
+    ).toBeNull();
     expect(screen.queryByRole("link", { name: "Open report" })).toBeNull();
   });
 
@@ -78,5 +96,27 @@ describe("SidePanel", () => {
     panel(build(["a"], []), "compact", "a", onClose);
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws a negative 3Y DM in the inline form, not in brackets (S6-Q28)", () => {
+    const data = build(["a"], [], {
+      instruments: [instrument("a", 1, { dm: { text: "-25", unit: "bps" } })],
+    });
+    panel(data, "compact");
+    const text = within(
+      screen.getByRole("region", { name: "Figures against the group" }),
+    ).getByText(/3Y DM/).parentElement?.textContent;
+    expect(text).toContain("–25bps");
+    expect(text).not.toContain("(25bps)");
+  });
+
+  it("the panel is not a nested complementary landmark", () => {
+    panel(build(["a"], []), "compact");
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("Compact draws no news-error text", () => {
+    panel({ ...build(["a"], []), newsError: "news unavailable" }, "compact");
+    expect(screen.queryByText("news unavailable")).toBeNull();
   });
 });
