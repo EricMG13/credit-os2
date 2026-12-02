@@ -1,0 +1,93 @@
+"""q2-test: cp3c.submission_issues branch conditions have no direct test; mutants survive.
+
+Oracle: code-only for BPS_BOUNDS (0..1000, cp3c.py:77) and the one-per-kind / Insufficient
+Information coupling (the lease is not in the repo; the SKILL reference table
+docs/reuse/selected-methods/skills/cp-3c-refinancing-lme-risk states one Path row per route).
+AGENTS.md: missing versus zero -> a 0 bp step-up is a stated step-up, not an absence.
+Each case builds a valid submission, changes one thing and expects exactly the stated issue count.
+Exit 0 when the current code agrees (it does).
+"""
+
+import sys
+
+from deploy_workflow.owners import cp3c as c
+
+bad = []
+
+
+def chk(name, got, want):
+    if got != want:
+        bad.append(f"{name}: got {got!r} want {want!r}")
+
+
+def path(kind, feas="Medium", cat="Analyst Interpretation", refs=("f1",), lim=None):
+    return c.PathAssessment(kind=kind, feasibility=feas, category=cat, text="Text here.",
+                            credit_implication="Implication here.", basis_refs=refs, limitation=lim)
+
+
+def paths(**over):
+    out = []
+    for k in c.KINDS:
+        if k == "liability_management":
+            out.append(path(k, "Insufficient Information", "Insufficient Information", (), "no capacity data"))
+        else:
+            out.append(path(k))
+    return out
+
+
+def sub(bps=50, absence=False, ps=None):
+    return c.RefinancingRiskSubmission(
+        repricing=None if absence else c.StepUp(bps=bps, rationale="Judgement."),
+        repricing_absence=c.RepricingAbsence(reason="None.", follow_up="Ask.") if absence else None,
+        paths=tuple(ps if ps is not None else paths()),
+        **{k: v for k, v in EXTRA.items()},
+    )
+
+
+EXTRA = {}
+for name, f in c.RefinancingRiskSubmission.model_fields.items():
+    if name not in ("repricing", "repricing_absence", "paths"):
+        EXTRA[name] = "Plain words." if f.annotation in (str, c.Text) or "Text" in str(f.annotation) else None
+offered = {"f1": "x"}
+
+
+def n(s):
+    return len(c.submission_issues(submission=s, offered=offered))
+
+
+chk("valid", n(sub()), 0)
+chk("bps 0 valid", n(sub(bps=0)), 0)
+chk("bps 1000 valid", n(sub(bps=1000)), 0)
+chk("bps -1", n(sub(bps=-1)), 1)
+chk("bps 1001", n(sub(bps=1001)), 1)
+chk("absence valid", n(sub(absence=True)), 0)
+ps = paths()
+chk("missing kind", n(sub(ps=ps[:-1])), 1)
+chk("duplicate kind", n(sub(ps=[*ps[:-1], ps[0]])), 1)
+bad_pair = paths()
+bad_pair[0] = path("repay_from_resources", "Insufficient Information", "Analyst Interpretation", ("f1",))
+chk("II feasibility with non-II category", n(sub(ps=bad_pair)) >= 1, True)
+nolim = paths()
+nolim[4] = path("liability_management", "Insufficient Information", "Insufficient Information", (), None)
+chk("II without limitation", n(sub(ps=nolim)), 1)
+lim = paths()
+lim[0] = path("repay_from_resources", lim="stray limitation")
+chk("limitation on assessed path", n(sub(ps=lim)), 1)
+norefs = paths()
+norefs[0] = path("repay_from_resources", refs=())
+chk("assessed without refs", n(sub(ps=norefs)), 1)
+lme = paths()
+lme[4] = path("liability_management")
+chk("assessed LME refused", n(sub(ps=lme)), 1)
+unk = paths()
+unk[0] = path("repay_from_resources", refs=("zzz",))
+chk("unoffered ref", n(sub(ps=unk)), 1)
+both = c.RefinancingRiskSubmission(repricing=c.StepUp(bps=5, rationale="J."),
+                                    repricing_absence=c.RepricingAbsence(reason="r", follow_up="f"), paths=tuple(paths()))
+chk("both", n(both), 1)
+neither = c.RefinancingRiskSubmission(repricing=None, repricing_absence=None, paths=tuple(paths()))
+chk("neither", n(neither), 1)
+for b in bad:
+    print("FAIL", b)
+print("submission_issues:", "defects" if bad else "agrees with expectations (no test pins it)")
+sys.exit(1 if bad else 0)
