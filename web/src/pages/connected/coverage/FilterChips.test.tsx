@@ -191,8 +191,8 @@ it("S6-C9a: a saved spread range keeps its bounds read-only, described by the RV
   draw({ ...NO_FILTERS, ranges: { spread: { min: "100", max: "200" } } });
   const note = "The RV book has no spread; use 3Y DM.";
   const dialog = await open(/^3Y spread/);
-  const min = dialog.getByLabelText(/minimum/) as HTMLInputElement;
-  const max = dialog.getByLabelText(/maximum/) as HTMLInputElement;
+  const min = dialog.getByLabelText(/minimum/);
+  const max = dialog.getByLabelText(/maximum/);
   expect(min.value).toBe("100");
   expect(max.value).toBe("200");
   expect(min.disabled).toBe(true);

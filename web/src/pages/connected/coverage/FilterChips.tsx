@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { RemovableChip, Chip } from "@/components/kit/Chip";
 import { SelectMenu } from "@/components/base/select/select-menu";
 import { StripPopover } from "./StripPopover";
@@ -133,6 +134,7 @@ function RangeEditor({
   /** When set, no bound can be typed and these words are drawn once instead. */
   disabledNote?: string;
 }) {
+  const noteId = useId();
   const problem = [range?.min, range?.max].some((bound) => boundProblem(bound ?? "") !== null);
   return (
     <>
@@ -146,6 +148,7 @@ function RangeEditor({
             aria-invalid={boundProblem(range?.[side] ?? "") !== null}
             value={range?.[side] ?? ""}
             disabled={disabledNote !== undefined}
+            aria-describedby={disabledNote ? noteId : undefined}
             className="min-h-8 w-28 rounded-ds-xs border border-border-hairline bg-surface-card px-2 text-small"
             onChange={(event) => {
               onBound(side, event.target.value);
@@ -158,7 +161,7 @@ function RangeEditor({
           not a number
         </span>
       )}
-      <p className="text-text-small-strong">
+      <p id={noteId} className="text-text-small-strong">
         {disabledNote ?? "An issuer with no figure is not in a range."}
       </p>
     </>
