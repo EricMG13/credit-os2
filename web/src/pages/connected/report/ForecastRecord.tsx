@@ -193,7 +193,9 @@ function writtenTrace(
   const written = writtenForecastOf(cashflow.written);
   const row = written?.rows.find(({ id }) => id === selection.writtenRowId);
   const details: PublishedTraceContext["details"] = [];
-  const gaps = new Set<string>();
+  // G-8: a period with no written value is grouped under its reason, which is written once.
+  const unwritten = new Map<string, string[]>();
+  const noValue: string[] = [];
   const names = forecastCaseNames(cashflow);
   const main = gridOf(cashflow);
   const history = main && writtenHistory(main);
@@ -207,8 +209,9 @@ function writtenTrace(
               .filter(Boolean)
               .join(" ")
           : reason || word(actual.display);
-      details.push({ label: columnLabel(history.column, "Reported actual"), value });
-      if (actual.status !== "value" && reason) gaps.add(reason);
+      const label = columnLabel(history.column, "Reported actual");
+      if (actual.status !== "value" && reason) unwritten.set(reason, [label]);
+      else details.push({ label, value });
     }
   }
   if (written && row)
@@ -223,16 +226,20 @@ function writtenTrace(
       const basis = word(cell?.basis);
       const line = word(cell?.line);
       const value = exact ? `${exact} ${written.unit}` : null;
-      details.push({ label, value: value ?? (reason || null) });
-      if (!value && reason) gaps.add(reason);
+      if (value) details.push({ label, value });
+      else if (reason) unwritten.set(reason, [...(unwritten.get(reason) ?? []), label]);
+      else noValue.push(label);
       if (basis) details.push({ label: `${label} basis`, value: basis });
       if (line) details.push({ label: `${label} cost line`, value: line });
     });
+  for (const label of noValue) details.push({ label, value: null });
+  for (const [reason, labels] of unwritten)
+    details.push({ label: name, value: `${reason}: ${labels.join(", ")}` });
   return {
     heading: name,
     statement: "Written forecast",
     details,
-    notes: { gaps: [...gaps] },
+    notes: { gaps: [] },
   };
 }
 
