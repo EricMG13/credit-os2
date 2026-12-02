@@ -148,6 +148,26 @@ it.each([
   expect(bytes.toString("utf8")).toContain(scope);
 });
 
+it("labels each Findings section after Key findings with a visible subheading in written order", () => {
+  renderPage(replay());
+  const findings = region("Findings");
+  const names = [
+    "Contrary evidence and what would change the view",
+    "Portfolio posture",
+    "Committee challenge",
+    "Decision and greatest uncertainty",
+  ];
+  const drawn = names.map((name) => findings.getByRole("heading", { level: 4, name }));
+  for (const [at, heading] of drawn.entries()) {
+    expect(heading).toBeVisible();
+    expect(heading.closest("summary")).toBeNull();
+    const next = drawn[at + 1];
+    if (next) {
+      expect(heading.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  }
+});
+
 it("keeps action, sizing and the evidence-validation objection distinct in the TransDigm retrospective replay", async () => {
   renderPage(replay());
   expect(navLabels()).toEqual(ORDER);
