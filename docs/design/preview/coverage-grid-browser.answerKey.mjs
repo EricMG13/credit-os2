@@ -375,7 +375,13 @@ async function checkWidth(browser, width) {
         }
         for (const key of ["a", "e"]) {
           const row = r.rows[key];
-          if (row && row.buttons.length !== 0)
+          if (!row)
+            fail(
+              width,
+              "2b",
+              `no row for issuer ${key.toUpperCase()}, so its 3Y DM cell cannot be checked`,
+            );
+          else if (row.buttons.length !== 0)
             fail(
               width,
               "2b",
