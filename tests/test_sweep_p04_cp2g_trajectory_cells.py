@@ -75,3 +75,31 @@ def test_leverage_claim_names_which_of_peak_and_final_year_is_not_calculated() -
     assert g._leverage_claim("Base", p, f, (False, True), None) == (
         "In the Base case, total leverage ends FY2028 at [F]; the peak is not calculated: [P]."
     )
+
+
+@pytest.mark.parametrize(
+    ("min_liq", "limitation"), [(None, "Minimum liquidity was not assessed."), (D(100), None)]
+)
+def test_minimum_liquidity_claim_limitation_only_when_not_assessed(
+    min_liq: D | None, limitation: str | None
+) -> None:
+    driver = SimpleNamespace(rationale="r", limitation=None)
+    sub = SimpleNamespace(
+        base_drivers=SimpleNamespace(**dict.fromkeys(g.DRIVERS, driver)),
+        downside=SimpleNamespace(rationale="r", limitation=None),
+        minimum_liquidity=SimpleNamespace(rationale="r"),
+        assessment=SimpleNamespace(rationale="r", limitation=None),
+    )
+    run = SimpleNamespace(
+        sub=sub,
+        bound={},
+        basis=BASIS,
+        min_liq=min_liq,
+        ctx=SimpleNamespace(cp1d=SimpleNamespace(state="absent")),
+    )
+    book = SimpleNamespace(status=lambda fid: "missing")
+    results = {c: () for c in g.CASES}
+    traj = {c: g.Trajectory(None, None, None) for c in g.CASES}
+    claims = g._claims(book, run, (), results, traj)  # type: ignore[arg-type]
+    (claim,) = [c for c in claims if c.claim_id == "T2H.3.minimum_liquidity"]
+    assert claim.limitation == limitation
