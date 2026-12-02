@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import type { OutputEntry, PublishedRun } from "../publishedReport";
 import { searchEvidence } from "./evidenceSearchModel";
 import { fixtureEntry } from "./leads/markdown.fixture";
+import { readGaps } from "./gapReader";
 
 const sha = "a".repeat(64);
 const entry = (module: string, id: string, selected = true): OutputEntry => ({
@@ -175,4 +176,31 @@ it("finds a gap the gap reader reads by headers (CP-5 Gaps register under Findin
     ["Acquisition financing terms are absent", "Evidence validation"],
   ]);
   expect(found("hedge terms").map(({ title }) => title)).toEqual(["Hedge terms are summarised"]);
+});
+
+it("keeps each handoff's own gap hits when an unselected draft shares a gap title", () => {
+  const live = path.resolve(import.meta.dirname, "../../../../../tests/fixtures/live_2026_11_15");
+  const draft = (file: string, selected: boolean) => ({
+    ...fixtureEntry("CP-1", path.join(live, file), {
+      id: `case/${file}`,
+      sha256: sha,
+      href: file,
+    }),
+    selected,
+  });
+  const entries = [
+    draft("earnings_update-CP-1-draft1.md", false),
+    draft("earnings_update-CP-1-draft3-accepted.md", true),
+  ];
+  const { gaps } = searchEvidence("", entries, run);
+  expect(gaps).toEqual([]);
+  const shared = readGaps([entries[0] as OutputEntry]).filter((gap) => gap.kind === "register-gap");
+  expect(shared.length).toBeGreaterThan(0);
+  const title = shared[0]?.reason ?? "";
+  const hits = searchEvidence(title, entries, run).gaps;
+  expect(hits.map(({ key }) => key.split(":")[0])).toEqual([
+    "case/earnings_update-CP-1-draft1.md",
+    "case/earnings_update-CP-1-draft3-accepted.md",
+  ]);
+  expect(new Set(hits.map(({ href }) => href)).size).toBe(2);
 });
