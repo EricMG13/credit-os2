@@ -4,6 +4,28 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill L-S7b (CP-1 capital structure, period columns, cash ladder steps) with S3-T15 (ladder first level)
+
+`design/base` `7d463e6c0` → `366cf40d7`. S7 (17): `8e34118d9`..`7b8bdbdd7` (S7's files tree-equal to `7b8bdbdd7`); then
+S3-T15 (7): `0039d8b68`..`eef84c81d` (tree-equal to `design/s3-ladder-label` `154f72604`), landed together so the
+first level is never drawn "EBITDA (Adjusted)" for a Reported value (C-S3-1). No conflicts. Answer keys: key
+files changed only by key commits or by S7's controller, each amendment marked (C-R19, C-S7-9); implementer
+commits moved existing expectations only with `# O-9`, `# G-28`, `# G-29` markers; S3's fix commits changed
+its test file by format and lint only. C-D3-3 drawing: one fixed EBITDA row with `basisTag` words when bases
+differ. S7 fidelity: every new ladder figure equals its CP-1 cell. Gates on `366cf40d7`: Python (proof launcher,
+capital structure, period columns, cpos launch and tables, credit screening, method scripts, coverage_typed,
+repo rules and every test reading `proof/handoffs`) 2,234 passed, 1 skipped; `npm --prefix web run gates`
+11,590 of 11,591 (the one failure `ReportLibrary.design.test.tsx`, load-sensitive, 23 passed alone) and every
+step after `test` 0; `proof:connected` 0 (Chrome and Edge, this Mac); quality gate `--base 7d463e6c0` 0
+(18 files, 1,389 lines); `--checks security` 0; `lint-imports` 0; Fallow 0; gitleaks 0.
+
+- S7-T3b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified wall=1m cost=subscription.
+- S7-T5 cash ladder steps, capital-structure reader: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=60m cost=subscription.
+- S7-T6 CP-1 capital structure (O-9, C-R19): agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=27m+unverified cost=subscription.
+- S7-T7 CP-1B/CP-2G period columns (G-28): agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=14m cost=subscription.
+- S3-T15 ladder first level (C-S3-1, revised C-D3-3): agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=9m cost=subscription (the C-D3-3 revision followed a coordinator ruling, not a finding).
+- Not verified: render check by the coordinator (S7's and S3's runs only, three themes, 0); the basis-tagged cells left-align until S2's `LeadFrame` `NUMERIC` fix; CI until written.
+
 ## 2026-12-02 — Design grill: `origin/main` merge (#317) into `design/base` (`f7b2655a9`)
 
 `origin/main` `0d7d1d869` (#317: the screens evaluator survives errors, one traceback per outage, Signal
