@@ -790,15 +790,78 @@ const fcfNotes = (cell: string) => {
   return downsideTile().textContent;
 };
 
+it("lists a money cell with a bracketed qualification in the notes with its words", () => {
+  expect(fcfNotes("-5.1250 (estimate, before disposal)")).toContain("estimate, before disposal");
+});
+
+it("keeps a money cell with a semicolon qualification as stated, a gap with its written words and no bar", () => {
+  render(
+    <StressRow
+      {...rowProps([
+        downsideWith([
+          [
+            "Stressed FCF (USD millions)",
+            "10.00",
+            "0.00",
+            "-5.1250; before disposal proceeds",
+            "F",
+          ],
+        ]),
+      ])}
+    />,
+  );
+  const tile = downsideTile();
+  const panel = tile.querySelector('[data-panel="Stressed FCF (USD millions)"]');
+  expect(panel?.querySelectorAll("[data-bar]")).toHaveLength(2);
+  expect(tile).toHaveTextContent("No figure");
+  expect(tile).toHaveTextContent("-5.1250; before disposal proceeds");
+});
+
+const fractionNotes = (cell: string) => {
+  render(
+    <StressRow
+      {...rowProps([downsideWith([["FCF / debt, fraction", "0.0500", "0.0400", cell, "F"]])])}
+    />,
+  );
+  return downsideTile().textContent;
+};
+
+it("lists a worded fraction cell in the notes with its words, drawn as a percentage", () => {
+  const text = fractionNotes("0.0756 (on gross debt only)");
+  expect(text).toContain("0.0756 (on gross debt only)");
+  expect(text).toContain("7.6%");
+});
+
+it("adds no note for a bare-decimal fraction cell", () => {
+  expect(fractionNotes("0.0756")).not.toMatch(/Cost and rate shock, FCF \/ debt/);
+});
+
+it("adds no note for a money cell whose brackets hold only a citation", () => {
+  expect(fcfNotes("-5.1250 (CP-1C-3, p. 88)")).not.toMatch(/Cost and rate shock, Stressed FCF/);
+});
+
+const axisLabels = (cells: string[]) => {
+  render(
+    <StressRow
+      {...rowProps([
+        downsideWith([
+          ["FCF / debt, fraction", cells[0] ?? "", cells[1] ?? "", cells[2] ?? "", "F"],
+        ]),
+      ])}
+    />,
+  );
+  const panel = downsideTile().querySelector('[data-panel="FCF / debt, fraction"]');
+  return [...(panel?.querySelectorAll("[data-axis] text") ?? [])].map((t) => t.textContent);
+};
+
 it.each([
-  ["a bracketed qualification", "-5.1250 (estimate, before disposal)", "estimate, before disposal"],
-  [
-    "a qualification after a semicolon",
-    "-5.1250; before disposal proceeds",
-    "before disposal proceeds",
-  ],
-])("lists a money cell with %s in the notes with its words", (_, cell, words) => {
-  expect(fcfNotes(cell)).toContain(words);
+  ["a narrow range", ["0.0004", "0.0001", "-0.0002"]],
+  ["a tiny range", ["0.0000001", "0.0000002", "0.0000003"]],
+])("labels a fraction axis on %s with distinct percentages and no exponent", (_, cells) => {
+  const labels = axisLabels(cells);
+  expect(labels.length).toBeGreaterThan(1);
+  expect(new Set(labels).size).toBe(labels.length);
+  expect(labels.every((label) => /%$/.test(label) && !/e/i.test(label))).toBe(true);
 });
 
 it("adds no note for a money cell that holds only its rounded companion", () => {
