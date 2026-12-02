@@ -1,0 +1,23 @@
+"""The 'a cell has no row' reason pair is spelled out in four places in model/.
+
+history._SPARSE_ZERO and three inline {"NOT_SOURCED", "NOT_APPLICABLE"} sets in statements.py
+decide which cells count as absent (zero vs missing). Exits 1 while more than one spelling
+exists in src/deploy_vii/model; 0 once one shared constant holds it.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[7] / "src/deploy_vii/model"
+pair = re.compile(r"""\{\s*["']NOT_SOURCED["'],\s*["']NOT_APPLICABLE["']\s*\}""")
+found = [
+    f"{path.name}:{n}"
+    for path in sorted(root.glob("*.py"))
+    for n, line in enumerate(path.read_text().splitlines(), 1)
+    if pair.search(line)
+]
+if len(found) > 1:
+    print(f"the NOT_SOURCED/NOT_APPLICABLE no-row set is spelled {len(found)} times: {found}")
+    sys.exit(1)
+print("ok: one spelling")

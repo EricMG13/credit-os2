@@ -1,0 +1,33 @@
+"""Nine bindings modules define a BLOCKS tuple nothing reads.
+
+Each repeats the block ids the same file's entries already name. Exits 1 while any bindings
+module assigns BLOCKS and no code (in the file or any importer) reads it; 0 once removed or read.
+"""
+
+import ast
+import sys
+from pathlib import Path
+
+repo = Path(__file__).resolve().parents[7]
+dead = []
+for path in sorted((repo / "src/deploy_vii/bindings").glob("*.py")):
+    tree = ast.parse(path.read_text())
+    defined = any(
+        isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "BLOCKS" for t in n.targets)
+        for n in tree.body
+    )
+    read = any(isinstance(n, ast.Name) and n.id == "BLOCKS" and isinstance(n.ctx, ast.Load) for n in ast.walk(tree))
+    if defined and not read:
+        dead.append(path.name)
+if dead:
+    others = "".join(
+        p.read_text(errors="ignore")
+        for top in ("src", "tests", "tools", "proof")
+        for p in (repo / top).rglob("*.py")
+        if "bindings" not in p.parts or p.parent.name != "bindings"
+    )
+    dead = [d for d in dead if f"bindings.{d[:-3]} import" not in others and f"{d[:-3]}.BLOCKS" not in others]
+if dead:
+    print(f"BLOCKS defined and never read: {dead}")
+    sys.exit(1)
+print("ok")

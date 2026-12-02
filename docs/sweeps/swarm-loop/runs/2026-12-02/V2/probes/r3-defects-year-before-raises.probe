@@ -1,0 +1,36 @@
+"""metrics._year_before raises ValueError on a column whose end date is not a calendar date.
+
+Every other model reader goes through dates.iso_date ("a date that is not one is no date",
+history.py docstring); metrics._year_before calls date.fromisoformat directly.
+Exits 1 while metric_frame raises; 0 once a bad date simply means no prior year.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[7] / "src"))
+
+from deploy_vii.model import history, metrics, statements  # noqa: E402
+from deploy_vii.model.registers import Cp1Registers, PeriodRow  # noqa: E402
+
+
+def period(pid: str, fy: str, start: str, end: str, days: int) -> PeriodRow:
+    return PeriodRow(pid, fy, None, "FY", start, end, days, "USD", "MILLIONS", ())
+
+
+periods = (
+    period("FY24", "FY2024", "2024-01-01", "2024-12-31", 366),
+    period("FY25", "FY2025", "2025-01-01", "2025-02-30", 365),
+)
+regs = Cp1Registers(periods, (), (), (), (), (), (), "USD", "MILLIONS")
+columns = history.historical_columns(regs)
+frame = statements.statement_frame(history.account_frame(regs, columns), columns, regs)
+rolling = statements.statement_frame(
+    history.ltm_frames(regs, columns), history.ltm_columns(regs, columns), regs
+)
+try:
+    metrics.metric_frame(columns, frame, rolling)
+except ValueError as error:
+    print(f"metrics._year_before raises on a non-date end date (use iso_date): {error}")
+    sys.exit(1)
+print("ok: a non-date end date is no date")

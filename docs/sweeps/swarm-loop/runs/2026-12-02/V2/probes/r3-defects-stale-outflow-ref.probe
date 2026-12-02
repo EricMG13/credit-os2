@@ -1,0 +1,15 @@
+"""history.py names `statements.OUTFLOW_METRICS`, which does not exist (it is history.OUTFLOW_METRICS).
+
+Exits 1 while the comment points at a missing name; 0 once corrected.
+"""
+
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[7] / "src/deploy_vii/model"
+if "statements.OUTFLOW_METRICS" in (root / "history.py").read_text() and "OUTFLOW_METRICS =" not in (
+    root / "statements.py"
+).read_text():
+    print("history.py cites statements.OUTFLOW_METRICS; the set is defined in history.py")
+    sys.exit(1)
+print("ok")

@@ -1,0 +1,16 @@
+"""The finance-lease test is written inline in debt._column_debt.
+
+debt.is_operating_lease is the one named lease rule; payment_rank and _column_debt each
+re-spell the finance-lease half (`lease_classification == "FINANCE_LEASE"`, with the DEBT
+ADJUSTMENT exclusion on one of them only). Exits 1 while two literals exist in debt.py; 0 once one helper holds it.
+"""
+
+import sys
+from pathlib import Path
+
+text = (Path(__file__).resolve().parents[7] / "src/deploy_vii/model/debt.py").read_text()
+count = text.count('== "FINANCE_LEASE"')
+if count > 1:
+    print(f'debt.py spells the finance-lease test {count} times (no is_finance_lease helper)')
+    sys.exit(1)
+print("ok")
