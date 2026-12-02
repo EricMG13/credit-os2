@@ -1,0 +1,36 @@
+"""o2-lat: workspace_store reads each run's workflow.json about ten times (recorded_run,
+requested_modules, run_json, repeated per stage). Deterministic proxy: reads per file via
+store.regular_chunks / evidence.regular_chunks. Offline, tmp dir."""
+import collections, hashlib, sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
+import library_fixtures as lf
+from deploy_workflow.credit_os import evidence, store
+
+tmp = Path(tempfile.mkdtemp())
+rows = []
+for i in range(5):
+    name = f"run-{i}"
+    rd = lf.make_run(tmp, name, issuer_id=f"iss{i}", issuer_name=f"Issuer {i}")
+    d = next((rd / "deliveries").iterdir())
+    folder = f"runs/{name}/deliveries/{d.name}"
+    dg = hashlib.sha256((d / "report.html").read_bytes()).hexdigest()
+    art = {"folder": folder, "label": name, "state": "final", "available": True,
+           "href": f"/files/{folder}/report.html?sha256={dg}"}
+    rows.append({"id": name, "name": name, "sector": "", "period": "", "artifacts": [art]})
+reads = collections.Counter()
+orig = store.regular_chunks
+def counting(path, *a, **k):
+    reads[Path(path).name] += 1
+    return orig(path, *a, **k)
+store.regular_chunks = counting
+evidence.regular_chunks = counting
+store.workspace_store(tmp, {"real": rows, "issues": []})
+per_run = reads["workflow.json"] / 5
+print("workflow.json reads per run:", per_run, "(one parse per run is enough)")
+bad = per_run > 2
+print("FAIL" if bad else "PASS")
+sys.exit(1 if bad else 0)
