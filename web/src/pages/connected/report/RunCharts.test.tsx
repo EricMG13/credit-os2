@@ -255,12 +255,18 @@ it("draws the module-written qualification under its chart table with its own tr
   render(<RunCharts view={viewOf(withFigures(entry()))} folder="current" />);
   const row = rowOf("Debt maturities");
   fireEvent.click(row.getByRole("button", { name: "Table for Debt maturities" }));
-  const note = row.getByText("Maturities exclude the revolving facility; it is undrawn.");
-  expect(note).toBeInTheDocument();
-  expect(row.getByRole("link", { name: "Qualification source" })).toHaveAttribute(
-    "href",
-    `/report/current#evidence/debt~${SHA}-26`,
-  );
+  // G-8: the qualification is not drawn under the chart; its control opens it
+  expect(row.queryByText("Maturities exclude the revolving facility; it is undrawn.")).toBeNull();
+  fireEvent.click(row.getByRole("button", { name: /Sources/ }));
+  expect(
+    within(screen.getByRole("dialog")).getByText(
+      "Maturities exclude the revolving facility; it is undrawn.",
+    ),
+  ).toBeVisible();
+  // G-8: the qualification's source link keeps its Evidence route
+  expect(
+    within(screen.getByRole("dialog")).getByRole("link", { name: "Open in Evidence" }),
+  ).toHaveAttribute("href", `/report/current#evidence/debt~${SHA}-26`);
 });
 
 it("traces each table row to its own handoff line", () => {
@@ -289,9 +295,11 @@ it("holds back a page-citing qualification", () => {
     rowOf("Debt maturities").getByRole("button", { name: "Table for Debt maturities" }),
   );
   expect(document.body.textContent).not.toMatch(/p\. 12/);
+  // G-8: read in the opened control, not drawn under the chart
+  fireEvent.click(rowOf("Debt maturities").getByRole("button", { name: /Sources/ }));
   expect(
-    rowOf("Debt maturities").getByText("Qualification recorded in Evidence."),
-  ).toBeInTheDocument();
+    within(screen.getByRole("dialog")).getByText("Qualification recorded in Evidence."),
+  ).toBeVisible();
 });
 
 function moduleEntry(

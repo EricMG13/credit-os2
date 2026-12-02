@@ -5,6 +5,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { containsReference, type OutputEntry } from "../../../publishedReport";
+import { expectNote, sourceControls } from "../fixtures/sourceNote";
 import { cp1Entry, leadProps, relativeValueCp1Entry } from "../fixtures/load";
 import { dropTable, setCell, withRows } from "../fixtures/mutations";
 import { stackLayout } from "./debtStackGeometry";
@@ -45,9 +46,8 @@ describe("debt stack: the accepted CP-1", () => {
     const { tile } = draw(cp1Entry());
     expect(within(tile).getByRole("heading", { level: 3 }).textContent).toBe("Debt by ranking");
     expect(tile.textContent).toContain("Debt stack · $m");
-    expect(within(tile).getAllByRole("link", { name: /Source for the debt stack/ })).toHaveLength(
-      1,
-    );
+    // G-8: with a note, the one source control is a button that opens it.
+    expect(sourceControls(tile)).toHaveLength(1);
   });
 
   it("stacks the six notes in the module's order, each as tall as its stated amount", () => {
@@ -106,7 +106,9 @@ describe("debt stack: the accepted CP-1", () => {
     expect([...tile.querySelectorAll("[data-legend]")].map((item) => item.textContent)).toEqual([
       "Ranking 1",
     ]);
-    expect(tile.textContent).toContain(
+    // G-8: the module's own note is read from the source control, not under the figure.
+    expectNote(
+      tile,
       "Only notes with both affirmative security descriptions and relative payment rank established are included; omitted instruments prevent this from representing a complete capital structure or recovery waterfall.",
     );
   });

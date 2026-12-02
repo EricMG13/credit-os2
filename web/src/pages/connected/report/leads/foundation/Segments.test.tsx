@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cp1Entry, distressedCp1Entry, leadProps, relativeValueCp1Entry } from "../fixtures/load";
+import { expectNote } from "../fixtures/sourceNote";
 import { addRow, dropTable, setCell } from "../fixtures/mutations";
 import type { OutputEntry } from "../../../publishedReport";
 import { segmentView } from "./foundationData";
@@ -189,11 +190,11 @@ describe("SegmentsTile states (mutations of the accepted handoff; not a real han
     const tile = draw(three);
     expect(within(tile).getByText("Segments · $m, FY2024")).toBeVisible();
     expect(byData(tile, "prior", "Power & Control ebitda")?.textContent).toBe("FY2023 1,866");
-    expect(
-      within(tile).getByText(
-        "Bars show FY2024; ticks show FY2023. The schedule also states FY2022; it is in the table view.",
-      ),
-    ).toBeVisible();
+    // G-8: the note is read from the source control, not under the figure.
+    expectNote(
+      tile,
+      "Bars show FY2024; ticks show FY2023. The schedule also states FY2022; it is in the table view.",
+    );
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
     const pc = within(within(tile).getByRole("table")).getByRole("row", {
       name: /^Power & Control/,
@@ -225,11 +226,11 @@ describe("SegmentsTile states (mutations of the accepted handoff; not a real han
     ]);
     const tile = draw(ltm);
     expect(within(tile).getByText("Segments · $m, FY2024")).toBeVisible();
-    expect(
-      within(tile).getByText(
-        "Bars show FY2024; ticks show FY2023. The schedule also states LTM Dec-2024; it is in the table view.",
-      ),
-    ).toBeVisible();
+    // G-8: the note is read from the source control, not under the figure.
+    expectNote(
+      tile,
+      "Bars show FY2024; ticks show FY2023. The schedule also states LTM Dec-2024; it is in the table view.",
+    );
     // The LTM figures are in the table view only: no bar, tick or label draws them.
     const drawn = [...tile.querySelectorAll('[data-part="value"], [data-part="prior"]')];
     expect(drawn.map((text) => text.textContent).join(" ")).not.toMatch(/4,000|2,000/);

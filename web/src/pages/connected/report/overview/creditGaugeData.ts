@@ -3,7 +3,7 @@ import { displayNumber } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
 import { blocked } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
-import { changeText, exactDifference, tone } from "../../signal";
+import { changeSign, changeText, exactDifference, tone } from "../../signal";
 import { figureSource } from "./figureData";
 import { basisNoteList } from "./notes";
 import { entryOf, readSeries, timeline, type Point } from "./read";
@@ -67,8 +67,13 @@ function yearChange(latest: Point, prior: Point | undefined, unit: string, direc
     priorValue: prior.figure,
   });
   if (text === null) return undefined;
-  const signal = tone(direction, difference, latest.figure, prior.figure);
-  return { text, direction: signal === "none" ? ("flat" as const) : signal };
+  const sign = changeSign(difference);
+  if (sign === null) return undefined;
+  return {
+    text,
+    sign: sign === 0 ? (0 as const) : sign > 0 ? (1 as const) : (-1 as const),
+    tone: tone(direction, difference, latest.figure, prior.figure),
+  };
 }
 
 /** The written labels that make a pro forma figure a net one: the label names it directly, or the
@@ -110,6 +115,19 @@ function compareRoom(a: RelativeRoom, b: RelativeRoom) {
   );
 }
 
+const HEADROOM_PLACES = 12;
+
+/**
+ * The headroom as a percentage of its limit, rounded down at twelve places. Both band edges
+ * (5 and 15) sit on that grid, so rounding down never moves a value across an edge.
+ */
+function headroomPercent({ numerator, denominator }: RelativeRoom) {
+  const scaled =
+    numerator.n * 10n ** BigInt(denominator.places + HEADROOM_PLACES) -
+    (numerator.n < 0n ? denominator.n * 10n ** BigInt(numerator.places) - 1n : 0n);
+  return decimalText(scaled / (denominator.n * 10n ** BigInt(numerator.places)), HEADROOM_PLACES);
+}
+
 /** Use the closest stated test by relative headroom, or the ordinary maintenance level when
  * current comparisons are absent. Conditional incurrence limits cannot stand in for it. */
 export function overviewCovenant(view: ReportView) {
@@ -138,10 +156,10 @@ export function overviewCovenant(view: ReportView) {
     entry: source.entry,
     line: test?.line ?? source.table.line,
     test,
+    /** Whether the table writes any test the gauge could draw: an `x` unit with a threshold. */
+    drawable: tests.length > 0,
     qualifiers,
-    numerator: closest && decimalText(closest.room.numerator.n, closest.room.numerator.places),
-    denominator:
-      closest && decimalText(closest.room.denominator.n, closest.room.denominator.places),
+    headroom: closest && headroomPercent(closest.room),
     gap: !test
       ? "No comparable covenant headroom was stated."
       : test.current.value === null
@@ -193,8 +211,10 @@ export function overviewGauges(view: ReportView) {
     },
     changes: {
       gross: inMultiple(gross) ? gross.change : undefined,
+      net: inMultiple(net) ? net.change : undefined,
       cover: inMultiple(cover) ? cover.change : undefined,
       cash: inMoney(cash) ? cash.change : undefined,
+      undrawn: inMoney(undrawn) ? undrawn.change : undefined,
     },
   };
 }

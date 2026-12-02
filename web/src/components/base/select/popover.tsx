@@ -14,7 +14,7 @@ export const Popover = (props: PopoverProps) => {
       {...props}
       className={(state) =>
         cx(
-          "w-(--trigger-width) origin-(--trigger-anchor-point) overflow-x-hidden overflow-y-auto max-h-64! rounded-lg bg-primary py-1 shadow-lg ring-1 ring-secondary_alt outline-hidden will-change-transform",
+          "w-(--trigger-width) origin-(--trigger-anchor-point) overflow-x-hidden overflow-y-auto max-h-64! rounded-ds-sm bg-surface-card py-1 shadow-card ring-1 ring-border-hairline outline-hidden will-change-transform",
 
           state.isEntering &&
             "duration-150 ease-out animate-in fade-in placement-right:slide-in-from-left-0.5 placement-top:slide-in-from-bottom-0.5 placement-bottom:slide-in-from-top-0.5",

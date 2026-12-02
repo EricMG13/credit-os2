@@ -117,13 +117,12 @@ it("uses the typed observation and carries its missing reason without substituti
   render(foundation(supplied));
   const gauges = within(screen.getByRole("region", { name: "Credit gauges" }));
   expect(gauges.getByText("6.53x")).toBeVisible();
-  expect(gauges.getByText("Warm")).toBeVisible();
+  // G-3: temperature is a dot with the band as its name, never the word Warm.
+  expect(gauges.getByLabelText(/^warm: /)).toHaveAttribute("data-temperature", "warm");
+  expect(gauges.queryByText("Warm")).toBeNull();
   expect(gauges.queryByText("3.50x")).toBeNull();
   expect(gauges.queryByText("2.50x")).toBeNull();
   expect(screen.getByText("Debt is high")).toBeVisible();
-  const netLeverage = gauges.getByText("Net leverage", { selector: "dt" });
-  fireEvent.click(within(netLeverage).getByRole("button", { name: /1 gap/ }));
-  expect(
-    within(screen.getByRole("dialog")).getAllByText("Not supplied: cash unavailable.")[0],
-  ).toBeVisible();
+  // G-15: a figure the run does not supply draws no tile (MetricTile value null); never a zero.
+  expect(gauges.queryByText("Net leverage")).toBeNull();
 });
