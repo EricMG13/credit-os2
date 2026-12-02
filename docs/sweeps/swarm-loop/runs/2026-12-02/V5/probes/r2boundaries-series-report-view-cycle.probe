@@ -1,0 +1,25 @@
+# code-only boundary: engine series producers (owned) and report_view import each other (top-level one way, function-level the other).
+import ast,pathlib,sys
+OWN={pathlib.Path(p).stem for p in open("/tmp/briefs/owned-paths.txt").read().split()} if pathlib.Path("/tmp/briefs/owned-paths.txt").exists() else set()
+ROOT=pathlib.Path("src/deploy_vii")
+def edges():
+    for p in sorted(ROOT.rglob("*.py")):
+        for n in ast.walk(ast.parse(p.read_text())):
+            if isinstance(n,ast.ImportFrom) and n.module and n.level==0 and n.module.startswith("deploy_vii"):
+                yield p, n
+
+top={}
+lazy={}
+for p in ROOT.glob("*.py"):
+    t=ast.parse(p.read_text())
+    topn={id(n) for n in t.body}
+    for n in ast.walk(t):
+        if isinstance(n,ast.ImportFrom) and n.module and n.level==0:
+            if p.stem=="report_view" and n.module.split(".")[-1] in {"liquidity_series","distressed_figures","financial_series","restructuring_series"} and id(n) not in topn:
+                lazy.setdefault(n.module.split(".")[-1],[]).append(n.lineno)
+            if n.module=="deploy_vii.report_view" and p.stem in OWN:
+                top.setdefault(p.stem,[]).append((n.lineno,[a.name for a in n.names]))
+pairs=[(m,top[m],lazy[m]) for m in lazy if m in top]
+for x in pairs: print("cycle",x)
+print("owned modules in a report_view cycle:",len(pairs),"expected 0")
+sys.exit(1 if pairs else 0)
