@@ -1,0 +1,25 @@
+"""Refactoring/dead: 15 owned top-level functions have no caller anywhere.
+Expected (code-only; refactoring target): zero uncalled names. Measures with ripgrep over
+src proof tests tools react_frontend web/src (and docs, excluding sweep run logs)."""
+import re, subprocess, sys
+NAMES = {
+ "canonical_audit.py": "validate_canonical_audit", "canonical_gaps.py": "validate_canonical_gaps",
+ "canonical_kpis.py": "validate_canonical_kpis", "canonical_tables.py": "validate_canonical_tables",
+ "downstream_readiness.py": "validate_downstream_report", "financial_model.py": "validate_model_report",
+ "financial_periods.py": "validate_historical_report", "financial_reconciliation.py": "validate_reconciliation_report",
+ "model_interface.py": "validate_model_interface", "model_readiness.py": "validate_model_readiness",
+ "period_reconciliation.py": "validate_period_reconciliation", "quality.py": "validate_quality_report",
+ "statement_history.py": "validate_statement_history", "statement_output.py": "validate_statement_report",
+ "financial_adapter.py": "source_citations",
+}
+dead = []
+for mod, name in NAMES.items():
+    out = subprocess.run(["rg", "-nw", "--glob", "!node_modules", "--glob", "!docs/sweeps/**",
+        name, "src", "proof", "tests", "tools", "react_frontend", "web/src", "docs", ".importlinter", "AGENTS.md"],
+        capture_output=True, text=True).stdout.splitlines()
+    others = [l for l in out if not re.match(rf"src/deploy_vii/{re.escape(mod)}:\d+:def {name}\(", l)]
+    print(f"{name}: references besides its own def = {len(others)}")
+    if not others:
+        dead.append(name)
+print(f"uncalled names: {len(dead)} expected: 0")
+sys.exit(1 if dead else 0)

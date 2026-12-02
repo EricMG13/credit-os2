@@ -1,0 +1,23 @@
+"""Refactoring/dead: cash_bridge.py `dimensions.currency != book.currency` cannot be true when
+`dimensions.kind != "monetary"` is false (statement_dimensions gives monetary rows book.currency).
+Expected (code-only): clause absent. Also shows the invariance with the real statement_dimensions."""
+import itertools, pathlib, sys
+from deploy_vii.financial_contracts import statement_dimensions, FinancialBook
+src = pathlib.Path("src/deploy_vii/cash_bridge.py").read_text()
+clause = "dimensions.currency != book.currency"
+class Q:  # stand-in for StatementQuantity: only .kind/.scale are read
+    def __init__(s, kind, scale): s.kind, s.scale = kind, scale
+class B:
+    unit = "MILLIONS"
+class L: pass
+violations = 0
+for cur, kind, scale, has_q in itertools.product(["USD", "EUR", "GBP", "JPY"], ["monetary", "shares", "currency_per_share"], ["UNITS", "MILLIONS"], [True, False]):
+    b = B(); b.currency = cur
+    l = L(); l.quantity = Q(kind, scale) if has_q else None
+    d = statement_dimensions(b, l)
+    if d.kind == "monetary" and d.currency != b.currency:
+        violations += 1
+print("monetary rows where currency != book.currency:", violations, "(0 means clause is dead)")
+n = src.count(clause)
+print(f"clause occurrences in cash_bridge.py: {n} expected: 0")
+sys.exit(1 if n else 0)
