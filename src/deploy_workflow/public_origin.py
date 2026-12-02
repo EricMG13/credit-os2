@@ -129,6 +129,8 @@ class Written:
     provider: str
     as_of: str  # the run date the file was written for, YYYY-MM-DD
     answers: tuple[Answer, ...]
+    # fetched_at: the instant written in the file's own Fetched line; Evidence draws it as the
+    # file's fetch time.
     fetched_at: str
     title: str
 

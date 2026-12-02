@@ -712,9 +712,27 @@ def _read_manifest(folder: Path) -> list[public_origin.Record]:
     return public_origin.read_file(folder / MANIFEST)
 
 
+def _typed(record: public_origin.Record) -> bool:
+    """Every ``Written`` field a string (its answers a tuple of ``Answer`` of strings)."""
+    if not isinstance(record, public_origin.Written):
+        return True
+    texts = (record.name, record.sha256, record.provider, record.as_of, record.fetched_at)
+    return (
+        all(isinstance(text, str) for text in (*texts, record.title))
+        and isinstance(record.answers, tuple)
+        and all(
+            isinstance(a, public_origin.Answer)
+            and all(isinstance(text, str) for text in (a.url, a.sha256, a.fetched_at))
+            for a in record.answers
+        )
+    )
+
+
 def _checked(record: public_origin.Record, answers: Mapping[str, bytes]) -> None:
     """``ValueError`` unless ``record`` reads back as itself and ``answers`` are exactly the bytes
     of the answers it lists, each under its own SHA-256."""
+    if not _typed(record):
+        raise ValueError(f"{record.name!r} has a field of the wrong type")
     if public_origin.loads(public_origin.dumps([record])) != [record]:
         raise ValueError(f"{record.name} is not a well-formed record")
     listed_shas = (
@@ -820,6 +838,8 @@ def kept_for_run(layout: Layout, run_id: str, sealed: Path, as_of: str) -> Itera
         return
     path = public_origin.run_file(layout.engine, run_id)
     kept = public_origin.answers_folder(layout.engine, run_id)
+    if path.parent.is_symlink():
+        raise OSError(f"the kept-records folder is a link: {path.parent}")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         for record in held:

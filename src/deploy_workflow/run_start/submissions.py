@@ -2708,9 +2708,12 @@ def stage_resume_files(
     """Atomically stage verified source, handoff, live/web, and reference portfolio files."""
     _require_run_id(new_id)
     old_id = _require_run_id(plan.source_record.id)
+    if new_id.endswith(".json") or old_id.endswith(".json"):  # no record file can carry its name
+        raise Refused("unknown run")
     ref_base = layout.engine / "reference_portfolios"
     ref_runs = ref_base / "runs"
-    for check in (layout.engine, layout.drops, layout.runs, ref_base, ref_runs):
+    records = layout.engine / public_origin.FOLDER
+    for check in (layout.engine, layout.drops, layout.runs, ref_base, ref_runs, records):
         if check.is_symlink():
             raise Refused("target storage contains a symbolic link")
     drop_final = layout.drops / new_id

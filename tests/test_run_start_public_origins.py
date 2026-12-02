@@ -12,6 +12,7 @@ import json
 import shutil
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -763,3 +764,45 @@ def test_a_written_file_has_its_origin_on_evidence_only_while_its_bytes_are_held
     assert fetched_origins(tmp_path, "run-w", {}) == {}  # not pinned: no origin
     (drop / RATES).write_bytes(b"changed")
     assert fetched_origins(tmp_path, "run-w", pinned) == {}
+
+
+def _plan(old_id: str) -> Any:
+    return SimpleNamespace(source_record=SimpleNamespace(id=old_id), reference_portfolio_files=())
+
+
+@pytest.mark.parametrize("old_id, new_id", [("run-e", "run-n.json"), ("run-o.json", "run-n")])
+def test_a_resume_whose_run_id_the_records_cannot_name_is_refused_before_anything_is_staged(
+    box, old_id, new_id
+):
+    with pytest.raises(submissions.Refused, match="unknown run"):
+        submissions.stage_resume_files(box.layout, _plan(old_id), new_id)
+    assert not list(box.layout.drops.glob("*")) and not list(box.layout.runs.glob("*"))
+
+
+@pytest.mark.parametrize("where", ["resume", "kept_for_run"])
+def test_the_records_folder_itself_being_a_link_is_refused_and_nothing_is_written_through(
+    box, tmp_path, where
+):
+    away = tmp_path / "away"
+    away.mkdir()
+    (box.layout.engine / public_origin.FOLDER).symlink_to(away)
+    if where == "resume":
+        with pytest.raises(submissions.Refused, match="symbolic link"):
+            submissions.stage_resume_files(box.layout, _plan("run-e"), "run-n")
+    else:
+        sealed = submissions.seal(box.layout, _rates_submission(box))
+        with (
+            pytest.raises(OSError, match="link"),
+            public_sources.kept_for_run(box.layout, "run-k", sealed, "2026-12-01"),
+        ):
+            pass
+    assert list(away.iterdir()) == []
+
+
+def test_a_record_with_a_field_of_the_wrong_type_takes_the_file_with_it(box):
+    sid = _rates_draft(box)
+    with pytest.raises(submissions.Refused, match="origin could not be kept"):
+        public_sources.record(
+            box.layout, sid, replace(_written(), title=b"bytes"), _fixture_answers()
+        )
+    assert not (submissions.files_folder(box.layout, sid) / RATES).exists()

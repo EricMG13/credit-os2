@@ -373,7 +373,7 @@ function SourceTable({
                       className={`${STACK.cell} text-text-secondary`}
                     >
                       {source.type ? (
-                        <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                           <span
                             aria-hidden="true"
                             data-part="type-dot"

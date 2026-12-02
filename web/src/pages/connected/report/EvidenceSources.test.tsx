@@ -107,6 +107,24 @@ it("states a source's missing type, date and hash instead of leaving the cell bl
   expect(screen.getByText("No hash recorded")).toBeVisible();
 });
 
+it("keeps a short document type on one line, so `md` is never drawn as m over d", () => {
+  render(
+    <EvidenceSources
+      folder="case"
+      entries={[h1]}
+      sourceGroups={[
+        {
+          label: "Used by a module",
+          rows: [{ name: "x.md", type: "md", documentDate: null, readBy: [], sha256: null }],
+        },
+      ]}
+      modules={[]}
+      snapshot={snapshot({})}
+    />,
+  );
+  expect(within(screen.getByRole("table")).getByText("md")).toHaveClass("whitespace-nowrap");
+});
+
 it("names a file read by every module once", () => {
   render(
     <EvidenceSources
