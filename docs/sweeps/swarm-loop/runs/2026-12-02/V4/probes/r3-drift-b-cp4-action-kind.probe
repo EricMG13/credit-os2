@@ -1,0 +1,17 @@
+"""r3-drift-b: cp4 _PROHIBITED_HERE copies business_context._PROHIBITED WITHOUT the kind filter, so CP-4
+refuses 'instrument action' words (buy/sell/sold/recommended) that CP-1A's default screen (DEFAULT_KINDS) does not.
+Oracle: cp4 docstring/comment (kinds = instrument recommendation, recovery outcome, peer ranking; 'worded as
+business_context.prohibited_issues'); features.csv F-V4-31 (CP-4 refuses recommendation / recovery outcome only)."""
+import sys
+from deploy_vii.business_context import prohibited_issues
+from deploy_vii.cp4_legal import prohibited_issues_cp4
+
+legal_prose = [
+    "Restricted payments permit a share buy-back up to the basket.",
+    "Holders may not sell or transfer the notes without consent.",
+    "The indenture was amended as recommended by the trustee.",
+]
+bad = [s for s in legal_prose if prohibited_issues_cp4("p", s) and not prohibited_issues("p", s)]
+for s in bad:
+    print("CP-4 refuses, CP-1A default accepts:", repr(s), prohibited_issues_cp4("p", s))
+sys.exit(1 if bad else 0)
