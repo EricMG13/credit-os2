@@ -153,13 +153,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     }
     if (column.agency) {
       const found = agencyOf(ratingOf(data, row.issuer.key), column.agency);
-      return found ? (
-        <span className="whitespace-nowrap [&>span]:flex-nowrap">
-          <AgencyMark item={found} />
-        </span>
-      ) : (
-        "–"
-      );
+      return found ? <AgencyMark item={found} /> : "–";
     }
     if (column.measure === "dm") {
       // R16-35: where no mark is drawn the cell says why, as the panel does.
@@ -246,7 +240,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
             unavailable
           </span>
         );
-      if (!entry) return <span className="whitespace-nowrap">{shown.text}</span>;
+      if (!entry) return shown.text;
       const latest = entry.latest ? `${entry.latest.headline}, ${entry.latest.date}` : "";
       return (
         <span className="inline-flex items-baseline justify-end gap-1.5" title={latest}>
@@ -255,7 +249,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
         </span>
       );
     }
-    return <span className="whitespace-nowrap">{shown.text}</span>;
+    return shown.text;
   };
 
   const tableColumns: DataTableColumn<Row>[] = columns.map((column) => ({
@@ -264,7 +258,13 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     numeric: column.numeric,
     sortable: true,
     pinned: column.id === "issuer",
-    cell: (row) => cell(row, column),
+    // §3.2 / R16-24: one line in every cell. The issuer cell alone truncates, by design.
+    cell: (row) =>
+      column.id === "issuer" ? (
+        cell(row, column)
+      ) : (
+        <span className="whitespace-nowrap [&>span]:flex-nowrap">{cell(row, column)}</span>
+      ),
   }));
 
   return (
