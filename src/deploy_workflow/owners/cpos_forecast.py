@@ -1191,17 +1191,23 @@ def _with_remainder(
         )
 
 
-def _computed(
-    inputs: ForecastInputs,
-) -> tuple[cp2g.Operands, dict[str, cp2g.CaseForecast], Schedule | None]:
-    """Every case the inputs state, computed: what is published and what acceptance reconciles
-    CP-2G's written ratios with."""
-    operands = cp2g.Operands(
+def base_operands(inputs: ForecastInputs) -> cp2g.Operands:
+    """The base operands as CP-2G reads them; a missing amount stays `None` with its reason.
+    The one build, shared by publication and by acceptance's `reported_forecast_years`."""
+    return cp2g.Operands(
         **{
             key: cp2g.Val(None if o.amount is None else Decimal(o.amount), o.reason)
             for key, o in inputs.base.items()
         }
     )
+
+
+def _computed(
+    inputs: ForecastInputs,
+) -> tuple[cp2g.Operands, dict[str, cp2g.CaseForecast], Schedule | None]:
+    """Every case the inputs state, computed: what is published and what acceptance reconciles
+    CP-2G's written ratios with."""
+    operands = base_operands(inputs)
     # Owner ruling docs/rulings/2026-11-13-downside-follows-forward-model.md (reverses the owner
     # ruling of 2026-11-10, which kept CP-2A's shock on base drivers): the stress case is the shock
     # over the forward model's own downside drivers, or over the base drivers when it sets none.
@@ -1321,14 +1327,10 @@ def model_files(
         }
     )
     # Imported here: cpos_periods imports this module's helpers at module level.
-    from deploy_workflow.owners.cpos_periods import ByColumn, cp1_tables
+    from deploy_workflow.owners.cpos_periods import cp1_tables, named_operands
     from deploy_workflow.owners.cpos_periods import history as period_history
 
-    named: dict[str, tuple[str, str]] = {
-        key: ByColumn(o.row, o.header) if o.column is not None else (o.row, o.header)
-        for key, o in inputs.base.items()
-        if o.amount is not None and o.row is not None and o.header != ""
-    }
+    named = named_operands(inputs)
     calculation = _json(
         {
             "schema_version": "cpos-model/1",
