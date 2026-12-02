@@ -6,10 +6,18 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 
 ## 2026-12-02 — Redo batch: dead Coverage data exports (`claude/batch-dead-exports`)
 
-Offline on main `4b1c2c2e7`; no provider ran; USD 0. Part of the redo plan's post-merge Low/Info batch (owner, 2026-12-02: "Checkpoint done, start"), split into its own PR for the 800-line cap.
+Offline on main `4b1c2c2e7`, then main `fabff669a` merged; no provider ran; USD 0. Part of the redo plan's post-merge Low/Info batch (owner, 2026-12-02: "Checkpoint done, start"), split into its own PR for the 800-line cap.
 
 - L-f dead coverageData exports, `coverage/shared.ts`, and the Fallow guard re-pointed at `coverage/model.ts` (ruling L-f-1): agent=mx-scaffold fix-rounds=0 gates-first-pass=n (the unused-code check failed first on the orphaned `shared.ts`, ruled).
 - Review: mx-precise PASS (no production importer of any deleted symbol; live-function assertions kept; Fallow 3.51.0 list and dead-code exit 0). Gates: unused, lint, typecheck, format, duplication, build, 6,510 connected Vitest, quality gate exit 0. Dead-code removal has no failing test; the probe and knip are its evidence.
+
+## 2026-12-02 — Deferred #298 findings fixed on main (`claude/deferred-298-fixes`)
+
+Owner: "fix earlier PRs". The lead coordinator's overlap ruling left the limitation Lead lines, the empty Refinancing grid, notes under charts, Overview tiles and Downside notation, and Overview FCF / debt to design-grill S1–S3. The owner left the net leverage label thinning to the redesign. `_PAST_RATING` was closed as no defect: `register_table` already strips `*` and backticks, and the rest of the difference is ruled (2026-12-01 three-state rule). Ruling: `docs/rulings/2026-12-01-forecast-grid-default-view.md`. Frozen helpers untouched.
+
+- T1 Forecast grid opens on the calculated model when nothing was written; the pick is dropped on a case or run change: agent=mx-feature fix-rounds=1 gates-first-pass=y (mx-precise M1, stale pick on A→B→A; re-review PASS).
+- T4 Calendar unplaced dates, funding-gap horizon and figure, rating as-of tooltip in §1.1/§1.2 notation (written 120.5 kept in the trace drawer, probe exit 0): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- #306 GBP currency-proof browser tests follow compact money and the redesign layout (CP-3C gap reason asserted in its trace drawer; bite checks fail as expected): agent=mx-feature fix-rounds=0 gates-first-pass=y. This line is owed from #306's merge (4b3f0e9f1).
 
 ## 2026-12-01 — Redo R16 Coverage page ledger (`claude/redo-r16-coverage-page`)
 
