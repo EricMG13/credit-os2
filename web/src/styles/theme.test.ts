@@ -713,6 +713,47 @@ describe("themes", () => {
       }
     });
 
+    // Brand text roles (Untitled-UI aliases): they pointed at action / action-hover, which draw below
+    // 4.5:1 on the dark grounds, so in Dark and Dim they follow the link blue.
+    const BRAND_TEXT = [
+      "--text-color-fg-brand-primary",
+      "--text-color-brand-tertiary",
+      "--text-color-fg-brand-secondary_alt",
+      "--text-color-brand-secondary_hover",
+      "--text-color-fg-brand-secondary_hover",
+      "--text-color-featured-icon-light-fg-brand",
+    ];
+    it.each(THEMES)("reads the brand badge text at 4.5:1 on its ground in %s", (t) => {
+      for (const fg of ["--text-color-utility-brand-700", "--text-color-utility-brand-500"]) {
+        const value = ratio(hexIn(t, fg), hexIn(t, "--background-color-utility-brand-50"));
+        expect(
+          value,
+          `${fg} on utility-brand-50 in ${t}: ${value.toFixed(2)}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+    it.each(THEMES)("reads the brand text roles at 4.5:1 on the surfaces in %s", (t) => {
+      for (const fg of BRAND_TEXT) {
+        for (const ground of [
+          "--color-surface-card",
+          "--color-surface-raised",
+          "--color-surface-subtle",
+        ]) {
+          const value = ratio(hexIn(t, fg), hexIn(t, ground));
+          expect(value, `${fg} on ${ground} in ${t}: ${value.toFixed(2)}`).toBeGreaterThanOrEqual(
+            4.5,
+          );
+        }
+      }
+    });
+    it.each(THEMES)("reads the selected-tab underline at 3:1 on the card in %s", (t) => {
+      const value = ratio(
+        hexIn(t, "--border-color-fg-brand-primary_alt"),
+        hexIn(t, "--color-surface-card"),
+      );
+      expect(value, `underline on card in ${t}: ${value.toFixed(2)}`).toBeGreaterThanOrEqual(3);
+    });
+
     it.each(THEMES)("keeps text-on-action at 4.5:1 on the action colour in %s", (t) => {
       const value = ratio(hexIn(t, "--color-text-on-action"), hexIn(t, "--color-action"));
       expect(value, `text-on-action on action in ${t}: ${value.toFixed(2)}`).toBeGreaterThanOrEqual(

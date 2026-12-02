@@ -650,6 +650,13 @@ that blue cannot be read as text on the Dark and Dim grounds (1.65:1 to 2.19:1 o
 Dim the clean sheet's `--cs-accent` (text, current item, tab underline) therefore resolves to `text-link`;
 backgrounds that carry white text use `--color-action` directly. Light is unchanged.
 
+Brand text roles (proposed): the Untitled-UI aliases that draw text or thin marks (`utility-brand-500` and
+`-700` on the badge tint, `fg-brand-primary`, `brand-tertiary`, `fg-brand-secondary_alt` and its underline,
+`featured-icon-light-fg-brand`, and the selected-tab underline `fg-brand-primary_alt`) follow `text-link` in
+Dark and Dim; their hover roles (`brand-secondary_hover`, `fg-brand-secondary_hover`) follow `text-primary`, so
+the hover stays visible against the link blue. Light is unchanged. `theme.test.ts` holds them at 4.5:1 on the
+card, raised and subtle surfaces and the badge tint, and the underline at 3:1.
+
 The printable report paper (`.report-export-paper`) stays Light in Dark and Dim: `theme.css` re-declares, on the
 paper, every property the Dark and Dim blocks set and every property declared from them, with its Light
 declaration (`reportExport.css` pins six tokens itself).
