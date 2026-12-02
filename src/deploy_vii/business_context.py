@@ -461,24 +461,24 @@ INSTRUMENT_NOUN = (
 # a first-person rating of an instrument, and a stated recovery figure. Narrow by design: the
 # subject is the reader's side ("we", investors, creditors, lenders, holders), so "The issuer
 # would sell the notes" and "Management will hold an investor call" stay clean.
-_GAP = r"(?:\W+\w+){0,4}?\W+"
+_GAP = r"(?:\W+(?!(?:with|to|from|for|in|of|at|on|by)\b)\w+){0,4}?\W+"
 _SIDE = r"(?:we|i|investors|creditors|lenders|(?:note|bond)?holders)"
 _SENTENCE: Mapping[str, tuple[tuple[str, str], ...]] = {
     "instrument recommendation": (
         (
             "imperative buy/sell/hold",
-            rf"(?:^|[.!?]\s+)(?:buy|sell|hold|switch into)\b{_GAP}{INSTRUMENT_NOUN}\b",
+            rf"(?:^|[.!?]\s+)(?:buy|sell|hold)(?=\s+(?:(?:the|our|its|these|those|this|an?)\b|\d)){_GAP}{INSTRUMENT_NOUN}\b",
         ),
         (
             "buy/sell/hold by the reader's side",
-            rf"\b{_SIDE}\s+(?:should|must|would|will|to)\s+(?:not\s+)?(?:buy|sell|hold)\b{_GAP}{INSTRUMENT_NOUN}\b",
+            rf"\b(?:{_SIDE}\s+(?:should|must)|(?:we|i)\s+(?:would|will))\s+(?:not\s+)?(?:buy|sell|hold)\b{_GAP}{INSTRUMENT_NOUN}\b",
         ),
         ("we rate ... buy/hold/sell", r"\bwe\s+rate\b(?:\W+\w+){0,5}?\W+an?\s+(?:buy|hold|sell)\b"),
     ),
     "recovery conclusion": (
         (
             "recovery will be",
-            rf"\brecovery\s+(?:will|would)\s+be\b[^.]{{0,60}}?(?:\d\s*%|\bpercent\b|\b{INSTRUMENT_NOUN}\b)",
+            r"\brecovery\s+(?:will|would)\s+be\b(?:\W+\w+){0,3}?\W+\d+(?:\.\d+)?\s*(?:%|percent\b)",
         ),
     ),
 }
