@@ -344,16 +344,6 @@ def test_matching_that_keeps_being_overtaken_gives_up_and_leaves_the_identifiers
     assert len(_identifiers(tmp_path)) == 2
 
 
-def test_a_stored_figi_matches_first_even_after_the_alias_is_removed(tmp_path: Path) -> None:
-    desk, _ = _ready(tmp_path)
-    desk.set_aliases(_alias())
-    desk.admin_status(_issuers())
-    desk.set_aliases([])
-    status = desk.admin_status(_issuers())
-    assert status["unmatched"] == []  # O-14: the stored FIGIs find the rows before any name
-    assert len(_identifiers(tmp_path)) == 2
-
-
 def test_a_row_without_figi_or_bloomberg_is_stored_with_nulls_for_the_missing_ones(
     tmp_path: Path,
 ) -> None:
@@ -693,3 +683,539 @@ def test_the_sector_notes_list_a_pair_outside_the_bics_list(tmp_path: Path) -> N
             "reason": "outside the BICS list",
         }
     ]
+
+
+# --- Fix round 1 (mx-precise, mx-adversary, mx-invariants on 0af4a910) ---------------------------
+
+
+class _Fake:
+    """Stands in for `openfigi_check._post` (a labelled fixture): answers each FIGI with its
+    Borrower Name. The first call can wait on an event; `status` other than 200 answers that."""
+
+    def __init__(self, *, block_first: bool = False, status: int = 200) -> None:
+        from rv_book_workbook import csv_table
+
+        self.names: dict[str, str] = {}
+        for stem in ("entertainment", "it-services", "software", "telecoms"):
+            table = csv_table(stem)
+            for row in table[1:]:
+                self.names[row[table[0].index("FIGI")]] = row[table[0].index("Borrower Name")]
+        self.block_first = block_first
+        self.status = status
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.calls: list[list[str]] = []
+        self._lock = threading.Lock()
+
+    def __call__(self, body: bytes, headers: Mapping[str, str], **_: Any) -> Any:
+        from deploy_workflow.openfigi_check import Reply
+
+        figis = [job["idValue"] for job in json.loads(body)]
+        with self._lock:
+            self.calls.append(figis)
+            first = len(self.calls) == 1
+        self.entered.set()
+        if self.block_first and first:
+            assert self.release.wait(5), "the test never released the transport"
+        if self.status != 200:
+            return Reply(self.status, {"retry-after": "60"}, b"[]")
+        items = [
+            {"data": [{"figi": f, "name": self.names.get(f, "x"), "marketSector": "Corp"}]}
+            for f in figis
+        ]
+        return Reply(200, {}, json.dumps(items).encode())
+
+
+def _transport(monkeypatch: pytest.MonkeyPatch, fake: Any) -> None:
+    from deploy_workflow import openfigi_check
+
+    monkeypatch.setattr(openfigi_check, "_post", fake)
+    monkeypatch.setattr(openfigi_check, "UNKEYED_SPACING", 0.0)
+    monkeypatch.delenv("OPENFIGI_API_KEY", raising=False)  # no key: batches of 10
+
+
+def _second_desk(tmp_path: Path, clock: Any = None) -> Any:
+    from react_frontend.market import RvDesk
+
+    return RvDesk(tmp_path / "root", clock or Clock())
+
+
+# 1. Another desk's switch and another desk's check (I10, I5 across desks)
+
+
+def test_a_switch_turned_off_through_another_desk_stops_the_running_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _Fake(block_first=True)
+    _transport(monkeypatch, fake)
+    first, _ = _ready(tmp_path)
+    first.set_openfigi(True)
+    other = _second_desk(tmp_path)
+    first.start_check(_issuers())
+    try:
+        assert fake.entered.wait(5)
+        other.set_openfigi(False)  # this desk's own stop event is not set
+    finally:
+        fake.release.set()
+    status = _wait_idle(first)
+    assert len(fake.calls) == 1
+    assert any("not sent (stopped)" in line for line in status["openfigi"]["failures"])
+
+
+def test_a_second_desk_on_the_same_store_cannot_start_a_second_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend.market import CheckRunning
+
+    fake = _Fake(block_first=True)
+    _transport(monkeypatch, fake)
+    first, _ = _ready(tmp_path)
+    first.set_openfigi(True)
+    other = _second_desk(tmp_path)
+    first.start_check(_issuers())
+    try:
+        assert fake.entered.wait(5)
+        assert other.admin_status(_issuers())["openfigi"]["state"] == "running"
+        with pytest.raises(CheckRunning):
+            other.start_check(_issuers())
+    finally:
+        fake.release.set()
+    _wait_idle(first)
+    assert _query(tmp_path, "SELECT check_started FROM state") == [(None,)]
+    assert other.admin_status(_issuers())["openfigi"]["state"] == "idle"
+    other.start_check(_issuers())  # the marker is gone: a new check may start
+    _wait_idle(other)
+
+
+def test_a_check_marker_older_than_six_hours_is_a_dead_checks_and_expires(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend.market import CheckRunning
+
+    _transport(monkeypatch, _Fake())
+    desk, _ = _ready(tmp_path)
+    desk.set_openfigi(True)
+    _exec(tmp_path, "UPDATE state SET check_started = ?", (START - timedelta(hours=1)).isoformat())
+    with pytest.raises(CheckRunning):
+        desk.start_check(_issuers())
+    _exec(tmp_path, "UPDATE state SET check_started = ?", (START - timedelta(hours=7)).isoformat())
+    desk.start_check(_issuers())
+    _wait_idle(desk)
+
+
+def test_two_racing_starts_give_one_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from react_frontend.market import CheckRunning
+
+    fake = _Fake(block_first=True)
+    _transport(monkeypatch, fake)
+    desk, _ = _ready(tmp_path)
+    desk.set_openfigi(True)
+    barrier = threading.Barrier(2)
+    real = desk._matched
+
+    def matched(issuers: Any, *, history: bool) -> Any:
+        found = real(issuers, history=history)
+        barrier.wait(5)  # both callers are past the unlocked pre-check
+        return found
+
+    monkeypatch.setattr(desk, "_matched", matched)
+    outcomes: list[str] = []
+
+    def start() -> None:
+        try:
+            desk.start_check(_issuers())
+            outcomes.append("started")
+        except CheckRunning:
+            outcomes.append("running")
+
+    threads = [threading.Thread(target=start, daemon=True) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    fake.release.set()
+    assert sorted(outcomes) == ["running", "started"]
+    monkeypatch.setattr(desk, "_matched", real)
+    _wait_idle(desk)
+
+
+# 5. A closed desk starts no check
+
+
+def test_start_check_after_close_is_refused_and_close_during_the_start_stops_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow.market_file import MarketFileError
+
+    fake = _Fake()
+    _transport(monkeypatch, fake)
+    desk, _ = _ready(tmp_path)
+    desk.set_openfigi(True)
+    desk.close()
+    with pytest.raises(MarketFileError):
+        desk.start_check(_issuers())
+    assert fake.calls == []
+    (tmp_path / "second").mkdir()
+    racer, _ = _ready(tmp_path / "second")
+    racer.set_openfigi(True)
+    real = racer._begin_check
+
+    def begin(matched: Any) -> Any:
+        racer.close()  # close() runs just before the check is marked running
+        return real(matched)
+
+    monkeypatch.setattr(racer, "_begin_check", begin)
+    with pytest.raises(MarketFileError):
+        racer.start_check(_issuers())
+    assert fake.calls == []
+
+
+# 7. A failure while the check is being set up leaves nothing marked running
+
+
+def test_a_failure_before_the_thread_starts_leaves_no_check_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import market
+
+    _transport(monkeypatch, _Fake())
+    desk, _ = _ready(tmp_path)
+    desk.set_openfigi(True)
+    real = market._owners
+    calls: list[int] = []
+
+    def owners(match: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise MemoryError
+        return real(match)
+
+    monkeypatch.setattr(market, "_owners", owners)
+    with pytest.raises(MemoryError):
+        desk.start_check(_issuers())
+    assert desk.admin_status(_issuers())["openfigi"]["state"] == "idle"
+    desk.start_check(_issuers())  # not refused as running
+    _wait_idle(desk)
+    real_thread = threading.Thread.start
+
+    def broken(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", broken)
+    with pytest.raises(RuntimeError):
+        desk.start_check(_issuers())
+    monkeypatch.setattr(threading.Thread, "start", real_thread)
+    assert desk.admin_status(_issuers())["openfigi"]["state"] == "idle"
+    assert _query(tmp_path, "SELECT check_started FROM state") == [(None,)]
+
+
+# 2. A binding made through a wrong alias can be undone; a FIGI-only binding survives
+
+
+def test_removing_a_wrong_alias_undoes_the_binding_it_made_ruling_m2(tmp_path: Path) -> None:
+    # Controller ruling (fix round 1, item 2): an edit that changes an issuer's name/alias inputs
+    # clears its stored identifiers, so FIGI-first cannot keep a wrong alias alive.
+    desk, _ = _ready(tmp_path)
+    wrong = "Amber Field Lux Sarl"
+    desk.set_aliases(_alias(wrong))
+    assert desk.admin_status(_issuers())["unmatched"] == []
+    assert {row[1] for row in _identifiers(tmp_path)} == {"telecoms"}
+    desk.set_aliases([])
+    for _ in range(3):
+        status = desk.admin_status(_issuers())
+    assert [row["issuer"] for row in status["unmatched"]] == [KEY]
+    assert _identifiers(tmp_path) == []
+    assert wrong in status["unmatched_borrowers"]
+    desk.set_aliases(_alias())
+    for _ in range(3):
+        status = desk.admin_status(_issuers())
+    assert status["unmatched"] == []
+    assert KESTREL not in status["unmatched_borrowers"]
+    assert [row[4] for row in _identifiers(tmp_path)] == ["SYN01884PBNZ", "SYN01XC2X70H"]
+
+
+def _bind_by_figi_only(tmp_path: Path, clock: Clock) -> tuple[Any, Path]:
+    """Northbridge bound through the alias, then the book renames both Kestrel rows: only the
+    stored FIGIs still find them (O-14)."""
+    desk, book = _ready(tmp_path, clock)
+    desk.set_aliases(_alias())
+    assert desk.admin_status(_issuers())["unmatched"] == []
+    renamed = build_rv_book(
+        book.with_name("renamed.xlsx"),
+        edits={
+            "telecoms": {(15, "Borrower Name"): "Renamed Inc", (16, "Borrower Name"): "Renamed Inc"}
+        },
+    )
+    renamed.replace(book)
+    clock.now += timedelta(minutes=60)
+    desk.refresh_due()
+    return desk, book
+
+
+def test_a_binding_held_only_by_figi_survives_an_unrelated_mapping_edit(tmp_path: Path) -> None:
+    desk, _ = _bind_by_figi_only(tmp_path, Clock())
+    assert desk.admin_status(_issuers())["unmatched"] == []  # FIGI-first, no edit yet
+    desk.set_mapping([{"tab": "software", "l1": "Technology", "l2": "Software & Tech Services"}])
+    status = desk.admin_status(_issuers())
+    assert status["unmatched"] == []
+    assert len(_identifiers(tmp_path)) == 2
+
+
+def test_a_binding_held_only_by_figi_survives_an_alias_for_another_issuer(tmp_path: Path) -> None:
+    from deploy_workflow.market_file import MarketIssuer
+
+    desk, _ = _bind_by_figi_only(tmp_path, Clock())
+    both = (*_issuers(), MarketIssuer("id:other", "Other Co"))
+    desk.set_aliases([*_alias(), {"name": "Other Co", "borrower_name": "Amber Field Lux Sarl"}])
+    status = desk.admin_status(both)
+    assert status["unmatched"] == []
+    assert {row[0] for row in _identifiers(tmp_path)} == {KEY, "id:other"}
+    assert [row[4] for row in _identifiers(tmp_path) if row[0] == KEY] == [
+        "SYN01884PBNZ",
+        "SYN01XC2X70H",
+    ]
+
+
+# 3. Two app issuers reaching the same rows (stable, both unmatched)
+
+
+def test_two_issuers_reaching_the_same_rows_are_both_unmatched_on_every_get(
+    tmp_path: Path,
+) -> None:
+    from deploy_workflow.market_file import MarketIssuer
+
+    desk, _ = _ready(tmp_path)
+    people = (MarketIssuer("id:kestrel", KESTREL), MarketIssuer(KEY, NORTHBRIDGE))
+    desk.set_aliases(_alias())
+    seen = []
+    for _ in range(4):
+        status = desk.admin_status(people)
+        seen.append([(row["issuer"], row["reason"]) for row in status["unmatched"]])
+    expected = [("id:kestrel", "matches two issuers"), (KEY, "matches two issuers")]
+    assert seen == [expected] * 4
+    assert _identifiers(tmp_path) == []
+
+
+# 6, 8, 9. Input, no store, no names
+
+
+def test_a_lone_surrogate_in_a_mapping_or_alias_is_refused_not_raised(tmp_path: Path) -> None:
+    from deploy_workflow.market_file import MarketFileError
+
+    desk, _ = _ready(tmp_path)
+    with pytest.raises(MarketFileError):
+        desk.set_aliases([{"name": "bad\ud800", "borrower_name": "b"}])
+    with pytest.raises(MarketFileError):
+        desk.set_mapping([{"tab": "bad\ud800", "l1": "Communications", "l2": "Media"}])
+    assert desk.admin_status()["aliases"] == []
+
+
+def test_before_any_store_exists_the_issuers_are_unmatched_and_nothing_is_written(
+    tmp_path: Path,
+) -> None:
+    desk = _second_desk(tmp_path)
+    status = desk.admin_status(_issuers())
+    assert status["unmatched"] == [{"issuer": KEY, "name": NORTHBRIDGE, "reason": "no RV book row"}]
+    assert status["unmatched_borrowers"] == []
+    assert not (tmp_path / "root" / "_engine" / "market.sqlite").exists()
+
+
+def test_an_unmatched_issuer_with_no_names_has_no_name(tmp_path: Path) -> None:
+    from deploy_workflow.market_file import MarketIssuer
+
+    desk, _ = _ready(tmp_path)
+    status = desk.admin_status((MarketIssuer("id:nameless", ""),))
+    assert status["unmatched"] == [
+        {"issuer": "id:nameless", "name": None, "reason": "no RV book row"}
+    ]
+
+
+# 4. The book of the read that started last wins, whatever the stamps say
+
+
+def test_a_read_that_started_earlier_never_replaces_the_book_of_one_that_started_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow import rv_book
+
+    folder = tmp_path / "books"
+    folder.mkdir()
+    first = build_rv_book(folder / "book.xlsx")
+    renamed = build_rv_book(
+        folder / "renamed.xlsx", edits={"telecoms": {(15, "Borrower Name"): "Renamed Inc"}}
+    )
+    ahead = _second_desk(tmp_path, Clock(START + timedelta(minutes=10)))
+    behind = _second_desk(tmp_path, Clock(START))
+    from react_frontend.market import Options
+
+    ahead.configure(Options(str(first), 60, True))
+    real = rv_book.read_rv_book
+    held, go = threading.Event(), threading.Event()
+
+    def read(path: Any, *, read_at: datetime) -> Any:
+        found = real(path, read_at=read_at)
+        if threading.current_thread().name == "ahead":
+            held.set()
+            assert go.wait(5)
+        return found
+
+    monkeypatch.setattr(rv_book, "read_rv_book", read)
+    thread = threading.Thread(target=ahead.refresh_due, name="ahead", daemon=True)
+    thread.start()
+    assert held.wait(5)
+    renamed.replace(first)
+    _exec(tmp_path, "UPDATE state SET read_requested = 1")
+    behind.refresh_due()  # starts later (seq 2), stamped earlier, reads the renamed book
+    go.set()
+    thread.join(5)
+    name = ahead.snapshot().book.tab("telecoms").rows[15].values["Borrower Name"].value
+    assert name == "Renamed Inc"
+    assert _query(tmp_path, "SELECT book_seq FROM state") == [(2,)]
+    assert len(ahead.admin_status()["history"]) == 2
+
+
+def test_a_read_after_the_clock_was_set_back_replaces_the_later_stamped_book(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    desk, _ = _ready(tmp_path, clock)
+    clock.now = START - timedelta(minutes=10)
+    _exec(tmp_path, "UPDATE state SET read_requested = 1")
+    desk.refresh_due()
+    assert desk.snapshot().read_at == (START - timedelta(minutes=10)).isoformat()
+    assert desk.snapshot().stale is False
+    assert _query(tmp_path, "SELECT book_seq FROM state") == [(2,)]
+
+
+# 10. The killers of the surviving mutants (mx-invariants probe p7)
+
+
+def test_a_read_that_commits_between_the_match_and_the_write_is_not_overwritten_by_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:  # M07 (I13, the book half)
+    clock = Clock()
+    desk, book = _ready(tmp_path, clock)
+    renamed = build_rv_book(
+        book.with_name("renamed.xlsx"), edits={"telecoms": {(15, "Borrower Name"): "Renamed Inc"}}
+    )
+    desk.set_aliases(_alias())
+    real, hit = desk._snapshot_of, []
+
+    def snapshot_of(stored: Any) -> Any:
+        found = real(stored)
+        if not hit:
+            hit.append(1)
+            renamed.replace(book)
+            _exec(tmp_path, "UPDATE state SET read_requested = 1")
+            clock.now += timedelta(seconds=1)
+            desk.refresh_due()
+        return found
+
+    monkeypatch.setattr(desk, "_snapshot_of", snapshot_of)
+    desk.admin_status(_issuers())
+    assert [row[2] for row in _identifiers(tmp_path)] == [18]
+
+
+def test_a_switch_turned_off_while_the_check_is_being_set_up_refuses_it_and_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:  # M15 (I10)
+    from deploy_workflow.market_file import MarketFileError
+
+    fake = _Fake()
+    _transport(monkeypatch, fake)
+    desk, _ = _ready(tmp_path)
+    desk.set_openfigi(True)
+    real, hit = desk._snapshot_of, []
+
+    def snapshot_of(stored: Any) -> Any:
+        found = real(stored)
+        if not hit:
+            hit.append(1)
+            desk.set_openfigi(False)
+        return found
+
+    monkeypatch.setattr(desk, "_snapshot_of", snapshot_of)
+    with pytest.raises(MarketFileError):
+        desk.start_check(_issuers())
+    assert fake.calls == []
+
+
+def test_a_run_after_a_stopped_run_sends_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:  # M28 (a stop event for each run)
+    fake = _Fake(block_first=True)
+    _transport(monkeypatch, fake)
+    desk, _ = _ready(tmp_path)
+    desk.set_openfigi(True)
+    desk.start_check(_issuers())
+    assert fake.entered.wait(5)
+    desk.set_openfigi(False)
+    fake.release.set()
+    _wait_idle(desk)
+    sent = len(fake.calls)
+    desk.set_openfigi(True)
+    desk.start_check(_issuers())
+    _wait_idle(desk)
+    assert len(fake.calls) > sent
+
+
+def test_a_check_over_names_it_already_has_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:  # M27 (the previous results are carried)
+    fake = _Fake()
+    _transport(monkeypatch, fake)
+    desk, _ = _ready(tmp_path)
+    desk.set_openfigi(True)
+    desk.start_check(_issuers())
+    _wait_idle(desk)
+    sent = len(fake.calls)
+    assert sent
+    desk.start_check(_issuers())
+    _wait_idle(desk)
+    assert len(fake.calls) == sent
+
+
+def test_a_stop_ends_a_sixty_second_retry_wait_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:  # M11 (liveness)
+    fake = _Fake(status=429)
+    _transport(monkeypatch, fake)
+    desk, _ = _ready(tmp_path)
+    desk.set_openfigi(True)
+    desk.start_check(_issuers())
+    assert fake.entered.wait(5)
+    desk.set_openfigi(False)
+    assert desk._check_thread is not None
+    desk._check_thread.join(2)
+    assert not desk._check_thread.is_alive()
+
+
+def test_a_failed_attempt_that_started_last_makes_the_book_stale_whatever_its_clock(
+    tmp_path: Path,
+) -> None:  # M32 (I6 with the attempt sequence)
+    from react_frontend.market import Options
+
+    folder = tmp_path / "books"
+    folder.mkdir()
+    book = build_rv_book(folder / "book.xlsx")
+    ahead = _second_desk(tmp_path, Clock(START + timedelta(minutes=30)))
+    behind = _second_desk(tmp_path, Clock(START))
+    ahead.configure(Options(str(book), 60, True))
+    ahead.refresh_due()
+    book.unlink()
+    behind.refresh_due()  # its clock is before the other's attempt: it reads, and fails
+    assert ahead.snapshot().stale is True
+    assert ahead.admin_status()["last_error"] is not None
+
+
+def test_a_read_is_due_one_interval_after_the_attempt_that_started_last(tmp_path: Path) -> None:
+    clock = Clock()  # M34 (L1 due)
+    desk, _ = _ready(tmp_path, clock)
+    clock.now = START + timedelta(minutes=60)
+    desk.refresh_due()
+    clock.now = START - timedelta(minutes=30)
+    desk.refresh_due()  # every attempt is later than the clock, so this one reads
+    clock.now = START + timedelta(minutes=31)  # 61 minutes after it
+    before = len(_query(tmp_path, "SELECT id FROM reads"))
+    desk.refresh_due()
+    assert len(_query(tmp_path, "SELECT id FROM reads")) == before + 1
