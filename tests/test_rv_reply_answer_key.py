@@ -392,3 +392,89 @@ def test_the_reply_is_json_and_holds_no_path_unmatched_or_unit_of_its_own(tmp_pa
     assert "Size ($Mn)" in csv_table("telecoms")[0]  # the unit lives in the header as written
     reply = _reply(_snapshot(desk))
     assert "unit" not in json.dumps([reply["tabs"], reply["indexStatistics"]]).lower()
+
+
+# --- 7. The read-failure reason (C-D3-4; spec redo-redesign section 6.2) -------------------------
+# A file that cannot be read keeps all last good data and records the error; the reply carries the
+# path-free reason as `lastError` beside `readAt` and `stale`, so the pages can mark each value.
+
+
+def _break_and_read(desk: Any, book: Path, clock: Clock) -> None:
+    book.write_bytes(b"these bytes are no workbook")
+    clock.advance(timedelta(minutes=61))
+    desk.refresh_due()
+
+
+def _last_good_values_stay(reply: dict[str, Any]) -> None:
+    first = reply["indexStatistics"][0]["rows"][0]
+    assert first["Avg Price"] == _supplied("99.17", "number")
+    assert [tab["tab"] for tab in reply["tabs"]] == ISSUER_TABS
+    assert [block["tab"] for block in reply["sectorAverages"]] == AVERAGE_TABS
+
+
+def test_before_any_read_the_reply_has_no_last_error(tmp_path: Path) -> None:
+    from react_frontend.market import Options, RvDesk
+
+    book = build_rv_book(tmp_path / "never-read.xlsx")  # the path must exist to be configured
+    desk = RvDesk(tmp_path / "root", Clock())
+    desk.configure(Options(str(book), 60, True))  # enabled, but no read has run
+    snapshot = desk.snapshot()
+    assert snapshot.read_at is None
+    reply = _reply(snapshot)
+    assert reply["lastError"] is None
+    assert reply["readAt"] is None
+
+
+def test_after_a_good_read_the_reply_is_fresh_with_no_last_error(tmp_path: Path) -> None:
+    desk, _ = _desk(tmp_path, Clock())
+    reply = _reply(_snapshot(desk))
+    assert reply["lastError"] is None
+    assert (reply["readAt"], reply["stale"]) == (START_TEXT, False)
+
+
+def test_an_unreadable_file_keeps_the_last_good_data_and_gives_a_path_free_reason(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    desk, book = _desk(tmp_path, clock)
+    _break_and_read(desk, book, clock)
+    reply = _reply(_snapshot(desk))
+    reason = reply["lastError"]
+    assert isinstance(reason, str)
+    assert reason.strip() != ""
+    assert str(book) not in reason
+    assert str(tmp_path) not in reason
+    assert book.name not in reason
+    assert book.parent.name not in reason
+    assert reply["stale"] is True
+    assert reply["readAt"] == START_TEXT  # the last good read's stamp
+    assert [tab["stale"] for tab in reply["tabs"]] == [True] * 4
+    assert {tab["readAt"] for tab in reply["tabs"]} == {START_TEXT}
+    _last_good_values_stay(reply)  # visible, with the mark
+
+
+def test_a_later_good_read_clears_the_reason_and_the_stale_mark(tmp_path: Path) -> None:
+    clock = Clock()
+    desk, book = _desk(tmp_path, clock)
+    _break_and_read(desk, book, clock)
+    assert _reply(_snapshot(desk))["lastError"] is not None
+    good = build_rv_book(book.parent / "good.xlsx")
+    shutil.copyfile(good, book)
+    clock.advance(timedelta(minutes=60))
+    desk.refresh_due()
+    reply = _reply(_snapshot(desk))
+    assert reply["lastError"] is None
+    assert reply["stale"] is False
+    assert reply["readAt"] == "2026-12-01T14:01:00+00:00"
+    _last_good_values_stay(reply)
+
+
+def test_a_value_stale_by_age_alone_has_no_last_error(tmp_path: Path) -> None:
+    clock = Clock()
+    desk, _ = _desk(tmp_path, clock)
+    clock.advance(timedelta(minutes=61))  # the interval passes; no read is attempted
+    reply = _reply(_snapshot(desk))
+    assert reply["lastError"] is None
+    assert reply["stale"] is True
+    assert reply["readAt"] == START_TEXT
+    _last_good_values_stay(reply)
