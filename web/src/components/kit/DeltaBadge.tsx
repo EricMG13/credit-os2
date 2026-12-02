@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp } from "@untitledui/icons";
 import type { ReactElement } from "react";
 import { cx } from "@/utils/cx";
 
+/** Frozen §1.9.2 contract type; consumers land with L-S2b. @public */
 export type DeltaTone = "better" | "worse" | "flat" | "none";
 
 export interface DeltaBadgeProps {
