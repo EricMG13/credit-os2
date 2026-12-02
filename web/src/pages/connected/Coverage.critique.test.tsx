@@ -536,6 +536,7 @@ describe("R16-29 / R16-33: a news failure is drawn", () => {
     expect(notice?.textContent).toBe("News unavailable: News column and 7-day filter off");
     expect(notice?.querySelector(".cs-cov-stale")).not.toBeNull();
     expect(cell.textContent).toBe("unavailable");
+    // B5 S-L2 (small text)
     expect(cell.querySelector(".text-text-small-strong")?.textContent).toBe("unavailable");
     const mark = cell.querySelector("[title]");
     expect(mark?.getAttribute("title")).toBe("news unavailable");
@@ -980,9 +981,15 @@ describe("R16-45: the PR 308 review fixes", () => {
     await rowOf("Issuer AMC");
     // G-24, G-3, K1-H: the key's own sentence, bounds one decimal.
     // S6-Q11 / G-24: the sentence is the heading's description now, not a list item.
+    // Read through aria-describedby, as keyItems() does, not by the hidden span's selector.
     const items = within(screen.getByRole("region", { name: "Coverage grid" }))
       .getAllByRole("columnheader")
-      .flatMap((head) => head.querySelector("span[hidden]")?.textContent ?? []);
+      .flatMap((head) =>
+        (head.getAttribute("aria-describedby") ?? "")
+          .split(" ")
+          .flatMap((id) => document.getElementById(id)?.textContent ?? [])
+          .filter((text) => text !== "sortable column"),
+      );
     expect(
       items.some((i) => i.startsWith("A dot marks 5.5x–7.0x (amber) or 7.0x and above (red).")),
     ).toBe(true);
