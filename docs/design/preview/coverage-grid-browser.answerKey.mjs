@@ -59,11 +59,12 @@ async function openPage(browser, width) {
   const box = page.getByRole("region", { name: "Coverage grid" });
   await box.waitFor({ timeout: 10000 });
   // Every column on, through the "Columns" chooser.
-  // Flake cause (S6-B7-K, traced in scratch): the chooser is an uncontrolled <details>; the Issuers
-  // card is re-created once after first paint, which drops its open state. A summary click that
-  // landed before that left the options present but not visible, so `check()` waited out its
-  // timeout (~1 run in 4, a random width). The setup therefore waits for the real condition,
-  // "the chooser is open", before each toggle, and reopens it when it was closed under us.
+  // Flake cause (S6-B7-K2, B7 re-review): the NavigationRail hover reflow. The pointer starts over
+  // the rail, which expands to 240 px; leaving it reflows the page mid-click and drops the
+  // uncontrolled <details> chooser's open state. A summary click that landed then left the options
+  // present but not visible, so `check()` waited out its timeout (~1 run in 4, a random width).
+  // The fix is routed to S1 as L-S1f. The setup therefore waits for the real condition, "the
+  // chooser is open", before each toggle, and reopens it when it was closed under us.
   const chooser = page.locator("details", {
     has: page.locator("summary", { hasText: /^Columns$/ }),
   });
