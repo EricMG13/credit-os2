@@ -6,7 +6,8 @@ sys.path[:0] = ["tests", "src", "docs/sweeps/swarm-loop/runs/2026-12-02/P02/prob
 from deploy_workflow.owners import cpos_forecast as cf
 
 import importlib.util as u
-spec = u.spec_from_file_location("omf", "docs/sweeps/swarm-loop/runs/2026-12-02/P02/probes/om-fixture.py")
+from importlib.machinery import SourceFileLoader
+spec = u.spec_from_file_location("omf", "docs/sweeps/swarm-loop/runs/2026-12-02/P02/probes/om-fixture.probe-lib", loader=SourceFileLoader("omf", "docs/sweeps/swarm-loop/runs/2026-12-02/P02/probes/om-fixture.probe-lib"))
 m = u.module_from_spec(spec); spec.loader.exec_module(m)
 
 seen: collections.Counter[str] = collections.Counter()

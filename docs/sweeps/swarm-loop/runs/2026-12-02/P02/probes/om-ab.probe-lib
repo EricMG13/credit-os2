@@ -1,8 +1,9 @@
-"""A/B timing of cpos_forecast.model_files on the om fixture. Usage: python om-ab.py ROOT (ROOT holds src/ and tests/)."""
+"""A/B timing of cpos_forecast.model_files on the om fixture. Usage: python docs/sweeps/swarm-loop/runs/2026-12-02/P02/probes/om-ab.probe-lib ROOT (run from the repo root) (ROOT holds src/ and tests/)."""
 import statistics, sys, time
 root = sys.argv[1]; sys.path[:0] = [root + "/tests", root + "/src"]
 import importlib.util as u
-spec = u.spec_from_file_location("omm", "/home/user/credit-os2/docs/sweeps/swarm-loop/runs/2026-12-02/P02/probes/om-fixture.py")
+from importlib.machinery import SourceFileLoader
+spec = u.spec_from_file_location("omm", "docs/sweeps/swarm-loop/runs/2026-12-02/P02/probes/om-fixture.probe-lib", loader=SourceFileLoader("omm", "docs/sweeps/swarm-loop/runs/2026-12-02/P02/probes/om-fixture.probe-lib"))
 m = u.module_from_spec(spec); spec.loader.exec_module(m)
 from deploy_workflow.owners import cpos_forecast as cf
 print(cf.__file__)
