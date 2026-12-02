@@ -1,5 +1,6 @@
-// G-4: the lead list is drawn only where every paragraph of the section carries a Lead line, at
-// most three leads open; a mixed section is drawn as written.
+// G-4 / O-20 / ruling 18 revised / ruling 22: a paragraph with a Lead line draws its lead and
+// "Read more" for that paragraph; a lead-less paragraph is drawn in full; written order and
+// numbering are kept; every finding is drawn (none behind "Show N more").
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { RunContext } from "@/pages/library/parts/RunContext";
@@ -75,30 +76,34 @@ it("draws a mixed Key findings section in written order and numbering", () => {
   page("CP-2", "Fundamental credit", ["Plain bottom."], MIXED);
   const region = keyRegion();
   const t = inOrder(region);
-  expect(t.indexOf("01")).toBeLessThan(t.indexOf("02"));
-  expect(t).toContain("03");
-  expect(within(region).queryByRole("button", { name: "Read more" })).toBeNull();
+  // ruling 22: numbered "1." "2." "3." in written order
+  expect(t.indexOf("1.")).toBeLessThan(t.indexOf("2."));
+  expect(t).toContain("3.");
+  // O-20: "Read more" only for the one paragraph with a lead
+  expect(within(region).getAllByRole("button", { name: "Read more" })).toHaveLength(1);
 });
 
 it("draws a mixed fixed Findings slot in written order", () => {
   page("CP-5", "Evidence validation", ["Plain bottom."], MIXED);
   const region = screen.getByRole("region", { name: "Findings" });
   inOrder(region);
-  expect(within(region).queryByRole("button", { name: "Read more" })).toBeNull();
+  // O-20: "Read more" only for the one paragraph with a lead
+  expect(within(region).getAllByRole("button", { name: "Read more" })).toHaveLength(1);
 });
 
 const FIVE = [1, 2, 3, 4, 5].map((n) => `Lead: Claim number ${String(n)}\nBody ${String(n)}.`);
 
-it("draws three leads open and the rest behind Read more", () => {
+// ruling 18 revised: all five are drawn, each lead with its own Read more; no "Show N more"
+it("draws every lead with its own Read more and no Show N more", () => {
   page("CP-2", "Fundamental credit", ["Plain bottom."], FIVE);
   const region = keyRegion();
-  for (const n of [1, 2, 3])
+  for (const n of [1, 2, 3, 4, 5])
     expect(within(region).getByText(`Claim number ${String(n)}`)).toBeVisible();
-  expect(within(region).queryByText("Claim number 4")).toBeNull();
-  expect(within(region).queryByText("Claim number 5")).toBeNull();
-  fireEvent.click(within(region).getByRole("button", { name: "Read more" }));
-  expect(within(region).getAllByText("Claim number 4").length).toBeGreaterThan(0);
-  expect(within(region).getAllByText("Claim number 5").length).toBeGreaterThan(0);
+  expect(within(region).queryByText(/Show \d+ more/)).toBeNull();
+  const more = within(region).getAllByRole("button", { name: "Read more" });
+  expect(more).toHaveLength(5);
+  fireEvent.click(more[3] as HTMLElement);
+  expect(within(region).getByText("Body 4.")).toBeVisible();
 });
 
 it("opens Read more for a run that holds no trace for the lines", () => {
@@ -113,11 +118,12 @@ it("opens Read more for a run that holds no trace for the lines", () => {
       <LeadFindings blocks={blocks} entry={entry} folder="r" heading="Key findings" />
     </RunContext.Provider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Read more" }));
+  // O-20: one Read more per led paragraph
+  fireEvent.click(screen.getAllByRole("button", { name: "Read more" })[0] as HTMLElement);
   expect(screen.getByText("Body 1.")).toBeVisible();
 });
 
-it("draws a mixed Bottom line as written, with no lead list", () => {
+it("draws a mixed Bottom line in written order as one numbered list", () => {
   page(
     "CP-2",
     "Fundamental credit",
@@ -128,5 +134,7 @@ it("draws a mixed Bottom line as written, with no lead list", () => {
   const at = ["Lead X", "Plain Y claim.", "Lead Z"].map((x) => t.indexOf(x));
   expect(at.every((i) => i >= 0)).toBe(true);
   expect(at).toEqual([...at].sort((a, b) => a - b));
-  expect(document.querySelector('[aria-label="Bottom line, leads"]')).toBeNull();
+  // O-20 / ruling 22: written order, numbered, one list (the lead-less paragraph drawn in full)
+  const list = document.querySelector('[aria-label="Bottom line, leads"]');
+  expect(list?.querySelectorAll(":scope > li")).toHaveLength(3);
 });
