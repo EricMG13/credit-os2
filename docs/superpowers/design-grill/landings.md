@@ -64,3 +64,4 @@ A landing a session waits for has landed when its row is here. The SHA is the ti
 | L-S6c1 | `7770890a4` | 2026-12-02 | S6 (19): Coverage credit columns (Total lev, Secured lev, Composite rating), StaleMark, R16 tests re-pointed by heading, K-N-B browser key. |
 | O-19 | `d3239ef42` | 2026-12-02 | Coordinator key change: S1 acceptance item 6 expects Debt maturities at the owner-approved chart-card size (6/12 at 1440, 8/12 at 1024). |
 | L-S2g | `1ef8c2625` | 2026-12-02 | S2 (2): an EventAxis "below" label keeps off the as-of line (C-S2-EA, end-batch item done now). |
+| T15 | `da96c74bb` | 2026-12-02 | Coordinator: one direction rule (§1.9.2) for tone, movedColour, verdict and trend_word; Reported EBITDA higher-is-better (C-D6-4). |
