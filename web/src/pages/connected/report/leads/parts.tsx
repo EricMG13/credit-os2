@@ -1002,7 +1002,9 @@ export function DatedList({
             <Published text={item.published} />
           </span>
           {item.relevance && (
-            <span className="text-caption wrap-anywhere text-text-small-strong">{item.relevance}</span>
+            <span className="text-caption wrap-anywhere text-text-small-strong">
+              {item.relevance}
+            </span>
           )}
         </span>
       </li>

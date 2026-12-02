@@ -99,7 +99,7 @@ export type LadderRow = {
 };
 
 /** Rows sharing one written Secured value; `name` is null for rows whose class is not written. */
-export type LadderGroup = { name: "Secured" | "Unsecured" | null; rows: LadderRow[] };
+type LadderGroup = { name: "Secured" | "Unsecured" | null; rows: LadderRow[] };
 
 const groupName = (secured: StackRow["secured"]) =>
   secured === null ? null : secured ? "Secured" : "Unsecured";

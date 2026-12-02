@@ -503,7 +503,10 @@ function ColumnFigure({
       {traced.length > 0 && (
         <ul aria-label={`${ariaTitle} sources`} className="flex flex-wrap gap-x-4 gap-y-1">
           {traced.map((item) => (
-            <li key={item.key} className="flex items-center gap-1 text-caption text-text-small-strong">
+            <li
+              key={item.key}
+              className="flex items-center gap-1 text-caption text-text-small-strong"
+            >
               <span className="font-mono">{`${item.label}:`}</span>
               {item.trace}
             </li>
