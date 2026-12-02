@@ -174,3 +174,25 @@ def test_fill_calls_stay_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(schema._Walker, "fill", counted)
     schema.normalise(fc.FinancialReview, payload)
     assert calls[0] <= 3000, calls[0]
+
+
+class Grid(BaseModel):
+    grid: list[list[Item]]
+
+
+class MaybeList(BaseModel):
+    maybe: list[Item] | None = None
+
+
+def test_list_of_lists_items_are_filled() -> None:
+    payload = '{"grid":[[{"n":1,"note":null}]]}'
+    text, paths = schema.normalise(Grid, payload)
+    assert paths == ("grid.0.0.note",)
+    assert json.loads(text) == {"grid": [[{"n": 1, "note": "N"}]]}
+
+
+def test_optional_list_value_is_filled() -> None:
+    payload = '{"maybe":[{"n":2,"note":null}]}'
+    text, paths = schema.normalise(MaybeList, payload)
+    assert paths == ("maybe.0.note",)
+    assert json.loads(text) == {"maybe": [{"n": 2, "note": "N"}]}
