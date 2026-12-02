@@ -7,4 +7,4 @@
 | 2 | quality | Data and ordering, Operations, Test strength | 3/1/0 | 12 (data 2, ops 1, tstr 9) | 12 | 11 (Q13 duplicate-of Q11) | 0 | 1 | 0 | 0 | 20:29Z | 23:08Z (validator ran mutants against a 92-file broader set, 2h14m) |
 | 3 | quality | Execute, Inventory, Journeys, Hostile input and permissions | 4/1/0 | 5 (exec 0, inv 1, jour 1, host 3) | 4 | 4 | 0 | 0 | 1 (Q18 deploy_vii) | 0 | 20:42Z | 21:05Z |
 | 4 | quality | Data and ordering, Operations, Test strength | 3/0/0 (validation pending) | data 1, ops 1, tstr pending | - | - | - | - | - | - | 21:00Z | - |
-| R-1 | refactoring | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4/1/0 | 8 (ledg 0, def 1, dup 2, dead 5) | 6 | 6 | 2 (R02 two independent ruled caps; R08 used by another section's tests) | 0 | 0 | 0 | 23:30Z | 23:58Z |
+| R-1 | refactoring | Ledger reconciliation, Defects, Duplicated truth, Dead and unreachable | 4/1/0 | 8 (ledg 0, def 1, dup 2, dead 5) | 6 | 6 | 2 (R02 two independent ruled caps; R08 used by another section's tests) | 0 | 0 | 0 | 23:30Z | 23:43Z |
