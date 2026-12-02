@@ -1,0 +1,123 @@
+"""Unpinned execution lineage/settlement behaviour: pure-function checks (no files, offline).
+
+Each numbered check pins one behaviour that the section tests do not (mutation survivors):
+ 1 a blocked upstream binds ONLY under a `restricted` edge (METHODOLOGY-REVIEW.md restricted
+   settlement; decision 0007); under a `block` edge the consumer must be refused
+ 2 invalidate() leaves the re-settled module itself current and stales dependents once
+ 3 staled() keeps the FIRST reason
+ 4 settle(): synthetic case restricts with the synthetic limitation (AGENTS.md: synthetic is
+   labelled, never real qualification); a blocked ancestor restricts; inherited limitations
+   never repeat own findings; a blocked upstream's limitations are prefixed "Upstream <id> blocked: "
+ 5 a second (repair) attempt that fails settles `blocked`, the first `rejected`
+Run: uv run python RUN/probes/q2-test-lineage-settlement.probe   (SWEEP_SRC=<scratch src> to aim
+at a mutated copy; defaults to the repo src). Exit 0 = all behaviours hold.
+"""
+import importlib
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, os.environ.get("SWEEP_SRC", str(ROOT / "src")))
+sys.path.insert(1, str(ROOT))
+sys.path.insert(2, str(ROOT / "tests"))
+from deploy_vii.contracts import Input, Module  # noqa: E402
+from deploy_vii.execution import (  # noqa: E402
+    Attempt, Command, ExecutionSnapshot, Head, current_inputs, invalidate, settle, staled, text_sha256,
+)
+
+fw = importlib.import_module("tests.test_financial_workflow")
+pack = fw.make_pack(False)
+H = lambda c: c * 64  # noqa: E731
+failures: list[str] = []
+
+
+def check(ok: bool, msg: str) -> None:
+    if not ok:
+        failures.append(msg)
+
+
+def run_for(*modules: str):
+    return pack.run.model_copy(update={"requested_modules": modules})
+
+
+def head(mid, status="accepted", inputs=(), cmds=(), notes=()):
+    return Head(module_id=mid, status=status, result_sha256=H("a"), inputs=inputs,
+                commands=tuple(Command(row_id=c, text=f"Run {c}") for c in cmds), notes=notes)
+
+
+# 1 -- edge rule: CP-4 restricted edge to CP-1; CP-1B (block edge) to CP-1
+snap4 = ExecutionSnapshot(run=run_for("CP-1", "CP-4"), pack_sha256=H("b"),
+                          heads=(head("CP-0", cmds=("CP-1", "CP-4")), head("CP-1", "blocked")))
+inputs = current_inputs(snap4, "CP-4")
+check(any(i.input_id == "CP-1" and i.status == "blocked" for i in inputs),
+      "restricted edge: blocked CP-1 must bind to CP-4 with status blocked")
+snap1b = ExecutionSnapshot(run=run_for("CP-1", "CP-1B"), pack_sha256=H("b"),
+                           heads=(head("CP-0", cmds=("CP-1", "CP-1B")), head("CP-1", "blocked")))
+try:
+    current_inputs(snap1b, "CP-1B")
+    check(False, "block edge: a blocked CP-1 bound to CP-1B instead of refusing it")
+except ValueError:
+    pass
+
+# 2/3 -- invalidate / staled
+chain = (head("CP-1"), head("CP-1A", inputs=(Input(input_id="CP-1", sha256=H("a")),)),
+         head("CP-2", inputs=(Input(input_id="CP-1A", sha256=H("a")),)))
+out = {h.module_id: h for h in invalidate(chain, "CP-1")}
+check(out["CP-1"].status == "accepted", "the re-settled module itself must stay current")
+check(out["CP-1A"].status == "stale" and out["CP-2"].status == "stale", "dependents must go stale")
+check(out["CP-2"].notes == ("Input changed: CP-1; rerun required",), "stale note once, naming the change")
+first = staled(head("CP-2"), "first")
+check(staled(first, "second").notes == ("first",), "an already stale head keeps its first reason")
+
+# 4/5 -- settle
+def settle_with(snapshot, attempt, payload, load=lambda h: None, validator=lambda m: ()):
+    return settle(snapshot, attempt, payload, validator, pack=pack, load=load)
+
+
+def candidate(attempt, **update):
+    base = dict(run_id=pack.run.run_id, issuer_id=pack.run.issuer_id, as_of=pack.run.as_of,
+                module_id=attempt.module_id, inputs=attempt.inputs, attempt=attempt.number)
+    return Module(**{**base, **update}).model_dump_json()
+
+
+up = Module(run_id=pack.run.run_id, issuer_id=pack.run.issuer_id, as_of=pack.run.as_of,
+            module_id="CP-1", status="blocked", limitations=("L-up", "L-shared"))
+blank = Module(run_id=pack.run.run_id, issuer_id=pack.run.issuer_id, as_of=pack.run.as_of,
+               module_id="CP-0", status="accepted", limitations=("L-shared",))
+loader = lambda h: up if h.module_id == "CP-1" else blank  # noqa: E731
+snapshot = snap4.model_copy(update={"heads": (*snap4.heads[:1], head("CP-1", "blocked"))})
+attempt = Attempt(ticket_id="t1", module_id="CP-4", inputs=inputs, number=0)
+payload = candidate(attempt, limitations=("L-shared",))
+attempt = attempt.model_copy(update={"payload_sha256": text_sha256(payload)})
+_, res = settle_with(snapshot, attempt, payload, load=loader)
+check(res.status == "restricted", "own limitation / blocked ancestor must restrict")
+check(res.limitations == ("L-shared", "Synthetic case; not real issuer qualification"),
+      f"synthetic case adds its limitation after own ones, got {res.limitations}")
+check(res.inherited_limitations == ("Upstream CP-1 blocked: L-up", "Upstream CP-1 blocked: L-shared"),
+      f"inherited: blocked prefix, never repeating own finding, got {res.inherited_limitations}")
+clean = candidate(Attempt(ticket_id="t", module_id="CP-4", inputs=inputs, number=0))
+attempt2 = Attempt(ticket_id="t2", module_id="CP-4", inputs=inputs, number=0,
+                   payload_sha256=text_sha256(clean))
+live_case = snapshot.model_copy(update={"run": snapshot.run.model_copy(update={"case_kind": "public"})})
+_, res2 = settle_with(snapshot, attempt2, clean, load=loader)
+check(res2.status == "restricted" and "Upstream CP-1 blocked: L-up" in res2.inherited_limitations,
+      f"a blocked ancestor alone must restrict (even with no own limitation), got {res2.status}")
+if True:
+    unblocked = live_case.model_copy(update={"heads": (head("CP-0", cmds=("CP-4",)), head("CP-1"))})
+    a3 = Attempt(ticket_id="t3", module_id="CP-4", inputs=current_inputs(unblocked, "CP-4"), number=0)
+    c3 = candidate(a3)
+    a3 = a3.model_copy(update={"payload_sha256": text_sha256(c3)})
+    ok_up = Module(run_id=pack.run.run_id, issuer_id=pack.run.issuer_id, as_of=pack.run.as_of,
+                   module_id="CP-1", status="accepted", limitations=("L-inh",))
+    _, res3 = settle_with(unblocked, a3, c3, load=lambda h: ok_up if h.module_id == 'CP-1' else blank.model_copy(update={'limitations': ()}))
+    check(res3.status == "accepted" and res3.inherited_limitations == ("L-inh",),
+          f"inherited limitations alone are shown, not penalised: {res3.status}")
+for number, status in ((0, "rejected"), (1, "blocked")):
+    a = Attempt(ticket_id=f"r{number}", module_id="CP-4", inputs=inputs, number=number,
+                payload_sha256=text_sha256("garbage"))
+    _, bad = settle_with(snapshot, a, "garbage")
+    check(bad.status == status, f"attempt {number} that fails settles {status}, got {bad.status}")
+
+assert not failures, "unpinned behaviour broken: " + " | ".join(failures)
+print("ok")

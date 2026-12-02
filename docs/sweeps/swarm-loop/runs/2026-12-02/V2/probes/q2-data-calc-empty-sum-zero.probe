@@ -1,0 +1,10 @@
+"""calc([]) (no parts at all) returns a CALCULATED figure of 0: an empty sum is shown as a zero
+amount, not as missing (AGENTS.md: "missing versus zero"; tests.csv T274). Exits non-zero while it does."""
+import sys
+from deploy_vii.model._cells import calc
+
+cell = calc([])
+if cell.value is not None:
+    print(f"calc([]) = {cell.value!r} basis={cell.basis}; an empty sum has no figure (expected value None with a reason)")
+    sys.exit(1)
+print("ok")
