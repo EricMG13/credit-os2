@@ -720,16 +720,24 @@ function coverageAdjusted(entry: OutputEntry, period: Period, unit: string): Per
 /**
  * The first level, per period: the income statement's adjusted EBITDA when it is a stated number,
  * else Coverage data's `EBITDA adjusted`, else the income statement's reported EBITDA (basis
- * "Reported"), else the adjusted cell as the handoff has it (a stated gap, or nothing). Never both
- * for one period, nothing computed.
+ * "Reported"), else the stated gap as the handoff has it (the income statement's adjusted cell,
+ * else Coverage's), or nothing. An adjusted row the income statement writes but this page cannot
+ * read (more than one row, another unit) is its own gap: no other number stands in. Never both for
+ * one period, nothing computed.
  */
 function firstLevel(
   entry: OutputEntry,
   income: Statement | string,
   adjusted: StatementRow | string,
+  adjustedWritten: boolean,
   periods: readonly Period[],
   unit: string,
 ): Pick<LadderStep, "values" | "bases"> {
+  if (adjustedWritten && typeof adjusted === "string")
+    return {
+      values: periods.map((period) => ({ label: period.label, cell: null, line: null })),
+      bases: periods.map(() => null),
+    };
   const own = typeof adjusted === "string" ? [] : adjusted.values;
   const reportedRow =
     typeof income === "string" ? "none" : rowStarting(income.table, ["EBITDA Reported"]);
@@ -746,7 +754,8 @@ function firstLevel(
     if (coverage && isNumber(coverage.cell)) return { cell: coverage, basis: "Adjusted" };
     const fallback = at(reportedOwn);
     if (fallback && isNumber(fallback.cell)) return { cell: fallback, basis: "Reported" };
-    return { cell: stated ?? { label: period.label, cell: null, line: null }, basis: null };
+    const gap = stated ?? coverage ?? { label: period.label, cell: null, line: null };
+    return { cell: gap, basis: null };
   });
   return { values: picks.map(({ cell }) => cell), bases: picks.map(({ basis }) => basis) };
 }
@@ -784,7 +793,9 @@ function readLadder(entry: OutputEntry): CashLadder | string {
   const steps = usable.map(({ spec, read }): LadderStep => {
     const found = typeof read !== "string";
     if (spec.key === "ebitda") {
-      const level = firstLevel(entry, income, read, periods, unit);
+      const written =
+        typeof income !== "string" && rowStarting(income.table, spec.prefixes) !== "none";
+      const level = firstLevel(entry, income, read, written, periods, unit);
       const drawn = level.bases?.some((basis) => basis !== null) ?? false;
       return {
         key: spec.key,
@@ -1675,8 +1686,27 @@ function readCapital(entry: OutputEntry): CapitalStructure | string {
   const [field, when, value, unit, basis] = ["Field", "Period", "Value", "Unit", "Basis"].map(
     (name) => columnOf(table, name),
   );
-  if ([field, when, value, unit, basis].some((at) => at === undefined || at < 0))
-    return BECAUSE("the coverage data", NOT_A_SHAPE);
+  const stated = (what: string, cause: string): CapitalField => {
+    const reason = BECAUSE(what, cause);
+    return {
+      period: "",
+      cell: { kind: "gap", text: reason, reason },
+      unit: "",
+      basis: "",
+      line: table.line,
+    };
+  };
+  if ([field, when, value, unit, basis].some((at) => at === undefined || at < 0)) {
+    const shape = (what: string) => stated(what, NOT_A_SHAPE);
+    return {
+      enterpriseValue: shape("the enterprise value"),
+      enterpriseValueBasis: shape("the enterprise value basis"),
+      enterpriseValueDate: shape("the enterprise value date"),
+      equityValue: shape("the equity value"),
+      equityValueBasis: shape("the equity value basis"),
+      shares: [],
+    };
+  }
   const text = (row: Row, at: number | undefined) => (row.cells[at ?? -1] ?? "").trim();
   const written = (row: Row): CapitalField => ({
     period: text(row, when),
@@ -1688,7 +1718,9 @@ function readCapital(entry: OutputEntry): CapitalStructure | string {
   const named = (name: string) => {
     const rows = table.rows.filter((row) => text(row, field).toLowerCase() === name);
     const [only] = rows;
-    return rows.length === 1 && only ? written(only) : null;
+    if (rows.length > 1 && only)
+      return stated(`the ${name}`, "more than one row of the coverage data writes it");
+    return only ? written(only) : null;
   };
   const shareRows = table.rows.flatMap((row) => {
     const facility = SHARE_OF_EV.exec(text(row, field))?.[1]?.trim();
@@ -1818,9 +1850,12 @@ export const segmentView = (entry: OutputEntry) => ready(readSegments(entry));
 /** EBITDA / cash interest for every stated period, in the one period order, each cell as written. */
 export const interestCover = (entry: OutputEntry) => ready(readCover(entry));
 /** The debt stack in the module's ranking order: amounts and cumulative leverage as written. */
-/** Enterprise value, equity value and each facility's share as CP-1 wrote them; null when not written. */
-export const capitalStructure = (entry: OutputEntry) => ready(readCapital(entry));
 export const debtStack = (entry: OutputEntry) => ready(readStack(entry));
+/**
+ * Enterprise value, equity value and each facility's share as CP-1 wrote them; null when none is
+ * written. A field written twice, or a Coverage table this page cannot read, is a stated reason.
+ */
+export const capitalStructure = (entry: OutputEntry) => ready(readCapital(entry));
 
 export type FoundationFigure =
   "earnings" | "ladder" | "netDebt" | "bridge" | "segments" | "cover" | "stack";
