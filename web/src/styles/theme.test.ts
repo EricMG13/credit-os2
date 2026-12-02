@@ -517,6 +517,23 @@ describe("themes", () => {
         "var(--color-pastel-blue-ink)",
       );
     }
+    const cleanSheet = lf(readFileSync(path.join(here, "clean-sheet.css"), "utf8"));
+    expect(cleanSheet).toMatch(/--cs-accent:\s*var\(--color-pastel-blue-ink\)/);
+    for (const n of [
+      "text-color-brand-tertiary",
+      "text-color-fg-brand-primary",
+      "text-color-fg-brand-secondary_alt",
+      "text-decoration-color-fg-brand-secondary_alt",
+    ]) {
+      expect(declared(n), n).toBe("var(--color-text-link)");
+      expect(resolvedDecl(n)?.toUpperCase(), n).toBe(
+        resolvedDecl("color-text-link")?.toUpperCase(),
+      );
+      for (const name of ["dark", "dim"] as const) {
+        // No per-theme override: the name follows --color-text-link, which each theme sets.
+        expect(blocks[name].has(`--${n}`), `${n} in ${name}`).toBe(false);
+      }
+    }
     // The saturated action blue stays on primary-action backgrounds only.
     expect(declared("color-bg-brand-solid")).toBe("var(--color-action)");
   });

@@ -554,8 +554,9 @@ the owner (O-19). `action` stays signature blue in every theme and draws primary
 (O-25, revised); `text-link`, `focus`, the current-tab underline and positive figures are the `pastel-blue-ink`
 value (`#1D4ED8` Light, lighter blue in Dark and Dim, where the contrast rule needs it). `text-small-strong` has the
 value of `text-tertiary` in each theme. The aliases `trace-gap`, `trace-limitation`, `trace-note`,
-`better-mark` and `worse-mark` point at the pastel inks and are not repeated per theme. Chart series,
-category and cap-band colours and the brand scale keep their Light values in Dark and Dim.
+`better-mark` and `worse-mark` point at the pastel inks and are not repeated per theme. Category and
+cap-band colours and the brand scale keep their Light values in Dark and Dim; chart series take Dark and Dim
+values at 3:1 or more on the card (O-19).
 
 | Token                     | Light     | Dark      | Dim       | Role                                                                                                |
 | :------------------------ | :-------- | :-------- | :-------- | :-------------------------------------------------------------------------------------------------- |
