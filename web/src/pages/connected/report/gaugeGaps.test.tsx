@@ -50,9 +50,27 @@ const periodTable = {
   ],
 };
 
-type Variant = { periods?: [string, string]; cash?: string };
+const coverage = (rows: [number, ...string[]][]) => ({
+  heading: "Coverage data",
+  level: 3,
+  line: 60,
+  blocks: [
+    {
+      type: "table",
+      line: 62,
+      headers: ["Field", "Period", "Value", "Unit", "Basis"],
+      rows: rows.map(([at, ...cells]) => ({ line: at, cells })),
+    },
+  ],
+});
 
-function snapshot({ periods = ["FY2023", "FY2024"], cash = "275" }: Variant = {}) {
+type Variant = {
+  periods?: [string, string];
+  cash?: string;
+  coverage?: [number, ...string[]][];
+};
+
+function snapshot({ periods = ["FY2023", "FY2024"], cash = "275", coverage: typed }: Variant = {}) {
   const id = "northbridge-2026/outputs/CP-1.md";
   return {
     catalogue: { real: [] },
@@ -112,6 +130,7 @@ function snapshot({ periods = ["FY2023", "FY2024"], cash = "275" }: Variant = {}
               [45, periods[1], cash, "US$m", "Synthetic."],
             ],
           ),
+          ...(typed ? [coverage(typed)] : []),
         ],
       },
       models: [],
@@ -138,7 +157,7 @@ afterEach(() => {
 const UNORDERED = "The reported periods could not be ordered.";
 const CASH_GAP = "Not supplied: not stated in northbridge-filing.txt page 4 [E3]";
 
-/** The unordered periods hide Gross leverage, Net leverage, Interest cover and Liquidity (and no
+/** The unordered periods hide Total leverage, Net leverage, Interest cover and Cash (and no
  * Undrawn facilities column exists): each is a gap row; the strip's reason is the reader's own. */
 describe("a gauge with no figure keeps its gap reason", () => {
   it(
@@ -152,8 +171,8 @@ describe("a gauge with no figure keeps its gap reason", () => {
       open("evidence/missing", { periods: ["First half", "Second half"] });
       const missing = await screen.findByRole("region", { name: "Figures not drawn" }, READER);
       expect(within(missing).getByText("Financial foundation")).toBeVisible();
-      expect(within(missing).getByText(`Gross leverage: ${UNORDERED}`)).toBeVisible();
-      expect(within(missing).getByText(`Liquidity: ${UNORDERED}`)).toBeVisible();
+      expect(within(missing).getByText(`Total leverage: ${UNORDERED}`)).toBeVisible(); // G-5: labelled as the module page's tile
+      expect(within(missing).getByText(`Cash: ${UNORDERED}`)).toBeVisible(); // G-5: labelled as the module page's tile
     },
   );
 
@@ -165,11 +184,11 @@ describe("a gauge with no figure keeps its gap reason", () => {
       const header = within(
         await screen.findByRole("region", { name: "Financial foundation" }, READER),
       );
-      // Gross leverage, Net leverage, Interest cover, Liquidity and Undrawn facilities: one row each.
+      // Total leverage, Net leverage, Interest cover and Cash (unordered), and Undrawn facilities (not in this run): one row each.
       fireEvent.click(header.getByRole("button", { name: "Sources · 5 gaps" }));
       const pane = within(screen.getByRole("dialog"));
-      expect(pane.getByText(`Gross leverage: ${UNORDERED}`)).toBeVisible();
-      expect(pane.getByText(`Liquidity: ${UNORDERED}`)).toBeVisible();
+      expect(pane.getByText(`Total leverage: ${UNORDERED}`)).toBeVisible(); // G-5: labelled as the module page's tile
+      expect(pane.getByText(`Cash: ${UNORDERED}`)).toBeVisible(); // G-5: labelled as the module page's tile
     },
   );
 
@@ -179,7 +198,9 @@ describe("a gauge with no figure keeps its gap reason", () => {
     async () => {
       open("evidence/missing", { cash: CASH_GAP });
       const missing = await screen.findByRole("region", { name: "Figures not drawn" }, READER);
-      expect(within(missing).getByText(`Liquidity: ${CASH_GAP}`)).toBeVisible();
+      expect(within(missing).getByText(`Cash: ${CASH_GAP}`)).toBeVisible(); // G-5: labelled as the module page's tile
+      fireEvent.click(within(missing).getByRole("button", { name: "Show sources for Cash" }));
+      expect(screen.getByRole("dialog")).toHaveTextContent("Source table row 45");
     },
   );
 
@@ -193,7 +214,42 @@ describe("a gauge with no figure keeps its gap reason", () => {
       );
       // The Liquidity figure is not drawn; the Undrawn facilities chart is not in the fixture.
       fireEvent.click(header.getByRole("button", { name: "Sources · 2 gaps" }));
-      expect(within(screen.getByRole("dialog")).getByText(`Liquidity: ${CASH_GAP}`)).toBeVisible();
+      expect(within(screen.getByRole("dialog")).getByText(`Cash: ${CASH_GAP}`)).toBeVisible();
+    },
+  );
+
+  it("keeps the row reference off the module page: reasons only", READER, async () => {
+    open("modules/CP-1", { cash: CASH_GAP });
+    const header = within(
+      await screen.findByRole("region", { name: "Financial foundation" }, READER),
+    );
+    fireEvent.click(header.getByRole("button", { name: "Sources · 2 gaps" }));
+    const pane = within(screen.getByRole("dialog"));
+    expect(pane.getByText(`Cash: ${CASH_GAP}`)).toBeVisible();
+    expect(pane.getByText("Undrawn facilities: not in this run")).toBeVisible();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent(/Source table row|Handoff line/);
+  });
+
+  it(
+    "counts a typed Net leverage written as not supplied, and draws no tile for it",
+    READER,
+    async () => {
+      const NET_GAP = "Not supplied: net leverage is not stated for FY2024";
+      open("modules/CP-1", {
+        coverage: [
+          [64, "net leverage", "FY2023", "3.00", "x", "Leverage table"],
+          [65, "net leverage", "FY2024", NET_GAP, "x", "Leverage table"],
+        ],
+      });
+      const header = within(
+        await screen.findByRole("region", { name: "Financial foundation" }, READER),
+      );
+      const strip = within(screen.getByRole("region", { name: "Credit gauges" }));
+      expect(strip.queryByText("Net leverage")).toBeNull();
+      fireEvent.click(header.getByRole("button", { name: "Sources · 2 gaps" }));
+      expect(
+        within(screen.getByRole("dialog")).getByText(`Net leverage: ${NET_GAP}`),
+      ).toBeVisible();
     },
   );
 });

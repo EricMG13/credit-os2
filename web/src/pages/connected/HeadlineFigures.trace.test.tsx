@@ -273,7 +273,8 @@ describe("the credit gauges on Overview", () => {
       cleanup();
       openOverview({ periods: ["First half", "Second half"] }, "evidence/missing");
       const missing = await screen.findByRole("region", { name: "Figures not drawn" }, READER);
-      expect(within(missing).getByText(`Gross leverage: ${UNORDERED}`)).toBeVisible();
+      // G-5: labelled as the module page's tile
+      expect(within(missing).getByText(`Total leverage: ${UNORDERED}`)).toBeVisible();
     },
   );
 
@@ -291,7 +292,10 @@ describe("the credit gauges on Overview", () => {
       cleanup();
       openOverview({ cash: gap }, "evidence/missing");
       const missing = await screen.findByRole("region", { name: "Figures not drawn" }, READER);
-      expect(within(missing).getByText(`Liquidity: ${gap}`)).toBeVisible();
+      // G-5: labelled as the module page's tile
+      expect(within(missing).getByText(`Cash: ${gap}`)).toBeVisible();
+      fireEvent.click(within(missing).getByRole("button", { name: "Show sources for Cash" }));
+      expect(screen.getByRole("dialog")).toHaveTextContent("Source table row 45");
     },
   );
 });

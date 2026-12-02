@@ -599,7 +599,7 @@ export function ModuleHeader({
 }) {
   const blocked = module.state === "Not assessable";
   const stage = stageLine(module);
-  // `gapRows`, when given, wins; otherwise the module's own reader rows (no unfilled slots).
+  // `gapRows`, when given, wins; otherwise the module's own reader rows, its undrawn gauge figures included.
   const rows = gapRows ?? (entry ? headerGapRows(entry, module.id, pathway) : undefined);
   return (
     <Tile
