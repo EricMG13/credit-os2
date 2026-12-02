@@ -1267,3 +1267,78 @@ it("keeps the analyst's view on a re-render and chooses again when the run chang
   shown.rerender(openingStatement(full("run-e")));
   expect(pressed("Written forecast")).toBe("true");
 });
+
+// Case change: the opening view is chosen again, including on return to an earlier case.
+const noValue = () => ({ status: "na", exact: null, display: "n.a.", reason: "Not written." });
+function twoCaseModel() {
+  const cols = [
+    { label: "FY2027E", group: "Base case", start: "2026-07-01", end: "2027-06-30" },
+    { label: "FY2027E", group: "Downside case", start: "2026-07-01", end: "2027-06-30" },
+  ];
+  return {
+    runId: "run-a",
+    cashflow: {
+      units: "GBP millions",
+      columns: cols,
+      rows: [
+        {
+          label: "Revenue",
+          band: "Revenue",
+          kind: "money",
+          total: true,
+          cells: ["100", "80"].map(value),
+        },
+      ],
+      written: {
+        units: "GBP millions",
+        columns: cols,
+        rows: [
+          {
+            id: "revenue",
+            label: "Revenue",
+            band: "Profit and loss",
+            kind: "money",
+            total: true,
+            cells: [value("101"), noValue()],
+          },
+        ],
+      },
+    },
+  };
+}
+const twoCases = twoCaseModel();
+const caseView = (selectedCase: string, selectedRawGroup: string) => (
+  <ForecastStatement
+    model={twoCases}
+    caseMode="one"
+    selectedCase={selectedCase}
+    selectedRawGroup={selectedRawGroup}
+  />
+);
+
+it("a change of selectedRawGroup drops the analyst's pick", () => {
+  const shown = render(caseView("Base", "Base case"));
+  expect(pressed("Written forecast")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
+  shown.rerender(caseView("Base", "Base case"));
+  expect(pressed("Calculated model")).toBe("true");
+  shown.rerender(caseView("Base", "Downside case"));
+  expect(pressed("Written forecast")).toBe("true");
+});
+
+it("a change of selectedCase alone drops the analyst's pick", () => {
+  const shown = render(caseView("Base", "Base case"));
+  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
+  shown.rerender(caseView("Base renamed", "Base case"));
+  expect(pressed("Written forecast")).toBe("true");
+});
+
+it("returning to an earlier case chooses the opening view again (A -> B -> A)", () => {
+  const shown = render(caseView("Base", "Base case"));
+  fireEvent.click(screen.getByRole("button", { name: "Calculated model" }));
+  shown.rerender(caseView("Downside", "Downside case"));
+  expect(pressed("Written forecast")).toBe("true");
+  shown.rerender(caseView("Base", "Base case"));
+  // Ruling: the case changed, so the default is recomputed; the stale pick must not return.
+  expect(pressed("Written forecast")).toBe("true");
+});

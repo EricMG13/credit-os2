@@ -683,6 +683,8 @@ export function ForecastStatement({
     cashflow.written,
   ]);
   const hasWritten = published?.rows.some(({ cells }) => cells.some(isWrittenValue)) ?? false;
+  // A pick made under another case or run is dropped for good, so returning there reopens afresh.
+  if (pick && pick.key !== viewKey) setPick(null);
   const basis = pick?.key === viewKey ? pick.basis : hasWritten ? "written" : "calculated";
   const setBasis = (next: string) => {
     setPick({ key: viewKey, basis: next });
