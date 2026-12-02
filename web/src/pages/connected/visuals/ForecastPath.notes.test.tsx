@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { forecastMeasure } from "../report/forecastData";
-import { LeveragePath, type PathSchedule } from "./ForecastPath";
+import { LeveragePath, type PathNote, type PathSchedule } from "./ForecastPath";
 
 const NET = "Net leverage (net debt / Adj EBITDA)";
 const value = (exact: string) => ({ status: "value", exact, display: `${exact}x` });
@@ -41,7 +41,7 @@ const schedule: PathSchedule = { years: [], offAxis: [] };
 
 // G-8: caveat and gap sentences come off the page and are carried by the figure's trace control.
 it("hands the chart's notes to its trace control and does not draw them", () => {
-  const seen: string[][] = [];
+  const seen: PathNote[][] = [];
   render(
     <LeveragePath
       measure={measure}
@@ -55,7 +55,7 @@ it("hands the chart's notes to its trace control and does not draw them", () => 
     />,
   );
   expect(screen.queryByText(NOTE)).toBeNull();
-  expect(seen.at(-1)).toContain(NOTE);
+  expect(seen.at(-1)).toContainEqual({ text: NOTE, gap: true }); // G-8: a missing value is a gap
   expect(screen.getByRole("button", { name: "Show sources for Net leverage path" })).toBeVisible();
 });
 

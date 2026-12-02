@@ -127,22 +127,18 @@ function axisSlots(measure: Measure, drawn: MeasureCase[], schedule: PathSchedul
   );
   const reach = years.length ? Array.from({ length: end - last }, (_, at) => last + 1 + at) : [];
   return [
-    ...measure.history.map(
-      ({ period }): Slot => ({
-        label: period,
-        year: fiscalYear(period),
-        kind: "history",
-      }),
-    ),
+    ...measure.history.map(({ period }): Slot => ({
+      label: period,
+      year: fiscalYear(period),
+      kind: "history",
+    })),
     ...forecast.map((label): Slot => ({ label, year: fiscalYear(label), kind: "forecast" })),
     ...reach.map((year): Slot => ({ label: `FY${String(year)}`, year, kind: "reach" })),
-    ...measure.unplaced.map(
-      ({ period }): Slot => ({
-        label: period,
-        year: null,
-        kind: "unplaced",
-      }),
-    ),
+    ...measure.unplaced.map(({ period }): Slot => ({
+      label: period,
+      year: null,
+      kind: "unplaced",
+    })),
   ];
 }
 
@@ -960,35 +956,51 @@ function missingNotes(drawn: MeasureCase[], slots: Slot[]) {
   });
 }
 
-function notes(measure: Measure, drawn: MeasureCase[], slots: Slot[], schedule: PathSchedule) {
-  const out: string[] = [];
-  if (measure.notice) out.push(measure.notice);
+/** A note under the chart: a caveat on the figure, or a sentence about a value not stated. */
+export type PathNote = { text: string; gap: boolean };
+
+function notes(
+  measure: Measure,
+  drawn: MeasureCase[],
+  slots: Slot[],
+  schedule: PathSchedule,
+): PathNote[] {
+  const caveat = (text: string): PathNote => ({ text, gap: false });
+  const gap = (text: string): PathNote => ({ text, gap: true });
+  const out: PathNote[] = [];
+  if (measure.notice) out.push(caveat(measure.notice));
   if (measure.cases.length > MOST_CASES && measure.compared)
-    out.push("More than six cases are published, so only the selected case is drawn.");
+    out.push(caveat("More than six cases are published, so only the selected case is drawn."));
   if (measure.others.length)
     out.push(
-      `The model also publishes ${periodList(measure.others)}; this chart reads ${measure.label}.`,
+      caveat(
+        `The model also publishes ${periodList(measure.others)}; this chart reads ${measure.label}.`,
+      ),
     );
   out.push(
     // Said only of what the axis holds: with no forecast period nothing is drawn, last or not.
     ...unplacedNote(
       measure.unplaced.filter(({ period }) => slots.some((slot) => slot.label === period)),
-    ),
-    ...historyNotes(measure.historyGaps),
-    ...missingNotes(drawn, slots),
+    ).map(caveat),
+    ...historyNotes(measure.historyGaps).map(gap),
+    ...missingNotes(drawn, slots).map(gap),
   );
   for (const item of schedule.years)
     if (item.cell && isStatedGap(item.cell) && yearAt(slots, item.year) >= 0)
-      out.push(sentence(`Debt maturing, ${item.label}: ${scheduleText(item.cell)}`));
+      out.push(gap(sentence(`Debt maturing, ${item.label}: ${scheduleText(item.cell)}`)));
   const beyond = schedule.years.filter((item) => item.cell && yearAt(slots, item.year) < 0);
   if (beyond.length)
     out.push(
-      sentence(`Debt maturing in years not on this axis: ${beyond.map(scheduleLine).join(", ")}`),
+      caveat(
+        sentence(`Debt maturing in years not on this axis: ${beyond.map(scheduleLine).join(", ")}`),
+      ),
     );
   if (schedule.offAxis.length)
     out.push(
-      sentence(
-        `Debt maturing, not by fiscal year: ${schedule.offAxis.map(scheduleLine).join(", ")}`,
+      caveat(
+        sentence(
+          `Debt maturing, not by fiscal year: ${schedule.offAxis.map(scheduleLine).join(", ")}`,
+        ),
       ),
     );
   return out;
@@ -1388,7 +1400,7 @@ export function LeveragePath({
    * The trace control carrying the chart's notes (G-8). Given it, the notes leave the page and
    * are read in the trace pane; without it they stay drawn, so none is hidden.
    */
-  noteTrace?: (notes: string[]) => ReactNode;
+  noteTrace?: (notes: PathNote[]) => ReactNode;
 }) {
   const [view, setView] = useState("chart");
   const { selected, drawn } = measure
@@ -1455,8 +1467,8 @@ export function LeveragePath({
           {schedule.gap}
           {!noteControl && (
             <ul className="grid gap-1 text-small text-text-secondary">
-              {pageNotes.map((note) => (
-                <li key={note}>{note}</li>
+              {pageNotes.map(({ text }) => (
+                <li key={text}>{text}</li>
               ))}
             </ul>
           )}
