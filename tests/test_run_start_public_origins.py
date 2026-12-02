@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import shutil
+import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -621,7 +622,9 @@ def test_a_linked_folder_is_never_written_through(box, tmp_path, caplog, where):
         answers.symlink_to(away)
         submissions.carry(layout, sid, layout.drops / "run-e", [])
         public_sources.carried(layout, sid, "run-e")
-        assert public_origin.read_file(answers.parent / public_sources.MANIFEST) == []
+        assert public_origin.read_file(answers.parent / public_sources.MANIFEST) == [_written()]
+        with pytest.raises(submissions.Refused, match="Kept answers missing"):
+            submissions.refuse_written_answers_missing(submissions.files_folder(layout, sid))
         assert "is a link" in caplog.text
     if where == "kept_for_run":
         (layout.engine / "public_sources" / "run-k").symlink_to(away)
@@ -651,8 +654,10 @@ def test_a_carry_brings_the_answers_and_leaves_out_a_record_whose_answer_is_lost
     assert public_sources.listed(layout, later) == []  # the SEC list is SEC records only
     monkeypatch.setattr(public_origin, "read_verified", lambda path, sha: None)  # lost since read
     public_sources.carried(layout, third, "run-e")
-    manifest = submissions.files_folder(layout, third).parent / public_sources.MANIFEST
-    assert public_origin.read_file(manifest) == []
+    files = submissions.files_folder(layout, third)
+    assert public_origin.read_file(files.parent / public_sources.MANIFEST) == [_written()]
+    with pytest.raises(submissions.Refused, match="Kept answers missing"):
+        submissions.refuse_written_answers_missing(files)
     assert "missing or changed" in caplog.text
 
 
@@ -763,27 +768,6 @@ def test_submit_refuses_a_carry_that_lands_between_its_recheck_and_the_keeping(s
     refused = served.call("POST", f"/api/submissions/{draft}/submit", sent)
     assert refused.status == 400 and json.loads(refused.body)["error"] == OTHER_AS_OF, refused.body
     assert {p.name for p in kept.iterdir()} == before
-
-
-def test_a_carry_that_cannot_bring_a_written_files_record_leaves_the_file_out_too(served, caplog):
-    """/code-review G1: run A lost one of its kept answers; a carry into a draft dated 2026-11-20
-    must not leave the rates file in the draft without its record, nor report it as carried."""
-    layout = served.watcher.layout
-    first = _served_draft(served, record=True)
-    run_a = served.call(
-        "POST", f"/api/submissions/{first}/submit", _approved(served, first, "2026-12-01")
-    ).json()["run"]
-    (public_origin.answers_folder(layout.engine, run_a) / ANSWER_SHAS[ECB]).unlink()
-    draft = _served_draft(served, record=False)
-    submissions.remove_file(layout, draft, RATES)
-    reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a}).json()
-    files = submissions.files_folder(layout, draft)
-    assert not (files / RATES).exists()
-    assert public_origin.read_file(files.parent / public_sources.MANIFEST) == []
-    assert RATES not in reply["carried"] + reply["kept"]
-    assert RATES in caplog.text and "not carried" in caplog.text
-    summary = _approved(served, draft, "2026-11-20")
-    assert OTHER_AS_OF not in summary["error"] and RATES not in summary["error"]
 
 
 def test_a_run_folder_that_is_a_link_gives_no_written_record(tmp_path):
@@ -901,3 +885,177 @@ def test_keeping_for_a_run_that_already_has_records_refuses_and_removes_nothing(
     ):
         pass
     assert mine.read_bytes() == b"mine"
+
+
+# --- S3 round 3: a carry refuses a written file whose record cannot come, before any copy --------
+STUCK = f"Cannot be carried with its origin: {RATES}. Remove it and add it again."
+UNREADABLE = "The earlier run's origin records cannot be read, so its files cannot be carried."
+
+
+def _run_a(served, *, sec=False):
+    layout = served.watcher.layout
+    first = _served_draft(served, record=True)
+    if sec:
+        body = b"sec filing body\n"
+        submissions.add_file(layout, first, "SEC x.txt", io.BytesIO(body), len(body))
+        public_sources.record(layout, first, txt_origin("SEC x.txt", body))
+    sent = _approved(served, first, "2026-12-01")
+    sent.pop("error")
+    return served.call("POST", f"/api/submissions/{first}/submit", sent).json()["run"]
+
+
+def _bare_draft(served):
+    draft = _served_draft(served, record=False)
+    submissions.remove_file(served.watcher.layout, draft, RATES)
+    return draft
+
+
+def _held(layout, sid):
+    files = submissions.files_folder(layout, sid)
+    return sorted(p.relative_to(files).as_posix() for p in files.rglob("*") if p.is_file())
+
+
+def test_f2_a_carry_is_refused_before_copying_a_written_file_whose_record_cannot_come(served):
+    layout = served.watcher.layout
+    run_a = _run_a(served)
+    (public_origin.answers_folder(layout.engine, run_a) / ANSWER_SHAS[ECB]).unlink()
+    draft = _bare_draft(served)
+    reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    assert (reply.status, json.loads(reply.body)["error"]) == (400, STUCK)
+    assert _held(layout, draft) == []
+    left = served.call(
+        "POST", f"/api/submissions/{draft}/carry", {"run": run_a, "leave_out": [RATES]}
+    )
+    assert (left.status, left.json()) == (200, {"carried": [], "kept": []})
+    assert _held(layout, draft) == []
+
+
+@pytest.mark.parametrize("cause", ["unreadable", "link"])
+def test_p9_a_carry_is_refused_when_the_earlier_runs_records_cannot_be_read(
+    served, monkeypatch, tmp_path, cause
+):
+    layout = served.watcher.layout
+    run_a = _run_a(served)
+    record = public_origin.run_file(layout.engine, run_a)
+    if cause == "link":
+        record.rename(tmp_path / "real.json")
+        record.symlink_to(tmp_path / "real.json")
+    else:
+        original = Path.read_bytes
+        monkeypatch.setattr(
+            Path,
+            "read_bytes",
+            lambda self: (
+                (_ for _ in ()).throw(OSError("eio")) if self == record else original(self)
+            ),
+        )
+    draft = _bare_draft(served)
+    reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    assert (reply.status, json.loads(reply.body)["error"]) == (400, UNREADABLE)
+    assert _held(layout, draft) == []
+
+
+def test_p10_a_failed_carry_and_its_retry_never_leave_the_rates_file_in_the_draft(
+    served, monkeypatch
+):
+    layout = served.watcher.layout
+    run_a = _run_a(served, sec=True)
+    (public_origin.answers_folder(layout.engine, run_a) / ANSWER_SHAS[ECB]).unlink()
+    draft = _bare_draft(served)
+    real = public_origin.write_atomic
+
+    def failing(path, data):
+        if path.name == public_sources.MANIFEST:
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(public_origin, "write_atomic", failing)
+    one = served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    monkeypatch.setattr(public_origin, "write_atomic", real)
+    assert RATES not in _held(layout, draft), one.body
+    two = served.call(
+        "POST", f"/api/submissions/{draft}/carry", {"run": run_a, "leave_out": [RATES]}
+    )
+    assert (two.status, two.json()) == (200, {"carried": ["SEC x.txt"], "kept": []})
+    assert _held(layout, draft) == ["SEC x.txt"]
+
+
+def test_p3_a_seal_during_the_carry_still_leaves_the_rates_file_with_its_record(
+    served, monkeypatch
+):
+    """The answer is lost after the carry's check and a stale Submit seals before the records are
+    carried: the record still comes, so the draft (as of 2026-11-20) is refused."""
+    layout = served.watcher.layout
+    run_a = _run_a(served)
+    draft = _bare_draft(served)
+    notes = b"# Issuer notes\n\nRevenue grew.\n"
+    submissions.add_file(layout, draft, "Issuer notes.md", io.BytesIO(notes), len(notes))
+    stale = _approved(served, draft, "2026-11-20")
+    stale.pop("error")
+    sealed, go_on, outcome = threading.Event(), threading.Event(), {}
+    real_record_for, real_carried = served.watcher._record_for, public_sources.carried
+
+    def slow_record_for(*args, **kwargs):
+        sealed.set()
+        go_on.wait(10)
+        return real_record_for(*args, **kwargs)
+
+    def submit():
+        outcome["submit"] = served.call("POST", f"/api/submissions/{draft}/submit", stale)
+
+    thread = threading.Thread(target=submit)
+
+    def late_carried(*args, **kwargs):
+        (public_origin.answers_folder(layout.engine, run_a) / ANSWER_SHAS[ECB]).unlink()
+        thread.start()
+        sealed.wait(10)
+        try:
+            return real_carried(*args, **kwargs)
+        finally:
+            go_on.set()
+
+    monkeypatch.setattr(served.watcher, "_record_for", slow_record_for)
+    monkeypatch.setattr(public_sources, "carried", late_carried)
+    served.call("POST", f"/api/submissions/{draft}/carry", {"run": run_a})
+    thread.join(10)
+    monkeypatch.setattr(served.watcher, "_record_for", real_record_for)
+    assert outcome["submit"].status == 400  # the stale digest; the draft is unsealed again
+    files = submissions.files_folder(layout, draft)
+    assert files.name == "files"
+    assert [r.name for r in public_origin.read_file(files.parent / public_sources.MANIFEST)] == [
+        RATES
+    ]
+    assert _approved(served, draft, "2026-11-20")["error"] == OTHER_AS_OF
+
+
+def test_f3_a_seal_during_a_failed_record_still_removes_the_file_from_where_it_now_is(
+    box, monkeypatch
+):
+    """The record fails after a seal moved the files: the file is removed where it now is."""
+    sid = _rates_draft(box)
+
+    def seals_then_fails(*args, **kwargs):
+        submissions.seal(box.layout, sid)
+        raise ValueError("fails after the seal")
+
+    monkeypatch.setattr(public_sources, "_checked", seals_then_fails)
+    with pytest.raises(submissions.Refused, match="origin could not be kept"):
+        public_sources.record(box.layout, sid, _written(), _fixture_answers())
+    assert not (submissions.files_folder(box.layout, sid) / RATES).exists()
+
+
+def test_f4_a_failed_record_does_not_remove_a_different_file_stored_under_the_name(box):
+    sid = _rates_draft(box)
+    path = submissions.files_folder(box.layout, sid) / RATES
+    path.write_bytes(b"someone else's file")
+    with pytest.raises(submissions.Refused, match="origin could not be kept"):
+        public_sources.record(
+            box.layout, sid, replace(_written(), title=b"bytes"), _fixture_answers()
+        )
+    assert path.read_bytes() == b"someone else's file"
+
+
+def test_a_carry_from_a_run_id_the_records_cannot_name_is_refused_not_a_server_error(served):
+    draft = _bare_draft(served)
+    reply = served.call("POST", f"/api/submissions/{draft}/carry", {"run": "run-o.json"})
+    assert (reply.status, reply.json()) == (404, {"error": "unknown run"})

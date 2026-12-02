@@ -29,7 +29,8 @@ from types import MappingProxyType
 from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
 
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
-from deploy_vii.registry import dependencies, plan as plan_modules
+from deploy_vii.registry import dependencies
+from deploy_vii.registry import plan as plan_modules
 from deploy_workflow import changes, method_scripts, public_origin
 from deploy_workflow import sector_rv_refresh as srv
 from deploy_workflow.accounts.analyst_names import (
@@ -796,7 +797,11 @@ def _same_content(
 
 
 def carry(
-    layout: Layout, sid: str, source: Path, leave_out: Collection[str] = ()
+    layout: Layout,
+    sid: str,
+    source: Path,
+    leave_out: Collection[str] = (),
+    uncarried: Collection[str] = (),
 ) -> dict[str, Any]:
     """Copy each file under ``source`` (but its context.json) into the submission.
 
@@ -820,6 +825,13 @@ def carry(
     with _LOCK:
         root = _usable_root(folder)
         names, kept = _check_carry(root, sid, wanted)
+    if stuck := [name for name in names if name in uncarried]:
+        one = len(stuck) == 1
+        raise Refused(
+            f"Cannot be carried with {'its origin' if one else 'their origins'}: "
+            f"{'; '.join(stuck)}. Remove {'it' if one else 'them'} and add "
+            f"{'it' if one else 'them'} again."
+        )
     # ponytail: the pre-check and the copies are not one atomic step. Each copy is created without
     # replacing (``_place`` refuses a name taken since, and the file is then kept), ``add_file``
     # re-checks the limits, and a failure removes only what this call created. A seal landing
@@ -2742,10 +2754,15 @@ def stage_resume_files(
             raise Refused(
                 "The earlier run's origin records cannot be read, so it cannot be resumed."
             ) from None
-        except OSError as error:
+        except public_origin.AnswersChanged as error:
             log.warning("resume %s: the kept records were not copied: %s", old_id, error)
             raise Refused(
                 "The earlier run's kept answers are missing or changed, so it cannot be resumed."
+            ) from None
+        except OSError as error:
+            log.warning("resume %s: the kept records were not copied: %s", old_id, error)
+            raise Refused(
+                "The earlier run's origin records could not be copied; try again."
             ) from None
         return drop_final, run_final, ref_final
     except BaseException:
