@@ -122,14 +122,21 @@ export function TraceButton({
 }: {
   label: string;
   open: () => void;
-  /** What pressing does: open the trace dialog (default), or toggle an inline row, which announces no popup. */
-  opens?: "dialog" | "inline";
-  /** Whether the inline row is open; read only with `opens="inline"`. */
-  expanded?: boolean;
   status?: ReturnType<typeof traceState>;
   children?: ReactNode;
   labelWithState?: boolean;
-}) {
+} & (
+  | {
+      /** What pressing does: open the trace dialog (default). */
+      opens?: "dialog";
+      expanded?: never;
+    }
+  | {
+      /** Toggle an inline row, which announces no popup; `expanded` says whether it is open. */
+      opens: "inline";
+      expanded: boolean;
+    }
+)) {
   const { state, count } = status;
   const summary =
     state === "source" && count < 2
