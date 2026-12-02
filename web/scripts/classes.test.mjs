@@ -1,6 +1,6 @@
 // The class coverage check, run on small source folders and stylesheets.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,7 @@ import {
   classProblems,
   focusOutlineProblems,
   hiddenFocusOutline,
+  NOT_CLASSES,
   utilityTokens,
 } from "./classes.mjs";
 
@@ -153,4 +154,32 @@ test("a TooltipTrigger without an outline style is reported with its file", () =
 
 test("the project's own TooltipTriggers all draw a focus outline", () => {
   assert.deepEqual(focusOutlineProblems(path.resolve(import.meta.dirname, "..", "src")), []);
+});
+
+test("a near miss of a real token class is reported", () => {
+  const root = src({ "a.tsx": 'export const c = "text-small-strong";' });
+  assert.deepEqual(classProblems(root, ".text-text-small-strong{a:b}", []), [
+    "a.tsx: text-small-strong has no rule in the built stylesheet",
+  ]);
+});
+
+// The guard on the real build: every colour, shadow, radius and size class named in src has a rule
+// in the built stylesheets. Runs after `npm run build`, like policy.test.mjs; a missing build fails.
+test("every class in src has a rule in the built stylesheets", () => {
+  const web = path.resolve(import.meta.dirname, "..");
+  const folders = ["assets", "connected-assets"].map((name) => path.join(web, "dist", name));
+  for (const folder of folders) {
+    assert.ok(
+      existsSync(folder),
+      `${folder} is missing: run \`npm run build\` before test:scripts`,
+    );
+  }
+  const files = folders.flatMap((folder) =>
+    readdirSync(folder)
+      .filter((name) => name.endsWith(".css"))
+      .map((name) => path.join(folder, name)),
+  );
+  assert.ok(files.length > 0, "no .css file under dist/assets or dist/connected-assets");
+  const css = files.map((file) => readFileSync(file, "utf8")).join("\n");
+  assert.deepEqual(classProblems(path.join(web, "src"), css, NOT_CLASSES), []);
 });
