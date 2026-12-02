@@ -412,3 +412,27 @@ def test_an_explicit_empty_source_is_refused(tmp_path):
         "--short", "SONIA", "--source", "",
     )  # fmt: skip
     assert code == 2 and "a source must not be empty" in err
+
+
+def test_an_ice_series_added_by_id_names_ice_and_owes_its_notice(tmp_path):
+    args = ("market", "series", "add", "baml0a1hybb", "--title", "t", "--unit", "Percent")
+    assert run(tmp_path, *args, "--short", "US BB")[0] == 0
+    assert "(ICE Data Indices, LLC, via FRED)\n" in run(tmp_path, "market", "series", "list")[1]
+    assert market.publisher("BAMLH0A1HYBB") == "ICE Data Indices, LLC, via FRED"
+    assert market.publisher("DGS10") == "FRED"
+
+
+def test_a_baml_row_owes_the_ice_notice_whatever_its_source_says():
+    row = market.Row(Series("BAMLH0A1HYBB", "t", "US BB", "Percent", "FRED"), None, (), "x")
+    assert market.notices([row]) == [market.ICE_NOTICE]
+    assert market.notices([market.Row(_series("DGS10"), None, (), "x")]) == []
+
+
+def test_a_hand_stored_lower_case_id_blocks_adding_the_same_series(db):
+    db.execute(
+        "INSERT INTO market_series(id, title, short, unit, source, position, added_at)"
+        " VALUES('boe:iudsoia', 't', 's', 'Percent', 'x', 1, '2026-12-01T00:00:00+00:00')"
+    )
+    with pytest.raises(Conflict, match="already a series"):
+        market.add_series(db, _series(SONIA), NOW)
+    assert len(market.series(db)) == 1

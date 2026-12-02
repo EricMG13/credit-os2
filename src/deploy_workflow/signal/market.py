@@ -544,7 +544,10 @@ def notices(rows: Sequence[Row]) -> list[str]:
     held = [
         (BOE_SONIA_ID in ids, BOE_SONIA_NOTICE),
         (any(ident.startswith("ECB:") for ident in ids), ECB_BACKDROP_NOTICE),
-        (any(row.series.source == _ICE for row in rows), ICE_NOTICE),
+        (
+            any(i.startswith("BAML") for i in ids) or any(r.series.source == _ICE for r in rows),
+            ICE_NOTICE,
+        ),
     ]
     return [text for owed, text in held if owed]
 
@@ -609,11 +612,14 @@ def checked_id(given: str) -> str:
 
 
 def publisher(given: str) -> str:
-    """The publisher a series' source names, from its id's prefix (FRED for a bare id)."""
+    """The publisher a series' source names, from its id: ECB or BoE by prefix, ICE for a bare
+    ``BAML`` id (ICE BofA), FRED for any other bare id."""
     ident = given.strip().upper()
     if ident.startswith("ECB:"):
         return ECB_SOURCE
-    return BOE_SOURCE if ident.startswith("BOE:") else FRED_SOURCE
+    if ident.startswith("BOE:"):
+        return BOE_SOURCE
+    return _ICE if ident.startswith("BAML") else FRED_SOURCE
 
 
 def series_url(series_id: str, today: date) -> str:
@@ -643,7 +649,7 @@ def _check_series(one: Series) -> Series:
 
 
 def _insert_series(db: sqlite3.Connection, one: Series, now: datetime) -> None:
-    if db.execute("SELECT 1 FROM market_series WHERE id=?", (one.id,)).fetchone():
+    if db.execute("SELECT 1 FROM market_series WHERE upper(trim(id))=?", (one.id,)).fetchone():
         raise Conflict(f"{one.id} is already a series of the market post")
     if db.execute("SELECT COUNT(*) FROM market_series").fetchone()[0] >= MAX_SERIES:
         raise Conflict(f"the market post reads at most {MAX_SERIES} series; remove one first")
