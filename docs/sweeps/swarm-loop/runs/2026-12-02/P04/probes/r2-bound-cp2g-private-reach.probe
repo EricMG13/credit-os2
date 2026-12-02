@@ -1,0 +1,12 @@
+"""cpos_forecast/cpos_periods/cpos_facilities reach cp2g private names (_EXACT/_ratio/_known/_apply/_exact)."""
+import ast, pathlib, sys
+bad = []
+for f in ("cpos_forecast", "cpos_periods", "cpos_facilities"):
+    p = pathlib.Path(f"src/deploy_workflow/owners/{f}.py")
+    for n in ast.walk(ast.parse(p.read_text())):
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "cp2g" \
+           and n.attr.startswith("_") and not n.attr.startswith("__"):
+            bad.append((f, n.lineno, n.attr))
+for b in bad: print(b)
+print(len(bad), "private reaches")
+sys.exit(1 if bad else 0)

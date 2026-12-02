@@ -1,0 +1,7 @@
+"""cp8 imports private symbols of other packages (_with_rules, _FORBIDDEN_TEXT)."""
+import ast, pathlib, sys
+t = ast.parse(pathlib.Path("src/deploy_workflow/owners/cp8.py").read_text())
+bad = [(n.module, a.name, n.lineno) for n in ast.walk(t) if isinstance(n, ast.ImportFrom)
+       for a in n.names if a.name.startswith("_") and (n.module or "").startswith("deploy_")]
+for b in bad: print(b)
+sys.exit(1 if bad else 0)
