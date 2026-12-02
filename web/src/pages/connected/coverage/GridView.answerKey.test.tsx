@@ -303,9 +303,9 @@ describe("K1-3: G-7, C-D5-1, S6-Q28 and S6-Q29: a change is its own column, draw
     ["Δ interest cover YoY", "rose 0.80x year on year, better", "better", "up", "+0.80x YoY"],
     // Cash has no ruled direction (direction.ts:16-33): no tone.
     ["Δ cash YoY", "rose 20.0% year on year", "none", "up", "+20.0% YoY"],
-    // M1 / C-D5-1: revenue is in direction.ts's table (higher), but the lookup keys only net leverage,
-    // interest cover and the leverage field: any other field is `none`.
-    ["Δ revenue YoY", "rose 20.0% year on year", "none", "up", "+20.0% YoY"],
+    // C-D5-2: revenue maps to the tone() key "revenue" (higher is better), so a rise is "better";
+    // the name is deltaBadgeProps.ts:14-22 (lead "rose ", words, WORD.better ", better").
+    ["Δ revenue YoY", "rose 20.0% year on year, better", "better", "up", "+20.0% YoY"],
   ];
 
   it.each(rows)("%s draws one badge", (heading, name, tone, arrow, text) => {
