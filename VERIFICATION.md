@@ -4,6 +4,31 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-02 — Design grill D-5: S6's later questions into the spec (`dd14f03d8`)
+
+Spec and `02` (`compare_1_9.py` identical, 474 lines each): §1.9.8 gains the additive `DataTableColumn.help`
+(S6-Q11; S2 builds it in L-S2b; listed for the owner with C-D3-1); §6.3's side text names the "Open <issuer>
+panel" button as the selector (S6-Q12). `01` records S6-Q11, S6-Q12, S6-Q21 (a `TraceButton` on each Coverage
+figure) and C-D5-1: D-5 found the first S6-Q14 (tone from Coverage's `changeTrend`) broke frozen §1.9.2, so the
+coordinator revised it to `tone()` through a column-to-key lookup. `03` §4 adds L-S6c (B1h, only if L-S2b
+lands after L-S6b) and L-S2b's `help`; §11 lists `help`. Protected paths unchanged; `test_repo_rules.py` 32 passed.
+
+- D-5 docs: agent=mx-architect fix-rounds=0 gates-first-pass=y model=opus/claude-opus-5-5 (Fable limited until 07:00) effort=xhigh/unverified cost=subscription.
+- Not verified: `help` and the column-to-key lookup in code (S2 and S6 build them); Markdown rendering.
+
+## 2026-12-02 — Design grill: `origin/main` merge (#318) into `design/base` (`be15d4d11`)
+
+`origin/main` `0a5bc8ffc` (#318: screens survive a Signal-store outage and a corrupt market store;
+`react_frontend/{coverage,market,screens}.py`, `market_file.py`, `signal/issuers.py`; the work-PC change pack)
+merged with a merge commit; one conflict, `VERIFICATION.md` (both new entries kept; base's trim of the
+2026-11-26/28 entries kept). Gates on `be15d4d11`: affected Python (market store corrupt, screens Signal
+outage, market, screens, coverage, Signal issuers, RV book, repo rules) 449 passed; quality gate
+`--base 2e4ebb6aa` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0; web build 0; `proof:connected` 0
+(Chrome and Edge, this Mac). No web source changed, so the web gates were not rerun locally.
+
+- CI: run 46825398140 on `688bf0bfd`, all 12 jobs success (web gates included).
+- Not verified: the web gates locally on this merge (CI ran them).
+
 ## 2026-12-02 — Design grill L-S7b (CP-1 capital structure, period columns, cash ladder steps) with S3-T15 (ladder first level)
 
 `design/base` `7d463e6c0` → `366cf40d7`. S7 (17): `8e34118d9`..`7b8bdbdd7` (S7's files tree-equal to `7b8bdbdd7`); then
@@ -282,6 +307,18 @@ unverified; cost: subscription. Gate: `tests/test_repo_rules.py` exit 0 each rou
 - S0-T4 batched `mx-feature` docs review (0 High, 3 Medium, 9 Low) fixed: agent=mx-architect fix-rounds=1 gates-first-pass=y.
 - `AGENTS.md` delivery exception: Coverage's market-file clause replaced by the RV book, BICS mapping and OpenFIGI wording the owner approved (2026-12-01), other permissions kept; applied by the lead coordinator.
 - Not verified: Markdown rendering; spec contracts against code; cloud `/goal`; 21st.dev from the cloud (refused by the container's network policy, S1).
+## 2026-12-02 — Screens survive a Signal-store outage and a corrupt market store (`claude/owner-items-ef`)
+
+Offline from main `0d7d1d869`; no provider ran; USD 0. The PR manager's ruling, following the owner's precedent for #317 ("Fix after #316", "Same"); the owner may override: a Signal-store outage and a corrupt market-store row must not halt the screens evaluator; each fix starts with a test that fails for the reported cause. Coordinator rulings OI-17–OI-22 and the /advisor rulings in the plan: a Signal outage also skips market screens (their issuer identities need Signal's links); any malformed part of a stored market read makes the whole read an outage, never a partial read (a dropped row could change a composite rating and invent a notification); a corrupt Signal alias list is a StoreError.
+
+- T-E Signal-store outage: probe and inputs fail open with a stated fingerprint value; Signal-dependent screens skipped with a stated WARNING reason; corrupt alias list raises StoreError: agent=mx-feature fix-rounds=0 gates-first-pass=n (quality gate flagged format and imports first).
+- T-F corrupt market store (`MarketStoreCorrupt`): a bad read time, rows, entry or options row is an outage, caught where the store errors are: agent=mx-feature fix-rounds=0 gates-first-pass=n (quality gate flagged TRY004 first).
+- Review Lows (Library read outside the Signal guard, newsError copy test, E-K5 recovery assertions, tournament rewrite of probe, inputs docstring): agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+
+Gates at `4ad9de134`: 291 targeted pytest passed, quality gate exit 0; 29 of the 30 new tests fail on main for their cause (the 30th fails on the branch before its fix). Task reviews (mx-precise) PASS; branch confidence review, rewrite tournament and sweep discover: no High/Medium (sweep rows SW-1, SW-2 to the next phase sweep). Pre-merge (mx-architect on opus at xhigh, Fable limited) at `4ad9de134`: PASS, 2 Low, 4 Info. Fidelity: Coverage in Playwright Chromium at 1440 and 1280 on a disposable two-issuer root with the stored read time set to "not a time": main answers `/connected/coverage` with 500 and "Coverage could not be loaded"; the candidate answers 200, draws "market data unavailable" and blanks the market columns; handoff figures unchanged. Owner items: the market refresh thread still ends on a corrupt options row and the Admin market page cannot repair it (OI-21); a missing `signal.db` on a hosted root still reads as "no Signal" (OI-22); Index rtg draws "NR" for every issuer while market data is unavailable (also on main); a locked Signal store can stretch one tick to about two minutes; deeply nested stored JSON (RecursionError) is not caught.
+
+Not verified: a live server with a real locked or failing store over time (outages made on disposable stores); the evaluator's own thread (tests call `tick`); stores written by unmerged branches; 1024 wide; browsers other than Chromium.
+
 ## 2026-12-02 — #316 owner items: evaluator survives, one traceback per outage, Signal names, market outage (`claude/owner-items-316`)
 
 Offline from main `f3512ed08`; no provider ran; USD 0. Owner (via the PR manager): fix #316's three owner items, then the market-store outage, in one PR; each fix starts with a test that fails for the reported cause. Coordinator rulings OI-1–OI-16 in the plan: the Signal fix makes the page read names the way the store does (no reply change); a failed pass keeps no fingerprint; one failure streak per screen; skip lines once per screen and reason, WARNING only for an unreadable market store.

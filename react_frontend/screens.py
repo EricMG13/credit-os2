@@ -37,6 +37,7 @@ from deploy_workflow.signal.store import StoreError
 
 from . import coverage_typed
 from .failure_streak import FailureStreak
+from .market import MarketStoreCorrupt
 from .screen_periods import change_label
 
 if TYPE_CHECKING:
@@ -574,11 +575,21 @@ def _log_skip(
     if _needs_market(filters) and _no_market(reply):
         if reply.get("marketError"):
             level = logging.WARNING
-            reasons.append("it needs market data; the market store could not be read")
+            # A Signal outage also stops the market read (its identities need Signal): then the
+            # market store is not the cause, so the reason does not blame it.
+            reasons.append(
+                "it needs market data; market data could not be read"
+                if reply.get("newsError")
+                else "it needs market data; the market store could not be read"
+            )
         else:
             reasons.append("it needs market data; no market read is available")
     if (filters["news7d"] or notify["news"]) and news is None:
-        reasons.append("it needs Signal news; none is available")
+        if reply.get("newsError"):
+            level = logging.WARNING
+            reasons.append("it needs Signal news; the Signal store could not be read")
+        else:
+            reasons.append("it needs Signal news; none is available")
     reason = "; ".join(reasons)
     if told is not None:
         if told.get(screen_id) == reason:
@@ -704,12 +715,43 @@ class Sources:
 
 
 def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """The coverage reply and the News by Library key, as a signed-in page reads them."""
-    news = signal_news(sources.signal_root, sources.library(), datetime.now(UTC))
+    """The coverage reply and the News by Library key, as a signed-in page reads them. When its
+    own Signal read fails, News is None and, if the reply is not None, `newsError`
+    (`coverage.NEWS_UNAVAILABLE`) is added to a copy of the reply; `_log_skip` relies on this for
+    its WARNING wording. The failure is logged through the desk's `news_failures` streak, or at
+    DEBUG with no desk."""
+    news: dict[str, Any] | None
+    news_unread = False
+    library = sources.library()
+    try:
+        news = signal_news(sources.signal_root, library, datetime.now(UTC))
+    except (sqlite3.Error, OSError, StoreError) as error:
+        news, news_unread = None, True
+        _news_unreadable(sources, error)
     reply = sources.coverage(sources.scope(), desk=sources.desk, signal_root=sources.signal_root)
+    if news_unread and reply is not None:
+        from . import coverage  # deferred: coverage imports this module
+
+        reply = {**reply, "newsError": coverage.NEWS_UNAVAILABLE}
     return reply, news
 
 
+def _news_unreadable(sources: Sources, error: BaseException) -> None:
+    """Log a Signal store that could not be read for the News (a documented fail-open: the pass
+    runs with no News and the screens that need it are skipped, stated). With a desk the failure
+    goes through the desk's `news_failures` streak, the one `coverage` uses, so a store that
+    keeps failing logs one traceback; without one (preview) it is logged at DEBUG."""
+    if sources.desk is None:
+        _LOGGER.debug("The Signal store could not be read for News: %r", error)
+        return
+    from . import coverage  # deferred: coverage imports this module
+
+    coverage._streak(sources.desk, "news_failures").failed(
+        error, "Screens: the Signal store could not be read for News"
+    )
+
+
+SIGNAL_UNREADABLE = "signal store unreadable"  # a stated fingerprint value: not None, not a count
 MARKET_UNREADABLE = "market store unreadable"  # a stated fingerprint value: not None, not a time
 
 
@@ -721,7 +763,7 @@ def _market_read_at(sources: Sources) -> str | None:
     read the pass makes, once per failure streak."""
     try:
         return sources.read_at()
-    except (sqlite3.Error, OSError, StoreError) as error:
+    except (sqlite3.Error, OSError, StoreError, MarketStoreCorrupt) as error:
         _LOGGER.debug("The market read time could not be read: %r", error)
         return MARKET_UNREADABLE
 
@@ -734,12 +776,18 @@ def probe(sources: Sources) -> str:
     published = [run["id"] for run in scope["catalogue"]["real"]] if scope else None
     raw = http_base.read_regular(sources.publication)
     digest = None if raw is None else hashlib.sha256(raw).hexdigest()
-    stories: int | None = None
+    stories: int | str | None = None
     links: list[Any] = []
     if sources.signal_root is not None and (sources.signal_root / "signal" / "signal.db").is_file():
-        with closing(signal_store.open_db(sources.signal_root)) as db:
-            stories = db.execute("SELECT MAX(id) FROM stories").fetchone()[0]
-            links = [dataclasses.astuple(one) for one in issuers.every(db)]
+        try:
+            with closing(signal_store.open_db(sources.signal_root)) as db:
+                stories = db.execute("SELECT MAX(id) FROM stories").fetchone()[0]
+                links = [dataclasses.astuple(one) for one in issuers.every(db)]
+        except (sqlite3.Error, OSError, StoreError) as error:
+            # Documented fail-open: the outage is a fingerprint value, so the pass still runs and
+            # recovery changes it. The pass's own read logs the failure once per streak.
+            _LOGGER.debug("The Signal store could not be read for the fingerprint: %r", error)
+            stories, links = SIGNAL_UNREADABLE, []
     library = [dataclasses.astuple(one) for one in sources.library()]
     return fingerprint(
         digest,
