@@ -1978,7 +1978,12 @@
           "matched": [
             "a",
             "b"
-          ]
+          ],
+          "stale": false,
+          "lastError": null,
+          "tabs": [],
+          "sectorAverages": [],
+          "indexStatistics": []
         }
       },
       "filters": {
@@ -2052,7 +2057,12 @@
           "matched": [
             "a",
             "b"
-          ]
+          ],
+          "stale": false,
+          "lastError": null,
+          "tabs": [],
+          "sectorAverages": [],
+          "indexStatistics": []
         }
       },
       "filters": {
@@ -2126,7 +2136,12 @@
           "matched": [
             "a",
             "b"
-          ]
+          ],
+          "stale": false,
+          "lastError": null,
+          "tabs": [],
+          "sectorAverages": [],
+          "indexStatistics": []
         }
       },
       "filters": {
@@ -2222,7 +2237,12 @@
             "a",
             "b",
             "c"
-          ]
+          ],
+          "stale": false,
+          "lastError": null,
+          "tabs": [],
+          "sectorAverages": [],
+          "indexStatistics": []
         }
       },
       "filters": {
@@ -2320,7 +2340,12 @@
           "matched": [
             "a",
             "e"
-          ]
+          ],
+          "stale": false,
+          "lastError": null,
+          "tabs": [],
+          "sectorAverages": [],
+          "indexStatistics": []
         }
       },
       "filters": {
@@ -2416,7 +2441,12 @@
           "matched": [
             "a",
             "e"
-          ]
+          ],
+          "stale": false,
+          "lastError": null,
+          "tabs": [],
+          "sectorAverages": [],
+          "indexStatistics": []
         }
       },
       "filters": {
@@ -2464,7 +2494,12 @@
               "tab": null
             }
           },
-          "matched": []
+          "matched": [],
+          "stale": false,
+          "lastError": null,
+          "tabs": [],
+          "sectorAverages": [],
+          "indexStatistics": []
         }
       },
       "filters": {
@@ -2558,7 +2593,12 @@
           },
           "matched": [
             "a"
-          ]
+          ],
+          "stale": false,
+          "lastError": null,
+          "tabs": [],
+          "sectorAverages": [],
+          "indexStatistics": []
         }
       },
       "filters": {
@@ -2632,7 +2672,12 @@
           "matched": [
             "a",
             "b"
-          ]
+          ],
+          "stale": false,
+          "lastError": null,
+          "tabs": [],
+          "sectorAverages": [],
+          "indexStatistics": []
         }
       },
       "filters": {
@@ -2746,7 +2791,12 @@
           "sectors": {},
           "matched": [
             "x"
-          ]
+          ],
+          "stale": false,
+          "lastError": null,
+          "tabs": [],
+          "sectorAverages": [],
+          "indexStatistics": []
         }
       },
       "filters": {
@@ -2801,7 +2851,12 @@
           "issuers": {},
           "instruments": [],
           "sectors": {},
-          "matched": []
+          "matched": [],
+          "stale": false,
+          "lastError": null,
+          "tabs": [],
+          "sectorAverages": [],
+          "indexStatistics": []
         }
       },
       "filters": {
