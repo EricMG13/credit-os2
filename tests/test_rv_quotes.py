@@ -73,3 +73,21 @@ def test_validate_input_rv_prints_a_fixed_sentence_for_a_workbook_prepare_cannot
     for leaked in ("sheet1.xml", "KeyError", "There is no item", "Preparation failed"):
         assert leaked not in out, leaked
     assert "sheet1.xml" in caplog.text
+
+
+def test_damaged_member_oserror_prints_a_fixed_sentence_and_logs_the_detail(monkeypatch, caplog):
+    import logging
+
+    from deploy_vii.inputs import rv_quotes
+
+    def boom(request, raw):
+        raise OSError("Invalid data stream")
+
+    monkeypatch.setattr(rv_quotes, "prepare_source", boom)
+    with caplog.at_level(logging.WARNING):
+        result = validate_rv_bytes("rv.xlsx", b"x")
+    problem = result.issues[0].problem
+    assert problem.endswith("it is not a readable .xlsx file")
+    assert "OSError" not in problem
+    assert "Invalid data stream" not in problem
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
