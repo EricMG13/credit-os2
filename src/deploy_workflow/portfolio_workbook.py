@@ -16,6 +16,7 @@ a gap and cannot become a live constraint or exposure"). It computes nothing a m
 
 from __future__ import annotations
 
+import logging
 import lzma
 import re
 import zlib
@@ -113,10 +114,45 @@ def _refused(error: Exception) -> str:
     return f"it {reason}" if reason else "it is not a readable .xlsx file"
 
 
+_LOG = logging.getLogger(__name__)
+_UNREAD = "prepare cannot read this file as an OOXML workbook: "
+# What the template validator puts after `_UNREAD` when the reader failed on the file: the
+# exception's class and text, which can carry an archive member name.
+_LEAKY = ("Preparation failed (", "damaged ZIP member (")
+
+
+def _leaky(item: Issue) -> bool:
+    return item.problem.removeprefix(_UNREAD).startswith(_LEAKY)
+
+
+def _unread(name: str, raw: bytes, found: Issue) -> Issue:
+    """`found` (a validator finding that the reader failed on the file) with a fixed sentence:
+    the typed refusal's clause when reading the file again gives one, else "it is not a readable
+    .xlsx file". The exception's class and text and any member name go to the log only."""
+    try:
+        xlsx_content(raw)
+    except _XLSX_ERRORS as error:
+        _LOG.warning(
+            "portfolio workbook %s: the reader refused the file: %s",
+            name,
+            found.problem.removeprefix(_UNREAD),
+            exc_info=True,
+        )
+        return found.model_copy(update={"problem": f"{_UNREAD}{_refused(error)}"})
+    _LOG.warning("portfolio workbook %s: %s", name, found.problem)
+    return found.model_copy(update={"problem": f"{_UNREAD}it is not a readable .xlsx file"})
+
+
 def _validate_workbook(name: str, raw: bytes, run_date: date) -> ValidationReport:
     try:
-        return validate_portfolio_bytes(name, raw, run_date=run_date)
+        report = validate_portfolio_bytes(name, raw, run_date=run_date)
     except _XLSX_ERRORS as error:
+        _LOG.warning(
+            "portfolio workbook %s: the validator could not read the file: %s",
+            name,
+            type(error).__name__,
+            exc_info=True,
+        )
         return ValidationReport(
             ok=False,
             rows=0,
@@ -125,13 +161,15 @@ def _validate_workbook(name: str, raw: bytes, run_date: date) -> ValidationRepor
                     file=name,
                     sheet="Mandate",
                     cell="A1",
-                    problem=(
-                        f"prepare cannot read this file as an OOXML workbook: {_refused(error)}"
-                    ),
+                    problem=f"{_UNREAD}{_refused(error)}",
                     fix="save the file as an Excel Workbook (.xlsx) and validate again",
                 ),
             ),
         )
+    if not any(_leaky(item) for item in report.issues):
+        return report
+    issues = tuple(_unread(name, raw, item) if _leaky(item) else item for item in report.issues)
+    return report.model_copy(update={"issues": issues})
 
 
 def _read_sheets(raw: bytes) -> tuple[str, ...] | None:
