@@ -92,9 +92,7 @@ describe("G-28 LTM: Financial foundation with FY2023, FY2024 and an LTM period",
     expect(textOf(cover())).not.toMatch(/LTM Dec/);
   });
 
-  // Interest cover is drawn by S2's gauges, wired to the chip after L-S2b lands (C-S3-6); expected
-  // to fail until then. Turn back into it() at the re-merge. L-S2b
-  it.fails("G-28 LTM: pressing LTM draws the LTM period and drops the FY comparison", () => {
+  it("G-28 LTM: pressing LTM draws the LTM period and drops the FY comparison", () => {
     page();
     fireEvent.click(chip("LTM")[0] as HTMLElement);
     expect(chip("LTM")[0]).toHaveAttribute("aria-checked", "true");
