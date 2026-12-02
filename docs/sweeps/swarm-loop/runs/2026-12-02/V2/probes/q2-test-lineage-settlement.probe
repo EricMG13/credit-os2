@@ -23,7 +23,8 @@ sys.path.insert(1, str(ROOT))
 sys.path.insert(2, str(ROOT / "tests"))
 from deploy_vii.contracts import Input, Module  # noqa: E402
 from deploy_vii.execution import (  # noqa: E402
-    Attempt, Command, ExecutionSnapshot, Head, current_inputs, invalidate, settle, staled, text_sha256,
+    Attempt, Command, ExecutionSnapshot, Head, NotAuthorized, candidate_issues, clipped, current_inputs,
+    invalidate, listed_issues, settle, shortened, staled, text_sha256,
 )
 
 fw = importlib.import_module("tests.test_financial_workflow")
@@ -57,6 +58,13 @@ snap1b = ExecutionSnapshot(run=run_for("CP-1", "CP-1B"), pack_sha256=H("b"),
 try:
     current_inputs(snap1b, "CP-1B")
     check(False, "block edge: a blocked CP-1 bound to CP-1B instead of refusing it")
+except ValueError:
+    pass
+
+snap4s = snap4.model_copy(update={"heads": (snap4.heads[0], head("CP-1", "stale"))})
+try:
+    current_inputs(snap4s, "CP-4")
+    check(False, "a stale upstream must refuse its consumer even on a restricted edge")
 except ValueError:
     pass
 
@@ -100,7 +108,8 @@ clean = candidate(Attempt(ticket_id="t", module_id="CP-4", inputs=inputs, number
 attempt2 = Attempt(ticket_id="t2", module_id="CP-4", inputs=inputs, number=0,
                    payload_sha256=text_sha256(clean))
 live_case = snapshot.model_copy(update={"run": snapshot.run.model_copy(update={"case_kind": "public"})})
-_, res2 = settle_with(snapshot, attempt2, clean, load=loader)
+blocked_public = snapshot.model_copy(update={"run": snapshot.run.model_copy(update={"case_kind": "public"})})
+_, res2 = settle_with(blocked_public, attempt2, clean, load=loader)
 check(res2.status == "restricted" and "Upstream CP-1 blocked: L-up" in res2.inherited_limitations,
       f"a blocked ancestor alone must restrict (even with no own limitation), got {res2.status}")
 if True:
@@ -118,6 +127,71 @@ for number, status in ((0, "rejected"), (1, "blocked")):
                 payload_sha256=text_sha256("garbage"))
     _, bad = settle_with(snapshot, a, "garbage")
     check(bad.status == status, f"attempt {number} that fails settles {status}, got {bad.status}")
+
+# 6 -- candidate_issues identity / exact inputs
+def issues_for(**update):
+    a = Attempt(ticket_id="c", module_id="CP-4", inputs=inputs, number=0)
+    base = dict(run_id=pack.run.run_id, issuer_id=pack.run.issuer_id, as_of=pack.run.as_of,
+                module_id="CP-4", inputs=inputs, attempt=0)
+    return candidate_issues(snapshot, a, Module(**{**base, **update}), pack=pack)
+
+
+check(issues_for() == (), f"a matching candidate has no issue: {issues_for()}")
+check(issues_for(as_of=__import__("datetime").date(2000, 1, 1)) != (), "a candidate of another as-of date must be refused")
+check(issues_for(attempt=1) != (), "a candidate of another attempt number must be refused")
+check(issues_for(status="accepted") != (), "a candidate may not claim a settled status")
+check(issues_for(module_id="CP-1") != (), "a candidate of another module must be refused")
+check(issues_for(inputs=inputs + (Input(input_id="CP-9", sha256=H("c")),)) != (),
+      "a candidate binding an unexpected upstream CP- input must be refused")
+check(issues_for(inputs=inputs[:1]) != (), "a candidate omitting an expected input must be refused")
+check(issues_for(inputs=(*inputs, Input(input_id="note-1", sha256=H("c")))) == (),
+      "a non-CP input is not an upstream binding")
+
+# 7 -- interruption reason bounded to 300
+a = Attempt(ticket_id="i", module_id="CP-4", inputs=inputs, number=0, payload_sha256=text_sha256("x"))
+fin, res = settle(snapshot, a, "x", lambda m: (), "r" * 400, pack=pack, load=loader)
+check(fin.interruption == "r" * 299 + "\u2026", f"interruption reason cut to 300 chars, got {len(fin.interruption or '')}")
+check(res.limitations == ("Interrupted: " + "r" * 299 + "\u2026",), "interruption limitation carries the cut reason")
+
+# 8 -- context producers and command authorisation
+ctx = lambda st: ExecutionSnapshot(run=run_for("CP-1", "CP-1A"), pack_sha256=H("b"), heads=(  # noqa: E731
+    head("CP-0", cmds=("CP-1", "CP-1A")), head("CP-1", st)))
+check([i.input_id for i in current_inputs(ctx("accepted"), "CP-1A")] == ["prepared-pack", "CP-0", "CP-1"],
+      "a settled context producer (CP-1 for CP-1A) is bound after the required upstream heads")
+for st in ("blocked", "stale"):
+    check("CP-1" not in [i.input_id for i in current_inputs(ctx(st), "CP-1A")],
+          f"a {st} context producer is not bound and does not refuse the consumer")
+check(any(i.input_id == "CP-1" and i.status == "restricted" for i in current_inputs(ctx("restricted"), "CP-1A")),
+      "a restricted context producer binds with its status")
+wrong = ExecutionSnapshot(run=run_for("CP-1", "CP-4"), pack_sha256=H("b"), heads=(
+    head("CP-0", cmds=("CP-1",)), head("CP-1")))
+try:
+    current_inputs(wrong, "CP-4")
+    check(False, "a module without its own `Run <id>` command must be refused")
+except NotAuthorized:
+    pass
+odd = ExecutionSnapshot(run=run_for("CP-1", "CP-4"), pack_sha256=H("b"), heads=(
+    head("CP-0", cmds=("CP-1",)).model_copy(update={"commands": (Command(row_id="CP-4", text="Run CP-1"),)}),
+    head("CP-1")))
+try:
+    current_inputs(odd, "CP-4")
+    check(False, "another module's command text on this module's row must be refused")
+except NotAuthorized:
+    pass
+try:
+    mm = ExecutionSnapshot(run=run_for("CP-1", "CP-MODEL"), pack_sha256=H("b"), heads=(head("CP-0"), head("CP-1")))
+    check(current_inputs(mm, "CP-MODEL")[-1].input_id == "CP-1", "CP-MODEL is exempt from the command check")
+except NotAuthorized:
+    check(False, "CP-MODEL is exempt from the command check")
+
+# 9 -- bounded text
+check(shortened("x" * 600) == "x" * 600 and shortened("x" * 601) == "x" * 599 + "\u2026", "shortened keeps 600")
+check(clipped(["a" * 300, "b" * 300]) == "a" * 300 + "b" * 300, "clipped keeps exactly 600")
+check(clipped(["a" * 300, "b" * 301]) == "a" * 300 + "b" * 299 + "\u2026", "clipped cuts at 600 like shortened")
+check(listed_issues(range(20), lambda n: [str(n)], lambda n: f"{n} more") == tuple(str(n) for n in range(20)),
+      "twenty items are all kept")
+got = listed_issues(range(21), lambda n: [str(n)], lambda n: f"{n} more")
+check(got == (*(str(n) for n in range(19)), "2 more"), f"21 items keep 19 and count the 2 left out: {got[-2:]}")
 
 assert not failures, "unpinned behaviour broken: " + " | ".join(failures)
 print("ok")

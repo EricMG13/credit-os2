@@ -1,0 +1,82 @@
+"""Unpinned bindings/__init__ behaviour (validate_bindings, Binding.matches), offline, pure.
+
+Oracle: the module docstring of deploy_vii.bindings ("a fact from a table the map does not name
+is reported, never silently placed"; each binding owns a distinct slot) and
+docs/superpowers/specs/* (report-view binding rules); every message below is the documented one.
+Run: uv run python RUN/probes/q2-test-bindings.probe  (SWEEP_SRC=<scratch src> to mutate).
+"""
+import os
+import sys
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, os.environ.get("SWEEP_SRC", str(ROOT / "src")))
+from deploy_vii.bindings import Binding, BindingMap, validate_bindings  # noqa: E402
+from deploy_vii.contracts import Fact, ModuleView, Run, View  # noqa: E402
+from deploy_vii.report_view import FactCoord, pathways  # noqa: E402
+
+PRESET = next(p for p in pathways() if p.id == "credit_snapshot")
+B1, B2 = PRESET.blocks[3], PRESET.blocks[4]
+fails: list[str] = []
+
+
+def eq(got, want, what):
+    if got != want:
+        fails.append(f"{what}: got {got!r}, want {want!r}")
+
+
+def view(status="accepted", facts=None):
+    run = Run(run_id="run-1", issuer_id="i-1", issuer_name="Issuer", as_of=date(2026, 1, 1),
+              case_kind="synthetic", pathway="credit_snapshot")
+    facts = facts or (Fact(fact_id="f1", label="F", text="v"),)
+    mod = ModuleView(module_id="CP-X", title="X", aliases=(), status=status, artifact_sha256="a" * 64, facts=facts)
+    return View(run=run, mode="candidate", modules=(mod,))
+
+
+def binding(block, slot, **coord):
+    return Binding(fact_coord=FactCoord(module_id="CP-X", **coord), block_id=block, cell_slot=slot, unit_class="text")
+
+
+def bmap(*entries, module="CP-X"):
+    return BindingMap(module_id=module, entries=tuple(entries))
+
+
+good = bmap(binding(B1, "a", table_id="summary"))
+eq(validate_bindings(view(), [good]), (), "a fact matching one binding is valid")
+eq(validate_bindings(view(), [bmap(binding(B1, "a", table_id="other"))]),
+   ("unbound fact CP-X/summary/summary/'f1'",), "a fact from an unnamed table is reported unbound")
+eq(validate_bindings(view(), [bmap(binding(B1, "a", row_id="other"))]),
+   ("unbound fact CP-X/summary/summary/'f1'",), "a row the map does not name is unbound")
+eq(validate_bindings(view(), [bmap(binding(B1, "a", fact_id="zz"))]),
+   ("unbound fact CP-X/summary/summary/'f1'",), "a fact id the map does not name is unbound")
+eq(validate_bindings(view(), [bmap(binding(B1, "a", fact_id="f1"))]), (), "an exact fact id binds")
+eq(validate_bindings(view(), [bmap(binding(B1, "a", row_id="summary"))]), (), "an exact row binds")
+eq(validate_bindings(view(), [bmap(binding(B1, "a", table_id="summary"), binding(B1, "b", row_id="summary"))]),
+   ("doubly bound fact CP-X/summary/summary/'f1': " + f"{B1}/a, {B1}/b",), "two bindings into one block is double")
+eq(len(validate_bindings(view(), [bmap(binding(B1, "a", table_id="summary"), binding(B2, "a", table_id="summary"))])), 1,
+   "two composed blocks is double")
+eq(validate_bindings(view(), [bmap(binding(B1, "a", table_id="summary"), binding("evidence", "a", table_id="summary"))]) != (),
+   True, "a rail destination counts as composed")
+eq(validate_bindings(view(), [bmap(binding(B1, "a", table_id="summary"), binding("not-composed", "a", table_id="summary"))]),
+   (), "a block the pathway does not compose does not double")
+rep = validate_bindings(view(), [good, good])
+eq(rep[:2], ("CP-X has more than one binding map", f"slot {B1}/a is bound 2 times"), "repeated map and shared slot are reported")
+eq(validate_bindings(view(), [bmap(binding(B1, "a", table_id="summary"), binding(B2, "a", table_id="summary"))],
+                     pathway=PRESET.model_copy(update={"blocks": (B1,)})), (), "only composed blocks double")
+for status in ("rejected", "stale", "blocked"):
+    eq(validate_bindings(view(status=status), []), (), f"a {status} module shows no facts, none unbound")
+for status in ("restricted", "candidate"):
+    eq(len(validate_bindings(view(status=status), [])), 1, f"a {status} module's unbound fact is reported")
+try:
+    binding(B1, "a")
+    fails.append("an all-wildcard coordinate must be refused")
+except ValueError:
+    pass
+try:
+    BindingMap(module_id="CP-Y", entries=(binding(B1, "a", table_id="t"),))
+    fails.append("a map may bind only its own module")
+except ValueError:
+    pass
+assert not fails, "unpinned behaviour broken: " + " | ".join(fails)
+print("ok")

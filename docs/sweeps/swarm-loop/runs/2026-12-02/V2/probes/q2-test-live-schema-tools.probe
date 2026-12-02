@@ -1,0 +1,79 @@
+"""Unpinned live/schema and live/tools behaviour (mutation survivors), offline, pure.
+
+Oracle: AGENTS.md Final Workflow ("Preserve exact amounts, missing versus zero"); the owned
+docstrings (schema.json_object: fail closed, exact decimals; tools.unread_citation_issues).
+Run: uv run python RUN/probes/q2-test-live-schema-tools.probe  (SWEEP_SRC=<scratch src> to mutate).
+"""
+import json
+import os
+import sys
+from decimal import Decimal as D
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, os.environ.get("SWEEP_SRC", str(ROOT / "src")))
+from pydantic import BaseModel  # noqa: E402
+
+from deploy_vii.live.schema import exact_json, json_object, normalise  # noqa: E402
+from deploy_vii.live.tools import UNREAD_PAGE, Seen, unread_citation_issues  # noqa: E402
+
+fails: list[str] = []
+
+
+def eq(got, want, what):
+    if got != want:
+        fails.append(f"{what}: got {got!r}, want {want!r}")
+
+
+eq(json_object('{"a":1.10}'), {"a": D("1.10")}, "a float keeps its trailing zero")
+eq(exact_json(json_object('{"a":1.10,"b":[0.5,null],"c":0,"d":-0.0,"e":1E+5}')),
+   '{"a":1.10,"b":[0.5,null],"c":0,"d":-0.0,"e":1E+5}', "exact_json keeps every parsed digit")
+eq(exact_json({"s": "é\"\n", "t": True, "n": None, "z": 0}), '{"s":"é\\"\\n","t":true,"n":null,"z":0}',
+   "exact_json: strings escaped, zero and null distinct")
+eq(json_object('{"a":NaN}'), None, "NaN refused")
+eq(json_object('{"a":-Infinity}'), None, "Infinity refused")
+eq(json_object('[1]'), None, "a non-object refused")
+eq(json_object('{"a":1,}'), None, "trailing comma refused")
+eq(json_object('{"a":'), None, "truncated refused")
+eq(json_object('{"a":"\\ud800"}'), None, "a lone surrogate value refused")
+eq(json_object('{"\\udc00":1}'), None, "a lone surrogate key refused")
+eq(json_object('{"a":"\\ud83d\\ude00"}'), {"a": "\U0001f600"}, "a valid surrogate pair is kept")
+ok64 = '{"a":' * 63 + "[]" + "}" * 63            # 64 containers deep
+eq(json_object(ok64) is not None, True, "64 nested containers parse")
+eq(json_object('{"a":' * 64 + "[]" + "}" * 64), None, "65 nested containers refused before parsing")
+eq(json_object('{"a":"[[[[' + "[" * 100 + ']"}') is not None, True, "brackets in strings do not count")
+
+
+class M(BaseModel):
+    n: int
+    note: str = "d"
+    amt: D = D("0")
+
+
+out, paths = normalise(M, '{"n":1,"note":null,"amt":1.50}')
+eq(paths, ("note",), "normalise reports the resolved path")
+eq(json.loads(out)["note"], "d", "normalise fills the default")
+eq('"amt":1.50' in out, True, "normalise keeps the amount's exact digits")
+same = '{"n":1,"note":"x"}'
+eq(normalise(M, same), (same, ()), "nothing to resolve: identical text, no paths")
+eq(normalise(M, "oops"), ("oops", ()), "not JSON: unchanged")
+
+seen = Seen(read=frozenset({("s1", "page:2")}), searched=("s2", None))
+eq((seen.searched_source("s9"), Seen().searched_source("s1")), (True, False), "a None scope covers every source")
+eq(Seen(searched=("s2",)).searched_source("s2"), True, "scoped search covers its source")
+eq(Seen(searched=("s2",)).searched_source("s1"), False, "scoped search does not cover another")
+
+cites = json.dumps({"c": [{"source_id": "s2", "locator": "page:10"}, {"source_id": "s1", "locator": "page:2"},
+                          {"source_id": "s1", "locator": "page:3"}, {"source_id": "s1", "locator": "table:4"},
+                          {"source_id": "s1", "locator": "page:3x"}]})
+eq(unread_citation_issues(cites, seen), (f"{UNREAD_PAGE}: s1 page:3", f"{UNREAD_PAGE}: s2 page:10"),
+   "unread cited pages only, sorted by (source, locator); read pages and non-page locators skipped")
+many = json.dumps({"c": [{"source_id": "s1", "locator": f"page:{n}"} for n in range(30, 0, -1)]})
+want = sorted(f"page:{n}" for n in range(1, 31))
+eq(unread_citation_issues(many, Seen()),
+   (*(f"{UNREAD_PAGE}: s1 {loc}" for loc in want[:19]), f"{UNREAD_PAGE}: 11 further cited pages not listed"),
+   "the 19 listed unread pages are the first 19 in sorted order, then the count of the rest")
+eq(unread_citation_issues("[1]", Seen()), (), "a non-object payload yields nothing")
+
+assert not fails, "unpinned behaviour broken: " + " | ".join(fails)
+print("ok")

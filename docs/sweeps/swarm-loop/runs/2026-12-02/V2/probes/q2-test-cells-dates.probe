@@ -1,0 +1,79 @@
+"""Unpinned model/_cells and model/dates behaviour (mutation survivors), offline, pure.
+
+Oracle: AGENTS.md Final Workflow ("exact amounts, missing versus zero, quantity family, ...");
+docs/rulings/2026-11-13-negative-cash-not-calculable.md (missing is not zero); the docstrings
+of the owned helpers state the exact boundaries asserted here.
+Run: uv run python RUN/probes/q2-test-cells-dates.probe  (SWEEP_SRC=<scratch src> to mutate).
+Exit 0 = all hold.
+"""
+import os
+import sys
+from decimal import Decimal as D
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[7]
+sys.path.insert(0, os.environ.get("SWEEP_SRC", str(ROOT / "src")))
+from deploy_vii.model._cells import (  # noqa: E402
+    CONTEXT, SIGN_NORMALISED, beyond_rounding, calc, half_unit, join_notes, no_negative_zero,
+    opening_date, refs,
+)
+from deploy_vii.model.dates import fiscal_year_number, iso_date  # noqa: E402
+from deploy_vii.model.frame import Cell, Column, SourceRef  # noqa: E402
+
+fails: list[str] = []
+
+
+def eq(got, want, what):
+    if got != want:
+        fails.append(f"{what}: got {got!r}, want {want!r}")
+
+
+eq(CONTEXT.prec, 38, "context precision")
+eq(half_unit([D("1234.50"), D("7")]), D("0.005"), "half_unit uses the finest place")
+eq(half_unit([D("1E+3")]), D("0.5"), "half_unit never exceeds half a unit")
+eq(half_unit([]), D("0.5"), "half_unit of nothing")
+eq(beyond_rounding(D("10"), D("10.5"), [D("10")]), False, "exactly half a unit is not beyond rounding")
+eq(beyond_rounding(D("10"), D("10.6"), [D("10")]), True, "more than half a unit is beyond rounding")
+eq(beyond_rounding(D("10.0"), D("10.05")), True, "printed place of host counts by default")
+z = no_negative_zero(D("-0.00"))
+eq((str(z), z.is_signed()), ("0.00", False), "negative zero reads as zero, exponent kept")
+eq(str(no_negative_zero(D("-5"))), "-5", "a non-zero is untouched")
+
+col = lambda end, days: Column("c", "quarter", "Q", "p", "FY2025", end, days, None)  # noqa: E731
+eq(opening_date(col("2025-03-31", 90)), "2024-12-31", "opening date = end less days")
+eq(opening_date(col("2025-03-31", 0)), None, "zero days has no opening")
+eq(opening_date(col("2025-03-31", None)), None, "unknown days has no opening")
+eq(opening_date(col("2025-3-31", 90)), None, "non-ISO end has no opening")
+eq(opening_date(col("0001-01-02", 1)), "0001-01-01", "first calendar day is reachable")
+eq(opening_date(col("0001-01-01", 1)), None, "no day before the first calendar day")
+
+s1, s2 = SourceRef("s", "p1", "a"), SourceRef("s", "p2", "b")
+a = Cell(D("100"), basis="STATED", sources=(s1,), note="n1")
+b = Cell(D("30"), basis="STATED", sources=(s1, s2), note="n1; n2")
+r = calc([(a, 1), (b, -1)])
+eq((r.value, r.basis, r.sources), (D("70"), "CALCULATED", (s1, s2)), "calc signed sum, sources once in order")
+eq(calc([(b, -1), (a, -1)]).value, D("-130"), "calc subtracts each -1 part")
+eq(calc([(a, -1), (b, 1)]).value, D("-70"), "calc subtracts only -1 parts")
+eq(calc([(a, 1), (a, -1)]).value, D("0"), "a zero total is zero, not missing")
+eq(calc([]).value, D("0"), "no parts sum to zero")
+miss = calc([(a, 1), (Cell(None, "NOT_SOURCED", note="m1"), 1), (Cell(None, "NOT_SOURCED", note="m1"), 1)])
+eq((miss.value, miss.reason, miss.note), (None, "COMPONENT_MISSING", "m1"), "missing is not zero; notes once")
+flip = Cell(D("5"), note=SIGN_NORMALISED)
+eq(calc([(flip, 1)], note="x").note, f"{SIGN_NORMALISED}; x", "sign-normalised carried, then own note")
+eq(calc([(a, 1)], note="n1").note, "n1", "note not repeated")
+eq(join_notes("a; b", None, "b; c"), "a; b; c", "join_notes once each in order")
+eq(join_notes(None, None), None, "join_notes of nothing")
+eq(refs([s1, None, s2, s1]), (s1, s2), "refs once each in order")
+
+for text, want in (("FY2025/26", 2026), ("FY2025/2026", 2026), ("2025-26", 2026), ("FY2099/00", 2100),
+                   ("FY2024/25 restated FY2025/26", 2026), ("FY2025/27", 2025), ("2023 and 2024", 2024),
+                   ("no year", None), ("FY12345", None)):
+    eq(fiscal_year_number(text), want, f"fiscal_year_number({text!r})")
+eq(str(iso_date("2025-02-28")), "2025-02-28", "iso_date valid")
+eq(iso_date("2025-02-30"), None, "iso_date impossible day")
+eq(iso_date("2025-02-28x"), None, "iso_date trailing text")
+eq(iso_date("x2025-02-28"), None, "iso_date leading text")
+eq(iso_date(None), None, "iso_date None")
+
+assert not fails, "unpinned behaviour broken: " + " | ".join(fails)
+print("ok")
