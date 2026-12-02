@@ -28,6 +28,8 @@ function expectDrawnInFull(text: string, heading: string) {
   expect(paragraph.closest("details")).toBeNull();
   expect(screen.queryByRole("button", { name: heading })).toBeNull();
   expect(screen.queryByText(heading, { selector: "summary" })).toBeNull();
+  // The section heading stays drawn, as a plain heading above its paragraphs.
+  expect(screen.getByRole("heading", { name: heading })).toBeVisible();
 }
 
 const FOUND = "## Findings\n\n### Bottom line\n\nA synthetic bottom line.\n\n";
@@ -91,4 +93,29 @@ it("CP-1 (financial foundation template): two lead-less paragraphs are drawn in 
   const heading = "Contrary evidence and what would change the view";
   expectDrawnInFull("A refinancing would change the view.", heading);
   expectDrawnInFull("A covenant reset would change the view.", heading);
+});
+
+it("CP-2G: two lead-less sections each keep their own heading", () => {
+  page(
+    "CP-2G",
+    "Forward view",
+    `${FOUND}### Key findings\n\nCash follows the stated case.\n\n### Against the view\n\nA receipts shortfall would reverse the case.\n`,
+  );
+  expectDrawnInFull("Cash follows the stated case.", "Key findings");
+  expectDrawnInFull("A receipts shortfall would reverse the case.", "Against the view");
+});
+
+it("CP-2A: a led paragraph shows its lead and its own Read more", () => {
+  page(
+    "CP-2A",
+    "Downside",
+    `${FOUND}### Against the view\n\nLead: Outages deepen the shortfall\nA longer outage would deepen the shortfall.\n`,
+  );
+  expect(screen.getByText("Outages deepen the shortfall")).toBeVisible();
+  const body = screen.getByText("A longer outage would deepen the shortfall.");
+  expect(body).not.toBeVisible();
+  expect(screen.queryByText("Against the view", { selector: "summary" })).toBeNull();
+  const more = screen.getByRole("button", { name: "Read more" });
+  fireEvent.click(more);
+  expect(body).toBeVisible();
 });
