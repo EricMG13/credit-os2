@@ -21,3 +21,23 @@ Section controller model: Opus (checked with `get_session`; not Fable).
 | `uv run python tools/quality_gate.py --checks imports` | 0 | 0 findings |
 
 No baseline reds; nothing registered from the baseline. Note: the section tests take ~207 s of the 300 s budget.
+
+## Decisions and plan notes
+
+- D-P05-01 (reversible, applied): the leases and `cases/*-owner/expected.json` cited by the module docstrings are absent from the
+  repo and history, so they are not oracles. METHODOLOGY-REVIEW.md (an oracle) selects the method texts under
+  `docs/reuse/selected-methods/skills/`; their prose and schema files are used as oracles (`METHODOLOGY-REVIEW-selected:`), their
+  scripts are not.
+- `/advisor` (mx-advisor) critiqued the plan once before dispatch; amendments adopted: figure-changing fixes need a documented
+  oracle plus mx-adversary, else `decision`; mx-adversary for any change inside cp3c/cp3d/cp4c computation paths; byte-identical
+  view/handoff output for refactoring and optimization commits; round sizes quality 4/3/4/3 and refactoring 4/2/4/2 (forced by
+  the no-consecutive-repeat rule), CONFIRM inside the 4-round cap; per-kind budgets (quality <= 22 rows, until 00:40Z;
+  refactoring <= 12 rows, until 02:40Z; optimization <= 6 rows, until 03:35Z; final tree after); the section suite is run as two
+  invocations (`test_cpos_launch.py` alone, then the rest) only while no agent runs.
+- GitHub reuse search: not applicable (the sweep adds no feature, tool or module; only tests and fixes).
+
+## Quality
+
+- Answer key built by one mx-feature, checked by a fresh mx-precise (verdict FIX-FIRST: overstated citations, N/A rows without
+  reasons, register sets contradicting the selected method), corrected, frozen in this commit: 57 features, 5 exclusions,
+  515 test rows (313 unrun, 185 N/A with reasons, 17 platform-only); unmapped entry points 0.
