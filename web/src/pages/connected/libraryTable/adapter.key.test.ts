@@ -133,7 +133,7 @@ type RunSpec = {
 function catalogueRun(spec: RunSpec): CatalogueRun {
   return {
     id: spec.id,
-    name: "Northbridge",
+    name: "Northbridge Synthetic Group",
     issuer: "Northbridge Synthetic Group",
     title: spec.title,
     date: spec.date,
@@ -363,6 +363,15 @@ describe("libraryTableRows (K6a)", () => {
         period: "FY23",
       },
     ]);
+  });
+
+  // K6a amendment 2026-12-02 (issuer is the display name): in the real catalogue `issuer` is the
+  // ticker or upper-cased id and `name` is the display name; the Issuer column draws `name`.
+  it("7. the row's issuer is the drawn run's name, not its catalogue issuer id", () => {
+    const index = build([FULL]);
+    const [entry] = index.catalogue.real;
+    if (entry) entry.issuer = "NORTHBRIDGE-SYNTHETIC-GROUP";
+    expect(libraryTableRows(index)).toEqual([EXPECTED]);
   });
 
   it("6. a run whose calendar has only a Historical row has no next event, state none", () => {
