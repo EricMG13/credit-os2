@@ -548,6 +548,3 @@ class DepthTracker:
                 "log searched gaps before submitting."
             )
         return issues
-
-
-_DepthTracker = DepthTracker
