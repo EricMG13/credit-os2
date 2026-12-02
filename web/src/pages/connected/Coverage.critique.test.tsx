@@ -71,7 +71,11 @@ const trendCard = async () => within(await screen.findByRole("region", { name: "
  * Default columns of `build`'s six fields (G-24, PC-Q18, S6-Q29; no gross or secured field, so no such column):
  * Issuer, Sector, Composite rating, 3Y DM, Net lev, Δ Net lev YoY, Int cover, Δ Int cover YoY, News.
  */
-const COL = { dm: 3, net: 4, delta: 5, news: 8 } as const;
+const COL = { dm: 3, net: 4 } as const;
+// G-24: the Δ and News cells are found by heading, not by a position §3.1 can move.
+const headingAt = (name: string) =>
+  screen.getAllByRole("columnheader").indexOf(screen.getByRole("columnheader", { name }));
+const DELTA = "Δ Net lev YoY";
 const dm = (text: string) => ({ dm: { text, unit: "bps" } });
 const visible = (node: Element) => {
   const copy = node.cloneNode(true) as Element;
@@ -123,9 +127,9 @@ describe("R16-18: hollow marks for the median, filled marks for change only", ()
   it("the Δ column draws the badge: a down arrow, the dash form and the words", async () => {
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
-    const badge = within(cellsOf(await rowOf("Issuer A"))[COL.delta] as HTMLElement).getByRole(
-      "img",
-    );
+    const badge = within(
+      cellsOf(await rowOf("Issuer A"))[headingAt(DELTA)] as HTMLElement,
+    ).getByRole("img");
     expect(badge.querySelector('[data-arrow="down"]')).not.toBeNull();
     expect(badge.textContent).toBe("–0.50x YoY");
     expect(badge).toHaveAccessibleName("fell 0.50x year on year, better");
@@ -138,7 +142,7 @@ describe("R16-24: numeric, Δ, date and agency cells do not wrap; Δ cells drop 
   it("the Δ cell draws the badge's dash form, the column header carries YoY", async () => {
     serve(build(["a"], [fact("a", NET, "5.00", "x", "FY2023", null), fact("a", NET, "4.50", "x")]));
     render(<Coverage />);
-    const cell = cellsOf(await rowOf("Issuer A"))[COL.delta] as HTMLElement;
+    const cell = cellsOf(await rowOf("Issuer A"))[headingAt(DELTA)] as HTMLElement;
     expect(visible(cell)).toContain("–0.50x YoY");
     expect(visible(cell)).not.toContain("(0.50x)");
     expect(within(cell).getByRole("img")).toHaveAccessibleName("fell 0.50x year on year, better");
@@ -532,7 +536,7 @@ describe("R16-29 / R16-33: a news failure is drawn", () => {
   it("shows a page notice, marks the News cell, and says so in the panel", async () => {
     serve(failed());
     render(<Coverage />);
-    const cell = cellsOf(await rowOf("Issuer A"))[COL.news] as HTMLElement;
+    const cell = cellsOf(await rowOf("Issuer A"))[headingAt("News")] as HTMLElement;
     const notice = screen
       .getAllByRole("status")
       .find((node) => node.textContent.includes("News unavailable"));
