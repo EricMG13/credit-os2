@@ -94,35 +94,37 @@ export function searchEvidence(
     const lower = text.toLowerCase();
     return words.every((word) => lower.includes(word));
   };
-  const gaps: SearchHit[] = registerGapRows(readGaps(entries)).flatMap((gap) => {
-    const { entry } = gap;
-    const module = moduleName(entry.output.module, run.pathway);
-    const title = clean(gap.reason);
-    if (!holds(`${title} ${module}`)) return [];
-    const found = handoffBlockAt(entry, gap.line);
-    if (!found) return [];
-    const { section, block } = found;
-    const period =
-      block.type === "table"
-        ? block.rows.find(({ line }) => line === gap.line)?.cells[periodColumn(block)]?.trim() ||
-          undefined
-        : undefined;
-    return [
-      {
-        key: keyFor(entry, gap.line),
-        title,
-        detail: handoffName(entry, run.pathway),
-        href: evidencePath(run.folder, entry, gap.line),
-        location: {
-          module,
-          line: gap.line,
-          period,
-          sources: citedSources(snapshot, entry, section, block, gap.line),
+  const gaps: SearchHit[] = entries
+    .flatMap((each) => registerGapRows(readGaps([each])))
+    .flatMap((gap) => {
+      const { entry } = gap;
+      const module = moduleName(entry.output.module, run.pathway);
+      const title = clean(gap.reason);
+      if (!holds(`${title} ${module}`)) return [];
+      const found = handoffBlockAt(entry, gap.line);
+      if (!found) return [];
+      const { section, block } = found;
+      const period =
+        block.type === "table"
+          ? block.rows.find(({ line }) => line === gap.line)?.cells[periodColumn(block)]?.trim() ||
+            undefined
+          : undefined;
+      return [
+        {
+          key: keyFor(entry, gap.line),
+          title,
+          detail: handoffName(entry, run.pathway),
+          href: evidencePath(run.folder, entry, gap.line),
+          location: {
+            module,
+            line: gap.line,
+            period,
+            sources: citedSources(snapshot, entry, section, block, gap.line),
+          },
+          trace: true,
         },
-        trace: true,
-      },
-    ];
-  });
+      ];
+    });
   const gapHrefs = new Set(gaps.map(({ href }) => href));
   const lines: SearchHit[] = [];
   for (const entry of entries.filter((item) => item.selected)) {
