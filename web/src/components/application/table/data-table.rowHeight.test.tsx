@@ -15,7 +15,7 @@ function bodyCell(rowHeight: 40 | 36 | 32): HTMLElement {
   return screen.getByRole("rowheader", { name: "Issuer A" }).closest("td, th") as HTMLElement;
 }
 
-it("a 36 px row's body cell pads 2 px, not 4, so the row stays 36 px", () => {
+it("a 36 px row's body cell has py-0.5 and not py-1, so the clean sheet gives it no vertical padding", () => {
   const cell = bodyCell(36);
   expect(cell.classList.contains("py-0.5")).toBe(true);
   expect(cell.classList.contains("py-1")).toBe(false);
