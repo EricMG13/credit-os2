@@ -218,7 +218,7 @@ const FOREIGN_WORDS = /\b(?:currenc(?:y|ies)|foreign|FX)\b/i;
  * analysis, the limitation under Effect); a run's register writes "Gap | Why it matters |
  * Conclusion affected | Severity", where the one gap that names currency or foreign sales is it.
  */
-export function foreignGap(entry: OutputEntry): ForeignGap | undefined {
+function foreignGap(entry: OutputEntry): ForeignGap | undefined {
   const labelled = namedTable(entry, "Gaps", [
     "Gap",
     "Severity",
@@ -698,7 +698,7 @@ export function RetainedCoverTile({
 }
 
 /** What share of the business is in foreign currency: the module's own limitation, or the gap. */
-export function ForeignShareTile({
+function ForeignShareTile({
   fxGap,
   href,
   span,
