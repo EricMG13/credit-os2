@@ -1,0 +1,6 @@
+"""Desired post-refactor property: no owner imports the private `_with_rules` from live.submission."""
+import pathlib, re, sys
+hits = [str(p) for p in pathlib.Path("src").rglob("*.py")
+        if re.search(r"from deploy_vii\.live\.submission import [^\n]*\b_with_rules\b", p.read_text())]
+print(len(hits), "private imports:", *hits, sep="\n")
+sys.exit(1 if hits else 0)

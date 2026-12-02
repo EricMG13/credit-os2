@@ -1,0 +1,7 @@
+import ast, pathlib, sys
+n = 0
+for f in ("cp1c", "cp1d"):
+    t = ast.parse(pathlib.Path(f"src/deploy_workflow/owners/{f}.py").read_text())
+    n += sum(1 for s in t.body if isinstance(s, ast.Assign) and isinstance(s.value, ast.Constant) and s.value.value == "amounts in millions")
+print("module-level definitions of 'amounts in millions':", n)
+sys.exit(0 if n == 1 else 1)
