@@ -17,6 +17,9 @@ export type ScreenRecord = {
   filters: {
     rating: { basis: RatingBasis; values: string[] } | null;
     sector: string[];
+    /** Absent in a record stored before S6-C9; read as empty. */
+    sectorL1?: string[];
+    sectorL2?: string[];
     tenor: string[];
     /** `unit` is the unit the bounds are in, for a money or percent range (R16-10, R17-27). */
     ranges: Record<string, { min: string | null; max: string | null; unit?: string }>;
@@ -81,6 +84,8 @@ export function recordOf(name: string, now: ScreenView): Omit<ScreenRecord, "id"
         ? { basis: filters.ratingBasis, values: [...filters.ratings] }
         : null,
       sector: [...filters.sectors],
+      sectorL1: [...filters.sectorL1],
+      sectorL2: [...filters.sectorL2],
       tenor: [...filters.tenors],
       ranges: Object.fromEntries(
         Object.entries(filters.ranges).map(([key, range]) => [
@@ -109,6 +114,9 @@ export function filtersOf(record: ScreenRecord, query: string): Filters {
     ratingBasis: filters.rating?.basis ?? "composite",
     ratings: filters.rating?.values ?? [],
     sectors: filters.sector,
+    // A record stored before S6-C9 has no such key: the only permitted default.
+    sectorL1: filters.sectorL1 ?? [],
+    sectorL2: filters.sectorL2 ?? [],
     tenors: filters.tenor,
     ranges: Object.fromEntries(
       Object.entries(filters.ranges).map(([key, range]) => [

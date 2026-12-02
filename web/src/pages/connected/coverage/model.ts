@@ -846,6 +846,9 @@ export type Filters = {
   ratingBasis: RatingBasis;
   ratings: readonly string[];
   sectors: readonly string[];
+  /** The RV book's L1 and L2 sector lists (3.7); a row is kept only when its `sectorOf` is in them. */
+  sectorL1: readonly string[];
+  sectorL2: readonly string[];
   tenors: readonly string[];
   /**
    * Keyed by `dm`, `spread`, `yield`, `liquidity` or a Coverage data field id; decimal text as typed.
@@ -863,6 +866,8 @@ export const NO_FILTERS: Filters = {
   ratingBasis: "composite",
   ratings: [],
   sectors: [],
+  sectorL1: [],
+  sectorL2: [],
   tenors: [],
   ranges: {},
   trend: null,
@@ -946,6 +951,19 @@ export const savedRangeUnit = (unit: string): string | undefined =>
     ? unit
     : undefined;
 
+/** An issuer's L1 and non-null L2 by `sectorOf`; "Sector not known" has neither, so no L1 or L2 list keeps it. */
+export function sectorLevels(
+  data: Reply,
+  issuer: Issuer,
+): { l1: string | null; l2: string | null } {
+  const view = sectorOf(data, issuer);
+  if (view.kind === "known") return { l1: view.l1, l2: view.l2 };
+  return { l1: view.kind === "unclassified" ? "Unclassified" : null, l2: null };
+}
+
+const foldedHas = (list: readonly string[], value: string | null): boolean =>
+  value !== null && list.some((item) => item.toLowerCase() === value.toLowerCase());
+
 function inFilters(data: Reply, row: Row, filters: Filters): boolean {
   const { issuer } = row;
   const run = latestRun(issuer);
@@ -958,7 +976,12 @@ function inFilters(data: Reply, row: Row, filters: Filters): boolean {
     const value = ratingFilterValue(ratingOf(data, issuer.key), filters.ratingBasis);
     if (!filters.ratings.includes(value)) return false;
   }
-  if (filters.sectors.length > 0 && !filters.sectors.includes(issuer.sector ?? "")) return false;
+  if (filters.sectors.length > 0 && !foldedHas(filters.sectors, issuer.sector)) return false;
+  if (filters.sectorL1.length > 0 || filters.sectorL2.length > 0) {
+    const { l1, l2 } = sectorLevels(data, issuer);
+    if (filters.sectorL1.length > 0 && !foldedHas(filters.sectorL1, l1)) return false;
+    if (filters.sectorL2.length > 0 && !foldedHas(filters.sectorL2, l2)) return false;
+  }
   if (filters.tenors.length > 0) {
     const held = instrumentsOf(data.market, issuer.key);
     if (!held.some((item) => item.tenor !== null && filters.tenors.includes(item.tenor)))
