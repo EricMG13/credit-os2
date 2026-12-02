@@ -1,0 +1,8 @@
+"""Fails while ForwardResult.break_tests exists as a field that no code reads."""
+import ast, sys, pathlib
+mod = pathlib.Path("src/deploy_workflow/owners/cp2g.py")
+tree = ast.parse(mod.read_text())
+fields = [b.target.id for c in ast.walk(tree) if isinstance(c, ast.ClassDef) and c.name == "ForwardResult"
+          for b in c.body if isinstance(b, ast.AnnAssign) and isinstance(b.target, ast.Name)]
+print("field present:", "break_tests" in fields)
+sys.exit(1 if "break_tests" in fields else 0)
