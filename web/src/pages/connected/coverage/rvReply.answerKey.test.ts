@@ -58,10 +58,7 @@ describe("K-RV 1. deskState", () => {
     expect(deskState(data)).toEqual({ kind: "not known", why: "market data unavailable" });
   });
 
-  it("marketError set is not known whatever else the reply holds (3.3 first rule)", () => {
-    const data = { ...build(["a"], []), marketError: "market data unavailable" };
-    expect(deskState(data)).toEqual({ kind: "not known", why: "market data unavailable" });
-  });
+  // removed: marketError with a read market is not sent by the landed reply (fact 30); not known is market null + marketError (C3-Q4, PC-Q22)
 
   it("market null and no error is not set up", () => {
     expect(deskState({ ...build(["a"], []), market: null })).toEqual({
