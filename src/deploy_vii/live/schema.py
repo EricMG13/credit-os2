@@ -875,8 +875,9 @@ def normalise(model: type[BaseModel], payload: str) -> tuple[str, tuple[str, ...
     document = json_object(payload)
     if document is None:
         return payload, ()
-    walker = _Walker(model.model_json_schema())
-    walker.fill(model.model_json_schema(), document, "")
+    schema = model.model_json_schema()
+    walker = _Walker(schema)
+    walker.fill(schema, document, "")
     if not walker.paths:
         return payload, ()
     return exact_json(document), tuple(walker.paths)
