@@ -126,3 +126,76 @@ test("7. rotated 10px SVG text fails at 10.0px", async () => {
   assert.equal(failures.length, 1, failures.join("\n"));
   assert.match(failures[0], /^text at 10\.0px/);
 });
+
+// Answer key for --fixture status: a designed 404 from /connected/* logs a console error that the
+// check counts; a fixture that sets the status to 200 removes it, and one that does not leaves it.
+const http = require("node:http");
+const fs = require("node:fs");
+const os = require("node:os");
+const { spawn } = require("node:child_process");
+
+const CONNECTED_PAGE = `<!doctype html><html><body><main><h1>Saved screens</h1>
+<script>fetch("/connected/screens").then((r) => r.json()).then((j) => {
+  document.querySelector("h1").textContent = j.title;
+});</script></main></body></html>`;
+
+async function runCheckWithFixture(fixtureSource) {
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith("/connected/")) {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ title: "Saved screens are unavailable here" }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(CONNECTED_PAGE);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "check-render-status-"));
+  const fixture = path.join(dir, "fixture.cjs");
+  fs.writeFileSync(fixture, fixtureSource);
+  try {
+    const child = spawn(
+      process.execPath,
+      [
+        CHECK,
+        "--out",
+        path.join(dir, "out"),
+        "--fixture",
+        fixture,
+        "--widths",
+        "1280",
+        "/",
+      ],
+      {
+        env: {
+          ...process.env,
+          PREVIEW_ORIGIN: `http://127.0.0.1:${server.address().port}`,
+        },
+      },
+    );
+    let output = "";
+    child.stdout.on("data", (chunk) => (output += chunk));
+    child.stderr.on("data", (chunk) => (output += chunk));
+    const code = await new Promise((resolve) => child.on("close", resolve));
+    return { output, code };
+  } finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("8. a /connected 404 without a fixture status still reports the console error", async () => {
+  const { output, code } = await runCheckWithFixture(
+    "module.exports = (url, json) => json;",
+  );
+  assert.match(output, /console error:/, output);
+  assert.notEqual(code, 0, output);
+});
+
+test("9. a fixture status of 200 for a /connected 404 reports no console error", async () => {
+  const { output, code } = await runCheckWithFixture(
+    "const f = (url, json) => json; f.status = (url, status) => 200; module.exports = f;",
+  );
+  assert.doesNotMatch(output, /console error:/, output);
+  assert.equal(code, 0, output);
+});

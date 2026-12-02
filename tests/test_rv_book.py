@@ -402,7 +402,8 @@ def test_a_very_long_cell_is_not_case_folded_as_a_header_candidate(
         return original(text)
 
     monkeypatch.setattr(portfolio_export, "folded", spy)
-    parse_rv_book(raw_book(raw_row(1, ["x" * 50_000, "Bid"])), read_at=ONE)
+    long_cell = "x" * 32_767  # Excel's own limit; the parser refuses a longer cell
+    parse_rv_book(raw_book(raw_row(1, [long_cell, "Bid"])), read_at=ONE)
     assert lengths and max(lengths) < 1000
 
 
@@ -528,8 +529,10 @@ def test_a_million_digit_date_cell_is_not_read_as_a_number_or_a_date():
     assert time.perf_counter() - started < 1
 
 
-def test_a_million_digit_cell_in_a_workbook_reads_without_a_number_or_a_date():
-    text = "9" * 1_000_000
+def test_a_cell_at_the_excel_text_limit_reads_without_a_number_or_a_date():
+    # The parser refuses a longer cell (tests/test_preparation_caps.py); 1,000,000 digits are
+    # still covered above through `Cell` directly.
+    text = "9" * 32_767
     for letter, expected in (("N", RvValue(None, token=text)), ("A", RvValue(text))):
         row = first_row(styled_row(letter, text, 1))
         found = [v for v in row.values.values() if text in (v.value, v.token)]

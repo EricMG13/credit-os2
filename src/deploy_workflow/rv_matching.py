@@ -1,12 +1,18 @@
 """Matching RV book rows to the app's issuers (ruling G-22).
 
-An RV book issuer is a distinct Borrower Name. Per app issuer the first step that finds rows
-wins: (1) rows whose Borrower Name equals one of the issuer's names, (2) rows whose Company
-equals one, (3) the issuer's aliases, read as the Borrower Name they stand for. Names are
-compared with `market_file._name` (strip and casefold); there is no fuzzy match. A row whose
-Borrower Name (steps 1 and 3) or Company (step 2) is not supplied never matches at that step.
-A match spanning two RV book issuers, or two issuers holding one name, is left unmatched and
-says why.
+An RV book issuer is a distinct Borrower Name. Per app issuer the first step that finds rows wins:
+(0) rows whose FIGI, compared as written, is one of the FIGIs stored for the issuer (ruling O-14;
+no fall-through to names once a stored FIGI is in the book), (1) rows whose Borrower Name equals
+one of the issuer's names, (2) rows whose Company equals one, (3) the issuer's aliases, read as
+the Borrower Name they stand for. Names are compared with `market_file._name` (strip and
+casefold); there is no fuzzy match. A row whose Borrower Name (steps 1 and 3) or Company (step 2)
+is not supplied never matches at that step.
+A match spanning two RV book issuers, two issuers holding one name, or rows that two given
+issuers both reach (at any step), is left unmatched and says why.
+Claims: a FIGI stored for a given issuer and written in the book is that issuer's claim whether
+or not the issuer matched this pass, so an issuer left unmatched still holds its FIGIs against a
+name match. A name, company or alias match is refused when the rows holding any FIGI written on
+its rows span two Borrower Names.
 """
 
 from __future__ import annotations
@@ -20,7 +26,7 @@ from .bics_sectors import UNCLASSIFIED, Sector, TabMapping, sector_of
 from .market_file import _name
 from .rv_book import RvRow, RvValue
 
-MatchedBy = Literal["borrower name", "company", "alias"]
+MatchedBy = Literal["figi", "borrower name", "company", "alias"]
 
 NO_ROW = "no RV book row"
 TWO_RV_ISSUERS = "matches two issuers"
@@ -115,13 +121,45 @@ def _matched(issuer: str, by: MatchedBy, rows: list[RvRow], mapping: TabMapping)
 
 
 class _Book:
-    def __init__(self, rows: Sequence[RvRow], aliases: Sequence[Alias]) -> None:
+    def __init__(
+        self,
+        rows: Sequence[RvRow],
+        aliases: Sequence[Alias],
+        stored: Mapping[str, frozenset[str]],
+    ) -> None:
+        self.stored = stored
+        self.figi_holders: dict[str, set[str]] = defaultdict(set)
+        for key, figis in stored.items():
+            for figi in figis:
+                self.figi_holders[figi].add(key)
+        self.by_figi: dict[str, list[RvRow]] = defaultdict(list)
+        for row in rows:
+            written = _text(row, "FIGI")
+            if written is not None:
+                self.by_figi[written].append(row)
         self.order = {id(row): position for position, row in enumerate(rows)}
         self.by_borrower = _index(rows, "Borrower Name")
         self.by_company = _index(rows, "Company")
         self.aliases: dict[str, set[str]] = defaultdict(set)
         for alias in aliases:
             self.aliases[_name(alias.name)].add(_name(alias.borrower_name))
+
+    def find_figi(self, key: str) -> tuple[list[RvRow], str | None] | None:
+        """Rows holding a FIGI stored for the issuer; the reason when it spans two issuers."""
+        figis = [f for f in self.stored.get(key, ()) if f in self.by_figi]
+        if not figis:
+            return None
+        picked = {id(row): row for f in figis for row in self.by_figi[f]}
+        rows = sorted(picked.values(), key=lambda row: self.order[id(row)])
+        if any(len(self.figi_holders[f]) > 1 for f in figis):
+            return rows, TWO_RV_ISSUERS
+        return rows, _spans(rows)
+
+    def figi_spans(self, rows: Sequence[RvRow]) -> str | None:
+        """The reason when the rows holding any FIGI written on these rows span two Borrower
+        Names (a FIGI cell typed onto another borrower's row)."""
+        figis = {figi for row in rows if (figi := _text(row, "FIGI")) is not None}
+        return _spans([row for figi in figis for row in self.by_figi.get(figi, ())])
 
     def find(self, names: set[str]) -> tuple[MatchedBy, list[RvRow], str | None] | None:
         """The first step that finds rows: (step, rows, reason when it spans two issuers)."""
@@ -154,6 +192,12 @@ def _shared_names(issuers: Sequence[RvIssuer]) -> set[str]:
 
 
 def _match_one(issuer: RvIssuer, shared: set[str], book: _Book, mapping: TabMapping) -> IssuerMatch:
+    by_figi = book.find_figi(issuer.key)
+    if by_figi is not None:
+        rows, reason = by_figi
+        if reason is not None:
+            return _unmatched(issuer.key, reason)
+        return _matched(issuer.key, "figi", rows, mapping)
     names = {_name(name) for name in issuer.names}
     if names & shared:
         return _unmatched(issuer.key, SHARED_NAME)
@@ -161,6 +205,7 @@ def _match_one(issuer: RvIssuer, shared: set[str], book: _Book, mapping: TabMapp
     if found is None:
         return _unmatched(issuer.key, NO_ROW)
     by, rows, reason = found
+    reason = reason or book.figi_spans(rows)
     if reason is not None:
         return _unmatched(issuer.key, reason)
     return _matched(issuer.key, by, rows, mapping)
@@ -176,16 +221,37 @@ def _unmatched_borrowers(rows: Sequence[RvRow], matches: Sequence[IssuerMatch]) 
     return tuple(seen.values())
 
 
+def _unshared(matches: list[IssuerMatch], book: _Book) -> list[IssuerMatch]:
+    """Rows claimed by two given issuers, at whatever step, belong to neither: both say so.
+    A FIGI stored for an issuer and written in the book is its claim even if it matched nothing."""
+    claimants: dict[object, set[str]] = defaultdict(set)
+    for key, figis in book.stored.items():
+        for figi in figis:
+            if figi in book.by_figi:
+                claimants[("figi", figi)].add(key)
+    for match in matches:
+        for row in match.rows:
+            claimants[id(row)].add(match.issuer)
+            written = _text(row, "FIGI")
+            if written is not None:
+                claimants[("figi", written)].add(match.issuer)  # one FIGI is one claim
+    shared = {key for keys in claimants.values() if len(keys) > 1 for key in keys}
+    return [_unmatched(m.issuer, TWO_RV_ISSUERS) if m.issuer in shared else m for m in matches]
+
+
 def match_issuers(
     rows: Sequence[RvRow],
     issuers: Sequence[RvIssuer],
     aliases: Sequence[Alias],
     mapping: TabMapping,
+    stored: Mapping[str, frozenset[str]] | None = None,
 ) -> MatchResult:
     """Match every issuer to its RV book rows; nothing is guessed."""
-    book = _Book(rows, aliases)
+    given = {issuer.key for issuer in issuers}
+    held = {key: figis for key, figis in (stored or {}).items() if key in given}
+    book = _Book(rows, aliases, held)
     shared = _shared_names(issuers)
-    matches = [_match_one(issuer, shared, book, mapping) for issuer in issuers]
+    matches = _unshared([_match_one(issuer, shared, book, mapping) for issuer in issuers], book)
     return MatchResult(
         issuers={match.issuer: match for match in matches},
         unmatched=tuple(match.issuer for match in matches if match.matched_by is None),
