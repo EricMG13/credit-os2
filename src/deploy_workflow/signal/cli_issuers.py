@@ -14,8 +14,9 @@ the command line, spec 5.2).
     signal market hour <0-23>                          the UTC hour the daily post is made from
     signal market post                                 today's post now (an approved source only)
     signal market series list
-    signal market series add <FRED id> --title ... --unit ... [--short ...] [--source ...]
-    signal market series remove <FRED id>
+    signal market series add <id> --title ... --unit ... [--short ...] [--source ...]
+    signal market series remove <id>
+        an id is a FRED id (DGS10), ECB:<FLOW>/<KEY> or BOE:<CODE>
 
 A refused value raises StoreError, which the caller prints as one sentence with exit code 2.
 """
@@ -69,7 +70,7 @@ def _market_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser
     series = verbs.add_parser("series").add_subparsers(dest="series_action", required=True)
     series.add_parser("list")
     add = series.add_parser("add")
-    add.add_argument("id")
+    add.add_argument("id", help="DGS10 (FRED), ECB:<FLOW>/<KEY> or BOE:<CODE>")
     add.add_argument("--title", required=True)
     add.add_argument("--unit", required=True)
     add.add_argument("--short")
