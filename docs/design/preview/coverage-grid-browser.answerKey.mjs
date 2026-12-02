@@ -66,7 +66,8 @@ async function openPage(browser, width) {
   const boxes = chooser.locator("input[type=checkbox]");
   const count = await boxes.count();
   for (let i = 0; i < count; i += 1)
-    if (!(await boxes.nth(i).isChecked())) await boxes.nth(i).check();
+    if (!(await boxes.nth(i).isChecked()))
+      await boxes.nth(i).check({ timeout: 10000 });
   await chooser.locator("summary").click();
   return { context, page, box };
 }
@@ -518,7 +519,7 @@ async function checkWidth(browser, width) {
       // happens and the guard cannot fail. Here the window is scrolled so the focused row's top
       // sits 4 px below the top bar (the row above it is in the viewport but under the bar),
       // then ArrowUp moves focus to that hidden row: the browser must scroll it clear using
-      // scroll-margin-top. Run once on a row, once after ArrowRight (a focused td). The assertion
+      // scroll-margin-top. Run once on a row, once after ArrowRight (focus lands on the cell's link; the td's own scroll margin is what scrolls the cell into view). The assertion
       // reads the focused element's ROW top (a td shares its row's top).
       const sequence = async (label) => {
         await box.evaluate((e) => {
