@@ -157,8 +157,8 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 LITE_INSTRUCTIONS_AT_BASE = {
     "CP-0": (74872, "6b14bad8ec90dbda08b9fda4816c378002b36fc0552089ee208e50c67b24afe9"),
     "CP-1": (
-        65534,
-        "a0aa30cf2a5888e0364e4ba339fed638f3fd9183e2682b4741f4811298283c6a",
+        65634,
+        "6ffbe47b4af8f02f6440286445186d1279563f5ea07c33181dbe0861c8f5f55a",
     ),  # G-29, O-9
 }
 

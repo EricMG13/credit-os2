@@ -683,3 +683,14 @@ def test_legal_coverage_never_changes_a_headroom_sign(legal_handoff: str, chart:
     text = legal_handoff.replace("0.6x | Passes at or above", f"{chart} | Passes at or above")
     text = text.replace("| 0.6 | x |", f"| {cell} | x |")
     assert coverage_issues("CP-4", text, money="US$m")
+
+
+def test_capital_structure_rule_lets_the_checker_state_enterprise_value_and_money_unit():  # O-9
+    from deploy_workflow.owners.cpos_launch_tables import CAPITAL_STRUCTURE_RULE as rule
+
+    flat = " ".join(rule.split())
+    assert "add no enterprise value row unless a source states it" not in flat
+    assert "the debt stack still gets no enterprise value row unless a source states it" in flat
+    assert "write `Not supplied: <reason>` here when none does" in flat
+    assert "US$m or the money unit" not in flat
+    assert flat.count("the stated money unit in millions") == 2

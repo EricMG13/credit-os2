@@ -1900,8 +1900,8 @@ INSTRUCTION_BUDGET = {
     "distressed_restructuring": 1_188_321,
     "earnings_update": 661_559,
     "portfolio_decision": 956_947,
-    "relative_value": 1_078_699,  # G-29, O-9 (+1,090: the capital structure paragraph)
-    "short_snapshot": 165_943,  # O-9 (+171 over the old ceiling; its slack took the rest)
+    "relative_value": 1_078_799,  # G-29, O-9 (+1,190: the capital structure paragraph)
+    "short_snapshot": 166_043,  # O-9 (+271 over the old ceiling; its slack took the rest)
 }
 
 

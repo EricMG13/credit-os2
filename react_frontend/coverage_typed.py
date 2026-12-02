@@ -13,6 +13,7 @@ from typing import Any
 
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT, STATED_GAP
 from deploy_workflow.owners.cpos_launch_tables import (
+    CAPITAL_STRUCTURE_FIELDS,
     COVERAGE_COLUMNS,
     COVERAGE_FIELDS,
     COVERAGE_HEADING,
@@ -31,6 +32,7 @@ _SLUG = re.compile(r"[^a-z0-9]+")
 
 # The modules that write a typed table, with each one's fields (imported, never copied).
 MODULE_FIELDS: dict[str, dict[str, str]] = {**COVERAGE_FIELDS, **R07_COVERAGE_FIELDS}
+MODULE_FIELDS["CP-1"] = {**MODULE_FIELDS["CP-1"], **CAPITAL_STRUCTURE_FIELDS}
 # A field written without a number: its facts are text, not figures.
 TEXT_UNITS = frozenset({"text", "date"})
 
