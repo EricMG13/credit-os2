@@ -85,7 +85,8 @@ TENOR_3Y = "3 to 5 years"
 # S4 cut-over (P-7, amended C-S4-P7a/b): a baseline written while the market was the flat file has
 # no `feed` mark and no `known` list. A screen that reads the market keeps that baseline's levels
 # and stories; its membership is reset per issuer, each issuer's first known read being its own
-# silent baseline (`_market_members`).
+# silent baseline (`_market_members`), but only for the issuers listed at the cut-over or at the
+# screen's first baseline (`pending`, C-S4-P7c); unknown is per input (C-S4-P7d).
 FEED = "rv-book"
 _SENIORITY = ("1l", "2l", "secured", "unsecured")
 LIQUIDITY = "liquidity"
@@ -438,10 +439,13 @@ def evaluate(
     before = set(baseline["members"]) if baseline is not None else set()
     first_known: set[str] = set()
     if _needs_market(filters):
-        now_members, first_known, known = _market_members(now_members, names, baseline, reply)
+        now_members, first_known, known, pending = _market_members(
+            now_members, names, baseline, reply, filters
+        )
         state["members"] = sorted(now_members)
         state["names"] = {k: names[k] for k in sorted(now_members)}
         state["known"] = sorted(known)
+        state["pending"] = sorted(pending)
     if baseline is None:
         return state, []
     notes: list[dict[str, str]] = []
@@ -475,30 +479,62 @@ def evaluate(
     return state, notes
 
 
+def _known_now(
+    names: Mapping[str, str], filters: Mapping[str, Any], reply: Mapping[str, Any]
+) -> set[str]:
+    """The issuers whose membership of the screen is known this pass (C-S4-P7d, unknown is per
+    input). Tenor, dm, spread, yield and a rating whose `source` is the market are market-only
+    inputs: known only for an issuer a read has matched (`market.matched`; a reply with no such
+    list matches nobody). A rating whose `source` is anything else (entered at run start) is
+    known whether or not the issuer is matched, and is diffed normally. A member must pass every
+    filter, so an issuer's membership is known when every filter the screen applies has a known
+    input for it; otherwise it is unknown and keeps its last known membership."""
+    market = reply.get("market") or {}
+    matched = set(market.get("matched") or ()) & set(names)
+    issuers = market.get("issuers") or {}
+    market_only = bool(filters["tenor"] or set(filters["ranges"]) & set(MARKET_MEASURES))
+    if market_only or not filters["rating"]:
+        return matched
+    return matched | {
+        key for key in names if (issuers.get(key) or {}).get("source") not in (None, "market")
+    }
+
+
 def _market_members(
     computed: set[str],
     names: Mapping[str, str],
     baseline: Mapping[str, Any] | None,
     reply: Mapping[str, Any],
-) -> tuple[set[str], set[str], set[str]]:
-    """(members, first known, known) for a screen that reads the market (P-7, amended).
+    filters: Mapping[str, Any],
+) -> tuple[set[str], set[str], set[str], set[str]]:
+    """(members, first known, known, pending) for a screen that reads the market (P-7, amended).
 
-    An issuer is known once a read has matched it (`market.matched`); a reply with no such list
-    (no read, an outage, an older reply) matches nobody, so nobody is known this pass and every
-    issuer keeps its last known membership (C-S4-P7b). Membership is reset per issuer: an
-    issuer's first known read is its baseline and tells nothing (`first known`, its members taken
-    as computed); an issuer not matched now keeps the baseline's membership of it, so unknown is
-    never out; a known one is computed. A baseline without the `feed` mark (written
-    before the cut-over) reads as nobody known yet, whatever else it holds. `known` is what the
-    next baseline records."""
-    matched = set((reply.get("market") or {}).get("matched") or ()) & set(names)
+    An issuer is known once its inputs for this screen are known (`_known_now`). Membership is
+    reset per issuer, only for the issuers in the publication at the cut-over (C-S4-P7c): the
+    cut-over pass is the first pass on a baseline without the `feed` mark (a screen's very first
+    baseline is the same case), which records every issuer then listed as `pending`.
+    An issuer's first known read while pending is its baseline
+    and tells nothing (`first known`, its members taken as computed) and consumes its `pending`
+    entry. An issuer not pending is diffed normally, so a key change tells "left" for the old key
+    and "entered" for the new, and a brand-new issuer "entered". A baseline with the `feed` mark
+    but no `pending` (fix round 1 wrote none) reads as an empty set: its cut-over already ran, so
+    no further silent first reads. An issuer not known now keeps the baseline's membership of it,
+    so unknown is never out. `known` keeps every issuer ever known, also while it is absent from
+    the publication (M3), so its return is not a first read. A baseline without the `feed` mark
+    reads as nobody known yet, whatever else it holds. `known` and `pending` are what the next
+    baseline records."""
+    known_now = _known_now(names, filters, reply)
     before = set(baseline["members"]) if baseline is not None else set()
     earlier: set[str] = set()
+    pending: set[str] = set()
     if baseline is not None and baseline.get("feed") == FEED:
         earlier = set(baseline.get("known", ()))
-    held = {key for key in names if key not in matched}
+        pending = set(baseline.get("pending", ()))
+    else:
+        pending = set(names)  # the cut-over pass, or the screen's first: the publication now
+    held = {key for key in names if key not in known_now}
     members = {key for key in computed if key not in held} | (held & before)
-    return members, matched - earlier, (earlier | matched) & set(names)
+    return members, known_now & pending, earlier | known_now, pending - known_now
 
 
 def _unit_suffix(unit: str) -> str:
