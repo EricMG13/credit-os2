@@ -155,7 +155,9 @@ describe("M2 the alias fields carry visible labels", () => {
     expect(screen.getByText("Issuer name")).toBeTruthy();
     expect(screen.getByText("Borrower name in the RV book")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Issuer name, alias 1" })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Borrower name in the RV book, alias 1" })).toBeTruthy();
+    expect(
+      screen.getByRole("textbox", { name: "Borrower name in the RV book, alias 1" }),
+    ).toBeTruthy();
   });
 });
 

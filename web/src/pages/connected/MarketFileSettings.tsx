@@ -281,12 +281,12 @@ function Tabs({ status }: { status: Status }) {
   );
 }
 
-/** One row per tab the reader read, filled from the stored mapping; a stored tab not read stays. */
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** A tab title as the backend compares it: trimmed and case-folded. */
-const fold = (tab: string) => tab.trim().toLowerCase();
+/** A tab title as the backend compares it: case-folded, inner whitespace collapsed. */
+const fold = (tab: string) => tab.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 
+/** One row per tab the reader read, filled from the stored mapping; a stored tab not read stays. */
 function mappingRows(status: Status): Mapping[] {
   const stored = new Map(status.mapping.map((row) => [fold(row.tab), row]));
   const read = status.tabs.map((item) => item.tab);
@@ -402,8 +402,8 @@ function MappingTable({
         {kept.length > 0 && (
           <span className="text-small text-text-secondary">
             {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
-            Keeps its saved sector until both an L1 sector and an L2 group are chosen:{" "}
-            {kept.map((row) => row.tab).join(", ")}.
+            {kept.length === 1 ? "Keeps its saved sector" : "Keep their saved sectors"} until both
+            an L1 sector and an L2 group are chosen: {kept.map((row) => row.tab).join(", ")}.
           </span>
         )}
         {unsaved.length > 0 && (
@@ -463,7 +463,7 @@ function AliasEditor({
                 Borrower name in the RV book
                 <input
                   className={FIELD}
-                  aria-label={`Borrower name, alias ${String(index + 1)}`}
+                  aria-label={`Borrower name in the RV book, alias ${String(index + 1)}`}
                   type="text"
                   autoComplete="off"
                   spellCheck={false}
