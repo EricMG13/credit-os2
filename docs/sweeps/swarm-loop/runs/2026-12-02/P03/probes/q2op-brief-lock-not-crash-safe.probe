@@ -1,0 +1,59 @@
+"""CP-DR brief lock is not crash-safe (owners/cpdr.py _lock / _check_lock; operations lens).
+
+(1) _lock writes research/brief.json with a non-atomic write_text. A crash mid-write leaves a
+    truncated file; every later _lock/_check_lock then raises BriefInvalid('hash mismatch') (a
+    fault) and the lock can never be repaired.
+(2) The brief step is journaled valid by Execution.submit_step BEFORE _lock runs. A crash between
+    the two leaves a valid brief step and no brief.json; the brief step cannot be resubmitted
+    ('Submit the next module step in order') and a research step raises NOT_LOCKED forever.
+Expected (tests.csv F27-T7, code-only): crash between brief accept and lock, then resume ->
+a consistent lock, no partial brief (F27-T5). Exits 1 while either defect exists.
+"""
+import sys
+import tempfile
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest import mock
+
+from deploy_workflow.owners import cpdr
+from deploy_workflow.research.contracts import Anchor, ResearchBrief, ResearchQuestion
+from deploy_workflow.research.dossier import brief_json
+
+h = "a" * 64
+q = ResearchQuestion(question_id="q1", text="t", kind="custom", receivers=("CP-2",))
+brief = ResearchBrief.build(
+    issuer_id="i", run_id="r", as_of=date(2025, 1, 1), cutoff=date(2025, 1, 1),
+    questions=(q,), anchor=Anchor(cp0_sha256=h, cp1_sha256=h), peer_pack=False,
+)
+out = brief_json(brief)
+bad = []
+with tempfile.TemporaryDirectory() as d:
+    store = NS(directory=Path(d) / "execution", step_output=lambda _s: out)
+    att = NS(steps=[NS(step_id="brief", status="valid", output_sha256="x")])
+    path = Path(d) / "research" / "brief.json"
+    real = Path.write_text
+
+    def crash(self, text, *a, **k):
+        real(self, text[: len(text) // 2], *a, **k)
+        raise OSError("simulated crash mid-write")
+
+    with mock.patch.object(Path, "write_text", crash):
+        try:
+            cpdr._lock(store, att)
+        except OSError:
+            pass
+    try:
+        cpdr._lock(store, att)  # the retry after the crash
+        cpdr._check_lock(store, att)
+    except Exception as error:
+        bad.append(f"(1) after a torn write, retry raises {type(error).__name__}: {error}")
+    path.unlink(missing_ok=True)
+    try:  # (2) valid brief step journaled, lock never written
+        cpdr._check_lock(store, att)
+    except Exception as error:
+        bad.append(f"(2) valid brief step, no lock file: {type(error).__name__}: {error}; "
+                   "nothing in submit() re-locks")
+for line in bad:
+    print(line)
+sys.exit(1 if bad else 0)
