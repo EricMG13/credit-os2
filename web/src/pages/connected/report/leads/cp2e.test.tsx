@@ -8,7 +8,7 @@ import { PublishedTraceProvider } from "../PublishedTrace";
 import { entry, table } from "../overview/rows.fixture";
 import { bottomLine, EVENT_HEADERS, leadProps, tableSection } from "./lead.fixture";
 import { fixtureEntry, retained } from "./markdown.fixture";
-import { regionNamed } from "../regionQueries";
+import { regionNamed, tileNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -71,7 +71,7 @@ const proof = () => fixtureEntry("CP-2E", retained("..", "..", "proof", "handoff
 
 it("heads the rate sensitivity with the first amount and holds row qualifications off the card (h3)", () => {
   render(macroPage(h3()));
-  const tile = regionNamed("Rate sensitivity"); // G-6
+  const tile = tileNamed("Rate sensitivity"); // G-6 one region per card
   expect(tile.className).toMatch(/lg:col-span-12/);
   expect(within(tile).getByRole("heading")).toHaveTextContent(/^Rate sensitivity$/);
   // Fewer than three placed steps: a figure in words, never a bar.
@@ -178,13 +178,16 @@ it("states the foreign-share gap, lists the hedge terms without sources and the 
   expect(screen.queryByRole("region", { name: TITLES[4] })).toBeNull(); // G-6
   // Ruling vii: no note on what a run would need.
   expect(screen.queryByText(/supplied at run start/)).toBeNull();
-  const terms = regionNamed("Hedge terms"); // G-6
+  const terms = regionNamed("Hedge terms table"); // G-6 one region per card
   // G-14 (O-11): the terms are always open as a table, no disclosure to press.
   expect(terms.querySelector("details")).toBeNull(); // G-14
   expect(
-    within(within(terms).getByRole("grid", { name: "Hedge terms" })).getAllByRole("gridcell", {
-      name: "Three-month SOFR floor 2.00%; ceiling 3.50%",
-    }),
+    within(within(terms).getByRole("grid", { name: "Hedge terms table" })).getAllByRole(
+      "gridcell",
+      {
+        name: "Three-month SOFR floor 2.00%; ceiling 3.50%",
+      },
+    ),
   ).toHaveLength(2); // G-14
   expect(within(terms).queryByText(/tdg-20240930/)).toBeNull();
   // The hedge dates take their own row, after the hedged split.
@@ -205,7 +208,7 @@ it("states the foreign-share gap, lists the hedge terms without sources and the 
 
 it("reads the hedge register by id where the canonical title does not match (h4)", () => {
   render(macroPage(h4()));
-  const terms = regionNamed("Hedge terms"); // G-6
+  const terms = regionNamed("Hedge terms table"); // G-6 one region per card
   expect(
     within(terms).getByRole("gridcell", { name: "Three-month Term SOFR cap 1.25%" }), // G-14: always open
   ).toBeVisible();
@@ -213,7 +216,7 @@ it("reads the hedge register by id where the canonical title does not match (h4)
 
 it("draws the rate-shock grid first when the handoff carries it, its two steps as stated figures", () => {
   render(macroPage(proof()));
-  const tile = regionNamed("Rate sensitivity"); // G-6
+  const tile = tileNamed("Rate sensitivity"); // G-6 one region per card
   expect(tile.className).toMatch(/lg:col-span-12/);
   // G-14: grouped bars per shock, before and after hedges, the change as a badge.
   const figure = within(tile).getByRole("list", { name: /^Added annual interest by rate shock/ }); // G-14

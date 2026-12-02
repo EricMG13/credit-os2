@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 
 /**
  * For tests only. A module page names several regions alike: the module header and the bento grid
@@ -16,4 +16,15 @@ export function regionNamed(name?: string | RegExp): HTMLElement {
   const last = found[found.length - 1];
   if (!last) throw new Error(`no region named ${String(name)}`);
   return last;
+}
+
+/**
+ * For tests only. A fixed-slot card is the one region of its name, and the tile drawn inside it
+ * takes none; this returns that tile (the element headed `name` inside the region), or the region
+ * itself where no tile is drawn inside (G-6 one region per card).
+ */
+export function tileNamed(name: string): HTMLElement {
+  const region = regionNamed(name);
+  const [heading] = within(region).queryAllByRole("heading", { name });
+  return heading?.closest<HTMLElement>(".cs-report-tile") ?? region;
 }

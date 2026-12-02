@@ -2,7 +2,8 @@ import { useId, useState, type ReactNode } from "react";
 import { cx } from "@/utils/cx";
 import { Figure, Well } from "../../overview/Tile";
 import { latestReportedItem, unplacedNotes } from "../kit/tables";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { FigureTile, GapTile } from "../parts";
+
 import { GapSlot, LINE, SIZE, useFigureWidth } from "../kit/marks";
 import { HALO, HALO_CLASS, XScrollFrame, YGrid } from "../kit/marks/parts";
 import { safeText } from "../kit/reader";

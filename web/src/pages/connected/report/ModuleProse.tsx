@@ -8,6 +8,7 @@ import { traceKey } from "../reportView";
 import { richParts } from "../richText";
 import { typedModuleTable } from "./ModuleTable";
 import { Anchor, ANCHOR, HeldTrace } from "./ModuleFrame";
+import { NamedCard } from "./leads/parts";
 import type { ModuleSlot, ModuleSlotContent } from "./leads/types";
 import type { DrawingGap, ProseSection } from "./moduleFrameModel";
 import { proseWithoutMachinery, statedGapLabel } from "./moduleRecordsModel";
@@ -222,14 +223,11 @@ export function FixedSlot({
   if (!filled) return null;
   const expandable = slot.size === "chart" || slot.size === "table";
   const own = filled.presentation === "tile";
+  const named = !own || expandable;
   return (
     // A tile the slot draws names its own region; a card that cannot expand then takes no second
     // name (a named card inside a named tile would be two regions of one name).
-    <BentoCard
-      size={slot.size}
-      title={own && !expandable ? "" : slot.title}
-      expandable={expandable}
-    >
+    <BentoCard size={slot.size} title={named ? slot.title : ""} expandable={expandable}>
       <div
         id={ANCHOR.slot(slot.id)}
         tabIndex={-1}
@@ -238,7 +236,7 @@ export function FixedSlot({
         {!own && (
           <h3 className="text-h4 font-medium text-balance text-text-primary">{slot.title}</h3>
         )}
-        {filled.content}
+        <NamedCard.Provider value={named ? slot.title : null}>{filled.content}</NamedCard.Provider>
       </div>
     </BentoCard>
   );

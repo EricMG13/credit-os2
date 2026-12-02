@@ -3,7 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { marketPage } from "./market.fixture";
 import { markdownHandoff, tableLineOf } from "./lead.fixture";
 import { sectionsOf } from "./markdown.fixture";
-import { regionNamed } from "../regionQueries";
+import { regionNamed, tileNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -613,11 +613,11 @@ it("names an implied-risk row without a security by its place", () => {
 // Review 4, Q6 and Q5: a long key above its value; the lone shorter tile takes the full row.
 it("puts the implied default's long keys above their values, in a full row under the yields", () => {
   render(marketPage(market()));
-  const tile = regionNamed("Market-implied default"); // G-6
+  const tile = tileNamed("Market-implied default"); // G-6 one region per card
   const key = within(tile).getByText("implied default/loss/break-even");
   expect(key.closest("dl")).toHaveClass("grid-cols-1");
   expect(tile).toHaveClass("lg:col-span-12");
-  expect(regionNamed("Yield against maturity")).toHaveClass(
+  expect(tileNamed("Yield against maturity")).toHaveClass(
     // G-6
     "lg:col-span-12",
   );

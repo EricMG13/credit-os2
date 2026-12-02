@@ -5,7 +5,6 @@ import { localTrace } from "@/pages/library/parts/TraceParts";
 import { moduleName } from "../../api";
 import { GapPattern } from "../overview/figureParts";
 import { PublishedSource } from "../PublishedTrace";
-import { Tile } from "../overview/Tile";
 import {
   gapCounts,
   readGaps,
@@ -15,12 +14,12 @@ import {
   type RegisterGapRow,
 } from "../gapReader";
 import { slotSections } from "./foundation/financialSlots";
-import { FigureTile, GapTile } from "./kit/LeadFrame";
+
 import { GapChip } from "./kit/marks/GapSlot";
 import { svgId } from "./kit/marks/text";
 import { IN_EVIDENCE } from "./kit/reader";
 import { slotPassages } from "./kit/slotContent";
-import { MapTile, TableRegion, Trace } from "./parts";
+import { FigureTile, GapTile, LeadTile, MapTile, TableRegion, Trace } from "./parts";
 import { drawsNothing, leadHref, mapOf } from "./read";
 import type { Lead, LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 import {
@@ -573,7 +572,7 @@ function remediationSlot(props: LeadProps): ModuleSlotContent {
       presentation: "tile",
       sectionLines: slotSections(entry, [gaps.line]),
       content: (
-        <Tile
+        <LeadTile
           span={12}
           label={title}
           title={title}
@@ -581,7 +580,7 @@ function remediationSlot(props: LeadProps): ModuleSlotContent {
           className="cs-mod-card"
         >
           <p className="text-small text-text-small-strong">No gap actions are listed.</p>
-        </Tile>
+        </LeadTile>
       ),
     };
 

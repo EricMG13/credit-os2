@@ -7,12 +7,11 @@ import { publishedTables } from "../../visuals/visualData";
 import { DrawingGapTile } from "../ModuleProse";
 import { drawingGaps } from "../moduleFrameModel";
 import { statedGapLabel } from "../moduleRecordsModel";
-import { Tile } from "../overview/Tile";
 import { slotSections } from "./foundation/financialSlots";
-import { LaneTile, TableOrCards, TableRegion, Trace } from "./parts";
+import { FigureTile, GapTile, LaneTile, LeadTile, TableOrCards, TableRegion, Trace } from "./parts";
 import { chartOf, drawsNothing, eventsOf, leadHref, registerTable, uniqueColumnOf } from "./read";
 import { sourceOf, writtenTable } from "./written";
-import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
+import { LeadFrame } from "./kit/LeadFrame";
 import { GapChip } from "./kit/marks";
 import { ledger, ledgerCells, stance, type Conditions, type LedgerRow } from "./committeeData";
 import type { Lead, LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
@@ -256,7 +255,7 @@ function LedgerTile({
 }) {
   if (written)
     return (
-      <Tile
+      <LeadTile
         span={12}
         label="Challenged points"
         title="Challenged points"
@@ -264,7 +263,7 @@ function LedgerTile({
         trace={<Trace href={leadHref(props)(line)} name="the cross-examination" />}
       >
         <TableOrCards label="Challenged points" table={written} cardsOnly />
-      </Tile>
+      </LeadTile>
     );
   const rows = found.state === "rows" ? found.rows : [];
   const visible = rows.slice(0, VISIBLE_ROWS);
@@ -455,7 +454,7 @@ function portfolioSlot(props: LeadProps): ModuleSlotContent | null {
       presentation: "tile",
       sectionLines: slotSections(entry, [chart.table.line]),
       content: (
-        <Tile span={12} label={LIMITS} className="cs-mod-card">
+        <LeadTile span={12} label={LIMITS} className="cs-mod-card">
           <LegacyVisuals
             output={{
               ...entry.output,
@@ -468,7 +467,7 @@ function portfolioSlot(props: LeadProps): ModuleSlotContent | null {
             headingLevel="h3"
             evidenceHref={leadHref(props)}
           />
-        </Tile>
+        </LeadTile>
       ),
     };
   }
@@ -554,15 +553,15 @@ function watchSlot(props: LeadProps): ModuleSlotContent | null {
         {dated?.presentation === "tile" ? (
           dated.content
         ) : dated ? (
-          <Tile label={WATCH} title={WATCH} span={12} className="cs-mod-card">
+          <LeadTile label={WATCH} title={WATCH} span={12} className="cs-mod-card">
             {dated.content}
-          </Tile>
+          </LeadTile>
         ) : (
           <SlotGap props={props} title={WATCH} reason="not in this run" />
         )}
-        <Tile label={UNDATED} title={UNDATED} span={12} className="cs-mod-card">
+        <LeadTile label={UNDATED} title={UNDATED} span={12} className="cs-mod-card">
           <TableOrCards label={UNDATED} table={undated} />
-        </Tile>
+        </LeadTile>
       </div>
     ),
   };
