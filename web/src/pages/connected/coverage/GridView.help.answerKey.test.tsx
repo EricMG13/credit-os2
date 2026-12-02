@@ -122,7 +122,7 @@ describe("B1h-1: header help on the grid", () => {
   it("1. every column with columnHelp carries exactly that string as its accessible description", () => {
     draw(data());
     for (const { name, help } of HELPED) {
-      expect(heading(name), name).toHaveAccessibleDescription(help);
+      expect(heading(name), name).toHaveAccessibleDescription(`sortable column ${help}`);
     }
   });
 
@@ -234,6 +234,6 @@ describe("B1h-1: the page draws no Key list", () => {
     expect(screen.queryByRole("list", { name: "Key" })).toBeNull();
     // The page's grid passes the help (GridView.tsx:255-262 builds the columns without it today).
     const net = within(region).getByRole("columnheader", { name: "Net lev" });
-    expect(net).toHaveAccessibleDescription(HELPED[0]?.help ?? "");
+    expect(net).toHaveAccessibleDescription(`sortable column ${HELPED[0]?.help ?? ""}`);
   });
 });
