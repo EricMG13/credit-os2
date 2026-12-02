@@ -1,0 +1,20 @@
+"""An approved source whose host resolves to a private address: the failing reason the anonymous
+snapshot shows names that internal address. Exits non-zero while the address is shown."""
+import json, pathlib, sys, tempfile
+from datetime import UTC, datetime
+from deploy_workflow.signal import fetch, ingest, snapshot, store
+
+root = pathlib.Path(tempfile.mkdtemp())
+db = store.open_db(root)
+sid = store.propose_source(db, "Feed", "news", "https://feed.example.org/rss", "ann")
+store.set_source_state(db, sid, "approved")
+now = datetime(2026, 12, 1, 12, tzinfo=UTC)
+real = fetch.fetch
+ingest.run_due(db, now, lambda u, e, m: real(u, e, m, resolve=lambda host: ["10.20.30.40"]))
+built = snapshot.build(db, None, now)  # user None: no account (route /api/snapshot is open to all)
+text = json.dumps(built)
+reasons = [s["reason"] for s in built["scenes"][0]["snapshot"]["settings"]["sources"]]
+print("reasons:", reasons)
+leak = "10.20.30.40" in text
+print("expected: no internal address in the anonymous snapshot; actual leak =", leak)
+sys.exit(1 if leak else 0)
