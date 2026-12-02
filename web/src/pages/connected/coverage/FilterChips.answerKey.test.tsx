@@ -438,11 +438,18 @@ describe("K3-L: the saved record (H2 trap 2, the page's side)", () => {
       id: "1",
       owner: "u",
       name: "old",
-      filters: { ...NO_FILTERS, tenors: ["3 to 5 years"] },
+      // Hand-written pre-change record: no sectorL1 or sectorL2 key.
+      filters: {
+        rating: null,
+        sector: [],
+        tenor: ["3 to 5 years"],
+        ranges: {},
+        trend: null,
+        pathway: [],
+        state: [],
+        news7d: false,
+      },
     } as unknown as ScreenRecord;
-    // Hand-written pre-change record: no sectorL1 or sectorL2 key.
-    delete (old.filters as unknown as Record<string, unknown>).sectorL1;
-    delete (old.filters as unknown as Record<string, unknown>).sectorL2;
     const read = filtersOf(old, "");
     expect(read.sectorL1).toEqual([]);
     expect(read.sectorL2).toEqual([]);
