@@ -79,6 +79,7 @@ from deploy_workflow.owners.pins import pin_issues, pinned_line, pins_of
 
 MODULE_ID = "CP-2D"
 HORIZON_BOUNDS = (1, 60)
+HORIZON_ISSUE = f"horizon_months must be between {HORIZON_BOUNDS[0]} and {HORIZON_BOUNDS[1]}"
 
 Section = Literal["liquidity_runway", "maturity_wall", "funding_gap"]
 SECTIONS: tuple[Section, ...] = ("liquidity_runway", "maturity_wall", "funding_gap")
@@ -675,6 +676,18 @@ class Bridge:
     basis: PeriodBasis = DEFAULT_BASIS
 
 
+def _checked_minimum(horizon_months: int, minimum_cash: Decimal | None) -> Decimal | None:
+    """Refuse a horizon outside HORIZON_BOUNDS or a negative minimum cash; "-0" is unsigned."""
+    low, high = HORIZON_BOUNDS
+    if not low <= horizon_months <= high:
+        raise ValueError(HORIZON_ISSUE)
+    if minimum_cash is not None and minimum_cash < 0:
+        raise ValueError("minimum_cash.amount must not be negative")
+    if minimum_cash is not None and minimum_cash == 0:
+        return _ZERO
+    return minimum_cash
+
+
 def compose_bridge(
     *,
     operands: Operands,
@@ -684,13 +697,7 @@ def compose_bridge(
     basis: PeriodBasis = DEFAULT_BASIS,
 ) -> Bridge:
     """Method items 1-6, pure Decimal. A missing operand makes its dependants gaps."""
-    low, high = HORIZON_BOUNDS
-    if not low <= horizon_months <= high:
-        raise ValueError("horizon_months must be between 1 and 60")
-    if minimum_cash is not None and minimum_cash < 0:
-        raise ValueError("minimum_cash.amount must not be negative")
-    if minimum_cash is not None and minimum_cash == 0:
-        minimum_cash = _ZERO  # "-0" is stored unsigned
+    minimum_cash = _checked_minimum(horizon_months, minimum_cash)
     o = operands
     horizon_end = add_months(balance_date, horizon_months)
     ordered = _ordered(o.facilities or ())
@@ -1812,7 +1819,6 @@ def _computed(inputs: Cp2dInputs) -> Cp2dResult:
 
 # --- calculation-level validation (lease "Refusals"; wording expected.json#refusals) -----------
 
-HORIZON_ISSUE = "horizon_months must be between 1 and 60"
 NEGATIVE_MINIMUM_ISSUE = "minimum_cash.amount must not be negative"
 # S06-A05: a minimum cash is held to the bound of every CP-1 amount (`financial_contracts.Number`:
 # below 1e18, 28 digits, 10 places). A finite amount outside it (1e300, 1E-999999999 or 130 digits)
