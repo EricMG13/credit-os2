@@ -4,4 +4,4 @@ Start (recorded): 2026-12-02T20:36:44Z. Wall-clock limit: 2026-12-03T04:36:44Z.
 
 | kind | round | lenses | returned | valid | new | invalid | duplicate | cross-section | needs-decision | start UTC | end UTC | agents |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| quality | 1 | Execute, Inventory, Journeys, Hostile input and permissions | 5 (exec 1, inv 2, jour 0, host 2) | 3 (Q01, Q03, Q05) | 5 rows (Q01-Q05) | 0 | 0 | 1 (Q04) | 1 (Q02) | 20:54 | 21:13 | 4 mx-feature finders, 1 mx-precise validator |
+| quality | 1 | Execute, Inventory, Journeys, Hostile input and permissions | 5 (exec 1, inv 2, jour 0, host 2) | 3 (Q01, Q03, Q05) | 5 rows (Q01-Q05) | 0 | 0 | 1 (Q04) | 1 (Q02) | 20:54 | 21:04 | 4 mx-feature finders, 1 mx-precise validator |
