@@ -42,8 +42,8 @@ export function RunsPart({ runs }: RunsPartProps): ReactElement {
   const base = useId();
   return (
     <ul className="flex flex-col gap-1">
-      {runs.map((run) => {
-        const labelId = `${base}-${run.id}`;
+      {runs.map((run, index) => {
+        const labelId = `${base}-${String(index)}`;
         return (
           <li key={run.id} className="flex items-center gap-4">
             <span id={labelId}>{run.label}</span>
